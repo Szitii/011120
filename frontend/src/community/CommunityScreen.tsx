@@ -1,4 +1,5 @@
 import { useThemedStyles } from "../theme/SkinProvider";
+import { ScreenSkeleton } from "../theme/ScreenSkeleton";
 import type { UiPalette } from "../theme/skinTokens";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -581,7 +582,9 @@ export function CommunityScreen({
             {!failedRead && <Button label="重试读取社区资料" disabled={loading || busy} onPress={() => void refresh()} />}
           </View>
         )}
-        {loading && <ActivityIndicator accessibilityLabel="正在加载社区" color={ui.accent} />}
+        {loading && (page.type === "feed" && !data
+          ? <ScreenSkeleton variant="feed" label="正在加载社区动态" />
+          : <ActivityIndicator accessibilityLabel="正在加载社区" color={ui.accent} />)}
 
         {legacyProfileError && (
           <View style={s.card}>
