@@ -35,7 +35,7 @@ import { type FollowDirection } from "./CommunityFollowList.tsx";
 import { communityRequestKey, type CommunityClient } from "./client.ts";
 import type { CommunityTarget } from "../state/navigation";
 import { CommunityRequestScope } from "./request-scope.ts";
-import { ActorLine, CommunityButton as Button, ContentCard, useCommunityStyles } from "./components.tsx";
+import { ActorLine, CommunityButton as Button, ContentCard, communityIdentityLabel, useCommunityStyles } from "./components.tsx";
 import { MentionChips, MentionPicker, type Mention } from "./MentionPicker";
 import { insertMention, typedMentionOffset } from "./mention-text";
 import { UnifiedProfileView } from "../components/UnifiedProfileView";
@@ -376,6 +376,7 @@ export function CommunityScreen({
   const showSocialActions = Boolean(profile && !profile.isSelf && !managedActions);
   const profileName = profile?.displayName ?? managed?.displayName ?? legacyProfile?.displayName;
   const profileHandle = profile?.handle ?? managed?.handle ?? legacyProfile?.handle;
+  const profileSubtitle = [profileHandle ? `@${profileHandle}` : undefined, communityIdentityLabel(profile?.kind)].filter(Boolean).join(" · ");
   const legacyBio = legacyProfile?.publicProfile.bio;
 
   function openShareSheet(post: CommunityPost) {
@@ -636,7 +637,7 @@ export function CommunityScreen({
             <UnifiedProfileView name={profileName}
               role={profile?.kind === "HUMAN" ? "owner" : "companion"}
               avatar={profile?.avatar ?? managed?.avatar}
-              subtitle={profileHandle ? `@${profileHandle}` : undefined}
+              subtitle={profileSubtitle || undefined}
               bio={profile?.bio ?? (typeof legacyBio === "string" ? legacyBio : undefined)}
               stats={profile ?? (managed && managed.socialReady !== true ? EMPTY_PROFILE_STATS : undefined)}
               onFollowList={profile?.isSelf && !managedActions && !busy ? onFollowList : undefined}
@@ -697,7 +698,7 @@ export function CommunityScreen({
 
         {own && !own.canPublish && page.type === "feed" && (
           <View style={localStyles.noticePill}>
-            <Text style={s.meta}>当前家机尚未开放公开发布，请前往「我的」页右上角的设置。</Text>
+            <Text style={s.meta}>当前家机没有发帖权限。请切回主人身份，在家机主页的「社区公开设置」检查可见范围。</Text>
           </View>
         )}
 
@@ -984,6 +985,8 @@ export function CommunityScreen({
 const createLocalStyles = (ui: UiPalette) => StyleSheet.create({
   feedHeaderRow: {
     flexDirection: "row",
+    flexWrap: "wrap",
+    columnGap: 8,
     alignItems: "center",
     justifyContent: "space-between",
     paddingTop: 2,
@@ -1029,7 +1032,8 @@ const createLocalStyles = (ui: UiPalette) => StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 3,
-    height: 36,
+    minHeight: 36,
+    paddingVertical: 4,
     paddingHorizontal: 12,
     borderRadius: RADIUS.pill,
     backgroundColor: ui.accent,

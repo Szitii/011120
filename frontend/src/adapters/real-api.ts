@@ -312,7 +312,7 @@ export class RealApiAdapter implements ClientApi {
 
     const send = async (token: string) => {
       ensureCurrent();
-      const response = await fetchWithConnectionStatus(`${this.config.baseUrl.replace(/\/$/, "")}${path}`, {
+      return fetchWithConnectionStatus(`${this.config.baseUrl.replace(/\/$/, "")}${path}`, {
         method,
         signal,
         headers: {
@@ -322,15 +322,16 @@ export class RealApiAdapter implements ClientApi {
           ...extraHeaders,
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      });
-      if (response.ok && read) {
-        const data = await read(response);
+      }, async response => {
+        if (response.ok && read) {
+          const data = await read(response);
+          ensureCurrent();
+          return { response, data, payload: undefined };
+        }
+        const payload = await response.json().catch(() => undefined) as Record<string, unknown> | undefined;
         ensureCurrent();
-        return { response, data, payload: undefined };
-      }
-      const payload = await response.json().catch(() => undefined) as Record<string, unknown> | undefined;
-      ensureCurrent();
-      return { response, payload };
+        return { response, payload };
+      });
     };
 
     ensureCurrent();

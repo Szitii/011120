@@ -34,6 +34,8 @@ export function ChatSettingsScreen({
   connectionsEnabled,
   groupSendEnabled,
   companionReachEnabled,
+  featureLoadNotice,
+  retryFeatures,
   onAvailabilityChanged,
   onBack,
   chatId,
@@ -51,6 +53,8 @@ export function ChatSettingsScreen({
   connectionsEnabled: boolean;
   groupSendEnabled: boolean;
   companionReachEnabled: boolean;
+  featureLoadNotice?: string;
+  retryFeatures?: () => void;
   onAvailabilityChanged: () => void;
   onBack?: () => void;
   onDeleteCompanion?: () => Promise<void>;
@@ -250,6 +254,8 @@ export function ChatSettingsScreen({
             mode={connectionMode}
             onModeChange={setConnectionMode}
             enabled={connectionsEnabled}
+            featureLoadNotice={featureLoadNotice}
+            retryFeatures={retryFeatures}
             onAvailabilityChanged={onAvailabilityChanged}
             onConnectionChange={setActiveConnection}
           />

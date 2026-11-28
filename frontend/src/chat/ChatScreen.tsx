@@ -49,11 +49,13 @@ import {
 
 
 const replyFailureMessages = {
-  UNAVAILABLE: "即将推出",
+  UNAVAILABLE: "当前没有可用模型，家机暂时无法回复。",
   DISABLED: "平台模型暂时关闭",
   ERROR: "这条回复没发出来，可以重试",
 };
 
+// Do not expose the placeholder attachment tray until its frontend upload/send actions are wired.
+const CHAT_ATTACHMENTS_AVAILABLE = false;
 const MAX_MESSAGE_LENGTH = 2000;
 const RETURN_TO_LATEST_SCROLL_DISTANCE = 160;
 const LATEST_SCROLL_DISTANCE = 24;
@@ -112,6 +114,8 @@ export function ChatScreen({
   onOpenProfile,
   onRead,
   groupSendEnabled,
+  featureLoadNotice,
+  retryFeatures,
   onAvailabilityChanged,
   draftStore,
 }: {
@@ -128,6 +132,8 @@ export function ChatScreen({
   onBackToHome: () => void;
   onSaveQuote?: (quote: QuoteInput) => Promise<void>;
   groupSendEnabled: boolean;
+  featureLoadNotice?: string;
+  retryFeatures?: () => void;
   onAvailabilityChanged: () => void;
   onRead?: () => void;
   onOpenSettings: (chatId: string, companionId?: string) => void;
@@ -793,9 +799,9 @@ export function ChatScreen({
           style={({ pressed }) => [styles.titleBlock, profileId && pressed && { opacity: 0.72 }]}
         >
           <ChatAvatar name={title} avatar={directMember?.avatar} size={30} />
-          <View>
+          <View style={styles.titleCopy}>
             <Text style={styles.titleText} numberOfLines={1}>{title}</Text>
-            {replyStatus ? <Text style={styles.typingText}>{replyStatus}</Text> : null}
+            {replyStatus ? <Text style={styles.typingText} numberOfLines={2}>{replyStatus}</Text> : null}
           </View>
         </Pressable>
 
@@ -1210,7 +1216,10 @@ export function ChatScreen({
 
       {/* WeChat-style single-row bottom bar */}
       {groupReadOnly ? (
-        <Text style={styles.quoteResult}>群聊暂未开放发言，可以查看记录或删除会话。</Text>
+        <View>
+          <Text style={styles.quoteResult}>{featureLoadNotice ?? "群聊暂未开放发言，可以查看记录或删除会话。"}</Text>
+          {retryFeatures && <CommunityButton label="重试读取功能状态" onPress={retryFeatures} />}
+        </View>
       ) : (
         <View style={styles.composerWrap}>
           {!!attachNotice && <Text accessibilityLiveRegion="polite" style={styles.attachNotice}>{attachNotice}</Text>}
@@ -1322,7 +1331,7 @@ export function ChatScreen({
                   <Ionicons name="paper-plane-outline" size={16} color={ui.onAccent} />
                 )}
               </Pressable>
-            ) : (
+            ) : CHAT_ATTACHMENTS_AVAILABLE ? (
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="更多功能"
@@ -1338,12 +1347,12 @@ export function ChatScreen({
               >
                 <Ionicons name="add-circle-outline" size={25} color={ui.ink} />
               </Pressable>
-            )}
+            ) : null}
           </View>
 
           {tray === "emoji" && <ChatEmojiPanel key={ownerId} ownerId={ownerId} onInsert={insertEmoji} />}
 
-          {tray === "plus" && (
+          {CHAT_ATTACHMENTS_AVAILABLE && tray === "plus" && (
             <View style={styles.plusTray}>
               {[
                 { icon: "image-outline" as const, label: "照片" },
@@ -1444,7 +1453,8 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   headerSpacer: { width: 38 },
   headerActions: { flexDirection: "row", gap: 4 },
   highlightedMessage: { backgroundColor: ui.accentWash, borderRadius: RADIUS.bubble },
-  titleBlock: { flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 1 },
+  titleBlock: { flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 1, minWidth: 0 },
+  titleCopy: { flexShrink: 1, minWidth: 0 },
   titleText: { fontSize: 16, fontWeight: "700", color: ui.ink },
   typingText: { fontSize: 11, color: ui.accent, marginTop: 1 },
   errorBanner: {

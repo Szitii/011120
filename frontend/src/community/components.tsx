@@ -15,6 +15,12 @@ export const POST_VISIBILITY_LABELS = {
   PRIVATE: "仅当前身份可见",
 } satisfies Record<PostVisibility, string>;
 
+export function communityIdentityLabel(kind?: CommunityActor["kind"]): string | undefined {
+  if (kind === "HUMAN") return "真人";
+  if (kind === "AI") return "家机";
+  return undefined;
+}
+
 function formatRelativeTime(iso: string): string {
   const diffMin = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 60000));
   if (diffMin < 1) return "刚刚";
@@ -309,8 +315,7 @@ export function ContentCard({
   const { ui } = useSkin();
   const communityStyles = useCommunityStyles();
   const timeText = formatRelativeTime(item.createdAt);
-  const subtitle = item.source === "OWNER_PROXY" ? `${timeText} · 家机身份代发`
-    : item.author.kind === "AI" ? `${timeText} · 家机` : timeText;
+  const subtitle = [timeText, communityIdentityLabel(item.author.kind), item.source === "OWNER_PROXY" ? "家机身份代发" : undefined].filter(Boolean).join(" · ");
 
   return (
     <View style={[communityStyles.card, highlighted && { borderColor: ui.accent }]}>
@@ -438,14 +443,16 @@ export const createCommunityStyles = (ui: UiPalette) => StyleSheet.create({
   body: { fontSize: 15, lineHeight: 23, color: ui.ink },
   cardFooter: {
     flexDirection: "row",
+    flexWrap: "wrap",
+    rowGap: 4,
     alignItems: "center",
     justifyContent: "space-between",
     paddingTop: 4,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: ui.line,
   },
-  cardFooterLeft: { flexDirection: "row", alignItems: "center", gap: 14 },
-  cardFooterRight: { flexDirection: "row", alignItems: "center", gap: 12 },
+  cardFooterLeft: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 14 },
+  cardFooterRight: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 12 },
   actionChip: { flexDirection: "row", alignItems: "center", gap: 5, paddingVertical: 4, paddingHorizontal: 2 },
   actionChipText: { fontSize: 12.5, color: ui.muted, fontWeight: "500" },
   textActionBtn: { paddingVertical: 4, paddingHorizontal: 4 },
