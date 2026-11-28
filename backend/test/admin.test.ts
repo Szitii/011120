@@ -7,6 +7,8 @@ import { AdminRefusal, PgAdminDb, explain, type AdminDb, type AdminFunction } fr
 import type { Activity, FeedbackQueue, ChatList, ChatPage, Costs, LogPage, SystemInfo, Models, OwnerDetail, OwnerList, Report, ReportQueue, Spend } from "../src/admin/pages.ts";
 import type { FlyAccess } from "../src/admin/fly.ts";
 import { createAdminServer } from "../src/admin/server.ts";
+import type { SavedKeys } from "../src/admin/vendors.ts";
+import { KeyBox } from "../src/chat/key-box.ts";
 
 const HOST = "companion-admin", LOGIN = "op@x.test";
 const id = (n: number) => `00000000-0000-0000-0000-${String(n).padStart(12, "0")}`;
@@ -372,37 +374,88 @@ it("shows a private chat only after a reason is given", async () => {
     .send(`/chats/${CHAT}`, { form: { reason: "why" } })).body, /私聊:群聊/);
 });
 
-it("shows each model company: whether the API server has its key, and its balance", async () => {
-  const asked: [string, string][] = [];
-  const get = (async (url: string, init: RequestInit) => {
-    asked.push([url, (init.headers as Record<string, string>).Authorization!]);
-    if (url.endsWith("/secrets")) return Response.json({ secrets: [{ name: "CLAUDE_KEY", digest: "x", created_at: AT, updated_at: "2026-11-25T08:00:00Z" }] });
-    return Response.json({ is_available: false, balance_infos: [{ currency: "CNY", total_balance: "110.00", granted_balance: "10.00", topped_up_balance: "100.00" }] });
-  }) as typeof fetch;
-  const fly: FlyAccess = { token: "fly-ro", apps: ["the-api", "the-admin"], fetch: get };
-  const vendors = [{ key: "claude", keyEnv: "CLAUDE_KEY", apiKey: undefined }, { key: "other", keyEnv: "OTHER_KEY", apiKey: undefined },
-    { key: "deepseek", keyEnv: "DEEPSEEK_API_KEY", apiKey: "sk-console" }];
-  const page = (await (await start({}, undefined, fly, { vendors, fetch: get })).send("/models")).body;
-  assert.deepEqual(asked, [["https://api.machines.dev/v1/apps/the-api/secrets", "Bearer fly-ro"], ["https://api.deepseek.com/user/balance", "Bearer sk-console"]],
-    "only names of the API server's secrets; the balance with the console's own copy of the key");
-  assert.match(page, /<td>claude<\/td>\s*<td><span class="tag">已设置<\/span> <span class="muted">更新于 2026\/11\/25 08:00:00/);
-  assert.match(page, /<td><span class="tag bad">没有<\/span> <span class="muted">OTHER_KEY<\/span><\/td>/);
+it("shows each model company's keys as the API server reported them, and sets or clears one sealed", async () => {
+  const box = new KeyBox(Buffer.alloc(32, 7));
+  const left = { ok: true, enough: false, money: [{ currency: "CNY", total: 110, granted: 10, toppedUp: 100 }] };
+  const vendors = [{ key: "claude", keyEnv: "CLAUDE_KEY" }, { key: "other", keyEnv: "OTHER_KEY" }, { key: "deepseek", keyEnv: "DEEPSEEK_API_KEY" }];
+  const row = (name: string, more: Partial<SavedKeys["keys"][number]> = {}): SavedKeys["keys"][number] =>
+    ({ name, tail: null, setAt: null, setBy: null, used: null, unreadable: false, balance: null, reportedAt: null, ...more });
+  const saved: SavedKeys = { box: box.publicKey, keys: [row("CLAUDE_KEY", { used: "ENV", reportedAt: AT }), row("OTHER_KEY", { used: "NONE", reportedAt: AT }),
+    row("DEEPSEEK_API_KEY", { tail: "c0de", setAt: "2026-11-23T07:00:00+00:00", setBy: "admin_alice", used: "STORED", balance: left as never, reportedAt: AT })] };
+  const { send, calls } = await start({ model_keys: saved }, undefined, undefined, { vendors });
+  const page = (await send("/models")).body;
+  assert.deepEqual(calls, [["models"], ["features"], ["model_keys"]], "everything shown comes from the database: the console holds no key and asks no company");
+  assert.match(page, /<td>claude<\/td>\s*<td><span class="tag">在用<\/span> 服务器环境变量里的 <span class="muted">CLAUDE_KEY<\/span>/);
+  assert.match(page, /<td><span class="tag bad">没有<\/span> <span class="muted">OTHER_KEY<\/span>/);
+  assert.match(page, /<span class="tag good">在用<\/span> 后台设置的,尾号 <code>c0de<\/code> <span class="muted">2026\/11\/23 07:00:00 由 admin_alice 设置/);
   assert.match(page, /这家没有查余额的接口,去它的控制台看。/);
-  assert.match(page, /<b>¥110\.00<\/b> <span class="tag bad">余额不够,调用会失败<\/span> <span class="muted">\(其中赠送 ¥10\.00\)/);
-  const blind = (await (await start({}, undefined, undefined, { vendors })).send("/models")).body;
-  assert.match(blind, /看不到:后台没有 Fly 只读令牌/);
-  const noCopy = (await (await start({}, undefined, fly, { vendors: [{ ...vendors[2]!, apiKey: undefined }], fetch: get })).send("/models")).body;
-  assert.match(noCopy, /后台没有这家的 Key\(DEEPSEEK_API_KEY\),查不了余额。/);
-  const broken = (await (await start({}, undefined, fly, { vendors, fetch: (async () => new Response("no", { status: 401 })) as typeof fetch })).send("/models")).body;
-  assert.match(broken, /读不到余额:DeepSeek 回答 401/);
-  // A backup key is a row of its own right after the first key's, with its own balance; without one the page says nothing about backups.
-  assert.ok(!page.includes("备用 Key"));
-  asked.length = 0;
-  const backed = (await (await start({}, undefined, fly, { vendors: [vendors[2]!, { key: "deepseek", keyEnv: "DEEPSEEK_BACKUP_API_KEY", apiKey: "sk-spare", backup: true }], fetch: get }))
-    .send("/models")).body;
-  assert.deepEqual(asked.map(a => a[1]), ["Bearer fly-ro", "Bearer sk-console", "Bearer sk-spare"]);
-  assert.match(backed, /<td>DeepSeek <span class="tag">备用 Key<\/span><\/td>\s*<td><span class="tag ">没有<\/span> <span class="muted">DEEPSEEK_BACKUP_API_KEY<\/span><\/td>/);
-  assert.match(backed, /同一条回复自动改用备用 Key 再发一次/);
+  assert.match(page, /<b>¥110\.00<\/b> <span class="tag bad">余额不够,调用会失败<\/span> <span class="muted">\(其中赠送 ¥10\.00\)[^]*?查于 2026\/11\/23 08:00:00/);
+  // Each row can be set; only one that was set here can be cleared, behind a tick. The key is typed into a field that does not show it.
+  assert.equal(page.match(/action="\/models\/key"/g)?.length, 3);
+  assert.equal(page.match(/action="\/models\/key\/delete"/g)?.length, 1);
+  assert.match(page, /<summary>设置<\/summary>[^]*?<summary>更换<\/summary>/);
+  assert.match(page, /<input type="password" name="key" required minlength="16" maxlength="400" size="36" autocomplete="off"/);
+  assert.ok(!page.includes("备用 Key") && !page.includes("现在还不能在这里设置"));
+
+  // Setting one: the company is asked whether it knows the key, then the key is stored sealed for the API server, with its last 4 characters.
+  const asked: [string, string][] = [];
+  const knows = (status: number) => (async (url: string, init: RequestInit) => {
+    asked.push([url, (init.headers as Record<string, string>).Authorization!]);
+    return status === 200 ? Response.json({ is_available: true, balance_infos: [] }) : new Response("no", { status });
+  }) as typeof fetch;
+  const set = await start({ model_keys: saved }, undefined, undefined, { vendors, fetch: knows(200) });
+  const form = { name: "DEEPSEEK_API_KEY", key: " sk-0123456789abcdef\n", reason: "rotate", confirm: "yes", back: "/models" };
+  assert.equal((await set.send("/models/key", { form })).headers.location, "/models?ok=1");
+  assert.deepEqual(asked, [["https://api.deepseek.com/user/balance", "Bearer sk-0123456789abcdef"]], "spaces and line breaks of a paste are dropped");
+  const [fn, name, sealed, tail, reason] = set.calls.at(-1)!;
+  assert.deepEqual([fn, name, tail, reason], ["model_key_set", "DEEPSEEK_API_KEY", "cdef", "rotate"]);
+  assert.ok(!String(sealed).includes("sk-0123456789abcdef"));
+  assert.equal(box.open(String(sealed), "DEEPSEEK_API_KEY"), "sk-0123456789abcdef", "only the API server's half opens it");
+  // A company that cannot be asked is not asked: the key is stored as typed.
+  await set.send("/models/key", { form: { ...form, name: "CLAUDE_KEY" } });
+  assert.equal(asked.length, 1);
+  assert.deepEqual(set.calls.at(-1)!.slice(0, 2), ["model_key_set", "CLAUDE_KEY"]);
+  // Not saved: a key the company does not know, a key that is no key, a name the catalog does not have, and while the API server has given no public half.
+  const refused = async (returns: Returned, sent: Record<string, string>, says: RegExp, get = knows(401)) => {
+    const { send: post, calls: made } = await start(returns, undefined, undefined, { vendors, fetch: get });
+    const answer = await post("/models/key", { form: sent });
+    assert.equal(answer.status, 409);
+    assert.match(answer.body, says);
+    assert.ok(!made.some(call => call[0] === "model_key_set"));
+    assert.ok(!answer.body.includes("sk-0123456789abcdef"), "a refusal never repeats the key");
+  };
+  await refused({ model_keys: saved }, form, /向厂商核对这把 Key 没有通过\(DeepSeek 回答 401\),没有保存/);
+  await refused({ model_keys: saved }, form, /没有通过\(连不上厂商\)/, (async () => { throw new Error('"Bearer sk-0123456789abcdef" is an invalid header value'); }) as typeof fetch);
+  await refused({ model_keys: saved }, { ...form, key: "short" }, /请粘贴完整的 Key/);
+  // What is not letters, digits and signs is not part of a key: refused before anybody is asked, and never shown back.
+  const never = (async () => { throw new Error("nobody is asked"); }) as typeof fetch;
+  for (const odd of ["sk-0123456789abcdef\u0000", "sk-0123456789abcdef\u200b", "sk-0123456789abcdef密钥"]) {
+    await refused({ model_keys: saved }, { ...form, key: odd }, /只有英文字母、数字和符号/, never);
+    await refused({ model_keys: saved }, { ...form, name: "CLAUDE_KEY", key: odd }, /只有英文字母、数字和符号/, never);
+  }
+  await refused({ model_keys: saved }, { ...form, name: "MINIMAX_API_KEY" }, /请粘贴完整的 Key/);
+  await refused({ model_keys: { box: null, keys: [] } }, form, /API 服务器还没有准备好接收 Key/, knows(200));
+  // Clearing one needs the tick, like every dangerous change.
+  const clear = await start({ model_keys: saved }, undefined, undefined, { vendors });
+  assert.equal((await clear.send("/models/key/delete", { form: { name: "DEEPSEEK_API_KEY", reason: "leaked", back: "/models" } })).status, 409);
+  assert.equal((await clear.send("/models/key/delete", { form: { name: "NOPE_KEY", reason: "x", confirm: "yes", back: "/models" } })).status, 409);
+  await clear.send("/models/key/delete", { form: { name: "DEEPSEEK_API_KEY", reason: "leaked", confirm: "yes", back: "/models" } });
+  assert.deepEqual(clear.calls, [["model_key_clear", "DEEPSEEK_API_KEY", "leaked"]]);
+
+  // What else a row can say: nothing reported yet, a key set after the server last looked, one it cannot open, one it does not use.
+  const shown = async (keys: SavedKeys["keys"], boxed = true) => (await (await start({ model_keys: { box: boxed ? box.publicKey : null, keys } }, undefined, undefined,
+    { vendors: [vendors[2]!, { key: "deepseek", keyEnv: "DEEPSEEK_BACKUP_API_KEY", backup: true }] })).send("/models")).body;
+  const mine = { tail: "c0de", setAt: "2026-11-23T09:00:00+00:00", setBy: "admin_alice" };
+  const fresh = await shown([], false);
+  assert.match(fresh, /API 服务器还没有报告[^]*现在还不能在这里设置 Key/);
+  assert.ok(!fresh.includes('action="/models/key"'));
+  assert.match(fresh, /<td>DeepSeek <span class="tag">备用 Key<\/span><\/td>[^]*同一条回复自动改用备用 Key 再发一次/);
+  assert.match(await shown([row("DEEPSEEK_API_KEY", { ...mine, used: "ENV", reportedAt: AT })]), /后台设置了一把:尾号 <code>c0de<\/code>[^<]*<span class="muted">[^<]*<\/span>,半分钟内生效/);
+  assert.match(await shown([row("DEEPSEEK_API_KEY", { ...mine, used: "STORED", reportedAt: AT })]), /刚换了一把,半分钟内生效/);
+  const later = "2026-11-23T09:00:30+00:00";
+  assert.match(await shown([row("DEEPSEEK_API_KEY", { ...mine, used: "ENV", unreadable: true, reportedAt: later })]), /API 服务器打不开:它是用另一把加密公钥存的[^]*<a href="\/log">操作日志<\/a>/);
+  assert.match(await shown([row("DEEPSEEK_API_KEY", { ...mine, used: "NONE", reportedAt: later }), row("DEEPSEEK_BACKUP_API_KEY", { used: "NONE", reportedAt: later })]),
+    /<div class="muted">后台设置的那把:尾号 <code>c0de<\/code>[^]*<span class="tag ">没有<\/span> <span class="muted">DEEPSEEK_BACKUP_API_KEY/);
 });
 
 it("shows model switches and the quota, and changes only what the catalog names", async () => {
@@ -580,6 +633,14 @@ it("shows one month of everything the platform paid for, and changes the fixed b
   const page = await send("/costs");
   assert.equal(page.status, 200);
   assert.deepEqual(calls, [["costs", "2026-11-01"], ["models"]], "this month (UTC) by default, with today's cap");
+  // A company's card of the running month carries what is left on its first key, as the API server last reported it.
+  assert.ok(!page.body.includes("账户余额"));
+  const withKeys = await start({ costs, model_keys: { box: null, keys: [{ name: "FIRST_KEY", tail: null, setAt: null, setBy: null, used: "ENV", unreadable: false,
+    balance: { ok: true, enough: true, money: [{ currency: "USD", total: 12.5, granted: 0, toppedUp: 12.5 }] }, reportedAt: AT }] } }, undefined, undefined,
+    { vendors: [{ key: "claude", keyEnv: "FIRST_KEY" }] });
+  assert.match((await withKeys.send("/costs")).body, /账户余额:<b>\$12\.50<\/b>/);
+  assert.deepEqual(withKeys.calls, [["costs", "2026-11-01"], ["models"], ["model_keys"]]);
+  assert.ok(!(await withKeys.send("/costs?month=2026-10")).body.includes("账户余额"), "not on a past month");
   assert.ok(!page.body.includes("http-equiv") && !page.body.includes("自动刷新"), "the page is read again when the browser reloads it");
   assert.ok(!page.body.includes(">刷新<") && !page.body.includes("每天明细"), "no second refresh button, no daily table (it is in the export)");
   assert.match(page.body, /其中今天\(UTC\)平台模型<\/div><div class="mid">\$3\.45 <span class="muted">\/ 上限 \$20\.00<\/span><\/div>/);
@@ -762,7 +823,8 @@ it("shows the templates and skills on offer, and saves one only when an Owner's 
   const kit = {
     templates: [{ id: id(81), title: "温柔的倾听者", summary: "先把话听完", name: "小满", description: `安静${NASTY}`, personality: "温和", example: "主人：累\n小满：坐", position: 10, enabled: true, updatedAt: AT },
       { id: id(82), title: "下架的", summary: "不在架上", name: "旧", description: "旧模板", personality: "", example: "", position: 20, enabled: false, updatedAt: AT }],
-    skills: [{ id: id(83), title: "英语陪练", summary: "陪你练英语", body: "主人想练英语时用英语回答。", position: 10, enabled: true, updatedAt: AT, usedBy: 1234 }],
+    skills: [{ id: id(83), title: "英语陪练", summary: "陪你练英语", body: "主人想练英语时用英语回答。", position: 10, enabled: true, updatedAt: AT, usedBy: 1234, tool: null },
+      { id: id(90), title: "八字排盘", summary: "排出四柱八字", body: "主人想看八字时调用排盘工具。", position: 80, enabled: true, updatedAt: AT, usedBy: 5, tool: "bazi" }],
     shared: [
       { id: id(84), title: "塔罗", summary: `抽三张牌${NASTY}`, body: "主人想抽牌时抽三张。", status: "PENDING", note: null, authorId: id(1), author: "林间", authorStatus: "ACTIVE", createdAt: AT, reviewedAt: null, usedBy: 0, reports: [] },
       { id: id(85), title: "记账", summary: "帮你记账", body: "主人说花了多少钱时记下来。", status: "APPROVED", note: null, authorId: id(2), author: null, authorStatus: "ACTIVE", createdAt: AT, reviewedAt: AT, usedBy: 2345,
@@ -793,7 +855,12 @@ it("shows the templates and skills on offer, and saves one only when an Owner's 
   assert.ok(!page.body.includes("<script>alert"), "what an operator typed is shown as text");
   assert.match(page.body, /<input type="hidden" name="id" value="00000000-0000-0000-0000-000000000081">[^]*<input name="title" required maxlength="20" value="温柔的倾听者"/);
   assert.equal(page.body.split('action="/kit/template"').length - 1, 3, "a form for each template and one for a new one");
-  assert.equal(page.body.split('action="/kit/skill"').length - 1, 2);
+  assert.equal(page.body.split('action="/kit/skill"').length - 1, 3);
+  // A skill that carries a built-in tool says so; it can be reworded and shelved, not deleted here.
+  assert.match(page.body, /<b>八字排盘<\/b> <span class="tag good">上架中<\/span> <span class="tag">带工具:八字排盘<\/span> <span class="muted">5 个家机打开了/);
+  assert.ok(!/<b>英语陪练<\/b>[^<]*<span class="tag good">上架中<\/span> <span class="tag">带工具/.test(page.body));
+  assert.equal(page.body.split('action="/kit/skill/delete"').length - 1, 1, "only the skill without a tool");
+  assert.match(page.body, /下架它就是关掉这个工具/);
   // What Owners handed in: the ones waiting and the reported ones are in sight, the rest folded away; each offers only what fits its state.
   assert.match(page.body, /主人投稿的技能 <span class="muted">1 个等待审核 · 1 个被举报<\/span>/);
   assert.match(page.body, /<b>塔罗<\/b> <span class="tag ">等待审核<\/span>[^]*作者 <a href="\/owners\/00000000-0000-0000-0000-000000000001">林间<\/a>/);

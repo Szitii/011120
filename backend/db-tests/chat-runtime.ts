@@ -1167,6 +1167,50 @@ try {
   }
 
   {
+  // ---- 内置工具 (migration 0089): the chart tool an official skill carries, in a turn through a platform model and the real ledger ----
+  const chat = direct.data.id;
+  const charting = (await call<CompanionSkills>(0, `companions/${A.companion}/skills`)).data.official.find(s => s.title === "八字排盘")!;
+  assert.deepEqual(await portA.skillTexts(A.companion), [], "nothing on yet");
+  assert.equal((await call(0, `companions/${A.companion}/skills/${charting.id}`, "PUT", { enabled: true })).status, 200);
+  assert.deepEqual((await portA.skillTexts(A.companion) as { title: string; tool?: string }[]).map(s => [s.title, s.tool]), [["八字排盘", "bazi"]],
+    "with the skill on, the API server is told the tool it carries");
+  // The operators' switch is for the tool servers Owners connect. It is off, this turn may not use those, and no toolbox is
+  // opened for it: the built-in tool is offered all the same, and the ledger books the model's second answer.
+  assert.equal((await pool.query("select enabled from companion_private.feature_switches where key = 'COMPANION_TOOLS'")).rows[0].enabled, false);
+  const catalog = new ChatCatalog({ defaultModel: "chart", decisionModel: null, providers: { chartp: { kind: "openai-compatible", baseUrl: "https://chart.example/v1", apiKeyEnv: "CHART_KEY" } },
+    models: [{ id: "chart", name: "Chart", provider: "chartp", model: "chart-1", tier: "ECONOMY", inputPerMTok: 1, outputPerMTok: 1, enabled: true, options: { tools: true } }] }, { CHART_KEY: "k" });
+  const script: Partial<ModelResult>[] = [
+    { toolCalls: [{ id: "c1", name: "bazi_chart", arguments: '{"year":1998,"month":3,"day":5,"hour":8,"gender":"female"}' }] },
+    { text: "你是辛金日主，生在寅月" }];
+  const seen: { tools: string[] | undefined; results: string[] }[] = [];
+  let mayUseTools: boolean | undefined;
+  const engine = new PlatformChatModel(catalog, async (_model, request) => {
+    seen.push({ tools: request.tools?.map(tool => tool.name), results: (request.exchange ?? []).flatMap(round => round.results) });
+    return { text: "", inputTokens: 400, outputTokens: 15, refused: false, cutOff: false, ...script.shift() };
+  });
+  const traces: ReplyTrace[] = [];
+  const charts = new ChatReplies({ reply: (turn, context) => { mayUseTools = turn.canUseTools; return engine.reply(turn, context); } },
+    undefined, undefined, undefined, trace => traces.push(trace as ReplyTrace));
+  await settle(chat);
+  await portA.send(chat, "帮我排个八字：1998年3月5日早上8点，女", [], keyHash());
+  assert.equal(await charts.drain(chat, portA), 1);
+  const charted = (await settle(chat)).items[0]!;
+  assert.deepEqual([charted.status, charted.body, mayUseTools, seen.map(s => s.tools), seen[1]!.results.length, traces[0]!.outcome, traces[0]!.builtin, "tools" in traces[0]!],
+    ["SENT", "你是辛金日主，生在寅月", false, [["bazi_chart"], ["bazi_chart"]], 1, "SENT", 1, false], "the model asked for the chart, was handed it, and explained it");
+  assert.match(seen[1]!.results[0]!, /^八字排盘（[^]*四柱：戊寅 甲寅 辛亥 壬辰\n[^]*大运（逆行）/);
+  assert.deepEqual((await pool.query<{ s: string }>(`select string_agg(e.status, '>' order by e.sequence) as s from public.compute_transactions x
+      join public.compute_ledger_entries e on e.transaction_id = x.id where x.provider_id = 'chartp' group by x.id`)).rows.map(row => row.s),
+  ["RESERVED>STARTED>SUCCEEDED", "RESERVED>STARTED>SUCCEEDED"], "two answers of the model, each booked and settled on its own");
+  // Off the shelf, the skill is told to nobody, and so the tool is gone with it; back on, both are back.
+  await pool.query("update companion_private.skills set enabled = false where id = $1", [charting.id]);
+  assert.deepEqual(await portA.skillTexts(A.companion), []);
+  await pool.query("update companion_private.skills set enabled = true where id = $1", [charting.id]);
+  assert.equal((await portA.skillTexts(A.companion) as unknown[]).length, 1);
+  assert.equal((await call(0, `companions/${A.companion}/skills/${charting.id}`, "PUT", { enabled: false })).status, 200);
+  passed("a built-in tool: carried by an official skill, offered without the switch for tool servers, its turn booked in the ledger answer by answer");
+  }
+
+  {
   // ---- 数据导出: everything of the Owner's in one document, and nothing that is not theirs to have ----
   // Planted where it could leak from: another Owner's chat and post, and this Owner's own key and token.
   const theirChat = randomUUID();
