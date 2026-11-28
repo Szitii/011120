@@ -924,6 +924,25 @@ select public.test_assert(
   'likes are reachable only through community_like'
 );
 select public.test_assert(
+  not exists(select 1 from (values ('anon'), ('authenticated'), ('companion_api'), ('companion_admin')) r(role)
+    where has_table_privilege(r.role, 'public.community_bookmarks', 'SELECT') or has_table_privilege(r.role, 'public.community_bookmarks', 'INSERT')
+      or has_table_privilege(r.role, 'public.community_bookmarks', 'UPDATE') or has_table_privilege(r.role, 'public.community_bookmarks', 'DELETE'))
+  and (select relrowsecurity and relforcerowsecurity from pg_class where oid = 'public.community_bookmarks'::regclass)
+  and has_function_privilege('authenticated', 'public.community_bookmark(text,uuid,uuid,boolean)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('authenticated', 'public.community_bookmarks(text,uuid,timestamptz,uuid)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('authenticated', 'public.community_likers(text,uuid,uuid,timestamptz,uuid)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('authenticated', 'public.community_replies(text,uuid,uuid,timestamptz,uuid)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('anon', 'public.community_bookmark(text,uuid,uuid,boolean)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('anon', 'public.community_bookmarks(text,uuid,timestamptz,uuid)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('anon', 'public.community_likers(text,uuid,uuid,timestamptz,uuid)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('anon', 'public.community_replies(text,uuid,uuid,timestamptz,uuid)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('authenticated', 'companion_private.companion_bookmarks_forget()'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('authenticated', 'companion_private.community_comment_live(uuid,uuid)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('authenticated', 'companion_private.community_page(jsonb,text,text)'::regprocedure, 'EXECUTE')
+  and exists(select 1 from pg_trigger where tgrelid = 'public.companions'::regclass and tgname = 'companions_bookmarks_forget'),
+  'bookmarks, likers and replies are reachable only through their community functions'
+);
+select public.test_assert(
   has_function_privilege('authenticated', 'public.companion_delete(uuid)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('anon', 'public.companion_delete(uuid)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('authenticated', 'companion_private.companion_limit_guard()'::regprocedure, 'EXECUTE')
@@ -941,8 +960,8 @@ select public.test_assert(
   'an avatar is one of the app''s built-in ones, set only by a signed-in Owner'
 );
 select public.test_assert(
-  has_function_privilege('authenticated', 'public.community_publish(text,uuid,uuid,text,text,uuid[],text,text,jsonb)'::regprocedure, 'EXECUTE')
-  and not has_function_privilege('anon', 'public.community_publish(text,uuid,uuid,text,text,uuid[],text,text,jsonb)'::regprocedure, 'EXECUTE')
+  has_function_privilege('authenticated', 'public.community_publish(text,uuid,uuid,text,text,uuid[],text,text,jsonb,uuid)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('anon', 'public.community_publish(text,uuid,uuid,text,text,uuid[],text,text,jsonb,uuid)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('authenticated', 'companion_private.community_post_visible(uuid,uuid)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('authenticated', 'companion_private.community_mentions_json(uuid[],uuid)'::regprocedure, 'EXECUTE')
   and exists(select 1 from pg_trigger where tgrelid = 'public.community_comments'::regclass and tgname = 'community_comments_visible_guard')

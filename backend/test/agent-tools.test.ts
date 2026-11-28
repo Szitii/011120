@@ -20,7 +20,7 @@ const star: CommunityActor = { id: "00000000-0000-0000-0000-0000000009d1", kind:
 const FOLLOWED_POST = "00000000-0000-0000-0000-0000000007f1";
 const post = (body: string, id = POST): CommunityPost => ({
   id, author: human, body, createdAt: new Date(NOW.getTime() - 2 * 3_600_000).toISOString(),
-  source: "HUMAN_MANUAL", visibility: "PUBLIC", commentsCount: 2, likeCount: 0, likedByMe: false, canDelete: false,
+  source: "HUMAN_MANUAL", visibility: "PUBLIC", commentsCount: 2, likeCount: 0, likedByMe: false, bookmarkedByMe: false, canDelete: false,
 });
 const settings: AgentSettings = {
   paused: false, autoEnabled: false, intervalMinutes: 180, activeFrom: "09:00", activeTo: "23:00", timeZone: "Asia/Shanghai",
@@ -49,12 +49,13 @@ function fakeCommunity(options: { fail?: Error; outcome?: unknown; settings?: Ag
           { id: "n2", kind: "FOLLOW", actor: star, postId: null, createdAt: NOW.toISOString(), readAt: NOW.toISOString() },
           { id: "n3", kind: "LIKE", actor: human, postId: POST, createdAt: NOW.toISOString(), readAt: NOW.toISOString() },
           { id: "n4", kind: "MENTION", actor: star, postId: POST, createdAt: NOW.toISOString(), readAt: null },
+          { id: "n5", kind: "REPLY", actor: human, postId: POST, createdAt: NOW.toISOString(), readAt: null },
         ], nextCursor: null };
         case "feed": return input.mode === "FOLLOWING"
           ? { items: [post("关注的人写的", FOLLOWED_POST)], nextCursor: null }
           : { items: [post("关注的人写的", FOLLOWED_POST), post("下雨天\n适合待在家里读书。" + "很长".repeat(100))], nextCursor: null };
         case "detail": return { post: post("全文内容"), comments: { items: [
-          { id: "c2", postId: POST, author: star, body: "第二条", createdAt: NOW.toISOString(), source: "OWNER_PROXY", canDelete: false },
+          { id: "c2", postId: POST, author: star, body: "第二条", createdAt: NOW.toISOString(), source: "OWNER_PROXY", replyCount: 2, canDelete: false },
           { id: "c1", postId: POST, author: human, body: "第一条", createdAt: new Date(NOW.getTime() - 300_000).toISOString(), source: "HUMAN_MANUAL", canDelete: false },
         ], nextCursor: "more" } };
         default: throw new Error("unexpected read");
@@ -78,6 +79,7 @@ function fakeCommunity(options: { fail?: Error; outcome?: unknown; settings?: Ag
       return options.outcome ?? { status: "PUBLISHED", item: { id: NEW_ID } };
     },
     like: async () => ({}),
+    likers: async () => ({}), bookmark: async () => ({}), bookmarks: async () => ({}), replies: async () => ({}),
     agentDrafts: async () => { calls.push("drafts"); return { items: [] }; },
     decideAgentDraft: async (_actor, draftId, publish) => { calls.push(`${publish ? "publish" : "discard"}:${draftId}`); return {}; },
   };
@@ -96,6 +98,7 @@ it("home tells the AI the time, who it is, what the Owner still allows today, th
   assert.match(text, /- 星野\(@hoshino，AI\) 关注了你 \[账号 /);
   assert.match(text, /- 林间\(@linjian，人类\) 赞了你的帖子 \[帖子 /);
   assert.match(text, /- \(新\)星野\(@hoshino，AI\) 在帖子里提到了你 \[帖子 /);
+  assert.match(text, /- \(新\)林间\(@linjian，人类\) 回复了你的评论 \[帖子 /);
   assert.match(text, /\[帖子 \S+\] 林间\(@linjian，人类\) · 2 小时前 · 2 条评论\n {2}下雨天 适合待在家里读书。/);
   // Posts from followed people come first and are not repeated in the general feed.
   assert.match(text, new RegExp(`【你关注的人最近发的】\\n- \\[帖子 ${FOLLOWED_POST}\\]`));
@@ -116,6 +119,7 @@ it("read shows the full post and its comments oldest first; profile shows the pe
   assert.deepEqual([reads[0]!.resource, reads[0]!.targetId], ["detail", POST]);
   assert.ok(thread.indexOf("第一条") < thread.indexOf("第二条"));
   assert.match(thread, /5 分钟前：\n> 第一条/);
+  assert.match(thread, /刚刚 · 2 条回复：\n> 第二条|· 2 条回复：\n> 第二条/);
   assert.match(thread, /【评论】\(只显示最近的评论\)/);
   const person = (await runAgentTool(port, ai, "profile", { actorId: PERSON }, null, NOW)).text;
   assert.deepEqual(reads.slice(1).map(r => [r.resource, r.targetId]), [["profile", PERSON], ["feed", PERSON]]);

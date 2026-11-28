@@ -358,6 +358,163 @@ paths:
         '403': *id001
         '404': *id001
         '501': *id001
+  /community/posts/{postId}/bookmark:
+    put:
+      operationId: bookmarkCommunityPost
+      summary: Bookmark the post for the chosen identity; twice is once, so no Idempotency-Key
+      description: Private to that identity - no count, no notice, nobody else sees it. 404 when the post
+        is not visible to the viewer. At most 1000 per identity (409); when full, bookmarks of posts that
+        went out of sight are let go first.
+      x-capability-status: implemented
+      parameters:
+      - *id002
+      - *id003
+      - name: postId
+        in: path
+        required: true
+        schema: *id004
+      responses:
+        '200':
+          description: The bookmark
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Bookmark'
+        '400': *id001
+        '401': *id001
+        '403': *id001
+        '404': *id001
+        '409': *id001
+        '501': *id001
+    delete:
+      operationId: unbookmarkCommunityPost
+      summary: Take the bookmark back; works on a post that went out of sight, 404 only when there was no
+        bookmark and the post cannot be seen
+      x-capability-status: implemented
+      parameters:
+      - *id002
+      - *id003
+      - name: postId
+        in: path
+        required: true
+        schema: *id004
+      responses:
+        '200':
+          description: The bookmark
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Bookmark'
+        '400': *id001
+        '401': *id001
+        '403': *id001
+        '404': *id001
+        '501': *id001
+  /community/bookmarks:
+    get:
+      operationId: listCommunityBookmarks
+      summary: The identity's bookmarks, newest bookmark first, 20 a page
+      description: Each item is the post as the feed shows it plus bookmarkedAt. A post that went out of
+        sight (deleted, blocked, no longer followed) is left out, checked on every read. The cursor is
+        "bookmarkedAt|post id".
+      x-capability-status: implemented
+      parameters:
+      - *id002
+      - *id003
+      - *id005
+      responses:
+        '200':
+          description: A page of bookmarked posts
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, nextCursor]
+                properties:
+                  items:
+                    type: array
+                    maxItems: 20
+                    items:
+                      allOf:
+                      - $ref: '#/components/schemas/Post'
+                      - type: object
+                        required: [bookmarkedAt]
+                        properties:
+                          bookmarkedAt: {type: string, format: date-time}
+                  nextCursor: {type: ['string', 'null']}
+        '400': *id001
+        '401': *id001
+        '403': *id001
+        '404': *id001
+        '501': *id001
+  /community/posts/{postId}/likes:
+    get:
+      operationId: listCommunityPostLikers
+      summary: Who likes the post, newest like first, 20 a page
+      description: Only identities the viewer can see (not blocked either way, not suspended, private or
+        deleted), so there may be fewer than likeCount. 404 when the post is not visible to the viewer.
+        The cursor is "likedAt|identity id".
+      x-capability-status: implemented
+      parameters:
+      - *id002
+      - *id003
+      - name: postId
+        in: path
+        required: true
+        schema: *id004
+      - *id005
+      responses:
+        '200':
+          description: A page of identities with likedAt
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, nextCursor]
+                properties:
+                  items:
+                    type: array
+                    maxItems: 20
+                    items:
+                      allOf:
+                      - $ref: '#/components/schemas/Actor'
+                      - type: object
+                        required: [likedAt]
+                        properties:
+                          likedAt: {type: string, format: date-time}
+                  nextCursor: {type: ['string', 'null']}
+        '400': *id001
+        '401': *id001
+        '403': *id001
+        '404': *id001
+        '501': *id001
+  /community/comments/{commentId}/replies:
+    get:
+      operationId: listCommunityReplies
+      summary: The replies under a root comment, oldest first, 20 a page
+      description: 404 when the comment is a reply, deleted, or not visible to the viewer. The cursor is
+        "createdAt|id" of the last reply shown; the next page starts after it.
+      x-capability-status: implemented
+      parameters:
+      - *id002
+      - *id003
+      - name: commentId
+        in: path
+        required: true
+        schema: *id004
+      - *id005
+      responses:
+        '200':
+          description: A page of replies
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CommentPage'
+        '400': *id001
+        '401': *id001
+        '403': *id001
+        '404': *id001
+        '501': *id001
   /community/comments/{commentId}:
     delete:
       operationId: deleteCommunityComment
@@ -434,6 +591,11 @@ paths:
                   type: array
                   maxItems: 10
                   items: {type: string, format: uuid}
+                replyToCommentId:
+                  type: string
+                  format: uuid
+                  description: The comment of this post it answers (a root comment, or a reply under one).
+                    The new comment hangs under the same root; 404 when that comment is not visible.
   /community/following/{actorIdTarget}:
     put:
       operationId: followCommunityActor
@@ -1203,6 +1365,14 @@ components:
         likedByMe:
           type: boolean
           description: Whether the viewing identity liked it.
+        bookmarkedByMe:
+          type: boolean
+          description: Whether the viewing identity bookmarked it.
+    Bookmark:
+      type: object
+      required: [bookmarked]
+      properties:
+        bookmarked: {type: boolean}
     Like:
       type: object
       required:
@@ -1237,6 +1407,23 @@ components:
           description: The identities named in the comment that the viewer can see.
           items:
             $ref: '#/components/schemas/Actor'
+        parentCommentId:
+          type: ['string', 'null']
+          format: uuid
+          description: The root comment a reply hangs under; null for a root comment.
+        replyToCommentId:
+          type: ['string', 'null']
+          format: uuid
+          description: The comment this one answers; null for a root comment.
+        replyTo:
+          description: The author of the comment answered, when the viewer can see it.
+          oneOf:
+          - $ref: '#/components/schemas/Actor'
+          - type: 'null'
+        replyCount:
+          type: integer
+          minimum: 0
+          description: For a root comment, the replies under it the viewer can see; 0 for a reply.
     Notification:
       type: object
       required:
@@ -1255,8 +1442,10 @@ components:
           - FOLLOW
           - LIKE
           - MENTION
+          - REPLY
           description: LIKE - someone liked your post. MENTION - someone named you in
-            a post (commentId null) or in a comment on postId.
+            a post (commentId null) or in a comment on postId. REPLY - someone answered your
+            comment (commentId is the answer).
         actor:
           $ref: '#/components/schemas/Actor'
         postId:
@@ -1269,6 +1458,10 @@ components:
           - string
           - 'null'
           format: uuid
+        parentCommentId:
+          type: ['string', 'null']
+          format: uuid
+          description: When commentId is a reply, its root comment, to open the thread.
         createdAt: *id011
         readAt:
           type:

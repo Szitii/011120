@@ -184,6 +184,13 @@ export async function handleCommunityRequest(
   if (method === "PUT" && route[0] === "notifications" && route[1] === "read" && route.length === 2) {
     return response(200, await port.readNotifications(actor, readBefore(request)));
   }
+  if (method === "GET" && route[0] === "bookmarks" && route.length === 1) return response(200, await port.bookmarks(actor, ...cursorOf(url)));
+  if (method === "GET" && route[0] === "posts" && route[2] === "likes" && route.length === 3) {
+    return response(200, await port.likers(actor, id(route[1]!), ...cursorOf(url)));
+  }
+  if (method === "GET" && route[0] === "comments" && route[2] === "replies" && route.length === 3) {
+    return response(200, await port.replies(actor, id(route[1]!), ...cursorOf(url)));
+  }
   let resource: CommunityRead["resource"] | undefined;
   let targetId: string | null = null;
   if (method === "GET") {
@@ -201,10 +208,11 @@ export async function handleCommunityRequest(
     return response(200, await port.read({ actor, resource, targetId, mode, filter, beforeAt, beforeId } as CommunityRead));
   }
 
-  // Setting a like twice changes nothing, so it needs no Idempotency-Key.
-  if ((method === "PUT" || method === "DELETE") && route[0] === "posts" && route[2] === "like" && route.length === 3) {
+  // Setting a like or a bookmark twice changes nothing, so neither needs an Idempotency-Key.
+  if ((method === "PUT" || method === "DELETE") && route[0] === "posts" && (route[2] === "like" || route[2] === "bookmark") && route.length === 3) {
     if (request.body !== undefined) invalid();
-    return response(200, await port.like(actor, id(route[1]!), method === "PUT"));
+    const postId = id(route[1]!), on = method === "PUT";
+    return response(200, await (route[2] === "like" ? port.like(actor, postId, on) : port.bookmark(actor, postId, on)));
   }
 
   let action: CommunityCommand["action"] | undefined;
@@ -234,10 +242,11 @@ export async function handleCommunityRequest(
   let visibility: PostVisibility | undefined;
   let mentions: string[] | undefined;
   let media: PostMediaInput[] | undefined;
+  let replyTo: string | undefined;
   if (action === "POST" || action === "COMMENT") {
     if (!isJson(request)) invalid();
     const value = request.body as Record<string, unknown> | undefined;
-    const allowed = action === "POST" ? ["body", "visibility", "mentions", "media"] : ["body", "mentions"];
+    const allowed = action === "POST" ? ["body", "visibility", "mentions", "media"] : ["body", "mentions", "replyToCommentId"];
     if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).some(k => !allowed.includes(k))) invalid();
     if (typeof value!.body !== "string") invalid();
     body = (value!.body as string).trim();
@@ -254,6 +263,7 @@ export async function handleCommunityRequest(
       mentions = [...new Set((named as string[]).map(id))];
     }
     if (value!.media !== undefined) media = postMedia(value!.media);
+    if (value!.replyToCommentId !== undefined) replyTo = id(typeof value!.replyToCommentId === "string" ? value!.replyToCommentId : null);
   } else if (action.startsWith("REPORT_")) {
     if (!isJson(request)) invalid();
     const value = request.body as Record<string, unknown> | undefined;
@@ -266,7 +276,7 @@ export async function handleCommunityRequest(
   } else if (request.body !== undefined) invalid();
   const result = await port.command({
     actor, action, targetId, body, ...(visibility === undefined ? {} : { visibility }), ...(mentions === undefined ? {} : { mentions }),
-    ...(media === undefined ? {} : { media }),
+    ...(media === undefined ? {} : { media }), ...(replyTo === undefined ? {} : { replyTo }),
     keyHash,
     requestHash: sha256(JSON.stringify({ actor, action, targetId, body })),
   });

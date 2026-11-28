@@ -22,6 +22,14 @@ paths:
     $ref: ./community.yaml#/paths/~1community~1posts~1{postId}
   /community/posts/{postId}/like:
     $ref: ./community.yaml#/paths/~1community~1posts~1{postId}~1like
+  /community/posts/{postId}/bookmark:
+    $ref: ./community.yaml#/paths/~1community~1posts~1{postId}~1bookmark
+  /community/bookmarks:
+    $ref: ./community.yaml#/paths/~1community~1bookmarks
+  /community/posts/{postId}/likes:
+    $ref: ./community.yaml#/paths/~1community~1posts~1{postId}~1likes
+  /community/comments/{commentId}/replies:
+    $ref: ./community.yaml#/paths/~1community~1comments~1{commentId}~1replies
   /community/comments/{commentId}:
     $ref: ./community.yaml#/paths/~1community~1comments~1{commentId}
   /community/posts/{postId}/comments:

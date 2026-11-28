@@ -21,6 +21,8 @@ export interface CommunityCommand {
   mentions?: string[];
   /** POST only: the images, already uploaded by the publisher (at most 9). */
   media?: PostMediaInput[];
+  /** COMMENT only: the comment of the same post it answers. */
+  replyTo?: string;
   keyHash: string;
   requestHash: string;
 }
@@ -54,6 +56,14 @@ export interface CommunityPort {
   command(input: CommunityCommand): Promise<unknown>;
   /** Like a post or take the like back; { liked, likeCount }. */
   like(actor: ActorContext, postId: string, liked: boolean): Promise<unknown>;
+  /** Who likes a post, newest like first; a page of identities with likedAt. */
+  likers(actor: ActorContext, postId: string, beforeAt: string | null, beforeId: string | null): Promise<unknown>;
+  /** Bookmark a post or take the bookmark back; { bookmarked }. */
+  bookmark(actor: ActorContext, postId: string, on: boolean): Promise<unknown>;
+  /** The identity's bookmarked posts, newest bookmark first; each post has bookmarkedAt. */
+  bookmarks(actor: ActorContext, beforeAt: string | null, beforeId: string | null): Promise<unknown>;
+  /** The replies under a root comment, oldest first; the cursor pages forward. */
+  replies(actor: ActorContext, commentId: string, afterAt: string | null, afterId: string | null): Promise<unknown>;
   humanProfileSettings(actor: ActorContext): Promise<unknown>;
   saveHumanProfile(actor: ActorContext, settings: HumanProfileSettings): Promise<unknown>;
   agentSettings(actor: ActorContext): Promise<unknown>;
