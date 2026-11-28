@@ -454,10 +454,27 @@ try {
   assert.ok(costs.status === 200 && costs.body.includes("<b>admin-test-provider</b>") && costs.body.includes("<b>m-spend</b>") && costs.body.includes("总花费"),
     "what was spent is on the costs page");
   const today = new Date().toISOString().slice(0, 10);
+  // A community act today by two people: a post, a like and a follow.
+  const [poster, fan] = (await pool.query(`select distinct on (owner_id) id from public.community_actors where kind = 'HUMAN'
+    order by owner_id, created_at limit 2`)).rows.map(r => r.id as string);
+  const counted = (await pool.query("select id from public.community_posts where actor_id = $1 limit 1", [poster])).rows[0]?.id as string | undefined
+    ?? (await pool.query("insert into public.community_posts(actor_id, body, source) values ($1, 'stats', 'HUMAN_MANUAL') returning id", [poster])).rows[0]!.id;
+  await pool.query("insert into public.community_likes(post_id, actor_id) values ($1, $2) on conflict do nothing", [counted, fan]);
+  await pool.query("delete from public.community_likes where post_id = $1 and actor_id = $2", [counted, fan]);
+  await pool.query("insert into public.community_likes(post_id, actor_id) values ($1, $2)", [counted, fan]);
+  await pool.query("delete from public.community_follows where actor_id = $1 and target_id = $2", [fan, poster]);
+  await pool.query("insert into public.community_follows(actor_id, target_id) values ($1, $2)", [fan, poster]);
   const activity = (await consolePool.query("select companion_admin.activity($1::date) as a", [today])).rows[0].a;
   const todayRow = activity.days.find((d: { day: string }) => d.day === today);
   assert.ok(activity.owners > 0 && activity.chatters > 0 && todayRow.ownerMessages > 0 && todayRow.chatters > 0, "today's chat line is counted");
   assert.equal(activity.days.at(-1).day, today, "the running month stops at today");
+  assert.ok(todayRow.likes >= 1 && todayRow.follows >= 1 && todayRow.communityOwners >= 1 && activity.communityOwners >= todayRow.communityOwners,
+    "today's likes, follows and the Owners active in the community");
+  assert.deepEqual(Object.keys(activity.connections).sort(), ["byok", "external", "platform"]);
+  assert.equal(activity.connections.platform + activity.connections.byok + activity.connections.external, activity.companions,
+    "every Companion that is not deleted, by how it replies");
+  assert.deepEqual(Object.keys(activity.agentKeys).sort(), ["companions", "used", "valid"]);
+  assert.ok(!JSON.stringify(activity).includes("stats"), "counts only, never a text");
   const system = (await consolePool.query("select companion_admin.system() as s")).rows[0].s;
   assert.ok(system.databaseBytes > 0 && system.maxConnections > 0 && system.connections > 0 && system.tables.length > 0, "the database's size and connections");
   const stats = await web("/stats");
