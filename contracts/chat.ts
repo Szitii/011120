@@ -322,6 +322,20 @@ export interface Feedback {
  */
 export type AccountStanding = { status: "ACTIVE" } | { status: "SUSPENDED"; since: string; reason: string | null };
 
+/**
+ * POST /v0/chats/{chatId}/reports (with an Idempotency-Key): the Owner reports what was said in
+ * one of their chats, picking the messages that show it. The operators see only those messages.
+ * When they close it, the Owner gets a NOTICE in 意见反馈 with what they decided.
+ */
+export interface ChatReportInput {
+  /** 1 to 20 shown (SENT) messages of this chat, in any order. */
+  messageIds: string[];
+  reason: "SPAM" | "HARASSMENT" | "HARMFUL" | "PRIVACY" | "OTHER";
+  /** At most 1000 characters; may be left out. */
+  details?: string;
+}
+export interface ChatReportResult { id: string; status: "SUBMITTED" | "REVIEWED"; createdAt: string }
+
 export interface FeedbackInput {
   body: string;
   appVersion?: string | null;

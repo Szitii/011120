@@ -1105,3 +1105,22 @@ it("keeps a 客服 to their pages, lets them ask to read a chat, and lets a 主�
   assert.deepEqual(boss.calls.filter(c => c[0] !== "whoami"), [["chat_access_decide", id(201), true, "because"], ["chat_access_decide", id(201), false, "because"],
     ["support_limits_set", 100, 1000, 12, "because"]]);
 });
+
+it("shows chat reports with only the messages the Owner picked, and closes one with words for the Owner", async () => {
+  const chatReport = { id: id(301), createdAt: AT, reason: "HARMFUL", details: NASTY, chatId: CHAT, status: "SUBMITTED" as const, resolution: null,
+    note: null, reviewedBy: null, reviewedAt: null, owner: { id: OWNER, displayName: "Alice", status: "ACTIVE" }, connections: { [COMPANION]: "BYOK" },
+    messages: [{ id: id(302), companionId: null, author: "OWNER", body: "你好", createdAt: AT }, { id: id(303), companionId: COMPANION, author: "Mochi", body: NASTY, createdAt: AT }] };
+  const { send, calls } = await start({ chat_report_page: { pending: 1, items: [chatReport], next: null }, pending: { reports: 4, feedback: 0, chatReports: 1 } });
+  const tab = await send("/reports?kind=chat");
+  assert.deepEqual(calls, [["chat_report_page", "SUBMITTED", null, null, null]]);
+  assert.match(tab.body, /社区举报\(3\)/); assert.match(tab.body, /聊天举报\(1\)/);
+  assert.match(tab.body, /<b>Mochi · 主人自带 Key<\/b>/);
+  assert.ok(!tab.body.includes("<script>alert"));
+  assert.match(tab.body, /结案说明会通过「意见反馈」发给举报人/);
+  calls.length = 0;
+  assert.equal((await send(`/chat-reports/${id(301)}/resolve`, { form: change({ resolution: "HANDLED", back: "/reports?kind=chat" }) })).status, 303);
+  assert.equal((await send(`/chat-reports/${id(301)}/resolve`, { form: change({ resolution: "BANNED" }) })).status, 409);
+  assert.deepEqual(calls, [["chat_report_resolve", id(301), "HANDLED", "because"]]);
+  const one = await (await start({ chat_report_page: { pending: 0, items: [], next: null } })).send(`/reports?kind=chat&id=${id(301)}`);
+  assert.match(one.body, /没有这条举报/);
+});

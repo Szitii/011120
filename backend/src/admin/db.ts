@@ -5,7 +5,7 @@
  */
 import type pg from "pg";
 
-export type AdminFunction = "whoami" | "chat_access_request" | "chat_access_decide" | "chat_access_list" | "support_limits_set" | "reports" | "report_page" | "feedback_page" | "pending" | "report_resolve" | "owners" | "owner_detail" | "owner_suspend" | "twin_suspend"
+export type AdminFunction = "chat_report_page" | "chat_report_resolve" | "whoami" | "chat_access_request" | "chat_access_decide" | "chat_access_list" | "support_limits_set" | "reports" | "report_page" | "feedback_page" | "pending" | "report_resolve" | "owners" | "owner_detail" | "owner_suspend" | "twin_suspend"
   | "content_remove" | "content_restore" | "chats" | "chat_read" | "models" | "model_switch_set" | "chat_quota_set"
   | "spend" | "log" | "features" | "feature_set" | "spend_cap_set" | "wallet_policy_set" | "wallet_adjust"
   | "costs" | "cost_checks" | "fixed_cost_set" | "voice_prices_set" | "activity" | "system" | "prompts" | "prompt_set"

@@ -110,6 +110,8 @@ paths:
     $ref: ./chat.yaml#/paths/~1companions~1{companionId}~1diary-settings
   /chats/{chatId}/read:
     $ref: ./chat.yaml#/paths/~1chats~1{chatId}~1read
+  /chats/{chatId}/reports:
+    $ref: ./chat.yaml#/paths/~1chats~1{chatId}~1reports
   /badges:
     $ref: ./chat.yaml#/paths/~1badges
   /companions/{companionId}/anniversary:

@@ -199,6 +199,8 @@ export interface ChatPort {
   feedback(): Promise<unknown>;
   /** A new feedback thread; the same key returns the first one. */
   sendFeedback(body: string, appVersion: string | null, platform: string | null, keyHash: string): Promise<unknown>;
+  /** Reports 1 to 20 messages of one of the Owner's chats ({ id, status, createdAt }); the same key answers the first. */
+  reportChat(chatId: string, messageIds: readonly string[], reason: string, details: string, keyHash: string): Promise<unknown>;
   /** A follow-up in one of the Owner's threads (opens a closed one again). */
   addFeedback(feedbackId: string, body: string, keyHash: string): Promise<unknown>;
   /** The Owner opened a thread: the team's answers so far are read. */

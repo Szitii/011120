@@ -676,6 +676,21 @@ export async function handleChatRequest(
       }
       throw error;
     }
+  } else if (part === "reports" && path.length === 4 && method === "POST") {
+    // 聊天里的举报: the messages that show it (1 to 20), a reason, and words of the Owner's own (may be empty).
+    const input = body(request, ["messageIds", "reason", "details"]);
+    const picked = Array.isArray(input.messageIds) && input.messageIds.length >= 1 && input.messageIds.length <= 20
+      ? [...new Set(input.messageIds.map(id))] : invalid();
+    const reason = typeof input.reason === "string" && REPORT_REASONS.includes(input.reason) ? input.reason : invalid();
+    const details = input.details === undefined || input.details === "" ? "" : text(input.details, 1000);
+    try {
+      return response(201, await port.reportChat(chat, picked, reason, details, retryKey(request, session.ownerId)));
+    } catch (error) {
+      if (error instanceof PostgresPersistenceError && error.code === "INVALID_STATE" && error.message === "too many chat reports today") {
+        return response(429, { code: "REPORT_LIMIT" });
+      }
+      throw error;
+    }
   } else if (part === "tool-requests" && path.length === 5 && method === "POST") {
     const { decision } = body(request, ["decision"]);
     const requestId = id(path[4]);

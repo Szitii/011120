@@ -26,7 +26,7 @@ import { ledgerSheets } from "./ledger.ts";
 import { workbook } from "./xlsx.ts";
 import { withPending, feedbackPage, type FeedbackQueue, chatGatePage, chatPage, costSettingsPage, costsPage, costsYearPage, errorPage, statsPage, systemPage, type Activity, type SystemInfo, logPage, modelsPage, ownerPage, ownersPage, promptsPage, reportsPage, switchTargets, RESOLUTIONS, FEATURES,
   type CatalogEntry, type ChatList, type Costs, type ChatPage, type LogPage, type Models, type OwnerDetail, type OwnerList, type ReportQueue, type SavedPrompts,
-  type Feature, type CostChecks, type Me, type ChatAccess, accessPage, supervisorOnly, forRole, kitPage, type Kit, type ToolServerRow } from "./pages.ts";
+  type Feature, type CostChecks, type Me, type ChatAccess, type ChatReportQueue, chatReportsPage, accessPage, supervisorOnly, forRole, kitPage, type Kit, type ToolServerRow } from "./pages.ts";
 import { checkUrl } from "../connections/guard.ts";
 import type { Reviewer } from "./reviewer.ts";
 
@@ -65,6 +65,7 @@ const ROUTES = {
   content: new RegExp(`^/content/(post|comment)/(${UUID})/(remove|restore)$`),
   feedback: new RegExp(`^/feedback/(${UUID})/(reply|close|reopen)$`),
   chatRequest: new RegExp(`^/chats/(${UUID})/request$`),
+  chatReport: new RegExp(`^/chat-reports/(${UUID})/resolve$`),
   access: new RegExp(`^/access/(${UUID})/(approve|reject)$`),
   uuid: new RegExp(`^${UUID}$`),
 };
@@ -153,7 +154,13 @@ export function createAdminServer(options: AdminServerOptions): Server {
       const one = ROUTES.uuid.test(query.get("id") ?? "") ? query.get("id")! : null;
       const at = query.get("at"), after = query.get("after");
       const cursor = at !== null && !Number.isNaN(Date.parse(at)) && ROUTES.uuid.test(after ?? "") ? [at, after] : [null, null];
-      return reportsPage(zone, await db.call<ReportQueue>("report_page", state, ...cursor, one), state, done, options.reviewer !== undefined, one);
+      if (query.get("kind") === "chat") {
+        const [chats, counts] = await Promise.all([db.call<ChatReportQueue>("chat_report_page", state, ...cursor, one),
+          db.call<{ reports: number; chatReports?: number }>("pending")]);
+        return chatReportsPage(zone, chats, state, done, counts.reports - (counts.chatReports ?? 0), one);
+      }
+      const [queue, counts] = await Promise.all([db.call<ReportQueue>("report_page", state, ...cursor, one), db.call<{ chatReports?: number }>("pending")]);
+      return reportsPage(zone, queue, state, done, options.reviewer !== undefined, one, counts.chatReports ?? 0);
     }
     if ((m = ROUTES.image.exec(path))) {
       // Opens this one image to the reviewer sign-in for 10 minutes, then fetches it as the reviewer.
@@ -244,7 +251,10 @@ export function createAdminServer(options: AdminServerOptions): Server {
       return chatPage(zone, await db.call<ChatPage>("chat_read", m[1], reason, form.at || null, form.id || null), reason);
     }
     if (form.confirm !== "yes") throw new AdminRefusal("请勾选“确认”再提交。");
-    if ((m = ROUTES.chatRequest.exec(path))) {
+    if ((m = ROUTES.chatReport.exec(path))) {
+      if (form.resolution !== "NONE" && form.resolution !== "HANDLED") throw new AdminRefusal("请选择怎么处理。");
+      await db.call("chat_report_resolve", m[1], form.resolution, reason);
+    } else if ((m = ROUTES.chatRequest.exec(path))) {
       await db.call("chat_access_request", m[1], reason);
     } else if ((m = ROUTES.access.exec(path))) {
       await db.call("chat_access_decide", m[1], m[2] === "approve", reason);
