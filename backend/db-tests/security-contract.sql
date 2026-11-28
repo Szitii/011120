@@ -943,6 +943,22 @@ select public.test_assert(
   'bookmarks, likers and replies are reachable only through their community functions'
 );
 select public.test_assert(
+  not exists(select 1 from (values ('anon'), ('authenticated'), ('companion_api'), ('companion_admin')) r(role)
+    where has_table_privilege(r.role, 'companion_private.report_media', 'SELECT') or has_table_privilege(r.role, 'companion_private.media_review_grants', 'SELECT')
+      or has_table_privilege(r.role, 'companion_private.report_media', 'INSERT') or has_table_privilege(r.role, 'companion_private.media_review_grants', 'INSERT'))
+  and has_function_privilege('companion_admin', 'companion_admin.report_image_open(uuid,integer,uuid)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_admin', 'companion_admin.report_image_set(uuid,integer,boolean,text)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('authenticated', 'companion_admin.report_image_open(uuid,integer,uuid)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('authenticated', 'companion_admin.report_image_set(uuid,integer,boolean,text)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('authenticated', 'public.media_review_can_read(text)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('anon', 'public.media_review_can_read(text)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('authenticated', 'companion_private.report_media_json(uuid)'::regprocedure, 'EXECUTE')
+  and exists(select 1 from pg_policies where schemaname = 'storage' and tablename = 'objects' and policyname = 'media_read'
+    and qual like '%media_review_can_read%')
+  and exists(select 1 from pg_trigger where tgrelid = 'companion_private.community_reports'::regclass and tgname = 'community_reports_media_hold'),
+  'reported images are held, opened and taken down only through the console functions'
+);
+select public.test_assert(
   has_function_privilege('authenticated', 'public.companion_delete(uuid)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('anon', 'public.companion_delete(uuid)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('authenticated', 'companion_private.companion_limit_guard()'::regprocedure, 'EXECUTE')

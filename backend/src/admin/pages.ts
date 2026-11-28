@@ -20,6 +20,8 @@ export interface Report {
   id: string; createdAt: string; reason: string; details: string; targetType: "ACTOR" | "POST" | "COMMENT"; targetId: string;
   evidence: Record<string, unknown>; status: "SUBMITTED" | "REVIEWED"; resolution: string | null; note: string | null;
   reviewedBy: string | null; reviewedAt: string | null; reporter: Actor; target: Actor; live: boolean | null; others: number;
+  /** A reported post's images, held 90 days from the report (migration 0091); GONE: no longer on the post. */
+  media?: { position: number; path: string; status: "VISIBLE" | "REMOVED" | "GONE"; heldUntil: string }[];
 }
 export interface ReportQueue { pending: number; items: Report[] }
 export interface OwnerRow {
@@ -131,6 +133,7 @@ const ACTIONS: Readonly<Record<string, string>> = {
   FEEDBACK_REPLY: "回复反馈", FEEDBACK_CLOSE: "关闭反馈", FEEDBACK_REOPEN: "重新打开反馈",
   TEMPLATE_SET: "保存人设模板", TEMPLATE_DELETE: "删除人设模板", SKILL_SET: "保存技能", SKILL_DELETE: "删除技能",
   TOOL_SERVER_SET: "保存工具服务器", MODEL_KEY_SET: "设置模型 Key", MODEL_KEY_CLEAR: "删除后台设置的模型 Key", MODEL_KEY_BOX: "API 服务器登记加密公钥",
+  REMOVE_IMAGE: "下架图片", RESTORE_IMAGE: "恢复图片",
   SHARED_SKILL_APPROVE: "通过投稿技能", SHARED_SKILL_REJECT: "退回投稿技能", SHARED_SKILL_REMOVE: "下架投稿技能", SHARED_SKILL_KEEP: "保留被举报的技能",
 };
 const MESSAGE_STATUS: Readonly<Record<string, string>> = {
@@ -274,6 +277,7 @@ form.reply label{color:var(--sub);font-size:14px}form.reply button{background:va
 details.fb>summary .peek{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--sub)}details.fb>summary .muted{font-size:13px;white-space:nowrap}
 details.fb>:not(summary){margin-left:16px;margin-right:16px}details.fb[open]{padding-bottom:14px}details.fb[open]>summary{border-bottom:1px solid var(--line);margin-bottom:12px}
 .report-head b{font-size:17px}
+.images{display:flex;flex-wrap:wrap;gap:10px;margin:6px 0}.images figure{margin:0;width:180px}.images img{width:180px;height:180px;object-fit:cover;border-radius:8px;display:block}
 .empty{text-align:center;padding:48px 16px;color:var(--sub);background:var(--card);border-radius:18px;box-shadow:var(--shadow)}
 @media (max-width:860px){h1{font-size:26px}.cards{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.cards.hero{grid-template-columns:1fr}
 .card{padding:14px 16px}.big{font-size:24px}.hero .big{font-size:36px}section.panel{padding:18px 16px}.msg{max-width:90%}
@@ -366,7 +370,19 @@ function logTable(zone: string, log: LogPage): Safe {
 
 // ---------- pages ----------
 
-function reportCard(zone: string, r: Report, back: string): Safe {
+/** A reported post's images: each shown (when the reviewer sign-in is set up) with a button to take it down or put it back. */
+function reportImages(zone: string, r: Report, back: string, images: boolean): Safe | "" {
+  const media = r.media ?? [];
+  if (media.length === 0) return "";
+  return html`<div class="muted">帖子里的图片(保留到 ${time(zone, media[0]!.heldUntil)}${images ? "" : ";看图要先设置审核账号,见管理台说明"}):</div>
+<div class="images">${media.map(m => html`<figure>
+${images && m.status !== "GONE" ? html`<a href="/reports/${r.id}/images/${String(m.position)}" target="_blank"><img src="/reports/${r.id}/images/${String(m.position)}" alt="第 ${String(m.position)} 张" loading="lazy"></a>` : ""}
+<figcaption>第 ${String(m.position)} 张 ${m.status === "VISIBLE" ? "" : html`<span class="tag bad">${m.status === "REMOVED" ? "已下架" : "已不在帖子上"}</span>`}
+${m.status === "VISIBLE" ? act(`/reports/${r.id}/images/${String(m.position)}/remove`, "下架这张", back, "", true)
+    : m.status === "REMOVED" ? act(`/reports/${r.id}/images/${String(m.position)}/restore`, "恢复这张", back) : ""}</figcaption></figure>`)}</div>`;
+}
+
+function reportCard(zone: string, r: Report, back: string, images = false): Safe {
   const options = ["NONE", ...(r.targetType === "ACTOR" ? [] : ["REMOVED"]), ...(r.target.kind === "AI" ? ["TWIN_SUSPENDED"] : []), "OWNER_SUSPENDED"];
   const who = (a: Actor) => html`${ownerLink(a.ownerId, a.displayName)} <span class="muted">${a.kind === "AI" ? "家机" : "真人"}</span>`;
   return html`<div class="card">
@@ -377,6 +393,7 @@ ${r.others > 0 ? html`<span class="tag bad">同一对象还有 ${r.others} 条�
 ${r.details === "" ? "" : html`<div>举报说明:${r.details}</div>`}
 <div class="muted">举报时的内容快照${r.live === null ? "" : r.live ? "(现在还能看到)" : "(现在已经看不到)"}:</div>
 <blockquote>${typeof r.evidence.body === "string" ? r.evidence.body : JSON.stringify(r.evidence, null, 1)}</blockquote>
+${reportImages(zone, r, back, images)}
 ${r.status === "SUBMITTED"
     ? act(`/reports/${r.id}/resolve`, "结案", back, html`<select name="resolution" required><option value="">怎么处理…</option>${
       options.map(o => html`<option value="${o}">${word(RESOLUTIONS, o)}</option>`)}</select>`)
@@ -384,11 +401,11 @@ ${r.status === "SUBMITTED"
 </div>`;
 }
 
-export function reportsPage(zone: string, queue: ReportQueue, state: "SUBMITTED" | "REVIEWED", done: boolean): string {
+export function reportsPage(zone: string, queue: ReportQueue, state: "SUBMITTED" | "REVIEWED", done: boolean, images = false): string {
   const back = `/reports?status=${state}`;
   return page("举报", "/reports", html`
 ${queue.items.length === 0 ? html`<p class="empty">${state === "SUBMITTED" ? "没有待处理的举报。" : "还没有处理过的举报。"}</p>` : ""}
-${queue.items.map(r => reportCard(zone, r, back))}
+${queue.items.map(r => reportCard(zone, r, back, images))}
 ${queue.items.length === 100 ? html`<p class="muted">只显示前 100 条。</p>` : ""}`, done, html`<div class="tools">
 <span class="seg"><a class="btn ${state === "SUBMITTED" ? "on" : ""}" href="/reports?status=SUBMITTED">待处理(${queue.pending})</a>
 <a class="btn ${state === "REVIEWED" ? "on" : ""}" href="/reports?status=REVIEWED">已处理</a></span></div>`);

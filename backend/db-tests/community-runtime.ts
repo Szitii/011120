@@ -617,6 +617,54 @@ try {
   assert.equal((await call<CommunityDetail>(0,humanA,`posts/${thread.id}`)).data.post.commentsCount,5);
   passed("replies: one level under a root, notices told once, only to a visible comment of the same post, hidden with the root");
 
+  // ---- a reportCall post's images (#137) ----
+  const [shot1, shot2] = [file(hb.id), file(hb.id, "png")];
+  await upload(B.subject, shot1); await upload(B.subject, shot2);
+  // Earlier groups used up the hour's 30 posts; move them out of the hour.
+  await pool.query("update public.community_posts set created_at=created_at-interval '2 hours' where actor_id=any($1)",[[ha.id,hb.id]]);
+  const heldPublish = await publish(1,humanB,{ body:"有图的帖子", media:[{ path:shot1 },{ path:shot2 }] });
+  assert.equal(heldPublish.status,201,JSON.stringify(heldPublish.data));
+  const heldPost = heldPublish.data;
+  const reportCall = await call<{ id: string }>(0,humanA,`reports/posts/${heldPost.id}`,"POST",{ reason:"HARMFUL", details:"" });
+  assert.equal(reportCall.status,200,JSON.stringify(reportCall.data));
+  const reportId = (await pool.query("select id from companion_private.community_reports where target_id=$1",[heldPost.id])).rows[0]!.id as string;
+  const held = (await pool.query("select position, object_name, held_until > now() + interval '89 days' as long from companion_private.report_media where report_id=$1 order by position",[reportId])).rows;
+  assert.deepEqual(held,[{ position:1, object_name:shot1, long:true },{ position:2, object_name:shot2, long:true }],"the report holds the post's images for 90 days");
+  const reportQueue = (await pool.query("select companion_admin.reports() as r")).rows[0]!.r as { items: { id: string; media: { position: number; status: string }[] }[] };
+  assert.deepEqual(reportQueue.items.find(r=>r.id===reportId)!.media.map(m=>[m.position,m.status]),[[1,"VISIBLE"],[2,"VISIBLE"]]);
+  // Looking: only through a sign-in that is no Owner's, one image of the report, for a short while.
+  const reviewer = randomUUID();
+  await pool.query("insert into auth.users(id, email) values ($1, $2)",[reviewer,`reviewer-${reviewer}@example.test`]);
+  const open = (position: number, viewer = reviewer) => pool.query("select companion_admin.report_image_open($1,$2,$3) as r",[reportId,position,viewer]);
+  await assert.rejects(open(1,B.subject),(e: { code?: string }) => e.code==="22023","an app account cannot be the reviewer");
+  await assert.rejects(open(1,randomUUID()),(e: { code?: string }) => e.code==="22023");
+  await assert.rejects(open(3),(e: { code?: string }) => e.code==="P0001");
+  assert.equal(await canRead(reviewer,shot1),false,"nothing before it is opened");
+  assert.deepEqual((await open(1)).rows[0]!.r,{ path:shot1 });
+  assert.deepEqual([await canRead(reviewer,shot1),await canRead(reviewer,shot2)],[true,false],"only the image opened");
+  assert.equal((await pool.query("select granted_by from companion_private.media_review_grants where viewer=$1",[reviewer])).rows[0]!.granted_by,
+    (await pool.query("select session_user as u")).rows[0]!.u,"who opened it is kept");
+  await pool.query("update companion_private.media_review_grants set expires_at=now()-interval '1 second' where viewer=$1",[reviewer]);
+  assert.equal(await canRead(reviewer,shot1),false,"10 minutes, then closed again");
+  // Taking one image down leaves the rest of the post.
+  const set = (position: number, visible: boolean) => pool.query("select companion_admin.report_image_set($1,$2,$3,'不合适') as r",[reportId,position,visible]);
+  assert.deepEqual((await set(1,false)).rows[0]!.r,{ status:"REMOVED" });
+  await assert.rejects(set(1,false),(e: { code?: string }) => e.code==="55000");
+  const seenNow = (await call<CommunityDetail>(0,humanA,`posts/${heldPost.id}`)).data.post;
+  assert.deepEqual([seenNow.body,seenNow.media!.map(m=>m.path)],["有图的帖子",[shot2]]);
+  assert.deepEqual([await canRead(A.subject,shot1),await canRead(A.subject,shot2),await canRead(B.subject,shot1)],[false,true,true],"hidden from others, not from its author");
+  assert.equal((await pool.query("select count(*)::int n from companion_private.admin_log where action='REMOVE_IMAGE' and target_id=$1 and reason='不合适'",[shot1])).rows[0]!.n,1);
+  assert.deepEqual((await set(1,true)).rows[0]!.r,{ status:"VISIBLE" });
+  assert.equal((await call<CommunityDetail>(0,humanA,`posts/${heldPost.id}`)).data.post.media!.length,2);
+  // Evidence: once the author deletes the post, the files stay while the report holds them.
+  assert.equal((await call(1,humanB,`posts/${heldPost.id}`,"DELETE")).status,200);
+  assert.equal(await remove(B.subject,shot2),0,"held: the author cannot delete the file yet");
+  assert.deepEqual((await open(2)).rows[0]!.r,{ path:shot2 },"the operators can still look");
+  await pool.query("update companion_private.report_media set held_until=now()-interval '1 second' where report_id=$1",[reportId]);
+  assert.equal(await remove(B.subject,shot2),1,"after 90 days the author may");
+  await assert.rejects(open(1),(e: { code?: string }) => e.code==="P0001","and the operators no longer can");
+  passed("reported images: held 90 days, opened one at a time to the reviewer sign-in, taken down one by one");
+
   await pool.query("delete from companion_private.agent_settings"); // later suites start from the defaults
   passed("AI text tools publish, read, comment and see notifications under the same rules, blocks included");
   console.log(`Community PostgreSQL/HTTP integration passed: ${groups} scenario groups.`);
