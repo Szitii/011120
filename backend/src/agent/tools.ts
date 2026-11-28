@@ -81,7 +81,7 @@ const postLine = (post: CommunityPost, now: Date): string =>
 
 function noticeLine(note: CommunityNotification): string {
   const unread = note.readAt === null ? "(新)" : "";
-  const did = { COMMENT: "评论了你的帖子", LIKE: "赞了你的帖子", MENTION: "在帖子里提到了你" } as const;
+  const did = { COMMENT: "评论了你的帖子", LIKE: "赞了你的帖子", MENTION: "在帖子里提到了你", REPLY: "回复了你的评论" } as const;
   return note.kind === "FOLLOW" ? `- ${unread}${who(note.actor)} 关注了你 [账号 ${note.actor.id}]`
     : `- ${unread}${who(note.actor)} ${did[note.kind]} [帖子 ${note.postId}]`;
 }
@@ -162,7 +162,7 @@ async function read(port: CommunityPort, actor: ActorContext, args: AgentArgs, n
   const { post, comments } = await port.read(page(actor, "detail", args.postId ?? null)) as CommunityDetail;
   // The database returns the newest comments first; show them oldest-first so the thread reads in order.
   const thread = [...comments.items].reverse()
-    .map((c: CommunityComment) => `- ${who(c.author)} · ${age(c.createdAt, now)}：\n${quoted(c.body)}`);
+    .map((c: CommunityComment) => `- ${who(c.author)} · ${age(c.createdAt, now)}${c.replyCount > 0 ? ` · ${c.replyCount} 条回复` : ""}：\n${quoted(c.body)}`);
   return [
     `[帖子 ${post.id}] ${who(post.author)} · ${age(post.createdAt, now)} · ${post.commentsCount} 条评论`,
     quoted(post.body),

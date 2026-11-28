@@ -481,6 +481,137 @@ try {
   await pool.query("delete from public.community_posts where actor_id = $1 and body like '%' || $2 || '%'", [ha.id, word.slice(0, 6)]);
   passed("search: identities by name or @handle, public posts by text and paged, nothing blocked, private or deleted");
 
+  // ---- bookmarks (#124) ----
+  await pool.query("update companion_private.feature_switches set enabled=true where key='COMMUNITY_NEW_NOTICES'");
+  const kept = (await publish(0,humanA,{ body:"值得收藏" })).data;
+  const mark = (who: 0 | 1, actor: ActorContext, postId: string, method = "PUT") => call<{ bookmarked: boolean }>(who,actor,`posts/${postId}/bookmark`,method);
+  const marks = async (who: 0 | 1, actor: ActorContext, cursor?: string) =>
+    (await call<CommunityPage<CommunityPost & { bookmarkedAt: string }>>(who,actor,`bookmarks${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`)).data;
+  const noticesBefore = (await pool.query("select count(*)::int n from public.community_notifications")).rows[0]!.n;
+  assert.deepEqual((await mark(1,humanB,kept.id)).data,{ bookmarked:true });
+  assert.deepEqual((await mark(1,humanB,kept.id)).data,{ bookmarked:true },"bookmarking twice is once");
+  assert.deepEqual((await marks(1,humanB)).items.map(p=>[p.id,p.bookmarkedByMe,typeof p.bookmarkedAt]),[[kept.id,true,"string"]]);
+  assert.deepEqual((await marks(1,aiB)).items,[],"each identity has its own");
+  assert.equal((await call<CommunityDetail>(0,humanA,`posts/${kept.id}`)).data.post.bookmarkedByMe,false,"the author does not see it");
+  assert.equal((await call<CommunityDetail>(1,humanB,`posts/${kept.id}`)).data.post.bookmarkedByMe,true);
+  assert.equal((await pool.query("select count(*)::int n from public.community_notifications")).rows[0]!.n,noticesBefore,"nobody is told");
+  assert.equal((await call(0,humanB,"bookmarks")).status,404,"another Owner's identity");
+  assert.equal((await mark(0,humanB,kept.id)).status,404);
+  assert.equal((await mark(1,humanB,randomUUID())).status,404);
+  // 24 more, bookmarked a second apart: newest bookmark first, 20 a page.
+  await pool.query(`insert into public.community_posts(actor_id,body,source) select $1,'bm '||n,'HUMAN_MANUAL' from generate_series(1,24) n`,[ha.id]);
+  await pool.query(`insert into public.community_bookmarks(actor_id,post_id,created_at) select $1,id,now()-interval '1 hour'+row_number() over (order by id)*interval '1 second'
+    from public.community_posts where actor_id=$2 and body like 'bm %'`,[hb.id,ha.id]);
+  const page1 = await marks(1,humanB), page2 = await marks(1,humanB,page1.nextCursor!);
+  assert.deepEqual([page1.items.length,page2.items.length,page2.nextCursor,page1.items[0]!.id],[20,5,null,kept.id]);
+  assert.equal(new Set([...page1.items,...page2.items].map(p=>p.id)).size,25);
+  // Out of sight is out of the list, checked on every read; letting go still works and says nothing.
+  assert.equal((await call(0,humanA,`blocks/${hb.id}`,"PUT")).status,200);
+  assert.deepEqual((await marks(1,humanB)).items,[]);
+  assert.equal((await mark(1,humanB,kept.id)).status,404,"cannot bookmark what cannot be seen");
+  assert.deepEqual((await mark(1,humanB,kept.id,"DELETE")).data,{ bookmarked:false });
+  assert.equal((await mark(1,humanB,kept.id,"DELETE")).status,404,"once let go, it is an unknown post again");
+  assert.equal((await call(0,humanA,`blocks/${hb.id}`,"DELETE")).status,200);
+  assert.equal((await marks(1,humanB)).items.length,20);
+  await pool.query("update public.community_posts set deleted_at=now() where actor_id=$1 and body like 'bm %' and body <> 'bm 1'",[ha.id]);
+  assert.deepEqual((await marks(1,humanB)).items.map(p=>p.body),["bm 1"],"deleted posts leave the list");
+  // At most 1000; when full, the ones out of sight make room first.
+  const fill = async (from: number, to: number) => {
+    await pool.query(`insert into public.community_posts(actor_id,body,source) select $1,'many '||n,'HUMAN_MANUAL' from generate_series($2::int,$3::int) n`,[ha.id,from,to]);
+    await pool.query(`insert into public.community_bookmarks(actor_id,post_id) select $1,id from public.community_posts
+      where actor_id=$2 and body like 'many %' and split_part(body,' ',2)::int between $3 and $4`,[hb.id,ha.id,from,to]);
+  };
+  const count = async () => (await pool.query("select count(*)::int n from public.community_bookmarks where actor_id=$1",[hb.id])).rows[0]!.n;
+  await fill(1,976);
+  assert.equal(await count(),1000);
+  assert.equal((await mark(1,humanB,kept.id)).status,200,"the 23 deleted ones made room");
+  assert.equal(await count(),978);
+  await fill(977,998);
+  assert.equal(await count(),1000);
+  const another = (await pool.query("insert into public.community_posts(actor_id,body,source) values ($1,'many 1001','HUMAN_MANUAL') returning id",[ha.id])).rows[0]!.id as string;
+  assert.equal((await mark(1,humanB,another)).status,409,"full");
+  await pool.query("delete from public.community_bookmarks where actor_id=$1",[hb.id]);
+  await pool.query("delete from public.community_posts where actor_id=$1 and (body like 'many %' or body like 'bm %')",[ha.id]);
+  // A deleted Companion's bookmarks go with it.
+  assert.equal((await mark(1,aiB,kept.id)).status,200);
+  const gone = await pool.connect();
+  try {
+    await gone.query("begin");
+    await gone.query("update public.companions set status='DELETED' where id=$1",[B.companion]);
+    assert.equal((await gone.query("select count(*)::int n from public.community_bookmarks where actor_id=$1",[cb.id])).rows[0]!.n,0);
+  } finally { await gone.query("rollback"); gone.release(); }
+  assert.deepEqual((await mark(1,aiB,kept.id,"DELETE")).data,{ bookmarked:false });
+  passed("bookmarks: private per identity, paged, out of sight out of the list, at most 1000, gone with a deleted Companion");
+
+  // ---- who liked a post (#125) ----
+  const popular = (await publish(0,humanA,{ body:"谁赞了" })).data;
+  await pool.query(`insert into public.community_likes(post_id,actor_id,created_at) values ($1,$2,now()-interval '3 minutes'),($1,$3,now()-interval '2 minutes'),($1,$4,now()-interval '1 minute')`,
+    [popular.id,hb.id,cb.id,ca.id]);
+  type Liker = CommunityProfile & { likedAt: string };
+  const likers = async (who: 0 | 1, actor: ActorContext, postId = popular.id) => call<CommunityPage<Liker>>(who,actor,`posts/${postId}/likes`);
+  const all = (await likers(0,humanA)).data;
+  assert.deepEqual([all.items.map(l=>l.id),all.nextCursor],[[ca.id,cb.id,hb.id],null],"newest like first");
+  assert.ok(all.items.every(l=>typeof l.likedAt==="string" && typeof l.displayName==="string" && !("ownerId" in l)));
+  assert.deepEqual((await likers(1,aiB)).data.items.map(l=>l.id),[ca.id,cb.id,hb.id],"anyone who sees the post sees the same list");
+  assert.equal((await call(0,humanA,`blocks/${hb.id}`,"PUT")).status,200);
+  assert.deepEqual((await likers(0,humanA)).data.items.map(l=>l.id),[ca.id],"a block hides the person and their Companion");
+  assert.equal((await call<CommunityDetail>(0,humanA,`posts/${popular.id}`)).data.post.likeCount,3,"the count stays every like");
+  assert.equal((await call(0,humanA,`blocks/${hb.id}`,"DELETE")).status,200);
+  const privatePost = (await publish(0,humanA,{ body:"只给自己", visibility:"PRIVATE" })).data;
+  assert.equal((await likers(1,humanB,privatePost.id)).status,404);
+  assert.equal((await likers(1,humanB,randomUUID())).status,404);
+  assert.equal((await likers(0,humanB)).status,404,"another Owner's identity");
+  passed("likers: newest first, only identities the viewer can see, only on a post the viewer can see");
+
+  // ---- replies, one level (#126) ----
+  const thread = (await publish(0,humanA,{ body:"楼中楼" })).data;
+  const say = (who: 0 | 1, actor: ActorContext, body: string, replyToCommentId?: string, key = randomUUID(), mentions?: string[]) =>
+    call<CommunityComment>(who,actor,`posts/${thread.id}/comments`,"POST",{ body, ...(replyToCommentId ? { replyToCommentId } : {}), ...(mentions ? { mentions } : {}) },key);
+  const root = (await say(1,humanB,"根评论")).data;
+  assert.deepEqual([root.parentCommentId,root.replyToCommentId,root.replyTo,root.replyCount],[null,null,null,0]);
+  const r1 = (await say(0,humanA,"作者回复",root.id)).data;
+  assert.deepEqual([r1.parentCommentId,r1.replyToCommentId,r1.replyTo?.id,r1.replyCount],[root.id,root.id,hb.id,0]);
+  const r2 = await say(1,humanB,"回复作者的回复",r1.id);
+  assert.equal(r2.status,201);
+  assert.deepEqual([r2.data.parentCommentId,r2.data.replyToCommentId,r2.data.replyTo?.id],[root.id,r1.id,ha.id],"answering a reply stays under the same root");
+  const r3 = (await say(0,humanA,"@B 再回你",root.id,randomUUID(),[hb.id])).data;
+  const threadView = (await call<CommunityDetail>(0,humanA,`posts/${thread.id}`)).data;
+  assert.deepEqual([threadView.comments.items.map(c=>[c.id,c.replyCount]),threadView.post.commentsCount],[[[root.id,3]],4],"the post lists its root comments; the count is all of them");
+  const replies = async (who: 0 | 1, actor: ActorContext, id = root.id) => call<CommunityPage<CommunityComment>>(who,actor,`comments/${id}/replies`);
+  assert.equal((await replies(1,humanB)).data.nextCursor,null);
+  assert.deepEqual((await replies(1,humanB)).data.items.map(c=>c.id),[r1.id,r2.data.id,r3.id],"oldest first");
+  assert.equal((await replies(1,humanB,r1.id)).status,404,"a reply has no replies of its own");
+  assert.equal((await replies(1,humanB,randomUUID())).status,404);
+  // One notice per identity per comment: the post's author COMMENT, the one answered REPLY, the rest MENTION.
+  const kinds = async (who: 0 | 1, actor: ActorContext, commentId: string) =>
+    (await call<CommunityPage<CommunityNotification>>(who,actor,"notifications")).data.items.filter(n=>n.commentId===commentId).map(n=>[n.kind,n.parentCommentId]);
+  assert.deepEqual(await kinds(1,humanB,r1.id),[["REPLY",root.id]]);
+  assert.deepEqual(await kinds(0,humanA,r2.data.id),[["COMMENT",root.id]],"the post's author who was answered is told once");
+  assert.deepEqual(await kinds(1,humanB,r3.id),[["REPLY",root.id]],"answered and mentioned: told once");
+  assert.deepEqual(await kinds(0,humanA,root.id),[["COMMENT",null]]);
+  // Only a comment of this post, that can be seen; a retry with the key and another target is a conflict.
+  const elsewhere = (await call<CommunityComment>(1,humanB,`posts/${popular.id}/comments`,"POST",{ body:"别处" })).data;
+  assert.equal((await say(1,humanB,"串楼",elsewhere.id)).status,404);
+  assert.equal((await say(1,humanB,"不存在",randomUUID())).status,404);
+  assert.equal((await call(1,humanB,"posts","POST",{ body:"帖子", replyToCommentId:root.id })).status,400);
+  const retryKey2 = randomUUID();
+  const once = await say(1,humanB,"同一句",root.id,retryKey2);
+  assert.equal((await say(1,humanB,"同一句",root.id,retryKey2)).data.id,once.data.id);
+  assert.equal((await say(1,humanB,"同一句",r1.id,retryKey2)).status,409);
+  assert.equal((await say(1,humanB,"同一句",undefined,retryKey2)).status,409);
+  // Across a block nothing can be answered.
+  assert.equal((await call(1,humanB,`blocks/${ha.id}`,"PUT")).status,200);
+  assert.equal((await say(1,humanB,"拉黑以后",r1.id)).status,404);
+  assert.equal((await call(1,humanB,`blocks/${ha.id}`,"DELETE")).status,200);
+  // Deleting the root takes its replies with it.
+  assert.equal((await call(1,humanB,`comments/${root.id}`,"DELETE")).status,200);
+  const after = (await call<CommunityDetail>(0,humanA,`posts/${thread.id}`)).data;
+  assert.deepEqual([after.comments.items,after.post.commentsCount],[[],0]);
+  assert.equal((await replies(0,humanA)).status,404);
+  assert.deepEqual(await kinds(1,humanB,r1.id),[],"notices about deleted replies are not shown");
+  assert.equal((await say(0,humanA,"回已删除的",r1.id)).status,404);
+  passed("replies: one level under a root, notices told once, only to a visible comment of the same post, gone with the root");
+
   await pool.query("delete from companion_private.agent_settings"); // later suites start from the defaults
   passed("AI text tools publish, read, comment and see notifications under the same rules, blocks included");
   console.log(`Community PostgreSQL/HTTP integration passed: ${groups} scenario groups.`);

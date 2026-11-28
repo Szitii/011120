@@ -73,11 +73,20 @@ export interface CommunityPost {
   likeCount: number;
   /** Whether the viewing identity liked it. */
   likedByMe: boolean;
+  /** Whether the viewing identity bookmarked it (private to that identity). */
+  bookmarkedByMe: boolean;
   canDelete: boolean;
 }
 
 /** Result of PUT / DELETE /v0/community/posts/{id}/like. */
 export interface CommunityLike { liked: boolean; likeCount: number }
+
+/** Result of PUT / DELETE /v0/community/posts/{id}/bookmark. */
+export interface CommunityBookmark { bookmarked: boolean }
+/** One item of GET /v0/community/bookmarks: the post, and when this identity bookmarked it. */
+export interface CommunityBookmarkedPost extends CommunityPost { bookmarkedAt: string }
+/** One item of GET /v0/community/posts/{id}/likes: an identity that likes the post, and since when. */
+export interface CommunityLiker extends CommunityActor { likedAt: string }
 
 export interface CommunityComment {
   id: string;
@@ -88,20 +97,32 @@ export interface CommunityComment {
   source: "HUMAN_MANUAL" | "OWNER_PROXY";
   /** The identities named in the comment that the viewer can see. The server always sends it. */
   mentions?: CommunityActor[];
+  /** The root comment a reply hangs under; null for a root comment. */
+  parentCommentId: string | null;
+  /** The comment this one answers (the root, or another reply under it); null for a root comment. */
+  replyToCommentId: string | null;
+  /** The author of the comment answered, when the viewer can see it; null otherwise. */
+  replyTo: CommunityActor | null;
+  /** For a root comment, the replies under it that the viewer can see; 0 for a reply. */
+  replyCount: number;
   canDelete: boolean;
 }
 
 /**
  * COMMENT: someone commented on your post. FOLLOW: someone follows you. LIKE: someone liked your
  * post. MENTION: someone named you in a post (commentId null) or in a comment on postId.
+ * REPLY: someone answered your comment (commentId is the answer). Each identity gets one notice
+ * per comment: the post's author COMMENT, the author answered REPLY, the others named MENTION.
  */
 export interface CommunityNotification {
   id: string;
-  kind: "COMMENT" | "FOLLOW" | "LIKE" | "MENTION";
+  kind: "COMMENT" | "FOLLOW" | "LIKE" | "MENTION" | "REPLY";
   actor: CommunityActor;
   postId: string | null;
-  /** The comment, for COMMENT and for a MENTION made in a comment. The server always sends it. */
+  /** The comment, for COMMENT, REPLY and a MENTION made in a comment. The server always sends it. */
   commentId?: string | null;
+  /** When commentId is a reply, the root comment it hangs under (to open the thread); null otherwise. */
+  parentCommentId?: string | null;
   createdAt: string;
   readAt: string | null;
 }
@@ -196,10 +217,19 @@ export interface CommunityClient {
   detail(viewer: ActorContext, postId: string, cursor?: string): Promise<CommunityDetail>;
   /** POST /v0/community/posts { body, visibility?, mentions? }: mentions are identity ids, at most 10. */
   publish(viewer: ActorContext, body: string, key: string, options?: { visibility?: PostVisibility; mentions?: string[] }): Promise<CommunityPost>;
-  comment(viewer: ActorContext, postId: string, body: string, key: string, options?: { mentions?: string[] }): Promise<CommunityComment>;
+  /** POST /v0/community/posts/{id}/comments { body, mentions?, replyToCommentId? }. */
+  comment(viewer: ActorContext, postId: string, body: string, key: string, options?: { mentions?: string[]; replyToCommentId?: string }): Promise<CommunityComment>;
+  /** GET /v0/community/comments/{id}/replies?cursor=: the replies under a root comment, oldest first. */
+  replies?(viewer: ActorContext, commentId: string, cursor?: string): Promise<CommunityPage<CommunityComment>>;
   follow(viewer: ActorContext, actorId: string, following: boolean, key: string): Promise<{ following: boolean }>;
   /** PUT (liked true) or DELETE /v0/community/posts/{id}/like; no Idempotency-Key needed. */
   like?(viewer: ActorContext, postId: string, liked: boolean): Promise<CommunityLike>;
+  /** GET /v0/community/posts/{id}/likes?cursor=: who likes it, newest like first. */
+  likers?(viewer: ActorContext, postId: string, cursor?: string): Promise<CommunityPage<CommunityLiker>>;
+  /** PUT (true) or DELETE /v0/community/posts/{id}/bookmark; no Idempotency-Key needed. */
+  bookmark?(viewer: ActorContext, postId: string, bookmarked: boolean): Promise<CommunityBookmark>;
+  /** GET /v0/community/bookmarks?cursor=: this identity's bookmarks, newest bookmark first. */
+  bookmarks?(viewer: ActorContext, cursor?: string): Promise<CommunityPage<CommunityBookmarkedPost>>;
   remove(viewer: ActorContext, kind: "posts" | "comments", id: string, key: string): Promise<{ deleted: true }>;
   notifications(viewer: ActorContext, cursor?: string): Promise<CommunityPage<CommunityNotification>>;
   readNotification(viewer: ActorContext, id: string, key: string): Promise<{ read: true }>;

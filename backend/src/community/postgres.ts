@@ -33,9 +33,9 @@ export class PostgresCommunityAdapter implements CommunityPort {
   command(input: CommunityCommand): Promise<unknown> {
     // Posts and comments go through the wrapper that also sets the visibility and the mentions.
     if (input.action === "POST" || input.action === "COMMENT") {
-      return this.#query("select public.community_publish($1,$2,$3,$4,$5,$6::uuid[],$7,$8,$9::jsonb) as payload", [
+      return this.#query("select public.community_publish($1,$2,$3,$4,$5,$6::uuid[],$7,$8,$9::jsonb,$10) as payload", [
         input.actor.kind, input.actor.id, input.targetId, input.body, input.visibility ?? null, input.mentions ?? [],
-        input.keyHash, input.requestHash, input.media === undefined ? null : JSON.stringify(input.media),
+        input.keyHash, input.requestHash, input.media === undefined ? null : JSON.stringify(input.media), input.replyTo ?? null,
       ]);
     }
     return this.#query("select public.community_command($1,$2,$3,$4,$5,$6,$7) as payload", [
@@ -46,6 +46,22 @@ export class PostgresCommunityAdapter implements CommunityPort {
 
   like(actor: ActorContext, postId: string, liked: boolean): Promise<unknown> {
     return this.#query("select public.community_like($1,$2,$3,$4) as payload", [actor.kind, actor.id, postId, liked]);
+  }
+
+  likers(actor: ActorContext, postId: string, beforeAt: string | null, beforeId: string | null): Promise<unknown> {
+    return this.#query("select public.community_likers($1,$2,$3,$4,$5) as payload", [actor.kind, actor.id, postId, beforeAt, beforeId]);
+  }
+
+  bookmark(actor: ActorContext, postId: string, on: boolean): Promise<unknown> {
+    return this.#query("select public.community_bookmark($1,$2,$3,$4) as payload", [actor.kind, actor.id, postId, on]);
+  }
+
+  bookmarks(actor: ActorContext, beforeAt: string | null, beforeId: string | null): Promise<unknown> {
+    return this.#query("select public.community_bookmarks($1,$2,$3,$4) as payload", [actor.kind, actor.id, beforeAt, beforeId]);
+  }
+
+  replies(actor: ActorContext, commentId: string, afterAt: string | null, afterId: string | null): Promise<unknown> {
+    return this.#query("select public.community_replies($1,$2,$3,$4,$5) as payload", [actor.kind, actor.id, commentId, afterAt, afterId]);
   }
 
   humanProfileSettings(actor: ActorContext): Promise<unknown> {

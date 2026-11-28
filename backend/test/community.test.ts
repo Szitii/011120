@@ -11,11 +11,15 @@ const ownerId = "00000000-0000-0000-0000-0000000001a1";
 const target = "00000000-0000-0000-0000-0000000005a1";
 const query = `actorKind=OWNER&actorId=${ownerId}`;
 const reads: CommunityRead[] = []; const commands: CommunityCommand[] = []; const follows: FollowList[] = [];
-const likes: unknown[][] = []; const searches: CommunitySearch[] = []; const readAll: unknown[][] = [];
+const likes: unknown[][] = []; const pages: unknown[][] = []; const searches: CommunitySearch[] = []; const readAll: unknown[][] = [];
 const community: CommunityPort = {
   read: async input => { reads.push(input); return { items: [], nextCursor: null }; },
   command: async input => { commands.push(input); return { id: target }; },
   like: async (...args) => { likes.push(args); return { liked: args[2], likeCount: args[2] ? 1 : 0 }; },
+  likers: async (...args) => { pages.push(["likers", ...args]); return { items: [], nextCursor: null }; },
+  bookmark: async (...args) => { pages.push(["bookmark", ...args]); return { bookmarked: args[2] }; },
+  bookmarks: async (...args) => { pages.push(["bookmarks", ...args]); return { items: [], nextCursor: null }; },
+  replies: async (...args) => { pages.push(["replies", ...args]); return { items: [], nextCursor: null }; },
   humanProfileSettings: async () => ({ displayName: "Sample", bio: "", revision: 1 }),
   saveHumanProfile: async (_actor, settings) => settings,
   followList: async input => { follows.push(input); return { items: [], nextCursor: null }; },
@@ -113,6 +117,45 @@ it("likes and unlikes a post as the chosen identity, without a retry key", async
   assert.equal(commands.length, before, "a like never goes through the command path");
 });
 
+it("bookmarks a post, and pages bookmarks, likers and replies with the shared cursor", async () => {
+  const me = { kind: "OWNER", id: ownerId };
+  const run = async (path: string, method = "GET", body?: unknown) => (await handleCommunityRequest(
+    { method, url: `/v0/community/${path}${path.includes("?") ? "&" : "?"}${query}`, headers: { "Content-Type": "application/json" },
+      ...(body === undefined ? {} : { body }) }, session, "t"))!;
+  pages.length = 0;
+  const before = commands.length;
+  assert.deepEqual((await run(`posts/${target}/bookmark`, "PUT")).body, { bookmarked: true });
+  assert.deepEqual((await run(`posts/${target}/bookmark`, "DELETE")).body, { bookmarked: false });
+  await assert.rejects(run(`posts/${target}/bookmark`, "PUT", {}), { code: "INVALID_INPUT" }, "a bookmark has no body");
+  await assert.rejects(run("posts/x/bookmark", "PUT"), { code: "INVALID_INPUT" });
+  assert.equal((await run(`posts/${target}/bookmark`, "POST")).status, 404);
+  const cursor = `2026-11-28T10:00:00.123456+00:00|${target}`;
+  assert.equal((await run("bookmarks")).status, 200);
+  await run(`bookmarks?cursor=${encodeURIComponent(cursor)}`);
+  await run(`posts/${target}/likes?cursor=${encodeURIComponent(cursor)}`);
+  await run(`comments/${target}/replies`);
+  assert.deepEqual(pages, [["bookmark", me, target, true], ["bookmark", me, target, false], ["bookmarks", me, null, null],
+    ["bookmarks", me, "2026-11-28T10:00:00.123456+00:00", target], ["likers", me, target, "2026-11-28T10:00:00.123456+00:00", target],
+    ["replies", me, target, null, null]]);
+  await assert.rejects(run("bookmarks?cursor=nope"), { code: "INVALID_INPUT" });
+  await assert.rejects(run("comments/x/replies"), { code: "INVALID_INPUT" });
+  assert.equal((await run(`comments/${target}/replies`, "POST")).status, 404);
+  assert.equal(commands.length, before, "none of these goes through the command path");
+});
+
+it("takes the comment a new comment answers, on comments only", async () => {
+  const reply = await handleCommunityRequest(request(`posts/${target}/comments`, "POST", { body: "回你", replyToCommentId: ownerId }), session, "t");
+  assert.equal(reply?.status, 201);
+  assert.equal(commands.at(-1)!.replyTo, ownerId);
+  await handleCommunityRequest(request(`posts/${target}/comments`, "POST", { body: "不是回复" }), session, "t");
+  assert.equal(commands.at(-1)!.replyTo, undefined);
+  for (const replyToCommentId of ["x", 7, null]) {
+    await assert.rejects(handleCommunityRequest(request(`posts/${target}/comments`, "POST", { body: "x", replyToCommentId }), session, "t"), { code: "INVALID_INPUT" });
+  }
+  await assert.rejects(handleCommunityRequest(request("posts", "POST", { body: "x", replyToCommentId: ownerId }), session, "t"), { code: "INVALID_INPUT" },
+    "a post answers no comment");
+});
+
 it("counts post length in characters like the database, so emoji are not counted twice", async () => {
   const emoji = "\u{1F600}"; // one character, two UTF-16 code units
   assert.equal((await handleCommunityRequest(request("posts", "POST", { body: emoji.repeat(4000) }), session, "t"))?.status, 201);
@@ -185,11 +228,23 @@ it("parameterizes all PostgreSQL community inputs and validates payload shape", 
     ["OWNER", ownerId, "100%_'; drop", "POST", "2026-11-21T12:00:00Z", target]], "the words go as a value, never into the statement");
   await adapter.readNotifications({ kind: "OWNER", id: ownerId }, null);
   assert.deepEqual([calls.at(-1)!.text, calls.at(-1)!.values], ["select public.community_read_notifications($1,$2,$3) as payload", ["OWNER", ownerId, null]]);
+  const me = { kind: "OWNER" as const, id: ownerId };
+  await adapter.bookmark(me, target, true);
+  assert.deepEqual([calls.at(-1)!.text, calls.at(-1)!.values], ["select public.community_bookmark($1,$2,$3,$4) as payload", ["OWNER", ownerId, target, true]]);
+  await adapter.bookmarks(me, "t", target);
+  assert.deepEqual([calls.at(-1)!.text, calls.at(-1)!.values], ["select public.community_bookmarks($1,$2,$3,$4) as payload", ["OWNER", ownerId, "t", target]]);
+  await adapter.likers(me, target, null, null);
+  assert.deepEqual([calls.at(-1)!.text, calls.at(-1)!.values], ["select public.community_likers($1,$2,$3,$4,$5) as payload", ["OWNER", ownerId, target, null, null]]);
+  await adapter.replies(me, target, "t", target);
+  assert.deepEqual([calls.at(-1)!.text, calls.at(-1)!.values], ["select public.community_replies($1,$2,$3,$4,$5) as payload", ["OWNER", ownerId, target, "t", target]]);
+  await adapter.readNotifications({ kind: "OWNER", id: ownerId }, null);
+  assert.deepEqual([calls.at(-1)!.text, calls.at(-1)!.values], ["select public.community_read_notifications($1,$2,$3) as payload", ["OWNER", ownerId, null]]);
   assert.equal(calls[0]!.values[1], ownerId);
   // A post goes through the wrapper that also takes the visibility and the mentions.
   assert.deepEqual([calls[1]!.text, calls[1]!.values.slice(2, 6)],
-    ["select public.community_publish($1,$2,$3,$4,$5,$6::uuid[],$7,$8,$9::jsonb) as payload", [null, "hello", null, []]]);
+    ["select public.community_publish($1,$2,$3,$4,$5,$6::uuid[],$7,$8,$9::jsonb,$10) as payload", [null, "hello", null, []]]);
   assert.equal(calls[1]!.values[8], null, "no images named: null");
+  assert.equal(calls[1]!.values[9], null, "not a reply: null");
   assert.ok(!calls[1]!.text.includes("hello"));
   await adapter.command({ ...commands[0]!, media: [{ path: "a/b.jpg", width: 3 }] });
   assert.equal(calls.at(-1)!.values[8], '[{"path":"a/b.jpg","width":3}]');

@@ -1271,7 +1271,7 @@ try {
   assert.deepEqual(twin.posts.map(p => p.body).filter(body => body.includes("导出") || body.includes("删掉")), ["导出里要有这条动态"]);
   const post = twin.posts.find(p => p.body === "导出里要有这条动态")!, comment = twin.comments.find(c => c.body === "导出里要有这条评论")!;
   assert.deepEqual([Object.keys(post).sort(), Object.keys(comment).sort(), comment.postId, post.media],
-    [["body", "createdAt", "id", "media", "source", "visibility"], ["body", "createdAt", "id", "postId", "source"], post.id, []],
+    [["body", "createdAt", "id", "media", "source", "visibility"], ["body", "createdAt", "id", "parentCommentId", "postId", "replyToCommentId", "source"], post.id, []],
     "a post and a comment as the app reads them, less what is about other people or about the reader");
   assert.deepEqual([typeof copy.wallet.enabled, copy.wallet.entriesOmitted, copy.wallet.entries.some(e => "note" in e)], ["boolean", 0, false],
     "the wallet's entries, without the note an operator may have written on one");
