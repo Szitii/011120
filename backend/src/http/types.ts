@@ -260,6 +260,11 @@ export interface AuthenticatedOwnerSession {
    * Companion's turn the request starts. Left out where there is no Storage (the dev host).
    */
   readonly pictures?: import("../chat/pictures.ts").Pictures;
+  /**
+   * Set when the Owner is suspended (migration 0095): the session may only use 意见反馈 (and so
+   * appeal) and read this; everything else answers 403 ACCOUNT_SUSPENDED.
+   */
+  readonly standing?: { readonly status: "SUSPENDED"; readonly since: string; readonly reason: string | null };
   /** Set when the caller is the Owner's agent with an agent key: it may only check in (agent/heartbeat.ts). */
   readonly agent?: { readonly keyId: string; readonly companionId: string; readonly scopes: readonly string[] };
 }

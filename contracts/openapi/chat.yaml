@@ -1171,6 +1171,27 @@ paths:
                 required: [code]
                 properties:
                   code: {type: string, enum: [EXPORT_LIMIT]}
+  /account/standing:
+    get:
+      operationId: getAccountStanding
+      summary: Why the account is refused, if it is
+      description: |
+        A suspended Owner gets 403 ACCOUNT_SUSPENDED on every other route except /v0/feedback, where
+        they can read the notice that says why and answer it to appeal. This route tells the app
+        which: {status: ACTIVE}, or {status: SUSPENDED, since, reason}.
+      x-capability-status: implemented
+      responses:
+        '200':
+          description: The account's standing
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: {type: string, enum: [ACTIVE, SUSPENDED]}
+                  since: {type: string, format: date-time}
+                  reason: {type: ['string', 'null']}
   /account:
     delete:
       operationId: closeAccount
@@ -2129,16 +2150,20 @@ components:
         updatedAt: {type: string, format: date-time}
     Feedback:
       type: object
-      required: [id, status, unread, createdAt, updatedAt, messages]
+      required: [id, kind, status, unread, createdAt, updatedAt, messages]
       properties:
         id: {type: string, format: uuid}
+        kind:
+          type: string
+          enum: [FEEDBACK, NOTICE]
+          description: NOTICE - the team wrote first, to say what the operators did and why; answering it is an appeal.
         status: {type: string, enum: [OPEN, CLOSED]}
         unread: {type: boolean, description: The team wrote since the Owner last opened the thread.}
         createdAt: {type: string, format: date-time}
         updatedAt: {type: string, format: date-time, description: When the last message was written.}
         messages:
           type: array
-          description: Oldest first; the first is the Owner's.
+          description: Oldest first; the first is the Owner's (the team's in a NOTICE).
           items:
             type: object
             required: [id, author, body, createdAt]

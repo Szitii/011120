@@ -959,6 +959,18 @@ select public.test_assert(
   'reported images are held, opened and taken down only through the console functions'
 );
 select public.test_assert(
+  has_function_privilege('authenticated', 'public.owner_standing()'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('anon', 'public.owner_standing()'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_admin', 'companion_admin.pending()'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_admin', 'companion_admin.report_page(text,timestamptz,uuid,uuid)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_admin', 'companion_admin.feedback_page(text,boolean,timestamptz,uuid,uuid)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('authenticated', 'companion_admin.report_page(text,timestamptz,uuid,uuid)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('authenticated', 'companion_private.feedback_owner()'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('authenticated', 'companion_private.penalty_notice()'::regprocedure, 'EXECUTE')
+  and exists(select 1 from pg_trigger where tgrelid = 'companion_private.admin_log'::regclass and tgname = 'admin_log_penalty_notice'),
+  'penalty notices are written by the log alone; a suspended Owner reaches only feedback; the console reads its queues in pages'
+);
+select public.test_assert(
   has_function_privilege('authenticated', 'public.companion_delete(uuid)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('anon', 'public.companion_delete(uuid)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('authenticated', 'companion_private.companion_limit_guard()'::regprocedure, 'EXECUTE')

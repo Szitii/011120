@@ -122,6 +122,8 @@ paths:
     $ref: ./chat.yaml#/paths/~1export
   /account:
     $ref: ./chat.yaml#/paths/~1account
+  /account/standing:
+    $ref: ./chat.yaml#/paths/~1account~1standing
   /persona-templates:
     $ref: ./chat.yaml#/paths/~1persona-templates
   /companions/{companionId}/skills:

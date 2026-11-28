@@ -199,6 +199,41 @@ try {
   assert.ok([onPost, onPostToo, onComment, onCompanion].every(id => reviewed.items.some((r: Json) => r.id === id)));
   passed("a suspended Owner is refused and hidden at once, and is back at once when the suspension is lifted");
 
+  {
+  // ---- #140: what an operator does reaches the person, who can answer it (appeal), even suspended ----
+  const punished = await person("Notice");
+  const appOf = new PostgresChatAdapter(new PgOwnerExecutor(pool, punished.subject));
+  const asPunished = new PgOwnerExecutor(pool, punished.subject);
+  const notices = async () => ((await appOf.feedback()) as Json).items.filter((f: Json) => f.kind === "NOTICE");
+  assert.deepEqual(await notices(), []);
+  await admin(one, "owner_suspend", punished.owner, true, "多次发布广告");
+  assert.equal((await asPunished.query<{ id: string | null }>("select public.claim_owner() as id", [])).rows[0]!.id, null);
+  const standing = (await asPunished.query<{ s: Json }>("select public.owner_standing() as s", [])).rows[0]!.s;
+  assert.deepEqual([standing.ownerId, standing.status, standing.reason], [punished.owner, "SUSPENDED", "多次发布广告"]);
+  assert.equal((await viewer.query<{ s: Json | null }>("select public.owner_standing() as s", [])).rows[0]!.s, null, "an active Owner has no standing to show");
+  const [notice] = await notices();
+  assert.deepEqual([notice.status, notice.unread, notice.messages.length, notice.messages[0].author], ["CLOSED", true, 1, "TEAM"]);
+  assert.match(notice.messages[0].body, /账号已被暂停使用[^]*原因：多次发布广告[^]*回复申诉/);
+  await assert.rejects(asPunished.query("select public.home_badges()", []), code("42501"), "nothing but feedback opens to a suspended Owner");
+  const appealed = await appOf.addFeedback(notice.id, "我没有发广告", createHash("sha256").update(`appeal-${punished.owner}`).digest("hex")) as Json;
+  assert.equal(appealed.status, "OPEN", "the answer is an appeal in the operators' queue");
+  const waiting = await admin(one, "feedback_page", "OPEN", true, null, null, null);
+  assert.ok((await admin(one, "pending")).feedback >= 1 && waiting.items.some((f: Json) => f.id === notice.id && f.kind === "NOTICE" && f.waiting));
+  assert.deepEqual((await admin(one, "feedback_page", "CLOSED", false, null, null, notice.id)).items.map((f: Json) => f.id), [notice.id], "one thread by its link");
+  await admin(one, "owner_suspend", punished.owner, false, "申诉成立");
+  assert.equal((await notices()).length, 1, "lifting a suspension sends no notice");
+  // Removing a post: the author is told which one and why, never who reported it.
+  const removedPost = await post(punished.actor, "这是一条会被移除的帖子，内容比较长，超过四十个字的部分会被省略掉，只留开头让作者认出来是哪一条");
+  await admin(one, "content_remove", "POST", removedPost, "违反社区约定");
+  const latest = (await notices()).find((f: Json) => f.id !== notice.id)!;
+  assert.match(latest.messages[0].body, /帖子已被移除：「这是一条会被移除的帖子[^」]*……」\n原因：违反社区约定/);
+  // The report queue in pages, and one report by its link.
+  const reviewedPage = await admin(one, "report_page", "REVIEWED", null, null, null);
+  assert.ok(typeof reviewedPage.pending === "number" && reviewedPage.items.length > 0 && "next" in reviewedPage);
+  assert.deepEqual((await admin(one, "report_page", "SUBMITTED", null, null, reviewedPage.items[0].id)).items.map((r: Json) => r.id), [reviewedPage.items[0].id]);
+  passed("a suspension, a removal or a hidden image tells the person why; they can appeal in feedback even while suspended");
+  }
+
   // ---- removing and restoring content ----
   assert.deepEqual(await admin(one, "content_restore", "POST", first, "Removed by mistake"), { restored: true });
   assert.equal(await seesPost(first), true);

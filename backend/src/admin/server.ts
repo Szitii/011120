@@ -147,7 +147,11 @@ export function createAdminServer(options: AdminServerOptions): Server {
     let m: RegExpExecArray | null;
     if (path === "/reports") {
       const state = query.get("status") === "REVIEWED" ? "REVIEWED" : "SUBMITTED";
-      return reportsPage(zone, await db.call<ReportQueue>("reports", state), state, done, options.reviewer !== undefined);
+      // One report by its link, or a page of 50 after the cursor.
+      const one = ROUTES.uuid.test(query.get("id") ?? "") ? query.get("id")! : null;
+      const at = query.get("at"), after = query.get("after");
+      const cursor = at !== null && !Number.isNaN(Date.parse(at)) && ROUTES.uuid.test(after ?? "") ? [at, after] : [null, null];
+      return reportsPage(zone, await db.call<ReportQueue>("report_page", state, ...cursor, one), state, done, options.reviewer !== undefined, one);
     }
     if ((m = ROUTES.image.exec(path))) {
       // Opens this one image to the reviewer sign-in for 10 minutes, then fetches it as the reviewer.
@@ -158,7 +162,13 @@ export function createAdminServer(options: AdminServerOptions): Server {
     }
     if (path === "/feedback") {
       const state = query.get("status") === "CLOSED" ? "CLOSED" : "OPEN";
-      return feedbackPage(zone, await db.call<FeedbackQueue>("feedback", state), state, done, query.get("open"));
+      const open = ROUTES.uuid.test(query.get("open") ?? "") ? query.get("open")! : null;
+      const waitingOnly = query.get("waiting") === "1" && state === "OPEN";
+      const at = query.get("at"), after = query.get("after");
+      const cursor = at !== null && !Number.isNaN(Date.parse(at)) && ROUTES.uuid.test(after ?? "") ? [at, after] : [null, null];
+      const [threads, counts] = await Promise.all([db.call<FeedbackQueue>("feedback_page", state, waitingOnly, ...cursor, open),
+        db.call<{ feedback: number }>("pending")]);
+      return feedbackPage(zone, { ...threads, waiting: counts.feedback }, state, done, open, waitingOnly);
     }
     if (path === "/owners") {
       const search = (query.get("q") ?? "").trim();
@@ -389,8 +399,9 @@ export function createAdminServer(options: AdminServerOptions): Server {
 
   /** For the sidebar: reports waiting, feedback threads waiting for an answer. */
   const pending = async (db: AdminDb): Promise<[number, number]> => {
-    const [reports, feedback] = await Promise.all([db.call<ReportQueue>("reports"), db.call<FeedbackQueue>("feedback")]);
-    return [reports.pending, feedback.waiting];
+    // One light count for the sidebar (migration 0095), not the queues themselves.
+    const counts = await db.call<{ reports: number; feedback: number }>("pending");
+    return [counts.reports, counts.feedback];
   };
 
   async function answer(request: IncomingMessage): Promise<Answer> {
