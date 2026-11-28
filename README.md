@@ -17,8 +17,9 @@
 - [docs/PRODUCT_DIRECTION.md](docs/PRODUCT_DIRECTION.md)：产品方向，长期要做成什么样。
 - [docs/MVP_PLAN.md](docs/MVP_PLAN.md)：计划，现在做什么、做到哪。
 - [docs/FRONTEND_HANDOFF.md](docs/FRONTEND_HANDOFF.md)：给前端的接口说明。
+- [docs/README.md](docs/README.md)：全部文档的目录。
 
-英文的早期技术文档记录工程底线；产品名称、界面结构和收费与产品方向不一致时，以产品方向为准，安全底线不得因此降低。
+英文的早期技术文档（在 `docs/design/`）记录工程底线；产品名称、界面结构和收费与产品方向不一致时，以产品方向为准，安全底线不得因此降低。
 
 ## 目录与分工
 
