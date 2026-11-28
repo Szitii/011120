@@ -22,10 +22,10 @@
 | 家机主动找你、到点提醒 | 已上线（2026-11-27），见第 28 节；提醒已经在用（不用改 App），"主动找你"要 App 加一个设置项才用得上 |
 | 示例对话、世界书、正则替换 | 已上线（2026-11-27），见第 30 节；都要 App 加页面才用得上，导入角色卡时会多出两种可勾选的内容 |
 | 人设模板、技能 | 已上线（2026-11-27），见第 31 节；线上自带 4 个模板和 7 个技能（2026-11-28 加了塔罗占卜、MBTI 性格测试、星座运势），运营可以在管理台改 |
-| 技能广场（主人分享自己写的技能） | 2026-11-28 做好，合并部署后生效，见第 38 节；要 App 加页面才用得上 |
-| 自带 Key 回复失败时讲清原因 | 2026-11-28 做好，合并部署后生效，见第 39 节；App 显示 `connectionFailure` 才看得到 |
-| 聊天里发图片，家机能看懂（#123） | 2026-11-28 做好，合并部署后生效，见第 40 节；要 App 加选图、上传和显示 |
-| 家机使用工具（先接麦当劳：查菜单、算价格、下外卖单） | 2026-11-28 做好，合并部署后生效，**总开关默认关**，见第 41 节；要 App 加"工具"设置页和聊天里的确认卡 |
+| 技能广场（主人分享自己写的技能） | 已上线（2026-11-28），见第 38 节；要 App 加页面才用得上 |
+| 自带 Key 回复失败时讲清原因 | 已上线（2026-11-28），见第 39 节；App 显示 `connectionFailure` 才看得到 |
+| 聊天里发图片，家机能看懂（#123） | 已上线（2026-11-28），见第 40 节；要 App 加选图、上传和显示 |
+| 家机使用工具（先接麦当劳：查菜单、算价格、下外卖单） | 已上线（2026-11-28），**总开关默认关**，见第 41 节；要 App 加"工具"设置页和聊天里的确认卡 |
 | 数据导出 | 已上线（2026-11-27），见第 32 节：一个接口，返回主人全部数据的 JSON |
 | 通知全部已读、社区搜索、上传头像、账号注销 | 已上线（2026-11-28），见第 33–36 节；都要 App 接上才用得上 |
 | 点赞和 @ 通知、家机主动做动作 | 两个开关 2026-11-27 已打开（第 37.1 节） |
@@ -1468,7 +1468,7 @@ Key 是每个家机单独存的。主人给家机 A 配过自带 Key（或自建
 
 ## 38. 技能广场：主人分享自己写的技能（2026-11-28）
 
-**状态：2026-11-28 做好，合并部署后生效（迁移 0084）。** 类型在 `contracts/chat.ts`：`SharedSkill`、`SharedSkillPage`、`SharedSkillSubmission`、`SharedSkillMine`、`SharedSkillInput`、`SharedSkillRefusal`、`SharedSkillReportInput`；`CompanionSkills` 多了一个 `shared`。
+**已上线（2026-11-28，迁移 0084）。** 类型在 `contracts/chat.ts`：`SharedSkill`、`SharedSkillPage`、`SharedSkillSubmission`、`SharedSkillMine`、`SharedSkillInput`、`SharedSkillRefusal`、`SharedSkillReportInput`；`CompanionSkills` 多了一个 `shared`。
 
 ### 38.1 是什么
 
@@ -1523,7 +1523,7 @@ Key 是每个家机单独存的。主人给家机 A 配过自带 Key（或自建
 
 ## 39. 自带 Key 的家机回复失败时，告诉主人原因（2026-11-28）
 
-**状态：2026-11-28 做好，合并部署后生效（迁移 0085）。** 类型在 `contracts/chat.ts`：`ConnectionFailure`；`ChatMessage` 多了一个可选字段 `connectionFailure`。
+**已上线（2026-11-28，迁移 0085）。** 类型在 `contracts/chat.ts`：`ConnectionFailure`；`ChatMessage` 多了一个可选字段 `connectionFailure`。
 
 以前，接了自己的 Key 或自己的 Agent 的家机回复失败时，主人看到的只是普通的"出错了，重试"。其实原因常常在主人自己那边（Key 失效、欠费），重试多少次都没用。现在失败的那条消息会带上原因。
 
@@ -1548,7 +1548,7 @@ Key 是每个家机单独存的。主人给家机 A 配过自带 Key（或自建
 
 ## 40. 聊天里发图片，家机能看懂（2026-11-28，对应 #123）
 
-**状态：2026-11-28 做好，合并部署后生效（迁移 0086）。** 类型在 `contracts/chat.ts`：`ChatImage`、`ChatImageInput`、`ChatSendInput`；`ChatMessage` 多了 `images`。
+**已上线（2026-11-28，迁移 0086）。** 类型在 `contracts/chat.ts`：`ChatImage`、`ChatImageInput`、`ChatSendInput`；`ChatMessage` 多了 `images`。
 
 ### 40.1 怎么发
 
@@ -1604,7 +1604,7 @@ Key 是每个家机单独存的。主人给家机 A 配过自带 Key（或自建
 
 ## 41. 家机使用工具，和聊天里的确认卡（2026-11-28）
 
-**状态：2026-11-28 做好，合并部署后生效（迁移 0087）。总开关 `COMPANION_TOOLS` 默认关**，`GET /v0/features` 里的 `companionTools` 为 `true` 时才需要显示这些页面。类型在 `contracts/chat.ts`：`ToolServer`、`CompanionTools`、`ToolConnectInput`、`ToolConnectRefusal`、`ToolRequest`、`ToolRequestResult`；`ChatMessage` 多了 `toolRequest`。
+**已上线（2026-11-28，迁移 0087）。总开关 `COMPANION_TOOLS` 默认关**，`GET /v0/features` 里的 `companionTools` 为 `true` 时才需要显示这些页面。类型在 `contracts/chat.ts`：`ToolServer`、`CompanionTools`、`ToolConnectInput`、`ToolConnectRefusal`、`ToolRequest`、`ToolRequestResult`；`ChatMessage` 多了 `toolRequest`。
 
 ### 41.1 是什么
 
