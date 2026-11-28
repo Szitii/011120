@@ -22,14 +22,14 @@ import Ionicons from "@expo/vector-icons/Ionicons";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { RADIUS } from "../theme/layoutTokens";
 import type { AccountBinding, AccountView, SelfServiceResult } from "./account-session";
-import type { SupabaseConfig } from "./config";
+import type { AuthenticatedClientConfig } from "./config";
 import { createSupabaseAccount } from "./supabase";
 
 const AVATAR_BOY = require("../../assets/avatar-companion-pixel.png");
 const AVATAR_GIRL = require("../../assets/avatar-owner-pixel.png");
 
 export function AccountGate({ config, children }: {
-  config: SupabaseConfig;
+  config: AuthenticatedClientConfig;
   children: (account: AccountBinding, onSignOut: () => void) => ReactNode;
 }) {
   const [auth] = useState(() => createSupabaseAccount(config));

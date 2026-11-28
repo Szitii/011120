@@ -4,7 +4,9 @@ import * as SecureStore from "expo-secure-store";
 import { AppState, Platform } from "react-native";
 import { withRequestDeadline } from "../state/request-deadline.ts";
 import { AccountSession } from "./account-session.ts";
-import type { SupabaseConfig } from "./config.ts";
+import { requestAccountDeletion } from "./account-deletion.ts";
+import type { AuthenticatedClientConfig } from "./config.ts";
+import { clearAppCache } from "../settings/cache-management.ts";
 
 const secureOptions = { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY };
 
@@ -14,7 +16,7 @@ const secureStorage = {
   removeItem: (key: string) => SecureStore.deleteItemAsync(key, secureOptions),
 };
 
-export function createSupabaseAccount(config: SupabaseConfig) {
+export function createSupabaseAccount(config: AuthenticatedClientConfig) {
   const web = Platform.OS === "web";
   const project = new URL(config.supabaseUrl);
   const storageKey = `companion-auth-${project.host.replace(/[^\w.-]/g, "-")}`;
@@ -47,6 +49,9 @@ export function createSupabaseAccount(config: SupabaseConfig) {
     getSession: () => auth.getSession(),
     refreshSession: () => auth.refreshSession(),
     signInWithPassword: credentials => auth.signInWithPassword(credentials),
+    reauthenticate: credentials => emailAuth().signInWithPassword(credentials),
+    closeAccount: (accessToken, signal) => requestAccountDeletion(config.baseUrl, accessToken, signal),
+    clearAccountCache: () => clearAppCache(),
     signUp: async credentials => {
       const { data: { user }, error } = await emailAuth().signUp(credentials);
       return { data: { user }, error };

@@ -168,7 +168,7 @@ function SignedInWorld({ baseUrl, supabaseUrl, publishableKey, account, onSignOu
     <WorldApp
       client={client}
       isMockMode={false}
-      account={{ email: account.email, signOut: onSignOut, updatePassword: account.updatePassword }}
+      account={{ email: account.email, signOut: onSignOut, updatePassword: account.updatePassword, closeAccount: account.closeAccount }}
     />
   );
 }
@@ -180,6 +180,7 @@ function WorldApp({ client, account, isMockMode }: {
     email?: string;
     signOut: () => void;
     updatePassword?: (password: string) => Promise<SelfServiceResult>;
+    closeAccount?: AccountBinding["closeAccount"];
   };
 }) {
   const styles = useThemedStyles(createStyles);
@@ -1274,6 +1275,7 @@ function WorldApp({ client, account, isMockMode }: {
       {route.type === "settings" && (
         <SettingsScreen
           account={account}
+          closeAccount={ownerId ? account?.closeAccount : undefined}
           exportAccount={ownerId && account && client.api.exportAccount ? () => client.api.exportAccount!() : undefined}
           ownerName={identityLabel(identityValue, ownerNickname)}
           avatar={activeAvatar}
