@@ -1,4 +1,6 @@
 import type { ActorContext } from "../../../contracts/community.ts";
+import { RequestTimeoutError, withRequestDeadline } from "../state/request-deadline.ts";
+import { InvalidIdentityContextError, validateIdentityContext } from "./identity-context.ts";
 import type { SessionTokenSource } from "../auth/account-session.ts";
 import type {
   ActiveIdentityContext,
@@ -18,9 +20,10 @@ import type {
   ProjectionSelection,
   WorldCollection,
 } from "../contracts.ts";
-import { createCommunityClient, type CommunityClient } from "../community/client.ts";
+import { createCommunityClient, InvalidCommunityPayloadError, type CommunityClient } from "../community/client.ts";
 import { avatarImageType, avatarObjectPath, MAX_AVATAR_BYTES } from "../components/avatar-upload.ts";
 import { createChatClient, type AudioClip, type ChatClient } from "../chat/client.ts";
+import { fetchWithConnectionStatus } from "../state/connection-status.ts";
 
 import { createDiaryClient, type DiaryClient } from "../diary/client.ts";
 
@@ -86,7 +89,7 @@ export class RealApiAdapter implements ClientApi {
       readAvatar: (path: string, signal: AbortSignal) => this.readAvatar(path, signal),
     } : undefined;
     this.community = createCommunityClient((method, path, body, key, signal) => method === "GET"
-      ? this.get(path, signal)
+      ? this.get(path, !signal, signal)
       : this.send(method, path, body, key ? { "Idempotency-Key": key } : {}), media);
     this.chat = createChatClient((method, path, body, key) => method === "GET"
       ? this.get(path)
@@ -95,7 +98,7 @@ export class RealApiAdapter implements ClientApi {
 
   async identityContext(input?: { kind: IdentityKind; id: string }): Promise<ActiveIdentityContext> {
     const query = input ? `?activeSubjectKind=${encodeURIComponent(input.kind)}&activeSubjectId=${encodeURIComponent(input.id)}` : "";
-    return this.get<ActiveIdentityContext>(`/v0/identity-context${query}`);
+    return validateIdentityContext(await this.get<unknown>(`/v0/identity-context${query}`, true), input);
   }
 
   ownerCompanions(): Promise<OwnerCompanionCollection> { return this.get("/v0/companions"); }
@@ -124,6 +127,8 @@ export class RealApiAdapter implements ClientApi {
   acknowledgeLifeEvent(itemId: string): Promise<LifeEventInboxItem> {
     return this.send("PUT", `/v0/life-event-inbox/${encodeURIComponent(itemId)}/read`);
   }
+  listPersonaTemplates() { return this.get<import("../../../contracts/chat.ts").PersonaTemplateList>("/v0/persona-templates"); }
+
   getCompanionImport(id: string): Promise<ImportReview> {
     return this.get(`/v0/companion-imports/${encodeURIComponent(id)}`);
   }
@@ -169,8 +174,10 @@ export class RealApiAdapter implements ClientApi {
     );
   }
 
-  private get<T>(path: string, signal?: AbortSignal): Promise<T> {
-    return this.request("GET", path, undefined, {}, undefined, signal);
+  private get<T>(path: string, startupRead = false, requestSignal?: AbortSignal): Promise<T> {
+    if (!startupRead || requestSignal) return this.request("GET", path, undefined, {}, undefined, requestSignal);
+    const sessionSignal = "session" in this.config ? this.config.session.signal : undefined;
+    return withRequestDeadline(signal => this.request("GET", path, undefined, {}, undefined, undefined, signal), undefined, sessionSignal);
   }
 
   private send<T>(
@@ -284,19 +291,21 @@ export class RealApiAdapter implements ClientApi {
 
   private async request<T>(method: string, path: string, body?: unknown,
     extraHeaders: Record<string, string> = {}, read?: (response: Response) => Promise<T>,
-    requestSignal?: AbortSignal,
+    requestSignal?: AbortSignal, timeoutSignal?: AbortSignal,
   ): Promise<T> {
     const session = "session" in this.config ? this.config.session : undefined;
+    const signal = requestSignal ?? timeoutSignal ?? session?.signal;
     const ensureCurrent = () => {
-      if (session?.signal?.aborted) throw new Error("Account session changed.");
+      if (session?.signal.aborted) throw new Error("Account session changed.");
       if (requestSignal?.aborted) throw new Error("Request cancelled.");
+      if (timeoutSignal?.aborted) throw new RequestTimeoutError();
     };
 
     const send = async (token: string) => {
       ensureCurrent();
-      const response = await fetch(`${this.config.baseUrl.replace(/\/$/, "")}${path}`, {
+      const response = await fetchWithConnectionStatus(`${this.config.baseUrl.replace(/\/$/, "")}${path}`, {
         method,
-        signal: requestSignal ?? session?.signal,
+        signal,
         headers: {
           Authorization: `Bearer ${token}`,
           Accept: "application/json",
@@ -315,11 +324,13 @@ export class RealApiAdapter implements ClientApi {
       return { response, payload };
     };
 
+    ensureCurrent();
     let token = "bearerToken" in this.config ? this.config.bearerToken : await this.config.session.getToken();
     let result = await send(token);
     const rejected = () => result.response.status === 401 && result.payload?.code === "INVALID_TOKEN";
     if (session && rejected()) {
       // Authentication is checked before command dispatch. Retrying keeps the original idempotency key.
+      ensureCurrent();
       token = await session.refreshToken(token);
       result = await send(token);
       if (rejected()) session.rejectToken(token);
@@ -340,6 +351,9 @@ export class RealApiAdapter implements ClientApi {
 }
 
 export function safeClientMessage(error: unknown): { title: string; retry: boolean } {
+  if (error instanceof RequestTimeoutError) return { title: "请求超时，请重试。", retry: true };
+  if (error instanceof InvalidCommunityPayloadError) return { title: "社区数据未完整返回，请重试。", retry: true };
+  if (error instanceof InvalidIdentityContextError) return { title: "身份资料不完整，暂时无法进入社区。", retry: true };
   if (!(error instanceof ApiProblemError)) return { title: "没连上。", retry: true };
   switch (error.status) {
     case 401: return { title: "会话过期了。", retry: false };
