@@ -10,6 +10,8 @@ import type { OwnerCompanionSummary } from "../contracts";
 import { CHROME, RADIUS } from "../theme/layoutTokens";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
+import { ChatKnowledgeSettings } from "./ChatKnowledgeSettings";
+import { ReplyRulesSettings, replyRuleError } from "./ReplyRulesSettings";
 import { ConnectionSettings } from "./ConnectionSettings";
 import { MemorySettings } from "./MemorySettings";
 import { PersonaSettings } from "./PersonaSettings";
@@ -19,6 +21,7 @@ import type { ChatClient } from "./client";
 
 const ACTIVITY = [["QUIET", "安静"], ["NORMAL", "适中"], ["ACTIVE", "活跃"]] as const;
 const INTERACTION = [["NONE", "不互动"], ["RARE", "偶尔"], ["NORMAL", "适中"], ["LIVELY", "热络"]] as const;
+const PROACTIVE = [["OFF", "关"], ["SOMETIMES", "偶尔"], ["OFTEN", "经常"]] as const;
 const AUTO_MEMORY = [["OFF", "关"], ["SOMETIMES", "偶尔"], ["OFTEN", "经常"]] as const;
 const TIER = { ECONOMY: "经济", STANDARD: "均衡", PREMIUM: "高级" };
 
@@ -29,6 +32,7 @@ export function ChatSettingsScreen({
   connectionKind,
   connectionsEnabled,
   groupSendEnabled,
+  companionReachEnabled,
   onAvailabilityChanged,
   onBack,
   chatId,
@@ -45,6 +49,7 @@ export function ChatSettingsScreen({
   connectionKind?: "key" | "external";
   connectionsEnabled: boolean;
   groupSendEnabled: boolean;
+  companionReachEnabled: boolean;
   onAvailabilityChanged: () => void;
   onBack?: () => void;
   onDeleteCompanion?: () => Promise<void>;
@@ -86,7 +91,7 @@ export function ChatSettingsScreen({
   const settingsRead = useRef(0);
   const voiceChanged = voiceDraft !== undefined;
   const titleLen = Array.from((form?.preferredUserTitle ?? "").trim()).length;
-  const saveDisabled = busy || (voiceChanged && !voices?.available) || titleLen > 20;
+  const saveDisabled = busy || (voiceChanged && !voices?.available) || titleLen > 20 || form?.replyRules?.some(rule => !!replyRuleError(rule));
 
   const handleBack = useCallback(() => {
     if (pending.current || deletingRef.current) return;
@@ -138,6 +143,7 @@ export function ChatSettingsScreen({
     setSaveNotice("");
     try {
       const { voice: _savedVoice, preferredUserTitle: rawTitle, ...rest } = form;
+      if (!companionReachEnabled) delete rest.proactive;
       const settings = rawTitle === undefined
         ? rest
         : { ...rest, preferredUserTitle: rawTitle === null || rawTitle.trim() === "" ? null : rawTitle.trim() };
@@ -280,6 +286,8 @@ export function ChatSettingsScreen({
           <>
             {!focusPersona && personaEditor}
             {client.listMemories && <MemorySettings client={client} companionId={companionId} />}
+            <ChatKnowledgeSettings client={client} companionId={companionId} kind="world" />
+            <ChatKnowledgeSettings client={client} companionId={companionId} kind="skills" />
 
             {!form ? (
               busy ? (
@@ -339,6 +347,21 @@ export function ChatSettingsScreen({
                   />
                 </View>
 
+                {companionReachEnabled && (
+                  <View style={s.card}>
+                    <Text style={s.sectionTitle}>主动找你</Text>
+                    <Text style={s.mutedText}>你有一段时间没来聊天时，TA 有时会主动发消息，夜里不会打扰。</Text>
+                    <View style={s.pillRow}>
+                      {PROACTIVE.map(([value, label]) => (
+                        <CommunityButton key={value} label={label} disabled={busy}
+                          accessibilityLabel={`主动找你：${label}`}
+                          selected={(form.proactive ?? "OFF") === value}
+                          onPress={() => setForm({ ...form, proactive: value })} />
+                      ))}
+                    </View>
+                  </View>
+                )}
+
                 <View style={s.card}>
                   <Text style={s.sectionTitle}>自动记忆</Text>
                   <Text style={s.mutedText}>
@@ -380,6 +403,9 @@ export function ChatSettingsScreen({
                     {modelError && <Text style={s.mutedText}>暂时无法读取模型列表，当前设置仍会保留。</Text>}
                   </View>
                 )}
+
+                {form.replyRules !== undefined && <ReplyRulesSettings rules={form.replyRules} disabled={busy}
+                  onChange={replyRules => setForm(current => current && { ...current, replyRules })} />}
 
                 {voices?.available && (
                   <VoicePicker

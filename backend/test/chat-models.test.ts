@@ -718,8 +718,15 @@ it("sets up chat from the environment: platform models with a key, otherwise the
   for (const [mode, withKeys] of [["stage1-mobile-dev", true], ["stage1-mobile-dev", false], ["supabase-auth", false]] as const) {
     const chat = chatFromEnvironment(mode, withKeys ? { ...env, ...keys } : env);
     assert.ok(chat.catalog.has("big") && chat.replies instanceof ChatReplies);
-    assert.deepEqual(chat.background, withKeys ? { platform: true } : undefined, "background diaries need a real model");
+    assert.equal(chat.background?.platform(), withKeys ? true : undefined, "background diaries need a real model");
+    assert.equal(chat.keys, undefined, "no server key: model keys come from the environment only");
   }
-  const ownKeys = chatFromEnvironment("supabase-auth", { ...env, CONNECTION_SECRET_KEY: Buffer.alloc(32, 1).toString("base64") });
-  assert.deepEqual(ownKeys.background, { platform: false }, "only Owners' own keys and agents");
+  const secret = { ...env, CONNECTION_SECRET_KEY: Buffer.alloc(32, 1).toString("base64") };
+  const ownKeys = chatFromEnvironment("supabase-auth", secret);
+  assert.equal(ownKeys.background?.platform(), false, "only Owners' own keys and agents");
+  // With the server key it can open the keys the operators set in the console: one that arrives later puts the platform's models to work.
+  assert.ok(ownKeys.keys !== undefined && !ownKeys.catalog.ready);
+  ownKeys.catalog.store(new Map([[Object.keys(keys)[0]!, "sk-from-the-console"]]));
+  assert.ok(ownKeys.catalog.ready && ownKeys.background?.platform() === true);
+  assert.equal(chatFromEnvironment("stage1-mobile-dev", secret).keys, undefined, "the dev host reads no keys from the database");
 });

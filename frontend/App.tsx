@@ -2,6 +2,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { createChatDraftStore } from "./src/chat/draftStore";
 import type { Badges, PlatformFeatures } from "../contracts/chat";
 import { useAppIsActive } from "./src/state/useAppIsActive";
+import { ConnectionBanner } from "./src/state/ConnectionBanner";
 import { ConnectionForm } from "./src/onboarding/ConnectionForm";
 import { BringCompanionScreen } from "./src/onboarding/BringCompanionScreen";
 import { useThemedStyles } from "./src/theme/SkinProvider";
@@ -94,6 +95,8 @@ type LoadState<T> =
   | { kind: "error"; title: string; retry: boolean };
 
 
+const DRAFT_SAVED_NOTICE_MS = 2800;
+
 const LOCAL_PREVIEW_IMAGES: Record<string, number> = {
   "rainy-cafe": require("./assets/post-rainy-cafe.jpg"),
   "night-desk": require("./assets/post-night-desk.jpg"),
@@ -111,9 +114,9 @@ function formatDate(value: string): string {
 
 function identityLabel(identity?: ActiveIdentityContext, ownerNickname?: string): string {
   const subject = identity?.activeSubject;
-  const name = subject?.presentation.displayName;
-  if (subject?.kind === "OWNER") return ownerNickname ?? (name && name !== "Owner" ? name : "本人");
-  return name ?? "本人";
+  const name = subject?.presentation.displayName.trim();
+  if (subject?.kind === "OWNER") return ownerNickname?.trim() || (name !== "Owner" && name) || "账号";
+  return name || (subject ? "家机" : "账号");
 }
 
 export default function App() {
@@ -195,6 +198,12 @@ function WorldApp({ client, account, isMockMode }: {
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [companionDisplayName, setCompanionDisplayName] = useState("我的家机");
   const [communityRevision, setCommunityRevision] = useState(0);
+  const [draftSaved, setDraftSaved] = useState<{ viewerKey: string }>();
+  useEffect(() => {
+    if (!draftSaved) return;
+    const timeout = setTimeout(() => setDraftSaved(undefined), DRAFT_SAVED_NOTICE_MS);
+    return () => clearTimeout(timeout);
+  }, [draftSaved]);
   const invalidateCommunity = useCallback(() => setCommunityRevision(value => value + 1), []);
   const [companionDeleteRevision, setCompanionDeleteRevision] = useState(0);
   const [createdHome, setCreatedHome] = useState<OwnerCompanionSummary>();
@@ -277,15 +286,21 @@ function WorldApp({ client, account, isMockMode }: {
     ? { kind: "COMPANION" as const, id: route.companionId } : agentViewer;
   const [profileRevision, reloadOwnerProfile] = useState(0);
   const ownerProfileRequest = useRef(0);
+  const [ownerProfileFailure, setOwnerProfileFailure] = useState<string>();
   useEffect(() => {
     const community = client.api.community;
-    if (!authenticatedOwner || !community) return;
+    if (!appActive || !authenticatedOwner || !community) return;
     const request = ++ownerProfileRequest.current;
+    setOwnerProfileFailure(undefined);
     void community.profile({ kind: "OWNER", id: authenticatedOwner }).then(profile => {
-      if (request === ownerProfileRequest.current) setOwnerProfile({ id: authenticatedOwner, name: profile.displayName, avatar: profile.avatar });
-    }).catch(() => undefined);
+      if (request === ownerProfileRequest.current) setOwnerProfile({
+        id: authenticatedOwner, name: profile.displayName.trim(), avatar: profile.avatar,
+      });
+    }).catch(() => {
+      if (request === ownerProfileRequest.current) setOwnerProfileFailure(authenticatedOwner);
+    });
     return () => { ownerProfileRequest.current++; };
-  }, [authenticatedOwner, client.api, profileRevision]);
+  }, [appActive, authenticatedOwner, client.api, profileRevision]);
   const [features, setFeatures] = useState<PlatformFeatures>();
   const [featureRevision, setFeatureRevision] = useState(0);
   const refreshFeatures = useCallback(() => setFeatureRevision(value => value + 1), []);
@@ -320,7 +335,9 @@ function WorldApp({ client, account, isMockMode }: {
   const communityUnread = Array.isArray(badgeData?.community)
     ? badgeData.community.find(row => row?.actorId === identityId)?.unread ?? 0
     : 0;
-  const unread = communityUnread + (ownerId ? (badgeData?.chats ?? 0) + (badgeData?.ownerInbox ?? 0) : 0);
+  const chatsUnread = ownerId ? (badgeData?.chats ?? 0) : 0;
+  const ownerInboxUnread = ownerId ? (badgeData?.ownerInbox ?? 0) : 0;
+  const unread = communityUnread + chatsUnread + ownerInboxUnread;
   const feedbackUnread = ownerId ? (badgeData?.feedback ?? 0) : 0;
   const profileKey = profileId ? `${viewerKey}:${profileId}` : undefined;
   const encounterKey = encounterId ? `${viewerKey}:${encounterId}` : undefined;
@@ -748,6 +765,7 @@ function WorldApp({ client, account, isMockMode }: {
     return (
       <SafeAreaView style={styles.safe}>
         <StatusBar style={skin.isDark ? "light" : "dark"} />
+        <ConnectionBanner active={appActive} />
         {identity.kind === "error" ? (
           <ErrorState
             title={identity.title}
@@ -755,7 +773,7 @@ function WorldApp({ client, account, isMockMode }: {
             onRetry={() => setIdentityRevision(value => value + 1)}
             onSignOut={account?.signOut}
           />
-        ) : <Loading />}
+        ) : <Loading label="正在加载账号身份…" />}
       </SafeAreaView>
     );
   }
@@ -766,6 +784,7 @@ function WorldApp({ client, account, isMockMode }: {
       {(route.type === "root" || route.type === "bring-companion") && (
         <LinearGradient pointerEvents="none" colors={ui.background} style={StyleSheet.absoluteFill} />
       )}
+      <ConnectionBanner active={appActive} />
 
       {!isMoment && route.type !== "chat" && route.type !== "chat-settings" && route.type !== "compose-post" && route.type !== "bring-companion" && route.type !== "bring-connection" && (
         <AppHeader
@@ -781,6 +800,14 @@ function WorldApp({ client, account, isMockMode }: {
         />
       )}
 
+      {route.type === "root" && viewer?.kind === "OWNER" && ownerProfileFailure === authenticatedOwner
+        && !ownerNickname && (!subject?.presentation.displayName.trim() || subject.presentation.displayName === "Owner") && (
+        <View style={styles.contentNotice}>
+          <Text accessibilityRole="alert" style={styles.tinyMuted}>社区昵称暂时无法读取。</Text>
+          <CommunityButton label="重试读取昵称" onPress={() => reloadOwnerProfile(value => value + 1)} />
+        </View>
+      )}
+
       {viewer && client.api.community && (
         <View pointerEvents={worldVisible ? "auto" : "none"} aria-hidden={!worldVisible}
           importantForAccessibility={worldVisible ? "auto" : "no-hide-descendants"}
@@ -792,6 +819,11 @@ function WorldApp({ client, account, isMockMode }: {
             revision={communityRevision} onChanged={invalidateCommunity}
             initialScrollY={nav.scrollByIdentityAndTab[scrollKey(identityId, "world")] ?? 0}
             onScroll={y => setNav(current => saveScroll(current, identityId, "world", y))} />
+          {worldVisible && draftSaved?.viewerKey === viewerKey && (
+            <View pointerEvents="none" style={styles.draftSavedNotice}>
+              <Text accessibilityLiveRegion="polite" style={styles.draftSavedText}>草稿已保存</Text>
+            </View>
+          )}
         </View>
       )}
       {worldVisible && !client.api.community && <WorldScreen
@@ -848,6 +880,7 @@ function WorldApp({ client, account, isMockMode }: {
             chatClient={canUseChat ? client.api.chat : undefined}
             ownerId={ownerId}
             draftStore={canUseChat ? chatDrafts : undefined}
+            unread={{ chats: chatsUnread, community: communityUnread, owner: ownerInboxUnread }}
             companions={ownerCompanions.kind === "success" ? ownerCompanions.value.items : []}
             visible={messagesVisible}
             onChat={chat => openFromTab("messages", {
@@ -882,7 +915,8 @@ function WorldApp({ client, account, isMockMode }: {
 
       {route.type === "compose-post" && viewer && identityValue && client.api.community && (
         <ComposePostScreen key={viewerKey} client={client.api.community} viewer={viewer}
-          ownerId={identityValue.viewer.ownerId} onBack={goBack} onPublished={() => {
+          ownerId={identityValue.viewer.ownerId} onBack={goBack}
+          onDraftSaved={() => { setDraftSaved({ viewerKey }); goBack(); }} onPublished={() => {
             setCommunityRevision(value => value + 1);
             goBack();
           }} />
@@ -913,6 +947,7 @@ function WorldApp({ client, account, isMockMode }: {
 
       {route.type === "chat-settings" && canUseChat && client.api.chat && (
         <ChatSettingsScreen key={JSON.stringify([viewerKey, route.companionId, route.chatId])} client={client.api.chat} companionId={route.companionId} companions={availableCompanions} chatId={route.chatId} ownerId={ownerId} connectionKind={route.connectionKind} connectionsEnabled={connectionsEnabled} groupSendEnabled={groupSendEnabled}
+          companionReachEnabled={features?.companionReach === true}
           focusPersona={route.focusPersona} onAvailabilityChanged={refreshFeatures} onBack={goBack}
           onConversationDeleted={route.chatId ? () => {
             refreshBadges();
@@ -1645,7 +1680,9 @@ function MyScreen({
   const styles = useThemedStyles(createStyles);
   const { skin, ui } = useSkin();
 
-  const [communityData, setCommunityData] = useState<LoadState<CommunityPost[]>>({ kind: "idle" });
+  const [communityPosts, setCommunityPosts] = useState<CommunityPost[]>();
+  const [communityLoading, setCommunityLoading] = useState(false);
+  const [communityError, setCommunityError] = useState("");
   const [ownProfile, setOwnProfile] = useState<CommunityProfile>();
   const [refreshing, setRefreshing] = useState(false);
   const [manualRefreshTick, setManualRefreshTick] = useState(0);
@@ -1656,20 +1693,33 @@ function MyScreen({
   useEffect(() => {
     if (!community || !actorKind || !actorId) {
       setRefreshing(false);
+      setCommunityLoading(false);
+      setCommunityPosts(undefined);
+      setOwnProfile(undefined);
+      setCommunityError("");
       return;
     }
     const viewer = { kind: actorKind, id: actorId };
     let active = true;
-    setCommunityData(previous => previous.kind === "success" ? previous : { kind: "loading" });
+    setCommunityLoading(true);
+    setCommunityError("");
     void community.profile(viewer).then(async profile => {
       if (!active) return;
       setOwnProfile(profile);
       const feed = await community.feed(viewer, { authorId: profile.id });
-      if (active) setCommunityData({ kind: "success", value: feed.items });
+      if (active) setCommunityPosts(feed.items);
     }).catch(error => {
-      if (active) setCommunityData({ kind: "error", ...safeClientMessage(error) });
+      if (!active) return;
+      if (error instanceof ApiProblemError && (error.status === 401 || error.status === 403 || error.status === 404)) {
+        setCommunityPosts(undefined);
+        setOwnProfile(undefined);
+      }
+      setCommunityError(safeClientMessage(error).title);
     }).finally(() => {
-      if (active) setRefreshing(false);
+      if (active) {
+        setCommunityLoading(false);
+        setRefreshing(false);
+      }
     });
     return () => { active = false; };
   }, [community, actorKind, actorId, communityRevision, manualRefreshTick]);
@@ -1680,6 +1730,13 @@ function MyScreen({
   const ink = defaultSkin ? ui.ink : skin.colors.ink;
   const muted = defaultSkin ? ui.muted : skin.colors.inkSub;
 
+  function refreshMy() {
+    if (communityLoading) return;
+    setRefreshing(true);
+    setManualRefreshTick(t => t + 1);
+    onRefresh();
+  }
+
   return (
     <ScrollView
       style={styles.rootContent}
@@ -1689,11 +1746,7 @@ function MyScreen({
           refreshing={refreshing}
           tintColor={ui.accentInk}
           colors={[ui.accentInk]}
-          onRefresh={() => {
-            setRefreshing(true);
-            setManualRefreshTick(t => t + 1);
-            onRefresh();
-          }}
+          onRefresh={refreshMy}
         />
       }
     >
@@ -1767,11 +1820,16 @@ function MyScreen({
           <Text style={[styles.heroBio, { color: ui.accentInk }]}>查看全部动态</Text>
         </Pressable>}
       </View>
-      {communityData.kind === "loading" ? <ActivityIndicator /> : null}
-      {communityData.kind === "error" ? <Text accessibilityRole="alert" style={[styles.heroBio, { color: muted }]}>{communityData.title}</Text> : null}
-      {communityData.kind === "success" && communityData.value.length > 0 && (
+      {communityLoading && !communityPosts && <ActivityIndicator />}
+      {communityError !== "" && (
+        <View>
+          <Text accessibilityRole="alert" style={[styles.heroBio, { color: muted }]}>{communityError}</Text>
+          <CommunityButton label="重试加载动态" onPress={refreshMy} />
+        </View>
+      )}
+      {communityPosts && communityPosts.length > 0 && (
         <View style={styles.privateHomeRecordList}>
-          {communityData.value.slice(0, 3).map((post) => {
+          {communityPosts.slice(0, 3).map((post) => {
             const images = post.media?.filter(item => item.kind === "IMAGE") ?? [];
             const firstImage = images[0];
             return (
@@ -1823,7 +1881,7 @@ function MyScreen({
           </View>
         </Pressable>
       )}
-      {(communityData.kind === "idle" || (communityData.kind === "success" && communityData.value.length === 0)) && (
+      {!communityLoading && !communityError && !communityPosts?.length && (
         <View style={styles.privateHomeEmpty}>
           <Text style={[styles.privateHomeRecordCaption, { color: muted }]}>暂无动态</Text>
         </View>
@@ -1913,12 +1971,12 @@ function IdentitySwitcher({
   );
 }
 
-function Loading() {
+function Loading({ label = "稍等。" }: { label?: string } = {}) {
   const styles = useThemedStyles(createStyles);
   return (
     <View style={styles.center}>
       <ActivityIndicator />
-      <Text style={styles.tinyMuted}>稍等。</Text>
+      <Text accessibilityLiveRegion="polite" style={styles.tinyMuted}>{label}</Text>
     </View>
   );
 }
@@ -1963,11 +2021,18 @@ function ErrorState({
 }
 
 const createStyles = (ui: UiPalette) => StyleSheet.create({
+  draftSavedNotice: {
+    position: "absolute", alignSelf: "center", top: CHROME.screenInset, zIndex: 1,
+    paddingHorizontal: CHROME.screenInset, paddingVertical: 8, borderRadius: RADIUS.pill,
+    backgroundColor: ui.white, borderColor: ui.line, borderWidth: StyleSheet.hairlineWidth,
+  },
+  draftSavedText: { color: ui.ink, fontWeight: "600", fontSize: 13 },
   postSectionHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "baseline" },
   safe: { flex: 1, backgroundColor: ui.background[0] },
   content: { flex: 1, backgroundColor: ui.background[0] },
 
   rootContent: { flex: 1 },
+  contentNotice: { paddingHorizontal: CHROME.screenInset, gap: 4, alignItems: "flex-start" },
   inactiveRoot: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, opacity: 0, zIndex: -1 },
   topBar: {
     minHeight: 58,
