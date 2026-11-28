@@ -438,4 +438,26 @@ describe("server-only MVP HTTP/API boundary", () => {
     owner.failure = new PostgresPersistenceError("INVALID_STATE", "memory limit reached", "55000");
     assert.equal(((await api.handle(request("GET", "/v0/identity-context"))).body as { code: string }).code, "INVALID_STATE");
   });
+
+  it("lets a suspended Owner read why and use feedback, and nothing else", async () => {
+    const owner = new OwnerPort();
+    const sent: string[] = [];
+    const chat = { feedback: async () => { sent.push("feedback"); return { items: [] }; } };
+    const standing = { status: "SUSPENDED" as const, since: "2026-11-29T00:00:00.000Z", reason: "多次发布广告" };
+    const api = new MvpApiBoundary({
+      sessions: { resolve: async (token) => token === "owner-token" ? { ownerId, owner, standing, chat: chat as never }
+        : { ownerId, owner } },
+      id: () => fixedId,
+    });
+    const why = await api.handle(request("GET", "/v0/account/standing"));
+    assert.deepEqual([why.status, why.body], [200, standing]);
+    const refused = await api.handle(request("GET", "/v0/identity-context"));
+    assert.deepEqual([refused.status, (refused.body as { code: string }).code], [403, "ACCOUNT_SUSPENDED"]);
+    assert.equal((await api.handle(request("GET", "/v0/community/feed?actorKind=OWNER&actorId=" + ownerId))).status, 403);
+    assert.equal((await api.handle(request("GET", "/v0/feedbackx"))).status, 403, "only the feedback routes themselves");
+    const threads = await api.handle(request("GET", "/v0/feedback"));
+    assert.deepEqual([threads.status, sent], [200, ["feedback"]]);
+    const active = await api.handle(request("GET", "/v0/account/standing", undefined, { authorization: "Bearer other" }));
+    assert.deepEqual([active.status, active.body], [200, { status: "ACTIVE" }]);
+  });
 });

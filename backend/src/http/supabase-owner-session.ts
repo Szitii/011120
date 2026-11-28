@@ -56,7 +56,14 @@ export class SupabaseOwnerSessionResolver implements OwnerSessionResolver {
       [],
     ).catch(() => { throw new OwnerSessionError("SERVICE_UNAVAILABLE"); });
     const ownerId = result.rows[0]?.id;
-    if (!ownerId) throw new OwnerSessionError("FORBIDDEN");
+    if (!ownerId) {
+      // A suspended Owner may still use 意见反馈 (to appeal) and learn why: a session for that alone.
+      const standing = (await executor.query<{ s: { ownerId: string; since: string; reason: string | null } | null }>(
+        "select public.owner_standing() as s", []).catch(() => { throw new OwnerSessionError("SERVICE_UNAVAILABLE"); })).rows[0]?.s;
+      if (!standing) throw new OwnerSessionError("FORBIDDEN");
+      return { ownerId: standing.ownerId, standing: { status: "SUSPENDED", since: standing.since, reason: standing.reason },
+        owner: new PostgresOwnerAdapter(executor), chat: new PostgresChatAdapter(executor) };
+    }
     const at = signedInAt(bearerToken);
     return {
       ownerId,

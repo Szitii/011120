@@ -303,6 +303,11 @@ export interface Badges {
  */
 export interface Feedback {
   id: string;
+  /**
+   * FEEDBACK: the Owner wrote first. NOTICE: the team wrote first, to say what the operators did
+   * (a suspension, a removed post or comment, a hidden image) and why; answering it is an appeal.
+   */
+  kind: "FEEDBACK" | "NOTICE";
   status: "OPEN" | "CLOSED";
   unread: boolean;
   createdAt: string;
@@ -311,6 +316,12 @@ export interface Feedback {
   messages: { id: string; author: "OWNER" | "TEAM"; body: string; createdAt: string }[];
 }
 /** POST /v0/feedback (with an Idempotency-Key). body: 1-2000 characters; at most 20 messages a day. */
+/**
+ * GET /v0/account/standing: why the account is refused, if it is. A suspended Owner gets 403
+ * ACCOUNT_SUSPENDED on every route but this one and /v0/feedback (where they can appeal).
+ */
+export type AccountStanding = { status: "ACTIVE" } | { status: "SUSPENDED"; since: string; reason: string | null };
+
 export interface FeedbackInput {
   body: string;
   appVersion?: string | null;

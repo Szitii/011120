@@ -76,7 +76,14 @@ function fakeDb(returns: Returned = {}, failure?: unknown) {
   const db: AdminDb = {
     async call<T>(fn: AdminFunction, ...args: unknown[]): Promise<T> {
       // The sidebar's count of waiting reports, read with every page: kept out of `calls` (asserted on its own).
-      if ((fn === "reports" || fn === "feedback") && args.length === 0) { badges.push(fn); return (returns[fn] ?? fixtures[fn]) as T; }
+      if (fn === "pending") {
+        badges.push(fn);
+        const r = (returns.report_page ?? returns.reports ?? fixtures.reports) as ReportQueue, f = (returns.feedback_page ?? returns.feedback ?? fixtures.feedback) as FeedbackQueue;
+        return (returns.pending ?? { reports: r.pending, feedback: f.waiting }) as T;
+      }
+      // The paged queues answer what the test gave for the old whole-queue calls.
+      if (fn === "report_page" && !("report_page" in returns)) { calls.push([fn, ...args]); if (failure !== undefined) throw failure; return (returns.reports ?? fixtures.reports) as T; }
+      if (fn === "feedback_page" && !("feedback_page" in returns)) { calls.push([fn, ...args]); if (failure !== undefined) throw failure; return (returns.feedback ?? fixtures.feedback) as T; }
       calls.push([fn, ...args]);
       if (failure !== undefined) throw failure;
       return (fn in returns ? returns[fn] : (fixtures as Returned)[fn]) as T;
@@ -153,7 +160,7 @@ it("lets in only a listed login at the tailnet name, and only the console's own 
 it("shows the report queue with everything escaped, and closes a report only with a reason and a tick", async () => {
   const { send, calls } = await start();
   const queue = await send("/reports");
-  assert.deepEqual(calls, [["reports", "SUBMITTED"]]);
+  assert.deepEqual(calls, [["report_page", "SUBMITTED", null, null, null]]);
   assert.ok(!queue.body.includes("<script>alert"), "user text never becomes markup");
   assert.ok(queue.body.includes("&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;&amp;&#39;"));
   assert.match(queue.body, /待处理\(3\)/);
@@ -170,7 +177,7 @@ it("shows the report queue with everything escaped, and closes a report only wit
 
   const reviewed = await start({ reports: { pending: 0, items: [report({ status: "REVIEWED", resolution: "REMOVED", note: "spam", reviewedBy: "admin_alice", reviewedAt: AT })] } });
   const done = await reviewed.send("/reports?status=REVIEWED&ok=1");
-  assert.deepEqual(reviewed.calls, [["reports", "REVIEWED"]]);
+  assert.deepEqual(reviewed.calls, [["report_page", "REVIEWED", null, null, null]]);
   assert.match(done.body, /处理结果:<b>移除内容<\/b> · admin_alice · 2026\/11\/23 08:00:00/);
   assert.match(done.body, /操作已完成,已记入日志/);
   assert.ok(!done.body.includes("<select"));
@@ -198,9 +205,9 @@ it("shows the report queue with everything escaped, and closes a report only wit
 it("shows feedback threads, answers them and closes or reopens one", async () => {
   const { send, calls } = await start();
   const queue = await send("/feedback");
-  assert.deepEqual(calls, [["feedback", "OPEN"]]);
+  assert.deepEqual(calls, [["feedback_page", "OPEN", false, null, null, null]]);
   assert.ok(!queue.body.includes("<script>alert"), "user text never becomes markup");
-  assert.match(queue.body, /待处理\(2\)/);
+  assert.match(queue.body, /等回复\(2\)/);
   assert.match(queue.body, /反馈<span class="badge" aria-label="2 条待处理">2<\/span>/, "the sidebar shows threads waiting for an answer");
   assert.match(queue.body, /<summary><b>a@example.test<\/b><span class="tag bad">等回复<\/span>/, "one line per thread");
   assert.match(queue.body, /<a href="\/owners\/00000000-0000-0000-0000-000000000001">看这个用户<\/a>/);
@@ -466,18 +473,15 @@ it("shows model switches and the quota, and changes only what the catalog names"
   assert.deepEqual(states, [["", "开"]]);
   assert.match(page.body, /claude\/claude-small<\/td><td><span class="tag bad">关\(模型关闭\)/);
   assert.match(page.body, /other\/other-chat<\/td><td><span class="tag bad">关\(厂商关闭\)/);
-  // Each switch is one click: a form that posts the other way, with the reason filled in.
-  const switches = (path: string, field: string) => [...page.body.matchAll(new RegExp(`action="${path}">[^]*?name="${field}" value="([^"]+)">\\s*`
-    + `<input type="hidden" name="enabled" value="(on|off)"><input type="hidden" name="reason" value="([^"]+)">\\s*`
-    + `<input type="hidden" name="confirm" value="yes"><button class="switch ([a-z]*)" role="switch" aria-checked="(true|false)"`, "g"))].map(m => m.slice(1));
-  assert.deepEqual(switches("/models/switch", "target"), [
-    ["ALL:*", "off", "点开关:关掉全部平台模型", "on", "true"], ["PROVIDER:claude", "off", "点开关:关掉厂商 claude", "on", "true"],
-    ["PROVIDER:other", "on", "点开关:打开厂商 other", "", "false"],
-    ["MODEL:claude/claude-big", "off", "点开关:关掉模型 Big(claude/claude-big)", "on", "true"],
-    ["MODEL:claude/claude-small", "on", "点开关:打开模型 Small(claude/claude-small)", "", "false"],
-    ["MODEL:other/other-chat", "off", "点开关:关掉模型 Cheap(other/other-chat)", "on", "true"]]);
-  assert.deepEqual(switches("/models/feature", "key"), [["GROUP_CHAT_CREATE", "on", "点开关:打开新建群聊", "", "false"],
-    ["GROUP_CHAT_SEND", "off", "点开关:关掉在已有群聊里发消息", "on", "true"]]);
+  // A switch that reaches everyone says whom, and flips only with a typed reason and a tick (#140).
+  const switches = (path: string, field: string) => [...page.body.matchAll(new RegExp(`action="${path}"><input type="hidden" name="back" value="[^"]*">`
+    + `<input type="hidden" name="${field}" value="([^"]+)"><input type="hidden" name="enabled" value="(on|off)">\\s*`
+    + `<input name="reason" required[^>]*>\\s*<label><input type="checkbox" name="confirm" value="yes" required> 确认</label>`, "g"))].map(m => m.slice(1));
+  assert.deepEqual(switches("/models/switch", "target"), [["ALL:*", "off"], ["PROVIDER:claude", "off"], ["PROVIDER:other", "on"],
+    ["MODEL:claude/claude-big", "off"], ["MODEL:claude/claude-small", "on"], ["MODEL:other/other-chat", "off"]]);
+  assert.deepEqual(switches("/models/feature", "key"), [["GROUP_CHAT_CREATE", "on"], ["GROUP_CHAT_SEND", "off"]]);
+  assert.match(page.body, /作用范围:所有用平台模型的家机,立刻生效/);
+  assert.match(page.body, /作用范围:所有用户,立刻生效/);
   assert.ok(!page.body.includes("<select"), "no drop-downs left on the page");
   assert.match(page.body, /每天 200 次调用、\$1\.00/);
   assert.ok(!page.body.includes("花费上限</h2>"), "the spend cap lives on the costs page");
@@ -500,10 +504,10 @@ it("shows model switches and the quota, and changes only what the catalog names"
   await send("/models/switch", { form: change({ target: "ALL:*", enabled: "on" }) });
   const single = [{ name: "Big", provider: "claude", model: "claude-big" }, { name: "Small", provider: "claude", model: "claude-small" }];
   const one = await (await start({ models: { ...fixtures.models, switches: [] } }, undefined, undefined, { catalog: single })).send("/models");
-  assert.ok(!one.body.includes("厂商 claude"), "one company: its switch would do what the switch for everything does");
+  assert.ok(!one.body.includes('value="PROVIDER:claude"'), "one company: its switch would do what the switch for everything does");
   const oneOff = await (await start({ models: { ...fixtures.models, switches: [{ scope: "PROVIDER", key: "claude", enabled: false, note: null, updatedAt: AT }] } },
     undefined, undefined, { catalog: single })).send("/models");
-  assert.match(oneOff.body, /aria-label="厂商 claude"/, "…unless it was turned off: then it can be turned on again");
+  assert.match(oneOff.body, /name="target" value="PROVIDER:claude"/, "…unless it was turned off: then it can be turned on again");
   await send("/models/switch", { form: change({ target: "PROVIDER:other", enabled: "off" }) });
   assert.deepEqual(calls, [["model_switch_set", "MODEL", "claude/claude-big", false, "because"], ["model_switch_set", "ALL", "*", true, "because"],
     ["model_switch_set", "PROVIDER", "other", false, "because"]]);

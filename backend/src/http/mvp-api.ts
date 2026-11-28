@@ -487,6 +487,11 @@ export class MvpApiBoundary {
       const pathname = url.pathname.replace(/\/$/, "") || "/";
       const method = request.method.toUpperCase();
       const session = await authenticate(request, this.#sessions);
+      // Why the account is refused, if it is (GET /v0/account/standing).
+      if (pathname === "/v0/account/standing" && method === "GET") return json(200, session.standing ?? { status: "ACTIVE" }, traceId);
+      if (session.standing !== undefined && !/^\/v0\/feedback(\/|$)/.test(pathname)) {
+        return problem(403, "ACCOUNT_SUSPENDED", "This account is suspended; only feedback is open.", traceId);
+      }
       if (session.agent !== undefined) return await handleAgentRequest(request, session, traceId, this.#heartbeats);
       const community = await handleCommunityRequest(request, session, traceId);
       if (community) return community;

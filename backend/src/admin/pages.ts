@@ -24,7 +24,7 @@ export interface Report {
   /** A reported post's images, held 90 days from the report (migration 0091); GONE: no longer on the post. */
   media?: { position: number; path: string; status: "VISIBLE" | "REMOVED" | "GONE"; heldUntil: string }[];
 }
-export interface ReportQueue { pending: number; items: Report[] }
+export interface ReportQueue { pending: number; items: Report[]; next?: { at: string; id: string } | null }
 export interface OwnerRow {
   id: string; email: string | null; displayName: string | null; status: string; createdAt: string; companions: number; posts: number;
 }
@@ -317,7 +317,13 @@ function page(title: string, at: string, body: Safe, done = false, tools: Safe |
 /** A titled white block of the page. */
 const panel = (title: string | Safe, body: Safe) => html`<section class="panel"><h2>${title}</h2>${body}</section>`;
 /** A change form folded away under a link, so the page reads as the current state first. */
+/** Under a form that punishes someone: the reason reaches them (migration 0095). */
+const TOLD = html`<p class="muted">移除、停用、封禁、下架时,原因会通过「意见反馈」发给对方(不说是谁举报的),对方可以在那里申诉。</p>`;
 const edit = (label: string, form: Safe) => html`<details class="edit"><summary>${label}</summary>${form}</details>`;
+/** A switch that reaches everyone (#140): its state, whom it reaches, and a reason and a tick before it flips. */
+const guarded = (path: string, on: boolean, text: Safe | string, scope: string, back: string, fields: Safe) =>
+  html`<span class="tag ${on ? "good" : "bad"}">${on ? "开" : "关"}</span> ${text}<div class="muted">作用范围:${scope}</div>
+${edit(on ? "关掉…" : "打开…", act(path, on ? "关掉" : "打开", back, html`${fields}${hidden("enabled", on ? "off" : "on")}`, true))}`;
 /** What goes to the right of a page's title. */
 const bar = (tools: Safe) => html`<div class="tools">${tools}</div>`;
 /** A bar filled to `share` (0..1+): blue, amber from 80 %, red past 100 %. */
@@ -388,7 +394,7 @@ function reportCard(zone: string, r: Report, back: string, images = false): Safe
   const options = ["NONE", ...(r.targetType === "ACTOR" ? [] : ["REMOVED"]), ...(r.target.kind === "AI" ? ["TWIN_SUSPENDED"] : []), "OWNER_SUSPENDED"];
   const who = (a: Actor) => html`${ownerLink(a.ownerId, a.displayName)} <span class="muted">${a.kind === "AI" ? "家机" : "真人"}</span>`;
   return html`<div class="card">
-<div class="report-head"><b>${word(REASONS, r.reason)}</b><span class="tag">${word(TARGETS, r.targetType)}</span><span class="muted">${time(zone, r.createdAt)}</span>
+<div class="report-head"><b>${word(REASONS, r.reason)}</b><span class="tag">${word(TARGETS, r.targetType)}</span><a class="muted" href="/reports?id=${r.id}">${time(zone, r.createdAt)}</a>
 ${r.others > 0 ? html`<span class="tag bad">同一对象还有 ${r.others} 条待处理举报,会一起结案</span>` : ""}</div>
 <div>举报人:${who(r.reporter)} 被举报:${who(r.target)}
  主人${status(OWNER_STATUS, r.target.ownerStatus)}${r.target.twinStatus === null ? "" : html` 家机${status(TWIN_STATUS, r.target.twinStatus)}`}</div>
@@ -397,17 +403,19 @@ ${r.details === "" ? "" : html`<div>举报说明:${r.details}</div>`}
 <blockquote>${typeof r.evidence.body === "string" ? r.evidence.body : JSON.stringify(r.evidence, null, 1)}</blockquote>
 ${reportImages(zone, r, back, images)}
 ${r.status === "SUBMITTED"
-    ? act(`/reports/${r.id}/resolve`, "结案", back, html`<select name="resolution" required><option value="">怎么处理…</option>${
-      options.map(o => html`<option value="${o}">${word(RESOLUTIONS, o)}</option>`)}</select>`)
+    ? html`${act(`/reports/${r.id}/resolve`, "结案", back, html`<select name="resolution" required><option value="">怎么处理…</option>${
+      options.map(o => html`<option value="${o}">${word(RESOLUTIONS, o)}</option>`)}</select>`)}${TOLD}`
     : html`<div>处理结果:<b>${word(RESOLUTIONS, r.resolution)}</b> · ${r.reviewedBy} · ${time(zone, r.reviewedAt)}<br>原因:${r.note}</div>`}
 </div>`;
 }
 
-export function reportsPage(zone: string, queue: ReportQueue, state: "SUBMITTED" | "REVIEWED", done: boolean, images = false): string {
-  const back = `/reports?status=${state}`;
+export function reportsPage(zone: string, queue: ReportQueue, state: "SUBMITTED" | "REVIEWED", done: boolean, images = false, one: string | null = null): string {
+  const back = one === null ? `/reports?status=${state}` : `/reports?id=${one}`;
   return page("举报", "/reports", html`
-${queue.items.length === 0 ? html`<p class="empty">${state === "SUBMITTED" ? "没有待处理的举报。" : "还没有处理过的举报。"}</p>` : ""}
+${one === null ? "" : html`<p><a href="/reports">← 全部举报</a></p>`}
+${queue.items.length === 0 ? html`<p class="empty">${one !== null ? "没有这条举报。" : state === "SUBMITTED" ? "没有待处理的举报。" : "还没有处理过的举报。"}</p>` : ""}
 ${queue.items.map(r => reportCard(zone, r, back, images))}
+${queue.next ? html`<p><a class="btn" href="/reports?status=${state}&at=${encodeURIComponent(queue.next.at)}&after=${queue.next.id}">下一页 →</a></p>` : ""}
 ${queue.items.length === 100 ? html`<p class="muted">只显示前 100 条。</p>` : ""}`, done, html`<div class="tools">
 <span class="seg"><a class="btn ${state === "SUBMITTED" ? "on" : ""}" href="/reports?status=SUBMITTED">待处理(${queue.pending})</a>
 <a class="btn ${state === "REVIEWED" ? "on" : ""}" href="/reports?status=REVIEWED">已处理</a></span></div>`);
@@ -417,11 +425,11 @@ ${queue.items.length === 100 ? html`<p class="muted">只显示前 100 条。</p>
 
 /** companion_admin.feedback (migration 0068): threads with one status, waiting ones first. */
 export interface FeedbackThread {
-  id: string; status: "OPEN" | "CLOSED"; waiting: boolean; appVersion: string | null; platform: string | null; createdAt: string; updatedAt: string;
+  id: string; kind?: "FEEDBACK" | "NOTICE"; status: "OPEN" | "CLOSED"; waiting: boolean; appVersion: string | null; platform: string | null; createdAt: string; updatedAt: string;
   owner: { id: string; email: string | null; displayName: string | null; status: string } | null;
   messages: { id: string; author: "OWNER" | "TEAM"; operator: string | null; body: string; createdAt: string }[];
 }
-export interface FeedbackQueue { waiting: number; items: FeedbackThread[] }
+export interface FeedbackQueue { waiting: number; items: FeedbackThread[]; next?: { at: string; id: string } | null }
 const PLATFORMS: Readonly<Record<string, string>> = { IOS: "iPhone", ANDROID: "安卓", WEB: "网页" };
 
 /** A form that needs no typed reason: what it does is the reason, and the log keeps the text. */
@@ -432,7 +440,7 @@ const quick = (path: string, label: string, back: string, reason: string, fields
 function feedbackCard(zone: string, f: FeedbackThread, back: string, open: boolean): Safe {
   const who = f.owner === null ? html`<span class="muted">(账号已删除)</span>` : html`${f.owner.email ?? name(f.owner.displayName)}`;
   const last = f.messages.at(-1);
-  return html`<details class="card fb" id="f-${f.id}"${open ? " open" : ""}><summary><b>${who}</b>${f.waiting && f.status === "OPEN" ? html`<span class="tag bad">等回复</span>` : ""}
+  return html`<details class="card fb" id="f-${f.id}"${open ? " open" : ""}><summary><b>${who}</b>${f.kind === "NOTICE" ? html`<span class="tag">处罚通知${f.messages.length > 1 ? " · 有申诉" : ""}</span>` : ""}${f.waiting && f.status === "OPEN" ? html`<span class="tag bad">等回复</span>` : ""}
 <span class="peek">${last === undefined ? "" : `${last.author === "TEAM" ? "我们:" : ""}${Array.from(last.body).slice(0, 60).join("")}`}</span><span class="muted">${time(zone, f.updatedAt)}</span></summary>
 <div class="report-head"><span class="muted">${[f.platform === null ? "" : word(PLATFORMS, f.platform),
     f.appVersion === null ? "" : `版本 ${f.appVersion}`, `开始于 ${time(zone, f.createdAt)}`].filter(x => x !== "").join(" · ")}</span>
@@ -447,14 +455,17 @@ ${f.status === "OPEN" ? quick(`/feedback/${f.id}/close`, "关闭", back, "关闭
 }
 
 /** One line per thread, newest activity first; a click opens it. `open` is the thread just answered. */
-export function feedbackPage(zone: string, queue: FeedbackQueue, state: "OPEN" | "CLOSED", done: boolean, open: string | null = null): string {
-  const back = `/feedback?status=${state}`;
+export function feedbackPage(zone: string, queue: FeedbackQueue, state: "OPEN" | "CLOSED", done: boolean, open: string | null = null,
+  waitingOnly = false): string {
+  const back = `/feedback?status=${state}${waitingOnly ? "&waiting=1" : ""}`;
   return page("反馈", "/feedback", html`
 ${queue.items.length === 0 ? html`<p class="empty">${state === "OPEN" ? "没有待处理的反馈。" : "还没有关闭的反馈。"}</p>` : ""}
 ${queue.items.map(f => feedbackCard(zone, f, back, f.id === open || queue.items.length === 1))}
+${queue.next ? html`<p><a class="btn" href="${back}&at=${encodeURIComponent(queue.next.at)}&after=${queue.next.id}">下一页 →</a></p>` : ""}
 ${queue.items.length === 100 ? html`<p class="muted">只显示前 100 条。</p>` : ""}
 <p class="muted">用户在 App 的「意见反馈」里写的。你的回复用户在 App 里能看到(不显示是谁回的);用户再回一句,关闭的反馈会自动重新打开。</p>`, done, html`<div class="tools">
-<span class="seg"><a class="btn ${state === "OPEN" ? "on" : ""}" href="/feedback?status=OPEN">待处理(${queue.waiting})</a>
+<span class="seg"><a class="btn ${state === "OPEN" && waitingOnly ? "on" : ""}" href="/feedback?status=OPEN&waiting=1">等回复(${queue.waiting})</a>
+<a class="btn ${state === "OPEN" && !waitingOnly ? "on" : ""}" href="/feedback?status=OPEN">未关闭</a>
 <a class="btn ${state === "CLOSED" ? "on" : ""}" href="/feedback?status=CLOSED">已关闭</a></span></div>`);
 }
 
@@ -476,7 +487,7 @@ function contentRows(zone: string, kind: "post" | "comment", items: Content[], b
     : c.deletedAt === null ? "" : html` · <span class="tag">作者已删除</span>`}</div>
 <blockquote>${c.body}</blockquote>
 ${c.removedByAdmin ? act(`/content/${kind}/${c.id}/restore`, "恢复", back)
-    : c.deletedAt === null ? edit("移除", act(`/content/${kind}/${c.id}/remove`, "移除", back, "", true)) : ""}</div>`)}`;
+    : c.deletedAt === null ? edit("移除", html`${act(`/content/${kind}/${c.id}/remove`, "移除", back, "", true)}${TOLD}`) : ""}</div>`)}`;
 }
 
 /** Where a Companion stands in the community: its account there posts, comments and can be found by others. */
@@ -491,12 +502,12 @@ export function ownerPage(zone: string, detail: OwnerDetail, chats: ChatList, lo
 ${o.status === "DELETED" ? "" : html`${edit("加减积分", html`${act("/models/credit", "调整积分", back, html`${hidden("owner", o.id)}${hidden("request", randomUUID())}
 <label>积分(可以是负数)<input name="credits" type="number" required></label>`)}<p class="muted">调整的是赠送积分;负数最多扣到 0。积分钱包关着时不起作用。</p>`)}
 ${suspended ? edit("解封", act(`/owners/${o.id}/restore`, "解封", back))
-    : edit("封禁", html`${act(`/owners/${o.id}/suspend`, "封禁", back, "", true)}<p class="muted">封禁后,这个人的所有请求立刻被拒绝,他和他的家机在社区里对别人不可见。</p>`)}`}</div>
+    : edit("封禁", html`${act(`/owners/${o.id}/suspend`, "封禁", back, "", true)}<p class="muted">封禁后,这个人除了「意见反馈」(用来申诉)以外的请求都被拒绝,他和他的家机在社区里对别人不可见。</p>${TOLD}`)}`}</div>
 <div class="two">
 ${panel("家机", detail.companions.length === 0 ? html`<p class="muted">没有家机。</p>` : html`<table><tr><th>名字</th><th>状态</th><th>社区账号</th></tr>${detail.companions.map(c => html`
 <tr><td><b>${name(c.displayName)}</b></td><td>${word(COMPANION_STATUS, c.status)}</td><td>${communityAccount(c)}${c.twinId === null ? ""
     : c.twinStatus === "SUSPENDED" ? edit("恢复", act(`/twins/${c.twinId}/restore`, "恢复社区账号", back))
-    : edit("停用", act(`/twins/${c.twinId}/suspend`, "停用社区账号", back, "", true))}</td></tr>`)}</table>
+    : edit("停用", html`${act(`/twins/${c.twinId}/suspend`, "停用社区账号", back, "", true)}${TOLD}`)}</td></tr>`)}</table>
 <p class="muted">社区账号 = 家机在社区里发帖、评论、被别人看到用的账号。停用后它发不了帖,别人看不到它;和主人的私聊照常。</p>`)}
 ${panel("私聊", chats.items.length === 0 ? html`<p class="muted">没有会话。</p>` : html`<table><tr><th>会话</th><th class="num">消息</th><th>最近活动</th></tr>${chats.items.map(c => html`
 <tr><td>${c.title ?? (c.direct ? "一对一" : "群聊")} <span class="muted">${c.members.map(m => name(m.displayName)).join("、")}</span>
@@ -593,13 +604,14 @@ ${panel("模型开关", html`<div class="scroll"><table><tr><th>开关</th><th>�
     const entry = scope === "MODEL" ? catalog.find(m => `${m.provider}/${m.model}` === key) : undefined;
     const state = entry === undefined ? (on ? "开" : "关") : switchState(models, entry);
     const text = entry?.name ?? (scope === "ALL" ? html`<b>全部平台模型</b>` : `${vendorName(key)}的全部模型`);
-    return html`<tr><td>${toggle("/models/switch", on, t.label, back, hidden("target", t.value), text)}</td><td>${scope === "ALL" ? "" : key}</td><td><span class="tag ${state === "开" ? "" : "bad"}">${state}</span></td></tr>`;
+    const reach = scope === "ALL" ? "所有用平台模型的家机,立刻生效" : scope === "PROVIDER" ? `所有用${vendorName(key)}模型的家机,立刻生效` : "所有用这个模型的家机,立刻生效";
+    return html`<tr><td>${guarded("/models/switch", on, text, reach, back, hidden("target", t.value))}</td><td>${scope === "ALL" ? "" : key}</td><td><span class="tag ${state === "开" ? "" : "bad"}">${state}</span></td></tr>`;
   })}</table></div>
-<p class="muted">点一下就生效,并记进操作日志。关掉后:回复显示“平台模型暂时关闭”,不扣额度。上面的开关关着时,下面的模型也停,“现在”一栏写的是实际能不能用。</p>
+<p class="muted">要填原因、打勾确认才生效,并记进操作日志。关掉后:回复显示“平台模型暂时关闭”,不扣额度。上面的开关关着时,下面的模型也停,“现在”一栏写的是实际能不能用。</p>
 `)}
 ${panel("功能开关", html`<div class="scroll"><table><tr><th>功能</th><th>改于</th></tr>${features.map(f => html`
-<tr><td>${toggle("/models/feature", f.enabled, word(FEATURES, f.key), back, hidden("key", f.key), word(FEATURES, f.key))}</td><td>${time(zone, f.updatedAt)}</td></tr>`)}</table></div>
-<p class="muted">点一下就生效。群聊关掉后:不能新建;已有群聊只能看和删除,不能发消息。单聊不受影响。</p>`)}
+<tr><td>${guarded("/models/feature", f.enabled, word(FEATURES, f.key), "所有用户,立刻生效", back, hidden("key", f.key))}</td><td>${time(zone, f.updatedAt)}</td></tr>`)}</table></div>
+<p class="muted">要填原因、打勾确认才生效。群聊关掉后:不能新建;已有群聊只能看和删除,不能发消息。单聊不受影响。</p>`)}
 ${panel("每个家机每天的免费额度", html`
 <p>${w.enabled ? html`<span class="tag">积分钱包开着,现在不限</span> 钱包关掉后:` : ""}每天 ${q.dailyCalls} 次调用、${money(q.dailyCostMinor, q.currency)}</p>
 ${edit("改", act("/models/quota", "保存", back, html`<label>次数 <input name="calls" type="number" min="0" max="100000" required value="${q.dailyCalls}"></label>
