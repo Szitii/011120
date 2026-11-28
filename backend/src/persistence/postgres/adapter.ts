@@ -3,7 +3,6 @@ import type {
   ActiveIdentityContextView,
   CompanionProfileView,
   ControlsResourceView,
-  EncounterDetailView,
   LifeContinuityCollectionView,
   LifeContinuityItemView,
   LifeEventInboxCollectionView,
@@ -103,11 +102,6 @@ export class PostgresOwnerAdapter implements OwnerApiPort {
     return r && json<CompanionProfileView>(r, "payload");
   }
 
-  async getEncounterDetail(encounterId: string): Promise<EncounterDetailView | undefined> {
-    const r = await first(this.#executor, "select * from public.get_encounter_detail($1)", [encounterId]);
-    return r && json<EncounterDetailView>(r, "payload");
-  }
-
   async listLifeEventInbox(
     limit: number,
     before?: Parameters<OwnerApiPort["listLifeEventInbox"]>[1],
@@ -124,6 +118,10 @@ export class PostgresOwnerAdapter implements OwnerApiPort {
   async acknowledgeLifeEvent(itemId: string): Promise<LifeEventInboxItemView | undefined> {
     const r = await first(this.#executor, "select * from public.ack_life_event_inbox_item($1)", [itemId]);
     return r && json<LifeEventInboxItemView>(r, "item");
+  }
+
+  async readLifeEventInbox(before: string | null): Promise<{ readonly read: number }> {
+    return json(await one(this.#executor, "select public.read_life_event_inbox($1) as payload", [before]), "payload");
   }
 
   async getControls(companionId: string): Promise<ControlsResourceView | undefined> {

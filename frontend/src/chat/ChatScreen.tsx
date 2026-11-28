@@ -1,11 +1,13 @@
 import { useThemedStyles, useSkin } from "../theme/SkinProvider";
 import { ScreenSkeleton } from "../theme/ScreenSkeleton";
 import type { UiPalette } from "../theme/skinTokens";
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Animated,
+  BackHandler,
   FlatList,
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -19,8 +21,12 @@ import { setStringAsync } from "expo-clipboard";
 import { LinearGradient } from "expo-linear-gradient";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import type { Chat, ChatMessage, ChatSendResult, ChatVoiceInput, Wallet } from "../../../contracts/chat";
+import { chatReminderLabel } from "./reminders";
 import { formatChatAction } from "./actions";
-import { chatReadTarget, makeIdempotencyKey, type ChatClient } from "./client";
+import { chatTimeDivider } from "./message-time";
+import { compareChatMessages, firstUnreadMessageId, incomingChatMessages, visibleUnreadMessageId } from "./unread";
+import { ChatHistorySearch } from "./ChatHistorySearch";
+import { makeIdempotencyKey, type ChatClient } from "./client";
 import { chatDraftKey, type ChatDraftStore } from "./draftStore";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { PixelAvatar } from "../components/PixelAvatar";
@@ -30,6 +36,8 @@ import type { QuoteInput } from "../album/store";
 import { BottomSheet } from "../components/BottomSheet";
 import { CommunityButton } from "../community/components";
 import { VoiceComposer } from "./VoiceComposer";
+import { ChatEmojiPanel } from "./ChatEmojiPanel";
+import { insertChatEmoji, type ComposerSelection } from "./emoji";
 import { quotaMessage } from "../wallet/wallet";
 import { useVoicePlayback } from "./useVoicePlayback";
 import { useAppIsActive } from "../state/useAppIsActive";
@@ -39,7 +47,6 @@ import {
   type ChatThemePreference,
 } from "../theme/chatThemes";
 
-const QUICK_EMOJIS = ["😊", "🥺", "❤️", "😂", "🫂", "✨", "👍", "🌙", "☕️", "🐶", "😭", "🫶"];
 
 const replyFailureMessages = {
   UNAVAILABLE: "即将推出",
@@ -48,6 +55,14 @@ const replyFailureMessages = {
 };
 
 const MAX_MESSAGE_LENGTH = 2000;
+const RETURN_TO_LATEST_SCROLL_DISTANCE = 160;
+const LATEST_SCROLL_DISTANCE = 24;
+const REPLY_POLL_MS = 1_500;
+const IDLE_CHAT_POLL_MS = 10_000;
+const CHAT_VIEWABILITY = { viewAreaCoveragePercentThreshold: 10 };
+const KEEP_VISIBLE_MESSAGE = { minIndexForVisible: 0, autoscrollToTopThreshold: LATEST_SCROLL_DISTANCE };
+const messageAnchorId = (id: string) => `chat-message-anchor-${id}`;
+type ViewableMessages = NonNullable<React.ComponentProps<typeof FlatList<ChatMessage>>["onViewableItemsChanged"]>;
 
 export function formatQuotedReplyPrefix(sourceText: string): string {
   const normalized = sourceText.replace(/\r\n?/g, "\n").trim();
@@ -76,12 +91,9 @@ export function insertQuotedTextIntoDraft(
 }
 
 function mergeLatestMessages(existing: ChatMessage[], incoming: ChatMessage[]): ChatMessage[] {
-  const byId = new Map<string, ChatMessage>();
-  for (const m of existing) byId.set(m.id, m);
-  for (const m of incoming) byId.set(m.id, m);
-  const incomingIds = new Set(incoming.map((m) => m.id));
-  const older = existing.filter((m) => !incomingIds.has(m.id));
-  return [...incoming.map((m) => byId.get(m.id)!), ...older];
+  const byId = new Map(existing.map(message => [message.id, message]));
+  for (const message of incoming) byId.set(message.id, message);
+  return [...byId.values()].sort(compareChatMessages);
 }
 
 export function ChatScreen({
@@ -130,10 +142,80 @@ export function ChatScreen({
   const isGroup = chat?.direct === false;
   const groupReadOnly = isGroup && !groupSendEnabled;
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const latestFetched = useRef<ChatMessage | undefined>(undefined);
+  const [unreadDivider, setUnreadDivider] = useState<string>();
+  const [newMessageCount, setNewMessageCount] = useState(0);
+  const [viewedIds, setViewedIds] = useState<ReadonlySet<string>>(() => new Set());
+  const latestOffset = useRef(0);
+  const waitingForUnread = useRef<string | undefined>(undefined);
+  const visibleAnchor = useRef<string | undefined>(undefined);
+  const webAnchor = useRef<{ id: string; top: number } | "latest" | undefined>(undefined);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [bootstrapRevision, setBootstrapRevision] = useState(0);
   const [loading, setLoading] = useState(true);
   const [loadingOlder, setLoadingOlder] = useState(false);
+  const [olderError, setOlderError] = useState("");
+  const [showReturnToLatest, setShowReturnToLatest] = useState(false);
+  const messageList = useRef<FlatList<ChatMessage>>(null);
+  const [historySearchOpen, setHistorySearchOpen] = useState(false);
+  const [highlightedMessage, setHighlightedMessage] = useState<string>();
+  const jump = useRef<{ id: string; attempts: number; kind: "search" | "unread" } | undefined>(undefined);
+  const jumpTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const visibleMessages = useMemo(() => messages.filter((item, index) => {
+    if (!item.action || item.companionId !== null) return true;
+    const newer = messages[index - 1];
+    return !(newer?.action && newer.companionId === null);
+  }), [messages]);
+  const renderedMessages = useRef(visibleMessages);
+  renderedMessages.current = visibleMessages;
+  const scrollToMessage = useCallback(() => {
+    const target = jump.current;
+    if (!target || !messageList.current) return;
+    const index = renderedMessages.current.findIndex(message => message.id === target.id);
+    if (index < 0) return;
+    const attempts = target.attempts;
+    messageList.current.scrollToIndex({ index, viewPosition: target.kind === "unread" ? 1 : 0.5, animated: false });
+    if (jump.current === target && target.attempts === attempts) jump.current = undefined;
+  }, []);
+  const jumpId = jump.current?.id;
+  const jumpIndex = jumpId ? visibleMessages.findIndex(message => message.id === jumpId) : -1;
+  useEffect(() => {
+    if (loading || historySearchOpen || !jump.current || jumpIndex < 0) return;
+    const target = jump.current;
+    const frame = requestAnimationFrame(() => {
+      if (jump.current === target) scrollToMessage();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [loading, historySearchOpen, jumpId, jumpIndex, scrollToMessage]);
+
+  useEffect(() => () => clearTimeout(jumpTimer.current), []);
+
+  const onViewableMessages = useCallback<ViewableMessages>(({ viewableItems }) => {
+    const ids = new Set<string>(viewableItems.filter(row => row.isViewable).map(row => row.item.id));
+    if (waitingForUnread.current && !ids.has(waitingForUnread.current)) return;
+    waitingForUnread.current = undefined;
+    visibleAnchor.current = ids.values().next().value;
+    setViewedIds(ids);
+  }, []);
+
+  useLayoutEffect(() => {
+    if (Platform.OS !== "web" || typeof document === "undefined") return;
+    const anchor = webAnchor.current;
+    webAnchor.current = undefined;
+    if (!anchor) return;
+    if (anchor === "latest") {
+      if (latestOffset.current <= LATEST_SCROLL_DISTANCE) {
+        messageList.current?.scrollToOffset({ offset: 0, animated: false });
+      }
+      return;
+    }
+    const row = document.getElementById(messageAnchorId(anchor.id));
+    const scroller = messageList.current?.getScrollableNode();
+    if (!row || !(scroller instanceof HTMLElement)) return;
+    // Inverted Web lists move the row down as the scroll offset increases.
+    scroller.scrollTop += anchor.top - row.getBoundingClientRect().top;
+  }, [messages]);
+
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [voiceInput, setVoiceInput] = useState(false);
@@ -176,6 +258,32 @@ export function ChatScreen({
   const quotePending = useRef(false);
   const quoteFocusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const inputRef = useRef<React.ComponentRef<typeof TextInput> | null>(null);
+  const inputFocused = useRef(false);
+  const draftSelection = useRef<ComposerSelection | undefined>(undefined);
+  const [emojiCaret, setEmojiCaret] = useState<ComposerSelection>();
+  const focusAfterPanel = useRef(false);
+
+  useEffect(() => {
+    if (!focusAfterPanel.current || tray !== "none" || voiceMode) return;
+    focusAfterPanel.current = false;
+    inputRef.current?.focus();
+  }, [tray, voiceMode]);
+
+  useEffect(() => {
+    if (!emojiCaret || tray !== "none" || voiceMode) return;
+    const frame = requestAnimationFrame(() => setEmojiCaret(current => current === emojiCaret ? undefined : current));
+    return () => cancelAnimationFrame(frame);
+  }, [emojiCaret, tray, voiceMode]);
+
+  useEffect(() => {
+    if (tray === "none") return;
+    const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+      setTray("none");
+      setAttachNotice("");
+      return true;
+    });
+    return () => subscription.remove();
+  }, [tray]);
   const chatIdRef = useRef<string | undefined>(initialChatId);
   const sessionRef = useRef(0);
   const sendingRef = useRef(false);
@@ -214,6 +322,8 @@ export function ChatScreen({
     const restored = draftStore.adopt(draftKeyRef.current, nextKey);
     draftKeyRef.current = nextKey;
     draftRef.current = restored.text;
+    draftSelection.current = undefined;
+    setEmojiCaret(undefined);
     mentionsRef.current = restored.mentions;
     setDraft(restored.text);
     setMentions(restored.mentions);
@@ -237,28 +347,28 @@ export function ChatScreen({
 
   const sendingRead = useRef<string | undefined>(undefined);
   const lastRead = useRef<string | undefined>(undefined);
-  const [readRevision, bumpReadRevision] = useState(0);
-  const latestMessage = messages[0];
+  const messageToRead = chat && visibleUnreadMessageId(messages, chat, viewedIds);
   useEffect(() => {
-    if (!client.markRead || !appActive || !chat || chatIdRef.current !== chat.id) return;
-    const messageToRead = chatReadTarget(chat, latestMessage);
-    if (!messageToRead) return;
+    if (!client.markRead || !appActive || loading || historySearchOpen || waitingForUnread.current
+      || !chat || chatIdRef.current !== chat.id || !messageToRead) return;
     const chatId = chat.id;
     const key = `${chatId}:${messageToRead}`;
     if (sendingRead.current || lastRead.current === key) return;
     sendingRead.current = key;
     const session = sessionRef.current;
 
-    void client.markRead(chatId, messageToRead).then(() => {
-      sendingRead.current = undefined;
+    void client.markRead(chatId, messageToRead).then(updated => {
       if (session !== sessionRef.current) return;
-      lastRead.current = key;
-      onRead?.();
-      bumpReadRevision(value => value + 1);
-    }, () => {
       sendingRead.current = undefined;
+      lastRead.current = key;
+      setChat(current => current?.id === chatId
+        ? { ...current, readUpTo: updated.readUpTo, unreadCount: updated.unreadCount } : current);
+      onRead?.();
+    }).catch(() => {
+      // The next successful refresh can retry the same visible read position.
+      if (session === sessionRef.current) sendingRead.current = undefined;
     });
-  }, [client, appActive, chat, latestMessage, onRead, readRevision]);
+  }, [client, appActive, loading, historySearchOpen, chat, messageToRead, onRead]);
 
   const loadLatest = useCallback(async (targetChatId: string, silent = false) => {
     if (silent && pollInFlightRef.current) return;
@@ -273,15 +383,56 @@ export function ChatScreen({
     try {
       const page = await client.getChat(targetChatId);
       if (!current()) return;
-      setChat(page.chat);
-      setMessages((prev) => (silent && prev.length > 0 ? mergeLatestMessages(prev, page.items) : page.items));
-      if (!silent) {
-        setNextCursor(page.nextCursor);
-        if (page.nextCursor === null) cursorExhaustedRef.current = true;
-      } else if (!cursorExhaustedRef.current) {
-        setNextCursor((prev) => prev ?? page.nextCursor);
+      const previousHead = silent ? latestFetched.current : undefined;
+      let items = page.items;
+      let cursor = page.nextCursor;
+      let firstUnread = silent ? undefined : firstUnreadMessageId(items, page.chat);
+
+      // Walk older pages on entry until the unread boundary is known. A poll after a
+      // long pause can also span more than one page; bridge it to our newest cached row.
+      const cursors = new Set<string>();
+      while (cursor && !cursors.has(cursor) && (silent
+        ? previousHead && items.length > 0 && compareChatMessages(items[items.length - 1], previousHead) < 0
+        : page.chat.unreadCount && !firstUnread)) {
+        cursors.add(cursor);
+        const older = await client.getChat(targetChatId, cursor);
+        if (!current()) return;
+        items = mergeLatestMessages(items, older.items);
+        cursor = older.nextCursor;
+        if (!silent) firstUnread = firstUnreadMessageId(items, page.chat);
       }
-      setError(null);
+      if (cursor && cursors.has(cursor)) cursor = null;
+
+      if (!silent) {
+        if (firstUnread) {
+          waitingForUnread.current = firstUnread;
+          jump.current = { id: firstUnread, attempts: 0, kind: "unread" };
+        }
+        setUnreadDivider(firstUnread);
+        setNextCursor(cursor);
+        cursorExhaustedRef.current = cursor === null;
+      } else {
+        const offBottom = latestOffset.current > LATEST_SCROLL_DISTANCE || !!waitingForUnread.current;
+        const arrivals = incomingChatMessages(items, previousHead);
+        if (offBottom && arrivals.length > 0) {
+          setNewMessageCount(count => count + arrivals.length);
+          setUnreadDivider(current => current ?? arrivals.at(-1)?.id);
+        }
+        if (Platform.OS === "web" && typeof document !== "undefined"
+          && items[0] && (!previousHead || compareChatMessages(items[0], previousHead) < 0)) {
+          if (!offBottom) webAnchor.current = "latest";
+          else if (visibleAnchor.current) {
+            const id = visibleAnchor.current;
+            const row = document.getElementById(messageAnchorId(id));
+            if (row) webAnchor.current = { id, top: row.getBoundingClientRect().top };
+          }
+        }
+        if (!cursorExhaustedRef.current) setNextCursor(previous => previous ?? cursor);
+      }
+      latestFetched.current = page.items[0];
+      setChat(page.chat);
+      setMessages(previous => silent ? mergeLatestMessages(previous, items) : items);
+      if (!silent) setError(null);
     } catch (e) {
       if (!silent && current()) setError(safeClientMessage(e).title);
     } finally {
@@ -295,6 +446,23 @@ export function ChatScreen({
     let focusTimer: ReturnType<typeof setTimeout> | undefined;
     async function bootstrap() {
       setLoading(true);
+      setLoadingOlder(false);
+      setOlderError("");
+      setShowReturnToLatest(false);
+      setUnreadDivider(undefined);
+      setNewMessageCount(0);
+      setViewedIds(new Set());
+      setChat(null);
+      setMessages([]);
+      latestFetched.current = undefined;
+      latestOffset.current = 0;
+      waitingForUnread.current = undefined;
+      visibleAnchor.current = undefined;
+      webAnchor.current = undefined;
+      jump.current = undefined;
+      setHighlightedMessage(undefined);
+      sendingRead.current = undefined;
+      lastRead.current = undefined;
       setError(null);
       try {
         let targetId = initialChatId;
@@ -336,6 +504,8 @@ export function ChatScreen({
       sessionRef.current++;
       reqVersionRef.current++;
       chatIdRef.current = undefined;
+      loadingOlderRef.current = false;
+      clearTimeout(jumpTimer.current);
       clearTimeout(focusTimer);
       if (quoteFocusTimerRef.current) {
         clearTimeout(quoteFocusTimerRef.current);
@@ -352,7 +522,8 @@ export function ChatScreen({
   }, [chat?.id, updateMentions]);
 
   useEffect(() => {
-    if (!appActive || !chat?.replying || !chatIdRef.current) return;
+    if (!appActive || loading || !chat || chatIdRef.current !== chat.id) return;
+    const delay = chat.replying ? REPLY_POLL_MS : IDLE_CHAT_POLL_MS;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
     const activeId = chatIdRef.current;
@@ -361,22 +532,22 @@ export function ChatScreen({
       if (cancelled) return;
       await loadLatest(activeId, true);
       if (!cancelled) {
-        timer = setTimeout(() => void tick(), 1500);
+        timer = setTimeout(() => void tick(), delay);
       }
     };
-    timer = setTimeout(() => void tick(), 1500);
+    timer = setTimeout(() => void tick(), delay);
     return () => {
       cancelled = true;
       if (timer) clearTimeout(timer);
     };
-  }, [appActive, chat?.replying, loadLatest]);
+  }, [appActive, loading, chat?.id, chat?.replying, loadLatest]);
 
   useEffect(() => {
-    if (appActive && !wasActive.current && chatIdRef.current) {
+    if (appActive && !wasActive.current && !loading && chatIdRef.current) {
       void loadLatest(chatIdRef.current, true);
     }
     wasActive.current = appActive;
-  }, [appActive, loadLatest]);
+  }, [appActive, loading, loadLatest]);
 
   function writeError(err: unknown) {
     if (isGroup && err instanceof ApiProblemError && err.status === 409 && err.code === "INVALID_STATE") {
@@ -389,10 +560,12 @@ export function ChatScreen({
   async function handleSend() {
     const text = draft.trim();
     const targetId = chatIdRef.current;
-    if (groupReadOnly || voiceBusy || !text || text.length > MAX_MESSAGE_LENGTH || !targetId || sendingRef.current) return;
+    if (groupReadOnly || voiceBusy || !text || Array.from(text).length > MAX_MESSAGE_LENGTH || !targetId || sendingRef.current) return;
     const session = sessionRef.current;
     sendingRef.current = true;
     setSending(true);
+    draftSelection.current = undefined;
+    setEmojiCaret(undefined);
     updateDraft("");
     setTray("none");
     const recipients = chat?.direct === false ? mentions : [];
@@ -472,6 +645,7 @@ export function ChatScreen({
     if (!targetId || !nextCursor || loadingOlderRef.current) return;
     const session = sessionRef.current;
     loadingOlderRef.current = true;
+    setOlderError("");
     setLoadingOlder(true);
     try {
       const older = await client.getChat(targetId, nextCursor);
@@ -480,14 +654,30 @@ export function ChatScreen({
         const seen = new Set(prev.map((m) => m.id));
         return [...prev, ...older.items.filter((m) => !seen.has(m.id))];
       });
-      setNextCursor(older.nextCursor);
-      if (older.nextCursor === null) cursorExhaustedRef.current = true;
-    } catch {
-      // ignore transient pagination error
+      const cursor = older.nextCursor === nextCursor ? null : older.nextCursor;
+      setNextCursor(cursor);
+      if (cursor === null) cursorExhaustedRef.current = true;
+    } catch (error) {
+      if (session === sessionRef.current) setOlderError(safeClientMessage(error).title);
     } finally {
-      loadingOlderRef.current = false;
-      if (session === sessionRef.current) setLoadingOlder(false);
+      if (session === sessionRef.current) {
+        loadingOlderRef.current = false;
+        setLoadingOlder(false);
+      }
     }
+  }
+
+  function openHistoryMessage(id: string, history: ChatMessage[]) {
+    clearTimeout(jumpTimer.current);
+    waitingForUnread.current = undefined;
+    jump.current = { id, attempts: 0, kind: "search" };
+    setMessages(previous => {
+      const combined = new Map(history.map(message => [message.id, message]));
+      for (const message of previous) combined.set(message.id, message);
+      return [...combined.values()].sort(compareChatMessages);
+    });
+    setHighlightedMessage(id);
+    setHistorySearchOpen(false);
   }
 
   async function copyMessage(text: string) {
@@ -537,6 +727,8 @@ export function ChatScreen({
     setAttachNotice("");
     setTray("none");
     setVoiceMode(false);
+    draftSelection.current = undefined;
+    setEmojiCaret(undefined);
     updateDraft(nextDraft);
     setQuoteResult(truncated ? "引用内容较长，已截断插入输入框。" : "");
     if (quoteFocusTimerRef.current) clearTimeout(quoteFocusTimerRef.current);
@@ -544,6 +736,20 @@ export function ChatScreen({
       quoteFocusTimerRef.current = null;
       inputRef.current?.focus();
     }, 80);
+  }
+
+  function insertEmoji(emoji: string): boolean {
+    if (!chat || groupReadOnly || voiceBusy || sendingRef.current) return false;
+    const next = insertChatEmoji(draftRef.current, emoji, draftSelection.current, MAX_MESSAGE_LENGTH);
+    if (!next) {
+      setAttachNotice(`消息最多 ${MAX_MESSAGE_LENGTH} 字，请删减后再插入表情。`);
+      return false;
+    }
+    draftSelection.current = next.selection;
+    setEmojiCaret(next.selection);
+    updateDraft(next.text);
+    setAttachNotice("");
+    return true;
   }
 
   const theme = resolveChatThemeStyles(themePref, ui);
@@ -594,16 +800,34 @@ export function ChatScreen({
         </Pressable>
 
         {chat ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="聊天设置"
-            style={({ pressed }) => [styles.backCircle, pressed && { opacity: 0.78 }]}
-            disabled={sending || voiceBusy}
-            onPress={() => onOpenSettings(chat.id, directMember?.companionId)}
-          >
-            <LiquidGlassSurface glass borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
-            <Ionicons name="ellipsis-horizontal" size={19} color={ui.ink} />
-          </Pressable>
+          <View style={styles.headerActions}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="查找聊天记录"
+              style={({ pressed }) => [styles.backCircle, pressed && { opacity: 0.78 }]}
+              disabled={voiceBusy || loading}
+              onPress={() => {
+                Keyboard.dismiss();
+                setTray("none");
+                clearTimeout(jumpTimer.current);
+                jump.current = undefined;
+                setHistorySearchOpen(true);
+              }}
+            >
+              <LiquidGlassSurface glass borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
+              <Ionicons name="search-outline" size={19} color={ui.ink} />
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="聊天设置"
+              style={({ pressed }) => [styles.backCircle, pressed && { opacity: 0.78 }]}
+              disabled={sending || voiceBusy}
+              onPress={() => onOpenSettings(chat.id, directMember?.companionId)}
+            >
+              <LiquidGlassSurface glass borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
+              <Ionicons name="ellipsis-horizontal" size={19} color={ui.ink} />
+            </Pressable>
+          </View>
         ) : (
           <View style={styles.headerSpacer} />
         )}
@@ -623,16 +847,42 @@ export function ChatScreen({
       {loading ? (
         <ScreenSkeleton variant="chat" label="正在读取聊天消息" />
       ) : (
+        <View style={styles.timeline}>
         <FlatList
-          data={messages.filter((item, index) => {
-            if (!item.action || item.companionId !== null) return true;
-            const newer = messages[index - 1];
-            return !(newer?.action && newer.companionId === null);
-          })}
+          ref={messageList}
+          data={visibleMessages}
+          style={styles.timeline}
+          maintainVisibleContentPosition={KEEP_VISIBLE_MESSAGE}
+          viewabilityConfig={CHAT_VIEWABILITY}
+          onViewableItemsChanged={onViewableMessages}
+          onScroll={event => {
+            const offset = Math.abs(event.nativeEvent.contentOffset.y);
+            latestOffset.current = offset;
+            setShowReturnToLatest(offset > RETURN_TO_LATEST_SCROLL_DISTANCE);
+            if (offset <= LATEST_SCROLL_DISTANCE && !waitingForUnread.current) setNewMessageCount(0);
+          }}
+          scrollEventThrottle={100}
+          onScrollToIndexFailed={({ index, averageItemLength }) => {
+            const target = jump.current;
+            if (!target) return;
+            if (target.attempts >= 5) {
+              jump.current = undefined;
+              waitingForUnread.current = undefined;
+              return;
+            }
+            target.attempts++;
+            messageList.current?.scrollToOffset({ offset: averageItemLength * index, animated: false });
+            clearTimeout(jumpTimer.current);
+            jumpTimer.current = setTimeout(() => {
+              if (jump.current === target) scrollToMessage();
+            }, 180);
+          }}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
           inverted
           keyExtractor={(item) => item.id}
           contentContainerStyle={styles.listContent}
-          onEndReached={handleLoadOlder}
+          onEndReached={() => { if (!olderError) void handleLoadOlder(); }}
           onEndReachedThreshold={0.2}
           ListEmptyComponent={
             <View style={styles.emptyWrap}>
@@ -640,11 +890,26 @@ export function ChatScreen({
             </View>
           }
           ListFooterComponent={
-            loadingOlder ? <ActivityIndicator size="small" color={ui.accent} style={{ marginVertical: 12 }} /> : undefined
+            olderError ? <View style={styles.historyError}>
+              <Text accessibilityRole="alert" style={styles.errorText}>{olderError}</Text>
+              <CommunityButton label="重试加载历史消息" onPress={() => void handleLoadOlder()} />
+            </View> : loadingOlder
+              ? <ActivityIndicator size="small" color={ui.accent} style={styles.historySpinner} /> : undefined
           }
-          renderItem={({ item }) => {
-            if (item.action) return <Text style={styles.actionEvent}>{formatChatAction(item.action, item.companionId)}</Text>;
+          renderItem={({ item, index }) => {
+            const time = chatTimeDivider(item.sentAt, visibleMessages[index + 1]?.sentAt);
+            const labels = <>
+              {unreadDivider === item.id && <View style={styles.unreadDivider}>
+                <View style={styles.unreadDividerRule} />
+                <Text accessibilityRole="header" style={styles.newMessageLabel}>以下为未读消息</Text>
+                <View style={styles.unreadDividerRule} />
+              </View>}
+              {time && <Text style={styles.timeDivider}>{time}</Text>}
+            </>;
+            if (item.action) return <View nativeID={messageAnchorId(item.id)}>{labels}
+              <Text style={styles.actionEvent}>{formatChatAction(item.action, item.companionId)}</Text></View>;
             const isMine = item.companionId === null;
+            const reminderLabel = !isMine && chat?.direct ? chatReminderLabel(item) : undefined;
             const sender = chat?.members.find(member => member.companionId === item.companionId);
             const senderName = isMine ? ownerName : sender?.displayName ?? title;
 
@@ -679,6 +944,8 @@ export function ChatScreen({
               : undefined;
 
             return (
+              <View nativeID={messageAnchorId(item.id)} style={highlightedMessage === item.id ? styles.highlightedMessage : undefined}>
+              {labels}
               <View style={[styles.msgRow, isMine && styles.msgRowMine]}>
                 <ChatAvatar name={senderName} owner={isMine} avatar={isMine ? ownerAvatar : sender?.avatar} size={32}
                   onPress={() => onOpenProfile(item.companionId, chat?.direct ? chat.id : undefined)} />
@@ -792,11 +1059,40 @@ export function ChatScreen({
                       </>
                     )}
                   </View>
+                  {reminderLabel && <Text style={styles.reminderLabel}>{reminderLabel}</Text>}
                 </View>
+              </View>
               </View>
             );
           }}
         />
+        {(showReturnToLatest || newMessageCount > 0) && (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={newMessageCount > 0 ? `${newMessageCount} 条新消息，回到最新` : "回到底部"}
+            style={styles.returnToLatest}
+            onPress={() => {
+              clearTimeout(jumpTimer.current);
+              jump.current = undefined;
+              waitingForUnread.current = undefined;
+              setHighlightedMessage(undefined);
+              messageList.current?.scrollToOffset({ offset: 0, animated: true });
+              setShowReturnToLatest(false);
+              setNewMessageCount(0);
+            }}
+          >
+            <Ionicons name="arrow-down" size={18} color={ui.accentInk} />
+            {newMessageCount > 0 && <Text accessibilityLiveRegion="polite" style={styles.newMessageLabel}>
+              {newMessageCount} 条新消息
+            </Text>}
+          </Pressable>
+        )}
+        </View>
+      )}
+
+      {historySearchOpen && chat && (
+        <ChatHistorySearch key={chat.id} client={client} chatId={chat.id}
+          onClose={() => setHistorySearchOpen(false)} onSelect={openHistoryMessage} />
       )}
 
       <BottomSheet
@@ -917,7 +1213,7 @@ export function ChatScreen({
         <Text style={styles.quoteResult}>群聊暂未开放发言，可以查看记录或删除会话。</Text>
       ) : (
         <View style={styles.composerWrap}>
-          {!!attachNotice && <Text style={styles.attachNotice}>{attachNotice}</Text>}
+          {!!attachNotice && <Text accessibilityLiveRegion="polite" style={styles.attachNotice}>{attachNotice}</Text>}
           <View style={styles.wechatBar}>
             {voiceInput && (
               <Pressable
@@ -927,7 +1223,14 @@ export function ChatScreen({
                 onPress={() => {
                   setAttachNotice("");
                   setTray("none");
-                  setVoiceMode(prev => !prev);
+                  if (voiceMode) {
+                    focusAfterPanel.current = true;
+                    setVoiceMode(false);
+                  } else {
+                    Keyboard.dismiss();
+                    setMentionOpen(false);
+                    setVoiceMode(true);
+                  }
                 }}
                 style={styles.iconBtn}
               >
@@ -954,14 +1257,30 @@ export function ChatScreen({
                 <TextInput
                   ref={inputRef}
                   value={draft}
-                  onChangeText={val => { updateDraft(val); setAttachNotice(""); }}
-                  onFocus={() => setTray("none")}
+                  onChangeText={value => {
+                    if (Array.from(value).length > MAX_MESSAGE_LENGTH) {
+                      setAttachNotice(`消息最多 ${MAX_MESSAGE_LENGTH} 字，请删减后再输入。`);
+                      return;
+                    }
+                    setEmojiCaret(undefined);
+                    updateDraft(value);
+                    setAttachNotice("");
+                  }}
+                  onFocus={() => {
+                    inputFocused.current = true;
+                    if (tray !== "none") setAttachNotice("");
+                    setTray("none");
+                  }}
+                  onBlur={() => { inputFocused.current = false; }}
+                  onSelectionChange={({ nativeEvent }) => {
+                    if (inputFocused.current) draftSelection.current = nativeEvent.selection;
+                  }}
+                  selection={emojiCaret}
                   placeholder="发消息…"
                   placeholderTextColor={ui.muted}
                   style={styles.input}
                   multiline
                   editable={!!chat && !voiceBusy}
-                  maxLength={MAX_MESSAGE_LENGTH}
                   returnKeyType="send"
                   onSubmitEditing={() => void handleSend()}
                 />
@@ -970,16 +1289,23 @@ export function ChatScreen({
 
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="表情"
-              disabled={voiceBusy || sending}
+              accessibilityLabel={tray === "emoji" ? "切换到键盘" : "表情"}
+              disabled={voiceBusy || sending || !chat}
               onPress={() => {
                 setVoiceMode(false);
                 setAttachNotice("");
-                setTray(prev => (prev === "emoji" ? "none" : "emoji"));
+                if (tray === "emoji") {
+                  setTray("none");
+                  inputRef.current?.focus();
+                } else {
+                  Keyboard.dismiss();
+                  setMentionOpen(false);
+                  setTray("emoji");
+                }
               }}
               style={styles.iconBtn}
             >
-              <Ionicons name="happy-outline" size={23} color={ui.ink} />
+              <Ionicons name={tray === "emoji" ? "keypad-outline" : "happy-outline"} size={23} color={ui.ink} />
             </Pressable>
 
             {hasDraft ? (
@@ -1004,6 +1330,8 @@ export function ChatScreen({
                 onPress={() => {
                   setVoiceMode(false);
                   setAttachNotice("");
+                  Keyboard.dismiss();
+                  setMentionOpen(false);
                   setTray(prev => (prev === "plus" ? "none" : "plus"));
                 }}
                 style={styles.iconBtn}
@@ -1013,22 +1341,7 @@ export function ChatScreen({
             )}
           </View>
 
-          {tray === "emoji" && (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.emojiTray}>
-              {QUICK_EMOJIS.map(emoji => (
-                <Pressable
-                  key={emoji}
-                  onPress={() => {
-                    const next = draftRef.current + emoji;
-                    if (next.length <= MAX_MESSAGE_LENGTH) updateDraft(next);
-                  }}
-                  style={styles.emojiBtn}
-                >
-                  <Text style={styles.emojiText}>{emoji}</Text>
-                </Pressable>
-              ))}
-            </ScrollView>
-          )}
+          {tray === "emoji" && <ChatEmojiPanel key={ownerId} ownerId={ownerId} onInsert={insertEmoji} />}
 
           {tray === "plus" && (
             <View style={styles.plusTray}>
@@ -1092,9 +1405,24 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   voiceBubble: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, paddingVertical: 2 },
   voiceDuration: { fontSize: 14, fontWeight: "600", color: ui.ink },
   voiceTranscript: { fontSize: 13.5, lineHeight: 20, color: ui.ink, paddingTop: 6, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: ui.line },
+  reminderLabel: { color: ui.muted, fontSize: 12, marginTop: 4 },
   voiceMeta: { fontSize: 12, color: ui.accentInk },
   mentionsBar: { flexDirection: "row", flexWrap: "wrap", paddingHorizontal: 14, gap: 6, paddingBottom: 6 },
   root: { flex: 1 },
+  timeline: { flex: 1 },
+  timeDivider: { alignSelf: "center", color: ui.muted, fontSize: 12, paddingVertical: 8 },
+  unreadDivider: { flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 8 },
+  unreadDividerRule: { flex: 1, height: StyleSheet.hairlineWidth, backgroundColor: ui.line },
+  newMessageLabel: { color: ui.accentInk, fontSize: 13, fontWeight: "600" },
+  historyError: { alignItems: "center", gap: 8, padding: CHROME.screenInset },
+  historySpinner: { marginVertical: 12 },
+  returnToLatest: {
+    position: "absolute", right: CHROME.screenInset, bottom: CHROME.screenInset,
+    minWidth: 44, minHeight: 44, borderRadius: RADIUS.pill,
+    flexDirection: "row", gap: 6, paddingHorizontal: 12,
+    alignItems: "center", justifyContent: "center", backgroundColor: ui.white,
+    borderWidth: 1, borderColor: ui.line, elevation: 2,
+  },
   quoteResult: { color: ui.muted, textAlign: "center", paddingVertical: 8 },
   quoteSheet: { gap: 10 },
   header: {
@@ -1114,6 +1442,8 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     justifyContent: "center",
   },
   headerSpacer: { width: 38 },
+  headerActions: { flexDirection: "row", gap: 4 },
+  highlightedMessage: { backgroundColor: ui.accentWash, borderRadius: RADIUS.bubble },
   titleBlock: { flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 1, minWidth: 0 },
   titleCopy: { flexShrink: 1, minWidth: 0 },
   titleText: { fontSize: 16, fontWeight: "700", color: ui.ink },
@@ -1203,20 +1533,6 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  emojiTray: {
-    paddingVertical: 6,
-    paddingHorizontal: 4,
-    gap: 10,
-  },
-  emojiBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 12,
-    backgroundColor: ui.background[0],
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  emojiText: { fontSize: 20 },
   plusTray: {
     flexDirection: "row",
     justifyContent: "space-around",

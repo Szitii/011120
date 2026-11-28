@@ -32,6 +32,10 @@ paths:
     $ref: ./community.yaml#/paths/~1community~1notifications
   /community/notifications/{notificationId}/read:
     $ref: ./community.yaml#/paths/~1community~1notifications~1{notificationId}~1read
+  /community/notifications/read:
+    $ref: ./community.yaml#/paths/~1community~1notifications~1read
+  /community/search:
+    $ref: ./community.yaml#/paths/~1community~1search
   /community/blocks:
     $ref: ./community.yaml#/paths/~1community~1blocks
   /community/blocks/{actorIdTarget}:
@@ -108,6 +112,8 @@ paths:
     $ref: ./chat.yaml#/paths/~1companions~1{companionId}~1memories~1{memoryId}
   /export:
     $ref: ./chat.yaml#/paths/~1export
+  /account:
+    $ref: ./chat.yaml#/paths/~1account
   /persona-templates:
     $ref: ./chat.yaml#/paths/~1persona-templates
   /companions/{companionId}/skills:
@@ -332,7 +338,7 @@ paths:
         - { name: beforeId, in: query, required: false, schema: { type: string, format: uuid } }
       responses:
         '200':
-          description: Owner-only Life continuity across Life Events and participant-authorized Encounter summaries
+          description: Owner-only Life continuity (Life Events)
           content:
             application/json:
               schema: { $ref: '#/components/schemas/LifeContinuityCollection' }
@@ -353,6 +359,24 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/LifeEventInboxCollection' }
+        '400': { $ref: '#/components/responses/Problem' }
+  /life-event-inbox/read:
+    put:
+      x-capability-status: implemented
+      operationId: readLifeEventInbox
+      summary: Mark every Owner-scoped Life Event Inbox item read, up to a moment
+      description: With `before`, later items stay unread (send the createdAt of the newest item the app is showing). Calling it again answers 0.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: './community.yaml#/components/schemas/ReadBefore' }
+      responses:
+        '200':
+          description: How many items turned read
+          content:
+            application/json:
+              schema: { $ref: './community.yaml#/components/schemas/ReadCount' }
         '400': { $ref: '#/components/responses/Problem' }
   /life-event-inbox/{itemId}/read:
     put:
@@ -427,21 +451,6 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/CompanionProfile' }
-        '404': { $ref: '#/components/responses/Problem' }
-        '501': { $ref: '#/components/responses/Problem' }
-  /encounters/{encounterId}:
-    get:
-      x-capability-status: implemented
-      operationId: getEncounterDetail
-      summary: Read an authorized Encounter terminal view and receipt link
-      parameters:
-        - { name: encounterId, in: path, required: true, schema: { type: string, format: uuid } }
-      responses:
-        '200':
-          description: Owner-authorized terminal Encounter view
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/EncounterDetail' }
         '404': { $ref: '#/components/responses/Problem' }
         '501': { $ref: '#/components/responses/Problem' }
   /controls:
@@ -724,38 +733,6 @@ components:
           properties:
             relationship: { enum: [SELF, OWNER_OF, PUBLIC_VIEWER] }
             capabilities: { type: object, additionalProperties: { type: boolean } }
-        completeness: { enum: [COMPLETE, PARTIAL] }
-    EncounterDetail:
-      type: object
-      additionalProperties: false
-      required: [encounterId, invitationId, status, initiatorTwinId, responderTwinId, participants, occurredAt, capabilities, completeness]
-      properties:
-        encounterId: { type: string, format: uuid }
-        invitationId: { type: string, format: uuid }
-        status: { enum: [DELIVERED, REDACTED, BLOCKED, FAILED] }
-        initiatorTwinId: { type: string, format: uuid }
-        responderTwinId: { type: string, format: uuid }
-        occurredAt: { type: string, format: date-time }
-        body: { type: string }
-        computeReceiptTransactionId: { type: string, format: uuid }
-        participants:
-          type: array
-          minItems: 2
-          maxItems: 2
-          items:
-            type: object
-            additionalProperties: false
-            required: [role, socialTwinId, presentationAvailable, profileAvailable]
-            properties:
-              role: { enum: [INITIATOR, RESPONDER] }
-              socialTwinId: { type: string, format: uuid }
-              presentationAvailable: { type: boolean }
-              companionId: { type: string, format: uuid }
-              displayName: { type: string }
-              handle: { type: string }
-              avatar: { type: string, format: uri }
-              profileAvailable: { type: boolean }
-        capabilities: { type: object, additionalProperties: { type: boolean } }
         completeness: { enum: [COMPLETE, PARTIAL] }
     ProjectionSelection:
       type: object
