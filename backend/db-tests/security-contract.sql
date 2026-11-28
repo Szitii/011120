@@ -971,7 +971,12 @@ select public.test_assert(
   'penalty notices are written by the log alone; a suspended Owner reaches only feedback; the console reads its queues in pages'
 );
 select public.test_assert(
-  has_function_privilege('companion_support', 'companion_admin.report_page(text,timestamptz,uuid,uuid)'::regprocedure, 'EXECUTE')
+  (select array_agg(distinct p.proname order by p.proname) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+    where n.nspname = 'companion_admin' and has_function_privilege('companion_support', p.oid, 'EXECUTE'))
+    = array['chat_access_list', 'chat_access_request', 'chat_read', 'chats', 'content_remove', 'content_restore', 'feedback', 'feedback_close',
+      'feedback_page', 'feedback_reply', 'owner_detail', 'owner_suspend', 'owners', 'pending', 'report_image_open', 'report_image_set',
+      'report_page', 'report_resolve', 'reports', 'twin_suspend', 'wallet_adjust', 'whoami']::name[]
+  and has_function_privilege('companion_support', 'companion_admin.report_page(text,timestamptz,uuid,uuid)'::regprocedure, 'EXECUTE')
   and has_function_privilege('companion_support', 'companion_admin.chat_read(uuid,text,timestamptz,uuid)'::regprocedure, 'EXECUTE')
   and has_function_privilege('companion_support', 'companion_admin.wallet_adjust(uuid,bigint,text,uuid)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('companion_support', 'companion_admin.wallet_adjust(uuid,bigint,text)'::regprocedure, 'EXECUTE')

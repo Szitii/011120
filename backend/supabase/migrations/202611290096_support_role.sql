@@ -46,6 +46,7 @@ create table companion_private.chat_access_requests (
   check ((status = 'PENDING') = (decided_at is null)),
   check ((status = 'APPROVED') = (expires_at is not null))
 );
+create index admin_log_by_operator on companion_private.admin_log(operator, action, created_at);
 create index chat_access_requests_mine on companion_private.chat_access_requests(requested_by, created_at desc);
 create index chat_access_requests_waiting on companion_private.chat_access_requests(created_at) where status = 'PENDING';
 alter table companion_private.chat_access_requests enable row level security;
@@ -203,9 +204,10 @@ revoke all on function companion_private.admin_supervisor(), companion_private.c
 grant execute on function companion_admin.whoami(), companion_admin.chat_access_request(uuid, text), companion_admin.chat_access_decide(uuid, boolean, text),
   companion_admin.chat_access_list(), companion_admin.support_limits_set(integer, integer, integer, text) to companion_admin;
 -- What a 客服 may call (every version of each name, but the old 3-argument wallet_adjust, which has no limit).
+-- Not the log: it holds every chat read's reason and every operator's changes.
 do $$ declare f regprocedure; begin
   for f in select p.oid::regprocedure from pg_catalog.pg_proc p join pg_catalog.pg_namespace n on n.oid = p.pronamespace
-      where n.nspname = 'companion_admin' and p.proname = any(array['reports', 'report_page', 'report_resolve', 'report_image_open', 'report_image_set', 'feedback', 'feedback_page', 'feedback_reply', 'feedback_close', 'pending', 'owners', 'owner_detail', 'owner_suspend', 'twin_suspend', 'content_remove', 'content_restore', 'chats', 'chat_read', 'log', 'wallet_adjust', 'whoami', 'chat_access_request', 'chat_access_list']) loop
+      where n.nspname = 'companion_admin' and p.proname = any(array['reports', 'report_page', 'report_resolve', 'report_image_open', 'report_image_set', 'feedback', 'feedback_page', 'feedback_reply', 'feedback_close', 'pending', 'owners', 'owner_detail', 'owner_suspend', 'twin_suspend', 'content_remove', 'content_restore', 'chats', 'chat_read', 'wallet_adjust', 'whoami', 'chat_access_request', 'chat_access_list']) loop
     execute format('grant execute on function %s to companion_support', f);
   end loop;
 end $$;

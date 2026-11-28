@@ -980,11 +980,16 @@ try {
     assert.ok(Array.isArray((await admin(amy, "report_page", "SUBMITTED", null, null, null)).items) && typeof (await admin(amy, "pending")).reports === "number",
       "a 客服 works the queues");
     for (const [fn, args] of [["models", []], ["feature_set", ["GROUP_CHAT_CREATE", true, "x"]], ["costs", ["2026-11-01"]], ["prompts", []],
-      ["support_limits_set", [1, 1, 1, "x"]], ["chat_access_decide", [randomUUID(), true, "x"]], ["wallet_adjust", [A.owner, 5, "old form"]]] as const) {
+      ["support_limits_set", [1, 1, 1, "x"]], ["chat_access_decide", [randomUUID(), true, "x"]], ["wallet_adjust", [A.owner, 5, "old form"]],
+      ["log", [null, null]]] as const) {
       await assert.rejects(admin(amy, fn, ...args), code("42501"), `${fn} is the 主管's`);
     }
     // A private chat: refused, asked for, approved by a 主管 for a while, then refused again.
     await assert.rejects(admin(amy, "chat_read", someChat, "核实举报"), code("42501"));
+    // Another login's approval opens nothing for this one.
+    await pool.query(`insert into companion_private.chat_access_requests(chat_id, owner_id, requested_by, reason, status, decided_at, expires_at)
+      select id, owner_id, 'someone_else', '别人的', 'APPROVED', now(), now() + interval '1 hour' from companion_private.chats where id = $1`, [someChat]);
+    await assert.rejects(admin(amy, "chat_read", someChat, "核实举报"), code("42501"), "only an approval of one's own");
     const asked = await admin(amy, "chat_access_request", someChat, "核实骚扰举报");
     assert.deepEqual([asked.status, asked.requestedBy], ["PENDING", "admin_test_support"]);
     assert.equal((await admin(amy, "chat_access_request", someChat, "再申请一次")).id, asked.id, "asking again answers the waiting request");
@@ -1003,9 +1008,13 @@ try {
     await admin(one, "support_limits_set", 500, 700, 24, "试一下");
     const credit = (n: number) => admin(amy, "wallet_adjust", A.owner, n, "补偿", randomUUID());
     await assert.rejects(credit(600), code("55000"), "past the limit for one change");
-    await credit(400);
-    await assert.rejects(credit(-400), code("55000"), "taking away counts too: 800 is past the day's 700");
+    await assert.rejects(credit(-600), code("55000"), "taking away too");
+    await admin(one, "wallet_adjust", A.owner, 1000, "先给足", randomUUID());
+    await credit(-400);
+    await assert.rejects(credit(400), code("55000"), "what was taken away counts: 800 is past the day's 700");
     assert.equal((await admin(amy, "whoami")).creditsToday, 400);
+    const together = await Promise.allSettled([credit(200), credit(200)]);
+    assert.deepEqual(together.map(r => r.status).sort(), ["fulfilled", "rejected"], "two at once cannot both slip under the day's limit");
     await admin(one, "wallet_adjust", A.owner, 5000, "主管不受限制", randomUUID());
     await admin(one, "support_limits_set", before.limits.creditsPerAction, before.limits.creditsPerDay, before.limits.chatAccessHours, "改回去");
     assert.equal((await pool.query("select count(*)::int n from companion_private.admin_log where action = 'SUPPORT_LIMITS'")).rows[0]!.n, 2);
