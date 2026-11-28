@@ -1,4 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { CommunityRequestScope } from "./src/community/request-scope";
 import { createChatDraftStore } from "./src/chat/draftStore";
 import type { Badges, PlatformFeatures } from "../contracts/chat";
 import { useAppIsActive } from "./src/state/useAppIsActive";
@@ -6,7 +7,7 @@ import { ConnectionForm } from "./src/onboarding/ConnectionForm";
 import { BringCompanionScreen } from "./src/onboarding/BringCompanionScreen";
 import { useThemedStyles } from "./src/theme/SkinProvider";
 import type { UiPalette } from "./src/theme/skinTokens";
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   AccessibilityInfo,
   BackHandler,
@@ -306,22 +307,35 @@ function WorldApp({ client, account, isMockMode }: {
   const groupSendEnabled = features?.groupChatSend === true;
   const connectionsEnabled = features?.connections === true;
   const [badgeRevision, setBadgeRevision] = useState(0);
-  const [badgeState, setBadgeState] = useState<{ key: string; data: Badges }>();
-  const refreshBadges = useCallback(() => setBadgeRevision(value => value + 1), []);
-  useEffect(() => {
+  const [badgeState, setBadgeState] = useState<{ key: string; revision: number; data: Badges }>();
+  const badgeRequests = useMemo(() => new CommunityRequestScope(), []);
+  const refreshBadges = useCallback(() => {
+    badgeRequests.invalidate();
+    setBadgeRevision(value => value + 1);
+  }, [badgeRequests]);
+  const refreshNoticeBadges = useMemo(() => {
+    const scope = { active: false };
+    return { scope, refresh: () => { if (scope.active) refreshBadges(); } };
+  }, [authenticatedOwner, viewerKey, client.api, refreshBadges]);
+  useLayoutEffect(() => {
+    refreshNoticeBadges.scope.active = true;
+    return () => { refreshNoticeBadges.scope.active = false; };
+  }, [refreshNoticeBadges]);
+  useLayoutEffect(() => {
     if (!appActive || !subject || !client.api.chat?.badges) return;
-    let current = true;
+    const isCurrent = badgeRequests.begin();
     void client.api.chat.badges().then(data => {
-      if (current) setBadgeState({ key: viewerKey, data });
+      if (isCurrent()) setBadgeState({ key: viewerKey, revision: badgeRevision, data });
     }).catch(() => { /* Keep the last badge count during a transient failure. */ });
-    return () => { current = false; };
-  }, [appActive, viewerKey, nav.rootTab, badgeRevision, client.api]);
+    return () => badgeRequests.invalidate();
+  }, [appActive, viewerKey, nav.rootTab, badgeRevision, client.api, badgeRequests]);
   const badgeData = badgeState?.key === viewerKey ? badgeState.data : undefined;
   const communityUnread = Array.isArray(badgeData?.community)
     ? badgeData.community.find(row => row?.actorId === identityId)?.unread ?? 0
     : 0;
   const unread = communityUnread + (ownerId ? (badgeData?.chats ?? 0) + (badgeData?.ownerInbox ?? 0) : 0);
   const feedbackUnread = ownerId ? (badgeData?.feedback ?? 0) : 0;
+  const noticeCountsCurrent = badgeData !== undefined && badgeState?.revision === badgeRevision;
   const profileKey = profileId ? `${viewerKey}:${profileId}` : undefined;
   const encounterKey = encounterId ? `${viewerKey}:${encounterId}` : undefined;
   const detailScope = useRef({ profileKey, encounterKey, profileRequest: 0, encounterRequest: 0 });
@@ -861,7 +875,9 @@ function WorldApp({ client, account, isMockMode }: {
             onOpenCompanionProfile={openProfile}
             onCreateGroup={groupCreateEnabled ? () => openFromTab("messages", { type: "create-group" }) : undefined}
             onCommunityTarget={target => openFromTab("messages", { type: "community-target", target })}
-            onRead={refreshBadges}
+            communityUnread={noticeCountsCurrent ? communityUnread : undefined}
+            ownerInboxUnread={noticeCountsCurrent ? badgeData?.ownerInbox : undefined}
+            onRead={refreshNoticeBadges.refresh}
             onLife={item => item.kind === "AGENT_DRAFT" || item.linkedObject?.type === "AGENT_DRAFT"
               ? openFromTab("messages", { type: "agent-drafts", companionId: item.companionId, draftId: item.linkedObject?.id })
               : openFromTab("messages", { type: "life-archive" })}
