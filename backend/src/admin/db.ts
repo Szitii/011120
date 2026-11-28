@@ -11,7 +11,8 @@ export type AdminFunction = "reports" | "report_resolve" | "owners" | "owner_det
   | "costs" | "fixed_cost_set" | "voice_prices_set" | "activity" | "system" | "prompts" | "prompt_set"
   | "feedback" | "feedback_reply" | "feedback_close"
   | "kit" | "template_set" | "template_delete" | "skill_set" | "skill_delete" | "shared_skill_review"
-  | "tool_servers" | "tool_server_set" | "model_keys" | "model_key_set" | "model_key_clear";
+  | "tool_servers" | "tool_server_set" | "model_keys" | "model_key_set" | "model_key_clear"
+  | "report_image_open" | "report_image_set";
 
 export interface AdminDb {
   /** Calls one console function and returns its JSON (undefined for the ones that return nothing). */
@@ -48,6 +49,9 @@ const KNOWN: readonly (readonly [RegExp, string])[] = [
   [/^tool server not found$/, "没有找到这个工具服务器。"],
   [/^model key not set$/, "后台没有设置这把 Key(可能另一位管理员刚删掉)。"],
   [/^skill is not in that state$/, "这个技能现在不是能这样处理的状态(可能作者刚撤回,或者另一位管理员刚处理过),这次没有执行。"],
+  [/^image not found$/, "没有找到这张图片(举报超过 90 天后就不再保留)。"],
+  [/^image already in that state$/, "这张图片已经是这个状态了,没有重复执行。"],
+  [/^the image reviewer must be a sign-in that is no account in the app$/, "看图用的审核账号不对:它不能是 App 里的用户账号。"],
   [/^permission denied/, "这个数据库账号没有管理权限(需要属于 companion_admin)。"],
 ];
 // SQLSTATEs that mean "refused, nothing happened": what the console functions raise on purpose

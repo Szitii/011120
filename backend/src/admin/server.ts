@@ -28,6 +28,7 @@ import { withPending, feedbackPage, type FeedbackQueue, chatGatePage, chatPage, 
   type CatalogEntry, type ChatList, type Costs, type ChatPage, type LogPage, type Models, type OwnerDetail, type OwnerList, type ReportQueue, type SavedPrompts,
   type Feature, kitPage, type Kit, type ToolServerRow } from "./pages.ts";
 import { checkUrl } from "../connections/guard.ts";
+import type { Reviewer } from "./reviewer.ts";
 
 /** On the tailnet: the console's machine name, and each allowed Tailscale login with their own database login. */
 export interface Tailnet {
@@ -48,6 +49,8 @@ export interface AdminServerOptions {
   readonly vendors?: readonly VendorKey[];
   /** Asks a company whether it knows a key, before the key is saved; tests pass a stand-in. */
   readonly fetch?: typeof fetch;
+  /** The reviewer sign-in that fetches reported images (reviewer.ts); without it the images are not shown. */
+  readonly reviewer?: Reviewer;
 }
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
@@ -55,6 +58,8 @@ const ROUTES = {
   owner: new RegExp(`^/owners/(${UUID})$`),
   chat: new RegExp(`^/chats/(${UUID})$`),
   resolve: new RegExp(`^/reports/(${UUID})/resolve$`),
+  image: new RegExp(`^/reports/(${UUID})/images/([1-9])$`),
+  imageSet: new RegExp(`^/reports/(${UUID})/images/([1-9])/(remove|restore)$`),
   ownerStatus: new RegExp(`^/owners/(${UUID})/(suspend|restore)$`),
   twinStatus: new RegExp(`^/twins/(${UUID})/(suspend|restore)$`),
   content: new RegExp(`^/content/(post|comment)/(${UUID})/(remove|restore)$`),
@@ -62,7 +67,7 @@ const ROUTES = {
   uuid: new RegExp(`^${UUID}$`),
 };
 const HEADERS = {
-  "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+  "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
   // same-origin, not no-referrer: a no-referrer page posts its forms with "Origin: null", which is refused below.
   "X-Content-Type-Options": "nosniff", "Referrer-Policy": "same-origin", "Cache-Control": "no-store",
 };
@@ -74,8 +79,8 @@ const cents = (dollars: string) => Number((Number(dollars) * 100).toFixed(2));
 
 class NotFound extends Error {}
 type Form = Readonly<Record<string, string>>;
-/** A file to download instead of a page. */
-interface Download { readonly name: string; readonly type: string; readonly bytes: Buffer }
+/** A file to download instead of a page; `inline` (an image) is shown, not saved. */
+interface Download { readonly name: string; readonly type: string; readonly bytes: Buffer; readonly inline?: boolean }
 /** What a request gets back: a page, a file, or a redirect. */
 type Answer = { status: number; body: string | Download } | { location: string };
 const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
@@ -142,7 +147,14 @@ export function createAdminServer(options: AdminServerOptions): Server {
     let m: RegExpExecArray | null;
     if (path === "/reports") {
       const state = query.get("status") === "REVIEWED" ? "REVIEWED" : "SUBMITTED";
-      return reportsPage(zone, await db.call<ReportQueue>("reports", state), state, done);
+      return reportsPage(zone, await db.call<ReportQueue>("reports", state), state, done, options.reviewer !== undefined);
+    }
+    if ((m = ROUTES.image.exec(path))) {
+      // Opens this one image to the reviewer sign-in for 10 minutes, then fetches it as the reviewer.
+      if (options.reviewer === undefined) throw new NotFound();
+      const opened = await db.call<{ path: string }>("report_image_open", m[1], Number(m[2]), await options.reviewer.id());
+      const picture = await options.reviewer.picture(opened.path);
+      return { name: opened.path.split("/")[1]!, type: picture.type, bytes: picture.bytes, inline: true };
     }
     if (path === "/feedback") {
       const state = query.get("status") === "CLOSED" ? "CLOSED" : "OPEN";
@@ -217,6 +229,8 @@ export function createAdminServer(options: AdminServerOptions): Server {
     if ((m = ROUTES.resolve.exec(path))) {
       if (!Object.hasOwn(RESOLUTIONS, form.resolution ?? "")) throw new AdminRefusal("请选择怎么处理。");
       await db.call("report_resolve", m[1], form.resolution, reason);
+    } else if ((m = ROUTES.imageSet.exec(path))) {
+      await db.call("report_image_set", m[1], Number(m[2]), m[3] === "restore", reason);
     } else if ((m = ROUTES.ownerStatus.exec(path))) {
       await db.call("owner_suspend", m[1], m[2] === "suspend", reason);
     } else if ((m = ROUTES.twinStatus.exec(path))) {
@@ -422,7 +436,8 @@ export function createAdminServer(options: AdminServerOptions): Server {
         response.writeHead(result.status, { ...HEADERS, "Content-Type": "text/html; charset=utf-8" }).end(result.body);
       } else {
         response.writeHead(result.status, { ...HEADERS, "Content-Type": result.body.type,
-          "Content-Disposition": `attachment; filename="export.xlsx"; filename*=UTF-8''${encodeURIComponent(result.body.name)}` }).end(result.body.bytes);
+          "Content-Disposition": result.body.inline ? "inline"
+            : `attachment; filename="export.xlsx"; filename*=UTF-8''${encodeURIComponent(result.body.name)}` }).end(result.body.bytes);
       }
     });
   });

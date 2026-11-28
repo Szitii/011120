@@ -10,6 +10,7 @@ import pg from "pg";
 import { PgAdminDb } from "../src/admin/db.ts";
 import { createAdminServer } from "../src/admin/server.ts";
 import { ChatCatalog } from "../src/chat/models.ts";
+import { Reviewer, reviewerAccess } from "../src/admin/reviewer.ts";
 
 const port = Number(process.env.ADMIN_PORT ?? 8790);
 if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error("ADMIN_PORT must be a port from 1024 to 65535.");
@@ -39,7 +40,9 @@ for (const [login, url] of Object.entries(listed)) {
   console.log(`管理员:${login} → 数据库账号 ${who}`);
 }
 const hostname = process.env.ADMIN_HOSTNAME ?? "companion-admin";
-const server = createAdminServer({ tailnet: { hostname, operators }, catalog, vendors, ...(fly ? { fly } : {}) });
+// Reported images (#137): the reviewer sign-in, '{"url","key","email","password"}'; without it the images are not shown.
+const reviewer = process.env.ADMIN_MEDIA_REVIEWER ? new Reviewer(reviewerAccess(process.env.ADMIN_MEDIA_REVIEWER)) : undefined;
+const server = createAdminServer({ tailnet: { hostname, operators }, catalog, vendors, ...(fly ? { fly } : {}), ...(reviewer ? { reviewer } : {}) });
 server.listen(port, "127.0.0.1", () => console.log(`管理后台已启动,在 Tailscale 网络里打开 http://${hostname}/`));
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.on(signal, () => { server.close(); void Promise.all(pools.map(pool => pool.end())).then(() => process.exit(0)); });

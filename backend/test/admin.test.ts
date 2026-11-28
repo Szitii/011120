@@ -992,3 +992,35 @@ it("shows what the models are told, and rewords a block only when the wording ca
   const builtIn = await (await start({}, explain({ code: "55000", message: "already the built-in wording" }))).send("/prompts/set", { form: change({ key: "CHAT_TIME", restore: "yes" }) });
   assert.match(builtIn.body, /这一段现在用的已经是内置文字。/);
 });
+
+it("shows a reported post's images through the reviewer sign-in, and takes one down or puts it back", async () => {
+  const PATH = `${id(91)}/${id(92)}.jpg`;
+  const media = [{ position: 1, path: PATH, status: "VISIBLE" as const, heldUntil: AT }, { position: 2, path: PATH, status: "REMOVED" as const, heldUntil: AT },
+    { position: 3, path: PATH, status: "GONE" as const, heldUntil: AT }];
+  const reviewer = { id: async () => id(93), picture: async (path: string) => ({ type: "image/jpeg", bytes: Buffer.from(`jpeg:${path}`) }) };
+  const queue = { reports: { pending: 1, items: [report({ media })] }, report_image_open: { path: PATH } };
+  const { send, calls } = await start(queue, undefined, undefined, { reviewer: reviewer as never });
+  const page = (await send("/reports")).body;
+  assert.match(page, new RegExp(`<img src="/reports/${REPORT}/images/1"`));
+  assert.ok(!page.includes(`images/3"`), "an image no longer on the post is not fetched");
+  assert.match(page, /下架这张/); assert.match(page, /已下架/); assert.match(page, /恢复这张/); assert.match(page, /已不在帖子上/);
+  calls.length = 0;
+  const picture = await send(`/reports/${REPORT}/images/1`);
+  assert.deepEqual([picture.status, picture.headers["content-type"], picture.headers["content-disposition"], picture.raw.toString()],
+    [200, "image/jpeg", "inline", `jpeg:${PATH}`]);
+  assert.match(String(picture.headers["content-security-policy"]), /img-src 'self'/);
+  assert.deepEqual(calls, [["report_image_open", REPORT, 1, id(93)]]);
+  calls.length = 0;
+  const removed = await send(`/reports/${REPORT}/images/1/remove`, { form: change({ back: "/reports" }) });
+  const restored = await send(`/reports/${REPORT}/images/2/restore`, { form: change({ back: "/reports" }) });
+  assert.deepEqual([removed.status, restored.status], [303, 303]);
+  assert.deepEqual(calls, [["report_image_set", REPORT, 1, false, "because"], ["report_image_set", REPORT, 2, true, "because"]]);
+
+  // Without the reviewer sign-in, the images are listed with their buttons but not shown or fetched.
+  const plain = await start(queue);
+  const listed = (await plain.send("/reports")).body;
+  assert.ok(!listed.includes("<img"));
+  assert.match(listed, /看图要先设置审核账号/);
+  assert.equal((await plain.send(`/reports/${REPORT}/images/1`)).status, 404);
+  assert.equal((await plain.send(`/reports/${REPORT}/images/0`)).status, 404);
+});
