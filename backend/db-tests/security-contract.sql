@@ -971,6 +971,25 @@ select public.test_assert(
   'penalty notices are written by the log alone; a suspended Owner reaches only feedback; the console reads its queues in pages'
 );
 select public.test_assert(
+  (select array_agg(distinct p.proname order by p.proname) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+    where n.nspname = 'companion_admin' and has_function_privilege('companion_support', p.oid, 'EXECUTE'))
+    = array['chat_access_list', 'chat_access_request', 'chat_read', 'chats', 'content_remove', 'content_restore', 'feedback', 'feedback_close',
+      'feedback_page', 'feedback_reply', 'owner_detail', 'owner_suspend', 'owners', 'pending', 'report_image_open', 'report_image_set',
+      'report_page', 'report_resolve', 'reports', 'twin_suspend', 'wallet_adjust', 'whoami']::name[]
+  and has_function_privilege('companion_support', 'companion_admin.report_page(text,timestamptz,uuid,uuid)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_support', 'companion_admin.chat_read(uuid,text,timestamptz,uuid)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_support', 'companion_admin.wallet_adjust(uuid,bigint,text,uuid)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('companion_support', 'companion_admin.wallet_adjust(uuid,bigint,text)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('companion_support', 'companion_admin.models()'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('companion_support', 'companion_admin.feature_set(text,boolean,text)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('companion_support', 'companion_admin.chat_access_decide(uuid,boolean,text)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('companion_support', 'companion_admin.support_limits_set(integer,integer,integer,text)'::regprocedure, 'EXECUTE')
+  and not pg_has_role('companion_support', 'companion_admin', 'MEMBER')
+  and exists(select 1 from pg_trigger where tgrelid = 'companion_private.admin_log'::regclass and tgname = 'admin_log_undo_guard')
+  and not has_function_privilege('authenticated', 'companion_admin.whoami()'::regprocedure, 'EXECUTE'),
+  'a 客服 login reaches only the queues, Owners, approved chats and limited credits; the 主管 functions are not theirs'
+);
+select public.test_assert(
   has_function_privilege('authenticated', 'public.companion_delete(uuid)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('anon', 'public.companion_delete(uuid)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('authenticated', 'companion_private.companion_limit_guard()'::regprocedure, 'EXECUTE')

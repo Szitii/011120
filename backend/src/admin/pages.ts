@@ -135,6 +135,7 @@ const ACTIONS: Readonly<Record<string, string>> = {
   TEMPLATE_SET: "保存人设模板", TEMPLATE_DELETE: "删除人设模板", SKILL_SET: "保存技能", SKILL_DELETE: "删除技能",
   TOOL_SERVER_SET: "保存工具服务器", MODEL_KEY_SET: "设置模型 Key", MODEL_KEY_CLEAR: "删除后台设置的模型 Key", MODEL_KEY_BOX: "API 服务器登记加密公钥",
   REMOVE_IMAGE: "下架图片", RESTORE_IMAGE: "恢复图片",
+  REQUEST_CHAT_ACCESS: "申请查看私聊", APPROVE_CHAT_ACCESS: "批准查看私聊", REJECT_CHAT_ACCESS: "拒绝查看私聊", SUPPORT_LIMITS: "修改客服限制",
   SHARED_SKILL_APPROVE: "通过投稿技能", SHARED_SKILL_REJECT: "退回投稿技能", SHARED_SKILL_REMOVE: "下架投稿技能", SHARED_SKILL_KEEP: "保留被举报的技能",
 };
 const MESSAGE_STATUS: Readonly<Record<string, string>> = {
@@ -288,7 +289,8 @@ details.fb>:not(summary){margin-left:16px;margin-right:16px}details.fb[open]{pad
 
 /** The sidebar: grouped like a phone's settings, each with a small line icon. */
 const NAV: readonly (readonly [string, readonly (readonly [string, string, string, string])[]])[] = [
-  ["处理", [["/reports", "举报", "#ff3b30", "M5 21V4h11l-2 4 2 4H5"], ["/feedback", "反馈", "#34c759", "M4 5h16v11H9l-5 4z"], ["/owners", "用户与聊天", "#0a84ff", "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c0-4 4-6 8-6s8 2 8 6"]]],
+  ["处理", [["/reports", "举报", "#ff3b30", "M5 21V4h11l-2 4 2 4H5"], ["/feedback", "反馈", "#34c759", "M4 5h16v11H9l-5 4z"], ["/owners", "用户与聊天", "#0a84ff", "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c0-4 4-6 8-6s8 2 8 6"],
+    ["/access", "私聊申请", "#ff9f0a", "M6 11V8a6 6 0 0 1 12 0v3M5 11h14v10H5z"]]],
   ["数据", [["/stats", "运营数据", "#30b0c7", "M5 20V11M12 20V4M19 20v-6"], ["/costs", "花费", "#34c759", "M3 6h18v13H3zM3 10h18M7 15h4"],
     ["/system", "系统", "#8e8e93", "M4 4h16v7H4zM4 13h16v7H4zM8 7.5h.01M8 16.5h.01"]]],
   ["设置", [["/models", "模型与额度", "#5e5ce6", "M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4"],
@@ -308,9 +310,9 @@ export const withPending = (page: string, reports: number, feedback: number) =>
 function page(title: string, at: string, body: Safe, done = false, tools: Safe | "" = ""): string {
   return html`<!doctype html><html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${title} · 管理后台</title><style>${new Safe(STYLE)}</style></head><body><div class="shell">
-<aside><a class="brand" href="/reports">管理后台</a><nav>${NAV.map(([group, items]) => html`<p>${group}</p>${items.map(([path, label, color, icon]) =>
+<aside><a class="brand" href="/reports">管理后台</a><nav>${NAV.map(([group, items]) => html`${group === "处理" ? "" : new Safe("<!--boss-->")}<p>${group}</p>${items.map(([path, label, color, icon]) =>
     html`<a href="${path}" class="${at === path ? "on" : ""}"${at === path ? html` aria-current="page"` : ""}><svg viewBox="0 0 24 24" style="background:${color}" aria-hidden="true"><path d="${icon}"/></svg>${label}${
-    new Safe(PENDING[path] ?? "")}</a>`)}`)}</nav></aside>
+    new Safe(PENDING[path] ?? "")}</a>`)}${group === "处理" ? "" : new Safe("<!--/boss-->")}`)}</nav></aside>
 <main>${done ? html`<p class="ok toast" role="status">操作已完成,已记入日志。</p>` : ""}<div class="head"><h1>${title}</h1>${tools}</div>${body}</main></div></body></html>`.text;
 }
 
@@ -519,11 +521,63 @@ ${edit("查看", html`<form class="act read" method="post" action="/chats/${c.id
 ${panel("操作记录", html`${logTable(zone, log)}${log.next === null ? "" : html`<p><a href="/log?owner=${o.id}&before=${log.next}">更早的记录</a></p>`}`)}`, done);
 }
 
-export function chatGatePage(chatId: string): string {
-  return page("查看私聊", "/owners", html`<p>查看私聊内容需要填写原因。每次查看都会记入日志:谁、看了哪个会话、为什么。</p>
-<form class="act" method="post" action="/chats/${chatId}"><input type="hidden" name="back" value="/chats/${chatId}">
+/** companion_admin.whoami (migration 0096): who is at the console, and the limits a 客服 works within. */
+export interface Me {
+  login: string; supervisor: boolean; creditsToday: number;
+  limits: { creditsPerAction: number; creditsPerDay: number; chatAccessHours: number; updatedAt: string };
+}
+/** A request to read one private chat (migration 0096); EXPIRED: approved, and the time is up. */
+export interface ChatAccess {
+  id: string; chatId: string; ownerId: string; requestedBy: string; reason: string;
+  status: "PENDING" | "APPROVED" | "REJECTED" | "EXPIRED"; decidedBy: string | null; decisionNote: string | null;
+  decidedAt: string | null; expiresAt: string | null; createdAt: string; members: Member[];
+}
+/** The pages and forms only a 主管 may use; a 客服 is answered 403 (the database refuses them too). */
+export function supervisorOnly(method: string, path: string): boolean {
+  if (method === "GET") return /^\/(models|costs|stats|system|prompts|kit|log)(\/|$)/.test(path);
+  return path !== "/models/credit" && /^\/(models|costs|prompts|kit|access\/limits|access\/[^/]+\/(approve|reject))(\/|$)/.test(path);
+}
+/** For a 客服: the sidebar without what only a 主管 may open. */
+export const forRole = (page: string, supervisor: boolean) => supervisor ? page : page.replace(/<!--boss-->[^]*?<!--\/boss-->/g, "");
+
+const ACCESS_STATUS: Readonly<Record<string, string>> = { PENDING: "等主管批准", APPROVED: "已批准", REJECTED: "已拒绝", EXPIRED: "已过期" };
+
+export function chatGatePage(zone: string, chatId: string, me: Me, requests: readonly ChatAccess[] = []): string {
+  const read = html`<form class="act" method="post" action="/chats/${chatId}"><input type="hidden" name="back" value="/chats/${chatId}">
 <input name="reason" required maxlength="500" placeholder="原因(必填,会记入日志)">
-<button>查看</button></form>`);
+<button>查看</button></form>`;
+  if (me.supervisor) return page("查看私聊", "/owners", html`<p>查看私聊内容需要填写原因。每次查看都会记入日志:谁、看了哪个会话、为什么。</p>${read}`);
+  const mine = requests.find(r => r.chatId === chatId && (r.status === "PENDING" || r.status === "APPROVED"));
+  return page("查看私聊", "/owners", mine?.status === "APPROVED"
+    ? html`<p>主管已批准你查看这个会话,到 ${time(zone, mine.expiresAt)} 为止。每次查看仍要填原因,并记入日志。</p>${read}`
+    : mine?.status === "PENDING"
+      ? html`<p>你已经申请查看这个会话(${time(zone, mine.createdAt)}),正在等主管批准。批准后在这里或「私聊申请」页查看。</p>`
+      : html`<p>客服查看私聊要先由主管批准:写明为什么需要看,主管批准后 ${String(me.limits.chatAccessHours)} 小时内可以查看这个会话。</p>
+<form class="act" method="post" action="/chats/${chatId}/request"><input type="hidden" name="back" value="/chats/${chatId}">
+<input name="reason" required maxlength="500" placeholder="为什么需要看(必填,主管会看到,也会记入日志)">${hidden("confirm", "yes")}
+<button>申请查看</button></form>`);
+}
+
+export function accessPage(zone: string, me: Me, list: readonly ChatAccess[], done: boolean): string {
+  const row = (r: ChatAccess) => html`<div class="card"><div class="report-head"><b>${r.requestedBy}</b>
+<span class="tag ${r.status === "PENDING" ? "bad" : ""}">${word(ACCESS_STATUS, r.status)}</span><span class="muted">${time(zone, r.createdAt)}</span>
+<a href="/owners/${r.ownerId}">看这个用户</a></div>
+<div>会话:${r.members.map(m => name(m.displayName)).join("、") || "(没有成员)"} <span class="muted">${r.chatId}</span></div>
+<div>申请原因:${r.reason}</div>
+${r.decidedBy === null ? "" : html`<div class="muted">${r.decidedBy} 于 ${time(zone, r.decidedAt)} ${r.status === "REJECTED" ? "拒绝" : "批准"}:${r.decisionNote ?? ""}${
+    r.expiresAt === null ? "" : html`,有效到 ${time(zone, r.expiresAt)}`}</div>`}
+${r.status === "PENDING" && me.supervisor ? html`${act(`/access/${r.id}/approve`, "批准", "/access", "", true)}${act(`/access/${r.id}/reject`, "拒绝", "/access")}` : ""}
+${r.status === "APPROVED" && r.requestedBy === me.login ? html`<p><a class="btn" href="/chats/${r.chatId}">去查看</a></p>` : ""}</div>`;
+  const l = me.limits;
+  return page(me.supervisor ? "私聊申请与客服权限" : "我的私聊申请", "/access", html`
+${list.length === 0 ? html`<p class="empty">${me.supervisor ? "没有等待批准的申请。" : "你还没有申请过。"}</p>` : ""}
+${list.map(row)}
+${panel("客服的限制", html`<p>客服查看私聊要主管批准,批准后 <b>${String(l.chatAccessHours)}</b> 小时内有效;给主人加减积分每次最多 <b>${count(l.creditsPerAction)}</b>,每天(UTC)合计最多 <b>${count(l.creditsPerDay)}</b>。主管不受这些限制。</p>
+${me.supervisor ? edit("修改限制", act("/access/limits", "保存", "/access", html`<label>每次积分最多<input name="perAction" required inputmode="numeric" size="8" value="${String(l.creditsPerAction)}"></label>
+<label>每天积分最多<input name="perDay" required inputmode="numeric" size="8" value="${String(l.creditsPerDay)}"></label>
+<label>私聊批准有效(小时)<input name="hours" required inputmode="numeric" size="4" value="${String(l.chatAccessHours)}"></label>`))
+    : html`<p class="muted">你今天已经加减了 ${count(me.creditsToday)} 积分。</p>`}
+<p class="muted">加一位客服:在数据库里建一个属于 companion_support 的账号,再把他的 Tailscale 账号和这个数据库账号加进后台的运营名单(见管理台说明)。</p>`)}`, done);
 }
 
 export function chatPage(zone: string, chat: ChatPage, reason: string): string {

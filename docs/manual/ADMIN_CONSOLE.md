@@ -2,6 +2,19 @@
 
 管理后台是一个小网站,用来处理举报、管理用户、控制模型和查看花费。它放在服务器上,在任何连上 Tailscale 的设备里打开 `http://companion-admin/`。
 
+## 两种管理员:主管和客服
+
+| | 主管(`companion_admin`) | 客服(`companion_support`) |
+| --- | --- | --- |
+| 举报、反馈、用户(含封禁)、移除内容、下架图片、停用家机社区账号 | 能 | 能 |
+| 撤销处罚(解封、恢复家机社区账号、恢复帖子 / 评论 / 图片) | 能撤销任何人做的 | 只能撤销客服做的;主管做的处罚只有主管能撤销 |
+| 看私聊 | 填原因就能看 | 先在会话页"申请查看",主管在「私聊申请」页批准后,**24 小时内**能看(每次仍要填原因) |
+| 给主人加减积分 | 不限 | 每次最多 **500**,每天(UTC)合计最多 **2000**,超了被拒绝 |
+| 模型与额度、花费、运营数据、系统、提示词、模板与技能、操作日志(用户页上也不显示日志) | 能 | 看不到,直接打开网址也是 403 |
+| 批准私聊申请、改客服的限制 | 能(「私聊申请」页) | 不能 |
+
+这些限制由**数据库**执行:客服的数据库账号根本调用不了主管的那些函数,看私聊和加减积分的限制也写在数据库函数里,不只是后台把按钮藏起来。三个数字(500、2000、24 小时)主管在「私聊申请」页随时可改,每次修改记入日志。
+
 ## 第一次用之前:建一个你自己的管理账号
 
 每个管理员用自己的数据库账号。日志里的"操作人"就是这个账号名,所以不要共用。
@@ -9,10 +22,13 @@
 用数据库管理员账号连库,执行一次(名字和密码换成自己的):
 
 ```sql
+-- 主管
 create role admin_tianwei login password '一个长密码' in role companion_admin;
+-- 客服
+create role support_amy login password '另一个长密码' in role companion_support;
 ```
 
-这个账号只能调用管理函数,读不了任何表。不再需要时:`drop role admin_tianwei;`
+这个账号只能调用管理函数,读不了任何表。不再需要时:`drop role admin_tianwei;`。把客服升成主管:`grant companion_admin to support_amy;`。
 
 ## 放在服务器上(Tailscale)
 
@@ -24,7 +40,7 @@ create role admin_tianwei login password '一个长密码' in role companion_adm
 
 **系统页的主机状态**:后台用一个 Fly **只读**令牌读机器状态(只能看,不能启停或修改)。设置一次:`fly tokens create readonly -x 8760h` 生成令牌,`fly secrets set FLY_READ_TOKEN=<令牌> -a companion-social-admin`;要看的应用默认是 `companion-social-api,companion-social-admin`,可用 `ADMIN_FLY_APPS` 改。令牌一年后过期,到时重做一次。
 
-**加一个管理员**:先在 Tailscale 后台 Users 里邀请他;再给他建数据库账号(见上面"第一次用之前");然后把他加进名单,重新设置 `ADMIN_OPERATORS`(见第 4 步)。
+**加一个管理员(主管或客服)**:先在 Tailscale 后台 Users 里邀请他;再给他建数据库账号(见上面"第一次用之前",客服用 `companion_support`);然后把他加进名单,重新设置 `ADMIN_OPERATORS`(见第 4 步)。
 
 ### 第一次部署
 
