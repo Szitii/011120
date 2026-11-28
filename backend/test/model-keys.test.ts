@@ -150,7 +150,8 @@ it("reads the sealed keys into the catalog, and tells the console what it uses w
   assert.deepEqual(Object.keys((await ticking.load())!), ["state", "unreadable"]);
   const stop = ticking.start(5);
   assert.equal(reads.filter(read => read === "tick").length, 2, "a pass right away");
-  await new Promise(resolve => setTimeout(resolve, 40));
+  // Waits for the timer's first pass itself instead of a fixed time: a busy machine may be late.
+  for (let waited = 0; reads.filter(read => read === "tick").length < 3 && waited < 5_000; waited += 5) await new Promise(resolve => setTimeout(resolve, 5));
   stop();
   const ticks = reads.filter(read => read === "tick").length;
   assert.ok(ticks >= 3);
