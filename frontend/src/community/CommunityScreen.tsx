@@ -1,4 +1,5 @@
 import { useThemedStyles } from "../theme/SkinProvider";
+import { ScreenSkeleton } from "../theme/ScreenSkeleton";
 import type { UiPalette } from "../theme/skinTokens";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -41,7 +42,7 @@ import { ReportForm } from "./ReportForm.tsx";
 import { HumanProfileEditor } from "./HumanProfileEditor.tsx";
 import { BottomSheet } from "../components/BottomSheet.tsx";
 import { useSkin } from "../theme/SkinProvider";
-import { RADIUS } from "../theme/layoutTokens";
+import { CHROME, RADIUS } from "../theme/layoutTokens";
 import type { CompanionProfile, OwnerCompanionSummary } from "../contracts";
 
 type Page = { type: "feed" } | CommunityTarget;
@@ -77,6 +78,7 @@ export interface ManagedProfileActions {
 }
 
 const EMPTY_PROFILE_STATS = { postsCount: 0, followersCount: 0, followingCount: 0 };
+const MAX_COMMENT_LOOKUP_PAGES = 10;
 
 export function CommunityScreen({
   client,
@@ -131,6 +133,7 @@ export function CommunityScreen({
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const [error, setError] = useState("");
+  const [failedRead, setFailedRead] = useState<{ cursor?: string }>();
   const [commentDraft, setCommentDraft] = useState("");
   const [commentMentions, setCommentMentions] = useState<Mention[]>([]);
   const [mentionOpen, setMentionOpen] = useState(false);
@@ -145,6 +148,8 @@ export function CommunityScreen({
   const sharePending = useRef(false);
   const scope = useMemo(() => new CommunityRequestScope(), []);
   const scroll = useRef<FlatList<CommunityPost>>(null);
+  const commentCursors = useRef(new Set<string>());
+  const positionedComment = useRef<string | undefined>(undefined);
   const feedY = useRef(initialScrollY);
   const restoreFeed = useRef(true);
   const active = useRef(true);
@@ -162,6 +167,7 @@ export function CommunityScreen({
 
   const load = useCallback(async (cursor?: string) => {
     const current = scope.begin();
+    setFailedRead(undefined);
     if (!client || (page.type === "profile" && page.companionId && !managedReady)) {
       setLoading(false);
       setError("");
@@ -169,6 +175,7 @@ export function CommunityScreen({
     }
     setLoading(true);
     setError("");
+    if (!cursor) commentCursors.current.clear();
     const ownRequest = cursor ? undefined : client.profile(viewer);
     void ownRequest?.then(
       (profile) => {
@@ -216,6 +223,7 @@ export function CommunityScreen({
         };
       }
       if (!current()) return;
+      if (cursor && next.type === "detail") commentCursors.current.add(cursor);
       if (next.type === "profile") visibleProfile.current = next.profile;
       setData((previous) => {
         if (!cursor || !previous || previous.type !== next.type) return next;
@@ -244,7 +252,8 @@ export function CommunityScreen({
       });
     } catch (e) {
       if (current()) {
-        if (e instanceof ApiProblemError && (e.status === 403 || e.status === 404)) setData(undefined);
+        if (e instanceof ApiProblemError && (e.status === 401 || e.status === 403 || e.status === 404)) setData(undefined);
+        setFailedRead({ cursor });
         setError(safeClientMessage(e).title);
       }
     } finally {
@@ -273,6 +282,7 @@ export function CommunityScreen({
   } = {}) {
     if (busyRef.current) return false;
     busyRef.current = true;
+    setFailedRead(undefined);
     setBusy(true);
     setError("");
     try {
@@ -329,7 +339,27 @@ export function CommunityScreen({
   }
 
   const posts = data?.type === "feed" || data?.type === "profile" ? data.value.items : [];
-  const nextCursor = data?.type === "detail" ? data.value.comments.nextCursor : data?.value.nextCursor;
+  const pageCursor = data?.type === "detail" ? data.value.comments.nextCursor : data?.value.nextCursor;
+  const nextCursor = data?.type === "detail" && pageCursor && commentCursors.current.has(pageCursor)
+    ? undefined : pageCursor;
+  const targetCommentId = page.type === "detail" ? page.commentId : undefined;
+  const targetCommentFound = Boolean(targetCommentId && data?.type === "detail"
+    && data.value.comments.items.some(comment => comment.id === targetCommentId));
+  const lookupLimitReached = commentCursors.current.size >= MAX_COMMENT_LOOKUP_PAGES;
+  useEffect(() => {
+    if (!targetCommentId || targetCommentFound || !nextCursor || loading || busy || error || lookupLimitReached) return;
+    void load(nextCursor);
+  }, [targetCommentId, targetCommentFound, nextCursor, loading, busy, error, lookupLimitReached, load]);
+
+  function positionComment(id: string, offset: number) {
+    if (positionedComment.current === id) return;
+    requestAnimationFrame(() => {
+      if (!active.current || positionedComment.current === id || !scroll.current) return;
+      positionedComment.current = id;
+      scroll.current.scrollToOffset({ offset: Math.max(0, offset - CHROME.screenInset), animated: false });
+    });
+  }
+
   const draftLimit = 2000;
   const draftLength = Array.from(commentDraft.trim()).length;
   const canSubmit = draftLength > 0 && draftLength <= draftLimit;
@@ -343,8 +373,7 @@ export function CommunityScreen({
   const showSocialActions = Boolean(profile && !profile.isSelf && !managedActions);
   const profileName = profile?.displayName ?? managed?.displayName ?? legacyProfile?.displayName;
   const profileHandle = profile?.handle ?? managed?.handle ?? legacyProfile?.handle;
-  const profileSubtitle = [profileHandle ? `@${profileHandle}` : undefined, communityIdentityLabel(profile?.kind)]
-    .filter(Boolean).join(" · ");
+  const profileSubtitle = [profileHandle ? `@${profileHandle}` : undefined, communityIdentityLabel(profile?.kind)].filter(Boolean).join(" · ");
   const legacyBio = legacyProfile?.publicProfile.bio;
 
   function openShareSheet(post: CommunityPost) {
@@ -473,8 +502,8 @@ export function CommunityScreen({
             )}
           </View>
         )}
-        ListFooterComponent={nextCursor ? <Button disabled={loading || busy} label="加载更多" onPress={() => void load(nextCursor)} /> : undefined}
-        onEndReached={() => { if (nextCursor && !loading && !busy) void load(nextCursor); }}
+        ListFooterComponent={nextCursor ? <Button disabled={loading || busy} label={error ? "重试加载更多" : "加载更多"} onPress={() => void load(nextCursor)} /> : undefined}
+        onEndReached={() => { if (!targetCommentId && nextCursor && !loading && !busy && !error && !failedRead) void load(nextCursor); }}
         onEndReachedThreshold={0.4}
         keyboardShouldPersistTaps="handled"
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}
@@ -567,16 +596,21 @@ export function CommunityScreen({
         )}
 
         {error !== "" && !blockTarget && !deleteTarget && (
-          <Text accessibilityRole="alert" style={s.error}>
-            {error} 可刷新后重试；发布失败时草稿会保留。
-          </Text>
+          <View>
+            <Text accessibilityRole="alert" style={s.error}>{error}</Text>
+            {failedRead && <Button label="重试加载社区" disabled={loading || busy}
+              onPress={() => void load(data ? failedRead.cursor : undefined)} />}
+          </View>
         )}
         {ownUnavailable && (
-          <Text accessibilityRole="alert" style={s.error}>
-            当前身份资料暂时无法加载，部分操作不可用。可刷新后重试。
-          </Text>
+          <View>
+            <Text accessibilityRole="alert" style={s.error}>当前身份资料暂时无法加载，部分操作不可用。</Text>
+            {!failedRead && <Button label="重试读取社区资料" disabled={loading || busy} onPress={() => void refresh()} />}
+          </View>
         )}
-        {loading && <ActivityIndicator accessibilityLabel="正在加载社区" color={ui.accent} />}
+        {loading && (page.type === "feed" && !data
+          ? <ScreenSkeleton variant="feed" label="正在加载社区动态" />
+          : <ActivityIndicator accessibilityLabel="正在加载社区" color={ui.accent} />)}
 
         {legacyProfileError && (
           <View style={s.card}>
@@ -592,7 +626,7 @@ export function CommunityScreen({
             <UnifiedProfileView name={profileName}
               role={profile?.kind === "HUMAN" ? "owner" : "companion"}
               avatar={profile?.avatar ?? managed?.avatar}
-              subtitle={profileSubtitle}
+              subtitle={profileSubtitle || undefined}
               bio={profile?.bio ?? (typeof legacyBio === "string" ? legacyBio : undefined)}
               stats={profile ?? (managed && managed.socialReady !== true ? EMPTY_PROFILE_STATS : undefined)}
               onFollowList={profile?.isSelf && !managedActions && !busy ? onFollowList : undefined}
@@ -724,7 +758,7 @@ export function CommunityScreen({
                         () => client.comment(viewer, data.value.post.id, commentDraft, commentKey.current, {
                           mentions: commentMentions.map(mention => mention.id),
                         }),
-                        { write: "评论", success: () => {
+                        { write: "评论", refreshCommunity: true, success: () => {
                           setCommentDraft("");
                           editCommentMentions([]);
                         } },
@@ -735,21 +769,29 @@ export function CommunityScreen({
               </View>
             )}
             <Text style={localStyles.sectionLabel}>评论（{data.value.post.commentsCount}）</Text>
-            {data.value.comments.items.map((comment) => (
-              <ContentCard
-                key={comment.id}
-                item={comment}
-                onActor={() => openActor(comment.author.id)}
-                onMention={openActor}
-                highlighted={page.type === "detail" && comment.id === page.commentId}
-                onDelete={() => remove("comments", comment.id)}
-                onReport={
-                  own && comment.author.id !== own.id
-                    ? () => setReportTarget({ kind: "COMMENT", id: comment.id })
-                    : undefined
-                }
-              />
-            ))}
+            {targetCommentId && !targetCommentFound && !loading && !error && (!nextCursor || lookupLimitReached) && (
+              <Text accessibilityLiveRegion="polite" style={s.meta}>
+                {nextCursor ? "暂未定位到这条评论，可以继续加载。" : "这条评论可能已删除或暂不可见。"}
+              </Text>
+            )}
+            {data.value.comments.items.map((comment) => {
+              const highlighted = comment.id === targetCommentId;
+              const card = (
+                <ContentCard
+                  key={comment.id}
+                  item={comment}
+                  onActor={() => openActor(comment.author.id)}
+                  onMention={openActor}
+                  highlighted={highlighted}
+                  onDelete={() => remove("comments", comment.id)}
+                  onReport={own && comment.author.id !== own.id
+                    ? () => setReportTarget({ kind: "COMMENT", id: comment.id }) : undefined}
+                />
+              );
+              return highlighted ? (
+                <View key={comment.id} onLayout={event => positionComment(comment.id, event.nativeEvent.layout.y)}>{card}</View>
+              ) : card;
+            })}
             {mentionOpen && own && <MentionPicker client={client} viewer={viewer} selfId={own.id}
               related={[data.value.post.author, ...data.value.comments.items.map(comment => comment.author)]}
               selected={commentMentions} onChange={editCommentMentions} onClose={() => setMentionOpen(false)} />}
@@ -895,6 +937,7 @@ export function CommunityScreen({
                           void client.deletePostMedia?.(mediaPath).catch(() => undefined);
                         }
                       },
+                      refreshCommunity: target.kind === "comments",
                       nextPage: target.kind === "posts" && page.type === "detail" && page.id === target.id ? { type: "feed" } : undefined,
                     },
                   );

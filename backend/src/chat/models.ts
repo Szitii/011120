@@ -3,8 +3,10 @@
  *
  * It is a config file (backend/config/chat-models.json, or the path in CHAT_MODELS_FILE), so the
  * platform adds or removes a model without changing code. API keys never go in the file: each
- * provider names the environment variable that holds its key, and a model without a key is not
- * usable. The database's kill switches are checked separately, before every call.
+ * provider names its key. A key comes from what the operators set in the admin console (kept
+ * sealed in the database, see model-keys.ts) or else from the environment variable of that name,
+ * and a model without a key is not usable. The database's kill switches are checked separately,
+ * before every call.
  */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -15,6 +17,11 @@ export interface ProviderConfig {
   /** openai-compatible only, e.g. https://api.deepseek.com/v1 */
   readonly baseUrl?: string;
   readonly apiKeyEnv: string;
+  /**
+   * A second key for the same provider, best from another account (a second key of one account
+   * runs out of money together with the first). A call the first key cannot make is made with it.
+   */
+  readonly backupApiKeyEnv?: string;
 }
 
 export interface CatalogModel {
@@ -44,6 +51,10 @@ export interface CatalogModel {
      * DeepSeek's side and is not billed; what it reads is billed as input tokens).
      */
     readonly webTools?: "deepseek";
+    /** The model takes pictures in a request (JPEG, PNG, WebP), next to the text. */
+    readonly vision?: true;
+    /** openai-compatible: the model calls functions declared in `tools` (so a Companion on it can use tools). */
+    readonly tools?: true;
   };
 }
 
@@ -52,6 +63,11 @@ export interface CatalogFile {
   readonly defaultModel: string;
   /** Cheap model for "should it speak?"; null: the reply model decides by itself. */
   readonly decisionModel: string | null;
+  /**
+   * The model that describes the pictures Owners send in chat, for Companions whose own model takes
+   * none. Left out or null: the first usable model that takes pictures, if any.
+   */
+  readonly visionModel?: string | null;
   readonly providers: Readonly<Record<string, ProviderConfig>>;
   readonly models: readonly CatalogModel[];
 }
@@ -60,6 +76,14 @@ export interface CatalogFile {
 export const PRICING_VERSION = "chat-pricing/1";
 const DEFAULT_FILE = fileURLToPath(new URL("../../config/chat-models.json", import.meta.url));
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$/;
+/** A key's name: an environment variable name, and what the database keeps a console key under (migration 0088 checks the same). */
+const KEY_NAME = /^[A-Z][A-Z0-9_]{0,99}$/;
+/**
+ * A key as it can be sent: visible ASCII, nothing else. A value with a line break or another
+ * character in it (a bad paste) counts as no key. It could not be sent as a header anyway, and
+ * the error for trying would repeat the whole value wherever errors are shown.
+ */
+export const isSendableKey = (value: string): boolean => /^[\x21-\x7e]+$/.test(value);
 
 const fail = (message: string): never => { throw new Error(`Chat model catalog: ${message}`); };
 
@@ -70,7 +94,10 @@ function check(file: CatalogFile): CatalogFile {
   for (const [name, provider] of Object.entries(file.providers)) {
     if (provider.kind !== "anthropic" && provider.kind !== "openai-compatible") fail(`provider ${name} has an unknown kind.`);
     if (provider.kind === "openai-compatible" && !/^https:\/\/\S+$/.test(provider.baseUrl ?? "")) fail(`provider ${name} needs an https baseUrl.`);
-    if (!/^[A-Z][A-Z0-9_]*$/.test(provider.apiKeyEnv ?? "")) fail(`provider ${name} needs apiKeyEnv, an environment variable name.`);
+    if (!KEY_NAME.test(provider.apiKeyEnv ?? "")) fail(`provider ${name} needs apiKeyEnv, an environment variable name.`);
+    if (provider.backupApiKeyEnv !== undefined && (!KEY_NAME.test(provider.backupApiKeyEnv) || provider.backupApiKeyEnv === provider.apiKeyEnv)) {
+      fail(`provider ${name} needs backupApiKeyEnv to be another environment variable name.`);
+    }
   }
   const ids = new Set<string>();
   for (const model of file.models) {
@@ -84,15 +111,22 @@ function check(file: CatalogFile): CatalogFile {
     if (model.options?.webTools !== undefined && (model.options.webTools !== "deepseek" || file.providers[model.provider]!.kind !== "openai-compatible")) {
       fail(`model ${model.id} has webTools its provider cannot serve.`);
     }
+    if (model.options?.tools !== undefined && file.providers[model.provider]!.kind !== "openai-compatible") {
+      fail(`model ${model.id} has tools its provider cannot serve.`);
+    }
   }
   if (!ids.has(file.defaultModel)) fail("defaultModel is not in models.");
   if (file.decisionModel !== null && !ids.has(file.decisionModel)) fail("decisionModel is not in models (use null for none).");
+  if (file.visionModel !== undefined && file.visionModel !== null
+    && file.models.find(model => model.id === file.visionModel)?.options?.vision !== true) fail("visionModel is not a model that takes pictures.");
   return file;
 }
 
 export class ChatCatalog {
   readonly #file: CatalogFile;
   readonly #env: Readonly<Record<string, string | undefined>>;
+  /** The keys the operators set in the console, by name. They can change while the server runs. */
+  #stored: ReadonlyMap<string, string> = new Map();
 
   constructor(file: CatalogFile, env: Readonly<Record<string, string | undefined>> = process.env) {
     this.#file = check(file);
@@ -108,13 +142,34 @@ export class ChatCatalog {
 
   provider(model: CatalogModel): ProviderConfig { return this.#file.providers[model.provider]!; }
 
-  apiKey(model: CatalogModel): string | undefined {
-    const key = this.#env[this.provider(model).apiKeyEnv]?.trim();
-    return key ? key : undefined;
+  /** Replaces the keys the operators set in the console (name -> key). One of them goes before the environment's key of that name. */
+  store(keys: ReadonlyMap<string, string>): void { this.#stored = keys; }
+
+  /** The key names of every provider that has a model: for each, its first key and then its backup. */
+  keyNames(): { name: string; provider: string; backup: boolean }[] {
+    return [...new Set(this.#file.models.map(model => model.provider))].flatMap(provider => {
+      const { apiKeyEnv, backupApiKeyEnv } = this.#file.providers[provider]!;
+      return [{ name: apiKeyEnv, provider, backup: false }, ...(backupApiKeyEnv === undefined ? [] : [{ name: backupApiKeyEnv, provider, backup: true }])];
+    });
   }
 
-  /** Enabled in the file and its key is configured. (The database switches are checked per call.) */
-  usable(model: CatalogModel): boolean { return model.enabled && this.apiKey(model) !== undefined; }
+  /** The key of that name and where it is from, or undefined when there is none. */
+  key(name: string): { key: string; from: "STORED" | "ENV" } | undefined {
+    const stored = this.#stored.get(name)?.trim() ?? "", env = this.#env[name]?.trim() ?? "";
+    return isSendableKey(stored) ? { key: stored, from: "STORED" } : isSendableKey(env) ? { key: env, from: "ENV" } : undefined;
+  }
+
+  /** The keys configured for the model's provider: the first one, then the backup. None: the model cannot be called. */
+  apiKeys(model: CatalogModel): string[] {
+    const provider = this.provider(model);
+    return [provider.apiKeyEnv, provider.backupApiKeyEnv].flatMap(name => (name === undefined ? [] : this.key(name)?.key ?? []));
+  }
+
+  /** Some model can be called now. */
+  get ready(): boolean { return this.#file.models.some(model => this.usable(model)); }
+
+  /** Enabled in the file and a key is configured. (The database switches are checked per call.) */
+  usable(model: CatalogModel): boolean { return model.enabled && this.apiKeys(model).length > 0; }
 
   /** Whether the Owner may store this id. */
   has(id: string): boolean { return this.#file.models.some(model => model.id === id); }
@@ -135,6 +190,12 @@ export class ChatCatalog {
   decisionModel(): CatalogModel | undefined {
     const model = this.#file.models.find(m => m.id === this.#file.decisionModel);
     return model && this.usable(model) ? model : undefined;
+  }
+
+  /** The model that describes pictures: the configured one if usable, else the first usable one that takes pictures. */
+  visionModel(): CatalogModel | undefined {
+    const model = this.#file.models.find(m => m.id === this.#file.visionModel);
+    return model && this.usable(model) ? model : this.#file.models.find(m => m.options?.vision === true && this.usable(m));
   }
 
   /** Cost in US cents, with fractions. The ledger counts whole cents; tokens are recorded exactly. */

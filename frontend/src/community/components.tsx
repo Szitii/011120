@@ -315,7 +315,7 @@ export function ContentCard({
   const { ui } = useSkin();
   const communityStyles = useCommunityStyles();
   const timeText = formatRelativeTime(item.createdAt);
-  const subtitle = [timeText, communityIdentityLabel(item.author.kind)].filter(Boolean).join(" · ");
+  const subtitle = [timeText, communityIdentityLabel(item.author.kind), item.source === "OWNER_PROXY" ? "家机身份代发" : undefined].filter(Boolean).join(" · ");
 
   return (
     <View style={[communityStyles.card, highlighted && { borderColor: ui.accent }]}>

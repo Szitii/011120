@@ -1,9 +1,14 @@
-import React, { useRef, useState, type ComponentProps } from "react";
-import { Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import React, { useEffect, useRef, useState, type ComponentProps } from "react";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { Keyboard, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
+import Constants, { ExecutionEnvironment } from "expo-constants";
+import appConfig from "../../app.json";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import type { SelfServiceResult } from "../auth/account-session";
 import type { ChatClient } from "../chat/client";
+import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
+import { saveAccountExport } from "./account-export";
 import { BottomSheet } from "../components/BottomSheet";
 import { GlassChatBubble } from "../components/GlassChatBubble";
 import { PixelAvatar } from "../components/PixelAvatar";
@@ -12,9 +17,11 @@ import { useSkin, useThemedStyles, TEXT_SIZES } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
 import { CHROME, RADIUS } from "../theme/layoutTokens";
 import { WalletBalance } from "../wallet/WalletBalance";
+import { clearAppCache, formatCacheBytes, readPlaybackCacheBytes } from "./cache-management";
 
 export function SettingsScreen({
   account,
+  exportAccount,
   ownerName,
   avatar,
   isCompanion,
@@ -31,6 +38,7 @@ export function SettingsScreen({
     signOut: () => void;
     updatePassword?: (password: string) => Promise<SelfServiceResult>;
   };
+  exportAccount?: () => Promise<string>;
   ownerName: string;
   avatar?: string | null;
   isCompanion: boolean;
@@ -42,7 +50,7 @@ export function SettingsScreen({
   onOpenFeedback?: () => void;
   onOpenLegal?: (doc: LegalDocKind) => void;
 }) {
-  const { ui, skin, setSkinById, availableSkins, textSize, setTextSize } = useSkin();
+  const { ui, skinPreference, setSkinById, availableSkins, textSize, setTextSize } = useSkin();
   const styles = useThemedStyles(createStyles);
   const [passwordSheetOpen, setPasswordSheetOpen] = useState(false);
   const [deleteInfoOpen, setDeleteInfoOpen] = useState(false);
@@ -52,6 +60,86 @@ export function SettingsScreen({
   const [passwordSaving, setPasswordSaving] = useState(false);
   const [passwordResult, setPasswordResult] = useState<SelfServiceResult>();
   const passwordPendingRef = useRef(false);
+  const exporting = useRef(false);
+  const [exportingData, setExportingData] = useState(false);
+  const [exportNotice, setExportNotice] = useState("");
+
+  async function exportData() {
+    if (!exportAccount || exporting.current) return;
+    exporting.current = true;
+    setExportingData(true);
+    setExportNotice("");
+    try {
+      const saved = await saveAccountExport(exportAccount);
+      if (saved) setExportNotice(Platform.OS === "web" ? "浏览器已开始下载。" : "已交给系统保存或分享。");
+    } catch (error) {
+      setExportNotice(error instanceof ApiProblemError && error.status === 429 && error.code === "EXPORT_LIMIT"
+        ? "导出太频繁，请过一会儿再试。" : `导出失败。${safeClientMessage(error).title}`);
+    } finally {
+      exporting.current = false;
+      setExportingData(false);
+    }
+  }
+
+  const [cacheSheetOpen, setCacheSheetOpen] = useState(false);
+  const [clearingCache, setClearingCache] = useState(false);
+  const [cacheBytes, setCacheBytes] = useState<number>();
+  const [cacheNotice, setCacheNotice] = useState("");
+  const cachePending = useRef(false);
+  const webCache = Platform.OS === "web";
+
+  useEffect(() => {
+    if (!webCache) setCacheBytes(readPlaybackCacheBytes());
+  }, [webCache]);
+
+  function openCacheSheet() {
+    if (cachePending.current) return;
+    if (!webCache) setCacheBytes(readPlaybackCacheBytes());
+    setCacheNotice("");
+    setCacheSheetOpen(true);
+  }
+
+  async function confirmCacheClear() {
+    if (webCache || cachePending.current) return;
+    cachePending.current = true;
+    setClearingCache(true);
+    setCacheNotice("");
+    try {
+      const result = await clearAppCache();
+      setCacheNotice(result.failed ? "缓存未完全清除，请重试。"
+        : result.inUse ? "已清除可清理的缓存。正在播放的语音会在结束后释放。"
+        : "缓存已清除。");
+    } catch {
+      setCacheNotice("未能清除缓存，请重试。");
+    } finally {
+      setCacheBytes(readPlaybackCacheBytes());
+      cachePending.current = false;
+      setClearingCache(false);
+    }
+  }
+
+  const isPreview = Platform.OS === "web" || Constants.appOwnership === "expo"
+    || (Constants.executionEnvironment === ExecutionEnvironment.StoreClient && Constants.expoGoConfig !== null);
+  const [nativeVersion, setNativeVersion] = useState<{ version?: string; build?: string }>();
+
+  useEffect(() => {
+    if (isPreview) return;
+    let current = true;
+    // Development clients built before this module was added can still open settings.
+    void import("expo-application").then(application => {
+      if (current) setNativeVersion({
+        version: application.nativeApplicationVersion ?? undefined,
+        build: application.nativeBuildVersion ?? undefined,
+      });
+    }).catch(() => {
+      if (current) setNativeVersion({});
+    });
+    return () => { current = false; };
+  }, [isPreview]);
+
+  const appVersion = isPreview ? Constants.expoConfig?.version ?? appConfig.expo.version : nativeVersion?.version;
+  const versionFallback = nativeVersion === undefined ? "正在读取…" : "暂不可用";
+  const buildVersion = isPreview ? "当前环境无原生构建号" : nativeVersion?.build ?? versionFallback;
 
   const canUpdatePassword = Boolean(account?.updatePassword);
 
@@ -144,6 +232,9 @@ export function SettingsScreen({
               valueText={canUpdatePassword ? undefined : "需当前登录会话"}
               onPress={openPasswordSheet}
             />
+            {exportAccount && <SettingRow icon="download-outline"
+              label={exportingData ? "正在准备导出…" : "导出我的数据"}
+              disabled={exportingData} onPress={() => void exportData()} />}
             <SettingRow
               icon="trash-outline"
               label="注销账号"
@@ -153,6 +244,11 @@ export function SettingsScreen({
             />
           </View>
         </View>
+
+        {exportAccount && <Text style={styles.subLabel}>
+          导出为 JSON，包含你的家机、聊天文字等资料。请妥善保管下载的文件。
+        </Text>}
+        {exportNotice !== "" && <Text accessibilityLiveRegion="polite" style={styles.subLabel}>{exportNotice}</Text>}
 
         {(onBringCompanion || onAgentSettings) && (
           <View style={styles.section}>
@@ -168,19 +264,34 @@ export function SettingsScreen({
           </View>
         )}
 
+        <NotificationSettings />
+
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>外观</Text>
           <View style={styles.appearanceCard}>
             <Text style={styles.subLabel}>配色</Text>
+            <View style={styles.pillRow}>
+              <Pressable
+                accessibilityRole="radio"
+                accessibilityLabel="配色跟随系统"
+                aria-checked={skinPreference === "system"}
+                onPress={() => setSkinById("system")}
+                style={[styles.pill, skinPreference === "system" && styles.pillActive]}
+              >
+                <Text style={[styles.pillText, skinPreference === "system" && styles.pillTextActive]}>
+                  跟随系统
+                </Text>
+              </Pressable>
+            </View>
             <View style={styles.swatchRow}>
               {availableSkins.map(preset => {
-                const active = preset.id === skin.id;
+                const active = preset.id === skinPreference;
                 return (
                   <Pressable
                     key={preset.id}
                     accessibilityRole="radio"
                     accessibilityLabel={preset.name}
-                    accessibilityState={{ selected: active }}
+                    aria-checked={active}
                     onPress={() => setSkinById(preset.id)}
                     style={({ pressed }) => [styles.swatchItem, pressed && { opacity: 0.72 }]}
                   >
@@ -224,6 +335,15 @@ export function SettingsScreen({
           </View>
         </View>
 
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>存储</Text>
+          <View style={styles.card}>
+            <SettingRow icon="trash-outline" label="清除缓存"
+              valueText={webCache ? "由浏览器管理" : cacheBytes === undefined ? "部分缓存无法统计" : `语音 ${formatCacheBytes(cacheBytes)}`}
+              onPress={openCacheSheet} last />
+          </View>
+        </View>
+
         {onOpenLegal && (
           <View style={styles.section}>
             <Text style={styles.sectionTitle}>协议与条款</Text>
@@ -243,6 +363,20 @@ export function SettingsScreen({
           </View>
         )}
 
+        <View style={styles.section}>
+          <Text accessibilityRole="header" style={styles.sectionTitle}>关于</Text>
+          <View style={styles.card}>
+            <View style={[styles.row, styles.rowDivider]}>
+              <Text style={styles.rowLabel}>App 版本</Text>
+              <Text selectable style={styles.rowValue}>{appVersion ?? versionFallback}</Text>
+            </View>
+            <View style={styles.row}>
+              <Text style={styles.rowLabel}>构建号</Text>
+              <Text selectable style={styles.rowValue}>{buildVersion}</Text>
+            </View>
+          </View>
+        </View>
+
         {account && (
           <View style={styles.card}>
             <SettingRow
@@ -257,6 +391,25 @@ export function SettingsScreen({
 
         <Text style={styles.footnote}>外观设置只在这台设备生效。</Text>
       </ScrollView>
+
+      <BottomSheet visible={cacheSheetOpen} title="清除缓存"
+        onClose={() => { if (!cachePending.current) setCacheSheetOpen(false); }}>
+        <View style={styles.sheetBody}>
+          {webCache ? <Text style={styles.sheetDescription}>网页缓存由浏览器管理，请使用浏览器的缓存设置。</Text> : <>
+            <Text style={styles.sheetDescription}>清除应用的图片缓存和可重新下载的语音回放文件。登录状态、草稿和偏好设置会保留。</Text>
+            <Text style={styles.sheetHint}>
+              {cacheBytes === undefined ? "语音缓存大小暂时无法统计。" : `语音回放缓存占用 ${formatCacheBytes(cacheBytes)}。`}
+              图片缓存大小无法统计。
+            </Text>
+            {cacheNotice !== "" && <Text accessibilityLiveRegion="polite" style={styles.sheetHint}>{cacheNotice}</Text>}
+            <Pressable accessibilityRole="button" accessibilityState={{ disabled: clearingCache, busy: clearingCache }}
+              disabled={clearingCache} onPress={() => void confirmCacheClear()}
+              style={[styles.primaryButton, clearingCache && styles.buttonDisabled]}>
+              <Text style={styles.primaryButtonText}>{clearingCache ? "正在清除…" : "确认清除"}</Text>
+            </Pressable>
+          </>}
+        </View>
+      </BottomSheet>
 
       <BottomSheet visible={passwordSheetOpen} title="修改密码" avoidKeyboard onClose={closePasswordSheet}>
         {canUpdatePassword ? (
@@ -384,12 +537,105 @@ export function SettingsScreen({
   );
 }
 
-function SettingRow({ icon, label, valueText, danger, last, onPress }: {
+const notificationStorageKey = "companion:notification-preferences:v1";
+const notificationOptions = [
+  { key: "messages", label: "消息" },
+  { key: "communityInteractions", label: "社区互动" },
+  { key: "companionActivity", label: "家机动态" },
+] as const;
+type NotificationCategory = typeof notificationOptions[number]["key"];
+type NotificationPreferences = Record<NotificationCategory, boolean>;
+const defaultNotificationPreferences: NotificationPreferences = {
+  messages: true,
+  communityInteractions: true,
+  companionActivity: true,
+};
+let pendingNotificationWrite = Promise.resolve();
+
+function readNotificationPreferences(raw: string | null): NotificationPreferences {
+  let saved: Partial<NotificationPreferences> | null;
+  try {
+    saved = raw ? JSON.parse(raw) : null;
+  } catch {
+    saved = null;
+  }
+  const preferences = { ...defaultNotificationPreferences };
+  for (const { key } of notificationOptions) {
+    const value = saved?.[key];
+    if (typeof value === "boolean") preferences[key] = value;
+  }
+  return preferences;
+}
+
+function NotificationSettings() {
+  const styles = useThemedStyles(createStyles);
+  const { ui } = useSkin();
+  const [preferences, setPreferences] = useState<NotificationPreferences>();
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const [failure, setFailure] = useState<"read" | "write">();
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
+
+  useEffect(() => {
+    let active = true;
+    setFailure(undefined);
+    void pendingNotificationWrite.then(() => AsyncStorage.getItem(notificationStorageKey)).then(raw => {
+      if (active) setPreferences(readNotificationPreferences(raw));
+    }).catch(() => {
+      if (active) setFailure("read");
+    });
+    return () => { active = false; };
+  }, [loadAttempt]);
+
+  function updatePreference(key: NotificationCategory, value: boolean) {
+    if (!preferences || savingRef.current) return;
+    savingRef.current = true;
+    setSaving(true);
+    setFailure(undefined);
+    const next = { ...preferences, [key]: value };
+    const write = pendingNotificationWrite.then(() => AsyncStorage.setItem(notificationStorageKey, JSON.stringify(next)));
+    pendingNotificationWrite = write.catch(() => undefined);
+    void write.then(() => setPreferences(next), () => setFailure("write")).finally(() => {
+      savingRef.current = false;
+      setSaving(false);
+    });
+  }
+
+  return (
+    <View style={styles.section}>
+      <Text accessibilityRole="header" style={styles.sectionTitle}>通知</Text>
+      {preferences ? (
+        <View style={styles.card}>
+          {notificationOptions.map(({ key, label }, index) => (
+            <View key={key} style={[styles.row, index < notificationOptions.length - 1 && styles.rowDivider]}>
+              <Text style={styles.rowLabel}>{label}</Text>
+              <Switch accessibilityLabel={label} value={preferences[key]} disabled={saving}
+                onValueChange={value => updatePreference(key, value)}
+                trackColor={{ false: ui.line, true: ui.accent }} thumbColor={ui.onAccent}
+                ios_backgroundColor={ui.line} />
+            </View>
+          ))}
+        </View>
+      ) : failure === "read" ? (
+        <View style={styles.card}>
+          <SettingRow label="通知偏好读取失败，重试" last onPress={() => setLoadAttempt(value => value + 1)} />
+        </View>
+      ) : (
+        <Text accessibilityLiveRegion="polite" style={styles.subLabel}>正在读取通知偏好…</Text>
+      )}
+      {failure === "write" && <Text accessibilityRole="alert" style={styles.subLabel}>保存失败，请重新切换开关。</Text>}
+      <Text style={styles.subLabel}>偏好仅保存在此设备，系统推送尚未接入。</Text>
+    </View>
+  );
+}
+
+function SettingRow({ icon, label, valueText, danger, last, disabled = false, onPress }: {
   icon?: ComponentProps<typeof Ionicons>["name"];
   label: string;
   valueText?: string;
   danger?: boolean;
   last?: boolean;
+  disabled?: boolean;
   onPress: () => void;
 }) {
   const { ui } = useSkin();
@@ -398,6 +644,7 @@ function SettingRow({ icon, label, valueText, danger, last, onPress }: {
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
+      disabled={disabled}
       onPress={onPress}
       style={({ pressed }) => [styles.row, !last && styles.rowDivider, pressed && { opacity: 0.72 }]}
     >
