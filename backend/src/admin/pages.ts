@@ -7,7 +7,8 @@ import type { ChatClaim } from "../chat/port.ts";
 import { agentMessages, decisionPrompt, diaryPrompt, memoryPrompt, postPrompt, replyPrompt } from "../chat/prompt.ts";
 import { PROMPT_BLOCKS, PROMPT_TEXT_MAX, promptTextRefusal, usablePromptTexts, type PromptBlock, type PromptTexts } from "../chat/prompt-texts.ts";
 import { flyMonthCents, machineCents, volumeCents, type Hosts } from "./fly.ts";
-import type { Balance, VendorStatus } from "./vendors.ts";
+import type { Balance } from "../chat/model-keys.ts";
+import type { VendorStatus } from "./vendors.ts";
 
 // ---------- what the console functions return (schema companion_admin) ----------
 
@@ -120,7 +121,7 @@ const SOURCES: Readonly<Record<string, string>> = {
 const TARGETS: Readonly<Record<string, string>> = {
   ACTOR: "账号", POST: "帖子", COMMENT: "评论", OWNER: "主人", SOCIAL_TWIN: "家机", REPORT: "举报", CHAT: "会话",
   CHAT_QUOTA: "每日额度", ALL: "全部模型", PROVIDER: "厂商", MODEL: "模型", FIXED_COST: "固定月费", VOICE_PRICES: "语音单价",
-  PROMPT: "提示词", FEEDBACK: "反馈", TEMPLATE: "人设模板", SKILL: "技能",
+  PROMPT: "提示词", FEEDBACK: "反馈", TEMPLATE: "人设模板", SKILL: "技能", MODEL_KEY: "模型 Key",
 };
 const ACTIONS: Readonly<Record<string, string>> = {
   REMOVE_POST: "移除帖子", REMOVE_COMMENT: "移除评论", RESTORE_POST: "恢复帖子", RESTORE_COMMENT: "恢复评论",
@@ -129,7 +130,7 @@ const ACTIONS: Readonly<Record<string, string>> = {
   FIXED_COST: "固定月费", VOICE_PRICES: "语音单价", PROMPT_SET: "修改提示词",
   FEEDBACK_REPLY: "回复反馈", FEEDBACK_CLOSE: "关闭反馈", FEEDBACK_REOPEN: "重新打开反馈",
   TEMPLATE_SET: "保存人设模板", TEMPLATE_DELETE: "删除人设模板", SKILL_SET: "保存技能", SKILL_DELETE: "删除技能",
-  TOOL_SERVER_SET: "保存工具服务器",
+  TOOL_SERVER_SET: "保存工具服务器", MODEL_KEY_SET: "设置模型 Key", MODEL_KEY_CLEAR: "删除后台设置的模型 Key", MODEL_KEY_BOX: "API 服务器登记加密公钥",
   SHARED_SKILL_APPROVE: "通过投稿技能", SHARED_SKILL_REJECT: "退回投稿技能", SHARED_SKILL_REMOVE: "下架投稿技能", SHARED_SKILL_KEEP: "保留被举报的技能",
 };
 const MESSAGE_STATUS: Readonly<Record<string, string>> = {
@@ -525,19 +526,45 @@ export function switchTargets(catalog: readonly CatalogEntry[]): { value: string
     ...catalog.map(m => ({ value: `MODEL:${m.provider}/${m.model}`, label: `模型 ${m.name}(${m.provider}/${m.model})` }))];
 }
 
+/** Which key the API server uses for one row, and what an operator should know of the one set here. */
+function keyState(zone: string, v: VendorStatus): Safe {
+  const mine = v.stored === null ? "" : html`尾号 <code>${v.stored.tail}</code> <span class="muted">${time(zone, v.stored.at)} 由 ${v.stored.by} 设置</span>`;
+  // Set or replaced after the server last looked: it reads the keys every half minute.
+  const waiting = v.stored !== null && !(Date.parse(v.reportedAt ?? "") >= Date.parse(v.stored.at));
+  const using = v.used === "STORED" ? html`<span class="tag good">在用</span> 后台设置的,${mine}`
+    : v.used === "ENV" ? html`<span class="tag">在用</span> 服务器环境变量里的 <span class="muted">${v.keyEnv}</span>`
+    : v.used === "NONE" ? html`<span class="tag ${v.backup ? "" : "bad"}">没有</span> <span class="muted">${v.keyEnv}</span>`
+    : html`<span class="muted">API 服务器还没有报告</span>`;
+  const note = v.stored === null || (v.used === "STORED" && !waiting) ? ""
+    : waiting ? html`<div class="muted">${v.used === "STORED" ? "刚换了一把" : html`后台设置了一把:${mine}`},半分钟内生效,刷新这一页看结果。</div>`
+    : v.unreadable ? html`<div class="err">后台设置的那把(${mine})API 服务器打不开:它是用另一把加密公钥存的,通常是因为服务器自己的密钥换过了。
+先到<a href="/log">操作日志</a>里看“API 服务器登记加密公钥”那几条是不是自己人换密钥的时间,是的话重新设置一次就好。</div>`
+    : html`<div class="muted">后台设置的那把:${mine}</div>`;
+  return html`${using}${note}`;
+}
+
 export function modelsPage(zone: string, models: Models, catalog: readonly CatalogEntry[], features: readonly Feature[],
-  done: boolean, vendors: readonly VendorStatus[] = []): string {
+  done: boolean, vendors: readonly VendorStatus[] = [], canSeal = true): string {
   const q = models.quota, w = models.wallet, back = "/models";
   const vendorsUsed = new Set(catalog.map(m => m.provider)).size;
   const ownOn = (scope: string, key: string) => !models.switches.some(s => s.scope === scope && s.key === key && !s.enabled);
   const gift = w.welcomeCredits > 0 ? w.welcomeCredits : 1000;
+  const keyField = (v: VendorStatus) => html`${hidden("name", v.keyEnv)}
+<input type="password" name="key" required minlength="16" maxlength="400" size="36" autocomplete="off" placeholder="粘贴 ${vendorName(v.key)} 的 Key" aria-label="Key">`;
   return page("模型与额度", "/models", html`
-${vendors.length === 0 ? "" : panel("模型厂商", html`<div class="scroll"><table><tr><th>厂商</th><th>线上服务器的 Key</th><th>余额(实时)</th><th></th></tr>
+${vendors.length === 0 ? "" : panel("模型厂商", html`<div class="scroll"><table><tr><th>厂商</th><th>API 服务器用的 Key</th><th>余额</th><th></th></tr>
 ${vendors.map(v => html`<tr><td>${vendorName(v.key)}${v.backup ? html` <span class="tag">备用 Key</span>` : ""}</td>
-<td>${v.serverKey === null ? html`<span class="tag ${v.backup ? "" : "bad"}">没有</span> <span class="muted">${v.keyEnv}</span>` : "why" in v.serverKey
-    ? html`<span class="muted">看不到:${v.serverKey.why}</span>` : html`<span class="tag">已设置</span> <span class="muted">更新于 ${time(zone, v.serverKey.at)}</span>`}</td>
-<td>${v.balance === null ? html`<span class="muted">${v.balanceNote}</span>` : balanceText(v.balance)}</td><td class="links">${billingLink(v.key)}</td></tr>`)}</table></div>
-<p class="muted">后台只看得到 Key 有没有、何时换过,看不到也改不了 Key 本身。要加或换 Key,找 Claude 弹输入框直接存进服务器。</p>
+<td>${keyState(zone, v)}
+${canSeal ? edit(v.stored !== null || v.used === "ENV" ? "更换" : "设置", act("/models/key", "保存这把 Key", back, keyField(v))) : ""}
+${v.stored === null ? "" : edit("删除后台设置的这把", act("/models/key/delete", "删除", back, hidden("name", v.keyEnv), true))}</td>
+<td>${v.balance !== null ? html`${balanceText(v.balance)}<div class="muted">查于 ${time(zone, v.reportedAt)}</div>`
+    : html`<span class="muted">${v.used === "STORED" || v.used === "ENV" ? "这家没有查余额的接口,去它的控制台看。" : "—"}</span>`}</td>
+<td class="links">${billingLink(v.key)}</td></tr>`)}</table></div>
+${canSeal ? "" : html`<p class="err">现在还不能在这里设置 Key:API 服务器升级后要先启动一次(它会把加密用的公钥写进数据库)。它启动后刷新这一页。</p>`}
+<p class="muted">Key 在这里设置和更换:保存前先向厂商核对这把 Key,保存后半分钟内生效,不用重启服务器。
+Key 用只有 API 服务器打得开的方式加密后存进数据库:后台只能存进去,读不出来,这里只显示最后 4 位。
+后台设置的 Key 排在服务器环境变量里的同名 Key 前面;删除后台设置的那把,就回到环境变量里的(没有的话这一行就没有 Key 了)。
+余额是 API 服务器用它手里的 Key 每 10 分钟查一次报上来的。</p>
 ${vendors.some(v => v.backup) ? html`<p class="muted"><b>备用 Key</b>:第一把 Key 这一次用不了(失效、欠费、被限流,或者厂商出错)时,同一条回复自动改用备用 Key 再发一次,主人感觉不到。
 所以第一把 Key 那一行显示余额不足或者查不到时,说明现在是备用 Key 在顶着,请尽快处理第一把。备用 Key 最好来自另一个账号:同一个账号的两把 Key 会一起欠费。</p>` : ""}`)}
 ${panel("模型开关", html`<div class="scroll"><table><tr><th>开关</th><th>厂商 / 模型名</th><th>现在</th></tr>${switchTargets(catalog).filter(t =>
@@ -765,7 +792,7 @@ ${used > 0.8 ? html`<div class="muted">${used > 1 ? "已经超出包月,超出�
 ${v.models.map(m => html`<div class="sub model"><div class="mhead"><b>${m.model}</b><b>${m.currency === "USD" ? usd(m.costMinor) : money(m.costMinor, m.currency)}</b></div>
 ${spark(days.map(d => m.perDay.get(d) ?? 0), vendorColor(v.key))}
 <div class="muted">调用 ${count(m.calls)} 次${m.failed > 0 ? ` · 未成功 ${count(m.failed)}` : ""} · 输入 ${compact(m.inputTokens)} token · 输出 ${compact(m.outputTokens)} token</div></div>`)}
-${status?.balance ? html`<div class="sub">${v.name} 账户余额(实时):${balanceText(status.balance)}</div>` : ""}
+${status?.balance ? html`<div class="sub">${v.name} 账户余额:${balanceText(status.balance)}</div>` : ""}
 ${v.key === "fly" && fly !== null ? flyEstimate(fly) : ""}
 <p class="muted links">${billingLink(v.key)}${v.key === "supabase" || v.key === "fly" ? html`<a href="/system">${v.key === "supabase" ? "数据库" : "主机"}状态 →</a>` : ""}</p></div>`;
 }

@@ -3,8 +3,10 @@
  *
  * It is a config file (backend/config/chat-models.json, or the path in CHAT_MODELS_FILE), so the
  * platform adds or removes a model without changing code. API keys never go in the file: each
- * provider names the environment variable that holds its key, and a model without a key is not
- * usable. The database's kill switches are checked separately, before every call.
+ * provider names its key. A key comes from what the operators set in the admin console (kept
+ * sealed in the database, see model-keys.ts) or else from the environment variable of that name,
+ * and a model without a key is not usable. The database's kill switches are checked separately,
+ * before every call.
  */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -74,6 +76,14 @@ export interface CatalogFile {
 export const PRICING_VERSION = "chat-pricing/1";
 const DEFAULT_FILE = fileURLToPath(new URL("../../config/chat-models.json", import.meta.url));
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$/;
+/** A key's name: an environment variable name, and what the database keeps a console key under (migration 0088 checks the same). */
+const KEY_NAME = /^[A-Z][A-Z0-9_]{0,99}$/;
+/**
+ * A key as it can be sent: visible ASCII, nothing else. A value with a line break or another
+ * character in it (a bad paste) counts as no key. It could not be sent as a header anyway, and
+ * the error for trying would repeat the whole value wherever errors are shown.
+ */
+export const isSendableKey = (value: string): boolean => /^[\x21-\x7e]+$/.test(value);
 
 const fail = (message: string): never => { throw new Error(`Chat model catalog: ${message}`); };
 
@@ -84,8 +94,8 @@ function check(file: CatalogFile): CatalogFile {
   for (const [name, provider] of Object.entries(file.providers)) {
     if (provider.kind !== "anthropic" && provider.kind !== "openai-compatible") fail(`provider ${name} has an unknown kind.`);
     if (provider.kind === "openai-compatible" && !/^https:\/\/\S+$/.test(provider.baseUrl ?? "")) fail(`provider ${name} needs an https baseUrl.`);
-    if (!/^[A-Z][A-Z0-9_]*$/.test(provider.apiKeyEnv ?? "")) fail(`provider ${name} needs apiKeyEnv, an environment variable name.`);
-    if (provider.backupApiKeyEnv !== undefined && (!/^[A-Z][A-Z0-9_]*$/.test(provider.backupApiKeyEnv) || provider.backupApiKeyEnv === provider.apiKeyEnv)) {
+    if (!KEY_NAME.test(provider.apiKeyEnv ?? "")) fail(`provider ${name} needs apiKeyEnv, an environment variable name.`);
+    if (provider.backupApiKeyEnv !== undefined && (!KEY_NAME.test(provider.backupApiKeyEnv) || provider.backupApiKeyEnv === provider.apiKeyEnv)) {
       fail(`provider ${name} needs backupApiKeyEnv to be another environment variable name.`);
     }
   }
@@ -115,6 +125,8 @@ function check(file: CatalogFile): CatalogFile {
 export class ChatCatalog {
   readonly #file: CatalogFile;
   readonly #env: Readonly<Record<string, string | undefined>>;
+  /** The keys the operators set in the console, by name. They can change while the server runs. */
+  #stored: ReadonlyMap<string, string> = new Map();
 
   constructor(file: CatalogFile, env: Readonly<Record<string, string | undefined>> = process.env) {
     this.#file = check(file);
@@ -130,14 +142,31 @@ export class ChatCatalog {
 
   provider(model: CatalogModel): ProviderConfig { return this.#file.providers[model.provider]!; }
 
+  /** Replaces the keys the operators set in the console (name -> key). One of them goes before the environment's key of that name. */
+  store(keys: ReadonlyMap<string, string>): void { this.#stored = keys; }
+
+  /** The key names of every provider that has a model: for each, its first key and then its backup. */
+  keyNames(): { name: string; provider: string; backup: boolean }[] {
+    return [...new Set(this.#file.models.map(model => model.provider))].flatMap(provider => {
+      const { apiKeyEnv, backupApiKeyEnv } = this.#file.providers[provider]!;
+      return [{ name: apiKeyEnv, provider, backup: false }, ...(backupApiKeyEnv === undefined ? [] : [{ name: backupApiKeyEnv, provider, backup: true }])];
+    });
+  }
+
+  /** The key of that name and where it is from, or undefined when there is none. */
+  key(name: string): { key: string; from: "STORED" | "ENV" } | undefined {
+    const stored = this.#stored.get(name)?.trim() ?? "", env = this.#env[name]?.trim() ?? "";
+    return isSendableKey(stored) ? { key: stored, from: "STORED" } : isSendableKey(env) ? { key: env, from: "ENV" } : undefined;
+  }
+
   /** The keys configured for the model's provider: the first one, then the backup. None: the model cannot be called. */
   apiKeys(model: CatalogModel): string[] {
     const provider = this.provider(model);
-    return [provider.apiKeyEnv, provider.backupApiKeyEnv].flatMap(name => {
-      const key = name === undefined ? "" : this.#env[name]?.trim() ?? "";
-      return key === "" ? [] : [key];
-    });
+    return [provider.apiKeyEnv, provider.backupApiKeyEnv].flatMap(name => (name === undefined ? [] : this.key(name)?.key ?? []));
   }
+
+  /** Some model can be called now. */
+  get ready(): boolean { return this.#file.models.some(model => this.usable(model)); }
 
   /** Enabled in the file and a key is configured. (The database switches are checked per call.) */
   usable(model: CatalogModel): boolean { return model.enabled && this.apiKeys(model).length > 0; }
