@@ -303,7 +303,7 @@ export class RealApiAdapter implements ClientApi {
     requestSignal?: AbortSignal, timeoutSignal?: AbortSignal,
   ): Promise<T> {
     const session = "session" in this.config ? this.config.session : undefined;
-    const signal = requestSignal ?? timeoutSignal ?? session?.signal;
+    const signal = timeoutSignal ?? session?.signal;
     const ensureCurrent = () => {
       if (session?.signal.aborted) throw new Error("Account session changed.");
       if (requestSignal?.aborted) throw new Error("Request cancelled.");
@@ -331,7 +331,7 @@ export class RealApiAdapter implements ClientApi {
         const payload = await response.json().catch(() => undefined) as Record<string, unknown> | undefined;
         ensureCurrent();
         return { response, payload };
-      });
+      }, requestSignal);
     };
 
     ensureCurrent();

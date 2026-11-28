@@ -67,13 +67,14 @@ test("search uses authenticated queries, opaque cursors, and the real category n
 
 test("discards a prior search response even when transport returns after abort", async t => {
   const request = new AbortController();
+  let transportSignal: AbortSignal | null | undefined;
   let reply!: (response: Response) => void;
   let started!: () => void;
   const sent = new Promise<void>(resolve => { started = resolve; });
   t.mock.method(globalThis, "fetch", async (input: string, init: RequestInit) => {
     const url = new URL(input);
     if (url.searchParams.get("q") === "旧词") {
-      assert.equal(init.signal, request.signal);
+      transportSignal = init.signal;
       started();
       return new Promise<Response>(resolve => { reply = resolve; });
     }
@@ -81,11 +82,43 @@ test("discards a prior search response even when transport returns after abort",
   });
   const api = new RealApiAdapter({ baseUrl: "https://community.test", bearerToken: "fixture" });
   const old = api.community.search(owner, { query: "旧词", category: "ALL" }, request.signal);
+  const cancelled = assert.rejects(old, { message: "Request cancelled." });
   await sent;
+  assert.equal(transportSignal?.aborted, false);
   request.abort();
+  await cancelled;
+  assert.equal(transportSignal?.aborted, true);
   assert.deepEqual(await api.community.search(companion, { query: "新词", category: "POST" }), { items: [], nextCursor: null });
   reply(Response.json({ items: [publicPost], nextCursor: cursor }));
-  await assert.rejects(old, /Request cancelled/);
+});
+
+test("ends a search on account switch even when it has its own cancellation signal", async t => {
+  const account = new AbortController();
+  const request = new AbortController();
+  let transportSignal: AbortSignal | null | undefined;
+  let started!: () => void;
+  const sent = new Promise<void>(resolve => { started = resolve; });
+  t.mock.method(globalThis, "fetch", async (_input: string, init: RequestInit) => {
+    transportSignal = init.signal;
+    started();
+    return new Promise<Response>(() => {});
+  });
+  const api = new RealApiAdapter({
+    baseUrl: "https://community.test",
+    session: {
+      signal: account.signal,
+      getToken: async () => "fixture",
+      refreshToken: async () => { assert.fail("cancelled search must not refresh the session"); },
+      rejectToken: () => assert.fail("cancelled search must not invalidate the session"),
+    },
+  });
+  const pending = api.community.search(owner, { query: "旧词", category: "ALL" }, request.signal);
+  const cancelled = assert.rejects(pending, { message: "Account session changed." });
+  await sent;
+  account.abort();
+  await cancelled;
+  assert.equal(transportSignal?.aborted, true);
+  assert.equal(request.signal.aborted, false);
 });
 
 test("inserts the selected display name at a typed @ without treating email or pasted text as a trigger", () => {
