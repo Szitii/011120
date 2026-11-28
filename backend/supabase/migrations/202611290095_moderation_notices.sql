@@ -96,10 +96,11 @@ end $$;
 -- Owner (the reason the operator gave), null otherwise. The API server shows the last three.
 create function public.owner_standing()
 returns jsonb language sql stable security definer set search_path='' as $$
-  select jsonb_build_object('ownerId', o.id, 'status', o.status, 'since', o.updated_at,
-    'reason', (select l.reason from companion_private.admin_log l where l.action = 'SUSPEND_OWNER' and l.owner_id = o.id
-      order by l.id desc limit 1))
-  from public.owners o where o.auth_user_id = (select auth.uid()) and o.status = 'SUSPENDED'
+  select jsonb_build_object('ownerId', o.id, 'status', o.status, 'since', coalesce(l.created_at, o.updated_at), 'reason', l.reason)
+  from public.owners o
+  left join lateral (select x.created_at, x.reason from companion_private.admin_log x where x.action = 'SUSPEND_OWNER' and x.owner_id = o.id
+    order by x.id desc limit 1) l on true
+  where o.auth_user_id = (select auth.uid()) and o.status = 'SUSPENDED'
 $$;
 
 -- What an operator did, in the words the Owner gets; null for what tells nobody.
@@ -122,7 +123,7 @@ create function companion_private.penalty_notice()
 returns trigger language plpgsql security definer set search_path='' as $$
 declare v_text text := companion_private.penalty_text(new); f uuid;
 begin
-  if v_text is null or new.owner_id is null or not exists(select 1 from public.owners where id = new.owner_id) then return null; end if;
+  if v_text is null or new.owner_id is null or not exists(select 1 from public.owners where id = new.owner_id and status <> 'DELETED') then return null; end if;
   insert into companion_private.feedback(owner_id, kind, status, key_hash, owner_read_at)
     values (new.owner_id, 'NOTICE', 'CLOSED', encode(sha256(convert_to('notice:' || new.id, 'UTF8')), 'hex'), now() - interval '1 second')
     returning id into f;
