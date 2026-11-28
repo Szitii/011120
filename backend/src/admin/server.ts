@@ -287,7 +287,8 @@ export function createAdminServer(options: AdminServerOptions): Server {
       await db.call("wallet_policy_set", w.enabled, form.enabled === "on" ? Number(form.welcome) : 0, w.creditsPerCent, w.backgroundFloor, reason);
     } else if (path === "/models/credit") {
       if (!ROUTES.uuid.test(form.owner ?? "") || !/^-?[1-9]\d{0,7}$/.test(form.credits ?? "")) throw new AdminRefusal("请填主人编号和不为 0 的整数积分。");
-      await db.call("wallet_adjust", form.owner, Number(form.credits), reason);
+      if (!ROUTES.uuid.test(form.request ?? "")) throw new AdminRefusal("表单过期了,请刷新页面再提交。");
+      await db.call("wallet_adjust", form.owner, Number(form.credits), reason, form.request);
     } else if (path === "/costs/fixed") {
       const item = (form.item ?? "").trim(), amount = (form.dollars ?? "").trim();
       if (item === "" || !(amount === "删除" || DOLLARS.test(amount))) throw new AdminRefusal("请填项目名称,金额填美元(最多两位小数),或填“删除”。");
