@@ -55,6 +55,7 @@ const KNOWN: readonly (readonly [RegExp, string])[] = [
   [/^this adjustment was already made$/, "这次调整已经做过了(表单可能提交了两次),没有重复执行。"],
   [/^chat access not approved$/, "客服查看私聊要先由主管批准:请在这个会话的页面上申请。"],
   [/^only a supervisor decides$/, "只有主管能做这件事。"],
+  [/^only a supervisor can undo this$/, "这是主管做的处理,只有主管能撤销。"],
   [/^request already decided$/, "这条申请已经处理过了。"],
   [/^request not found$/, "没有找到这条申请。"],
   [/^over the credit limit$/, "超出了客服加减积分的限制(每次和每天的上限在「私聊申请」页能看到),这次没有执行。需要更多请找主管。"],

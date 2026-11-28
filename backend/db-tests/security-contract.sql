@@ -985,6 +985,7 @@ select public.test_assert(
   and not has_function_privilege('companion_support', 'companion_admin.chat_access_decide(uuid,boolean,text)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('companion_support', 'companion_admin.support_limits_set(integer,integer,integer,text)'::regprocedure, 'EXECUTE')
   and not pg_has_role('companion_support', 'companion_admin', 'MEMBER')
+  and exists(select 1 from pg_trigger where tgrelid = 'companion_private.admin_log'::regclass and tgname = 'admin_log_undo_guard')
   and not has_function_privilege('authenticated', 'companion_admin.whoami()'::regprocedure, 'EXECUTE'),
   'a 客服 login reaches only the queues, Owners, approved chats and limited credits; the 主管 functions are not theirs'
 );

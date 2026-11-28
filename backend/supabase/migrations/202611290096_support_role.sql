@@ -6,6 +6,7 @@ begin;
 --                      removing content and images, and within limits:
 --     * a private chat only after a 主管 approved their request for that chat, for 24 hours;
 --     * credits only up to a 主管's limits: 500 a change and 2000 a UTC day by default.
+--   A 客服 cannot undo what a 主管 punished (a suspension, a removed post, comment or image); a 主管 can undo anything.
 --   The database decides, not the console: a 客服 login can call only the functions granted below,
 --   and the two limits are checked inside chat_read and wallet_adjust.
 -- A 客服 login: create role <name> login password '...' in role companion_support;
@@ -135,6 +136,28 @@ begin
   return jsonb_build_object('creditsPerAction', p_per_action, 'creditsPerDay', p_per_day, 'chatAccessHours', p_hours);
 end $$;
 
+-- Undoing a punishment: a 主管's only by a 主管 (a 主管 may undo anyone's). Checked when the undo is
+-- written to the log, in the same transaction as the undo itself, so a refusal undoes nothing.
+-- An operator whose login no longer exists counts as a 主管.
+create function companion_private.admin_undo_guard()
+returns trigger language plpgsql security definer set search_path='' as $$
+declare v_by text;
+begin
+  if companion_private.admin_supervisor() then return new; end if;
+  select l.operator into v_by from companion_private.admin_log l
+    where l.target_type = new.target_type and l.target_id = new.target_id
+      and l.action = case new.action when 'RESTORE_OWNER' then 'SUSPEND_OWNER' when 'RESTORE_TWIN' then 'SUSPEND_TWIN'
+        else 'REMOVE_' || substr(new.action, 9) end
+    order by l.id desc limit 1;
+  if v_by is not null and (pg_catalog.to_regrole(v_by) is null or pg_catalog.pg_has_role(v_by, 'companion_admin', 'MEMBER')) then
+    raise exception using errcode='42501', message='only a supervisor can undo this';
+  end if;
+  return new;
+end $$;
+create trigger admin_log_undo_guard before insert on companion_private.admin_log
+  for each row when (new.action in ('RESTORE_OWNER', 'RESTORE_TWIN', 'RESTORE_POST', 'RESTORE_COMMENT', 'RESTORE_IMAGE'))
+  execute function companion_private.admin_undo_guard();
+
 -- As in 0044, and a 客服 needs an approved request for this chat.
 create or replace function companion_admin.chat_read(p_chat uuid, p_reason text, p_before_at timestamptz default null,
   p_before_id uuid default null)
@@ -198,7 +221,7 @@ begin
   return jsonb_build_object('freeCredits', w.free_credits + v_delta, 'paidCredits', w.paid_credits);
 end $$;
 
-revoke all on function companion_private.admin_supervisor(), companion_private.chat_access_json(companion_private.chat_access_requests),
+revoke all on function companion_private.admin_supervisor(), companion_private.admin_undo_guard(), companion_private.chat_access_json(companion_private.chat_access_requests),
   companion_admin.whoami(), companion_admin.chat_access_request(uuid, text), companion_admin.chat_access_decide(uuid, boolean, text),
   companion_admin.chat_access_list(), companion_admin.support_limits_set(integer, integer, integer, text) from public, anon, authenticated;
 grant execute on function companion_admin.whoami(), companion_admin.chat_access_request(uuid, text), companion_admin.chat_access_decide(uuid, boolean, text),

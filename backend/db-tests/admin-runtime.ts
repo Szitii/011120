@@ -1018,6 +1018,20 @@ try {
     await admin(one, "wallet_adjust", A.owner, 5000, "主管不受限制", randomUUID());
     await admin(one, "support_limits_set", before.limits.creditsPerAction, before.limits.creditsPerDay, before.limits.chatAccessHours, "改回去");
     assert.equal((await pool.query("select count(*)::int n from companion_private.admin_log where action = 'SUPPORT_LIMITS'")).rows[0]!.n, 2);
+    // Undoing: a 主管's punishment only by a 主管; a 客服's by either.
+    const bossOwner = await person("BossPunished"), amyOwner = await person("AmyPunished");
+    await admin(one, "owner_suspend", bossOwner.owner, true, "主管封的");
+    await assert.rejects(admin(amy, "owner_suspend", bossOwner.owner, false, "客服想解封"), code("42501"));
+    assert.equal((await pool.query("select status from public.owners where id = $1", [bossOwner.owner])).rows[0]!.status, "SUSPENDED", "nothing was undone");
+    await admin(amy, "owner_suspend", amyOwner.owner, true, "客服封的");
+    assert.deepEqual(await admin(amy, "owner_suspend", amyOwner.owner, false, "客服自己解封"), { status: "ACTIVE" });
+    await admin(amy, "owner_suspend", amyOwner.owner, true, "客服又封");
+    assert.deepEqual(await admin(one, "owner_suspend", amyOwner.owner, false, "主管解封客服的"), { status: "ACTIVE" });
+    assert.deepEqual(await admin(one, "owner_suspend", bossOwner.owner, false, "主管解封"), { status: "ACTIVE" });
+    const bossPost = await post(bossOwner.actor, "主管移除的帖子");
+    await admin(one, "content_remove", "POST", bossPost, "违规");
+    await assert.rejects(admin(amy, "content_restore", "POST", bossPost, "客服想恢复"), code("42501"));
+    await admin(one, "content_restore", "POST", bossPost, "主管恢复");
     passed("a 客服 works reports and feedback, reads a chat only once a 主管 approves it for a while, and changes credits within the 主管's limits");
   } finally {
     await amy.end().catch(() => undefined);
