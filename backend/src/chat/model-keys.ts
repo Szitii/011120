@@ -22,6 +22,8 @@ export type Balance = { ok: true; enough: boolean; money: Money[] } | { ok: fals
 type Raw = Record<string, unknown>;
 const object = (v: unknown): Raw => v !== null && typeof v === "object" ? v as Raw : {};
 const amount = (v: unknown) => typeof v === "string" || typeof v === "number" ? Number(v) : NaN;
+/** An amount that may be missing: nothing then. (The report is stored as JSON, which has no NaN.) */
+const part = (v: unknown) => Number.isFinite(amount(v)) ? amount(v) : 0;
 
 /** How each company tells what is left. One entry per company that has a balance API. */
 export const BALANCE: Readonly<Record<string, (apiKey: string, get: typeof fetch) => Promise<Balance>>> = {
@@ -32,17 +34,22 @@ export const BALANCE: Readonly<Record<string, (apiKey: string, get: typeof fetch
     if (!response.ok) return { ok: false, why: `DeepSeek 回答 ${response.status}` };
     const body = object(await response.json());
     const money = (Array.isArray(body.balance_infos) ? body.balance_infos : []).map(object).map(b => ({
-      currency: typeof b.currency === "string" ? b.currency : "?", total: amount(b.total_balance), granted: amount(b.granted_balance),
-      toppedUp: amount(b.topped_up_balance) })).filter(m => Number.isFinite(m.total));
+      currency: typeof b.currency === "string" ? b.currency : "?", total: amount(b.total_balance), granted: part(b.granted_balance),
+      toppedUp: part(b.topped_up_balance) })).filter(m => Number.isFinite(m.total));
     return { ok: true, enough: body.is_available === true, money };
   },
 };
 
-/** The balance of one company's key, or null when the company has no balance API. Never throws. */
+/**
+ * The balance of one company's key, or null when the company has no balance API. Never throws.
+ * A failed request is told in words of our own: an error's own text can repeat what was sent,
+ * the key included, and `why` is stored and shown.
+ */
 export async function balanceOf(provider: string, apiKey: string, get: typeof fetch = fetch): Promise<Balance | null> {
   const check = BALANCE[provider];
   if (check === undefined) return null;
-  return check(apiKey, get).catch((error: unknown): Balance => ({ ok: false, why: error instanceof Error ? error.message : String(error) }));
+  return check(apiKey, get).catch((error: unknown): Balance =>
+    ({ ok: false, why: (error as { name?: unknown } | null)?.name === "TimeoutError" ? "厂商 5 秒内没有回答" : "连不上厂商" }));
 }
 
 /** What this server says of one key name. */
@@ -69,9 +76,11 @@ export class ModelKeys {
   readonly #fetch: typeof fetch;
   readonly #now: () => number;
   readonly #log: (message: string) => void;
-  /** What the last report was made from, and when. */
-  #reported = "";
-  #reportedAt = 0;
+  /** The last report: what it was made from, when the companies were asked for it, and whether the database has it. */
+  #report: Record<string, KeyReport> = {};
+  #madeFrom = "";
+  #madeAt = 0;
+  #written = false;
   #running = false;
 
   constructor(catalog: ChatCatalog, box: KeyBox, store: ModelKeyStore,
@@ -107,24 +116,28 @@ export class ModelKeys {
   }
 
   /**
-   * One pass: the keys, and then the report when something changed or the last one is ten minutes
-   * old. Never throws; a report that could not be written is made again on the next pass.
+   * One pass: the keys, and then the report. The report is made anew (the companies are asked)
+   * when something changed or it is ten minutes old, and written until the database has it.
+   * Never throws.
    */
   async refresh(): Promise<void> {
     if (this.#running) return;
     this.#running = true;
     try {
       const read = await this.load();
-      if (read === undefined || (read.state === this.#reported && this.#now() - this.#reportedAt < BALANCE_EVERY_MS)) return;
-      const report: Record<string, KeyReport> = {};
-      await Promise.all(this.#catalog.keyNames().map(async ({ name, provider }) => {
-        const key = this.#catalog.key(name);
-        report[name] = { used: key?.from ?? "NONE", unreadable: read.unreadable.has(name),
-          balance: key === undefined ? null : await balanceOf(provider, key.key, this.#fetch) };
-      }));
-      await this.#store.report(report);
-      this.#reported = read.state;
-      this.#reportedAt = this.#now();
+      if (read === undefined) return;
+      if (read.state !== this.#madeFrom || this.#now() - this.#madeAt >= BALANCE_EVERY_MS) {
+        const report: Record<string, KeyReport> = {};
+        await Promise.all(this.#catalog.keyNames().map(async ({ name, provider }) => {
+          const key = this.#catalog.key(name);
+          report[name] = { used: key?.from ?? "NONE", unreadable: read.unreadable.has(name),
+            balance: key === undefined ? null : await balanceOf(provider, key.key, this.#fetch) };
+        }));
+        [this.#report, this.#madeFrom, this.#madeAt, this.#written] = [report, read.state, this.#now(), false];
+      }
+      if (this.#written) return;
+      await this.#store.report(this.#report);
+      this.#written = true;
     } catch (error) {
       this.#log(`Model keys could not be reported: ${error instanceof Error ? error.message : "unknown error"}`);
     } finally {

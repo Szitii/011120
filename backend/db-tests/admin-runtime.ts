@@ -817,9 +817,14 @@ try {
   await admin(two, "model_key_set", "ADMIN_TEST_KEY", sealModelKey(box.publicKey, "ADMIN_TEST_KEY", "sk-admin-test-replaced-4321"), "4321", "Rotated");
   await apiServer.refresh();
   assert.deepEqual(catalog.apiKeys(catalog.models[0]!), ["sk-admin-test-replaced-4321", "console-spare-key-1234"]);
-  // A key the API server cannot open (sealed for another server key, or for another name) is not used, and the console is told.
+  // A key the API server cannot open is not used, and the console is told. One sealed for this server under another name
+  // (the first key's sealed text copied to the backup's row): the first key still works, the backup falls back to the environment's.
+  await admin(one, "model_key_set", "ADMIN_TEST_BACKUP_KEY", (await row("ADMIN_TEST_KEY")).sealed, "4321", "Copied from the other row");
+  await apiServer.refresh();
+  assert.deepEqual(catalog.apiKeys(catalog.models[0]!), ["sk-admin-test-replaced-4321", "env-spare-key"]);
+  assert.deepEqual((await keys()).keys.map(k => [k.name, k.used, k.unreadable]), [["ADMIN_TEST_BACKUP_KEY", "ENV", true], ["ADMIN_TEST_KEY", "STORED", false]]);
+  // And one sealed for another server's public half.
   await admin(one, "model_key_set", "ADMIN_TEST_KEY", sealModelKey(new KeyBox(Buffer.alloc(32, 3)).publicKey, "ADMIN_TEST_KEY", "sk-for-another-server-0000"), "0000", "Sealed for another server");
-  await admin(one, "model_key_set", "ADMIN_TEST_BACKUP_KEY", (await row("ADMIN_TEST_KEY")).sealed, "0000", "Copied from the other row");
   await apiServer.refresh();
   assert.deepEqual(catalog.apiKeys(catalog.models[0]!), ["env-spare-key"]);
   assert.deepEqual((await keys()).keys.map(k => [k.name, k.used, k.unreadable]), [["ADMIN_TEST_BACKUP_KEY", "ENV", true], ["ADMIN_TEST_KEY", "NONE", true]]);
@@ -840,16 +845,28 @@ try {
   await assert.rejects(admin(one, "model_key_clear", "ADMIN_TEST_KEY", "Nothing there"), code("P0001"));
   assert.equal((await row("ADMIN_TEST_KEY")).sealed, null, "a refused change leaves the key as it was");
   // The log says who set which key when, with the last 4 characters before and after; never a key or its sealed text.
-  const logged = (await pool.query("select operator, action, target_id, reason, detail from companion_private.admin_log where target_type = 'MODEL_KEY' order by id")).rows;
+  const logged = (await pool.query(`select operator, action, target_id, reason, detail from companion_private.admin_log
+    where target_type = 'MODEL_KEY' and action <> 'MODEL_KEY_BOX' order by id`)).rows;
   assert.deepEqual(logged.map(l => [l.operator, l.action, l.target_id, l.reason, l.detail]), [
     ["admin_test_one", "MODEL_KEY_SET", "ADMIN_TEST_KEY", "First key", { tail: "6789", before: null }],
     ["admin_test_two", "MODEL_KEY_SET", "ADMIN_TEST_BACKUP_KEY", "A backup from another account", { tail: "1234", before: null }],
     ["admin_test_two", "MODEL_KEY_SET", "ADMIN_TEST_KEY", "Rotated", { tail: "4321", before: "6789" }],
+    ["admin_test_one", "MODEL_KEY_SET", "ADMIN_TEST_BACKUP_KEY", "Copied from the other row", { tail: "4321", before: "1234" }],
     ["admin_test_one", "MODEL_KEY_SET", "ADMIN_TEST_KEY", "Sealed for another server", { tail: "0000", before: "4321" }],
-    ["admin_test_one", "MODEL_KEY_SET", "ADMIN_TEST_BACKUP_KEY", "Copied from the other row", { tail: "0000", before: "1234" }],
     ["admin_test_one", "MODEL_KEY_CLEAR", "ADMIN_TEST_KEY", "Not needed", { before: "0000" }],
-    ["admin_test_two", "MODEL_KEY_CLEAR", "ADMIN_TEST_BACKUP_KEY", "Not needed either", { before: "0000" }]]);
+    ["admin_test_two", "MODEL_KEY_CLEAR", "ADMIN_TEST_BACKUP_KEY", "Not needed either", { before: "4321" }]]);
   assert.match((await web("/log")).body, /设置模型 Key[^]*删除后台设置的模型 Key|删除后台设置的模型 Key[^]*设置模型 Key/);
+  // The public half is what the console seals with, so nobody replaces it unseen: the API server's own first registration is
+  // logged once (not again with every pass), and so is a half put there by someone else, and the server writing its own back.
+  const halves = async () => (await pool.query("select detail from companion_private.admin_log where action = 'MODEL_KEY_BOX' order by id")).rows.map(l => l.detail);
+  assert.deepEqual(await halves(), [{ before: null, now: box.publicKey }]);
+  const foreign = new KeyBox(Buffer.alloc(32, 5)).publicKey;
+  await new PgOwnerExecutor(pool, null).query("select public.model_keys($1)", [foreign]);
+  assert.equal((await keys()).box, foreign);
+  await apiServer.refresh();
+  assert.equal((await keys()).box, box.publicKey);
+  assert.deepEqual(await halves(), [{ before: null, now: box.publicKey }, { before: box.publicKey, now: foreign }, { before: foreign, now: box.publicKey }]);
+  assert.ok((await web("/log")).body.includes("API 服务器登记加密公钥"));
   // Only the API server reads the sealed keys: an operator's login and an app user reach neither them nor the table.
   await assert.rejects(one.query("select public.model_keys($1)", [box.publicKey]), code("42501"));
   await assert.rejects(one.query("select public.model_key_report('{}')"), code("42501"));

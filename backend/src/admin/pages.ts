@@ -130,7 +130,7 @@ const ACTIONS: Readonly<Record<string, string>> = {
   FIXED_COST: "固定月费", VOICE_PRICES: "语音单价", PROMPT_SET: "修改提示词",
   FEEDBACK_REPLY: "回复反馈", FEEDBACK_CLOSE: "关闭反馈", FEEDBACK_REOPEN: "重新打开反馈",
   TEMPLATE_SET: "保存人设模板", TEMPLATE_DELETE: "删除人设模板", SKILL_SET: "保存技能", SKILL_DELETE: "删除技能",
-  TOOL_SERVER_SET: "保存工具服务器", MODEL_KEY_SET: "设置模型 Key", MODEL_KEY_CLEAR: "删除后台设置的模型 Key",
+  TOOL_SERVER_SET: "保存工具服务器", MODEL_KEY_SET: "设置模型 Key", MODEL_KEY_CLEAR: "删除后台设置的模型 Key", MODEL_KEY_BOX: "API 服务器登记加密公钥",
   SHARED_SKILL_APPROVE: "通过投稿技能", SHARED_SKILL_REJECT: "退回投稿技能", SHARED_SKILL_REMOVE: "下架投稿技能", SHARED_SKILL_KEEP: "保留被举报的技能",
 };
 const MESSAGE_STATUS: Readonly<Record<string, string>> = {
@@ -537,7 +537,8 @@ function keyState(zone: string, v: VendorStatus): Safe {
     : html`<span class="muted">API 服务器还没有报告</span>`;
   const note = v.stored === null || (v.used === "STORED" && !waiting) ? ""
     : waiting ? html`<div class="muted">${v.used === "STORED" ? "刚换了一把" : html`后台设置了一把:${mine}`},半分钟内生效,刷新这一页看结果。</div>`
-    : v.unreadable ? html`<div class="err">后台设置的那把(${mine})API 服务器打不开:服务器自己的密钥换过了。请重新设置一次。</div>`
+    : v.unreadable ? html`<div class="err">后台设置的那把(${mine})API 服务器打不开:它是用另一把加密公钥存的,通常是因为服务器自己的密钥换过了。
+先到<a href="/log">操作日志</a>里看“API 服务器登记加密公钥”那几条是不是自己人换密钥的时间,是的话重新设置一次就好。</div>`
     : html`<div class="muted">后台设置的那把:${mine}</div>`;
   return html`${using}${note}`;
 }

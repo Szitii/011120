@@ -21,10 +21,13 @@ begin;
 --
 -- Whoever can act as the API server's database login could swap the public half and so read the
 -- NEXT key an operator types. That login is already the one the server answers every request with.
+-- It cannot be done quietly: every change of the public half is written to the operators' log
+-- (MODEL_KEY_BOX, with the half before and after), and the real server writes its own back within
+-- half a minute, which is logged too.
 
 create table companion_private.model_keys (
   -- The provider's name for the key in the model catalog, e.g. DEEPSEEK_API_KEY.
-  name text primary key check (name ~ '^[A-Z][A-Z0-9_]{2,60}$'),
+  name text primary key check (name ~ '^[A-Z][A-Z0-9_]{0,99}$'),
   -- Set by an operator.
   sealed text check (char_length(sealed) between 20 and 2000),
   tail text check (char_length(tail) between 1 and 4),
@@ -50,11 +53,18 @@ alter table companion_private.model_key_box force row level security;
 revoke all on companion_private.model_keys, companion_private.model_key_box from public, anon, authenticated;
 
 -- API server: makes its public half known, and reads the sealed keys as [{name, sealed}].
+-- A public half that is new or not the one kept is logged, so nobody replaces it unseen.
 create function public.model_keys(p_box text)
 returns jsonb language plpgsql security definer set search_path='' as $$
+declare v_before text;
 begin
-  insert into companion_private.model_key_box as b (public_key) values (p_box)
-    on conflict (one) do update set public_key = excluded.public_key, updated_at = now() where b.public_key <> excluded.public_key;
+  select b.public_key into v_before from companion_private.model_key_box b for update;
+  if v_before is distinct from p_box then
+    insert into companion_private.model_key_box as b (public_key) values (p_box)
+      on conflict (one) do update set public_key = excluded.public_key, updated_at = now();
+    insert into companion_private.admin_log(action, target_type, target_id, reason, detail)
+      values ('MODEL_KEY_BOX', 'MODEL_KEY', 'box', 'API 服务器登记了它的加密公钥', jsonb_build_object('before', v_before, 'now', p_box));
+  end if;
   return coalesce((select jsonb_agg(jsonb_build_object('name', k.name, 'sealed', k.sealed) order by k.name)
     from companion_private.model_keys k where k.sealed is not null), '[]');
 end $$;
@@ -88,7 +98,7 @@ create function companion_admin.model_key_set(p_name text, p_sealed text, p_tail
 returns void language plpgsql security definer set search_path='' as $$
 declare v_before text;
 begin
-  if p_name is null or p_name !~ '^[A-Z][A-Z0-9_]{2,60}$' or p_sealed is null or p_tail is null then
+  if p_name is null or p_name !~ '^[A-Z][A-Z0-9_]{0,99}$' or p_sealed is null or p_tail is null then
     raise exception using errcode='22023', message='invalid model key';
   end if;
   select k.tail into v_before from companion_private.model_keys k where k.name = p_name for update;

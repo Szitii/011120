@@ -425,8 +425,14 @@ it("shows each model company's keys as the API server reported them, and sets or
     assert.ok(!answer.body.includes("sk-0123456789abcdef"), "a refusal never repeats the key");
   };
   await refused({ model_keys: saved }, form, /向厂商核对这把 Key 没有通过\(DeepSeek 回答 401\),没有保存/);
-  await refused({ model_keys: saved }, form, /没有通过\(boom\)/, (async () => { throw new Error("boom"); }) as typeof fetch);
+  await refused({ model_keys: saved }, form, /没有通过\(连不上厂商\)/, (async () => { throw new Error('"Bearer sk-0123456789abcdef" is an invalid header value'); }) as typeof fetch);
   await refused({ model_keys: saved }, { ...form, key: "short" }, /请粘贴完整的 Key/);
+  // What is not letters, digits and signs is not part of a key: refused before anybody is asked, and never shown back.
+  const never = (async () => { throw new Error("nobody is asked"); }) as typeof fetch;
+  for (const odd of ["sk-0123456789abcdef\u0000", "sk-0123456789abcdef\u200b", "sk-0123456789abcdef密钥"]) {
+    await refused({ model_keys: saved }, { ...form, key: odd }, /只有英文字母、数字和符号/, never);
+    await refused({ model_keys: saved }, { ...form, name: "CLAUDE_KEY", key: odd }, /只有英文字母、数字和符号/, never);
+  }
   await refused({ model_keys: saved }, { ...form, name: "MINIMAX_API_KEY" }, /请粘贴完整的 Key/);
   await refused({ model_keys: { box: null, keys: [] } }, form, /API 服务器还没有准备好接收 Key/, knows(200));
   // Clearing one needs the tick, like every dangerous change.
@@ -447,7 +453,7 @@ it("shows each model company's keys as the API server reported them, and sets or
   assert.match(await shown([row("DEEPSEEK_API_KEY", { ...mine, used: "ENV", reportedAt: AT })]), /后台设置了一把:尾号 <code>c0de<\/code>[^<]*<span class="muted">[^<]*<\/span>,半分钟内生效/);
   assert.match(await shown([row("DEEPSEEK_API_KEY", { ...mine, used: "STORED", reportedAt: AT })]), /刚换了一把,半分钟内生效/);
   const later = "2026-11-23T09:00:30+00:00";
-  assert.match(await shown([row("DEEPSEEK_API_KEY", { ...mine, used: "ENV", unreadable: true, reportedAt: later })]), /API 服务器打不开:服务器自己的密钥换过了。请重新设置一次。/);
+  assert.match(await shown([row("DEEPSEEK_API_KEY", { ...mine, used: "ENV", unreadable: true, reportedAt: later })]), /API 服务器打不开:它是用另一把加密公钥存的[^]*<a href="\/log">操作日志<\/a>/);
   assert.match(await shown([row("DEEPSEEK_API_KEY", { ...mine, used: "NONE", reportedAt: later }), row("DEEPSEEK_BACKUP_API_KEY", { used: "NONE", reportedAt: later })]),
     /<div class="muted">后台设置的那把:尾号 <code>c0de<\/code>[^]*<span class="tag ">没有<\/span> <span class="muted">DEEPSEEK_BACKUP_API_KEY/);
 });

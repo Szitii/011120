@@ -30,7 +30,10 @@ it("seals a key so that only the server it was sealed for opens it, under the na
   assert.equal(new KeyBox(secret).open(sealed, "DEEPSEEK_API_KEY"), "sk-0123456789abcdef 密钥");
   assert.throws(() => box.open(sealed, "DEEPSEEK_BACKUP_API_KEY"), "copied to another name");
   assert.throws(() => new KeyBox(randomBytes(32)).open(sealed, "DEEPSEEK_API_KEY"), "another server");
-  assert.throws(() => box.open(`${sealed.slice(0, -2)}AA`, "DEEPSEEK_API_KEY"), "changed");
+  // One character of the ciphertext changed (its first: every bit of it counts, unlike the last one's).
+  const parts = sealed.split(".");
+  parts[4] = `${parts[4]![0] === "A" ? "B" : "A"}${parts[4]!.slice(1)}`;
+  assert.throws(() => box.open(parts.join("."), "DEEPSEEK_API_KEY"), "changed");
   for (const broken of ["", "k1.a.b", "v1.a.b.c.d", `${sealed}.x`, sealed.replace("k1.", "k2.")]) {
     assert.throws(() => box.open(broken, "DEEPSEEK_API_KEY"), /Unknown sealed key/);
   }
@@ -56,6 +59,13 @@ it("takes a key set in the console before the environment's, per name, while the
   catalog.store(new Map([["DEEPSEEK_API_KEY", " "]]));
   assert.deepEqual(catalog.apiKeys(flash), ["env-first"], "cleared in the console: the environment's key is back");
   assert.equal(new ChatCatalog(file, {}).ready, false);
+  // What cannot be sent as a key is no key: a line break or an invisible character inside (a bad paste).
+  const pasted = new ChatCatalog(file, { DEEPSEEK_API_KEY: "sk-first\nsk-second", CLAUDE_KEY: "ck\u200b", DEEPSEEK_BACKUP_API_KEY: "sk spare" });
+  assert.deepEqual(pasted.keyNames().map(({ name }) => pasted.key(name)), [undefined, undefined, undefined]);
+  pasted.store(new Map([["DEEPSEEK_API_KEY", "sk-\u0000console"], ["CLAUDE_KEY", "console-claude"]]));
+  assert.deepEqual([pasted.key("DEEPSEEK_API_KEY"), pasted.key("CLAUDE_KEY")], [undefined, { key: "console-claude", from: "STORED" }]);
+  assert.throws(() => new ChatCatalog({ ...file, providers: { ...file.providers, claude: { kind: "anthropic", apiKeyEnv: `K${"X".repeat(100)}` } } }, {}), /apiKeyEnv/,
+    "a name the database would not keep a key under");
 });
 
 it("asks a company what is left on a key, where it can be asked", async () => {
@@ -66,14 +76,18 @@ it("asks a company what is left on a key, where it can be asked", async () => {
   }) as typeof fetch;
   assert.deepEqual(await balanceOf("deepseek", "sk-1", get(() => Response.json({ is_available: true, balance_infos: [
     { currency: "CNY", total_balance: "110.00", granted_balance: "10.00", topped_up_balance: "100.00" }, { currency: 7, total_balance: 5 }, { total_balance: "x" }, null] }))),
-  { ok: true, enough: true, money: [{ currency: "CNY", total: 110, granted: 10, toppedUp: 100 }, { currency: "?", total: 5, granted: NaN, toppedUp: NaN }] });
+  { ok: true, enough: true, money: [{ currency: "CNY", total: 110, granted: 10, toppedUp: 100 }, { currency: "?", total: 5, granted: 0, toppedUp: 0 }] },
+  "an amount the company left out is nothing: the report is kept as JSON, which has no NaN");
   assert.deepEqual(asked, [["https://api.deepseek.com/user/balance", "Bearer sk-1"]]);
   assert.deepEqual(await balanceOf("deepseek", "sk-1", get(() => Response.json(null))), { ok: true, enough: false, money: [] });
   assert.deepEqual(await balanceOf("deepseek", "sk-1", get(() => new Response("no", { status: 401 }))), { ok: false, why: "DeepSeek 回答 401" });
-  assert.deepEqual(await balanceOf("deepseek", "sk-1", get(() => { throw new Error("offline"); })), { ok: false, why: "offline" });
-  assert.deepEqual(await balanceOf("deepseek", "sk-1", get(() => Promise.reject("odd"))), { ok: false, why: "odd" });
+  // A request that failed is told in our own words: the error's text may repeat what was sent, the key included.
+  assert.deepEqual(await balanceOf("deepseek", "sk-1", get(() => { throw new Error('Headers.append: "Bearer sk-1" is an invalid header value.'); })),
+    { ok: false, why: "连不上厂商" });
+  assert.deepEqual(await balanceOf("deepseek", "sk-1", get(() => Promise.reject("odd"))), { ok: false, why: "连不上厂商" });
+  assert.deepEqual(await balanceOf("deepseek", "sk-1", get(() => { throw new DOMException("too slow", "TimeoutError"); })), { ok: false, why: "厂商 5 秒内没有回答" });
   assert.equal(await balanceOf("claude", "ck", get(() => Response.json({}))), null, "no balance API: nothing is asked");
-  assert.equal(asked.length, 5);
+  assert.equal(asked.length, 6);
 });
 
 it("reads the sealed keys into the catalog, and tells the console what it uses when that changed or ten minutes passed", async () => {
@@ -134,9 +148,14 @@ it("reads the sealed keys into the catalog, and tells the console what it uses w
   await keys.refresh();
   assert.deepEqual(catalog.apiKeys(catalog.models[0]!), ["env-first"], "the console's keys were taken away");
   assert.equal(logs.at(-1), "Model keys could not be reported: unknown error");
+  // The report that could not be written is written on the next pass, as it was made: the company is not asked again for it.
+  const askedSoFar = asked.length, written = reports.length;
   store.report = async report => { reports.push(report); };
   await keys.refresh();
+  assert.deepEqual([reports.length, asked.length], [written + 1, askedSoFar]);
   assert.equal(reports.at(-1)!.DEEPSEEK_API_KEY!.used, "ENV");
+  await keys.refresh();
+  assert.equal(reports.length, written + 1);
 
   // Passes never overlap, and the timer can be stopped.
   let release: () => void = () => undefined;

@@ -76,6 +76,14 @@ export interface CatalogFile {
 export const PRICING_VERSION = "chat-pricing/1";
 const DEFAULT_FILE = fileURLToPath(new URL("../../config/chat-models.json", import.meta.url));
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$/;
+/** A key's name: an environment variable name, and what the database keeps a console key under (migration 0088 checks the same). */
+const KEY_NAME = /^[A-Z][A-Z0-9_]{0,99}$/;
+/**
+ * A key as it can be sent: visible ASCII, nothing else. A value with a line break or another
+ * character in it (a bad paste) counts as no key. It could not be sent as a header anyway, and
+ * the error for trying would repeat the whole value wherever errors are shown.
+ */
+export const isSendableKey = (value: string): boolean => /^[\x21-\x7e]+$/.test(value);
 
 const fail = (message: string): never => { throw new Error(`Chat model catalog: ${message}`); };
 
@@ -86,8 +94,8 @@ function check(file: CatalogFile): CatalogFile {
   for (const [name, provider] of Object.entries(file.providers)) {
     if (provider.kind !== "anthropic" && provider.kind !== "openai-compatible") fail(`provider ${name} has an unknown kind.`);
     if (provider.kind === "openai-compatible" && !/^https:\/\/\S+$/.test(provider.baseUrl ?? "")) fail(`provider ${name} needs an https baseUrl.`);
-    if (!/^[A-Z][A-Z0-9_]*$/.test(provider.apiKeyEnv ?? "")) fail(`provider ${name} needs apiKeyEnv, an environment variable name.`);
-    if (provider.backupApiKeyEnv !== undefined && (!/^[A-Z][A-Z0-9_]*$/.test(provider.backupApiKeyEnv) || provider.backupApiKeyEnv === provider.apiKeyEnv)) {
+    if (!KEY_NAME.test(provider.apiKeyEnv ?? "")) fail(`provider ${name} needs apiKeyEnv, an environment variable name.`);
+    if (provider.backupApiKeyEnv !== undefined && (!KEY_NAME.test(provider.backupApiKeyEnv) || provider.backupApiKeyEnv === provider.apiKeyEnv)) {
       fail(`provider ${name} needs backupApiKeyEnv to be another environment variable name.`);
     }
   }
@@ -148,7 +156,7 @@ export class ChatCatalog {
   /** The key of that name and where it is from, or undefined when there is none. */
   key(name: string): { key: string; from: "STORED" | "ENV" } | undefined {
     const stored = this.#stored.get(name)?.trim() ?? "", env = this.#env[name]?.trim() ?? "";
-    return stored !== "" ? { key: stored, from: "STORED" } : env !== "" ? { key: env, from: "ENV" } : undefined;
+    return isSendableKey(stored) ? { key: stored, from: "STORED" } : isSendableKey(env) ? { key: env, from: "ENV" } : undefined;
   }
 
   /** The keys configured for the model's provider: the first one, then the backup. None: the model cannot be called. */

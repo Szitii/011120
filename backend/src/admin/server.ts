@@ -17,6 +17,7 @@ import { hosts, type FlyAccess } from "./fly.ts";
 import { vendorStatus, type SavedKeys, type VendorKey } from "./vendors.ts";
 import { sealModelKey } from "../chat/key-box.ts";
 import { balanceOf } from "../chat/model-keys.ts";
+import { isSendableKey } from "../chat/models.ts";
 import { promptBlock, promptTextRefusal, tidyPromptText } from "../chat/prompt-texts.ts";
 import { parseCharacterCard } from "../companion-import/parser.ts";
 import { hasActiveContent, hasCredential } from "../companion-import/policy.ts";
@@ -239,7 +240,11 @@ export function createAdminServer(options: AdminServerOptions): Server {
       const vendor = keys.find(v => v.keyEnv === form.name);
       // A paste brings spaces and line breaks along; a key has none.
       const key = (form.key ?? "").replace(/\s/g, "");
-      if (vendor === undefined || key.length < 16 || key.length > 400) throw new AdminRefusal("请粘贴完整的 Key(16 到 400 个字符)。");
+      // Letters, digits and signs only: anything else (an invisible character from a web page, say) is not part of a key,
+      // and the key could never be sent with it.
+      if (vendor === undefined || key.length < 16 || key.length > 400 || !isSendableKey(key)) {
+        throw new AdminRefusal("请粘贴完整的 Key(16 到 400 个字符,只有英文字母、数字和符号)。粘贴的内容里如果带了别的字符,请重新复制一次。");
+      }
       const { box } = await db.call<SavedKeys>("model_keys");
       if (box === null) throw new AdminRefusal("API 服务器还没有准备好接收 Key(升级后它要先启动一次)。没有保存。");
       // Where the company can be asked, a key it does not know (a wrong paste, a revoked key) is not saved.
