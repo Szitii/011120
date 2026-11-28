@@ -27,8 +27,8 @@ export interface BackgroundSchedulerOptions {
   write: (companionId: string, port: ChatPort) => Promise<unknown>;
   /** For the log: "diary" or "community post". */
   what: string;
-  /** false: the server has no platform model, so only Companions on the Owner's own key or agent. */
-  platform: boolean;
+  /** false: the server has no platform model now, so only Companions on the Owner's own key or agent. Asked every round when it is a function. */
+  platform: boolean | (() => boolean);
   /** Companions per round. */
   batch?: number;
   log?: (message: string) => void;
@@ -49,7 +49,8 @@ export class BackgroundScheduler {
     const { server, portFor, due, write, what, platform, batch = 10, log = console.error } = this.#options;
     let attempted = 0;
     try {
-      const result = await server.query<{ payload: Due[] }>(`select public.${due}($1,$2) as payload`, [batch, platform]);
+      const result = await server.query<{ payload: Due[] }>(`select public.${due}($1,$2) as payload`,
+        [batch, typeof platform === "function" ? platform() : platform]);
       for (const one of result.rows[0]?.payload ?? []) {
         attempted += 1;
         try {

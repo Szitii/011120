@@ -14,7 +14,10 @@
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { AdminRefusal, type AdminDb } from "./db.ts";
 import { hosts, type FlyAccess } from "./fly.ts";
-import { vendorStatus, type VendorKey } from "./vendors.ts";
+import { vendorStatus, type SavedKeys, type VendorKey } from "./vendors.ts";
+import { sealModelKey } from "../chat/key-box.ts";
+import { balanceOf } from "../chat/model-keys.ts";
+import { isSendableKey } from "../chat/models.ts";
 import { promptBlock, promptTextRefusal, tidyPromptText } from "../chat/prompt-texts.ts";
 import { parseCharacterCard } from "../companion-import/parser.ts";
 import { hasActiveContent, hasCredential } from "../companion-import/policy.ts";
@@ -23,7 +26,8 @@ import { ledgerSheets } from "./ledger.ts";
 import { workbook } from "./xlsx.ts";
 import { withPending, feedbackPage, type FeedbackQueue, chatGatePage, chatPage, costSettingsPage, costsPage, costsYearPage, errorPage, statsPage, systemPage, type Activity, type SystemInfo, logPage, modelsPage, ownerPage, ownersPage, promptsPage, reportsPage, switchTargets, RESOLUTIONS, FEATURES,
   type CatalogEntry, type ChatList, type Costs, type ChatPage, type LogPage, type Models, type OwnerDetail, type OwnerList, type ReportQueue, type SavedPrompts,
-  type Feature, kitPage, type Kit } from "./pages.ts";
+  type Feature, kitPage, type Kit, type ToolServerRow } from "./pages.ts";
+import { checkUrl } from "../connections/guard.ts";
 
 /** On the tailnet: the console's machine name, and each allowed Tailscale login with their own database login. */
 export interface Tailnet {
@@ -40,9 +44,9 @@ export interface AdminServerOptions {
   readonly onError?: (error: unknown) => void;
   /** A read-only Fly token and the apps to show on the 系统 page; without it the page says so. */
   readonly fly?: FlyAccess;
-  /** The model companies the catalog uses, with the console's own copy of each key (for balances). */
+  /** The keys of the model companies the catalog uses: what an operator can set on the 模型与额度 page. */
   readonly vendors?: readonly VendorKey[];
-  /** Answers the companies' balance APIs; tests pass a stand-in. */
+  /** Asks a company whether it knows a key, before the key is saved; tests pass a stand-in. */
   readonly fetch?: typeof fetch;
 }
 
@@ -115,8 +119,8 @@ export function createAdminServer(options: AdminServerOptions): Server {
   const zone = options.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
   const now = options.now ?? (() => new Date());
   const targets = new Set(switchTargets(catalog).map(t => t.value));
-  // The API server is the first app the console watches.
-  const vendorsNow = () => vendorStatus(options.vendors ?? [], options.fly ?? null, options.fly?.apps[0] ?? "", options.fetch);
+  const keys = options.vendors ?? [];
+  const savedKeys = (db: AdminDb) => keys.length === 0 ? Promise.resolve<SavedKeys>({ box: null, keys: [] }) : db.call<SavedKeys>("model_keys");
 
   /** The months of a year, January up to this month when it is this year. */
   function yearMonths(year: string): string[] {
@@ -155,8 +159,8 @@ export function createAdminServer(options: AdminServerOptions): Server {
     }
     if ((m = ROUTES.chat.exec(path))) return chatGatePage(m[1]!);
     if (path === "/models") {
-      const [models, features, vendors] = await Promise.all([db.call<Models>("models"), db.call<Feature[]>("features"), vendorsNow()]);
-      return modelsPage(zone, models, catalog, features, done, vendors);
+      const [models, features, saved] = await Promise.all([db.call<Models>("models"), db.call<Feature[]>("features"), savedKeys(db)]);
+      return modelsPage(zone, models, catalog, features, done, vendorStatus(keys, saved), saved.box !== null);
     }
     if (path === "/costs/settings") return costSettingsPage(zone, await db.call<Costs>("costs", `${now().toISOString().slice(0, 7)}-01`), done);
     if (path === "/costs/export.xlsx") {
@@ -184,12 +188,15 @@ export function createAdminServer(options: AdminServerOptions): Server {
       const costs = await db.call<Costs>("costs", month);
       // Today's spend against the daily cap belongs to the running month only; so does reading itself again.
       // So does the Fly estimate, from the servers as they are now.
-      const [cap, fly, vendors] = month === thisMonth
-        ? await Promise.all([db.call<Models>("models").then(m => m.cap), hosts(options.fly ?? null), vendorsNow()]) : [null, null, []];
-      return costsPage(now(), costs, cap, done, fly, vendors);
+      const [cap, fly, saved] = month === thisMonth
+        ? await Promise.all([db.call<Models>("models").then(m => m.cap), hosts(options.fly ?? null), savedKeys(db)]) : [null, null, null];
+      return costsPage(now(), costs, cap, done, fly, saved === null ? [] : vendorStatus(keys, saved));
     }
     if (path === "/prompts") return promptsPage(zone, now(), await db.call<SavedPrompts>("prompts"), done);
-    if (path === "/kit") return kitPage(zone, await db.call<Kit>("kit"), done);
+    if (path === "/kit") {
+      const [kit, servers] = await Promise.all([db.call<Kit>("kit"), db.call<ToolServerRow[]>("tool_servers")]);
+      return kitPage(zone, kit, done, servers);
+    }
     if (path === "/log") {
       const before = /^\d{1,15}$/.test(query.get("before") ?? "") ? Number(query.get("before")) : null;
       const owner = ROUTES.uuid.test(query.get("owner") ?? "") ? query.get("owner") : null;
@@ -229,6 +236,24 @@ export function createAdminServer(options: AdminServerOptions): Server {
       if (!targets.has(form.target ?? "") || (form.enabled !== "on" && form.enabled !== "off")) throw new AdminRefusal("请选择开关哪一个,以及开还是关。");
       const cut = form.target!.indexOf(":");
       await db.call("model_switch_set", form.target!.slice(0, cut), form.target!.slice(cut + 1), form.enabled === "on", reason);
+    } else if (path === "/models/key") {
+      const vendor = keys.find(v => v.keyEnv === form.name);
+      // A paste brings spaces and line breaks along; a key has none.
+      const key = (form.key ?? "").replace(/\s/g, "");
+      // Letters, digits and signs only: anything else (an invisible character from a web page, say) is not part of a key,
+      // and the key could never be sent with it.
+      if (vendor === undefined || key.length < 16 || key.length > 400 || !isSendableKey(key)) {
+        throw new AdminRefusal("请粘贴完整的 Key(16 到 400 个字符,只有英文字母、数字和符号)。粘贴的内容里如果带了别的字符,请重新复制一次。");
+      }
+      const { box } = await db.call<SavedKeys>("model_keys");
+      if (box === null) throw new AdminRefusal("API 服务器还没有准备好接收 Key(升级后它要先启动一次)。没有保存。");
+      // Where the company can be asked, a key it does not know (a wrong paste, a revoked key) is not saved.
+      const balance = await balanceOf(vendor.key, key, options.fetch);
+      if (balance !== null && !balance.ok) throw new AdminRefusal(`向厂商核对这把 Key 没有通过(${balance.why}),没有保存。Key 没错的话,过一会儿再试。`);
+      await db.call("model_key_set", vendor.keyEnv, sealModelKey(box, vendor.keyEnv, key), key.slice(-4), reason);
+    } else if (path === "/models/key/delete") {
+      if (!keys.some(v => v.keyEnv === form.name)) throw new AdminRefusal("没有选中要删除的那一把。");
+      await db.call("model_key_clear", form.name, reason);
     } else if (path === "/models/feature") {
       if (!Object.hasOwn(FEATURES, form.key ?? "") || (form.enabled !== "on" && form.enabled !== "off")) throw new AdminRefusal("请选择开关哪一个,以及开还是关。");
       await db.call("feature_set", form.key, form.enabled === "on", reason);
@@ -297,6 +322,31 @@ export function createAdminServer(options: AdminServerOptions): Server {
         if (skillLine(text("title"), text("body")) === null) throw new AdminRefusal("名称里除了【】还要有别的字,不然这个技能不会发给模型。");
         await db.call("skill_set", ...shared, text("body"), ...tail);
       }
+    } else if (path === "/kit/tool") {
+      const text = (name: string) => (form[name] ?? "").replace(/\r\n?/g, "\n").trim();
+      const names = (name: string) => [...new Set(text(name).split(/[\s,，、]+/).filter(Boolean))];
+      const id = form.id === undefined || form.id === "" ? null : form.id;
+      const read = names("readTools"), confirm = names("confirmTools");
+      const address = checkUrl(text("url"));
+      if ((id !== null && !ROUTES.uuid.test(id)) || !/^[a-z][a-z0-9-]{1,30}$/.test(text("key")) || !/^\d{1,4}$/.test(form.position ?? "")
+        || Array.from(text("title")).length < 1 || Array.from(text("title")).length > 20 || Array.from(text("summary")).length < 1 || Array.from(text("summary")).length > 100
+        || Array.from(text("tokenHelp")).length < 1 || Array.from(text("tokenHelp")).length > 500) {
+        throw new AdminRefusal("代号(小写字母、数字和 -)、名称(最多 20 字)、一句话介绍(最多 100 字)、怎么拿令牌(最多 500 字)都要填,排序填 0 到 9999 的整数。");
+      }
+      if (typeof address === "string") throw new AdminRefusal("地址要是 https 开头的公网地址,不带账号密码、问号和 # 号。");
+      if ([...read, ...confirm].some(tool => !/^[A-Za-z0-9_.-]{1,64}$/.test(tool)) || read.some(tool => confirm.includes(tool)) || read.length + confirm.length > 60) {
+        throw new AdminRefusal("工具名用空格或换行分开,只能有字母、数字、点、- 和 _;同一个工具不能两边都写;两栏加起来最多 60 个。");
+      }
+      await db.call("tool_server_set", id, text("key"), text("title"), text("summary"), address.href.replace(/\/$/, ""), text("tokenHelp"), read, confirm,
+        Number(form.position), form.enabled === "on", reason);
+    } else if (path === "/kit/shared") {
+      // KEEP closes the reports this operator was shown: `seen` is the moment of the newest one on their page.
+      const seen = form.decision === "KEEP" ? form.seen ?? "" : null;
+      if (!ROUTES.uuid.test(form.id ?? "") || !["APPROVE", "REJECT", "REMOVE", "KEEP"].includes(form.decision ?? "")
+        || (seen !== null && !Number.isFinite(Date.parse(seen)))) {
+        throw new AdminRefusal("没有选中要处理的投稿。");
+      }
+      await db.call("shared_skill_review", form.id, form.decision, reason, seen);
     } else if (path === "/kit/template/delete" || path === "/kit/skill/delete") {
       if (!ROUTES.uuid.test(form.id ?? "")) throw new AdminRefusal("没有选中要删除的那一个。");
       await db.call(path === "/kit/template/delete" ? "template_delete" : "skill_delete", form.id, reason);
