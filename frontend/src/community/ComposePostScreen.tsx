@@ -23,6 +23,7 @@ import {
   type AllowedImageMime,
 } from "./imagePrep";
 import { MAX_MENTIONS, MentionChips, MentionPicker, type Mention } from "./MentionPicker";
+import { insertMention, typedMentionOffset } from "./mention-text";
 
 // Topic creation has no community endpoint yet.
 const COMMUNITY_TOPICS_AVAILABLE = false;
@@ -124,7 +125,7 @@ export function ComposePostScreen({ client, viewer, ownerId, onBack, onDraftSave
   const [busy, setBusy] = useState(false);
   const [closing, setClosing] = useState(false);
   const [exitError, setExitError] = useState("");
-  const [mentionOpen, setMentionOpen] = useState(false);
+  const [mentionPicker, setMentionPicker] = useState<{ trigger?: number }>();
   const [visibilityOpen, setVisibilityOpen] = useState(false);
   const [error, setError] = useState("");
   const pending = useRef(false);
@@ -406,7 +407,11 @@ export function ComposePostScreen({ client, viewer, ownerId, onBack, onDraftSave
               multiline
               editable={!busy && !closing}
               value={draft.text}
-              onChangeText={text => edit({ text })}
+              onChangeText={text => {
+                const trigger = typedMentionOffset(draft.text, text);
+                edit({ text });
+                if (trigger !== undefined && author) setMentionPicker({ trigger });
+              }}
               placeholder="分享今天的小事和心情…"
               placeholderTextColor={ui.muted}
               style={s.textInput}
@@ -467,7 +472,7 @@ export function ComposePostScreen({ client, viewer, ownerId, onBack, onDraftSave
             accessibilityRole="button"
             accessibilityLabel="提及"
             disabled={busy || closing || !draft || !author}
-            onPress={() => { Keyboard.dismiss(); setMentionOpen(true); }}
+            onPress={() => setMentionPicker({})}
             style={s.toolBtn}
           >
             <Text style={s.toolGlyph}>@</Text>
@@ -476,8 +481,13 @@ export function ComposePostScreen({ client, viewer, ownerId, onBack, onDraftSave
         <Text style={length > 4000 ? s.errorText : s.counter}>{length} / 4000</Text>
       </View>
 
-      {mentionOpen && author && draft && <MentionPicker client={client} viewer={viewer} selfId={author.id}
-        selected={draft.mentions} onChange={mentions => edit({ mentions })} onClose={() => setMentionOpen(false)} />}
+      {mentionPicker && author && draft && <MentionPicker client={client} viewer={viewer} selfId={author.id}
+        selected={draft.mentions}
+        onChange={(mentions, inserted) => edit({
+          mentions,
+          ...(inserted && { text: insertMention(draft.text, inserted.displayName, mentionPicker.trigger) }),
+        })}
+        onClose={() => setMentionPicker(undefined)} />}
 
       <BottomSheet visible={visibilityOpen} title="谁可以看这条动态？" onClose={() => setVisibilityOpen(false)}>
         <View style={s.sheetActions}>

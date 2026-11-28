@@ -8,6 +8,8 @@ import type {
   CommunityPage,
   CommunityPost,
   CommunityProfile,
+  CommunitySearchCategory,
+  CommunitySearchItem,
   CommunityClient as BaseCommunityClient,
   CommunityFeedMode,
   CommunityActorFilter,
@@ -25,6 +27,7 @@ export interface CommunityMediaHandlers {
   uploadPostMedia(path: string, bytes: ArrayBuffer, contentType: string): Promise<void>;
   deletePostMedia(path: string): Promise<void>;
   postMediaSource(path: string): Promise<{ uri: string; headers: Record<string, string> } | undefined>;
+  readAvatar(path: string, signal: AbortSignal): Promise<Blob>;
 }
 
 export interface CommunityClient extends Omit<BaseCommunityClient, "publish"> {
@@ -37,8 +40,10 @@ export interface CommunityClient extends Omit<BaseCommunityClient, "publish"> {
   uploadPostMedia?(path: string, bytes: ArrayBuffer, contentType: string): Promise<void>;
   deletePostMedia?(path: string): Promise<void>;
   postMediaSource?(path: string): Promise<{ uri: string; headers: Record<string, string> } | undefined>;
+  readAvatar?: CommunityMediaHandlers["readAvatar"];
   following(viewer: ActorContext, cursor?: string): Promise<CommunityPage<CommunityFollow>>;
   followers(viewer: ActorContext, cursor?: string): Promise<CommunityPage<CommunityFollow>>;
+  search(viewer: ActorContext, input: { query: string; category: CommunitySearchCategory; cursor?: string }, signal?: AbortSignal): Promise<CommunityPage<CommunitySearchItem>>;
   agentDrafts(viewer: AgentViewer): Promise<{ items: AgentDraft[] }>;
   publishAgentDraft(viewer: AgentViewer, id: string): Promise<{ published: CommunityPost | CommunityComment }>;
   discardAgentDraft(viewer: AgentViewer, id: string): Promise<{ discarded: true }>;
@@ -67,7 +72,7 @@ function checkedFeed(page: CommunityPage<CommunityPost>): CommunityPage<Communit
   return page;
 }
 
-type Requester = <T>(method: "GET" | "POST" | "PUT" | "DELETE", path: string, body?: unknown, key?: string) => Promise<T>;
+type Requester = <T>(method: "GET" | "POST" | "PUT" | "DELETE", path: string, body?: unknown, key?: string, signal?: AbortSignal) => Promise<T>;
 
 export function createCommunityClient(request: Requester, media?: CommunityMediaHandlers): CommunityClient {
   const path = (viewer: ActorContext, resource: string, extra: Record<string, string | undefined> = {}) => {
@@ -79,6 +84,8 @@ export function createCommunityClient(request: Requester, media?: CommunityMedia
     ...(media ?? {}),
     following: (v, cursor) => request("GET", path(v, "following", { cursor })),
     followers: (v, cursor) => request("GET", path(v, "followers", { cursor })),
+    search: (v, { query, category, cursor }, signal) =>
+      request("GET", path(v, "search", { q: query, category, cursor }), undefined, undefined, signal),
     agentDrafts: v => request("GET", path(v, "agent/drafts")),
     publishAgentDraft: (v, id) => request("POST", path(v, `agent/drafts/${encodeURIComponent(id)}/publish`)),
     discardAgentDraft: (v, id) => request("POST", path(v, `agent/drafts/${encodeURIComponent(id)}/discard`)),

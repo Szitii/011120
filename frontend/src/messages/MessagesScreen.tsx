@@ -1,11 +1,11 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Keyboard, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import type { Chat } from "../../../contracts/chat";
 import type { ActorContext, CommunityNotification } from "../../../contracts/community";
 import { safeClientMessage } from "../adapters/real-api";
-import { communityNoticeLabel, communityNoticeTarget } from "./community-notice";
+import { communityNoticeLabel, communityNoticeTarget, readLoadedNotices } from "./notice-read";
 import { formatChatAction } from "../chat/actions";
 import type { ChatClient } from "../chat/client";
 import type { ChatDraftStore } from "../chat/draftStore";
@@ -120,7 +120,7 @@ function unreadLabel(label: string, count: number) {
   return count > 0 ? `${label}，${count} 条未读` : label;
 }
 
-export function MessagesScreen({ api, viewer, chatClient, ownerId, draftStore, unread, companions, visible, onChat, onStartChat, onOpenCompanionProfile, onCreateGroup, onCommunityTarget, onLife, onRead }: {
+export function MessagesScreen({ api, viewer, chatClient, ownerId, draftStore, unread, companions, visible, onChat, onStartChat, onOpenCompanionProfile, onCreateGroup, onCommunityTarget, onLife, onRead, communityUnread, ownerInboxUnread }: {
   api: ClientApi;
   viewer: ActorContext;
   chatClient?: ChatClient;
@@ -136,6 +136,8 @@ export function MessagesScreen({ api, viewer, chatClient, ownerId, draftStore, u
   onLife: (item: LifeEventInboxItem) => void;
   onRead: () => void;
   onCreateGroup?: () => void;
+  communityUnread?: number;
+  ownerInboxUnread?: number;
 }) {
   const styles = useThemedStyles(createStyles);
   const [section, setSection] = useState<"chats" | "notices">(chatClient ? "chats" : "notices");
@@ -204,11 +206,11 @@ export function MessagesScreen({ api, viewer, chatClient, ownerId, draftStore, u
       )}
       {section === "notices" && source === "community" && (
         api.community
-          ? <CommunityNotices client={api.community} viewer={viewer} visible={active} onOpen={onCommunityTarget} onRead={onRead} />
+          ? <CommunityNotices client={api.community} viewer={viewer} visible={active} totalUnread={communityUnread} onOpen={onCommunityTarget} onRead={onRead} />
           : <Text style={styles.emptyText}>当前版本暂不支持社区通知。</Text>
       )}
       {section === "notices" && source === "owner" && viewer.kind === "OWNER" && (
-        <OwnerNotices api={api} visible={active} onOpen={onLife} onRead={onRead} companions={companions} />
+        <OwnerNotices api={api} visible={active} totalUnread={ownerInboxUnread} onOpen={onLife} onRead={onRead} companions={companions} />
       )}
     </View>
   );
@@ -596,8 +598,8 @@ function ConversationList({ client, ownerId, draftStore, companions, active, onC
   );
 }
 
-function CommunityNotices({ client, viewer, visible, onOpen, onRead }: {
-  client: CommunityClient; viewer: ActorContext; visible: boolean; onOpen: (target: CommunityTarget) => void; onRead: () => void;
+function CommunityNotices({ client, viewer, visible, onOpen, onRead, totalUnread }: {
+  client: CommunityClient; viewer: ActorContext; visible: boolean; totalUnread?: number; onOpen: (target: CommunityTarget) => void; onRead: () => void;
 }) {
   const load = useCallback((cursor?: string) => client.notifications(viewer, cursor), [client, viewer.kind, viewer.id]);
   const acknowledge = async (note: CommunityNotification) => {
@@ -605,20 +607,21 @@ function CommunityNotices({ client, viewer, visible, onOpen, onRead }: {
     return { ...note, readAt: new Date().toISOString() };
   };
 
-  return <NoticeList load={load} acknowledge={acknowledge} onRead={onRead} visible={visible}
+  return <NoticeList load={load} totalUnread={totalUnread} acknowledge={acknowledge} onRead={onRead} visible={visible}
     onOpen={note => onOpen(communityNoticeTarget(note))}
     renderSummary={note => <ActorLine actor={note.actor} subtitle={communityNoticeLabel(note)} />}
   />;
 }
 
-function OwnerNotices({ api, visible, onOpen, onRead, companions }: {
-  api: ClientApi; visible: boolean; onOpen: (item: LifeEventInboxItem) => void;
+function OwnerNotices({ api, visible, onOpen, onRead, companions, totalUnread }: {
+  api: ClientApi; visible: boolean; totalUnread?: number; onOpen: (item: LifeEventInboxItem) => void;
   onRead: () => void; companions: OwnerCompanionSummary[];
 }) {
   const s = useCommunityStyles();
   type Cursor = NonNullable<LifeEventInboxCollection["nextCursor"]>;
   const load = useCallback((cursor?: Cursor) => api.lifeEventInbox(cursor), [api]);
-  return <NoticeList load={load} acknowledge={async (item: LifeEventInboxItem) => {
+  return <NoticeList load={load} totalUnread={totalUnread}
+    acknowledge={async (item: LifeEventInboxItem) => {
     return api.acknowledgeLifeEvent(item.id);
   }} onRead={onRead} visible={visible} onOpen={onOpen} renderSummary={item => {
     const isDraft = item.kind === "AGENT_DRAFT" || item.linkedObject?.type === "AGENT_DRAFT";
@@ -627,11 +630,12 @@ function OwnerNotices({ api, visible, onOpen, onRead, companions }: {
   }} />;
 }
 
-function NoticeList<T extends { id: string; readAt?: string | null }, Cursor>({ load, acknowledge, renderSummary, visible, onOpen, onRead }: {
+function NoticeList<T extends { id: string; readAt?: string | null }, Cursor>({ load, acknowledge, renderSummary, visible, onOpen, onRead, totalUnread }: {
   load: (cursor?: Cursor) => Promise<{ items: T[]; nextCursor: Cursor | null }>;
   acknowledge: (item: T) => Promise<T>;
   renderSummary: (item: T) => ReactNode;
   visible: boolean;
+  totalUnread?: number;
   onOpen: (item: T) => void;
   onRead: () => void;
 }) {
@@ -641,7 +645,6 @@ function NoticeList<T extends { id: string; readAt?: string | null }, Cursor>({ 
   const [items, setItems] = useState<T[]>();
   const [cursor, setCursor] = useState<Cursor | null>(null);
   const [busy, setBusy] = useState(false);
-  const [markingAll, setMarkingAll] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
   const [failedRead, setFailedRead] = useState<{ cursor?: Cursor }>();
@@ -667,26 +670,27 @@ function NoticeList<T extends { id: string; readAt?: string | null }, Cursor>({ 
       pending.current = false;
       if (mounted.current) {
         setBusy(false);
-        setMarkingAll(false);
         setRefreshing(false);
       }
     }
   }
 
-  function read(next?: Cursor) {
-    return run(async () => {
-      const page = await load(next);
-      if (!mounted.current) return;
-      setItems(current => {
-        const merged = new Map((next === undefined ? [] : (current ?? [])).map(item => [item.id, item]));
-        for (const item of page.items) merged.set(item.id, item);
-        return [...merged.values()];
-      });
-      setCursor(page.nextCursor);
-    }, () => setFailedRead({ cursor: next }));
+  async function loadPage(next?: Cursor) {
+    const page = await load(next);
+    if (!mounted.current) return;
+    setItems(current => {
+      const merged = new Map((next === undefined ? [] : (current ?? [])).map(item => [item.id, item]));
+      for (const item of page.items) merged.set(item.id, item);
+      return [...merged.values()];
+    });
+    setCursor(page.nextCursor);
   }
 
-  useEffect(() => {
+  function read(next?: Cursor) {
+    return run(() => loadPage(next), () => setFailedRead({ cursor: next }));
+  }
+
+  useLayoutEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
@@ -695,37 +699,38 @@ function NoticeList<T extends { id: string; readAt?: string | null }, Cursor>({ 
     if (visible) void read();
   }, [load, visible]);
 
+  function refreshNotices() {
+    return run(async () => {
+      await loadPage();
+      if (mounted.current) onRead();
+    }, () => setFailedRead({}));
+  }
+
+  function updateItem(next: T) {
+    setItems(current => current?.map(item => item.id === next.id ? next : item));
+  }
+
   function act(item: T, open = false) {
     return run(async () => {
       if (open && openAllowed.current) onOpen(item);
       const next = item.readAt ? item : await acknowledge(item);
       if (!item.readAt) onRead();
       if (!mounted.current) return;
-      setItems(current => current?.map(value => value.id === item.id ? next : value));
+      updateItem(next);
     });
   }
+
+  const unreadCount = items?.filter(item => !item.readAt).length ?? 0;
+  const hasUnreadOlderPages = cursor !== null && totalUnread !== undefined && totalUnread > unreadCount;
 
   function markAllRead() {
-    const unreadItems = items?.filter(item => !item.readAt) ?? [];
-    if (unreadItems.length === 0 || pending.current) return;
-    setMarkingAll(true);
+    if (!items || pending.current || unreadCount === 0) return;
     return run(async () => {
-      let acknowledged = false;
-      try {
-        for (const target of unreadItems) {
-          if (!mounted.current) break;
-          const confirmed = await acknowledge(target);
-          acknowledged = true;
-          if (!mounted.current) break;
-          setItems(current => current?.map(value => value.id === target.id ? confirmed : value));
-        }
-      } finally {
-        if (acknowledged) onRead();
-      }
+      const { succeeded, failed } = await readLoadedNotices(items, acknowledge, () => mounted.current, updateItem);
+      if (succeeded > 0) onRead();
+      if (mounted.current && failed > 0) setError(`${failed} 条通知未能标为已读，请再次点击重试。`);
     });
   }
-
-  const unreadCount = items ? items.reduce((sum, item) => sum + (item.readAt ? 0 : 1), 0) : 0;
 
   return (
     <ScrollView
@@ -738,7 +743,7 @@ function NoticeList<T extends { id: string; readAt?: string | null }, Cursor>({ 
           onRefresh={() => {
             if (pending.current) return;
             setRefreshing(true);
-            void read();
+            void refreshNotices();
           }}
         />
       }
@@ -746,11 +751,10 @@ function NoticeList<T extends { id: string; readAt?: string | null }, Cursor>({ 
       {items && items.length > 0 && (
         <View style={styles.noticeToolbar}>
           <Text style={s.meta}>
-            {unreadCount > 0 ? `${unreadCount} 条未读` : "当前列表均已读"}
+            {unreadCount > 0 ? `已加载 ${unreadCount} 条未读` : "当前列表均已读"}
           </Text>
           <Button
-            label={markingAll ? "正在标记…" : "标记已加载通知为已读"}
-            accessibilityLabel="标记已加载通知为已读"
+            label="标记已加载通知为已读"
             disabled={busy || unreadCount === 0}
             onPress={() => void markAllRead()}
           />
@@ -771,6 +775,7 @@ function NoticeList<T extends { id: string; readAt?: string | null }, Cursor>({ 
         </View>
       ))}
       {cursor !== null && <Button label="加载更多" disabled={busy} onPress={() => void read(cursor)} />}
+      {hasUnreadOlderPages && <Text style={s.meta}>还有未加载的未读通知</Text>}
     </ScrollView>
   );
 }

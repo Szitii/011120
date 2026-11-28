@@ -22,11 +22,12 @@ function setConnectionIssue(next: boolean) {
 }
 
 export function fetchWithConnectionStatus(url: string, init: RequestInit): Promise<Response>;
-export function fetchWithConnectionStatus<T>(url: string, init: RequestInit, consume: (response: Response) => Promise<T>): Promise<T>;
+export function fetchWithConnectionStatus<T>(url: string, init: RequestInit, consume: (response: Response) => Promise<T>, requestSignal?: AbortSignal): Promise<T>;
 export async function fetchWithConnectionStatus<T>(
   url: string,
   init: RequestInit,
   consume?: (response: Response) => Promise<T>,
+  requestSignal?: AbortSignal,
 ): Promise<Response | T> {
   const read = async (signal?: AbortSignal | null) => {
     const response = await fetch(url, { ...init, signal });
@@ -35,10 +36,10 @@ export async function fetchWithConnectionStatus<T>(
   let result: Response | T;
   try {
     result = init.method === "GET"
-      ? await withRequestDeadline(read, READ_TIMEOUT_MS, init.signal ?? undefined)
+      ? await withRequestDeadline(read, READ_TIMEOUT_MS, init.signal ?? undefined, requestSignal)
       : await read(init.signal);
   } catch (error) {
-    if (!init.signal?.aborted && error instanceof Error && error.name !== "AbortError") {
+    if (!init.signal?.aborted && !requestSignal?.aborted && error instanceof Error && error.name !== "AbortError") {
       const now = Date.now();
       if (lastFailureAt !== undefined && now - lastFailureAt <= FAILURE_WINDOW_MS) setConnectionIssue(true);
       lastFailureAt = now;
@@ -46,7 +47,7 @@ export async function fetchWithConnectionStatus<T>(
     throw error;
   }
 
-  if (!init.signal?.aborted) {
+  if (!init.signal?.aborted && !requestSignal?.aborted) {
     lastFailureAt = undefined;
     setConnectionIssue(false);
   }

@@ -1,4 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { CommunityRequestScope } from "./src/community/request-scope";
 import { createChatDraftStore } from "./src/chat/draftStore";
 import type { Badges, PlatformFeatures } from "../contracts/chat";
 import { useAppIsActive } from "./src/state/useAppIsActive";
@@ -7,7 +8,7 @@ import { ConnectionForm } from "./src/onboarding/ConnectionForm";
 import { BringCompanionScreen } from "./src/onboarding/BringCompanionScreen";
 import { useThemedStyles } from "./src/theme/SkinProvider";
 import type { UiPalette } from "./src/theme/skinTokens";
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   AccessibilityInfo,
   BackHandler,
@@ -36,6 +37,7 @@ import { FeedbackScreen } from "./src/feedback/FeedbackScreen";
 import { CreateGroupScreen } from "./src/messages/CreateGroupScreen";
 import { ComposePostScreen } from "./src/community/ComposePostScreen";
 import { CommunityScreen, type ManagedProfileActions } from "./src/community/CommunityScreen";
+import { CommunitySearchScreen } from "./src/community/CommunitySearchScreen";
 import { AgentDraftsScreen } from "./src/community/AgentDraftsScreen";
 import { AgentSettingsScreen } from "./src/community/AgentSettingsScreen";
 import { CommunityFollowList, type FollowDirection } from "./src/community/CommunityFollowList";
@@ -75,7 +77,7 @@ import { SkinProvider, useSkin } from "./src/theme/SkinProvider";
 import { CHROME, RADIUS } from "./src/theme/layoutTokens";
 import { LiquidGlassSurface } from "./src/components/LiquidGlassSurface";
 import { BottomSheet } from "./src/components/BottomSheet";
-import { PixelAvatar } from "./src/components/PixelAvatar";
+import { AvatarReadContext, PixelAvatar } from "./src/components/PixelAvatar";
 import { UnifiedProfileView } from "./src/components/UnifiedProfileView";
 import { PresetAvatarPicker } from "./src/components/PresetAvatarPicker";
 import { FloatingGlassTabs } from "./src/components/FloatingGlassTabs";
@@ -262,6 +264,8 @@ function WorldApp({ client, account, isMockMode }: {
     void (next ? AsyncStorage.setItem(homeSelectionKey, next) : AsyncStorage.removeItem(homeSelectionKey)).catch(() => undefined);
   }, [homeSelectionLoaded, ownerId, homeSelectionKey, ownerCompanions.kind, homeCompanion?.companionId, selectedHomeCompanionId]);
   const worldVisible = route.type === "root" && route.tab === "world";
+  const communitySearchVisible = route.type === "community-search";
+  const communitySearchInStack = nav.stack.some(item => item.type === "community-search");
   const homeScope = ownerId && homeCompanion ? { ownerId, companionId: homeCompanion.companionId } : undefined;
   const diaryClient = viewer?.kind === "OWNER" && !identitySwitchPending ? client.api.diary : undefined;
   const profileTarget = route.type === "community-target" && route.target.type === "profile" ? route.target : undefined;
@@ -276,6 +280,13 @@ function WorldApp({ client, account, isMockMode }: {
   const viewerKey = `${viewer?.kind}:${identityId}`;
   const appActive = useAppIsActive();
   const authenticatedOwner = identityValue?.viewer.ownerId;
+  const avatarMedia = client.api.community;
+  const avatarStorage = avatarMedia?.uploadPostMedia && avatarMedia.deletePostMedia
+    ? { uploadPostMedia: avatarMedia.uploadPostMedia, deletePostMedia: avatarMedia.deletePostMedia } : undefined;
+  const readAvatar = avatarMedia?.readAvatar;
+  const avatarReader = useMemo(() => authenticatedOwner && appActive && readAvatar
+    ? { scope: JSON.stringify([authenticatedOwner, viewerKey, communityRevision]), read: readAvatar }
+    : null, [authenticatedOwner, appActive, readAvatar, viewerKey, communityRevision]);
   const [ownerProfile, setOwnerProfile] = useState<{ id: string; name?: string; avatar: string | null }>();
   const ownProfile = ownerProfile?.id === authenticatedOwner ? ownerProfile : undefined;
   const ownerNickname = ownProfile?.name;
@@ -335,16 +346,28 @@ function WorldApp({ client, account, isMockMode }: {
   const groupSendEnabled = features?.groupChatSend === true;
   const connectionsEnabled = features?.connections === true;
   const [badgeRevision, setBadgeRevision] = useState(0);
-  const [badgeState, setBadgeState] = useState<{ key: string; data: Badges }>();
-  const refreshBadges = useCallback(() => setBadgeRevision(value => value + 1), []);
-  useEffect(() => {
+  const [badgeState, setBadgeState] = useState<{ key: string; revision: number; data: Badges }>();
+  const badgeRequests = useMemo(() => new CommunityRequestScope(), []);
+  const refreshBadges = useCallback(() => {
+    badgeRequests.invalidate();
+    setBadgeRevision(value => value + 1);
+  }, [badgeRequests]);
+  const refreshNoticeBadges = useMemo(() => {
+    const scope = { active: false };
+    return { scope, refresh: () => { if (scope.active) refreshBadges(); } };
+  }, [authenticatedOwner, viewerKey, client.api, refreshBadges]);
+  useLayoutEffect(() => {
+    refreshNoticeBadges.scope.active = true;
+    return () => { refreshNoticeBadges.scope.active = false; };
+  }, [refreshNoticeBadges]);
+  useLayoutEffect(() => {
     if (!appActive || !subject || !client.api.chat?.badges) return;
-    let current = true;
+    const isCurrent = badgeRequests.begin();
     void client.api.chat.badges().then(data => {
-      if (current) setBadgeState({ key: viewerKey, data });
+      if (isCurrent()) setBadgeState({ key: viewerKey, revision: badgeRevision, data });
     }).catch(() => { /* Keep the last badge count during a transient failure. */ });
-    return () => { current = false; };
-  }, [appActive, viewerKey, nav.rootTab, badgeRevision, client.api]);
+    return () => badgeRequests.invalidate();
+  }, [appActive, viewerKey, nav.rootTab, badgeRevision, client.api, badgeRequests]);
   const badgeData = badgeState?.key === viewerKey ? badgeState.data : undefined;
   const communityUnread = Array.isArray(badgeData?.community)
     ? badgeData.community.find(row => row?.actorId === identityId)?.unread ?? 0
@@ -353,6 +376,7 @@ function WorldApp({ client, account, isMockMode }: {
   const ownerInboxUnread = ownerId ? (badgeData?.ownerInbox ?? 0) : 0;
   const unread = communityUnread + chatsUnread + ownerInboxUnread;
   const feedbackUnread = ownerId ? (badgeData?.feedback ?? 0) : 0;
+  const noticeCountsCurrent = badgeData !== undefined && badgeState?.revision === badgeRevision;
   const profileKey = profileId ? `${viewerKey}:${profileId}` : undefined;
   const encounterKey = encounterId ? `${viewerKey}:${encounterId}` : undefined;
   const detailScope = useRef({ profileKey, encounterKey, profileRequest: 0, encounterRequest: 0 });
@@ -407,7 +431,7 @@ function WorldApp({ client, account, isMockMode }: {
     setProfileResult(undefined);
   }
 
-  async function savePresetAvatar(companionId: string | null, avatar: string | null) {
+  async function saveAvatar(companionId: string | null, avatar: string | null) {
     const save = client.api.chat?.saveAvatar;
     if (!ownerId || !save) throw new Error("Avatar settings unavailable.");
     const confirmed = await save(companionId, avatar);
@@ -803,6 +827,7 @@ function WorldApp({ client, account, isMockMode }: {
   }
 
   return (
+    <AvatarReadContext.Provider value={avatarReader}>
     <SafeAreaView style={[styles.safe, { backgroundColor: skin.colors.canvas }]}>
       <StatusBar style={skin.isDark ? "light" : "dark"} />
       {(route.type === "root" || route.type === "bring-companion") && (
@@ -839,6 +864,8 @@ function WorldApp({ client, account, isMockMode }: {
           style={worldVisible ? { flex: 1 } : styles.inactiveRoot}>
           <CommunityScreen key={viewerKey} client={client.api.community} viewer={viewer}
             onPublish={() => openFromTab("world", { type: "compose-post" })}
+            onSearch={authenticatedOwner && !isMockMode
+              ? () => openFromTab("world", { type: "community-search" }) : undefined}
             onNavigate={openCommunity} onFollowList={openFollows} onBack={goBack}
             revision={communityRevision} onChanged={invalidateCommunity}
             initialScrollY={nav.scrollByIdentityAndTab[scrollKey(identityId, "world")] ?? 0}
@@ -922,11 +949,23 @@ function WorldApp({ client, account, isMockMode }: {
             onOpenCompanionProfile={openProfile}
             onCreateGroup={groupCreateEnabled ? () => openFromTab("messages", { type: "create-group" }) : undefined}
             onCommunityTarget={target => openFromTab("messages", { type: "community-target", target })}
-            onRead={refreshBadges}
+            communityUnread={noticeCountsCurrent ? communityUnread : undefined}
+            ownerInboxUnread={noticeCountsCurrent ? badgeData?.ownerInbox : undefined}
+            onRead={refreshNoticeBadges.refresh}
             onLife={item => item.kind === "AGENT_DRAFT" || item.linkedObject?.type === "AGENT_DRAFT"
               ? openFromTab("messages", { type: "agent-drafts", companionId: item.companionId, draftId: item.linkedObject?.id })
               : openFromTab("messages", { type: "life-archive" })}
           />
+        </View>
+      )}
+
+      {communitySearchInStack && authenticatedOwner && viewer && client.api.community && !isMockMode && (
+        <View pointerEvents={communitySearchVisible ? "auto" : "none"} aria-hidden={!communitySearchVisible}
+          accessibilityElementsHidden={!communitySearchVisible}
+          importantForAccessibility={communitySearchVisible ? "auto" : "no-hide-descendants"}
+          style={communitySearchVisible ? styles.rootContent : styles.inactiveRoot}>
+          <CommunitySearchScreen key={JSON.stringify([authenticatedOwner, viewerKey])} ownerId={authenticatedOwner}
+            viewer={viewer} search={client.api.community.search} revision={communityRevision} onNavigate={openCommunity} />
         </View>
       )}
 
@@ -1114,8 +1153,9 @@ function WorldApp({ client, account, isMockMode }: {
             current={avatarCompanion ? avatarCompanion.avatar : ownerAvatar}
             name={avatarCompanion?.displayName ?? identityLabel(identityValue, ownerNickname)}
             role={avatarCompanion ? "companion" : "owner"}
+            storage={avatarStorage}
             onClose={() => setNav(current => current.stack.at(-1) === route ? popRoute(current) : current)}
-            onSave={value => savePresetAvatar(route.companionId ?? null, value)} />
+            onSave={value => saveAvatar(route.companionId ?? null, value)} />
         )
       )}
 
@@ -1258,6 +1298,7 @@ function WorldApp({ client, account, isMockMode }: {
         <LegalScreen doc={route.doc} />
       )}
     </SafeAreaView>
+    </AvatarReadContext.Provider>
   );
 }
 
