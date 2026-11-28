@@ -83,8 +83,8 @@ export class RealApiAdapter implements ClientApi {
       deletePostMedia: (path: string) => this.deleteStorageObject(path),
       postMediaSource: (path: string) => this.storageMediaSource(path),
     } : undefined;
-    this.community = createCommunityClient((method, path, body, key) => method === "GET"
-      ? this.get(path)
+    this.community = createCommunityClient((method, path, body, key, signal) => method === "GET"
+      ? this.get(path, signal)
       : this.send(method, path, body, key ? { "Idempotency-Key": key } : {}), media);
     this.chat = createChatClient((method, path, body, key) => method === "GET"
       ? this.get(path)
@@ -167,8 +167,8 @@ export class RealApiAdapter implements ClientApi {
     );
   }
 
-  private get<T>(path: string): Promise<T> {
-    return this.request("GET", path);
+  private get<T>(path: string, signal?: AbortSignal): Promise<T> {
+    return this.request("GET", path, undefined, {}, undefined, signal);
   }
 
   private send<T>(
@@ -264,18 +264,19 @@ export class RealApiAdapter implements ClientApi {
 
   private async request<T>(method: string, path: string, body?: unknown,
     extraHeaders: Record<string, string> = {}, read?: (response: Response) => Promise<T>,
+    requestSignal?: AbortSignal,
   ): Promise<T> {
     const session = "session" in this.config ? this.config.session : undefined;
-    const signal = session?.signal;
     const ensureCurrent = () => {
-      if (signal?.aborted) throw new Error("Account session changed.");
+      if (session?.signal?.aborted) throw new Error("Account session changed.");
+      if (requestSignal?.aborted) throw new Error("Request cancelled.");
     };
 
     const send = async (token: string) => {
       ensureCurrent();
       const response = await fetch(`${this.config.baseUrl.replace(/\/$/, "")}${path}`, {
         method,
-        signal,
+        signal: requestSignal ?? session?.signal,
         headers: {
           Authorization: `Bearer ${token}`,
           Accept: "application/json",

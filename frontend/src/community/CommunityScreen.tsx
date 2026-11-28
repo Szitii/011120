@@ -36,6 +36,7 @@ import type { CommunityTarget } from "../state/navigation";
 import { CommunityRequestScope } from "./request-scope.ts";
 import { ActorLine, CommunityButton as Button, ContentCard, useCommunityStyles } from "./components.tsx";
 import { MentionChips, MentionPicker, type Mention } from "./MentionPicker";
+import { insertMention, typedMentionOffset } from "./mention-text";
 import { UnifiedProfileView } from "../components/UnifiedProfileView";
 import { ReportForm } from "./ReportForm.tsx";
 import { HumanProfileEditor } from "./HumanProfileEditor.tsx";
@@ -83,6 +84,7 @@ export function CommunityScreen({
   viewer,
   initialScrollY = 0,
   onPublish,
+  onSearch,
   onNavigate,
   onFollowList,
   onBack,
@@ -101,6 +103,7 @@ export function CommunityScreen({
   viewer: ActorContext;
   initialScrollY?: number;
   onPublish?: () => void;
+  onSearch?: () => void;
   onNavigate: (target: CommunityTarget) => void;
   onFollowList: (direction: FollowDirection) => void;
   onBack: () => void;
@@ -133,7 +136,7 @@ export function CommunityScreen({
   const [error, setError] = useState("");
   const [commentDraft, setCommentDraft] = useState("");
   const [commentMentions, setCommentMentions] = useState<Mention[]>([]);
-  const [mentionOpen, setMentionOpen] = useState(false);
+  const [mentionPicker, setMentionPicker] = useState<{ trigger?: number }>();
   const commentKey = useRef(communityRequestKey());
 
   const [editingProfile, setEditingProfile] = useState(false);
@@ -522,6 +525,14 @@ export function CommunityScreen({
               </View>
 
               <View style={localStyles.headerActions}>
+                {onSearch && <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="搜索社区"
+                  onPress={onSearch}
+                  style={localStyles.profileMenuButton}
+                >
+                  <Ionicons name="search" size={20} color={ui.accentInk} />
+                </Pressable>}
                 {canCompose && onPublish && (
                   <Pressable
                     disabled={busy}
@@ -703,8 +714,10 @@ export function CommunityScreen({
                   value={commentDraft}
                   style={[s.input, { minHeight: 74 }]}
                   onChangeText={(text) => {
+                    const trigger = typedMentionOffset(commentDraft, text);
                     setCommentDraft(text);
                     commentKey.current = communityRequestKey();
+                    if (trigger !== undefined && own) setMentionPicker({ trigger });
                   }}
                 />
                 <MentionChips mentions={commentMentions} disabled={busy}
@@ -712,7 +725,7 @@ export function CommunityScreen({
                 <Text style={draftLength > draftLimit ? s.error : s.meta}>{draftLength} / {draftLimit}</Text>
                 <View style={[s.row, { justifyContent: "space-between" }]}>
                   <Button label="@ 提及" disabled={busy || loading}
-                    onPress={() => { Keyboard.dismiss(); setMentionOpen(true); }} />
+                    onPress={() => setMentionPicker({})} />
                   <Button
                     primary
                     disabled={busy || loading || !canSubmit}
@@ -748,9 +761,14 @@ export function CommunityScreen({
                 }
               />
             ))}
-            {mentionOpen && own && <MentionPicker client={client} viewer={viewer} selfId={own.id}
+            {mentionPicker && own && <MentionPicker client={client} viewer={viewer} selfId={own.id}
               related={[data.value.post.author, ...data.value.comments.items.map(comment => comment.author)]}
-              selected={commentMentions} onChange={editCommentMentions} onClose={() => setMentionOpen(false)} />}
+              selected={commentMentions}
+              onChange={(mentions, inserted) => {
+                if (inserted) setCommentDraft(insertMention(commentDraft, inserted.displayName, mentionPicker.trigger));
+                editCommentMentions(mentions);
+              }}
+              onClose={() => setMentionPicker(undefined)} />}
             {data.value.comments.items.length === 0 && (
               <View style={localStyles.emptyCard}>
                 <Text style={s.meta}>还没有评论，来留第一条吧。</Text>
