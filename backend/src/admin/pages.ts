@@ -252,6 +252,7 @@ box-shadow:0 8px 32px rgba(0,0,0,.18);border-radius:980px;padding:10px 20px;anim
 .big{font-size:30px;font-weight:600;line-height:1.2;letter-spacing:-.02em;margin:4px 0;font-variant-numeric:tabular-nums}.hero .big{font-size:44px;letter-spacing:-.03em}
 .total{background:linear-gradient(160deg,#1d1d1f,#3a3a3c);color:#fff}.total .muted{color:rgba(255,255,255,.65)}
 .warn{box-shadow:inset 0 0 0 2px var(--orange-soft),var(--shadow)}.warn .big{color:var(--orange)}
+.card.bad{color:inherit;box-shadow:inset 0 0 0 2px var(--red-soft),var(--shadow)}.card.bad .mid,.warn .mid{color:var(--red)}.warn .mid{color:var(--orange)}
 .alarm{box-shadow:inset 0 0 0 2px var(--red-soft),var(--shadow)}.alarm .big{color:var(--red)}
 .bar{height:8px;background:var(--fill2);border-radius:4px;overflow:hidden;margin:10px 0}
 .bar span{display:block;height:100%;background:var(--blue);border-radius:4px}.bar span.over{background:var(--red)}.bar span.near{background:#ff9500}
@@ -821,8 +822,40 @@ ${v.key === "fly" && fly !== null ? flyEstimate(fly) : ""}
  * `fly` is the servers as they are now, for an estimate under Fly's card; `statuses`, what each model company says is left
  * (both for the running month only).
  */
+/** companion_admin.cost_checks (migration 0094): storage now, the Owners that cost most this month, wallets against their history. */
+export interface CostChecks {
+  storage: { files: number; bytes: number };
+  byOwner: { ownerId: string; displayName: string | null; modelCents: number; modelCalls: number; hearSeconds: number; speakPoints: number; cents: number }[];
+  wallets: { checked: number; mismatched: { ownerId: string; freeCredits: number; paidCredits: number; ledgerFree: number; ledgerPaid: number }[] };
+}
+/** Supabase's free plan: Storage may hold 1 GB. */
+export const STORAGE_LIMIT_BYTES = 1024 * 1024 * 1024;
+
+/** Warnings (voice past 80 % of its plan, storage past 80 %), the wallet check, and the Owners that cost most. */
+function checksPanel(c: Costs, k: CostChecks): Safe {
+  const voiceShare = c.prices.planPoints > 0 ? c.totals.speakPoints / c.prices.planPoints : 0;
+  const storageShare = k.storage.bytes / STORAGE_LIMIT_BYTES;
+  const warn = (share: number) => share >= 1 ? "bad" : share >= 0.8 ? "warn" : "";
+  return html`${panel("预警与对账", html`<div class="cards">
+<div class="card ${warn(voiceShare)}"><div class="muted">语音合成(本月)</div><div class="mid">${percent(c.totals.speakPoints, c.prices.planPoints)}</div>
+${meter(voiceShare)}<div class="muted">套餐 ${count(c.prices.planPoints)} 点,已用 ${count(c.totals.speakPoints)} 点${voiceShare >= 1 ? html`,超出部分按量计费约 ${usd(c.totals.speakOverCents)}` : voiceShare >= 0.8 ? ",快用完了" : ""}</div></div>
+<div class="card ${warn(storageShare)}"><div class="muted">图片存储(现在)</div><div class="mid">${mb(k.storage.bytes)}</div>
+${meter(storageShare)}<div class="muted">免费版上限 1 GB · ${count(k.storage.files)} 个文件${storageShare >= 0.8 ? ",快满了" : ""}</div></div>
+<div class="card ${k.wallets.mismatched.length > 0 ? "bad" : ""}"><div class="muted">积分对账(现在)</div>
+<div class="mid">${k.wallets.mismatched.length === 0 ? "一致" : `${k.wallets.mismatched.length} 个不一致`}</div>
+<div class="muted">查了 ${count(k.wallets.checked)} 个钱包:余额应等于流水之和</div></div></div>
+${k.wallets.mismatched.length === 0 ? "" : html`<div class="scroll"><table><tr><th>主人</th><th class="num">赠送(余额/流水)</th><th class="num">购买(余额/流水)</th></tr>${
+    k.wallets.mismatched.map(w => html`<tr><td>${ownerLink(w.ownerId, null)}</td><td class="num">${count(w.freeCredits)} / ${count(w.ledgerFree)}</td>
+<td class="num">${count(w.paidCredits)} / ${count(w.ledgerPaid)}</td></tr>`)}</table></div>`}`)}
+${k.byOwner.length === 0 ? "" : panel("按主人:花费最多的主人(前 20)", html`<div class="scroll"><table><tr><th>主人</th><th class="num">模型调用</th>
+<th class="num">模型花费</th><th class="num">语音识别</th><th class="num">语音合成</th><th class="num">估算合计</th></tr>${k.byOwner.map(o => html`
+<tr><td>${ownerLink(o.ownerId, o.displayName)}</td><td class="num">${count(o.modelCalls)}</td><td class="num">${usd(o.modelCents)}</td>
+<td class="num">${count(o.hearSeconds)} 秒</td><td class="num">${count(o.speakPoints)} 点</td><td class="num">${usd(o.cents)}</td></tr>`)}</table></div>
+<p class="muted">估算合计 = 模型花费 + 语音识别按时长 + 语音合成按点数单价(套餐内的点数也按单价算,用来比较谁用得多)。</p>`)}`;
+}
+
 export function costsPage(now: Date, c: Costs, cap: Models["cap"] | null, done: boolean, fly: Hosts | null = null,
-  statuses: readonly VendorStatus[] = []): string {
+  statuses: readonly VendorStatus[] = [], checks?: CostChecks): string {
   const t = c.totals, self = `/costs?month=${c.month}`;
   const used = new Set([...c.days.map(d => d.day), ...c.models.byDay.map(d => d.day)]);
   const vendors = vendorsOf(c), days = fromFirst(daysOf(c.from, c.to, now), d => used.has(d));
@@ -854,6 +887,7 @@ ${panel("每天按用量的花费", html`${series.length === 0 ? html`<p class="
 <p class="muted">固定月费不在图里。</p>`)}
 <h2>按厂商</h2>
 <div class="vendors">${vendors.map(v => vendorCard(v, total, c, days, fly, statuses.find(s => s.key === v.key)))}</div>
+${checks === undefined ? "" : checksPanel(c, checks)}
 ${m.byCompanion.length === 0 ? "" : panel("AI 模型:花费最多的家机(前 20)", html`<div class="scroll"><table><tr><th>家机</th><th class="num">调用</th><th class="num">花费</th></tr>${
     m.byCompanion.map(x => html`
 <tr><td>${ownerLink(x.ownerId, x.displayName)}</td><td class="num">${x.calls}</td><td class="num">${x.currency === "USD" ? usd(x.costMinor) : money(x.costMinor, x.currency)}</td></tr>`)}</table></div>`)}
