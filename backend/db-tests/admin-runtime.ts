@@ -968,6 +968,54 @@ try {
   passed("an operator sets, replaces and clears a platform model key in the console: stored sealed for the API server alone, in use from its next pass, each change logged without the key");
   }
 
+  {
+  // ---- 客服 and 主管 (migration 0096): what a 客服 login may do, decided by the database ----
+  await pool.query(`do $$ begin create role admin_test_support login password '${PASSWORD}' in role companion_support;
+    exception when duplicate_object then null; end $$`);
+  const amy = new pg.Client({ connectionString: loginUrl("admin_test_support") });
+  await amy.connect();
+  const someChat = (await pool.query("select id from companion_private.chats order by created_at limit 1")).rows[0]!.id as string;
+  try {
+    assert.deepEqual([(await admin(amy, "whoami")).supervisor, (await admin(one, "whoami")).supervisor], [false, true]);
+    assert.ok(Array.isArray((await admin(amy, "report_page", "SUBMITTED", null, null, null)).items) && typeof (await admin(amy, "pending")).reports === "number",
+      "a 客服 works the queues");
+    for (const [fn, args] of [["models", []], ["feature_set", ["GROUP_CHAT_CREATE", true, "x"]], ["costs", ["2026-11-01"]], ["prompts", []],
+      ["support_limits_set", [1, 1, 1, "x"]], ["chat_access_decide", [randomUUID(), true, "x"]], ["wallet_adjust", [A.owner, 5, "old form"]]] as const) {
+      await assert.rejects(admin(amy, fn, ...args), code("42501"), `${fn} is the 主管's`);
+    }
+    // A private chat: refused, asked for, approved by a 主管 for a while, then refused again.
+    await assert.rejects(admin(amy, "chat_read", someChat, "核实举报"), code("42501"));
+    const asked = await admin(amy, "chat_access_request", someChat, "核实骚扰举报");
+    assert.deepEqual([asked.status, asked.requestedBy], ["PENDING", "admin_test_support"]);
+    assert.equal((await admin(amy, "chat_access_request", someChat, "再申请一次")).id, asked.id, "asking again answers the waiting request");
+    assert.ok((await admin(one, "chat_access_list")).items.some((r: Json) => r.id === asked.id && r.status === "PENDING"), "the 主管 sees it waiting");
+    assert.deepEqual((await admin(amy, "chat_access_list")).items.map((r: Json) => r.id), [asked.id], "a 客服 sees their own");
+    const approved = await admin(one, "chat_access_decide", asked.id, true, "同意,只看这个会话");
+    assert.ok(approved.status === "APPROVED" && Date.parse(approved.expiresAt) > Date.now() + 23 * 3_600_000);
+    await assert.rejects(admin(two, "chat_access_decide", asked.id, false, "again"), code("55000"));
+    assert.ok(Array.isArray((await admin(amy, "chat_read", someChat, "核实举报")).items), "approved: the 客服 reads it, logged");
+    assert.equal((await pool.query("select count(*)::int n from companion_private.admin_log where action = 'READ_CHAT' and operator = 'admin_test_support'")).rows[0]!.n, 1);
+    await pool.query("update companion_private.chat_access_requests set expires_at = now() - interval '1 second' where id = $1", [asked.id]);
+    await assert.rejects(admin(amy, "chat_read", someChat, "核实举报"), code("42501"), "and only until it runs out");
+    assert.equal((await admin(amy, "chat_access_list")).items[0].status, "EXPIRED");
+    // Credits within the limits a 主管 sets: per change and per UTC day.
+    const before = await admin(one, "whoami");
+    await admin(one, "support_limits_set", 500, 700, 24, "试一下");
+    const credit = (n: number) => admin(amy, "wallet_adjust", A.owner, n, "补偿", randomUUID());
+    await assert.rejects(credit(600), code("55000"), "past the limit for one change");
+    await credit(400);
+    await assert.rejects(credit(-400), code("55000"), "taking away counts too: 800 is past the day's 700");
+    assert.equal((await admin(amy, "whoami")).creditsToday, 400);
+    await admin(one, "wallet_adjust", A.owner, 5000, "主管不受限制", randomUUID());
+    await admin(one, "support_limits_set", before.limits.creditsPerAction, before.limits.creditsPerDay, before.limits.chatAccessHours, "改回去");
+    assert.equal((await pool.query("select count(*)::int n from companion_private.admin_log where action = 'SUPPORT_LIMITS'")).rows[0]!.n, 2);
+    passed("a 客服 works reports and feedback, reads a chat only once a 主管 approves it for a while, and changes credits within the 主管's limits");
+  } finally {
+    await amy.end().catch(() => undefined);
+    await pool.query("drop role if exists admin_test_support").catch(() => undefined);
+  }
+  }
+
   // Leave the shared database as other suites expect it.
   await pool.query("update public.community_posts set deleted_at = coalesce(deleted_at, now()) where id = any($1)", [[first, second]]);
   console.log(`Admin PostgreSQL integration passed: ${groups} scenario groups.`);

@@ -26,7 +26,7 @@ import { ledgerSheets } from "./ledger.ts";
 import { workbook } from "./xlsx.ts";
 import { withPending, feedbackPage, type FeedbackQueue, chatGatePage, chatPage, costSettingsPage, costsPage, costsYearPage, errorPage, statsPage, systemPage, type Activity, type SystemInfo, logPage, modelsPage, ownerPage, ownersPage, promptsPage, reportsPage, switchTargets, RESOLUTIONS, FEATURES,
   type CatalogEntry, type ChatList, type Costs, type ChatPage, type LogPage, type Models, type OwnerDetail, type OwnerList, type ReportQueue, type SavedPrompts,
-  type Feature, type CostChecks, kitPage, type Kit, type ToolServerRow } from "./pages.ts";
+  type Feature, type CostChecks, type Me, type ChatAccess, accessPage, supervisorOnly, forRole, kitPage, type Kit, type ToolServerRow } from "./pages.ts";
 import { checkUrl } from "../connections/guard.ts";
 import type { Reviewer } from "./reviewer.ts";
 
@@ -64,6 +64,8 @@ const ROUTES = {
   twinStatus: new RegExp(`^/twins/(${UUID})/(suspend|restore)$`),
   content: new RegExp(`^/content/(post|comment)/(${UUID})/(remove|restore)$`),
   feedback: new RegExp(`^/feedback/(${UUID})/(reply|close|reopen)$`),
+  chatRequest: new RegExp(`^/chats/(${UUID})/request$`),
+  access: new RegExp(`^/access/(${UUID})/(approve|reject)$`),
   uuid: new RegExp(`^${UUID}$`),
 };
 const HEADERS = {
@@ -142,7 +144,7 @@ export function createAdminServer(options: AdminServerOptions): Server {
     return month > thisMonth ? thisMonth : month;
   }
 
-  async function get(db: AdminDb, url: URL): Promise<string | Download> {
+  async function get(db: AdminDb, url: URL, me: Me): Promise<string | Download> {
     const path = url.pathname, query = url.searchParams, done = query.get("ok") === "1";
     let m: RegExpExecArray | null;
     if (path === "/reports") {
@@ -179,7 +181,10 @@ export function createAdminServer(options: AdminServerOptions): Server {
       if (detail === null) throw new NotFound();
       return ownerPage(zone, detail, await db.call<ChatList>("chats", m[1]), await db.call<LogPage>("log", null, m[1]), done);
     }
-    if ((m = ROUTES.chat.exec(path))) return chatGatePage(m[1]!);
+    if ((m = ROUTES.chat.exec(path))) {
+      return chatGatePage(zone, m[1]!, me, me.supervisor ? [] : (await db.call<{ items: ChatAccess[] }>("chat_access_list")).items);
+    }
+    if (path === "/access") return accessPage(zone, me, (await db.call<{ items: ChatAccess[] }>("chat_access_list")).items, done);
     if (path === "/models") {
       const [models, features, saved] = await Promise.all([db.call<Models>("models"), db.call<Feature[]>("features"), savedKeys(db)]);
       return modelsPage(zone, models, catalog, features, done, vendorStatus(keys, saved), saved.box !== null);
@@ -236,7 +241,16 @@ export function createAdminServer(options: AdminServerOptions): Server {
       return chatPage(zone, await db.call<ChatPage>("chat_read", m[1], reason, form.at || null, form.id || null), reason);
     }
     if (form.confirm !== "yes") throw new AdminRefusal("请勾选“确认”再提交。");
-    if ((m = ROUTES.resolve.exec(path))) {
+    if ((m = ROUTES.chatRequest.exec(path))) {
+      await db.call("chat_access_request", m[1], reason);
+    } else if ((m = ROUTES.access.exec(path))) {
+      await db.call("chat_access_decide", m[1], m[2] === "approve", reason);
+    } else if (path === "/access/limits") {
+      const n = (v: string | undefined, max: number) => /^\d{1,9}$/.test(v ?? "") && Number(v) <= max ? Number(v) : null;
+      const [perAction, perDay, hours] = [n(form.perAction, 100_000_000), n(form.perDay, 100_000_000), n(form.hours, 168)];
+      if (perAction === null || perDay === null || hours === null || hours < 1) throw new AdminRefusal("积分填 0 到 1 亿的整数,小时填 1 到 168。");
+      await db.call("support_limits_set", perAction, perDay, hours, reason);
+    } else if ((m = ROUTES.resolve.exec(path))) {
       if (!Object.hasOwn(RESOLUTIONS, form.resolution ?? "")) throw new AdminRefusal("请选择怎么处理。");
       await db.call("report_resolve", m[1], form.resolution, reason);
     } else if ((m = ROUTES.imageSet.exec(path))) {
@@ -412,12 +426,19 @@ export function createAdminServer(options: AdminServerOptions): Server {
     if (!("db" in entered)) return entered;
     const { db, host } = entered;
     let back = "/reports";
+    let supervisor = false;
     try {
+      // 主管 or 客服 (migration 0096): a 客服 is kept off the 主管's pages here, and refused by the database too.
+      const me = await db.call<Me>("whoami");
+      supervisor = me.supervisor;
+      if (!supervisor && supervisorOnly(method, url.pathname)) {
+        return { status: 403, body: forRole(errorPage("只有主管能用", "这一页只有主管能看、能改。", "/reports"), false) };
+      }
       if (method === "GET") {
         if (url.pathname === "/") return { location: "/reports" };
         // Every page shows how many reports and feedback threads wait (both read the open ones by default).
-        const [body, waiting] = await Promise.all([get(db, url), pending(db)]);
-        return { status: 200, body: typeof body === "string" ? withPending(body, ...waiting) : body };
+        const [body, waiting] = await Promise.all([get(db, url, me), pending(db)]);
+        return { status: 200, body: typeof body === "string" ? forRole(withPending(body, ...waiting), supervisor) : body };
       }
       if (method !== "POST") return { status: 405, body: errorPage("不支持", "不支持这种请求。", back) };
       // A form must come from the console's own pages: any other origin (another site, another port
@@ -429,10 +450,10 @@ export function createAdminServer(options: AdminServerOptions): Server {
       back = backPath(form);
       const shown = await post(db, url.pathname, form);
       return shown === null ? { location: `${back}${back.includes("?") ? "&" : "?"}ok=1` }
-        : { status: 200, body: withPending(shown, ...await pending(db)) };
+        : { status: 200, body: forRole(withPending(shown, ...await pending(db)), supervisor) };
     } catch (error) {
-      if (error instanceof NotFound) return { status: 404, body: errorPage("没有这个页面", "没有找到这个页面或对象。", "/reports") };
-      if (error instanceof AdminRefusal) return { status: 409, body: errorPage("没有执行", error.message, back) };
+      if (error instanceof NotFound) return { status: 404, body: forRole(errorPage("没有这个页面", "没有找到这个页面或对象。", "/reports"), supervisor) };
+      if (error instanceof AdminRefusal) return { status: 409, body: forRole(errorPage("没有执行", error.message, back), supervisor) };
       throw error;
     }
   }

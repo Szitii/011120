@@ -5,7 +5,7 @@
  */
 import type pg from "pg";
 
-export type AdminFunction = "reports" | "report_page" | "feedback_page" | "pending" | "report_resolve" | "owners" | "owner_detail" | "owner_suspend" | "twin_suspend"
+export type AdminFunction = "whoami" | "chat_access_request" | "chat_access_decide" | "chat_access_list" | "support_limits_set" | "reports" | "report_page" | "feedback_page" | "pending" | "report_resolve" | "owners" | "owner_detail" | "owner_suspend" | "twin_suspend"
   | "content_remove" | "content_restore" | "chats" | "chat_read" | "models" | "model_switch_set" | "chat_quota_set"
   | "spend" | "log" | "features" | "feature_set" | "spend_cap_set" | "wallet_policy_set" | "wallet_adjust"
   | "costs" | "cost_checks" | "fixed_cost_set" | "voice_prices_set" | "activity" | "system" | "prompts" | "prompt_set"
@@ -53,7 +53,12 @@ const KNOWN: readonly (readonly [RegExp, string])[] = [
   [/^image already in that state$/, "这张图片已经是这个状态了,没有重复执行。"],
   [/^the image reviewer must be a sign-in that is no account in the app$/, "看图用的审核账号不对:它不能是 App 里的用户账号。"],
   [/^this adjustment was already made$/, "这次调整已经做过了(表单可能提交了两次),没有重复执行。"],
-  [/^permission denied/, "这个数据库账号没有管理权限(需要属于 companion_admin)。"],
+  [/^chat access not approved$/, "客服查看私聊要先由主管批准:请在这个会话的页面上申请。"],
+  [/^only a supervisor decides$/, "只有主管能做这件事。"],
+  [/^request already decided$/, "这条申请已经处理过了。"],
+  [/^request not found$/, "没有找到这条申请。"],
+  [/^over the credit limit$/, "超出了客服加减积分的限制(每次和每天的上限在「私聊申请」页能看到),这次没有执行。需要更多请找主管。"],
+  [/^permission denied/, "这个账号没有权限做这件事(客服不能用这个功能,或者账号不属于 companion_admin / companion_support)。"],
 ];
 // SQLSTATEs that mean "refused, nothing happened": what the console functions raise on purpose
 // (22023, 55000, P0001), values the database will not take (23514 check, 22007/22008 dates,

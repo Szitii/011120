@@ -76,6 +76,8 @@ function fakeDb(returns: Returned = {}, failure?: unknown) {
   const db: AdminDb = {
     async call<T>(fn: AdminFunction, ...args: unknown[]): Promise<T> {
       // The sidebar's count of waiting reports, read with every page: kept out of `calls` (asserted on its own).
+      if (fn === "whoami") return (returns.whoami ?? { login: "admin_test", supervisor: true, creditsToday: 0,
+        limits: { creditsPerAction: 500, creditsPerDay: 2000, chatAccessHours: 24, updatedAt: AT } }) as T;
       if (fn === "pending") {
         badges.push(fn);
         const r = (returns.report_page ?? returns.reports ?? fixtures.reports) as ReportQueue, f = (returns.feedback_page ?? returns.feedback ?? fixtures.feedback) as FeedbackQueue;
@@ -265,7 +267,7 @@ it("tells the operator why the database refused, and hides what went wrong other
   assert.equal(said("22023", "a reason of 1 to 500 characters is required"), "请填写原因(1 到 500 个字)。");
   assert.equal(said("23514", "new row violates check constraint"), "没有执行:new row violates check constraint");
   assert.equal(said("22007", "invalid input syntax for type timestamp with time zone"), "没有执行:invalid input syntax for type timestamp with time zone");
-  assert.match(said("42501", "permission denied for schema companion_admin"), /没有管理权限/);
+  assert.match(said("42501", "permission denied for schema companion_admin"), /没有权限做这件事/);
   const other = new Error("boom");
   assert.equal(explain(other), other);
   assert.equal(explain(Object.assign(new Error("deadlock"), { code: "40P01" })) instanceof AdminRefusal, false);
@@ -1052,4 +1054,54 @@ it("shows a reported post's images through the reviewer sign-in, and takes one d
   assert.match(listed, /看图要先设置审核账号/);
   assert.equal((await plain.send(`/reports/${REPORT}/images/1`)).status, 404);
   assert.equal((await plain.send(`/reports/${REPORT}/images/0`)).status, 404);
+});
+
+it("keeps a 客服 to their pages, lets them ask to read a chat, and lets a 主管 decide and set their limits", async () => {
+  const limits = { creditsPerAction: 500, creditsPerDay: 2000, chatAccessHours: 24, updatedAt: AT };
+  const support = { login: "support_amy", supervisor: false, creditsToday: 300, limits };
+  const request = (status: string, by = "support_amy") => ({ id: id(201), chatId: CHAT, ownerId: OWNER, requestedBy: by, reason: NASTY, status,
+    decidedBy: status === "PENDING" ? null : "admin_boss", decisionNote: status === "PENDING" ? null : "可以", decidedAt: status === "PENDING" ? null : AT,
+    expiresAt: status === "APPROVED" ? AT : null, createdAt: AT, members: [{ companionId: COMPANION, displayName: "Mochi" }] });
+  const amy = await start({ whoami: support, chat_access_list: { items: [] } });
+  const reports = await amy.send("/reports");
+  assert.equal(reports.status, 200);
+  assert.ok(!reports.body.includes('href="/models"') && !reports.body.includes('href="/costs"') && !reports.body.includes('href="/log"'), "no 主管 pages in the sidebar");
+  assert.match(reports.body, /href="\/access"/);
+  for (const path of ["/models", "/costs", "/stats", "/system", "/prompts", "/kit", "/log"]) {
+    const refused = await amy.send(path);
+    assert.deepEqual([refused.status, /只有主管能用/.test(refused.body)], [403, true], path);
+  }
+  amy.calls.length = 0;
+  assert.equal((await amy.send("/models/switch", { form: change({ target: "ALL:*", enabled: "off" }) })).status, 403);
+  assert.equal((await amy.send(`/access/${id(201)}/approve`, { form: change() })).status, 403);
+  assert.equal((await amy.send("/access/limits", { form: change({ perAction: "1", perDay: "1", hours: "1" }) })).status, 403);
+  assert.deepEqual(amy.calls.filter(c => c[0] !== "whoami"), [], "nothing reaches the database");
+  assert.equal((await amy.send("/models/credit", { form: change({ owner: OWNER, credits: "50", request: REPORT }) })).status, 303, "credits within limits stay open");
+  // A chat: ask first; then wait; then read.
+  const ask = await amy.send(`/chats/${CHAT}`);
+  assert.match(ask.body, new RegExp(`action="/chats/${CHAT}/request"`));
+  assert.ok(!ask.body.includes(`action="/chats/${CHAT}"><`), "no reading form before it is approved");
+  amy.calls.length = 0;
+  assert.equal((await amy.send(`/chats/${CHAT}/request`, { form: { reason: "核实骚扰举报", back: `/chats/${CHAT}`, confirm: "yes" } })).status, 303);
+  assert.deepEqual(amy.calls.at(-1), ["chat_access_request", CHAT, "核实骚扰举报"]);
+  assert.match((await (await start({ whoami: support, chat_access_list: { items: [request("PENDING")] } })).send(`/chats/${CHAT}`)).body, /正在等主管批准/);
+  const approved = await (await start({ whoami: support, chat_access_list: { items: [request("APPROVED")] } })).send(`/chats/${CHAT}`);
+  assert.match(approved.body, new RegExp(`主管已批准你查看这个会话[^]*action="/chats/${CHAT}"`));
+  const mine = await (await start({ whoami: support, chat_access_list: { items: [request("APPROVED")] } })).send("/access");
+  assert.match(mine.body, /我的私聊申请/); assert.match(mine.body, /去查看/); assert.match(mine.body, /你今天已经加减了 300 积分/);
+  assert.ok(!mine.body.includes("/approve") && !mine.body.includes("修改限制") && !mine.body.includes("<script>alert"));
+
+  // The 主管: decides, and sets the limits.
+  const boss = await start({ chat_access_list: { items: [request("PENDING")] } });
+  const queue = await boss.send("/access");
+  assert.match(queue.body, /私聊申请与客服权限/); assert.match(queue.body, /批准/); assert.match(queue.body, /修改限制/);
+  assert.match((await boss.send(`/chats/${CHAT}`)).body, new RegExp(`action="/chats/${CHAT}"`), "a 主管 reads without asking");
+  boss.calls.length = 0;
+  await boss.send(`/access/${id(201)}/approve`, { form: change({ back: "/access" }) });
+  await boss.send(`/access/${id(201)}/reject`, { form: change({ back: "/access" }) });
+  await boss.send("/access/limits", { form: change({ perAction: "100", perDay: "1000", hours: "12", back: "/access" }) });
+  assert.equal((await boss.send("/access/limits", { form: change({ perAction: "1", perDay: "1", hours: "0" }) })).status, 409);
+  assert.equal((await boss.send("/access/limits", { form: change({ perAction: "-1", perDay: "1", hours: "2" }) })).status, 409);
+  assert.deepEqual(boss.calls.filter(c => c[0] !== "whoami"), [["chat_access_decide", id(201), true, "because"], ["chat_access_decide", id(201), false, "because"],
+    ["support_limits_set", 100, 1000, 12, "because"]]);
 });
