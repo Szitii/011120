@@ -26,7 +26,7 @@ import { ledgerSheets } from "./ledger.ts";
 import { workbook } from "./xlsx.ts";
 import { withPending, feedbackPage, type FeedbackQueue, chatGatePage, chatPage, costSettingsPage, costsPage, costsYearPage, errorPage, statsPage, systemPage, type Activity, type SystemInfo, logPage, modelsPage, ownerPage, ownersPage, promptsPage, reportsPage, switchTargets, RESOLUTIONS, FEATURES,
   type CatalogEntry, type ChatList, type Costs, type ChatPage, type LogPage, type Models, type OwnerDetail, type OwnerList, type ReportQueue, type SavedPrompts,
-  type Feature, kitPage, type Kit, type ToolServerRow } from "./pages.ts";
+  type Feature, type CostChecks, kitPage, type Kit, type ToolServerRow } from "./pages.ts";
 import { checkUrl } from "../connections/guard.ts";
 import type { Reviewer } from "./reviewer.ts";
 
@@ -202,7 +202,7 @@ export function createAdminServer(options: AdminServerOptions): Server {
       // So does the Fly estimate, from the servers as they are now.
       const [cap, fly, saved] = month === thisMonth
         ? await Promise.all([db.call<Models>("models").then(m => m.cap), hosts(options.fly ?? null), savedKeys(db)]) : [null, null, null];
-      return costsPage(now(), costs, cap, done, fly, saved === null ? [] : vendorStatus(keys, saved));
+      return costsPage(now(), costs, cap, done, fly, saved === null ? [] : vendorStatus(keys, saved), await db.call<CostChecks>("cost_checks", month));
     }
     if (path === "/prompts") return promptsPage(zone, now(), await db.call<SavedPrompts>("prompts"), done);
     if (path === "/kit") {

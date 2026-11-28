@@ -633,14 +633,14 @@ it("shows one month of everything the platform paid for, and changes the fixed b
   const { send, calls } = await start({ costs });
   const page = await send("/costs");
   assert.equal(page.status, 200);
-  assert.deepEqual(calls, [["costs", "2026-11-01"], ["models"]], "this month (UTC) by default, with today's cap");
+  assert.deepEqual(calls, [["costs", "2026-11-01"], ["models"], ["cost_checks", "2026-11-01"]], "this month (UTC) by default, with today's cap");
   // A company's card of the running month carries what is left on its first key, as the API server last reported it.
   assert.ok(!page.body.includes("账户余额"));
   const withKeys = await start({ costs, model_keys: { box: null, keys: [{ name: "FIRST_KEY", tail: null, setAt: null, setBy: null, used: "ENV", unreadable: false,
     balance: { ok: true, enough: true, money: [{ currency: "USD", total: 12.5, granted: 0, toppedUp: 12.5 }] }, reportedAt: AT }] } }, undefined, undefined,
     { vendors: [{ key: "claude", keyEnv: "FIRST_KEY" }] });
   assert.match((await withKeys.send("/costs")).body, /账户余额:<b>\$12\.50<\/b>/);
-  assert.deepEqual(withKeys.calls, [["costs", "2026-11-01"], ["models"], ["model_keys"]]);
+  assert.deepEqual(withKeys.calls, [["costs", "2026-11-01"], ["models"], ["model_keys"], ["cost_checks", "2026-11-01"]]);
   assert.ok(!(await withKeys.send("/costs?month=2026-10")).body.includes("账户余额"), "not on a past month");
   assert.ok(!page.body.includes("http-equiv") && !page.body.includes("自动刷新"), "the page is read again when the browser reloads it");
   assert.ok(!page.body.includes(">刷新<") && !page.body.includes("每天明细"), "no second refresh button, no daily table (it is in the export)");
@@ -671,6 +671,21 @@ it("shows one month of everything the platform paid for, and changes the fixed b
   assert.ok(!page.body.includes("<script>alert"));
   assert.deepEqual([...page.body.matchAll(/method="post" action="([^"]+)"/g)].map(m => m[1]), ["/costs/cap", "/costs/cap"],
     "the costs page changes only the cap; bills and prices are on the settings page");
+  assert.ok(!page.body.includes("预警与对账"), "a database before migration 0094 sends no checks");
+  const checked = await (await start({ costs, cost_checks: { storage: { files: 120, bytes: 900 * 1024 * 1024 },
+    byOwner: [{ ownerId: OWNER, displayName: NASTY, modelCents: 300, modelCalls: 12, hearSeconds: 38, speakPoints: 120000, cents: 1500.4 }],
+    wallets: { checked: 3, mismatched: [{ ownerId: OWNER, freeCredits: 100, paidCredits: 0, ledgerFree: 90, ledgerPaid: 0 }] } } })).send("/costs");
+  assert.match(checked.body, /<div class="card bad"><div class="muted">语音合成\(本月\)<\/div><div class="mid">120%<\/div>/, "voice past its plan");
+  assert.match(checked.body, /超出部分按量计费约 \$2\.00/);
+  assert.match(checked.body, /<div class="card warn"><div class="muted">图片存储\(现在\)<\/div><div class="mid">900\.0 MB<\/div>/, "storage past 80 %");
+  assert.match(checked.body, /1 个不一致/);
+  assert.match(checked.body, /<td class="num">100 \/ 90<\/td>/);
+  assert.match(checked.body, /<td class="num">\$15\.00<\/td><\/tr>/);
+  assert.ok(!checked.body.includes("<script>alert"));
+  const calm = await (await start({ costs: { ...costs, totals: { ...costs.totals, speakPoints: 10 } }, cost_checks: { storage: { files: 0, bytes: 0 }, byOwner: [],
+    wallets: { checked: 3, mismatched: [] } } })).send("/costs");
+  assert.match(calm.body, /<div class="card "><div class="muted">积分对账\(现在\)<\/div>\s*<div class="mid">一致<\/div>/);
+  assert.ok(!calm.body.includes("花费最多的主人"));
   const settings = await send("/costs/settings");
   assert.deepEqual(calls.at(-1), ["costs", "2026-11-01"]);
   assert.match(settings.body, /<td>Fly 服务器<\/td><td>Fly\.io<\/td><td class="num">\$30\.00<\/td>/);
@@ -683,14 +698,14 @@ it("shows one month of everything the platform paid for, and changes the fixed b
   const quiet = await start({ costs: { ...costs, month: "2026-10", days: [], fixed: [], models: { ...fixtures.spend, byDay: [], byCompanion: [] },
     totals: { modelCents: 0, hearCents: 0, speakPoints: 10, speakOverCents: 0, fixedCents: 0 } } });
   const october = await quiet.send("/costs?month=2026-10&ok=1");
-  assert.deepEqual(quiet.calls, [["costs", "2026-10-01"]], "a past month: no cap, no reloading");
+  assert.deepEqual(quiet.calls, [["costs", "2026-10-01"], ["cost_checks", "2026-10-01"]], "a past month: no cap, no reloading");
   assert.ok(!october.body.includes("http-equiv") && !october.body.includes("自动刷新"));
   assert.match(october.body, /2026-10 还没有任何用量,也不算固定月费/, "a month before the App started costs nothing");
   assert.match(october.body, /操作已完成/);
   assert.match(october.body, /<span class="seg"><a class="btn" href="\/costs\?month=2026-11">2026-11 →<\/a><\/span>/, "nothing before the first month, nothing after this one");
   await quiet.send("/costs?month=2027-03");
   await quiet.send("/stats?month=2027-03");
-  assert.deepEqual(quiet.calls.slice(-3), [["costs", "2026-11-01"], ["models"], ["activity", "2026-11-01"]], "a month to come is read as this month");
+  assert.deepEqual(quiet.calls.slice(-4), [["costs", "2026-11-01"], ["models"], ["cost_checks", "2026-11-01"], ["activity", "2026-11-01"]], "a month to come is read as this month");
   assert.ok(!october.body.includes("估算"), "a past month has no estimate: the servers then are not known");
   assert.ok(!october.body.includes("card vendor\"><div class=\"vhead\"><span><i style=\"background:#2a78d6"), "no model company without calls");
   assert.match((await quiet.send("/costs/settings")).body, /还没有填/);
@@ -698,7 +713,7 @@ it("shows one month of everything the platform paid for, and changes the fixed b
   for (const month of ["2026-13", "nope", "2026-1"]) {
     const fallback = await start({ costs });
     await fallback.send(`/costs?month=${month}`);
-    assert.deepEqual(fallback.calls, [["costs", "2026-11-01"], ["models"]], month);
+    assert.deepEqual(fallback.calls, [["costs", "2026-11-01"], ["models"], ["cost_checks", "2026-11-01"]], month);
   }
 
   calls.length = 0;

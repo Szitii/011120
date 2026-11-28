@@ -475,6 +475,21 @@ try {
     "every Companion that is not deleted, by how it replies");
   assert.deepEqual(Object.keys(activity.agentKeys).sort(), ["companions", "used", "valid"]);
   assert.ok(!JSON.stringify(activity).includes("stats"), "counts only, never a text");
+  // The 花费 page's checks, read as an operator: storage, the Owners that cost most, wallets against their history.
+  // (The wallet suite sets A's credits by hand, so only B's wallet, untouched, is checked here.)
+  await pool.query("select companion_private.wallet_for($1)", [B.owner]);
+  const named = (c: { wallets: { mismatched: { ownerId: string; freeCredits: number; ledgerFree: number }[] } }) =>
+    c.wallets.mismatched.filter(w => w.ownerId === B.owner).map(w => w.freeCredits - w.ledgerFree);
+  const checks = async () => (await consolePool.query("select companion_admin.cost_checks($1::date) as c", [today])).rows[0].c;
+  const checked = await checks();
+  assert.ok(Number.isInteger(checked.storage.files) && Number.isInteger(checked.storage.bytes), "storage now");
+  assert.ok(checked.byOwner.length > 0 && checked.byOwner.every((o: { cents: number }, i: number, all: { cents: number }[]) => i === 0 || all[i - 1]!.cents >= o.cents),
+    "the Owners that cost most, most first");
+  assert.ok(checked.wallets.checked > 0);
+  assert.deepEqual(named(checked), [], "a wallet changed only through its history matches it");
+  await pool.query("update companion_private.wallets set free_credits = free_credits + 7 where owner_id = $1", [B.owner]);
+  assert.deepEqual(named(await checks()), [7], "a wallet that does not match its history is named");
+  await pool.query("update companion_private.wallets set free_credits = free_credits - 7 where owner_id = $1", [B.owner]);
   const system = (await consolePool.query("select companion_admin.system() as s")).rows[0].s;
   assert.ok(system.databaseBytes > 0 && system.maxConnections > 0 && system.connections > 0 && system.tables.length > 0, "the database's size and connections");
   const stats = await web("/stats");
