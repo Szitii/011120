@@ -76,7 +76,7 @@ import {
 import { SkinProvider, useSkin } from "./src/theme/SkinProvider";
 import { CHROME, RADIUS } from "./src/theme/layoutTokens";
 import { LiquidGlassSurface } from "./src/components/LiquidGlassSurface";
-import { PixelAvatar } from "./src/components/PixelAvatar";
+import { AvatarReadContext, PixelAvatar } from "./src/components/PixelAvatar";
 import { UnifiedProfileView } from "./src/components/UnifiedProfileView";
 import { PresetAvatarPicker } from "./src/components/PresetAvatarPicker";
 import { FloatingGlassTabs } from "./src/components/FloatingGlassTabs";
@@ -269,6 +269,13 @@ function WorldApp({ client, account, isMockMode }: {
   const viewerKey = `${viewer?.kind}:${identityId}`;
   const appActive = useAppIsActive();
   const authenticatedOwner = identityValue?.viewer.ownerId;
+  const avatarMedia = client.api.community;
+  const avatarStorage = avatarMedia?.uploadPostMedia && avatarMedia.deletePostMedia
+    ? { uploadPostMedia: avatarMedia.uploadPostMedia, deletePostMedia: avatarMedia.deletePostMedia } : undefined;
+  const readAvatar = avatarMedia?.readAvatar;
+  const avatarReader = useMemo(() => authenticatedOwner && appActive && readAvatar
+    ? { scope: JSON.stringify([authenticatedOwner, viewerKey, communityRevision]), read: readAvatar }
+    : null, [authenticatedOwner, appActive, readAvatar, viewerKey, communityRevision]);
   const [ownerProfile, setOwnerProfile] = useState<{ id: string; name?: string; avatar: string | null }>();
   const ownProfile = ownerProfile?.id === authenticatedOwner ? ownerProfile : undefined;
   const ownerNickname = ownProfile?.name;
@@ -393,7 +400,7 @@ function WorldApp({ client, account, isMockMode }: {
     setProfileResult(undefined);
   }
 
-  async function savePresetAvatar(companionId: string | null, avatar: string | null) {
+  async function saveAvatar(companionId: string | null, avatar: string | null) {
     const save = client.api.chat?.saveAvatar;
     if (!ownerId || !save) throw new Error("Avatar settings unavailable.");
     const confirmed = await save(companionId, avatar);
@@ -778,6 +785,7 @@ function WorldApp({ client, account, isMockMode }: {
   }
 
   return (
+    <AvatarReadContext.Provider value={avatarReader}>
     <SafeAreaView style={[styles.safe, { backgroundColor: skin.colors.canvas }]}>
       <StatusBar style={skin.isDark ? "light" : "dark"} />
       {(route.type === "root" || route.type === "bring-companion") && (
@@ -1080,8 +1088,9 @@ function WorldApp({ client, account, isMockMode }: {
             current={avatarCompanion ? avatarCompanion.avatar : ownerAvatar}
             name={avatarCompanion?.displayName ?? identityLabel(identityValue, ownerNickname)}
             role={avatarCompanion ? "companion" : "owner"}
+            storage={avatarStorage}
             onClose={() => setNav(current => current.stack.at(-1) === route ? popRoute(current) : current)}
-            onSave={value => savePresetAvatar(route.companionId ?? null, value)} />
+            onSave={value => saveAvatar(route.companionId ?? null, value)} />
         )
       )}
 
@@ -1216,6 +1225,7 @@ function WorldApp({ client, account, isMockMode }: {
         <LegalScreen doc={route.doc} />
       )}
     </SafeAreaView>
+    </AvatarReadContext.Provider>
   );
 }
 

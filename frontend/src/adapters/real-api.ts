@@ -19,6 +19,7 @@ import type {
   WorldCollection,
 } from "../contracts.ts";
 import { createCommunityClient, type CommunityClient } from "../community/client.ts";
+import { avatarImageType, avatarObjectPath, MAX_AVATAR_BYTES } from "../components/avatar-upload.ts";
 import { createChatClient, type AudioClip, type ChatClient } from "../chat/client.ts";
 
 import { createDiaryClient, type DiaryClient } from "../diary/client.ts";
@@ -82,6 +83,7 @@ export class RealApiAdapter implements ClientApi {
         this.uploadStorageObject(path, bytes, contentType),
       deletePostMedia: (path: string) => this.deleteStorageObject(path),
       postMediaSource: (path: string) => this.storageMediaSource(path),
+      readAvatar: (path: string, signal: AbortSignal) => this.readAvatar(path, signal),
     } : undefined;
     this.community = createCommunityClient((method, path, body, key, signal) => method === "GET"
       ? this.get(path, signal)
@@ -216,24 +218,41 @@ export class RealApiAdapter implements ClientApi {
     await this.storageRequest("DELETE", path);
   }
 
+  private async readAvatar(path: string, signal: AbortSignal): Promise<Blob> {
+    if (avatarObjectPath(`upload:${path.slice("avatar/".length)}`) !== path) throw new Error("Invalid avatar path.");
+    const response = await this.storageRequest("GET", path, { signal });
+    if (!avatarImageType(response.headers.get("content-type"))
+        || Number(response.headers.get("content-length")) > MAX_AVATAR_BYTES) {
+      throw new Error("Invalid avatar image.");
+    }
+    const image = await response.blob();
+    const session = "session" in this.config ? this.config.session : undefined;
+    if (signal.aborted || session?.signal.aborted || !image.size || image.size > MAX_AVATAR_BYTES) {
+      throw new Error("Avatar image unavailable.");
+    }
+    return image;
+  }
+
   private async storageRequest(
-    method: "POST" | "DELETE",
+    method: "GET" | "POST" | "DELETE",
     path: string,
-    init: { headers?: Record<string, string>; body?: ArrayBuffer } = {},
-  ): Promise<void> {
+    init: { headers?: Record<string, string>; body?: ArrayBuffer; signal?: AbortSignal } = {},
+  ): Promise<Response> {
     const { supabaseUrl, publishableKey } = this.config;
     if (!supabaseUrl || !publishableKey) throw new Error("Storage configuration unavailable.");
     const session = "session" in this.config ? this.config.session : undefined;
-    const signal = session?.signal;
+    const signal = init.signal ?? session?.signal;
     const ensureCurrent = () => {
-      if (signal?.aborted) throw new Error("Account session changed.");
+      if (signal?.aborted || session?.signal.aborted) throw new Error("Storage request cancelled.");
     };
-    const url = `${supabaseUrl.replace(/\/$/, "")}/storage/v1/object/media/${encodeStoragePath(path)}`;
+    const bucket = method === "GET" ? "authenticated/media" : "media";
+    const url = `${supabaseUrl.replace(/\/$/, "")}/storage/v1/object/${bucket}/${encodeStoragePath(path)}`;
     const send = async (token: string) => {
       ensureCurrent();
       const response = await fetch(url, {
         method,
         signal,
+        ...(method === "GET" ? { cache: "no-store", redirect: "error" } as const : {}),
         headers: {
           Authorization: `Bearer ${token}`,
           apikey: publishableKey,
@@ -250,12 +269,13 @@ export class RealApiAdapter implements ClientApi {
     if (session && result.response.status === 401) {
       token = await session.refreshToken(token);
       result = await send(token);
-      if (result.response.status === 401) session.rejectToken(token);
+      if (method !== "GET" && result.response.status === 401) session.rejectToken(token);
     }
     if (!result.response.ok) {
       const code = String(result.payload?.error ?? result.payload?.code ?? "STORAGE_ERROR");
       throw new ApiProblemError(result.response.status, code, "INTERNAL", "DO_NOT_RETRY", "storage");
     }
+    return result.response;
   }
 
   private getAccessToken(): Promise<string> {

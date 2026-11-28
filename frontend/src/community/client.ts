@@ -26,6 +26,7 @@ export interface CommunityMediaHandlers {
   uploadPostMedia(path: string, bytes: ArrayBuffer, contentType: string): Promise<void>;
   deletePostMedia(path: string): Promise<void>;
   postMediaSource(path: string): Promise<{ uri: string; headers: Record<string, string> } | undefined>;
+  readAvatar(path: string, signal: AbortSignal): Promise<Blob>;
 }
 
 export interface CommunityClient extends Omit<BaseCommunityClient, "publish"> {
@@ -38,6 +39,7 @@ export interface CommunityClient extends Omit<BaseCommunityClient, "publish"> {
   uploadPostMedia?(path: string, bytes: ArrayBuffer, contentType: string): Promise<void>;
   deletePostMedia?(path: string): Promise<void>;
   postMediaSource?(path: string): Promise<{ uri: string; headers: Record<string, string> } | undefined>;
+  readAvatar?: CommunityMediaHandlers["readAvatar"];
   following(viewer: ActorContext, cursor?: string): Promise<CommunityPage<CommunityFollow>>;
   followers(viewer: ActorContext, cursor?: string): Promise<CommunityPage<CommunityFollow>>;
   search(viewer: ActorContext, input: { query: string; category: CommunitySearchCategory; cursor?: string }, signal?: AbortSignal): Promise<CommunityPage<CommunitySearchItem>>;
