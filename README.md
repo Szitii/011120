@@ -15,8 +15,8 @@
 ## 文档
 
 - [docs/PRODUCT_DIRECTION.md](docs/PRODUCT_DIRECTION.md)：产品方向，长期要做成什么样。
-- [docs/MVP_PLAN.md](docs/MVP_PLAN.md)：计划，现在做什么、做到哪。
-- [docs/FRONTEND_HANDOFF.md](docs/FRONTEND_HANDOFF.md)：给前端的接口说明。
+- [docs/FRONTEND_HANDOFF.md](docs/FRONTEND_HANDOFF.md)：给前端的接口说明，已上线的功能都在这里。
+- [docs/FRONTEND_BACKEND_HANDOFF.md](docs/FRONTEND_BACKEND_HANDOFF.md)：还没做完的事。
 - [docs/README.md](docs/README.md)：全部文档的目录。
 
 英文的早期技术文档（在 `docs/design/`）记录工程底线；产品名称、界面结构和收费与产品方向不一致时，以产品方向为准，安全底线不得因此降低。
@@ -36,15 +36,11 @@
 
 根目录的 `package.json` 是后端的依赖和命令（`npm run check`、`npm run test:postgres` 等）；前端命令在 `frontend/` 下运行，或用 `npm run <命令> --prefix frontend`。
 
-## 已确认的工程基础
+## 现在的状态
 
-- TypeScript Foundation：外部角色卡导入解析与防火墙、`/v0` HTTP 边界、PostgreSQL 适配器、聊天回复与输出安全扫描。相遇（Encounter）已全部删除：发起部分 2026-11-23，其余（读取接口和数据库）2026-11-27。
-- PostgreSQL / Supabase：身份版本、Social Twin 投影、Memory Permission Gate、Owner 作用域、RLS、安全事务、计算预算与 Life Event Inbox。业务规则只在数据库函数里实现一份，TypeScript 不再保留内存版副本。
-- API：OpenAPI v0.7.1 相关 Stage 1 读写接口及开发 HTTP host。
-- 移动客户端：Expo / React Native，身份切换、家机导入激活、公共社区详情与 Life Inbox 等开发路径。
-- 安全测试、数据库契约测试与 CI 配置。
+2026-11-23 起部署在线上：Supabase 东京 + Fly.io 东京，见 [docs/manual/DEPLOY.md](docs/manual/DEPLOY.md)。已上线的功能见 [docs/FRONTEND_HANDOFF.md](docs/FRONTEND_HANDOFF.md) 第 0 节，还没做完的见 [docs/FRONTEND_BACKEND_HANDOFF.md](docs/FRONTEND_BACKEND_HANDOFF.md)。
 
-这些是开发基础，不是已上线的完整产品。现在做到哪见 [docs/MVP_PLAN.md](docs/MVP_PLAN.md)。
+业务规则只在数据库函数里实现一份，TypeScript 不保留副本。
 
 ## 本地开发
 

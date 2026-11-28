@@ -20,7 +20,7 @@ fly deploy --ha=false
 
 **家机这次记了什么**：每次提炼长期记忆在日志里留一行 `{"event":"chat_memory",...}`（没有记忆的内容）。`outcome` 是 `DONE` 或 `FAILED`；`kept` 是模型给出、并通过安全扫描的句数；`added` 是新增的条数，`replaced` 是替换掉旧记忆的条数。`kept` 比 `added + replaced` 多，说明有一句和已有的记忆一字不差，或者 200 条满了放不下。没到次数、主人关了自动记忆时不留这一行。
 
-**新迁移**：从 `202611270069` 起，每个迁移执行完会把自己的文件名写进 `companion_private.schema_migrations`，部署脚本靠这张表判断执行过没有；更早的迁移没有记录，按文件名顺序手动执行新增的文件。线上已执行到 `202611250057_auto_posts_agent_drafts.sql`（2026-11-25）；每次执行后更新这一行。
+**新迁移**：从 `202611270069` 起，每个迁移执行完会把自己的文件名写进 `companion_private.schema_migrations`，部署脚本靠这张表判断执行过没有；更早的迁移没有记录，线上都已经执行过。手动执行某一个文件：
 
 ```sh
 psql "$ADMIN_DB" -v ON_ERROR_STOP=1 -f backend/supabase/migrations/<新文件>.sql
@@ -30,7 +30,7 @@ psql "$ADMIN_DB" -v ON_ERROR_STOP=1 -f backend/supabase/migrations/<新文件>.s
 
 **加内测账号**：Supabase 后台 Authentication → Users → Add user → Create new user，填邮箱和密码，勾自动确认，密码私下给对方。App 用邮箱 + 密码登录，不发邮件，所以现在不需要域名和发信服务。
 
-**加模型密钥**：等全平台每日花费上限（`docs/ADMIN_PLAN.md` PR 3）合并后，`fly secrets set -a companion-social-api ANTHROPIC_API_KEY=...`（名字见 `CHAT_MODELS.md`）。没有密钥时聊天回复显示"即将开放"。
+**加模型密钥**：在管理后台"模型与额度"页设置和更换（见 `ADMIN_CONSOLE.md` 的"模型厂商的 Key"）。Fly 环境变量里的同名 Key 是兜底。没有密钥时聊天回复显示"即将开放"。
 
 **加语音密钥**：`fly secrets set -a companion-social-api MINIMAX_API_KEY=...`（MiniMax 国际版 platform.minimax.io 的 key）。没有它时 `GET /v0/voices` 返回 `available: false`，家机只打字。主人发语音要用 MiniMax 的语音转文字，它不在 Starter 包月里，要在 MiniMax 充按量付费的余额。语音的每日条数和保存天数在 `companion_private.chat_quota`（`daily_voice`、`daily_owner_voice`、`voice_keep_days`）。
 
@@ -47,11 +47,6 @@ psql "$ADMIN_DB" -v ON_ERROR_STOP=1 -f backend/supabase/migrations/<新文件>.s
 3. 建 `companion_api_login`（见上），`grant companion_api to companion_api_login`。
 4. `fly apps create companion-social-api`，`fly secrets import`（从标准输入读，密码不出现在命令里），`fly deploy --ha=false`。
 5. 检查：`/healthz` 返回 `{"ok":true,"mode":"supabase-auth"}`；不带登录调用接口返回 401。
-
-## 上线后还要做
-
-1. 每位管理员一个数据库登录：`create role <名字> login password '<长密码>' in role companion_admin;`。
-2. 第一个用户登录后，在线上库跑 `select companion_admin.owners();`，确认能读到邮箱（目前只在没有用户时跑过）。
 
 ## 说明
 
