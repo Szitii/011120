@@ -28,6 +28,7 @@ export function ConnectionSettings({
   companionId,
   companions = [],
   mode,
+  initiallyExpanded = false,
   onModeChange,
   enabled,
   featureLoadNotice,
@@ -39,6 +40,7 @@ export function ConnectionSettings({
   companionId: string;
   companions?: OwnerCompanionSummary[];
   mode?: "key" | "external";
+  initiallyExpanded?: boolean;
   onModeChange: (next?: "key" | "external") => void;
   enabled: boolean;
   featureLoadNotice?: string;
@@ -48,7 +50,7 @@ export function ConnectionSettings({
 }) {
   const { ui } = useSkin();
   const s = useThemedStyles(createStyles);
-  const [expanded, setExpanded] = useState(Boolean(mode));
+  const [expanded, setExpanded] = useState(initiallyExpanded || Boolean(mode));
   const [copyOpen, setCopyOpen] = useState(false);
   const [copyTargetId, setCopyTargetId] = useState<string>();
   const [copyConsent, setCopyConsent] = useState(false);

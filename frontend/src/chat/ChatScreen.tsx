@@ -22,6 +22,7 @@ import { LinearGradient } from "expo-linear-gradient";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import type { Chat, ChatMessage, ChatSendResult, ChatVoiceInput, Wallet } from "../../../contracts/chat";
 import { chatReminderLabel } from "./reminders";
+import { connectionFailureMessage } from "./connection-failure";
 import { formatChatAction } from "./actions";
 import { chatTimeDivider } from "./message-time";
 import { compareChatMessages, firstUnreadMessageId, incomingChatMessages, visibleUnreadMessageId } from "./unread";
@@ -136,7 +137,7 @@ export function ChatScreen({
   retryFeatures?: () => void;
   onAvailabilityChanged: () => void;
   onRead?: () => void;
-  onOpenSettings: (chatId: string, companionId?: string) => void;
+  onOpenSettings: (chatId: string, companionId?: string, focusConnection?: boolean) => void;
   onOpenProfile: (companionId: string | null, chatId?: string) => void;
 }) {
   const { ui } = useSkin();
@@ -918,6 +919,8 @@ export function ChatScreen({
             const reminderLabel = !isMine && chat?.direct ? chatReminderLabel(item) : undefined;
             const sender = chat?.members.find(member => member.companionId === item.companionId);
             const senderName = isMine ? ownerName : sender?.displayName ?? title;
+            const connectionProblem = connectionFailureMessage(item);
+            const failedCompanionId = connectionProblem ? item.companionId : null;
 
             const voiceStatus = playback?.id === item.id ? playback.status : undefined;
             const audioLength = item.audio ? Math.max(1, Math.ceil(item.audio.durationMs / 1000)) : 0;
@@ -970,15 +973,24 @@ export function ChatScreen({
                     {item.status === "BLOCKED" ? (
                       <Text style={styles.failedText}>这条回复没有通过安全检查</Text>
                     ) : item.status === "FAILED" ? (
-                      <View style={styles.failedWrap}>
+                      <View style={connectionProblem ? styles.connectionFailureWrap : styles.failedWrap}>
                         <Text style={styles.failedText}>
                           {item.failure === "QUOTA"
                             ? quotaMessage(quotaId === item.id && quotaWallet?.messageId === item.id ? quotaWallet.wallet : undefined)
-                            : replyFailureMessages[item.failure ?? "ERROR"]}
+                            : connectionProblem ?? replyFailureMessages[item.failure ?? "ERROR"]}
                         </Text>
                         {item.failure === "ERROR" && item.retryable && !groupReadOnly && (
                           <Pressable onPress={() => void handleRetry(item.id)} style={styles.retryBtn}>
                             <Text style={styles.retryText}>重试</Text>
+                          </Pressable>
+                        )}
+                        {failedCompanionId && chat && client.saveConnection && (
+                          <Pressable
+                            accessibilityRole="button"
+                            onPress={() => onOpenSettings(chat.id, failedCompanionId, true)}
+                            style={styles.retryBtn}
+                          >
+                            <Text style={styles.retryText}>前往接入方式</Text>
                           </Pressable>
                         )}
                       </View>
@@ -1485,6 +1497,7 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   },
   msgText: { fontSize: 14.5, lineHeight: 21, color: ui.ink },
   failedWrap: { flexDirection: "row", alignItems: "center", gap: 8 },
+  connectionFailureWrap: { alignItems: "flex-start", gap: 8 },
   failedText: { fontSize: 13, color: ui.danger },
   retryBtn: {
     paddingHorizontal: 10,

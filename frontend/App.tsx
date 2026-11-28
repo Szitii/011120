@@ -1017,7 +1017,7 @@ function WorldApp({ client, account, isMockMode }: {
       {route.type === "chat-settings" && canUseChat && client.api.chat && (
         <ChatSettingsScreen key={JSON.stringify([viewerKey, route.companionId, route.chatId])} client={client.api.chat} companionId={route.companionId} companions={availableCompanions} chatId={route.chatId} ownerId={ownerId} connectionKind={route.connectionKind} connectionsEnabled={connectionsEnabled} groupSendEnabled={groupSendEnabled}
           companionReachEnabled={features?.companionReach === true}
-          focusPersona={route.focusPersona} featureLoadNotice={featureLoadNotice} retryFeatures={retryFeatures}
+          focusPersona={route.focusPersona} focusConnection={route.focusConnection} featureLoadNotice={featureLoadNotice} retryFeatures={retryFeatures}
           onAvailabilityChanged={refreshFeatures} onBack={goBack}
           onConversationDeleted={route.chatId ? () => {
             refreshBadges();
@@ -1045,7 +1045,7 @@ function WorldApp({ client, account, isMockMode }: {
           autoFocus={route.autoFocus === true}
           backLabel={route.fromTab === "messages" ? "返回消息" : route.fromTab === "my" ? "返回" : "返回小家"}
           onSaveQuote={ownerId && route.companionId ? quote => addAlbumQuote({ ownerId, companionId: route.companionId! }, quote) : undefined}
-          onOpenSettings={(chatId, companionId) => setNav(current => pushRoute(current, { type: "chat-settings", chatId, companionId }))}
+          onOpenSettings={(chatId, companionId, focusConnection) => setNav(current => pushRoute(current, { type: "chat-settings", chatId, companionId, focusConnection }))}
           onOpenProfile={(companionId, chatId) => {
             if (companionId) openProfile(companionId, chatId);
             else if (client.api.community) openCommunity({ type: "profile" });
