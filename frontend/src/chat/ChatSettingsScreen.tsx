@@ -42,6 +42,7 @@ export function ChatSettingsScreen({
   ownerId,
   onDeleteCompanion,
   onConversationDeleted,
+  onOpenSkillHall,
   focusPersona = false,
   focusConnection,
 }: {
@@ -60,6 +61,7 @@ export function ChatSettingsScreen({
   onBack?: () => void;
   onDeleteCompanion?: () => Promise<void>;
   onConversationDeleted?: () => void;
+  onOpenSkillHall?: (skillId?: string) => void;
   focusPersona?: boolean;
   focusConnection?: boolean;
 }) {
@@ -298,7 +300,7 @@ export function ChatSettingsScreen({
             {client.listMemories && <MemorySettings client={client} companionId={companionId} />}
             <ReminderSettings key={companionId} client={client} companionId={companionId} />
             <ChatKnowledgeSettings client={client} companionId={companionId} kind="world" />
-            <ChatKnowledgeSettings client={client} companionId={companionId} kind="skills" />
+            <ChatKnowledgeSettings client={client} companionId={companionId} kind="skills" onOpenSkillHall={onOpenSkillHall} />
 
             {!form ? (
               busy ? (

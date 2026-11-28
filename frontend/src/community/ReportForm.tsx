@@ -11,6 +11,23 @@ const reasons: { value: ReportReason; label: string }[] = [
   { value: "OTHER", label: "其他" },
 ];
 
+export function ReportFields({ reason, details, busy, onReason, onDetails }: {
+  reason: ReportReason;
+  details: string;
+  busy: boolean;
+  onReason: (reason: ReportReason) => void;
+  onDetails: (details: string) => void;
+}) {
+  const s = useCommunityStyles();
+  return <>
+    <Text style={s.body}>举报原因</Text>
+    <View style={s.row}>{reasons.map(item => <Button key={item.value} label={item.label} selected={reason === item.value}
+      disabled={busy} onPress={() => onReason(item.value)} />)}</View>
+    <TextInput accessibilityLabel="举报说明" multiline editable={!busy} maxLength={1000} style={s.input}
+      placeholder="可补充说明，请避免填写私人记忆或账号密码。" value={details} onChangeText={onDetails} />
+  </>;
+}
+
 export function ReportForm({ client, viewer, target, onClose }: {
   client: CommunityClient; viewer: ActorContext; target: ReportTarget; onClose: () => void;
 }) {
@@ -48,12 +65,9 @@ export function ReportForm({ client, viewer, target, onClose }: {
       <Text selectable style={s.meta}>回执编号 {receipt.id}</Text>
       <Button glass label="返回社区" onPress={onClose} />
     </> : <>
-      <Text style={s.body}>举报原因</Text>
-      <View style={s.row}>{reasons.map(item => <Button key={item.value} label={item.label} selected={reason === item.value}
-        disabled={busy} onPress={() => { setReason(item.value); retryKey.current = communityRequestKey(); }} />)}</View>
-      <TextInput accessibilityLabel="举报说明" multiline editable={!busy} maxLength={1000} style={s.input}
-        placeholder="可补充说明，请避免填写私人记忆或账号密码。" value={details}
-        onChangeText={value => { setDetails(value); retryKey.current = communityRequestKey(); }} />
+      <ReportFields reason={reason} details={details} busy={busy}
+        onReason={value => { setReason(value); retryKey.current = communityRequestKey(); }}
+        onDetails={value => { setDetails(value); retryKey.current = communityRequestKey(); }} />
       <Text style={s.meta}>举报由后台接收，处理结果暂不在应用内显示。</Text>
       {error !== "" && <Text accessibilityRole="alert" style={s.error}>{error} 请重试。</Text>}
       <View style={s.row}>

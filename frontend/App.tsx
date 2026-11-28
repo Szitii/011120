@@ -38,6 +38,8 @@ import { CreateGroupScreen } from "./src/messages/CreateGroupScreen";
 import { ComposePostScreen } from "./src/community/ComposePostScreen";
 import { CommunityScreen, type ManagedProfileActions } from "./src/community/CommunityScreen";
 import { CommunitySearchScreen } from "./src/community/CommunitySearchScreen";
+import { SkillHallScreen } from "./src/community/SkillHallScreen";
+import { supportsSkillHall } from "./src/community/skill-hall";
 import { AgentDraftsScreen } from "./src/community/AgentDraftsScreen";
 import { AgentSettingsScreen } from "./src/community/AgentSettingsScreen";
 import { CommunityFollowList, type FollowDirection } from "./src/community/CommunityFollowList";
@@ -267,6 +269,8 @@ function WorldApp({ client, account, isMockMode }: {
   const worldVisible = route.type === "root" && route.tab === "world";
   const communitySearchVisible = route.type === "community-search";
   const communitySearchInStack = nav.stack.some(item => item.type === "community-search");
+  const skillHallRoute = nav.stack.filter(item => item.type === "skill-hall").at(-1);
+  const skillHallClient = ownerId && supportsSkillHall(client.api.chat) ? client.api.chat : undefined;
   const homeScope = ownerId && homeCompanion ? { ownerId, companionId: homeCompanion.companionId } : undefined;
   const diaryClient = viewer?.kind === "OWNER" && !identitySwitchPending ? client.api.diary : undefined;
   const profileTarget = route.type === "community-target" && route.target.type === "profile" ? route.target : undefined;
@@ -867,6 +871,8 @@ function WorldApp({ client, account, isMockMode }: {
             onPublish={() => openFromTab("world", { type: "compose-post" })}
             onSearch={authenticatedOwner && !isMockMode
               ? () => openFromTab("world", { type: "community-search" }) : undefined}
+            onOpenSkillHall={skillHallClient
+              ? () => openFromTab("world", { type: "skill-hall", companionId: homeCompanion?.companionId }) : undefined}
             onNavigate={openCommunity} onFollowList={openFollows} onBack={goBack}
             revision={communityRevision} onChanged={invalidateCommunity}
             initialScrollY={nav.scrollByIdentityAndTab[scrollKey(identityId, "world")] ?? 0}
@@ -970,6 +976,18 @@ function WorldApp({ client, account, isMockMode }: {
         </View>
       )}
 
+      {skillHallRoute && skillHallClient && (
+        <View pointerEvents={route === skillHallRoute ? "auto" : "none"} aria-hidden={route !== skillHallRoute}
+          accessibilityElementsHidden={route !== skillHallRoute}
+          importantForAccessibility={route === skillHallRoute ? "auto" : "no-hide-descendants"}
+          style={route === skillHallRoute ? styles.rootContent : styles.inactiveRoot}>
+          <SkillHallScreen key={JSON.stringify([viewerKey, skillHallRoute.companionId, skillHallRoute.skillId])}
+            client={skillHallClient} visible={route === skillHallRoute} companions={availableCompanions}
+            initialCompanionId={skillHallRoute.companionId} initialSkillId={skillHallRoute.skillId}
+            communityRevision={communityRevision} onOpenAuthor={id => openCommunity({ type: "profile", id })} />
+        </View>
+      )}
+
       {route.type === "community-target" && viewer && (client.api.community || profileTarget?.companionId) && (
         <CommunityScreen key={JSON.stringify([viewerKey, route.target])} client={client.api.community}
           viewer={viewer} initialTarget={route.target} onNavigate={openCommunity} onFollowList={openFollows}
@@ -1019,6 +1037,8 @@ function WorldApp({ client, account, isMockMode }: {
           companionReachEnabled={features?.companionReach === true}
           focusPersona={route.focusPersona} focusConnection={route.focusConnection} featureLoadNotice={featureLoadNotice} retryFeatures={retryFeatures}
           onAvailabilityChanged={refreshFeatures} onBack={goBack}
+          onOpenSkillHall={skillHallClient && route.companionId ? skillId =>
+            setNav(current => pushRoute(current, { type: "skill-hall", companionId: route.companionId, skillId })) : undefined}
           onConversationDeleted={route.chatId ? () => {
             refreshBadges();
             setNav(current => {

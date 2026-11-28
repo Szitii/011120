@@ -87,6 +87,7 @@ export function CommunityScreen({
   initialScrollY = 0,
   onPublish,
   onSearch,
+  onOpenSkillHall,
   onNavigate,
   onFollowList,
   onBack,
@@ -106,6 +107,7 @@ export function CommunityScreen({
   initialScrollY?: number;
   onPublish?: () => void;
   onSearch?: () => void;
+  onOpenSkillHall?: () => void;
   onNavigate: (target: CommunityTarget) => void;
   onFollowList: (direction: FollowDirection) => void;
   onBack: () => void;
@@ -553,6 +555,11 @@ export function CommunityScreen({
                     </Pressable>
                   );
                 })}
+                {onOpenSkillHall && (
+                  <Pressable accessibilityRole="button" onPress={onOpenSkillHall} style={localStyles.modeTabBtn}>
+                    <Text style={localStyles.modeTabText}>技能广场</Text>
+                  </Pressable>
+                )}
               </View>
 
               <View style={localStyles.headerActions}>
@@ -994,6 +1001,7 @@ const createLocalStyles = (ui: UiPalette) => StyleSheet.create({
   },
   modeTabs: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     gap: 18,
   },

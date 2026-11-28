@@ -13,6 +13,7 @@ import type {
   FeedbackInput,
   PersonaWithExamplesInput,
   CompanionSkills, OwnSkill, OwnSkillInput, WorldEntry, WorldEntryInput, WorldEntryList,
+  SharedSkillPage, SharedSkillInput, SharedSkillSubmission, SharedSkillMine, SharedSkillReportInput,
   PlatformFeatures,
   ReminderList,
   VoiceList,
@@ -80,6 +81,11 @@ export interface ChatClient {
   deleteWorldEntry?(id: string, entryId: string): Promise<{ deleted: true }>;
   listSkills?(id: string): Promise<CompanionSkills>;
   toggleOfficialSkill?(id: string, skillId: string, enabled: boolean): Promise<CompanionSkills>;
+  listSharedSkills?(options?: { companionId?: string; q?: string; cursor?: string }): Promise<SharedSkillPage>;
+  listOwnSubmissions?(): Promise<SharedSkillMine>;
+  submitSharedSkill?(input: SharedSkillInput): Promise<SharedSkillSubmission>;
+  withdrawSharedSkill?(id: string): Promise<{ deleted: true }>;
+  reportSharedSkill?(id: string, input: SharedSkillReportInput): Promise<{ reported: true }>;
   saveOwnSkill?(id: string, input: OwnSkillInput, skillId?: string): Promise<OwnSkill>;
   deleteOwnSkill?(id: string, skillId: string): Promise<{ deleted: true }>;
   listChats(): Promise<{ items: Chat[] }>;
@@ -165,6 +171,18 @@ export function createChatClient(send: SendFn, getAudio?: (path: string) => Prom
     deleteWorldEntry: (id, entryId) => send("DELETE", `${companion(id)}/world-entries/${encodeURIComponent(entryId)}`),
     listSkills: id => send("GET", `${companion(id)}/skills`),
     toggleOfficialSkill: (id, skillId, enabled) => send("PUT", `${companion(id)}/skills/${encodeURIComponent(skillId)}`, { enabled }),
+    listSharedSkills: ({ companionId, q, cursor } = {}) => {
+      const query = new URLSearchParams();
+      if (companionId) query.set("companionId", companionId);
+      if (q?.trim()) query.set("q", q.trim());
+      if (cursor) query.set("cursor", cursor);
+      const params = query.toString();
+      return send("GET", `/v0/shared-skills${params ? `?${params}` : ""}`);
+    },
+    listOwnSubmissions: () => send("GET", "/v0/shared-skills/mine"),
+    submitSharedSkill: input => send("POST", "/v0/shared-skills", input),
+    withdrawSharedSkill: id => send("DELETE", `/v0/shared-skills/${encodeURIComponent(id)}`),
+    reportSharedSkill: (id, input) => send("POST", `/v0/shared-skills/${encodeURIComponent(id)}/report`, input),
     saveOwnSkill: (id, input, skillId) => skillId
       ? send("PUT", `${companion(id)}/own-skills/${encodeURIComponent(skillId)}`, input)
       : send("POST", `${companion(id)}/own-skills`, input),

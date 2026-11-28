@@ -22,10 +22,11 @@ function ownSkill(skill: OwnSkill): Entry {
 const splitKeys = (text: string) => [...new Set(text.split(/\r?\n/).map(key => key.trim()).filter(Boolean))];
 const length = (text: string) => Array.from(text).length;
 
-export function ChatKnowledgeSettings({ client, companionId, kind }: {
+export function ChatKnowledgeSettings({ client, companionId, kind, onOpenSkillHall }: {
   client: ChatClient;
   companionId: string;
   kind: "world" | "skills";
+  onOpenSkillHall?: (skillId?: string) => void;
 }) {
   const styles = useThemedStyles(createStyles);
   const { ui } = useSkin();
@@ -101,7 +102,8 @@ export function ChatKnowledgeSettings({ client, companionId, kind }: {
   const validDraft = !!(draft && validLabel && draft.body.trim() && length(draft.body.trim()) <= bodyLimit);
   const maxItems = world ? 100 : 10;
   const enabled = (catalog?.entries.filter(entry => entry.enabled).length ?? 0)
-    + (catalog?.skills?.official.filter(skill => skill.enabled).length ?? 0);
+    + (catalog?.skills?.official.filter(skill => skill.enabled).length ?? 0)
+    + (catalog?.skills?.shared?.length ?? 0);
 
   function save() {
     if (!draft || !validDraft) return;
@@ -134,6 +136,7 @@ export function ChatKnowledgeSettings({ client, companionId, kind }: {
         <Text style={styles.meta}>{expanded ? "收起" : "管理"}</Text>
       </Pressable>
       {expanded && <>
+        {!world && onOpenSkillHall && <CommunityButton label="技能广场" disabled={busy} onPress={() => onOpenSkillHall()} />}
         {notice !== "" && <Text accessibilityRole="alert" style={styles.error}>{notice}</Text>}
         {busy && <Text accessibilityLiveRegion="polite" style={styles.meta}>正在处理…</Text>}
         {!busy && (!catalog || notice) && <CommunityButton label="重新读取" onPress={() => void load()} />}
@@ -149,6 +152,14 @@ export function ChatKnowledgeSettings({ client, companionId, kind }: {
               {!!skill.summary && <Text style={styles.meta}>{skill.summary}</Text>}
             </View>
           ))}
+          {!!catalog.skills.shared?.length && <Text style={styles.title}>已开启的广场技能</Text>}
+          {catalog.skills.shared?.map(skill => (
+            <View key={skill.id} style={[styles.entry, styles.heading]}>
+              <Text style={styles.title}>{skill.title}</Text>
+              <CommunityButton label="关闭" disabled={busy}
+                onPress={() => void run(async () => applySkills(await client.toggleOfficialSkill!(companionId, skill.id, false)))} />
+            </View>
+          ))}
           <Text style={styles.title}>我写的技能</Text>
         </>}
         {catalog?.entries.map(entry => (
@@ -157,6 +168,8 @@ export function ChatKnowledgeSettings({ client, companionId, kind }: {
             <Text style={styles.meta} numberOfLines={3}>{entry.body}</Text>
             <Text style={styles.meta}>{entry.enabled ? "已开启" : "已关闭"}</Text>
             <View style={styles.actions}>
+              {!world && onOpenSkillHall && <CommunityButton label="投稿到广场" disabled={busy}
+                onPress={() => onOpenSkillHall(entry.id)} />}
               <CommunityButton label="编辑" disabled={busy} onPress={() => {
                 setConfirmation(undefined); setRefusal(undefined); setDraft(entry);
               }} />
