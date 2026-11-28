@@ -14,6 +14,7 @@ import { ChatKnowledgeSettings } from "./ChatKnowledgeSettings";
 import { ReplyRulesSettings, replyRuleError } from "./ReplyRulesSettings";
 import { ConnectionSettings } from "./ConnectionSettings";
 import { MemorySettings } from "./MemorySettings";
+import { ReminderSettings } from "./ReminderSettings";
 import { PersonaSettings } from "./PersonaSettings";
 import { VoicePicker } from "./VoicePicker";
 import { BUBBLE_SKINS, CHAT_BACKGROUNDS, loadChatTheme, saveChatTheme, type ChatThemePreference } from "../theme/chatThemes";
@@ -286,6 +287,7 @@ export function ChatSettingsScreen({
           <>
             {!focusPersona && personaEditor}
             {client.listMemories && <MemorySettings client={client} companionId={companionId} />}
+            <ReminderSettings key={companionId} client={client} companionId={companionId} />
             <ChatKnowledgeSettings client={client} companionId={companionId} kind="world" />
             <ChatKnowledgeSettings client={client} companionId={companionId} kind="skills" />
 
