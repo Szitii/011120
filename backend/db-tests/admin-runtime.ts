@@ -12,6 +12,9 @@ import { PgAdminDb } from "../src/admin/db.ts";
 import { createAdminServer } from "../src/admin/server.ts";
 import { createPgPool, PgOwnerExecutor } from "../src/persistence/postgres/index.ts";
 import { PostgresChatAdapter } from "../src/chat/postgres.ts";
+import { KeyBox, sealModelKey } from "../src/chat/key-box.ts";
+import { ModelKeys, postgresModelKeys } from "../src/chat/model-keys.ts";
+import { ChatCatalog } from "../src/chat/models.ts";
 
 const connectionString = process.env.DATABASE_URL;
 if (!connectionString || process.env.COMPANION_SOCIAL_DEV_DATABASE !== "1") throw Error("Disposable seeded development database required.");
@@ -376,7 +379,8 @@ try {
 
   // ---- the console itself, connected as an operator, against the real database ----
   consoleServer = createAdminServer({ tailnet: { hostname: "companion-admin", operators: new Map([["op@x.test", new PgAdminDb(consolePool)]]) }, timeZone: "UTC",
-    catalog: [{ name: "Spend fixture", provider: "admin-test-provider", model: "m-spend" }] });
+    catalog: [{ name: "Spend fixture", provider: "admin-test-provider", model: "m-spend" }],
+    vendors: [{ key: "admin-test-provider", keyEnv: "ADMIN_TEST_KEY" }, { key: "admin-test-provider", keyEnv: "ADMIN_TEST_BACKUP_KEY", backup: true }] });
   const port = await new Promise<number>(resolve => consoleServer!.listen(0, "127.0.0.1", () => resolve((consoleServer!.address() as AddressInfo).port)));
   // As Tailscale hands it on: the tailnet name and the login (fetch would not send this Host).
   const web = (path: string, form?: Record<string, string>, login = "op@x.test") =>
@@ -773,6 +777,99 @@ try {
   passed("an Owner sends feedback and follow-ups, an operator answers and closes in the console (logged), the Owner sees the answer and its badge");
   }
 
+  {
+  // ---- 模型 Key: an operator sets a platform key in the console; only the API server can open it ----
+  const box = new KeyBox(Buffer.alloc(32, 9));
+  const catalog = new ChatCatalog({ defaultModel: "m-spend", decisionModel: null,
+    providers: { "admin-test-provider": { kind: "openai-compatible", baseUrl: "https://llm.example/v1", apiKeyEnv: "ADMIN_TEST_KEY", backupApiKeyEnv: "ADMIN_TEST_BACKUP_KEY" } },
+    models: [{ id: "m-spend", name: "Spend fixture", provider: "admin-test-provider", model: "m-spend", tier: "ECONOMY", inputPerMTok: 1, outputPerMTok: 1, enabled: true }] },
+    { ADMIN_TEST_BACKUP_KEY: "env-spare-key" });
+  const faults: string[] = [];
+  // The API server's side, as it runs on the real host: the server's own executor, no Owner.
+  const apiServer = new ModelKeys(catalog, box, postgresModelKeys(new PgOwnerExecutor(pool, null)), { log: message => faults.push(message) });
+  const keys = async () => await admin(one, "model_keys") as { box: string | null; keys: Json[] };
+  const key = "sk-admin-test-0123456789";
+  // Until the API server has run once, there is nothing to seal with.
+  assert.deepEqual(await keys(), { box: null, keys: [] });
+  assert.ok((await web("/models")).body.includes("现在还不能在这里设置 Key"));
+  assert.equal((await web("/models/key", why("Too early", { name: "ADMIN_TEST_KEY", key }))).status, 409);
+  await apiServer.refresh();
+  assert.deepEqual(faults, []);
+  const told = await keys();
+  assert.equal(told.box, box.publicKey, "the API server made its public half known");
+  assert.deepEqual(told.keys.map(k => [k.name, k.used, k.tail, k.unreadable, k.balance]),
+    [["ADMIN_TEST_BACKUP_KEY", "ENV", null, false, null], ["ADMIN_TEST_KEY", "NONE", null, false, null]], "and said which keys it has, from its environment");
+  // An operator sets the first key: what reaches the database is sealed, with the last 4 characters and who set it.
+  assert.equal((await web("/models/key", why("First key", { name: "ADMIN_TEST_KEY", key: ` ${key}\n` }))).status, 303);
+  const row = async (name: string) => (await pool.query("select sealed, tail, set_by, used from companion_private.model_keys where name = $1", [name])).rows[0]!;
+  const sealed = (await row("ADMIN_TEST_KEY")).sealed as string;
+  assert.deepEqual([(await row("ADMIN_TEST_KEY")).tail, (await row("ADMIN_TEST_KEY")).set_by], ["6789", "admin_test_one"]);
+  assert.ok(!sealed.includes("sk-admin-test") && box.open(sealed, "ADMIN_TEST_KEY") === key);
+  assert.ok(!JSON.stringify(await keys()).includes(sealed.slice(0, 40)), "the console reads back neither the key nor its sealed text");
+  assert.match((await web("/models")).body, /后台设置了一把:尾号 <code>6789<\/code>[^]*?半分钟内生效/);
+  assert.deepEqual(catalog.apiKeys(catalog.models[0]!), ["env-spare-key"], "not in use before the API server reads it");
+  await apiServer.refresh();
+  assert.deepEqual(catalog.apiKeys(catalog.models[0]!), [key, "env-spare-key"], "in use from the API server's next pass on, before the environment's backup");
+  assert.equal((await row("ADMIN_TEST_KEY")).used, "STORED");
+  assert.match((await web("/models")).body, /<span class="tag good">在用<\/span> 后台设置的,尾号 <code>6789<\/code>/);
+  // The other operator sets a backup that goes before the environment's; then replaces the first key.
+  await admin(two, "model_key_set", "ADMIN_TEST_BACKUP_KEY", sealModelKey(box.publicKey, "ADMIN_TEST_BACKUP_KEY", "console-spare-key-1234"), "1234", "A backup from another account");
+  await admin(two, "model_key_set", "ADMIN_TEST_KEY", sealModelKey(box.publicKey, "ADMIN_TEST_KEY", "sk-admin-test-replaced-4321"), "4321", "Rotated");
+  await apiServer.refresh();
+  assert.deepEqual(catalog.apiKeys(catalog.models[0]!), ["sk-admin-test-replaced-4321", "console-spare-key-1234"]);
+  // A key the API server cannot open (sealed for another server key, or for another name) is not used, and the console is told.
+  await admin(one, "model_key_set", "ADMIN_TEST_KEY", sealModelKey(new KeyBox(Buffer.alloc(32, 3)).publicKey, "ADMIN_TEST_KEY", "sk-for-another-server-0000"), "0000", "Sealed for another server");
+  await admin(one, "model_key_set", "ADMIN_TEST_BACKUP_KEY", (await row("ADMIN_TEST_KEY")).sealed, "0000", "Copied from the other row");
+  await apiServer.refresh();
+  assert.deepEqual(catalog.apiKeys(catalog.models[0]!), ["env-spare-key"]);
+  assert.deepEqual((await keys()).keys.map(k => [k.name, k.used, k.unreadable]), [["ADMIN_TEST_BACKUP_KEY", "ENV", true], ["ADMIN_TEST_KEY", "NONE", true]]);
+  assert.ok((await web("/models")).body.includes("API 服务器打不开"));
+  // Clearing brings the environment's key back; there is nothing to clear twice.
+  assert.equal((await web("/models/key/delete", why("Not needed", { name: "ADMIN_TEST_KEY" }))).status, 303);
+  assert.equal((await web("/models/key/delete", why("Not needed", { name: "ADMIN_TEST_KEY" }))).status, 409);
+  await admin(two, "model_key_clear", "ADMIN_TEST_BACKUP_KEY", "Not needed either");
+  await apiServer.refresh();
+  assert.deepEqual((await keys()).keys.map(k => [k.name, k.used, k.tail, k.unreadable]), [["ADMIN_TEST_BACKUP_KEY", "ENV", null, false], ["ADMIN_TEST_KEY", "NONE", null, false]]);
+  assert.deepEqual(faults, []);
+  // Refused: no reason, a name that is not one, nothing to set.
+  const again = sealModelKey(box.publicKey, "ADMIN_TEST_KEY", key);
+  await assert.rejects(admin(one, "model_key_set", "ADMIN_TEST_KEY", again, "6789", " "), code("22023"));
+  await assert.rejects(admin(one, "model_key_set", "lower_key", again, "6789", "Not a name"), code("22023"));
+  await assert.rejects(admin(one, "model_key_set", "ADMIN_TEST_KEY", null, "6789", "Nothing"), code("22023"));
+  await assert.rejects(admin(one, "model_key_set", "ADMIN_TEST_KEY", again, "56789", "Too much of the key in the clear"), code("23514"));
+  await assert.rejects(admin(one, "model_key_clear", "ADMIN_TEST_KEY", "Nothing there"), code("P0001"));
+  assert.equal((await row("ADMIN_TEST_KEY")).sealed, null, "a refused change leaves the key as it was");
+  // The log says who set which key when, with the last 4 characters before and after; never a key or its sealed text.
+  const logged = (await pool.query("select operator, action, target_id, reason, detail from companion_private.admin_log where target_type = 'MODEL_KEY' order by id")).rows;
+  assert.deepEqual(logged.map(l => [l.operator, l.action, l.target_id, l.reason, l.detail]), [
+    ["admin_test_one", "MODEL_KEY_SET", "ADMIN_TEST_KEY", "First key", { tail: "6789", before: null }],
+    ["admin_test_two", "MODEL_KEY_SET", "ADMIN_TEST_BACKUP_KEY", "A backup from another account", { tail: "1234", before: null }],
+    ["admin_test_two", "MODEL_KEY_SET", "ADMIN_TEST_KEY", "Rotated", { tail: "4321", before: "6789" }],
+    ["admin_test_one", "MODEL_KEY_SET", "ADMIN_TEST_KEY", "Sealed for another server", { tail: "0000", before: "4321" }],
+    ["admin_test_one", "MODEL_KEY_SET", "ADMIN_TEST_BACKUP_KEY", "Copied from the other row", { tail: "0000", before: "1234" }],
+    ["admin_test_one", "MODEL_KEY_CLEAR", "ADMIN_TEST_KEY", "Not needed", { before: "0000" }],
+    ["admin_test_two", "MODEL_KEY_CLEAR", "ADMIN_TEST_BACKUP_KEY", "Not needed either", { before: "0000" }]]);
+  assert.match((await web("/log")).body, /设置模型 Key[^]*删除后台设置的模型 Key|删除后台设置的模型 Key[^]*设置模型 Key/);
+  // Only the API server reads the sealed keys: an operator's login and an app user reach neither them nor the table.
+  await assert.rejects(one.query("select public.model_keys($1)", [box.publicKey]), code("42501"));
+  await assert.rejects(one.query("select public.model_key_report('{}')"), code("42501"));
+  await assert.rejects(one.query("select * from companion_private.model_keys"), code("42501"));
+  const appUser = await pool.connect();
+  try {
+    await appUser.query("begin"); await appUser.query("set local role authenticated");
+    for (const sql of ["select public.model_keys('x')", "select public.model_key_report('{}')", "select * from companion_private.model_keys",
+      "select * from companion_private.model_key_box", "select companion_admin.model_keys()", "select companion_admin.model_key_clear('ADMIN_TEST_KEY', 'self-service')"]) {
+      await appUser.query("savepoint s");
+      await assert.rejects(appUser.query(sql), code("42501"), sql);
+      await appUser.query("rollback to savepoint s");
+    }
+  } finally { await appUser.query("rollback"); appUser.release(); }
+  // The API server's own functions refuse what is not a report.
+  await assert.rejects(new PgOwnerExecutor(pool, null).query("select public.model_key_report($1::jsonb)", ["[]"]), code("22023"));
+  await assert.rejects(new PgOwnerExecutor(pool, null).query("select public.model_keys($1)", ["not a public half"]), code("23514"));
+  passed("an operator sets, replaces and clears a platform model key in the console: stored sealed for the API server alone, in use from its next pass, each change logged without the key");
+  }
+
   // Leave the shared database as other suites expect it.
   await pool.query("update public.community_posts set deleted_at = coalesce(deleted_at, now()) where id = any($1)", [[first, second]]);
   console.log(`Admin PostgreSQL integration passed: ${groups} scenario groups.`);
@@ -782,6 +879,7 @@ try {
   await consolePool.end().catch(() => undefined);
   await pool.query("delete from companion_private.chats where id = any($1)", [[chatId, consoleChat]]).catch(() => undefined);
   await pool.query("delete from companion_private.prompt_texts").catch(() => undefined);
+  await pool.query("delete from companion_private.model_keys; delete from companion_private.model_key_box").catch(() => undefined);
   await pool.query("update public.social_twins set status = 'ACTIVE' where id = $1", [twinB]).catch(() => undefined);
   await pool.query("update companion_private.chat_quota set daily_calls = $1, daily_cost_minor = $2", [quotaBefore.dailyCalls, quotaBefore.dailyCostMinor]).catch(() => undefined);
   await Promise.all(operators.map(client => client.end().catch(() => undefined)));

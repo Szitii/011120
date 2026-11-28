@@ -14,7 +14,9 @@
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { AdminRefusal, type AdminDb } from "./db.ts";
 import { hosts, type FlyAccess } from "./fly.ts";
-import { vendorStatus, type VendorKey } from "./vendors.ts";
+import { vendorStatus, type SavedKeys, type VendorKey } from "./vendors.ts";
+import { sealModelKey } from "../chat/key-box.ts";
+import { balanceOf } from "../chat/model-keys.ts";
 import { promptBlock, promptTextRefusal, tidyPromptText } from "../chat/prompt-texts.ts";
 import { parseCharacterCard } from "../companion-import/parser.ts";
 import { hasActiveContent, hasCredential } from "../companion-import/policy.ts";
@@ -41,9 +43,9 @@ export interface AdminServerOptions {
   readonly onError?: (error: unknown) => void;
   /** A read-only Fly token and the apps to show on the 系统 page; without it the page says so. */
   readonly fly?: FlyAccess;
-  /** The model companies the catalog uses, with the console's own copy of each key (for balances). */
+  /** The keys of the model companies the catalog uses: what an operator can set on the 模型与额度 page. */
   readonly vendors?: readonly VendorKey[];
-  /** Answers the companies' balance APIs; tests pass a stand-in. */
+  /** Asks a company whether it knows a key, before the key is saved; tests pass a stand-in. */
   readonly fetch?: typeof fetch;
 }
 
@@ -116,8 +118,8 @@ export function createAdminServer(options: AdminServerOptions): Server {
   const zone = options.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
   const now = options.now ?? (() => new Date());
   const targets = new Set(switchTargets(catalog).map(t => t.value));
-  // The API server is the first app the console watches.
-  const vendorsNow = () => vendorStatus(options.vendors ?? [], options.fly ?? null, options.fly?.apps[0] ?? "", options.fetch);
+  const keys = options.vendors ?? [];
+  const savedKeys = (db: AdminDb) => keys.length === 0 ? Promise.resolve<SavedKeys>({ box: null, keys: [] }) : db.call<SavedKeys>("model_keys");
 
   /** The months of a year, January up to this month when it is this year. */
   function yearMonths(year: string): string[] {
@@ -156,8 +158,8 @@ export function createAdminServer(options: AdminServerOptions): Server {
     }
     if ((m = ROUTES.chat.exec(path))) return chatGatePage(m[1]!);
     if (path === "/models") {
-      const [models, features, vendors] = await Promise.all([db.call<Models>("models"), db.call<Feature[]>("features"), vendorsNow()]);
-      return modelsPage(zone, models, catalog, features, done, vendors);
+      const [models, features, saved] = await Promise.all([db.call<Models>("models"), db.call<Feature[]>("features"), savedKeys(db)]);
+      return modelsPage(zone, models, catalog, features, done, vendorStatus(keys, saved), saved.box !== null);
     }
     if (path === "/costs/settings") return costSettingsPage(zone, await db.call<Costs>("costs", `${now().toISOString().slice(0, 7)}-01`), done);
     if (path === "/costs/export.xlsx") {
@@ -185,9 +187,9 @@ export function createAdminServer(options: AdminServerOptions): Server {
       const costs = await db.call<Costs>("costs", month);
       // Today's spend against the daily cap belongs to the running month only; so does reading itself again.
       // So does the Fly estimate, from the servers as they are now.
-      const [cap, fly, vendors] = month === thisMonth
-        ? await Promise.all([db.call<Models>("models").then(m => m.cap), hosts(options.fly ?? null), vendorsNow()]) : [null, null, []];
-      return costsPage(now(), costs, cap, done, fly, vendors);
+      const [cap, fly, saved] = month === thisMonth
+        ? await Promise.all([db.call<Models>("models").then(m => m.cap), hosts(options.fly ?? null), savedKeys(db)]) : [null, null, null];
+      return costsPage(now(), costs, cap, done, fly, saved === null ? [] : vendorStatus(keys, saved));
     }
     if (path === "/prompts") return promptsPage(zone, now(), await db.call<SavedPrompts>("prompts"), done);
     if (path === "/kit") {
@@ -233,6 +235,20 @@ export function createAdminServer(options: AdminServerOptions): Server {
       if (!targets.has(form.target ?? "") || (form.enabled !== "on" && form.enabled !== "off")) throw new AdminRefusal("请选择开关哪一个,以及开还是关。");
       const cut = form.target!.indexOf(":");
       await db.call("model_switch_set", form.target!.slice(0, cut), form.target!.slice(cut + 1), form.enabled === "on", reason);
+    } else if (path === "/models/key") {
+      const vendor = keys.find(v => v.keyEnv === form.name);
+      // A paste brings spaces and line breaks along; a key has none.
+      const key = (form.key ?? "").replace(/\s/g, "");
+      if (vendor === undefined || key.length < 16 || key.length > 400) throw new AdminRefusal("请粘贴完整的 Key(16 到 400 个字符)。");
+      const { box } = await db.call<SavedKeys>("model_keys");
+      if (box === null) throw new AdminRefusal("API 服务器还没有准备好接收 Key(升级后它要先启动一次)。没有保存。");
+      // Where the company can be asked, a key it does not know (a wrong paste, a revoked key) is not saved.
+      const balance = await balanceOf(vendor.key, key, options.fetch);
+      if (balance !== null && !balance.ok) throw new AdminRefusal(`向厂商核对这把 Key 没有通过(${balance.why}),没有保存。Key 没错的话,过一会儿再试。`);
+      await db.call("model_key_set", vendor.keyEnv, sealModelKey(box, vendor.keyEnv, key), key.slice(-4), reason);
+    } else if (path === "/models/key/delete") {
+      if (!keys.some(v => v.keyEnv === form.name)) throw new AdminRefusal("没有选中要删除的那一把。");
+      await db.call("model_key_clear", form.name, reason);
     } else if (path === "/models/feature") {
       if (!Object.hasOwn(FEATURES, form.key ?? "") || (form.enabled !== "on" && form.enabled !== "off")) throw new AdminRefusal("请选择开关哪一个,以及开还是关。");
       await db.call("feature_set", form.key, form.enabled === "on", reason);

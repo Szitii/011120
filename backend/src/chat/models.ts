@@ -3,8 +3,10 @@
  *
  * It is a config file (backend/config/chat-models.json, or the path in CHAT_MODELS_FILE), so the
  * platform adds or removes a model without changing code. API keys never go in the file: each
- * provider names the environment variable that holds its key, and a model without a key is not
- * usable. The database's kill switches are checked separately, before every call.
+ * provider names its key. A key comes from what the operators set in the admin console (kept
+ * sealed in the database, see model-keys.ts) or else from the environment variable of that name,
+ * and a model without a key is not usable. The database's kill switches are checked separately,
+ * before every call.
  */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -115,6 +117,8 @@ function check(file: CatalogFile): CatalogFile {
 export class ChatCatalog {
   readonly #file: CatalogFile;
   readonly #env: Readonly<Record<string, string | undefined>>;
+  /** The keys the operators set in the console, by name. They can change while the server runs. */
+  #stored: ReadonlyMap<string, string> = new Map();
 
   constructor(file: CatalogFile, env: Readonly<Record<string, string | undefined>> = process.env) {
     this.#file = check(file);
@@ -130,14 +134,31 @@ export class ChatCatalog {
 
   provider(model: CatalogModel): ProviderConfig { return this.#file.providers[model.provider]!; }
 
+  /** Replaces the keys the operators set in the console (name -> key). One of them goes before the environment's key of that name. */
+  store(keys: ReadonlyMap<string, string>): void { this.#stored = keys; }
+
+  /** The key names of every provider that has a model: for each, its first key and then its backup. */
+  keyNames(): { name: string; provider: string; backup: boolean }[] {
+    return [...new Set(this.#file.models.map(model => model.provider))].flatMap(provider => {
+      const { apiKeyEnv, backupApiKeyEnv } = this.#file.providers[provider]!;
+      return [{ name: apiKeyEnv, provider, backup: false }, ...(backupApiKeyEnv === undefined ? [] : [{ name: backupApiKeyEnv, provider, backup: true }])];
+    });
+  }
+
+  /** The key of that name and where it is from, or undefined when there is none. */
+  key(name: string): { key: string; from: "STORED" | "ENV" } | undefined {
+    const stored = this.#stored.get(name)?.trim() ?? "", env = this.#env[name]?.trim() ?? "";
+    return stored !== "" ? { key: stored, from: "STORED" } : env !== "" ? { key: env, from: "ENV" } : undefined;
+  }
+
   /** The keys configured for the model's provider: the first one, then the backup. None: the model cannot be called. */
   apiKeys(model: CatalogModel): string[] {
     const provider = this.provider(model);
-    return [provider.apiKeyEnv, provider.backupApiKeyEnv].flatMap(name => {
-      const key = name === undefined ? "" : this.#env[name]?.trim() ?? "";
-      return key === "" ? [] : [key];
-    });
+    return [provider.apiKeyEnv, provider.backupApiKeyEnv].flatMap(name => (name === undefined ? [] : this.key(name)?.key ?? []));
   }
+
+  /** Some model can be called now. */
+  get ready(): boolean { return this.#file.models.some(model => this.usable(model)); }
 
   /** Enabled in the file and a key is configured. (The database switches are checked per call.) */
   usable(model: CatalogModel): boolean { return model.enabled && this.apiKeys(model).length > 0; }

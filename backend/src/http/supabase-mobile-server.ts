@@ -4,6 +4,7 @@ import type pg from "pg";
 import { chatFromEnvironment } from "../chat/setup.ts";
 import { AgentKeyResolver } from "../agent/heartbeat.ts";
 import { BackgroundScheduler } from "../chat/background-scheduler.ts";
+import { ModelKeys, postgresModelKeys } from "../chat/model-keys.ts";
 import type { ChatPort } from "../chat/port.ts";
 import { PostgresChatAdapter } from "../chat/postgres.ts";
 import { createPgPool, PgOwnerExecutor } from "../persistence/postgres/client.ts";
@@ -44,6 +45,12 @@ async function main() {
   }
   const pool = createPgPool(connectionString);
   const chat = chatFromEnvironment("supabase-auth");
+  // The model keys the operators set in the admin console: read before the first request, then every half minute
+  // (with what the console is told of them, which asks the model companies and so is not waited for here).
+  const modelKeys = chat.keys === undefined ? undefined
+    : new ModelKeys(chat.catalog, chat.keys, postgresModelKeys(new PgOwnerExecutor(pool, null)));
+  await modelKeys?.load();
+  const stopKeys = modelKeys?.start() ?? (() => undefined);
   const server = createSupabaseMobileHttpServer({ pool, supabaseUrl, publishableKey, chat });
   // Diaries and community posts written in the background, each on its own timer.
   const background = (due: "diary_due" | "agent_auto_due" | "chat_reminder_due" | "chat_reach_due", what: string, minutes: string,
@@ -59,7 +66,7 @@ async function main() {
   const stopPosts = background("agent_auto_due", "community post", postMinutes, (id, port) => chat.replies.writePost(id, port));
   const stopReminders = background("chat_reminder_due", "reminder", reminderMinutes, (id, port) => chat.replies.reachOut(id, port));
   const stopReach = background("chat_reach_due", "message of its own", reachMinutes, (id, port) => chat.replies.reachOut(id, port));
-  const shutdown = () => { stopDiaries(); stopPosts(); stopReminders(); stopReach(); server.close(() => { void pool.end(); }); };
+  const shutdown = () => { stopKeys(); stopDiaries(); stopPosts(); stopReminders(); stopReach(); server.close(() => { void pool.end(); }); };
   process.once("SIGINT", shutdown);
   process.once("SIGTERM", shutdown);
   await new Promise<void>((resolve, reject) => {

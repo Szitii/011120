@@ -4,6 +4,7 @@
  * answers nothing (replies end as UNAVAILABLE: "coming soon"). Tests build their own instead.
  * Voice messages need MINIMAX_API_KEY (see voices.ts); without it the dev host speaks silence.
  */
+import { KeyBox } from "./key-box.ts";
 import { ChatCatalog } from "./models.ts";
 import { PlatformChatModel } from "./platform.ts";
 import { createModelCaller } from "./providers.ts";
@@ -17,17 +18,19 @@ import type { ChatClaim, ChatPort } from "./port.ts";
 
 /**
  * With CONNECTION_SECRET_KEY set, Owners may also connect their own key or agent
- * (connections/model.ts); Companions without one answer as described above.
+ * (connections/model.ts); Companions without one answer as described above. On the Supabase host
+ * it also opens the model keys the operators set in the admin console (`keys`, see model-keys.ts):
+ * those can arrive while the server runs, so the platform's models are set up even with no key yet.
  */
 export function chatFromEnvironment(mode: "stage1-mobile-dev" | "supabase-auth", env = process.env) {
   const catalog = ChatCatalog.load(env);
-  const platform = catalog.models.some(model => catalog.usable(model))
-    ? new PlatformChatModel(catalog, createModelCaller(catalog)) : undefined;
+  const keys = mode === "supabase-auth" ? KeyBox.fromEnv(env) : undefined;
+  const platform = catalog.ready || keys !== undefined ? new PlatformChatModel(catalog, createModelCaller(catalog)) : undefined;
   const fallback = platform ?? (mode === "stage1-mobile-dev" ? devChatModel : undefined);
   const voices = Voices.fromEnvironment(mode, env);
   const box = SecretBox.fromEnv(env);
-  // Who can write diaries in the background: the platform's models, Owners' own keys and agents, or nobody.
-  const background = platform !== undefined || box !== undefined ? { platform: platform !== undefined } : undefined;
+  // Who can write diaries in the background: the platform's models (while one has a key), Owners' own keys and agents, or nobody.
+  const background = platform !== undefined || box !== undefined ? { platform: () => catalog.ready } : undefined;
   // One line per turn in the server's log (see ReplyTrace): what to read when a reply came as text.
   // And one per attempt at noting memories down (MemoryTrace).
   // Tools need the same server key as connections: an Owner's token for a tool server is sealed with it.
@@ -36,6 +39,6 @@ export function chatFromEnvironment(mode: "stage1-mobile-dev" | "supabase-auth",
     openToolbox(port, tools.box, { replyId: turn.replyId, claimId: turn.claimId, companionId: turn.companion.companionId }, (url, token) => tools.session(url, token));
   const replies = (model: ChatModel | undefined) =>
     new ChatReplies(model, undefined, voices, undefined, trace => console.log(JSON.stringify(trace)), undefined, toolboxes);
-  if (box === undefined || tools === undefined) return { catalog, replies: replies(fallback), background };
-  return { catalog, replies: replies(new ConnectedChatModel(fallback, box)), connections: new Connections(box), tools, background };
+  if (box === undefined || tools === undefined) return { catalog, replies: replies(fallback), background, keys };
+  return { catalog, replies: replies(new ConnectedChatModel(fallback, box)), connections: new Connections(box), tools, background, keys };
 }
