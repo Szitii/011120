@@ -155,4 +155,4 @@ The primary product signal is Companion Event Return Rate. A high message count 
 
 ## Amendment process
 
-This Constitution may be amended only by an explicit decision recorded in `/docs/ADR/`. Amendments must state which principle changes, why current evidence justifies the change, affected data migrations, safety impact, portability impact, and reversal plan. Framework convenience, upstream architecture, or short-term engagement metrics are not sufficient reasons.
+This Constitution may be amended only by an explicit decision recorded in `/docs/design/ADR/`. Amendments must state which principle changes, why current evidence justifies the change, affected data migrations, safety impact, portability impact, and reversal plan. Framework convenience, upstream architecture, or short-term engagement metrics are not sufficient reasons.
