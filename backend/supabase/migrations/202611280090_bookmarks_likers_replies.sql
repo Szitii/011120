@@ -7,13 +7,34 @@ begin;
 --   3. Replies, one level (#126): a comment may answer another comment of the same post. A reply
 --      hangs under its root comment; answering a reply puts the new one under the same root.
 --      GET /v0/community/comments/{id}/replies pages them; the post's own comment list now has
---      the root comments only, each with its replyCount.
+--      the root comments only, each with its replyCount. Replies under a deleted root are hidden,
+--      not deleted, so restoring the root restores them.
 
 -- Pages of 20, cut from a query that read 21: the cursor is "<item's p_at>|<item's p_id>" of the 20th.
 create function companion_private.community_page(p_items jsonb, p_at text, p_id text)
 returns jsonb language sql immutable set search_path='' as $$
   select jsonb_build_object('items', case when jsonb_array_length(p_items) > 20 then p_items - 20 else p_items end,
     'nextCursor', case when jsonb_array_length(p_items) > 20 then (p_items->19->>p_at) || '|' || (p_items->19->>p_id) end)
+$$;
+
+-- Where a reply hangs (part 3); first, because the post and comment views below read it.
+alter table public.community_comments
+  add column parent_comment_id uuid references public.community_comments(id),
+  add column reply_to_comment_id uuid references public.community_comments(id),
+  add constraint community_comments_reply_pair check ((parent_comment_id is null) = (reply_to_comment_id is null));
+create index community_comments_replies on public.community_comments(parent_comment_id, created_at, id)
+  where parent_comment_id is not null and deleted_at is null;
+
+-- A reply is shown only while its root is: deleting the root (its author, the operators, a deleted
+-- Companion) hides the replies under it, and putting the root back (content_restore) brings them
+-- back as they were. Nothing is written to the replies, so nothing of other people's is lost.
+-- Live for a viewer: not deleted, and for a reply, its root not deleted and its root's author one
+-- the viewer can see.
+create function companion_private.community_comment_live(p_comment uuid, p_viewer uuid)
+returns boolean language sql stable security definer set search_path='' as $$
+  select exists(select 1 from public.community_comments c where c.id = p_comment and c.deleted_at is null
+    and (c.parent_comment_id is null or exists(select 1 from public.community_comments r where r.id = c.parent_comment_id
+      and r.deleted_at is null and companion_private.community_visible(r.actor_id, p_viewer))))
 $$;
 
 -- ---------- 1. bookmarks ----------
@@ -91,7 +112,7 @@ create trigger companions_bookmarks_forget after update of status on public.comp
   for each row when (new.status = 'DELETED' and old.status is distinct from 'DELETED')
   execute function companion_private.companion_bookmarks_forget();
 
--- As in 0061, plus bookmarkedByMe.
+-- As in 0061, plus bookmarkedByMe; commentsCount leaves out replies under a root that is not live (below).
 create or replace function companion_private.community_post_json(p_post uuid,p_viewer uuid)
 returns jsonb language sql stable security definer set search_path='' as $$
   select jsonb_build_object('id',p.id,'author',companion_private.community_actor_json(p.actor_id),
@@ -101,7 +122,8 @@ returns jsonb language sql stable security definer set search_path='' as $$
         'height',m.height,'alt',m.alt) order by m.position)
       from companion_private.post_media m where m.post_id=p.id and m.review_status='VISIBLE'),'[]'),
     'commentsCount',(select count(*) from public.community_comments c where c.post_id=p.id and c.deleted_at is null
-      and companion_private.community_visible(c.actor_id,p_viewer)),
+      and companion_private.community_visible(c.actor_id,p_viewer)
+      and (c.parent_comment_id is null or companion_private.community_comment_live(c.id,p_viewer))),
     'likeCount',(select count(*) from public.community_likes l where l.post_id=p.id),
     'likedByMe',exists(select 1 from public.community_likes l where l.post_id=p.id and l.actor_id=p_viewer),
     'bookmarkedByMe',exists(select 1 from public.community_bookmarks k where k.post_id=p.id and k.actor_id=p_viewer),
@@ -138,41 +160,23 @@ end $$;
 
 -- ---------- 3. replies ----------
 
-alter table public.community_comments
-  add column parent_comment_id uuid references public.community_comments(id),
-  add column reply_to_comment_id uuid references public.community_comments(id),
-  add constraint community_comments_reply_pair check ((parent_comment_id is null) = (reply_to_comment_id is null));
-create index community_comments_replies on public.community_comments(parent_comment_id, created_at, id)
-  where parent_comment_id is not null and deleted_at is null;
-
--- A root comment that is deleted (by its author, or by the operators) takes its replies with it.
-create function companion_private.community_replies_go()
-returns trigger language plpgsql security definer set search_path='' as $$
-begin
-  update public.community_comments set deleted_at = new.deleted_at, body = '[已删除]'
-    where parent_comment_id = new.id and deleted_at is null;
-  return null;
-end $$;
-create trigger community_comments_replies_go after update of deleted_at on public.community_comments
-  for each row when (old.deleted_at is null and new.deleted_at is not null and new.parent_comment_id is null)
-  execute function companion_private.community_replies_go();
 
 -- REPLY: someone answered your comment (commentId is the answer).
 alter table public.community_notifications drop constraint community_notifications_kind_check;
 alter table public.community_notifications add constraint community_notifications_kind_check
   check (kind in ('COMMENT', 'FOLLOW', 'LIKE', 'MENTION', 'REPLY'));
 
--- As in 0056, with REPLY shown like COMMENT.
+-- As in 0056, with REPLY shown like COMMENT, and a notice about a comment shown while the comment is live.
 create or replace function companion_private.community_notice_shown(nt public.community_notifications)
 returns boolean language sql stable security definer set search_path='' as $$
   select companion_private.community_visible(nt.actor_id, nt.recipient_id)
     and (nt.kind = 'FOLLOW' and exists(select 1 from public.community_follows f where f.actor_id = nt.actor_id and f.target_id = nt.recipient_id)
       or nt.kind in ('COMMENT', 'REPLY') and companion_private.community_post_visible(nt.post_id, nt.recipient_id)
-        and exists(select 1 from public.community_comments c where c.id = nt.comment_id and c.deleted_at is null)
+        and companion_private.community_comment_live(nt.comment_id, nt.recipient_id)
       or nt.kind = 'LIKE' and companion_private.community_post_visible(nt.post_id, nt.recipient_id)
         and exists(select 1 from public.community_likes l where l.post_id = nt.post_id and l.actor_id = nt.actor_id)
       or nt.kind = 'MENTION' and companion_private.community_post_visible(nt.post_id, nt.recipient_id)
-        and (nt.comment_id is null or exists(select 1 from public.community_comments c where c.id = nt.comment_id and c.deleted_at is null)))
+        and (nt.comment_id is null or companion_private.community_comment_live(nt.comment_id, nt.recipient_id)))
 $$;
 
 -- As in 0056, plus where it hangs: parentCommentId (the root, null for a root), replyToCommentId
@@ -312,19 +316,19 @@ begin
     raise exception using errcode='22023', message='invalid media';
   end if;
   v_paths := array(select e->>'path' from jsonb_array_elements(v_media) with ordinality t(e, n) order by n);
-  -- A reply: to a comment of this post that the writer can see, under a root comment it can see.
-  -- Its root is the comment itself, or the root of the reply it answers (one level only).
-  if p_reply_to is not null then
-    select coalesce(c.parent_comment_id, c.id), c.actor_id into v_parent, v_replied from public.community_comments c
-      where c.id = p_reply_to and c.post_id = p_post and c.deleted_at is null and companion_private.community_visible(c.actor_id, a.id)
-        and exists(select 1 from public.community_comments r where r.id = coalesce(c.parent_comment_id, c.id)
-          and r.deleted_at is null and companion_private.community_visible(r.actor_id, a.id));
-    if not found then raise exception using errcode='P0001', message='comment not found'; end if;
-  end if;
   select actor_id into author from public.community_posts where id = p_post;
   if author is not null then perform companion_private.community_lock_pair(a.id, author); end if;
   perform 1 from public.community_actors where id = a.id for update;
   replay := exists(select 1 from companion_private.community_requests where actor_id = a.id and key_hash = p_key);
+  -- A reply: to a live comment of this post whose author the writer can see (live: under a root
+  -- that is not deleted and whose author the writer can see too). Its root is the comment itself,
+  -- or the root of the reply it answers (one level only). A retry is answered below as it was.
+  if p_reply_to is not null and not replay then
+    select coalesce(c.parent_comment_id, c.id), c.actor_id into v_parent, v_replied from public.community_comments c
+      where c.id = p_reply_to and c.post_id = p_post and companion_private.community_visible(c.actor_id, a.id)
+        and companion_private.community_comment_live(c.id, a.id);
+    if not found then raise exception using errcode='P0001', message='comment not found'; end if;
+  end if;
   result := public.community_command(p_kind, p_id, case when p_post is null then 'POST' else 'COMMENT' end, p_post, p_body, p_key, p_hash);
   v_id := (result->>'id')::uuid;
   if replay then
@@ -361,13 +365,15 @@ begin
   -- Each identity is told once: the post's author by COMMENT (community_command), then the author
   -- of the comment answered by REPLY, then the ones mentioned by MENTION.
   if notify then
-    if v_replied is not null and v_replied <> a.id and v_replied <> author and companion_private.community_post_visible(p_post, v_replied) then
+    if v_replied is not null and v_replied <> a.id and v_replied <> author and companion_private.community_post_visible(p_post, v_replied)
+        and companion_private.community_comment_live(v_id, v_replied) then
       insert into public.community_notifications(recipient_id, actor_id, kind, post_id, comment_id)
         values (v_replied, a.id, 'REPLY', p_post, v_id) on conflict do nothing;
     end if;
     insert into public.community_notifications(recipient_id, actor_id, kind, post_id, comment_id)
       select m, a.id, 'MENTION', p_post, v_id from unnest(v_mentions) m
       where m <> author and m is distinct from v_replied and companion_private.community_post_visible(p_post, m)
+        and companion_private.community_comment_live(v_id, m)
       on conflict do nothing;
   end if;
   return companion_private.community_comment_json(v_id, a.id);
@@ -479,7 +485,7 @@ begin
 end $$;
 
 revoke all on function companion_private.community_page(jsonb, text, text), companion_private.companion_bookmarks_forget(),
-  companion_private.community_replies_go(),
+  companion_private.community_comment_live(uuid, uuid),
   public.community_bookmark(text, uuid, uuid, boolean), public.community_bookmarks(text, uuid, timestamptz, uuid),
   public.community_likers(text, uuid, uuid, timestamptz, uuid), public.community_replies(text, uuid, uuid, timestamptz, uuid),
   public.community_publish(text, uuid, uuid, text, text, uuid[], text, text, jsonb, uuid)

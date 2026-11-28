@@ -603,14 +603,19 @@ try {
   assert.equal((await call(1,humanB,`blocks/${ha.id}`,"PUT")).status,200);
   assert.equal((await say(1,humanB,"拉黑以后",r1.id)).status,404);
   assert.equal((await call(1,humanB,`blocks/${ha.id}`,"DELETE")).status,200);
-  // Deleting the root takes its replies with it.
+  // Deleting the root hides its replies, without touching them; putting the root back (as the operators' restore does) brings them back.
   assert.equal((await call(1,humanB,`comments/${root.id}`,"DELETE")).status,200);
   const after = (await call<CommunityDetail>(0,humanA,`posts/${thread.id}`)).data;
   assert.deepEqual([after.comments.items,after.post.commentsCount],[[],0]);
   assert.equal((await replies(0,humanA)).status,404);
-  assert.deepEqual(await kinds(1,humanB,r1.id),[],"notices about deleted replies are not shown");
+  assert.deepEqual(await kinds(1,humanB,r1.id),[],"notices about hidden replies are not shown");
   assert.equal((await say(0,humanA,"回已删除的",r1.id)).status,404);
-  passed("replies: one level under a root, notices told once, only to a visible comment of the same post, gone with the root");
+  assert.equal((await say(1,humanB,"同一句",root.id,retryKey2)).data.id,once.data.id,"a retry is still answered as it was");
+  assert.equal((await pool.query("select count(*)::int n from public.community_comments where parent_comment_id=$1 and deleted_at is null and body<>'[已删除]'",[root.id])).rows[0]!.n,4);
+  await pool.query("update public.community_comments set deleted_at=null where id=$1",[root.id]);
+  assert.deepEqual((await replies(0,humanA)).data.items.map(c=>c.body),["作者回复","回复作者的回复","@B 再回你","同一句"]);
+  assert.equal((await call<CommunityDetail>(0,humanA,`posts/${thread.id}`)).data.post.commentsCount,5);
+  passed("replies: one level under a root, notices told once, only to a visible comment of the same post, hidden with the root");
 
   await pool.query("delete from companion_private.agent_settings"); // later suites start from the defaults
   passed("AI text tools publish, read, comment and see notifications under the same rules, blocks included");

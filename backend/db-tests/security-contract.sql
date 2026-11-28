@@ -937,10 +937,9 @@ select public.test_assert(
   and not has_function_privilege('anon', 'public.community_likers(text,uuid,uuid,timestamptz,uuid)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('anon', 'public.community_replies(text,uuid,uuid,timestamptz,uuid)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('authenticated', 'companion_private.companion_bookmarks_forget()'::regprocedure, 'EXECUTE')
-  and not has_function_privilege('authenticated', 'companion_private.community_replies_go()'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('authenticated', 'companion_private.community_comment_live(uuid,uuid)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('authenticated', 'companion_private.community_page(jsonb,text,text)'::regprocedure, 'EXECUTE')
-  and exists(select 1 from pg_trigger where tgrelid = 'public.companions'::regclass and tgname = 'companions_bookmarks_forget')
-  and exists(select 1 from pg_trigger where tgrelid = 'public.community_comments'::regclass and tgname = 'community_comments_replies_go'),
+  and exists(select 1 from pg_trigger where tgrelid = 'public.companions'::regclass and tgname = 'companions_bookmarks_forget'),
   'bookmarks, likers and replies are reachable only through their community functions'
 );
 select public.test_assert(
