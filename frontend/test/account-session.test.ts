@@ -4,6 +4,7 @@ import { createClientBootstrap } from "../src/adapters/index.ts";
 import { RealApiAdapter, ApiProblemError } from "../src/adapters/real-api.ts";
 import { STARTUP_TIMEOUT_MS } from "../src/state/request-deadline.ts";
 import { AccountSession, type AuthDriver } from "../src/auth/account-session.ts";
+import { requestAccountDeletion } from "../src/auth/account-deletion.ts";
 
 type Session = NonNullable<Awaited<ReturnType<AuthDriver["getSession"]>>["data"]["session"]>;
 const account = (name: string, token = name): Session => ({
@@ -46,6 +47,113 @@ function binding(session: AccountSession) {
   assert.equal(view.kind, "signed-in");
   return view.account;
 }
+
+function deletionFixture(closeAccount: NonNullable<AuthDriver["closeAccount"]>) {
+  const { driver, session, emit } = fixture(account("alice", "old-access"), false);
+  driver.reauthenticate = async ({ email, password }) => {
+    assert.equal(email, "alice@example.test");
+    return password === "fixture"
+      ? { data: { session: account("alice", "fresh-access") }, error: null }
+      : { data: { session: null }, error: { status: 400, code: "invalid_credentials" } };
+  };
+  driver.closeAccount = closeAccount;
+  session.observe();
+  return { driver, session, emit };
+}
+
+test("uses a fresh password sign-in for a bodyless account DELETE, clears caches and signs out", async t => {
+  const fetchMock = t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    assert.equal(url, "https://api.example.test/v0/account");
+    assert.equal(init.method, "DELETE");
+    assert.equal(init.body, undefined);
+    assert.equal(init.redirect, "error");
+    assert.equal(new Headers(init.headers).get("Authorization"), "Bearer fresh-access");
+    assert.ok(init.signal && !init.signal.aborted);
+    return Response.json({ closed: true });
+  });
+  const { session, driver } = deletionFixture((token, signal) => requestAccountDeletion("https://api.example.test/", token, signal));
+  const previous = binding(session);
+  let clearCount = 0;
+  driver.clearAccountCache = async () => { clearCount++; };
+  const result = await previous.closeAccount!("fixture");
+  assert.deepEqual(result, { ok: true, message: "账号已注销。" });
+  assert.deepEqual(session.snapshot(), { kind: "signed-out", message: "账号已注销。" });
+  assert.equal(previous.tokens.signal.aborted, true);
+  assert.equal(clearCount, 1);
+  assert.equal(fetchMock.mock.callCount(), 1);
+});
+
+test("does not send deletion for a wrong password, wrong fresh identity, or a stale binding", async () => {
+  const { driver, session, emit } = deletionFixture(async () => assert.fail("must not send a DELETE"));
+  const original = binding(session);
+  assert.equal((await original.closeAccount!("wrong")).ok, false);
+  driver.reauthenticate = async () => ({ data: { session: account("bob") }, error: null });
+  assert.match((await original.closeAccount!("fixture")).message, /注销请求未提交/);
+  const reauth = Promise.withResolvers<Awaited<ReturnType<NonNullable<AuthDriver["reauthenticate"]>>>>();
+  driver.reauthenticate = () => reauth.promise;
+  const pending = original.closeAccount!("fixture");
+  emit("SIGNED_IN", account("bob"));
+  reauth.resolve({ data: { session: account("alice", "fresh-access") }, error: null });
+  assert.equal((await pending).ok, false);
+  assert.equal(await binding(session).tokens.getToken(), "bob");
+  assert.equal((await original.closeAccount!("fixture")).ok, false);
+});
+
+test("prevents duplicate deletion and ignores a closed response after switching to another account", async () => {
+  const started = Promise.withResolvers<void>();
+  const response = Promise.withResolvers<"closed">();
+  const { session, emit, driver } = deletionFixture(async () => {
+    started.resolve();
+    return response.promise;
+  });
+  driver.clearAccountCache = async () => assert.fail("must not clear the newer account caches");
+  const previous = binding(session);
+  const first = previous.closeAccount!("fixture");
+  await started.promise;
+  assert.match((await previous.closeAccount!("fixture")).message, /正在处理注销/);
+  emit("SIGNED_IN", account("bob"));
+  response.resolve("closed");
+  assert.equal((await first).ok, false);
+  assert.equal(previous.tokens.signal.aborted, true);
+  assert.equal(await binding(session).tokens.getToken(), "bob");
+});
+
+test("retries re-authentication for SIGN_IN_AGAIN, leaves network failures signed in and signs out on 401 or FORBIDDEN", async t => {
+  let status = 403;
+  let code = "SIGN_IN_AGAIN";
+  let offline = false;
+  t.mock.method(globalThis, "fetch", async () => {
+    if (offline) throw new TypeError("offline");
+    return Response.json({ code }, { status });
+  });
+  const close = (token: string, signal: AbortSignal) => requestAccountDeletion("https://api.example.test", token, signal);
+  const { session } = deletionFixture(close);
+  const original = binding(session);
+  assert.match((await original.closeAccount!("fixture")).message, /重新输入/);
+  assert.equal(binding(session), original);
+  assert.equal(await original.tokens.getToken(), "old-access");
+  offline = true;
+  assert.match((await original.closeAccount!("fixture")).message, /暂未确认/);
+  assert.equal(binding(session), original);
+  offline = false;
+  code = "FORBIDDEN";
+  assert.equal((await original.closeAccount!("fixture")).ok, true);
+  assert.equal(session.snapshot().kind, "signed-out");
+
+  status = 401;
+  const unavailable = deletionFixture(close);
+  assert.equal((await binding(unavailable.session).closeAccount!("fixture")).ok, true);
+  assert.equal(unavailable.session.snapshot().kind, "signed-out");
+});
+
+test("rejects an unconfirmed 200 or an unrelated 403 when deleting an account", async t => {
+  let response = () => Response.json({ closed: false });
+  t.mock.method(globalThis, "fetch", async () => response());
+  const signal = new AbortController().signal;
+  await assert.rejects(requestAccountDeletion("https://api.example.test", "fixture", signal), /not confirmed/);
+  response = () => Response.json({ code: "UNEXPECTED" }, { status: 403 });
+  await assert.rejects(requestAccountDeletion("https://api.example.test", "fixture", signal), /not confirmed/);
+});
 
 test("real bootstrap requires Supabase with HTTPS and ignores a supplied development bearer", () => {
   const env = {

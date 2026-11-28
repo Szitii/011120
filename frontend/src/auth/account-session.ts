@@ -1,4 +1,5 @@
 import { RequestTimeoutError, withRequestDeadline } from "../state/request-deadline.ts";
+import type { AccountDeletion } from "./account-deletion.ts";
 
 export interface SessionTokenSource {
   readonly signal: AbortSignal;
@@ -11,6 +12,7 @@ type Session = { access_token: string; user: { id: string; email?: string } };
 type SessionResult = { data: { session: Session | null }; error: unknown };
 type SignUpResult = { data: { user: { id: string } | null }; error: unknown };
 type UpdateUserResult = { data: { user: { id: string; email?: string } | null }; error: unknown };
+type SessionBinding = { userId: string; accessToken: string; abort: AbortController };
 
 export interface AuthDriver {
   onAuthStateChange(listener: (event: string, session: Session | null) => void): {
@@ -22,6 +24,9 @@ export interface AuthDriver {
   signUp?(credentials: { email: string; password: string }): Promise<SignUpResult>;
   resetPasswordForEmail?(email: string): Promise<{ data: unknown; error: unknown }>;
   updateUser?(attributes: { password: string }, accessToken: string, signal: AbortSignal): Promise<UpdateUserResult>;
+  reauthenticate?(credentials: { email: string; password: string }): Promise<SessionResult>;
+  closeAccount?(accessToken: string, signal: AbortSignal): Promise<AccountDeletion>;
+  clearAccountCache?(): Promise<unknown>;
   signOut(options: { scope: "local" }): Promise<{ error: unknown }>;
 }
 
@@ -34,6 +39,7 @@ export type AccountBinding = {
   readonly email?: string;
   readonly tokens: SessionTokenSource;
   readonly updatePassword: (password: string) => Promise<SelfServiceResult>;
+  readonly closeAccount?: (password: string) => Promise<SelfServiceResult>;
 };
 
 export type AccountView =
@@ -140,11 +146,12 @@ function readableUpdatePasswordError(error: unknown, isRetryable: (err: unknown)
 export class AccountSession {
   #view: AccountView = { kind: "restoring" };
   #listeners = new Set<() => void>();
-  #binding?: { userId: string; accessToken: string; abort: AbortController };
+  #binding?: SessionBinding;
   #generation = 0;
   #selfServicePending = false;
   #restoring?: Promise<void>;
   #passwordUpdatePending = false;
+  #accountClosurePending = false;
   readonly #auth: AuthDriver;
   readonly #isRetryable: (error: unknown) => boolean;
 
@@ -271,10 +278,18 @@ export class AccountSession {
   }
 
   async signOut(message?: string) {
+    await this.#signOut(message);
+  }
+
+  async #signOut(message?: string, clearCache = false) {
     if (this.#view.kind !== "signed-in" && this.#view.kind !== "logout-error") return;
     this.#binding?.abort.abort();
     this.#binding = undefined;
     this.#set({ kind: "signing-out" });
+    const clearAccountCache = this.#auth.clearAccountCache;
+    if (clearCache && clearAccountCache) {
+      await withRequestDeadline(() => clearAccountCache()).catch(() => undefined);
+    }
     try {
       const { error } = await withRequestDeadline(() => this.#auth.signOut({ scope: "local" }));
       if (!error) {
@@ -291,7 +306,44 @@ export class AccountSession {
     } catch {
       // A storage failure must not reopen the previous account.
     }
-    this.#set({ kind: "logout-error", message: "无法清除这台设备的登录会话，请重试退出。" });
+    this.#set({ kind: "logout-error", message: message
+      ? `${message}这台设备的登录记录暂未清除，请重试退出。`
+      : "无法清除这台设备的登录会话，请重试退出。" });
+  }
+
+  async #closeAccountForBinding(binding: SessionBinding, email: string, password: string): Promise<SelfServiceResult> {
+    const current = () => this.#binding === binding && !binding.abort.signal.aborted;
+    if (!current()) return { ok: false, message: EXPIRED };
+    if (this.#accountClosurePending) return { ok: false, message: "正在处理注销，请稍候。" };
+    if (!password) return { ok: false, message: "请输入当前账号的密码。" };
+    const { reauthenticate, closeAccount } = this.#auth;
+    if (!reauthenticate || !closeAccount) return { ok: false, message: "当前环境暂不支持自助注销。" };
+
+    this.#accountClosurePending = true;
+    try {
+      const fresh = await withRequestDeadline(() => reauthenticate({ email, password }), undefined, binding.abort.signal);
+      if (!current()) return { ok: false, message: EXPIRED };
+      if (fresh.error) return { ok: false, message: readableSignInError(fresh.error, this.#isRetryable) };
+      const session = fresh.data.session;
+      if (session?.user.id !== binding.userId || !session.access_token) {
+        return { ok: false, message: "无法验证当前账号，注销请求未提交。" };
+      }
+      const active = await withRequestDeadline(() => this.#auth.getSession(), undefined, binding.abort.signal);
+      if (!current() || active.error || active.data.session?.user.id !== binding.userId) {
+        return { ok: false, message: "无法确认当前登录账号，注销请求未提交。" };
+      }
+
+      const outcome = await closeAccount(session.access_token, binding.abort.signal);
+      if (!current()) return { ok: false, message: EXPIRED };
+      if (outcome === "sign-in-again") return { ok: false, message: "服务器要求重新验证，请重新输入当前账号密码后再试。" };
+      const message = outcome === "closed" ? "账号已注销。" : "当前账号已不可用，请重新登录。";
+      await this.#signOut(message, true);
+      return { ok: true, message };
+    } catch {
+      return { ok: false, message: current() ? "暂未确认注销结果，请检查网络后重试。" : EXPIRED };
+    } finally {
+      this.#accountClosurePending = false;
+    }
   }
 
   async updatePassword(password: string): Promise<SelfServiceResult> {
@@ -302,7 +354,7 @@ export class AccountSession {
   }
 
   async #updatePasswordForBinding(
-    binding: { userId: string; accessToken: string; abort: AbortController },
+    binding: SessionBinding,
     password: string,
   ): Promise<SelfServiceResult> {
     if (this.#view.kind !== "signed-in" || this.#binding !== binding || binding.abort.signal.aborted) {
@@ -420,11 +472,15 @@ export class AccountSession {
         if (!abort.signal.aborted && binding.accessToken === rejectedToken) void this.signOut(EXPIRED);
       },
     };
+    const email = session.user.email;
     this.#set({ kind: "signed-in", account: {
       generation: ++this.#generation,
-      email: session.user.email,
+      email,
       tokens,
       updatePassword: password => this.#updatePasswordForBinding(binding, password),
+      closeAccount: email && this.#auth.reauthenticate && this.#auth.closeAccount
+        ? password => this.#closeAccountForBinding(binding, email, password)
+        : undefined,
     } });
   }
 }
