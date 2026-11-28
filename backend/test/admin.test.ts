@@ -762,7 +762,8 @@ it("shows the templates and skills on offer, and saves one only when an Owner's 
   const kit = {
     templates: [{ id: id(81), title: "温柔的倾听者", summary: "先把话听完", name: "小满", description: `安静${NASTY}`, personality: "温和", example: "主人：累\n小满：坐", position: 10, enabled: true, updatedAt: AT },
       { id: id(82), title: "下架的", summary: "不在架上", name: "旧", description: "旧模板", personality: "", example: "", position: 20, enabled: false, updatedAt: AT }],
-    skills: [{ id: id(83), title: "英语陪练", summary: "陪你练英语", body: "主人想练英语时用英语回答。", position: 10, enabled: true, updatedAt: AT, usedBy: 1234 }],
+    skills: [{ id: id(83), title: "英语陪练", summary: "陪你练英语", body: "主人想练英语时用英语回答。", position: 10, enabled: true, updatedAt: AT, usedBy: 1234, tool: null },
+      { id: id(90), title: "八字排盘", summary: "排出四柱八字", body: "主人想看八字时调用排盘工具。", position: 80, enabled: true, updatedAt: AT, usedBy: 5, tool: "bazi" }],
     shared: [
       { id: id(84), title: "塔罗", summary: `抽三张牌${NASTY}`, body: "主人想抽牌时抽三张。", status: "PENDING", note: null, authorId: id(1), author: "林间", authorStatus: "ACTIVE", createdAt: AT, reviewedAt: null, usedBy: 0, reports: [] },
       { id: id(85), title: "记账", summary: "帮你记账", body: "主人说花了多少钱时记下来。", status: "APPROVED", note: null, authorId: id(2), author: null, authorStatus: "ACTIVE", createdAt: AT, reviewedAt: AT, usedBy: 2345,
@@ -793,7 +794,12 @@ it("shows the templates and skills on offer, and saves one only when an Owner's 
   assert.ok(!page.body.includes("<script>alert"), "what an operator typed is shown as text");
   assert.match(page.body, /<input type="hidden" name="id" value="00000000-0000-0000-0000-000000000081">[^]*<input name="title" required maxlength="20" value="温柔的倾听者"/);
   assert.equal(page.body.split('action="/kit/template"').length - 1, 3, "a form for each template and one for a new one");
-  assert.equal(page.body.split('action="/kit/skill"').length - 1, 2);
+  assert.equal(page.body.split('action="/kit/skill"').length - 1, 3);
+  // A skill that carries a built-in tool says so; it can be reworded and shelved, not deleted here.
+  assert.match(page.body, /<b>八字排盘<\/b> <span class="tag good">上架中<\/span> <span class="tag">带工具:八字排盘<\/span> <span class="muted">5 个家机打开了/);
+  assert.ok(!/<b>英语陪练<\/b>[^<]*<span class="tag good">上架中<\/span> <span class="tag">带工具/.test(page.body));
+  assert.equal(page.body.split('action="/kit/skill/delete"').length - 1, 1, "only the skill without a tool");
+  assert.match(page.body, /下架它就是关掉这个工具/);
   // What Owners handed in: the ones waiting and the reported ones are in sight, the rest folded away; each offers only what fits its state.
   assert.match(page.body, /主人投稿的技能 <span class="muted">1 个等待审核 · 1 个被举报<\/span>/);
   assert.match(page.body, /<b>塔罗<\/b> <span class="tag ">等待审核<\/span>[^]*作者 <a href="\/owners\/00000000-0000-0000-0000-000000000001">林间<\/a>/);

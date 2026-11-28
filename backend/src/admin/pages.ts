@@ -1067,7 +1067,8 @@ ${view.user === null ? "" : html`<details class="edit"><summary>和这段说明�
 export interface Kit {
   templates: { id: string; title: string; summary: string; name: string; description: string; personality: string; example: string;
     position: number; enabled: boolean; updatedAt: string }[];
-  skills: { id: string; title: string; summary: string; body: string; position: number; enabled: boolean; updatedAt: string; usedBy: number }[];
+  /** `tool`: the built-in tool the skill carries (migration 0089, set by a migration only); null or left out: none. */
+  skills: { id: string; title: string; summary: string; body: string; position: number; enabled: boolean; updatedAt: string; usedBy: number; tool?: string | null }[];
   /** What Owners handed in for the shelf (migration 0084): the ones waiting first, then the reported ones, then the rest. */
   shared: { id: string; title: string; summary: string; body: string; status: "PENDING" | "APPROVED" | "REJECTED" | "REMOVED";
     note: string | null; authorId: string; author: string | null; authorStatus: string; createdAt: string; reviewedAt: string | null; usedBy: number;
@@ -1128,6 +1129,9 @@ ${s.status === "APPROVED" ? html`${edit("下架", decide("REMOVE", "下架(原�
 ${s.status === "REJECTED" || s.status === "REMOVED" ? edit("重新通过", decide("APPROVE", "通过,放上技能广场")) : ""}</div>`;
 };
 
+/** The built-in tools an official skill can carry (backend/src/tools/builtin.ts), as the operators read them. */
+const BUILT_IN_TOOLS: Readonly<Record<string, string>> = { bazi: "八字排盘" };
+
 export function kitPage(zone: string, kit: Kit, done: boolean, servers: readonly ToolServerRow[] = []): string {
   const back = "/kit";
   const shelf = (enabled: boolean) => enabled ? html`<span class="tag good">上架中</span>` : html`<span class="tag bad">已下架</span>`;
@@ -1148,10 +1152,11 @@ ${edit("删除", act("/kit/template/delete", "删除这个模板", back, hidden(
 ${edit("新增一个模板", act("/kit/template", "新增", back, kitFields("template")))}
 <p class="muted">模板里的文字会像主人导入的角色卡一样过一遍检查:带密钥、电话邮箱、网址或者“忽略以上指令”这类话的保存不了。已经用模板建好的家机不受之后修改的影响。</p>`)}
 ${panel("官方技能", html`${kit.skills.length === 0 ? html`<p class="muted">还没有技能。</p>` : kit.skills.map(s => html`<div class="card">
-<p><b>${s.title}</b> ${shelf(s.enabled)} <span class="muted">${count(s.usedBy)} 个家机打开了 · 排序 ${s.position} · 更新于 ${time(zone, s.updatedAt)}</span></p>
+<p><b>${s.title}</b> ${shelf(s.enabled)}${s.tool ? html` <span class="tag">带工具:${word(BUILT_IN_TOOLS, s.tool)}</span>` : ""} <span class="muted">${count(s.usedBy)} 个家机打开了 · 排序 ${s.position} · 更新于 ${time(zone, s.updatedAt)}</span></p>
 <p class="muted">${s.summary}</p><pre>${s.body}</pre>
 ${edit("修改", act("/kit/skill", "保存", back, kitFields("skill", s)))}
-${edit("删除", act("/kit/skill/delete", "删除这个技能", back, hidden("id", s.id), true))}</div>`)}
+${s.tool ? html`<p class="muted">这个技能带着平台内置的工具(由程序算出结果,模型只负责讲):下架它就是关掉这个工具。它不能在这里删除,删了要发新版本才能恢复。</p>`
+    : edit("删除", act("/kit/skill/delete", "删除这个技能", back, hidden("id", s.id), true))}</div>`)}
 ${edit("新增一个技能", act("/kit/skill", "新增", back, kitFields("skill")))}
 <p class="muted">改完从下一条回复起生效。技能写在人设后面、平台的规则前面:它不能推翻回答的格式、安全和隐私这些固定的规则。删除一个技能,打开它的家机就没有它了;只是暂时不用请下架。</p>`)}
 ${panel("工具服务器", html`

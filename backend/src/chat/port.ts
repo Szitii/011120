@@ -125,8 +125,8 @@ export interface PostJob {
   others: { author: string; body: string; at: string }[];
 }
 
-/** A skill that is switched on, as a prompt takes it. */
-export interface SkillNote { title: string; body: string }
+/** A skill that is switched on, as a prompt takes it. `tool`: the built-in tool an official skill carries (tools/builtin.ts). */
+export interface SkillNote { title: string; body: string; tool?: string }
 
 /** A world book entry as a prompt takes it: told to the model while one of its `keys` is in the conversation. */
 export interface WorldNote { keys: readonly string[]; body: string; enabled?: boolean | undefined }
@@ -233,7 +233,7 @@ export interface ChatPort {
   /** Server only (the texts are scanned first): a new skill of the Companion's own (`skillId` null) or that one rewritten. */
   saveOwnSkill(companionId: string, skillId: string | null, title: string, body: string, enabled: boolean): Promise<unknown>;
   deleteOwnSkill(companionId: string, skillId: string): Promise<unknown>;
-  /** Server only: the skills that are on, as the model is told them ([{ title, body }], 5 at most). */
+  /** Server only: the skills that are on, as the model is told them ([{ title, body }], 5 at most; with `tool` for one that carries a built-in tool). */
   skillTexts(companionId: string): Promise<unknown>;
   /** The shelf of shared skills, newest first ({ items, nextCursor }). `companionId`: say for each whether that Companion has it on. */
   sharedSkills(companionId: string | null, query: string | null, beforeAt: string | null, beforeId: string | null): Promise<unknown>;

@@ -16,6 +16,7 @@ import { decisionPrompt, diaryPrompt, memoryPrompt, parseDecision, parseMemories
 import { usablePromptTexts, type PromptTexts } from "./prompt-texts.ts";
 import { ProviderError, type CallModel, type ModelRequest, type ModelResult, type ToolRound } from "./providers.ts";
 import type { Toolbox } from "../tools/box.ts";
+import { builtinTools, joinTools } from "../tools/builtin.ts";
 import type { Answer, ChatModel, DiaryAnswer, MemoryAnswer, PostAnswer, SeeAnswer, SeeJob } from "./replies.ts";
 
 /** Within the ledger's limits for these reasons (16000 input; 2000 reply, 100 decision, 2000 diary output tokens). */
@@ -66,8 +67,9 @@ export async function worldOf(port: ChatPort, companionId: string): Promise<Worl
  */
 export async function skillsOf(port: ChatPort, companionId: string): Promise<SkillNote[]> {
   try {
-    const list = await port.skillTexts(companionId) as { title?: unknown; body?: unknown }[];
-    return list.flatMap(skill => (typeof skill.title === "string" && typeof skill.body === "string" ? [{ title: skill.title, body: skill.body }] : []));
+    const list = await port.skillTexts(companionId) as { title?: unknown; body?: unknown; tool?: unknown }[];
+    return list.flatMap(skill => (typeof skill.title === "string" && typeof skill.body === "string"
+      ? [{ title: skill.title, body: skill.body, ...(typeof skill.tool === "string" ? { tool: skill.tool } : {}) }] : []));
   } catch {
     return [];
   }
@@ -95,7 +97,7 @@ export class PlatformChatModel implements ChatModel {
     this.#call = call;
   }
 
-  async reply(turn: ChatClaim, { port, signal, searched, backup, pictures = [], tools }: Parameters<ChatModel["reply"]>[1]): Promise<Answer> {
+  async reply(turn: ChatClaim, { port, signal, searched, backup, builtin, pictures = [], tools }: Parameters<ChatModel["reply"]>[1]): Promise<Answer> {
     const model = this.#catalog.pick(turn.companion.settings.model);
     if (model === undefined) return { failed: "UNAVAILABLE" };
     const book = (purpose: "REPLY" | "DECIDE", step?: string): Book => booking =>
@@ -112,6 +114,9 @@ export class PlatformChatModel implements ChatModel {
     const world = await worldOf(port, turn.companion.companionId);
     const skills = await skillsOf(port, turn.companion.companionId);
     const texts = await textsOf(port);
+    // The tools of this turn: the built-in ones its skills carry (while the talk is about them), and those of the
+    // Owner's tool servers when the turn was handed them. Only the latter come with rules of their own in the prompt.
+    const box = joinTools(builtinTools(skills, turn, builtin), tools);
     // The web: where the turn allows it (the operators' switch, and it answers the Owner), on a model
     // that can search. The prompt says so only then, so it is written for the model that actually answers.
     const browses = (m: CatalogModel): boolean => turn.canBrowse === true && m.options?.webTools !== undefined;
@@ -121,9 +126,9 @@ export class PlatformChatModel implements ChatModel {
     const result = await this.#withFallback(model, m => {
       const read = sees(m) ? withPictures(turn, pictures.map(picture => picture.path)) : turn;
       // Tools, for a model that calls functions. Then the provider's own web search is not declared: it takes one or the other.
-      if (tools !== undefined && m.options?.tools === true) {
+      if (box !== undefined && m.options?.tools === true) {
         return this.#withTools(port, round => book("REPLY", round === 0 ? undefined : `tool:${round}`), m,
-          replyPrompt(read, memories, texts, undefined, { world, skills, tools: true }), signal, tools,
+          replyPrompt(read, memories, texts, undefined, { world, skills, tools: tools !== undefined }), signal, box,
           sees(m) ? pictures.map(picture => picture.picture) : undefined)
           // A request with tools that the provider calls wrong (a tool described in a way it will not take): the Owner
           // still gets an answer, written without tools and without a word of them, as a call of its own in the ledger.

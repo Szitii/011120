@@ -106,6 +106,8 @@ export interface ReplyTrace {
   /** Calls made to tool servers in this turn, and that the Owner was asked to confirm one. Left out when the turn had no tools. */
   tools?: number;
   asked?: true;
+  /** Calls made to the platform's built-in tools (tools/builtin.ts). Left out when none. */
+  builtin?: number;
 }
 
 /**
@@ -141,7 +143,8 @@ export interface MemoryTrace {
  * A model that answers through the Owner's own key or agent says so with `via`, for the trace;
  * one that was offered the web says with `searched` how many searches it ran (or that it was refused)
  * and how many input tokens the answer was billed; one that had to use the platform's backup key
- * says so with `backup`. A key or agent of the Owner's that gives no usable answer: ConnectionFailed.
+ * says so with `backup`, and one that called a built-in tool says so with `builtin`, once a call. A key
+ * or agent of the Owner's that gives no usable answer: ConnectionFailed.
  */
 export interface ChatModel {
   /**
@@ -149,7 +152,7 @@ export interface ChatModel {
    * `tools`: what the Companion may look up and do in this turn, for a model that calls functions; others answer without.
    */
   reply(turn: ChatClaim, context: { port: ChatPort; signal: AbortSignal; via?: (channel: "BYOK" | "EXTERNAL") => void;
-    searched?: (searches: number | "REFUSED", inputTokens: number) => void; backup?: () => void;
+    searched?: (searches: number | "REFUSED", inputTokens: number) => void; backup?: () => void; builtin?: () => void;
     pictures?: readonly AttachedPicture[]; tools?: Toolbox }): Promise<Answer>;
   /** Says what one picture the Owner sent shows, for the turn (it is booked with it). Without it, pictures stay unseen. */
   see?(job: SeeJob, context: { port: ChatPort; signal: AbortSignal }): Promise<SeeAnswer>;
@@ -566,7 +569,7 @@ export class ChatReplies {
       const tools = turn.canUseTools === true ? await this.#toolboxes?.(turn, port).catch(() => undefined) : undefined;
       const result = await this.#timed(signal => model.reply(turn, { port, signal, via: channel => { trace.channel = channel; },
         searched: (searches, inputTokens) => { trace.web = searches; trace.webTokens = inputTokens; },
-        backup: () => { trace.key = "BACKUP"; }, ...(pictures.length > 0 ? { pictures } : {}), ...(tools === undefined ? {} : { tools }) }), spentMs)
+        backup: () => { trace.key = "BACKUP"; }, builtin: () => { trace.builtin = (trace.builtin ?? 0) + 1; }, ...(pictures.length > 0 ? { pictures } : {}), ...(tools === undefined ? {} : { tools }) }), spentMs)
         .finally(() => {
           trace.modelMs = Date.now() - started;
           if (tools !== undefined) { trace.tools = tools.used.calls; if (tools.used.asked) trace.asked = true; }
