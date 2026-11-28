@@ -176,6 +176,56 @@ paths:
         '401': *problem
         '403': *problem
         '404': *problem
+  /chats/{chatId}/reports:
+    parameters:
+    - *chatId
+    post:
+      operationId: reportChat
+      summary: The Owner reports messages of one of their chats (needs an Idempotency-Key)
+      description: |
+        1 to 20 shown messages of this chat that show what is wrong. They are copied into the report
+        as they are now; the operators read only those. At most 20 reports a day (429 REPORT_LIMIT).
+        The same key answers the first report; with other messages or words it is a 409. 404 when
+        the chat is not the Owner's or a message is not a shown message of it. When the operators
+        close it, the Owner gets a NOTICE thread in feedback.
+      x-capability-status: implemented
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [messageIds, reason]
+              additionalProperties: false
+              properties:
+                messageIds: {type: array, minItems: 1, maxItems: 20, items: {type: string, format: uuid}}
+                reason: {type: string, enum: [SPAM, HARASSMENT, HARMFUL, PRIVACY, OTHER]}
+                details: {type: string, maxLength: 1000}
+      responses:
+        '201':
+          description: The report
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, status, createdAt]
+                properties:
+                  id: {type: string, format: uuid}
+                  status: {type: string, enum: [SUBMITTED, REVIEWED]}
+                  createdAt: {type: string, format: date-time}
+        '400': *problem
+        '401': *problem
+        '404': *problem
+        '409': *problem
+        '429':
+          description: Too many reports today
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code]
+                properties:
+                  code: {type: string, enum: [REPORT_LIMIT]}
   /badges:
     get:
       operationId: getBadges

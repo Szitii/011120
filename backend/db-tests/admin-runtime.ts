@@ -1039,6 +1039,40 @@ try {
   }
   }
 
+  {
+  // ---- 聊天里的举报 (migration 0097): the Owner picks messages; operators read only those, close it, the Owner is told ----
+  const chatOwner = (await pool.query("select c.id, c.owner_id, o.auth_user_id from companion_private.chats c join public.owners o on o.id = c.owner_id where o.status = 'ACTIVE' order by c.created_at limit 1")).rows[0]!;
+  const picked = (await pool.query("select id from companion_private.chat_messages where chat_id = $1 and status = 'SENT' order by created_at limit 2", [chatOwner.id])).rows.map(r => r.id as string);
+  assert.ok(picked.length >= 1, "a chat with a message to report");
+  const reporter = new PostgresChatAdapter(new PgOwnerExecutor(pool, chatOwner.auth_user_id));
+  const keyOf = (n: number) => createHash("sha256").update(`chat-report-${chatOwner.id}-${n}`).digest("hex");
+  const sent = await reporter.reportChat(chatOwner.id, picked, "HARMFUL", "它说的话让我不舒服", keyOf(1)) as Json;
+  assert.equal(sent.status, "SUBMITTED");
+  assert.equal((await reporter.reportChat(chatOwner.id, picked, "HARMFUL", "它说的话让我不舒服", keyOf(1)) as Json).id, sent.id, "a retry answers the first");
+  await assert.rejects(reporter.reportChat(chatOwner.id, picked.slice(0, 1), "SPAM", "", keyOf(1)), code("CONFLICT"));
+  await assert.rejects(reporter.reportChat(chatOwner.id, [randomUUID()], "SPAM", "", keyOf(2)), code("NOT_FOUND"), "only messages of this chat");
+  await assert.rejects(reporter.reportChat(randomUUID(), picked, "SPAM", "", keyOf(3)), code("NOT_FOUND"));
+  const stranger = await person("ChatReportStranger");
+  await assert.rejects(new PostgresChatAdapter(new PgOwnerExecutor(pool, stranger.subject)).reportChat(chatOwner.id, picked, "SPAM", "", keyOf(4)), code("NOT_FOUND"),
+    "only one's own chat");
+  const page = await admin(one, "chat_report_page", "SUBMITTED", null, null, null);
+  const listed = page.items.find((r: Json) => r.id === sent.id);
+  assert.deepEqual([listed.messages.length, listed.details, listed.owner.id], [picked.length, "它说的话让我不舒服", chatOwner.owner_id]);
+  assert.ok((await admin(one, "pending")).chatReports >= 1);
+  const before = (await reporter.feedback() as Json).items.length;
+  assert.deepEqual(await admin(one, "chat_report_resolve", sent.id, "HANDLED", "已调整这个家机的设置"), { status: "REVIEWED", resolution: "HANDLED" });
+  await assert.rejects(admin(two, "chat_report_resolve", sent.id, "NONE", "again"), code("55000"));
+  const told = (await reporter.feedback() as Json).items;
+  assert.equal(told.length, before + 1);
+  assert.match(told[0].messages[0].body, /你举报的私聊内容我们已经看过并做了处理。\n说明：已调整这个家机的设置\n如果还有问题/);
+  // At most 20 a day.
+  await pool.query(`insert into companion_private.chat_reports(owner_id, chat_id, reason, details, messages, key_hash)
+    select $1, $2, 'SPAM', '', '[]', md5(n::text) || md5((n + 1000)::text) from generate_series(1, 19) n`, [chatOwner.owner_id, chatOwner.id]);
+  await assert.rejects(reporter.reportChat(chatOwner.id, picked, "SPAM", "", keyOf(5)), code("INVALID_STATE"));
+  await pool.query("delete from companion_private.chat_reports where owner_id = $1", [chatOwner.owner_id]);
+  passed("an Owner reports picked messages of their own chat; operators read only those, close it, and the Owner is told in feedback");
+  }
+
   // Leave the shared database as other suites expect it.
   await pool.query("update public.community_posts set deleted_at = coalesce(deleted_at, now()) where id = any($1)", [[first, second]]);
   console.log(`Admin PostgreSQL integration passed: ${groups} scenario groups.`);

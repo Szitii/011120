@@ -973,7 +973,7 @@ select public.test_assert(
 select public.test_assert(
   (select array_agg(distinct p.proname order by p.proname) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
     where n.nspname = 'companion_admin' and has_function_privilege('companion_support', p.oid, 'EXECUTE'))
-    = array['chat_access_list', 'chat_access_request', 'chat_read', 'chats', 'content_remove', 'content_restore', 'feedback', 'feedback_close',
+    = array['chat_access_list', 'chat_access_request', 'chat_read', 'chat_report_page', 'chat_report_resolve', 'chats', 'content_remove', 'content_restore', 'feedback', 'feedback_close',
       'feedback_page', 'feedback_reply', 'owner_detail', 'owner_suspend', 'owners', 'pending', 'report_image_open', 'report_image_set',
       'report_page', 'report_resolve', 'reports', 'twin_suspend', 'wallet_adjust', 'whoami']::name[]
   and has_function_privilege('companion_support', 'companion_admin.report_page(text,timestamptz,uuid,uuid)'::regprocedure, 'EXECUTE')
@@ -988,6 +988,14 @@ select public.test_assert(
   and exists(select 1 from pg_trigger where tgrelid = 'companion_private.admin_log'::regclass and tgname = 'admin_log_undo_guard')
   and not has_function_privilege('authenticated', 'companion_admin.whoami()'::regprocedure, 'EXECUTE'),
   'a 客服 login reaches only the queues, Owners, approved chats and limited credits; the 主管 functions are not theirs'
+);
+select public.test_assert(
+  has_function_privilege('authenticated', 'public.chat_report(uuid,uuid[],text,text,text)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('anon', 'public.chat_report(uuid,uuid[],text,text,text)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('authenticated', 'companion_admin.chat_report_page(text,timestamptz,uuid,uuid)'::regprocedure, 'EXECUTE')
+  and not exists(select 1 from (values ('anon'), ('authenticated'), ('companion_api'), ('companion_admin'), ('companion_support')) r(role)
+    where has_table_privilege(r.role, 'companion_private.chat_reports', 'SELECT')),
+  'chat reports are written only through chat_report and read only through the console'
 );
 select public.test_assert(
   has_function_privilege('authenticated', 'public.companion_delete(uuid)'::regprocedure, 'EXECUTE')

@@ -52,6 +52,7 @@ function fakePort(turns: ChatClaim[] = [], replying = false) {
     wallet: async () => { calls.push(["wallet"]); return { enabled: false }; },
     feedback: async () => { calls.push(["feedback"]); return { items: [] }; },
     sendFeedback: async (...args) => { calls.push(["sendFeedback", ...args]); return { id: "f1" }; },
+    reportChat: async (...args) => { calls.push(["reportChat", ...args]); return { id: "r1", status: "SUBMITTED" }; },
     addFeedback: async (...args) => { calls.push(["addFeedback", ...args]); return { id: args[0] }; },
     readFeedback: async (...args) => { calls.push(["readFeedback", ...args]); return { id: args[0] }; },
     badges: async () => { calls.push(["badges"]); return {}; },
@@ -236,6 +237,25 @@ it("routes the wallet", async () => {
   assert.equal(await status(port, request("wallet")), 200);
   assert.equal(await refusal(port, request("wallet", "POST")), "NOT_FOUND");
   assert.deepEqual(calls, [["wallet"]]);
+});
+
+it("routes a chat report: the picked messages, a reason and optional words, with a retry key", async () => {
+  const { port, calls } = fakePort();
+  const key = sha256(`chat:${ownerId}:stable-chat-test-key-1`), chat = "00000000-0000-0000-0000-00000000c001";
+  const m = (n: number) => `00000000-0000-0000-0000-${String(n).padStart(12, "0")}`;
+  assert.equal(await status(port, request(`chats/${chat}/reports`, "POST", { messageIds: [m(1), m(2), m(1)], reason: "HARMFUL", details: " 它说了很过分的话 " })), 201);
+  assert.equal(await status(port, request(`chats/${chat}/reports`, "POST", { messageIds: [m(3)], reason: "OTHER" })), 201);
+  assert.deepEqual(calls, [["reportChat", chat, [m(1), m(2)], "HARMFUL", "它说了很过分的话", key], ["reportChat", chat, [m(3)], "OTHER", "", key]]);
+  for (const bad of [{ messageIds: [], reason: "HARMFUL" }, { messageIds: Array.from({ length: 21 }, (_, i) => m(i + 1)), reason: "HARMFUL" },
+    { messageIds: ["x"], reason: "HARMFUL" }, { messageIds: [m(1)], reason: "RUDE" }, { messageIds: [m(1)], reason: "SPAM", details: "长".repeat(1001) },
+    { messageIds: [m(1)], reason: "SPAM", extra: 1 }]) {
+    assert.equal(await refusal(port, request(`chats/${chat}/reports`, "POST", bad)), "INVALID_INPUT", JSON.stringify(bad).slice(0, 80));
+  }
+  assert.equal(await refusal(port, request(`chats/${chat}/reports`, "POST", { messageIds: [m(1)], reason: "SPAM" }, { "Idempotency-Key": "short" })), "INVALID_INPUT");
+  const limited = fakePort();
+  limited.port.reportChat = async () => { throw new PostgresPersistenceError("INVALID_STATE", "too many chat reports today", "55000"); };
+  const refused = await handleChatRequest(request(`chats/${chat}/reports`, "POST", { messageIds: [m(1)], reason: "SPAM" }), session(limited.port), "trace", replies);
+  assert.deepEqual([refused?.status, refused?.body], [429, { code: "REPORT_LIMIT" }]);
 });
 
 it("routes feedback: a thread, follow-ups and reading the answers", async () => {

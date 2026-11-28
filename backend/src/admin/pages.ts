@@ -129,7 +129,7 @@ const TARGETS: Readonly<Record<string, string>> = {
 const ACTIONS: Readonly<Record<string, string>> = {
   REMOVE_POST: "移除帖子", REMOVE_COMMENT: "移除评论", RESTORE_POST: "恢复帖子", RESTORE_COMMENT: "恢复评论",
   SUSPEND_TWIN: "停用家机", RESTORE_TWIN: "恢复家机", SUSPEND_OWNER: "封禁主人", RESTORE_OWNER: "解封主人",
-  RESOLVE_REPORT: "处理举报", MODEL_SWITCH: "模型开关", CHAT_QUOTA: "每日额度", READ_CHAT: "查看私聊",
+  RESOLVE_REPORT: "处理举报", RESOLVE_CHAT_REPORT: "处理聊天举报", MODEL_SWITCH: "模型开关", CHAT_QUOTA: "每日额度", READ_CHAT: "查看私聊",
   FIXED_COST: "固定月费", VOICE_PRICES: "语音单价", PROMPT_SET: "修改提示词",
   FEEDBACK_REPLY: "回复反馈", FEEDBACK_CLOSE: "关闭反馈", FEEDBACK_REOPEN: "重新打开反馈",
   TEMPLATE_SET: "保存人设模板", TEMPLATE_DELETE: "删除人设模板", SKILL_SET: "保存技能", SKILL_DELETE: "删除技能",
@@ -411,7 +411,52 @@ ${r.status === "SUBMITTED"
 </div>`;
 }
 
-export function reportsPage(zone: string, queue: ReportQueue, state: "SUBMITTED" | "REVIEWED", done: boolean, images = false, one: string | null = null): string {
+/** companion_admin.chat_report_page (migration 0097): messages an Owner picked from their own chat. */
+export interface ChatReport {
+  id: string; createdAt: string; reason: string; details: string; chatId: string | null;
+  messages: { id: string; companionId: string | null; author: string; body: string; createdAt: string }[];
+  connections: Record<string, string>; status: "SUBMITTED" | "REVIEWED"; resolution: "NONE" | "HANDLED" | null;
+  note: string | null; reviewedBy: string | null; reviewedAt: string | null;
+  owner: { id: string; displayName: string | null; status: string } | null;
+}
+export interface ChatReportQueue { pending: number; items: ChatReport[]; next: { at: string; id: string } | null }
+const CHAT_RESOLUTIONS: Readonly<Record<string, string>> = { NONE: "没有问题,不处理", HANDLED: "已处理" };
+const REPLIES_BY: Readonly<Record<string, string>> = { PLATFORM: "平台模型", BYOK: "主人自带 Key", EXTERNAL: "主人自己的 Agent" };
+
+/** The tabs over the two kinds of report. */
+const reportTabs = (kind: "community" | "chat", communityPending: number, chatPending: number) => html`<span class="seg">
+<a class="btn ${kind === "community" ? "on" : ""}" href="/reports">社区举报(${communityPending})</a>
+<a class="btn ${kind === "chat" ? "on" : ""}" href="/reports?kind=chat">聊天举报(${chatPending})</a></span>`;
+
+export function chatReportsPage(zone: string, queue: ChatReportQueue, state: "SUBMITTED" | "REVIEWED", done: boolean, communityPending: number,
+  one: string | null = null): string {
+  const back = one === null ? `/reports?kind=chat&status=${state}` : `/reports?kind=chat&id=${one}`;
+  const card = (r: ChatReport) => html`<div class="card">
+<div class="report-head"><b>${word(REASONS, r.reason)}</b><span class="tag">私聊</span><a class="muted" href="/reports?kind=chat&id=${r.id}">${time(zone, r.createdAt)}</a>
+${r.owner === null ? "" : html`举报人:${ownerLink(r.owner.id, r.owner.displayName)}`}</div>
+${r.details === "" ? "" : html`<div>举报说明:${r.details}</div>`}
+<div class="muted">举报人挑出的消息(举报时的原文):</div>
+<div class="thread">${r.messages.map(m => html`<div class="msg ${m.companionId === null ? "me" : ""}"><b>${m.companionId === null ? "主人" : m.author}${
+    m.companionId === null ? "" : html` · ${word(REPLIES_BY, r.connections[m.companionId] ?? "PLATFORM")}`}</b><pre>${m.body}</pre>
+<span class="muted">${time(zone, m.createdAt)}</span></div>`)}</div>
+${r.status === "SUBMITTED"
+    ? html`${act(`/chat-reports/${r.id}/resolve`, "结案", back, html`<select name="resolution" required><option value="">怎么处理…</option>${
+      Object.entries(CHAT_RESOLUTIONS).map(([k, v]) => html`<option value="${k}">${v}</option>`)}</select>`)}<p class="muted">结案说明会通过「意见反馈」发给举报人。</p>`
+    : html`<div>处理结果:<b>${word(CHAT_RESOLUTIONS, r.resolution)}</b> · ${r.reviewedBy} · ${time(zone, r.reviewedAt)}<br>说明:${r.note}</div>`}
+</div>`;
+  return page("举报", "/reports", html`
+${one === null ? "" : html`<p><a href="/reports?kind=chat">← 全部聊天举报</a></p>`}
+${queue.items.length === 0 ? html`<p class="empty">${one !== null ? "没有这条举报。" : state === "SUBMITTED" ? "没有待处理的聊天举报。" : "还没有处理过的聊天举报。"}</p>` : ""}
+${queue.items.map(card)}
+${queue.next ? html`<p><a class="btn" href="/reports?kind=chat&status=${state}&at=${encodeURIComponent(queue.next.at)}&after=${queue.next.id}">下一页 →</a></p>` : ""}
+<p class="muted">用户在 App 的聊天里挑出几条消息举报。这里只有他挑的那几条,不用打开整段私聊。</p>`, done, html`<div class="tools">
+${reportTabs("chat", communityPending, queue.pending)}
+<span class="seg"><a class="btn ${state === "SUBMITTED" ? "on" : ""}" href="/reports?kind=chat&status=SUBMITTED">待处理</a>
+<a class="btn ${state === "REVIEWED" ? "on" : ""}" href="/reports?kind=chat&status=REVIEWED">已处理</a></span></div>`);
+}
+
+export function reportsPage(zone: string, queue: ReportQueue, state: "SUBMITTED" | "REVIEWED", done: boolean, images = false, one: string | null = null,
+  chatPending = 0): string {
   const back = one === null ? `/reports?status=${state}` : `/reports?id=${one}`;
   return page("举报", "/reports", html`
 ${one === null ? "" : html`<p><a href="/reports">← 全部举报</a></p>`}
@@ -419,6 +464,7 @@ ${queue.items.length === 0 ? html`<p class="empty">${one !== null ? "没有这�
 ${queue.items.map(r => reportCard(zone, r, back, images))}
 ${queue.next ? html`<p><a class="btn" href="/reports?status=${state}&at=${encodeURIComponent(queue.next.at)}&after=${queue.next.id}">下一页 →</a></p>` : ""}
 ${queue.items.length === 100 ? html`<p class="muted">只显示前 100 条。</p>` : ""}`, done, html`<div class="tools">
+${reportTabs("community", queue.pending, chatPending)}
 <span class="seg"><a class="btn ${state === "SUBMITTED" ? "on" : ""}" href="/reports?status=SUBMITTED">待处理(${queue.pending})</a>
 <a class="btn ${state === "REVIEWED" ? "on" : ""}" href="/reports?status=REVIEWED">已处理</a></span></div>`);
 }

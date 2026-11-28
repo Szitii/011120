@@ -71,6 +71,10 @@ export class PostgresChatAdapter implements ChatPort {
     return this.#object("select public.feedback_list() as payload", []);
   }
 
+  reportChat(chatId: string, messageIds: readonly string[], reason: string, details: string, keyHash: string): Promise<unknown> {
+    return this.#object("select public.chat_report($1,$2::uuid[],$3,$4,$5) as payload", [chatId, messageIds, reason, details, keyHash]);
+  }
+
   sendFeedback(body: string, appVersion: string | null, platform: string | null, keyHash: string): Promise<unknown> {
     return this.#object("select public.feedback_send($1,$2,$3,$4) as payload", [body, appVersion, platform, keyHash]);
   }
