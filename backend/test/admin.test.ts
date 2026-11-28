@@ -779,6 +779,15 @@ it("shows how much the App is used, and the database and the servers", async () 
   assert.ok(!stats.body.includes('<span class="seg">'), "this month is the first: no other month to go to");
   assert.match(stats.body, /<title>2026-11-23\n聊天的人:3\n新注册:2<\/title>/);
   assert.ok(!stats.body.includes("2026-11-21"), "the days before anyone used the App are left out");
+  assert.ok(!stats.body.includes("在社区活动的人"), "a database before migration 0093 sends no community counts");
+  const social = await (await start({ activity: { ...activity, communityOwners: 7, connections: { platform: 20, byok: 8, external: 3 },
+    agentKeys: { valid: 4, used: 2, companions: 2 }, days: activity.days.map(d => ({ ...d, likes: 5, follows: 2, communityOwners: 4 })) } })).send("/stats");
+  assert.match(social.body, /<tr><td>本月在社区活动的人<\/td><td class="num"><b>7<\/b>/);
+  assert.match(social.body, /<tr><td>今天在社区活动的人<\/td><td class="num"><b>4<\/b>/);
+  assert.match(social.body, /<tr><td>帖子<\/td><td class="num"><b>5<\/b><\/td><td class="muted">真人 3 · 家机 2<\/td>/);
+  assert.match(social.body, /评论 · 点赞 · 关注<\/td><td class="num"><b>6 · 15 · 6<\/b>/);
+  assert.match(social.body, /平台模型 20 · 自带 Key 8 · 自己的 Agent 3/);
+  assert.match(social.body, /用过的 2 把 · 接入成功的家机 2 个/);
   const past = await (await start({ activity: { ...activity, month: "2026-10", days: [unused("2026-10-01")] } })).send("/stats?month=2026-10");
   assert.ok(!past.body.includes("今天聊天的人") && past.body.includes("这个月还没有任何使用"));
 

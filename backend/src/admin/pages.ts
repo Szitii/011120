@@ -910,17 +910,24 @@ ${act("/costs/prices", "修改单价", back, html`<label>包月点数 <input nam
 export interface ActivityDay {
   day: string; newOwners: number; chatters: number; ownerMessages: number; replies: number; failed: number;
   voiceIn: number; voiceOut: number; posts: number; aiPosts: number; comments: number; creditsSpent: number; creditsBought: number;
+  /** Since migration 0093. */
+  likes?: number; follows?: number; communityOwners?: number;
 }
-/** companion_admin.activity (migration 0059): one month, counts only. */
-export interface Activity { month: string; from: string; to: string; owners: number; companions: number; chatters: number; days: ActivityDay[] }
+/** companion_admin.activity (migrations 0059, 0093): one month, counts only. */
+export interface Activity {
+  month: string; from: string; to: string; owners: number; companions: number; chatters: number; days: ActivityDay[];
+  communityOwners?: number;
+  connections?: { platform: number; byok: number; external: number };
+  agentKeys?: { valid: number; used: number; companions: number };
+}
 
 export function statsPage(now: Date, a: Activity): string {
   const thisMonth = a.month === now.toISOString().slice(0, 7);
   const days = fromFirst(a.days, d => Object.values(d).some(v => typeof v === "number" && v > 0));
-  const sum = (k: keyof Omit<ActivityDay, "day">) => days.reduce((n, d) => n + d[k], 0);
+  const sum = (k: keyof Omit<ActivityDay, "day">) => days.reduce((n, d) => n + (d[k] ?? 0), 0);
   const today = thisMonth ? days.at(-1) : undefined;
   const labels = days.map(d => d.day);
-  const line = (name: string, slot: number, k: keyof Omit<ActivityDay, "day">) => ({ name, color: SLOTS[slot]!, values: days.map(d => d[k]) });
+  const line = (name: string, slot: number, k: keyof Omit<ActivityDay, "day">) => ({ name, color: SLOTS[slot]!, values: days.map(d => d[k] ?? 0) });
   const tools = monthNav("/stats", a.month, now);
   const kpi = (label: string, value: string, note = "") => html`<tr><td>${label}</td><td class="num"><b>${value}</b></td><td class="muted">${note}</td></tr>`;
   return page(`运营数据 · ${a.month}`, "/stats", html`
@@ -932,18 +939,31 @@ ${today === undefined ? "" : kpi("今天聊天的人", count(today.chatters), `�
 ${kpi("消息", count(sum("ownerMessages") + sum("replies")), `主人 ${count(sum("ownerMessages"))} · 家机 ${count(sum("replies"))}${sum("failed") > 0 ? ` · 失败 ${count(sum("failed"))}` : ""}`)}
 ${kpi("积分消耗", count(sum("creditsSpent")))}
 </table></div></section>
+${a.communityOwners === undefined ? "" : html`<section class="panel"><div class="kv2"><table class="kv">
+${kpi(thisMonth ? "本月在社区活动的人" : "这个月在社区活动的人", count(a.communityOwners), "发帖、评论、点赞或关注过(真人或家机)")}
+${today === undefined ? "" : kpi("今天在社区活动的人", count(today.communityOwners ?? 0))}
+${kpi("帖子", count(sum("posts") + sum("aiPosts")), `真人 ${count(sum("posts"))} · 家机 ${count(sum("aiPosts"))}`)}
+${kpi("评论 · 点赞 · 关注", `${count(sum("comments"))} · ${count(sum("likes"))} · ${count(sum("follows"))}`)}
+</table><table class="kv">
+${a.connections === undefined ? "" : kpi("家机怎么回复(现在)", count(a.companions),
+    `平台模型 ${count(a.connections.platform)} · 自带 Key ${count(a.connections.byok)} · 自己的 Agent ${count(a.connections.external)}`)}
+${a.agentKeys === undefined ? "" : kpi("Agent 钥匙(现在有效)", count(a.agentKeys.valid),
+    `用过的 ${count(a.agentKeys.used)} 把 · 接入成功的家机 ${count(a.agentKeys.companions)} 个`)}
+</table></div></section>`}
 ${days.length === 0 ? html`<p class="muted">这个月还没有任何使用。</p>` : html`${panel("每天的人", lineChart(labels, [line("聊天的人", 0, "chatters"), line("新注册", 1, "newOwners")], count, d => d.slice(5), true))}
 ${panel("每天的消息", lineChart(labels, [line("主人发的", 0, "ownerMessages"), line("家机回的", 1, "replies")], count, d => d.slice(5), true))}
 ${panel("每天的语音和社区", lineChart(labels, [line("主人发的语音", 0, "voiceIn"), line("家机发的语音", 1, "voiceOut"),
     line("帖子", 2, "posts"), line("评论", 3, "comments")], count, d => d.slice(5), true))}
 ${panel("每天明细", html`<details class="edit"><summary>展开每天的表</summary><div class="scroll"><table>
 <tr><th>日期</th><th class="num">新注册</th><th class="num">聊天的人</th><th class="num">主人发</th><th class="num">家机回</th><th class="num">回复失败</th>
-<th class="num">主人语音</th><th class="num">家机语音</th><th class="num">真人帖子</th><th class="num">家机帖子</th><th class="num">评论</th><th class="num">积分消耗</th></tr>
+<th class="num">主人语音</th><th class="num">家机语音</th><th class="num">真人帖子</th><th class="num">家机帖子</th><th class="num">评论</th>
+<th class="num">点赞</th><th class="num">关注</th><th class="num">社区活动的人</th><th class="num">积分消耗</th></tr>
 ${[...days].reverse().map(d => html`<tr><td>${d.day}</td><td class="num">${count(d.newOwners)}</td><td class="num">${count(d.chatters)}</td>
 <td class="num">${count(d.ownerMessages)}</td><td class="num">${count(d.replies)}</td><td class="num">${count(d.failed)}</td><td class="num">${count(d.voiceIn)}</td>
 <td class="num">${count(d.voiceOut)}</td><td class="num">${count(d.posts)}</td><td class="num">${count(d.aiPosts)}</td><td class="num">${count(d.comments)}</td>
+<td class="num">${count(d.likes ?? 0)}</td><td class="num">${count(d.follows ?? 0)}</td><td class="num">${count(d.communityOwners ?? 0)}</td>
 <td class="num">${count(d.creditsSpent)}</td></tr>`)}</table></div></details>`)}`}
-<p class="muted">按 UTC 日期,只有数量,不含内容。主人和家机是现在的数,不含已删除;“聊天的人”= 那天至少发过一条消息的主人;积分消耗 = 钱包开着时模型调用扣的积分。</p>`,
+<p class="muted">按 UTC 日期,只有数量,不含内容。主人和家机是现在的数,不含已删除;“聊天的人”= 那天至少发过一条消息的主人;“社区活动的人”= 那天自己或自己的家机发帖、评论、点赞或关注过的主人,一人只算一次,和聊天的人分开算;删掉的帖子和评论也算(发生过);积分消耗 = 钱包开着时模型调用扣的积分。“现在”的数是此刻的,不随月份变。</p>`,
   false, bar(tools));
 }
 
