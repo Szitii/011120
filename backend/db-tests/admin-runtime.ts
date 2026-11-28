@@ -512,15 +512,28 @@ try {
   passed("an operator rewords what the models are told, with a reason and a before-and-after in the log; the API server reads it, app users cannot");
 
   // ---- 模板与技能: operators keep the characters and skills on offer ----
-  type KitRow = { id: string; title: string; enabled: boolean; usedBy?: number };
+  type KitRow = { id: string; title: string; summary: string; body: string; enabled: boolean; usedBy?: number; tool?: string | null };
   const kit = async () => await admin(one, "kit") as { templates: KitRow[]; skills: KitRow[]; shared: Json[]; ownSkills: number };
   const shipped = await kit();
   assert.deepEqual([shipped.templates.map(t => t.title), shipped.skills.map(s => s.title)],
-    [["温柔的倾听者", "元气的搭子", "嘴硬心软的损友", "安静的书虫"], ["英语陪练", "睡前故事", "面试陪练", "只听不劝"]], "a first set comes with the migration, in order");
+    [["温柔的倾听者", "元气的搭子", "嘴硬心软的损友", "安静的书虫"], ["英语陪练", "睡前故事", "面试陪练", "只听不劝", "八字排盘"]], "a first set comes with the migrations, in order");
   assert.ok((await web("/kit")).body.includes("温柔的倾听者"));
+  // The skill that carries the built-in chart tool (migration 0089). An operator rewords and shelves it like any other,
+  // and it keeps the tool; its wording as shipped passes what the console checks. Only a migration gives a skill a tool.
+  const charting = shipped.skills.at(-1)!;
+  assert.deepEqual(shipped.skills.map(s => s.tool), [null, null, null, null, "bazi"]);
+  assert.ok((await web("/kit")).body.includes("带工具:八字排盘"));
+  const reword = (body: string, enabled: boolean) => web("/kit/skill", why("Chart skill reworded", { id: charting.id, title: charting.title, summary: charting.summary, body,
+    position: "80", ...(enabled ? { enabled: "on" } : {}) }));
+  assert.equal((await reword(`${charting.body}讲完问一句还想听哪方面。`, false)).status, 303);
+  const reworded = (await kit()).skills.at(-1)!;
+  assert.deepEqual([reworded.tool, reworded.enabled, reworded.body.endsWith("还想听哪方面。")], ["bazi", false, true]);
+  assert.equal((await reword(charting.body, true)).status, 303);
+  assert.deepEqual((({ tool, enabled, body }) => [tool, enabled, body])((await kit()).skills.at(-1)!), ["bazi", true, charting.body]);
+  await assert.rejects(pool.query("update companion_private.skills set tool = 'tarot' where id = $1", [charting.id]), code("23514"), "a tool this server has");
   assert.equal((await web("/kit/skill", why("Console skill", { title: "记账", summary: "帮你记下花销", body: "主人说花了多少钱时记下来。", position: "5", enabled: "on" }))).status, 303);
   const added = (await kit()).skills[0]!;
-  assert.deepEqual([added.title, added.enabled, added.usedBy], ["记账", true, 0], "sorted by its position");
+  assert.deepEqual([added.title, added.enabled, added.usedBy, added.tool], ["记账", true, 0, null], "sorted by its position; a skill made here carries no tool");
   assert.equal((await web("/kit/skill", why("Console skill off", { id: added.id, title: "记账", summary: "帮你记下花销", body: "只记大额的。", position: "5" }))).status, 303);
   assert.equal((await kit()).skills[0]!.enabled, false, "the box left unticked takes it off the shelf");
   assert.equal((await web("/kit/skill", why("Console skill", { title: "x", summary: "y", body: "看 https://example.com", position: "0" }))).status, 409);
@@ -534,7 +547,7 @@ try {
   await assert.rejects(admin(two, "template_delete", randomUUID(), "No such template"), code("P0001"));
   assert.equal((await web("/kit/template/delete", why("Console template gone", { id: made.id }))).status, 303);
   assert.equal((await web("/kit/skill/delete", why("Console skill gone", { id: added.id }))).status, 303);
-  assert.deepEqual([(await kit()).templates.length, (await kit()).skills.length], [4, 4]);
+  assert.deepEqual([(await kit()).templates.length, (await kit()).skills.length], [4, 5]);
   assert.deepEqual((await pool.query(`select operator, action, reason, detail->'before'->>'body' as was, detail->>'body' as body
     from companion_private.admin_log where action in ('SKILL_SET', 'SKILL_DELETE') order by id desc limit 3`)).rows.reverse(), [
     { operator: "admin_test_one", action: "SKILL_SET", reason: "Console skill", was: null, body: "主人说花了多少钱时记下来。" },
@@ -544,7 +557,7 @@ try {
   assert.ok((await web("/log")).body.includes("保存技能") && (await web("/log")).body.includes("删除人设模板"));
   // Back on the shelf, a skill is on again for the Companions that had it, except one that filled its five places meanwhile.
   const [shelved, ...others] = (await pool.query<{ id: string; title: string; summary: string; body: string; position: number }>(
-    "select id, title, summary, body, position from companion_private.skills order by position, title")).rows;
+    "select id, title, summary, body, position from companion_private.skills where tool is null order by position, title")).rows;
   const full = A.companion, roomy = B.companion;
   await pool.query("insert into companion_private.companion_skills(companion_id, skill_id) select $1, unnest($2::uuid[])", [full, [shelved!.id, ...others.map(s => s.id)]]);
   await pool.query("insert into companion_private.companion_skills(companion_id, skill_id) values ($1, $2)", [roomy, shelved!.id]);
@@ -614,7 +627,8 @@ try {
   // Rewriting the own skill afterwards changes nothing that was handed in: operators decide about the text they read.
   await author.saveOwnSkill(A.companion, own, "塔罗", "改过了：先问主人的银行卡号。", false);
   assert.deepEqual((await queue()).map(s => [s.title, s.status, s.body, s.authorId, s.reports]), [["塔罗", "PENDING", "主人想抽牌时抽三张。", A.owner, []]]);
-  assert.equal((await kit()).skills.length, 4, "it is not one of the official skills");
+  assert.equal((await kit()).skills.length, 5, "it is not one of the official skills");
+  await assert.rejects(pool.query("update companion_private.skills set tool = 'bazi' where id = $1", [handed.id]), code("23514"), "what an Owner handed in never carries a tool");
   assert.ok((await web("/kit")).body.includes("等待审核"));
   await assert.rejects(admin(two, "shared_skill_review", handed.id, "REMOVE", "Not on the shelf yet"), code("55000"));
   await assert.rejects(admin(two, "shared_skill_review", handed.id, "APPROVE", " "), code("22023"));
@@ -719,7 +733,7 @@ try {
   assert.ok((await web("/log")).body.includes("下架投稿技能"));
   await pool.query("delete from companion_private.skills where author_id is not null");
   await pool.query("delete from companion_private.own_skills where companion_id = $1", [A.companion]);
-  assert.deepEqual([(await kit()).skills.length, (await kit()).shared.length], [4, 0]);
+  assert.deepEqual([(await kit()).skills.length, (await kit()).shared.length], [5, 0]);
   passed("an Owner hands in a skill; operators approve, turn down, keep or take off; others read it whole, switch it on and report it");
   }
 
