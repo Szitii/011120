@@ -43,6 +43,7 @@ export function ChatSettingsScreen({
   onDeleteCompanion,
   onConversationDeleted,
   focusPersona = false,
+  focusConnection,
 }: {
   client: ChatClient;
   companionId?: string;
@@ -60,6 +61,7 @@ export function ChatSettingsScreen({
   onDeleteCompanion?: () => Promise<void>;
   onConversationDeleted?: () => void;
   focusPersona?: boolean;
+  focusConnection?: boolean;
 }) {
   const { ui } = useSkin();
   const s = useThemedStyles(createStyles);
@@ -252,6 +254,7 @@ export function ChatSettingsScreen({
             companionId={companionId}
             companions={companions}
             mode={connectionMode}
+            initiallyExpanded={focusConnection}
             onModeChange={setConnectionMode}
             enabled={connectionsEnabled}
             featureLoadNotice={featureLoadNotice}
