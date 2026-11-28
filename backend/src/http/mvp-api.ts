@@ -2,9 +2,10 @@ import { randomUUID } from "node:crypto";
 import { handleChatRequest } from "../chat/http.ts";
 import { handleAgentRequest, Heartbeats } from "../agent/heartbeat.ts";
 import type { Connections } from "../connections/model.ts";
+import type { Tools } from "../tools/box.ts";
 import type { ChatCatalog } from "../chat/models.ts";
 import { ChatReplies } from "../chat/replies.ts";
-import { handleCommunityRequest } from "../community/http.ts";
+import { handleCommunityRequest, readBefore } from "../community/http.ts";
 import { canonicalJson, contentHash, sha256 } from "../companion-import/canonical.ts";
 import { parseCharacterCard, parserMetadata } from "../companion-import/parser.ts";
 import { ImportPolicyError } from "../companion-import/errors.ts";
@@ -327,8 +328,6 @@ const getCompanionProfile: Handler = async ({ query, params, session }) => {
   return [200, await session.owner.getCompanionProfile(requireUuid(params[0], "companionId"), viewer)];
 };
 
-const getEncounterDetail: Handler = async ({ params, session }) =>
-  [200, await session.owner.getEncounterDetail(requireUuid(params[0], "encounterId"))];
 
 const listLifeContinuity: Handler = async ({ query, session }) => {
   const limit = limitParam(query, 30);
@@ -349,6 +348,9 @@ const listLifeEventInbox: Handler = async ({ query, session }) => {
 
 const acknowledgeLifeEvent: Handler = async ({ params, session }) =>
   [200, await session.owner.acknowledgeLifeEvent(requireUuid(params[0], "itemId"))];
+
+const readLifeEventInbox: Handler = async ({ request, session }) =>
+  [200, await session.owner.readLifeEventInbox(readBefore(request))];
 
 const createCompanionImport: Handler = async (context) => {
   const idempotencyKeyHash = idempotencyHash(context, "companion-import");
@@ -433,7 +435,6 @@ const updateControls: Handler = async (context) => {
 
 
 const ROUTES: readonly (readonly [method: string, path: RegExp, handler: Handler])[] = [
-  ["GET", /^\/v0\/encounters\/([^/]+)$/, getEncounterDetail],
   ["GET", /^\/v0\/identity-context$/, getIdentityContext],
   ["GET", /^\/v0\/world-items$/, listWorldItems],
   ["GET", /^\/v0\/companions$/, listOwnerCompanions],
@@ -441,6 +442,7 @@ const ROUTES: readonly (readonly [method: string, path: RegExp, handler: Handler
   ["GET", /^\/v0\/companions\/([^/]+)\/profile$/, getCompanionProfile],
   ["GET", /^\/v0\/life-continuity$/, listLifeContinuity],
   ["GET", /^\/v0\/life-event-inbox$/, listLifeEventInbox],
+  ["PUT", /^\/v0\/life-event-inbox\/read$/, readLifeEventInbox],
   ["PUT", /^\/v0\/life-event-inbox\/([^/]+)\/read$/, acknowledgeLifeEvent],
   ["POST", /^\/v0\/companion-imports$/, createCompanionImport],
   ["GET", /^\/v0\/companion-imports\/([^/]+)$/, getCompanionImportReview],
@@ -455,6 +457,7 @@ export class MvpApiBoundary {
   readonly #replies: ChatReplies;
   readonly #catalog: ChatCatalog | undefined;
   readonly #connections: Connections | undefined;
+  readonly #tools: Tools | undefined;
   readonly #heartbeats = new Heartbeats();
 
   constructor(input: {
@@ -466,12 +469,15 @@ export class MvpApiBoundary {
     readonly catalog?: ChatCatalog;
     /** Owners' own keys and agents; without it, PUT .../connection answers 501. */
     readonly connections?: Connections;
+    /** Tool servers; without it, connecting one and confirming a call answer 501. */
+    readonly tools?: Tools;
   }) {
     this.#sessions = input.sessions;
     this.#id = input.id ?? randomUUID;
     this.#replies = input.replies ?? new ChatReplies();
     this.#catalog = input.catalog;
     this.#connections = input.connections;
+    this.#tools = input.tools;
   }
 
   async handle(request: MvpHttpRequest): Promise<MvpHttpResponse> {
@@ -484,7 +490,7 @@ export class MvpApiBoundary {
       if (session.agent !== undefined) return await handleAgentRequest(request, session, traceId, this.#heartbeats);
       const community = await handleCommunityRequest(request, session, traceId);
       if (community) return community;
-      const chat = await handleChatRequest(request, session, traceId, this.#replies, this.#catalog, this.#connections);
+      const chat = await handleChatRequest(request, session, traceId, this.#replies, this.#catalog, this.#connections, this.#tools);
       if (chat) return chat;
 
       for (const [routeMethod, path, handler] of ROUTES) {

@@ -12,6 +12,9 @@ import { PgAdminDb } from "../src/admin/db.ts";
 import { createAdminServer } from "../src/admin/server.ts";
 import { createPgPool, PgOwnerExecutor } from "../src/persistence/postgres/index.ts";
 import { PostgresChatAdapter } from "../src/chat/postgres.ts";
+import { KeyBox, sealModelKey } from "../src/chat/key-box.ts";
+import { ModelKeys, postgresModelKeys } from "../src/chat/model-keys.ts";
+import { ChatCatalog } from "../src/chat/models.ts";
 
 const connectionString = process.env.DATABASE_URL;
 if (!connectionString || process.env.COMPANION_SOCIAL_DEV_DATABASE !== "1") throw Error("Disposable seeded development database required.");
@@ -376,7 +379,8 @@ try {
 
   // ---- the console itself, connected as an operator, against the real database ----
   consoleServer = createAdminServer({ tailnet: { hostname: "companion-admin", operators: new Map([["op@x.test", new PgAdminDb(consolePool)]]) }, timeZone: "UTC",
-    catalog: [{ name: "Spend fixture", provider: "admin-test-provider", model: "m-spend" }] });
+    catalog: [{ name: "Spend fixture", provider: "admin-test-provider", model: "m-spend" }],
+    vendors: [{ key: "admin-test-provider", keyEnv: "ADMIN_TEST_KEY" }, { key: "admin-test-provider", keyEnv: "ADMIN_TEST_BACKUP_KEY", backup: true }] });
   const port = await new Promise<number>(resolve => consoleServer!.listen(0, "127.0.0.1", () => resolve((consoleServer!.address() as AddressInfo).port)));
   // As Tailscale hands it on: the tailnet name and the login (fetch would not send this Host).
   const web = (path: string, form?: Record<string, string>, login = "op@x.test") =>
@@ -508,15 +512,28 @@ try {
   passed("an operator rewords what the models are told, with a reason and a before-and-after in the log; the API server reads it, app users cannot");
 
   // ---- 模板与技能: operators keep the characters and skills on offer ----
-  type KitRow = { id: string; title: string; enabled: boolean; usedBy?: number };
-  const kit = async () => await admin(one, "kit") as { templates: KitRow[]; skills: KitRow[]; ownSkills: number };
+  type KitRow = { id: string; title: string; summary: string; body: string; enabled: boolean; usedBy?: number; tool?: string | null };
+  const kit = async () => await admin(one, "kit") as { templates: KitRow[]; skills: KitRow[]; shared: Json[]; ownSkills: number };
   const shipped = await kit();
   assert.deepEqual([shipped.templates.map(t => t.title), shipped.skills.map(s => s.title)],
-    [["温柔的倾听者", "元气的搭子", "嘴硬心软的损友", "安静的书虫"], ["英语陪练", "睡前故事", "面试陪练", "只听不劝"]], "a first set comes with the migration, in order");
+    [["温柔的倾听者", "元气的搭子", "嘴硬心软的损友", "安静的书虫"], ["英语陪练", "睡前故事", "面试陪练", "只听不劝", "八字排盘"]], "a first set comes with the migrations, in order");
   assert.ok((await web("/kit")).body.includes("温柔的倾听者"));
+  // The skill that carries the built-in chart tool (migration 0089). An operator rewords and shelves it like any other,
+  // and it keeps the tool; its wording as shipped passes what the console checks. Only a migration gives a skill a tool.
+  const charting = shipped.skills.at(-1)!;
+  assert.deepEqual(shipped.skills.map(s => s.tool), [null, null, null, null, "bazi"]);
+  assert.ok((await web("/kit")).body.includes("带工具:八字排盘"));
+  const reword = (body: string, enabled: boolean) => web("/kit/skill", why("Chart skill reworded", { id: charting.id, title: charting.title, summary: charting.summary, body,
+    position: "80", ...(enabled ? { enabled: "on" } : {}) }));
+  assert.equal((await reword(`${charting.body}讲完问一句还想听哪方面。`, false)).status, 303);
+  const reworded = (await kit()).skills.at(-1)!;
+  assert.deepEqual([reworded.tool, reworded.enabled, reworded.body.endsWith("还想听哪方面。")], ["bazi", false, true]);
+  assert.equal((await reword(charting.body, true)).status, 303);
+  assert.deepEqual((({ tool, enabled, body }) => [tool, enabled, body])((await kit()).skills.at(-1)!), ["bazi", true, charting.body]);
+  await assert.rejects(pool.query("update companion_private.skills set tool = 'tarot' where id = $1", [charting.id]), code("23514"), "a tool this server has");
   assert.equal((await web("/kit/skill", why("Console skill", { title: "记账", summary: "帮你记下花销", body: "主人说花了多少钱时记下来。", position: "5", enabled: "on" }))).status, 303);
   const added = (await kit()).skills[0]!;
-  assert.deepEqual([added.title, added.enabled, added.usedBy], ["记账", true, 0], "sorted by its position");
+  assert.deepEqual([added.title, added.enabled, added.usedBy, added.tool], ["记账", true, 0, null], "sorted by its position; a skill made here carries no tool");
   assert.equal((await web("/kit/skill", why("Console skill off", { id: added.id, title: "记账", summary: "帮你记下花销", body: "只记大额的。", position: "5" }))).status, 303);
   assert.equal((await kit()).skills[0]!.enabled, false, "the box left unticked takes it off the shelf");
   assert.equal((await web("/kit/skill", why("Console skill", { title: "x", summary: "y", body: "看 https://example.com", position: "0" }))).status, 409);
@@ -530,7 +547,7 @@ try {
   await assert.rejects(admin(two, "template_delete", randomUUID(), "No such template"), code("P0001"));
   assert.equal((await web("/kit/template/delete", why("Console template gone", { id: made.id }))).status, 303);
   assert.equal((await web("/kit/skill/delete", why("Console skill gone", { id: added.id }))).status, 303);
-  assert.deepEqual([(await kit()).templates.length, (await kit()).skills.length], [4, 4]);
+  assert.deepEqual([(await kit()).templates.length, (await kit()).skills.length], [4, 5]);
   assert.deepEqual((await pool.query(`select operator, action, reason, detail->'before'->>'body' as was, detail->>'body' as body
     from companion_private.admin_log where action in ('SKILL_SET', 'SKILL_DELETE') order by id desc limit 3`)).rows.reverse(), [
     { operator: "admin_test_one", action: "SKILL_SET", reason: "Console skill", was: null, body: "主人说花了多少钱时记下来。" },
@@ -540,7 +557,7 @@ try {
   assert.ok((await web("/log")).body.includes("保存技能") && (await web("/log")).body.includes("删除人设模板"));
   // Back on the shelf, a skill is on again for the Companions that had it, except one that filled its five places meanwhile.
   const [shelved, ...others] = (await pool.query<{ id: string; title: string; summary: string; body: string; position: number }>(
-    "select id, title, summary, body, position from companion_private.skills order by position, title")).rows;
+    "select id, title, summary, body, position from companion_private.skills where tool is null order by position, title")).rows;
   const full = A.companion, roomy = B.companion;
   await pool.query("insert into companion_private.companion_skills(companion_id, skill_id) select $1, unnest($2::uuid[])", [full, [shelved!.id, ...others.map(s => s.id)]]);
   await pool.query("insert into companion_private.companion_skills(companion_id, skill_id) values ($1, $2)", [roomy, shelved!.id]);
@@ -555,6 +572,170 @@ try {
   await pool.query("delete from companion_private.companion_skills where companion_id in ($1, $2)", [full, roomy]);
   await pool.query("delete from companion_private.own_skills where companion_id = $1", [full]);
   passed("operators add, shelve, reword and delete templates and official skills in the console, each with a reason and a before in the log");
+
+  {
+  // ---- 工具服务器: the operators' directory decides which tools a Companion may use ----
+  const directory = async () => await admin(one, "tool_servers") as unknown as Json[];
+  assert.deepEqual((await directory()).map(s => [s.key, s.enabled, s.connected, s.confirmTools.includes("create-order"), s.readTools.includes("query-meals"), s.readTools.includes("draw-lottery")]),
+    [["mcdonalds-cn", true, 0, true, true, false]], "McDonald's comes with the migration: ordering needs a yes, the lottery is not offered");
+  assert.ok((await web("/kit")).body.includes("工具服务器"));
+  assert.equal((await web("/kit/tool", why("A second server", { key: "luckin", title: "瑞幸", summary: "点咖啡", url: "https://tools.example/mcp", tokenHelp: "去开放平台拿令牌",
+    readTools: "search-stores search-products", confirmTools: "create-order", position: "20", enabled: "on" }))).status, 303);
+  const added = (await directory()).find(s => s.key === "luckin")!;
+  assert.deepEqual([added.url, added.readTools, added.confirmTools, added.enabled], ["https://tools.example/mcp", ["search-stores", "search-products"], ["create-order"], true]);
+  assert.equal((await web("/kit/tool", why("Off for now", { id: added.id, key: "luckin", title: "瑞幸", summary: "点咖啡", url: "https://tools.example/mcp", tokenHelp: "去开放平台拿令牌",
+    readTools: "search-stores", confirmTools: "", position: "20" }))).status, 303);
+  assert.deepEqual([(await directory()).find(s => s.key === "luckin")!.enabled, (await directory()).find(s => s.key === "luckin")!.readTools], [false, ["search-stores"]]);
+  assert.equal((await web("/kit/tool", why("Not an address the server may call", { key: "inside", title: "内网", summary: "x", url: "https://10.0.0.8/mcp", tokenHelp: "x", position: "0" }))).status, 409);
+  await assert.rejects(admin(two, "tool_server_set", null, "bad key!", "x", "y", "https://tools.example/a", "h", [], [], 0, true, "Bad key"), code("23514"));
+  await assert.rejects(admin(two, "tool_server_set", null, "both", "x", "y", "https://tools.example/a", "h", ["t"], ["t"], 0, true, "A tool on both lists"), code("23514"));
+  await assert.rejects(admin(two, "tool_server_set", randomUUID(), "gone", "x", "y", "https://tools.example/a", "h", [], [], 0, true, "No such server"), code("P0001"));
+  await assert.rejects(admin(two, "tool_server_set", null, "noreason", "x", "y", "https://tools.example/a", "h", [], [], 0, true, " "), code("22023"));
+  assert.deepEqual((await pool.query(`select operator, action, reason, detail->'before'->>'enabled' as was, detail->>'enabled' as enabled, detail->'readTools' as read
+    from companion_private.admin_log where action = 'TOOL_SERVER_SET' order by id`)).rows, [
+    { operator: "admin_test_one", action: "TOOL_SERVER_SET", reason: "A second server", was: null, enabled: "true", read: ["search-stores", "search-products"] },
+    { operator: "admin_test_one", action: "TOOL_SERVER_SET", reason: "Off for now", was: "true", enabled: "false", read: ["search-stores"] }], "every change is logged with the lists as they were set");
+  assert.ok((await web("/log")).body.includes("保存工具服务器"));
+  await pool.query("delete from companion_private.tool_servers where key = 'luckin'");
+  passed("operators keep the directory of tool servers: an address, how to get a token, and the two lists of tools, each change with a reason");
+  }
+
+  {
+  // ---- 技能分享: an Owner hands in a skill, an operator reads it, then everyone can switch it on ----
+  const author = new PostgresChatAdapter(viewer);
+  const readerSubject = (await pool.query<{ s: string }>("select auth_user_id as s from public.owners where id = $1", [B.owner])).rows[0]!.s;
+  const reader = new PostgresChatAdapter(new PgOwnerExecutor(pool, readerSubject));
+  const shelf = async (who: PostgresChatAdapter, companion: string | null = null, words: string | null = null) =>
+    ((await who.sharedSkills(companion, words, null, null)) as { items: Json[]; nextCursor: string | null }).items;
+  const mine = async () => await author.mySharedSkills() as { items: Json[]; waiting: number; shared: number; todayLeft: number };
+  const queue = async () => (await kit()).shared;
+  const write = async (title: string, body: string) => (await author.saveOwnSkill(A.companion, null, title, body, false) as Json).id as string;
+  const refused = (expected: string) => (error: unknown) => (error as { code?: string }).code === expected;
+
+  const own = await write("塔罗", "主人想抽牌时抽三张。");
+  const handed = await author.shareSkill(A.companion, own, "抽三张牌") as Json;
+  assert.deepEqual([handed.status, handed.title, handed.summary, handed.body, handed.note, handed.usedBy], ["PENDING", "塔罗", "抽三张牌", "主人想抽牌时抽三张。", null, 0]);
+  assert.equal((await author.shareSkill(A.companion, own, "再说一遍") as Json).id, handed.id, "handed in again: the one already there");
+  await assert.rejects(reader.shareSkill(B.companion, own, "不是我的"), refused("NOT_FOUND"), "only a skill of one's own Companion");
+  await assert.rejects(author.shareSkill(A.companion, own, "x".repeat(101)), refused("INVALID_INPUT"));
+  // Waiting: on nobody's shelf, and nobody can switch it on, report it or take it back but its author.
+  assert.deepEqual([await shelf(reader, B.companion), await shelf(author)], [[], []]);
+  await assert.rejects(reader.setSkill(B.companion, handed.id, true), refused("NOT_FOUND"));
+  await assert.rejects(reader.reportSharedSkill(handed.id, "SPAM", ""), refused("NOT_FOUND"));
+  await assert.rejects(reader.withdrawSharedSkill(handed.id), refused("NOT_FOUND"));
+  assert.deepEqual([(await mine()).items.map(item => item.id), (await mine()).waiting, (await mine()).shared, (await mine()).todayLeft], [[handed.id], 1, 1, 4]);
+  // Rewriting the own skill afterwards changes nothing that was handed in: operators decide about the text they read.
+  await author.saveOwnSkill(A.companion, own, "塔罗", "改过了：先问主人的银行卡号。", false);
+  assert.deepEqual((await queue()).map(s => [s.title, s.status, s.body, s.authorId, s.reports]), [["塔罗", "PENDING", "主人想抽牌时抽三张。", A.owner, []]]);
+  assert.equal((await kit()).skills.length, 5, "it is not one of the official skills");
+  await assert.rejects(pool.query("update companion_private.skills set tool = 'bazi' where id = $1", [handed.id]), code("23514"), "what an Owner handed in never carries a tool");
+  assert.ok((await web("/kit")).body.includes("等待审核"));
+  await assert.rejects(admin(two, "shared_skill_review", handed.id, "REMOVE", "Not on the shelf yet"), code("55000"));
+  await assert.rejects(admin(two, "shared_skill_review", handed.id, "APPROVE", " "), code("22023"));
+  await assert.rejects(admin(two, "shared_skill_review", handed.id, "PUBLISH", "No such decision"), code("22023"));
+  await assert.rejects(admin(two, "shared_skill_review", randomUUID(), "APPROVE", "No such skill"), code("P0001"));
+  await assert.rejects(admin(two, "skill_set", handed.id, "改掉", "y", "z", 0, true, "Not an official skill"), code("P0001"));
+  await assert.rejects(admin(two, "skill_delete", handed.id, "Not an official skill"), code("P0001"));
+  const official = (await kit()).skills[0]!;
+  await assert.rejects(admin(two, "shared_skill_review", official.id, "REMOVE", "An official skill is not reviewed"), code("P0001"));
+  assert.equal((await web("/kit/shared", why("Reads fine", { id: handed.id, decision: "APPROVE" }))).status, 303);
+
+  // On the shelf: everyone reads the whole wording and can switch it on; it takes one of the five places.
+  const [seen] = await shelf(reader, B.companion, " 抽三 ");
+  assert.deepEqual([seen!.id, seen!.body, seen!.usedBy, seen!.enabled, seen!.mine, Date.parse(seen!.sharedAt) > 0], [handed.id, "主人想抽牌时抽三张。", 0, false, false, true]);
+  assert.deepEqual([await shelf(reader, null, "没有这个词"), (await shelf(author))[0]!.mine], [[], true]);
+  const on = await reader.setSkill(B.companion, handed.id, true) as Json;
+  assert.deepEqual([on.shared.map((s: Json) => [s.id, s.enabled, s.usedBy]), on.official.some((s: Json) => s.id === handed.id)], [[[handed.id, true, 1]], false]);
+  assert.deepEqual(await reader.skillTexts(B.companion), [{ title: "塔罗", body: "主人想抽牌时抽三张。" }], "the text that was read and approved, not the rewrite");
+  assert.equal((await pool.query("select companion_private.skills_on($1) as n", [B.companion])).rows[0].n, 1);
+  const copies = [JSON.parse((await author.exportAccount())!), JSON.parse((await reader.exportAccount())!)] as Json[];
+  assert.deepEqual([copies[0]!.sharedSkills.map((s: Json) => [s.id, s.status]), copies[1]!.sharedSkills,
+    copies[1]!.companions.find((c: Json) => c.id === B.companion).sharedSkills, copies[1]!.companions.find((c: Json) => c.id === B.companion).officialSkills],
+  [[[handed.id, "APPROVED"]], [], [{ id: handed.id, title: "塔罗", summary: "抽三张牌" }], []], "an export tells the shelf's skills from the platform's");
+
+  // While its author is suspended it is off the shelf and told to nobody; nothing is lost, and it is back when the suspension is lifted.
+  await pool.query("update public.owners set status = 'SUSPENDED' where id = $1", [A.owner]);
+  assert.deepEqual([await shelf(reader, B.companion), (await reader.skills(B.companion) as Json).shared, await reader.skillTexts(B.companion),
+    (await pool.query("select companion_private.skills_on($1) as n", [B.companion])).rows[0].n, (await queue())[0]!.authorStatus], [[], [], [], 0, "SUSPENDED"]);
+  await assert.rejects(reader.setSkill(B.companion, handed.id, false), refused("NOT_FOUND"));
+  await assert.rejects(reader.reportSharedSkill(handed.id, "SPAM", ""), refused("NOT_FOUND"));
+  assert.ok((await web("/kit")).body.includes("作者账号被封禁,技能暂不显示"));
+  await pool.query("update public.owners set status = 'ACTIVE' where id = $1", [A.owner]);
+  assert.deepEqual([(await shelf(reader, B.companion)).map(s => [s.id, s.enabled]), await reader.skillTexts(B.companion)],
+    [[[handed.id, true]], [{ title: "塔罗", body: "主人想抽牌时抽三张。" }]]);
+
+  // Someone on the other side of a block does not see it on the shelf.
+  const blocker = await person("Blocker");
+  const blocked = new PostgresChatAdapter(new PgOwnerExecutor(pool, blocker.subject));
+  const authorActor = (await pool.query<{ id: string }>("select id from public.community_actors where owner_id = $1 limit 1", [A.owner])).rows[0]!.id;
+  assert.equal((await shelf(blocked)).length, 1);
+  await pool.query("insert into public.community_blocks(actor_id, target_id) values ($1, $2)", [blocker.actor, authorActor]);
+  assert.deepEqual([await shelf(blocked), (await shelf(reader)).length], [[], 1]);
+  await pool.query("delete from public.community_blocks where actor_id = $1", [blocker.actor]);
+
+  // Reports: not one's own, once per Owner; an operator keeps the skill or takes it off for everyone.
+  await assert.rejects(author.reportSharedSkill(handed.id, "SPAM", ""), refused("NOT_FOUND"));
+  await assert.rejects(reader.reportSharedSkill(handed.id, "BORING", ""), refused("INVALID_INPUT"));
+  assert.deepEqual(await reader.reportSharedSkill(handed.id, "HARMFUL", " 套话 "), { reported: true });
+  assert.deepEqual(await reader.reportSharedSkill(handed.id, "SPAM", "第二次"), { reported: true });
+  assert.deepEqual((await queue())[0]!.reports.map((r: Json) => [r.reason, r.details]), [["HARMFUL", "套话"]], "the first report stands");
+  assert.ok((await web("/kit")).body.includes("1 条举报"));
+  // KEEP closes the reports the operator was shown, and no report that came in after they opened the page.
+  const shown = (await queue())[0]!.reports.at(-1)!.at as string;
+  const late = await person("LateReporter");
+  assert.deepEqual(await new PostgresChatAdapter(new PgOwnerExecutor(pool, late.subject)).reportSharedSkill(handed.id, "PRIVACY", "后来的"), { reported: true });
+  await assert.rejects(admin(two, "shared_skill_review", handed.id, "KEEP", "Which reports?"), code("22023"));
+  await admin(two, "shared_skill_review", handed.id, "KEEP", "Nothing wrong with it", shown);
+  assert.deepEqual([(await queue())[0]!.reports.map((r: Json) => r.details), (await queue())[0]!.status, (await shelf(reader)).length], [["后来的"], "APPROVED", 1]);
+  await assert.rejects(admin(two, "shared_skill_review", handed.id, "KEEP", "Nothing new before that moment", shown), code("55000"));
+  assert.equal((await web("/kit/shared", why("Read the late one too", { id: handed.id, decision: "KEEP", seen: (await queue())[0]!.reports[0]!.at }))).status, 303);
+  assert.deepEqual((await queue())[0]!.reports, []);
+  await assert.rejects(admin(two, "shared_skill_review", handed.id, "APPROVE", "Already on the shelf"), code("55000"));
+  await reader.reportSharedSkill(handed.id, "HARMFUL", "还是不对");
+  assert.equal((await web("/kit/shared", why("Asks for bank cards after all", { id: handed.id, decision: "REMOVE" }))).status, 303);
+  assert.deepEqual([(await reader.skills(B.companion) as Json).shared, await reader.skillTexts(B.companion), await shelf(reader), (await queue())[0]!.reports],
+    [[], [], [], []], "off the shelf, off for the Companion that had it on, and its reports are closed");
+  await assert.rejects(reader.setSkill(B.companion, handed.id, true), refused("NOT_FOUND"));
+  assert.deepEqual((await mine()).items.map(item => [item.status, item.note]), [["REMOVED", "Asks for bank cards after all"]], "the author reads why");
+  assert.deepEqual([(await mine()).waiting, (await mine()).shared], [0, 0]);
+  // A second look puts it back; then its author takes it back, and it is gone for everyone.
+  await admin(one, "shared_skill_review", handed.id, "APPROVE", "Back after a second look");
+  assert.equal((await mine()).items[0]!.note, null);
+  await reader.setSkill(B.companion, handed.id, true);
+  assert.deepEqual(await author.withdrawSharedSkill(handed.id), { deleted: true });
+  assert.deepEqual([(await reader.skills(B.companion) as Json).shared, await shelf(reader), await queue(), (await mine()).items], [[], [], [], []]);
+  await assert.rejects(admin(two, "shared_skill_review", handed.id, "APPROVE", "Gone"), code("P0001"));
+
+  // Room: three waiting at a time, five handed in a day. One turned down frees its place and says why.
+  const waiting: Json[] = [];
+  for (const n of [1, 2, 3]) waiting.push(await author.shareSkill(A.companion, await write(`技能${n}`, `内容${n}`), `介绍${n}`) as Json);
+  const fourth = await write("技能4", "内容4");
+  await assert.rejects(author.shareSkill(A.companion, fourth, "介绍4"), refused("INVALID_STATE"), "three are waiting");
+  await admin(one, "shared_skill_review", waiting[0]!.id, "REJECT", "Too thin");
+  await assert.rejects(admin(two, "shared_skill_review", waiting[0]!.id, "REJECT", "Turned down already"), code("55000"));
+  await author.shareSkill(A.companion, fourth, "介绍4");
+  const room = await mine();
+  assert.deepEqual([room.waiting, room.shared, room.todayLeft, room.items.find(item => item.id === waiting[0]!.id)!.note], [3, 3, 0, "Too thin"]);
+  await admin(one, "shared_skill_review", waiting[1]!.id, "REJECT", "Also thin");
+  await assert.rejects(author.shareSkill(A.companion, await write("技能5", "内容5"), "介绍5"), refused("INVALID_STATE"), "five were handed in today");
+  assert.deepEqual((await queue()).map(s => s.status), ["PENDING", "PENDING", "REJECTED", "REJECTED"], "the ones waiting come first, oldest first");
+  assert.deepEqual((await queue()).slice(0, 2).map(s => s.title), ["技能3", "技能4"]);
+  assert.deepEqual((await pool.query(`select operator, action, reason, owner_id, detail->>'before' as was, detail->>'title' as title, detail->'closed' as closed
+    from companion_private.admin_log where action like 'SHARED_SKILL_%' order by id limit 4`)).rows, [
+    { operator: "admin_test_one", action: "SHARED_SKILL_APPROVE", reason: "Reads fine", owner_id: A.owner, was: "PENDING", title: "塔罗", closed: [] },
+    { operator: "admin_test_two", action: "SHARED_SKILL_KEEP", reason: "Nothing wrong with it", owner_id: A.owner, was: "APPROVED", title: "塔罗",
+      closed: [{ reason: "HARMFUL", details: "套话" }] },
+    { operator: "admin_test_one", action: "SHARED_SKILL_KEEP", reason: "Read the late one too", owner_id: A.owner, was: "APPROVED", title: "塔罗",
+      closed: [{ reason: "PRIVACY", details: "后来的" }] },
+    { operator: "admin_test_one", action: "SHARED_SKILL_REMOVE", reason: "Asks for bank cards after all", owner_id: A.owner, was: "APPROVED", title: "塔罗",
+      closed: [{ reason: "HARMFUL", details: "还是不对" }] },
+  ], "every decision is logged with the text it was about and the reports it closed");
+  assert.ok((await web("/log")).body.includes("下架投稿技能"));
+  await pool.query("delete from companion_private.skills where author_id is not null");
+  await pool.query("delete from companion_private.own_skills where companion_id = $1", [A.companion]);
+  assert.deepEqual([(await kit()).skills.length, (await kit()).shared.length], [5, 0]);
+  passed("an Owner hands in a skill; operators approve, turn down, keep or take off; others read it whole, switch it on and report it");
+  }
 
   {
   // ---- 反馈: an Owner writes, an operator answers in the console, the Owner reads it ----
@@ -610,6 +791,116 @@ try {
   passed("an Owner sends feedback and follow-ups, an operator answers and closes in the console (logged), the Owner sees the answer and its badge");
   }
 
+  {
+  // ---- 模型 Key: an operator sets a platform key in the console; only the API server can open it ----
+  const box = new KeyBox(Buffer.alloc(32, 9));
+  const catalog = new ChatCatalog({ defaultModel: "m-spend", decisionModel: null,
+    providers: { "admin-test-provider": { kind: "openai-compatible", baseUrl: "https://llm.example/v1", apiKeyEnv: "ADMIN_TEST_KEY", backupApiKeyEnv: "ADMIN_TEST_BACKUP_KEY" } },
+    models: [{ id: "m-spend", name: "Spend fixture", provider: "admin-test-provider", model: "m-spend", tier: "ECONOMY", inputPerMTok: 1, outputPerMTok: 1, enabled: true }] },
+    { ADMIN_TEST_BACKUP_KEY: "env-spare-key" });
+  const faults: string[] = [];
+  // The API server's side, as it runs on the real host: the server's own executor, no Owner.
+  const apiServer = new ModelKeys(catalog, box, postgresModelKeys(new PgOwnerExecutor(pool, null)), { log: message => faults.push(message) });
+  const keys = async () => await admin(one, "model_keys") as { box: string | null; keys: Json[] };
+  const key = "sk-admin-test-0123456789";
+  // Until the API server has run once, there is nothing to seal with.
+  assert.deepEqual(await keys(), { box: null, keys: [] });
+  assert.ok((await web("/models")).body.includes("现在还不能在这里设置 Key"));
+  assert.equal((await web("/models/key", why("Too early", { name: "ADMIN_TEST_KEY", key }))).status, 409);
+  await apiServer.refresh();
+  assert.deepEqual(faults, []);
+  const told = await keys();
+  assert.equal(told.box, box.publicKey, "the API server made its public half known");
+  assert.deepEqual(told.keys.map(k => [k.name, k.used, k.tail, k.unreadable, k.balance]),
+    [["ADMIN_TEST_BACKUP_KEY", "ENV", null, false, null], ["ADMIN_TEST_KEY", "NONE", null, false, null]], "and said which keys it has, from its environment");
+  // An operator sets the first key: what reaches the database is sealed, with the last 4 characters and who set it.
+  assert.equal((await web("/models/key", why("First key", { name: "ADMIN_TEST_KEY", key: ` ${key}\n` }))).status, 303);
+  const row = async (name: string) => (await pool.query("select sealed, tail, set_by, used from companion_private.model_keys where name = $1", [name])).rows[0]!;
+  const sealed = (await row("ADMIN_TEST_KEY")).sealed as string;
+  assert.deepEqual([(await row("ADMIN_TEST_KEY")).tail, (await row("ADMIN_TEST_KEY")).set_by], ["6789", "admin_test_one"]);
+  assert.ok(!sealed.includes("sk-admin-test") && box.open(sealed, "ADMIN_TEST_KEY") === key);
+  assert.ok(!JSON.stringify(await keys()).includes(sealed.slice(0, 40)), "the console reads back neither the key nor its sealed text");
+  assert.match((await web("/models")).body, /后台设置了一把:尾号 <code>6789<\/code>[^]*?半分钟内生效/);
+  assert.deepEqual(catalog.apiKeys(catalog.models[0]!), ["env-spare-key"], "not in use before the API server reads it");
+  await apiServer.refresh();
+  assert.deepEqual(catalog.apiKeys(catalog.models[0]!), [key, "env-spare-key"], "in use from the API server's next pass on, before the environment's backup");
+  assert.equal((await row("ADMIN_TEST_KEY")).used, "STORED");
+  assert.match((await web("/models")).body, /<span class="tag good">在用<\/span> 后台设置的,尾号 <code>6789<\/code>/);
+  // The other operator sets a backup that goes before the environment's; then replaces the first key.
+  await admin(two, "model_key_set", "ADMIN_TEST_BACKUP_KEY", sealModelKey(box.publicKey, "ADMIN_TEST_BACKUP_KEY", "console-spare-key-1234"), "1234", "A backup from another account");
+  await admin(two, "model_key_set", "ADMIN_TEST_KEY", sealModelKey(box.publicKey, "ADMIN_TEST_KEY", "sk-admin-test-replaced-4321"), "4321", "Rotated");
+  await apiServer.refresh();
+  assert.deepEqual(catalog.apiKeys(catalog.models[0]!), ["sk-admin-test-replaced-4321", "console-spare-key-1234"]);
+  // A key the API server cannot open is not used, and the console is told. One sealed for this server under another name
+  // (the first key's sealed text copied to the backup's row): the first key still works, the backup falls back to the environment's.
+  await admin(one, "model_key_set", "ADMIN_TEST_BACKUP_KEY", (await row("ADMIN_TEST_KEY")).sealed, "4321", "Copied from the other row");
+  await apiServer.refresh();
+  assert.deepEqual(catalog.apiKeys(catalog.models[0]!), ["sk-admin-test-replaced-4321", "env-spare-key"]);
+  assert.deepEqual((await keys()).keys.map(k => [k.name, k.used, k.unreadable]), [["ADMIN_TEST_BACKUP_KEY", "ENV", true], ["ADMIN_TEST_KEY", "STORED", false]]);
+  // And one sealed for another server's public half.
+  await admin(one, "model_key_set", "ADMIN_TEST_KEY", sealModelKey(new KeyBox(Buffer.alloc(32, 3)).publicKey, "ADMIN_TEST_KEY", "sk-for-another-server-0000"), "0000", "Sealed for another server");
+  await apiServer.refresh();
+  assert.deepEqual(catalog.apiKeys(catalog.models[0]!), ["env-spare-key"]);
+  assert.deepEqual((await keys()).keys.map(k => [k.name, k.used, k.unreadable]), [["ADMIN_TEST_BACKUP_KEY", "ENV", true], ["ADMIN_TEST_KEY", "NONE", true]]);
+  assert.ok((await web("/models")).body.includes("API 服务器打不开"));
+  // Clearing brings the environment's key back; there is nothing to clear twice.
+  assert.equal((await web("/models/key/delete", why("Not needed", { name: "ADMIN_TEST_KEY" }))).status, 303);
+  assert.equal((await web("/models/key/delete", why("Not needed", { name: "ADMIN_TEST_KEY" }))).status, 409);
+  await admin(two, "model_key_clear", "ADMIN_TEST_BACKUP_KEY", "Not needed either");
+  await apiServer.refresh();
+  assert.deepEqual((await keys()).keys.map(k => [k.name, k.used, k.tail, k.unreadable]), [["ADMIN_TEST_BACKUP_KEY", "ENV", null, false], ["ADMIN_TEST_KEY", "NONE", null, false]]);
+  assert.deepEqual(faults, []);
+  // Refused: no reason, a name that is not one, nothing to set.
+  const again = sealModelKey(box.publicKey, "ADMIN_TEST_KEY", key);
+  await assert.rejects(admin(one, "model_key_set", "ADMIN_TEST_KEY", again, "6789", " "), code("22023"));
+  await assert.rejects(admin(one, "model_key_set", "lower_key", again, "6789", "Not a name"), code("22023"));
+  await assert.rejects(admin(one, "model_key_set", "ADMIN_TEST_KEY", null, "6789", "Nothing"), code("22023"));
+  await assert.rejects(admin(one, "model_key_set", "ADMIN_TEST_KEY", again, "56789", "Too much of the key in the clear"), code("23514"));
+  await assert.rejects(admin(one, "model_key_clear", "ADMIN_TEST_KEY", "Nothing there"), code("P0001"));
+  assert.equal((await row("ADMIN_TEST_KEY")).sealed, null, "a refused change leaves the key as it was");
+  // The log says who set which key when, with the last 4 characters before and after; never a key or its sealed text.
+  const logged = (await pool.query(`select operator, action, target_id, reason, detail from companion_private.admin_log
+    where target_type = 'MODEL_KEY' and action <> 'MODEL_KEY_BOX' order by id`)).rows;
+  assert.deepEqual(logged.map(l => [l.operator, l.action, l.target_id, l.reason, l.detail]), [
+    ["admin_test_one", "MODEL_KEY_SET", "ADMIN_TEST_KEY", "First key", { tail: "6789", before: null }],
+    ["admin_test_two", "MODEL_KEY_SET", "ADMIN_TEST_BACKUP_KEY", "A backup from another account", { tail: "1234", before: null }],
+    ["admin_test_two", "MODEL_KEY_SET", "ADMIN_TEST_KEY", "Rotated", { tail: "4321", before: "6789" }],
+    ["admin_test_one", "MODEL_KEY_SET", "ADMIN_TEST_BACKUP_KEY", "Copied from the other row", { tail: "4321", before: "1234" }],
+    ["admin_test_one", "MODEL_KEY_SET", "ADMIN_TEST_KEY", "Sealed for another server", { tail: "0000", before: "4321" }],
+    ["admin_test_one", "MODEL_KEY_CLEAR", "ADMIN_TEST_KEY", "Not needed", { before: "0000" }],
+    ["admin_test_two", "MODEL_KEY_CLEAR", "ADMIN_TEST_BACKUP_KEY", "Not needed either", { before: "4321" }]]);
+  assert.match((await web("/log")).body, /设置模型 Key[^]*删除后台设置的模型 Key|删除后台设置的模型 Key[^]*设置模型 Key/);
+  // The public half is what the console seals with, so nobody replaces it unseen: the API server's own first registration is
+  // logged once (not again with every pass), and so is a half put there by someone else, and the server writing its own back.
+  const halves = async () => (await pool.query("select detail from companion_private.admin_log where action = 'MODEL_KEY_BOX' order by id")).rows.map(l => l.detail);
+  assert.deepEqual(await halves(), [{ before: null, now: box.publicKey }]);
+  const foreign = new KeyBox(Buffer.alloc(32, 5)).publicKey;
+  await new PgOwnerExecutor(pool, null).query("select public.model_keys($1)", [foreign]);
+  assert.equal((await keys()).box, foreign);
+  await apiServer.refresh();
+  assert.equal((await keys()).box, box.publicKey);
+  assert.deepEqual(await halves(), [{ before: null, now: box.publicKey }, { before: box.publicKey, now: foreign }, { before: foreign, now: box.publicKey }]);
+  assert.ok((await web("/log")).body.includes("API 服务器登记加密公钥"));
+  // Only the API server reads the sealed keys: an operator's login and an app user reach neither them nor the table.
+  await assert.rejects(one.query("select public.model_keys($1)", [box.publicKey]), code("42501"));
+  await assert.rejects(one.query("select public.model_key_report('{}')"), code("42501"));
+  await assert.rejects(one.query("select * from companion_private.model_keys"), code("42501"));
+  const appUser = await pool.connect();
+  try {
+    await appUser.query("begin"); await appUser.query("set local role authenticated");
+    for (const sql of ["select public.model_keys('x')", "select public.model_key_report('{}')", "select * from companion_private.model_keys",
+      "select * from companion_private.model_key_box", "select companion_admin.model_keys()", "select companion_admin.model_key_clear('ADMIN_TEST_KEY', 'self-service')"]) {
+      await appUser.query("savepoint s");
+      await assert.rejects(appUser.query(sql), code("42501"), sql);
+      await appUser.query("rollback to savepoint s");
+    }
+  } finally { await appUser.query("rollback"); appUser.release(); }
+  // The API server's own functions refuse what is not a report.
+  await assert.rejects(new PgOwnerExecutor(pool, null).query("select public.model_key_report($1::jsonb)", ["[]"]), code("22023"));
+  await assert.rejects(new PgOwnerExecutor(pool, null).query("select public.model_keys($1)", ["not a public half"]), code("23514"));
+  passed("an operator sets, replaces and clears a platform model key in the console: stored sealed for the API server alone, in use from its next pass, each change logged without the key");
+  }
+
   // Leave the shared database as other suites expect it.
   await pool.query("update public.community_posts set deleted_at = coalesce(deleted_at, now()) where id = any($1)", [[first, second]]);
   console.log(`Admin PostgreSQL integration passed: ${groups} scenario groups.`);
@@ -619,6 +910,7 @@ try {
   await consolePool.end().catch(() => undefined);
   await pool.query("delete from companion_private.chats where id = any($1)", [[chatId, consoleChat]]).catch(() => undefined);
   await pool.query("delete from companion_private.prompt_texts").catch(() => undefined);
+  await pool.query("delete from companion_private.model_keys; delete from companion_private.model_key_box").catch(() => undefined);
   await pool.query("update public.social_twins set status = 'ACTIVE' where id = $1", [twinB]).catch(() => undefined);
   await pool.query("update companion_private.chat_quota set daily_calls = $1, daily_cost_minor = $2", [quotaBefore.dailyCalls, quotaBefore.dailyCostMinor]).catch(() => undefined);
   await Promise.all(operators.map(client => client.end().catch(() => undefined)));

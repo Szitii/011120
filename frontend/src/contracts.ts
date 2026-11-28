@@ -105,6 +105,7 @@ export interface ClientApi {
   readonly diary?: import("./diary/client.ts").DiaryClient;
   readonly chat?: import("./chat/client.ts").ChatClient;
   identityContext(input?: { kind: IdentityKind; id: string }): Promise<ActiveIdentityContext>;
+  exportAccount?(): Promise<string>;
   ownerCompanions(): Promise<OwnerCompanionCollection>;
   worldItems(): Promise<WorldCollection>;
   lifeContinuity(viewer?: { kind: IdentityKind; id: string }): Promise<LifeContinuityCollection>;
@@ -115,6 +116,7 @@ export interface ClientApi {
   ): Promise<CompanionProfile>;
   lifeEventInbox(cursor?: NonNullable<LifeEventInboxCollection["nextCursor"]>): Promise<LifeEventInboxCollection>;
   acknowledgeLifeEvent(itemId: string): Promise<LifeEventInboxItem>;
+  listPersonaTemplates?(): Promise<import("../../contracts/chat.ts").PersonaTemplateList>;
   getCompanionImport?(id: string): Promise<ImportReview>;
   createCompanionImport(payload: Record<string, unknown>, idempotencyKey?: string): Promise<ImportReview>;
   approveCompanionImport(importId: string, approvedCandidateIds: string[], companionId?: string, idempotencyKey?: string): Promise<CompanionIdentity>;
