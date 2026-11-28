@@ -1,13 +1,29 @@
 import { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, FlatList, Modal, Platform, Pressable, SafeAreaView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, FlatList, Modal, Platform, Pressable, SafeAreaView, Share, StyleSheet, Text, View } from "react-native";
+import { setStringAsync } from "expo-clipboard";
 import { Image } from "expo-image";
 import * as ImagePicker from "expo-image-picker";
 import { CommunityButton, SecondaryHeading, useCommunityStyles } from "../community/components";
 import { useSkin } from "../theme/SkinProvider";
 import type { HomeScope } from "../home/keys";
-import { addAlbumPhoto, deleteAlbumEntry, listAlbum, type AlbumEntry } from "./store";
-import type { AlbumPhotoKind } from "./actions";
-import { exportMedia, findMedia } from "./mediaFiles";
+import {
+  canUseWebShare,
+  formatAlbumDate,
+  formatQuoteShareText,
+  getExportFeedback,
+  getShareFeedback,
+  isShareAbortError,
+  shareTextOnWeb,
+  type AlbumPhotoKind,
+} from "./actions";
+import { addAlbumPhoto, deleteAlbumEntry, listAlbum, type AlbumEntry, type QuoteInput } from "./store";
+import { exportMedia, findMedia, shareMedia } from "./mediaFiles";
+
+interface InlineFeedback {
+  id: string;
+  message: string;
+  isError: boolean;
+}
 
 export function AlbumScreen({ scope }: { scope: HomeScope }) {
   const s = useCommunityStyles();
@@ -15,8 +31,12 @@ export function AlbumScreen({ scope }: { scope: HomeScope }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [confirmId, setConfirmId] = useState<string>();
+  const [quoteActionKey, setQuoteActionKey] = useState<string>();
+  const [quoteFeedback, setQuoteFeedback] = useState<InlineFeedback>();
   const pending = useRef(false);
+  const quotePending = useRef(false);
   const active = useRef(false);
+  const canShareQuote = Platform.OS !== "web" || canUseWebShare();
 
   async function refresh() {
     try {
@@ -60,6 +80,60 @@ export function AlbumScreen({ scope }: { scope: HomeScope }) {
     await addAlbumPhoto(scope, "local_photo", asset.uri, extension);
   }
 
+  async function copyQuote(entryId: string, quote: QuoteInput) {
+    if (quotePending.current) return;
+    quotePending.current = true;
+    setQuoteActionKey(`${entryId}:copy`);
+    setQuoteFeedback(undefined);
+    let copied = false;
+    try {
+      copied = await setStringAsync(formatQuoteShareText(quote));
+    } catch {
+      copied = false;
+    } finally {
+      quotePending.current = false;
+      if (active.current) {
+        setQuoteActionKey(undefined);
+        setQuoteFeedback({
+          id: entryId,
+          message: copied ? "金句已复制到剪贴板。" : "复制失败，请长按文字手动复制。",
+          isError: !copied,
+        });
+      }
+    }
+  }
+
+  async function shareQuote(entryId: string, quote: QuoteInput) {
+    if (quotePending.current) return;
+    const message = formatQuoteShareText(quote);
+    quotePending.current = true;
+    setQuoteActionKey(`${entryId}:share`);
+    setQuoteFeedback(undefined);
+    try {
+      if (Platform.OS === "web") {
+        const shared = await shareTextOnWeb(message);
+        if (!shared && active.current) {
+          setQuoteFeedback({ id: entryId, message: "当前浏览器不支持系统分享，请使用复制。", isError: true });
+        }
+      } else {
+        await Share.share({ message });
+      }
+    } catch (shareError) {
+      if (active.current && !isShareAbortError(shareError)) {
+        setQuoteFeedback({
+          id: entryId,
+          message: Platform.OS === "web" ? "未能调起系统分享，请改用复制。" : "未能调起系统分享，请稍后重试。",
+          isError: true,
+        });
+      }
+    } finally {
+      quotePending.current = false;
+      if (active.current) setQuoteActionKey(undefined);
+    }
+  }
+
+  const quoteBusy = quoteActionKey !== undefined;
+
   return (
     <FlatList
       style={s.page}
@@ -90,13 +164,38 @@ export function AlbumScreen({ scope }: { scope: HomeScope }) {
           : <AlbumPhoto entryId={item.id} createdAt={item.createdAt} kind={item.kind} path={item.localPath} />}
         <Text style={s.meta}>
           {item.kind === "chat_quote" ? `${item.quote.speaker} · ` : ""}
-          {new Date(item.kind === "chat_quote" ? item.quote.sentAt : item.createdAt).toLocaleDateString("zh-CN")}
+          {formatAlbumDate(item.kind === "chat_quote" ? item.quote.sentAt : item.createdAt)}
         </Text>
         {confirmId === item.id ? <View style={s.row}>
-          <CommunityButton label="确认删除" disabled={busy}
+          <CommunityButton label="确认删除" disabled={busy || quoteBusy}
             onPress={() => void change(() => deleteAlbumEntry(scope, item.id), "这条留念没能删除。")} />
-          <CommunityButton label="取消" disabled={busy} onPress={() => setConfirmId(undefined)} />
-        </View> : <CommunityButton label="删除" disabled={busy} onPress={() => setConfirmId(item.id)} />}
+          <CommunityButton label="取消" disabled={busy || quoteBusy} onPress={() => setConfirmId(undefined)} />
+        </View> : <View style={s.row}>
+          {item.kind === "chat_quote" && <>
+            <CommunityButton
+              label={quoteActionKey === `${item.id}:copy` ? "复制中…" : "复制"}
+              disabled={busy || quoteBusy}
+              onPress={() => void copyQuote(item.id, item.quote)}
+            />
+            {canShareQuote && (
+              <CommunityButton
+                label={quoteActionKey === `${item.id}:share` ? "分享中…" : "分享"}
+                disabled={busy || quoteBusy}
+                onPress={() => void shareQuote(item.id, item.quote)}
+              />
+            )}
+          </>}
+          <CommunityButton label="删除" disabled={busy || quoteBusy} onPress={() => setConfirmId(item.id)} />
+        </View>}
+        {item.kind === "chat_quote" && quoteFeedback?.id === item.id && (
+          <Text
+            accessibilityLiveRegion="polite"
+            accessibilityRole={quoteFeedback.isError ? "alert" : undefined}
+            style={s.meta}
+          >
+            {quoteFeedback.message}
+          </Text>
+        )}
       </View>}
     />
   );
@@ -118,10 +217,12 @@ function AlbumPhoto({
   const [preview, setPreview] = useState(false);
   const [uri, setUri] = useState<string>();
   const [failed, setFailed] = useState(false);
-  const [exporting, setExporting] = useState(false);
+  const [photoAction, setPhotoAction] = useState<"export" | "share">();
   const [exportFeedback, setExportFeedback] = useState<{ message: string; isError: boolean }>();
-  const exportPending = useRef(false);
+  const actionPending = useRef(false);
   const mounted = useRef(true);
+  const isWeb = Platform.OS === "web";
+  const isNativePhotoSupported = Platform.OS === "ios" || Platform.OS === "android";
 
   useEffect(() => {
     mounted.current = true;
@@ -141,32 +242,44 @@ function AlbumPhoto({
     return () => { active = false; release(); };
   }, [path]);
 
-  async function handleWebExport() {
-    if (exportPending.current) return;
-    exportPending.current = true;
-    setExporting(true);
+  async function handleExport() {
+    if (actionPending.current) return;
+    actionPending.current = true;
+    setPhotoAction("export");
     setExportFeedback(undefined);
     try {
       const result = await exportMedia(path, { kind, createdAt, entryId });
       if (!mounted.current) return;
-      if (result.status === "exported") {
-        setExportFeedback({ message: `已开始下载：${result.filename}`, isError: false });
-      } else if (result.status === "missing") {
-        setExportFeedback({ message: "这张照片的本地文件已失效，无法导出。", isError: true });
-      } else if (result.status === "denied") {
-        setExportFeedback({ message: "未获得相册写入权限，请在系统设置中开启。", isError: true });
-      } else if (result.status === "canceled") {
-        setExportFeedback(undefined);
-      } else if (result.status === "unsupported") {
-        setExportFeedback({ message: "当前环境暂不支持导出原图。", isError: true });
-      } else {
-        setExportFeedback({ message: result.message, isError: true });
-      }
+      setExportFeedback(getExportFeedback(result, isWeb));
     } catch {
-      if (mounted.current) setExportFeedback({ message: "照片导出失败，请稍后重试。", isError: true });
+      if (mounted.current) {
+        setExportFeedback({
+          message: isWeb ? "照片导出失败，请稍后重试。" : "保存到系统相册失败，请稍后重试。",
+          isError: true,
+        });
+      }
     } finally {
-      exportPending.current = false;
-      if (mounted.current) setExporting(false);
+      actionPending.current = false;
+      if (mounted.current) setPhotoAction(undefined);
+    }
+  }
+
+  async function handleShare() {
+    if (actionPending.current) return;
+    actionPending.current = true;
+    setPhotoAction("share");
+    setExportFeedback(undefined);
+    try {
+      const result = await shareMedia(path, { kind, createdAt, entryId });
+      if (!mounted.current) return;
+      setExportFeedback(getShareFeedback(result));
+    } catch {
+      if (mounted.current) {
+        setExportFeedback({ message: "未能调起系统分享，请稍后重试。", isError: true });
+      }
+    } finally {
+      actionPending.current = false;
+      if (mounted.current) setPhotoAction(undefined);
     }
   }
 
@@ -174,12 +287,13 @@ function AlbumPhoto({
   if (!uri) return <ActivityIndicator accessibilityLabel="正在读取照片" />;
   const snapshot = kind === "room_snapshot";
   const label = snapshot ? "小家拍立得" : "本地照片";
+  const photoBusy = photoAction !== undefined;
   const open = () => {
     setExportFeedback(undefined);
     setPreview(true);
   };
   const close = () => {
-    if (exportPending.current) return;
+    if (actionPending.current) return;
     setPreview(false);
   };
   return <>
@@ -192,18 +306,31 @@ function AlbumPhoto({
         <View style={styles.previewBar}>
           <Text accessibilityRole="header" style={s.author}>{label}</Text>
           <View style={styles.previewActions}>
-            {Platform.OS === "web" && (
+            {isWeb && (
               <CommunityButton
                 primary
-                label={exporting ? "导出中…" : "下载原图"}
-                disabled={exporting}
-                onPress={() => void handleWebExport()}
+                label={photoAction === "export" ? "导出中…" : "下载原图"}
+                disabled={photoBusy}
+                onPress={() => void handleExport()}
               />
             )}
-            <CommunityButton label="关闭大图" disabled={exporting} onPress={close} />
+            {isNativePhotoSupported && <>
+              <CommunityButton
+                label={photoAction === "share" ? "分享中…" : "分享图片"}
+                disabled={photoBusy}
+                onPress={() => void handleShare()}
+              />
+              <CommunityButton
+                primary
+                label={photoAction === "export" ? "保存中…" : "保存图片"}
+                disabled={photoBusy}
+                onPress={() => void handleExport()}
+              />
+            </>}
+            <CommunityButton label="关闭大图" disabled={photoBusy} onPress={close} />
           </View>
         </View>
-        {exportFeedback ? (
+        {exportFeedback && (
           <Text
             accessibilityLiveRegion="polite"
             accessibilityRole={exportFeedback.isError ? "alert" : undefined}
@@ -211,9 +338,7 @@ function AlbumPhoto({
           >
             {exportFeedback.message}
           </Text>
-        ) : Platform.OS !== "web" ? (
-          <Text style={[s.meta, styles.previewNotice]}>iOS / Android 分享与保存到系统相册待安装原生依赖后启用。</Text>
-        ) : null}
+        )}
         <Image accessibilityLabel={label} source={{ uri }} contentFit="contain" style={styles.fullPhoto} />
       </SafeAreaView>
     </Modal>
