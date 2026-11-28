@@ -3,6 +3,7 @@
  * database goes through `html`, which escapes it; only values built by `html` itself are trusted.
  */
 
+import { randomUUID } from "node:crypto";
 import type { ChatClaim } from "../chat/port.ts";
 import { agentMessages, decisionPrompt, diaryPrompt, memoryPrompt, postPrompt, replyPrompt } from "../chat/prompt.ts";
 import { PROMPT_BLOCKS, PROMPT_TEXT_MAX, promptTextRefusal, usablePromptTexts, type PromptBlock, type PromptTexts } from "../chat/prompt-texts.ts";
@@ -486,7 +487,7 @@ export function ownerPage(zone: string, detail: OwnerDetail, chats: ChatList, lo
 <div class="card"><div class="facts"><div>名字<b>${name(o.displayName)}</b></div><div>注册<b>${time(zone, o.createdAt)}</b></div>
 <div>状态<b>${status(OWNER_STATUS, o.status)}</b></div><div>家机<b>${detail.companions.length} 个</b></div></div>
 <div class="muted">主人编号:${o.id}</div>
-${o.status === "DELETED" ? "" : html`${edit("加减积分", html`${act("/models/credit", "调整积分", back, html`${hidden("owner", o.id)}
+${o.status === "DELETED" ? "" : html`${edit("加减积分", html`${act("/models/credit", "调整积分", back, html`${hidden("owner", o.id)}${hidden("request", randomUUID())}
 <label>积分(可以是负数)<input name="credits" type="number" required></label>`)}<p class="muted">调整的是赠送积分;负数最多扣到 0。积分钱包关着时不起作用。</p>`)}
 ${suspended ? edit("解封", act(`/owners/${o.id}/restore`, "解封", back))
     : edit("封禁", html`${act(`/owners/${o.id}/suspend`, "封禁", back, "", true)}<p class="muted">封禁后,这个人的所有请求立刻被拒绝,他和他的家机在社区里对别人不可见。</p>`)}`}</div>
@@ -847,7 +848,7 @@ ${cap.enabled ? meter(capShare) : ""}
     cap.enabled ? "每天上限开着" : `每天上限关着${cap.dailyCostMinor > 0 ? "" : ",打开时是每天 5 美元"}`)}</div>
 ${edit("改上限", html`${act("/costs/cap", "保存", self, html`${hidden("enabled", cap.enabled ? "on" : "off")}
 <label>每天(美元)<input name="dollars" required inputmode="decimal" size="6" value="${(cap.dailyCostMinor / 100).toString()}"></label>`)}
-<p class="muted">到了上限,平台模型当天不再回复,不扣主人额度。</p>`)}</div>`}
+<p class="muted">只算平台模型的调用,不含语音、存储、流量和固定月费。到了上限,平台模型当天不再回复,不扣主人额度。</p>`)}</div>`}
 </div>
 ${panel("每天按用量的花费", html`${series.length === 0 ? html`<p class="muted">这个月还没有按用量的花费。</p>` : lineChart(days, series, usd, d => d.slice(5))}
 <p class="muted">固定月费不在图里。</p>`)}

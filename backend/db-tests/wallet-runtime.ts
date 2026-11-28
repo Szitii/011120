@@ -140,15 +140,16 @@ try {
   if (past.decision === "RESERVED") await port.settle(past.transactionId, 100, 100, 1, true);
   await finish(t);
   assert.ok((await today()).used > 1);
+  await pool.query("update public.compute_budgets set max_model_calls = 1000000 where owner_id = $1 and companion_id = $2 and period_start <= now() and now() < period_end", [A.owner, A.companion]);
   await pool.query("update companion_private.wallet_policy set enabled = false");
-  await pool.query("update public.compute_budgets set max_model_calls = 1 where owner_id = $1 and companion_id = $2 and period_start <= now() and now() < period_end", [A.owner, A.companion]);
   t = await turn();
-  assert.deepEqual(await book(t, 1), { decision: "QUOTA", reason: "BUDGET_EXHAUSTED" }, "with the wallet off, the free daily budget stops it again");
+  assert.deepEqual(await book(t, 1), { decision: "QUOTA", reason: "BUDGET_EXHAUSTED" }, "with the wallet off, the free daily budget stops it again, the same day");
+  assert.equal((await today()).calls, 1, "today's raised budget is back to the free limits");
   await finish(t);
   await pool.query("update companion_private.chat_quota set daily_calls = $1", [quotaBefore]);
   await pool.query("update public.compute_budgets set max_model_calls = 1000000 where owner_id = $1 and companion_id = $2 and period_start <= now() and now() < period_end", [A.owner, A.companion]);
   await pool.query("update companion_private.wallet_policy set enabled = true");
-  passed("while the wallet is on, the free daily budget does not stop a Companion; off, it does again");
+  passed("while the wallet is on, the free daily budget does not stop a Companion; turned off, it does again the same day");
 
   // ---- operators: cap, policy and credits, each logged ----
   const logged = async (action: string) => (await pool.query(
@@ -169,6 +170,14 @@ try {
   await assert.rejects(pool.query("select companion_admin.wallet_adjust($1, 0, 'nothing')", [A.owner]), { code: "22023" });
   await assert.rejects(pool.query("select companion_admin.wallet_adjust($1, 5, '')", [A.owner]), { code: "22023" });
   await assert.rejects(pool.query("select companion_admin.wallet_adjust($1, 5, 'nobody')", [randomUUID()]), { code: "P0001" });
+  // The console's form carries a one-time id: sent twice (a double click), it adds once.
+  const form = randomUUID();
+  const adjust = () => pool.query("select companion_admin.wallet_adjust($1, 30, 'once', $2) as r", [A.owner, form]);
+  const twice = await Promise.allSettled([adjust(), adjust()]);
+  assert.deepEqual(twice.map(r => r.status).sort(), ["fulfilled", "rejected"]);
+  assert.equal((twice.find(r => r.status === "rejected") as PromiseRejectedResult).reason.code, "55000");
+  assert.equal((await pool.query("select free_credits::int n from companion_private.wallets where owner_id = $1", [A.owner])).rows[0]!.n, 30);
+  assert.equal((await pool.query("select count(*)::int n from companion_private.admin_log where action = 'WALLET_ADJUST' and reason = 'once'")).rows[0]!.n, 1);
   await assert.rejects(pool.query("update companion_private.wallet_entries set delta_free = 0 where owner_id = $1", [A.owner]));
   passed("operators set the cap, the policy and an Owner's credits, each logged; the wallet history cannot be edited");
 } finally {

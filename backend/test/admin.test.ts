@@ -539,9 +539,10 @@ it("shows model switches and the quota, and changes only what the catalog names"
   assert.deepEqual(calls, []);
   await send("/costs/cap", { form: change({ enabled: "off", dollars: "25" }) });
   await send("/models/wallet", { form: change({ enabled: "on", welcome: "500", rate: "10", floor: "0" }) });
-  await send("/models/credit", { form: change({ owner: OWNER_ID, credits: "-50" }) });
+  await send("/models/credit", { form: change({ owner: OWNER_ID, credits: "-50", request: REPORT }) });
+  assert.equal((await send("/models/credit", { form: change({ owner: OWNER_ID, credits: "-50" }) })).status, 409, "a form without its one-time id");
   assert.deepEqual(calls, [["spend_cap_set", false, 2500, "because"], ["wallet_policy_set", true, 500, 10, 0, "because"],
-    ["wallet_adjust", OWNER_ID, -50, "because"]]);
+    ["wallet_adjust", OWNER_ID, -50, "because", REPORT]]);
   calls.length = 0;
   // The gift alone: the wallet's other rules are read and kept.
   await send("/models/welcome", { form: change({ enabled: "off", welcome: "1000" }) });

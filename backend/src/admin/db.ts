@@ -52,6 +52,7 @@ const KNOWN: readonly (readonly [RegExp, string])[] = [
   [/^image not found$/, "没有找到这张图片(举报超过 90 天后就不再保留)。"],
   [/^image already in that state$/, "这张图片已经是这个状态了,没有重复执行。"],
   [/^the image reviewer must be a sign-in that is no account in the app$/, "看图用的审核账号不对:它不能是 App 里的用户账号。"],
+  [/^this adjustment was already made$/, "这次调整已经做过了(表单可能提交了两次),没有重复执行。"],
   [/^permission denied/, "这个数据库账号没有管理权限(需要属于 companion_admin)。"],
 ];
 // SQLSTATEs that mean "refused, nothing happened": what the console functions raise on purpose
