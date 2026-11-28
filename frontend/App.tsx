@@ -1884,8 +1884,6 @@ function MyScreen({
           })}
         </View>
       )}
-      {communityData.kind === "success" && communityData.value.length === 0 &&
-        <Text style={[styles.heroBio, { color: muted }]}>还没有动态。</Text>}
       {onOpenFeedback && (
         <Pressable
           accessibilityRole="button"
@@ -1906,7 +1904,7 @@ function MyScreen({
           </View>
         </Pressable>
       )}
-      {!communityLoading && !communityError && !communityPosts?.length && (
+      {community && !communityLoading && !communityError && communityPosts?.length === 0 && (
         <View style={styles.privateHomeEmpty}>
           <Text style={[styles.privateHomeRecordCaption, { color: muted }]}>暂无动态</Text>
         </View>
