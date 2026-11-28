@@ -180,8 +180,9 @@ export function createAdminServer(options: AdminServerOptions): Server {
       const detail = await db.call<OwnerDetail | null>("owner_detail", m[1]);
       if (detail === null) throw new NotFound();
       // The log is the 主管's (it holds every chat read's reason); a 客服 sees the Owner without it.
+      const chats = await db.call<ChatList>("chats", m[1]);
       const log = me.supervisor ? await db.call<LogPage>("log", null, m[1]) : { items: [], next: null } as unknown as LogPage;
-      return ownerPage(zone, detail, await db.call<ChatList>("chats", m[1]), log, done);
+      return ownerPage(zone, detail, chats, log, done);
     }
     if ((m = ROUTES.chat.exec(path))) {
       return chatGatePage(zone, m[1]!, me, me.supervisor ? [] : (await db.call<{ items: ChatAccess[] }>("chat_access_list")).items);
