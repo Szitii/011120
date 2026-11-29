@@ -9,6 +9,8 @@ import type {
   ChatModelList,
   ChatPage,
   ChatSendResult,
+  ChatReportInput,
+  ChatReportResult,
   ChatSettings,
   ChatVoiceInput,
   Feedback,
@@ -95,6 +97,7 @@ export interface ChatClient {
   getChat(chatId: string, cursor?: string): Promise<ChatPage>;
   deleteChat(chatId: string): Promise<{ deleted: true }>;
   imageStorage?: ChatImageStorage;
+  reportChat?(chatId: string, input: ChatReportInput, key: string): Promise<ChatReportResult>;
   sendMessage(
     chatId: string,
     body: string,
@@ -210,6 +213,8 @@ export function createChatClient(send: SendFn, getAudio?: (path: string) => Prom
       return send("DELETE", `/v0/chats/${encodeURIComponent(chatId)}`);
     },
     imageStorage,
+    reportChat: (chatId, { messageIds, reason, details }, key) => send("POST",
+      `/v0/chats/${encodeURIComponent(chatId)}/reports`, { messageIds, reason, ...(details ? { details } : {}) }, key),
     sendMessage(chatId, body, mentions, idempotencyKey, images) {
       return send(
         "POST",
