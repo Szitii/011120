@@ -24,7 +24,7 @@ import { hasActiveContent, hasCredential } from "../companion-import/policy.ts";
 import { SKILL_CHARS, skillLine } from "../chat/prompt.ts";
 import { ledgerSheets } from "./ledger.ts";
 import { workbook } from "./xlsx.ts";
-import { withPending, feedbackPage, type FeedbackQueue, chatGatePage, chatPage, costSettingsPage, costsPage, costsYearPage, errorPage, statsPage, systemPage, type Activity, type SystemInfo, logPage, modelsPage, ownerPage, ownersPage, promptsPage, reportsPage, switchTargets, RESOLUTIONS, FEATURES,
+import { withPending, announcementsPage, type Announcement, feedbackPage, type FeedbackQueue, chatGatePage, chatPage, costSettingsPage, costsPage, costsYearPage, errorPage, statsPage, systemPage, type Activity, type SystemInfo, logPage, modelsPage, ownerPage, ownersPage, promptsPage, reportsPage, switchTargets, RESOLUTIONS, FEATURES,
   type CatalogEntry, type ChatList, type Costs, type ChatPage, type LogPage, type Models, type OwnerDetail, type OwnerList, type ReportQueue, type SavedPrompts,
   type Feature, type CostChecks, type Me, type ChatAccess, type ChatReportQueue, chatReportsPage, accessPage, supervisorOnly, forRole, kitPage, type Kit, type ToolServerRow } from "./pages.ts";
 import { checkUrl } from "../connections/guard.ts";
@@ -64,6 +64,8 @@ const ROUTES = {
   twinStatus: new RegExp(`^/twins/(${UUID})/(suspend|restore)$`),
   content: new RegExp(`^/content/(post|comment)/(${UUID})/(remove|restore)$`),
   feedback: new RegExp(`^/feedback/(${UUID})/(reply|close|reopen)$`),
+  ownerMessage: new RegExp(`^/owners/(${UUID})/message$`),
+  withdraw: new RegExp(`^/announcements/(${UUID})/withdraw$`),
   chatRequest: new RegExp(`^/chats/(${UUID})/request$`),
   chatReport: new RegExp(`^/chat-reports/(${UUID})/resolve$`),
   access: new RegExp(`^/access/(${UUID})/(approve|reject)$`),
@@ -179,6 +181,9 @@ export function createAdminServer(options: AdminServerOptions): Server {
         db.call<{ feedback: number }>("pending")]);
       return feedbackPage(zone, { ...threads, waiting: counts.feedback }, state, done, open, waitingOnly);
     }
+    if (path === "/announcements") {
+      return announcementsPage(zone, (await db.call<{ items: Announcement[] }>("announcements")).items, me.supervisor, done);
+    }
     if (path === "/owners") {
       const search = (query.get("q") ?? "").trim();
       return ownersPage(zone, await db.call<OwnerList>("owners", search === "" ? null : search), search);
@@ -243,7 +248,7 @@ export function createAdminServer(options: AdminServerOptions): Server {
   }
 
   /** Runs one posted form; returns the page to show, or null to go back to where the form was. */
-  async function post(db: AdminDb, path: string, form: Form): Promise<string | null> {
+  async function post(db: AdminDb, path: string, form: Form): Promise<string | null | { back: string }> {
     const reason = reasonOf(form);
     let m: RegExpExecArray | null;
     if ((m = ROUTES.chat.exec(path))) {
@@ -280,6 +285,19 @@ export function createAdminServer(options: AdminServerOptions): Server {
       } else {
         await db.call("feedback_close", m[1], m[2] === "close", reason);
       }
+    } else if ((m = ROUTES.ownerMessage.exec(path))) {
+      const body = (form.body ?? "").trim();
+      if (body === "" || Array.from(body).length > 2000) throw new AdminRefusal("消息不能是空的,最多 2000 个字。");
+      // Then to the conversation, to see it sent.
+      return { back: `/feedback?status=OPEN&open=${await db.call<string>("support_message", m[1], body, reason)}` };
+    } else if (path === "/announcements") {
+      const body = (form.body ?? "").replace(/\r\n?/g, "\n").trim(), days = (form.days ?? "").trim();
+      if (body === "" || Array.from(body).length > 2000 || !(days === "" || /^[1-9]\d{0,2}$/.test(days))) {
+        throw new AdminRefusal("公告不能是空的,最多 2000 个字;显示几天填 1 到 999 的整数,或不填(一直显示)。");
+      }
+      await db.call("announcement_publish", body, days === "" ? null : new Date(now().getTime() + Number(days) * 86_400_000).toISOString(), reason);
+    } else if ((m = ROUTES.withdraw.exec(path))) {
+      await db.call("announcement_withdraw", m[1], reason);
     } else if ((m = ROUTES.content.exec(path))) {
       await db.call(m[3] === "remove" ? "content_remove" : "content_restore", m[1]!.toUpperCase(), m[2], reason);
     } else if (path === "/models/switch") {
@@ -462,8 +480,11 @@ export function createAdminServer(options: AdminServerOptions): Server {
       const form = await readForm(request);
       back = backPath(form);
       const shown = await post(db, url.pathname, form);
-      return shown === null ? { location: `${back}${back.includes("?") ? "&" : "?"}ok=1` }
-        : { status: 200, body: forRole(withPending(shown, ...await pending(db)), supervisor) };
+      if (shown === null || typeof shown === "object") {
+        const to = shown?.back ?? back;
+        return { location: `${to}${to.includes("?") ? "&" : "?"}ok=1` };
+      }
+      return { status: 200, body: forRole(withPending(shown, ...await pending(db)), supervisor) };
     } catch (error) {
       if (error instanceof NotFound) return { status: 404, body: forRole(errorPage("没有这个页面", "没有找到这个页面或对象。", "/reports"), supervisor) };
       if (error instanceof AdminRefusal) return { status: 409, body: forRole(errorPage("没有执行", error.message, back), supervisor) };

@@ -126,7 +126,7 @@ const SOURCES: Readonly<Record<string, string>> = {
 const TARGETS: Readonly<Record<string, string>> = {
   ACTOR: "账号", POST: "帖子", COMMENT: "评论", OWNER: "主人", SOCIAL_TWIN: "家机", REPORT: "举报", CHAT: "会话",
   CHAT_QUOTA: "每日额度", ALL: "全部模型", PROVIDER: "厂商", MODEL: "模型", FIXED_COST: "固定月费", VOICE_PRICES: "语音单价",
-  PROMPT: "提示词", FEEDBACK: "反馈", TEMPLATE: "人设模板", SKILL: "技能", MODEL_KEY: "模型 Key",
+  PROMPT: "提示词", FEEDBACK: "客服对话", ANNOUNCEMENT: "公告", TEMPLATE: "人设模板", SKILL: "技能", MODEL_KEY: "模型 Key",
 };
 const ACTIONS: Readonly<Record<string, string>> = {
   REMOVE_POST: "移除帖子", REMOVE_COMMENT: "移除评论", RESTORE_POST: "恢复帖子", RESTORE_COMMENT: "恢复评论",
@@ -134,6 +134,7 @@ const ACTIONS: Readonly<Record<string, string>> = {
   RESOLVE_REPORT: "处理举报", RESOLVE_CHAT_REPORT: "处理聊天举报", MODEL_SWITCH: "模型开关", CHAT_QUOTA: "每日额度", READ_CHAT: "查看私聊",
   FIXED_COST: "固定月费", VOICE_PRICES: "语音单价", PROMPT_SET: "修改提示词",
   FEEDBACK_REPLY: "回复反馈", FEEDBACK_CLOSE: "关闭反馈", FEEDBACK_REOPEN: "重新打开反馈",
+  SUPPORT_MESSAGE: "主动给用户发消息", ANNOUNCE: "发布公告", ANNOUNCE_WITHDRAW: "撤回公告",
   TEMPLATE_SET: "保存人设模板", TEMPLATE_DELETE: "删除人设模板", SKILL_SET: "保存技能", SKILL_DELETE: "删除技能",
   TOOL_SERVER_SET: "保存工具服务器", MODEL_KEY_SET: "设置模型 Key", MODEL_KEY_CLEAR: "删除后台设置的模型 Key", MODEL_KEY_BOX: "API 服务器登记加密公钥",
   REMOVE_IMAGE: "下架图片", RESTORE_IMAGE: "恢复图片",
@@ -291,7 +292,8 @@ details.fb>:not(summary){margin-left:16px;margin-right:16px}details.fb[open]{pad
 
 /** The sidebar: grouped like a phone's settings, each with a small line icon. */
 const NAV: readonly (readonly [string, readonly (readonly [string, string, string, string])[]])[] = [
-  ["处理", [["/reports", "举报", "#ff3b30", "M5 21V4h11l-2 4 2 4H5"], ["/feedback", "反馈", "#34c759", "M4 5h16v11H9l-5 4z"], ["/owners", "用户与聊天", "#0a84ff", "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c0-4 4-6 8-6s8 2 8 6"],
+  ["处理", [["/reports", "举报", "#ff3b30", "M5 21V4h11l-2 4 2 4H5"], ["/feedback", "客服对话", "#34c759", "M4 5h16v11H9l-5 4z"],
+    ["/announcements", "公告", "#ff2d55", "M4 10v4h3l6 4V6l-6 4zM16 9a4 4 0 0 1 0 6"], ["/owners", "用户与聊天", "#0a84ff", "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c0-4 4-6 8-6s8 2 8 6"],
     ["/access", "私聊申请", "#ff9f0a", "M6 11V8a6 6 0 0 1 12 0v3M5 11h14v10H5z"]]],
   ["数据", [["/stats", "运营数据", "#30b0c7", "M5 20V11M12 20V4M19 20v-6"], ["/costs", "花费", "#34c759", "M3 6h18v13H3zM3 10h18M7 15h4"],
     ["/system", "系统", "#8e8e93", "M4 4h16v7H4zM4 13h16v7H4zM8 7.5h.01M8 16.5h.01"]]],
@@ -322,7 +324,7 @@ function page(title: string, at: string, body: Safe, done = false, tools: Safe |
 const panel = (title: string | Safe, body: Safe) => html`<section class="panel"><h2>${title}</h2>${body}</section>`;
 /** A change form folded away under a link, so the page reads as the current state first. */
 /** Under a form that punishes someone: the reason reaches them (migration 0095). */
-const TOLD = html`<p class="muted">移除、停用、封禁、下架时,原因会通过「意见反馈」发给对方(不说是谁举报的),对方可以在那里申诉。</p>`;
+const TOLD = html`<p class="muted">移除、停用、封禁、下架时,原因会作为系统通知发到对方和我们的官方对话里(不说是谁举报的),对方可以在那里申诉。</p>`;
 const edit = (label: string, form: Safe) => html`<details class="edit"><summary>${label}</summary>${form}</details>`;
 /** A switch that reaches everyone (#140): its state, whom it reaches, and a reason and a tick before it flips. */
 const guarded = (path: string, on: boolean, text: Safe | string, scope: string, back: string, fields: Safe) =>
@@ -473,12 +475,14 @@ ${reportTabs("community", queue.pending, chatPending)}
 
 // ---------- 反馈 ----------
 
-/** companion_admin.feedback (migration 0068): threads with one status, waiting ones first. */
+/** companion_admin.feedback_page (migration 0100): one conversation per Owner, its latest 100 messages (more: there are older ones). */
 export interface FeedbackThread {
-  id: string; kind?: "FEEDBACK" | "NOTICE"; status: "OPEN" | "CLOSED"; waiting: boolean; appVersion: string | null; platform: string | null; createdAt: string; updatedAt: string;
+  id: string; status: "OPEN" | "CLOSED"; waiting: boolean; appVersion: string | null; platform: string | null; createdAt: string; updatedAt: string;
   owner: { id: string; email: string | null; displayName: string | null; status: string } | null;
-  messages: { id: string; author: "OWNER" | "TEAM"; operator: string | null; body: string; createdAt: string }[];
+  more?: boolean;
+  messages: { id: string; author: "OWNER" | "TEAM" | "NOTICE"; operator: string | null; body: string; createdAt: string }[];
 }
+const AUTHORS = (m: FeedbackThread["messages"][number]) => m.author === "OWNER" ? "用户" : m.author === "NOTICE" ? `系统通知(${m.operator})` : `我们(${m.operator})`;
 export interface FeedbackQueue { waiting: number; items: FeedbackThread[]; next?: { at: string; id: string } | null }
 const PLATFORMS: Readonly<Record<string, string>> = { IOS: "iPhone", ANDROID: "安卓", WEB: "网页" };
 
@@ -490,14 +494,14 @@ const quick = (path: string, label: string, back: string, reason: string, fields
 function feedbackCard(zone: string, f: FeedbackThread, back: string, open: boolean): Safe {
   const who = f.owner === null ? html`<span class="muted">(账号已删除)</span>` : html`${f.owner.email ?? name(f.owner.displayName)}`;
   const last = f.messages.at(-1);
-  return html`<details class="card fb" id="f-${f.id}"${open ? " open" : ""}><summary><b>${who}</b>${f.kind === "NOTICE" ? html`<span class="tag">处罚通知${f.messages.length > 1 ? " · 有申诉" : ""}</span>` : ""}${f.waiting && f.status === "OPEN" ? html`<span class="tag bad">等回复</span>` : ""}
-<span class="peek">${last === undefined ? "" : `${last.author === "TEAM" ? "我们:" : ""}${Array.from(last.body).slice(0, 60).join("")}`}</span><span class="muted">${time(zone, f.updatedAt)}</span></summary>
+  return html`<details class="card fb" id="f-${f.id}"${open ? " open" : ""}><summary><b>${who}</b>${f.waiting && f.status === "OPEN" ? html`<span class="tag bad">等回复</span>` : ""}
+<span class="peek">${last === undefined ? "" : `${last.author === "OWNER" ? "" : last.author === "NOTICE" ? "通知:" : "我们:"}${Array.from(last.body).slice(0, 60).join("")}`}</span><span class="muted">${time(zone, f.updatedAt)}</span></summary>
 <div class="report-head"><span class="muted">${[f.platform === null ? "" : word(PLATFORMS, f.platform),
     f.appVersion === null ? "" : `版本 ${f.appVersion}`, `开始于 ${time(zone, f.createdAt)}`].filter(x => x !== "").join(" · ")}</span>
 ${f.owner === null ? "" : html`<a href="/owners/${f.owner.id}">看这个用户</a>`}
 ${f.status === "OPEN" ? quick(`/feedback/${f.id}/close`, "关闭", back, "关闭反馈", "", false)
     : quick(`/feedback/${f.id}/reopen`, "重新打开", back, "重新打开反馈", "", false)}</div>
-<div class="thread">${f.messages.map(m => html`<div class="msg${m.author === "TEAM" ? " me" : ""}"><b>${m.author === "TEAM" ? `我们(${m.operator})` : "用户"}</b>
+<div class="thread">${f.more ? html`<p class="muted">只显示最近 100 条。</p>` : ""}${f.messages.map(m => html`<div class="msg${m.author === "OWNER" ? "" : " me"}"><b>${AUTHORS(m)}</b>
 <pre>${m.body}</pre><span class="muted">${time(zone, m.createdAt)}</span></div>`)}</div>
 <form class="reply" method="post" action="/feedback/${f.id}/reply">${hidden("back", `${back}&open=${f.id}`)}${hidden("reason", "回复反馈")}${hidden("confirm", "yes")}
 <textarea name="body" required maxlength="2000" rows="2" placeholder="回复用户(对方在 App 里能看到)" aria-label="回复内容"></textarea>
@@ -508,15 +512,41 @@ ${f.status === "OPEN" ? quick(`/feedback/${f.id}/close`, "关闭", back, "关闭
 export function feedbackPage(zone: string, queue: FeedbackQueue, state: "OPEN" | "CLOSED", done: boolean, open: string | null = null,
   waitingOnly = false): string {
   const back = `/feedback?status=${state}${waitingOnly ? "&waiting=1" : ""}`;
-  return page("反馈", "/feedback", html`
-${queue.items.length === 0 ? html`<p class="empty">${state === "OPEN" ? "没有待处理的反馈。" : "还没有关闭的反馈。"}</p>` : ""}
+  return page("客服对话", "/feedback", html`
+${queue.items.length === 0 ? html`<p class="empty">${state === "OPEN" ? "没有待处理的对话。" : "还没有关闭的对话。"}</p>` : ""}
 ${queue.items.map(f => feedbackCard(zone, f, back, f.id === open || queue.items.length === 1))}
 ${queue.next ? html`<p><a class="btn" href="${back}&at=${encodeURIComponent(queue.next.at)}&after=${queue.next.id}">下一页 →</a></p>` : ""}
 ${queue.items.length === 100 ? html`<p class="muted">只显示前 100 条。</p>` : ""}
-<p class="muted">用户在 App 的「意见反馈」里写的。你的回复用户在 App 里能看到(不显示是谁回的);用户再回一句,关闭的反馈会自动重新打开。</p>`, done, html`<div class="tools">
+<p class="muted">每个用户和我们只有一条对话(App 里的官方对话):用户写的话、我们的回复、系统通知(处罚、举报结果)都在里面,公告不在这里显示。你的回复用户能看到,标为人工客服(不显示是谁回的);用户再说一句,关闭的对话会自动重新打开。要主动找某个用户,在「用户与聊天」里打开他,点「给 TA 发消息」。</p>`, done, html`<div class="tools">
 <span class="seg"><a class="btn ${state === "OPEN" && waitingOnly ? "on" : ""}" href="/feedback?status=OPEN&waiting=1">等回复(${queue.waiting})</a>
 <a class="btn ${state === "OPEN" && !waitingOnly ? "on" : ""}" href="/feedback?status=OPEN">未关闭</a>
 <a class="btn ${state === "CLOSED" ? "on" : ""}" href="/feedback?status=CLOSED">已关闭</a></span></div>`);
+}
+
+// ---------- 公告 ----------
+
+/** companion_admin.announcements (migration 0100): the latest 50, running or not. */
+export interface Announcement {
+  id: string; body: string; operator: string; createdAt: string; endsAt: string | null; withdrawnAt: string | null; withdrawnBy: string | null; live: boolean;
+}
+
+/** What the team said to everyone; a 主管 publishes and withdraws, a 客服 reads. */
+export function announcementsPage(zone: string, items: readonly Announcement[], supervisor: boolean, done: boolean): string {
+  const state = (a: Announcement) => a.withdrawnAt !== null ? html`<span class="tag">${a.withdrawnBy} 于 ${time(zone, a.withdrawnAt)} 撤回</span>`
+    : a.live ? html`<span class="tag good">显示中${a.endsAt === null ? "" : `,到 ${time(zone, a.endsAt)}`}</span>`
+    : html`<span class="tag">${time(zone, a.endsAt)} 已结束</span>`;
+  return page("公告", "/announcements", html`
+${supervisor ? panel("发布公告", html`<form class="reply" method="post" action="/announcements">${hidden("back", "/announcements")}
+<textarea name="body" required maxlength="2000" rows="4" placeholder="所有用户都会在 App 的官方对话里看到(标为公告)" aria-label="公告内容"></textarea>
+<div class="row"><label>显示几天<input name="days" inputmode="numeric" size="4" placeholder="不填=一直显示"></label>
+<input name="reason" required maxlength="500" placeholder="原因(必填,会记入日志)">
+<label><input type="checkbox" name="confirm" value="yes" required> 确认发给所有用户</label><button>发布</button></div></form>
+<p class="muted">发布后马上对所有用户可见(也包括之后注册、在显示期内打开 App 的人),算作一条未读。撤回后谁都看不到了,但已经看到的人可能记得。</p>`) : ""}
+${items.length === 0 ? html`<p class="empty">还没有发过公告。</p>` : ""}
+${items.map(a => html`<div class="card"><div class="report-head"><b>${a.operator}</b>${state(a)}<span class="muted">${time(zone, a.createdAt)}</span></div>
+<pre>${a.body}</pre>
+${supervisor && a.live ? edit("撤回", act(`/announcements/${a.id}/withdraw`, "撤回", "/announcements", "", true)) : ""}</div>`)}
+${supervisor ? "" : html`<p class="muted">公告只有主管能发布和撤回。</p>`}`, done);
 }
 
 export function ownersPage(zone: string, list: OwnerList, search: string): string {
@@ -551,6 +581,9 @@ export function ownerPage(zone: string, detail: OwnerDetail, chats: ChatList, lo
 <div class="muted">主人编号:${o.id}</div>
 ${o.status === "DELETED" ? "" : html`${edit("加减积分", html`${act("/models/credit", "调整积分", back, html`${hidden("owner", o.id)}${hidden("request", randomUUID())}
 <label>积分(可以是负数)<input name="credits" type="number" required></label>`)}<p class="muted">调整的是赠送积分;负数最多扣到 0。积分钱包关着时不起作用。</p>`)}
+${edit("给 TA 发消息", html`<form class="reply" method="post" action="/owners/${o.id}/message">${hidden("back", back)}${hidden("reason", "主动给用户发消息")}${hidden("confirm", "yes")}
+<textarea name="body" required maxlength="2000" rows="3" placeholder="对方会在 App 的官方对话里看到,标为人工客服" aria-label="消息内容"></textarea>
+<div class="row"><button>发送</button></div></form>`)}
 ${suspended ? edit("解封", act(`/owners/${o.id}/restore`, "解封", back))
     : edit("封禁", html`${act(`/owners/${o.id}/suspend`, "封禁", back, "", true)}<p class="muted">封禁后,这个人除了「意见反馈」(用来申诉)以外的请求都被拒绝,他和他的家机在社区里对别人不可见。</p>${TOLD}`)}`}</div>
 <div class="two">
@@ -583,7 +616,7 @@ export interface ChatAccess {
 /** The pages and forms only a 主管 may use; a 客服 is answered 403 (the database refuses them too). */
 export function supervisorOnly(method: string, path: string): boolean {
   if (method === "GET") return /^\/(models|costs|stats|system|prompts|kit|log)(\/|$)/.test(path);
-  return path !== "/models/credit" && /^\/(models|costs|prompts|kit|access\/limits|access\/[^/]+\/(approve|reject))(\/|$)/.test(path);
+  return path !== "/models/credit" && /^\/(models|costs|prompts|kit|announcements|access\/limits|access\/[^/]+\/(approve|reject))(\/|$)/.test(path);
 }
 /** For a 客服: the sidebar without what only a 主管 may open. */
 export const forRole = (page: string, supervisor: boolean) => supervisor ? page : page.replace(/<!--boss-->[^]*?<!--\/boss-->/g, "");

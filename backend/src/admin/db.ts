@@ -12,7 +12,8 @@ export type AdminFunction = "chat_report_page" | "chat_report_resolve" | "whoami
   | "feedback" | "feedback_reply" | "feedback_close"
   | "kit" | "template_set" | "template_delete" | "skill_set" | "skill_delete" | "shared_skill_review"
   | "tool_servers" | "tool_server_set" | "model_keys" | "model_key_set" | "model_key_clear"
-  | "report_image_open" | "report_image_set";
+  | "report_image_open" | "report_image_set"
+  | "support_message" | "announcements" | "announcement_publish" | "announcement_withdraw";
 
 export interface AdminDb {
   /** Calls one console function and returns its JSON (undefined for the ones that return nothing). */
@@ -43,7 +44,7 @@ const KNOWN: readonly (readonly [RegExp, string])[] = [
   [/^already the built-in wording$/, "这一段现在用的已经是内置文字。"],
   [/^feedback not found$/, "没有找到这条反馈,可能用户已经删除了账号。"],
   [/^feedback already in that state$/, "这条反馈已经是这个状态了。"],
-  [/^invalid feedback$/, "回复不能是空的,最多 2000 个字。"],
+  [/^invalid feedback$/, "内容不能是空的,最多 2000 个字。"],
   [/^template not found$/, "没有找到这个模板,可能已经被删掉了。"],
   [/^skill not found$/, "没有找到这个技能,可能已经被删掉了。"],
   [/^tool server not found$/, "没有找到这个工具服务器。"],
@@ -54,7 +55,9 @@ const KNOWN: readonly (readonly [RegExp, string])[] = [
   [/^the image reviewer must be a sign-in that is no account in the app$/, "看图用的审核账号不对:它不能是 App 里的用户账号。"],
   [/^this adjustment was already made$/, "这次调整已经做过了(表单可能提交了两次),没有重复执行。"],
   [/^chat access not approved$/, "客服查看私聊要先由主管批准:请在这个会话的页面上申请。"],
-  [/^only a supervisor decides$/, "只有主管能做这件事。"],
+  [/^only a supervisor (decides|publishes|withdraws)$/, "只有主管能做这件事。"],
+  [/^announcement not found$/, "没有找到这条公告,或者它已经被撤回了。"],
+  [/^announcement already over$/, "结束时间已经过了,没有发布。"],
   [/^only a supervisor can undo this$/, "这是主管做的处理,只有主管能撤销。"],
   [/^request already decided$/, "这条申请已经处理过了。"],
   [/^request not found$/, "没有找到这条申请。"],

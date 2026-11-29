@@ -64,7 +64,11 @@ const fixtures = {
       messages: [{ id: id(92), author: "OWNER", operator: null, body: NASTY, createdAt: AT }] },
     { id: id(93), status: "OPEN", waiting: false, appVersion: null, platform: null, createdAt: AT, updatedAt: AT, owner: null,
       messages: [{ id: id(94), author: "OWNER", operator: null, body: "换个主题吧", createdAt: AT },
-        { id: id(95), author: "TEAM", operator: "admin_alice", body: "收到,在做了", createdAt: AT }] }] } satisfies FeedbackQueue as FeedbackQueue,
+        { id: id(95), author: "TEAM", operator: "admin_alice", body: "收到,在做了", createdAt: AT },
+        { id: id(96), author: "NOTICE", operator: "admin_bob", body: "你的一条帖子已被移除", createdAt: AT }] }] } satisfies FeedbackQueue as FeedbackQueue,
+  announcements: { items: [
+    { id: id(97), body: NASTY, operator: "admin_alice", createdAt: AT, endsAt: null, withdrawnAt: null, withdrawnBy: null, live: true },
+    { id: id(98), body: "旧公告", operator: "admin_alice", createdAt: AT, endsAt: null, withdrawnAt: AT, withdrawnBy: "admin_bob", live: false }] },
   log: { items: [{ id: 9, operator: "admin_alice", action: "REMOVE_POST", targetType: "POST", targetId: POST, ownerId: OWNER, reason: NASTY, detail: { body: NASTY }, createdAt: AT },
     { id: 8, operator: "admin_bob", action: "MODEL_SWITCH", targetType: "ALL", targetId: "*", ownerId: null, reason: "outage", detail: {}, createdAt: AT }], next: 8 } satisfies LogPage as LogPage,
 };
@@ -210,7 +214,7 @@ it("shows feedback threads, answers them and closes or reopens one", async () =>
   assert.deepEqual(calls, [["feedback_page", "OPEN", false, null, null, null]]);
   assert.ok(!queue.body.includes("<script>alert"), "user text never becomes markup");
   assert.match(queue.body, /等回复\(2\)/);
-  assert.match(queue.body, /反馈<span class="badge" aria-label="2 条待处理">2<\/span>/, "the sidebar shows threads waiting for an answer");
+  assert.match(queue.body, /客服对话<span class="badge" aria-label="2 条待处理">2<\/span>/, "the sidebar shows threads waiting for an answer");
   assert.match(queue.body, /<summary><b>a@example.test<\/b><span class="tag bad">等回复<\/span>/, "one line per thread");
   assert.match(queue.body, /<a href="\/owners\/00000000-0000-0000-0000-000000000001">看这个用户<\/a>/);
   assert.ok(!queue.body.includes("<details class=\"card fb\" id=\"f-"+"00000000-0000-0000-0000-000000000091\" open"), "two threads: both folded");
@@ -219,6 +223,8 @@ it("shows feedback threads, answers them and closes or reopens one", async () =>
   assert.match(queue.body, /iPhone · 版本 1\.2\.0/);
   assert.match(queue.body, /\(账号已删除\)/);
   assert.match(queue.body, /<div class="msg me"><b>我们\(admin_alice\)<\/b>\s*<pre>收到,在做了<\/pre>/);
+  assert.match(queue.body, /<div class="msg me"><b>系统通知\(admin_bob\)<\/b>/, "a notice is told apart from a person's answer");
+  assert.match(queue.body, /通知:你的一条帖子已被移除/);
   assert.match(queue.body, new RegExp(`<form class="reply" method="post" action="/feedback/${id(91)}/reply">`));
   assert.match(queue.body, /name="close" value="yes"> 回复后关闭/, "nothing ticked: closing is a choice");
   assert.match(queue.body, new RegExp(`<input type="hidden" name="back" value="/feedback\\?status=OPEN&amp;open=${id(91)}">`));
@@ -226,8 +232,8 @@ it("shows feedback threads, answers them and closes or reopens one", async () =>
   assert.match(closed.body, new RegExp(`<details class="card fb" id="f-${id(93)}" open>`), "a single thread opens by itself");
   assert.match(closed.body, /重新打开<\/button>/);
   assert.ok(!closed.body.includes(" checked"));
-  assert.match((await (await start({ feedback: { waiting: 0, items: [] } })).send("/feedback")).body, /没有待处理的反馈/);
-  assert.match((await (await start({ feedback: { waiting: 0, items: [] } })).send("/feedback?status=CLOSED")).body, /还没有关闭的反馈/);
+  assert.match((await (await start({ feedback: { waiting: 0, items: [] } })).send("/feedback")).body, /没有待处理的对话/);
+  assert.match((await (await start({ feedback: { waiting: 0, items: [] } })).send("/feedback?status=CLOSED")).body, /还没有关闭的对话/);
 
   calls.length = 0;
   const back = "/feedback?status=OPEN";
@@ -244,6 +250,52 @@ it("shows feedback threads, answers them and closes or reopens one", async () =>
   }
   assert.equal((await send(`/feedback/${id(91)}/delete`, { form: { back, reason: "x", confirm: "yes" } })).status, 404);
   assert.deepEqual(calls, []);
+});
+
+it("writes to one Owner first, and opens the conversation it went to", async () => {
+  const { send, calls } = await start({ owner_detail: { owner: { id: OWNER, email: "a@example.test", displayName: "Alice", status: "ACTIVE", createdAt: AT },
+    companions: [], posts: [], comments: [] }, chats: { items: [] }, log: { items: [], next: null }, support_message: id(91) });
+  const owner = await send(`/owners/${OWNER}`);
+  assert.match(owner.body, new RegExp(`<form class="reply" method="post" action="/owners/${OWNER}/message">`));
+  calls.length = 0;
+  const sent = await send(`/owners/${OWNER}/message`, { form: { back: `/owners/${OWNER}`, reason: "主动给用户发消息", confirm: "yes", body: " 你好,想问一下 " } });
+  assert.deepEqual([sent.status, sent.headers.location], [303, `/feedback?status=OPEN&open=${id(91)}&ok=1`]);
+  assert.deepEqual(calls, [["support_message", OWNER, "你好,想问一下", "主动给用户发消息"]]);
+  calls.length = 0;
+  for (const body of ["  ", "长".repeat(2001)]) {
+    assert.equal((await send(`/owners/${OWNER}/message`, { form: { back: `/owners/${OWNER}`, reason: "x", confirm: "yes", body } })).status, 409);
+  }
+  assert.deepEqual(calls, []);
+});
+
+it("lists announcements; a 主管 publishes and withdraws, a 客服 only reads", async () => {
+  const { send, calls } = await start();
+  const list = await send("/announcements");
+  assert.ok(!list.body.includes("<script>alert"), "operator text never becomes markup");
+  assert.match(list.body, /<span class="tag good">显示中<\/span>/);
+  assert.match(list.body, /admin_bob 于 .* 撤回/);
+  assert.match(list.body, new RegExp(`action="/announcements/${id(97)}/withdraw"`));
+  assert.ok(!list.body.includes(`/announcements/${id(98)}/withdraw`), "a withdrawn one cannot be withdrawn again");
+  calls.length = 0;
+  const form = { back: "/announcements", reason: "上线新功能", confirm: "yes" };
+  assert.equal((await send("/announcements", { form: { ...form, body: " 新功能上线啦\r\n快去看看 ", days: "" } })).headers.location, "/announcements?ok=1");
+  await send("/announcements", { form: { ...form, body: "活动", days: "3" } });
+  await send(`/announcements/${id(97)}/withdraw`, { form });
+  assert.deepEqual(calls, [["announcement_publish", "新功能上线啦\n快去看看", null, "上线新功能"],
+    ["announcement_publish", "活动", "2026-11-26T12:00:00.000Z", "上线新功能"], ["announcement_withdraw", id(97), "上线新功能"]]);
+  calls.length = 0;
+  for (const bad of [{ body: " ", days: "" }, { body: "x", days: "0" }, { body: "x", days: "1000" }, { body: "x", days: "两天" }]) {
+    assert.equal((await send("/announcements", { form: { ...form, ...bad } })).status, 409, JSON.stringify(bad));
+  }
+  assert.deepEqual(calls, []);
+  const amy = await start({ whoami: { login: "support_amy", supervisor: false, creditsToday: 0,
+    limits: { creditsPerAction: 500, creditsPerDay: 2000, chatAccessHours: 24, updatedAt: AT } } });
+  const read = await amy.send("/announcements");
+  assert.equal(read.status, 200);
+  assert.ok(!read.body.includes('action="/announcements"') && !read.body.includes("/withdraw"), "a 客服 gets no forms");
+  assert.equal((await amy.send("/announcements", { form: { ...form, body: "x", days: "" } })).status, 403);
+  assert.equal((await amy.send(`/announcements/${id(97)}/withdraw`, { form })).status, 403);
+  assert.deepEqual(amy.calls.filter(c => c[0] !== "whoami"), [["announcements"]]);
 });
 
 it("tells the operator why the database refused, and hides what went wrong otherwise", async () => {
@@ -320,7 +372,7 @@ it("lists and searches Owners, and opens one with what can be done about them", 
   assert.match(detail.body, /<tr><td>群聊 <span class="muted">/);
   assert.match(detail.body, new RegExp(`<a href="/log\\?owner=${OWNER}&before=8">更早的记录</a>`));
   assert.match(detail.body, /操作已完成/);
-  assert.ok((detail.body.match(new RegExp(`name="back" value="/owners/${OWNER}"`, "g")) ?? []).length === 7, "six changes and the credits");
+  assert.ok((detail.body.match(new RegExp(`name="back" value="/owners/${OWNER}"`, "g")) ?? []).length === 8, "six changes, the credits and a message");
 
   const gone = await start({ owner_detail: null });
   assert.equal((await gone.send(`/owners/${OWNER}`)).status, 404);

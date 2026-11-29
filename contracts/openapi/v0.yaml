@@ -86,6 +86,12 @@ paths:
     $ref: ./chat.yaml#/paths/~1voices~1{voiceId}~1sample
   /wallet:
     $ref: ./chat.yaml#/paths/~1wallet
+  /support:
+    $ref: ./chat.yaml#/paths/~1support
+  /support/messages:
+    $ref: ./chat.yaml#/paths/~1support~1messages
+  /support/read:
+    $ref: ./chat.yaml#/paths/~1support~1read
   /feedback:
     $ref: ./chat.yaml#/paths/~1feedback
   /feedback/{feedbackId}/messages:

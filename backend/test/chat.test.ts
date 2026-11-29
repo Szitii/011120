@@ -57,6 +57,9 @@ function fakePort(turns: ChatClaim[] = [], replying = false) {
     removePushDevice: async (...args) => { calls.push(["removePushDevice", ...args]); return { removed: true }; },
     addFeedback: async (...args) => { calls.push(["addFeedback", ...args]); return { id: args[0] }; },
     readFeedback: async (...args) => { calls.push(["readFeedback", ...args]); return { id: args[0] }; },
+    support: async (...args) => { calls.push(["support", ...args]); return { items: [], unread: 0, nextCursor: null }; },
+    sendSupport: async (...args) => { calls.push(["sendSupport", ...args]); return { id: "m1" }; },
+    readSupport: async () => { calls.push(["readSupport"]); return { unread: 0 }; },
     badges: async () => { calls.push(["badges"]); return {}; },
     anniversary: async (...args) => { calls.push(["anniversary", ...args]); return {}; },
     companionMood: async (...args) => { calls.push(["companionMood", ...args]); return { mood: null }; },
@@ -295,6 +298,27 @@ it("routes a phone's registration for notifications: 204 with nothing, or 400 sa
   assert.equal(await refusal(port, request(`push-devices/${phone}`)), "NOT_FOUND", "there is nothing to read back");
   assert.equal(await handleChatRequest(request("push-devices"), session(port), "trace", replies), undefined);
   assert.equal(await handleChatRequest(request(`push-devices/${phone}/more`), session(port), "trace", replies), undefined);
+});
+
+it("routes the conversation with the team: pages, sending and reading", async () => {
+  const { port, calls } = fakePort();
+  const key = sha256(`chat:${ownerId}:stable-chat-test-key-1`), last = "00000000-0000-0000-0000-00000000f002";
+  assert.equal(await status(port, request("support")), 200);
+  assert.equal(await status(port, request(`support?cursor=2026-11-29T10:00:00.000000Z|${last}`)), 200);
+  assert.equal(await status(port, request("support/messages", "POST", { body: " 语音发不出去 ", appVersion: " 1.2.0 ", platform: "ANDROID" })), 201);
+  assert.equal(await status(port, request("support/messages", "POST", { body: "还有一个问题" })), 201);
+  assert.equal(await status(port, request("support/read", "PUT")), 200);
+  assert.deepEqual(calls, [["support", null, null], ["support", "2026-11-29T10:00:00.000000Z", last],
+    ["sendSupport", "语音发不出去", "1.2.0", "ANDROID", key], ["sendSupport", "还有一个问题", null, null, key], ["readSupport"]]);
+  for (const bad of [{ body: "" }, { body: "长".repeat(2001) }, { body: "x", platform: "MAC" }, { body: "x", appVersion: "v".repeat(41) },
+    { body: "x", appVersion: 3 }, { body: "x", extra: 1 }]) {
+    assert.equal(await refusal(port, request("support/messages", "POST", bad)), "INVALID_INPUT", JSON.stringify(bad));
+  }
+  assert.equal(await refusal(port, request("support?cursor=yesterday")), "INVALID_INPUT");
+  for (const [path, method] of [["support", "POST"], ["support/read", "GET"], ["support/messages", "GET"]] as const) {
+    assert.equal(await refusal(port, request(path, method)), "NOT_FOUND", `${method} ${path}`);
+  }
+  assert.equal(await handleChatRequest(request("support/other"), session(port), "trace", replies), undefined);
 });
 
 it("routes feedback: a thread, follow-ups and reading the answers", async () => {

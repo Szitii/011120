@@ -296,12 +296,37 @@ export interface Badges {
   ownerInbox: number;
   /** Unread community notifications for each identity the Owner can act as (the Owner first). */
   community: { actorKind: "OWNER" | "COMPANION"; actorId: string; unread: number }[];
-  /** Feedback threads with an answer from the team the Owner has not read. */
+  /** Old screen: 1 when the team wrote since the Owner last read the feedback thread, else 0. */
   feedback: number;
+  /** Unread messages in GET /v0/support. Always sent; optional here so app code written before it still compiles. */
+  support?: number;
 }
 
 /**
- * 意见反馈: one thread, GET|POST /v0/feedback, POST /v0/feedback/{id}/messages, PUT /v0/feedback/{id}/read.
+ * 官方对话: the Owner's one conversation with the team, shown like a chat. GET /v0/support?cursor=
+ * (30 a page, newest first), POST /v0/support/messages (Idempotency-Key), PUT /v0/support/read.
+ * OWNER: the Owner wrote it. TEAM: a person on the team (人工客服). NOTICE: written by the system, what
+ * the operators did and why (answering it is an appeal). ANNOUNCEMENT: a 公告 to everyone.
+ */
+export interface SupportMessage {
+  id: string;
+  kind: "OWNER" | "TEAM" | "NOTICE" | "ANNOUNCEMENT";
+  body: string;
+  createdAt: string;
+}
+export interface SupportPage {
+  /** Newest first. */
+  items: SupportMessage[];
+  /** TEAM, NOTICE and ANNOUNCEMENT messages since the last PUT /v0/support/read. */
+  unread: number;
+  /** Pass as ?cursor= for older messages; null on the last page. */
+  nextCursor: string | null;
+}
+/** POST /v0/support/messages: the same shape as FeedbackInput. */
+export type SupportInput = FeedbackInput;
+
+/**
+ * 意见反馈 (old screen; use SupportPage): the Owner's conversation as one thread, GET|POST /v0/feedback, POST /v0/feedback/{id}/messages, PUT /v0/feedback/{id}/read.
  * The first message is the Owner's; TEAM messages are the team's answers. CLOSED: the team handled it
  * (a follow-up opens it again). unread: the team wrote since the Owner last opened it.
  */
@@ -322,7 +347,7 @@ export interface Feedback {
 /** POST /v0/feedback (with an Idempotency-Key). body: 1-2000 characters; at most 20 messages a day. */
 /**
  * GET /v0/account/standing: why the account is refused, if it is. A suspended Owner gets 403
- * ACCOUNT_SUSPENDED on every route but this one and /v0/feedback (where they can appeal).
+ * ACCOUNT_SUSPENDED on every route but this one, /v0/support and /v0/feedback (where they can appeal).
  */
 export type AccountStanding = { status: "ACTIVE" } | { status: "SUSPENDED"; since: string; reason: string | null };
 

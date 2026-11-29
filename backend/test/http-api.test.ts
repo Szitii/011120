@@ -442,7 +442,8 @@ describe("server-only MVP HTTP/API boundary", () => {
   it("lets a suspended Owner read why and use feedback, and nothing else", async () => {
     const owner = new OwnerPort();
     const sent: string[] = [];
-    const chat = { feedback: async () => { sent.push("feedback"); return { items: [] }; } };
+    const chat = { feedback: async () => { sent.push("feedback"); return { items: [] }; },
+      support: async () => { sent.push("support"); return { items: [], unread: 0, nextCursor: null }; } };
     const standing = { status: "SUSPENDED" as const, since: "2026-11-29T00:00:00.000Z", reason: "多次发布广告" };
     const api = new MvpApiBoundary({
       sessions: { resolve: async (token) => token === "owner-token" ? { ownerId, owner, standing, chat: chat as never }
@@ -457,6 +458,8 @@ describe("server-only MVP HTTP/API boundary", () => {
     assert.equal((await api.handle(request("GET", "/v0/feedbackx"))).status, 403, "only the feedback routes themselves");
     const threads = await api.handle(request("GET", "/v0/feedback"));
     assert.deepEqual([threads.status, sent], [200, ["feedback"]]);
+    assert.equal((await api.handle(request("GET", "/v0/support"))).status, 200, "nor the conversation with the team");
+    assert.deepEqual(sent, ["feedback", "support"]);
     const active = await api.handle(request("GET", "/v0/account/standing", undefined, { authorization: "Bearer other" }));
     assert.deepEqual([active.status, active.body], [200, { status: "ACTIVE" }]);
   });
