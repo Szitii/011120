@@ -11,6 +11,7 @@ import pg from "pg";
 import { PgAdminDb } from "../src/admin/db.ts";
 import { createAdminServer } from "../src/admin/server.ts";
 import { createPgPool, PgOwnerExecutor } from "../src/persistence/postgres/index.ts";
+import { PostgresCommunityAdapter } from "../src/community/postgres.ts";
 import { PostgresChatAdapter } from "../src/chat/postgres.ts";
 import { KeyBox, sealModelKey } from "../src/chat/key-box.ts";
 import { ModelKeys, postgresModelKeys } from "../src/chat/model-keys.ts";
@@ -926,6 +927,37 @@ try {
   const queue = await admin(one, "feedback_page", "OPEN", false, null, null, thread.id);
   assert.deepEqual([queue.items[0].messages.length, queue.items[0].more, queue.items[0].messages.at(-1).body], [100, true, "第 40 句"], "the console shows the latest 100");
   passed("官方对话: one conversation per Owner, the team writes first, announcements reach everyone without a copy each, pages of 30");
+
+  // ---- 社区约定: versions only added, each Owner's agreement kept per version ----
+  const rules = await app.covenant() as Json;
+  assert.deepEqual([rules.version, rules.acceptedVersion, rules.acceptedAt], [1, null, null]);
+  assert.match(rules.body, /只给成年人/);
+  await assert.rejects(app.acceptCovenant(2), code("INVALID_STATE"), "no such version yet");
+  const agreed = await app.acceptCovenant(1) as Json;
+  assert.equal(agreed.acceptedVersion, 1);
+  assert.equal((await app.acceptCovenant(1) as Json).acceptedAt, agreed.acceptedAt, "agreeing again keeps the first time");
+  assert.equal((await quietApp.covenant() as Json).acceptedVersion, null, "each Owner their own");
+  await assert.rejects(admin(one, "covenant_publish", rules.body, "没改"), code("22023"));
+  await assert.rejects(admin(one, "covenant_publish", " ", "空的"), code("22023"));
+  assert.equal(await admin(one, "covenant_publish", "第二版:多了一条", "加一条"), 2);
+  const asked = await app.covenant() as Json;
+  assert.deepEqual([asked.version, asked.body, asked.acceptedVersion], [2, "第二版:多了一条", 1], "a new version asks again");
+  await assert.rejects(app.acceptCovenant(1), code("INVALID_STATE"), "only the version in force");
+  assert.equal((await app.acceptCovenant(2) as Json).acceptedVersion, 2);
+  const shown = await admin(one, "covenant");
+  assert.deepEqual(shown.versions.map((v: Json) => [v.version, v.accepted, v.operator]), [[2, 1, "admin_test_one"], [1, 1, "system"]]);
+  assert.ok(shown.owners >= 2);
+  assert.deepEqual((await pool.query("select action, target_id, detail from companion_private.admin_log where action = 'COVENANT_PUBLISH'")).rows,
+    [{ action: "COVENANT_PUBLISH", target_id: "2", detail: { body: "第二版:多了一条" } }]);
+  // The switch: off, anyone may write; on, only who agreed to the version in force.
+  const writerCommunity = new PostgresCommunityAdapter(new PgOwnerExecutor(pool, writer.subject));
+  const quietCommunity = new PostgresCommunityAdapter(new PgOwnerExecutor(pool, quiet.subject));
+  assert.deepEqual([await writerCommunity.covenantOk(), await quietCommunity.covenantOk()], [true, true], "switched off");
+  await pool.query("update companion_private.feature_switches set enabled = true where key = 'COVENANT_REQUIRED'");
+  assert.deepEqual([await writerCommunity.covenantOk(), await quietCommunity.covenantOk()], [true, false], "on: only who agreed to version 2");
+  assert.equal((await app.features() as Json).covenantRequired, true);
+  await pool.query("update companion_private.feature_switches set enabled = false where key = 'COVENANT_REQUIRED'");
+  passed("社区约定: the newest version in force, agreement per Owner and version, a 主管 publishes the next one, logged");
   }
 
   {
@@ -1051,7 +1083,8 @@ try {
       "a 客服 works the queues");
     for (const [fn, args] of [["models", []], ["feature_set", ["GROUP_CHAT_CREATE", true, "x"]], ["costs", ["2026-11-01"]], ["prompts", []],
       ["support_limits_set", [1, 1, 1, "x"]], ["chat_access_decide", [randomUUID(), true, "x"]], ["wallet_adjust", [A.owner, 5, "old form"]],
-      ["log", [null, null]], ["announcement_publish", ["x", null, "x"]], ["announcement_withdraw", [randomUUID(), "x"]]] as const) {
+      ["log", [null, null]], ["announcement_publish", ["x", null, "x"]], ["announcement_withdraw", [randomUUID(), "x"]],
+      ["covenant", []], ["covenant_publish", ["x", "x"]]] as const) {
       await assert.rejects(admin(amy, fn, ...args), code("42501"), `${fn} is the 主管's`);
     }
     assert.ok(Array.isArray((await admin(amy, "announcements")).items), "a 客服 reads the announcements");

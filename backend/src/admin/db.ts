@@ -13,7 +13,8 @@ export type AdminFunction = "chat_report_page" | "chat_report_resolve" | "whoami
   | "kit" | "template_set" | "template_delete" | "skill_set" | "skill_delete" | "shared_skill_review"
   | "tool_servers" | "tool_server_set" | "model_keys" | "model_key_set" | "model_key_clear"
   | "report_image_open" | "report_image_set"
-  | "support_message" | "announcements" | "announcement_publish" | "announcement_withdraw";
+  | "support_message" | "announcements" | "announcement_publish" | "announcement_withdraw"
+  | "covenant" | "covenant_publish";
 
 export interface AdminDb {
   /** Calls one console function and returns its JSON (undefined for the ones that return nothing). */
@@ -58,6 +59,8 @@ const KNOWN: readonly (readonly [RegExp, string])[] = [
   [/^only a supervisor (decides|publishes|withdraws)$/, "只有主管能做这件事。"],
   [/^announcement not found$/, "没有找到这条公告,或者它已经被撤回了。"],
   [/^announcement already over$/, "结束时间已经过了,没有发布。"],
+  [/^covenant unchanged$/, "约定的文字没有改动,没有发布新版。"],
+  [/^invalid covenant$/, "约定不能是空的,最多 20000 个字。"],
   [/^only a supervisor can undo this$/, "这是主管做的处理,只有主管能撤销。"],
   [/^request already decided$/, "这条申请已经处理过了。"],
   [/^request not found$/, "没有找到这条申请。"],

@@ -54,6 +54,8 @@
  *   GET    /v0/support?cursor=                         the Owner's conversation with the team, newest first, and the unread count
  *   POST   /v0/support/messages                        { body, appVersion?, platform? }  the Owner writes to the team
  *   PUT    /v0/support/read                            the Owner has read everything shown
+ *   GET    /v0/covenant                                the community's rules (社区约定) and what the Owner last agreed to
+ *   PUT    /v0/covenant/accept                         { version }  agree to the newest version
  *   GET|POST /v0/companions/{id}/agent-keys             keys for the Owner's own agent to check in (agent/heartbeat.ts)
  *   DELETE /v0/companions/{id}/agent-keys/{keyId}      revoke one
  *   GET|PUT|DELETE /v0/companions/{id}/connection      how it speaks: the platform, the Owner's own key, or own agent
@@ -377,6 +379,7 @@ export async function handleChatRequest(
   const walletRoute = path[1] === "wallet" && path.length === 2;
   const feedbackRoute = path[1] === "feedback" && (path.length === 2 || (path.length === 4 && ["messages", "read"].includes(path[3]!)));
   const supportRoute = path[1] === "support" && (path.length === 2 || (path.length === 3 && ["messages", "read"].includes(path[2]!)));
+  const covenantRoute = path[1] === "covenant" && (path.length === 2 || (path.length === 3 && path[2] === "accept"));
   const memoriesRoute = path[1] === "companions" && path[3] === "memories" && (path.length === 4 || path.length === 5);
   const remindersRoute = path[1] === "companions" && path[3] === "reminders" && (path.length === 4 || path.length === 5);
   const worldRoute = path[1] === "companions" && path[3] === "world-entries" && (path.length === 4 || path.length === 5);
@@ -397,7 +400,7 @@ export async function handleChatRequest(
   const avatarRoute = (path[1] === "owner" && path[2] === "avatar" && path.length === 3)
     || (path[1] === "companions" && path[3] === "avatar" && path.length === 4);
   const chatRoute = path[1] === "chats" || [deleteCompanionRoute, avatarRoute, settingsRoute, modelsRoute, actionsRoute, diaryRoute, diarySettingsRoute, anniversaryRoute, moodRoute,
-    badgesRoute, featuresRoute, walletRoute, feedbackRoute, supportRoute, memoriesRoute, remindersRoute, worldRoute, templatesRoute, skillsRoute, sharedSkillsRoute, toolsRoute, exportRoute, accountRoute,
+    badgesRoute, featuresRoute, walletRoute, feedbackRoute, supportRoute, covenantRoute, memoriesRoute, remindersRoute, worldRoute, templatesRoute, skillsRoute, sharedSkillsRoute, toolsRoute, exportRoute, accountRoute,
     pushRoute, personaRoute, connectionRoute, voicesRoute, agentKeysRoute].includes(true);
   if (path[0] !== "v0" || !chatRoute) return undefined;
   const port = session.chat;
@@ -454,6 +457,13 @@ export async function handleChatRequest(
       || !(platform === undefined || platform === null || FEEDBACK_PLATFORMS.includes(platform as string))) return invalid();
     return response(201, await port.sendSupport(text(message, FEEDBACK_CHARS), typeof appVersion === "string" ? appVersion.trim() || null : null,
       (platform as string | undefined) ?? null, retryKey(request, session.ownerId)));
+  }
+  if (covenantRoute) {
+    if (path.length === 2) return method === "GET" ? response(200, await port.covenant()) : notFound();
+    if (method !== "PUT") return notFound();
+    const { version } = body(request, ["version"]);
+    if (!(typeof version === "number" && Number.isInteger(version) && version >= 1 && version <= 1_000_000)) return invalid();
+    return response(200, await port.acceptCovenant(version));
   }
   if (featuresRoute) {
     if (method !== "GET") return notFound();

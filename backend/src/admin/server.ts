@@ -24,7 +24,7 @@ import { hasActiveContent, hasCredential } from "../companion-import/policy.ts";
 import { SKILL_CHARS, skillLine } from "../chat/prompt.ts";
 import { ledgerSheets } from "./ledger.ts";
 import { workbook } from "./xlsx.ts";
-import { withPending, announcementsPage, type Announcement, feedbackPage, type FeedbackQueue, chatGatePage, chatPage, costSettingsPage, costsPage, costsYearPage, errorPage, statsPage, systemPage, type Activity, type SystemInfo, logPage, modelsPage, ownerPage, ownersPage, promptsPage, reportsPage, switchTargets, RESOLUTIONS, FEATURES,
+import { withPending, announcementsPage, type Announcement, covenantPage, type Covenant, feedbackPage, type FeedbackQueue, chatGatePage, chatPage, costSettingsPage, costsPage, costsYearPage, errorPage, statsPage, systemPage, type Activity, type SystemInfo, logPage, modelsPage, ownerPage, ownersPage, promptsPage, reportsPage, switchTargets, RESOLUTIONS, FEATURES,
   type CatalogEntry, type ChatList, type Costs, type ChatPage, type LogPage, type Models, type OwnerDetail, type OwnerList, type ReportQueue, type SavedPrompts,
   type Feature, type CostChecks, type Me, type ChatAccess, type ChatReportQueue, chatReportsPage, accessPage, supervisorOnly, forRole, kitPage, type Kit, type ToolServerRow } from "./pages.ts";
 import { checkUrl } from "../connections/guard.ts";
@@ -181,6 +181,7 @@ export function createAdminServer(options: AdminServerOptions): Server {
         db.call<{ feedback: number }>("pending")]);
       return feedbackPage(zone, { ...threads, waiting: counts.feedback }, state, done, open, waitingOnly);
     }
+    if (path === "/covenant") return covenantPage(zone, await db.call<Covenant>("covenant"), done);
     if (path === "/announcements") {
       return announcementsPage(zone, (await db.call<{ items: Announcement[] }>("announcements")).items, me.supervisor, done);
     }
@@ -296,6 +297,10 @@ export function createAdminServer(options: AdminServerOptions): Server {
         throw new AdminRefusal("公告不能是空的,最多 2000 个字;显示几天填 1 到 999 的整数,或不填(一直显示)。");
       }
       await db.call("announcement_publish", body, days === "" ? null : new Date(now().getTime() + Number(days) * 86_400_000).toISOString(), reason);
+    } else if (path === "/covenant") {
+      const body = (form.body ?? "").replace(/\r\n?/g, "\n").trim();
+      if (body === "" || Array.from(body).length > 20000) throw new AdminRefusal("约定不能是空的,最多 20000 个字。");
+      await db.call("covenant_publish", body, reason);
     } else if ((m = ROUTES.withdraw.exec(path))) {
       await db.call("announcement_withdraw", m[1], reason);
     } else if ((m = ROUTES.content.exec(path))) {

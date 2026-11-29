@@ -346,6 +346,45 @@ paths:
                 properties:
                   unread: {type: integer, minimum: 0}
         '401': *problem
+  /covenant:
+    get:
+      operationId: getCovenant
+      summary: The community's rules in force (社区约定) and what the Owner last agreed to
+      description: |
+        Show the body before the community while acceptedVersion is null or smaller than version.
+        Operators publish new versions in the console; every Owner is then asked again.
+      x-capability-status: implemented
+      responses:
+        '200':
+          description: The rules
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Covenant'}
+        '401': *problem
+  /covenant/accept:
+    put:
+      operationId: acceptCovenant
+      summary: The Owner agrees to the version in force
+      x-capability-status: implemented
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [version]
+              properties:
+                version: {type: integer, minimum: 1}
+      responses:
+        '200':
+          description: The rules, now agreed to
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Covenant'}
+        '400': *problem
+        '401': *problem
+        '409': *problem
   /feedback:
     get:
       operationId: listFeedback
@@ -488,6 +527,7 @@ paths:
                   companionTools: {type: boolean, description: Companions may use the tools their Owners connected.}
                   push: {type: boolean, description: 'System notifications. Off: nothing is sent, so the app need not ask for permission or register the phone.'}
                   companionMood: {type: boolean, description: 'Companions have a mood (家机的心情). Off: GET .../mood says null.'}
+                  covenantRequired: {type: boolean, description: 'Writing in the community needs the covenant in force agreed to (403 COVENANT_REQUIRED).'}
                   version: {type: string, description: 'The server product version, like 0.2.0 (the same as /healthz).'}
                   minAppVersion: {type: string, description: 'Only when the operators set one: an older App should ask the Owner to update. Nothing is refused.'}
         '401': *problem
@@ -2377,6 +2417,15 @@ components:
         timeZone: {type: string}
         revision: {type: integer, minimum: 1}
         updatedAt: {type: string, format: date-time}
+    Covenant:
+      type: object
+      required: [version, body, publishedAt, acceptedVersion, acceptedAt]
+      properties:
+        version: {type: integer, minimum: 1}
+        body: {type: string, description: Plain text; blank lines between paragraphs.}
+        publishedAt: {type: string, format: date-time}
+        acceptedVersion: {type: [integer, 'null'], description: The newest version this Owner agreed to; null if never.}
+        acceptedAt: {type: [string, 'null'], format: date-time}
     SupportMessage:
       type: object
       required: [id, kind, body, createdAt]

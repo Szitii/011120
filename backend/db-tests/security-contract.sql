@@ -984,6 +984,21 @@ select public.test_assert(
   'the conversation with the team is the Owner''s; announcements are published by a supervisor alone'
 );
 select public.test_assert(
+  has_function_privilege('authenticated', 'public.covenant()'::regprocedure, 'EXECUTE')
+  and has_function_privilege('authenticated', 'public.covenant_accept(integer)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('anon', 'public.covenant_accept(integer)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('authenticated', 'companion_private.covenant_json(uuid)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('authenticated', 'public.covenant_ok()'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('anon', 'public.covenant_ok()'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('authenticated', 'companion_admin.covenant_publish(text,text)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('companion_support', 'companion_admin.covenant_publish(text,text)'::regprocedure, 'EXECUTE')
+  and not has_table_privilege('authenticated', 'companion_private.covenant_acceptances', 'SELECT')
+  and not has_table_privilege('authenticated', 'companion_private.covenant_versions', 'UPDATE')
+  and (select bool_and(relrowsecurity and relforcerowsecurity) from pg_class
+    where oid in ('companion_private.covenant_versions'::regclass, 'companion_private.covenant_acceptances'::regclass)),
+  'the community''s rules are read and agreed to by the Owner; published by a supervisor alone'
+);
+select public.test_assert(
   (select array_agg(distinct p.proname order by p.proname) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
     where n.nspname = 'companion_admin' and has_function_privilege('companion_support', p.oid, 'EXECUTE'))
     = array['announcements', 'chat_access_list', 'chat_access_request', 'chat_read', 'chat_report_page', 'chat_report_resolve', 'chats', 'content_remove', 'content_restore', 'feedback', 'feedback_close',

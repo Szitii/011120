@@ -224,6 +224,10 @@ export interface ChatPort {
   sendSupport(body: string, appVersion: string | null, platform: string | null, keyHash: string): Promise<unknown>;
   /** The Owner has read everything shown. */
   readSupport(): Promise<unknown>;
+  /** The community's rules in force and what the Owner last agreed to (Covenant). */
+  covenant(): Promise<unknown>;
+  /** The Owner agrees to the newest version; an older one is INVALID_STATE. */
+  acceptCovenant(version: number): Promise<unknown>;
   /** Every unread count for the tab badges. */
   badges(): Promise<unknown>;
   anniversary(companionId: string): Promise<unknown>;

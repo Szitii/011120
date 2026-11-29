@@ -92,6 +92,10 @@ paths:
     $ref: ./chat.yaml#/paths/~1support~1messages
   /support/read:
     $ref: ./chat.yaml#/paths/~1support~1read
+  /covenant:
+    $ref: ./chat.yaml#/paths/~1covenant
+  /covenant/accept:
+    $ref: ./chat.yaml#/paths/~1covenant~1accept
   /feedback:
     $ref: ./chat.yaml#/paths/~1feedback
   /feedback/{feedbackId}/messages:

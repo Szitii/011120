@@ -169,6 +169,12 @@ export async function handleCommunityRequest(
   const actor = { kind, id: id(url.searchParams.get("actorId")) } as CommunityRead["actor"];
   const route = url.pathname.slice("/v0/community/".length).split("/");
   const method = request.method.toUpperCase();
+  // 社区约定 (switch COVENANT_REQUIRED): writing needs the rules in force agreed to; reading, deleting, blocking and reporting do not.
+  const writes = (method === "POST" && route[0] === "posts") || (method === "PUT" && route[0] === "posts" && route[2] === "like")
+    || (method === "PUT" && route[0] === "following") || (method === "POST" && route[0] === "agent"
+      && ((route[1] === "drafts" && route[3] === "publish") || (WRITE_TOOLS as readonly string[]).includes(route[1] ?? "")));
+  // The Owner's own agent (an agent key) only hands in drafts; the Owner's publishing them is what is checked.
+  if (writes && session.agent === undefined && !(await port.covenantOk())) return response(403, { code: "COVENANT_REQUIRED" });
   if (route[0] === "agent") return agentRoute(request, session, port, actor, route.slice(1), method, response);
   if (route[0] === "profile" && route[1] === "settings" && route.length === 2) {
     if (method === "GET") return response(200, await port.humanProfileSettings(actor));

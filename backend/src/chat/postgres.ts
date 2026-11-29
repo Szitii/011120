@@ -109,6 +109,14 @@ export class PostgresChatAdapter implements ChatPort {
     return this.#object("select public.support_read() as payload", []);
   }
 
+  covenant(): Promise<unknown> {
+    return this.#object("select public.covenant() as payload", []);
+  }
+
+  acceptCovenant(version: number): Promise<unknown> {
+    return this.#object("select public.covenant_accept($1) as payload", [version]);
+  }
+
   badges(): Promise<unknown> {
     return this.#object("select public.home_badges() as payload", []);
   }
