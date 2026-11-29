@@ -14,7 +14,8 @@ export type AdminFunction = "chat_report_page" | "chat_report_resolve" | "whoami
   | "tool_servers" | "tool_server_set" | "model_keys" | "model_key_set" | "model_key_clear"
   | "report_image_open" | "report_image_set"
   | "support_message" | "announcements" | "announcement_publish" | "announcement_withdraw"
-  | "covenant" | "covenant_publish";
+  | "covenant" | "covenant_publish"
+  | "badges" | "badge_set" | "badge_grant";
 
 export interface AdminDb {
   /** Calls one console function and returns its JSON (undefined for the ones that return nothing). */
@@ -60,6 +61,10 @@ const KNOWN: readonly (readonly [RegExp, string])[] = [
   [/^announcement not found$/, "没有找到这条公告,或者它已经被撤回了。"],
   [/^announcement already over$/, "结束时间已经过了,没有发布。"],
   [/^covenant unchanged$/, "约定的文字没有改动,没有发布新版。"],
+  [/^badge already earned$/, "已经有家机点亮了这个徽章,不能再改按什么算和达到多少。可以改名字和说明,或者下架后新增一个。"],
+  [/^invalid badge$/, "徽章没有保存:编号只能用小写字母、数字和下划线,名称最多 20 字,说明最多 100 字。"],
+  [/^badge not found$/, "没有这个手动发放的徽章。"],
+  [/^badge already in that state$/, "这个家机已经有(或者已经没有)这个徽章了。"],
   [/^invalid covenant$/, "约定不能是空的,最多 20000 个字。"],
   [/^only a supervisor can undo this$/, "这是主管做的处理,只有主管能撤销。"],
   [/^request already decided$/, "这条申请已经处理过了。"],

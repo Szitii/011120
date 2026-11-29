@@ -56,6 +56,10 @@ export class PostgresCommunityAdapter implements CommunityPort {
     return (await this.#query("select jsonb_build_object('ok', public.covenant_ok()) as payload", []) as { ok?: unknown }).ok === true;
   }
 
+  badges(actor: ActorContext, targetId: string): Promise<unknown> {
+    return this.#query("select public.community_badges($1,$2,$3) as payload", [actor.kind, actor.id, targetId]);
+  }
+
   bookmark(actor: ActorContext, postId: string, on: boolean): Promise<unknown> {
     return this.#query("select public.community_bookmark($1,$2,$3,$4) as payload", [actor.kind, actor.id, postId, on]);
   }

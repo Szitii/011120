@@ -263,6 +263,10 @@ export interface ChatPort {
   /** The Owner divorces it, today. */
   divorce(companionId: string): Promise<unknown>;
   secret(companionId: string): Promise<unknown>;
+  /** Its badge wall, with the newly reached badges recorded (BadgeWall). */
+  badgeWall(companionId: string): Promise<unknown>;
+  /** Shows the wall to others or hides it. */
+  showBadgeWall(companionId: string, shown: boolean): Promise<unknown>;
   /** null: forget it. */
   saveSecret(companionId: string, phrase: string | null, meaning: string | null): Promise<unknown>;
   /** Server only, after `finish` took a SENT reply: the mood the reply's mark set. */

@@ -828,6 +828,49 @@ paths:
         '401': *problem
         '403': *problem
         '404': *problem
+  /companions/{companionId}/badges:
+    parameters:
+    - name: companionId
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+    get:
+      operationId: getBadgeWall
+      summary: The Companion's badge wall for its Owner; badges just reached are recorded now
+      x-capability-status: implemented
+      responses:
+        '200':
+          description: The wall
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BadgeWall'}
+        '401': *problem
+        '403': *problem
+        '404': *problem
+    put:
+      operationId: showBadgeWall
+      summary: Show the earned badges to others (the default) or hide them
+      x-capability-status: implemented
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [public]
+              properties:
+                public: {type: boolean}
+      responses:
+        '200':
+          description: The wall
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/BadgeWall'}
+        '400': *problem
+        '401': *problem
+        '403': *problem
+        '404': *problem
   /companions/{companionId}/anniversary:
     parameters:
     - name: companionId
@@ -2687,6 +2730,28 @@ components:
         timeZone: {type: string}
         revision: {type: integer, minimum: 1}
         updatedAt: {type: string, format: date-time}
+    BadgeWall:
+      type: object
+      required: [public, items]
+      properties:
+        public: {type: boolean, description: Others see the earned badges on its community profile.}
+        items:
+          type: array
+          description: Earned first, then the ones still to reach (with progress).
+          items:
+            type: object
+            required: [id, title, description, earnedAt]
+            properties:
+              id: {type: string, description: Draw the badge by this id; an unknown id gets a default picture.}
+              title: {type: string}
+              description: {type: string}
+              earnedAt: {type: [string, 'null'], format: date-time}
+              progress:
+                type: [object, 'null']
+                required: [now, target]
+                properties:
+                  now: {type: integer}
+                  target: {type: integer}
     CompanionDays:
       type: object
       required: [today, together, items, firsts]

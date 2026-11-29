@@ -19,6 +19,7 @@ const community: CommunityPort = {
   command: async input => { commands.push(input); return { id: target }; },
   like: async (...args) => { likes.push(args); return { liked: args[2], likeCount: args[2] ? 1 : 0 }; },
   likers: async (...args) => { pages.push(["likers", ...args]); return { items: [], nextCursor: null }; },
+  badges: async (...args) => { pages.push(["badges", ...args]); return { public: true, items: [] }; },
   bookmark: async (...args) => { pages.push(["bookmark", ...args]); return { bookmarked: args[2] }; },
   bookmarks: async (...args) => { pages.push(["bookmarks", ...args]); return { items: [], nextCursor: null }; },
   replies: async (...args) => { pages.push(["replies", ...args]); return { items: [], nextCursor: null }; },
@@ -156,9 +157,11 @@ it("bookmarks a post, and pages bookmarks, likers and replies with the shared cu
   await run(`bookmarks?cursor=${encodeURIComponent(cursor)}`);
   await run(`posts/${target}/likes?cursor=${encodeURIComponent(cursor)}`);
   await run(`comments/${target}/replies`);
+  await run(`profile/${target}/badges`);
   assert.deepEqual(pages, [["bookmark", me, target, true], ["bookmark", me, target, false], ["bookmarks", me, null, null],
     ["bookmarks", me, "2026-11-28T10:00:00.123456+00:00", target], ["likers", me, target, "2026-11-28T10:00:00.123456+00:00", target],
-    ["replies", me, target, null, null]]);
+    ["replies", me, target, null, null], ["badges", me, target]]);
+  await assert.rejects(run("profile/x/badges"), { code: "INVALID_INPUT" });
   await assert.rejects(run("bookmarks?cursor=nope"), { code: "INVALID_INPUT" });
   await assert.rejects(run("comments/x/replies"), { code: "INVALID_INPUT" });
   assert.equal((await run(`comments/${target}/replies`, "POST")).status, 404);

@@ -1023,6 +1023,19 @@ select public.test_assert(
   'days, marriage and the phrase are the Owner''s; the export goes through its wrapper only'
 );
 select public.test_assert(
+  has_function_privilege('authenticated', 'public.badges_get(uuid)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('authenticated', 'public.badges_show(uuid,boolean)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('authenticated', 'public.community_badges(text,uuid,uuid)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('anon', 'public.community_badges(text,uuid,uuid)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('authenticated', 'companion_private.badges_award(uuid)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('authenticated', 'companion_admin.badge_grant(uuid,text,boolean,text)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('companion_support', 'companion_admin.badge_grant(uuid,text,boolean,text)'::regprocedure, 'EXECUTE')
+  and not has_table_privilege('authenticated', 'companion_private.companion_badges', 'INSERT')
+  and (select bool_and(relrowsecurity and relforcerowsecurity) from pg_class
+    where oid in ('companion_private.badges'::regclass, 'companion_private.companion_badges'::regclass, 'companion_private.badge_walls'::regclass)),
+  'badges are earned by the database alone; a supervisor edits the list and gives hand-made ones'
+);
+select public.test_assert(
   (select array_agg(distinct p.proname order by p.proname) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
     where n.nspname = 'companion_admin' and has_function_privilege('companion_support', p.oid, 'EXECUTE'))
     = array['announcements', 'chat_access_list', 'chat_access_request', 'chat_read', 'chat_report_page', 'chat_report_resolve', 'chats', 'content_remove', 'content_restore', 'feedback', 'feedback_close',

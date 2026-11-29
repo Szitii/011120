@@ -157,6 +157,14 @@ export class PostgresChatAdapter implements ChatPort {
     return this.#object("select public.divorce($1) as payload", [companionId]);
   }
 
+  badgeWall(companionId: string): Promise<unknown> {
+    return this.#object("select public.badges_get($1) as payload", [companionId]);
+  }
+
+  showBadgeWall(companionId: string, shown: boolean): Promise<unknown> {
+    return this.#object("select public.badges_show($1,$2) as payload", [companionId, shown]);
+  }
+
   secret(companionId: string): Promise<unknown> {
     return this.#object("select public.secret_get($1) as payload", [companionId]);
   }
