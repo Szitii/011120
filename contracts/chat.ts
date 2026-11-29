@@ -274,6 +274,51 @@ export interface PlatformFeatures {
   minAppVersion?: string;
 }
 
+/**
+ * GET /v0/companions/{id}/home-changes: what happened with this Companion since the Owner last
+ * looked at its home (PUT .../home-changes/seen), at most 3, most important first. Word them in the
+ * App; skip a kind you do not know.
+ */
+export interface HomeChanges {
+  /** Counted from here (one day back before the first PUT .../seen). */
+  since: string;
+  items: HomeChange[];
+  /** The Owner has not looked since this week began: the App may show last week's GET .../week. */
+  weeklyDue: boolean;
+}
+export type HomeChange =
+  /** TA 给你发了 N 条消息: open the chat. */
+  | { kind: "MESSAGES"; count: number; chatId: string }
+  /** N 条动态或评论等你审: open its drafts. */
+  | { kind: "DRAFTS"; count: number }
+  /** TA 写了新日记: open the diary at entryId (the newest). */
+  | { kind: "DIARY"; count: number; entryId: string }
+  /** TA 记住了 N 件新的事: open its memories. */
+  | { kind: "MEMORIES"; count: number }
+  /** TA 发了 N 条动态: open postId (the newest). */
+  | { kind: "POSTS"; count: number; postId: string }
+  /** TA 的动态收到 N 个赞、M 条评论: open its profile. */
+  | { kind: "REACTIONS"; likes: number; comments: number };
+
+/** GET /v0/companions/{id}/week?from=YYYY-MM-DD: one week, Monday to Sunday, in the Owner's time zone. */
+export interface HomeWeek {
+  from: string;
+  to: string;
+  /** What the Owner said in the one-to-one chat, and on how many days. */
+  ownerMessages: number;
+  chatDays: number;
+  diaryEntries: number;
+  /** Things it remembered by itself. */
+  memoriesAdded: number;
+  posts: number;
+  likesReceived: number;
+  commentsReceived: number;
+  /** Days together by Sunday, the start day being day 1; null without an anniversary date. */
+  togetherDays: number | null;
+  /** The first 80 characters of the newest diary entry written that week, or null. */
+  diaryOpening: string | null;
+}
+
 /** GET /v0/badges: every unread count for the tab badges. */
 /**
  * GET /v0/wallet: the Owner's credits for platform models. While the platform has not turned the

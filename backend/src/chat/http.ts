@@ -54,6 +54,9 @@
  *   GET    /v0/support?cursor=                         the Owner's conversation with the team, newest first, and the unread count
  *   POST   /v0/support/messages                        { body, appVersion?, platform? }  the Owner writes to the team
  *   PUT    /v0/support/read                            the Owner has read everything shown
+ *   GET    /v0/companions/{id}/home-changes            up to 3 things that happened since the Owner last looked, and weeklyDue
+ *   PUT    /v0/companions/{id}/home-changes/seen       the Owner has seen them
+ *   GET    /v0/companions/{id}/week?from=YYYY-MM-DD    one week's numbers (default last week; from must be a Monday)
  *   GET    /v0/covenant                                the community's rules (社区约定) and what the Owner last agreed to
  *   PUT    /v0/covenant/accept                         { version }  agree to the newest version
  *   GET|POST /v0/companions/{id}/agent-keys             keys for the Owner's own agent to check in (agent/heartbeat.ts)
@@ -374,6 +377,8 @@ export async function handleChatRequest(
   const diarySettingsRoute = path[1] === "companions" && path[3] === "diary-settings" && path.length === 4;
   const anniversaryRoute = path[1] === "companions" && path[3] === "anniversary" && path.length === 4;
   const moodRoute = path[1] === "companions" && path[3] === "mood" && path.length === 4;
+  const homeChangesRoute = path[1] === "companions" && path[3] === "home-changes" && (path.length === 4 || (path.length === 5 && path[4] === "seen"));
+  const weekRoute = path[1] === "companions" && path[3] === "week" && path.length === 4;
   const badgesRoute = path[1] === "badges" && path.length === 2;
   const featuresRoute = path[1] === "features" && path.length === 2;
   const walletRoute = path[1] === "wallet" && path.length === 2;
@@ -399,7 +404,7 @@ export async function handleChatRequest(
   const deleteCompanionRoute = path[1] === "companions" && path.length === 3 && request.method.toUpperCase() === "DELETE";
   const avatarRoute = (path[1] === "owner" && path[2] === "avatar" && path.length === 3)
     || (path[1] === "companions" && path[3] === "avatar" && path.length === 4);
-  const chatRoute = path[1] === "chats" || [deleteCompanionRoute, avatarRoute, settingsRoute, modelsRoute, actionsRoute, diaryRoute, diarySettingsRoute, anniversaryRoute, moodRoute,
+  const chatRoute = path[1] === "chats" || [deleteCompanionRoute, avatarRoute, settingsRoute, modelsRoute, actionsRoute, diaryRoute, diarySettingsRoute, anniversaryRoute, moodRoute, homeChangesRoute, weekRoute,
     badgesRoute, featuresRoute, walletRoute, feedbackRoute, supportRoute, covenantRoute, memoriesRoute, remindersRoute, worldRoute, templatesRoute, skillsRoute, sharedSkillsRoute, toolsRoute, exportRoute, accountRoute,
     pushRoute, personaRoute, connectionRoute, voicesRoute, agentKeysRoute].includes(true);
   if (path[0] !== "v0" || !chatRoute) return undefined;
@@ -489,6 +494,16 @@ export async function handleChatRequest(
   }
   if (badgesRoute) return method === "GET" ? response(200, await port.badges()) : notFound();
   if (moodRoute) return method === "GET" ? response(200, await port.companionMood(id(path[2]))) : notFound();
+  if (homeChangesRoute) {
+    if (path.length === 4) return method === "GET" ? response(200, await port.homeChanges(id(path[2]))) : notFound();
+    return method === "PUT" ? response(200, await port.homeSeen(id(path[2]))) : notFound();
+  }
+  if (weekRoute) {
+    if (method !== "GET") return notFound();
+    const from = url.searchParams.get("from");
+    if (from !== null && !DATE.test(from)) return invalid();
+    return response(200, await port.homeWeek(id(path[2]), from));
+  }
   if (anniversaryRoute) {
     const companionId = id(path[2]);
     if (method === "GET") return response(200, await port.anniversary(companionId));

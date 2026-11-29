@@ -125,6 +125,18 @@ export class PostgresChatAdapter implements ChatPort {
     return this.#object("select public.companion_mood($1) as payload", [companionId]);
   }
 
+  homeChanges(companionId: string): Promise<unknown> {
+    return this.#object("select public.home_changes($1) as payload", [companionId]);
+  }
+
+  homeSeen(companionId: string): Promise<unknown> {
+    return this.#object("select public.home_seen($1) as payload", [companionId]);
+  }
+
+  homeWeek(companionId: string, from: string | null): Promise<unknown> {
+    return this.#object("select public.home_week($1,$2::date) as payload", [companionId, from]);
+  }
+
   saveMood(replyId: string, mood: MoodChange): Promise<unknown> {
     return this.#object("select public.chat_mood_set($1,$2,$3,$4) as payload", [replyId, mood.mood, mood.strength, mood.cause]);
   }
