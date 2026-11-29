@@ -5,7 +5,8 @@ export type CommunityTarget =
   | { type: "detail"; id: string; commentId?: string }
   | { type: "profile"; id?: string; companionId?: never; chatId?: never }
   | { type: "profile"; companionId: string; chatId?: string; id?: never }
-  | { type: "blocks" };
+  | { type: "blocks" | "bookmarks" }
+  | { type: "likers"; id: string };
 export type LegalDocKind = "terms" | "privacy";
 
 export type Route =

@@ -1126,6 +1126,7 @@ function WorldApp({ client, account, isMockMode }: {
           })) : undefined}
           onFollowList={openFollows}
           onPosts={id => openCommunity({ type: "profile", id })}
+          onBookmarks={viewer && client.api.community?.bookmarks ? () => openCommunity({ type: "bookmarks" }) : undefined}
           onOpenPostDetail={id => openCommunity({ type: "detail", id })}
           feedbackUnread={feedbackUnread}
           onOpenFeedback={ownerId && client.api.chat?.listFeedback ? () => setNav(current => pushRoute(current, { type: "feedback" })) : undefined}
@@ -1750,6 +1751,7 @@ function MyScreen({
   onOpenCompanionChat,
   onFollowList,
   onPosts,
+  onBookmarks,
   onOpenPostDetail,
   feedbackUnread = 0,
   onOpenFeedback,
@@ -1771,6 +1773,7 @@ function MyScreen({
   onFollowList: (direction: FollowDirection) => void;
   communityRevision: number;
   onPosts: (id: string) => void;
+  onBookmarks?: () => void;
   onOpenPostDetail: (postId: string) => void;
   feedbackUnread?: number;
   onOpenFeedback?: () => void;
@@ -1913,6 +1916,8 @@ function MyScreen({
         </View>
       )}
 
+
+      {onBookmarks && <CommunityButton label="我的收藏" onPress={onBookmarks} />}
 
       <View style={[styles.postSectionHeader, !community && { display: "none" }]}>
         <Text style={[styles.privateHomeSectionTitle, { color: ink }]}>最近动态</Text>
