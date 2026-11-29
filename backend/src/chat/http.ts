@@ -50,6 +50,10 @@
  *   GET|POST /v0/feedback                              the Owner's feedback threads; { body, appVersion?, platform? } opens one
  *   POST   /v0/feedback/{id}/messages                  { body }  a follow-up (opens a closed thread again)
  *   PUT    /v0/feedback/{id}/read                      the Owner has read the team's answers
+ *                                                      (the three /v0/feedback routes are the old screen's, on the same conversation)
+ *   GET    /v0/support?cursor=                         the Owner's conversation with the team, newest first, and the unread count
+ *   POST   /v0/support/messages                        { body, appVersion?, platform? }  the Owner writes to the team
+ *   PUT    /v0/support/read                            the Owner has read everything shown
  *   GET|POST /v0/companions/{id}/agent-keys             keys for the Owner's own agent to check in (agent/heartbeat.ts)
  *   DELETE /v0/companions/{id}/agent-keys/{keyId}      revoke one
  *   GET|PUT|DELETE /v0/companions/{id}/connection      how it speaks: the platform, the Owner's own key, or own agent
@@ -58,7 +62,7 @@
  *   PUT    /v0/owner/avatar, /v0/companions/{id}/avatar { avatar }  a built-in avatar ("preset:<id>"), an uploaded one ("upload:<file>") or null
  *   DELETE /v0/account                                 close the account (needs a sign-in from the last 10 minutes)
  *
- * POST /v0/chats, POST .../messages, POST .../voice, POST .../actions and POST /v0/feedback(...) need an Idempotency-Key. After a send, a retry, or a read
+ * POST /v0/chats, POST .../messages, POST .../voice, POST .../actions, POST /v0/feedback(...) and POST /v0/support/messages need an Idempotency-Key. After a send, a retry, or a read
  * while replies are on the way, the replies are written in the background (see replies.ts).
  */
 import { sha256 } from "../companion-import/canonical.ts";
@@ -371,6 +375,7 @@ export async function handleChatRequest(
   const featuresRoute = path[1] === "features" && path.length === 2;
   const walletRoute = path[1] === "wallet" && path.length === 2;
   const feedbackRoute = path[1] === "feedback" && (path.length === 2 || (path.length === 4 && ["messages", "read"].includes(path[3]!)));
+  const supportRoute = path[1] === "support" && (path.length === 2 || (path.length === 3 && ["messages", "read"].includes(path[2]!)));
   const memoriesRoute = path[1] === "companions" && path[3] === "memories" && (path.length === 4 || path.length === 5);
   const remindersRoute = path[1] === "companions" && path[3] === "reminders" && (path.length === 4 || path.length === 5);
   const worldRoute = path[1] === "companions" && path[3] === "world-entries" && (path.length === 4 || path.length === 5);
@@ -391,7 +396,7 @@ export async function handleChatRequest(
   const avatarRoute = (path[1] === "owner" && path[2] === "avatar" && path.length === 3)
     || (path[1] === "companions" && path[3] === "avatar" && path.length === 4);
   const chatRoute = path[1] === "chats" || [deleteCompanionRoute, avatarRoute, settingsRoute, modelsRoute, actionsRoute, diaryRoute, diarySettingsRoute, anniversaryRoute, moodRoute,
-    badgesRoute, featuresRoute, walletRoute, feedbackRoute, memoriesRoute, remindersRoute, worldRoute, templatesRoute, skillsRoute, sharedSkillsRoute, toolsRoute, exportRoute, accountRoute,
+    badgesRoute, featuresRoute, walletRoute, feedbackRoute, supportRoute, memoriesRoute, remindersRoute, worldRoute, templatesRoute, skillsRoute, sharedSkillsRoute, toolsRoute, exportRoute, accountRoute,
     pushRoute, personaRoute, connectionRoute, voicesRoute, agentKeysRoute].includes(true);
   if (path[0] !== "v0" || !chatRoute) return undefined;
   const port = session.chat;
@@ -438,6 +443,16 @@ export async function handleChatRequest(
     if (path[3] === "read") return method === "PUT" ? response(200, await port.readFeedback(feedbackId)) : notFound();
     if (method !== "POST") return notFound();
     return response(201, await port.addFeedback(feedbackId, text(body(request, ["body"]).body, FEEDBACK_CHARS), retryKey(request, session.ownerId)));
+  }
+  if (supportRoute) {
+    if (path.length === 2) return method === "GET" ? response(200, await port.support(...cursor(url))) : notFound();
+    if (path[2] === "read") return method === "PUT" ? response(200, await port.readSupport()) : notFound();
+    if (method !== "POST") return notFound();
+    const { body: message, appVersion, platform } = body(request, ["body", "appVersion", "platform"]);
+    if (!(appVersion === undefined || appVersion === null || (typeof appVersion === "string" && Array.from(appVersion.trim()).length <= 40))
+      || !(platform === undefined || platform === null || FEEDBACK_PLATFORMS.includes(platform as string))) return invalid();
+    return response(201, await port.sendSupport(text(message, FEEDBACK_CHARS), typeof appVersion === "string" ? appVersion.trim() || null : null,
+      (platform as string | undefined) ?? null, retryKey(request, session.ownerId)));
   }
   if (featuresRoute) {
     if (method !== "GET") return notFound();

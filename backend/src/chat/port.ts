@@ -218,6 +218,12 @@ export interface ChatPort {
   addFeedback(feedbackId: string, body: string, keyHash: string): Promise<unknown>;
   /** The Owner opened a thread: the team's answers so far are read. */
   readFeedback(feedbackId: string): Promise<unknown>;
+  /** A page of the Owner's conversation with the team, newest first ({ items, unread, nextCursor }). */
+  support(beforeAt: string | null, beforeId: string | null): Promise<unknown>;
+  /** The Owner writes to the team; the same key answers the first send. */
+  sendSupport(body: string, appVersion: string | null, platform: string | null, keyHash: string): Promise<unknown>;
+  /** The Owner has read everything shown. */
+  readSupport(): Promise<unknown>;
   /** Every unread count for the tab badges. */
   badges(): Promise<unknown>;
   anniversary(companionId: string): Promise<unknown>;

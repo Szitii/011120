@@ -187,7 +187,7 @@ paths:
         as they are now; the operators read only those. At most 20 reports a day (429 REPORT_LIMIT).
         The same key answers the first report; with other messages or words it is a 409. 404 when
         the chat is not the Owner's or a message is not a shown message of it. When the operators
-        close it, the Owner gets a NOTICE thread in feedback.
+        close it, the Owner gets a NOTICE message in /v0/support.
       x-capability-status: implemented
       requestBody:
         required: true
@@ -269,11 +269,90 @@ paths:
                   version: {type: integer, minimum: 1}
         '401': *problem
         '403': *problem
+  /support:
+    get:
+      operationId: getSupport
+      summary: The Owner's conversation with the team (官方对话), 30 messages a page, newest first
+      description: |
+        One conversation per Owner, shown like a chat. `kind`: OWNER (the Owner wrote it), TEAM (a
+        person on the team, 人工客服), NOTICE (written by the system: what the operators did and why;
+        answering it is an appeal), ANNOUNCEMENT (a 公告 to everyone; it cannot be answered on its own,
+        the Owner just writes in the conversation). `unread` counts TEAM, NOTICE and ANNOUNCEMENT
+        messages since the last PUT /v0/support/read (GET /v0/badges has it as `support`). A suspended
+        Owner can use these three routes.
+      x-capability-status: implemented
+      parameters:
+      - name: cursor
+        in: query
+        required: false
+        schema: {type: string}
+        description: nextCursor of the previous page, for older messages.
+      responses:
+        '200':
+          description: A page
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SupportPage'}
+        '400': *problem
+        '401': *problem
+  /support/messages:
+    post:
+      operationId: sendSupportMessage
+      summary: The Owner writes to the team (1-2000 characters); 409 INVALID_STATE past 20 messages a day
+      description: |
+        The same Idempotency-Key returns the first message; with other text it is a 409. Writing counts
+        as having read the conversation. `appVersion` and `platform` are optional and only help the team
+        tell which build a problem is in.
+      x-capability-status: implemented
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema: {type: string, minLength: 16, maxLength: 128}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [body]
+              additionalProperties: false
+              properties:
+                body: {type: string, minLength: 1, maxLength: 2000}
+                appVersion: {type: [string, 'null'], maxLength: 40}
+                platform: {type: [string, 'null'], enum: [IOS, ANDROID, WEB, null]}
+      responses:
+        '201':
+          description: The message
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SupportMessage'}
+        '400': *problem
+        '401': *problem
+        '409': *problem
+  /support/read:
+    put:
+      operationId: readSupport
+      summary: The Owner has read everything in the conversation so far
+      x-capability-status: implemented
+      responses:
+        '200':
+          description: Nothing unread
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [unread]
+                properties:
+                  unread: {type: integer, minimum: 0}
+        '401': *problem
   /feedback:
     get:
       operationId: listFeedback
       summary: The Owner's feedback threads (意见反馈), most recently active first (at most 50)
       description: |
+        Old routes, kept until the app uses /v0/support: the Owner's conversation with the team as one
+        thread (at most one item; announcements are not in it, a NOTICE shows as TEAM).
         Each thread is the Owner's first message, then the team's answers (author TEAM) and the Owner's
         follow-ups, oldest first. `unread` is true when the team wrote since the Owner last opened the
         thread (PUT .../read); GET /v0/badges counts such threads as `feedback`. CLOSED means the team
@@ -1315,8 +1394,8 @@ paths:
       operationId: getAccountStanding
       summary: Why the account is refused, if it is
       description: |
-        A suspended Owner gets 403 ACCOUNT_SUSPENDED on every other route except /v0/feedback, where
-        they can read the notice that says why and answer it to appeal. This route tells the app
+        A suspended Owner gets 403 ACCOUNT_SUSPENDED on every other route except /v0/support (and the
+        old /v0/feedback), where they can read the notice that says why and answer it to appeal. This route tells the app
         which: {status: ACTIVE}, or {status: SUSPENDED, since, reason}.
       x-capability-status: implemented
       responses:
@@ -2263,10 +2342,11 @@ components:
         activeAt: {type: string, format: date-time}
     Badges:
       type: object
-      required: [chats, ownerInbox, community, feedback]
+      required: [chats, ownerInbox, community, feedback, support]
       properties:
         chats: {type: integer, minimum: 0, description: Unread Companion messages over every chat.}
-        feedback: {type: integer, minimum: 0, description: Feedback threads with an answer from the team the Owner has not read.}
+        feedback: {type: integer, minimum: 0, description: 'Old screen: 1 when the team wrote since the Owner last read, else 0.'}
+        support: {type: integer, minimum: 0, description: Unread messages in GET /v0/support.}
         ownerInbox: {type: integer, minimum: 0, description: Unread items of GET /v0/life-event-inbox.}
         community:
           type: array
@@ -2295,6 +2375,21 @@ components:
         timeZone: {type: string}
         revision: {type: integer, minimum: 1}
         updatedAt: {type: string, format: date-time}
+    SupportMessage:
+      type: object
+      required: [id, kind, body, createdAt]
+      properties:
+        id: {type: string, format: uuid}
+        kind: {type: string, enum: [OWNER, TEAM, NOTICE, ANNOUNCEMENT]}
+        body: {type: string}
+        createdAt: {type: string, format: date-time}
+    SupportPage:
+      type: object
+      required: [items, unread, nextCursor]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/SupportMessage'}, description: Newest first.}
+        unread: {type: integer, minimum: 0}
+        nextCursor: {type: [string, 'null'], description: Pass as ?cursor= for older messages; null on the last page.}
     Feedback:
       type: object
       required: [id, kind, status, unread, createdAt, updatedAt, messages]

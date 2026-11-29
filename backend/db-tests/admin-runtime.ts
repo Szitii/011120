@@ -204,7 +204,7 @@ try {
   const punished = await person("Notice");
   const appOf = new PostgresChatAdapter(new PgOwnerExecutor(pool, punished.subject));
   const asPunished = new PgOwnerExecutor(pool, punished.subject);
-  const notices = async () => ((await appOf.feedback()) as Json).items.filter((f: Json) => f.kind === "NOTICE");
+  const notices = async () => ((await appOf.support(null, null)) as Json).items.filter((m: Json) => m.kind === "NOTICE");
   assert.deepEqual(await notices(), []);
   await admin(one, "owner_suspend", punished.owner, true, "多次发布广告");
   assert.equal((await asPunished.query<{ id: string | null }>("select public.claim_owner() as id", [])).rows[0]!.id, null);
@@ -212,26 +212,31 @@ try {
   assert.deepEqual([standing.ownerId, standing.status, standing.reason], [punished.owner, "SUSPENDED", "多次发布广告"]);
   assert.equal((await viewer.query<{ s: Json | null }>("select public.owner_standing() as s", [])).rows[0]!.s, null, "an active Owner has no standing to show");
   const [notice] = await notices();
-  assert.deepEqual([notice.status, notice.unread, notice.messages.length, notice.messages[0].author], ["CLOSED", true, 1, "TEAM"]);
-  assert.match(notice.messages[0].body, /账号已被暂停使用[^]*原因：多次发布广告[^]*回复申诉/);
-  await assert.rejects(asPunished.query("select public.home_badges()", []), code("42501"), "nothing but feedback opens to a suspended Owner");
-  const appealed = await appOf.addFeedback(notice.id, "我没有发广告", createHash("sha256").update(`appeal-${punished.owner}`).digest("hex")) as Json;
-  assert.equal(appealed.status, "OPEN", "the answer is an appeal in the operators' queue");
+  assert.equal(((await appOf.support(null, null)) as Json).unread, 1, "the notice is unread");
+  assert.match(notice.body, /账号已被暂停使用[^]*原因：多次发布广告[^]*回复申诉/);
+  assert.ok(!("operator" in notice), "the Owner does not see who did it");
+  await assert.rejects(asPunished.query("select public.home_badges()", []), code("42501"), "nothing but the conversation opens to a suspended Owner");
+  const appealed = await appOf.sendSupport("我没有发广告", null, null, createHash("sha256").update(`appeal-${punished.owner}`).digest("hex")) as Json;
+  assert.equal(appealed.kind, "OWNER");
   const waiting = await admin(one, "feedback_page", "OPEN", true, null, null, null);
-  assert.ok((await admin(one, "pending")).feedback >= 1 && waiting.items.some((f: Json) => f.id === notice.id && f.kind === "NOTICE" && f.waiting));
-  assert.deepEqual((await admin(one, "feedback_page", "CLOSED", false, null, null, notice.id)).items.map((f: Json) => f.id), [notice.id], "one thread by its link");
+  const conversation = waiting.items.find((f: Json) => f.owner.id === punished.owner);
+  assert.ok((await admin(one, "pending")).feedback >= 1 && conversation.waiting, "the answer is an appeal in the operators' queue");
+  assert.deepEqual(conversation.messages.map((m: Json) => [m.author, m.operator]), [["NOTICE", "admin_test_one"], ["OWNER", null]]);
+  assert.deepEqual((await admin(one, "feedback_page", "CLOSED", false, null, null, conversation.id)).items.map((f: Json) => f.id), [conversation.id],
+    "one conversation by its link");
   await admin(one, "owner_suspend", punished.owner, false, "申诉成立");
   assert.equal((await notices()).length, 1, "lifting a suspension sends no notice");
   // Removing a post: the author is told which one and why, never who reported it.
   const removedPost = await post(punished.actor, "这是一条会被移除的帖子，内容比较长，超过四十个字的部分会被省略掉，只留开头让作者认出来是哪一条");
   await admin(one, "content_remove", "POST", removedPost, "违反社区约定");
-  const latest = (await notices()).find((f: Json) => f.id !== notice.id)!;
-  assert.match(latest.messages[0].body, /帖子已被移除：「这是一条会被移除的帖子[^」]*……」\n原因：违反社区约定/);
+  const [latest] = await notices();
+  assert.equal((await notices()).length, 2, "in the same conversation");
+  assert.match(latest.body, /帖子已被移除：「这是一条会被移除的帖子[^」]*……」\n原因：违反社区约定/);
   // The report queue in pages, and one report by its link.
   const reviewedPage = await admin(one, "report_page", "REVIEWED", null, null, null);
   assert.ok(typeof reviewedPage.pending === "number" && reviewedPage.items.length > 0 && "next" in reviewedPage);
   assert.deepEqual((await admin(one, "report_page", "SUBMITTED", null, null, reviewedPage.items[0].id)).items.map((r: Json) => r.id), [reviewedPage.items[0].id]);
-  passed("a suspension, a removal or a hidden image tells the person why; they can appeal in feedback even while suspended");
+  passed("a suspension, a removal or a hidden image tells the person why; they can appeal in the conversation even while suspended");
   }
 
   // ---- removing and restoring content ----
@@ -822,12 +827,14 @@ try {
   const answered = (await app.feedback() as Json).items[0];
   assert.deepEqual([answered.status, answered.unread, answered.messages.map((m: Json) => m.author)], ["CLOSED", true, ["OWNER", "TEAM"]]);
   assert.ok(!("operator" in answered.messages[1]), "the Owner does not see who answered");
-  assert.equal((await app.badges() as Json).feedback, 1, "the home badges count the unread answer");
+  assert.deepEqual([(await app.badges() as Json).feedback, (await app.badges() as Json).support], [1, 1], "the home badges count the unread answer");
   assert.equal((await app.readFeedback(thread.id) as Json).unread, false);
-  assert.equal((await app.badges() as Json).feedback, 0);
+  assert.deepEqual([(await app.badges() as Json).feedback, (await app.badges() as Json).support], [0, 0]);
   const again = await app.addFeedback(thread.id, "还是不行", keyOf(3)) as Json;
   assert.deepEqual([again.status, again.messages.length], ["OPEN", 3], "a follow-up opens a closed thread again");
   assert.equal((await app.addFeedback(thread.id, "还是不行", keyOf(3)) as Json).messages.length, 3, "a retried follow-up is added once");
+  const other = await app.sendFeedback("另一件事", null, "ANDROID", keyOf(5)) as Json;
+  assert.deepEqual([other.id, other.messages.length], [thread.id, 4], "the old screen's new thread is the same conversation");
   await admin(two, "feedback_close", thread.id, true, "关闭反馈");
   await assert.rejects(admin(two, "feedback_close", thread.id, true, "关闭反馈"), code("55000"));
   await admin(two, "feedback_close", thread.id, false, "重新打开反馈");
@@ -844,8 +851,9 @@ try {
   await assert.rejects(stranger.readFeedback(thread.id), code("NOT_FOUND"));
   assert.deepEqual((await stranger.feedback() as Json).items, []);
   // At most 20 messages a day from one Owner.
-  for (let n = 10; n < 28; n += 1) await app.sendFeedback(`第 ${n} 条`, null, null, keyOf(n));
-  await assert.rejects(app.sendFeedback("太多了", null, null, keyOf(99)), code("INVALID_STATE"));
+  for (let n = 10; n < 27; n += 1) await app.sendFeedback(`第 ${n} 条`, null, null, keyOf(n));
+  await assert.rejects(app.sendSupport("太多了", null, null, keyOf(99)), code("INVALID_STATE"));
+  await assert.rejects(app.sendFeedback("太多了", null, null, keyOf(98)), code("INVALID_STATE"));
   const userDb = await pool.connect();
   try {
     await userDb.query("begin"); await userDb.query("set local role authenticated");
@@ -856,6 +864,68 @@ try {
     }
   } finally { await userDb.query("rollback"); userDb.release(); }
   passed("an Owner sends feedback and follow-ups, an operator answers and closes in the console (logged), the Owner sees the answer and its badge");
+
+  // ---- 官方对话 (0100): one conversation, written to first by the team, with announcements to everyone ----
+  const page = async (who: PostgresChatAdapter, at: string | null = null, last: string | null = null) => await who.support(at, last) as Json;
+  assert.deepEqual((await page(app)).items.slice(0, 2).map((m: Json) => [m.kind, m.body]), [["OWNER", "第 26 条"], ["OWNER", "第 25 条"]], "newest first");
+  await app.readSupport();
+  const said = await admin(one, "support_message", writer.owner, "你好,我们修好了语音", "主动给用户发消息");
+  assert.equal(said, thread.id, "written in the Owner's conversation");
+  const told = await page(app);
+  assert.deepEqual([told.unread, told.items[0].kind, told.items[0].body, "operator" in told.items[0]], [1, "TEAM", "你好,我们修好了语音", false]);
+  assert.equal((await admin(one, "feedback_page", "OPEN", false, null, null, thread.id)).items[0].waiting, false, "the team wrote last");
+  assert.deepEqual((await app.readSupport() as Json).unread, 0);
+  assert.equal((await page(app)).unread, 0);
+  // Someone who never wrote: the team writes first, and that makes their conversation.
+  const quiet = await person("Quiet");
+  const quietApp = new PostgresChatAdapter(new PgOwnerExecutor(pool, quiet.subject));
+  assert.deepEqual([(await page(quietApp)).items.filter((m: Json) => m.kind !== "ANNOUNCEMENT"), (await page(quietApp)).nextCursor], [[], null]);
+  const quietConversation = await admin(two, "support_message", quiet.owner, "欢迎", "主动给用户发消息");
+  assert.equal((await page(quietApp)).items[0].body, "欢迎");
+  assert.equal((await admin(one, "feedback_page", "CLOSED", false, null, null, quietConversation)).items[0].status, "CLOSED", "nothing to handle");
+  await assert.rejects(admin(one, "support_message", randomUUID(), "x", "x"), code("P0001"));
+  await assert.rejects(admin(one, "support_message", quiet.owner, " ", "x"), code("22023"));
+  assert.deepEqual((await pool.query("select operator, action, detail from companion_private.admin_log where action = 'SUPPORT_MESSAGE' and target_id = $1",
+    [thread.id])).rows, [{ operator: "admin_test_one", action: "SUPPORT_MESSAGE", detail: { body: "你好,我们修好了语音" } }]);
+  // An announcement reaches everyone at once (one row), unread for those already here, and goes when withdrawn.
+  await app.readSupport(); await quietApp.readSupport();
+  await assert.rejects(admin(one, "announcement_publish", "已经结束", new Date(Date.now() - 1000).toISOString(), "x"), code("22023"));
+  const announced = await admin(one, "announcement_publish", "新版本上线了", null, "发布公告");
+  for (const who of [app, quietApp]) {
+    const seen = await page(who);
+    assert.deepEqual([seen.unread, seen.items[0].id, seen.items[0].kind, seen.items[0].body], [1, announced, "ANNOUNCEMENT", "新版本上线了"]);
+  }
+  assert.equal((await app.badges() as Json).support, 1);
+  assert.equal((await page(stranger)).unread, 1, "someone with no conversation yet sees it as unread");
+  await stranger.readSupport();
+  assert.equal((await page(stranger)).unread, 0, "and their very first read counts");
+  assert.equal((await pool.query("select count(*)::int as n from companion_private.feedback_messages where body = '新版本上线了'")).rows[0].n, 0, "no copy per Owner");
+  const later = new PostgresChatAdapter(new PgOwnerExecutor(pool, (await person("Later")).subject));
+  assert.deepEqual([(await page(later)).items[0].id, (await page(later)).unread], [announced, 0], "someone who came later sees it, not as unread");
+  assert.ok((await admin(one, "announcements")).items.some((a: Json) => a.id === announced && a.live && a.operator === "admin_test_one"));
+  await admin(two, "announcement_withdraw", announced, "撤回公告");
+  await assert.rejects(admin(two, "announcement_withdraw", announced, "again"), code("P0001"));
+  assert.ok(!(await page(app)).items.some((m: Json) => m.id === announced));
+  assert.deepEqual([(await page(app)).unread, (await app.badges() as Json).support], [0, 0], "a withdrawn one is not counted");
+  const ending = await admin(one, "announcement_publish", "限时活动", new Date(Date.now() + 3_600_000).toISOString(), "发布公告");
+  assert.ok((await page(app)).items.some((m: Json) => m.id === ending));
+  await pool.query("update companion_private.announcements set ends_at = now() - interval '1 second' where id = $1", [ending]);
+  assert.ok(!(await page(app)).items.some((m: Json) => m.id === ending), "an announcement that is over is gone");
+  // Pages of 30, by the cursor.
+  await pool.query(`insert into companion_private.feedback_messages(feedback_id, author, operator, body, created_at)
+    select $1, 'TEAM', 'admin_test_one', '第 ' || n || ' 句', now() + n * interval '1 millisecond' from generate_series(1, 40) n`, [thread.id]);
+  const first = await page(app);
+  assert.deepEqual([first.items.length, first.items[0].body, first.unread], [30, "第 40 句", 40]);
+  const [at, last] = first.nextCursor.split("|");
+  const second = await page(app, at, last);
+  assert.deepEqual([second.items[0].body, second.items[9].body], ["第 10 句", "第 1 句"]);
+  assert.ok(new Set([...first.items, ...second.items].map((m: Json) => m.id)).size === first.items.length + second.items.length, "no message twice");
+  await assert.rejects(app.support(at, null), code("INVALID_INPUT"));
+  await pool.query(`insert into companion_private.feedback_messages(feedback_id, author, operator, body, created_at)
+    select $1, 'TEAM', 'admin_test_one', '早先的 ' || n, now() - interval '1 hour' - n * interval '1 millisecond' from generate_series(1, 50) n`, [thread.id]);
+  const queue = await admin(one, "feedback_page", "OPEN", false, null, null, thread.id);
+  assert.deepEqual([queue.items[0].messages.length, queue.items[0].more, queue.items[0].messages.at(-1).body], [100, true, "第 40 句"], "the console shows the latest 100");
+  passed("官方对话: one conversation per Owner, the team writes first, announcements reach everyone without a copy each, pages of 30");
   }
 
   {
@@ -981,9 +1051,12 @@ try {
       "a 客服 works the queues");
     for (const [fn, args] of [["models", []], ["feature_set", ["GROUP_CHAT_CREATE", true, "x"]], ["costs", ["2026-11-01"]], ["prompts", []],
       ["support_limits_set", [1, 1, 1, "x"]], ["chat_access_decide", [randomUUID(), true, "x"]], ["wallet_adjust", [A.owner, 5, "old form"]],
-      ["log", [null, null]]] as const) {
+      ["log", [null, null]], ["announcement_publish", ["x", null, "x"]], ["announcement_withdraw", [randomUUID(), "x"]]] as const) {
       await assert.rejects(admin(amy, fn, ...args), code("42501"), `${fn} is the 主管's`);
     }
+    assert.ok(Array.isArray((await admin(amy, "announcements")).items), "a 客服 reads the announcements");
+    const greeted = await (await pool.query("select id from public.owners where status = 'ACTIVE' order by created_at limit 1")).rows[0]!.id as string;
+    assert.equal(typeof await admin(amy, "support_message", greeted, "您好,这里是客服", "主动给用户发消息"), "string", "and writes to an Owner first");
     // A private chat: refused, asked for, approved by a 主管 for a while, then refused again.
     await assert.rejects(admin(amy, "chat_read", someChat, "核实举报"), code("42501"));
     // Another login's approval opens nothing for this one.
@@ -1059,12 +1132,13 @@ try {
   const listed = page.items.find((r: Json) => r.id === sent.id);
   assert.deepEqual([listed.messages.length, listed.details, listed.owner.id], [picked.length, "它说的话让我不舒服", chatOwner.owner_id]);
   assert.ok((await admin(one, "pending")).chatReports >= 1);
-  const before = (await reporter.feedback() as Json).items.length;
+  const noticesOf = async () => ((await reporter.support(null, null)) as Json).items.filter((m: Json) => m.kind === "NOTICE");
+  const before = (await noticesOf()).length;
   assert.deepEqual(await admin(one, "chat_report_resolve", sent.id, "HANDLED", "已调整这个家机的设置"), { status: "REVIEWED", resolution: "HANDLED" });
   await assert.rejects(admin(two, "chat_report_resolve", sent.id, "NONE", "again"), code("55000"));
-  const told = (await reporter.feedback() as Json).items;
+  const told = await noticesOf();
   assert.equal(told.length, before + 1);
-  assert.match(told[0].messages[0].body, /你举报的私聊内容我们已经看过并做了处理。\n说明：已调整这个家机的设置\n如果还有问题/);
+  assert.match(told[0].body, /你举报的私聊内容我们已经看过并做了处理。\n说明：已调整这个家机的设置\n如果还有问题/);
   // At most 20 a day.
   await pool.query(`insert into companion_private.chat_reports(owner_id, chat_id, reason, details, messages, key_hash)
     select $1, $2, 'SPAM', '', '[]', md5(n::text) || md5((n + 1000)::text) from generate_series(1, 19) n`, [chatOwner.owner_id, chatOwner.id]);
