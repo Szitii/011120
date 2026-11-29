@@ -45,11 +45,17 @@ import { UnifiedProfileView } from "../components/UnifiedProfileView";
 import { ReportForm } from "./ReportForm.tsx";
 import { HumanProfileEditor } from "./HumanProfileEditor.tsx";
 import { BottomSheet } from "../components/BottomSheet.tsx";
+import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { useSkin } from "../theme/SkinProvider";
 import { CHROME, RADIUS } from "../theme/layoutTokens";
 import type { CompanionProfile, OwnerCompanionSummary } from "../contracts";
 
 type Page = { type: "feed" } | CommunityTarget;
+type CommunityCell =
+  | { kind: "modes"; key: string }
+  | { kind: "status"; key: string }
+  | { kind: "columns"; key: string; columns: [CommunityPost[], CommunityPost[]] }
+  | { kind: "post"; key: string; post: CommunityPost };
 
 function buildPostShareUrl(postId: string): string | undefined {
   const base = process.env.EXPO_PUBLIC_COMMUNITY_SHARE_BASE_URL?.trim();
@@ -83,7 +89,27 @@ export interface ManagedProfileActions {
 }
 
 const EMPTY_PROFILE_STATS = { postsCount: 0, followersCount: 0, followingCount: 0 };
+const EMPTY_POSTS: CommunityPost[] = [];
+const FEED_MODES = [["FOLLOWING", "关注"], ["LATEST", "最新"]] as const;
+const FEED_STICKY_INDICES = [1]; // The title and skill link are the list header.
+const FEED_GROUP_SIZE = 16; // Let FlatList window groups without aligning individual card heights.
+const INITIAL_FEED_CELLS = 3; // Tabs, status and the first group of posts.
+const HEADER_ACTION_ICON_SIZE = 18;
+const FEED_CARD_GUTTER = 12;
+const FEED_MAX_WIDTH = 640;
 const MAX_COMMENT_LOOKUP_PAGES = 10;
+
+function buildCommunityCells(posts: CommunityPost[], isFeed: boolean): CommunityCell[] {
+  if (!isFeed) return posts.map(post => ({ kind: "post", key: post.id, post }));
+
+  const cells: CommunityCell[] = [{ kind: "modes", key: "modes" }, { kind: "status", key: "status" }];
+  for (let start = 0; start < posts.length; start += FEED_GROUP_SIZE) {
+    const columns: [CommunityPost[], CommunityPost[]] = [[], []];
+    posts.slice(start, start + FEED_GROUP_SIZE).forEach((post, index) => columns[index % columns.length]!.push(post));
+    cells.push({ kind: "columns", key: `posts:${posts[start]!.id}`, columns });
+  }
+  return cells;
+}
 
 export function CommunityScreen({
   client,
@@ -161,7 +187,7 @@ export function CommunityScreen({
   const [shareNotice, setShareNotice] = useState("");
   const sharePending = useRef(false);
   const scope = useMemo(() => new CommunityRequestScope(), []);
-  const scroll = useRef<FlatList<CommunityPost>>(null);
+  const scroll = useRef<FlatList<CommunityCell>>(null);
   const commentCursors = useRef(new Set<string>());
   const positionedComment = useRef<string | undefined>(undefined);
   const feedY = useRef(initialScrollY);
@@ -378,7 +404,9 @@ export function CommunityScreen({
     setDeleteTarget({ kind, id });
   }
 
-  const posts = data?.type === "feed" || data?.type === "profile" || data?.type === "bookmarks" ? data.value.items : [];
+  const isFeed = page.type === "feed";
+  const posts = data?.type === "feed" || data?.type === "profile" || data?.type === "bookmarks" ? data.value.items : EMPTY_POSTS;
+  const cells = useMemo(() => buildCommunityCells(posts, isFeed), [posts, isFeed]);
   const pageCursor = data?.type === "detail" ? data.value.comments.nextCursor : data?.value.nextCursor;
   const nextCursor = data?.type === "detail" && pageCursor && commentCursors.current.has(pageCursor)
     ? undefined : pageCursor;
@@ -523,53 +551,190 @@ export function CommunityScreen({
     );
   }
 
-  const pageTitle = page.type === "feed" ? "社区" : {
-    profile: "主页", detail: "动态详情", blocks: "屏蔽管理", bookmarks: "我的收藏", likers: "点赞的人",
-  }[page.type];
-
   const mediaCacheScope = `${viewer.kind}:${viewer.id}:${revision}`;
-  return (
-    <KeyboardAvoidingView style={skin.id === "default" ? s.communityPage : s.page} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-      <FlatList
-        ref={scroll}
-        data={posts}
-        keyExtractor={post => post.id}
-        renderItem={({ item: post }) => (
-          <View style={localStyles.postCardGroup}>
-            <ContentCard item={post}
-              resolveMedia={client?.postMediaSource}
-              cacheScope={mediaCacheScope}
-              onActor={() => openActor(post.author.id)}
-              onMention={openActor}
-              onLike={client?.like ? () => toggleLike(post) : undefined}
-              onLikers={client?.likers ? () => navigate({ type: "likers", id: post.id }) : undefined}
-              onBookmark={client?.bookmark ? () => toggleBookmark(post) : undefined}
-              likeDisabled={busy || loading}
-              onDetail={() => navigate({ type: "detail", id: post.id })}
-              onDelete={() => remove("posts", post.id)}
-              onReport={own && post.author.id !== own.id ? () => setReportTarget({ kind: "POST", id: post.id }) : undefined} />
-            {post.visibility === "PUBLIC" && (
-              <View style={localStyles.postShareRow}>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="分享动态"
-                  disabled={shareBusy}
-                  onPress={() => openShareSheet(post)}
-                  style={({ pressed }) => [localStyles.shareChip, pressed && { opacity: 0.68 }]}
-                >
-                  <Ionicons name="share-outline" size={14} color={ui.muted} />
-                  <Text style={localStyles.shareChipText}>分享</Text>
-                </Pressable>
-              </View>
-            )}
+  function renderPost(post: CommunityPost, inFeed = false) {
+    const onShare = post.visibility === "PUBLIC" ? () => openShareSheet(post) : undefined;
+    return (
+      <View key={post.id} style={inFeed ? undefined : localStyles.postCardGroup}>
+        <ContentCard item={post}
+          inFeed={inFeed}
+          resolveMedia={client?.postMediaSource}
+          cacheScope={mediaCacheScope}
+          onActor={() => openActor(post.author.id)}
+          onMention={openActor}
+          onLike={client?.like ? () => toggleLike(post) : undefined}
+          onLikers={client?.likers ? () => navigate({ type: "likers", id: post.id }) : undefined}
+          onBookmark={client?.bookmark ? () => toggleBookmark(post) : undefined}
+          likeDisabled={busy || loading}
+          onDetail={() => navigate({ type: "detail", id: post.id })}
+          onDelete={() => remove("posts", post.id)}
+          onReport={own && post.author.id !== own.id ? () => setReportTarget({ kind: "POST", id: post.id }) : undefined}
+          onShare={inFeed ? onShare : undefined}
+          shareDisabled={shareBusy}
+        />
+        {!inFeed && onShare && (
+          <View style={localStyles.postShareRow}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="分享动态"
+              disabled={shareBusy}
+              onPress={onShare}
+              style={({ pressed }) => [localStyles.shareChip, pressed && { opacity: 0.68 }]}
+            >
+              <Ionicons name="share-outline" size={14} color={ui.muted} />
+              <Text style={localStyles.shareChipText}>分享</Text>
+            </Pressable>
           </View>
         )}
+      </View>
+    );
+  }
+
+  const feedHeader = isFeed ? (
+    <View style={localStyles.feedHeader}>
+      <View style={localStyles.feedHeaderRow}>
+        <Text accessibilityRole="header" style={localStyles.feedTitle}>社区</Text>
+        <View style={localStyles.headerActions}>
+          {onSearch && <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="搜索社区"
+            onPress={onSearch}
+            style={({ pressed }) => [localStyles.searchButton, pressed && localStyles.pressed]}
+          >
+            <LiquidGlassSurface glass style={StyleSheet.absoluteFill} />
+            <Ionicons name="search-outline" size={HEADER_ACTION_ICON_SIZE} color={ui.accentInk} />
+          </Pressable>}
+          {canCompose && onPublish && (
+            <Pressable
+              disabled={busy}
+              accessibilityRole="button"
+              accessibilityLabel="发布动态"
+              onPress={onPublish}
+              style={({ pressed }) => [localStyles.composePill, pressed && localStyles.pressed]}
+            >
+              <Ionicons name="create-outline" size={HEADER_ACTION_ICON_SIZE} color={ui.white} />
+              <Text style={localStyles.composePillText}>发动态</Text>
+            </Pressable>
+          )}
+        </View>
+      </View>
+      {onOpenSkillHall && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="技能广场"
+          onPress={onOpenSkillHall}
+          style={({ pressed }) => [localStyles.skillLink, pressed && localStyles.pressed]}
+        >
+          <LiquidGlassSurface glass style={localStyles.skillEntry}>
+            <Ionicons name="grid-outline" size={HEADER_ACTION_ICON_SIZE} color={ui.accentInk} />
+            <Text style={localStyles.skillTitle}>技能广场</Text>
+            <Ionicons name="chevron-forward" size={14} color={ui.accentInk} />
+          </LiquidGlassSurface>
+        </Pressable>
+      )}
+    </View>
+  ) : undefined;
+  const modeTabs = isFeed ? (
+    <View style={localStyles.stickyModes}>
+      <LiquidGlassSurface glass style={[localStyles.modeTabs, { backgroundColor: skin.chatBubbles.aiFill }]}>
+        <View accessibilityRole="tablist" style={localStyles.modeTabRow}>
+          {FEED_MODES.map(([key, label]) => (
+            <Pressable
+              key={key}
+              disabled={busy}
+              accessibilityRole="tab"
+              aria-selected={mode === key}
+              onPress={() => {
+                if (mode === key) return;
+                scroll.current?.scrollToOffset({ offset: 0, animated: false });
+                setMode(key);
+              }}
+              style={({ pressed }) => [localStyles.modeTabBtn, mode === key && localStyles.modeTabActive,
+                pressed && localStyles.pressed]}
+            >
+              <Text style={[localStyles.modeTabText, mode === key && localStyles.modeTabTextActive]}>{label}</Text>
+            </Pressable>
+          ))}
+        </View>
+      </LiquidGlassSurface>
+    </View>
+  ) : undefined;
+  const showShareNotice = shareNotice !== "" && !sharePostTarget;
+  const showError = error !== "" && !blockTarget && !deleteTarget;
+  const showPublishNotice = isFeed && own && !own.canPublish;
+  const notices = <>
+    {showShareNotice && (
+      <View style={localStyles.noticePill}>
+        <Text accessibilityLiveRegion="polite" style={s.meta}>{shareNotice}</Text>
+      </View>
+    )}
+
+    {showError && (
+      <View>
+        <Text accessibilityRole="alert" style={s.error}>{error}</Text>
+        {failedRead && <Button label="重试加载社区" disabled={loading || busy}
+          onPress={() => void load(data ? failedRead.cursor : undefined)} />}
+      </View>
+    )}
+    {ownUnavailable && (
+      <View>
+        <Text accessibilityRole="alert" style={s.error}>当前身份资料暂时无法加载，部分操作不可用。</Text>
+        {!failedRead && <Button label="重试读取社区资料" disabled={loading || busy} onPress={() => void refresh()} />}
+      </View>
+    )}
+    {showPublishNotice && (
+      <View style={localStyles.noticePill}>
+        <Text style={s.meta}>当前家机没有发帖权限。请切回主人身份，在家机主页的「社区公开设置」检查可见范围。</Text>
+      </View>
+    )}
+  </>;
+  const feedEmpty = !loading && data?.type === "feed" && posts.length === 0;
+  const showFeedStatus = loading || feedEmpty || ownUnavailable || showError || showShareNotice || showPublishNotice;
+
+  return (
+    <KeyboardAvoidingView style={isFeed || skin.id === "default" ? s.communityPage : s.page} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+      <FlatList
+        ref={scroll}
+        data={cells}
+        keyExtractor={item => item.key}
+        stickyHeaderIndices={isFeed ? FEED_STICKY_INDICES : undefined}
+        initialNumToRender={isFeed ? INITIAL_FEED_CELLS : undefined}
+        renderItem={({ item }) => {
+          if (item.kind === "modes") return modeTabs;
+          if (item.kind === "status") return showFeedStatus ? (
+            <View style={localStyles.feedStatus}>
+              {notices}
+              {loading && (!data
+                ? <ScreenSkeleton variant="feed" label="正在加载社区动态" />
+                : <ActivityIndicator accessibilityLabel="正在加载社区" color={ui.accent} />)}
+              {feedEmpty && (
+                <View style={localStyles.emptyCard}>
+                  <Ionicons name="chatbubbles-outline" size={22} color={ui.accent} />
+                  <Text style={localStyles.emptyText}>
+                    {mode === "FOLLOWING" ? "关注一些居民后，他们的动态会出现在这里。"
+                      : "还没有动态，点右上角「发动态」写下第一条吧。"}
+                  </Text>
+                </View>
+              )}
+            </View>
+          ) : null;
+          if (item.kind === "post") return renderPost(item.post);
+          return (
+            <View style={localStyles.feedColumns}>
+              {item.columns.map((column, index) => (
+                <View key={index} style={localStyles.feedColumn}>
+                  {column.map(post => renderPost(post, true))}
+                </View>
+              ))}
+            </View>
+          );
+        }}
         ListFooterComponent={nextCursor ? <Button disabled={loading || busy} label={error ? "重试加载更多" : "加载更多"} onPress={() => void load(nextCursor)} /> : undefined}
         onEndReached={() => { if (!targetCommentId && nextCursor && !loading && !busy && !error && !failedRead) void load(nextCursor); }}
         onEndReachedThreshold={0.4}
         keyboardShouldPersistTaps="handled"
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}
-        contentContainerStyle={[s.content, s.feedContent]}
+        contentContainerStyle={[s.content, s.feedContent, isFeed && localStyles.feedContent]}
         onScroll={(e) => {
           if (page.type === "feed") {
             feedY.current = e.nativeEvent.contentOffset.y;
@@ -583,71 +748,11 @@ export function CommunityScreen({
             scroll.current?.scrollToOffset({ offset: feedY.current, animated: false });
           }
         }}
-        ListHeaderComponent={<View style={{ gap: 12 }}>
-        {page.type === "feed" ? (
-          <>
-            {/* Clean Modern Feed Header: Tabs on Left, Compact Glass Icons + Compose Pill on Right */}
-            <View style={localStyles.feedHeaderRow}>
-              <View style={localStyles.modeTabs}>
-                {(
-                  [
-                    ["LATEST", "最新"],
-                    ["FOLLOWING", "关注"],
-                  ] as const
-                ).map(([key, label]) => {
-                  const activeTab = mode === key;
-                  return (
-                    <Pressable
-                      key={key}
-                      disabled={busy}
-                      accessibilityRole="tab"
-                      accessibilityState={{ selected: activeTab }}
-                      onPress={() => setMode(key)}
-                      style={localStyles.modeTabBtn}
-                    >
-                      <Text style={[localStyles.modeTabText, activeTab && localStyles.modeTabTextActive]}>
-                        {label}
-                      </Text>
-                      {activeTab && <View style={localStyles.modeTabIndicator} />}
-                    </Pressable>
-                  );
-                })}
-                {onOpenSkillHall && (
-                  <Pressable accessibilityRole="button" onPress={onOpenSkillHall} style={localStyles.modeTabBtn}>
-                    <Text style={localStyles.modeTabText}>技能广场</Text>
-                  </Pressable>
-                )}
-              </View>
-
-              <View style={localStyles.headerActions}>
-                {onSearch && <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="搜索社区"
-                  onPress={onSearch}
-                  style={localStyles.profileMenuButton}
-                >
-                  <Ionicons name="search" size={20} color={ui.accentInk} />
-                </Pressable>}
-                {canCompose && onPublish && (
-                  <Pressable
-                    disabled={busy}
-                    accessibilityRole="button"
-                    accessibilityLabel="发布动态"
-                    onPress={onPublish}
-                    style={({ pressed }) => [localStyles.composePill, pressed && { transform: [{ scale: 0.94 }] }]}
-                  >
-                    <Ionicons name="add" size={15} color={ui.onAccent} />
-                    <Text style={localStyles.composePillText}>发动态</Text>
-                  </Pressable>
-                )}
-              </View>
-            </View>
-
-          </>
-        ) : (
-          /* Clean Modern Sub-page Header: Back + Title + Contextual Action */
+        ListHeaderComponent={isFeed ? feedHeader : <View style={localStyles.statusStack}>
           <View style={localStyles.subHeader}>
-            <Text style={localStyles.subTitle}>{pageTitle}</Text>
+            <Text style={localStyles.subTitle}>{{
+              profile: "主页", detail: "动态详情", blocks: "屏蔽管理", bookmarks: "我的收藏", likers: "点赞的人",
+            }[page.type]}</Text>
             <View style={localStyles.subHeaderRight}>
               {(managedActions || profile) && (
                 <Pressable
@@ -662,30 +767,9 @@ export function CommunityScreen({
               )}
             </View>
           </View>
-        )}
 
-        {shareNotice !== "" && !sharePostTarget && (
-          <View style={localStyles.noticePill}>
-            <Text accessibilityLiveRegion="polite" style={s.meta}>{shareNotice}</Text>
-          </View>
-        )}
-
-        {error !== "" && !blockTarget && !deleteTarget && (
-          <View>
-            <Text accessibilityRole="alert" style={s.error}>{error}</Text>
-            {failedRead && <Button label="重试加载社区" disabled={loading || busy}
-              onPress={() => void load(data ? failedRead.cursor : undefined)} />}
-          </View>
-        )}
-        {ownUnavailable && (
-          <View>
-            <Text accessibilityRole="alert" style={s.error}>当前身份资料暂时无法加载，部分操作不可用。</Text>
-            {!failedRead && <Button label="重试读取社区资料" disabled={loading || busy} onPress={() => void refresh()} />}
-          </View>
-        )}
-        {loading && (page.type === "feed" && !data
-          ? <ScreenSkeleton variant="feed" label="正在加载社区动态" />
-          : <ActivityIndicator accessibilityLabel="正在加载社区" color={ui.accent} />)}
+        {notices}
+        {loading && <ActivityIndicator accessibilityLabel="正在加载社区" color={ui.accent} />}
 
         {legacyProfileError && (
           <View style={s.card}>
@@ -759,12 +843,6 @@ export function CommunityScreen({
               </View>
             </View>
           ))}
-
-        {own && !own.canPublish && page.type === "feed" && (
-          <View style={localStyles.noticePill}>
-            <Text style={s.meta}>当前家机没有发帖权限。请切回主人身份，在家机主页的「社区公开设置」检查可见范围。</Text>
-          </View>
-        )}
 
         {/* Post Detail & Comments */}
         {client && data?.type === "detail" && (
@@ -892,23 +970,10 @@ export function CommunityScreen({
           </View>
         )}
 
-        {/* Empty State */}
-        {!loading && (data?.type === "feed" || data?.type === "blocks") && data.value.items.length === 0 && (
+        {!loading && data?.type === "blocks" && data.value.items.length === 0 && (
           <View style={localStyles.emptyCard}>
-            <Ionicons
-              name={
-                page.type === "blocks" ? "shield-checkmark-outline" : "chatbubbles-outline"
-              }
-              size={22}
-              color={ui.accent}
-            />
-            <Text style={localStyles.emptyText}>
-              {page.type === "blocks"
-                ? "当前身份没有屏蔽其他居民。"
-                : mode === "FOLLOWING" && page.type === "feed"
-                    ? "关注一些居民后，他们的动态会出现在这里。"
-                    : "还没有动态，点右上角「发动态」写下第一条吧。"}
-            </Text>
+            <Ionicons name="shield-checkmark-outline" size={22} color={ui.accent} />
+            <Text style={localStyles.emptyText}>当前身份没有屏蔽其他居民。</Text>
           </View>
         )}
 
@@ -1054,47 +1119,47 @@ export function CommunityScreen({
 }
 
 const createLocalStyles = (ui: UiPalette) => StyleSheet.create({
+  feedContent: { width: "100%", maxWidth: FEED_MAX_WIDTH, alignSelf: "center", gap: 0 },
+  feedHeader: { gap: FEED_CARD_GUTTER, paddingBottom: FEED_CARD_GUTTER },
   feedHeaderRow: {
     flexDirection: "row",
     flexWrap: "wrap",
     columnGap: 8,
+    rowGap: 8,
     alignItems: "center",
     justifyContent: "space-between",
-    paddingTop: 2,
-    paddingBottom: 2,
   },
-  modeTabs: {
+  feedTitle: { color: ui.ink, fontSize: 34, fontWeight: "700", letterSpacing: -0.8 },
+  headerActions: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8 },
+  searchButton: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
+  pressed: { opacity: 0.75 },
+  skillLink: { alignSelf: "flex-start", maxWidth: "100%" },
+  skillEntry: {
     flexDirection: "row",
-    flexWrap: "wrap",
     alignItems: "center",
-    gap: 18,
-  },
-  modeTabBtn: {
+    gap: 8,
+    minHeight: 44,
+    paddingHorizontal: 12,
     paddingVertical: 6,
+    backgroundColor: ui.accentWash,
+  },
+  skillTitle: { color: ui.accentInk, fontSize: 14, fontWeight: "600", flexShrink: 1 },
+  stickyModes: { paddingTop: 4, paddingBottom: FEED_CARD_GUTTER },
+  modeTabs: { padding: 4 },
+  modeTabRow: { flexDirection: "row", gap: 4 },
+  modeTabBtn: {
+    flex: 1,
+    minHeight: 44,
+    paddingVertical: 8,
+    borderRadius: RADIUS.pill,
     alignItems: "center",
+    justifyContent: "center",
   },
-  modeTabText: {
-    fontSize: 17,
-    fontWeight: "500",
-    color: ui.muted,
-  },
-  modeTabTextActive: {
-    fontSize: 19,
-    fontWeight: "700",
-    color: ui.ink,
-  },
-  modeTabIndicator: {
-    marginTop: 4,
-    width: 18,
-    height: 3,
-    borderRadius: 2,
-    backgroundColor: ui.accent,
-  },
-  headerActions: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 7,
-  },
+  modeTabActive: { backgroundColor: ui.accentWash },
+  modeTabText: { fontSize: 14, fontWeight: "600", color: ui.placeholder },
+  modeTabTextActive: { color: ui.accentInk, fontWeight: "700" },
+  statusStack: { gap: FEED_CARD_GUTTER },
+  feedStatus: { gap: FEED_CARD_GUTTER, paddingBottom: FEED_CARD_GUTTER },
   profileMenuButton: { width: 44, height: 44, alignItems: "center", justifyContent: "center",
     borderRadius: RADIUS.pill, backgroundColor: ui.accentWash },
   profileMenu: { gap: 8 },
@@ -1103,21 +1168,16 @@ const createLocalStyles = (ui: UiPalette) => StyleSheet.create({
   composePill: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 3,
-    minHeight: 36,
-    paddingVertical: 4,
-    paddingHorizontal: 12,
+    gap: 6,
+    minHeight: 44,
+    paddingVertical: 8,
+    paddingHorizontal: CHROME.screenInset,
     borderRadius: RADIUS.pill,
-    backgroundColor: ui.accent,
-    shadowColor: ui.shadow,
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.2,
-    shadowRadius: 8,
-    elevation: 2,
+    backgroundColor: ui.accentInk,
   },
   composePillText: {
-    color: ui.onAccent,
-    fontSize: 12.5,
+    color: ui.white,
+    fontSize: 13,
     fontWeight: "600",
   },
 
@@ -1160,6 +1220,8 @@ const createLocalStyles = (ui: UiPalette) => StyleSheet.create({
   postCardGroup: {
     gap: 6,
   },
+  feedColumns: { flexDirection: "row", gap: FEED_CARD_GUTTER, paddingBottom: FEED_CARD_GUTTER },
+  feedColumn: { flex: 1, minWidth: 0, gap: FEED_CARD_GUTTER },
   postShareRow: {
     flexDirection: "row",
     alignItems: "center",

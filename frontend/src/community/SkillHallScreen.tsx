@@ -1,11 +1,14 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import type { CompanionSkills, SharedSkill, SharedSkillMine, SharedSkillReportInput, SharedSkillSubmission } from "../../../contracts/chat";
 import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
 import { BottomSheet } from "../components/BottomSheet";
 import type { OwnerCompanionSummary } from "../contracts";
-import { useSkin } from "../theme/SkinProvider";
-import { ActorLine, CommunityButton as Button, SecondaryHeading, useCommunityStyles } from "./components";
+import { CHROME, RADIUS } from "../theme/layoutTokens";
+import { useSkin, useThemedStyles } from "../theme/SkinProvider";
+import type { UiPalette } from "../theme/skinTokens";
+import { ActorLine, CommunityButton as Button, useCommunityStyles } from "./components";
 import { ReportFields } from "./ReportForm";
 import { CommunityRequestScope } from "./request-scope";
 import {
@@ -27,6 +30,8 @@ type Shelf = {
 const layout = StyleSheet.create({
   lineInput: { minHeight: 44, textAlignVertical: "center" },
 });
+const SKILL_VIEWS = [["shelf", "浏览技能"], ["mine", "我的投稿"]] as const;
+const CONTROL_ICON_SIZE = 17;
 
 export function SkillHallScreen({
   client, companions, initialCompanionId, initialSkillId, visible, communityRevision, onOpenAuthor,
@@ -40,6 +45,7 @@ export function SkillHallScreen({
   onOpenAuthor: (actorId: string) => void;
 }) {
   const s = useCommunityStyles();
+  const styles = useThemedStyles(createStyles);
   const { ui } = useSkin();
   const [view, setView] = useState<"shelf" | "mine">("shelf");
   const [companionChoice, setCompanionChoice] = useState(initialCompanionId);
@@ -249,35 +255,64 @@ export function SkillHallScreen({
   const panelTitle = panel?.type === "detail" ? panel.skill.title : panel?.type === "submit" ? "投稿到广场"
     : panel?.type === "report" ? "举报技能" : panel?.type === "withdraw" ? "撤回投稿" : "选择家机";
 
+  function submitSearch() {
+    if (!searchLimitReached) setQuery(searchText.trim());
+  }
+
   return <>
-    <ScrollView style={s.page} contentContainerStyle={s.content} keyboardShouldPersistTaps="handled">
-      <SecondaryHeading title="技能广场" />
-      <View style={s.row}>
-        <Button label="浏览技能" selected={view === "shelf"} onPress={() => { setNotice(""); setView("shelf"); }} />
-        <Button label="我的投稿" selected={view === "mine"} onPress={() => {
-          setNotice(""); setView("mine"); void loadMine();
-        }} />
+    <ScrollView style={s.page} contentContainerStyle={[s.content, styles.content]} keyboardShouldPersistTaps="handled">
+      <View style={styles.titleRow}>
+        <Text accessibilityRole="header" style={styles.title}>技能广场</Text>
         <Button label="投稿" primary onPress={openSubmission} />
+      </View>
+      <View style={styles.controls}>
+        <View accessibilityRole="tablist" style={styles.tabs}>
+          {SKILL_VIEWS.map(([key, label]) => (
+            <Pressable key={key} accessibilityRole="tab" aria-selected={view === key}
+              style={[styles.tab, view === key && styles.selectedTab]} onPress={() => {
+                setNotice("");
+                setView(key);
+                if (key === "mine") void loadMine();
+              }}>
+              <Text style={[styles.tabLabel, view === key && styles.selectedLabel]}>{label}</Text>
+            </Pressable>
+          ))}
+        </View>
+        {view === "shelf" && (
+          <Pressable accessibilityRole="button" accessibilityLabel={companion ? `选择家机，当前为 ${companion.displayName}` : "选择家机"}
+            onPress={() => openPanel({ type: "companions" })}
+            style={({ pressed }) => [styles.companion, pressed && styles.pressed]}>
+            <Text numberOfLines={1} style={styles.companionLabel}>{companion ? companion.displayName : "选择家机"}</Text>
+            <Ionicons name="chevron-down" size={CONTROL_ICON_SIZE} color={ui.accentInk} />
+          </Pressable>
+        )}
       </View>
       {notice !== "" && <Text style={s.body} accessibilityLiveRegion="polite">{notice}</Text>}
       {view === "shelf" ? <>
-        <View style={s.row}>
-          <Button label={companion ? `家机 · ${companion.displayName}` : "选择家机"}
-            onPress={() => openPanel({ type: "companions" })} />
-        </View>
-        <TextInput accessibilityLabel="搜索技能" placeholder="搜索技能名称或介绍" placeholderTextColor={ui.muted}
-          value={searchText} onChangeText={setSearchText} maxLength={SKILL_SEARCH_LIMIT * 2}
-          style={[s.input, layout.lineInput]} returnKeyType="search" onSubmitEditing={() => { if (!searchLimitReached) setQuery(searchText.trim()); }} />
-        <View style={s.row}>
-          <Button label="搜索" disabled={searchLimitReached} onPress={() => setQuery(searchText.trim())} />
-          {!!searchText && <Button label="清除" onPress={() => { setSearchText(""); setQuery(""); }} />}
+        <View style={styles.search}>
+          <Pressable accessibilityRole="button" accessibilityLabel="搜索" disabled={searchLimitReached}
+            onPress={submitSearch} style={({ pressed }) => [styles.searchAction, (pressed || searchLimitReached) && styles.pressed]}>
+            <Ionicons name="search-outline" size={CONTROL_ICON_SIZE} color={ui.accentInk} />
+          </Pressable>
+          <TextInput accessibilityLabel="搜索技能" placeholder="搜索技能名称或介绍" placeholderTextColor={ui.placeholder}
+            value={searchText} onChangeText={setSearchText} maxLength={SKILL_SEARCH_LIMIT * 2}
+            style={styles.searchInput} returnKeyType="search" onSubmitEditing={submitSearch} />
+          {!!searchText && <Pressable accessibilityRole="button" accessibilityLabel="清除搜索词"
+            onPress={() => { setSearchText(""); setQuery(""); }}
+            style={({ pressed }) => [styles.searchAction, pressed && styles.pressed]}>
+            <Ionicons name="close-circle-outline" size={CONTROL_ICON_SIZE} color={ui.placeholder} />
+          </Pressable>}
         </View>
         {searchLimitReached && <Text style={s.error}>搜索词最多 {SKILL_SEARCH_LIMIT} 字。</Text>}
         {currentShelf?.items.map(skill => (
           <Pressable key={skill.id} accessibilityRole="button" accessibilityLabel={`查看技能 ${skill.title}`}
-            style={s.card} onPress={() => openPanel({ type: "detail", skill })}>
-            <Text style={s.author}>{skill.title}</Text>
-            <Text style={s.body}>{skill.summary}</Text>
+            style={({ pressed }) => [s.card, styles.skillCard, pressed && styles.pressed]}
+            onPress={() => openPanel({ type: "detail", skill })}>
+            <View style={styles.titleRow}>
+              <Text style={styles.skillTitle}>{skill.title}</Text>
+              <Ionicons name="chevron-forward" size={CONTROL_ICON_SIZE} color={ui.placeholder} />
+            </View>
+            <Text style={styles.summary}>{skill.summary}</Text>
             <Text style={s.meta}>{skill.author?.displayName ?? "匿名"} · {skill.usedBy} 个家机在用{skill.enabled ? " · 已开启" : ""}</Text>
           </Pressable>
         ))}
@@ -293,7 +328,7 @@ export function SkillHallScreen({
       </> : <>
         {mine && <Text style={s.meta}>待审核 {mine.waiting}/{mine.maxWaiting} · 待审核及已上架 {mine.shared}/{mine.maxShared} · 今日剩余 {mine.todayLeft}</Text>}
         {mine?.items.map(item => (
-          <View key={item.id} style={s.card}>
+          <View key={item.id} style={[s.card, styles.skillCard]}>
             <Text style={s.author}>{item.title}</Text>
             <Text style={s.meta}>{skillSubmissionLabels[item.status]}</Text>
             <Text style={s.body}>{item.summary}</Text>
@@ -372,3 +407,36 @@ export function SkillHallScreen({
     </BottomSheet>
   </>;
 }
+
+const createStyles = (ui: UiPalette) => StyleSheet.create({
+  content: { paddingHorizontal: CHROME.screenInset, paddingTop: 4, gap: 8 },
+  titleRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
+  title: { color: ui.ink, fontSize: 19, fontWeight: "700", flexShrink: 1 },
+  controls: { flexDirection: "row", gap: 8 },
+  tabs: {
+    flex: 1, minWidth: 0, flexDirection: "row", padding: 3, borderRadius: RADIUS.pill,
+    borderWidth: StyleSheet.hairlineWidth, borderColor: ui.line, backgroundColor: ui.white,
+  },
+  tab: {
+    flex: 1, minHeight: 36, paddingHorizontal: 4, paddingVertical: 6,
+    borderRadius: RADIUS.pill, alignItems: "center", justifyContent: "center",
+  },
+  tabLabel: { color: ui.placeholder, fontSize: 13, fontWeight: "600", textAlign: "center" },
+  selectedTab: { backgroundColor: ui.accentWash },
+  selectedLabel: { color: ui.accentInk, fontWeight: "700" },
+  companion: {
+    flexDirection: "row", alignItems: "center", gap: 4, maxWidth: "40%", minHeight: 44, paddingHorizontal: 10,
+    borderRadius: RADIUS.pill, borderWidth: StyleSheet.hairlineWidth, borderColor: ui.line, backgroundColor: ui.white,
+  },
+  companionLabel: { flexShrink: 1, color: ui.accentInk, fontSize: 13, fontWeight: "600" },
+  search: {
+    flexDirection: "row", alignItems: "center", borderRadius: RADIUS.pill,
+    borderWidth: StyleSheet.hairlineWidth, borderColor: ui.line, backgroundColor: ui.white,
+  },
+  searchAction: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
+  searchInput: { flex: 1, minWidth: 0, minHeight: 44, paddingVertical: 8, paddingRight: 8, color: ui.ink, fontSize: 14 },
+  skillCard: { paddingHorizontal: 14, paddingVertical: 12, gap: 4, shadowOpacity: 0, elevation: 0 },
+  skillTitle: { color: ui.ink, fontSize: 15, fontWeight: "700", flexShrink: 1 },
+  summary: { color: ui.ink, fontSize: 14, lineHeight: 20 },
+  pressed: { opacity: 0.7 },
+});
