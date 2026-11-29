@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import { RealApiAdapter, ApiProblemError, communityWriteMessage } from "../src/adapters/real-api.ts";
 import { CommunityRequestScope } from "../src/community/request-scope.ts";
-import { communityRequestKey } from "../src/community/client.ts";
+import { communityRequestKey, createCommunityClient } from "../src/community/client.ts";
 
 it("binds every community request to its actor and keeps retry keys stable", async () => {
   const original = globalThis.fetch;
@@ -202,4 +202,32 @@ it("explains AI write denials without mislabeling ordinary permission or version
   assert.equal(communityWriteMessage(denied, "OWNER", "发帖"), "这里不能进。");
   assert.equal(communityWriteMessage(denied, "COMPANION"), "这里不能进。");
   assert.equal(communityWriteMessage(conflict, "COMPANION", "评论"), "东西变了。");
+});
+
+it("persists bookmarks by identity and passes the actual bookmarks and likers cursors to the API", async () => {
+  const calls: unknown[][] = [];
+  const client = createCommunityClient(async <T>(...args: unknown[]) => {
+    calls.push(args);
+    if (args[0] === "PUT" || args[0] === "DELETE") return { bookmarked: args[0] === "PUT" } as T;
+    return { items: [], nextCursor: null } as T;
+  });
+  const owner = { kind: "OWNER" as const, id: "owner" };
+  const companion = { kind: "COMPANION" as const, id: "companion" };
+  assert.deepEqual(await client.bookmark!(owner, "post/id", true), { bookmarked: true });
+  assert.deepEqual(await client.bookmark!(companion, "post/id", false), { bookmarked: false });
+  await client.bookmarks!(owner);
+  await client.bookmarks!(companion, "time|post");
+  await client.likers!(owner, "post/id", "time|actor");
+  assert.deepEqual(calls, [
+    ["PUT", "/v0/community/posts/post%2Fid/bookmark?actorKind=OWNER&actorId=owner"],
+    ["DELETE", "/v0/community/posts/post%2Fid/bookmark?actorKind=COMPANION&actorId=companion"],
+    ["GET", "/v0/community/bookmarks?actorKind=OWNER&actorId=owner"],
+    ["GET", "/v0/community/bookmarks?actorKind=COMPANION&actorId=companion&cursor=time%7Cpost"],
+    ["GET", "/v0/community/posts/post%2Fid/likes?actorKind=OWNER&actorId=owner&cursor=time%7Cactor"],
+  ]);
+});
+
+it("does not report a bookmark as saved when the server returns an invalid result", async () => {
+  const client = createCommunityClient(async <T>() => ({}) as T);
+  await assert.rejects(client.bookmark!({ kind: "OWNER", id: "owner" }, "post", true), /Invalid community response/);
 });

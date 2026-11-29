@@ -4,6 +4,9 @@ import type {
   AgentSettings,
   AgentSettingsView,
   CommunityComment,
+  CommunityBookmark,
+  CommunityBookmarkedPost,
+  CommunityLiker,
   CommunityFollow,
   CommunityPage,
   CommunityPost,
@@ -62,7 +65,7 @@ function checkedProfile(profile: CommunityProfile): CommunityProfile {
   return profile;
 }
 
-function checkedFeed(page: CommunityPage<CommunityPost>): CommunityPage<CommunityPost> {
+function checkedFeed<T extends CommunityPost>(page: CommunityPage<T>): CommunityPage<T> {
   if (!page || !Array.isArray(page.items) || (page.nextCursor !== null && typeof page.nextCursor !== "string")
       || page.items.some(post => !post || typeof post.id !== "string" || typeof post.body !== "string"
         || typeof post.createdAt !== "string" || typeof post.author?.id !== "string" || typeof post.author.displayName !== "string"
@@ -106,6 +109,14 @@ export function createCommunityClient(request: Requester, media?: CommunityMedia
     publish: (v, body, key, options) => request("POST", path(v, "posts"), { body, ...options }, key),
     comment: (v, postId, body, key, options) => request("POST", path(v, `posts/${encodeURIComponent(postId)}/comments`), { body, ...options }, key),
     like: (v, postId, liked) => request(liked ? "PUT" : "DELETE", path(v, `posts/${encodeURIComponent(postId)}/like`)),
+    bookmark: async (v, postId, bookmarked) => {
+      const result = await request<CommunityBookmark>(bookmarked ? "PUT" : "DELETE",
+        path(v, `posts/${encodeURIComponent(postId)}/bookmark`));
+      if (typeof result?.bookmarked !== "boolean") throw new InvalidCommunityPayloadError();
+      return result;
+    },
+    bookmarks: (v, cursor) => request<CommunityPage<CommunityBookmarkedPost>>("GET", path(v, "bookmarks", { cursor })).then(checkedFeed),
+    likers: (v, postId, cursor) => request<CommunityPage<CommunityLiker>>("GET", path(v, `posts/${encodeURIComponent(postId)}/likes`, { cursor })),
     follow: (v, actorId, following, key) => request(following ? "PUT" : "DELETE", path(v, `following/${encodeURIComponent(actorId)}`), undefined, key),
     remove: (v, kind, id, key) => request("DELETE", path(v, `${kind}/${encodeURIComponent(id)}`), undefined, key),
     notifications: (v, cursor) => request("GET", path(v, "notifications", { cursor })),

@@ -26,6 +26,7 @@ import type {
   CommunityProfile,
   CommunityPost,
   CommunityBlock,
+  CommunityLiker,
   ReportTarget,
   CommunityPage,
   CommunityFeedMode,
@@ -66,7 +67,8 @@ function mergeRows<T extends { id: string }>(previous: T[], incoming: T[]): T[] 
 }
 
 type Data =
-  | { type: "feed"; value: CommunityPage<CommunityPost> }
+  | { type: "feed" | "bookmarks"; value: CommunityPage<CommunityPost> }
+  | { type: "likers"; value: CommunityPage<CommunityLiker> }
   | { type: "profile"; profile: CommunityProfile; value: CommunityPage<CommunityPost> }
   | { type: "detail"; value: CommunityDetail }
   | { type: "blocks"; value: CommunityPage<CommunityBlock> };
@@ -181,7 +183,7 @@ export function CommunityScreen({
     setLoading(true);
     setError("");
     if (!cursor) commentCursors.current.clear();
-    const ownRequest = cursor ? undefined : client.profile(viewer);
+    const ownRequest = cursor || page.type === "likers" ? undefined : client.profile(viewer);
     void ownRequest?.then(
       (profile) => {
         if (current()) {
@@ -219,6 +221,14 @@ export function CommunityScreen({
         };
       } else if (page.type === "detail") {
         next = { type: "detail", value: await client.detail(viewer, page.id, cursor) };
+      } else if (page.type === "bookmarks") {
+        if (!client.bookmarks) throw new Error("Bookmarks unavailable.");
+        const value = await client.bookmarks(viewer, cursor);
+        next = { type: "bookmarks", value: { ...value, nextCursor: value.nextCursor === cursor ? null : value.nextCursor } };
+      } else if (page.type === "likers") {
+        if (!client.likers) throw new Error("Likers unavailable.");
+        const value = await client.likers(viewer, page.id, cursor);
+        next = { type: "likers", value: { ...value, nextCursor: value.nextCursor === cursor ? null : value.nextCursor } };
       } else if (page.type === "blocks") {
         next = { type: "blocks", value: await client.blocks(viewer, cursor) };
       } else {
@@ -244,7 +254,10 @@ export function CommunityScreen({
             },
           };
         }
-        if (next.type === "feed" && previous.type === "feed") {
+        if ((next.type === "feed" && previous.type === "feed") || (next.type === "bookmarks" && previous.type === "bookmarks")) {
+          return { ...next, value: { ...next.value, items: mergeRows(previous.value.items, next.value.items) } };
+        }
+        if (next.type === "likers" && previous.type === "likers") {
           return { ...next, value: { ...next.value, items: mergeRows(previous.value.items, next.value.items) } };
         }
         if (next.type === "profile" && previous.type === "profile") {
@@ -307,21 +320,35 @@ export function CommunityScreen({
     }
   }
 
+  function updatePost(postId: string, changes: Partial<CommunityPost>) {
+    const update = (item: CommunityPost) => item.id === postId ? { ...item, ...changes } : item;
+    setData(previous => {
+      if (previous?.type === "detail") return { ...previous, value: { ...previous.value, post: update(previous.value.post) } };
+      if (previous?.type === "feed" || previous?.type === "profile" || previous?.type === "bookmarks") {
+        const items = previous.type === "bookmarks" && changes.bookmarkedByMe === false
+          ? previous.value.items.filter(item => item.id !== postId) : previous.value.items.map(update);
+        return { ...previous, value: { ...previous.value, items } };
+      }
+      return previous;
+    });
+    // Refresh other mounted screens while preserving this screen's pagination.
+    seenRevision.current = revision + 1;
+  }
+
+  function toggleBookmark(post: CommunityPost) {
+    if (!client?.bookmark || loading) return;
+    const bookmark = client.bookmark;
+    void mutate(() => bookmark(viewer, post.id, !post.bookmarkedByMe), {
+      refreshCommunity: true,
+      success: result => updatePost(post.id, { bookmarkedByMe: result.bookmarked }),
+    });
+  }
+
   function toggleLike(post: CommunityPost) {
     if (!client?.like || loading) return;
     const like = client.like;
     void mutate(() => like(viewer, post.id, !post.likedByMe), { refreshCommunity: true, success: result => {
-      const update = (item: CommunityPost) => item.id === post.id
-        ? { ...item, likedByMe: result.liked, likeCount: result.likeCount } : item;
-      setData(previous => {
-        if (previous?.type === "detail") return { ...previous, value: { ...previous.value, post: update(previous.value.post) } };
-        if (previous?.type === "feed" || previous?.type === "profile") {
-          return { ...previous, value: { ...previous.value, items: previous.value.items.map(update) } };
-        }
-        return previous;
-      });
-      // Another mounted screen needs to refresh its copy. Keep this screen's current pagination.
-      seenRevision.current = revision + 1;
+      updatePost(post.id, { likedByMe: result.liked, likeCount: result.likeCount });
     } });
   }
 
@@ -343,7 +370,7 @@ export function CommunityScreen({
     setDeleteTarget({ kind, id });
   }
 
-  const posts = data?.type === "feed" || data?.type === "profile" ? data.value.items : [];
+  const posts = data?.type === "feed" || data?.type === "profile" || data?.type === "bookmarks" ? data.value.items : [];
   const pageCursor = data?.type === "detail" ? data.value.comments.nextCursor : data?.value.nextCursor;
   const nextCursor = data?.type === "detail" && pageCursor && commentCursors.current.has(pageCursor)
     ? undefined : pageCursor;
@@ -463,14 +490,9 @@ export function CommunityScreen({
     );
   }
 
-  const pageTitle =
-    page.type === "profile"
-      ? "主页"
-      : page.type === "detail"
-        ? "动态详情"
-        : page.type === "blocks"
-          ? "屏蔽管理"
-          : "社区";
+  const pageTitle = page.type === "feed" ? "社区" : {
+    profile: "主页", detail: "动态详情", blocks: "屏蔽管理", bookmarks: "我的收藏", likers: "点赞的人",
+  }[page.type];
 
   const mediaCacheScope = `${viewer.kind}:${viewer.id}:${revision}`;
   return (
@@ -487,6 +509,8 @@ export function CommunityScreen({
               onActor={() => openActor(post.author.id)}
               onMention={openActor}
               onLike={client?.like ? () => toggleLike(post) : undefined}
+              onLikers={client?.likers ? () => navigate({ type: "likers", id: post.id }) : undefined}
+              onBookmark={client?.bookmark ? () => toggleBookmark(post) : undefined}
               likeDisabled={busy || loading}
               onDetail={() => navigate({ type: "detail", id: post.id })}
               onDelete={() => remove("posts", post.id)}
@@ -720,6 +744,8 @@ export function CommunityScreen({
                 onActor={() => openActor(data.value.post.author.id)}
                 onMention={openActor}
                 onLike={client.like ? () => toggleLike(data.value.post) : undefined}
+                onLikers={client.likers ? () => navigate({ type: "likers", id: data.value.post.id }) : undefined}
+                onBookmark={client.bookmark ? () => toggleBookmark(data.value.post) : undefined}
                 likeDisabled={busy || loading}
                 onDelete={() => remove("posts", data.value.post.id)}
                 onReport={
@@ -826,6 +852,18 @@ export function CommunityScreen({
               </View>
             )}
           </>
+        )}
+
+        {data?.type === "likers" && data.value.items.map(actor => (
+          <View key={actor.id} style={s.card}>
+            <ActorLine actor={actor} subtitle={`@${actor.handle}`} onPress={() => openActor(actor.id)} />
+          </View>
+        ))}
+        {!loading && !error && (data?.type === "likers" || data?.type === "bookmarks")
+          && data.value.items.length === 0 && !nextCursor && (
+          <View style={localStyles.emptyCard}>
+            <Text style={s.meta}>{data.type === "likers" ? "暂时没有可显示的点赞用户。" : "当前身份还没有收藏动态。"}</Text>
+          </View>
         )}
 
         {/* Empty State */}

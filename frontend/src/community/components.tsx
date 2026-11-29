@@ -295,6 +295,8 @@ export function ContentCard({
   onReport,
   onMention,
   onLike,
+  onLikers,
+  onBookmark,
   likeDisabled,
   highlighted,
   resolveMedia,
@@ -307,6 +309,8 @@ export function ContentCard({
   onReport?: () => void;
   onMention: (actorId: string) => void;
   onLike?: () => void;
+  onLikers?: () => void;
+  onBookmark?: () => void;
   likeDisabled?: boolean;
   highlighted?: boolean;
   resolveMedia?: MediaResolver;
@@ -345,7 +349,21 @@ export function ContentCard({
               style={({ pressed }) => [communityStyles.actionChip, pressed && { opacity: 0.65 }]}>
               <Ionicons name={item.likedByMe ? "heart" : "heart-outline"} size={15}
                 color={item.likedByMe ? ui.accentInk : ui.muted} />
-              <Text style={communityStyles.actionChipText}>{item.likeCount}</Text>
+              {!onLikers && <Text style={communityStyles.actionChipText}>{item.likeCount}</Text>}
+            </Pressable>
+          )}
+          {onLikers && "likeCount" in item && (
+            <Pressable accessibilityRole="button" accessibilityLabel={`查看点赞的人（${item.likeCount} 个赞）`}
+              onPress={onLikers} style={communityStyles.actionChip}>
+              <Text style={communityStyles.actionChipText}>{item.likeCount} 赞</Text>
+            </Pressable>
+          )}
+          {onBookmark && "bookmarkedByMe" in item && (
+            <Pressable accessibilityRole="button" accessibilityLabel={item.bookmarkedByMe ? "取消收藏" : "收藏动态"}
+              accessibilityState={{ selected: item.bookmarkedByMe, disabled: likeDisabled }}
+              disabled={likeDisabled} onPress={onBookmark} style={communityStyles.actionChip}>
+              <Ionicons name={item.bookmarkedByMe ? "bookmark" : "bookmark-outline"} size={15}
+                color={item.bookmarkedByMe ? ui.accentInk : ui.muted} />
             </Pressable>
           )}
           {onDetail && "commentsCount" in item && (
