@@ -16,6 +16,7 @@ import { SecretBox } from "../src/connections/secret-box.ts";
 import { openToolbox } from "../src/tools/box.ts";
 import type { ModelResult } from "../src/chat/providers.ts";
 import type { ReplyTrace } from "../src/chat/replies.ts";
+import { VERSION } from "../src/version.ts";
 
 const connectionString = process.env.DATABASE_URL;
 if (!connectionString || process.env.COMPANION_SOCIAL_DEV_DATABASE !== "1") throw Error("Disposable seeded development database required.");
@@ -118,7 +119,7 @@ try {
 
   // ---- group chats are paused at launch (feature switches, migration 0050) ----
   const setFeature = (key: string, on: boolean) => pool.query("update companion_private.feature_switches set enabled = $2 where key = $1", [key, on]);
-  assert.deepEqual((await call(0, "features")).data, { groupChatCreate: false, groupChatSend: false, voiceInput: true, companionReach: true, companionTools: false, push: false, companionMood: false, connections: false });
+  assert.deepEqual((await call(0, "features")).data, { groupChatCreate: false, groupChatSend: false, voiceInput: true, companionReach: true, companionTools: false, push: false, companionMood: false, connections: false, version: VERSION });
   assert.equal((await call(0, "chats", "POST", { companionIds: [A.companion, second] }, "group-key-paused-001")).status, 409);
   assert.equal((await call(0, "chats", "POST", { companionIds: [A.companion] })).status, 200, "one-to-one chats are not paused");
   await setFeature("GROUP_CHAT_CREATE", true);
@@ -131,7 +132,7 @@ try {
   assert.equal((await call(0, `chats/${paused.id}/messages`, "POST", { body: "有人吗" })).status, 201);
   await settle(paused.id);
   assert.equal((await call(0, `chats/${paused.id}`, "DELETE")).status, 200);
-  assert.deepEqual((await call(0, "features")).data, { groupChatCreate: true, groupChatSend: true, voiceInput: true, companionReach: true, companionTools: false, push: false, companionMood: false, connections: false });
+  assert.deepEqual((await call(0, "features")).data, { groupChatCreate: true, groupChatSend: true, voiceInput: true, companionReach: true, companionTools: false, push: false, companionMood: false, connections: false, version: VERSION });
   passed("group chats paused by switch: no new group, no sending in an old one; one-to-one chats unaffected");
 
   const group = await call<Chat>(0, "chats", "POST", { companionIds: [A.companion, second], title: "一家人" }, "group-key-0000000001");
