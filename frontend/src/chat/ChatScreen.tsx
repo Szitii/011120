@@ -1,6 +1,7 @@
 import * as ImagePicker from "expo-image-picker";
 import { Image as ExpoImage } from "expo-image";
 import { preparePostImage, randomUuidLower, readMediaBytes } from "../community/imagePrep";
+import { ChatReportForm, MAX_CHAT_REPORT_MESSAGES } from "./ChatReportForm";
 import { ChatHistoryImage } from "./ChatHistoryImage";
 import { discardChatImages, MAX_CHAT_IMAGES, stageChatImages, type ChatImageDraft } from "./chat-images";
 import { useThemedStyles, useSkin } from "../theme/SkinProvider";
@@ -263,6 +264,11 @@ export function ChatScreen({
   const [mentionOpen, setMentionOpen] = useState(false);
   const [expandedVoiceIds, setExpandedVoiceIds] = useState<Record<string, boolean>>({});
   const [voiceMenuMsg, setVoiceMenuMsg] = useState<ChatMessage>();
+  const [reportMenuId, setReportMenuId] = useState<string>();
+  const [reportSelection, setReportSelection] = useState<string[]>();
+  const [reportFormOpen, setReportFormOpen] = useState(false);
+  const [reportNotice, setReportNotice] = useState("");
+  const selectingReport = reportSelection !== undefined;
   const [quote, setQuote] = useState<QuoteInput>();
   const [quoteSaving, setQuoteSaving] = useState(false);
   const [quoteResult, setQuoteResult] = useState("");
@@ -309,6 +315,15 @@ export function ChatScreen({
     });
     return () => subscription.remove();
   }, [tray]);
+  useEffect(() => {
+    if (!selectingReport || reportFormOpen) return;
+    const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+      setReportSelection(undefined);
+      return true;
+    });
+    return () => subscription.remove();
+  }, [selectingReport, reportFormOpen]);
+
   const chatIdRef = useRef<string | undefined>(initialChatId);
   const sessionRef = useRef(0);
   const sendingRef = useRef(false);
@@ -484,6 +499,10 @@ export function ChatScreen({
       setViewedIds(new Set());
       setChat(null);
       setMessages([]);
+      setReportSelection(undefined);
+      setReportFormOpen(false);
+      setReportMenuId(undefined);
+      setReportNotice("");
       setPhotos([]);
       setImageRetry(false);
       setAttachNotice("");
@@ -837,6 +856,7 @@ export function ChatScreen({
       if (session !== sessionRef.current) return;
       setQuote(undefined);
       setVoiceMenuMsg(undefined);
+      setReportMenuId(undefined);
       setQuoteResult("已保存到小家相册。");
     } catch {
       if (session === sessionRef.current) setQuoteResult("这句话没保存成功，请再试一次。");
@@ -852,11 +872,13 @@ export function ChatScreen({
     if (nextDraft === draftRef.current && truncated) {
       setQuote(undefined);
       setVoiceMenuMsg(undefined);
+      setReportMenuId(undefined);
       setQuoteResult("输入框字数已满，请先删减后再引用。");
       return;
     }
     setQuote(undefined);
     setVoiceMenuMsg(undefined);
+    setReportMenuId(undefined);
     setAttachNotice("");
     setTray("none");
     setVoiceMode(false);
@@ -904,6 +926,33 @@ export function ChatScreen({
   const directMember = chat?.direct ? chat.members[0] : undefined;
   const profileId = chat ? directMember?.companionId : companionId;
 
+  function beginReport(id: string) {
+    setQuote(undefined);
+    setVoiceMenuMsg(undefined);
+    setReportMenuId(undefined);
+    setReportNotice("");
+    setTray("none");
+    setMentionOpen(false);
+    Keyboard.dismiss();
+    setReportSelection([id]);
+  }
+
+  function selectionControl(item: ChatMessage) {
+    if (!selectingReport || item.status !== "SENT") return null;
+    const checked = reportSelection?.includes(item.id) === true;
+    const atLimit = (reportSelection?.length ?? 0) >= MAX_CHAT_REPORT_MESSAGES;
+    return <Pressable accessibilityRole="checkbox" accessibilityLabel={checked ? "取消选中此消息" : "选中此消息"}
+      accessibilityState={{ checked, disabled: atLimit && !checked }} disabled={atLimit && !checked}
+      style={[StyleSheet.absoluteFill, styles.reportSelect, item.companionId === null && styles.reportSelectMine]}
+      onPress={() => setReportSelection(current => {
+        if (!current) return current;
+        if (current.includes(item.id)) return current.filter(id => id !== item.id);
+        return current.length < MAX_CHAT_REPORT_MESSAGES ? [...current, item.id] : current;
+      })}>
+      <Ionicons name={checked ? "checkmark-circle" : "ellipse-outline"} size={22} color={checked ? ui.accentInk : ui.muted} />
+    </Pressable>;
+  }
+
   return (
     <KeyboardAvoidingView
       style={styles.root}
@@ -915,10 +964,10 @@ export function ChatScreen({
       {/* Minimal Top Glass Header: icon-only back button */}
       <View style={styles.header}>
         <Pressable
-          onPress={onBackToHome}
+          onPress={selectingReport ? () => setReportSelection(undefined) : onBackToHome}
           style={({ pressed }) => [styles.backCircle, pressed && { opacity: 0.78 }]}
           accessibilityRole="button"
-          accessibilityLabel={backLabel}
+          accessibilityLabel={selectingReport ? "取消举报多选" : backLabel}
         >
           <LiquidGlassSurface glass borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
           <Ionicons name="chevron-back" size={19} color={ui.ink} />
@@ -983,6 +1032,7 @@ export function ChatScreen({
         <Text accessibilityLiveRegion="polite" style={styles.quoteResult}>{quoteResult}</Text>
       ) : null}
 
+      {reportNotice !== "" && <Text accessibilityLiveRegion="polite" style={styles.quoteResult}>{reportNotice}</Text>}
       {loading ? (
         <ScreenSkeleton variant="chat" label="正在读取聊天消息" />
       ) : (
@@ -1045,8 +1095,18 @@ export function ChatScreen({
               </View>}
               {time && <Text style={styles.timeDivider}>{time}</Text>}
             </>;
+            const canReport = Boolean(chat && client.reportChat && item.status === "SENT");
+            const selected = reportSelection?.includes(item.id) === true;
             if (item.action) return <View nativeID={messageAnchorId(item.id)}>{labels}
-              <Text style={styles.actionEvent}>{formatChatAction(item.action, item.companionId)}</Text></View>;
+              <View style={selected ? styles.highlightedMessage : undefined}>
+                <Pressable disabled={!canReport || selectingReport} onLongPress={() => setReportMenuId(item.id)}
+                  accessibilityActions={canReport && !selectingReport ? [{ name: "report", label: "举报" }] : undefined}
+                  onAccessibilityAction={event => { if (event.nativeEvent.actionName === "report") beginReport(item.id); }}>
+                  <Text style={styles.actionEvent}>{formatChatAction(item.action, item.companionId)}</Text>
+                </Pressable>
+                {selectionControl(item)}
+              </View>
+            </View>;
             const isMine = item.companionId === null;
             const reminderLabel = !isMine && chat?.direct ? chatReminderLabel(item) : undefined;
             const sender = chat?.members.find(member => member.companionId === item.companionId);
@@ -1061,33 +1121,38 @@ export function ChatScreen({
             const quotePayload: QuoteInput | undefined = chat && item.body && item.status === "SENT"
               ? { chatId: chat.id, messageId: item.id, speaker: senderName, text: item.body, sentAt: item.sentAt }
               : undefined;
-            const openQuote = quotePayload
-              ? () => {
-                  setQuoteResult("");
-                  setQuote(quotePayload);
-                }
-              : undefined;
+            const openMessageMenu = quotePayload || canReport ? () => {
+              setQuoteResult("");
+              setQuote(quotePayload);
+              setReportMenuId(canReport ? item.id : undefined);
+            } : undefined;
+            const reportAction = canReport ? [{ name: "report", label: "举报" }] : [];
             const canQuoteToInput = Boolean(item.body && item.status === "SENT" && !groupReadOnly && !voiceBusy);
             const textA11yActions = quotePayload
               ? [
+                  ...reportAction,
                   { name: "copy", label: "复制文字" },
                   ...(canQuoteToInput ? [{ name: "quote-reply", label: "引用到输入框" }] : []),
                   ...(onSaveQuote ? [{ name: "save-quote", label: "保存到小家相册" }] : []),
                 ]
-              : undefined;
+              : reportAction;
             const voiceA11yActions = item.body
               ? [
+                  ...reportAction,
                   { name: "transcript", label: expandedVoiceIds[item.id] ? "收起文字" : "转文字" },
                   { name: "copy", label: "复制文字" },
                   ...(canQuoteToInput ? [{ name: "quote-reply", label: "引用到输入框" }] : []),
                   ...(onSaveQuote && quotePayload ? [{ name: "save-quote", label: "保存到小家相册" }] : []),
                 ]
-              : undefined;
+              : reportAction;
 
             return (
               <View nativeID={messageAnchorId(item.id)} style={highlightedMessage === item.id ? styles.highlightedMessage : undefined}>
               {labels}
-              <View style={[styles.msgRow, isMine && styles.msgRowMine]}>
+              <View style={selected ? styles.highlightedMessage : undefined}>
+              <View pointerEvents={selectingReport ? "none" : "auto"} accessibilityElementsHidden={selectingReport}
+                importantForAccessibility={selectingReport ? "no-hide-descendants" : "auto"}
+                style={[styles.msgRow, isMine && styles.msgRowMine, selectingReport && (isMine ? styles.reportInsetMine : styles.reportInset)]}>
                 <ChatAvatar name={senderName} owner={isMine} avatar={isMine ? ownerAvatar : sender?.avatar} size={32}
                   onPress={() => onOpenProfile(item.companionId, chat?.direct ? chat.id : undefined)} />
                 <View style={[styles.bubbleWrap, isMine && styles.bubbleWrapMine]}>
@@ -1128,24 +1193,33 @@ export function ChatScreen({
                       </View>
                     ) : (
                       <>
-                        {item.images?.map(image => <ChatHistoryImage key={image.path} image={image} storage={client.imageStorage} />)}
+                        {item.images?.map(image => (
+                          <Pressable key={image.path} onLongPress={canReport ? () => setReportMenuId(item.id) : undefined}
+                            accessibilityActions={reportAction} onAccessibilityAction={event => {
+                              if (event.nativeEvent.actionName === "report") beginReport(item.id);
+                            }}>
+                            <ChatHistoryImage image={image} storage={client.imageStorage} />
+                          </Pressable>
+                        ))}
                         {audioLength > 0 ? (
                           <View style={{ gap: 6 }}>
                             <Pressable
                               accessibilityRole="button"
                               accessibilityLabel={voiceLabel}
-                              disabled={voiceBusy || (!item.body && (!client.messageAudio || voiceStatus === "expired"))}
+                              disabled={voiceBusy || (!canReport && !item.body && (!client.messageAudio || voiceStatus === "expired"))}
                               onPress={() => {
                                 if (client.messageAudio && chat && voiceStatus !== "expired") {
                                   void toggle(item.id, () => client.messageAudio!(chat.id, item.id));
                                 }
                               }}
-                              onLongPress={item.body ? () => {
+                              onLongPress={item.body || canReport ? () => {
                                 setQuoteResult("");
                                 setVoiceMenuMsg(item);
+                                setReportMenuId(canReport ? item.id : undefined);
                               } : undefined}
                               accessibilityActions={voiceA11yActions}
                               onAccessibilityAction={event => {
+                                if (canReport && event.nativeEvent.actionName === "report") { beginReport(item.id); return; }
                                 if (!item.body) return;
                                 switch (event.nativeEvent.actionName) {
                                   case "transcript":
@@ -1184,10 +1258,11 @@ export function ChatScreen({
                           </View>
                         ) : (
                           item.images?.length && item.body === "[图片]" ? null : <Pressable
-                            disabled={!openQuote}
-                            onLongPress={openQuote}
+                            disabled={!openMessageMenu}
+                            onLongPress={openMessageMenu}
                             accessibilityActions={textA11yActions}
                             onAccessibilityAction={event => {
+                              if (canReport && event.nativeEvent.actionName === "report") { beginReport(item.id); return; }
                               if (!quotePayload) return;
                               switch (event.nativeEvent.actionName) {
                                 case "copy":
@@ -1212,6 +1287,8 @@ export function ChatScreen({
                   </View>
                   {reminderLabel && <Text style={styles.reminderLabel}>{reminderLabel}</Text>}
                 </View>
+              </View>
+              {selectionControl(item)}
               </View>
               </View>
             );
@@ -1247,12 +1324,13 @@ export function ChatScreen({
       )}
 
       <BottomSheet
-        visible={!!quote || !!voiceMenuMsg}
-        title={quote ? "聊天文字" : "语音消息"}
+        visible={!!quote || !!voiceMenuMsg || !!reportMenuId}
+        title={quote ? "聊天文字" : voiceMenuMsg ? "语音消息" : "消息操作"}
         onClose={() => {
           if (quoteSaving) return;
           setQuote(undefined);
           setVoiceMenuMsg(undefined);
+          setReportMenuId(undefined);
         }}
       >
         {quote && (
@@ -1264,6 +1342,7 @@ export function ChatScreen({
               onPress={() => {
                 const text = quote.text;
                 setQuote(undefined);
+                setReportMenuId(undefined);
                 void copyMessage(text);
               }}
             />
@@ -1297,6 +1376,7 @@ export function ChatScreen({
                   const id = voiceMenuMsg.id;
                   setExpandedVoiceIds(prev => ({ ...prev, [id]: !prev[id] }));
                   setVoiceMenuMsg(undefined);
+                  setReportMenuId(undefined);
                 }}
               />
             )}
@@ -1307,6 +1387,7 @@ export function ChatScreen({
                   if (!voiceMenuMsg.body) return;
                   const text = voiceMenuMsg.body;
                   setVoiceMenuMsg(undefined);
+                  setReportMenuId(undefined);
                   void copyMessage(text);
                 }}
               />
@@ -1342,9 +1423,10 @@ export function ChatScreen({
             )}
           </View>
         )}
+        {reportMenuId && <CommunityButton label="举报" disabled={quoteSaving} onPress={() => beginReport(reportMenuId)} />}
       </BottomSheet>
 
-      {isGroup && !groupReadOnly && !imageRetry && (mentionOpen || mentions.length > 0) && (
+      {!selectingReport && isGroup && !groupReadOnly && !imageRetry && (mentionOpen || mentions.length > 0) && (
         <View style={styles.mentionsBar}>
           {chat.members.map(member => (
             <CommunityButton
@@ -1359,8 +1441,26 @@ export function ChatScreen({
         </View>
       )}
 
-      {/* WeChat-style single-row bottom bar */}
-      {groupReadOnly ? (
+      {reportSelection && chat && client.reportChat && (
+        <>
+          <View style={styles.composerWrap}>
+            <Text style={styles.mutedText}>已选 {reportSelection.length}/{MAX_CHAT_REPORT_MESSAGES} 条。仅提交选中的消息。</Text>
+            <View style={styles.reportButtons}>
+              <CommunityButton label="取消" onPress={() => setReportSelection(undefined)} />
+              <CommunityButton label="下一步" primary disabled={!reportSelection.length} onPress={() => setReportFormOpen(true)} />
+            </View>
+          </View>
+          <ChatReportForm key={chat.id} visible={reportFormOpen} messageIds={reportSelection}
+            send={(input, key) => client.reportChat!(chat.id, input, key)} onClose={() => setReportFormOpen(false)}
+            onSubmitted={() => {
+              setReportFormOpen(false);
+              setReportSelection(undefined);
+              setReportNotice("已提交，处理结果会在意见反馈里告诉你");
+            }} />
+        </>
+      )}
+
+      {!selectingReport && (groupReadOnly ? (
         <View>
           <Text style={styles.quoteResult}>{featureLoadNotice ?? "群聊暂未开放发言，可以查看记录或删除会话。"}</Text>
           {retryFeatures && <CommunityButton label="重试读取功能状态" onPress={retryFeatures} />}
@@ -1545,7 +1645,7 @@ export function ChatScreen({
           </Text>}
 
         </View>
-      )}
+      ))}
     </KeyboardAvoidingView>
   );
 }
@@ -1645,6 +1745,11 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   actionEvent: { textAlign: "center", color: ui.muted, fontSize: 12, paddingVertical: 7 },
   msgRow: { flexDirection: "row", alignItems: "flex-end", gap: 8, marginBottom: 4 },
   msgRowMine: { flexDirection: "row-reverse" },
+  reportInset: { paddingLeft: 30 },
+  reportInsetMine: { paddingRight: 30 },
+  reportSelect: { alignItems: "flex-start", justifyContent: "center", zIndex: 1 },
+  reportSelectMine: { alignItems: "flex-end" },
+  reportButtons: { flexDirection: "row", gap: 8, justifyContent: "space-between" },
   bubbleWrap: { maxWidth: "74%" },
   bubbleWrapMine: { alignItems: "flex-end" },
   senderLabel: { fontSize: 11, color: ui.muted, marginBottom: 3, marginLeft: 4 },
