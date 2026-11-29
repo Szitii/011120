@@ -10,6 +10,7 @@ import { PROMPT_BLOCKS, PROMPT_TEXT_MAX, promptTextRefusal, usablePromptTexts, t
 import { flyMonthCents, machineCents, volumeCents, type Hosts } from "./fly.ts";
 import type { Balance } from "../chat/model-keys.ts";
 import type { VendorStatus } from "./vendors.ts";
+import { VERSION } from "../version.ts";
 
 // ---------- what the console functions return (schema companion_admin) ----------
 
@@ -175,6 +176,7 @@ a{color:var(--blue);text-decoration:none}a:hover{text-decoration:underline}
 .shell{display:flex;min-height:100vh}
 aside{width:232px;flex:none;position:sticky;top:0;height:100vh;overflow-y:auto;padding:20px 12px;background:var(--side);
 -webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px);border-right:1px solid var(--line)}
+aside .ver{margin:16px 10px 0;font-size:12px;color:var(--sub)}
 aside .brand{display:block;font-size:17px;font-weight:600;color:var(--text);padding:4px 10px 14px;text-decoration:none}
 nav p{margin:14px 10px 4px;font-size:12px;font-weight:600;color:var(--faint)}
 nav a{display:flex;align-items:center;gap:10px;color:var(--text);font-size:14px;padding:6px 10px;border-radius:8px;margin:1px 0}
@@ -187,7 +189,7 @@ nav a.on .badge{background:#fff;color:var(--blue)}form.read{margin:0;flex-wrap:n
 main{flex:1;min-width:0;max-width:1240px;margin:0 auto;padding:26px 32px 64px}
 @media (max-width:860px){.shell{display:block}
 aside{position:sticky;z-index:5;width:auto;height:auto;padding:8px 12px;border-right:0;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:8px}
-aside .brand{padding:4px 6px;font-size:15px;white-space:nowrap}nav{display:flex;gap:2px;overflow-x:auto;scrollbar-width:none}nav p{display:none}
+aside .brand{padding:4px 6px;font-size:15px;white-space:nowrap}nav{display:flex;gap:2px;overflow-x:auto;scrollbar-width:none}nav p{display:none}aside .ver{display:none}
 nav a{white-space:nowrap;padding:6px 10px}nav a svg{display:none}main{padding:20px 16px 60px}}
 .head{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:12px 16px;margin:0 0 16px}
 h1{font-size:24px;line-height:1.2;font-weight:700;letter-spacing:-.02em;margin:0}
@@ -316,7 +318,7 @@ function page(title: string, at: string, body: Safe, done = false, tools: Safe |
 <title>${title} · 管理后台</title><style>${new Safe(STYLE)}</style></head><body><div class="shell">
 <aside><a class="brand" href="/reports">管理后台</a><nav>${NAV.map(([group, items]) => html`${group === "处理" ? "" : new Safe("<!--boss-->")}<p>${group}</p>${items.map(([path, label, color, icon]) =>
     html`<a href="${path}" class="${at === path ? "on" : ""}"${at === path ? html` aria-current="page"` : ""}><svg viewBox="0 0 24 24" style="background:${color}" aria-hidden="true"><path d="${icon}"/></svg>${label}${
-    new Safe(PENDING[path] ?? "")}</a>`)}${group === "处理" ? "" : new Safe("<!--/boss-->")}`)}</nav></aside>
+    new Safe(PENDING[path] ?? "")}</a>`)}${group === "处理" ? "" : new Safe("<!--/boss-->")}`)}</nav><p class="ver">版本 ${VERSION}</p></aside>
 <main>${done ? html`<p class="ok toast" role="status">操作已完成,已记入日志。</p>` : ""}<div class="head"><h1>${title}</h1>${tools}</div>${body}</main></div></body></html>`.text;
 }
 

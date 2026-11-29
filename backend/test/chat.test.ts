@@ -12,6 +12,7 @@ import { MvpApiBoundary } from "../src/http/mvp-api.ts";
 import { PostgresPersistenceError, type SqlExecutor } from "../src/persistence/postgres/types.ts";
 import type { Connections } from "../src/connections/model.ts";
 import type { Tools } from "../src/tools/box.ts";
+import { minAppVersion, VERSION } from "../src/version.ts";
 
 const ownerId = "00000000-0000-0000-0000-0000000001a1";
 const chatId = "00000000-0000-0000-0000-00000000c001";
@@ -225,12 +226,19 @@ it("routes read state, badges and the anniversary", async () => {
   assert.equal(calls.length, 0);
 });
 
+it("reads the one product version and an optional oldest App version", () => {
+  assert.match(VERSION, /^\d+\.\d+\.\d+$/);
+  assert.equal(minAppVersion({}), undefined);
+  assert.equal(minAppVersion({ MIN_APP_VERSION: " 0.3.1 " }), "0.3.1");
+  assert.equal(minAppVersion({ MIN_APP_VERSION: "latest" }), undefined, "anything but x.y.z is ignored");
+});
+
 it("tells the app which features it may offer", async () => {
   const { port, calls } = fakePort();
   const off = await handleChatRequest(request("features"), session(port), "trace", replies);
-  assert.deepEqual(off?.body, { groupChatCreate: false, groupChatSend: true, voiceInput: false, companionTools: false, connections: false });
+  assert.deepEqual(off?.body, { groupChatCreate: false, groupChatSend: true, voiceInput: false, companionTools: false, connections: false, version: VERSION });
   const on = await handleChatRequest(request("features"), session(port), "trace", replies, undefined, {} as Connections);
-  assert.deepEqual(on?.body, { groupChatCreate: false, groupChatSend: true, voiceInput: false, companionTools: false, connections: true });
+  assert.deepEqual(on?.body, { groupChatCreate: false, groupChatSend: true, voiceInput: false, companionTools: false, connections: true, version: VERSION });
   assert.equal(await refusal(port, request("features", "POST")), "NOT_FOUND");
   assert.deepEqual(calls, [["features"], ["features"]]);
   // Tools: the operators' switch, and a server that can keep an Owner's token for a tool server. Either one missing: off.
