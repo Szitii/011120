@@ -7,6 +7,7 @@ import type { ChatCatalog } from "../chat/models.ts";
 import { ChatReplies, devChatModel } from "../chat/replies.ts";
 import { devSpeaker, devTranscriber, VoiceCatalog, Voices } from "../chat/voices.ts";
 import { MvpApiBoundary } from "./mvp-api.ts";
+import { VERSION } from "../version.ts";
 import type { MvpHttpRequest, OwnerSessionResolver } from "./types.ts";
 
 // The largest body any route takes is a voice message (a minute of audio, base64 in JSON); every route caps its own fields.
@@ -102,7 +103,7 @@ export const createMobileHttpServer = (
       return;
     }
     if (request.url === "/healthz") {
-      writeJson(response, 200, { ok: true, mode });
+      writeJson(response, 200, { ok: true, mode, version: VERSION });
       return;
     }
     try {

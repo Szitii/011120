@@ -12,6 +12,8 @@ fly deploy --ha=false
 
 镜像在 Fly 的服务器上构建，本机不需要 Docker。看日志：`fly logs -a companion-social-api`。
 
+**版本号**：只有根目录 `package.json` 的 `version` 一处（`0.批次.修补`）。每次部署前在要部署的 PR 里改大一号：一批新功能加中间那位（`0.3.0`），只修问题加最后一位（`0.2.1`）。改法：`npm version 0.3.0 --no-git-tag-version`（会一起改 `package-lock.json`）。线上的版本号在 `/healthz`、`GET /v0/features` 的 `version` 和管理后台左下角。部署脚本成功后给这次的提交打标签 `v0.3.0` 并推到 GitHub；同一个版本号已经打在别的提交上时脚本会停下，提醒先改版本号。更新了什么：看两个标签之间的 PR 标题（GitHub 上 `compare/v0.2.0...v0.3.0`），不另写更新日志。环境变量 `MIN_APP_VERSION`（可选，比如 `0.3.0`）会出现在 `GET /v0/features` 里，App 比它旧时可以提示更新，服务器不拒绝旧 App。
+
 **家机为什么只回了文字**：每轮回复在日志里留一行 `{"event":"chat_reply",...}`（只有编号、渠道、耗时和结果，没有正文）。用 `fly logs -a companion-social-api | grep chat_reply` 找到那一轮的 `replyId`，看 `voice`：每条消息一个结果。`SPOKEN` 已合成；`NO_VOICE` 主人没选音色；`VOICE_UNAVAILABLE` 选的音色这台服务器合成不了（音色表里没有，或没有语音密钥）；`NO_MARK` 模型自己选了打字；`MERGED` 超过三行被并成一条；`REDACTED` 安全扫描改过；`TOO_LONG` 超过 120 字；`OVER_LIMIT` 今天的语音条数用完；`LIMIT_UNKNOWN` 没查到剩余条数；`SPEECH_TIMEOUT`、`SPEECH_FAILED_…` 是语音供应商超时或失败（后面是它的状态码）。`stored` 为 false 而 `voice` 里有 `SPOKEN`：合成了但回复没存下来。`channel` 是 PLATFORM、BYOK 或 EXTERNAL。
 
 **家机为什么自己发了消息**：同一行 `chat_reply` 里的 `replyTo` 是这一轮在回应谁。`OWNER`、`COMPANION` 是平常的回复；`SELF` 是主人打开了"主动找你"、家机自己找主人；`REMINDER` 是到点提醒。`SELF` 的 `outcome` 是 `PASSED` 表示家机决定不说（或者出了错，主动发的消息出错时不显示任何东西）。两件事各有一个定时检查，互不耽误：提醒每 1 分钟查一次（环境变量 `REMINDER_SCHEDULER_MINUTES`），主动找主人每 5 分钟查一次（`REACH_SCHEDULER_MINUTES`）。**要停用请关管理台里的功能开关"家机主动找主人"**，不要把这两个变量设成 0：设成 0 只是不再检查，家机在聊天里照样会答应主人设提醒，却没有人去发。

@@ -266,6 +266,10 @@ export interface PlatformFeatures {
   push?: boolean;
   /** 家机的心情 (section 46). Off: Companions have no mood and GET .../mood says null. */
   companionMood?: boolean;
+  /** The server's product version, like "0.2.0" (the same as /healthz). Show it in settings next to the App version. */
+  version?: string;
+  /** Sent only when the operators set one: an App older than this should ask the Owner to update. Nothing is refused. */
+  minAppVersion?: string;
 }
 
 /** GET /v0/badges: every unread count for the tab badges. */

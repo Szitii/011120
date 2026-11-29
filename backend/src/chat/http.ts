@@ -85,6 +85,7 @@ import { checkRules } from "./reply-rules.ts";
 import { AGENT_SCOPES, type AgentScope, type ChatPort } from "./port.ts";
 import type { ChatReplies } from "./replies.ts";
 import { RECORDING_TYPES, type Heard, type RecordingType, type Voices } from "./voices.ts";
+import { minAppVersion, VERSION } from "../version.ts";
 
 /** A voice message: at most a minute, sent as base64 in JSON. */
 const MAX_RECORDING_BYTES = 700 * 1024;
@@ -458,9 +459,10 @@ export async function handleChatRequest(
     if (method !== "GET") return notFound();
     const switches = await port.features() as Omit<PlatformFeatures, "connections">;
     // Tools: the operators' switch, on a server that can seal an Owner's token for a tool server.
+    const oldest = minAppVersion();
     return response(200, { ...switches, voiceInput: switches.voiceInput === true && replies.voices?.listening === true,
       companionTools: switches.companionTools === true && tools !== undefined,
-      connections: connections !== undefined } satisfies PlatformFeatures);
+      connections: connections !== undefined, version: VERSION, ...(oldest === undefined ? {} : { minAppVersion: oldest }) } satisfies PlatformFeatures);
   }
   if (voicesRoute) {
     if (method !== "GET") return notFound();

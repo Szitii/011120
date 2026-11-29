@@ -488,6 +488,8 @@ paths:
                   companionTools: {type: boolean, description: Companions may use the tools their Owners connected.}
                   push: {type: boolean, description: 'System notifications. Off: nothing is sent, so the app need not ask for permission or register the phone.'}
                   companionMood: {type: boolean, description: 'Companions have a mood (家机的心情). Off: GET .../mood says null.'}
+                  version: {type: string, description: 'The server product version, like 0.2.0 (the same as /healthz).'}
+                  minAppVersion: {type: string, description: 'Only when the operators set one: an older App should ask the Owner to update. Nothing is refused.'}
         '401': *problem
         '403': *problem
   /companions/{companionId}/mood:
