@@ -53,6 +53,8 @@ function fakePort(turns: ChatClaim[] = [], replying = false) {
     feedback: async () => { calls.push(["feedback"]); return { items: [] }; },
     sendFeedback: async (...args) => { calls.push(["sendFeedback", ...args]); return { id: "f1" }; },
     reportChat: async (...args) => { calls.push(["reportChat", ...args]); return { id: "r1", status: "SUBMITTED" }; },
+    savePushDevice: async (...args) => { calls.push(["savePushDevice", ...args]); return {}; },
+    removePushDevice: async (...args) => { calls.push(["removePushDevice", ...args]); return { removed: true }; },
     addFeedback: async (...args) => { calls.push(["addFeedback", ...args]); return { id: args[0] }; },
     readFeedback: async (...args) => { calls.push(["readFeedback", ...args]); return { id: args[0] }; },
     badges: async () => { calls.push(["badges"]); return {}; },
@@ -256,6 +258,40 @@ it("routes a chat report: the picked messages, a reason and optional words, with
   limited.port.reportChat = async () => { throw new PostgresPersistenceError("INVALID_STATE", "too many chat reports today", "55000"); };
   const refused = await handleChatRequest(request(`chats/${chat}/reports`, "POST", { messageIds: [m(1)], reason: "SPAM" }), session(limited.port), "trace", replies);
   assert.deepEqual([refused?.status, refused?.body], [429, { code: "REPORT_LIMIT" }]);
+});
+
+it("routes a phone's registration for notifications: 204 with nothing, or 400 saying which part is wrong", async () => {
+  const { port, calls } = fakePort();
+  const phone = "A1B2C3D4-0000-4000-8000-00000000abcd", token = "ExponentPushToken[abc-DEF_123]";
+  const answer = async (req: MvpHttpRequest) => {
+    const response = await handleChatRequest(req, session(port), "trace", replies);
+    return [response?.status, response?.body];
+  };
+  assert.deepEqual(await answer(request(`push-devices/${phone}`, "PUT", { platform: "ios", token })), [204, undefined]);
+  assert.deepEqual(await answer(request(`push-devices/${phone}`, "PUT",
+    { platform: "android", token: "ExpoPushToken[x]", preferences: { messages: false, companionActivity: true } })), [204, undefined]);
+  assert.deepEqual(await answer(request(`push-devices/${phone}`, "DELETE")), [204, undefined]);
+  assert.deepEqual(calls, [
+    ["savePushDevice", phone, "ios", token, { messages: null, communityInteractions: null, companionActivity: null }],
+    ["savePushDevice", phone, "android", "ExpoPushToken[x]", { messages: false, communityInteractions: null, companionActivity: true }],
+    ["removePushDevice", phone]]);
+  calls.length = 0;
+  for (const bad of [{ token }, { platform: "web", token }, { platform: "ios", token, extra: 1 }, { platform: "ios", token, preferences: null },
+    { platform: "ios", token, preferences: [] }, { platform: "ios", token, preferences: { messages: "yes" } },
+    { platform: "ios", token, preferences: { sounds: true } }, "ios", undefined]) {
+    assert.deepEqual(await answer(request(`push-devices/${phone}`, "PUT", bad)), [400, { code: "INVALID_PUSH_DEVICE" }], JSON.stringify(bad));
+  }
+  for (const bad of [undefined, 7, "", "abc", "ExponentPushToken[]", "ExponentPushToken[a b]", `ExponentPushToken[${"x".repeat(201)}]`, ` ${token}`]) {
+    assert.deepEqual(await answer(request(`push-devices/${phone}`, "PUT", { platform: "ios", token: bad })), [400, { code: "INVALID_PUSH_TOKEN" }], String(bad));
+  }
+  for (const badPhone of ["short", "has.dot.in.it", "x".repeat(65)]) {
+    assert.deepEqual(await answer(request(`push-devices/${badPhone}`, "PUT", { platform: "ios", token })), [400, { code: "INVALID_PUSH_DEVICE" }]);
+    assert.deepEqual(await answer(request(`push-devices/${badPhone}`, "DELETE")), [400, { code: "INVALID_PUSH_DEVICE" }]);
+  }
+  assert.deepEqual(calls, [], "nothing wrong reaches the database");
+  assert.equal(await refusal(port, request(`push-devices/${phone}`)), "NOT_FOUND", "there is nothing to read back");
+  assert.equal(await handleChatRequest(request("push-devices"), session(port), "trace", replies), undefined);
+  assert.equal(await handleChatRequest(request(`push-devices/${phone}/more`), session(port), "trace", replies), undefined);
 });
 
 it("routes feedback: a thread, follow-ups and reading the answers", async () => {
@@ -971,6 +1007,10 @@ it("maps database payloads and errors in the Postgres adapter", async () => {
   assert.deepEqual(seen.at(-1), ["select public.owner_set_avatar($1) as payload", ["preset:a"]]);
   await adapter.saveAvatar(companion, null);
   assert.deepEqual(seen.at(-1)![1], [companion, null]);
+  await adapter.savePushDevice("phone-0001", "ios", "ExponentPushToken[a]", { messages: false, communityInteractions: null, companionActivity: true });
+  assert.deepEqual(seen.at(-1), ["select public.push_device_save($1,$2,$3,$4,$5,$6) as payload", ["phone-0001", "ios", "ExponentPushToken[a]", false, null, true]]);
+  await adapter.removePushDevice("phone-0001");
+  assert.deepEqual(seen.at(-1), ["select public.push_device_remove($1) as payload", ["phone-0001"]]);
   await adapter.settings(companion);
   await adapter.saveSettings(companion, { groupActivity: "ACTIVE", companionInteraction: "LIVELY", model: "m", revision: 1 });
   assert.deepEqual(seen.at(-1)![1], [companion, "ACTIVE", "LIVELY", "m", null, 1, null, null, null, null]);

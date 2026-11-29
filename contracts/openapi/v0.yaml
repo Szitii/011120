@@ -126,6 +126,8 @@ paths:
     $ref: ./chat.yaml#/paths/~1account
   /account/standing:
     $ref: ./chat.yaml#/paths/~1account~1standing
+  /push-devices/{installationId}:
+    $ref: ./chat.yaml#/paths/~1push-devices~1{installationId}
   /persona-templates:
     $ref: ./chat.yaml#/paths/~1persona-templates
   /companions/{companionId}/skills:
