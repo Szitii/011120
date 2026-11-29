@@ -66,6 +66,7 @@ export const FEATURES: Readonly<Record<string, string>> = {
   COMPANION_TOOLS: "家机使用工具（主人给家机接了工具服务器、填了自己的令牌后，家机回复主人时可以查菜单、算价格；下单这类操作要主人点确认才执行。一条用了工具的回复最多是平时 5 倍的模型花费，先开一小段时间看）",
   COMPANION_MOOD: "家机的心情：家机会有持续一阵、慢慢变淡的心情（开心、委屈、主人很久没来会有点难过……），影响它说话、语音的语气和日记（“家机说明”里可以改“心情什么时候变”；先自己试一段时间再告诉前端）",
   PUSH: "系统推送：家机发来消息、提醒到点时，给主人登记过的手机发系统通知（等 App 有了正式安装包、接好推送服务再开；关着时不排队也不发送）",
+  COVENANT_REQUIRED: "社区约定必须同意：没同意最新一版约定的人不能发帖、评论、点赞、关注（看、删自己的、屏蔽、举报不受影响）。等新版 App 有了约定页、大家都装上以后再开",
   COMPANION_REACH: "家机主动找主人：主人打开了“主动找你”的家机会自己发消息，主人让它到点提醒的会按时提醒（关掉后两样都停，已设的提醒留着）",
 };
 export interface Spend {
@@ -301,7 +302,8 @@ const NAV: readonly (readonly [string, readonly (readonly [string, string, strin
     ["/system", "系统", "#8e8e93", "M4 4h16v7H4zM4 13h16v7H4zM8 7.5h.01M8 16.5h.01"]]],
   ["设置", [["/models", "模型与额度", "#5e5ce6", "M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4"],
     ["/prompts", "提示词", "#ff9500", "M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 17h6"],
-    ["/kit", "模板与技能", "#af52de", "M4 5h7v7H4zM13 5h7v7h-7zM4 14h7v5H4zM13 14h7v5h-7z"]]],
+    ["/kit", "模板与技能", "#af52de", "M4 5h7v7H4zM13 5h7v7h-7zM4 14h7v5H4zM13 14h7v5h-7z"],
+    ["/covenant", "社区约定", "#34c759", "M6 3h12v18H6zM9 8h6M9 12h6M9 16h3"]]],
   ["记录", [["/log", "操作日志", "#636366", "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2"]]],
 ];
 
@@ -551,6 +553,28 @@ ${supervisor && a.live ? edit("撤回", act(`/announcements/${a.id}/withdraw`, "
 ${supervisor ? "" : html`<p class="muted">公告只有主管能发布和撤回。</p>`}`, done);
 }
 
+// ---------- 社区约定 ----------
+
+/** companion_admin.covenant (migration 0101): every version, newest first, and how many Owners agreed. */
+export interface Covenant {
+  owners: number;
+  versions: readonly { version: number; body: string; createdAt: string; operator: string; accepted: number }[];
+}
+
+/** The rules in force, how many agreed, and a form to publish the next version (主管 only). */
+export function covenantPage(zone: string, c: Covenant, done: boolean): string {
+  const [now, ...old] = c.versions;
+  return page("社区约定", "/covenant", html`
+${now === undefined ? "" : panel(html`现在的约定:第 ${now.version} 版`, html`<p class="muted">${time(zone, now.createdAt)} 由 ${now.operator} 发布 · ${now.accepted} 人同意了这一版(正常状态的用户共 ${c.owners} 人)</p>
+<form class="reply" method="post" action="/covenant">${hidden("back", "/covenant")}
+<textarea name="body" required maxlength="20000" rows="18" aria-label="约定全文">${now.body}</textarea>
+<div class="row"><input name="reason" required maxlength="500" placeholder="改了什么、为什么(必填,会记入日志)">
+<label><input type="checkbox" name="confirm" value="yes" required> 确认发布新版</label><button>发布为第 ${now.version + 1} 版</button></div></form>
+<p class="muted">改好全文后发布。发布后所有用户下次进社区都要重新点同意;旧版本和每个人同意的记录都留着,不能删改。</p>`)}
+${old.length === 0 ? "" : panel("以前的版本", html`${old.map(v => html`<details class="fb"><summary><b>第 ${v.version} 版</b><span class="peek">${v.body}</span>
+<span class="muted">${time(zone, v.createdAt)} · ${v.operator} · ${v.accepted} 人同意</span></summary><pre>${v.body}</pre></details>`)}`)}`, done);
+}
+
 export function ownersPage(zone: string, list: OwnerList, search: string): string {
   return page("用户与聊天", "/owners", html`<form method="get" action="/owners" class="act">
 <input name="q" type="search" value="${search}" placeholder="搜索邮箱、名字,或完整的主人编号"><button>搜索</button></form>
@@ -617,8 +641,8 @@ export interface ChatAccess {
 }
 /** The pages and forms only a 主管 may use; a 客服 is answered 403 (the database refuses them too). */
 export function supervisorOnly(method: string, path: string): boolean {
-  if (method === "GET") return /^\/(models|costs|stats|system|prompts|kit|log)(\/|$)/.test(path);
-  return path !== "/models/credit" && /^\/(models|costs|prompts|kit|announcements|access\/limits|access\/[^/]+\/(approve|reject))(\/|$)/.test(path);
+  if (method === "GET") return /^\/(models|costs|stats|system|prompts|kit|covenant|log)(\/|$)/.test(path);
+  return path !== "/models/credit" && /^\/(models|costs|prompts|kit|covenant|announcements|access\/limits|access\/[^/]+\/(approve|reject))(\/|$)/.test(path);
 }
 /** For a 客服: the sidebar without what only a 主管 may open. */
 export const forRole = (page: string, supervisor: boolean) => supervisor ? page : page.replace(/<!--boss-->[^]*?<!--\/boss-->/g, "");

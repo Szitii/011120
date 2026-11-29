@@ -266,6 +266,8 @@ export interface PlatformFeatures {
   push?: boolean;
   /** 家机的心情 (section 46). Off: Companions have no mood and GET .../mood says null. */
   companionMood?: boolean;
+  /** 社区约定 required (section 49): posting, commenting, liking, following answer 403 COVENANT_REQUIRED until the version in force is agreed to. */
+  covenantRequired?: boolean;
   /** The server's product version, like "0.2.0" (the same as /healthz). Show it in settings next to the App version. */
   version?: string;
   /** Sent only when the operators set one: an App older than this should ask the Owner to update. Nothing is refused. */
@@ -326,6 +328,23 @@ export interface SupportPage {
   /** Pass as ?cursor= for older messages; null on the last page. */
   nextCursor: string | null;
 }
+/**
+ * 社区约定: GET /v0/covenant. Show `body` (plain text, blank lines between paragraphs) before the
+ * community while acceptedVersion is null or smaller than version; then PUT /v0/covenant/accept { version }.
+ */
+export interface Covenant {
+  version: number;
+  body: string;
+  publishedAt: string;
+  /** The newest version this Owner agreed to; null if never. */
+  acceptedVersion: number | null;
+  acceptedAt: string | null;
+}
+/** PUT /v0/covenant/accept. Only the version in force: an older one is 409 INVALID_STATE (read it again). */
+export interface CovenantAccept {
+  version: number;
+}
+
 /** POST /v0/support/messages: the same shape as FeedbackInput. */
 export type SupportInput = FeedbackInput;
 

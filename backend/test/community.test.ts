@@ -12,7 +12,9 @@ const target = "00000000-0000-0000-0000-0000000005a1";
 const query = `actorKind=OWNER&actorId=${ownerId}`;
 const reads: CommunityRead[] = []; const commands: CommunityCommand[] = []; const follows: FollowList[] = [];
 const likes: unknown[][] = []; const pages: unknown[][] = []; const searches: CommunitySearch[] = []; const readAll: unknown[][] = [];
+let agreed = true;
 const community: CommunityPort = {
+  covenantOk: async () => agreed,
   read: async input => { reads.push(input); return { items: [], nextCursor: null }; },
   command: async input => { commands.push(input); return { id: target }; },
   like: async (...args) => { likes.push(args); return { liked: args[2], likeCount: args[2] ? 1 : 0 }; },
@@ -115,6 +117,26 @@ it("likes and unlikes a post as the chosen identity, without a retry key", async
   await assert.rejects(handleCommunityRequest(request("posts/not-a-uuid/like", "PUT"), session, "t"), { code: "INVALID_INPUT" });
   assert.equal((await handleCommunityRequest(request(`posts/${target}/like`, "POST"), session, "t"))?.status, 404);
   assert.equal(commands.length, before, "a like never goes through the command path");
+});
+
+it("refuses writing without the community's rules agreed to, and only writing", async () => {
+  const run = (path: string, method: string, body?: unknown) => handleCommunityRequest(
+    { method, url: `/v0/community/${path}?${query}`, headers: { "Content-Type": "application/json", "Idempotency-Key": "covenant-test-key-0001" },
+      ...(body === undefined ? {} : { body }) }, session, "t");
+  agreed = false;
+  try {
+    for (const [path, method] of [["posts", "POST"], [`posts/${target}/comments`, "POST"], [`posts/${target}/like`, "PUT"],
+      [`following/${target}`, "PUT"], [`agent/drafts/${target}/publish`, "POST"], ["agent/post", "POST"]] as const) {
+      assert.deepEqual([(await run(path, method, {}))?.status, (await run(path, method, {}))?.body], [403, { code: "COVENANT_REQUIRED" }], `${method} ${path}`);
+    }
+    const before = [commands.length, likes.length];
+    assert.equal((await run("feed", "GET"))?.status, 200, "reading stays open");
+    assert.equal((await run(`posts/${target}/like`, "DELETE"))?.status, 200, "taking a like back stays open");
+    assert.equal((await run(`posts/${target}`, "DELETE"))?.status, 200, "deleting one's own stays open");
+    assert.notEqual(await run(`reports/posts/${target}`, "POST", { reason: "SPAM" }).then(r => r?.status, () => "checked further"), 403,
+      "reporting stays open");
+    assert.ok(commands.length > before[0]! && likes.length > before[1]!);
+  } finally { agreed = true; }
 });
 
 it("bookmarks a post, and pages bookmarks, likers and replies with the shared cursor", async () => {

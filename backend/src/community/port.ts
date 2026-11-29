@@ -58,6 +58,8 @@ export interface CommunityPort {
   like(actor: ActorContext, postId: string, liked: boolean): Promise<unknown>;
   /** Who likes a post, newest like first; a page of identities with likedAt. */
   likers(actor: ActorContext, postId: string, beforeAt: string | null, beforeId: string | null): Promise<unknown>;
+  /** The signed-in Owner may write: the covenant switch is off, or they agreed to the version in force. */
+  covenantOk(): Promise<boolean>;
   /** Bookmark a post or take the bookmark back; { bookmarked }. */
   bookmark(actor: ActorContext, postId: string, on: boolean): Promise<unknown>;
   /** The identity's bookmarked posts, newest bookmark first; each post has bookmarkedAt. */

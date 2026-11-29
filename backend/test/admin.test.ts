@@ -69,6 +69,8 @@ const fixtures = {
   announcements: { items: [
     { id: id(97), body: NASTY, operator: "admin_alice", createdAt: AT, endsAt: null, withdrawnAt: null, withdrawnBy: null, live: true },
     { id: id(98), body: "旧公告", operator: "admin_alice", createdAt: AT, endsAt: null, withdrawnAt: AT, withdrawnBy: "admin_bob", live: false }] },
+  covenant: { owners: 30, versions: [{ version: 2, body: NASTY, createdAt: AT, operator: "admin_alice", accepted: 3 },
+    { version: 1, body: "旧约定", createdAt: AT, operator: "system", accepted: 20 }] },
   log: { items: [{ id: 9, operator: "admin_alice", action: "REMOVE_POST", targetType: "POST", targetId: POST, ownerId: OWNER, reason: NASTY, detail: { body: NASTY }, createdAt: AT },
     { id: 8, operator: "admin_bob", action: "MODEL_SWITCH", targetType: "ALL", targetId: "*", ownerId: null, reason: "outage", detail: {}, createdAt: AT }], next: 8 } satisfies LogPage as LogPage,
 };
@@ -266,6 +268,28 @@ it("writes to one Owner first, and opens the conversation it went to", async () 
     assert.equal((await send(`/owners/${OWNER}/message`, { form: { back: `/owners/${OWNER}`, reason: "x", confirm: "yes", body } })).status, 409);
   }
   assert.deepEqual(calls, []);
+});
+
+it("shows the community's rules with who agreed; only a 主管 opens or publishes them", async () => {
+  const { send, calls } = await start();
+  const shown = await send("/covenant");
+  assert.equal(shown.status, 200);
+  assert.ok(!shown.body.includes("<script>alert"), "operator text never becomes markup");
+  assert.match(shown.body, /第 2 版/);
+  assert.match(shown.body, /3 人同意了这一版\(正常状态的用户共 30 人\)/);
+  assert.match(shown.body, /发布为第 3 版/);
+  assert.match(shown.body, /旧约定/);
+  calls.length = 0;
+  const form = { back: "/covenant", reason: "加一条", confirm: "yes" };
+  assert.equal((await send("/covenant", { form: { ...form, body: " 第一条\r\n第二条 " } })).headers.location, "/covenant?ok=1");
+  assert.equal((await send("/covenant", { form: { ...form, body: "  " } })).status, 409);
+  assert.equal((await send("/covenant", { form: { ...form, body: "x".repeat(20001) } })).status, 409);
+  assert.deepEqual(calls, [["covenant_publish", "第一条\n第二条", "加一条"]]);
+  const amy = await start({ whoami: { login: "support_amy", supervisor: false, creditsToday: 0,
+    limits: { creditsPerAction: 500, creditsPerDay: 2000, chatAccessHours: 24, updatedAt: AT } } });
+  assert.equal((await amy.send("/covenant")).status, 403);
+  assert.equal((await amy.send("/covenant", { form: { ...form, body: "x" } })).status, 403);
+  assert.deepEqual(amy.calls.filter(c => c[0] !== "whoami"), []);
 });
 
 it("lists announcements; a 主管 publishes and withdraws, a 客服 only reads", async () => {

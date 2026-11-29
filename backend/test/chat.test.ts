@@ -61,6 +61,8 @@ function fakePort(turns: ChatClaim[] = [], replying = false) {
     support: async (...args) => { calls.push(["support", ...args]); return { items: [], unread: 0, nextCursor: null }; },
     sendSupport: async (...args) => { calls.push(["sendSupport", ...args]); return { id: "m1" }; },
     readSupport: async () => { calls.push(["readSupport"]); return { unread: 0 }; },
+    covenant: async () => { calls.push(["covenant"]); return { version: 2 }; },
+    acceptCovenant: async (...args) => { calls.push(["acceptCovenant", ...args]); return { version: 2, acceptedVersion: 2 }; },
     badges: async () => { calls.push(["badges"]); return {}; },
     anniversary: async (...args) => { calls.push(["anniversary", ...args]); return {}; },
     companionMood: async (...args) => { calls.push(["companionMood", ...args]); return { mood: null }; },
@@ -306,6 +308,19 @@ it("routes a phone's registration for notifications: 204 with nothing, or 400 sa
   assert.equal(await refusal(port, request(`push-devices/${phone}`)), "NOT_FOUND", "there is nothing to read back");
   assert.equal(await handleChatRequest(request("push-devices"), session(port), "trace", replies), undefined);
   assert.equal(await handleChatRequest(request(`push-devices/${phone}/more`), session(port), "trace", replies), undefined);
+});
+
+it("routes the community's rules: reading and agreeing to a version", async () => {
+  const { port, calls } = fakePort();
+  assert.equal(await status(port, request("covenant")), 200);
+  assert.equal(await status(port, request("covenant/accept", "PUT", { version: 2 })), 200);
+  for (const bad of [{}, { version: "2" }, { version: 0 }, { version: 1.5 }, { version: 2, extra: true }]) {
+    assert.equal(await refusal(port, request("covenant/accept", "PUT", bad)), "INVALID_INPUT", JSON.stringify(bad));
+  }
+  assert.equal(await refusal(port, request("covenant", "PUT", { version: 2 })), "NOT_FOUND");
+  assert.equal(await refusal(port, request("covenant/accept")), "NOT_FOUND");
+  assert.equal(await handleChatRequest(request("covenant/other"), session(port), "trace", replies), undefined);
+  assert.deepEqual(calls, [["covenant"], ["acceptCovenant", 2]]);
 });
 
 it("routes the conversation with the team: pages, sending and reading", async () => {

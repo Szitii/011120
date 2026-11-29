@@ -52,6 +52,10 @@ export class PostgresCommunityAdapter implements CommunityPort {
     return this.#query("select public.community_likers($1,$2,$3,$4,$5) as payload", [actor.kind, actor.id, postId, beforeAt, beforeId]);
   }
 
+  async covenantOk(): Promise<boolean> {
+    return (await this.#query("select jsonb_build_object('ok', public.covenant_ok()) as payload", []) as { ok?: unknown }).ok === true;
+  }
+
   bookmark(actor: ActorContext, postId: string, on: boolean): Promise<unknown> {
     return this.#query("select public.community_bookmark($1,$2,$3,$4) as payload", [actor.kind, actor.id, postId, on]);
   }
