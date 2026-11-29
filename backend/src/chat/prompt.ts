@@ -242,6 +242,47 @@ function timeMarks(sent: readonly (string | undefined)[], clock: Clock): (string
 /** A moment as a reminder mark writes it: "2026-11-27 08:00" on the clock of `zone`. */
 export const localStamp = (at: Date, zone?: string): string => clockOf(zone)(at).stamp;
 
+/** Whole days from date a to date b (YYYY-MM-DD). */
+const daysFrom = (a: string, b: string): number => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86_400_000);
+/** "今天是…" when today is a whole number of years after the date. */
+const yearsOn = (date: string, today: string): number => date.slice(5) === today.slice(5) ? Number(today.slice(0, 4)) - Number(date.slice(0, 4)) : 0;
+const dayTitle = (title: string): string => Array.from(oneLine(title).replace(/[「」【】]/g, "")).slice(0, 20).join("");
+
+/** The days they keep, with what today is to them; nothing when there are none. */
+function daysLines(turn: ChatClaim, clock: Clock, now: Date): string[] {
+  const days = turn.days;
+  if (!days || !turn.direct) return [];
+  const today = days.today ?? clock(now).stamp.slice(0, 10), lines: string[] = [];
+  if (days.together && days.together <= today) {
+    const n = daysFrom(days.together, today) + 1, years = yearsOn(days.together, today);
+    lines.push(`- 你们在一起的日子：${days.together}，今天是第 ${n} 天${years > 0 ? `，也是在一起 ${years} 周年` : n % 100 === 0 ? "，是个整百天" : ""}。`);
+  }
+  if (days.married && days.married <= today) {
+    const years = yearsOn(days.married, today);
+    lines.push(days.married === today ? "- 今天主人和你结婚了。" : `- 你们在 ${days.married} 结婚了${years > 0 ? `，今天是结婚 ${years} 周年` : ""}。`);
+  } else if (days.divorced) {
+    lines.push(`- 主人在 ${days.divorced} 和你离婚了。尊重主人的决定。`);
+  }
+  for (const own of days.own ?? []) {
+    const title = dayTitle(own.title);
+    if (title === "") continue;
+    const years = own.date < today ? yearsOn(own.date, today) : 0;
+    lines.push(`- 主人记下的日子「${title}」：${own.date}${own.date === today ? "，就是今天" : years > 0 ? `，今天是 ${years} 周年` : ""}。`);
+  }
+  return lines.length > 0 ? ["你们的日子：", ...lines] : [];
+}
+
+/** Only between the two of them: the phrase in a one-to-one chat. */
+function secretLines(turn: ChatClaim): string[] {
+  const phrase = Array.from(oneLine(turn.secret?.phrase ?? "").replace(/[「」]/g, "")).slice(0, 40).join("");
+  if (!turn.direct || phrase === "") return [];
+  const meaning = Array.from(oneLine(turn.secret?.meaning ?? "")).slice(0, 200).join("");
+  return [`你和主人有一个只有你们两个知道的暗号：「${phrase}」${meaning ? `，意思是：${meaning}` : ""}。主人说起它时自然地接上；不要在别的地方说出来，也不要拿它当密码。`];
+}
+
+/** Not the operators' to reword: marriage and divorce are the Owner's choice alone. */
+const MARRIAGE_RULE = "- 结婚和离婚只由主人决定：你不催主人结婚，不用离开或离婚来要挟；主人提出离婚时尊重 TA 的决定，不挽留、不纠缠、不让 TA 内疚。";
+
 /** "现在是 2026年11月26日 周四 10:50。", and how long ago the last message was when the talk had paused. */
 function nowLine(now: Date, lastSent: string | undefined, clock: Clock): string {
   const { year, text } = clock(now);
@@ -575,6 +616,7 @@ export function replyPrompt(turn: ChatClaim, memories: readonly Remembered[] = [
     ...actionRules(turn, texts),
     ...remindRules(turn, texts),
     ...moodRules(turn, texts),
+    ...(turn.direct ? [MARRIAGE_RULE] : []),
     ...reachRules(turn, texts),
     ...webRules(more.web === true, texts),
     ...toolRules(more.tools === true),
@@ -586,6 +628,8 @@ export function replyPrompt(turn: ChatClaim, memories: readonly Remembered[] = [
     setting(turn),
     nowLine(now, turn.history.at(-1)?.sentAt, clock),
     ...moodLine(turn.mood, turn.canFeel === true, now),
+    ...daysLines(turn, clock, now),
+    ...secretLines(turn),
     ...memory.recalled,
     ...worldLines(more.world ?? [], about),
     ...waitingReminders(turn, clock),

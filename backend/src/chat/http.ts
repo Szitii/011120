@@ -57,6 +57,10 @@
  *   GET    /v0/companions/{id}/home-changes            up to 3 things that happened since the Owner last looked, and weeklyDue
  *   PUT    /v0/companions/{id}/home-changes/seen       the Owner has seen them
  *   GET    /v0/companions/{id}/week?from=YYYY-MM-DD    one week's numbers (default last week; from must be a Monday)
+ *   GET|POST /v0/companions/{id}/days                  在一起, marriages, the Owner's own days and the firsts; { title, date } adds a day of their own
+ *   DELETE /v0/companions/{id}/days/{dayId}           delete a day of their own
+ *   PUT|DELETE /v0/companions/{id}/marriage           { date }  marry it; DELETE: divorce, today
+ *   GET|PUT /v0/companions/{id}/secret                 { phrase, meaning? }  the phrase only the two of them share (phrase null: none)
  *   GET    /v0/covenant                                the community's rules (社区约定) and what the Owner last agreed to
  *   PUT    /v0/covenant/accept                         { version }  agree to the newest version
  *   GET|POST /v0/companions/{id}/agent-keys             keys for the Owner's own agent to check in (agent/heartbeat.ts)
@@ -67,7 +71,7 @@
  *   PUT    /v0/owner/avatar, /v0/companions/{id}/avatar { avatar }  a built-in avatar ("preset:<id>"), an uploaded one ("upload:<file>") or null
  *   DELETE /v0/account                                 close the account (needs a sign-in from the last 10 minutes)
  *
- * POST /v0/chats, POST .../messages, POST .../voice, POST .../actions, POST /v0/feedback(...) and POST /v0/support/messages need an Idempotency-Key. After a send, a retry, or a read
+ * POST /v0/chats, POST .../messages, POST .../voice, POST .../actions, POST /v0/feedback(...), POST /v0/support/messages and POST .../days need an Idempotency-Key. After a send, a retry, or a read
  * while replies are on the way, the replies are written in the background (see replies.ts).
  */
 import { sha256 } from "../companion-import/canonical.ts";
@@ -379,6 +383,8 @@ export async function handleChatRequest(
   const moodRoute = path[1] === "companions" && path[3] === "mood" && path.length === 4;
   const homeChangesRoute = path[1] === "companions" && path[3] === "home-changes" && (path.length === 4 || (path.length === 5 && path[4] === "seen"));
   const weekRoute = path[1] === "companions" && path[3] === "week" && path.length === 4;
+  const daysRoute = path[1] === "companions" && ((path[3] === "days" && (path.length === 4 || path.length === 5))
+    || (["marriage", "secret"].includes(path[3]!) && path.length === 4));
   const badgesRoute = path[1] === "badges" && path.length === 2;
   const featuresRoute = path[1] === "features" && path.length === 2;
   const walletRoute = path[1] === "wallet" && path.length === 2;
@@ -404,7 +410,7 @@ export async function handleChatRequest(
   const deleteCompanionRoute = path[1] === "companions" && path.length === 3 && request.method.toUpperCase() === "DELETE";
   const avatarRoute = (path[1] === "owner" && path[2] === "avatar" && path.length === 3)
     || (path[1] === "companions" && path[3] === "avatar" && path.length === 4);
-  const chatRoute = path[1] === "chats" || [deleteCompanionRoute, avatarRoute, settingsRoute, modelsRoute, actionsRoute, diaryRoute, diarySettingsRoute, anniversaryRoute, moodRoute, homeChangesRoute, weekRoute,
+  const chatRoute = path[1] === "chats" || [deleteCompanionRoute, avatarRoute, settingsRoute, modelsRoute, actionsRoute, diaryRoute, diarySettingsRoute, anniversaryRoute, moodRoute, homeChangesRoute, weekRoute, daysRoute,
     badgesRoute, featuresRoute, walletRoute, feedbackRoute, supportRoute, covenantRoute, memoriesRoute, remindersRoute, worldRoute, templatesRoute, skillsRoute, sharedSkillsRoute, toolsRoute, exportRoute, accountRoute,
     pushRoute, personaRoute, connectionRoute, voicesRoute, agentKeysRoute].includes(true);
   if (path[0] !== "v0" || !chatRoute) return undefined;
@@ -497,6 +503,33 @@ export async function handleChatRequest(
   if (homeChangesRoute) {
     if (path.length === 4) return method === "GET" ? response(200, await port.homeChanges(id(path[2]))) : notFound();
     return method === "PUT" ? response(200, await port.homeSeen(id(path[2]))) : notFound();
+  }
+  if (daysRoute) {
+    const companionId = id(path[2]);
+    if (path[3] === "secret") {
+      if (method === "GET") return response(200, await port.secret(companionId));
+      if (method !== "PUT") return notFound();
+      const { phrase, meaning } = body(request, ["phrase", "meaning"]);
+      if (phrase === null) return response(200, await port.saveSecret(companionId, null, null));
+      // Told to the model with every one-to-one reply: no keys, passwords or instructions in it.
+      const said = text(phrase, 40), means = meaning === undefined || meaning === null ? null : text(meaning, 200);
+      if ([said, means ?? ""].some(value => hasCredential(value) || hasPromptInjection(value))) return invalid();
+      return response(200, await port.saveSecret(companionId, said, means));
+    }
+    if (path[3] === "marriage") {
+      if (method === "DELETE") return response(200, await port.divorce(companionId));
+      if (method !== "PUT") return notFound();
+      const { date } = body(request, ["date"]);
+      if (typeof date !== "string" || !DATE.test(date)) return invalid();
+      return response(200, await port.marry(companionId, date));
+    }
+    if (path.length === 5) return method === "DELETE" ? response(200, await port.deleteDay(companionId, id(path[4]))) : notFound();
+    if (method === "GET") return response(200, await port.days(companionId));
+    if (method !== "POST") return notFound();
+    const { title, date } = body(request, ["title", "date"]);
+    const named = text(title, 20);
+    if (typeof date !== "string" || !DATE.test(date) || hasCredential(named) || hasPromptInjection(named)) return invalid();
+    return response(201, await port.addDay(companionId, named, date, retryKey(request, session.ownerId)));
   }
   if (weekRoute) {
     if (method !== "GET") return notFound();

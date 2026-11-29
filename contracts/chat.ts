@@ -319,6 +319,42 @@ export interface HomeWeek {
   diaryOpening: string | null;
 }
 
+/**
+ * GET /v0/companions/{id}/days: every date the Owner and this Companion keep. Dates are YYYY-MM-DD in
+ * the anniversary's time zone (Shanghai if never set). 在一起 is still saved with PUT .../anniversary.
+ */
+export interface CompanionDays {
+  /** The Owner's today, to count from. */
+  today: string;
+  /** 在一起 (the anniversary's startDate); null if not set. */
+  together: string | null;
+  /** Marriages and the Owner's own days, oldest first. */
+  items: CompanionDay[];
+  /** Firsts, found in what is stored; a kind is left out until it has happened. Kinds will be added. */
+  firsts: { kind: "FIRST_MESSAGE" | "FIRST_ACTION" | "FIRST_VOICE" | "FIRST_DIARY" | "FIRST_POST"; date: string }[];
+}
+export interface CompanionDay {
+  id: string;
+  /** MARRIED: endedOn is the day they divorced (null while married). CUSTOM: a day of the Owner's own. Kinds will be added. */
+  kind: "MARRIED" | "CUSTOM";
+  /** CUSTOM only (1-20 characters). */
+  title: string | null;
+  date: string;
+  endedOn: string | null;
+  createdAt: string;
+}
+/** POST /v0/companions/{id}/days (Idempotency-Key): a day of the Owner's own, up to 10 years ahead; at most 20. */
+export interface CompanionDayInput { title: string; date: string }
+/** PUT /v0/companions/{id}/marriage: marry it on `date` (not after today). DELETE: divorce, today. Both answer the CompanionDay. */
+export interface MarriageInput { date: string }
+/** GET|PUT /v0/companions/{id}/secret: the phrase only the two of them share. PUT { phrase: null } forgets it. */
+export interface CompanionSecret {
+  phrase: string | null;
+  meaning: string | null;
+  updatedAt: string | null;
+}
+export interface CompanionSecretInput { phrase: string | null; meaning?: string | null }
+
 /** GET /v0/badges: every unread count for the tab badges. */
 /**
  * GET /v0/wallet: the Owner's credits for platform models. While the platform has not turned the

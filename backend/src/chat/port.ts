@@ -51,6 +51,20 @@ export interface ChatClaim {
   mood?: CompanionMood | null;
   /** true: the operators' switch COMPANION_MOOD is on, so it is told how to change its mood with a mark. */
   canFeel?: boolean;
+  /** The days the Owner keeps with it (dates YYYY-MM-DD); left out by an older database. */
+  days?: ClaimDays | null;
+  /** The phrase only the two of them share; told in a one-to-one chat only. Null or left out: none. */
+  secret?: { phrase: string; meaning: string | null } | null;
+}
+
+/** 在一起, the running marriage, the last divorce (when not married again), and the Owner's own days. */
+export interface ClaimDays {
+  /** The Owner's today in the anniversary's time zone, as the days list counts it. */
+  today?: string;
+  together?: string | null;
+  married?: string | null;
+  divorced?: string | null;
+  own?: { title: string; date: string }[];
 }
 
 /** The mood a reply sets: a word (平静: none any more), 1 有点 to 3 很, and why. */
@@ -239,6 +253,18 @@ export interface ChatPort {
   homeSeen(companionId: string): Promise<unknown>;
   /** One week's numbers from Monday `from` (null: last week) (HomeWeek). */
   homeWeek(companionId: string, from: string | null): Promise<unknown>;
+  /** 在一起, the dated rows, the firsts and today (CompanionDays). */
+  days(companionId: string): Promise<unknown>;
+  /** A day of the Owner's own; the same key answers the first add. */
+  addDay(companionId: string, title: string, date: string, keyHash: string): Promise<unknown>;
+  deleteDay(companionId: string, dayId: string): Promise<unknown>;
+  /** The Owner marries the Companion on `date`. */
+  marry(companionId: string, date: string): Promise<unknown>;
+  /** The Owner divorces it, today. */
+  divorce(companionId: string): Promise<unknown>;
+  secret(companionId: string): Promise<unknown>;
+  /** null: forget it. */
+  saveSecret(companionId: string, phrase: string | null, meaning: string | null): Promise<unknown>;
   /** Server only, after `finish` took a SENT reply: the mood the reply's mark set. */
   saveMood(replyId: string, mood: MoodChange): Promise<unknown>;
   saveAnniversary(companionId: string, startDate: string | null, timeZone: string, revision: number): Promise<unknown>;
