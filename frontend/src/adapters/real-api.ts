@@ -1,3 +1,4 @@
+import { chatImageMime, MAX_CHAT_IMAGE_BYTES } from "../chat/chat-images.ts";
 import type { ActorContext } from "../../../contracts/community.ts";
 import { RequestTimeoutError, withRequestDeadline } from "../state/request-deadline.ts";
 import { InvalidIdentityContextError, validateIdentityContext } from "./identity-context.ts";
@@ -93,7 +94,35 @@ export class RealApiAdapter implements ClientApi {
       : this.send(method, path, body, key ? { "Idempotency-Key": key } : {}), media);
     this.chat = createChatClient((method, path, body, key) => method === "GET"
       ? this.get(path)
-      : this.send(method, path, body, key ? { "Idempotency-Key": key } : {}), path => this.getAudio(path));
+      : this.send(method, path, body, key ? { "Idempotency-Key": key } : {}), path => this.getAudio(path),
+      media && "session" in config ? {
+        upload: async (path, bytes, mime) => {
+          if (chatImageMime(path) !== mime || !bytes.byteLength || bytes.byteLength > MAX_CHAT_IMAGE_BYTES) {
+            throw new Error("Invalid chat image upload.");
+          }
+          await this.uploadStorageObject(path, bytes, mime);
+        },
+        remove: async path => {
+          if (!chatImageMime(path)) throw new Error("Invalid chat image path.");
+          await this.storageRequest("DELETE", "", {
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ prefixes: [path] }),
+          });
+        },
+        read: async (path, signal) => {
+          const mime = chatImageMime(path);
+          if (!mime) throw new Error("Invalid chat image path.");
+          const response = await this.storageRequest("GET", path, { signal });
+          if (response.headers.get("content-type")?.split(";")[0]?.trim() !== mime
+              || Number(response.headers.get("content-length")) > MAX_CHAT_IMAGE_BYTES) {
+            throw new Error("Invalid chat image.");
+          }
+          const blob = await response.blob();
+          if (signal.aborted || ("session" in config && config.session.signal.aborted)
+              || !blob.size || blob.size > MAX_CHAT_IMAGE_BYTES) throw new Error("Chat image unavailable.");
+          return blob;
+        },
+      } : undefined);
   }
 
   async identityContext(input?: { kind: IdentityKind; id: string }): Promise<ActiveIdentityContext> {
@@ -252,7 +281,7 @@ export class RealApiAdapter implements ClientApi {
   private async storageRequest(
     method: "GET" | "POST" | "DELETE",
     path: string,
-    init: { headers?: Record<string, string>; body?: ArrayBuffer; signal?: AbortSignal } = {},
+    init: { headers?: Record<string, string>; body?: ArrayBuffer | string; signal?: AbortSignal } = {},
   ): Promise<Response> {
     const { supabaseUrl, publishableKey } = this.config;
     if (!supabaseUrl || !publishableKey) throw new Error("Storage configuration unavailable.");
@@ -262,13 +291,14 @@ export class RealApiAdapter implements ClientApi {
       if (signal?.aborted || session?.signal.aborted) throw new Error("Storage request cancelled.");
     };
     const bucket = method === "GET" ? "authenticated/media" : "media";
-    const url = `${supabaseUrl.replace(/\/$/, "")}/storage/v1/object/${bucket}/${encodeStoragePath(path)}`;
+    const url = `${supabaseUrl.replace(/\/$/, "")}/storage/v1/object/${bucket}${path ? `/${encodeStoragePath(path)}` : ""}`;
     const send = async (token: string) => {
       ensureCurrent();
       const response = await fetch(url, {
         method,
         signal,
-        ...(method === "GET" ? { cache: "no-store", redirect: "error" } as const : {}),
+        redirect: "error",
+        ...(method === "GET" ? { cache: "no-store" } as const : {}),
         headers: {
           Authorization: `Bearer ${token}`,
           apikey: publishableKey,

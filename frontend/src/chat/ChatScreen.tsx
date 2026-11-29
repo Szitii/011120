@@ -1,3 +1,8 @@
+import * as ImagePicker from "expo-image-picker";
+import { Image as ExpoImage } from "expo-image";
+import { preparePostImage, randomUuidLower, readMediaBytes } from "../community/imagePrep";
+import { ChatHistoryImage } from "./ChatHistoryImage";
+import { discardChatImages, MAX_CHAT_IMAGES, stageChatImages, type ChatImageDraft } from "./chat-images";
 import { useThemedStyles, useSkin } from "../theme/SkinProvider";
 import { ScreenSkeleton } from "../theme/ScreenSkeleton";
 import type { UiPalette } from "../theme/skinTokens";
@@ -55,8 +60,6 @@ const replyFailureMessages = {
   ERROR: "这条回复没发出来，可以重试",
 };
 
-// Do not expose the placeholder attachment tray until its frontend upload/send actions are wired.
-const CHAT_ATTACHMENTS_AVAILABLE = false;
 const MAX_MESSAGE_LENGTH = 2000;
 const RETURN_TO_LATEST_SCROLL_DISTANCE = 160;
 const LATEST_SCROLL_DISTANCE = 24;
@@ -228,7 +231,8 @@ export function ChatScreen({
   const [voiceInput, setVoiceInput] = useState(false);
   const [voiceMode, setVoiceMode] = useState(false);
   const [voiceBusy, setVoiceBusy] = useState(false);
-  const [tray, setTray] = useState<"none" | "emoji" | "plus">("none");
+  const [tray, setTray] = useState<"none" | "emoji" | "attachments">("none");
+  const [keyboardVisible, setKeyboardVisible] = useState(false);
   const [themePref, setThemePref] = useState<ChatThemePreference>({ bubbleSkin: "default", background: "pearl" });
   const [attachNotice, setAttachNotice] = useState("");
 
@@ -283,6 +287,20 @@ export function ChatScreen({
   }, [emojiCaret, tray, voiceMode]);
 
   useEffect(() => {
+    if (Platform.OS === "web") return;
+    const shown = Keyboard.addListener("keyboardDidShow", () => setKeyboardVisible(true));
+    const hidden = Keyboard.addListener("keyboardDidHide", () => setKeyboardVisible(false));
+    return () => { shown.remove(); hidden.remove(); };
+  }, []);
+
+  useEffect(() => {
+    if (tray !== "attachments" || !keyboardVisible) return;
+    // Some Android window modes omit keyboardDidHide after the input has blurred.
+    const fallback = setTimeout(() => setKeyboardVisible(false), 450);
+    return () => clearTimeout(fallback);
+  }, [tray, keyboardVisible]);
+
+  useEffect(() => {
     if (tray === "none") return;
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
       setTray("none");
@@ -299,6 +317,11 @@ export function ChatScreen({
   const pollInFlightRef = useRef(false);
   const reqVersionRef = useRef(0);
   const cursorExhaustedRef = useRef(false);
+  const [photos, setPhotos] = useState<ChatImageDraft[]>([]);
+  const photoDraft = useRef<ChatImageDraft[]>([]);
+  const [pickingPhotos, setPickingPhotos] = useState(false);
+  const pickingPhotosRef = useRef(false);
+  const [imageRetry, setImageRetry] = useState(false);
   const pendingSendRef = useRef<{ text: string; key: string } | null>(null);
   const draftKeyRef = useRef<string | undefined>(initialDraftKey);
   const draftRef = useRef(draft);
@@ -461,6 +484,10 @@ export function ChatScreen({
       setViewedIds(new Set());
       setChat(null);
       setMessages([]);
+      setPhotos([]);
+      setImageRetry(false);
+      setAttachNotice("");
+      pendingSendRef.current = null;
       latestFetched.current = undefined;
       latestOffset.current = 0;
       waitingForUnread.current = undefined;
@@ -509,6 +536,9 @@ export function ChatScreen({
     return () => {
       active = false;
       sessionRef.current++;
+      const abandoned = photoDraft.current;
+      photoDraft.current = [];
+      if (!sendingRef.current) void discardChatImages(client.imageStorage, abandoned);
       reqVersionRef.current++;
       chatIdRef.current = undefined;
       loadingOlderRef.current = false;
@@ -564,40 +594,136 @@ export function ChatScreen({
     return safeClientMessage(err).title;
   }
 
+  async function pickPhotos(source: "library" | "camera") {
+    if (!client.imageStorage || pickingPhotosRef.current || sendingRef.current || imageRetry) return;
+    const remaining = MAX_CHAT_IMAGES - photoDraft.current.length;
+    if (remaining <= 0) return;
+    const session = sessionRef.current;
+    pickingPhotosRef.current = true;
+    setPickingPhotos(true);
+    setAttachNotice("");
+    try {
+      const camera = source === "camera";
+      if (camera && Platform.OS !== "web") {
+        const permission = await ImagePicker.requestCameraPermissionsAsync();
+        if (session !== sessionRef.current) return;
+        if (!permission.granted) {
+          setAttachNotice("相机权限未开启，可在系统设置中允许拍摄，或从相册选图。");
+          return;
+        }
+      }
+      const options: ImagePicker.ImagePickerOptions = {
+        mediaTypes: ["images"], quality: 1,
+        preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible,
+      };
+      const result = camera
+        ? await ImagePicker.launchCameraAsync(options)
+        : await ImagePicker.launchImageLibraryAsync({ ...options, allowsMultipleSelection: true, selectionLimit: remaining });
+      if (result.canceled || session !== sessionRef.current) return;
+      let rejected = result.assets.length > remaining;
+      for (const asset of result.assets.slice(0, remaining)) {
+        try {
+          const image = await preparePostImage(asset);
+          if (session !== sessionRef.current) {
+            image.revokePreview?.();
+            return;
+          }
+          const next = [...photoDraft.current, {
+            ...image, input: { path: `chat/${randomUuidLower()}.${image.ext}`, width: image.width, height: image.height },
+          }];
+          photoDraft.current = next;
+          setPhotos(next);
+        } catch {
+          rejected = true;
+        }
+      }
+      if (rejected && session === sessionRef.current) {
+        setAttachNotice("部分图片未加入。每条最多 4 张，单张须能处理为 1 MB 内的 JPG、PNG 或 WebP。");
+      }
+    } catch {
+      if (session === sessionRef.current) {
+        setAttachNotice(source === "camera" ? "无法打开相机，可检查权限或从相册选图。" : "无法打开系统相册，请检查相册权限后重试。");
+      }
+    } finally {
+      pickingPhotosRef.current = false;
+      if (session === sessionRef.current) setPickingPhotos(false);
+    }
+  }
+
+  function removePhotos(removed: ChatImageDraft[]) {
+    if (sendingRef.current || pickingPhotosRef.current) return;
+    const session = sessionRef.current;
+    const next = photoDraft.current.filter(photo => !removed.includes(photo));
+    photoDraft.current = next;
+    setPhotos(next);
+    if (!next.length) setImageRetry(false);
+    setAttachNotice("");
+    void discardChatImages(client.imageStorage, removed).then(cleaned => {
+      if (!cleaned && session === sessionRef.current) setAttachNotice("部分已上传的图片未能清理。");
+    });
+  }
+
   async function handleSend() {
     const text = draft.trim();
     const targetId = chatIdRef.current;
-    if (groupReadOnly || voiceBusy || !text || Array.from(text).length > MAX_MESSAGE_LENGTH || !targetId || sendingRef.current) return;
+    const selected = photoDraft.current;
+    const storage = client.imageStorage;
+    if (groupReadOnly || voiceBusy || (!text && !selected.length) || (selected.length && !storage)
+        || Array.from(text).length > MAX_MESSAGE_LENGTH || !targetId || sendingRef.current || pickingPhotosRef.current) return;
     const session = sessionRef.current;
+    const current = () => session === sessionRef.current;
     sendingRef.current = true;
     setSending(true);
+    setAttachNotice("");
     draftSelection.current = undefined;
     setEmojiCaret(undefined);
-    updateDraft("");
+    if (!selected.length) updateDraft("");
     setTray("none");
     const recipients = chat?.direct === false ? mentions : [];
-    const signature = JSON.stringify([text, recipients]);
-
-    const key =
-      pendingSendRef.current && pendingSendRef.current.text === signature
-        ? pendingSendRef.current.key
-        : makeIdempotencyKey("chat-msg");
+    const signature = JSON.stringify([text, recipients, selected.map(photo => photo.input.path)]);
+    const key = pendingSendRef.current?.text === signature ? pendingSendRef.current.key : makeIdempotencyKey("chat-msg");
     pendingSendRef.current = { text: signature, key };
+    let sendingMessage = false;
+    let confirmed = false;
 
     try {
-      const res = await client.sendMessage(targetId, text, recipients, key);
-      if (session !== sessionRef.current) return;
+      const images = selected.length && storage ? await stageChatImages(storage, selected, readMediaBytes, current) : undefined;
+      if (!current()) return;
+      if (images) {
+        setImageRetry(true);
+        setMentionOpen(false);
+      }
+      sendingMessage = true;
+      const res = await client.sendMessage(targetId, text, recipients, key, images);
+      confirmed = true;
+      selected.forEach(photo => photo.revokePreview?.());
+      if (!current()) return;
       pendingSendRef.current = null;
+      if (selected.length) {
+        photoDraft.current = [];
+        setPhotos([]);
+        setImageRetry(false);
+        updateDraft("");
+      }
       updateMentions(() => []);
       setMentionOpen(false);
       acceptSent(res, targetId);
-    } catch (e) {
-      if (session !== sessionRef.current) return;
-      if (!draftRef.current) updateDraft(text);
-      setError(writeError(e));
+    } catch (error) {
+      if (!current()) return;
+      if (!selected.length) {
+        if (!draftRef.current) updateDraft(text);
+        setError(writeError(error));
+      } else if (!sendingMessage) {
+        setAttachNotice("图片上传失败，请检查网络或存储权限后重试。");
+      } else if (error instanceof ApiProblemError && error.code === "IMAGE_LIMIT") {
+        setAttachNotice("今天发送图片已达上限（30 张，按 UTC 日期计算）。");
+      } else {
+        setAttachNotice(`${writeError(error)} 可重新发送原消息，或取消这批图片。`);
+      }
     } finally {
       sendingRef.current = false;
-      if (session === sessionRef.current) setSending(false);
+      if (current()) setSending(false);
+      else if (!confirmed) void discardChatImages(storage, selected);
     }
   }
 
@@ -721,7 +847,7 @@ export function ChatScreen({
   }
 
   function quoteMessageToInput(sourceText: string) {
-    if (groupReadOnly || voiceBusy) return;
+    if (groupReadOnly || voiceBusy || imageRetry || (photoDraft.current.length && sendingRef.current)) return;
     const { nextDraft, truncated } = insertQuotedTextIntoDraft(draftRef.current, sourceText, MAX_MESSAGE_LENGTH);
     if (nextDraft === draftRef.current && truncated) {
       setQuote(undefined);
@@ -767,8 +893,14 @@ export function ChatScreen({
   const typingNames = (chat?.typing ?? []).filter(id => !speakingIds.includes(id)).map(nameFor).join("、");
   const replyStatus = [speakingNames && `${speakingNames} 正在说话…`, typingNames && `${typingNames} 正在输入…`]
     .filter(Boolean).join("  ");
-  const showVoiceComposer = voiceMode && voiceInput && !!chat && mentions.length === 0;
-  const hasDraft = Boolean(draft.trim()) && !showVoiceComposer;
+  const showVoiceComposer = !photos.length && voiceMode && voiceInput && !!chat && mentions.length === 0;
+  const canAddPhoto = !voiceBusy && !sending && !pickingPhotos && !!chat && !imageRetry && photos.length < MAX_CHAT_IMAGES;
+  const attachmentsOpen = tray === "attachments";
+  const photoActions = [
+    { label: "照片", icon: "images-outline", source: "library" },
+    { label: "拍摄", icon: "camera-outline", source: "camera" },
+  ] as const;
+  const hasDraft = Boolean(draft.trim() || photos.length) && !showVoiceComposer;
   const directMember = chat?.direct ? chat.members[0] : undefined;
   const profileId = chat ? directMember?.companionId : companionId;
 
@@ -996,6 +1128,7 @@ export function ChatScreen({
                       </View>
                     ) : (
                       <>
+                        {item.images?.map(image => <ChatHistoryImage key={image.path} image={image} storage={client.imageStorage} />)}
                         {audioLength > 0 ? (
                           <View style={{ gap: 6 }}>
                             <Pressable
@@ -1050,7 +1183,7 @@ export function ChatScreen({
                             )}
                           </View>
                         ) : (
-                          <Pressable
+                          item.images?.length && item.body === "[图片]" ? null : <Pressable
                             disabled={!openQuote}
                             onLongPress={openQuote}
                             accessibilityActions={textA11yActions}
@@ -1211,7 +1344,7 @@ export function ChatScreen({
         )}
       </BottomSheet>
 
-      {isGroup && !groupReadOnly && (mentionOpen || mentions.length > 0) && (
+      {isGroup && !groupReadOnly && !imageRetry && (mentionOpen || mentions.length > 0) && (
         <View style={styles.mentionsBar}>
           {chat.members.map(member => (
             <CommunityButton
@@ -1234,9 +1367,24 @@ export function ChatScreen({
         </View>
       ) : (
         <View style={styles.composerWrap}>
+          <LiquidGlassSurface glass borderRadius={RADIUS.roomFrame} style={StyleSheet.absoluteFill} />
           {!!attachNotice && <Text accessibilityLiveRegion="polite" style={styles.attachNotice}>{attachNotice}</Text>}
-          <View style={styles.wechatBar}>
-            {voiceInput && (
+          {photos.length > 0 && (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled"
+              style={styles.photoStrip} contentContainerStyle={styles.photoDraft}>
+              {photos.map((photo, index) => <View key={photo.input.path} style={styles.photoTile}>
+                <ExpoImage source={{ uri: photo.previewUri }} style={styles.photoThumb} cachePolicy="none"
+                  accessibilityLabel={`待发送图片 ${index + 1}`} contentFit="cover" />
+                {!imageRetry && <Pressable accessibilityRole="button" accessibilityLabel={`删除图片 ${index + 1}`}
+                  style={styles.photoRemove} hitSlop={9} disabled={sending || pickingPhotos} onPress={() => removePhotos([photo])}>
+                  <Ionicons name="close" size={14} color={ui.ink} />
+                </Pressable>}
+              </View>)}
+              {imageRetry && !sending && <CommunityButton label="取消这批图片" onPress={() => removePhotos(photos)} />}
+            </ScrollView>
+          )}
+          <View style={styles.composerRow}>
+            {voiceInput && !photos.length && !pickingPhotos && (
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={voiceMode ? "切换打字" : "切换语音"}
@@ -1253,9 +1401,27 @@ export function ChatScreen({
                     setVoiceMode(true);
                   }
                 }}
-                style={styles.iconBtn}
+                style={({ pressed }) => [styles.composerButton, pressed && styles.composerButtonActive]}
               >
-                <Ionicons name={voiceMode ? "keypad-outline" : "mic-outline"} size={23} color={ui.ink} />
+                <Ionicons name={voiceMode ? "keypad-outline" : "mic-outline"} size={20} color={ui.accentInk} />
+              </Pressable>
+            )}
+
+            {client.imageStorage && !showVoiceComposer && (
+              <Pressable accessibilityRole="button" accessibilityLabel="附件"
+                accessibilityState={{ expanded: attachmentsOpen }}
+                disabled={voiceBusy || sending || pickingPhotos || !chat || imageRetry}
+                style={({ pressed }) => [styles.composerButton, (attachmentsOpen || pressed) && styles.composerButtonActive]}
+                onPress={() => {
+                  setVoiceMode(false);
+                  setMentionOpen(false);
+                  if (!attachmentsOpen) {
+                    setKeyboardVisible(Platform.OS !== "web" && Keyboard.isVisible());
+                    Keyboard.dismiss();
+                  }
+                  setTray(attachmentsOpen ? "none" : "attachments");
+                }}>
+                <Ionicons name="add" size={21} color={ui.accentInk} />
               </Pressable>
             )}
 
@@ -1265,7 +1431,7 @@ export function ChatScreen({
               </View>
             ) : (
               <View style={styles.inputPill}>
-                {chat?.direct === false && (
+                {chat?.direct === false && !imageRetry && (
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel="提及家机"
@@ -1301,7 +1467,7 @@ export function ChatScreen({
                   placeholderTextColor={ui.muted}
                   style={styles.input}
                   multiline
-                  editable={!!chat && !voiceBusy}
+                  editable={!!chat && !voiceBusy && !(photos.length > 0 && (sending || imageRetry))}
                   returnKeyType="send"
                   onSubmitEditing={() => void handleSend()}
                 />
@@ -1324,18 +1490,18 @@ export function ChatScreen({
                   setTray("emoji");
                 }
               }}
-              style={styles.iconBtn}
+              style={({ pressed }) => [styles.composerButton, (tray === "emoji" || pressed) && styles.composerButtonActive]}
             >
-              <Ionicons name={tray === "emoji" ? "keypad-outline" : "happy-outline"} size={23} color={ui.ink} />
+              <Ionicons name={tray === "emoji" ? "keypad-outline" : "happy-outline"} size={20} color={ui.accentInk} />
             </Pressable>
 
             {hasDraft ? (
               <Pressable
                 onPress={() => void handleSend()}
-                disabled={sending || voiceBusy || !chat}
+                disabled={sending || voiceBusy || pickingPhotos || !chat}
                 accessibilityRole="button"
                 accessibilityLabel="发送消息"
-                style={({ pressed }) => [styles.sendBtn, pressed && { transform: [{ scale: 0.94 }] }]}
+                style={({ pressed }) => [styles.sendBtn, pressed && styles.attachmentPressed]}
               >
                 {sending ? (
                   <ActivityIndicator size="small" color={ui.onAccent} />
@@ -1343,48 +1509,41 @@ export function ChatScreen({
                   <Ionicons name="paper-plane-outline" size={16} color={ui.onAccent} />
                 )}
               </Pressable>
-            ) : CHAT_ATTACHMENTS_AVAILABLE ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="更多功能"
-                disabled={voiceBusy || sending}
-                onPress={() => {
-                  setVoiceMode(false);
-                  setAttachNotice("");
-                  Keyboard.dismiss();
-                  setMentionOpen(false);
-                  setTray(prev => (prev === "plus" ? "none" : "plus"));
-                }}
-                style={styles.iconBtn}
-              >
-                <Ionicons name="add-circle-outline" size={25} color={ui.ink} />
-              </Pressable>
             ) : null}
           </View>
 
-          {tray === "emoji" && <ChatEmojiPanel key={ownerId} ownerId={ownerId} onInsert={insertEmoji} />}
-
-          {CHAT_ATTACHMENTS_AVAILABLE && tray === "plus" && (
-            <View style={styles.plusTray}>
-              {[
-                { icon: "image-outline" as const, label: "照片" },
-                { icon: "camera-outline" as const, label: "拍照" },
-                { icon: "document-outline" as const, label: "文件" },
-              ].map(item => (
-                <Pressable
-                  key={item.label}
-                  accessibilityRole="button"
-                  onPress={() => setAttachNotice(`${item.label}消息需要后端多媒体接口就绪后开放发送，目前已在排期中。`)}
-                  style={styles.plusItem}
-                >
-                  <View style={styles.plusIconBox}>
-                    <Ionicons name={item.icon} size={24} color={ui.accentInk} />
+          {tray === "emoji" && !imageRetry && <ChatEmojiPanel key={ownerId} ownerId={ownerId} onInsert={insertEmoji} />}
+          {attachmentsOpen && !keyboardVisible && (
+            <LiquidGlassSurface glass borderRadius={RADIUS.roomFrame} style={styles.attachmentPanel}>
+              <View style={styles.attachmentOptions}>
+                {photoActions.map(action => (
+                  <Pressable key={action.source} accessibilityRole="button" disabled={!canAddPhoto}
+                    style={({ pressed }) => [styles.attachmentOption, !canAddPhoto && styles.attachmentMuted, pressed && styles.attachmentPressed]}
+                    onPress={() => void pickPhotos(action.source)}>
+                    <View style={styles.attachmentIcon}>
+                      <Ionicons name={action.icon} size={22} color={ui.accentInk} />
+                    </View>
+                    <Text style={styles.attachmentLabel}>{action.label}</Text>
+                  </Pressable>
+                ))}
+                <View accessible accessibilityLabel="文件，暂未开放" accessibilityRole="button"
+                  accessibilityState={{ disabled: true }} style={[styles.attachmentOption, styles.attachmentMuted]}>
+                  <View style={styles.attachmentIcon}>
+                    <Ionicons name="document-outline" size={22} color={ui.accentInk} />
                   </View>
-                  <Text style={styles.plusLabel}>{item.label}</Text>
-                </Pressable>
-              ))}
-            </View>
+                  <Text style={styles.attachmentLabel}>文件</Text>
+                  <Text style={styles.attachmentHint}>暂未开放</Text>
+                </View>
+              </View>
+              {photos.length >= MAX_CHAT_IMAGES && <Text style={styles.attachmentHint}>每条消息最多添加 {MAX_CHAT_IMAGES} 张图片。</Text>}
+            </LiquidGlassSurface>
           )}
+          {((attachmentsOpen && !keyboardVisible) || photos.length > 0 || pickingPhotos) && <Text style={styles.attachmentHint}
+            accessibilityLiveRegion={pickingPhotos || sending ? "polite" : "none"}>
+            {pickingPhotos ? "正在处理图片…" : sending ? "正在上传或发送图片…"
+              : "图片由平台模型服务商处理。"}
+          </Text>}
+
         </View>
       )}
     </KeyboardAvoidingView>
@@ -1507,37 +1666,47 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   },
   retryText: { fontSize: 12, fontWeight: "600", color: ui.accentInk },
   composerWrap: {
-    backgroundColor: ui.white,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: ui.line,
     paddingHorizontal: 12,
-    paddingTop: 8,
+    paddingTop: 10,
     paddingBottom: Platform.OS === "ios" ? 20 : 12,
-    gap: 8,
+    gap: 10,
   },
+  photoStrip: { flexGrow: 0 },
+  photoDraft: { alignItems: "center", gap: 12, paddingTop: 4, paddingRight: 4 },
+  photoTile: { position: "relative" },
+  photoThumb: { width: 42, height: 42, borderRadius: RADIUS.bubbleTail },
+  photoRemove: { position: "absolute", top: -4, right: -4, width: 24, height: 24,
+    alignItems: "center", justifyContent: "center", borderRadius: RADIUS.pill,
+    borderWidth: StyleSheet.hairlineWidth, borderColor: ui.line, backgroundColor: ui.background[0] },
+  attachmentPanel: {
+    paddingHorizontal: 12, paddingVertical: 12, gap: 8,
+  },
+  attachmentOptions: { flexDirection: "row", alignItems: "flex-start", gap: 8 },
+  attachmentOption: { flex: 1, minWidth: 0, alignItems: "center", gap: 4, paddingVertical: 4 },
+  attachmentIcon: {
+    width: 48, height: 48, borderRadius: RADIUS.bubble,
+    backgroundColor: ui.accentWash, borderWidth: StyleSheet.hairlineWidth, borderColor: ui.highlight,
+    alignItems: "center", justifyContent: "center",
+  },
+  attachmentMuted: { opacity: 0.55 },
+  attachmentPressed: { opacity: 0.76 },
+  attachmentLabel: { color: ui.ink, fontSize: 13, fontWeight: "500", textAlign: "center" },
+  attachmentHint: { color: ui.muted, fontSize: 10, lineHeight: 14, textAlign: "center" },
   attachNotice: { fontSize: 12, color: ui.accentInk, textAlign: "center" },
-  wechatBar: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
+  composerRow: { flexDirection: "row", alignItems: "flex-end", gap: 6 },
+  composerButton: {
+    width: 44, height: 44, borderRadius: RADIUS.pill,
+    backgroundColor: ui.accentWash,
+    borderWidth: StyleSheet.hairlineWidth, borderColor: ui.highlight,
+    alignItems: "center", justifyContent: "center",
   },
-  iconBtn: {
-    width: 34,
-    height: 34,
-    alignItems: "center",
-    justifyContent: "center",
-  },
+  composerButtonActive: { backgroundColor: ui.iceBlue },
   inputPill: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    backgroundColor: ui.background[0],
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: ui.line,
-    paddingHorizontal: 14,
-    minHeight: 40,
-    gap: 6,
+    flex: 1, minWidth: 0, minHeight: 44,
+    flexDirection: "row", alignItems: "center",
+    backgroundColor: ui.white, borderRadius: RADIUS.bubble,
+    borderWidth: StyleSheet.hairlineWidth, borderColor: ui.line,
+    paddingHorizontal: 12, gap: 6,
   },
   input: {
     flex: 1,
@@ -1548,29 +1717,12 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     paddingVertical: 8,
   },
   sendBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: 44,
+    height: 44,
+    borderRadius: RADIUS.pill,
     backgroundColor: ui.accent,
     alignItems: "center",
     justifyContent: "center",
   },
-  plusTray: {
-    flexDirection: "row",
-    justifyContent: "space-around",
-    paddingVertical: 12,
-    paddingHorizontal: 16,
-  },
-  plusItem: { alignItems: "center", gap: 6 },
-  plusIconBox: {
-    width: 54,
-    height: 54,
-    borderRadius: 16,
-    backgroundColor: ui.background[0],
-    borderWidth: 1,
-    borderColor: ui.line,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  plusLabel: { fontSize: 12, color: ui.muted },
+
 });
