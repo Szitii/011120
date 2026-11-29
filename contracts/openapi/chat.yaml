@@ -407,6 +407,7 @@ paths:
                   voiceInput: {type: boolean}
                   companionReach: {type: boolean}
                   companionTools: {type: boolean, description: Companions may use the tools their Owners connected.}
+                  push: {type: boolean, description: 'System notifications. Off: nothing is sent, so the app need not ask for permission or register the phone.'}
         '401': *problem
         '403': *problem
   /companions/{companionId}/anniversary:
@@ -1221,6 +1222,67 @@ paths:
                 required: [code]
                 properties:
                   code: {type: string, enum: [EXPORT_LIMIT]}
+  /push-devices/{installationId}:
+    parameters:
+    - name: installationId
+      in: path
+      required: true
+      description: The app's own name for this installation on this phone.
+      schema: {type: string, pattern: '^[A-Za-z0-9_-]{8,64}$'}
+    put:
+      operationId: savePushDevice
+      summary: This phone wants system notifications (register, or update the token and preferences)
+      description: |
+        Send it after signing in and whenever the token or a preference changes; sending the same
+        again changes nothing. A preference left out keeps its value (on a first registration it
+        is on). A phone belongs to one account at a time: registering moves the token and the
+        installation to the account that is signed in now. Ten phones per Owner; the one unused
+        longest leaves. Only `messages` is used so far: one notification per turn of a Companion in
+        a one-to-one chat (an answer, a message of its own, a reminder), not sent when the Owner
+        has read the message by then. Its `data` is {kind: REPLY | GREETING | REMINDER, chatId,
+        companionId, messageId}. Nothing is sent while GET /features says push is false.
+      x-capability-status: implemented
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [platform, token]
+              additionalProperties: false
+              properties:
+                platform: {type: string, enum: [ios, android]}
+                token: {type: string, description: 'The Expo push token: ExponentPushToken[...]'}
+                preferences:
+                  type: object
+                  additionalProperties: false
+                  properties:
+                    messages: {type: boolean}
+                    communityInteractions: {type: boolean}
+                    companionActivity: {type: boolean}
+      responses:
+        '204': {description: Registered}
+        '400': &pushRefusal
+          description: Which part was wrong
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code]
+                properties:
+                  code: {type: string, enum: [INVALID_PUSH_DEVICE, INVALID_PUSH_TOKEN]}
+        '401': *problem
+        '403': *problem
+    delete:
+      operationId: removePushDevice
+      summary: This phone no longer wants notifications (signing out)
+      description: Removing a phone that is not registered is fine too.
+      x-capability-status: implemented
+      responses:
+        '204': {description: Removed}
+        '400': *pushRefusal
+        '401': *problem
+        '403': *problem
   /account/standing:
     get:
       operationId: getAccountStanding

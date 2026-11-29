@@ -34,6 +34,8 @@ psql "$ADMIN_DB" -v ON_ERROR_STOP=1 -f backend/supabase/migrations/<新文件>.s
 
 **加语音密钥**：`fly secrets set -a companion-social-api MINIMAX_API_KEY=...`（MiniMax 国际版 platform.minimax.io 的 key）。没有它时 `GET /v0/voices` 返回 `available: false`，家机只打字。主人发语音要用 MiniMax 的语音转文字，它不在 Starter 包月里，要在 MiniMax 充按量付费的余额。语音的每日条数和保存天数在 `companion_private.chat_quota`（`daily_voice`、`daily_owner_voice`、`voice_keep_days`）。
 
+**系统推送**：API 服务器每 5 秒看一次有没有要发的通知，经 Expo 的推送服务（`exp.host`）发出去，不需要密钥。管理后台的"系统推送"开关关着时什么都不发。两个可选的环境变量：`PUSH_SCHEDULER_SECONDS`（几秒看一次，`0` 是不发）；`EXPO_ACCESS_TOKEN`（只有在 Expo 项目里打开了"enhanced push security"才需要，用 `fly secrets set` 设）。日志里只有 `Push request failed`、`Push refused by Expo` 这类一行字，没有手机令牌和通知内容。
+
 ## 连接和密码
 
 - `$ADMIN_DB`：Supabase 管理员（`postgres`）的 Session pooler 连接串，存在维护者电脑的 `~/.011120-password`（权限 600），不进仓库、不贴聊天。用 Session pooler 是因为直连地址只有 IPv6。

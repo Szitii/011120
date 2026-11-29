@@ -8,6 +8,7 @@ import { ModelKeys, postgresModelKeys } from "../chat/model-keys.ts";
 import type { ChatPort } from "../chat/port.ts";
 import { PostgresChatAdapter } from "../chat/postgres.ts";
 import { createPgPool, PgOwnerExecutor } from "../persistence/postgres/client.ts";
+import { PushSender } from "../push/sender.ts";
 import { createMobileHttpServer } from "./mobile-server.ts";
 import { SupabaseOwnerSessionResolver } from "./supabase-owner-session.ts";
 
@@ -35,6 +36,11 @@ async function main() {
     REMINDER_SCHEDULER_MINUTES: reminderMinutes = "1",
     // How often Companions that may write first are looked for; 0 turns that off.
     REACH_SCHEDULER_MINUTES: reachMinutes = "5",
+    // How often queued notifications are sent to the Owners' phones; 0 turns sending off. Nothing is
+    // queued while the operators' switch PUSH is off, so until then a round is one small question to the database.
+    PUSH_SCHEDULER_SECONDS: pushSeconds = "5",
+    // Only if the Expo project has "enhanced push security" turned on.
+    EXPO_ACCESS_TOKEN: expoAccessToken,
   } = process.env;
   if (!connectionString || !supabaseUrl || !publishableKey) {
     throw new Error("Set DATABASE_URL, SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY.");
@@ -66,7 +72,10 @@ async function main() {
   const stopPosts = background("agent_auto_due", "community post", postMinutes, (id, port) => chat.replies.writePost(id, port));
   const stopReminders = background("chat_reminder_due", "reminder", reminderMinutes, (id, port) => chat.replies.reachOut(id, port));
   const stopReach = background("chat_reach_due", "message of its own", reachMinutes, (id, port) => chat.replies.reachOut(id, port));
-  const shutdown = () => { stopKeys(); stopDiaries(); stopPosts(); stopReminders(); stopReach(); server.close(() => { void pool.end(); }); };
+  const pushEvery = Number(pushSeconds);
+  const stopPush = !Number.isFinite(pushEvery) || pushEvery <= 0 ? () => undefined
+    : new PushSender({ server: new PgOwnerExecutor(pool, null), ...(expoAccessToken ? { accessToken: expoAccessToken } : {}) }).start(pushEvery * 1000);
+  const shutdown = () => { stopKeys(); stopDiaries(); stopPosts(); stopReminders(); stopReach(); stopPush(); server.close(() => { void pool.end(); }); };
   process.once("SIGINT", shutdown);
   process.once("SIGTERM", shutdown);
   await new Promise<void>((resolve, reject) => {

@@ -201,6 +201,11 @@ export interface ChatPort {
   sendFeedback(body: string, appVersion: string | null, platform: string | null, keyHash: string): Promise<unknown>;
   /** Reports 1 to 20 messages of one of the Owner's chats ({ id, status, createdAt }); the same key answers the first. */
   reportChat(chatId: string, messageIds: readonly string[], reason: string, details: string, keyHash: string): Promise<unknown>;
+  /** Registers the Owner's phone for notifications, or updates it; a preference that is null keeps its value. */
+  savePushDevice(installationId: string, platform: string, token: string,
+    preferences: { messages: boolean | null; communityInteractions: boolean | null; companionActivity: boolean | null }): Promise<unknown>;
+  /** The Owner's phone no longer wants notifications (signing out). */
+  removePushDevice(installationId: string): Promise<unknown>;
   /** A follow-up in one of the Owner's threads (opens a closed one again). */
   addFeedback(feedbackId: string, body: string, keyHash: string): Promise<unknown>;
   /** The Owner opened a thread: the team's answers so far are read. */

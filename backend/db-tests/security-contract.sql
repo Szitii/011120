@@ -998,6 +998,25 @@ select public.test_assert(
   'chat reports are written only through chat_report and read only through the console'
 );
 select public.test_assert(
+  has_function_privilege('authenticated', 'public.push_device_save(text,text,text,boolean,boolean,boolean)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('authenticated', 'public.push_device_remove(text)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('anon', 'public.push_device_save(text,text,text,boolean,boolean,boolean)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('anon', 'public.push_device_remove(text)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_api', 'public.push_claim(integer)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_api', 'public.push_done(uuid[],text[])'::regprocedure, 'EXECUTE')
+  and not exists(select 1 from (values ('anon'), ('authenticated'), ('companion_admin'), ('companion_support')) r(role)
+    where has_function_privilege(r.role, 'public.push_claim(integer)'::regprocedure, 'EXECUTE')
+      or has_function_privilege(r.role, 'public.push_done(uuid[],text[])'::regprocedure, 'EXECUTE'))
+  and not exists(select 1 from (values ('anon'), ('authenticated'), ('companion_api'), ('companion_admin'), ('companion_support')) r(role)
+    cross join (values ('companion_private.push_devices'), ('companion_private.push_outbox')) t(name)
+    where has_table_privilege(r.role, t.name, 'SELECT') or has_table_privilege(r.role, t.name, 'INSERT')
+      or has_table_privilege(r.role, t.name, 'UPDATE') or has_table_privilege(r.role, t.name, 'DELETE'))
+  and (select bool_and(c.relrowsecurity and c.relforcerowsecurity) from pg_class c
+    where c.oid in ('companion_private.push_devices'::regclass, 'companion_private.push_outbox'::regclass))
+  and not (select enabled from companion_private.feature_switches where key = 'PUSH'),
+  'a phone registers only through push_device_save, only the API server takes and reports notifications, and the switch starts off'
+);
+select public.test_assert(
   has_function_privilege('authenticated', 'public.companion_delete(uuid)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('anon', 'public.companion_delete(uuid)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('authenticated', 'companion_private.companion_limit_guard()'::regprocedure, 'EXECUTE')

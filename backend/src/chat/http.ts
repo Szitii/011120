@@ -175,6 +175,28 @@ function sentPictures(value: unknown): ChatImageInput[] {
 
 /** Why a shared skill is reported: the same reasons as a community report. */
 const REPORT_REASONS: readonly string[] = ["SPAM", "HARASSMENT", "HARMFUL", "PRIVACY", "OTHER"];
+/** The app's own name for one installation on one phone. */
+const INSTALLATION = /^[A-Za-z0-9_-]{8,64}$/;
+/** An Expo push token: "ExponentPushToken[...]" (also written "ExpoPushToken[...]"). */
+const PUSH_TOKEN = /^Expo(?:nent)?PushToken\[[^\]\s]{1,200}\]$/;
+const PUSH_PREFERENCES = ["messages", "communityInteractions", "companionActivity"] as const;
+type PushRefusal = "INVALID_PUSH_DEVICE" | "INVALID_PUSH_TOKEN";
+
+/** A phone's registration for notifications, or which part of it is wrong. A preference left out is null: keep what it was. */
+function pushDevice(request: MvpHttpRequest):
+  { platform: string; token: string; preferences: Record<typeof PUSH_PREFERENCES[number], boolean | null> } | PushRefusal {
+  let input: Record<string, unknown>;
+  try { input = body(request, ["platform", "token", "preferences"]); } catch { return "INVALID_PUSH_DEVICE"; }
+  const { platform, token, preferences = {} } = input;
+  if ((platform !== "ios" && platform !== "android") || typeof preferences !== "object" || preferences === null || Array.isArray(preferences)
+    || Object.entries(preferences).some(([key, value]) => !(PUSH_PREFERENCES as readonly string[]).includes(key) || typeof value !== "boolean")) {
+    return "INVALID_PUSH_DEVICE";
+  }
+  if (typeof token !== "string" || !PUSH_TOKEN.test(token)) return "INVALID_PUSH_TOKEN";
+  const wanted = preferences as Partial<Record<typeof PUSH_PREFERENCES[number], boolean>>;
+  return { platform, token, preferences: { messages: wanted.messages ?? null,
+    communityInteractions: wanted.communityInteractions ?? null, companionActivity: wanted.companionActivity ?? null } };
+}
 
 /** The caller's Idempotency-Key, scoped to the Owner so two accounts never share it. */
 function retryKey(request: MvpHttpRequest, ownerId: string): string {
@@ -354,6 +376,7 @@ export async function handleChatRequest(
   const templatesRoute = path[1] === "persona-templates" && path.length === 2;
   const exportRoute = path[1] === "export" && path.length === 2;
   const accountRoute = path[1] === "account" && path.length === 2;
+  const pushRoute = path[1] === "push-devices" && path.length === 3;
   const skillsRoute = path[1] === "companions" && ((path[3] === "skills" && (path.length === 4 || path.length === 5))
     || (path[3] === "own-skills" && (path.length === 4 || path.length === 5)));
   const sharedSkillsRoute = path[1] === "shared-skills" && path.length >= 2 && path.length <= 4;
@@ -368,7 +391,7 @@ export async function handleChatRequest(
     || (path[1] === "companions" && path[3] === "avatar" && path.length === 4);
   const chatRoute = path[1] === "chats" || [deleteCompanionRoute, avatarRoute, settingsRoute, modelsRoute, actionsRoute, diaryRoute, diarySettingsRoute, anniversaryRoute,
     badgesRoute, featuresRoute, walletRoute, feedbackRoute, memoriesRoute, remindersRoute, worldRoute, templatesRoute, skillsRoute, sharedSkillsRoute, toolsRoute, exportRoute, accountRoute,
-    personaRoute, connectionRoute, voicesRoute, agentKeysRoute].includes(true);
+    pushRoute, personaRoute, connectionRoute, voicesRoute, agentKeysRoute].includes(true);
   if (path[0] !== "v0" || !chatRoute) return undefined;
   const port = session.chat;
   const response = (status: number, payload: unknown): MvpHttpResponse => ({
@@ -383,6 +406,20 @@ export async function handleChatRequest(
     const { avatar } = body(request, ["avatar"]);
     if (!(avatar === null || (typeof avatar === "string" && AVATAR.test(avatar)))) return invalid();
     return response(200, await port.saveAvatar(path[1] === "owner" ? null : id(path[2]), avatar));
+  }
+  if (pushRoute) {
+    // Answers as the app's push code expects them (PR #103): 204 with nothing in it, or 400 saying which part was wrong.
+    const installation = path[2]!;
+    if (!INSTALLATION.test(installation)) return response(400, { code: "INVALID_PUSH_DEVICE" satisfies PushRefusal });
+    if (method === "DELETE") {
+      await port.removePushDevice(installation);
+      return response(204, undefined);
+    }
+    if (method !== "PUT") return notFound();
+    const device = pushDevice(request);
+    if (typeof device === "string") return response(400, { code: device });
+    await port.savePushDevice(installation, device.platform, device.token, device.preferences);
+    return response(204, undefined);
   }
   if (modelsRoute) return method === "GET" ? response(200, await models(port, catalog)) : notFound();
   if (walletRoute) return method === "GET" ? response(200, await port.wallet()) : notFound();

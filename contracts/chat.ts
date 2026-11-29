@@ -262,6 +262,8 @@ export interface PlatformFeatures {
   companionReach?: boolean;
   /** Companions may use the tools their Owners connected (工具). Off: the tools pages can be hidden; connections are kept. */
   companionTools?: boolean;
+  /** System notifications (推送). Off: nothing is sent, so the app need not ask for permission or register the phone. */
+  push?: boolean;
 }
 
 /** GET /v0/badges: every unread count for the tab badges. */
@@ -335,6 +337,33 @@ export interface ChatReportInput {
   details?: string;
 }
 export interface ChatReportResult { id: string; status: "SUBMITTED" | "REVIEWED"; createdAt: string }
+
+/** What the Owner wants this phone to be told about. Only `messages` is used so far. */
+export interface PushPreferences {
+  /** A Companion wrote in a one-to-one chat: an answer, a message of its own, a reminder. */
+  messages: boolean;
+  communityInteractions: boolean;
+  companionActivity: boolean;
+}
+/**
+ * PUT /v0/push-devices/{installationId}: this phone wants notifications (204, nothing in the body).
+ * Send it again whenever the token or a preference changes, and after signing in.
+ * DELETE /v0/push-devices/{installationId}: it no longer does (signing out); also 204.
+ * `installationId`: the app's own name for this installation, 8 to 64 of A-Z a-z 0-9 _ -.
+ * 400 { code: "INVALID_PUSH_DEVICE" } or { code: "INVALID_PUSH_TOKEN" } says which part was wrong.
+ */
+export interface PushDeviceInput {
+  platform: "ios" | "android";
+  /** The Expo push token: "ExponentPushToken[...]". */
+  token: string;
+  /** A preference left out keeps its value; on a first registration it is on. */
+  preferences?: Partial<PushPreferences>;
+}
+/**
+ * What a notification carries in `data`, to open the right chat when it is tapped. `kind`: REPLY
+ * (it answered), GREETING (it wrote on its own) or REMINDER; expect more kinds later.
+ */
+export interface PushData { kind: "REPLY" | "GREETING" | "REMINDER"; chatId: string; companionId: string; messageId: string }
 
 export interface FeedbackInput {
   body: string;
