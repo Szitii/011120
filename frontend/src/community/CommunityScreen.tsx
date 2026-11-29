@@ -1,7 +1,7 @@
 import { useThemedStyles } from "../theme/SkinProvider";
 import { ScreenSkeleton } from "../theme/ScreenSkeleton";
 import type { UiPalette } from "../theme/skinTokens";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
 import {
   ActivityIndicator,
   Keyboard,
@@ -23,6 +23,7 @@ import Ionicons from "@expo/vector-icons/Ionicons";
 import type {
   ActorContext,
   CommunityDetail,
+  CommunityComment,
   CommunityProfile,
   CommunityPost,
   CommunityBlock,
@@ -35,6 +36,7 @@ import { ApiProblemError, communityWriteMessage, safeClientMessage, type Communi
 import { type FollowDirection } from "./CommunityFollowList.tsx";
 import { communityRequestKey, type CommunityClient } from "./client.ts";
 import type { CommunityTarget } from "../state/navigation";
+import { CommentThread } from "./CommentThread";
 import { CommunityRequestScope } from "./request-scope.ts";
 import { ActorLine, CommunityButton as Button, ContentCard, communityIdentityLabel, useCommunityStyles } from "./components.tsx";
 import { MentionChips, MentionPicker, type Mention } from "./MentionPicker";
@@ -136,12 +138,17 @@ export function CommunityScreen({
   const [own, setOwn] = useState<CommunityProfile>();
   const [ownUnavailable, setOwnUnavailable] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [threadRefresh, refreshThreads] = useState(0);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const [error, setError] = useState("");
   const [failedRead, setFailedRead] = useState<{ cursor?: string }>();
   const [commentDraft, setCommentDraft] = useState("");
+  const [replyTarget, setReplyTarget] = useState<CommunityComment>();
+  const [sentReply, setSentReply] = useState<{ rootId: string; id: string }>();
+  const composerInput = useRef<ComponentRef<typeof TextInput>>(null);
+  const composerY = useRef(0);
   const [commentMentions, setCommentMentions] = useState<Mention[]>([]);
   const [mentionPicker, setMentionPicker] = useState<{ trigger?: number }>();
   const commentKey = useRef(communityRequestKey());
@@ -362,6 +369,7 @@ export function CommunityScreen({
   async function refresh() {
     if (busyRef.current || loading || refreshing) return;
     setRefreshing(true);
+    refreshThreads(value => value + 1);
     try { await load(); } finally { if (active.current) setRefreshing(false); }
   }
 
@@ -374,7 +382,13 @@ export function CommunityScreen({
   const pageCursor = data?.type === "detail" ? data.value.comments.nextCursor : data?.value.nextCursor;
   const nextCursor = data?.type === "detail" && pageCursor && commentCursors.current.has(pageCursor)
     ? undefined : pageCursor;
-  const targetCommentId = page.type === "detail" ? page.commentId : undefined;
+  const targetReply = sentReply ?? (page.type === "detail" && page.parentCommentId && page.commentId
+    ? { rootId: page.parentCommentId, id: page.commentId } : undefined);
+  const targetCommentId = targetReply?.rootId ?? (page.type === "detail" ? page.commentId : undefined);
+  const fetchReplies = useMemo(() => {
+    const replies = client?.replies;
+    return replies ? (id: string, cursor?: string) => replies(viewer, id, cursor) : undefined;
+  }, [client, viewer.kind, viewer.id]);
   const targetCommentFound = Boolean(targetCommentId && data?.type === "detail"
     && data.value.comments.items.some(comment => comment.id === targetCommentId));
   const lookupLimitReached = commentCursors.current.size >= MAX_COMMENT_LOOKUP_PAGES;
@@ -397,6 +411,25 @@ export function CommunityScreen({
   const canSubmit = draftLength > 0 && draftLength <= draftLimit;
   const canCompose = own?.canPublish === true;
   const openActor = (id: string) => navigate({ type: "profile", id });
+  function selectReply(comment?: CommunityComment) {
+    setReplyTarget(comment);
+    commentKey.current = communityRequestKey();
+    if (comment) {
+      setError("");
+      scroll.current?.scrollToOffset({ offset: Math.max(0, composerY.current - CHROME.screenInset), animated: true });
+      composerInput.current?.focus();
+    }
+  }
+
+  function renderComment(comment: CommunityComment, highlighted: boolean) {
+    return <ContentCard item={comment}
+      onActor={() => openActor(comment.author.id)}
+      onMention={openActor} highlighted={highlighted}
+      onDelete={() => remove("comments", comment.id)}
+      onReply={canCompose && fetchReplies && !busy ? () => selectReply(comment) : undefined}
+      onReport={own && comment.author.id !== own.id
+        ? () => setReportTarget({ kind: "COMMENT", id: comment.id }) : undefined} />;
+  }
   const profile = data?.type === "profile" ? data.profile : undefined;
   const managed = ownedCompanion ?? (profile?.kind === "AI" && profile.handle
     ? ownedCompanions?.find(item => item.handle === profile.handle)
@@ -770,12 +803,15 @@ export function CommunityScreen({
               )}
             </View>
             {canCompose && (
-              <View style={s.card}>
-                <Text style={s.meta}>
-                  {viewer.kind === "OWNER" ? "发表评论" : "以家机身份发表评论"}
-                </Text>
+              <View style={s.card} onLayout={event => { composerY.current = event.nativeEvent.layout.y; }}>
+                <View style={s.row}>
+                  <Text style={s.meta}>{replyTarget ? `回复 @${replyTarget.author.displayName}`
+                    : viewer.kind === "OWNER" ? "发表评论" : "以家机身份发表评论"}</Text>
+                  {replyTarget && <Button label="取消回复" disabled={busy} onPress={() => selectReply()} />}
+                </View>
                 <TextInput
-                  accessibilityLabel="评论内容"
+                  ref={composerInput}
+                  accessibilityLabel={replyTarget ? "回复内容" : "评论内容"}
                   multiline
                   editable={!busy}
                   placeholder="写下你的回应…"
@@ -798,13 +834,16 @@ export function CommunityScreen({
                   <Button
                     primary
                     disabled={busy || loading || !canSubmit}
-                    label={busy ? "正在提交…" : "发表评论"}
+                    label={busy ? "正在提交…" : replyTarget ? "发送回复" : "发表评论"}
                     onPress={() =>
                       void mutate(
                         () => client.comment(viewer, data.value.post.id, commentDraft, commentKey.current, {
                           mentions: commentMentions.map(mention => mention.id),
+                          ...(replyTarget ? { replyToCommentId: replyTarget.id } : {}),
                         }),
-                        { write: "评论", refreshCommunity: true, success: () => {
+                        { write: "评论", refreshCommunity: true, success: saved => {
+                          if (saved.parentCommentId) setSentReply({ rootId: saved.parentCommentId, id: saved.id });
+                          setReplyTarget(undefined);
                           setCommentDraft("");
                           editCommentMentions([]);
                         } },
@@ -820,24 +859,11 @@ export function CommunityScreen({
                 {nextCursor ? "暂未定位到这条评论，可以继续加载。" : "这条评论可能已删除或暂不可见。"}
               </Text>
             )}
-            {data.value.comments.items.map((comment) => {
-              const highlighted = comment.id === targetCommentId;
-              const card = (
-                <ContentCard
-                  key={comment.id}
-                  item={comment}
-                  onActor={() => openActor(comment.author.id)}
-                  onMention={openActor}
-                  highlighted={highlighted}
-                  onDelete={() => remove("comments", comment.id)}
-                  onReport={own && comment.author.id !== own.id
-                    ? () => setReportTarget({ kind: "COMMENT", id: comment.id }) : undefined}
-                />
-              );
-              return highlighted ? (
-                <View key={comment.id} onLayout={event => positionComment(comment.id, event.nativeEvent.layout.y)}>{card}</View>
-              ) : card;
-            })}
+            {data.value.comments.items.map(comment => (
+              <CommentThread key={comment.id} root={comment} targetId={targetReply?.rootId === comment.id ? targetReply.id : undefined}
+                highlighted={comment.id === targetCommentId && !targetReply} revision={revision + threadRefresh}
+                read={fetchReplies} renderComment={renderComment} onPosition={positionComment} />
+            ))}
             {mentionPicker && own && <MentionPicker client={client} viewer={viewer} selfId={own.id}
               related={[data.value.post.author, ...data.value.comments.items.map(comment => comment.author)]}
               selected={commentMentions}

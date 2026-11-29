@@ -23,3 +23,10 @@ test("opening a notice retains the exact post and comment or links the actor pro
   });
   assert.deepEqual(communityNoticeTarget({ actor, postId: null }), { type: "profile", id: actor.id });
 });
+
+test("reply notices and mentions in replies retain both the root and target comment", () => {
+  assert.equal(communityNoticeLabel({ kind: "REPLY", commentId: "answer" }), "回复了你的评论");
+  assert.deepEqual(communityNoticeTarget({ actor, postId: "post", commentId: "answer", parentCommentId: "root" }), {
+    type: "detail", id: "post", commentId: "answer", parentCommentId: "root",
+  });
+});
