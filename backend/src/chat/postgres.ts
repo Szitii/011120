@@ -137,6 +137,34 @@ export class PostgresChatAdapter implements ChatPort {
     return this.#object("select public.home_week($1,$2::date) as payload", [companionId, from]);
   }
 
+  days(companionId: string): Promise<unknown> {
+    return this.#object("select public.days_list($1) as payload", [companionId]);
+  }
+
+  addDay(companionId: string, title: string, date: string, keyHash: string): Promise<unknown> {
+    return this.#object("select public.day_add($1,$2,$3::date,$4) as payload", [companionId, title, date, keyHash]);
+  }
+
+  deleteDay(companionId: string, dayId: string): Promise<unknown> {
+    return this.#object("select public.day_delete($1,$2) as payload", [companionId, dayId]);
+  }
+
+  marry(companionId: string, date: string): Promise<unknown> {
+    return this.#object("select public.marry($1,$2::date) as payload", [companionId, date]);
+  }
+
+  divorce(companionId: string): Promise<unknown> {
+    return this.#object("select public.divorce($1) as payload", [companionId]);
+  }
+
+  secret(companionId: string): Promise<unknown> {
+    return this.#object("select public.secret_get($1) as payload", [companionId]);
+  }
+
+  saveSecret(companionId: string, phrase: string | null, meaning: string | null): Promise<unknown> {
+    return this.#object("select public.secret_set($1,$2,$3) as payload", [companionId, phrase, meaning]);
+  }
+
   saveMood(replyId: string, mood: MoodChange): Promise<unknown> {
     return this.#object("select public.chat_mood_set($1,$2,$3,$4) as payload", [replyId, mood.mood, mood.strength, mood.cause]);
   }

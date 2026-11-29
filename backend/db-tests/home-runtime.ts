@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { createMobileDevHttpServer } from "../src/dev/mobile-http-server.ts";
 import { createPgPool } from "../src/persistence/postgres/index.ts";
-import type { Anniversary, Badges, Chat, ChatPage, HomeChanges, HomeWeek } from "../../contracts/chat.ts";
+import type { Anniversary, Badges, Chat, ChatPage, CompanionDay, CompanionDays, CompanionSecret, HomeChanges, HomeWeek } from "../../contracts/chat.ts";
 import type { CommunityFollow, CommunityNotification, CommunityPage, CommunityProfile } from "../../contracts/community.ts";
 import type { LifeEventInboxItemView } from "../src/http/types.ts";
 
@@ -235,6 +235,61 @@ try {
   await pool.query("update companion_private.agent_drafts set status = 'PENDING' where id = any($1::uuid[])", [waiting]);
   await pool.query("delete from companion_private.companion_memories where companion_id = $1 and body = '主人喜欢海'", [A.companion]);
   passed("home changes: at most 3 in order, since the last look; the week's numbers; Mondays only; Owner-scoped");
+
+  // ---- days, marriage, the phrase (migration 0103) ----
+  const daysPath = `companions/${A.companion}/days`;
+  const list0 = (await call<CompanionDays>(0, daysPath)).data;
+  assert.equal(list0.together, (await pool.query<{ d: string }>("select to_char(start_date, 'YYYY-MM-DD') as d from companion_private.anniversaries where companion_id = $1", [A.companion])).rows[0]!.d);
+  assert.deepEqual(list0.items, []);
+  assert.ok(list0.firsts.some(f => f.kind === "FIRST_MESSAGE") && list0.firsts.some(f => f.kind === "FIRST_DIARY") && list0.firsts.some(f => f.kind === "FIRST_POST"),
+    "the firsts come from what is there");
+  const key = randomUUID();
+  async function addDay(body: unknown, idempotency = randomUUID()) {
+    const response = await fetch(`${bases[0]}/v0/${daysPath}`, { method: "POST", body: JSON.stringify(body),
+      headers: { Authorization: "Bearer home-0", "Content-Type": "application/json", "Idempotency-Key": idempotency } });
+    return { status: response.status, data: await response.json() as CompanionDay };
+  }
+  const birthday = await addDay({ title: "TA 的生日", date: "2000-03-01" }, key);
+  assert.deepEqual([birthday.status, birthday.data.kind, birthday.data.title], [201, "CUSTOM", "TA 的生日"]);
+  assert.equal((await addDay({ title: "TA 的生日", date: "2000-03-01" }, key)).data.id, birthday.data.id, "the same key, the same day");
+  assert.equal((await addDay({ title: "别的", date: "2000-03-01" }, key)).status, 409, "the same key with other content");
+  assert.equal((await addDay({ title: "太远", date: "2099-01-01" })).status, 400, "at most 10 years ahead");
+  const today = list0.today;
+  assert.equal((await call(0, `companions/${A.companion}/marriage`, "PUT", { date: "2999-01-01" })).status, 400, "not married in the future");
+  const wed = await call<CompanionDay>(0, `companions/${A.companion}/marriage`, "PUT", { date: today });
+  assert.deepEqual([wed.status, wed.data.kind, wed.data.date, wed.data.endedOn], [200, "MARRIED", today, null]);
+  assert.equal((await call<CompanionDay>(0, `companions/${A.companion}/marriage`, "PUT", { date: today })).data.id, wed.data.id, "asking again answers the same");
+  assert.equal((await call(0, `companions/${A.companion}/marriage`, "PUT", { date: "2020-01-01" })).status, 409, "already married");
+  // The reply prompt hears it (chat_owner_context).
+  const context = async () => (await pool.query("select companion_private.chat_owner_context($1, $2) as c", [A.owner, A.companion])).rows[0]!.c;
+  assert.deepEqual([(await context()).days.today, (await context()).days.married, (await context()).days.own], [today, today, [{ title: "TA 的生日", date: "2000-03-01" }]]);
+  const split = await call<CompanionDay>(0, `companions/${A.companion}/marriage`, "DELETE");
+  assert.deepEqual([split.status, split.data.endedOn], [200, today]);
+  assert.equal((await call(0, `companions/${A.companion}/marriage`, "DELETE")).status, 409, "not married");
+  assert.deepEqual([(await context()).days.married, (await context()).days.divorced], [null, today]);
+  assert.equal((await call(0, `companions/${A.companion}/marriage`, "PUT", { date: today })).status, 200, "they may marry again");
+  assert.equal((await context()).days.divorced, null);
+  assert.equal((await call(0, `${daysPath}/${wed.data.id}`, "DELETE")).status, 404, "a marriage is not deleted");
+  assert.equal((await call<CompanionDays>(0, daysPath)).data.items.length, 3);
+  // The phrase.
+  const secretPath = `companions/${A.companion}/secret`;
+  assert.deepEqual((await call<CompanionSecret>(0, secretPath)).data, { phrase: null, meaning: null, updatedAt: null });
+  const set = (await call<CompanionSecret>(0, secretPath, "PUT", { phrase: "月亮", meaning: "我想你了" })).data;
+  assert.deepEqual([set.phrase, set.meaning], ["月亮", "我想你了"]);
+  assert.deepEqual((await context()).secret, { phrase: "月亮", meaning: "我想你了" });
+  assert.equal((await call<CompanionSecret>(0, secretPath, "PUT", { phrase: null })).data.phrase, null);
+  assert.equal((await context()).secret, null);
+  // Only the Owner's own.
+  for (const [path, method] of [[daysPath, "GET"], [`companions/${A.companion}/marriage`, "DELETE"], [secretPath, "GET"], [`${daysPath}/${birthday.data.id}`, "DELETE"]] as const) {
+    assert.equal((await call(1, path, method)).status, 404, `another Owner: ${method} ${path}`);
+  }
+  assert.equal((await call(0, `${daysPath}/${birthday.data.id}`, "DELETE")).status, 200);
+  // In the export, with the rules agreed to.
+  const exported = (await call<{ companions: { id: string; days: CompanionDay[]; secretPhrase: unknown }[]; covenantAccepted: unknown[] }>(0, "export")).data;
+  const exportedOne = exported.companions.find(x => x.id === A.companion)!;
+  assert.deepEqual([exportedOne.days.map(d => [d.kind, d.endedOn !== null]), exportedOne.secretPhrase, exported.covenantAccepted],
+    [[["MARRIED", true], ["MARRIED", false]], null, []]);
+  passed("days: own days with a retry key, marriage and divorce by the Owner only, the phrase, the reply context and the export");
 } finally {
   await Promise.all(servers.map(server => new Promise(resolve => server.close(resolve))));
   await pool.end();

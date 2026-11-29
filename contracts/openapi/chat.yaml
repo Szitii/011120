@@ -662,6 +662,172 @@ paths:
         '401': *problem
         '403': *problem
         '404': *problem
+  /companions/{companionId}/days:
+    parameters:
+    - name: companionId
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+    get:
+      operationId: listCompanionDays
+      summary: 在一起, marriages, the Owner's own days and the firsts (纪念日)
+      x-capability-status: implemented
+      responses:
+        '200':
+          description: Days
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CompanionDays'}
+        '401': *problem
+        '403': *problem
+        '404': *problem
+    post:
+      operationId: addCompanionDay
+      summary: A day of the Owner's own (at most 20; up to 10 years ahead)
+      x-capability-status: implemented
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema: {type: string, minLength: 16, maxLength: 128}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [title, date]
+              properties:
+                title: {type: string, minLength: 1, maxLength: 20}
+                date: {type: string, format: date}
+      responses:
+        '201':
+          description: The day
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CompanionDay'}
+        '400': *problem
+        '401': *problem
+        '403': *problem
+        '404': *problem
+        '409': *problem
+  /companions/{companionId}/days/{dayId}:
+    parameters:
+    - name: companionId
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+    - name: dayId
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+    delete:
+      operationId: deleteCompanionDay
+      summary: Delete a day of the Owner's own (a marriage is ended by a divorce, not deleted)
+      x-capability-status: implemented
+      responses:
+        '200':
+          description: Deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [deleted]
+                properties:
+                  deleted: {type: boolean}
+        '401': *problem
+        '403': *problem
+        '404': *problem
+  /companions/{companionId}/marriage:
+    parameters:
+    - name: companionId
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+    put:
+      operationId: marryCompanion
+      summary: The Owner marries the Companion on a day not after today (the same day again answers the same marriage)
+      x-capability-status: implemented
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [date]
+              properties:
+                date: {type: string, format: date}
+      responses:
+        '200':
+          description: The marriage
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CompanionDay'}
+        '400': *problem
+        '401': *problem
+        '403': *problem
+        '404': *problem
+        '409': *problem
+    delete:
+      operationId: divorceCompanion
+      summary: The Owner divorces the Companion, today, at once
+      x-capability-status: implemented
+      responses:
+        '200':
+          description: The ended marriage
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CompanionDay'}
+        '401': *problem
+        '403': *problem
+        '404': *problem
+        '409': *problem
+  /companions/{companionId}/secret:
+    parameters:
+    - name: companionId
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+    get:
+      operationId: getCompanionSecret
+      summary: The phrase only the Owner and this Companion share (暗号)
+      x-capability-status: implemented
+      responses:
+        '200':
+          description: The phrase
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CompanionSecret'}
+        '401': *problem
+        '403': *problem
+        '404': *problem
+    put:
+      operationId: saveCompanionSecret
+      summary: Set the phrase (told to the Companion in the one-to-one chat only); phrase null forgets it
+      x-capability-status: implemented
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [phrase]
+              properties:
+                phrase: {type: [string, 'null'], minLength: 1, maxLength: 40}
+                meaning: {type: [string, 'null'], minLength: 1, maxLength: 200}
+      responses:
+        '200':
+          description: The phrase
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CompanionSecret'}
+        '400': *problem
+        '401': *problem
+        '403': *problem
+        '404': *problem
   /companions/{companionId}/anniversary:
     parameters:
     - name: companionId
@@ -2521,6 +2687,40 @@ components:
         timeZone: {type: string}
         revision: {type: integer, minimum: 1}
         updatedAt: {type: string, format: date-time}
+    CompanionDays:
+      type: object
+      required: [today, together, items, firsts]
+      properties:
+        today: {type: string, format: date}
+        together: {type: [string, 'null'], format: date}
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/CompanionDay'}
+        firsts:
+          type: array
+          items:
+            type: object
+            required: [kind, date]
+            properties:
+              kind: {type: string, enum: [FIRST_MESSAGE, FIRST_ACTION, FIRST_VOICE, FIRST_DIARY, FIRST_POST]}
+              date: {type: string, format: date}
+    CompanionDay:
+      type: object
+      required: [id, kind, title, date, endedOn, createdAt]
+      properties:
+        id: {type: string, format: uuid}
+        kind: {type: string, enum: [MARRIED, CUSTOM]}
+        title: {type: [string, 'null'], maxLength: 20}
+        date: {type: string, format: date}
+        endedOn: {type: [string, 'null'], format: date}
+        createdAt: {type: string, format: date-time}
+    CompanionSecret:
+      type: object
+      required: [phrase, meaning, updatedAt]
+      properties:
+        phrase: {type: [string, 'null'], maxLength: 40}
+        meaning: {type: [string, 'null'], maxLength: 200}
+        updatedAt: {type: [string, 'null'], format: date-time}
     Covenant:
       type: object
       required: [version, body, publishedAt, acceptedVersion, acceptedAt]

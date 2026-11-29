@@ -132,6 +132,14 @@ paths:
     $ref: ./chat.yaml#/paths/~1companions~1{companionId}~1home-changes~1seen
   /companions/{companionId}/week:
     $ref: ./chat.yaml#/paths/~1companions~1{companionId}~1week
+  /companions/{companionId}/days:
+    $ref: ./chat.yaml#/paths/~1companions~1{companionId}~1days
+  /companions/{companionId}/days/{dayId}:
+    $ref: ./chat.yaml#/paths/~1companions~1{companionId}~1days~1{dayId}
+  /companions/{companionId}/marriage:
+    $ref: ./chat.yaml#/paths/~1companions~1{companionId}~1marriage
+  /companions/{companionId}/secret:
+    $ref: ./chat.yaml#/paths/~1companions~1{companionId}~1secret
   /companions/{companionId}/memories:
     $ref: ./chat.yaml#/paths/~1companions~1{companionId}~1memories
   /companions/{companionId}/memories/{memoryId}:

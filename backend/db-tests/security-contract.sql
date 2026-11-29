@@ -1009,6 +1009,20 @@ select public.test_assert(
   'what changed at home is read by the Owner alone'
 );
 select public.test_assert(
+  has_function_privilege('authenticated', 'public.days_list(uuid)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('authenticated', 'public.marry(uuid,date)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('authenticated', 'public.divorce(uuid)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('authenticated', 'public.secret_set(uuid,text,text)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('authenticated', 'public.account_export()'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('authenticated', 'public.account_export_base()'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('anon', 'public.marry(uuid,date)'::regprocedure, 'EXECUTE')
+  and not has_table_privilege('authenticated', 'companion_private.companion_days', 'SELECT')
+  and not has_table_privilege('authenticated', 'companion_private.companion_secrets', 'SELECT')
+  and (select bool_and(relrowsecurity and relforcerowsecurity) from pg_class
+    where oid in ('companion_private.companion_days'::regclass, 'companion_private.companion_secrets'::regclass)),
+  'days, marriage and the phrase are the Owner''s; the export goes through its wrapper only'
+);
+select public.test_assert(
   (select array_agg(distinct p.proname order by p.proname) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
     where n.nspname = 'companion_admin' and has_function_privilege('companion_support', p.oid, 'EXECUTE'))
     = array['announcements', 'chat_access_list', 'chat_access_request', 'chat_read', 'chat_report_page', 'chat_report_resolve', 'chats', 'content_remove', 'content_restore', 'feedback', 'feedback_close',
