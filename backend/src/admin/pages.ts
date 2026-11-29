@@ -303,7 +303,8 @@ const NAV: readonly (readonly [string, readonly (readonly [string, string, strin
   ["设置", [["/models", "模型与额度", "#5e5ce6", "M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4"],
     ["/prompts", "提示词", "#ff9500", "M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 17h6"],
     ["/kit", "模板与技能", "#af52de", "M4 5h7v7H4zM13 5h7v7h-7zM4 14h7v5H4zM13 14h7v5h-7z"],
-    ["/covenant", "社区约定", "#34c759", "M6 3h12v18H6zM9 8h6M9 12h6M9 16h3"]]],
+    ["/covenant", "社区约定", "#34c759", "M6 3h12v18H6zM9 8h6M9 12h6M9 16h3"],
+    ["/badges", "徽章", "#ffcc00", "M12 3l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.4 6.8 19.1l1-5.8L3.5 9.2l5.9-.9z"]]],
   ["记录", [["/log", "操作日志", "#636366", "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2"]]],
 ];
 
@@ -553,6 +554,48 @@ ${supervisor && a.live ? edit("撤回", act(`/announcements/${a.id}/withdraw`, "
 ${supervisor ? "" : html`<p class="muted">公告只有主管能发布和撤回。</p>`}`, done);
 }
 
+// ---------- 徽章 ----------
+
+/** The numbers a badge can count (migration 0104), and what each means. */
+export const BADGE_METRICS: Readonly<Record<string, string>> = {
+  TOGETHER_DAYS: "在一起的天数", DIARY_ENTRIES: "写过的日记篇数", POSTS: "发过的动态条数", LIKES_RECEIVED: "动态收到别人的赞",
+  MEMORIES: "记住的事", MARRIED: "结过几次婚", MANUAL: "手动发放(活动等)",
+};
+/** companion_admin.badges (migration 0104). */
+export interface BadgeRow {
+  id: string; title: string; description: string; metric: string; threshold: number; position: number; enabled: boolean; updatedAt: string; earned: number;
+}
+
+function badgeFields(b?: BadgeRow): Safe {
+  return html`${b ? hidden("id", b.id) : html`<input name="id" required maxlength="40" pattern="[a-z0-9][a-z0-9_]{0,39}" placeholder="编号(小写字母、数字、下划线;App 按它画图)">`}
+<input name="title" required maxlength="20" value="${b?.title ?? ""}" placeholder="名称(最多 20 字)">
+<input name="description" required maxlength="100" value="${b?.description ?? ""}" placeholder="说明(最多 100 字)">
+<select name="metric" aria-label="按什么算">${Object.entries(BADGE_METRICS).map(([k, label]) =>
+    html`<option value="${k}"${b?.metric === k ? new Safe(" selected") : ""}>${label}</option>`)}</select>
+<label>达到<input name="threshold" inputmode="numeric" size="6" required value="${String(b?.threshold ?? 1)}"></label>
+<label>排序<input name="position" inputmode="numeric" size="4" required value="${String(b?.position ?? 0)}"></label>
+<label><input type="checkbox" name="enabled" value="on"${b === undefined || b.enabled ? new Safe(" checked") : ""}> 上架</label>`;
+}
+
+/** Every badge, how many earned it, editing, and giving a hand-made one to a Companion (主管 only). */
+export function badgesPage(items: readonly BadgeRow[], done: boolean): string {
+  const back = "/badges", manual = items.filter(b => b.metric === "MANUAL");
+  return page("徽章", "/badges", html`
+<p>每个家机有一面徽章墙。徽章按一个数字算(在一起的天数、日记篇数……),达到就点亮;"手动发放"的只能在下面发给某个家机(比如活动结束后)。
+主人或别人打开徽章墙时才会检查有没有新点亮的,点亮了就一直留着。别人默认能看到点亮的徽章,主人可以在 App 里隐藏。</p>
+<p class="muted">不要加"连续签到""连续聊天几天"这类徽章:那是在诱导主人每天回来(法规第八条)。App 按编号画徽章,新编号要先告诉前端准备图,不然显示默认图。</p>
+${panel("所有徽章", html`<div class="scroll"><table><tr><th>徽章</th><th>按什么算</th><th class="num">达到</th><th class="num">点亮的家机</th><th>状态</th></tr>${items.map(b => html`
+<tr><td><b>${b.title}</b> <span class="muted">${b.id}</span><br><span class="muted">${b.description}</span></td><td>${BADGE_METRICS[b.metric] ?? b.metric}</td>
+<td class="num">${b.metric === "MANUAL" ? "—" : String(b.threshold)}</td><td class="num">${count(b.earned)}</td>
+<td>${b.enabled ? html`<span class="tag good">上架中</span>` : html`<span class="tag bad">已下架</span>`}${edit("修改", act("/badges", "保存", back, badgeFields(b)))}</td></tr>`)}</table></div>
+${edit("新增一个徽章", act("/badges", "新增", back, badgeFields()))}
+<p class="muted">已经有家机点亮的徽章,不能再改"按什么算"和"达到多少"(不然点亮的意思就变了);可以改名字、说明、排序,或者下架。下架后不再点亮新的,已经点亮的还在。</p>`)}
+${panel("手动发放", manual.length === 0 ? html`<p class="muted">还没有"手动发放"的徽章。先在上面新增一个,按什么算选"手动发放"。</p>`
+    : html`${act("/badges/grant", "发放", back, html`<input name="companion" required pattern="[0-9a-fA-F-]{36}" size="38" placeholder="家机编号(在用户页能看到)">
+<select name="badge" aria-label="徽章">${manual.map(b => html`<option value="${b.id}">${b.title}</option>`)}</select>
+<label><input type="radio" name="grant" value="on" checked> 发放</label><label><input type="radio" name="grant" value="off"> 收回</label>`)}`)}`, done);
+}
+
 // ---------- 社区约定 ----------
 
 /** companion_admin.covenant (migration 0101): every version, newest first, and how many Owners agreed. */
@@ -641,8 +684,8 @@ export interface ChatAccess {
 }
 /** The pages and forms only a 主管 may use; a 客服 is answered 403 (the database refuses them too). */
 export function supervisorOnly(method: string, path: string): boolean {
-  if (method === "GET") return /^\/(models|costs|stats|system|prompts|kit|covenant|log)(\/|$)/.test(path);
-  return path !== "/models/credit" && /^\/(models|costs|prompts|kit|covenant|announcements|access\/limits|access\/[^/]+\/(approve|reject))(\/|$)/.test(path);
+  if (method === "GET") return /^\/(models|costs|stats|system|prompts|kit|covenant|badges|log)(\/|$)/.test(path);
+  return path !== "/models/credit" && /^\/(models|costs|prompts|kit|covenant|badges|announcements|access\/limits|access\/[^/]+\/(approve|reject))(\/|$)/.test(path);
 }
 /** For a 客服: the sidebar without what only a 主管 may open. */
 export const forRole = (page: string, supervisor: boolean) => supervisor ? page : page.replace(/<!--boss-->[^]*?<!--\/boss-->/g, "");

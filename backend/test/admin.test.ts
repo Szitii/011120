@@ -69,6 +69,8 @@ const fixtures = {
   announcements: { items: [
     { id: id(97), body: NASTY, operator: "admin_alice", createdAt: AT, endsAt: null, withdrawnAt: null, withdrawnBy: null, live: true },
     { id: id(98), body: "旧公告", operator: "admin_alice", createdAt: AT, endsAt: null, withdrawnAt: AT, withdrawnBy: "admin_bob", live: false }] },
+  badges: { items: [{ id: "together_7", title: "一周", description: NASTY, metric: "TOGETHER_DAYS", threshold: 7, position: 10, enabled: true, updatedAt: AT, earned: 4 },
+    { id: "spring_2027", title: "春天", description: "参加了春天的活动", metric: "MANUAL", threshold: 1, position: 99, enabled: false, updatedAt: AT, earned: 0 }] },
   covenant: { owners: 30, versions: [{ version: 2, body: NASTY, createdAt: AT, operator: "admin_alice", accepted: 3 },
     { version: 1, body: "旧约定", createdAt: AT, operator: "system", accepted: 20 }] },
   log: { items: [{ id: 9, operator: "admin_alice", action: "REMOVE_POST", targetType: "POST", targetId: POST, ownerId: OWNER, reason: NASTY, detail: { body: NASTY }, createdAt: AT },
@@ -268,6 +270,36 @@ it("writes to one Owner first, and opens the conversation it went to", async () 
     assert.equal((await send(`/owners/${OWNER}/message`, { form: { back: `/owners/${OWNER}`, reason: "x", confirm: "yes", body } })).status, 409);
   }
   assert.deepEqual(calls, []);
+});
+
+it("lists badges; a 主管 edits them and gives hand-made ones to a Companion", async () => {
+  const { send, calls } = await start();
+  const shown = await send("/badges");
+  assert.equal(shown.status, 200);
+  assert.ok(!shown.body.includes("<script>alert"), "operator text never becomes markup");
+  assert.match(shown.body, /在一起的天数/);
+  assert.match(shown.body, /<option value="spring_2027">春天<\/option>/, "only hand-made badges can be given");
+  calls.length = 0;
+  const form = { back: "/badges", reason: "新活动", confirm: "yes" };
+  const badge = { id: "spring_2027", title: " 春天 ", description: "参加了春天的活动", metric: "MANUAL", threshold: "1", position: "99" };
+  assert.equal((await send("/badges", { form: { ...form, ...badge, enabled: "on" } })).headers.location, "/badges?ok=1");
+  await send("/badges", { form: { ...form, ...badge } });
+  const companion = "00000000-0000-0000-0000-0000000000c1";
+  await send("/badges/grant", { form: { ...form, companion, badge: "spring_2027", grant: "on" } });
+  await send("/badges/grant", { form: { ...form, companion: companion.toUpperCase(), badge: "spring_2027", grant: "off" } });
+  assert.deepEqual(calls, [["badge_set", "spring_2027", "春天", "参加了春天的活动", "MANUAL", 1, 99, true, "新活动"],
+    ["badge_set", "spring_2027", "春天", "参加了春天的活动", "MANUAL", 1, 99, false, "新活动"],
+    ["badge_grant", companion, "spring_2027", true, "新活动"], ["badge_grant", companion, "spring_2027", false, "新活动"]]);
+  calls.length = 0;
+  for (const bad of [{ id: "Spring" }, { title: "" }, { metric: "STREAK" }, { threshold: "0" }, { threshold: "1.5" }, { position: "x" }]) {
+    assert.equal((await send("/badges", { form: { ...form, ...badge, ...bad } })).status, 409, JSON.stringify(bad));
+  }
+  assert.equal((await send("/badges/grant", { form: { ...form, companion: "nope", badge: "spring_2027" } })).status, 409);
+  assert.deepEqual(calls, []);
+  const amy = await start({ whoami: { login: "support_amy", supervisor: false, creditsToday: 0,
+    limits: { creditsPerAction: 500, creditsPerDay: 2000, chatAccessHours: 24, updatedAt: AT } } });
+  assert.equal((await amy.send("/badges")).status, 403);
+  assert.equal((await amy.send("/badges/grant", { form: { ...form, companion, badge: "spring_2027" } })).status, 403);
 });
 
 it("shows the community's rules with who agreed; only a 主管 opens or publishes them", async () => {

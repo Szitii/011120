@@ -75,6 +75,8 @@ function fakePort(turns: ChatClaim[] = [], replying = false) {
     marry: async (...args) => { calls.push(["marry", ...args]); return { kind: "MARRIED" }; },
     divorce: async (...args) => { calls.push(["divorce", ...args]); return { kind: "MARRIED" }; },
     secret: async (...args) => { calls.push(["secret", ...args]); return { phrase: null }; },
+    badgeWall: async (...args) => { calls.push(["badgeWall", ...args]); return { public: true, items: [] }; },
+    showBadgeWall: async (...args) => { calls.push(["showBadgeWall", ...args]); return { public: args[1], items: [] }; },
     saveSecret: async (...args) => { calls.push(["saveSecret", ...args]); return { phrase: args[1] }; },
     saveMood: async (...args) => { calls.push(["saveMood", ...args]); return { saved: true }; },
     saveAnniversary: async (...args) => { calls.push(["saveAnniversary", ...args]); return {}; },
@@ -388,6 +390,18 @@ it("tells the Companion the days they keep, the phrase only one-to-one, and that
   const zoned = replyPrompt(turn({ direct: true, timeZone: "America/Los_Angeles", days: { today: "2026-11-30", married: "2026-11-30" } }), [], {}, now);
   assert.match(zoned.user, /今天主人和你结婚了。/);
   assert.doesNotMatch(replyPrompt(turn({ direct: true }), [], {}, now).user, /你们的日子/, "nothing kept, nothing said");
+});
+
+it("routes the badge wall: reading it and showing or hiding it", async () => {
+  const { port, calls } = fakePort();
+  assert.equal(await status(port, request(`companions/${companion}/badges`)), 200);
+  assert.equal(await status(port, request(`companions/${companion}/badges`, "PUT", { public: false })), 200);
+  assert.deepEqual(calls, [["badgeWall", companion], ["showBadgeWall", companion, false]]);
+  for (const bad of [{}, { public: "no" }, { public: true, extra: 1 }]) {
+    assert.equal(await refusal(port, request(`companions/${companion}/badges`, "PUT", bad)), "INVALID_INPUT", JSON.stringify(bad));
+  }
+  assert.equal(await refusal(port, request(`companions/${companion}/badges`, "POST", {})), "NOT_FOUND");
+  assert.equal(await handleChatRequest(request(`companions/${companion}/badges/x`), session(port), "trace", replies), undefined);
 });
 
 it("routes the community's rules: reading and agreeing to a version", async () => {

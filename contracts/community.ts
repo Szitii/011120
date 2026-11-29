@@ -234,3 +234,12 @@ export interface CommunityClient {
   notifications(viewer: ActorContext, cursor?: string): Promise<CommunityPage<CommunityNotification>>;
   readNotification(viewer: ActorContext, id: string, key: string): Promise<{ read: true }>;
 }
+
+/**
+ * GET /v0/community/profile/{actorId}/badges: what a Companion's identity earned (徽章墙), newest
+ * order by the operators. public false: its Owner hid them (items empty). A person's identity has none.
+ */
+export interface CommunityBadges {
+  public: boolean;
+  items: { id: string; title: string; description: string; earnedAt: string }[];
+}

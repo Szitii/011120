@@ -958,6 +958,27 @@ try {
   assert.equal((await app.features() as Json).covenantRequired, true);
   await pool.query("update companion_private.feature_switches set enabled = false where key = 'COVENANT_REQUIRED'");
   passed("社区约定: the newest version in force, agreement per Owner and version, a 主管 publishes the next one, logged");
+
+  // ---- 徽章: a 主管 edits the list and gives hand-made badges ----
+  const list = async () => (await admin(one, "badges")).items as Json[];
+  assert.ok((await list()).some((b: Json) => b.id === "together_7" && b.metric === "TOGETHER_DAYS"));
+  await admin(one, "badge_set", "spring_2027", "春天", "参加了春天的活动", "MANUAL", 1, 99, true, "新活动");
+  await assert.rejects(admin(one, "badge_set", "Bad Id", "x", "x", "MANUAL", 1, 0, true, "x"), code("22023"));
+  await assert.rejects(admin(one, "badge_set", "streak_7", "x", "x", "STREAK", 1, 0, true, "x"), code("22023"));
+  const someCompanion = (await pool.query("select id, owner_id from public.companions where status = 'ACTIVE' order by created_at limit 1")).rows[0]!;
+  await admin(one, "badge_grant", someCompanion.id, "spring_2027", true, "活动结束发放");
+  await assert.rejects(admin(one, "badge_grant", someCompanion.id, "spring_2027", true, "again"), code("55000"));
+  await assert.rejects(admin(one, "badge_grant", someCompanion.id, "together_7", true, "x"), code("P0001"), "only hand-made badges are given");
+  await assert.rejects(admin(one, "badge_grant", randomUUID(), "spring_2027", true, "x"), code("P0001"));
+  assert.equal((await list()).find((b: Json) => b.id === "spring_2027").earned, 1);
+  await assert.rejects(admin(one, "badge_set", "spring_2027", "春天", "参加了春天的活动", "MANUAL", 2, 99, true, "x"), code("55000"),
+    "what an earned badge means stays");
+  await admin(one, "badge_set", "spring_2027", "春天活动", "参加了 2027 年春天的活动", "MANUAL", 1, 98, false, "改名");
+  await admin(one, "badge_grant", someCompanion.id, "spring_2027", false, "发错了");
+  assert.deepEqual((await pool.query("select action, target_id, owner_id from companion_private.admin_log where action like 'BADGE_%' order by id")).rows.map(r => r.action),
+    ["BADGE_SET", "BADGE_GRANT", "BADGE_SET", "BADGE_REVOKE"]);
+  assert.equal((await pool.query("select owner_id from companion_private.admin_log where action = 'BADGE_GRANT'")).rows[0]!.owner_id, someCompanion.owner_id);
+  passed("徽章: a 主管 adds and edits badges, a badge someone earned keeps its meaning, hand-made ones given and taken back, logged");
   }
 
   {
@@ -1084,7 +1105,8 @@ try {
     for (const [fn, args] of [["models", []], ["feature_set", ["GROUP_CHAT_CREATE", true, "x"]], ["costs", ["2026-11-01"]], ["prompts", []],
       ["support_limits_set", [1, 1, 1, "x"]], ["chat_access_decide", [randomUUID(), true, "x"]], ["wallet_adjust", [A.owner, 5, "old form"]],
       ["log", [null, null]], ["announcement_publish", ["x", null, "x"]], ["announcement_withdraw", [randomUUID(), "x"]],
-      ["covenant", []], ["covenant_publish", ["x", "x"]]] as const) {
+      ["covenant", []], ["covenant_publish", ["x", "x"]], ["badges", []], ["badge_set", ["x", "x", "x", "MANUAL", 1, 0, true, "x"]],
+      ["badge_grant", [randomUUID(), "x", true, "x"]]] as const) {
       await assert.rejects(admin(amy, fn, ...args), code("42501"), `${fn} is the 主管's`);
     }
     assert.ok(Array.isArray((await admin(amy, "announcements")).items), "a 客服 reads the announcements");

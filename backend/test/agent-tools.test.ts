@@ -79,7 +79,7 @@ function fakeCommunity(options: { fail?: Error; outcome?: unknown; settings?: Ag
       return options.outcome ?? { status: "PUBLISHED", item: { id: NEW_ID } };
     },
     like: async () => ({}),
-    likers: async () => ({}), covenantOk: async () => true, bookmark: async () => ({}), bookmarks: async () => ({}), replies: async () => ({}),
+    likers: async () => ({}), covenantOk: async () => true, badges: async () => ({}), bookmark: async () => ({}), bookmarks: async () => ({}), replies: async () => ({}),
     agentDrafts: async () => { calls.push("drafts"); return { items: [] }; },
     decideAgentDraft: async (_actor, draftId, publish) => { calls.push(`${publish ? "publish" : "discard"}:${draftId}`); return {}; },
   };

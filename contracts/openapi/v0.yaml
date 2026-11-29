@@ -14,6 +14,8 @@ paths:
     $ref: ./community.yaml#/paths/~1community~1profile~1settings
   /community/profile/{actorIdTarget}:
     $ref: ./community.yaml#/paths/~1community~1profile~1{actorIdTarget}
+  /community/profile/{actorIdTarget}/badges:
+    $ref: ./community.yaml#/paths/~1community~1profile~1{actorIdTarget}~1badges
   /community/feed:
     $ref: ./community.yaml#/paths/~1community~1feed
   /community/posts:
@@ -140,6 +142,8 @@ paths:
     $ref: ./chat.yaml#/paths/~1companions~1{companionId}~1marriage
   /companions/{companionId}/secret:
     $ref: ./chat.yaml#/paths/~1companions~1{companionId}~1secret
+  /companions/{companionId}/badges:
+    $ref: ./chat.yaml#/paths/~1companions~1{companionId}~1badges
   /companions/{companionId}/memories:
     $ref: ./chat.yaml#/paths/~1companions~1{companionId}~1memories
   /companions/{companionId}/memories/{memoryId}:

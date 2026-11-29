@@ -355,6 +355,27 @@ export interface CompanionSecret {
 }
 export interface CompanionSecretInput { phrase: string | null; meaning?: string | null }
 
+/**
+ * 徽章墙: GET /v0/companions/{id}/badges (the Owner's view; badges just reached are recorded then),
+ * PUT { public } to show the earned ones to others (default) or hide them. Others read
+ * GET /v0/community/profile/{actorId}/badges (CommunityBadges in community.ts).
+ */
+export interface BadgeWall {
+  public: boolean;
+  /** Earned first (by the operators' order), then those still to reach. */
+  items: Badge[];
+}
+export interface Badge {
+  /** Draw the badge by this id (like preset avatars); an unknown id gets a default picture. */
+  id: string;
+  title: string;
+  description: string;
+  /** null: not yet. */
+  earnedAt: string | null;
+  /** How far along a badge not yet earned is; null for earned ones and those given by hand. */
+  progress?: { now: number; target: number } | null;
+}
+
 /** GET /v0/badges: every unread count for the tab badges. */
 /**
  * GET /v0/wallet: the Owner's credits for platform models. While the platform has not turned the

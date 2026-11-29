@@ -61,6 +61,7 @@
  *   DELETE /v0/companions/{id}/days/{dayId}           delete a day of their own
  *   PUT|DELETE /v0/companions/{id}/marriage           { date }  marry it; DELETE: divorce, today
  *   GET|PUT /v0/companions/{id}/secret                 { phrase, meaning? }  the phrase only the two of them share (phrase null: none)
+ *   GET|PUT /v0/companions/{id}/badges                 its badge wall (earned ones are recorded when read); PUT { public } shows or hides it
  *   GET    /v0/covenant                                the community's rules (社区约定) and what the Owner last agreed to
  *   PUT    /v0/covenant/accept                         { version }  agree to the newest version
  *   GET|POST /v0/companions/{id}/agent-keys             keys for the Owner's own agent to check in (agent/heartbeat.ts)
@@ -385,6 +386,7 @@ export async function handleChatRequest(
   const weekRoute = path[1] === "companions" && path[3] === "week" && path.length === 4;
   const daysRoute = path[1] === "companions" && ((path[3] === "days" && (path.length === 4 || path.length === 5))
     || (["marriage", "secret"].includes(path[3]!) && path.length === 4));
+  const badgeWallRoute = path[1] === "companions" && path[3] === "badges" && path.length === 4;
   const badgesRoute = path[1] === "badges" && path.length === 2;
   const featuresRoute = path[1] === "features" && path.length === 2;
   const walletRoute = path[1] === "wallet" && path.length === 2;
@@ -410,7 +412,7 @@ export async function handleChatRequest(
   const deleteCompanionRoute = path[1] === "companions" && path.length === 3 && request.method.toUpperCase() === "DELETE";
   const avatarRoute = (path[1] === "owner" && path[2] === "avatar" && path.length === 3)
     || (path[1] === "companions" && path[3] === "avatar" && path.length === 4);
-  const chatRoute = path[1] === "chats" || [deleteCompanionRoute, avatarRoute, settingsRoute, modelsRoute, actionsRoute, diaryRoute, diarySettingsRoute, anniversaryRoute, moodRoute, homeChangesRoute, weekRoute, daysRoute,
+  const chatRoute = path[1] === "chats" || [deleteCompanionRoute, avatarRoute, settingsRoute, modelsRoute, actionsRoute, diaryRoute, diarySettingsRoute, anniversaryRoute, moodRoute, homeChangesRoute, weekRoute, daysRoute, badgeWallRoute,
     badgesRoute, featuresRoute, walletRoute, feedbackRoute, supportRoute, covenantRoute, memoriesRoute, remindersRoute, worldRoute, templatesRoute, skillsRoute, sharedSkillsRoute, toolsRoute, exportRoute, accountRoute,
     pushRoute, personaRoute, connectionRoute, voicesRoute, agentKeysRoute].includes(true);
   if (path[0] !== "v0" || !chatRoute) return undefined;
@@ -530,6 +532,13 @@ export async function handleChatRequest(
     const named = text(title, 20);
     if (typeof date !== "string" || !DATE.test(date) || hasCredential(named) || hasPromptInjection(named)) return invalid();
     return response(201, await port.addDay(companionId, named, date, retryKey(request, session.ownerId)));
+  }
+  if (badgeWallRoute) {
+    if (method === "GET") return response(200, await port.badgeWall(id(path[2])));
+    if (method !== "PUT") return notFound();
+    const shown = body(request, ["public"]).public;
+    if (typeof shown !== "boolean") return invalid();
+    return response(200, await port.showBadgeWall(id(path[2]), shown));
   }
   if (weekRoute) {
     if (method !== "GET") return notFound();

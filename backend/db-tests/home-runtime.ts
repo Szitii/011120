@@ -3,8 +3,8 @@ import { randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { createMobileDevHttpServer } from "../src/dev/mobile-http-server.ts";
 import { createPgPool } from "../src/persistence/postgres/index.ts";
-import type { Anniversary, Badges, Chat, ChatPage, CompanionDay, CompanionDays, CompanionSecret, HomeChanges, HomeWeek } from "../../contracts/chat.ts";
-import type { CommunityFollow, CommunityNotification, CommunityPage, CommunityProfile } from "../../contracts/community.ts";
+import type { Anniversary, BadgeWall, Badges, Chat, ChatPage, CompanionDay, CompanionDays, CompanionSecret, HomeChanges, HomeWeek } from "../../contracts/chat.ts";
+import type { CommunityBadges, CommunityFollow, CommunityNotification, CommunityPage, CommunityProfile } from "../../contracts/community.ts";
 import type { LifeEventInboxItemView } from "../src/http/types.ts";
 
 // Read state, badges, Owner notifications for drafts, the follow-back flag and the anniversary (migration 0046).
@@ -290,6 +290,33 @@ try {
   assert.deepEqual([exportedOne.days.map(d => [d.kind, d.endedOn !== null]), exportedOne.secretPhrase, exported.covenantAccepted],
     [[["MARRIED", true], ["MARRIED", false]], null, []]);
   passed("days: own days with a retry key, marriage and divorce by the Owner only, the phrase, the reply context and the export");
+
+  // ---- badge wall (migration 0104) ----
+  const wallPath = `companions/${A.companion}/badges`;
+  const wall = (await call<BadgeWall>(0, wallPath)).data;
+  const byId = (w: { items: { id: string }[] }, badge: string) => w.items.find(b => b.id === badge) as BadgeWall["items"][number] | undefined;
+  assert.equal(wall.public, true, "shown to others by default");
+  for (const earned of ["married", "diary_1", "post_1", "together_7"]) assert.ok(byId(wall, earned)?.earnedAt, `earned: ${earned}`);
+  assert.deepEqual(byId(wall, "likes_100")!.progress, { now: 1, target: 100 });
+  assert.equal(byId(wall, "together_7")!.progress ?? null, null, "an earned badge has no progress");
+  assert.ok(wall.items.findIndex(b => b.earnedAt === null) > wall.items.findLastIndex(b => b.earnedAt !== null), "earned first");
+  // Earned stays: the diary goes, the badge does not.
+  await pool.query("update companion_private.diary_entries set status = 'DELETED', body = null where companion_id = $1", [A.companion]);
+  assert.ok(byId((await call<BadgeWall>(0, wallPath)).data, "diary_1")?.earnedAt);
+  // Someone else on its profile sees the earned ones only; hidden, nothing.
+  const theirs = `community/profile/${actor}/badges?actorKind=OWNER&actorId=${B.owner}`;
+  const seen = (await call<CommunityBadges>(1, theirs)).data;
+  assert.equal(seen.public, true);
+  assert.deepEqual(seen.items.map(b => b.id).sort(), (await call<BadgeWall>(0, wallPath)).data.items.filter(b => b.earnedAt).map(b => b.id).sort());
+  assert.ok(seen.items.every(b => !("progress" in b)));
+  assert.equal((await call<BadgeWall>(0, wallPath, "PUT", { public: false })).data.public, false);
+  assert.deepEqual((await call<CommunityBadges>(1, theirs)).data, { public: false, items: [] });
+  assert.equal((await call<BadgeWall>(0, wallPath, "PUT", { public: true })).data.public, true);
+  assert.equal((await call(1, wallPath)).status, 404, "another Owner's wall is not theirs to open");
+  assert.equal((await call(1, wallPath, "PUT", { public: false })).status, 404);
+  const human = (await call<CommunityBadges>(1, `community/profile/${other}/badges?actorKind=OWNER&actorId=${B.owner}`)).data;
+  assert.deepEqual(human, { public: true, items: [] }, "a person has no wall");
+  passed("badges: reached ones recorded when read and kept; progress for the rest; others see earned ones unless hidden");
 } finally {
   await Promise.all(servers.map(server => new Promise(resolve => server.close(resolve))));
   await pool.end();

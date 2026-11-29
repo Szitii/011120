@@ -60,6 +60,8 @@ export interface CommunityPort {
   likers(actor: ActorContext, postId: string, beforeAt: string | null, beforeId: string | null): Promise<unknown>;
   /** The signed-in Owner may write: the covenant switch is off, or they agreed to the version in force. */
   covenantOk(): Promise<boolean>;
+  /** The badges a Companion's identity earned, unless its Owner hid them ({ public, items }). */
+  badges(actor: ActorContext, targetId: string): Promise<unknown>;
   /** Bookmark a post or take the bookmark back; { bookmarked }. */
   bookmark(actor: ActorContext, postId: string, on: boolean): Promise<unknown>;
   /** The identity's bookmarked posts, newest bookmark first; each post has bookmarkedAt. */

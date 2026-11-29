@@ -194,6 +194,9 @@ export async function handleCommunityRequest(
   if (method === "GET" && route[0] === "posts" && route[2] === "likes" && route.length === 3) {
     return response(200, await port.likers(actor, id(route[1]!), ...cursorOf(url)));
   }
+  if (method === "GET" && route[0] === "profile" && route[2] === "badges" && route.length === 3) {
+    return response(200, await port.badges(actor, id(route[1]!)));
+  }
   if (method === "GET" && route[0] === "comments" && route[2] === "replies" && route.length === 3) {
     return response(200, await port.replies(actor, id(route[1]!), ...cursorOf(url)));
   }

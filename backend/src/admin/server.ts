@@ -24,7 +24,7 @@ import { hasActiveContent, hasCredential } from "../companion-import/policy.ts";
 import { SKILL_CHARS, skillLine } from "../chat/prompt.ts";
 import { ledgerSheets } from "./ledger.ts";
 import { workbook } from "./xlsx.ts";
-import { withPending, announcementsPage, type Announcement, covenantPage, type Covenant, feedbackPage, type FeedbackQueue, chatGatePage, chatPage, costSettingsPage, costsPage, costsYearPage, errorPage, statsPage, systemPage, type Activity, type SystemInfo, logPage, modelsPage, ownerPage, ownersPage, promptsPage, reportsPage, switchTargets, RESOLUTIONS, FEATURES,
+import { withPending, announcementsPage, type Announcement, covenantPage, type Covenant, badgesPage, type BadgeRow, BADGE_METRICS, feedbackPage, type FeedbackQueue, chatGatePage, chatPage, costSettingsPage, costsPage, costsYearPage, errorPage, statsPage, systemPage, type Activity, type SystemInfo, logPage, modelsPage, ownerPage, ownersPage, promptsPage, reportsPage, switchTargets, RESOLUTIONS, FEATURES,
   type CatalogEntry, type ChatList, type Costs, type ChatPage, type LogPage, type Models, type OwnerDetail, type OwnerList, type ReportQueue, type SavedPrompts,
   type Feature, type CostChecks, type Me, type ChatAccess, type ChatReportQueue, chatReportsPage, accessPage, supervisorOnly, forRole, kitPage, type Kit, type ToolServerRow } from "./pages.ts";
 import { checkUrl } from "../connections/guard.ts";
@@ -182,6 +182,7 @@ export function createAdminServer(options: AdminServerOptions): Server {
       return feedbackPage(zone, { ...threads, waiting: counts.feedback }, state, done, open, waitingOnly);
     }
     if (path === "/covenant") return covenantPage(zone, await db.call<Covenant>("covenant"), done);
+    if (path === "/badges") return badgesPage((await db.call<{ items: BadgeRow[] }>("badges")).items, done);
     if (path === "/announcements") {
       return announcementsPage(zone, (await db.call<{ items: Announcement[] }>("announcements")).items, me.supervisor, done);
     }
@@ -297,6 +298,18 @@ export function createAdminServer(options: AdminServerOptions): Server {
         throw new AdminRefusal("公告不能是空的,最多 2000 个字;显示几天填 1 到 999 的整数,或不填(一直显示)。");
       }
       await db.call("announcement_publish", body, days === "" ? null : new Date(now().getTime() + Number(days) * 86_400_000).toISOString(), reason);
+    } else if (path === "/badges") {
+      const id = (form.id ?? "").trim(), title = (form.title ?? "").trim(), description = (form.description ?? "").trim(), metric = form.metric ?? "";
+      const threshold = (form.threshold ?? "").trim(), position = (form.position ?? "").trim();
+      if (!/^[a-z0-9][a-z0-9_]{0,39}$/.test(id) || title === "" || Array.from(title).length > 20 || description === "" || Array.from(description).length > 100
+        || !(metric in BADGE_METRICS) || !/^[1-9]\d{0,6}$/.test(threshold) || Number(threshold) > 1_000_000 || !/^-?\d{1,6}$/.test(position)) {
+        throw new AdminRefusal("徽章没有保存:编号只能用小写字母、数字和下划线;名称 1–20 字,说明 1–100 字;达到多少填 1 到 1000000 的整数,排序填整数。");
+      }
+      await db.call("badge_set", id, title, description, metric, Number(threshold), Number(position), form.enabled === "on", reason);
+    } else if (path === "/badges/grant") {
+      const companion = (form.companion ?? "").trim().toLowerCase();
+      if (!new RegExp(`^${UUID}$`).test(companion) || (form.badge ?? "") === "") throw new AdminRefusal("请填完整的家机编号,并选一个徽章。");
+      await db.call("badge_grant", companion, form.badge, form.grant !== "off", reason);
     } else if (path === "/covenant") {
       const body = (form.body ?? "").replace(/\r\n?/g, "\n").trim();
       if (body === "" || Array.from(body).length > 20000) throw new AdminRefusal("约定不能是空的,最多 20000 个字。");
