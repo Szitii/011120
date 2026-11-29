@@ -1,4 +1,4 @@
-import type { ChatImageInput, ChatSettings, ConnectionFailure, DiaryEntry, DiarySettings } from "../../../contracts/chat.ts";
+import type { ChatImageInput, ChatSettings, CompanionMood, ConnectionFailure, DiaryEntry, DiarySettings, MoodWord } from "../../../contracts/chat.ts";
 import type { CompanionAction } from "../../../contracts/companion-actions.ts";
 import type { Connection } from "../connections/model.ts";
 import type { Clip } from "./voices.ts";
@@ -47,7 +47,14 @@ export interface ChatClaim {
   reminders?: { id: string; dueAt: string; note: string }[];
   /** true: the operators let Companions search the web and this turn answers the Owner. Whether this reply can depends on the model that writes it. */
   canBrowse?: boolean;
+  /** Its mood now (already faded); null or left out: none, or the switch is off. */
+  mood?: CompanionMood | null;
+  /** true: the operators' switch COMPANION_MOOD is on, so it is told how to change its mood with a mark. */
+  canFeel?: boolean;
 }
+
+/** The mood a reply sets: a word (平静: none any more), 1 有点 to 3 很, and why. */
+export interface MoodChange { mood: MoodWord | "平静"; strength: 1 | 2 | 3; cause: string | null }
 
 /** GREETING: the Owner has been away and it may write first. REMINDER: it promised to say `note` at `dueAt`. */
 export type Reach = { kind: "GREETING" } | { kind: "REMINDER"; note: string; dueAt: string };
@@ -109,6 +116,7 @@ export interface DiaryJob {
   posts: { kind: "POST" | "COMMENT"; body: string; at: string }[];
   timeZone?: ChatClaim["timeZone"];
   ownerName?: ChatClaim["ownerName"];
+  mood?: ChatClaim["mood"];
 }
 
 /** A community post to write on its own (agent_auto_begin said WRITE). */
@@ -213,6 +221,10 @@ export interface ChatPort {
   /** Every unread count for the tab badges. */
   badges(): Promise<unknown>;
   anniversary(companionId: string): Promise<unknown>;
+  /** The Companion's mood now ({ mood }). */
+  companionMood(companionId: string): Promise<unknown>;
+  /** Server only, after `finish` took a SENT reply: the mood the reply's mark set. */
+  saveMood(replyId: string, mood: MoodChange): Promise<unknown>;
   saveAnniversary(companionId: string, startDate: string | null, timeZone: string, revision: number): Promise<unknown>;
   settings(companionId: string): Promise<unknown>;
   /** Every memory of the Companion, newest first ({ items }). */

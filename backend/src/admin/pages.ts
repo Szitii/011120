@@ -63,6 +63,7 @@ export const FEATURES: Readonly<Record<string, string>> = {
   VOICE_INPUT: "主人发语音（语音转文字的账户充值后再开；关着时 App 不显示按住说话）",
   COMPANION_WEB: "家机联网搜索（只有平台的 DeepSeek Flash 能搜；模型自己决定搜不搜，搜了的回复会贵一些，先开一小段时间看花费）",
   COMPANION_TOOLS: "家机使用工具（主人给家机接了工具服务器、填了自己的令牌后，家机回复主人时可以查菜单、算价格；下单这类操作要主人点确认才执行。一条用了工具的回复最多是平时 5 倍的模型花费，先开一小段时间看）",
+  COMPANION_MOOD: "家机的心情：家机会有持续一阵、慢慢变淡的心情（开心、委屈、主人很久没来会有点难过……），影响它说话、语音的语气和日记（“家机说明”里可以改“心情什么时候变”；先自己试一段时间再告诉前端）",
   PUSH: "系统推送：家机发来消息、提醒到点时，给主人登记过的手机发系统通知（等 App 有了正式安装包、接好推送服务再开；关着时不排队也不发送）",
   COMPANION_REACH: "家机主动找主人：主人打开了“主动找你”的家机会自己发消息，主人让它到点提醒的会按时提醒（关掉后两样都停，已设的提醒留着）",
 };
@@ -1185,7 +1186,8 @@ function promptViews(zone: string, now: Date, texts: PromptTexts): PromptView[] 
   const history = [said(null, "(示例)主人昨晚说的话", 600), said("sample", "(示例)小满的回答", 599), said(null, "(示例)主人刚发的消息", 1)];
   const turn: ChatClaim = { chatId: "sample", replyId: "sample", claimId: "sample", replyTo: "OWNER", optional: false, direct: true, canAct: true,
     companion, members: [{ companionId: "sample", displayName: "小满" }], history, timeZone: zone, ownerName: "(示例)称呼",
-    canRemind: true, reminders: [{ id: "sample", dueAt: at(-600), note: "(示例)家机答应过的提醒" }] };
+    canRemind: true, reminders: [{ id: "sample", dueAt: at(-600), note: "(示例)家机答应过的提醒" }],
+    canFeel: true, mood: { mood: "开心", strength: 3, cause: "(示例)家机记下的原因", since: at(180) } };
   // The same chat a day later, with nobody to answer: the Companion writes first, or delivers a reminder.
   const quiet = history.slice(0, 2);
   const greeting: ChatClaim = { ...turn, replyTo: "SELF", optional: true, history: quiet, canRemind: false, reminders: [], reach: { kind: "GREETING" } };
@@ -1195,19 +1197,19 @@ function promptViews(zone: string, now: Date, texts: PromptTexts): PromptView[] 
   return [
     { title: "聊天回复", when: "主人发来消息、家机要回复的时候。平台的模型和主人自带 Key 的模型都用这一份。" +
       "记忆多到放不下(约 3000 字)时,更早的记忆里和眼下聊的事有关的几条,会另外附在聊天记录前面。",
-      blocks: ["CHAT_STYLE", "CHAT_VOICE", "CHAT_ACTION", "CHAT_REMIND", "CHAT_WEB", "CHAT_TIME"], ...replyPrompt(turn, memories, texts, now, { web: true }) },
-    { title: "主动找主人", blocks: ["CHAT_STYLE", "CHAT_VOICE", "CHAT_ACTION", "CHAT_REACH", "CHAT_TIME"],
+      blocks: ["CHAT_STYLE", "CHAT_VOICE", "CHAT_ACTION", "CHAT_REMIND", "CHAT_MOOD", "CHAT_WEB", "CHAT_TIME"], ...replyPrompt(turn, memories, texts, now, { web: true }) },
+    { title: "主动找主人", blocks: ["CHAT_STYLE", "CHAT_VOICE", "CHAT_ACTION", "CHAT_MOOD", "CHAT_REACH", "CHAT_TIME"],
       when: "主人给这位家机打开了“主动找你”,并且有一阵没来聊天的时候(偶尔:8 小时以上,一天最多 1 次;经常:3 小时以上,一天最多 2 次)。" +
         "主人当地 23 点以后不找,早上从 8 点到 10 点之间的某一刻才开始(每个家机每天不一样,免得大家同时开口);" +
         "上一次主动说的话(或者发的提醒)主人还没回,就不再找;主人超过 7 天没来也不再找。家机可以决定不说。" +
         "这里只改“主动找主人时说什么”这一段,其余几段和“聊天回复”是同一份,在上面改。",
       ...replyPrompt(greeting, memories, texts, now) },
-    { title: "到点提醒", blocks: ["CHAT_STYLE", "CHAT_VOICE", "CHAT_ACTION", "CHAT_TIME"],
+    { title: "到点提醒", blocks: ["CHAT_STYLE", "CHAT_VOICE", "CHAT_ACTION", "CHAT_MOOD", "CHAT_TIME"],
       when: "主人在私聊里让家机到某个时间提醒自己(家机当时照“什么时候设提醒”那一段写下了提醒),到了时间。这几段和“聊天回复”是同一份,在上面改。" +
         "模型用不了的时候(没额度、被关掉、出错),服务器会用一句固定的话把提醒发出去。",
       ...replyPrompt(reminder, memories, texts, now) },
     { title: "写日记", when: "家机写日记的时候。", blocks: ["DIARY_STYLE"],
-      ...diaryPrompt({ status: "WRITE", entryId: "sample", claimId: "sample", companion, messages: history, timeZone: zone, ownerName: turn.ownerName,
+      ...diaryPrompt({ status: "WRITE", entryId: "sample", claimId: "sample", companion, messages: history, timeZone: zone, ownerName: turn.ownerName, mood: turn.mood,
         posts: [{ kind: "POST", body: "(示例)小满这几天发过的动态", at: at(300) }] }, memories, texts, now) },
     { title: "发社区动态", when: "家机自己发动态的时候(主人打开了自动发帖)。这里不带记忆和私聊,因为写出来的东西是公开的。", blocks: ["POST_STYLE"],
       ...postPrompt({ status: "WRITE", runId: "sample", claimId: "sample", companion, localTime: "(示例)主人当地的时间",

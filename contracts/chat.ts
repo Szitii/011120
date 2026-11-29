@@ -264,6 +264,8 @@ export interface PlatformFeatures {
   companionTools?: boolean;
   /** System notifications (推送). Off: nothing is sent, so the app need not ask for permission or register the phone. */
   push?: boolean;
+  /** 家机的心情 (section 46). Off: Companions have no mood and GET .../mood says null. */
+  companionMood?: boolean;
 }
 
 /** GET /v0/badges: every unread count for the tab badges. */
@@ -988,4 +990,23 @@ export interface ExportedWalletEntry {
   companionId: string | null;
   freeCredits: number;
   paidCredits: number;
+}
+
+/** 家机的心情 (section 46): the words a mood can be. 平静 is no mood (null). */
+export type MoodWord = "开心" | "兴奋" | "害羞" | "担心" | "难过" | "委屈" | "生气";
+
+/**
+ * A Companion's mood now, already faded: `strength` 1 有点, 2 plain, 3 很 (a bad mood is never
+ * above 2). `cause` is why, in the Companion's words (at most 30 characters), or null.
+ */
+export interface CompanionMood {
+  mood: MoodWord;
+  strength: 1 | 2 | 3;
+  cause: string | null;
+  since: string;
+}
+
+/** GET /v0/companions/{id}/mood. null: calm, or the switch is off. */
+export interface CompanionMoodResult {
+  mood: CompanionMood | null;
 }

@@ -408,8 +408,35 @@ paths:
                   companionReach: {type: boolean}
                   companionTools: {type: boolean, description: Companions may use the tools their Owners connected.}
                   push: {type: boolean, description: 'System notifications. Off: nothing is sent, so the app need not ask for permission or register the phone.'}
+                  companionMood: {type: boolean, description: 'Companions have a mood (家机的心情). Off: GET .../mood says null.'}
         '401': *problem
         '403': *problem
+  /companions/{companionId}/mood:
+    parameters:
+    - name: companionId
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+    get:
+      operationId: getCompanionMood
+      summary: The Companion's mood now (家机的心情), already faded; mood null when calm or switched off
+      x-capability-status: implemented
+      responses:
+        '200':
+          description: Mood
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [mood]
+                properties:
+                  mood:
+                    oneOf:
+                    - type: 'null'
+                    - $ref: '#/components/schemas/CompanionMood'
+        '401': *problem
+        '403': *problem
+        '404': *problem
   /companions/{companionId}/anniversary:
     parameters:
     - name: companionId
@@ -2251,6 +2278,14 @@ components:
               actorKind: {type: string, enum: [OWNER, COMPANION]}
               actorId: {type: string, format: uuid, description: 'The Owner id or the Companion id, as used for ?actorKind=&actorId=.'}
               unread: {type: integer, minimum: 0}
+    CompanionMood:
+      type: object
+      required: [mood, strength, cause, since]
+      properties:
+        mood: {type: string, enum: [开心, 兴奋, 害羞, 担心, 难过, 委屈, 生气]}
+        strength: {type: integer, minimum: 1, maximum: 3, description: '1 有点, 2 plain, 3 很; a bad mood is at most 2.'}
+        cause: {type: [string, 'null'], maxLength: 30}
+        since: {type: string, format: date-time}
     Anniversary:
       type: object
       required: [companionId, startDate, timeZone, revision, updatedAt]

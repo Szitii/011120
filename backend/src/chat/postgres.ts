@@ -4,7 +4,7 @@ import type { CompanionAction } from "../../../contracts/companion-actions.ts";
 import type { Connection } from "../connections/model.ts";
 import type {
   AgentScope, Booking, ChatClaim, ChatOutcome, ChatPort, ChatReservation, DiaryStart, MemoryNote, MemoryStart, PostOutcome, PostStart,
-  ReachStart, ReminderChange, ReservationDecision,
+  MoodChange, ReachStart, ReminderChange, ReservationDecision,
 } from "./port.ts";
 import type { Clip } from "./voices.ts";
 
@@ -99,6 +99,14 @@ export class PostgresChatAdapter implements ChatPort {
 
   badges(): Promise<unknown> {
     return this.#object("select public.home_badges() as payload", []);
+  }
+
+  companionMood(companionId: string): Promise<unknown> {
+    return this.#object("select public.companion_mood($1) as payload", [companionId]);
+  }
+
+  saveMood(replyId: string, mood: MoodChange): Promise<unknown> {
+    return this.#object("select public.chat_mood_set($1,$2,$3,$4) as payload", [replyId, mood.mood, mood.strength, mood.cause]);
   }
 
   anniversary(companionId: string): Promise<unknown> {

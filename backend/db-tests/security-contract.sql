@@ -1017,6 +1017,20 @@ select public.test_assert(
   'a phone registers only through push_device_save, only the API server takes and reports notifications, and the switch starts off'
 );
 select public.test_assert(
+  has_function_privilege('authenticated', 'public.companion_mood(uuid)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('anon', 'public.companion_mood(uuid)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_api', 'public.chat_mood_set(uuid,text,integer,text)'::regprocedure, 'EXECUTE')
+  and not exists(select 1 from (values ('anon'), ('authenticated'), ('companion_admin'), ('companion_support')) r(role)
+    where has_function_privilege(r.role, 'public.chat_mood_set(uuid,text,integer,text)'::regprocedure, 'EXECUTE')
+      or has_function_privilege(r.role, 'companion_private.mood_now(uuid)'::regprocedure, 'EXECUTE'))
+  and not exists(select 1 from (values ('anon'), ('authenticated'), ('companion_api'), ('companion_admin'), ('companion_support')) r(role)
+    where has_table_privilege(r.role, 'companion_private.companion_moods', 'SELECT') or has_table_privilege(r.role, 'companion_private.companion_moods', 'INSERT')
+      or has_table_privilege(r.role, 'companion_private.companion_moods', 'UPDATE') or has_table_privilege(r.role, 'companion_private.companion_moods', 'DELETE'))
+  and (select c.relrowsecurity and c.relforcerowsecurity from pg_class c where c.oid = 'companion_private.companion_moods'::regclass)
+  and not (select enabled from companion_private.feature_switches where key = 'COMPANION_MOOD'),
+  'a mood is read by its Owner, set only by the API server from a reply, and the switch starts off'
+);
+select public.test_assert(
   has_function_privilege('authenticated', 'public.companion_delete(uuid)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('anon', 'public.companion_delete(uuid)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('authenticated', 'companion_private.companion_limit_guard()'::regprocedure, 'EXECUTE')

@@ -180,6 +180,12 @@ it("says the marked messages in the Companion's voice and keeps the rest as text
   assert.deepEqual(said, [["你回来啦", "warm", "happy"], ["抱抱", "warm", null]]);
   assert.deepEqual(used, [["SPEAK", 2], ["SPEAK", 2]], "each clip is booked with the characters billed");
   assert.deepEqual(finished, [["SENT", ["你回来啦", "今天做了什么？", "抱抱"], [clip("你回来啦"), null, clip("抱抱")]]]);
+
+  // A voice message without a tone of its own takes the Companion's mood; one with a tone keeps it.
+  const moody = recordingSpeaker();
+  const sad: ChatClaim = { ...turn("warm"), canFeel: true, mood: { mood: "委屈", strength: 1, cause: null, since: "2026-11-24T09:00:00Z" } };
+  await new ChatReplies(says("[语音]哼", "[语音:开心]好吧"), undefined, new Voices(catalog, moody.speaker)).drain(chatId, replyPort(sad).port);
+  assert.deepEqual(moody.said, [["哼", "warm", "sad"], ["好吧", "warm", "happy"]]);
   assert.equal(replies.voices?.available, true);
 });
 

@@ -16,14 +16,14 @@
  * asked for that, and to deliver a reminder it promised. The scheduler asks every minute and the
  * database decides; such a turn is written like any other.
  */
-import { ACTION_TEXT, MAX_NOTES, answersAction, localStamp, splitAction, splitReminders, splitVoice } from "./prompt.ts";
+import { ACTION_TEXT, MAX_NOTES, answersAction, localStamp, moodTone, splitAction, splitMood, splitReminders, splitVoice } from "./prompt.ts";
 import { applyRules } from "./reply-rules.ts";
 import { maskCredentials } from "../companion-import/policy.ts";
 import type { CompanionAction } from "../../../contracts/companion-actions.ts";
 import { SafetyPipeline } from "./safety.ts";
 import type { ConnectionFailure, DiaryWriteResult } from "../../../contracts/chat.ts";
 import type {
-  ChatClaim, ChatOutcome, ChatPort, DiaryJob, MemoryJob, MemoryNote, MemoryStart, Picture, PostJob, PostOutcome, PostStart, ReachStart, ReminderChange,
+  ChatClaim, ChatOutcome, ChatPort, DiaryJob, MemoryJob, MemoryNote, MemoryStart, MoodChange, Picture, PostJob, PostOutcome, PostStart, ReachStart, ReminderChange,
 } from "./port.ts";
 import type { Pictures } from "./pictures.ts";
 import { ProviderError } from "./providers.ts";
@@ -108,6 +108,8 @@ export interface ReplyTrace {
   asked?: true;
   /** Calls made to the platform's built-in tools (tools/builtin.ts). Left out when none. */
   builtin?: number;
+  /** The mood the reply's mark set (the word only: its cause comes from the chat). Left out when it set none. */
+  mood?: string;
 }
 
 /**
@@ -243,7 +245,7 @@ export const devChatModel: ChatModel = {
 };
 
 type Answered = [outcome: ChatOutcome, bodies: string[] | null, clips?: (Clip | null)[] | undefined, action?: CompanionAction | undefined,
-  reminders?: ReminderChange | undefined];
+  reminders?: ReminderChange | undefined, mood?: MoodChange | undefined];
 
 /** What a reminder says when the model has no words of its own for it: the reminder is delivered all the same. */
 const plainReminder = (note: string): string => `提醒你：${note}`;
@@ -312,13 +314,18 @@ export class ChatReplies {
       const silent = turn.companion.settings.voice ? null : claim.companion.settings.voice ? "VOICE_UNAVAILABLE" : "NO_VOICE";
       const looking = Date.now();
       const shown = await this.#look(turn, port, this.#fetchers.get(chatId) ?? pictures, trace);
-      const [outcome, bodies, clips, action, reminders] = await this.#answer(turn, port, trace, silent, shown, Date.now() - looking);
+      const [outcome, bodies, clips, action, reminders, mood] = await this.#answer(turn, port, trace, silent, shown, Date.now() - looking);
       // A Companion was free to ignore a home-room action, so a failed answer to one just stays quiet.
       // Nobody waits for a message it writes on its own: whatever went wrong with one, nothing is shown.
       const final = (outcome === "ERROR" && answersAction(turn)) || (outcome !== "SENT" && turn.reach) ? "PASSED" : outcome;
       trace.outcome = final;
       try {
         trace.stored = await port.finish(turn.replyId, turn.claimId, final, bodies, clips, action, reminders);
+        // The mood its mark set, once the reply is shown. Without it the mood simply stays as it was.
+        if (trace.stored && final === "SENT" && mood !== undefined) {
+          const saved = await port.saveMood(turn.replyId, mood).then(answer => (answer as { saved?: unknown }).saved === true, () => false);
+          if (saved) trace.mood = mood.mood;
+        }
         // The failed reply says it was the Owner's own key or agent, and why. Without the note it is a plain failure.
         if (trace.stored && final === "ERROR" && trace.connection !== undefined) {
           await port.failNote(turn.replyId, trace.connection).catch(() => undefined);
@@ -588,7 +595,13 @@ export class ChatReplies {
       const set = turn.canRemind && reminded.set !== undefined && this.#safety.scanOutput(reminded.set.note).decision === "ALLOW" ? reminded.set : undefined;
       const reminders: ReminderChange | undefined = set === undefined && cancel.length === 0 ? undefined
         : { ...(set && { set }), ...(cancel.length > 0 && { cancel }) };
-      const spoken = reminded.messages.map(message => splitVoice(message.trim())).filter(part => part.text.length > 0);
+      // And its mood: kept only where it was told how to change it, and its cause only if the scan lets it pass.
+      // The Owner's own agent is never told about it, so it neither changes the mood nor speaks in it.
+      const feels = turn.canFeel === true && trace.channel !== "EXTERNAL";
+      const felt = splitMood(reminded.messages);
+      const mood = !feels || felt.mood === null ? undefined
+        : felt.mood.cause === null || this.#safety.scanOutput(felt.mood.cause).decision === "ALLOW" ? felt.mood : { ...felt.mood, cause: null };
+      const spoken = felt.messages.map(message => splitVoice(message.trim())).filter(part => part.text.length > 0);
       // The Owner's own rules over what it says (正则替换). Rules that would leave nothing of the reply are not followed.
       const rules = turn.companion.settings.replyRules;
       const after = applyRules(spoken.map(part => part.text), rules);
@@ -612,9 +625,10 @@ export class ChatReplies {
           : marked[i]!.voice === false ? "NO_MARK"
           : text !== messages[i]!.trim() ? "REDACTED"
           : Array.from(text).length > MAX_VOICE_CHARS ? "TOO_LONG" : null));
-      const clips = await this.#speak(turn, port, safe, marked.map(part => part.voice || null), results, trace);
+      // A voice message without a tone of its own takes the Companion's mood.
+      const clips = await this.#speak(turn, port, safe, marked.map(part => part.voice || (feels ? moodTone(turn.mood) : null)), results, trace);
       trace.voice = results.map(result => result ?? "VOICE_UNAVAILABLE");
-      return ["SENT", safe, clips, action, reminders];
+      return ["SENT", safe, clips, action, reminders, mood];
     } catch (error) {
       // The Owner's own key or agent: why it failed, or that it did not answer within the turn's time.
       if (error instanceof ConnectionFailed) trace.connection = error.reason;

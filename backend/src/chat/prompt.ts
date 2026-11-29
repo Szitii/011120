@@ -13,7 +13,8 @@
  */
 import { MAX_EXAMPLE_LENGTH, maskCredentials } from "../companion-import/policy.ts";
 import type { CompanionAction } from "../../../contracts/companion-actions.ts";
-import type { ChatClaim, DiaryJob, HistoryImage, MemoryJob, MemoryNote, PostJob, Remembered, ReminderChange, SkillNote, WorldNote } from "./port.ts";
+import type { CompanionMood, MoodWord } from "../../../contracts/chat.ts";
+import type { ChatClaim, DiaryJob, HistoryImage, MemoryJob, MemoryNote, MoodChange, PostJob, Remembered, ReminderChange, SkillNote, WorldNote } from "./port.ts";
 import { promptLines, type PromptTexts } from "./prompt-texts.ts";
 import { related } from "./recall.ts";
 import type { Emotion } from "./voices.ts";
@@ -123,6 +124,54 @@ export function splitReminders(messages: readonly string[], waiting: readonly { 
     .replace(OTHER_REMIND_MARK, "").trim());
   return { messages: rest, set, cancel };
 }
+
+/**
+ * How a Companion changes its mood: [心情:很开心 主人升职了] on a line. 很 (or 非常, 特别) is
+ * strength 3, 有点 (有些, 一点) 1, none 2; 平静 is no mood any more. The last mark of a reply counts;
+ * every mark is removed, one with a word we do not know changes nothing.
+ */
+const MOOD_MARK = /[[【]\s*心情\s*[:：]\s*([^\]】]*)[\]】]/g;
+const MOOD_WORDS = /^(很|非常|特别|有点儿?|有些|一点)?\s*(开心|兴奋|害羞|平静|担心|难过|委屈|生气)\s*(.*)$/s;
+const MOOD_CAUSE_CHARS = 30;
+
+export function splitMood(messages: readonly string[]): { messages: string[]; mood: MoodChange | null } {
+  let mood: MoodChange | null = null;
+  const rest = messages.map(message => message.replace(MOOD_MARK, (_mark, inside: string) => {
+    const named = MOOD_WORDS.exec(inside.trim());
+    if (named !== null) {
+      const cause = Array.from(oneLine(named[3]!).replace(/^[,，、:：(（]+|[)）。.]+$/g, "")).slice(0, MOOD_CAUSE_CHARS).join("").trim();
+      mood = { mood: named[2] as MoodChange["mood"], strength: named[1] === undefined ? 2 : /^(很|非常|特别)$/.test(named[1]) ? 3 : 1,
+        cause: cause.length > 0 ? cause : null };
+    }
+    return "";
+  }).trim());
+  return { messages: rest, mood };
+}
+
+/** The tone a voice message without one of its own takes from the mood (none for 害羞, or no mood). */
+const MOOD_TONES: Readonly<Partial<Record<MoodWord, Emotion>>> = {
+  开心: "happy", 兴奋: "happy", 担心: "fearful", 难过: "sad", 委屈: "sad", 生气: "angry",
+};
+export const moodTone = (mood: CompanionMood | null | undefined): Emotion | null => (mood ? MOOD_TONES[mood.mood] ?? null : null);
+
+/** The mood as words: 很开心（主人升职了）. */
+const moodWords = (mood: CompanionMood): string =>
+  `${mood.strength >= 3 ? "很" : mood.strength <= 1 ? "有点" : ""}${mood.mood}${mood.cause ? `（${oneLine(mood.cause)}）` : ""}`;
+
+/** What it feels now, for the user text: 平静 when it has no mood but may have one; nothing while the switch is off. */
+function moodLine(mood: CompanionMood | null | undefined, feels: boolean, now: Date): string[] {
+  if (!mood) return feels ? ["你现在的心情：平静。"] : [];
+  const ago = now.getTime() - Date.parse(mood.since);
+  return [`你现在的心情：${moodWords(mood)}，${ago < 60_000 || Number.isNaN(ago) ? "刚刚开始" : `${pause(ago)}前开始，会慢慢淡下来`}。`];
+}
+
+/**
+ * Only where it was told what it feels: how to change it. The last line is not the operators' to
+ * reword: a mood must not become a way to hold on to the Owner.
+ */
+const moodRules = (turn: ChatClaim, texts: PromptTexts): string[] => turn.canFeel !== true ? []
+  : [...promptLines(texts, "CHAT_MOOD"),
+    "- 心情是你自己的感受，可以自然地流露；但不用心情让主人哄你、内疚或者多来陪你。主人好久没来你会有点难过，可以说，但不怪主人、不催主人、不说离不开主人。"];
 
 /** Only where a Companion may set reminders, and only when it answers the Owner: when, and how to mark it. */
 const remindRules = (turn: ChatClaim, texts: PromptTexts): string[] =>
@@ -525,6 +574,7 @@ export function replyPrompt(turn: ChatClaim, memories: readonly Remembered[] = [
     ...voiceRules(turn, texts),
     ...actionRules(turn, texts),
     ...remindRules(turn, texts),
+    ...moodRules(turn, texts),
     ...reachRules(turn, texts),
     ...webRules(more.web === true, texts),
     ...toolRules(more.tools === true),
@@ -535,6 +585,7 @@ export function replyPrompt(turn: ChatClaim, memories: readonly Remembered[] = [
   const user = [
     setting(turn),
     nowLine(now, turn.history.at(-1)?.sentAt, clock),
+    ...moodLine(turn.mood, turn.canFeel === true, now),
     ...memory.recalled,
     ...worldLines(more.world ?? [], about),
     ...waitingReminders(turn, clock),
@@ -685,6 +736,7 @@ export function diaryPrompt(job: DiaryJob, memories: readonly Remembered[] = [],
   const posts = job.posts.map(post => `- 【${post.kind === "POST" ? "帖子" : "评论"}】${cut(post.body, POST_CHARS)}`);
   const user = [
     nowLine(now, undefined, clock),
+    ...moodLine(job.mood, false, now),
     ...memory.recalled,
     "",
     "上一篇日记之后，你和主人的私聊（从早到晚）：",
