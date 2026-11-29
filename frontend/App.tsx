@@ -34,6 +34,7 @@ import type { CommunityPost, CommunityProfile } from "../contracts/community";
 import { AuthPostImage, CommunityButton, SecondaryHeading } from "./src/community/components";
 import { ChatSettingsScreen } from "./src/chat/ChatSettingsScreen";
 import { FeedbackScreen } from "./src/feedback/FeedbackScreen";
+import { supportsSupport } from "./src/feedback/support";
 import { CreateGroupScreen } from "./src/messages/CreateGroupScreen";
 import { ComposePostScreen } from "./src/community/ComposePostScreen";
 import { CommunityScreen, type ManagedProfileActions } from "./src/community/CommunityScreen";
@@ -96,7 +97,7 @@ type LoadState<T> =
   | { kind: "idle" | "loading" }
   | { kind: "success"; value: T }
   | { kind: "empty" }
-  | { kind: "error"; title: string; retry: boolean };
+  | { kind: "error"; title: string; retry: boolean; suspended?: boolean };
 
 
 const DRAFT_SAVED_NOTICE_MS = 2800;
@@ -379,8 +380,9 @@ function WorldApp({ client, account, isMockMode }: {
     : 0;
   const chatsUnread = ownerId ? (badgeData?.chats ?? 0) : 0;
   const ownerInboxUnread = ownerId ? (badgeData?.ownerInbox ?? 0) : 0;
-  const unread = communityUnread + chatsUnread + ownerInboxUnread;
-  const feedbackUnread = ownerId ? (badgeData?.feedback ?? 0) : 0;
+  const supportClient = supportsSupport(client.api.chat) ? client.api.chat : undefined;
+  const feedbackUnread = ownerId ? (badgeData?.support ?? 0) : 0;
+  const unread = communityUnread + chatsUnread + ownerInboxUnread + feedbackUnread;
   const noticeCountsCurrent = badgeData !== undefined && badgeState?.revision === badgeRevision;
   const profileKey = profileId ? `${viewerKey}:${profileId}` : undefined;
   const encounterKey = encounterId ? `${viewerKey}:${encounterId}` : undefined;
@@ -509,7 +511,8 @@ function WorldApp({ client, account, isMockMode }: {
       }
     } catch (error) {
       const safe = safeClientMessage(error);
-      if (current()) setIdentity({ kind: "error", ...safe });
+      if (current()) setIdentity({ kind: "error", ...safe,
+        suspended: error instanceof ApiProblemError && error.code === "ACCOUNT_SUSPENDED" });
     }
   }
 
@@ -814,6 +817,17 @@ function WorldApp({ client, account, isMockMode }: {
   const currentKind = identityValue?.activeSubject.kind ?? "OWNER";
   const isSampleCompanion = currentKind !== "OWNER";
 
+  if (identity.kind === "error" && identity.suspended && supportClient) {
+    return <SafeAreaView style={styles.safe}>
+      <StatusBar style={skin.isDark ? "light" : "dark"} />
+      <View style={styles.contentNotice}>
+        <Text style={styles.tinyMuted}>你的账号已被暂停使用，可在官方对话中查看通知或提交申诉。</Text>
+        {account && <CommunityButton label="退出登录" onPress={account.signOut} />}
+      </View>
+      <FeedbackScreen client={supportClient} />
+    </SafeAreaView>;
+  }
+
   if (!identityValue) {
     return (
       <SafeAreaView style={styles.safe}>
@@ -943,6 +957,8 @@ function WorldApp({ client, account, isMockMode }: {
             ownerId={ownerId}
             draftStore={canUseChat ? chatDrafts : undefined}
             unread={{ chats: chatsUnread, community: communityUnread, owner: ownerInboxUnread }}
+            supportUnread={feedbackUnread}
+            onOpenSupport={ownerId && supportClient ? () => openFromTab("messages", { type: "feedback" }) : undefined}
             companions={ownerCompanions.kind === "success" ? ownerCompanions.value.items : []}
             visible={messagesVisible}
             onChat={chat => openFromTab("messages", {
@@ -1014,8 +1030,8 @@ function WorldApp({ client, account, isMockMode }: {
           onChanged={invalidateCommunity} />
       )}
 
-      {route.type === "feedback" && ownerId && client.api.chat?.listFeedback && (
-        <FeedbackScreen client={client.api.chat} onRead={refreshBadges} />
+      {route.type === "feedback" && ownerId && supportClient && (
+        <FeedbackScreen key={viewerKey} client={supportClient} onRead={refreshNoticeBadges.refresh} />
       )}
 
       {route.type === "album" && homeScope && route.companionId === homeScope.companionId && (
@@ -1129,7 +1145,7 @@ function WorldApp({ client, account, isMockMode }: {
           onBookmarks={viewer && client.api.community?.bookmarks ? () => openCommunity({ type: "bookmarks" }) : undefined}
           onOpenPostDetail={id => openCommunity({ type: "detail", id })}
           feedbackUnread={feedbackUnread}
-          onOpenFeedback={ownerId && client.api.chat?.listFeedback ? () => setNav(current => pushRoute(current, { type: "feedback" })) : undefined}
+          onOpenFeedback={ownerId && supportClient ? () => setNav(current => pushRoute(current, { type: "feedback" })) : undefined}
           onRefresh={() => {
             refreshBadges();
             if (authenticatedOwner) void loadOwnerCompanions(true);
@@ -1310,7 +1326,7 @@ function WorldApp({ client, account, isMockMode }: {
           onAgentSettings={agentViewer && client.api.community
             ? () => setNav(current => pushRoute(current, { type: "agent-settings" }))
             : undefined}
-          onOpenFeedback={ownerId && client.api.chat?.listFeedback
+          onOpenFeedback={ownerId && supportClient
             ? () => setNav(current => pushRoute(current, { type: "feedback" }))
             : undefined}
           onOpenLegal={doc => setNav(current => pushRoute(current, { type: "legal", doc }))}

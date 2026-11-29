@@ -15,6 +15,7 @@ import type {
   ChatVoiceInput,
   Feedback,
   FeedbackInput,
+  SupportInput, SupportMessage, SupportPage,
   PersonaWithExamplesInput,
   CompanionSkills, OwnSkill, OwnSkillInput, WorldEntry, WorldEntryInput, WorldEntryList,
   SharedSkillPage, SharedSkillInput, SharedSkillSubmission, SharedSkillMine, SharedSkillReportInput,
@@ -61,6 +62,9 @@ export interface ChatClient {
   wallet?(): Promise<Wallet>;
   features?(): Promise<PlatformFeatures>;
   badges?(): Promise<Badges>;
+  support?(cursor?: string): Promise<SupportPage>;
+  sendSupport?(input: SupportInput, key: string): Promise<SupportMessage>;
+  readSupport?(): Promise<{ unread: 0 }>;
   listFeedback?(): Promise<{ items: Feedback[] }>;
   createFeedback?(input: FeedbackInput, key: string): Promise<Feedback>;
   replyFeedback?(id: string, body: string, key: string): Promise<Feedback>;
@@ -154,6 +158,9 @@ export function createChatClient(send: SendFn, getAudio?: (path: string) => Prom
     },
     wallet: () => send("GET", "/v0/wallet"),
     badges: () => send("GET", "/v0/badges"),
+    support: cursor => send("GET", cursor === undefined ? "/v0/support" : `/v0/support?${new URLSearchParams({ cursor })}`),
+    sendSupport: (input, key) => send("POST", "/v0/support/messages", input, key),
+    readSupport: () => send("PUT", "/v0/support/read"),
     listFeedback: () => send("GET", "/v0/feedback"),
     createFeedback: (input, key) => send("POST", "/v0/feedback", input, key),
     replyFeedback: (id, body, key) => send("POST", `/v0/feedback/${encodeURIComponent(id)}/messages`, { body }, key),

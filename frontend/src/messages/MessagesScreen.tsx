@@ -2,11 +2,12 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Keyboard, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
-import type { Chat } from "../../../contracts/chat";
+import type { Chat, SupportMessage } from "../../../contracts/chat";
 import type { ActorContext, CommunityNotification } from "../../../contracts/community";
 import { safeClientMessage } from "../adapters/real-api";
 import { communityNoticeLabel, communityNoticeTarget, readLoadedNotices } from "./notice-read";
 import { formatChatAction } from "../chat/actions";
+import { officialConversationIndex } from "../feedback/support";
 import type { ChatClient } from "../chat/client";
 import type { ChatDraftStore } from "../chat/draftStore";
 import { ActorLine, CommunityButton as Button, useCommunityStyles } from "../community/components";
@@ -120,7 +121,7 @@ function unreadLabel(label: string, count: number) {
   return count > 0 ? `${label}，${count} 条未读` : label;
 }
 
-export function MessagesScreen({ api, viewer, chatClient, ownerId, draftStore, unread, companions, visible, onChat, onStartChat, onOpenCompanionProfile, onCreateGroup, onCommunityTarget, onLife, onRead, communityUnread, ownerInboxUnread }: {
+export function MessagesScreen({ api, viewer, chatClient, ownerId, draftStore, unread, companions, visible, onChat, onStartChat, onOpenCompanionProfile, onCreateGroup, onCommunityTarget, onLife, onRead, communityUnread, ownerInboxUnread, supportUnread = 0, onOpenSupport }: {
   api: ClientApi;
   viewer: ActorContext;
   chatClient?: ChatClient;
@@ -136,6 +137,8 @@ export function MessagesScreen({ api, viewer, chatClient, ownerId, draftStore, u
   onLife: (item: LifeEventInboxItem) => void;
   onRead: () => void;
   onCreateGroup?: () => void;
+  supportUnread?: number;
+  onOpenSupport?: () => void;
   communityUnread?: number;
   ownerInboxUnread?: number;
 }) {
@@ -144,6 +147,7 @@ export function MessagesScreen({ api, viewer, chatClient, ownerId, draftStore, u
   const [source, setSource] = useState<"community" | "owner">("community");
   const appActive = useAppIsActive();
   const active = visible && appActive;
+  const conversationUnread = unread.chats + supportUnread;
   const noticesUnread = unread.community + unread.owner;
 
   return (
@@ -154,13 +158,13 @@ export function MessagesScreen({ api, viewer, chatClient, ownerId, draftStore, u
           <View style={styles.segmentWrap}>
             <Pressable
               accessibilityRole="tab"
-              accessibilityLabel={unreadLabel("会话", unread.chats)}
+              accessibilityLabel={unreadLabel("会话", conversationUnread)}
               accessibilityState={{ selected: section === "chats" }}
               onPress={() => setSection("chats")}
               style={[styles.segmentBtn, section === "chats" && styles.segmentBtnActive]}
             >
               <Text style={[styles.segmentText, section === "chats" && styles.segmentTextActive]}>会话</Text>
-              {unread.chats > 0 && <View pointerEvents="none" style={styles.segmentUnreadDot} />}
+              {conversationUnread > 0 && <View pointerEvents="none" style={styles.segmentUnreadDot} />}
             </Pressable>
             <Pressable
               accessibilityRole="tab"
@@ -199,6 +203,8 @@ export function MessagesScreen({ api, viewer, chatClient, ownerId, draftStore, u
           companions={companions}
           active={active}
           onChat={onChat}
+          onOpenSupport={onOpenSupport}
+          supportUnread={supportUnread}
           onStartChat={onStartChat}
           onOpenCompanionProfile={onOpenCompanionProfile}
           onCreateGroup={onCreateGroup}
@@ -216,7 +222,7 @@ export function MessagesScreen({ api, viewer, chatClient, ownerId, draftStore, u
   );
 }
 
-function ConversationList({ client, ownerId, draftStore, companions, active, onChat, onStartChat, onOpenCompanionProfile, onCreateGroup }: {
+function ConversationList({ client, ownerId, draftStore, companions, active, onChat, onStartChat, onOpenCompanionProfile, onCreateGroup, onOpenSupport, supportUnread }: {
   client: ChatClient;
   ownerId?: string;
   draftStore?: ChatDraftStore;
@@ -225,11 +231,15 @@ function ConversationList({ client, ownerId, draftStore, companions, active, onC
   onChat: (chat: Chat) => void;
   onStartChat: (companion: OwnerCompanionSummary) => void;
   onOpenCompanionProfile?: (companionId: string, chatId?: string) => void;
+  onOpenSupport?: () => void;
+  supportUnread: number;
   onCreateGroup?: () => void;
 }) {
   const { ui } = useSkin();
   const styles = useThemedStyles(createStyles);
   const [items, setItems] = useState<Chat[]>();
+  const [supportLatest, setSupportLatest] = useState<SupportMessage>();
+  const support = onOpenSupport ? client.support : undefined;
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
@@ -315,11 +325,25 @@ function ConversationList({ client, ownerId, draftStore, companions, active, onC
     return () => { current = false; };
   }, [client, active, reload]);
 
+  useEffect(() => {
+    if (!active || !support) return;
+    let current = true;
+    void support().then(page => { if (current) setSupportLatest(page.items[0]); })
+      .catch(() => { /* The official row still opens the conversation for retry. */ });
+    return () => { current = false; };
+  }, [active, support, supportUnread, reload]);
+
   const visibleChats = useMemo(
     () => (items ? filterAndSortChats(items, searchQuery, prefs) : undefined),
     [items, searchQuery, prefs],
   );
   const trimmedQuery = searchQuery.trim();
+  const officialVisible = onOpenSupport && (!trimmedQuery || "官方 人工客服 意见反馈".includes(trimmedQuery));
+  const rows: (Chat | null)[] = [...(visibleChats ?? [])];
+  if (officialVisible) {
+    const officialIndex = officialConversationIndex(visibleChats ?? [], supportLatest, id => prefs[id]?.pinned === true);
+    rows.splice(officialIndex, 0, null);
+  }
   const menuTitle = menuChat
     ? menuChat.title ?? (menuChat.members.map(member => member.displayName).join("、") || "会话")
     : "";
@@ -389,9 +413,32 @@ function ConversationList({ client, ownerId, draftStore, companions, active, onC
       </View>}
       {!items && !error && <ScreenSkeleton variant="list" label="正在读取会话" />}
 
-      {visibleChats && visibleChats.length > 0 && (
+      {rows.length > 0 && (
         <View style={styles.listCard}>
-          {visibleChats.map((chat, index) => {
+          {rows.map((chat, index) => {
+            if (!chat) return <Pressable key="official-support" accessibilityRole="button"
+              accessibilityLabel={unreadLabel("打开官方对话", supportUnread)} onPress={onOpenSupport}
+              style={({ pressed }) => [styles.chatRow, index < rows.length - 1 && styles.chatRowDivider, pressed && styles.chatMainPressed]}>
+              <View style={styles.avatarWrap}>
+                <View style={styles.officialAvatar}><Ionicons name="shield-checkmark-outline" size={24} color={ui.accentInk} /></View>
+                {supportUnread > 0 && <View style={styles.unreadDot} />}
+              </View>
+              <View style={styles.chatMain}>
+                <View style={styles.chatHeaderRow}>
+                  <View style={styles.chatTitleWrap}>
+                    <Text style={styles.chatTitle}>官方</Text>
+                    <Text style={styles.officialBadge}>平台官方</Text>
+                  </View>
+                  {supportLatest && <Text style={styles.chatTime}>{formatShortTime(supportLatest.createdAt)}</Text>}
+                </View>
+                <View style={styles.chatFooterRow}>
+                  <Text style={styles.chatPreview} numberOfLines={1}>{supportLatest?.body ?? "人工客服、系统通知与公告"}</Text>
+                  {supportUnread > 0 && <View style={styles.unreadPill}>
+                    <Text style={styles.unreadCount}>{supportUnread > 99 ? "99+" : supportUnread}</Text>
+                  </View>}
+                </View>
+              </View>
+            </Pressable>;
             const title = chat.title ?? (chat.members.map(member => member.displayName).join("、") || "会话");
             const last = chat.lastMessage;
             const draft = draftStore?.readByChatId(ownerId, chat.id);
@@ -419,7 +466,7 @@ function ConversationList({ client, ownerId, draftStore, companions, active, onC
                 style={[
                   styles.chatRow,
                   isPinned && styles.chatRowPinned,
-                  index < visibleChats.length - 1 && styles.chatRowDivider,
+                  index < rows.length - 1 && styles.chatRowDivider,
                 ]}
               >
                 <Pressable
@@ -493,11 +540,11 @@ function ConversationList({ client, ownerId, draftStore, companions, active, onC
         </View>
       )}
 
-      {items && items.length > 0 && visibleChats?.length === 0 && trimmedQuery !== "" && (
+      {items && rows.length === 0 && trimmedQuery !== "" && (
         <Text style={styles.emptyText}>未找到匹配的会话。</Text>
       )}
 
-      {items?.length === 0 && (
+      {items?.length === 0 && rows.length === 0 && trimmedQuery === "" && (
         <Text style={styles.emptyText}>
           {trimmedQuery !== ""
             ? "暂无可搜索的会话。"
@@ -872,6 +919,10 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     borderBottomColor: ui.line,
   },
   avatarWrap: { position: "relative" },
+  officialAvatar: { width: 46, height: 46, borderRadius: RADIUS.bubble, backgroundColor: ui.accentWash,
+    alignItems: "center", justifyContent: "center" },
+  officialBadge: { fontSize: 10, color: ui.accentInk, backgroundColor: ui.accentWash,
+    borderRadius: RADIUS.pill, paddingHorizontal: 6, paddingVertical: 2 },
   chatMainPressed: { opacity: 0.72 },
   unreadDot: {
     position: "absolute",
