@@ -1,9 +1,11 @@
+import type { ChatImageStorage } from "./chat-images.ts";
 import type {
   AvatarChoice,
   Anniversary, Badges, CompanionMemory, CompanionPersona, MemoryList,
   CompanionConnection, ConnectionCopyInput, ConnectionInput, ConnectionSaveResult,
   Chat,
   ChatMessage,
+  ChatImageInput,
   ChatModelList,
   ChatPage,
   ChatSendResult,
@@ -92,11 +94,13 @@ export interface ChatClient {
   openChat(companionIds: string[], title?: string, key?: string): Promise<Chat>;
   getChat(chatId: string, cursor?: string): Promise<ChatPage>;
   deleteChat(chatId: string): Promise<{ deleted: true }>;
+  imageStorage?: ChatImageStorage;
   sendMessage(
     chatId: string,
     body: string,
     mentions?: string[],
     idempotencyKey?: string,
+    images?: ChatImageInput[],
   ): Promise<ChatSendResult>;
   retryMessage(chatId: string, messageId: string): Promise<ChatRetryResult>;
   getChatSettings(companionId: string): Promise<ChatSettings>;
@@ -123,7 +127,7 @@ export function makeIdempotencyKey(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 }
 
-export function createChatClient(send: SendFn, getAudio?: (path: string) => Promise<AudioClip>): ChatClient {
+export function createChatClient(send: SendFn, getAudio?: (path: string) => Promise<AudioClip>, imageStorage?: ChatImageStorage): ChatClient {
   const companion = (id: string) => `/v0/companions/${encodeURIComponent(id)}`;
   return {
     deleteCompanion: id => send("DELETE", companion(id)),
@@ -205,11 +209,13 @@ export function createChatClient(send: SendFn, getAudio?: (path: string) => Prom
     deleteChat(chatId: string) {
       return send("DELETE", `/v0/chats/${encodeURIComponent(chatId)}`);
     },
-    sendMessage(chatId: string, body: string, mentions?: string[], idempotencyKey?: string) {
+    imageStorage,
+    sendMessage(chatId, body, mentions, idempotencyKey, images) {
       return send(
         "POST",
         `/v0/chats/${encodeURIComponent(chatId)}/messages`,
-        { body, ...(mentions && mentions.length > 0 ? { mentions } : {}) },
+        { ...(body || !images?.length ? { body } : {}), ...(mentions?.length ? { mentions } : {}),
+          ...(images?.length ? { images } : {}) },
         idempotencyKey ?? makeIdempotencyKey("chat-msg"),
       );
     },
