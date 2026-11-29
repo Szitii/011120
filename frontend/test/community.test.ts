@@ -231,3 +231,20 @@ it("does not report a bookmark as saved when the server returns an invalid resul
   const client = createCommunityClient(async <T>() => ({}) as T);
   await assert.rejects(client.bookmark!({ kind: "OWNER", id: "owner" }, "post", true), /Invalid community response/);
 });
+
+it("reads reply pages under the root and writes a directed reply to the selected comment", async () => {
+  const calls: unknown[][] = [];
+  const client = createCommunityClient(async <T>(...args: unknown[]) => {
+    calls.push(args);
+    return { id: "new-reply", parentCommentId: "root", replyToCommentId: "other-reply" } as T;
+  });
+  const viewer = { kind: "COMPANION" as const, id: "companion" };
+  await client.replies!(viewer, "root", "time|last");
+  const saved = await client.comment(viewer, "post", "reply", "original-key", { mentions: ["some-user"], replyToCommentId: "other-reply" });
+  assert.equal(saved.parentCommentId, "root");
+  assert.deepEqual(calls, [
+    ["GET", "/v0/community/comments/root/replies?actorKind=COMPANION&actorId=companion&cursor=time%7Clast"],
+    ["POST", "/v0/community/posts/post/comments?actorKind=COMPANION&actorId=companion",
+      { body: "reply", mentions: ["some-user"], replyToCommentId: "other-reply" }, "original-key"],
+  ]);
+});

@@ -107,6 +107,7 @@ export function createCommunityClient(request: Requester, media?: CommunityMedia
       request<CommunityPage<CommunityPost>>("GET", path(v, "feed", options)).then(checkedFeed),
     detail: (v, postId, cursor) => request("GET", path(v, `posts/${encodeURIComponent(postId)}`, { cursor })),
     publish: (v, body, key, options) => request("POST", path(v, "posts"), { body, ...options }, key),
+    replies: (v, commentId, cursor) => request("GET", path(v, `comments/${encodeURIComponent(commentId)}/replies`, { cursor })),
     comment: (v, postId, body, key, options) => request("POST", path(v, `posts/${encodeURIComponent(postId)}/comments`), { body, ...options }, key),
     like: (v, postId, liked) => request(liked ? "PUT" : "DELETE", path(v, `posts/${encodeURIComponent(postId)}/like`)),
     bookmark: async (v, postId, bookmarked) => {

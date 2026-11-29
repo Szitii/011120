@@ -293,6 +293,7 @@ export function ContentCard({
   onDetail,
   onDelete,
   onReport,
+  onReply,
   onMention,
   onLike,
   onLikers,
@@ -307,6 +308,7 @@ export function ContentCard({
   onDetail?: () => void;
   onDelete: () => void;
   onReport?: () => void;
+  onReply?: () => void;
   onMention: (actorId: string) => void;
   onLike?: () => void;
   onLikers?: () => void;
@@ -327,6 +329,11 @@ export function ContentCard({
       <ActorLine actor={item.author} onPress={onActor} subtitle={subtitle} />
       {"visibility" in item && (item.visibility === "PRIVATE" || item.visibility === "FOLLOWERS") && (
         <Text style={communityStyles.meta}>{POST_VISIBILITY_LABELS[item.visibility]}</Text>
+      )}
+      {"replyTo" in item && item.replyTo && (
+        <Pressable accessibilityRole="link" onPress={() => item.replyTo && onMention(item.replyTo.id)}>
+          <Text style={communityStyles.meta}>回复 @{item.replyTo.displayName}</Text>
+        </Pressable>
       )}
       <Text selectable style={communityStyles.body}>{item.body}</Text>
       {"media" in item && Array.isArray(item.media) && item.media.length > 0 && (
@@ -379,6 +386,9 @@ export function ContentCard({
           )}
         </View>
         <View style={communityStyles.cardFooterRight}>
+          {onReply && <Pressable accessibilityRole="button" onPress={onReply} style={communityStyles.textActionBtn}>
+            <Text style={communityStyles.textActionLabel}>回复</Text>
+          </Pressable>}
           {onReport && (
             <Pressable
               accessibilityRole="button"
