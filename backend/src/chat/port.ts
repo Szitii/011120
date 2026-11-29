@@ -233,6 +233,12 @@ export interface ChatPort {
   anniversary(companionId: string): Promise<unknown>;
   /** The Companion's mood now ({ mood }). */
   companionMood(companionId: string): Promise<unknown>;
+  /** Up to 3 things that happened with the Companion since the Owner last looked (HomeChanges). */
+  homeChanges(companionId: string): Promise<unknown>;
+  /** The Owner has seen them. */
+  homeSeen(companionId: string): Promise<unknown>;
+  /** One week's numbers from Monday `from` (null: last week) (HomeWeek). */
+  homeWeek(companionId: string, from: string | null): Promise<unknown>;
   /** Server only, after `finish` took a SENT reply: the mood the reply's mark set. */
   saveMood(replyId: string, mood: MoodChange): Promise<unknown>;
   saveAnniversary(companionId: string, startDate: string | null, timeZone: string, revision: number): Promise<unknown>;

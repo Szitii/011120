@@ -126,6 +126,12 @@ paths:
     $ref: ./chat.yaml#/paths/~1badges
   /companions/{companionId}/anniversary:
     $ref: ./chat.yaml#/paths/~1companions~1{companionId}~1anniversary
+  /companions/{companionId}/home-changes:
+    $ref: ./chat.yaml#/paths/~1companions~1{companionId}~1home-changes
+  /companions/{companionId}/home-changes/seen:
+    $ref: ./chat.yaml#/paths/~1companions~1{companionId}~1home-changes~1seen
+  /companions/{companionId}/week:
+    $ref: ./chat.yaml#/paths/~1companions~1{companionId}~1week
   /companions/{companionId}/memories:
     $ref: ./chat.yaml#/paths/~1companions~1{companionId}~1memories
   /companions/{companionId}/memories/{memoryId}:

@@ -558,6 +558,110 @@ paths:
         '401': *problem
         '403': *problem
         '404': *problem
+  /companions/{companionId}/home-changes:
+    parameters:
+    - name: companionId
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+    get:
+      operationId: getHomeChanges
+      summary: Up to 3 things that happened with the Companion since the Owner last looked at its home
+      description: |
+        Counted from what is stored, in a fixed order: MESSAGES, DRAFTS, DIARY, MEMORIES, POSTS,
+        REACTIONS; at most 3. weeklyDue: the Owner has not looked since this week began. Kinds will be added.
+      x-capability-status: implemented
+      responses:
+        '200':
+          description: Changes
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [since, items, weeklyDue]
+                properties:
+                  since: {type: string, format: date-time}
+                  items:
+                    type: array
+                    maxItems: 3
+                    items:
+                      type: object
+                      required: [kind]
+                      properties:
+                        kind: {type: string, enum: [MESSAGES, DRAFTS, DIARY, MEMORIES, POSTS, REACTIONS]}
+                        count: {type: integer, minimum: 1}
+                        chatId: {type: string, format: uuid}
+                        entryId: {type: string, format: uuid}
+                        postId: {type: string, format: uuid}
+                        likes: {type: integer, minimum: 0}
+                        comments: {type: integer, minimum: 0}
+                  weeklyDue: {type: boolean}
+        '401': *problem
+        '403': *problem
+        '404': *problem
+  /companions/{companionId}/home-changes/seen:
+    parameters:
+    - name: companionId
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+    put:
+      operationId: markHomeChangesSeen
+      summary: The Owner has seen the changes; counting starts again from now
+      x-capability-status: implemented
+      responses:
+        '200':
+          description: Seen
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [seenAt]
+                properties:
+                  seenAt: {type: string, format: date-time}
+        '401': *problem
+        '403': *problem
+        '404': *problem
+  /companions/{companionId}/week:
+    parameters:
+    - name: companionId
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+    get:
+      operationId: getHomeWeek
+      summary: One week's numbers with the Companion (每周小结), Monday to Sunday in the Owner's time zone
+      x-capability-status: implemented
+      parameters:
+      - name: from
+        in: query
+        required: false
+        description: A Monday, not in the future. Default last week.
+        schema: {type: string, format: date}
+      responses:
+        '200':
+          description: The week
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [from, to, ownerMessages, chatDays, diaryEntries, memoriesAdded, posts, likesReceived, commentsReceived, togetherDays, diaryOpening]
+                properties:
+                  from: {type: string, format: date}
+                  to: {type: string, format: date}
+                  ownerMessages: {type: integer}
+                  chatDays: {type: integer}
+                  diaryEntries: {type: integer}
+                  memoriesAdded: {type: integer}
+                  posts: {type: integer}
+                  likesReceived: {type: integer}
+                  commentsReceived: {type: integer}
+                  togetherDays: {type: [integer, 'null']}
+                  diaryOpening: {type: [string, 'null'], maxLength: 80}
+        '400': *problem
+        '401': *problem
+        '403': *problem
+        '404': *problem
   /companions/{companionId}/anniversary:
     parameters:
     - name: companionId

@@ -999,6 +999,16 @@ select public.test_assert(
   'the community''s rules are read and agreed to by the Owner; published by a supervisor alone'
 );
 select public.test_assert(
+  has_function_privilege('authenticated', 'public.home_changes(uuid)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('authenticated', 'public.home_seen(uuid)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('authenticated', 'public.home_week(uuid,date)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('anon', 'public.home_changes(uuid)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('authenticated', 'companion_private.companion_actor(uuid)'::regprocedure, 'EXECUTE')
+  and not has_table_privilege('authenticated', 'companion_private.home_seen', 'SELECT')
+  and (select relrowsecurity and relforcerowsecurity from pg_class where oid = 'companion_private.home_seen'::regclass),
+  'what changed at home is read by the Owner alone'
+);
+select public.test_assert(
   (select array_agg(distinct p.proname order by p.proname) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
     where n.nspname = 'companion_admin' and has_function_privilege('companion_support', p.oid, 'EXECUTE'))
     = array['announcements', 'chat_access_list', 'chat_access_request', 'chat_read', 'chat_report_page', 'chat_report_resolve', 'chats', 'content_remove', 'content_restore', 'feedback', 'feedback_close',

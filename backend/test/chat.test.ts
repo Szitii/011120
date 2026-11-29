@@ -66,6 +66,9 @@ function fakePort(turns: ChatClaim[] = [], replying = false) {
     badges: async () => { calls.push(["badges"]); return {}; },
     anniversary: async (...args) => { calls.push(["anniversary", ...args]); return {}; },
     companionMood: async (...args) => { calls.push(["companionMood", ...args]); return { mood: null }; },
+    homeChanges: async (...args) => { calls.push(["homeChanges", ...args]); return { items: [] }; },
+    homeSeen: async (...args) => { calls.push(["homeSeen", ...args]); return { seenAt: "x" }; },
+    homeWeek: async (...args) => { calls.push(["homeWeek", ...args]); return { from: args[1] }; },
     saveMood: async (...args) => { calls.push(["saveMood", ...args]); return { saved: true }; },
     saveAnniversary: async (...args) => { calls.push(["saveAnniversary", ...args]); return {}; },
     settings: async (...args) => { calls.push(["settings", ...args]); return {}; },
@@ -308,6 +311,23 @@ it("routes a phone's registration for notifications: 204 with nothing, or 400 sa
   assert.equal(await refusal(port, request(`push-devices/${phone}`)), "NOT_FOUND", "there is nothing to read back");
   assert.equal(await handleChatRequest(request("push-devices"), session(port), "trace", replies), undefined);
   assert.equal(await handleChatRequest(request(`push-devices/${phone}/more`), session(port), "trace", replies), undefined);
+});
+
+it("routes what changed at home and the week's numbers", async () => {
+  const { port, calls } = fakePort();
+  assert.equal(await status(port, request(`companions/${companion}/home-changes`)), 200);
+  assert.equal(await status(port, request(`companions/${companion}/home-changes/seen`, "PUT")), 200);
+  assert.equal(await status(port, request(`companions/${companion}/week`)), 200);
+  assert.equal(await status(port, request(`companions/${companion}/week?from=2026-11-23`)), 200);
+  assert.deepEqual(calls, [["homeChanges", companion], ["homeSeen", companion], ["homeWeek", companion, null], ["homeWeek", companion, "2026-11-23"]]);
+  calls.length = 0;
+  assert.equal(await refusal(port, request(`companions/${companion}/week?from=23-11-2026`)), "INVALID_INPUT");
+  assert.equal(await refusal(port, request(`companions/${companion}/home-changes`, "PUT")), "NOT_FOUND");
+  assert.equal(await refusal(port, request(`companions/${companion}/home-changes/seen`)), "NOT_FOUND");
+  assert.equal(await refusal(port, request(`companions/${companion}/week`, "POST")), "NOT_FOUND");
+  assert.equal(await refusal(port, request("companions/not-a-uuid/home-changes")), "INVALID_INPUT");
+  assert.equal(await handleChatRequest(request(`companions/${companion}/home-changes/other`), session(port), "trace", replies), undefined);
+  assert.deepEqual(calls, []);
 });
 
 it("routes the community's rules: reading and agreeing to a version", async () => {

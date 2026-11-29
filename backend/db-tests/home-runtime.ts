@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { createMobileDevHttpServer } from "../src/dev/mobile-http-server.ts";
 import { createPgPool } from "../src/persistence/postgres/index.ts";
-import type { Anniversary, Badges, Chat, ChatPage } from "../../contracts/chat.ts";
+import type { Anniversary, Badges, Chat, ChatPage, HomeChanges, HomeWeek } from "../../contracts/chat.ts";
 import type { CommunityFollow, CommunityNotification, CommunityPage, CommunityProfile } from "../../contracts/community.ts";
 import type { LifeEventInboxItemView } from "../src/http/types.ts";
 
@@ -169,6 +169,72 @@ try {
   const cleared = (await call<Anniversary>(0, path, "PUT", { startDate: null, timeZone: "Asia/Shanghai", revision: 2 })).data;
   assert.deepEqual([cleared.startDate, cleared.revision], [null, 3]);
   passed("anniversary: set, cleared, revision conflicts, date and time zone checks, Owner-scoped");
+
+  // ---- what changed since the Owner last looked, and the week's numbers (migration 0102) ----
+  const changes = `companions/${A.companion}/home-changes`;
+  const first0 = (await call<HomeChanges>(0, changes)).data;
+  assert.equal(first0.weeklyDue, true, "never looked: the week is due");
+  assert.ok(Date.now() - Date.parse(first0.since) > 23 * 3600_000, "before the first look, one day back");
+  // Everything in the one-to-one chat read, then looked at: nothing new.
+  await pool.query(`insert into companion_private.chat_reads(chat_id, owner_id, read_at, read_id)
+    select c.id, c.owner_id, m.shown_at, m.id from companion_private.chats c
+    cross join lateral (select shown_at, id from companion_private.chat_messages where chat_id = c.id and shown_at is not null order by shown_at desc, id desc limit 1) m
+    where c.direct_companion_id = $1 on conflict (chat_id, owner_id) do update set read_at = excluded.read_at, read_id = excluded.read_id`, [A.companion]);
+  // Drafts other suites left waiting are put aside for this group and given back at its end.
+  const waiting = (await pool.query<{ id: string }>(`update companion_private.agent_drafts d set status = 'DISCARDED'
+    from public.community_actors a join public.social_twins t on t.id = a.social_twin_id
+    where d.actor_id = a.id and t.companion_id = $1 and d.status = 'PENDING' returning d.id`, [A.companion])).rows.map(r => r.id);
+  assert.equal((await call(0, `${changes}/seen`, "PUT")).status, 200);
+  const quiet = (await call<HomeChanges>(0, changes)).data;
+  assert.deepEqual([quiet.items, quiet.weeklyDue], [[], false]);
+  // Other suites wrote this week too: the week is checked by what this group adds.
+  const monday = (await pool.query<{ d: string }>("select to_char(date_trunc('week', now() at time zone 'Asia/Shanghai'), 'YYYY-MM-DD') as d")).rows[0]!.d;
+  const weekOf = async () => (await call<HomeWeek>(0, `companions/${A.companion}/week?from=${monday}`)).data;
+  const before = await weekOf();
+  // Then: a diary entry, a memory of its own, its post with a like and a comment from someone else.
+  let actor = (await pool.query<{ id: string }>(`select a.id from public.community_actors a join public.social_twins t on t.id = a.social_twin_id
+    where t.companion_id = $1`, [A.companion])).rows[0]?.id;
+  actor ??= (await pool.query<{ id: string }>(`insert into public.community_actors(owner_id, kind, social_twin_id)
+    select owner_id, 'AI', id from public.social_twins where companion_id = $1 returning id`, [A.companion])).rows[0]!.id;
+  const other = (await pool.query<{ id: string }>("select id from public.community_actors where owner_id = $1 and kind = 'HUMAN'", [B.owner])).rows[0]?.id
+    ?? (await pool.query<{ id: string }>("insert into public.community_actors(owner_id, kind, human_display_name) values ($1, 'HUMAN', 'B') returning id", [B.owner])).rows[0]!.id;
+  const entry = (await pool.query<{ id: string }>(`insert into companion_private.diary_entries(companion_id, status, body, covers_from, covers_until)
+    values ($1, 'DONE', '今天主人   带我去看了海。' || repeat('浪', 100), now() - interval '1 day', now()) returning id`, [A.companion])).rows[0]!.id;
+  await pool.query("insert into companion_private.companion_memories(companion_id, body, source) values ($1, '主人喜欢海', 'AUTO')", [A.companion]);
+  const post = (await pool.query<{ id: string }>("insert into public.community_posts(actor_id, body, source) values ($1, '看海', 'HUMAN_MANUAL') returning id", [actor])).rows[0]!.id;
+  await pool.query("insert into public.community_likes(post_id, actor_id) values ($1, $2), ($1, $3)", [post, other, actor]);
+  await pool.query("insert into public.community_comments(post_id, actor_id, body, source) values ($1, $2, '好看', 'HUMAN_MANUAL')", [post, other]);
+  const busy = (await call<HomeChanges>(0, changes)).data;
+  assert.deepEqual(busy.items, [{ kind: "DIARY", count: 1, entryId: entry }, { kind: "MEMORIES", count: 1 }, { kind: "POSTS", count: 1, postId: post }],
+    "at most 3, in the fixed order");
+  await pool.query("update companion_private.diary_entries set status = 'DELETED', body = null where id = $1", [entry]);
+  // Before this week began (and before the last look).
+  await pool.query(`update companion_private.companion_memories set created_at = (date_trunc('week', now() at time zone 'Asia/Shanghai') at time zone 'Asia/Shanghai') - interval '1 hour'
+    where companion_id = $1 and body = '主人喜欢海'`, [A.companion]);
+  assert.deepEqual((await call<HomeChanges>(0, changes)).data.items, [{ kind: "POSTS", count: 1, postId: post }, { kind: "REACTIONS", likes: 1, comments: 1 }],
+    "a deleted entry is gone; its own like is not counted");
+  await pool.query("update companion_private.diary_entries set status = 'DONE', body = '今天主人   带我去看了海。' || repeat('浪', 100) where id = $1", [entry]);
+  // The week: this one (from its Monday), last week by default, Mondays only.
+  const week = await weekOf();
+  assert.deepEqual([week.from, week.diaryEntries - before.diaryEntries, week.memoriesAdded - before.memoriesAdded, week.posts - before.posts,
+    week.likesReceived - before.likesReceived, week.commentsReceived - before.commentsReceived, week.togetherDays], [monday, 1, 0, 1, 1, 1, null]);
+  assert.ok(week.ownerMessages >= 1 && week.chatDays >= 1, "the Owner talked in the one-to-one chat this week");
+  assert.equal(week.diaryOpening, ("今天主人 带我去看了海。" + "浪".repeat(100)).slice(0, 80), "spaces folded, 80 characters");
+  const last = (await call<HomeWeek>(0, `companions/${A.companion}/week`)).data;
+  assert.equal(Date.parse(week.from) - Date.parse(last.from), 7 * 86400_000, "the default is last week");
+  const tuesday = new Date(Date.parse(monday) + 86400_000).toISOString().slice(0, 10);
+  assert.equal((await call(0, `companions/${A.companion}/week?from=${tuesday}`)).status, 400, "a week starts on Monday");
+  assert.equal((await call(0, `companions/${A.companion}/week?from=2999-01-04`)).status, 400, "not in the future");
+  await pool.query("update companion_private.anniversaries set start_date = $2::date - 9 where companion_id = $1", [A.companion, monday]);
+  assert.equal((await call<HomeWeek>(0, `companions/${A.companion}/week?from=${monday}`)).data.togetherDays, 16, "Sunday is day 16 when the start was 9 days before Monday");
+  for (const path of [changes, `${changes}/seen`, `companions/${A.companion}/week`]) {
+    assert.equal((await call(1, path, path.endsWith("seen") ? "PUT" : "GET")).status, 404, `another Owner: ${path}`);
+  }
+  await pool.query("update companion_private.home_seen set seen_at = now() - interval '8 days' where companion_id = $1", [A.companion]);
+  assert.equal((await call<HomeChanges>(0, changes)).data.weeklyDue, true, "away since before this week");
+  await pool.query("update companion_private.agent_drafts set status = 'PENDING' where id = any($1::uuid[])", [waiting]);
+  await pool.query("delete from companion_private.companion_memories where companion_id = $1 and body = '主人喜欢海'", [A.companion]);
+  passed("home changes: at most 3 in order, since the last look; the week's numbers; Mondays only; Owner-scoped");
 } finally {
   await Promise.all(servers.map(server => new Promise(resolve => server.close(resolve))));
   await pool.end();
