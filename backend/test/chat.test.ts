@@ -3,7 +3,7 @@ import { it } from "node:test";
 import { handleChatRequest } from "../src/chat/http.ts";
 import { sha256 } from "../src/companion-import/canonical.ts";
 import { PostgresChatAdapter } from "../src/chat/postgres.ts";
-import { localStamp, splitReminders } from "../src/chat/prompt.ts";
+import { agentMessages, diaryPrompt, localStamp, moodTone, replyPrompt, splitMood, splitReminders } from "../src/chat/prompt.ts";
 import { applyRules, checkRules } from "../src/chat/reply-rules.ts";
 import { ChatReplies, ConnectionFailed, devChatModel, type ChatModel, type ReplyTrace } from "../src/chat/replies.ts";
 import type { ChatClaim, ChatOutcome, ChatPort, MemoryJob, MemoryNote, MemoryStart } from "../src/chat/port.ts";
@@ -59,6 +59,8 @@ function fakePort(turns: ChatClaim[] = [], replying = false) {
     readFeedback: async (...args) => { calls.push(["readFeedback", ...args]); return { id: args[0] }; },
     badges: async () => { calls.push(["badges"]); return {}; },
     anniversary: async (...args) => { calls.push(["anniversary", ...args]); return {}; },
+    companionMood: async (...args) => { calls.push(["companionMood", ...args]); return { mood: null }; },
+    saveMood: async (...args) => { calls.push(["saveMood", ...args]); return { saved: true }; },
     saveAnniversary: async (...args) => { calls.push(["saveAnniversary", ...args]); return {}; },
     settings: async (...args) => { calls.push(["settings", ...args]); return {}; },
     memories: async (...args) => { calls.push(["memories", ...args]); return { items: [] }; },
@@ -195,13 +197,14 @@ it("routes read state, badges and the anniversary", async () => {
   const { port, calls } = fakePort();
   assert.equal(await status(port, request(`chats/${chatId}/read`, "PUT", { messageId })), 200);
   assert.equal(await status(port, request("badges")), 200);
+  assert.equal(await status(port, request(`companions/${companion}/mood`)), 200);
   assert.equal(await status(port, request(`companions/${companion}/anniversary`)), 200);
   assert.equal(await status(port, request(`companions/${companion}/anniversary`, "PUT",
     { startDate: "2024-02-29", timeZone: "Asia/Shanghai", revision: 1 })), 200);
   assert.equal(await status(port, request(`companions/${companion}/anniversary`, "PUT",
     { startDate: null, timeZone: "Europe/London", revision: 2 })), 200);
   assert.deepEqual(calls, [
-    ["markRead", chatId, messageId], ["badges"], ["anniversary", companion],
+    ["markRead", chatId, messageId], ["badges"], ["companionMood", companion], ["anniversary", companion],
     ["saveAnniversary", companion, "2024-02-29", "Asia/Shanghai", 1], ["saveAnniversary", companion, null, "Europe/London", 2],
   ]);
   calls.length = 0;
@@ -1128,4 +1131,53 @@ it("maps database payloads and errors in the Postgres adapter", async () => {
   await assert.rejects(adapter.list(), { code: "DATABASE_ERROR" });
   const failing = new PostgresChatAdapter({ query: async () => { throw Object.assign(new Error("x"), { code: "P0001" }); } });
   await assert.rejects(failing.read(chatId, null, null), { code: "NOT_FOUND" });
+});
+
+it("keeps the mood a reply sets, tells the model what it feels, and fades nothing itself", async () => {
+  // The marks, as the server reads them: the last one counts, every one is taken out.
+  assert.deepEqual(splitMood(["好耶！", "[心情:很开心 主人升职了]"]), { messages: ["好耶！", ""], mood: { mood: "开心", strength: 3, cause: "主人升职了" } });
+  assert.deepEqual(splitMood(["【心情：有点委屈，主人说我笨。】哼"]), { messages: ["哼"], mood: { mood: "委屈", strength: 1, cause: "主人说我笨" } });
+  assert.deepEqual(splitMood(["[心情:生气][心情:平静]好啦"]), { messages: ["好啦"], mood: { mood: "平静", strength: 2, cause: null } });
+  assert.deepEqual(splitMood(["[心情:超级无敌开心]嗯", "[心情]"]), { messages: ["嗯", "[心情]"], mood: null },
+    "a word we do not know changes nothing; without the colon it is not a mark");
+  assert.equal(Array.from(splitMood([`[心情:难过 ${"长".repeat(50)}]`]).mood!.cause!).length, 30);
+  assert.deepEqual(splitMood(["我的心情很好", "今天【心情不好】"]), { messages: ["我的心情很好", "今天【心情不好】"], mood: null }, "its own words stay");
+
+  const run = async (lines: string[], claim: ChatClaim, stored = true, external = false) => {
+    const { port, finished, calls } = fakePort([claim]);
+    if (!stored) port.finish = async (replyId, _claim, outcome, bodies) => { finished.push([replyId, outcome, bodies]); return false; };
+    const traces: ReplyTrace[] = [];
+    const model: ChatModel = { reply: async (_turn, options) => { if (external) options.via?.("EXTERNAL"); return { messages: lines }; } };
+    await new ChatReplies(model, undefined, undefined, undefined, trace => { if (trace.event === "chat_reply") traces.push(trace); }).drain(chatId, port);
+    return { bodies: finished[0]![2], saved: calls.filter(call => call[0] === "saveMood"), mood: traces[0]!.mood };
+  };
+  const feels = turn({ direct: true, canFeel: true });
+  assert.deepEqual(await run(["太好了！", "[心情:很开心 主人升职了]"], feels),
+    { bodies: ["太好了！"], saved: [["saveMood", messageId, { mood: "开心", strength: 3, cause: "主人升职了" }]], mood: "开心" },
+    "saved once the reply is shown; the Owner never sees the mark");
+  assert.deepEqual((await run(["好 [心情:开心]"], turn({ direct: true }))).saved, [], "while the switch is off the mark is only removed");
+  assert.deepEqual((await run(["好 [心情:开心]"], feels, false)).saved, [], "nothing for a reply that was not taken");
+  assert.deepEqual((await run(["嗯 [心情:担心 打给 13800138000]"], feels)).saved, [["saveMood", messageId, { mood: "担心", strength: 2, cause: null }]],
+    "a cause the safety scan would change or stop is left out; the mood stays");
+  assert.deepEqual((await run(["嗯"], feels)).saved, [], "no mark, no change");
+  assert.deepEqual(await run(["好 [心情:开心]"], feels, true, true).then(r => [r.bodies, r.saved]), [["好"], []],
+    "the Owner's own agent was never told: its mark is removed and changes nothing");
+
+  // What the model is told.
+  const now = new Date("2026-11-29T12:00:00Z");
+  const happy = { mood: "开心", strength: 3, cause: "主人升职了", since: "2026-11-29T09:00:00Z" } as const;
+  const told = replyPrompt({ ...feels, mood: happy }, [], {}, now);
+  assert.match(told.user, /你现在的心情：很开心（主人升职了），3 小时前开始，会慢慢淡下来。/);
+  assert.match(told.system, /\[心情:开心 主人升职了\]/);
+  assert.match(told.system, /不用心情让主人哄你、内疚或者多来陪你/, "the line against holding on to the Owner is always there");
+  assert.match(replyPrompt(feels, [], {}, now).user, /你现在的心情：平静。/);
+  assert.match(replyPrompt({ ...feels, mood: { mood: "难过", strength: 1, cause: null, since: now.toISOString() } }, [], {}, now).user,
+    /你现在的心情：有点难过，刚刚开始。/);
+  const off = replyPrompt(turn({ direct: true }), [], {}, now);
+  assert.doesNotMatch(off.user + off.system, /心情/, "switched off: not a word about it");
+  assert.doesNotMatch(agentMessages({ ...feels, mood: happy })[0]!.content, /心情/, "the Owner's own agent has its own feelings");
+  const diary = diaryPrompt({ status: "WRITE", entryId: "e", claimId: "c", companion: feels.companion, messages: [], posts: [], mood: happy }, [], {}, now);
+  assert.match(diary.user, /你现在的心情：很开心（主人升职了）/);
+  assert.equal(moodTone(null), null);
+  assert.equal(moodTone({ ...happy, mood: "害羞" }), null);
 });

@@ -3,7 +3,7 @@ import { it } from "node:test";
 import { ChatCatalog, type CatalogFile } from "../src/chat/models.ts";
 import { PlatformChatModel, textsOf } from "../src/chat/platform.ts";
 import type { ChatClaim, ChatPort, DiaryJob, MemoryJob, PostJob } from "../src/chat/port.ts";
-import { ACTION_NAMES, VOICE_TONES, agentMessages, diaryPrompt, memoryPrompt, postPrompt, replyPrompt, splitAction, splitReminders, splitVoice } from "../src/chat/prompt.ts";
+import { ACTION_NAMES, VOICE_TONES, agentMessages, diaryPrompt, memoryPrompt, postPrompt, replyPrompt, splitAction, splitMood, splitReminders, splitVoice } from "../src/chat/prompt.ts";
 import {
   PROMPT_BLOCKS, PROMPT_TEXT_MAX, promptBlock, promptLines, promptTextRefusal, tidyPromptText, usablePromptTexts, type PromptTexts,
 } from "../src/chat/prompt-texts.ts";
@@ -31,6 +31,12 @@ it("keeps the built-in wording in step with what the server reads back", () => {
   assert.deepEqual(splitAction(["[动作:抱抱]"]), { messages: [""], action: "HUG" });
   assert.deepEqual(splitReminders(["[提醒:2026-11-27 08:00 叫主人起床]", "[取消提醒:1]"], [{ id: "r" }]),
     { messages: ["", ""], set: { at: "2026-11-27 08:00", note: "叫主人起床" }, cancel: ["r"] });
+  assert.deepEqual(splitMood(["[心情:开心 主人升职了]", "[心情:有点委屈 主人说我笨]"]),
+    { messages: ["", ""], mood: { mood: "委屈", strength: 1, cause: "主人说我笨" } });
+  for (const word of ["开心", "兴奋", "害羞", "平静", "担心", "难过", "委屈", "生气"]) {
+    assert.equal(splitMood([`[心情:${word}]`]).mood?.mood, word);
+    assert.ok(text("CHAT_MOOD").includes(word), `the mood rules name ${word}`);
+  }
   for (const mark of ["[提醒:2026-11-27 08:00 叫主人起床]", "[取消提醒:1]"]) assert.ok(text("CHAT_REMIND").includes(mark), `the reminder rules show ${mark}`);
   for (const block of PROMPT_BLOCKS) {
     assert.equal(promptTextRefusal(block, block.text), null, `${block.key}: the built-in wording passes its own check`);
@@ -43,7 +49,8 @@ it("keeps the built-in wording in step with what the server reads back", () => {
 it("puts every block into the prompt it belongs to, built in or reworded", () => {
   const own: PromptTexts = { CHAT_STYLE: "- 说话慢一点。", CHAT_VOICE: "- 想发语音就写 [语音]。", CHAT_ACTION: "- 想抱就写 [动作:抱抱]。",
     CHAT_TIME: "- 看看几点了。", DIARY_STYLE: "- 写短一点。", POST_STYLE: "- 写一句话。", MEMORY_WHAT: "- 只记生日。",
-    CHAT_REMIND: "- 要提醒就写 [提醒:2026-01-01 08:00 事情]。", CHAT_REACH: "- 想到什么就说一句。", CHAT_WEB: "- 不知道就去搜。" };
+    CHAT_REMIND: "- 要提醒就写 [提醒:2026-01-01 08:00 事情]。", CHAT_REACH: "- 想到什么就说一句。", CHAT_WEB: "- 不知道就去搜。",
+    CHAT_MOOD: "- 心情变了就写 [心情:开心 原因]。" };
   const prompts: [key: keyof PromptTexts, built: string, reworded: string][] = [
     ["CHAT_STYLE", replyPrompt(turn).system, replyPrompt(turn, [], own).system],
     ["CHAT_VOICE", replyPrompt(turn).system, replyPrompt(turn, [], own).system],
@@ -52,6 +59,7 @@ it("puts every block into the prompt it belongs to, built in or reworded", () =>
     ["CHAT_REMIND", replyPrompt(reminding).system, replyPrompt(reminding, [], own).system],
     ["CHAT_REMIND", agentMessages(reminding)[0]!.content, agentMessages(reminding, own)[0]!.content],
     ["CHAT_REACH", replyPrompt(greeting).system, replyPrompt(greeting, [], own).system],
+    ["CHAT_MOOD", replyPrompt({ ...turn, canFeel: true }).system, replyPrompt({ ...turn, canFeel: true }, [], own).system],
     ["CHAT_WEB", replyPrompt(turn, [], {}, undefined, { web: true }).system, replyPrompt(turn, [], own, undefined, { web: true }).system],
     ["CHAT_VOICE", agentMessages(turn)[0]!.content, agentMessages(turn, own)[0]!.content],
     ["CHAT_ACTION", agentMessages(turn)[0]!.content, agentMessages(turn, own)[0]!.content],

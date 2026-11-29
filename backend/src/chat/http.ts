@@ -366,6 +366,7 @@ export async function handleChatRequest(
   const diaryRoute = path[1] === "companions" && path[3] === "diary" && (path.length === 4 || path.length === 5);
   const diarySettingsRoute = path[1] === "companions" && path[3] === "diary-settings" && path.length === 4;
   const anniversaryRoute = path[1] === "companions" && path[3] === "anniversary" && path.length === 4;
+  const moodRoute = path[1] === "companions" && path[3] === "mood" && path.length === 4;
   const badgesRoute = path[1] === "badges" && path.length === 2;
   const featuresRoute = path[1] === "features" && path.length === 2;
   const walletRoute = path[1] === "wallet" && path.length === 2;
@@ -389,7 +390,7 @@ export async function handleChatRequest(
   const deleteCompanionRoute = path[1] === "companions" && path.length === 3 && request.method.toUpperCase() === "DELETE";
   const avatarRoute = (path[1] === "owner" && path[2] === "avatar" && path.length === 3)
     || (path[1] === "companions" && path[3] === "avatar" && path.length === 4);
-  const chatRoute = path[1] === "chats" || [deleteCompanionRoute, avatarRoute, settingsRoute, modelsRoute, actionsRoute, diaryRoute, diarySettingsRoute, anniversaryRoute,
+  const chatRoute = path[1] === "chats" || [deleteCompanionRoute, avatarRoute, settingsRoute, modelsRoute, actionsRoute, diaryRoute, diarySettingsRoute, anniversaryRoute, moodRoute,
     badgesRoute, featuresRoute, walletRoute, feedbackRoute, memoriesRoute, remindersRoute, worldRoute, templatesRoute, skillsRoute, sharedSkillsRoute, toolsRoute, exportRoute, accountRoute,
     pushRoute, personaRoute, connectionRoute, voicesRoute, agentKeysRoute].includes(true);
   if (path[0] !== "v0" || !chatRoute) return undefined;
@@ -460,6 +461,7 @@ export async function handleChatRequest(
     return audio(request, clip, traceId);
   }
   if (badgesRoute) return method === "GET" ? response(200, await port.badges()) : notFound();
+  if (moodRoute) return method === "GET" ? response(200, await port.companionMood(id(path[2]))) : notFound();
   if (anniversaryRoute) {
     const companionId = id(path[2]);
     if (method === "GET") return response(200, await port.anniversary(companionId));
