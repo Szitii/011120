@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState, type ComponentRef } from "react";
+import { memo, useCallback, useEffect, useRef, useState, type ComponentRef } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { Image } from "expo-image";
 import Ionicons from "@expo/vector-icons/Ionicons";
@@ -7,7 +7,10 @@ import { BED_QUILT_OVERLAY, BOY_SPRITES, DUO_COMPANION_PAT_SPRITES, DUO_SPRITES,
 import { BED_FLOOR_EDGE, DUO_SLOT, SOFA_SLOT, type ActorId } from "../room/geometry";
 import { RoomEngine, type ActorFrame } from "../room/roomEngine";
 import { useAppIsActive } from "../state/useAppIsActive";
-import { useSkin } from "../theme/SkinProvider";
+import { roomActivityLabel } from "../home/roomActivity";
+import { RADIUS } from "../theme/layoutTokens";
+import { useSkin, useThemedStyles } from "../theme/SkinProvider";
+import { BUILTIN_SKINS, type UiPalette } from "../theme/skinTokens";
 import { LiquidGlassSurface } from "./LiquidGlassSurface";
 import { PearlTransitionLoader } from "./PearlTransitionLoader";
 
@@ -23,6 +26,7 @@ const DIARY = ROOM_SLOTS.find(slot => slot.interactive === "diary")!;
 const STATIC_IMAGES = [ROOM_BASE_IMAGE, ...ROOM_SLOTS.map(slot => slot.source), SOFA_FRONT, BED_QUILT_OVERLAY];
 const REQUIRED_IMAGES = new Set([...STATIC_IMAGES, ...Object.values(BOY_SPRITES), ...Object.values(GIRL_SPRITES), ...Object.values(DUO_SPRITES).flat(), ...DUO_COMPANION_PAT_SPRITES]).size;
 type Size = { width: number; height: number };
+type TextureResult = (source: RoomImage, loaded: boolean) => void;
 
 const depth = (ny: number) => Math.round(ny * 1000);
 const box = (size: Size, left: number, top: number, width: number, height: number) => ({
@@ -30,29 +34,29 @@ const box = (size: Size, left: number, top: number, width: number, height: numbe
   width: Math.round(size.width * width), height: Math.round(size.height * height),
 });
 
-const SceneImage = memo(function SceneImage({ source, onLoad }: { source: RoomImage; onLoad: (source: RoomImage) => void }) {
+const SceneImage = memo(function SceneImage({ source, onTexture }: { source: RoomImage; onTexture: TextureResult }) {
   return <Image source={source} style={StyleSheet.absoluteFill} contentFit="contain" transition={0}
-    cachePolicy="memory" onLoad={() => onLoad(source)} />;
+    cachePolicy="memory" onLoad={() => onTexture(source, true)} onError={() => onTexture(source, false)} />;
 });
 
-const Furniture = memo(function Furniture({ size, onLoad }: { size: Size; onLoad: (source: RoomImage) => void }) {
+const Furniture = memo(function Furniture({ size, onTexture }: { size: Size; onTexture: TextureResult }) {
   return <>
-    <View pointerEvents="none" style={StyleSheet.absoluteFill}><SceneImage source={ROOM_BASE_IMAGE} onLoad={onLoad} /></View>
+    <View pointerEvents="none" style={StyleSheet.absoluteFill}><SceneImage source={ROOM_BASE_IMAGE} onTexture={onTexture} /></View>
     {ROOM_SLOTS.map(slot => {
       const zIndex = slot.layer === "floor_base" ? 2 : slot.layer === "wall_back" ? 6 : depth(slot.sortY);
       return <View key={slot.id} pointerEvents="none" style={[box(size, slot.left, slot.top, slot.width, slot.height), { zIndex }]}>
-        <SceneImage source={slot.source} onLoad={onLoad} />
+        <SceneImage source={slot.source} onTexture={onTexture} />
       </View>;
     })}
   </>;
 });
 
-const SpriteFrames = memo(function SpriteFrames({ sources, current, onLoad }: {
-  sources: Record<string, RoomImage>; current: string; onLoad: (source: RoomImage) => void;
+const SpriteFrames = memo(function SpriteFrames({ sources, current, onTexture }: {
+  sources: Record<string, RoomImage>; current: string; onTexture: TextureResult;
 }) {
   return <>{Object.entries(sources).map(([key, source]) => <View key={key} pointerEvents="none"
     style={[StyleSheet.absoluteFill, { opacity: key === current ? 1 : 0 }]}>
-    <SceneImage source={source} onLoad={onLoad} />
+    <SceneImage source={source} onTexture={onTexture} />
   </View>)}</>;
 });
 
@@ -72,9 +76,8 @@ function spriteFor(frame: ActorFrame): CharacterAction {
   return frame.wave ? "wave" : "idle";
 }
 
-export function PearlInteractiveRoom({ companionName, isCompanionView, isActive = true, externalAction, companionSpeech, onAction, onOpenDiary, onCapture, capturing = false }: {
+export function PearlInteractiveRoom({ companionName, isActive = true, externalAction, companionSpeech, onAction, onOpenDiary, onCapture, capturing = false, onRetryLoad }: {
   companionName: string;
-  isCompanionView: boolean;
   isActive?: boolean;
   externalAction?: { key: number; action: CompanionAction } | null;
   companionSpeech?: string | null;
@@ -82,8 +85,10 @@ export function PearlInteractiveRoom({ companionName, isCompanionView, isActive 
   onOpenDiary?: () => void;
   onCapture?: (scene: ComponentRef<typeof View>) => void;
   capturing?: boolean;
+  onRetryLoad: () => void;
 }) {
   const { skin, ui } = useSkin();
+  const themed = useThemedStyles(createThemedStyles);
   const appActive = useAppIsActive();
   const [engine] = useState(() => new RoomEngine());
   const [frame, setFrame] = useState(() => engine.snapshot());
@@ -95,13 +100,18 @@ export function PearlInteractiveRoom({ companionName, isCompanionView, isActive 
     setNightOverride(null);
   }, [skin.isDark]);
   const [menu, setMenu] = useState(false);
-  const [ready, setReady] = useState(false);
+  const [textureState, setTextureState] = useState<"loading" | "ready" | "error">("loading");
+  const ready = textureState === "ready";
   const scene = useRef<ComponentRef<typeof View>>(null);
   const loaded = useRef(new Set<RoomImage>());
-  const [onLoad] = useState(() => (source: RoomImage) => {
+  const onTexture = useCallback<TextureResult>((source, success) => {
+    if (!success) {
+      setTextureState("error");
+      return;
+    }
     loaded.current.add(source);
-    if (loaded.current.size === REQUIRED_IMAGES) setReady(true);
-  });
+    if (loaded.current.size === REQUIRED_IMAGES) setTextureState(state => state === "loading" ? "ready" : state);
+  }, []);
   const actionRef = useRef(onAction);
   actionRef.current = onAction;
   const lastExternalKey = useRef(0);
@@ -119,7 +129,7 @@ export function PearlInteractiveRoom({ companionName, isCompanionView, isActive 
     let last: number | undefined;
     let raf = 0;
     const animate = (now: number) => {
-      engine.tick(last === undefined ? 0 : now - last, !isCompanionView && !menu && !capturing);
+      engine.tick(last === undefined ? 0 : now - last, !menu && !capturing);
       last = now;
       if (engine.consumeChange()) setFrame(engine.snapshot());
       for (const action of engine.takeStartedActions()) actionRef.current?.(action);
@@ -127,17 +137,17 @@ export function PearlInteractiveRoom({ companionName, isCompanionView, isActive 
     };
     raf = requestAnimationFrame(animate);
     return () => cancelAnimationFrame(raf);
-  }, [awake, capturing, engine, isCompanionView, menu, ready]);
+  }, [awake, capturing, engine, menu, ready]);
 
   function interact() {
-    if (!awake || !ready || isCompanionView || sleeping) return;
+    if (!awake || !ready || sleeping) return;
     setMenu(open => !open);
   }
 
   // `incoming` is the pose fading in during a crossfade; it needs only its one image.
   const renderActor = (id: ActorId, actor: ActorFrame = frame.actors[id], incoming = false) => {
     const action = spriteFor(actor);
-    const sprites = (id === "user") !== isCompanionView ? GIRL_SPRITES : BOY_SPRITES;
+    const sprites = id === "user" ? GIRL_SPRITES : BOY_SPRITES;
     const mirrored = actor.phase === "WALK" && (
       actor.facingDir === "side" && actor.facingLeft
       || actor.facingDir === "front" && actor.step === 3 && sprites === GIRL_SPRITES
@@ -154,31 +164,32 @@ export function PearlInteractiveRoom({ companionName, isCompanionView, isActive 
       zIndex, opacity: frame.duo ? 0 : actor.opacity ?? 1,
       transform: [{ scaleX: mirrored ? -1 : 1 }],
     }]}>
-      {incoming ? <SceneImage source={sprites[action]} onLoad={onLoad} />
-        : <SpriteFrames sources={sprites} current={action} onLoad={onLoad} />}
+      {incoming ? <SceneImage source={sprites[action]} onTexture={onTexture} />
+        : <SpriteFrames sources={sprites} current={action} onTexture={onTexture} />}
     </View>;
   };
 
   const companion = frame.actors.companion.point;
-  const labelColor = night ? ui.onDark : skin.colors.ink;
+  const labelColor = night ? ui.onDark : BUILTIN_SKINS.default.colors.ink;
+  const activity = roomActivityLabel(frame.actors.companion);
   return <View style={[styles.frame, { borderColor: skin.colors.border, backgroundColor: skin.colors.canvas }]}
     onLayout={event => {
       const { width, height } = event.nativeEvent.layout;
       if (width > 0 && height > 0) setSize(previous => previous.width === width && previous.height === height ? previous : { width, height });
     }}>
     <View ref={scene} collapsable={false} testID="home-room-scene" style={StyleSheet.absoluteFill}>
-      <Furniture size={size} onLoad={onLoad} />
+      <Furniture size={size} onTexture={onTexture} />
       {renderActor("companion")}
       {renderActor("user")}
       {ACTOR_IDS.map(id => frame.actors[id].incoming && renderActor(id, frame.actors[id].incoming, true))}
       <View pointerEvents="none" style={[box(size, SOFA.left, SOFA.top, SOFA.width, SOFA.height), { zIndex: 680 }]}>
-        <SceneImage source={SOFA_FRONT} onLoad={onLoad} />
+        <SceneImage source={SOFA_FRONT} onTexture={onTexture} />
       </View>
       <View pointerEvents="none" style={[box(size, BED.left, BED.top, BED.width, BED.height), { zIndex: 531 }]}>
-        <SceneImage source={BED_QUILT_OVERLAY} onLoad={onLoad} />
+        <SceneImage source={BED_QUILT_OVERLAY} onTexture={onTexture} />
       </View>
       <View testID="room-duo-sprite" pointerEvents="none" style={[box(size, DUO_SLOT.left, DUO_SLOT.top, DUO_SLOT.width, DUO_SLOT.height), { zIndex: depth(DUO_SLOT.top + DUO_SLOT.height) + 1 }]}>
-        <SpriteFrames sources={DUO_TEXTURES} current={frame.duo ? `${frame.duo.initiator === "COMPANION" && frame.duo.action === "PAT_HEAD" ? "PAT_HEAD_COMPANION" : frame.duo.action}:${frame.duo.frame}` : ""} onLoad={onLoad} />
+        <SpriteFrames sources={DUO_TEXTURES} current={frame.duo ? `${frame.duo.initiator === "COMPANION" && frame.duo.action === "PAT_HEAD" ? "PAT_HEAD_COMPANION" : frame.duo.action}:${frame.duo.frame}` : ""} onTexture={onTexture} />
       </View>
       {night && <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.night, { backgroundColor: ui.roomNight }]} />}
       {sleeping && <Text style={[styles.zzz, { left: size.width * .25, top: size.height * .235,
@@ -216,7 +227,7 @@ export function PearlInteractiveRoom({ companionName, isCompanionView, isActive 
       <Pressable accessibilityRole="button" accessibilityLabel="在沙发一起坐"
         style={[box(size, SOFA.left, SOFA.top, SOFA.width, SOFA.height), styles.target]}
         onPress={() => { setMenu(false); engine.furniture("sofa"); }} />
-      {!isCompanionView && !sleeping && !frame.duo && <Pressable accessibilityRole="button" accessibilityState={{ expanded: menu }}
+      {!sleeping && !frame.duo && <Pressable accessibilityRole="button" accessibilityState={{ expanded: menu }}
         accessibilityLabel={`与 ${companionName} 互动`} onPress={interact}
         style={[box(size, companion.nx - .05, companion.ny - .15, .1, .14), styles.actorTarget]} />}
       <Pressable accessibilityRole="button" accessibilityLabel="窗台小猫"
@@ -227,39 +238,56 @@ export function PearlInteractiveRoom({ companionName, isCompanionView, isActive 
         onPress={onOpenDiary} />}
     </>}
 
-    <View style={styles.tools}>
-      {onCapture && <Pressable accessibilityRole="button" accessibilityLabel="拍一张小家照片"
-        disabled={!awake || !ready || capturing} onPress={() => { if (scene.current) onCapture(scene.current); }}>
-        <LiquidGlassSurface glass><View style={styles.icon}><Ionicons name="camera-outline" size={19} color={labelColor} /></View></LiquidGlassSurface>
-      </Pressable>}
-      <Pressable accessibilityRole="button" accessibilityLabel="切换昼夜光线" onPress={() => setNightOverride(!night)}>
-        <LiquidGlassSurface glass tint={night ? "dark" : "light"}>
-          <View style={styles.icon}><Ionicons name={night ? "moon" : "sunny-outline"} size={17} color={labelColor} /></View>
+    {ready && <View style={styles.tools} pointerEvents="box-none">
+      <View accessible accessibilityLabel={`${companionName}，${activity}`} style={styles.activity} pointerEvents="none">
+        <LiquidGlassSurface glass tint={night ? "dark" : "light"} style={styles.activityGlass}>
+          <Text style={[themed.activity, { color: labelColor }]}>{activity}</Text>
         </LiquidGlassSurface>
-      </Pressable>
-    </View>
+      </View>
+      <View style={styles.toolActions} pointerEvents="box-none">
+        {onCapture && <Pressable accessibilityRole="button" accessibilityLabel="拍一张小家照片"
+          disabled={!awake || capturing} onPress={() => { if (scene.current) onCapture(scene.current); }}>
+          <LiquidGlassSurface glass tint={night ? "dark" : "light"}>
+            <View style={styles.icon}><Ionicons name="camera-outline" size={19} color={labelColor} /></View>
+          </LiquidGlassSurface>
+        </Pressable>}
+        <Pressable accessibilityRole="button" accessibilityLabel="切换昼夜光线" aria-pressed={night} onPress={() => setNightOverride(!night)}>
+          <LiquidGlassSurface glass tint={night ? "dark" : "light"}>
+            <View style={styles.icon}><Ionicons name={night ? "moon" : "sunny-outline"} size={17} color={labelColor} /></View>
+          </LiquidGlassSurface>
+        </Pressable>
+      </View>
+    </View>}
 
-    {ready && (sleeping || !isCompanionView) && <View style={styles.menu}>
-      <LiquidGlassSurface glass tint={night ? "dark" : "light"}>
+    {ready && <View style={styles.menu} pointerEvents="box-none">
+      <LiquidGlassSurface glass borderRadius={RADIUS.bubble} tint={night ? "dark" : "light"} style={styles.menuGlass}>
         <View style={styles.actionRow}>
           {menu && !sleeping && ACTIONS.map(([action, label]) => <Pressable key={action}
             accessibilityRole="button" style={styles.action} onPress={() => { setMenu(false); engine.action(action); }}>
-            <Text style={{ color: labelColor }}>{label}</Text>
+            <Text style={[themed.action, { color: labelColor }]}>{label}</Text>
           </Pressable>)}
           <Pressable accessibilityRole="button" accessibilityLabel={sleeping ? "起身" : "互动"} accessibilityState={{ expanded: menu }}
             style={styles.action} onPress={sleeping ? () => engine.wake() : interact}>
             <Ionicons name={sleeping ? "sunny-outline" : "heart-outline"} size={15} color={labelColor} />
-            <Text style={{ color: labelColor }}>{sleeping ? "起身" : "互动"}</Text>
+            <Text style={[themed.action, { color: labelColor }]}>{sleeping ? "起身" : "互动"}</Text>
           </Pressable>
         </View>
       </LiquidGlassSurface>
     </View>}
-    <PearlTransitionLoader visible={!ready} borderRadius={28} />
+    <PearlTransitionLoader visible={isActive && textureState === "loading"} borderRadius={RADIUS.roomFrame} />
+    {textureState === "loading" && isActive && <View accessible accessibilityRole="progressbar"
+      accessibilityLabel="正在加载房间" pointerEvents="none" style={StyleSheet.absoluteFill} />}
+    {textureState === "error" && <View style={[styles.loadError, themed.loadError]}>
+      <Text accessibilityRole="alert" style={themed.loadErrorText}>房间未能加载。</Text>
+      <Pressable accessibilityRole="button" onPress={onRetryLoad} style={[styles.retry, themed.retry]}>
+        <Text style={themed.retryText}>重新加载房间</Text>
+      </Pressable>
+    </View>}
   </View>;
 }
 
 const styles = StyleSheet.create({
-  frame: { width: "100%", aspectRatio: .8, borderRadius: 28, borderWidth: 1, overflow: "hidden" },
+  frame: { width: "100%", aspectRatio: .8, borderRadius: RADIUS.roomFrame, borderWidth: 1, overflow: "hidden" },
   night: { zIndex: 950 },
   zzz: { position: "absolute", zIndex: 960, fontSize: 14, fontWeight: "700" },
   effect: { position: "absolute", zIndex: 970 },
@@ -278,9 +306,25 @@ const styles = StyleSheet.create({
   target: { zIndex: 1001 },
   actorTarget: { zIndex: 1002 },
   objectTarget: { zIndex: 1003, minHeight: 36, minWidth: 36 },
-  tools: { position: "absolute", top: 12, right: 12, zIndex: 1050, flexDirection: "row", gap: 8 },
-  icon: { width: 38, height: 38, justifyContent: "center", alignItems: "center" },
-  menu: { position: "absolute", right: 12, bottom: 12, zIndex: 1050 },
-  actionRow: { flexDirection: "row", alignItems: "center", paddingHorizontal: 4 },
-  action: { flexDirection: "row", alignItems: "center", minHeight: 40, paddingHorizontal: 10, gap: 4 },
+  tools: { position: "absolute", top: 12, right: 12, left: 12, zIndex: 1050, flexDirection: "row",
+    alignItems: "center", justifyContent: "space-between", gap: 8 },
+  toolActions: { flexDirection: "row", gap: 8 },
+  activity: { flexShrink: 1, minWidth: 0 },
+  activityGlass: { minHeight: 36, paddingHorizontal: 12, paddingVertical: 6, justifyContent: "center" },
+  icon: { width: 44, height: 44, justifyContent: "center", alignItems: "center" },
+  menu: { position: "absolute", right: 12, bottom: 12, left: 12, zIndex: 1050, flexDirection: "row", justifyContent: "flex-end" },
+  menuGlass: { flexShrink: 1 },
+  actionRow: { flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center", paddingHorizontal: 4 },
+  action: { flexDirection: "row", alignItems: "center", minHeight: 44, paddingHorizontal: 10, gap: 4 },
+  loadError: { ...StyleSheet.absoluteFill, zIndex: 1050, alignItems: "center", justifyContent: "center", gap: 12, padding: 16 },
+  retry: { minHeight: 44, alignItems: "center", justifyContent: "center", paddingHorizontal: 16, paddingVertical: 6, borderRadius: RADIUS.pill },
+});
+
+const createThemedStyles = (ui: UiPalette) => StyleSheet.create({
+  activity: { fontSize: 12, fontWeight: "600" },
+  action: { fontSize: 14, fontWeight: "500" },
+  loadError: { backgroundColor: ui.background[0] },
+  loadErrorText: { color: ui.ink, fontSize: 15 },
+  retry: { backgroundColor: ui.accentWash },
+  retryText: { color: ui.accentInk, fontSize: 14, fontWeight: "600" },
 });
