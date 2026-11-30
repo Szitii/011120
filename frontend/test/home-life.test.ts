@@ -1,0 +1,60 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import type { HomeWeek } from "../../contracts/chat.ts";
+import { createChatClient } from "../src/chat/client.ts";
+import { hasWeekActivity, recapIsVisible } from "../src/home/recap.ts";
+import { initialNavigationState, popRoute, pushRoute, selectTab } from "../src/state/navigation.ts";
+
+const week: HomeWeek = {
+  from: "2026-11-16", to: "2026-11-22", ownerMessages: 0, chatDays: 0,
+  diaryEntries: 0, memoriesAdded: 0, posts: 0, likesReceived: 0, commentsReceived: 0,
+  togetherDays: 7, diaryOpening: null,
+};
+
+test("home life requests retain the companion scope, methods and write payloads", async () => {
+  const calls: unknown[][] = [];
+  const client = createChatClient(async <T>(...args: unknown[]) => {
+    calls.push(args);
+    return {} as T;
+  });
+  const id = "room/one";
+  const day = { date: "2026-11-30", title: "一起散步" };
+  const marriage = { date: day.date };
+  const secret = { phrase: null };
+  await client.homeChanges!(id);
+  await client.markHomeChangesSeen!(id);
+  await client.homeWeek!(id);
+  await client.companionMood!("room/two");
+  await client.companionDays!(id);
+  await client.addCompanionDay!(id, day, "add-once");
+  await client.deleteCompanionDay!(id, "day/1");
+  await client.marry!(id, marriage);
+  await client.divorce!(id);
+  await client.companionSecret!(id);
+  await client.saveCompanionSecret!(id, secret);
+  const base = "/v0/companions/room%2Fone";
+  assert.deepEqual(calls, [
+    ["GET", base + "/home-changes"], ["PUT", base + "/home-changes/seen"], ["GET", base + "/week"],
+    ["GET", "/v0/companions/room%2Ftwo/mood"], ["GET", base + "/days"], ["POST", base + "/days", day, "add-once"],
+    ["DELETE", base + "/days/day%2F1"], ["PUT", base + "/marriage", marriage], ["DELETE", base + "/marriage"],
+    ["GET", base + "/secret"], ["PUT", base + "/secret", secret],
+  ]);
+});
+
+test("the changes card must fit within the visible viewport before acknowledgement", () => {
+  assert.equal(recapIsVisible(500, 120, 0, 600), false);
+  assert.equal(recapIsVisible(500, 120, 20, 600), true);
+  assert.equal(recapIsVisible(500, 120, 510, 600), false);
+  assert.equal(recapIsVisible(500, 120, 500, 0), false);
+  assert.equal(recapIsVisible(500, 0, 20, 600), false);
+});
+
+test("weekly details require activity and return to the originating home tab", () => {
+  assert.equal(hasWeekActivity(week), false);
+  assert.equal(hasWeekActivity({ ...week, memoriesAdded: 1 }), true);
+  assert.equal(hasWeekActivity({ ...week, diaryOpening: "今天下雨了。" }), true);
+  const home = selectTab(initialNavigationState(), "home");
+  const detail = pushRoute(home, { type: "home-week", companionId: "room/one", week });
+  assert.equal(detail.rootTab, "home");
+  assert.deepEqual(popRoute(detail), home);
+});

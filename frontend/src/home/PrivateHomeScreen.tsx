@@ -3,6 +3,11 @@ import type { UiPalette } from "../theme/skinTokens";
 import { useEffect, useRef, useState, type ComponentRef } from "react";
 import { Image, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
+import type { CompanionMood, HomeChange, HomeWeek } from "../../../contracts/chat";
+import { HomeRecap } from "./HomeRecap";
+import { recapIsVisible } from "./recap";
+import { CommunityButton } from "../community/components";
+import { useAppIsActive } from "../state/useAppIsActive";
 import type { CompanionAction } from "../../../contracts/companion-actions.ts";
 import { saveRoomCapture } from "../album/capture";
 import { addAlbumPhoto } from "../album/store";
@@ -29,9 +34,14 @@ export function PrivateHomeScreen({
   onSelectCompanion,
   onOpenProfile,
   isActive,
+  inHomeStack,
   onOpenDiary,
   onOpenAlbum,
   onOpenLife,
+  moodEnabled = false,
+  onHomeChange,
+  onHomeWeek,
+  onOpenImportantDays,
 }: {
   chatClient?: ChatClient;
   scope?: HomeScope;
@@ -41,9 +51,14 @@ export function PrivateHomeScreen({
   onSelectCompanion?: (companionId: string) => void;
   onOpenProfile?: () => void;
   isActive: boolean;
+  inHomeStack: boolean;
   onOpenDiary?: () => void;
   onOpenAlbum?: () => void;
   onOpenLife?: () => void;
+  moodEnabled?: boolean;
+  onHomeChange?: (item: HomeChange) => void;
+  onHomeWeek?: (week: HomeWeek) => void;
+  onOpenImportantDays?: () => void;
 }) {
   const { ui } = useSkin();
   const styles = useThemedStyles(createStyles);
@@ -63,6 +78,28 @@ export function PrivateHomeScreen({
   const [capturing, setCapturing] = useState(false);
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [notice, setNotice] = useState("");
+  const [mood, setMood] = useState<CompanionMood | null>(null);
+  const [recapVisible, setRecapVisible] = useState(false);
+  const viewport = useRef({ offset: 0, height: 0 });
+  const recap = useRef({ y: 0, height: 0 });
+  const foreground = useAppIsActive();
+  const companionId = scope?.companionId;
+
+  function updateRecapVisibility() {
+    setRecapVisible(recapIsVisible(recap.current.y, recap.current.height, viewport.current.offset,
+      Math.max(0, viewport.current.height - CHROME.scrollBottomClearance)));
+  }
+
+  useEffect(() => {
+    setMood(null);
+    if (!moodEnabled || !isActive || !foreground || !companionId || !chatClient?.companionMood) return;
+    let current = true;
+    void chatClient.companionMood(companionId).then(result => {
+      if (current) setMood(result.mood);
+    }).catch(() => undefined);
+    return () => { current = false; };
+  }, [chatClient, companionId, foreground, isActive, moodEnabled]);
+
   const [roomAttempt, setRoomAttempt] = useState(0);
 
   async function capture(scene: ComponentRef<typeof View>) {
@@ -89,7 +126,10 @@ export function PrivateHomeScreen({
   ];
 
   return (
-    <ScrollView style={styles.scroll} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+    <ScrollView style={styles.scroll} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}
+      onLayout={event => { viewport.current.height = event.nativeEvent.layout.height; updateRecapVisibility(); }}
+      onScroll={event => { viewport.current.offset = event.nativeEvent.contentOffset.y; updateRecapVisibility(); }}
+      scrollEventThrottle={32}>
       <View style={styles.heading}>
         <Text accessibilityRole="header" style={styles.title}>小家</Text>
         {(onOpenProfile || canSwitch) && <View style={styles.switchRow}>
@@ -110,6 +150,9 @@ export function PrivateHomeScreen({
         </View>}
       </View>
 
+      {moodEnabled && mood && <Text style={styles.notice} accessibilityLabel={`家机心情：${mood.mood}`}>
+        {mood.strength === 1 ? "有点" : mood.strength === 3 ? "很" : ""}{mood.mood}
+      </Text>}
       <PearlInteractiveRoom
         key={roomAttempt}
         companionName={companionName}
@@ -122,6 +165,10 @@ export function PrivateHomeScreen({
         capturing={capturing}
         onRetryLoad={() => setRoomAttempt(attempt => attempt + 1)}
       />
+      {companionId && chatClient && onHomeChange && onHomeWeek &&
+        <HomeRecap client={chatClient} id={companionId} active={isActive && !switcherOpen} inHomeStack={inHomeStack} visible={recapVisible}
+          onLayout={event => { recap.current = event.nativeEvent.layout; updateRecapVisibility(); }}
+          onChange={onHomeChange} onWeek={onHomeWeek} />}
       {notice !== "" && <Text accessibilityLiveRegion="polite" style={styles.notice}>{notice}</Text>}
       {scope && records.some(record => record.onPress) && (
         <View style={styles.records}>
@@ -140,7 +187,8 @@ export function PrivateHomeScreen({
           </View>
         </View>
       )}
-      {scope && <AnniversaryPill scope={scope} client={chatClient} active={isActive} />}
+      {onOpenImportantDays ? <CommunityButton label="重要日子" onPress={onOpenImportantDays} glass />
+        : scope && <AnniversaryPill scope={scope} client={chatClient} active={isActive} />}
 
       <BottomSheet visible={isActive && switcherOpen} title="选择小家家机" onClose={() => setSwitcherOpen(false)}>
         <View style={styles.sheetList}>

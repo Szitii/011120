@@ -1,20 +1,209 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Platform, Pressable, RefreshControl, ScrollView, Share, StyleSheet, Text, View } from "react-native";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef } from "react";
+import {
+  ActivityIndicator,
+  Animated,
+  Easing,
+  PanResponder,
+  Platform,
+  Pressable,
+  ScrollView,
+  Share,
+  StyleSheet,
+  Text,
+  View,
+  type LayoutChangeEvent,
+} from "react-native";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import { setStringAsync } from "expo-clipboard";
+import { LinearGradient } from "expo-linear-gradient";
 import type { DiaryEntry, DiaryWriteResult } from "../../../contracts/chat.ts";
 import { safeClientMessage } from "../adapters/real-api";
-import { CommunityButton, SecondaryHeading, useCommunityStyles } from "../community/components";
-import { PixelAvatar } from "../components/PixelAvatar";
+import { BottomSheet } from "../components/BottomSheet";
+import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
+import { CommunityButton, useCommunityStyles } from "../community/components";
+import { DiaryShelf, type ShelfMeta } from "./DiaryShelf";
 import type { OwnerCompanionSummary } from "../contracts";
 import { useAppIsActive } from "../state/useAppIsActive";
 import { RADIUS } from "../theme/layoutTokens";
-import { useSkin, useThemedStyles } from "../theme/SkinProvider";
+import { useSkin } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
 import { DiaryFrequency } from "./DiaryFrequency";
 import type { DiaryClient } from "./client";
 
+const PAGE_TURN_VELOCITY = 0.18;
+const PAGE_TURN_MIN_PROGRESS = 0.14;
+const GRAB_SLOP_PX = 4;
+const MAX_CURL_ANGLE_DEG = 28;
+const CYLINDER_SHADE_WIDTH = 58;
+const FOLD_SHADOW_WIDTH = 42;
+const FLAP_SHADOW_NEAR_OFFSET = 5;
+const FLAP_SHADOW_FAR_OFFSET = 12;
+const INTERP_RANGE = 3000;
+const PAPER_EASING = Easing.bezier(0.22, 1, 0.36, 1);
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, value));
+}
+
+function uMaxForAngle(width: number, height: number, angleDeg: number): number {
+  const rad = (angleDeg * Math.PI) / 180;
+  return (width / 2) * Math.abs(Math.cos(rad)) + (height / 2) * Math.abs(Math.sin(rad));
+}
+
+function computeCurlAngleDeg(
+  mode: "next" | "prev",
+  relY: number,
+  height: number,
+  dy: number,
+): number {
+  const halfH = Math.max(1, height / 2);
+  const yNorm = clamp((relY - halfH) / halfH, -1, 1);
+  // Small center deadzone so horizontal mid-page swipes stay crisply upright
+  let shapedY = 0;
+  if (Math.abs(yNorm) >= 0.14) {
+    const sign = yNorm > 0 ? 1 : -1;
+    shapedY = sign * ((Math.abs(yNorm) - 0.14) / 0.86);
+  }
+  const baseDeg = shapedY * 21;
+  const dyDeg = clamp((-dy / Math.max(110, height * 0.36)) * 18, -18, 18);
+  if (mode === "next") {
+    return clamp(baseDeg + dyDeg, -MAX_CURL_ANGLE_DEG, MAX_CURL_ANGLE_DEG);
+  }
+  return clamp(-baseDeg - dyDeg, -MAX_CURL_ANGLE_DEG, MAX_CURL_ANGLE_DEG);
+}
+
 function diaryDate(entry: DiaryEntry) {
   return new Date(entry.writtenAt).toLocaleDateString("zh-CN", { year: "numeric", month: "long", day: "numeric" });
+}
+
+function readerDateLabel(entry: DiaryEntry) {
+  const date = new Date(entry.writtenAt);
+  if (!Number.isFinite(date.getTime())) return "";
+  const now = new Date();
+  const base = `${date.getMonth() + 1} 月 ${date.getDate()} 日`;
+  return date.getFullYear() === now.getFullYear() ? base : `${date.getFullYear()} 年 ${base}`;
+}
+
+function DiaryAtmosphere({ mode }: { mode: "shelf" | "reader" }) {
+  const { skin } = useSkin();
+  const baseColor = skin.isDark ? skin.colors.canvas : mode === "shelf" ? "#F5F4F2" : "#F1EEE9";
+  const iceTop = skin.isDark
+    ? (["rgba(125, 165, 200, 0.12)", "rgba(125, 165, 200, 0.02)", "transparent"] as const)
+    : (["rgba(220, 228, 238, 0.65)", "rgba(220, 228, 238, 0.18)", "transparent"] as const);
+  const lilacTop = skin.isDark
+    ? (["rgba(167, 139, 178, 0.1)", "rgba(167, 139, 178, 0.02)", "transparent"] as const)
+    : (["rgba(234, 227, 236, 0.62)", "rgba(234, 227, 236, 0.16)", "transparent"] as const);
+  const warmBottom = skin.isDark
+    ? (["rgba(125, 165, 200, 0.09)", "transparent"] as const)
+    : (["rgba(232, 226, 217, 0.55)", "transparent"] as const);
+
+  return (
+    <View pointerEvents="none" style={[staticStyles.fillLayer, { backgroundColor: baseColor, overflow: "hidden" }]}>
+      <LinearGradient
+        colors={iceTop}
+        locations={[0, 0.42, 1]}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 0.78, y: 0.52 }}
+        style={staticStyles.fillLayer}
+      />
+      <LinearGradient
+        colors={lilacTop}
+        locations={[0, 0.4, 1]}
+        start={{ x: 1, y: 0 }}
+        end={{ x: 0.3, y: 0.48 }}
+        style={staticStyles.fillLayer}
+      />
+      <LinearGradient
+        colors={warmBottom}
+        start={{ x: 0.5, y: 1 }}
+        end={{ x: 0.5, y: 0.55 }}
+        style={staticStyles.fillLayer}
+      />
+    </View>
+  );
+}
+
+type ReaderStyles = ReturnType<typeof createStyles>;
+
+/**
+ * Pure matte book paper face — NO LiquidGlassSurface / backdrop-filter inside the book.
+ * Keeps editorial stationery aesthetics and eliminates GPU blur stalls during 60fps page curl.
+ */
+function DiaryPaperFace({
+  entry,
+  pageNumber,
+  totalPages,
+  loadingOlder,
+  selectable,
+  bodyScrollEnabled,
+  onBodyScrollStateChange,
+  ds,
+}: {
+  entry: DiaryEntry;
+  pageNumber: number;
+  totalPages: number;
+  loadingOlder?: boolean;
+  selectable?: boolean;
+  bodyScrollEnabled?: boolean;
+  onBodyScrollStateChange?: (canScroll: boolean) => void;
+  ds: ReaderStyles;
+}) {
+  const viewportHeightRef = useRef(0);
+  const contentHeightRef = useRef(0);
+
+  const reportOverflow = useCallback(() => {
+    if (!onBodyScrollStateChange) return;
+    const overflows = contentHeightRef.current > viewportHeightRef.current + 4 && viewportHeightRef.current > 0;
+    onBodyScrollStateChange(overflows);
+  }, [onBodyScrollStateChange]);
+
+  return (
+    <View style={ds.paperFace}>
+      <LinearGradient
+        pointerEvents="none"
+        colors={ds.gutterColors}
+        start={{ x: 0, y: 0.5 }}
+        end={{ x: 1, y: 0.5 }}
+        style={ds.spineGutter}
+      />
+      <View style={ds.paperInner}>
+        <View style={ds.paperHeader}>
+          <Text style={ds.dateLabel}>{readerDateLabel(entry)}</Text>
+          <View style={ds.paperRule} />
+        </View>
+
+        {onBodyScrollStateChange ? (
+          <ScrollView
+            style={ds.paperBodyScroll}
+            contentContainerStyle={ds.paperBodyScrollContent}
+            scrollEnabled={Boolean(bodyScrollEnabled)}
+            bounces={false}
+            alwaysBounceVertical={false}
+            showsVerticalScrollIndicator={false}
+            onLayout={event => {
+              viewportHeightRef.current = event.nativeEvent.layout.height;
+              reportOverflow();
+            }}
+            onContentSizeChange={(_w, h) => {
+              contentHeightRef.current = h;
+              reportOverflow();
+            }}
+          >
+            <Text selectable={selectable} style={ds.paperBody}>{entry.body}</Text>
+          </ScrollView>
+        ) : (
+          <View style={ds.paperBodyStatic}>
+            <Text selectable={false} style={ds.paperBody}>{entry.body}</Text>
+          </View>
+        )}
+
+        <View style={ds.pageFooter}>
+          <Text style={ds.pageNumber}>{pageNumber} / {totalPages}</Text>
+          {loadingOlder && <Text style={ds.loadingMoreText}>正在加载更早一篇…</Text>}
+        </View>
+      </View>
+    </View>
+  );
 }
 
 export function DiaryScreen({
@@ -23,16 +212,60 @@ export function DiaryScreen({
   companionName,
   companions = [],
   onSelectCompanion,
+  onBack,
+  entryId,
+  reducedMotion = false,
 }: {
   client: DiaryClient;
   companionId: string;
   companionName: string;
   companions?: OwnerCompanionSummary[];
+  entryId?: string;
+  reducedMotion?: boolean;
   onSelectCompanion?: (companion: OwnerCompanionSummary) => void;
+  onBack?: () => void;
 }) {
   const s = useCommunityStyles();
-  const ds = useThemedStyles(createStyles);
-  const { ui } = useSkin();
+  const { skin, ui } = useSkin();
+  const ds = useMemo(() => createStyles(ui, skin.isDark), [ui, skin.isDark]);
+  const [bookOpen, setBookOpen] = useState(Boolean(entryId));
+  const [selectedId, setSelectedId] = useState(entryId);
+  const transition = useRef(new Animated.Value(1)).current;
+
+  // Multi-angle GPU cylindrical page curl:
+  // Layer 2 (active page) stays PERMANENTLY mounted so iOS Safari never drops touch.target
+  // and text layout dimensions NEVER change by even 1px between idle and curling.
+  const curlAngle = useRef(new Animated.Value(0)).current;
+  const uFold = useRef(new Animated.Value(200)).current;
+  const curlProgress = useRef(new Animated.Value(0)).current;
+  const liveAngleRef = useRef(0);
+  const liveProgressRef = useRef(0);
+  const touchRelYRef = useRef<number | null>(null);
+  const viewportTopYRef = useRef<number | null>(null);
+  const viewportRef = useRef<ComponentRef<typeof View>>(null);
+
+  const [stageSize, setStageSize] = useState({ width: 0, height: 0 });
+  const stageWidth = stageSize.width > 0 ? stageSize.width : 356;
+  const stageHeight = stageSize.height > 0 ? stageSize.height : 540;
+  const hasMeasuredStage = stageSize.width > 0 && stageSize.height > 0;
+
+  // Even square clip box large enough to cover the page at any curl angle
+  const clipSize = useMemo(() => {
+    const raw = Math.ceil(Math.hypot(stageWidth, stageHeight)) + 28;
+    return raw % 2 === 0 ? raw : raw + 1;
+  }, [stageHeight, stageWidth]);
+
+  const [turnMode, setTurnMode] = useState<"idle" | "next" | "prev">("idle");
+  const turnModeRef = useRef<"idle" | "next" | "prev">("idle");
+  const pendingCommitResetRef = useRef(false);
+
+  const [bodyCanScroll, setBodyCanScroll] = useState(false);
+  const bodyCanScrollRef = useRef(false);
+  const gestureAxisRef = useRef<"none" | "horizontal" | "vertical">("none");
+  const isAnimatingTurnRef = useRef(false);
+  const lookupCursors = useRef(new Set<string>());
+
+  const [menuOpen, setMenuOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [items, setItems] = useState<DiaryEntry[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
@@ -47,6 +280,7 @@ export function DiaryScreen({
   const [notice, setNotice] = useState("");
   const [confirmId, setConfirmId] = useState<string>();
   const [deleting, setDeleting] = useState(false);
+  const [shelfMetaMap, setShelfMetaMap] = useState<Record<string, ShelfMeta>>({});
   const session = useRef(0);
   const write = useRef<Promise<DiaryWriteResult> | undefined>(undefined);
   const removed = useRef(new Set<string>());
@@ -55,6 +289,51 @@ export function DiaryScreen({
   const foregroundRead = useRef(0);
   const removing = useRef(false);
   const appActive = useAppIsActive();
+
+  const handleBodyScrollStateChange = useCallback((canScroll: boolean) => {
+    bodyCanScrollRef.current = canScroll;
+    setBodyCanScroll(prev => (prev === canScroll ? prev : canScroll));
+  }, []);
+
+  const restFoldX = stageWidth / 2 + 2;
+
+  const resetCurlState = useCallback(() => {
+    curlAngle.stopAnimation();
+    uFold.stopAnimation();
+    curlProgress.stopAnimation();
+    curlAngle.setValue(0);
+    uFold.setValue(restFoldX);
+    curlProgress.setValue(0);
+    liveAngleRef.current = 0;
+    liveProgressRef.current = 0;
+    touchRelYRef.current = null;
+    gestureAxisRef.current = "none";
+    turnModeRef.current = "idle";
+    isAnimatingTurnRef.current = false;
+    setTurnMode("idle");
+  }, [curlAngle, curlProgress, restFoldX, uFold]);
+
+  // Synchronously reset before browser paint right after selectedId commits — zero 1-frame flash
+  useLayoutEffect(() => {
+    if (!pendingCommitResetRef.current) return;
+    pendingCommitResetRef.current = false;
+    resetCurlState();
+  }, [resetCurlState, selectedId]);
+
+  // Keep rest fold aligned whenever viewport width is measured while idle
+  useLayoutEffect(() => {
+    if (turnModeRef.current === "idle" && !isAnimatingTurnRef.current && stageSize.width > 0) {
+      uFold.setValue(stageSize.width / 2 + 2);
+      curlAngle.setValue(0);
+      curlProgress.setValue(0);
+    }
+  }, [curlAngle, curlProgress, stageSize.width, uFold]);
+
+  const measureViewportTop = useCallback(() => {
+    viewportRef.current?.measureInWindow?.((_x, y) => {
+      if (Number.isFinite(y)) viewportTopYRef.current = y;
+    });
+  }, []);
 
   const merge = useCallback((incoming: DiaryEntry[]) => {
     const entries = incoming.filter(entry => entry.companionId === companionId);
@@ -98,7 +377,40 @@ export function DiaryScreen({
     }
   }, [client, companionId, merge]);
 
+  // Read-only shelf metadata with per-companion cache so swiping between diaries never flashes loading text.
   useEffect(() => {
+    if (bookOpen) return;
+    let active = true;
+    setShelfMetaMap(prev => (
+      prev[companionId]
+        ? prev
+        : { ...prev, [companionId]: { count: 0, hasMore: false, loading: true } }
+    ));
+    void client.list(companionId).then(page => {
+      if (!active) return;
+      const own = page.items
+        .filter(item => item.companionId === companionId && !removed.current.has(item.id))
+        .sort((a, b) => b.writtenAt.localeCompare(a.writtenAt) || b.id.localeCompare(a.id));
+      const nextMeta: ShelfMeta = {
+        count: own.length,
+        hasMore: Boolean(page.nextCursor),
+        latestAt: own[0]?.writtenAt,
+        loading: false,
+      };
+      setShelfMetaMap(prev => ({ ...prev, [companionId]: nextMeta }));
+    }).catch(() => {
+      if (!active) return;
+      setShelfMetaMap(prev => (
+        prev[companionId] && !prev[companionId].loading
+          ? prev
+          : { ...prev, [companionId]: { count: 0, hasMore: false, loading: false } }
+      ));
+    });
+    return () => { active = false; };
+  }, [bookOpen, client, companionId]);
+
+  useEffect(() => {
+    if (!bookOpen) return;
     const scope = ++session.current;
     void read();
     write.current ??= client.writeIfDue(companionId);
@@ -122,7 +434,7 @@ export function DiaryScreen({
       reading.current = false;
       polling.current = false;
     };
-  }, [client, companionId, merge, read]);
+  }, [bookOpen, client, companionId, merge, read]);
 
   useEffect(() => {
     if (!appActive || generating || !writingElsewhere) return;
@@ -153,6 +465,7 @@ export function DiaryScreen({
       removed.current.add(id);
       setItems(previous => previous.filter(entry => entry.id !== id));
       setConfirmId(undefined);
+      setMenuOpen(false);
     } catch (error) {
       if (scope === session.current) setNotice(safeClientMessage(error).title);
     } finally {
@@ -168,7 +481,9 @@ export function DiaryScreen({
     sharing.current = true;
     const scope = session.current;
     setSharedNotice(undefined);
-    const text = `${companionName}的日记 · ${diaryDate(entry)}\n\n${entry.body}`;
+    const text = `${companionName}的日记 · ${diaryDate(entry)}
+
+${entry.body}`;
     try {
       if (copy) {
         if (!await setStringAsync(text)) throw new Error("Clipboard unavailable.");
@@ -186,87 +501,1168 @@ export function DiaryScreen({
   }
 
   const refreshDiary = () => void read(undefined, "refresh");
-  return (
-    <ScrollView style={s.page} contentContainerStyle={s.content}
-      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refreshDiary} tintColor={ui.accent} colors={[ui.accent]} />}>
-      <SecondaryHeading title={`${companionName}的日记`} />
+  const selectedIndex = items.findIndex(item => item.id === selectedId);
+  const pageIndex = Math.max(0, selectedIndex);
+  const seeking = Boolean(entryId && selectedId === entryId && selectedIndex < 0);
+  const canSeek = Boolean(cursor && !lookupCursors.current.has(cursor) && lookupCursors.current.size < 10);
+  const entry = items[pageIndex];
+  const nextEntry = items[pageIndex + 1];
+  const prevEntry = pageIndex > 0 ? items[pageIndex - 1] : undefined;
+  const pendingTurn = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!pendingTurn.current || loadingOlder) return;
+    const from = items.findIndex(item => item.id === pendingTurn.current);
+    pendingTurn.current = undefined;
+    if (from >= 0 && items[from + 1]) setSelectedId(items[from + 1].id);
+  }, [items, loadingOlder]);
+  useEffect(() => {
+    if (!bookOpen || !seeking || loading || loadingOlder || readError || !cursor
+      || lookupCursors.current.has(cursor) || lookupCursors.current.size >= 10) return;
+    lookupCursors.current.add(cursor);
+    void read(cursor);
+  }, [bookOpen, cursor, loading, loadingOlder, read, readError, seeking]);
 
-      {companions.length > 1 && onSelectCompanion && (
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={ds.switcher}>
-          {companions.map(item => {
-            const active = item.companionId === companionId;
-            return (
-              <Pressable
-                key={item.companionId}
-                accessibilityRole="button"
-                accessibilityState={{ selected: active }}
-                onPress={() => { if (!active) onSelectCompanion(item); }}
-                style={[ds.pill, active && ds.pillActive]}
-              >
-                <PixelAvatar name={item.displayName} role="companion" uri={item.avatar} size={20} />
-                <Text style={[ds.pillText, active && ds.pillTextActive]}>{item.displayName}</Text>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
-      )}
+  function openBook() {
+    if (reducedMotion) { setBookOpen(true); return; }
+    transition.stopAnimation();
+    transition.setValue(1);
+    Animated.timing(transition, { toValue: 1.05, duration: 130, useNativeDriver: true }).start(({ finished }) => {
+      if (!finished) return;
+      transition.setValue(0.95);
+      setBookOpen(true);
+      Animated.timing(transition, { toValue: 1, duration: 190, useNativeDriver: true }).start();
+    });
+  }
 
-      <View style={s.row}>
-        <CommunityButton label={settingsOpen ? "收起日记设置" : "日记设置"} selected={settingsOpen}
-          onPress={() => setSettingsOpen(open => !open)} />
-        {Platform.OS === "web" && <CommunityButton label={refreshing ? "正在刷新…" : "刷新日记"}
-          disabled={loading || loadingOlder || refreshing} onPress={refreshDiary} />}
+  function closeBook() {
+    transition.stopAnimation();
+    transition.setValue(1);
+    pendingCommitResetRef.current = false;
+    resetCurlState();
+    setMenuOpen(false);
+    setSettingsOpen(false);
+    setConfirmId(undefined);
+    setBookOpen(false);
+  }
+
+  const requestOlderPage = useCallback(() => {
+    if (items[pageIndex] && cursor && !loadingOlder) {
+      pendingTurn.current = items[pageIndex].id;
+      void read(cursor);
+    }
+  }, [cursor, items, loadingOlder, pageIndex, read]);
+
+  const claimHorizontalGesture = useCallback((dx: number, dy: number): boolean => {
+    if (!entry || isAnimatingTurnRef.current || gestureAxisRef.current === "vertical") return false;
+    if (gestureAxisRef.current === "horizontal") return true;
+    const adx = Math.abs(dx);
+    const ady = Math.abs(dy);
+    // When page text fits without vertical scroll, NEVER lock to vertical — accept any diagonal peel immediately!
+    if (!bodyCanScrollRef.current) {
+      if (adx > GRAB_SLOP_PX) {
+        gestureAxisRef.current = "horizontal";
+        return true;
+      }
+      return false;
+    }
+    if (adx > GRAB_SLOP_PX && adx >= ady * 0.65) {
+      gestureAxisRef.current = "horizontal";
+      return true;
+    }
+    if (ady > 16 && ady > adx * 2.1) {
+      gestureAxisRef.current = "vertical";
+    }
+    return false;
+  }, [entry]);
+
+  const cancelCurlToRest = useCallback((mode: "next" | "prev") => {
+    if (reducedMotion) {
+      resetCurlState();
+      return;
+    }
+    isAnimatingTurnRef.current = true;
+    const angle = liveAngleRef.current;
+    const uMax = uMaxForAngle(stageWidth, stageHeight, angle);
+    const restP = mode === "next" ? 0 : 1;
+    const restU = mode === "next" ? uMax + 4 : -uMax - 4;
+    const dist = Math.abs(restP - liveProgressRef.current);
+    const duration = Math.round(Math.max(130, Math.min(240, dist * 290)));
+
+    Animated.parallel([
+      Animated.timing(uFold, {
+        toValue: restU,
+        duration,
+        easing: PAPER_EASING,
+        useNativeDriver: true,
+      }),
+      Animated.timing(curlProgress, {
+        toValue: restP,
+        duration,
+        easing: PAPER_EASING,
+        useNativeDriver: true,
+      }),
+    ]).start(() => {
+      resetCurlState();
+    });
+  }, [curlProgress, reducedMotion, resetCurlState, stageHeight, stageWidth, uFold]);
+
+  const completePageCurl = useCallback((
+    direction: "next" | "prev",
+    releaseVx = 0,
+    presetAngleDeg?: number,
+  ) => {
+    const target = direction === "next" ? nextEntry : prevEntry;
+    if (!target) {
+      if (direction === "next") requestOlderPage();
+      cancelCurlToRest(direction);
+      return;
+    }
+    if (reducedMotion) {
+      resetCurlState();
+      setSelectedId(target.id);
+      return;
+    }
+    isAnimatingTurnRef.current = true;
+    const startAngle = presetAngleDeg !== undefined ? presetAngleDeg : liveAngleRef.current;
+    if (turnModeRef.current !== direction) {
+      turnModeRef.current = direction;
+      const startP = direction === "next" ? 0 : 1;
+      const startUMax = uMaxForAngle(stageWidth, stageHeight, startAngle);
+      const startU = direction === "next" ? startUMax : -startUMax;
+      liveAngleRef.current = startAngle;
+      liveProgressRef.current = startP;
+      curlAngle.setValue(startAngle);
+      uFold.setValue(startU);
+      curlProgress.setValue(startP);
+      setTurnMode(direction);
+    }
+
+    // Gently straighten as the page sweeps past the bound spine
+    const endAngle = direction === "next" ? startAngle * 0.42 : startAngle * 0.35;
+    const safeUMax = Math.max(
+      uMaxForAngle(stageWidth, stageHeight, startAngle),
+      uMaxForAngle(stageWidth, stageHeight, endAngle),
+    );
+    const destP = direction === "next" ? 1 : 0;
+    const destU = direction === "next" ? -safeUMax - 12 : safeUMax + 12;
+    const remaining = Math.max(0.14, Math.abs(destP - liveProgressRef.current));
+    const speedFactor = Math.max(1, Math.min(2.2, Math.abs(releaseVx) * 1.35));
+    const duration = Math.round(Math.max(160, Math.min(310, (remaining * 320) / speedFactor)));
+
+    Animated.parallel([
+      Animated.timing(uFold, {
+        toValue: destU,
+        duration,
+        easing: PAPER_EASING,
+        useNativeDriver: true,
+      }),
+      Animated.timing(curlAngle, {
+        toValue: endAngle,
+        duration,
+        easing: PAPER_EASING,
+        useNativeDriver: true,
+      }),
+      Animated.timing(curlProgress, {
+        toValue: destP,
+        duration,
+        easing: PAPER_EASING,
+        useNativeDriver: true,
+      }),
+    ]).start(({ finished }) => {
+      if (finished) {
+        pendingCommitResetRef.current = true;
+        setSelectedId(target.id);
+      } else {
+        resetCurlState();
+      }
+    });
+  }, [
+    cancelCurlToRest,
+    curlAngle,
+    curlProgress,
+    nextEntry,
+    prevEntry,
+    reducedMotion,
+    requestOlderPage,
+    resetCurlState,
+    stageHeight,
+    stageWidth,
+    uFold,
+  ]);
+
+  const pageGesture = useMemo(() => PanResponder.create({
+    onStartShouldSetPanResponder: () => false,
+    onStartShouldSetPanResponderCapture: (evt) => {
+      if (!isAnimatingTurnRef.current) {
+        gestureAxisRef.current = "none";
+        touchRelYRef.current = null;
+        const pageY = evt.nativeEvent?.pageY;
+        if (typeof pageY === "number" && viewportTopYRef.current !== null) {
+          touchRelYRef.current = clamp(pageY - viewportTopYRef.current, 0, stageHeight);
+        }
+      }
+      return false;
+    },
+    onMoveShouldSetPanResponder: (_, gesture) => claimHorizontalGesture(gesture.dx, gesture.dy),
+    onMoveShouldSetPanResponderCapture: (_, gesture) => claimHorizontalGesture(gesture.dx, gesture.dy),
+    onPanResponderTerminationRequest: () => false,
+    onPanResponderMove: (_, gesture) => {
+      if (reducedMotion || !entry || isAnimatingTurnRef.current) return;
+      const dx = gesture.dx;
+      const dy = gesture.dy;
+      const relY = touchRelYRef.current !== null
+        ? touchRelYRef.current
+        : viewportTopYRef.current !== null
+          ? clamp(gesture.y0 - viewportTopYRef.current, 0, stageHeight)
+          : stageHeight / 2;
+
+      const travelSpan = Math.max(150, stageWidth * 0.88);
+
+      if (dx < -GRAB_SLOP_PX) {
+        const entering = turnModeRef.current !== "next";
+        const targetAngle = computeCurlAngleDeg("next", relY, stageHeight, dy);
+        const angle = entering
+          ? targetAngle
+          : liveAngleRef.current * 0.74 + targetAngle * 0.26;
+        const uMax = uMaxForAngle(stageWidth, stageHeight, angle);
+        const effectiveDx = dx + GRAB_SLOP_PX;
+        const rawP = -effectiveDx / travelSpan;
+        const p = nextEntry ? clamp(rawP, 0, 1) : Math.min(0.07, rawP * 0.18);
+        const nextU = uMax * (1 - 2 * p);
+
+        liveAngleRef.current = angle;
+        liveProgressRef.current = p;
+        curlAngle.setValue(angle);
+        uFold.setValue(nextU);
+        curlProgress.setValue(p);
+        if (entering) {
+          turnModeRef.current = "next";
+          setTurnMode("next");
+        }
+      } else if (dx > GRAB_SLOP_PX && prevEntry) {
+        const entering = turnModeRef.current !== "prev";
+        const targetAngle = computeCurlAngleDeg("prev", relY, stageHeight, dy);
+        const angle = entering
+          ? targetAngle
+          : liveAngleRef.current * 0.74 + targetAngle * 0.26;
+        const uMax = uMaxForAngle(stageWidth, stageHeight, angle);
+        const effectiveDx = dx - GRAB_SLOP_PX;
+        const p = clamp(1 - effectiveDx / travelSpan, 0, 1);
+        const nextU = uMax * (1 - 2 * p);
+
+        liveAngleRef.current = angle;
+        liveProgressRef.current = p;
+        curlAngle.setValue(angle);
+        uFold.setValue(nextU);
+        curlProgress.setValue(p);
+        if (entering) {
+          turnModeRef.current = "prev";
+          setTurnMode("prev");
+        }
+      }
+    },
+    onPanResponderRelease: (_, gesture) => {
+      gestureAxisRef.current = "none";
+      if (!entry || isAnimatingTurnRef.current) return;
+      const mode = turnModeRef.current;
+      if (mode === "next") {
+        const p = liveProgressRef.current;
+        const shouldComplete =
+          (p >= 0.46)
+          || (p >= PAGE_TURN_MIN_PROGRESS && gesture.vx <= 0.28)
+          || (gesture.vx <= -PAGE_TURN_VELOCITY);
+        if (shouldComplete && (nextEntry || cursor)) {
+          completePageCurl("next", gesture.vx);
+        } else {
+          cancelCurlToRest("next");
+        }
+      } else if (mode === "prev") {
+        const progressed = 1 - liveProgressRef.current;
+        const shouldComplete =
+          (progressed >= 0.46)
+          || (progressed >= PAGE_TURN_MIN_PROGRESS && gesture.vx >= -0.28)
+          || (gesture.vx >= PAGE_TURN_VELOCITY);
+        if (shouldComplete && prevEntry) {
+          completePageCurl("prev", gesture.vx);
+        } else {
+          cancelCurlToRest("prev");
+        }
+      }
+    },
+    onPanResponderTerminate: () => {
+      gestureAxisRef.current = "none";
+      const mode = turnModeRef.current;
+      if (mode === "idle" || isAnimatingTurnRef.current) return;
+      if (mode === "next" && liveProgressRef.current >= 0.26 && (nextEntry || cursor)) {
+        completePageCurl("next", -0.2);
+      } else if (mode === "prev" && (1 - liveProgressRef.current) >= 0.26 && prevEntry) {
+        completePageCurl("prev", 0.2);
+      } else {
+        cancelCurlToRest(mode);
+      }
+    },
+  }), [
+    cancelCurlToRest,
+    claimHorizontalGesture,
+    completePageCurl,
+    curlAngle,
+    curlProgress,
+    cursor,
+    entry,
+    nextEntry,
+    prevEntry,
+    reducedMotion,
+    stageHeight,
+    stageWidth,
+    uFold,
+  ]);
+
+  useEffect(() => () => {
+    transition.stopAnimation();
+    curlAngle.stopAnimation();
+    uFold.stopAnimation();
+    curlProgress.stopAnimation();
+  }, [curlAngle, curlProgress, transition, uFold]);
+
+  const onViewportLayout = useCallback((event: LayoutChangeEvent) => {
+    const width = Math.round(event.nativeEvent.layout.width);
+    const height = Math.round(event.nativeEvent.layout.height);
+    if (width > 120 && height > 200) {
+      setStageSize(prev => (prev.width === width && prev.height === height ? prev : { width, height }));
+    }
+    measureViewportTop();
+  }, [measureViewportTop]);
+
+  // Pure GPU linear interpolations (100% useNativeDriver: true, 0px error across any angle)
+  const rotPos = useMemo(() => curlAngle.interpolate({
+    inputRange: [-45, 45],
+    outputRange: ["-45deg", "45deg"],
+  }), [curlAngle]);
+
+  const rotNeg = useMemo(() => curlAngle.interpolate({
+    inputRange: [-45, 45],
+    outputRange: ["45deg", "-45deg"],
+  }), [curlAngle]);
+
+  const halfClip = clipSize / 2;
+
+  const clipShift = useMemo(() => uFold.interpolate({
+    inputRange: [-INTERP_RANGE, INTERP_RANGE],
+    outputRange: [-INTERP_RANGE - halfClip, INTERP_RANGE - halfClip],
+  }), [halfClip, uFold]);
+
+  const negClipShift = useMemo(() => uFold.interpolate({
+    inputRange: [-INTERP_RANGE, INTERP_RANGE],
+    outputRange: [INTERP_RANGE + halfClip, -INTERP_RANGE + halfClip],
+  }), [halfClip, uFold]);
+
+  const backShift = useMemo(() => uFold.interpolate({
+    inputRange: [-INTERP_RANGE, INTERP_RANGE],
+    outputRange: [-INTERP_RANGE + halfClip, INTERP_RANGE + halfClip],
+  }), [halfClip, uFold]);
+
+  const flapShadowNearShift = useMemo(() => uFold.interpolate({
+    inputRange: [-INTERP_RANGE, INTERP_RANGE],
+    outputRange: [
+      -INTERP_RANGE + halfClip - FLAP_SHADOW_NEAR_OFFSET,
+      INTERP_RANGE + halfClip - FLAP_SHADOW_NEAR_OFFSET,
+    ],
+  }), [halfClip, uFold]);
+
+  const flapShadowFarShift = useMemo(() => uFold.interpolate({
+    inputRange: [-INTERP_RANGE, INTERP_RANGE],
+    outputRange: [
+      -INTERP_RANGE + halfClip - FLAP_SHADOW_FAR_OFFSET,
+      INTERP_RANGE + halfClip - FLAP_SHADOW_FAR_OFFSET,
+    ],
+  }), [halfClip, uFold]);
+
+  const cylinderBandShift = useMemo(() => uFold.interpolate({
+    inputRange: [-INTERP_RANGE, INTERP_RANGE],
+    outputRange: [-INTERP_RANGE + CYLINDER_SHADE_WIDTH / 2, INTERP_RANGE + CYLINDER_SHADE_WIDTH / 2],
+  }), [uFold]);
+
+  const rightShadowShift = useMemo(() => uFold.interpolate({
+    inputRange: [-INTERP_RANGE, INTERP_RANGE],
+    outputRange: [-INTERP_RANGE + FOLD_SHADOW_WIDTH / 2, INTERP_RANGE + FOLD_SHADOW_WIDTH / 2],
+  }), [uFold]);
+
+  const outerClipTransformStyle = useMemo(() => ({
+    transform: [{ rotate: rotPos }, { translateX: clipShift }],
+  }), [clipShift, rotPos]);
+
+  const frontInnerTransformStyle = useMemo(() => ({
+    transform: [{ translateX: negClipShift }, { rotate: rotNeg }],
+  }), [negClipShift, rotNeg]);
+
+  const backSheetTransformStyle = useMemo(() => ({
+    transform: [{ translateX: backShift }, { scaleX: -1 }, { rotate: rotNeg }],
+  }), [backShift, rotNeg]);
+
+  const flapShadowNearStyle = useMemo(() => ({
+    opacity: curlProgress.interpolate({
+      inputRange: [0, 0.04, 0.9, 1],
+      outputRange: [0, skin.isDark ? 0.24 : 0.11, skin.isDark ? 0.18 : 0.085, 0],
+      extrapolate: "clamp",
+    }),
+    transform: [{ translateX: flapShadowNearShift }, { scaleX: -1 }, { rotate: rotNeg }],
+  }), [curlProgress, flapShadowNearShift, rotNeg, skin.isDark]);
+
+  const flapShadowFarStyle = useMemo(() => ({
+    opacity: curlProgress.interpolate({
+      inputRange: [0, 0.05, 0.9, 1],
+      outputRange: [0, skin.isDark ? 0.12 : 0.05, skin.isDark ? 0.08 : 0.04, 0],
+      extrapolate: "clamp",
+    }),
+    transform: [{ translateX: flapShadowFarShift }, { scaleX: -1 }, { rotate: rotNeg }],
+  }), [curlProgress, flapShadowFarShift, rotNeg, skin.isDark]);
+
+  const cylinderBandTransformStyle = useMemo(() => ({
+    transform: [{ rotate: rotPos }, { translateX: cylinderBandShift }],
+  }), [cylinderBandShift, rotPos]);
+
+  const rightFoldShadowStyle = useMemo(() => ({
+    opacity: curlProgress.interpolate({
+      inputRange: [0, 0.03, 0.92, 1],
+      outputRange: [0, 1, 0.85, 0],
+      extrapolate: "clamp",
+    }),
+    transform: [{ rotate: rotPos }, { translateX: rightShadowShift }],
+  }), [curlProgress, rightShadowShift, rotPos]);
+
+  const glassTint = skin.isDark ? "dark" : "light";
+  const headerInk = skin.isDark ? ui.ink : "#343230";
+  const currentCachedMeta = shelfMetaMap[companionId];
+  const shelfMeta = currentCachedMeta && (!currentCachedMeta.loading || items.length === 0)
+    ? currentCachedMeta
+    : items.length > 0
+      ? { count: items.length, hasMore: Boolean(cursor), latestAt: items[0]?.writtenAt, loading: false }
+      : undefined;
+
+  const isCurling = turnMode !== "idle";
+  const topEntry = turnMode === "prev" && prevEntry ? prevEntry : entry;
+  const topPageNumber = turnMode === "prev" && prevEntry ? pageIndex : pageIndex + 1;
+  const bottomEntry = turnMode === "prev" && prevEntry ? entry : nextEntry;
+  const bottomPageNumber = turnMode === "prev" && prevEntry ? pageIndex + 1 : pageIndex + 2;
+
+  const clipBoxGeometry = useMemo(() => ({
+    left: (stageWidth - clipSize) / 2,
+    top: (stageHeight - clipSize) / 2,
+    width: clipSize,
+    height: clipSize,
+  }), [clipSize, stageHeight, stageWidth]);
+
+  const centeredPageInClipGeometry = useMemo(() => ({
+    left: (clipSize - stageWidth) / 2,
+    top: (clipSize - stageHeight) / 2,
+    width: stageWidth,
+    height: stageHeight,
+  }), [clipSize, stageHeight, stageWidth]);
+
+  const cylinderBandGeometry = useMemo(() => ({
+    left: (stageWidth - CYLINDER_SHADE_WIDTH) / 2,
+    top: (stageHeight - clipSize) / 2,
+    width: CYLINDER_SHADE_WIDTH,
+    height: clipSize,
+  }), [clipSize, stageHeight, stageWidth]);
+
+  const rightShadowGeometry = useMemo(() => ({
+    left: (stageWidth - FOLD_SHADOW_WIDTH) / 2,
+    top: (stageHeight - clipSize) / 2,
+    width: FOLD_SHADOW_WIDTH,
+    height: clipSize,
+  }), [clipSize, stageHeight, stageWidth]);
+
+  if (!bookOpen) {
+    return (
+      <View style={ds.screen}>
+        <DiaryAtmosphere mode="shelf" />
+        <View style={ds.topBar}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="返回上一页"
+            disabled={!onBack}
+            onPress={onBack}
+            hitSlop={8}
+            style={({ pressed }) => [ds.circleButtonHit, pressed && onBack ? ds.pressed : null]}
+          >
+            <LiquidGlassSurface glass tint={glassTint} borderRadius={20} style={ds.circleButton}>
+              <Ionicons name="chevron-back" size={20} color={headerInk} />
+            </LiquidGlassSurface>
+          </Pressable>
+          <Text accessibilityRole="header" style={ds.topTitle}>日记</Text>
+          <View style={ds.circleSpacer} />
+        </View>
+        <View style={ds.shelfBody}>
+          <Animated.View style={{ width: "100%", alignItems: "center", transform: [{ scale: transition }] }}>
+            <DiaryShelf
+              id={companionId}
+              name={companionName}
+              companions={companions}
+              meta={shelfMeta}
+              metaById={shelfMetaMap}
+              reducedMotion={reducedMotion}
+              onSelect={onSelectCompanion}
+              onOpen={openBook}
+            />
+          </Animated.View>
+        </View>
       </View>
-      {settingsOpen && <DiaryFrequency client={client} companionId={companionId} />}
-      {writing && <Text accessibilityLiveRegion="polite" style={s.meta}>TA 正在写日记…</Text>}
-      {notice !== "" && <Text accessibilityLiveRegion="polite" style={s.meta}>{notice}</Text>}
-      {loading && <ActivityIndicator accessibilityLabel="正在读取日记" color={ui.accent} />}
-      {readError && <View style={s.card}>
-        <Text accessibilityRole="alert" style={s.body}>{readError.title}</Text>
-        <CommunityButton label="重新加载" onPress={() => void read(readError.cursor)} />
-      </View>}
-      {!loading && !writing && !readError && items.length === 0 && <Text style={s.meta}>这里还没有日记。</Text>}
-      {items.map(entry => <View key={entry.id} style={s.card}>
-        <Text accessibilityRole="header" style={s.author}>
-          {diaryDate(entry)}
-        </Text>
-        <Text style={s.body}>{entry.body}</Text>
-        {confirmId === entry.id ? <>
-          <Text style={s.meta}>删除后无法恢复。</Text>
-          <View style={s.row}>
-            <CommunityButton label="确认删除" disabled={deleting} onPress={() => void remove(entry.id)} />
-            <CommunityButton label="取消" disabled={deleting} onPress={() => setConfirmId(undefined)} />
+    );
+  }
+
+  return (
+    <View style={ds.screen}>
+      <DiaryAtmosphere mode="reader" />
+      <View style={ds.topBar}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="返回日记书架"
+          onPress={closeBook}
+          hitSlop={8}
+          style={({ pressed }) => [ds.circleButtonHit, pressed ? ds.pressed : null]}
+        >
+          <View style={ds.matteCircleButton}>
+            <Ionicons name="chevron-back" size={20} color={headerInk} />
           </View>
-        </> : <View style={s.row}>
-          <CommunityButton label="复制" accessibilityLabel="复制这篇日记" onPress={() => void shareEntry(entry, true)} />
-          {canShare && <CommunityButton label="分享" accessibilityLabel="分享这篇日记" onPress={() => void shareEntry(entry, false)} />}
-          <CommunityButton label="删除" disabled={deleting} onPress={() => setConfirmId(entry.id)} />
-        </View>}
-        {sharedNotice?.id === entry.id && <Text accessibilityLiveRegion="polite" style={s.meta}>{sharedNotice.message}</Text>}
-      </View>)}
-      {cursor && <CommunityButton label={loadingOlder ? "正在加载…" : "更早的日记"} disabled={loading || loadingOlder || refreshing}
-        onPress={() => void read(cursor)} />}
-    </ScrollView>
+        </Pressable>
+        <Text accessibilityRole="header" numberOfLines={1} style={ds.topTitle}>{companionName}的日记</Text>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="更多日记操作"
+          onPress={() => { setConfirmId(undefined); setMenuOpen(true); }}
+          hitSlop={8}
+          style={({ pressed }) => [ds.circleButtonHit, pressed ? ds.pressed : null]}
+        >
+          <View style={ds.matteCircleButton}>
+            <Ionicons name="ellipsis-horizontal" size={19} color={headerInk} />
+          </View>
+        </Pressable>
+      </View>
+
+      {/* Fixed non-scrolling reader viewport: screen and book stay 100% locked when touching edges or flipping */}
+      <View
+        style={[
+          ds.readerGestureStage,
+          Platform.OS === "web"
+            ? ({ touchAction: bodyCanScroll ? "pan-y" : "none" } as object)
+            : null,
+        ]}
+        {...pageGesture.panHandlers}
+      >
+        {(writing || notice !== "" || (sharedNotice && entry && sharedNotice.id === entry.id)) && (
+          <View style={ds.statusStack}>
+            {writing && <Text accessibilityLiveRegion="polite" style={ds.statusText}>TA 正在写日记…</Text>}
+            {notice !== "" && <Text accessibilityLiveRegion="polite" style={ds.statusText}>{notice}</Text>}
+            {sharedNotice && entry && sharedNotice.id === entry.id && (
+              <Text accessibilityLiveRegion="polite" style={ds.statusText}>{sharedNotice.message}</Text>
+            )}
+          </View>
+        )}
+
+        {loading && items.length === 0 && (
+          <View style={ds.centerState}>
+            <ActivityIndicator accessibilityLabel="正在读取日记" color={ui.accent} />
+          </View>
+        )}
+
+        {readError && (
+          <View style={[s.card, ds.errorCard]}>
+            <Text accessibilityRole="alert" style={s.body}>{readError.title}</Text>
+            <CommunityButton label="重新加载" onPress={() => void read(readError.cursor)} />
+          </View>
+        )}
+
+        {!loading && !writing && !readError && items.length === 0 && (
+          <View style={ds.centerState}>
+            <Text style={ds.emptyText}>这里还没有日记。</Text>
+          </View>
+        )}
+
+        {seeking && !canSeek && !loading && !loadingOlder && !readError && (
+          <Text accessibilityLiveRegion="polite" style={ds.statusText}>暂未找到该篇日记，可继续阅读已有日记。</Text>
+        )}
+
+        {entry && topEntry && (
+          <Animated.View style={[ds.bookStage, { transform: [{ scale: transition }] }]}>
+            <View pointerEvents="none" style={ds.stackedEdgeBack} />
+            <View pointerEvents="none" style={ds.stackedEdgeMid} />
+
+            <View style={ds.paperShadowWrap}>
+              {/* paperViewport has borderWidth: 0 so layout width === exact inner content width (zero text reflow!) */}
+              <View
+                ref={viewportRef}
+                onLayout={onViewportLayout}
+                style={ds.paperViewport}
+              >
+                {/* Layer 1: Stationary 1:1 underlying page revealed smoothly as top page curls away */}
+                {isCurling && bottomEntry && (
+                  <View
+                    pointerEvents="none"
+                    accessibilityElementsHidden
+                    importantForAccessibility="no-hide-descendants"
+                    style={ds.underlaySheetLayer}
+                  >
+                    <DiaryPaperFace
+                      entry={bottomEntry}
+                      pageNumber={bottomPageNumber}
+                      totalPages={items.length}
+                      selectable={false}
+                      ds={ds}
+                    />
+                  </View>
+                )}
+
+                {/* Shadow cast across the diagonal fold crease onto the stationary underlying page */}
+                {isCurling && hasMeasuredStage && (
+                  <Animated.View
+                    pointerEvents="none"
+                    style={[ds.rightFoldShadow, rightShadowGeometry, rightFoldShadowStyle]}
+                  >
+                    <LinearGradient
+                      colors={ds.rightFoldShadowColors}
+                      locations={[0, 0.32, 1]}
+                      start={{ x: 0, y: 0.5 }}
+                      end={{ x: 1, y: 0.5 }}
+                      style={staticStyles.fillLayer}
+                    />
+                  </Animated.View>
+                )}
+
+                {/* Layer 2: PERMANENTLY mounted active front page — NEVER unmounted on curl start/end */}
+                <Animated.View
+                  style={[
+                    ds.rotatedClipOuter,
+                    hasMeasuredStage ? clipBoxGeometry : staticStyles.fillLayer,
+                    ds.frontClipLayer,
+                    hasMeasuredStage ? outerClipTransformStyle : null,
+                  ]}
+                >
+                  <Animated.View
+                    style={[
+                      staticStyles.fillLayer,
+                      hasMeasuredStage ? frontInnerTransformStyle : null,
+                    ]}
+                  >
+                    <View
+                      style={[
+                        ds.centeredPageBox,
+                        hasMeasuredStage ? centeredPageInClipGeometry : staticStyles.fillLayer,
+                      ]}
+                    >
+                      <DiaryPaperFace
+                        entry={topEntry}
+                        pageNumber={topPageNumber}
+                        totalPages={items.length}
+                        loadingOlder={!isCurling ? loadingOlder : false}
+                        selectable={false}
+                        bodyScrollEnabled={!isCurling && bodyCanScroll}
+                        onBodyScrollStateChange={handleBodyScrollStateChange}
+                        ds={ds}
+                      />
+                    </View>
+                  </Animated.View>
+                </Animated.View>
+
+                {/* Layer 3: Angled matte curled paper underside + shaped drop shadow + soft paper lighting */}
+                {isCurling && hasMeasuredStage && (
+                  <Animated.View
+                    pointerEvents="none"
+                    accessibilityElementsHidden
+                    importantForAccessibility="no-hide-descendants"
+                    style={[ds.rotatedClipOuter, clipBoxGeometry, ds.curlBackLayer, outerClipTransformStyle]}
+                  >
+                    <Animated.View
+                      style={[ds.flapDropShadow, centeredPageInClipGeometry, flapShadowFarStyle]}
+                    />
+                    <Animated.View
+                      style={[ds.flapDropShadow, centeredPageInClipGeometry, flapShadowNearStyle]}
+                    />
+
+                    <Animated.View
+                      style={[ds.curlBackSheet, centeredPageInClipGeometry, backSheetTransformStyle]}
+                    >
+                      <View style={ds.mirroredBleedWrap}>
+                        <DiaryPaperFace
+                          entry={topEntry}
+                          pageNumber={topPageNumber}
+                          totalPages={items.length}
+                          selectable={false}
+                          ds={ds}
+                        />
+                      </View>
+
+                      <Animated.View
+                        style={[ds.cylinderShadeBand, cylinderBandGeometry, cylinderBandTransformStyle]}
+                      >
+                        <LinearGradient
+                          colors={ds.cylinderShadeColors}
+                          locations={[0, 0.24, 0.56, 0.82, 1]}
+                          start={{ x: 0, y: 0.5 }}
+                          end={{ x: 1, y: 0.5 }}
+                          style={staticStyles.fillLayer}
+                        />
+                      </Animated.View>
+                    </Animated.View>
+                  </Animated.View>
+                )}
+
+                {/* Crisp outer hairline border rendered as overlay so viewport content-box never shrinks by 2px */}
+                <View pointerEvents="none" style={ds.paperBorderOverlay} />
+
+                {/* Unobtrusive tap hot-zones on bottom-right & top-right corners for angled one-tap curls */}
+                {!isCurling && nextEntry && (
+                  <>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="翻到下一页"
+                      onPress={() => completePageCurl("next", 0, 22)}
+                      style={ds.cornerBottomNextTapZone}
+                    />
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="从右上角翻到下一页"
+                      onPress={() => completePageCurl("next", 0, -20)}
+                      style={ds.cornerTopNextTapZone}
+                    />
+                  </>
+                )}
+              </View>
+            </View>
+          </Animated.View>
+        )}
+      </View>
+
+      <BottomSheet
+        visible={menuOpen}
+        title="日记操作"
+        onClose={() => { setMenuOpen(false); setConfirmId(undefined); }}
+      >
+        <View style={ds.sheetSection}>
+          {entry && (
+            <View style={ds.sheetActions}>
+              <CommunityButton label="复制日记" accessibilityLabel="复制这篇日记" onPress={() => { void shareEntry(entry, true); setMenuOpen(false); }} />
+              {canShare && (
+                <CommunityButton label="分享日记" accessibilityLabel="分享这篇日记" onPress={() => { void shareEntry(entry, false); setMenuOpen(false); }} />
+              )}
+              <CommunityButton
+                label={refreshing ? "正在刷新…" : "刷新日记"}
+                disabled={loading || loadingOlder || refreshing}
+                onPress={() => { refreshDiary(); setMenuOpen(false); }}
+              />
+              {confirmId === entry.id ? (
+                <View style={ds.confirmBox}>
+                  <Text style={ds.confirmText}>删除后无法恢复。</Text>
+                  <View style={ds.confirmRow}>
+                    <CommunityButton label="确认删除" disabled={deleting} onPress={() => void remove(entry.id)} />
+                    <CommunityButton label="取消" disabled={deleting} onPress={() => setConfirmId(undefined)} />
+                  </View>
+                </View>
+              ) : (
+                <CommunityButton label="删除这篇日记" disabled={deleting} onPress={() => setConfirmId(entry.id)} />
+              )}
+            </View>
+          )}
+          {!entry && (
+            <View style={ds.sheetActions}>
+              <CommunityButton
+                label={refreshing ? "正在刷新…" : "刷新日记"}
+                disabled={loading || loadingOlder || refreshing}
+                onPress={() => { refreshDiary(); setMenuOpen(false); }}
+              />
+            </View>
+          )}
+          <View style={ds.sheetDivider} />
+          <CommunityButton
+            label={settingsOpen ? "收起日记设置" : "日记设置"}
+            selected={settingsOpen}
+            onPress={() => setSettingsOpen(open => !open)}
+          />
+          {settingsOpen && <DiaryFrequency client={client} companionId={companionId} />}
+        </View>
+      </BottomSheet>
+    </View>
   );
 }
 
-const createStyles = (ui: UiPalette) => StyleSheet.create({
-  switcher: { gap: 8, paddingVertical: 2 },
-  pill: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: RADIUS.pill,
-    backgroundColor: ui.white,
-    borderWidth: 1,
-    borderColor: ui.line,
+const staticStyles = StyleSheet.create({
+  fillLayer: {
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
   },
-  pillActive: {
-    backgroundColor: ui.accentWash,
-    borderColor: ui.accent,
-  },
-  pillText: { fontSize: 13, fontWeight: "600", color: ui.ink },
-  pillTextActive: { color: ui.accentInk },
 });
+
+const createStyles = (ui: UiPalette, dark: boolean) => {
+  const ink = dark ? ui.ink : "#2B2927";
+  const mutedInk = dark ? ui.muted : "#78746F";
+  const gpuLayerWeb = Platform.OS === "web" ? ({ willChange: "transform" } as object) : null;
+
+  return {
+    ...StyleSheet.create({
+      screen: {
+        flex: 1,
+        position: "relative",
+        overflow: "hidden",
+        ...(Platform.OS === "web"
+          ? ({
+              overscrollBehavior: "none",
+            } as object)
+          : null),
+      },
+      topBar: {
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "space-between",
+        paddingHorizontal: 18,
+        paddingTop: 10,
+        paddingBottom: 12,
+        zIndex: 2,
+      },
+      circleButtonHit: {
+        width: 40,
+        height: 40,
+        borderRadius: 20,
+      },
+      circleButton: {
+        width: 40,
+        height: 40,
+        borderRadius: 20,
+        alignItems: "center",
+        justifyContent: "center",
+        backgroundColor: dark ? "rgba(35, 39, 49, 0.72)" : "rgba(255, 255, 255, 0.56)",
+        shadowColor: "#1F2633",
+        shadowOpacity: dark ? 0.24 : 0.08,
+        shadowRadius: 10,
+        shadowOffset: { width: 0, height: 4 },
+        elevation: 2,
+      },
+      matteCircleButton: {
+        width: 40,
+        height: 40,
+        borderRadius: 20,
+        alignItems: "center",
+        justifyContent: "center",
+        backgroundColor: dark ? "rgba(32, 36, 46, 0.88)" : "rgba(250, 248, 244, 0.88)",
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: dark ? "rgba(255, 255, 255, 0.1)" : "rgba(45, 40, 35, 0.08)",
+      },
+      circleSpacer: {
+        width: 40,
+        height: 40,
+      },
+      pressed: {
+        opacity: 0.78,
+        transform: [{ scale: 0.96 }],
+      },
+      topTitle: {
+        flex: 1,
+        textAlign: "center",
+        fontSize: 17,
+        fontWeight: "600",
+        letterSpacing: 0.4,
+        color: ink,
+        paddingHorizontal: 12,
+      },
+      shelfBody: {
+        flex: 1,
+        width: "100%",
+        alignItems: "center",
+        justifyContent: "center",
+        paddingBottom: 24,
+        ...(Platform.OS === "web"
+          ? ({
+              overscrollBehavior: "none",
+              touchAction: "pan-x",
+              userSelect: "none",
+              WebkitUserSelect: "none",
+            } as object)
+          : null),
+      },
+      readerGestureStage: {
+        flex: 1,
+        overflow: "hidden",
+        paddingLeft: 12,
+        paddingRight: 22,
+        paddingTop: 4,
+        paddingBottom: 26,
+        ...(Platform.OS === "web"
+          ? ({
+              userSelect: "none",
+              WebkitUserSelect: "none",
+              overscrollBehavior: "none",
+            } as object)
+          : null),
+      },
+      statusStack: {
+        gap: 4,
+        marginBottom: 8,
+      },
+      statusText: {
+        fontSize: 12,
+        color: mutedInk,
+        textAlign: "center",
+      },
+      centerState: {
+        flex: 1,
+        alignItems: "center",
+        justifyContent: "center",
+      },
+      emptyText: {
+        fontSize: 14,
+        color: mutedInk,
+      },
+      errorCard: {
+        marginVertical: 12,
+      },
+      bookStage: {
+        flex: 1,
+        position: "relative",
+        marginRight: 8,
+      },
+      stackedEdgeBack: {
+        position: "absolute",
+        top: 10,
+        bottom: 8,
+        left: 16,
+        right: -10,
+        borderTopRightRadius: 16,
+        borderBottomRightRadius: 16,
+        borderTopLeftRadius: 4,
+        borderBottomLeftRadius: 4,
+        backgroundColor: dark ? "#14171F" : "#EAE5DC",
+        borderWidth: 1,
+        borderColor: dark ? "rgba(255,255,255,0.06)" : "rgba(212, 206, 196, 0.9)",
+      },
+      stackedEdgeMid: {
+        position: "absolute",
+        top: 5,
+        bottom: 4,
+        left: 10,
+        right: -5,
+        borderTopRightRadius: 17,
+        borderBottomRightRadius: 17,
+        borderTopLeftRadius: 5,
+        borderBottomLeftRadius: 5,
+        backgroundColor: dark ? "#181C25" : "#F3EFE7",
+        borderWidth: 1,
+        borderColor: dark ? "rgba(255,255,255,0.08)" : "rgba(224, 219, 210, 0.95)",
+      },
+      paperShadowWrap: {
+        flex: 1,
+        borderTopLeftRadius: 6,
+        borderBottomLeftRadius: 6,
+        borderTopRightRadius: 18,
+        borderBottomRightRadius: 18,
+        shadowColor: "#1F2633",
+        shadowOpacity: dark ? 0.34 : 0.08,
+        shadowRadius: 16,
+        shadowOffset: { width: 0, height: 8 },
+        elevation: 4,
+      },
+      paperViewport: {
+        flex: 1,
+        position: "relative",
+        overflow: "hidden",
+        backgroundColor: dark ? "#1C2029" : "#FAF7F1",
+        borderTopLeftRadius: 6,
+        borderBottomLeftRadius: 6,
+        borderTopRightRadius: 18,
+        borderBottomRightRadius: 18,
+      },
+      paperBorderOverlay: {
+        position: "absolute",
+        top: 0,
+        right: 0,
+        bottom: 0,
+        left: 0,
+        borderTopLeftRadius: 6,
+        borderBottomLeftRadius: 6,
+        borderTopRightRadius: 18,
+        borderBottomRightRadius: 18,
+        borderWidth: 1,
+        borderColor: dark ? ui.line : "rgba(230, 224, 214, 0.95)",
+        zIndex: 6,
+      },
+      underlaySheetLayer: {
+        position: "absolute",
+        top: 0,
+        right: 0,
+        bottom: 0,
+        left: 0,
+        zIndex: 1,
+      },
+      rightFoldShadow: {
+        position: "absolute",
+        zIndex: 2,
+        ...gpuLayerWeb,
+      },
+      rotatedClipOuter: {
+        position: "absolute",
+        overflow: "hidden",
+        ...gpuLayerWeb,
+      },
+      frontClipLayer: {
+        zIndex: 3,
+      },
+      curlBackLayer: {
+        zIndex: 4,
+      },
+      centeredPageBox: {
+        position: "absolute",
+        overflow: "hidden",
+      },
+      flapDropShadow: {
+        position: "absolute",
+        backgroundColor: dark ? "#06080D" : "#241D16",
+        borderTopLeftRadius: 6,
+        borderBottomLeftRadius: 6,
+        borderTopRightRadius: 18,
+        borderBottomRightRadius: 18,
+        ...gpuLayerWeb,
+      },
+      curlBackSheet: {
+        position: "absolute",
+        overflow: "hidden",
+        backgroundColor: dark ? "#222733" : "#F5F1E8",
+        borderTopLeftRadius: 6,
+        borderBottomLeftRadius: 6,
+        borderTopRightRadius: 18,
+        borderBottomRightRadius: 18,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: dark ? "rgba(255,255,255,0.14)" : "rgba(182, 173, 159, 0.55)",
+        ...gpuLayerWeb,
+      },
+      mirroredBleedWrap: {
+        position: "absolute",
+        top: 0,
+        right: 0,
+        bottom: 0,
+        left: 0,
+        opacity: dark ? 0.16 : 0.2,
+      },
+      cylinderShadeBand: {
+        position: "absolute",
+        ...gpuLayerWeb,
+      },
+      paperFace: {
+        flex: 1,
+        position: "relative",
+        backgroundColor: dark ? "#1C2029" : "#FAF7F1",
+      },
+      spineGutter: {
+        position: "absolute",
+        top: 0,
+        bottom: 0,
+        left: 0,
+        width: 24,
+        zIndex: 1,
+      },
+      paperInner: {
+        flex: 1,
+        paddingLeft: 34,
+        paddingRight: 28,
+        paddingTop: 28,
+        paddingBottom: 22,
+      },
+      paperHeader: {
+        marginBottom: 20,
+      },
+      dateLabel: {
+        fontSize: 13.5,
+        fontWeight: "500",
+        color: dark ? ui.muted : "#888076",
+        letterSpacing: 0.9,
+      },
+      paperRule: {
+        height: StyleSheet.hairlineWidth,
+        backgroundColor: dark ? ui.line : "#E7E1D6",
+        marginTop: 12,
+      },
+      paperBodyScroll: {
+        flex: 1,
+      },
+      paperBodyScrollContent: {
+        paddingBottom: 12,
+      },
+      paperBodyStatic: {
+        flex: 1,
+        overflow: "hidden",
+      },
+      paperBody: {
+        fontSize: 16,
+        lineHeight: 31,
+        color: ink,
+        letterSpacing: 0.25,
+      },
+      pageFooter: {
+        paddingTop: 16,
+        alignItems: "center",
+        gap: 4,
+      },
+      pageNumber: {
+        fontSize: 12,
+        fontWeight: "500",
+        color: dark ? ui.muted : "#938C82",
+        letterSpacing: 0.9,
+      },
+      loadingMoreText: {
+        fontSize: 11,
+        color: mutedInk,
+      },
+      cornerBottomNextTapZone: {
+        position: "absolute",
+        right: 0,
+        bottom: 0,
+        width: 56,
+        height: 56,
+        zIndex: 7,
+      },
+      cornerTopNextTapZone: {
+        position: "absolute",
+        right: 0,
+        top: 0,
+        width: 56,
+        height: 56,
+        zIndex: 7,
+      },
+      sheetSection: {
+        gap: 12,
+      },
+      sheetActions: {
+        gap: 8,
+      },
+      sheetDivider: {
+        height: StyleSheet.hairlineWidth,
+        backgroundColor: ui.line,
+        marginVertical: 2,
+      },
+      confirmBox: {
+        gap: 8,
+        padding: 12,
+        borderRadius: RADIUS.bubble,
+        backgroundColor: ui.accentWash,
+      },
+      confirmText: {
+        fontSize: 13,
+        color: ui.danger,
+      },
+      confirmRow: {
+        flexDirection: "row",
+        gap: 8,
+      },
+    }),
+    gutterColors: dark
+      ? (["rgba(0, 0, 0, 0.32)", "rgba(0, 0, 0, 0.09)", "transparent"] as const)
+      : (["rgba(48, 41, 34, 0.085)", "rgba(48, 41, 34, 0.022)", "transparent"] as const),
+    rightFoldShadowColors: dark
+      ? (["rgba(0, 0, 0, 0.48)", "rgba(0, 0, 0, 0.18)", "transparent"] as const)
+      : (["rgba(36, 28, 20, 0.21)", "rgba(36, 28, 20, 0.065)", "transparent"] as const),
+    // Soft matte cotton paper sheen along the fold crease (no harsh glossy plastic glare)
+    cylinderShadeColors: dark
+      ? (["rgba(0, 0, 0, 0.34)", "rgba(255, 255, 255, 0.1)", "rgba(255, 255, 255, 0.03)", "rgba(0, 0, 0, 0.14)", "transparent"] as const)
+      : (["rgba(54, 44, 34, 0.14)", "rgba(255, 252, 245, 0.56)", "rgba(255, 252, 245, 0.24)", "rgba(54, 44, 34, 0.05)", "transparent"] as const),
+  };
+};

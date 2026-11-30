@@ -1,3 +1,4 @@
+import { CompanionSecretSettings } from "./CompanionSecretSettings";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, BackHandler, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
@@ -297,6 +298,8 @@ export function ChatSettingsScreen({
         {!connectionMode && companionId && (
           <>
             {!focusPersona && personaEditor}
+            {ownerId && companions.some(item => item.companionId === companionId) && client.companionSecret && client.saveCompanionSecret &&
+              <CompanionSecretSettings key={JSON.stringify([ownerId, companionId])} client={client} id={companionId} />}
             {client.listMemories && <MemorySettings client={client} companionId={companionId} />}
             <ReminderSettings key={companionId} client={client} companionId={companionId} />
             <ChatKnowledgeSettings client={client} companionId={companionId} kind="world" />

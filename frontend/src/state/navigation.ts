@@ -1,3 +1,5 @@
+import type { HomeWeek } from "../../../contracts/chat.ts";
+
 export const ROOT_TABS = ["world", "home", "messages", "my"] as const;
 export type RootTab = typeof ROOT_TABS[number];
 
@@ -20,7 +22,10 @@ export type Route =
   | { type: "chat-settings"; companionId?: string; chatId?: string; connectionKind?: "key" | "external"; focusPersona?: boolean; focusConnection?: boolean }
   | { type: "community-follows"; direction: "following" | "followers" }
   | { type: "album"; companionId: string }
-  | { type: "diary"; companionId: string; companionName: string }
+  | { type: "diary"; companionId: string; companionName: string; entryId?: string }
+  | { type: "home-week"; companionId: string; week: HomeWeek }
+  | { type: "important-days"; companionId: string }
+  | { type: "home-memories"; companionId: string }
   | { type: "life-archive"; home?: { companionId: string; companionName: string } }
   | { type: "edit-human-profile" }
   | { type: "settings" }

@@ -1,6 +1,6 @@
 import type { ChatImageStorage } from "./chat-images.ts";
 import type {
-  AvatarChoice,
+  AvatarChoice, HomeChanges, HomeWeek, CompanionMoodResult, CompanionDays, CompanionDay, CompanionDayInput, MarriageInput, CompanionSecret, CompanionSecretInput,
   Anniversary, Badges, CompanionMemory, CompanionPersona, MemoryList,
   CompanionConnection, ConnectionCopyInput, ConnectionInput, ConnectionSaveResult,
   Chat,
@@ -72,6 +72,17 @@ export interface ChatClient {
   markRead?(chatId: string, messageId: string): Promise<Chat>;
   listReminders?(id: string): Promise<ReminderList>;
   cancelReminder?(id: string, reminderId: string): Promise<{ deleted: true }>;
+  homeChanges?(id: string): Promise<HomeChanges>;
+  markHomeChangesSeen?(id: string): Promise<{ seenAt: string }>;
+  homeWeek?(id: string): Promise<HomeWeek>;
+  companionMood?(id: string): Promise<CompanionMoodResult>;
+  companionDays?(id: string): Promise<CompanionDays>;
+  addCompanionDay?(id: string, input: CompanionDayInput, key: string): Promise<CompanionDay>;
+  deleteCompanionDay?(id: string, dayId: string): Promise<{ deleted: true }>;
+  marry?(id: string, input: MarriageInput): Promise<CompanionDay>;
+  divorce?(id: string): Promise<CompanionDay>;
+  companionSecret?(id: string): Promise<CompanionSecret>;
+  saveCompanionSecret?(id: string, input: CompanionSecretInput): Promise<CompanionSecret>;
   getAnniversary?(id: string): Promise<Anniversary>;
   saveAnniversary?(id: string, value: Pick<Anniversary, "startDate" | "timeZone" | "revision">): Promise<Anniversary>;
   listMemories?(id: string): Promise<MemoryList>;
@@ -153,6 +164,7 @@ export function createChatClient(send: SendFn, getAudio?: (path: string) => Prom
         groupChatCreate: response?.groupChatCreate === true,
         groupChatSend: response?.groupChatSend === true,
         connections: response?.connections === true,
+        ...(typeof response?.companionMood === "boolean" ? { companionMood: response.companionMood } : {}),
         ...(typeof response?.companionReach === "boolean" ? { companionReach: response.companionReach } : {}),
       };
     },
@@ -166,6 +178,17 @@ export function createChatClient(send: SendFn, getAudio?: (path: string) => Prom
     replyFeedback: (id, body, key) => send("POST", `/v0/feedback/${encodeURIComponent(id)}/messages`, { body }, key),
     markFeedbackRead: id => send("PUT", `/v0/feedback/${encodeURIComponent(id)}/read`),
     markRead: (id, messageId) => send("PUT", `/v0/chats/${encodeURIComponent(id)}/read`, { messageId }),
+    homeChanges: id => send("GET", `${companion(id)}/home-changes`),
+    markHomeChangesSeen: id => send("PUT", `${companion(id)}/home-changes/seen`),
+    homeWeek: id => send("GET", `${companion(id)}/week`),
+    companionMood: id => send("GET", `${companion(id)}/mood`),
+    companionDays: id => send("GET", `${companion(id)}/days`),
+    addCompanionDay: (id, input, key) => send("POST", `${companion(id)}/days`, input, key),
+    deleteCompanionDay: (id, dayId) => send("DELETE", `${companion(id)}/days/${encodeURIComponent(dayId)}`),
+    marry: (id, input) => send("PUT", `${companion(id)}/marriage`, input),
+    divorce: id => send("DELETE", `${companion(id)}/marriage`),
+    companionSecret: id => send("GET", `${companion(id)}/secret`),
+    saveCompanionSecret: (id, input) => send("PUT", `${companion(id)}/secret`, input),
     getAnniversary: id => send("GET", `${companion(id)}/anniversary`),
     saveAnniversary: (id, value) => send("PUT", `${companion(id)}/anniversary`, value),
     listReminders: id => send("GET", `${companion(id)}/reminders`),

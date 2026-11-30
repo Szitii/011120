@@ -1,3 +1,7 @@
+import type { HomeChange } from "../contracts/chat";
+import { HomeWeekDetail } from "./src/home/HomeRecap";
+import { ImportantDaysScreen } from "./src/home/ImportantDaysScreen";
+import { MemorySettings } from "./src/chat/MemorySettings";
 import { CovenantSheet } from "./src/community/CovenantSheet";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { CommunityRequestScope } from "./src/community/request-scope";
@@ -819,9 +823,29 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
     });
   }
 
-  function openDiary(companionId: string) {
+  function openDiary(companionId: string, entryId?: string) {
     if (!diaryClient || !homeCompanion || companionId !== homeCompanion.companionId) return;
-    openFromTab("home", { type: "diary", companionId, companionName: homeCompanion.displayName });
+    openFromTab("home", { type: "diary", companionId, companionName: homeCompanion.displayName, entryId });
+  }
+
+  function openHomeChange(change: HomeChange) {
+    if (!homeVisible || !homeScope || !homeCompanion || !ownerId) return;
+    const companionId = homeScope.companionId;
+    switch (change.kind) {
+      case "DIARY": openDiary(companionId, change.entryId); break;
+      case "MESSAGES":
+        if (canUseChat && change.chatId) openFromTab("home", { type: "chat", chatId: change.chatId,
+          companionId, companionName: homeCompanion.displayName, fromTab: "home" });
+        break;
+      case "MEMORIES": openFromTab("home", { type: "home-memories", companionId }); break;
+      case "DRAFTS":
+        if (homeCompanion.socialReady) openFromTab("home", { type: "agent-drafts", companionId });
+        break;
+      case "POSTS":
+        if (change.postId) openFromTab("home", { type: "community-target", target: { type: "detail", id: change.postId } });
+        break;
+      case "REACTIONS": openFromTab("home", { type: "community-target", target: { type: "profile", companionId } }); break;
+    }
   }
 
   const messagesVisible = route.type === "root" && route.tab === "messages";
@@ -866,7 +890,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
       )}
       <ConnectionBanner active={appActive} />
 
-      {!isMoment && route.type !== "chat" && route.type !== "chat-settings" && route.type !== "compose-post" && route.type !== "bring-companion" && route.type !== "bring-connection" && (
+      {!isMoment && route.type !== "chat" && route.type !== "chat-settings" && route.type !== "compose-post" && route.type !== "bring-companion" && route.type !== "bring-connection" && route.type !== "diary" && (
         <AppHeader
           routeIsRoot={route.type === "root"}
           rootTab={nav.rootTab}
@@ -944,7 +968,13 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
           key={JSON.stringify([viewerKey, homeScope?.ownerId, homeCompanion?.companionId])}
           chatClient={canUseChat ? client.api.chat : undefined}
           scope={homeScope}
-          isActive={homeVisible}
+          isActive={homeVisible && !switcherOpen}
+          inHomeStack={nav.rootTab === "home"}
+          moodEnabled={features?.companionMood === true}
+          onHomeChange={openHomeChange}
+          onHomeWeek={homeScope ? week => openFromTab("home", { type: "home-week", companionId: homeScope.companionId, week }) : undefined}
+          onOpenImportantDays={homeScope && client.api.chat?.companionDays ? () =>
+            openFromTab("home", { type: "important-days", companionId: homeScope.companionId }) : undefined}
           companionName={homeCompanion?.displayName ?? companionDisplayName}
           companionAvatar={homeCompanion?.avatar}
           companions={availableCompanions}
@@ -1110,12 +1140,22 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
         />
       )}
 
+      {route.type === "home-week" && homeScope?.companionId === route.companionId &&
+        <ScrollView style={styles.secondaryPage} contentContainerStyle={styles.lifePage}><HomeWeekDetail week={route.week} /></ScrollView>}
+      {route.type === "important-days" && homeScope?.companionId === route.companionId && client.api.chat?.companionDays &&
+        <ImportantDaysScreen key={JSON.stringify(homeScope)} client={client.api.chat} scope={homeScope} />}
+      {route.type === "home-memories" && homeScope?.companionId === route.companionId && client.api.chat?.listMemories &&
+        <ScrollView style={styles.secondaryPage} contentContainerStyle={styles.lifePage}>
+          <MemorySettings key={JSON.stringify(homeScope)} client={client.api.chat} companionId={homeScope.companionId} />
+        </ScrollView>}
+
       {route.type === "diary" && diaryClient && (
         <DiaryScreen key={`${viewerKey}:${route.companionId}`} client={diaryClient}
           companionId={route.companionId} companionName={route.companionName}
-          companions={availableCompanions}
+          companions={availableCompanions} entryId={route.entryId} reducedMotion={reducedMotion}
+          onBack={goBack}
           onSelectCompanion={comp => {
-            selectHomeCompanion(comp.companionId);
+            if (!availableCompanions.some(item => item.companionId === comp.companionId)) return;
             setNav(current => current.stack.at(-1)?.type === "diary"
               ? pushRoute(popRoute(current), { type: "diary", companionId: comp.companionId, companionName: comp.displayName })
               : current);
