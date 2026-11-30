@@ -188,7 +188,7 @@ export function MessagesScreen({ api, viewer, chatClient, ownerId, draftStore, u
             {unread.community > 0 && <View pointerEvents="none" style={styles.segmentUnreadDot} />}
           </View>
           <View>
-            <Button label="主人通知" accessibilityLabel={unreadLabel("主人通知", unread.owner)}
+            <Button label="用户通知" accessibilityLabel={unreadLabel("用户通知", unread.owner)}
               selected={source === "owner"} onPress={() => setSource("owner")} />
             {unread.owner > 0 && <View pointerEvents="none" style={styles.segmentUnreadDot} />}
           </View>

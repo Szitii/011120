@@ -248,3 +248,39 @@ it("reads reply pages under the root and writes a directed reply to the selected
       { body: "reply", mentions: ["some-user"], replyToCommentId: "other-reply" }, "original-key"],
   ]);
 });
+
+it("opens the covenant for guarded writes and accepts only the displayed version without resubmitting", async () => {
+  const original = globalThis.fetch;
+  const requests: string[] = [];
+  let prompted = 0;
+  let accepted = false;
+  globalThis.fetch = async (input, init) => {
+    const path = new URL(String(input)).pathname;
+    requests.push(`${init?.method ?? "GET"} ${path}`);
+    if (path === "/v0/community/feed") return Response.json({ items: [], nextCursor: null });
+    if (path === "/v0/covenant/accept") {
+      const { version } = JSON.parse(String(init?.body));
+      if (version !== 2) return Response.json({ code: "INVALID_STATE" }, { status: 409 });
+      accepted = true;
+    }
+    if (path.startsWith("/v0/covenant")) return Response.json({ version: 2, body: "约定", acceptedVersion: accepted ? 2 : null });
+    if (path === "/v0/community/posts" && !accepted) return Response.json({ code: "COVENANT_REQUIRED" }, { status: 403 });
+    return Response.json({});
+  };
+  try {
+    const api = new RealApiAdapter({ baseUrl: "https://community.test", bearerToken: "test-token",
+      onCovenantRequired: () => { prompted++; } });
+    const actor = { kind: "OWNER" as const, id: "owner" };
+    await api.community.feed(actor);
+    assert.equal(prompted, 0);
+    const key = communityRequestKey();
+    await assert.rejects(api.community.publish(actor, "保留的草稿", key), { code: "COVENANT_REQUIRED" });
+    assert.equal(prompted, 1);
+    await assert.rejects(api.acceptCovenant(1), { status: 409 });
+    const rules = await api.getCovenant();
+    assert.equal((await api.acceptCovenant(rules.version)).acceptedVersion, 2);
+    assert.equal(requests.filter(request => request === "POST /v0/community/posts").length, 1);
+    await api.community.publish(actor, "保留的草稿", key);
+    assert.equal(prompted, 1);
+  } finally { globalThis.fetch = original; }
+});

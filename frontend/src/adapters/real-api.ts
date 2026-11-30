@@ -1,3 +1,4 @@
+import type { Covenant } from "../../../contracts/chat.ts";
 import { chatImageMime, MAX_CHAT_IMAGE_BYTES } from "../chat/chat-images.ts";
 import type { ActorContext } from "../../../contracts/community.ts";
 import { RequestTimeoutError, withRequestDeadline } from "../state/request-deadline.ts";
@@ -62,6 +63,7 @@ type RealApiConfig = {
   baseUrl: string;
   supabaseUrl?: string;
   publishableKey?: string;
+  onCovenantRequired?: () => void;
 } & ({ bearerToken: string } | { session: SessionTokenSource });
 
 function encodeStoragePath(path: string): string {
@@ -138,6 +140,9 @@ export class RealApiAdapter implements ClientApi {
       return response.text();
     });
   }
+
+  getCovenant(): Promise<Covenant> { return this.get("/v0/covenant"); }
+  acceptCovenant(version: number): Promise<Covenant> { return this.send("PUT", "/v0/covenant/accept", { version }); }
 
   ownerCompanions(): Promise<OwnerCompanionCollection> { return this.get("/v0/companions"); }
   worldItems(): Promise<WorldCollection> { return this.get("/v0/world-items?limit=20"); }
@@ -376,6 +381,10 @@ export class RealApiAdapter implements ClientApi {
       if (rejected()) session.rejectToken(token);
     }
     if (!result.response.ok) {
+      if (method !== "GET" && path.startsWith("/v0/community/")
+        && !session?.signal.aborted && result.response.status === 403 && result.payload?.code === "COVENANT_REQUIRED") {
+        this.config.onCovenantRequired?.();
+      }
       throw new ApiProblemError(
         result.response.status,
         String(result.payload?.code ?? "HTTP_ERROR"),
@@ -390,7 +399,12 @@ export class RealApiAdapter implements ClientApi {
   }
 }
 
+function isCovenantRequired(error: unknown): boolean {
+  return error instanceof ApiProblemError && error.status === 403 && error.code === "COVENANT_REQUIRED";
+}
+
 export function safeClientMessage(error: unknown): { title: string; retry: boolean } {
+  if (isCovenantRequired(error)) return { title: "请阅读社区约定后，再确认提交。", retry: false };
   if (error instanceof RequestTimeoutError) return { title: "请求超时，请重试。", retry: true };
   if (error instanceof InvalidCommunityPayloadError) return { title: "社区数据未完整返回，请重试。", retry: true };
   if (error instanceof InvalidIdentityContextError) return { title: "身份资料不完整，暂时无法进入社区。", retry: true };

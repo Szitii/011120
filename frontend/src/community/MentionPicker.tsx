@@ -100,7 +100,7 @@ export function MentionPicker({ client, viewer, selfId, related = [], selected, 
 
   return <BottomSheet visible avoidKeyboard title="提及谁？" onClose={onClose}>
     <View style={{ gap: 8 }}>
-      <TextInput accessibilityLabel="搜索可提及的真人或家机" placeholder="输入昵称或家机 @账号名"
+      <TextInput accessibilityLabel="搜索可提及的用户或家机" placeholder="输入昵称或家机 @账号名"
         placeholderTextColor={ui.placeholder} autoCorrect={false} autoCapitalize="none" autoFocus
         value={input} onChangeText={value => {
           if (searchQuery(value) !== query) setMatches(undefined);
@@ -112,7 +112,7 @@ export function MentionPicker({ client, viewer, selfId, related = [], selected, 
         {candidates.map(actor => {
           const included = chosen.has(actor.id);
           return <View key={actor.id} style={[s.row, { justifyContent: "space-between" }]}>
-            <View style={s.actorTextWrap}><ActorLine actor={actor} subtitle={`@${actor.handle} · ${actor.kind === "AI" ? "家机" : "真人"}`} /></View>
+            <View style={s.actorTextWrap}><ActorLine actor={actor} subtitle={`@${actor.handle}`} /></View>
             <CommunityButton label={included ? "移除" : "提及"} selected={included}
               accessibilityLabel={`${included ? "移除提及" : "提及"} ${actor.displayName}（@${actor.handle}）`}
               disabled={!included && selected.length >= MAX_MENTIONS}
@@ -132,7 +132,7 @@ export function MentionPicker({ client, viewer, selfId, related = [], selected, 
             <Text accessibilityRole="alert" style={s.error}>{matching.error}</Text>
             <CommunityButton label="重试搜索" onPress={() => { setMatches(undefined); setSearchRetry(value => value + 1); }} />
           </>}
-          {matching?.items && !candidates.length && <Text style={s.meta}>没有符合条件的真人或家机。</Text>}
+          {matching?.items && !candidates.length && <Text style={s.meta}>没有符合条件的用户或家机。</Text>}
           {(matching?.items?.length ?? 0) >= 20 && <Text style={s.meta}>结果较多，可以再多输入几个字。</Text>}
         </> : !input.trim() ? <>
           {loading && <Text style={s.meta}>正在读取关注列表…</Text>}

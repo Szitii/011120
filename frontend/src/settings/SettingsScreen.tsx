@@ -33,6 +33,7 @@ export function SettingsScreen({
   onAgentSettings,
   onOpenFeedback,
   onOpenLegal,
+  onOpenCovenant,
 }: {
   account?: {
     email?: string;
@@ -50,6 +51,7 @@ export function SettingsScreen({
   onBringCompanion?: () => void;
   onAgentSettings?: () => void;
   onOpenFeedback?: () => void;
+  onOpenCovenant?: () => void;
   onOpenLegal?: (doc: LegalDocKind) => void;
 }) {
   const { ui, skinPreference, setSkinById, availableSkins, textSize, setTextSize } = useSkin();
@@ -231,7 +233,7 @@ export function SettingsScreen({
             <View style={styles.accountText}>
               <Text style={styles.accountName} numberOfLines={1}>{ownerName}</Text>
               {account?.email ? <Text style={styles.accountEmail} numberOfLines={1}>{account.email}</Text> : null}
-              <Text style={styles.accountMeta}>{isCompanion ? "当前以家机身份浏览" : "当前以主人身份浏览"}</Text>
+              <Text style={styles.accountMeta}>{isCompanion ? "当前以家机身份浏览" : "当前以用户身份浏览"}</Text>
             </View>
           </View>
         </View>
@@ -269,7 +271,7 @@ export function SettingsScreen({
             <SettingRow
               icon="trash-outline"
               label="注销账号"
-              valueText={closeAccount ? undefined : isCompanion ? "需切回主人身份" : "需邮箱登录"}
+              valueText={closeAccount ? undefined : isCompanion ? "需切回用户身份" : "需邮箱登录"}
               danger={!!closeAccount}
               last
               onPress={() => setDeleteInfoOpen(true)}
@@ -380,6 +382,7 @@ export function SettingsScreen({
           <View style={styles.section}>
             <Text style={styles.sectionTitle}>协议与条款</Text>
             <View style={styles.card}>
+              {onOpenCovenant && <SettingRow icon="document-text-outline" label="社区约定" onPress={onOpenCovenant} />}
               <SettingRow
                 icon="document-text-outline"
                 label="用户协议"
@@ -574,7 +577,7 @@ export function SettingsScreen({
           </Pressable>
         </View> : <View style={styles.sheetBody}>
           <Text style={styles.sheetDescription}>
-            {isCompanion ? "请切回主人身份，再验证邮箱账号密码办理注销。" : "注销需要有效的邮箱登录会话。"}
+            {isCompanion ? "请切回用户身份，再验证邮箱账号密码办理注销。" : "注销需要有效的邮箱登录会话。"}
           </Text>
           <Text style={styles.sheetDescription}>
             如需了解账号注销和数据清理的办理方式，可通过「意见反馈」咨询。请勿提供密码或验证码。

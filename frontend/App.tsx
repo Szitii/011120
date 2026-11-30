@@ -1,3 +1,4 @@
+import { CovenantSheet } from "./src/community/CovenantSheet";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { CommunityRequestScope } from "./src/community/request-scope";
 import { createChatDraftStore } from "./src/chat/draftStore";
@@ -163,20 +164,26 @@ function SignedInWorld({ baseUrl, supabaseUrl, publishableKey, account, onSignOu
   account: AccountBinding;
   onSignOut: () => void;
 }) {
+  const [covenant, setCovenant] = useState<"write" | "read">();
   const client = useMemo(
-    () => ({ api: new RealApiAdapter({ baseUrl, supabaseUrl, publishableKey, session: account.tokens }) }),
+    () => ({ api: new RealApiAdapter({ baseUrl, supabaseUrl, publishableKey, session: account.tokens,
+      onCovenantRequired: () => setCovenant("write") }) }),
     [baseUrl, supabaseUrl, publishableKey, account],
   );
-  return (
+  return <>
     <WorldApp
       client={client}
+      onOpenCovenant={() => setCovenant("read")}
       isMockMode={false}
       account={{ email: account.email, signOut: onSignOut, updatePassword: account.updatePassword, closeAccount: account.closeAccount }}
     />
-  );
+    {covenant && <CovenantSheet api={client.api} requireAcceptance={covenant === "write"}
+      onClose={() => setCovenant(undefined)} />}
+  </>;
 }
 
-function WorldApp({ client, account, isMockMode }: {
+function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
+  onOpenCovenant?: () => void;
   client: ClientBootstrap;
   isMockMode: boolean;
   account?: {
@@ -918,8 +925,8 @@ function WorldApp({ client, account, isMockMode }: {
         {!ownerId ? (
           <View style={styles.center}>
             <Text accessibilityRole="header" style={styles.centerTitle}>私人小家</Text>
-            <Text style={styles.centerBody}>切回主人身份可查看房间和共同生活记录。</Text>
-            <CommunityButton label="切回主人身份" primary onPress={() => void switchIdentity({ kind: "OWNER" })} />
+            <Text style={styles.centerBody}>切回用户身份可查看房间和共同生活记录。</Text>
+            <CommunityButton label="切回用户身份" primary onPress={() => void switchIdentity({ kind: "OWNER" })} />
           </View>
         ) : !isMockMode && !homeSelectionLoaded ? (
           <Loading label="正在准备小家…" />
@@ -1247,7 +1254,7 @@ function WorldApp({ client, account, isMockMode }: {
       )}
 
       {route.type === "bring-connection" && (!canUseChat
-        ? <Centered title={viewer?.kind === "OWNER" ? "当前无法打开家机连接设置。" : "请切回主人身份后管理家机连接。"} />
+        ? <Centered title={viewer?.kind === "OWNER" ? "当前无法打开家机连接设置。" : "请切回用户身份后管理家机连接。"} />
         : !connectionsEnabled || !client.api.chat?.saveConnection
           ? retryFeatures && featureLoadNotice
             ? <ErrorState title={featureLoadNotice} retry onRetry={retryFeatures} />
@@ -1341,6 +1348,7 @@ function WorldApp({ client, account, isMockMode }: {
           onOpenFeedback={ownerId && supportClient
             ? () => setNav(current => pushRoute(current, { type: "feedback" }))
             : undefined}
+          onOpenCovenant={onOpenCovenant}
           onOpenLegal={doc => setNav(current => pushRoute(current, { type: "legal", doc }))}
         />
       )}
@@ -1388,10 +1396,11 @@ function AppHeader({
             onPress={onIdentity}
             accessibilityRole="button"
             accessibilityLabel="切换当前身份"
+            accessibilityHint={isSampleCompanion ? "当前为家机身份" : "当前为用户身份"}
           >
             <LiquidGlassSurface glass style={StyleSheet.absoluteFill} />
             <PixelAvatar name={identityTitle} role={isSampleCompanion ? "companion" : "owner"} uri={avatar} size={28} />
-            <Text style={[styles.brand, { color: ink }]} numberOfLines={1}>{identityTitle}</Text>
+            <Text style={[styles.brand, { color: ink }]} numberOfLines={1}>{isSampleCompanion ? "AI 家机" : "用户身份"} · {identityTitle}</Text>
 
             <Text style={[styles.chevron, { color: skin.colors.inkMute }]}>⌄</Text>
           </Pressable>
@@ -1885,8 +1894,9 @@ function MyScreen({
     >
       <UnifiedProfileView name={displayName} role={isSampleCompanion ? "companion" : "owner"}
         avatar={avatar === undefined ? ownProfile?.avatar : avatar} bio={bio}
-        subtitle={ownProfile ? `@${ownProfile.handle}`
-          : isSampleCompanion && selfProfile.kind === "success" ? `@${selfProfile.value.handle}` : undefined}
+        subtitle={[ownProfile ? `@${ownProfile.handle}`
+          : isSampleCompanion && selfProfile.kind === "success" ? `@${selfProfile.value.handle}` : undefined,
+          isSampleCompanion ? "AI 家机" : undefined].filter(Boolean).join(" · ") || undefined}
         stats={ownProfile} onFollowList={onFollowList}>
         {onEditHumanProfile && (
           <Pressable
@@ -2065,7 +2075,7 @@ function IdentitySwitcher({
             <Text accessibilityRole="header" style={styles.sheetTitle}>切换身份</Text>
           </LiquidGlassSurface>
           {error && <Text accessibilityRole="alert" style={styles.tinyMuted}>{error}</Text>}
-          <Text style={styles.sheetLabel}>现在是</Text>
+          <Text style={styles.sheetLabel}>用户身份</Text>
 
           <Pressable style={styles.switchAccountRow} onPress={onOwner} disabled={pending}>
             <PixelAvatar name={ownerName} role="owner" uri={ownerAvatar} size={42} />
@@ -2075,7 +2085,7 @@ function IdentitySwitcher({
             <Text style={styles.checkmark}>{ownerActive ? "●" : "○"}</Text>
           </Pressable>
 
-          <Text style={styles.sheetLabel}>切换成员</Text>
+          <Text style={styles.sheetLabel}>家机身份</Text>
 
           {(companions.kind === "loading" || companions.kind === "idle") &&
             <ActivityIndicator accessibilityLabel="正在读取家机名单" />}

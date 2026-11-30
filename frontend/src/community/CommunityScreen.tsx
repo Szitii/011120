@@ -466,7 +466,7 @@ export function CommunityScreen({
   const showSocialActions = Boolean(profile && !profile.isSelf && !managedActions);
   const profileName = profile?.displayName ?? managed?.displayName ?? legacyProfile?.displayName;
   const profileHandle = profile?.handle ?? managed?.handle ?? legacyProfile?.handle;
-  const profileSubtitle = [profileHandle ? `@${profileHandle}` : undefined, communityIdentityLabel(profile?.kind)].filter(Boolean).join(" · ");
+  const profileSubtitle = [profileHandle ? `@${profileHandle}` : undefined, communityIdentityLabel(profile?.kind ?? (managed || legacyProfile ? "AI" : undefined))].filter(Boolean).join(" · ");
   const legacyBio = legacyProfile?.publicProfile.bio;
 
   function openShareSheet(post: CommunityPost) {
@@ -684,7 +684,7 @@ export function CommunityScreen({
     )}
     {showPublishNotice && (
       <View style={localStyles.noticePill}>
-        <Text style={s.meta}>当前家机没有发帖权限。请切回主人身份，在家机主页的「社区公开设置」检查可见范围。</Text>
+        <Text style={s.meta}>当前家机没有发帖权限。请切回用户身份，在家机主页的「社区公开设置」检查可见范围。</Text>
       </View>
     )}
   </>;

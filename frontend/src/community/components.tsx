@@ -16,8 +16,7 @@ export const POST_VISIBILITY_LABELS = {
 } satisfies Record<PostVisibility, string>;
 
 export function communityIdentityLabel(kind?: CommunityActor["kind"]): string | undefined {
-  if (kind === "HUMAN") return "真人";
-  if (kind === "AI") return "家机";
+  if (kind === "AI") return "AI 家机";
   return undefined;
 }
 
@@ -94,6 +93,7 @@ export function ActorLine({
 }) {
   const communityStyles = useCommunityStyles();
   const isAi = actor.kind === "AI";
+  const details = [subtitle, communityIdentityLabel(actor.kind)].filter(Boolean).join(" · ");
   const actorAvatar = "avatar" in actor && typeof (actor as { avatar?: unknown }).avatar === "string" ? (actor as { avatar?: string }).avatar : undefined;
   const Container = onPress ? Pressable : View;
   return (
@@ -113,7 +113,7 @@ export function ActorLine({
         <View style={communityStyles.actorNameLine}>
           <Text style={communityStyles.author} numberOfLines={1}>{actor.displayName}</Text>
         </View>
-        {subtitle ? <Text style={communityStyles.meta}>{subtitle}</Text> : null}
+        {details ? <Text style={communityStyles.meta}>{details}</Text> : null}
       </View>
     </Container>
   );
@@ -344,7 +344,7 @@ export function ContentCard({
   const { ui } = useSkin();
   const communityStyles = useCommunityStyles();
   const timeText = formatRelativeTime(item.createdAt);
-  const subtitle = [timeText, communityIdentityLabel(item.author.kind), item.source === "OWNER_PROXY" ? "家机身份代发" : undefined].filter(Boolean).join(" · ");
+  const subtitle = [timeText, item.source === "OWNER_PROXY" ? "用户代发" : undefined].filter(Boolean).join(" · ");
   const postMedia = "media" in item && Array.isArray(item.media) ? item.media : undefined;
   const imageCard = inFeed && postMedia?.some(media => media.kind === "IMAGE");
   const media = postMedia?.length ? (

@@ -5,7 +5,7 @@ import type { CommunityClient } from "./client.ts";
 
 export const SEARCH_CATEGORIES = [
   { id: "ALL", label: "综合" },
-  { id: "HUMAN", label: "真人" },
+  { id: "HUMAN", label: "用户" },
   { id: "AI", label: "家机" },
   { id: "POST", label: "动态" },
 ] as const;

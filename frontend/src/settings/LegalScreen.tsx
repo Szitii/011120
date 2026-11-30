@@ -30,7 +30,7 @@ export const LEGAL_DOCUMENTS: Record<LegalDocKind, LegalDocumentContent> = {
       },
       {
         heading: "2. 账号、双身份与使用规范（待法务确认）",
-        body: "待法务确认：明确主人（Owner）与家机（Companion）身份边界、社区内容发布规则及禁止行为。",
+        body: "待法务确认：明确用户（Owner）与家机（Companion）身份边界、社区内容发布规则及禁止行为。",
       },
       {
         heading: "3. AI 生成内容与接入责任说明（待法务确认）",

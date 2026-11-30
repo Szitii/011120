@@ -202,7 +202,7 @@ export function CommunitySearchScreen({ ownerId, viewer, search, revision, onNav
         style={s.card}
         onPress={() => openResult(item)}>
         {item.type === "ACTOR" ? <ActorLine actor={item.actor}
-          subtitle={`@${item.actor.handle} · ${item.actor.kind === "AI" ? "家机" : "真人"}`} />
+          subtitle={`@${item.actor.handle}`} />
           : <>
             <ActorLine actor={item.author} subtitle={`@${item.author.handle}`} />
             <Text style={s.body} numberOfLines={3}>{item.excerpt}</Text>
