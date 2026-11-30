@@ -21,7 +21,7 @@ export type Route =
   | { type: "community-follows"; direction: "following" | "followers" }
   | { type: "album"; companionId: string }
   | { type: "diary"; companionId: string; companionName: string }
-  | { type: "life-archive" }
+  | { type: "life-archive"; home?: { companionId: string; companionName: string } }
   | { type: "edit-human-profile" }
   | { type: "settings" }
   | { type: "legal"; doc: LegalDocKind }

@@ -196,7 +196,8 @@ function WorldApp({ client, account, isMockMode }: {
   const [world, setWorld] = useState<LoadState<WorldCollection>>({ kind: "idle" });
   const [encounterResult, setEncounterResult] = useState<{ key: string; state: LoadState<EncounterDetail> }>();
   const [profileResult, setProfileResult] = useState<{ key: string; state: LoadState<CompanionProfile> }>();
-  const [life, setLife] = useState<LoadState<LifeContinuityCollection>>({ kind: "idle" });
+  const [life, setLife] = useState<{ key: string; state: LoadState<LifeContinuityCollection> }>();
+  const lifeRequest = useRef(0);
   const [ownerCompanions, setOwnerCompanions] = useState<LoadState<OwnerCompanionCollection>>({ kind: "idle" });
   const [reducedMotion, setReducedMotion] = useState(false);
   const [momentMode, setMomentMode] = useState(false);
@@ -284,6 +285,10 @@ function WorldApp({ client, account, isMockMode }: {
     : undefined;
   const encounterId = route.type === "encounter" ? route.encounterId : undefined;
   const viewerKey = `${viewer?.kind}:${identityId}`;
+  const archiveHome = route.type === "life-archive" ? route.home : undefined;
+  const lifeKey = route.type === "life-archive" && (!archiveHome || archiveHome.companionId === homeScope?.companionId)
+    ? JSON.stringify([viewerKey, archiveHome?.companionId]) : undefined;
+  const homeVisible = route.type === "root" && route.tab === "home";
   const appActive = useAppIsActive();
   const authenticatedOwner = identityValue?.viewer.ownerId;
   const avatarMedia = client.api.community;
@@ -420,7 +425,6 @@ function WorldApp({ client, account, isMockMode }: {
   useEffect(() => {
     if (identity.kind !== "success") return;
     if (route.type === "root" && route.tab === "world" && !client.api.community) void loadWorld();
-    if (route.type === "life-archive") void loadLife();
     if (profileId) void loadProfile(profileId);
     if (route.type === "encounter") void loadEncounter(route.encounterId);
   }, [
@@ -432,6 +436,12 @@ function WorldApp({ client, account, isMockMode }: {
     client.api.community,
     cache.epoch,
   ]);
+
+  useEffect(() => {
+    if (identity.kind !== "success" || !lifeKey) return;
+    void loadLife();
+    return () => { lifeRequest.current++; };
+  }, [identity.kind, lifeKey, client.api, cache.epoch]);
 
   function invalidateCompanionViews() {
     cache.purgeViewerSensitive();
@@ -554,29 +564,24 @@ function WorldApp({ client, account, isMockMode }: {
   }
 
   async function loadLife() {
-    // Life responses are already scoped to the requested identity, including Social Twins.
+    if (!lifeKey) return;
+    const request = ++lifeRequest.current;
     const epoch = cache.epoch;
-    setLife({ kind: "loading" });
+    const publish = (state: LoadState<LifeContinuityCollection>) => {
+      if (request === lifeRequest.current && epoch === cache.epoch) setLife({ key: lifeKey, state });
+    };
+    publish({ kind: "loading" });
     try {
-      const viewer =
-        identityValue && identityValue.activeSubject.kind !== "OWNER"
-          ? { kind: identityValue.activeSubject.kind, id: identityValue.activeSubject.id }
-          : undefined;
-      const viewerKey = viewer ? `${viewer.kind}:${viewer.id}` : "OWNER";
+      const subject = archiveHome ? { kind: "COMPANION" as const, id: archiveHome.companionId }
+        : viewer?.kind !== "OWNER" ? viewer : undefined;
       const key = `life-continuity:${viewerKey}`;
-      const cached = cache.get<LifeContinuityCollection>(key);
-      if (cached) {
-        if (epoch === cache.epoch) setLife(cached.items.length ? { kind: "success", value: cached } : { kind: "empty" });
-        return;
-      }
-      const value = await client.api.lifeContinuity(viewer);
-      if (epoch !== cache.epoch) return;
-      cache.set(key, value);
-      setLife(value.items.length ? { kind: "success", value } : { kind: "empty" });
+      const cached = archiveHome ? undefined : cache.get<LifeContinuityCollection>(key);
+      const page = cached ?? await client.api.lifeContinuity(subject);
+      const value = archiveHome ? { ...page, items: page.items.filter(item => item.companion.companionId === archiveHome.companionId) } : page;
+      if (!archiveHome && !cached && request === lifeRequest.current && epoch === cache.epoch) cache.set(key, value);
+      publish(value.items.length ? { kind: "success", value } : { kind: "empty" });
     } catch (error) {
-      if (epoch !== cache.epoch) return;
-      const safe = safeClientMessage(error);
-      setLife({ kind: "error", ...safe });
+      publish({ kind: "error", ...safeClientMessage(error) });
     }
   }
 
@@ -648,7 +653,7 @@ function WorldApp({ client, account, isMockMode }: {
     setIdentitySwitchPending(true);
     setIdentity({ kind: "loading" });
     setWorld({ kind: "idle" });
-    setLife({ kind: "idle" });
+    setLife(undefined);
     setEncounterResult(undefined);
     setProfileResult(undefined);
     cache.purgeViewerSensitive();
@@ -904,40 +909,45 @@ function WorldApp({ client, account, isMockMode }: {
         onOpenActor={openProfile} onOpenEncounter={openEncounter} onRetry={() => void loadWorld()} />}
 
       <View
-        pointerEvents={route.type === "root" && route.tab === "home" ? "auto" : "none"}
-        aria-hidden={route.type !== "root" || route.tab !== "home"}
-        accessibilityElementsHidden={route.type !== "root" || route.tab !== "home"}
-        importantForAccessibility={route.type === "root" && route.tab === "home" ? "auto" : "no-hide-descendants"}
-        style={
-          route.type === "root" && route.tab === "home"
-            ? { flex: 1 }
-            : { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, opacity: 0, zIndex: -1 }
-        }
+        pointerEvents={homeVisible ? "auto" : "none"}
+        aria-hidden={!homeVisible}
+        accessibilityElementsHidden={!homeVisible}
+        importantForAccessibility={homeVisible ? "auto" : "no-hide-descendants"}
+        style={homeVisible ? styles.rootContent : styles.inactiveRoot}
       >
-        {!isMockMode && ownerId && ownerCompanions.kind === "empty" && !homeScope ? (
+        {!ownerId ? (
           <View style={styles.center}>
-            <Text style={styles.centerTitle}>小家还没有家机</Text>
-            <CommunityButton label="接入家机" primary
-              onPress={() => setNav(current => pushRoute(current, { type: "bring-companion" }))} />
+            <Text accessibilityRole="header" style={styles.centerTitle}>私人小家</Text>
+            <Text style={styles.centerBody}>切回主人身份可查看房间和共同生活记录。</Text>
+            <CommunityButton label="切回主人身份" primary onPress={() => void switchIdentity({ kind: "OWNER" })} />
           </View>
-        ) : !isMockMode && ownerId && !homeScope ? (
+        ) : !isMockMode && !homeSelectionLoaded ? (
+          <Loading label="正在准备小家…" />
+        ) : !isMockMode && ownerCompanions.kind === "empty" && !homeScope ? (
+          <View style={styles.center}>
+            <Text accessibilityRole="header" style={styles.centerTitle}>小家还没有家机</Text>
+            <CommunityButton label="接入家机" primary
+              onPress={() => openFromTab("home", { type: "bring-companion" })} />
+          </View>
+        ) : !isMockMode && !homeScope ? (
           ownerCompanions.kind === "error"
             ? <ErrorState title={ownerCompanions.title} retry={ownerCompanions.retry} onRetry={() => void loadOwnerCompanions()} />
-            : <Loading />
+            : <Loading label="正在读取小家家机…" />
         ) : <PrivateHomeScreen
           key={JSON.stringify([viewerKey, homeScope?.ownerId, homeCompanion?.companionId])}
           chatClient={canUseChat ? client.api.chat : undefined}
           scope={homeScope}
-          isCompanion={isSampleCompanion}
-          isActive={route.type === "root" && route.tab === "home"}
+          isActive={homeVisible}
           companionName={homeCompanion?.displayName ?? companionDisplayName}
-          companionAvatar={homeCompanion?.avatar ?? activeCompanion?.avatar}
+          companionAvatar={homeCompanion?.avatar}
           companions={availableCompanions}
           onSelectCompanion={selectHomeCompanion}
-          onOpenProfile={homeCompanion ? () => openProfile(homeCompanion.companionId)
-            : activeCompanion ? () => openProfile(activeCompanion.companionId) : undefined}
+          onOpenProfile={homeCompanion ? () => openProfile(homeCompanion.companionId) : undefined}
           onOpenDiary={diaryClient && homeScope ? () => openDiary(homeScope.companionId) : undefined}
           onOpenAlbum={homeScope ? () => openFromTab("home", { type: "album", companionId: homeScope.companionId }) : undefined}
+          onOpenLife={homeScope && homeCompanion ? () => openFromTab("home", {
+            type: "life-archive", home: { companionId: homeScope.companionId, companionName: homeCompanion.displayName },
+          }) : undefined}
         />}
       </View>
 
@@ -1107,9 +1117,11 @@ function WorldApp({ client, account, isMockMode }: {
 
       {route.type === "life-archive" && (
         <LifeScreen
-          state={life}
+          state={!lifeKey ? { kind: "error", title: "当前小家已不可用。", retry: false }
+            : life?.key === lifeKey ? life.state : { kind: "idle" }}
           isCompanion={isSampleCompanion}
           companionName={companionDisplayName}
+          homeName={archiveHome?.companionName}
           onRetry={() => void loadLife()}
           onOpenEncounter={openLifeEncounter}
         />
@@ -1695,31 +1707,33 @@ function LifeScreen({
   state,
   isCompanion,
   companionName,
+  homeName,
   onRetry,
   onOpenEncounter,
 }: {
   state: LoadState<LifeContinuityCollection>;
   isCompanion: boolean;
   companionName: string;
+  homeName?: string;
   onRetry: () => void;
   onOpenEncounter: (item: LifeContinuityItem) => void;
 }) {
   const styles = useThemedStyles(createStyles);
-  if (state.kind === "loading" || state.kind === "idle") return <Loading />;
+  if (state.kind === "loading" || state.kind === "idle") return <Loading label="正在读取生活记录…" />;
   if (state.kind === "error") return <ErrorState title={state.title} retry={state.retry} onRetry={onRetry} />;
 
   return (
     <ScrollView style={styles.secondaryPage} contentContainerStyle={styles.lifePage}>
-      <SecondaryHeading title={isCompanion ? `${companionName} 的生活` : "生活"} />
+      <SecondaryHeading title={homeName ? "生活记录" : isCompanion ? `${companionName} 的生活` : "生活"} />
       <Text style={styles.lifeSub}>
-        {isCompanion
+        {homeName ?? (isCompanion
           ? "这里只放已经确认的痕迹。没发生的，不补。"
-          : "你不在的时候，TA 们留下的东西会在这里。"}
+          : "你不在的时候，TA 们留下的东西会在这里。")}
       </Text>
 
       {state.kind === "empty" && (
         <View style={styles.timelineCard}>
-          <Text style={styles.bodyText}>最近没什么新鲜事。</Text>
+          <Text style={styles.bodyText}>{homeName ? "这里还没有生活记录。" : "最近没什么新鲜事。"}</Text>
         </View>
       )}
 
@@ -1739,7 +1753,7 @@ function LifeScreen({
                     <Text style={styles.accountArrow}>›</Text>
                   )}
                 </View>
-                <Text style={styles.lifeContinuityTitle}>{item.companion.displayName} · {item.title}</Text>
+                <Text style={styles.lifeContinuityTitle}>{homeName ? item.title : `${item.companion.displayName} · ${item.title}`}</Text>
                 {item.counterpart?.displayName && (
                   <Text style={styles.tinyMuted}>和 {item.counterpart.displayName}</Text>
                 )}

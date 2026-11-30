@@ -27,10 +27,13 @@ test("root navigation has community, private home, messages, and my", () => {
 
 test("Life archive is a detail route from private home, rather than a separate root tab", () => {
   const home = selectTab(initialNavigationState(), "home");
-  const archive = pushRoute(home, { type: "life-archive" });
-  assert.deepEqual(archive.stack[1], { type: "life-archive" });
+  const destination = { type: "life-archive", home: { companionId: "room-1", companionName: "阿栖" } } as const;
+  const archive = pushRoute(home, destination);
+  assert.deepEqual(archive.stack[1], destination);
   assert.deepEqual(popRoute(archive), home);
   assert.equal(archive.rootTab, "home");
+  const messages = selectTab(home, "messages");
+  assert.deepEqual(popRoute(pushRoute(messages, { type: "life-archive" })), messages);
 });
 
 test("switching root tabs clears detail stack but preserves identity-specific scroll offsets", () => {
