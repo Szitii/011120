@@ -10,7 +10,7 @@ import type {
   CommunityFollow,
   CommunityPage,
   CommunityPost,
-  CommunityProfile,
+  CommunityProfile, CommunityBadges,
   CommunitySearchCategory,
   CommunitySearchItem,
   CommunityClient as BaseCommunityClient,
@@ -34,6 +34,7 @@ export interface CommunityMediaHandlers {
 }
 
 export interface CommunityClient extends Omit<BaseCommunityClient, "publish"> {
+  profileBadges?(viewer: ActorContext, id: string): Promise<CommunityBadges>;
   publish(
     viewer: ActorContext,
     body: string,
@@ -100,6 +101,7 @@ export function createCommunityClient(request: Requester, media?: CommunityMedia
     report: (v, target, reason, details, key) => request("POST",
       path(v, `reports/${{ ACTOR: "actors", POST: "posts", COMMENT: "comments" }[target.kind]}/${encodeURIComponent(target.id)}`),
       { reason, details }, key),
+    profileBadges: (v, id) => request("GET", path(v, `profile/${encodeURIComponent(id)}/badges`)),
     profile: (v, actorId) => request<CommunityProfile>("GET", path(v, actorId ? `profile/${encodeURIComponent(actorId)}` : "profile")).then(checkedProfile),
     humanProfileSettings: v => request("GET", path(v, "profile/settings")),
     saveHumanProfile: (v, settings) => request("PUT", path(v, "profile/settings"), settings),

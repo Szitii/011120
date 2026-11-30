@@ -54,6 +54,7 @@ export function SkillHallScreen({
   const [searchText, setSearchText] = useState("");
   const [query, setQuery] = useState("");
   const [revision, refreshShelf] = useState(0);
+  const [ownRevision, refreshOwn] = useState(0);
   const shelfKey = JSON.stringify([companionId, query, communityRevision, revision]);
   const [shelf, setShelf] = useState<Shelf>();
   const currentShelf = shelf?.key === shelfKey ? shelf : undefined;
@@ -122,7 +123,7 @@ export function SkillHallScreen({
       if (current) setOwn({ companionId, error: safeClientMessage(problem).title });
     });
     return () => { current = false; };
-  }, [client, companionId, revision]);
+  }, [client, companionId, ownRevision]);
 
   const loadMine = useCallback(async () => {
     const current = mineScope.current.begin();
@@ -146,8 +147,6 @@ export function SkillHallScreen({
   }
 
   function openSubmission() {
-    setSkillId(undefined);
-    setSummary("");
     openPanel({ type: "submit" });
     void loadMine();
   }
@@ -170,8 +169,11 @@ export function SkillHallScreen({
       if (problem instanceof ApiProblemError) {
         if (problem.status === 404 && (action === "toggle" || action === "report")) {
           setPanel(undefined);
-          refreshShelf(value => value + 1);
-          setNotice("这项技能已不可操作，列表正在刷新。");
+          setShelf(previous => previous && panel && "skill" in panel
+            ? { ...previous, items: previous.items.filter(item => item.id !== panel.skill.id) }
+            : previous);
+          if (action === "toggle") refreshOwn(value => value + 1);
+          setNotice("这项技能已不可操作。");
           return;
         }
         if (problem.status === 404 && action === "withdraw") {
@@ -179,6 +181,11 @@ export function SkillHallScreen({
           setNotice("这份投稿已不存在。");
           void loadMine();
           refreshShelf(value => value + 1);
+          return;
+        }
+        if (problem.status === 404 && action === "submit") {
+          refreshOwn(value => value + 1);
+          setError("这项技能已不可投稿。已保留投稿介绍，可以重新选择技能。");
           return;
         }
         if (problem.status === 409) {
@@ -202,25 +209,33 @@ export function SkillHallScreen({
 
   function submit() {
     if (!companionId || !currentSkills?.skills?.own.some(skill => skill.id === skillId)
-        || !skillId || !validSkillSummary(summary) || submissionLimit || mineLoading) return;
+        || !skillId || !validSkillSummary(summary) || submissionLimit || mineLoading || mineError) return;
     void mutate("submit", async () => {
       const result = await client.submitSharedSkill({ companionId, skillId, summary: summary.trim() });
       if (!alive.current) return;
       setPanel(undefined);
       setView("mine");
+      setSkillId(undefined);
+      setSummary("");
       setNotice(result.status === "APPROVED" ? "这份技能已上架，可以在我的投稿查看。" : "投稿已收到，可以在我的投稿查看审核状态。");
       void loadMine();
     });
   }
 
   function toggle(skill: SharedSkill) {
-    if (!companionId || !currentSkills?.skills) return;
+    if (!companionId || !currentSkills?.skills || pendingPage.current) return;
     const enabled = currentSkills.skills.shared?.some(item => item.id === skill.id) ?? false;
     void mutate("toggle", async () => {
       const result = await client.toggleOfficialSkill(companionId, skill.id, !enabled);
       if (!alive.current) return;
       setOwn({ companionId, skills: result });
-      refreshShelf(value => value + 1);
+      const activeSkill = result.shared.find(item => item.id === skill.id);
+      const updated = activeSkill ?? { ...skill, enabled: false, usedBy: Math.max(0, skill.usedBy - 1) };
+      setShelf(previous => previous?.key === shelfKey
+        ? { ...previous, items: previous.items.map(item => item.id === updated.id ? updated : item) }
+        : previous);
+      setPanel(previous => previous?.type === "detail" && previous.skill.id === updated.id
+        ? { ...previous, skill: updated } : previous);
     });
   }
 
@@ -345,7 +360,7 @@ export function SkillHallScreen({
       </>}
     </ScrollView>
 
-    <BottomSheet visible={visible && !!panel} title={panelTitle} avoidKeyboard onClose={() => openPanel()}>
+    <BottomSheet glass visible={visible && !!panel} title={panelTitle} avoidKeyboard onClose={() => openPanel()}>
       <View style={s.card}>
         {panel?.type === "companions" && <>
           <Button label="暂不选择，仅浏览" onPress={() => { setCompanionChoice(undefined); openPanel(); }} />
@@ -364,9 +379,9 @@ export function SkillHallScreen({
           <Text style={s.author}>技能全文</Text>
           <Text selectable style={s.body}>{panel.skill.body}</Text>
           {companion && currentSkills?.skills ? <Button primary label={detailEnabled ? `为 ${companion.displayName} 关闭` : `为 ${companion.displayName} 启用`}
-            disabled={busy} onPress={() => toggle(panel.skill)} />
+            disabled={busy || currentShelf?.loading} onPress={() => toggle(panel.skill)} />
             : <Text style={s.meta}>{companion ? "家机技能尚未读取。" : "请先选择家机，再启用技能。"}</Text>}
-          {!!currentSkills?.error && <Button label="重试读取家机技能" onPress={() => refreshShelf(value => value + 1)} />}
+          {!!currentSkills?.error && <Button label="重试读取家机技能" onPress={() => refreshOwn(value => value + 1)} />}
           {!panel.skill.mine && <Button label="举报" disabled={busy} onPress={() => {
             setReportReason("SPAM"); setReportDetails(""); openPanel({ type: "report", skill: panel.skill });
           }} />}
@@ -377,7 +392,7 @@ export function SkillHallScreen({
             selected={item.companionId === companionId} disabled={busy}
             onPress={() => { setCompanionChoice(item.companionId); setSkillId(undefined); setError(""); }} />)}</View>
           {!companionId ? <Text style={s.meta}>请选择拥有自写技能的家机。</Text>
-            : currentSkills?.error ? <Button label="重试读取自写技能" onPress={() => refreshShelf(value => value + 1)} />
+            : currentSkills?.error ? <Button label="重试读取自写技能" onPress={() => refreshOwn(value => value + 1)} />
             : !ownSkills ? <Text style={s.meta}>正在读取自写技能…</Text>
             : ownSkills.length ? <View style={s.row}>{ownSkills.map(skill => <Button key={skill.id} label={skill.title}
               selected={skillId === skill.id} disabled={busy} onPress={() => { setSkillId(skill.id); setError(""); }} />)}</View>
@@ -389,7 +404,7 @@ export function SkillHallScreen({
           <Text style={s.meta}>{skillTextLength(summary.trim())}/{SKILL_SUMMARY_LIMIT} 字，使用一行文字</Text>
           {!!submissionLimit && <Text style={s.error}>{submissionLimit}</Text>}
           {!!mineError && <Button label="重试读取投稿额度" onPress={() => void loadMine()} />}
-          <Button label={busy ? "正在投稿…" : "提交审核"} primary disabled={busy || !selectedSkill || !validSkillSummary(summary) || !!submissionLimit || mineLoading}
+          <Button label={busy ? "正在投稿…" : "提交审核"} primary disabled={busy || !selectedSkill || !validSkillSummary(summary) || !!submissionLimit || mineLoading || !!mineError}
             onPress={submit} />
         </>}
         {panel?.type === "withdraw" && <>

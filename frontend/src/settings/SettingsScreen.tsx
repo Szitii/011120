@@ -19,6 +19,8 @@ import { CHROME, RADIUS } from "../theme/layoutTokens";
 import { WalletBalance } from "../wallet/WalletBalance";
 import { clearAppCache, formatCacheBytes, readPlaybackCacheBytes } from "./cache-management";
 
+import { needsAppUpdate } from "./version";
+
 export function SettingsScreen({
   account,
   exportAccount,
@@ -27,6 +29,8 @@ export function SettingsScreen({
   avatar,
   isCompanion,
   walletClient,
+  serverVersion,
+  minAppVersion,
   onSwitchIdentity,
   onBlocks,
   onBringCompanion,
@@ -46,6 +50,8 @@ export function SettingsScreen({
   avatar?: string | null;
   isCompanion: boolean;
   walletClient?: ChatClient;
+  serverVersion?: string;
+  minAppVersion?: string;
   onSwitchIdentity: () => void;
   onBlocks?: () => void;
   onBringCompanion?: () => void;
@@ -405,6 +411,13 @@ export function SettingsScreen({
               <Text style={styles.rowLabel}>App 版本</Text>
               <Text selectable style={styles.rowValue}>{appVersion ?? versionFallback}</Text>
             </View>
+            {!!serverVersion && <View style={[styles.row, styles.rowDivider]}>
+              <Text style={styles.rowLabel}>服务器版本</Text>
+              <Text selectable style={styles.rowValue}>{serverVersion}</Text>
+            </View>}
+            {needsAppUpdate(appVersion, minAppVersion) && <View style={[styles.row, styles.rowDivider]}>
+              <Text accessibilityLiveRegion="polite" style={styles.rowLabel}>请更新应用至 {minAppVersion} 或更高版本</Text>
+            </View>}
             <View style={styles.row}>
               <Text style={styles.rowLabel}>构建号</Text>
               <Text selectable style={styles.rowValue}>{buildVersion}</Text>

@@ -1,12 +1,14 @@
 import React, { useEffect, useState } from "react";
 import { KeyboardAvoidingView, Modal, Platform, Pressable, SafeAreaView, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
+import { LiquidGlassSurface } from "./LiquidGlassSurface";
 import { CHROME, RADIUS } from "../theme/layoutTokens";
 
 export function BottomSheet({
   visible,
   title,
   badge,
+  glass = false,
   avoidKeyboard = false,
   onClose,
   children,
@@ -14,6 +16,7 @@ export function BottomSheet({
   visible: boolean;
   title?: string;
   badge?: string;
+  glass?: boolean;
   avoidKeyboard?: boolean;
   onClose: () => void;
   children: React.ReactNode;
@@ -44,7 +47,8 @@ export function BottomSheet({
           style={[styles.backdrop, avoidKeyboard && keyboardInset > 0 ? { paddingBottom: keyboardInset } : undefined]}>
           <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessible={false} />
           <View accessibilityViewIsModal
-            style={[styles.panel, { backgroundColor: ui.background[0], borderColor: skin.colors.border }]}>
+            style={[styles.panel, { backgroundColor: glass ? skin.chatBubbles.aiFill : ui.background[0], borderColor: skin.colors.border }]}>
+            {glass && <LiquidGlassSurface glass blur={Platform.OS !== "android"} borderRadius={RADIUS.roomFrame} style={StyleSheet.absoluteFill} />}
             <View style={[styles.handle, { backgroundColor: skin.colors.border }]} />
             {title && (
               <View style={styles.header}>
