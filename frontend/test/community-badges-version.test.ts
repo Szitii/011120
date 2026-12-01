@@ -40,14 +40,12 @@ test("badge settings are companion scoped and public reads include the visitor i
   ]);
 });
 
-test("text posts span both columns without moving images across them", () => {
+test("community feed places text and image posts into the same two columns", () => {
   const post = (id: string, image = false) => ({ id, media: image ? [{ kind: "IMAGE" }] : [] } as CommunityPost);
   const posts = [post("a", true), post("b", true), post("c"), post("d", true)];
   assert.deepEqual(buildCommunityCells(posts, true), [
     { kind: "modes", key: "modes" }, { kind: "status", key: "status" },
-    { kind: "columns", key: "images:a", columns: [[posts[0]], [posts[1]]] },
-    { kind: "post", key: "c", post: posts[2] },
-    { kind: "columns", key: "images:d", columns: [[posts[3]], []] },
+    { kind: "columns", key: "posts:a", columns: [[posts[0], posts[2]], [posts[1], posts[3]]] },
   ]);
   assert.equal(buildCommunityCells(posts, false).every(cell => cell.kind === "post"), true);
 });

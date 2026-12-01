@@ -17,7 +17,6 @@ import {
   Text,
   TextInput,
   View,
-  useWindowDimensions,
 } from "react-native";
 import { setStringAsync } from "expo-clipboard";
 import Ionicons from "@expo/vector-icons/Ionicons";
@@ -89,7 +88,7 @@ export interface ManagedProfileActions {
 const EMPTY_PROFILE_STATS = { postsCount: 0, followersCount: 0, followingCount: 0 };
 const EMPTY_POSTS: CommunityPost[] = [];
 const FEED_MODES = [["FOLLOWING", "关注"], ["LATEST", "最新"]] as const;
-const FEED_STICKY_INDICES = [0];
+const FEED_STICKY_INDICES = [1]; // The title and skill link are the list header.
 const INITIAL_FEED_CELLS = 3; // Tabs, status and the first group of posts.
 const HEADER_ACTION_ICON_SIZE = 18;
 const FEED_CARD_GUTTER = 12;
@@ -139,7 +138,6 @@ export function CommunityScreen({
   legacyProfileError?: string;
   onRetryLegacyProfile?: () => void;
 }) {
-  const compactHeader = useWindowDimensions().width <= 420;
   const localStyles = useThemedStyles(createLocalStyles);
   const s = useCommunityStyles();
   const { skin, ui } = useSkin();
@@ -568,7 +566,7 @@ export function CommunityScreen({
   function renderPost(post: CommunityPost, inFeed = false) {
     const onShare = post.visibility === "PUBLIC" ? () => openShareSheet(post) : undefined;
     return (
-      <View key={post.id} style={inFeed && post.media?.some(media => media.kind === "IMAGE") ? undefined : localStyles.postCardGroup}>
+      <View key={post.id} style={inFeed ? undefined : localStyles.postCardGroup}>
         <ContentCard item={post}
           inFeed={inFeed}
           resolveMedia={client?.postMediaSource}
@@ -603,25 +601,11 @@ export function CommunityScreen({
     );
   }
 
-  const skillEntry = onOpenSkillHall && (
-    <Pressable accessibilityRole="button" accessibilityLabel="技能广场" onPress={onOpenSkillHall}
-      style={({ pressed }) => [compactHeader ? localStyles.searchButton : localStyles.skillLink, pressed && localStyles.pressed]}>
-      <LiquidGlassSurface glass style={compactHeader ? StyleSheet.absoluteFill : localStyles.skillEntry}>
-        {!compactHeader && <>
-          <Ionicons name="grid-outline" size={HEADER_ACTION_ICON_SIZE} color={ui.accentInk} />
-          <Text style={localStyles.skillTitle}>技能广场</Text>
-          <Ionicons name="chevron-forward" size={14} color={ui.accentInk} />
-        </>}
-      </LiquidGlassSurface>
-      {compactHeader && <Ionicons name="grid-outline" size={HEADER_ACTION_ICON_SIZE} color={ui.accentInk} />}
-    </Pressable>
-  );
   const feedHeader = isFeed ? (
     <View style={localStyles.feedHeader}>
       <View style={localStyles.feedHeaderRow}>
         <Text accessibilityRole="header" style={localStyles.feedTitle}>社区</Text>
         <View style={localStyles.headerActions}>
-          {compactHeader && skillEntry}
           {onSearch && <Pressable
             accessibilityRole="button"
             accessibilityLabel="搜索社区"
@@ -645,12 +629,25 @@ export function CommunityScreen({
           )}
         </View>
       </View>
-      {!compactHeader && skillEntry}
+      {onOpenSkillHall && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="技能广场"
+          onPress={onOpenSkillHall}
+          style={({ pressed }) => [localStyles.skillLink, pressed && localStyles.pressed]}
+        >
+          <LiquidGlassSurface glass style={localStyles.skillEntry}>
+            <Ionicons name="grid-outline" size={HEADER_ACTION_ICON_SIZE} color={ui.accentInk} />
+            <Text style={localStyles.skillTitle}>技能广场</Text>
+            <Ionicons name="chevron-forward" size={14} color={ui.accentInk} />
+          </LiquidGlassSurface>
+        </Pressable>
+      )}
     </View>
   ) : undefined;
   const modeTabs = isFeed ? (
     <View style={localStyles.stickyModes}>
-      <View style={localStyles.modeTabs}>
+      <LiquidGlassSurface glass style={[localStyles.modeTabs, { backgroundColor: skin.chatBubbles.aiFill }]}>
         <View accessibilityRole="tablist" style={localStyles.modeTabRow}>
           {FEED_MODES.map(([key, label]) => (
             <Pressable
@@ -670,7 +667,7 @@ export function CommunityScreen({
             </Pressable>
           ))}
         </View>
-      </View>
+      </LiquidGlassSurface>
     </View>
   ) : undefined;
   const showShareNotice = shareNotice !== "" && !sharePostTarget;
@@ -715,13 +712,7 @@ export function CommunityScreen({
         stickyHeaderIndices={isFeed ? FEED_STICKY_INDICES : undefined}
         initialNumToRender={isFeed ? INITIAL_FEED_CELLS : undefined}
         renderItem={({ item }) => {
-          if (item.kind === "modes") return (
-            <LiquidGlassSurface glass blur={Platform.OS !== "android"} borderRadius={RADIUS.roomFrame}
-              style={[localStyles.feedChrome, { backgroundColor: skin.chatBubbles.aiFill }]}>
-              {feedHeader}
-              {modeTabs}
-            </LiquidGlassSurface>
-          );
+          if (item.kind === "modes") return modeTabs;
           if (item.kind === "status") return showFeedStatus ? (
             <View style={localStyles.feedStatus}>
               {notices}
@@ -737,7 +728,7 @@ export function CommunityScreen({
               )}
             </View>
           ) : null;
-          if (item.kind === "post") return renderPost(item.post, isFeed);
+          if (item.kind === "post") return renderPost(item.post);
           return (
             <View style={localStyles.feedColumns}>
               {item.columns.map((column, index) => (
@@ -767,7 +758,7 @@ export function CommunityScreen({
             scroll.current?.scrollToOffset({ offset: feedY.current, animated: false });
           }
         }}
-        ListHeaderComponent={isFeed ? undefined : <View style={localStyles.statusStack}>
+        ListHeaderComponent={isFeed ? feedHeader : <View style={localStyles.statusStack}>
           <View style={localStyles.subHeader}>
             <Text style={localStyles.subTitle}>{{
               profile: "主页", detail: "动态详情", blocks: "屏蔽管理", bookmarks: "我的收藏", likers: "点赞的人",
@@ -1143,8 +1134,7 @@ export function CommunityScreen({
 
 const createLocalStyles = (ui: UiPalette) => StyleSheet.create({
   feedContent: { width: "100%", maxWidth: FEED_MAX_WIDTH, alignSelf: "center", gap: 0 },
-  feedChrome: { paddingHorizontal: 8, paddingTop: 4, marginBottom: FEED_CARD_GUTTER },
-  feedHeader: { gap: 6 },
+  feedHeader: { gap: FEED_CARD_GUTTER, paddingBottom: FEED_CARD_GUTTER },
   feedHeaderRow: {
     flexDirection: "row",
     flexWrap: "wrap",
@@ -1153,7 +1143,7 @@ const createLocalStyles = (ui: UiPalette) => StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
   },
-  feedTitle: { color: ui.ink, fontSize: 25, fontWeight: "700" },
+  feedTitle: { color: ui.ink, fontSize: 34, fontWeight: "700", letterSpacing: -0.8 },
   headerActions: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8 },
   searchButton: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
   pressed: { opacity: 0.75 },
@@ -1168,7 +1158,7 @@ const createLocalStyles = (ui: UiPalette) => StyleSheet.create({
     backgroundColor: ui.accentWash,
   },
   skillTitle: { color: ui.accentInk, fontSize: 14, fontWeight: "600", flexShrink: 1 },
-  stickyModes: { paddingVertical: 4 },
+  stickyModes: { paddingTop: 4, paddingBottom: FEED_CARD_GUTTER },
   modeTabs: { padding: 4 },
   modeTabRow: { flexDirection: "row", gap: 4 },
   modeTabBtn: {
@@ -1180,7 +1170,7 @@ const createLocalStyles = (ui: UiPalette) => StyleSheet.create({
     justifyContent: "center",
   },
   modeTabActive: { backgroundColor: ui.accentWash },
-  modeTabText: { fontSize: 14, fontWeight: "600", color: ui.ink },
+  modeTabText: { fontSize: 14, fontWeight: "600", color: ui.placeholder },
   modeTabTextActive: { color: ui.accentInk, fontWeight: "700" },
   statusStack: { gap: FEED_CARD_GUTTER },
   feedStatus: { gap: FEED_CARD_GUTTER, paddingBottom: FEED_CARD_GUTTER },

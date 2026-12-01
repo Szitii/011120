@@ -6,30 +6,16 @@ export type CommunityCell =
   | { kind: "columns"; key: string; columns: [CommunityPost[], CommunityPost[]] }
   | { kind: "post"; key: string; post: CommunityPost };
 
-const IMAGE_GROUP_SIZE = 16;
+const FEED_GROUP_SIZE = 16; // Window groups without aligning individual card heights.
 
 export function buildCommunityCells(posts: CommunityPost[], isFeed: boolean): CommunityCell[] {
   if (!isFeed) return posts.map(post => ({ kind: "post", key: post.id, post }));
 
   const cells: CommunityCell[] = [{ kind: "modes", key: "modes" }, { kind: "status", key: "status" }];
-  let images: CommunityPost[] = [];
-  function flushImages() {
-    if (!images.length) return;
+  for (let start = 0; start < posts.length; start += FEED_GROUP_SIZE) {
     const columns: [CommunityPost[], CommunityPost[]] = [[], []];
-    images.forEach((post, index) => columns[index % 2]!.push(post));
-    cells.push({ kind: "columns", key: `images:${images[0]!.id}`, columns });
-    images = [];
+    posts.slice(start, start + FEED_GROUP_SIZE).forEach((post, index) => columns[index % 2]!.push(post));
+    cells.push({ kind: "columns", key: `posts:${posts[start]!.id}`, columns });
   }
-
-  for (const post of posts) {
-    if (post.media?.some(media => media.kind === "IMAGE")) {
-      images.push(post);
-      if (images.length === IMAGE_GROUP_SIZE) flushImages();
-    } else {
-      flushImages();
-      cells.push({ kind: "post", key: post.id, post });
-    }
-  }
-  flushImages();
   return cells;
 }
