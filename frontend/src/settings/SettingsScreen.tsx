@@ -446,7 +446,24 @@ export function SettingsScreen({
         </View>
       </BottomSheet>
 
-      <BottomSheet visible={passwordSheetOpen} title="修改密码" avoidKeyboard onClose={closePasswordSheet}>
+      <BottomSheet visible={passwordSheetOpen} title="修改密码"
+        actions={canUpdatePassword && !passwordResult?.ok ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{ disabled: passwordSaving || !newPassword || !confirmPassword }}
+                disabled={passwordSaving || !newPassword || !confirmPassword}
+                onPress={() => void submitPasswordChange()}
+                style={({ pressed }) => [
+                  styles.primaryButton,
+                  (passwordSaving || !newPassword || !confirmPassword) && styles.buttonDisabled,
+                  pressed && !passwordSaving && { opacity: 0.82 },
+                ]}
+              >
+                <Text style={styles.primaryButtonText}>
+                  {passwordSaving ? "正在保存…" : "确认修改"}
+                </Text>
+              </Pressable>
+            ) : null} avoidKeyboard onClose={closePasswordSheet}>
         {canUpdatePassword ? (
           <View style={styles.sheetBody}>
             {account?.email ? (
@@ -513,23 +530,7 @@ export function SettingsScreen({
               </Text>
             ) : null}
 
-            {!passwordResult?.ok ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityState={{ disabled: passwordSaving || !newPassword || !confirmPassword }}
-                disabled={passwordSaving || !newPassword || !confirmPassword}
-                onPress={() => void submitPasswordChange()}
-                style={({ pressed }) => [
-                  styles.primaryButton,
-                  (passwordSaving || !newPassword || !confirmPassword) && styles.buttonDisabled,
-                  pressed && !passwordSaving && { opacity: 0.82 },
-                ]}
-              >
-                <Text style={styles.primaryButtonText}>
-                  {passwordSaving ? "正在保存…" : "确认修改"}
-                </Text>
-              </Pressable>
-            ) : null}
+
           </View>
         ) : (
           <View style={styles.sheetBody}>
@@ -543,6 +544,15 @@ export function SettingsScreen({
       <BottomSheet
         visible={deleteInfoOpen}
         title="注销账号"
+        actions={closeAccount && <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ disabled: deletingAccount || !deletionPassword, busy: deletingAccount }}
+            disabled={deletingAccount || !deletionPassword}
+            onPress={() => void confirmAccountDeletion()}
+            style={[styles.secondaryButton, (deletingAccount || !deletionPassword) && styles.buttonDisabled]}
+          >
+            <Text style={[styles.secondaryButtonText, styles.rowLabelDanger]}>{deletingAccount ? "正在注销…" : "确认注销账号"}</Text>
+          </Pressable>}
         avoidKeyboard
         onClose={closeDeletionSheet}
       >
@@ -566,15 +576,7 @@ export function SettingsScreen({
             />
           </View>
           {deletionError !== "" && <Text accessibilityRole="alert" style={styles.errorText}>{deletionError}</Text>}
-          <Pressable
-            accessibilityRole="button"
-            accessibilityState={{ disabled: deletingAccount || !deletionPassword, busy: deletingAccount }}
-            disabled={deletingAccount || !deletionPassword}
-            onPress={() => void confirmAccountDeletion()}
-            style={[styles.secondaryButton, (deletingAccount || !deletionPassword) && styles.buttonDisabled]}
-          >
-            <Text style={[styles.secondaryButtonText, styles.rowLabelDanger]}>{deletingAccount ? "正在注销…" : "确认注销账号"}</Text>
-          </Pressable>
+
         </View> : <View style={styles.sheetBody}>
           <Text style={styles.sheetDescription}>
             {isCompanion ? "请切回用户身份，再验证邮箱账号密码办理注销。" : "注销需要有效的邮箱登录会话。"}

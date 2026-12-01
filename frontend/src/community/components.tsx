@@ -1,11 +1,12 @@
 import { useThemedStyles, useSkin } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Modal, PanResponder, Pressable, SafeAreaView, StyleSheet, Text, View } from "react-native";
+import { useCallback, useEffect, useState } from "react";
+import { ActivityIndicator, FlatList, Modal, Platform, Pressable, SafeAreaView, StyleSheet, Text, View } from "react-native";
 import { Image } from "expo-image";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import type { CommunityActor, CommunityComment, CommunityPost, PostMedia, PostVisibility } from "../../../contracts/community.ts";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
+import { useWebHorizontalSwipe } from "../components/useWebHorizontalSwipe";
 import { PixelAvatar } from "../components/PixelAvatar";
 import { CHROME, RADIUS } from "../theme/layoutTokens";
 
@@ -101,7 +102,7 @@ export function ActorLine({
       accessibilityRole={onPress ? "button" : undefined}
       accessibilityLabel={onPress ? `查看${actor.displayName}的主页` : undefined}
       onPress={onPress}
-      style={communityStyles.actorRow}
+      style={[communityStyles.actorRow, onPress && communityStyles.actorEntry]}
     >
       <PixelAvatar
         name={actor.displayName}
@@ -133,6 +134,7 @@ export function AuthPostImage({
   contentFit = "cover",
   cacheScope,
   draggable,
+  retryable = false,
 }: {
   media: PostMedia;
   resolveMedia?: MediaResolver;
@@ -140,47 +142,55 @@ export function AuthPostImage({
   contentFit?: "cover" | "contain";
   cacheScope?: string;
   draggable?: boolean;
+  retryable?: boolean;
 }) {
   const { ui } = useSkin();
   const cacheKey = cacheScope ? `${cacheScope}:${media.path}` : media.path;
+  const [attempt, retry] = useState(0);
+  const requestKey = JSON.stringify([cacheKey, attempt]);
   const [resolved, setResolved] = useState<{ key: string; source?: MediaSource }>();
 
   useEffect(() => {
     let active = true;
-    setResolved(undefined);
     if (!resolveMedia) {
-      setResolved({ key: cacheKey });
+      setResolved({ key: requestKey });
       return;
     }
     void resolveMedia(media.path).then(source => {
-      if (active) setResolved({ key: cacheKey, source });
+      if (active) setResolved({ key: requestKey, source });
     }).catch(() => {
-      if (active) setResolved({ key: cacheKey });
+      if (active) setResolved({ key: requestKey });
     });
     return () => { active = false; };
-  }, [media.path, resolveMedia, cacheKey]);
+  }, [media.path, resolveMedia, requestKey]);
 
-  const current = resolved?.key === cacheKey ? resolved : undefined;
+  const current = resolved?.key === requestKey ? resolved : undefined;
   if (current && !current.source) {
     return (
       <View style={[{ backgroundColor: ui.background[0], alignItems: "center", justifyContent: "center" }, style]}>
-        <Ionicons name="image-outline" size={20} color={ui.muted} />
+        {retryable ? <>
+          <Text accessibilityRole="alert" style={{ color: ui.ink }}>图片加载失败</Text>
+          <CommunityButton label="重试加载图片" onPress={() => retry(value => value + 1)} />
+        </> : <Ionicons name="image-outline" size={20} color={ui.muted} />}
       </View>
     );
   }
   if (!current?.source) {
-    return <View style={[{ backgroundColor: ui.background[0] }, style]} />;
+    return <View style={[{ backgroundColor: ui.background[0], justifyContent: "center" }, style]}>
+      {retryable && <ActivityIndicator accessibilityLabel="正在加载图片" color={ui.accent} />}
+    </View>;
   }
   return (
     <Image
+      key={requestKey}
       source={{ ...current.source, cacheKey }}
-      recyclingKey={cacheKey}
-      cachePolicy="memory"
+      recyclingKey={requestKey}
+      cachePolicy={attempt > 0 ? "none" : "memory"}
       accessibilityLabel={media.alt ?? "动态图片"}
       contentFit={contentFit}
       draggable={draggable}
       style={style}
-      onError={() => setResolved({ key: cacheKey })}
+      onError={() => setResolved(previous => previous === current ? { key: requestKey } : previous)}
     />
   );
 }
@@ -260,14 +270,13 @@ function MediaLightbox({ images, initialIndex, resolveMedia, cacheScope, onClose
   const move = useCallback((step: number) => {
     setIndex(current => Math.max(0, Math.min(lastIndex, Math.min(current, lastIndex) + step)));
   }, [lastIndex]);
-  const swipe = useMemo(() => PanResponder.create({
-    onStartShouldSetPanResponder: () => lastIndex > 0,
-    onPanResponderRelease: (_, { dx, dy }) => {
-      if (Math.abs(dx) >= LIGHTBOX_SWIPE_DISTANCE && Math.abs(dx) > Math.abs(dy)) {
-        move(dx < 0 ? 1 : -1);
-      }
-    },
-  }), [lastIndex, move]);
+  const [{ width: pageWidth, height: pageHeight }, setPageSize] = useState({ width: 0, height: 0 });
+  const webSwipeRef = useWebHorizontalSwipe({
+    distance: LIGHTBOX_SWIPE_DISTANCE,
+    canStart: event => lastIndex > 0 && !(event.target instanceof Element && event.target.closest("button, [role=button]")),
+    onSwipe: direction => move(direction === "left" ? 1 : -1),
+    onArrow: direction => move(direction === "right" ? 1 : -1),
+  });
 
   return (
     <Modal transparent animationType="fade" onRequestClose={onClose}>
@@ -279,26 +288,46 @@ function MediaLightbox({ images, initialIndex, resolveMedia, cacheScope, onClose
             <Ionicons name="close" size={22} color={ui.onDark} />
           </Pressable>
         </View>
-        <View style={s.mediaStage}>
-          <View style={s.mediaFrame} {...swipe.panHandlers}>
-            <AuthPostImage media={images[visibleIndex]} resolveMedia={resolveMedia} cacheScope={cacheScope}
-              contentFit="contain" draggable={false} style={s.mediaImage} />
-          </View>
-          {lastIndex > 0 && (
-            <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, s.mediaNavigation]}>
-              <Pressable accessibilityRole="button" accessibilityLabel="上一张图片"
-                disabled={visibleIndex === 0} onPress={() => move(-1)}
-                style={[s.mediaControl, visibleIndex === 0 && s.mediaControlDisabled]}>
-                <Ionicons name="chevron-back" size={22} color={ui.onDark} />
-              </Pressable>
-              <Pressable accessibilityRole="button" accessibilityLabel="下一张图片"
-                disabled={visibleIndex === lastIndex} onPress={() => move(1)}
-                style={[s.mediaControl, visibleIndex === lastIndex && s.mediaControlDisabled]}>
-                <Ionicons name="chevron-forward" size={22} color={ui.onDark} />
-              </Pressable>
+        {Platform.OS === "web" ? (
+          <View ref={webSwipeRef} style={[s.mediaStage, { touchAction: "pan-y" } as object]}
+            tabIndex={lastIndex > 0 ? 0 : undefined}
+            accessibilityLabel={lastIndex > 0 ? "大图预览，可左右滑动切换图片" : undefined}>
+            <View style={s.mediaFrame}>
+              <AuthPostImage key={images[visibleIndex].path} retryable media={images[visibleIndex]} resolveMedia={resolveMedia} cacheScope={cacheScope}
+                contentFit="contain" draggable={false} style={s.mediaImage} />
             </View>
-          )}
-        </View>
+          </View>
+        ) : (
+          <View style={s.mediaPager} onLayout={event => {
+            const { width, height } = event.nativeEvent.layout;
+            setPageSize(previous => previous.width === width && previous.height === height ? previous : { width, height });
+          }}>
+            {pageWidth > 0 && pageHeight > 0 && <FlatList
+              key={pageWidth}
+              horizontal
+              pagingEnabled
+              scrollEnabled={lastIndex > 0}
+              showsHorizontalScrollIndicator={false}
+              initialScrollIndex={visibleIndex}
+              initialNumToRender={2}
+              windowSize={3}
+              getItemLayout={(_, index) => ({ length: pageWidth, offset: pageWidth * index, index })}
+              data={images}
+              keyExtractor={(image, index) => `${image.path}:${index}`}
+              onScroll={event => {
+                const page = Math.round(event.nativeEvent.contentOffset.x / pageWidth);
+                setIndex(Math.max(0, Math.min(lastIndex, page)));
+              }}
+              scrollEventThrottle={16}
+              renderItem={({ item }) => <View style={[s.mediaStage, { flex: 0, width: pageWidth, height: pageHeight }]}>
+                <View style={s.mediaFrame}>
+                  <AuthPostImage retryable media={item} resolveMedia={resolveMedia} cacheScope={cacheScope}
+                    contentFit="contain" draggable={false} style={s.mediaImage} />
+                </View>
+              </View>}
+            />}
+          </View>
+        )}
       </SafeAreaView>
     </Modal>
   );
@@ -351,6 +380,9 @@ export function ContentCard({
     <PostMediaGrid media={postMedia} resolveMedia={resolveMedia} cacheScope={cacheScope} cover={imageCard} />
   ) : null;
 
+  const body = <Text selectable={!onDetail} numberOfLines={imageCard ? FEED_IMAGE_CAPTION_LINES : undefined}
+    style={inFeed ? communityStyles.feedBody : communityStyles.body}>{item.body}</Text>;
+
   const content = (
     <>
       {highlighted && <Text style={communityStyles.meta}>通知指向的评论</Text>}
@@ -364,11 +396,10 @@ export function ContentCard({
         </Pressable>
       )}
       {(!imageCard || item.body.trim().length > 0) && (
-        <Text selectable numberOfLines={imageCard ? FEED_IMAGE_CAPTION_LINES : undefined}
-          style={inFeed ? communityStyles.feedBody : communityStyles.body}>{item.body}</Text>
+        onDetail ? <Pressable onPress={onDetail} accessible={false}>{body}</Pressable> : body
       )}
       {!imageCard && media}
-      {item.mentions && item.mentions.length > 0 && <View style={communityStyles.row}>
+      {item.mentions && item.mentions.length > 0 && <View pointerEvents="box-none" style={communityStyles.row}>
         {item.mentions.map(actor => (
           <Pressable key={actor.id} accessibilityRole="link" accessibilityLabel={`查看${actor.displayName}的主页（@${actor.handle}）`}
             onPress={() => onMention(actor.id)} style={communityStyles.actionChip}>
@@ -376,8 +407,8 @@ export function ContentCard({
           </Pressable>
         ))}
       </View>}
-      <View style={[communityStyles.cardFooter, inFeed && communityStyles.feedCardFooter]}>
-        <View style={[communityStyles.cardFooterLeft, inFeed && communityStyles.feedCardActions]}>
+      <View pointerEvents="box-none" style={[communityStyles.cardFooter, inFeed && communityStyles.feedCardFooter]}>
+        <View pointerEvents="box-none" style={[communityStyles.cardFooterLeft, inFeed && communityStyles.feedCardActions]}>
           {onLike && "likeCount" in item && (
             <Pressable accessibilityRole="button" accessibilityLabel={item.likedByMe ? "取消点赞" : "点赞"}
               accessibilityState={{ selected: item.likedByMe, disabled: likeDisabled }}
@@ -417,7 +448,7 @@ export function ContentCard({
             </Pressable>
           )}
         </View>
-        <View style={[communityStyles.cardFooterRight, inFeed && communityStyles.feedCardActions]}>
+        <View pointerEvents="box-none" style={[communityStyles.cardFooterRight, inFeed && communityStyles.feedCardActions]}>
           {onShare && (
             <Pressable accessibilityRole="button" accessibilityLabel="分享动态" disabled={shareDisabled} onPress={onShare}
               style={({ pressed }) => [communityStyles.actionChip, communityStyles.feedCardAction, pressed && { opacity: 0.65 }]}>
@@ -455,7 +486,9 @@ export function ContentCard({
   return (
     <View style={[communityStyles.card, inFeed && communityStyles.feedCard,
       imageCard && communityStyles.feedImageCard, highlighted && { borderColor: ui.accent }]}>
-      {imageCard ? <>{media}<View style={communityStyles.feedImageContent}>{content}</View></> : content}
+      {onDetail && <Pressable style={StyleSheet.absoluteFill} accessibilityRole="button"
+        accessibilityLabel="查看动态详情" onPress={onDetail} />}
+      {imageCard ? <>{media}<View pointerEvents="box-none" style={communityStyles.feedImageContent}>{content}</View></> : content}
     </View>
   );
 }
@@ -528,6 +561,7 @@ export const createCommunityStyles = (ui: UiPalette) => StyleSheet.create({
     fontSize: 11,
     fontWeight: "600",
   },
+  actorEntry: { alignSelf: "flex-start", maxWidth: "100%" },
   actorRow: { flexDirection: "row", alignItems: "center", gap: 10 },
   actorTextWrap: { flex: 1, minWidth: 0 },
   actorNameLine: { flexDirection: "row", alignItems: "center", gap: 6 },
@@ -574,10 +608,8 @@ export const createCommunityStyles = (ui: UiPalette) => StyleSheet.create({
     paddingHorizontal: 10, paddingVertical: 4, fontSize: 13, fontWeight: "600" },
   mediaControl: { width: 44, height: 44, borderRadius: RADIUS.pill, backgroundColor: ui.lightboxScrim,
     alignItems: "center", justifyContent: "center" },
-  mediaControlDisabled: { opacity: 0.4 },
+  mediaPager: { flex: 1 },
   mediaStage: { flex: 1, alignItems: "center", justifyContent: "center" },
   mediaFrame: { width: "92%", height: "78%" },
   mediaImage: { width: "100%", height: "100%", backgroundColor: "transparent" },
-  mediaNavigation: { flexDirection: "row", alignItems: "center",
-    justifyContent: "space-between", paddingHorizontal: CHROME.screenInset },
 });

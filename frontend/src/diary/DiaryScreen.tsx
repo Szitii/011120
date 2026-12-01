@@ -11,6 +11,7 @@ import {
   StyleSheet,
   Text,
   View,
+  useWindowDimensions,
   type LayoutChangeEvent,
 } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
@@ -18,6 +19,7 @@ import { setStringAsync } from "expo-clipboard";
 import { LinearGradient } from "expo-linear-gradient";
 import type { DiaryEntry, DiaryWriteResult } from "../../../contracts/chat.ts";
 import { safeClientMessage } from "../adapters/real-api";
+import { useWebHorizontalSwipe } from "../components/useWebHorizontalSwipe";
 import { BottomSheet } from "../components/BottomSheet";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { CommunityButton, useCommunityStyles } from "../community/components";
@@ -32,7 +34,14 @@ import type { DiaryClient } from "./client";
 
 const PAGE_TURN_VELOCITY = 0.18;
 const PAGE_TURN_MIN_PROGRESS = 0.14;
-const GRAB_SLOP_PX = 4;
+const GRAB_SLOP_PX = 8;
+const SYSTEM_EDGE_WIDTH = 24;
+const NATIVE_BACK_GUTTER_WIDTH = 48;
+const BACK_GESTURE_EDGE = 112;
+const WEB_BACK_TOUCH_WIDTH = 112;
+const WEB_BACK_MOUSE_WIDTH = 144;
+const BACK_GESTURE_DISTANCE = 56;
+const WEB_VERTICAL_TOUCH = Platform.OS === "web" ? ({ touchAction: "pan-y" } as object) : undefined;
 const MAX_CURL_ANGLE_DEG = 28;
 const CYLINDER_SHADE_WIDTH = 58;
 const FOLD_SHADOW_WIDTH = 42;
@@ -172,30 +181,26 @@ function DiaryPaperFace({
           <View style={ds.paperRule} />
         </View>
 
-        {onBodyScrollStateChange ? (
-          <ScrollView
-            style={ds.paperBodyScroll}
-            contentContainerStyle={ds.paperBodyScrollContent}
-            scrollEnabled={Boolean(bodyScrollEnabled)}
-            bounces={false}
-            alwaysBounceVertical={false}
-            showsVerticalScrollIndicator={false}
-            onLayout={event => {
-              viewportHeightRef.current = event.nativeEvent.layout.height;
-              reportOverflow();
-            }}
-            onContentSizeChange={(_w, h) => {
-              contentHeightRef.current = h;
-              reportOverflow();
-            }}
-          >
-            <Text selectable={selectable} style={ds.paperBody}>{entry.body}</Text>
-          </ScrollView>
-        ) : (
-          <View style={ds.paperBodyStatic}>
-            <Text selectable={false} style={ds.paperBody}>{entry.body}</Text>
-          </View>
-        )}
+        <ScrollView
+          style={[ds.paperBodyScroll, WEB_VERTICAL_TOUCH]}
+          contentContainerStyle={ds.paperBodyScrollContent}
+          scrollEnabled={Boolean(onBodyScrollStateChange && bodyScrollEnabled)}
+          directionalLockEnabled={Platform.OS === "ios"}
+          disableScrollViewPanResponder={Platform.OS === "ios"}
+          bounces={false}
+          alwaysBounceVertical={false}
+          showsVerticalScrollIndicator={false}
+          onLayout={onBodyScrollStateChange ? (event => {
+            viewportHeightRef.current = event.nativeEvent.layout.height;
+            reportOverflow();
+          }) : undefined}
+          onContentSizeChange={onBodyScrollStateChange ? ((_w, h) => {
+            contentHeightRef.current = h;
+            reportOverflow();
+          }) : undefined}
+        >
+          <Text selectable={Boolean(onBodyScrollStateChange && selectable)} style={ds.paperBody}>{entry.body}</Text>
+        </ScrollView>
 
         <View style={ds.pageFooter}>
           <Text style={ds.pageNumber}>{pageNumber} / {totalPages}</Text>
@@ -225,11 +230,15 @@ export function DiaryScreen({
   onSelectCompanion?: (companion: OwnerCompanionSummary) => void;
   onBack?: () => void;
 }) {
+  const { width: windowWidth } = useWindowDimensions();
   const s = useCommunityStyles();
   const { skin, ui } = useSkin();
   const ds = useMemo(() => createStyles(ui, skin.isDark), [ui, skin.isDark]);
   const [bookOpen, setBookOpen] = useState(Boolean(entryId));
-  const [selectedId, setSelectedId] = useState(entryId);
+  const [{ selectedId, curl }, setPage] = useState<{
+    selectedId?: string;
+    curl?: { fromId: string; direction: "next" | "prev" };
+  }>({ selectedId: entryId });
   const transition = useRef(new Animated.Value(1)).current;
 
   // Multi-angle GPU cylindrical page curl:
@@ -240,6 +249,10 @@ export function DiaryScreen({
   const curlProgress = useRef(new Animated.Value(0)).current;
   const liveAngleRef = useRef(0);
   const liveProgressRef = useRef(0);
+  const touchStartX = useRef(0);
+  const nativeBackStart = useRef<{ id: number; x: number; y: number }>(undefined);
+  const nativeTouchStart = useRef<{ id: number; x: number; y: number }>(undefined);
+  const webBackCandidate = useRef(false);
   const touchRelYRef = useRef<number | null>(null);
   const viewportTopYRef = useRef<number | null>(null);
   const viewportRef = useRef<ComponentRef<typeof View>>(null);
@@ -255,13 +268,10 @@ export function DiaryScreen({
     return raw % 2 === 0 ? raw : raw + 1;
   }, [stageHeight, stageWidth]);
 
-  const [turnMode, setTurnMode] = useState<"idle" | "next" | "prev">("idle");
   const turnModeRef = useRef<"idle" | "next" | "prev">("idle");
-  const pendingCommitResetRef = useRef(false);
 
   const [bodyCanScroll, setBodyCanScroll] = useState(false);
-  const bodyCanScrollRef = useRef(false);
-  const gestureAxisRef = useRef<"none" | "horizontal" | "vertical">("none");
+  const gestureAxisRef = useRef<"none" | "horizontal" | "vertical" | "back">("none");
   const isAnimatingTurnRef = useRef(false);
   const lookupCursors = useRef(new Set<string>());
 
@@ -291,13 +301,12 @@ export function DiaryScreen({
   const appActive = useAppIsActive();
 
   const handleBodyScrollStateChange = useCallback((canScroll: boolean) => {
-    bodyCanScrollRef.current = canScroll;
     setBodyCanScroll(prev => (prev === canScroll ? prev : canScroll));
   }, []);
 
   const restFoldX = stageWidth / 2 + 2;
 
-  const resetCurlState = useCallback(() => {
+  const resetCurlState = useCallback((nextId?: string) => {
     curlAngle.stopAnimation();
     uFold.stopAnimation();
     curlProgress.stopAnimation();
@@ -310,15 +319,8 @@ export function DiaryScreen({
     gestureAxisRef.current = "none";
     turnModeRef.current = "idle";
     isAnimatingTurnRef.current = false;
-    setTurnMode("idle");
+    setPage(previous => ({ selectedId: nextId ?? previous.selectedId }));
   }, [curlAngle, curlProgress, restFoldX, uFold]);
-
-  // Synchronously reset before browser paint right after selectedId commits — zero 1-frame flash
-  useLayoutEffect(() => {
-    if (!pendingCommitResetRef.current) return;
-    pendingCommitResetRef.current = false;
-    resetCurlState();
-  }, [resetCurlState, selectedId]);
 
   // Keep rest fold aligned whenever viewport width is measured while idle
   useLayoutEffect(() => {
@@ -513,7 +515,8 @@ ${entry.body}`;
     if (!pendingTurn.current || loadingOlder) return;
     const from = items.findIndex(item => item.id === pendingTurn.current);
     pendingTurn.current = undefined;
-    if (from >= 0 && items[from + 1]) setSelectedId(items[from + 1].id);
+    const target = from >= 0 ? items[from + 1] : undefined;
+    if (target) setPage({ selectedId: target.id });
   }, [items, loadingOlder]);
   useEffect(() => {
     if (!bookOpen || !seeking || loading || loadingOlder || readError || !cursor
@@ -534,16 +537,15 @@ ${entry.body}`;
     });
   }
 
-  function closeBook() {
+  const closeBook = useCallback(() => {
     transition.stopAnimation();
     transition.setValue(1);
-    pendingCommitResetRef.current = false;
     resetCurlState();
     setMenuOpen(false);
     setSettingsOpen(false);
     setConfirmId(undefined);
     setBookOpen(false);
-  }
+  }, [resetCurlState, transition]);
 
   const requestOlderPage = useCallback(() => {
     if (items[pageIndex] && cursor && !loadingOlder) {
@@ -552,28 +554,65 @@ ${entry.body}`;
     }
   }, [cursor, items, loadingOlder, pageIndex, read]);
 
-  const claimHorizontalGesture = useCallback((dx: number, dy: number): boolean => {
-    if (!entry || isAnimatingTurnRef.current || gestureAxisRef.current === "vertical") return false;
-    if (gestureAxisRef.current === "horizontal") return true;
-    const adx = Math.abs(dx);
-    const ady = Math.abs(dy);
-    // When page text fits without vertical scroll, NEVER lock to vertical — accept any diagonal peel immediately!
-    if (!bodyCanScrollRef.current) {
-      if (adx > GRAB_SLOP_PX) {
-        gestureAxisRef.current = "horizontal";
-        return true;
-      }
+  const webBackSwipeRef = useWebHorizontalSwipe({
+    distance: BACK_GESTURE_DISTANCE,
+    rightOnly: true,
+    canStart: (event, node) => {
+      const mouse = event.pointerType === "mouse";
+      const bounds = node.getBoundingClientRect();
+      const withinReader = event.clientX - bounds.left <= Math.min(bounds.width / 3, mouse ? WEB_BACK_MOUSE_WIDTH : WEB_BACK_TOUCH_WIDTH);
+      webBackCandidate.current = !menuOpen && !isAnimatingTurnRef.current
+        && turnModeRef.current === "idle"
+        && (mouse || event.clientX >= SYSTEM_EDGE_WIDTH)
+        && withinReader
+        && !(event.target instanceof Element && event.target.closest("button, [role=button], input, textarea"));
+      return webBackCandidate.current;
+    },
+    onSwipe: closeBook,
+  });
+
+  const nativeBackGesture = useMemo(() => PanResponder.create({
+    // This surface sits outside the paper's ScrollView, so it can own the touch from the start.
+    onStartShouldSetPanResponder: event => !menuOpen && !isAnimatingTurnRef.current
+      && turnModeRef.current === "idle" && event.nativeEvent.touches.length === 1
+      && event.nativeEvent.pageX >= SYSTEM_EDGE_WIDTH,
+    onPanResponderGrant: event => {
+      const touch = event.nativeEvent.touches[0];
+      nativeBackStart.current = touch ? { id: touch.identifier, x: touch.pageX, y: touch.pageY } : undefined;
+    },
+    onPanResponderTerminationRequest: () => false,
+    onPanResponderStart: (_, gesture) => {
+      if (gesture.numberActiveTouches > 1) nativeBackStart.current = undefined;
+    },
+    onPanResponderRelease: (event, gesture) => {
+      const start = nativeBackStart.current;
+      nativeBackStart.current = undefined;
+      if (!start) return;
+      const end = event.nativeEvent.changedTouches.find(touch => touch.identifier === start.id);
+      const dx = end ? end.pageX - start.x : gesture.dx;
+      const dy = end ? end.pageY - start.y : gesture.dy;
+      if (dx >= BACK_GESTURE_DISTANCE && dx >= Math.abs(dy) * 1.5) closeBook();
+    },
+    onPanResponderTerminate: () => { nativeBackStart.current = undefined; },
+  }), [closeBook, menuOpen]);
+
+  const claimHorizontalGesture = useCallback((dx: number, dy: number, startX: number, touches: number): boolean => {
+    if (!entry || menuOpen || isAnimatingTurnRef.current || touches !== 1
+      || startX < SYSTEM_EDGE_WIDTH || startX > windowWidth - SYSTEM_EDGE_WIDTH) return false;
+    if (gestureAxisRef.current === "vertical") return false;
+    if (gestureAxisRef.current !== "none") return true;
+    const horizontal = Math.abs(dx);
+    const vertical = Math.abs(dy);
+    if (vertical >= GRAB_SLOP_PX && vertical > horizontal) {
+      gestureAxisRef.current = "vertical";
       return false;
     }
-    if (adx > GRAB_SLOP_PX && adx >= ady * 0.65) {
-      gestureAxisRef.current = "horizontal";
-      return true;
-    }
-    if (ady > 16 && ady > adx * 2.1) {
-      gestureAxisRef.current = "vertical";
-    }
-    return false;
-  }, [entry]);
+    if (horizontal < GRAB_SLOP_PX || horizontal < vertical * 1.35) return false;
+    if (Platform.OS === "web" && dx > 0 && webBackCandidate.current) return false;
+    gestureAxisRef.current = Platform.OS !== "web" && dx > 0 && startX <= BACK_GESTURE_EDGE
+      ? "back" : "horizontal";
+    return true;
+  }, [entry, menuOpen, windowWidth]);
 
   const cancelCurlToRest = useCallback((mode: "next" | "prev") => {
     if (reducedMotion) {
@@ -612,14 +651,13 @@ ${entry.body}`;
     presetAngleDeg?: number,
   ) => {
     const target = direction === "next" ? nextEntry : prevEntry;
-    if (!target) {
+    if (!entry || !target) {
       if (direction === "next") requestOlderPage();
       cancelCurlToRest(direction);
       return;
     }
     if (reducedMotion) {
-      resetCurlState();
-      setSelectedId(target.id);
+      resetCurlState(target.id);
       return;
     }
     isAnimatingTurnRef.current = true;
@@ -634,7 +672,7 @@ ${entry.body}`;
       curlAngle.setValue(startAngle);
       uFold.setValue(startU);
       curlProgress.setValue(startP);
-      setTurnMode(direction);
+      setPage(previous => ({ ...previous, curl: { fromId: entry.id, direction } }));
     }
 
     // Gently straighten as the page sweeps past the bound spine
@@ -669,17 +707,13 @@ ${entry.body}`;
         useNativeDriver: true,
       }),
     ]).start(({ finished }) => {
-      if (finished) {
-        pendingCommitResetRef.current = true;
-        setSelectedId(target.id);
-      } else {
-        resetCurlState();
-      }
+      resetCurlState(finished ? target.id : undefined);
     });
   }, [
     cancelCurlToRest,
     curlAngle,
     curlProgress,
+    entry,
     nextEntry,
     prevEntry,
     reducedMotion,
@@ -696,18 +730,30 @@ ${entry.body}`;
       if (!isAnimatingTurnRef.current) {
         gestureAxisRef.current = "none";
         touchRelYRef.current = null;
-        const pageY = evt.nativeEvent?.pageY;
+        const { pageX, pageY } = evt.nativeEvent;
+        const touch = evt.nativeEvent.touches?.[0];
+        touchStartX.current = touch?.pageX ?? pageX;
+        nativeTouchStart.current = Platform.OS !== "web" && evt.nativeEvent.touches?.length === 1 && touch
+          ? { id: touch.identifier, x: touch.pageX, y: touch.pageY }
+          : undefined;
         if (typeof pageY === "number" && viewportTopYRef.current !== null) {
           touchRelYRef.current = clamp(pageY - viewportTopYRef.current, 0, stageHeight);
         }
       }
       return false;
     },
-    onMoveShouldSetPanResponder: (_, gesture) => claimHorizontalGesture(gesture.dx, gesture.dy),
-    onMoveShouldSetPanResponderCapture: (_, gesture) => claimHorizontalGesture(gesture.dx, gesture.dy),
+    onMoveShouldSetPanResponder: (_, gesture) => claimHorizontalGesture(gesture.dx, gesture.dy, touchStartX.current, gesture.numberActiveTouches),
+    onMoveShouldSetPanResponderCapture: (_, gesture) => claimHorizontalGesture(gesture.dx, gesture.dy, touchStartX.current, gesture.numberActiveTouches),
     onPanResponderTerminationRequest: () => false,
+    onPanResponderStart: (_, gesture) => {
+      if (gesture.numberActiveTouches > 1) nativeTouchStart.current = undefined;
+    },
     onPanResponderMove: (_, gesture) => {
-      if (reducedMotion || !entry || isAnimatingTurnRef.current) return;
+      if (gesture.numberActiveTouches !== 1) {
+        gestureAxisRef.current = "vertical";
+        return;
+      }
+      if (reducedMotion || !entry || isAnimatingTurnRef.current || gestureAxisRef.current !== "horizontal") return;
       const dx = gesture.dx;
       const dy = gesture.dy;
       const relY = touchRelYRef.current !== null
@@ -737,7 +783,7 @@ ${entry.body}`;
         curlProgress.setValue(p);
         if (entering) {
           turnModeRef.current = "next";
-          setTurnMode("next");
+          setPage(previous => ({ ...previous, curl: { fromId: entry.id, direction: "next" } }));
         }
       } else if (dx > GRAB_SLOP_PX && prevEntry) {
         const entering = turnModeRef.current !== "prev";
@@ -757,14 +803,35 @@ ${entry.body}`;
         curlProgress.setValue(p);
         if (entering) {
           turnModeRef.current = "prev";
-          setTurnMode("prev");
+          setPage(previous => ({ ...previous, curl: { fromId: entry.id, direction: "prev" } }));
         }
       }
     },
-    onPanResponderRelease: (_, gesture) => {
+    onPanResponderRelease: (event, gesture) => {
+      const start = nativeTouchStart.current;
+      nativeTouchStart.current = undefined;
+      const axis = gestureAxisRef.current;
       gestureAxisRef.current = "none";
       if (!entry || isAnimatingTurnRef.current) return;
+      if (axis === "back") {
+        // PanResponder resets dx/dy on grant, after the swipe has already started.
+        const end = start && event.nativeEvent.changedTouches.find(touch => touch.identifier === start.id);
+        if (!start || !end) return;
+        const dx = end.pageX - start.x;
+        if (dx >= BACK_GESTURE_DISTANCE && dx >= Math.abs(end.pageY - start.y) * 1.5) closeBook();
+        return;
+      }
+      if (reducedMotion && axis === "horizontal") {
+        if (Math.abs(gesture.dx) >= BACK_GESTURE_DISTANCE && Math.abs(gesture.dx) >= Math.abs(gesture.dy) * 1.35) {
+          completePageCurl(gesture.dx < 0 ? "next" : "prev");
+        }
+        return;
+      }
       const mode = turnModeRef.current;
+      if (axis !== "horizontal") {
+        if (mode !== "idle") cancelCurlToRest(mode);
+        return;
+      }
       if (mode === "next") {
         const p = liveProgressRef.current;
         const shouldComplete =
@@ -790,20 +857,15 @@ ${entry.body}`;
       }
     },
     onPanResponderTerminate: () => {
+      nativeTouchStart.current = undefined;
       gestureAxisRef.current = "none";
       const mode = turnModeRef.current;
-      if (mode === "idle" || isAnimatingTurnRef.current) return;
-      if (mode === "next" && liveProgressRef.current >= 0.26 && (nextEntry || cursor)) {
-        completePageCurl("next", -0.2);
-      } else if (mode === "prev" && (1 - liveProgressRef.current) >= 0.26 && prevEntry) {
-        completePageCurl("prev", 0.2);
-      } else {
-        cancelCurlToRest(mode);
-      }
+      if (mode !== "idle" && !isAnimatingTurnRef.current) cancelCurlToRest(mode);
     },
   }), [
     cancelCurlToRest,
     claimHorizontalGesture,
+    closeBook,
     completePageCurl,
     curlAngle,
     curlProgress,
@@ -939,6 +1001,8 @@ ${entry.body}`;
       ? { count: items.length, hasMore: Boolean(cursor), latestAt: items[0]?.writtenAt, loading: false }
       : undefined;
 
+  // Commit the new paper and hide the old fold layers in the same render.
+  const turnMode = curl && curl.fromId === entry?.id ? curl.direction : "idle";
   const isCurling = turnMode !== "idle";
   const topEntry = turnMode === "prev" && prevEntry ? prevEntry : entry;
   const topPageNumber = turnMode === "prev" && prevEntry ? pageIndex : pageIndex + 1;
@@ -1040,84 +1104,78 @@ ${entry.body}`;
         </Pressable>
       </View>
 
-      {/* Fixed non-scrolling reader viewport: screen and book stay 100% locked when touching edges or flipping */}
-      <View
-        style={[
-          ds.readerGestureStage,
-          Platform.OS === "web"
-            ? ({ touchAction: bodyCanScroll ? "pan-y" : "none" } as object)
-            : null,
-        ]}
-        {...pageGesture.panHandlers}
-      >
-        {(writing || notice !== "" || (sharedNotice && entry && sharedNotice.id === entry.id)) && (
-          <View style={ds.statusStack}>
-            {writing && <Text accessibilityLiveRegion="polite" style={ds.statusText}>TA 正在写日记…</Text>}
-            {notice !== "" && <Text accessibilityLiveRegion="polite" style={ds.statusText}>{notice}</Text>}
-            {sharedNotice && entry && sharedNotice.id === entry.id && (
-              <Text accessibilityLiveRegion="polite" style={ds.statusText}>{sharedNotice.message}</Text>
-            )}
-          </View>
-        )}
+      <View style={ds.readerViewport}>
+        <View
+          style={[ds.readerGestureStage, WEB_VERTICAL_TOUCH]}
+          {...pageGesture.panHandlers}
+          ref={webBackSwipeRef}
+        >
+          {(writing || notice !== "" || (sharedNotice && entry && sharedNotice.id === entry.id)) && (
+            <View style={ds.statusStack}>
+              {writing && <Text accessibilityLiveRegion="polite" style={ds.statusText}>TA 正在写日记…</Text>}
+              {notice !== "" && <Text accessibilityLiveRegion="polite" style={ds.statusText}>{notice}</Text>}
+              {sharedNotice && entry && sharedNotice.id === entry.id && (
+                <Text accessibilityLiveRegion="polite" style={ds.statusText}>{sharedNotice.message}</Text>
+              )}
+            </View>
+          )}
 
-        {loading && items.length === 0 && (
-          <View style={ds.centerState}>
-            <ActivityIndicator accessibilityLabel="正在读取日记" color={ui.accent} />
-          </View>
-        )}
+          {loading && items.length === 0 && (
+            <View style={ds.centerState}>
+              <ActivityIndicator accessibilityLabel="正在读取日记" color={ui.accent} />
+            </View>
+          )}
 
-        {readError && (
-          <View style={[s.card, ds.errorCard]}>
-            <Text accessibilityRole="alert" style={s.body}>{readError.title}</Text>
-            <CommunityButton label="重新加载" onPress={() => void read(readError.cursor)} />
-          </View>
-        )}
+          {readError && (
+            <View style={[s.card, ds.errorCard]}>
+              <Text accessibilityRole="alert" style={s.body}>{readError.title}</Text>
+              <CommunityButton label="重新加载" onPress={() => void read(readError.cursor)} />
+            </View>
+          )}
 
-        {!loading && !writing && !readError && items.length === 0 && (
-          <View style={ds.centerState}>
-            <Text style={ds.emptyText}>这里还没有日记。</Text>
-          </View>
-        )}
+          {!loading && !writing && !readError && items.length === 0 && (
+            <View style={ds.centerState}>
+              <Text style={ds.emptyText}>这里还没有日记。</Text>
+            </View>
+          )}
 
-        {seeking && !canSeek && !loading && !loadingOlder && !readError && (
-          <Text accessibilityLiveRegion="polite" style={ds.statusText}>暂未找到该篇日记，可继续阅读已有日记。</Text>
-        )}
+          {seeking && !canSeek && !loading && !loadingOlder && !readError && (
+            <Text accessibilityLiveRegion="polite" style={ds.statusText}>暂未找到该篇日记，可继续阅读已有日记。</Text>
+          )}
 
-        {entry && topEntry && (
-          <Animated.View style={[ds.bookStage, { transform: [{ scale: transition }] }]}>
-            <View pointerEvents="none" style={ds.stackedEdgeBack} />
-            <View pointerEvents="none" style={ds.stackedEdgeMid} />
+          {entry && topEntry && (
+            <Animated.View style={[ds.bookStage, { transform: [{ scale: transition }] }]}>
+              <View pointerEvents="none" style={ds.stackedEdgeBack} />
+              <View pointerEvents="none" style={ds.stackedEdgeMid} />
 
-            <View style={ds.paperShadowWrap}>
-              {/* paperViewport has borderWidth: 0 so layout width === exact inner content width (zero text reflow!) */}
-              <View
-                ref={viewportRef}
-                onLayout={onViewportLayout}
-                style={ds.paperViewport}
-              >
-                {/* Layer 1: Stationary 1:1 underlying page revealed smoothly as top page curls away */}
-                {isCurling && bottomEntry && (
+              <View style={ds.paperShadowWrap}>
+                {/* paperViewport has borderWidth: 0 so layout width === exact inner content width (zero text reflow!) */}
+                <View
+                  ref={viewportRef}
+                  onLayout={onViewportLayout}
+                  style={ds.paperViewport}
+                >
+                  {/* Layer 1: Stationary 1:1 underlying page revealed smoothly as top page curls away */}
                   <View
                     pointerEvents="none"
                     accessibilityElementsHidden
                     importantForAccessibility="no-hide-descendants"
-                    style={ds.underlaySheetLayer}
+                    style={[ds.underlaySheetLayer, (!isCurling || !bottomEntry) && staticStyles.hiddenLayer]}
                   >
                     <DiaryPaperFace
-                      entry={bottomEntry}
+                      entry={bottomEntry ?? topEntry}
                       pageNumber={bottomPageNumber}
                       totalPages={items.length}
                       selectable={false}
                       ds={ds}
                     />
                   </View>
-                )}
 
-                {/* Shadow cast across the diagonal fold crease onto the stationary underlying page */}
-                {isCurling && hasMeasuredStage && (
+                  {/* Shadow cast across the diagonal fold crease onto the stationary underlying page */}
                   <Animated.View
                     pointerEvents="none"
-                    style={[ds.rightFoldShadow, rightShadowGeometry, rightFoldShadowStyle]}
+                    style={[ds.rightFoldShadow, rightShadowGeometry,
+                      isCurling && hasMeasuredStage ? rightFoldShadowStyle : staticStyles.hiddenLayer]}
                   >
                     <LinearGradient
                       colors={ds.rightFoldShadowColors}
@@ -1127,50 +1185,49 @@ ${entry.body}`;
                       style={staticStyles.fillLayer}
                     />
                   </Animated.View>
-                )}
 
-                {/* Layer 2: PERMANENTLY mounted active front page — NEVER unmounted on curl start/end */}
-                <Animated.View
-                  style={[
-                    ds.rotatedClipOuter,
-                    hasMeasuredStage ? clipBoxGeometry : staticStyles.fillLayer,
-                    ds.frontClipLayer,
-                    hasMeasuredStage ? outerClipTransformStyle : null,
-                  ]}
-                >
+                  {/* Layer 2: PERMANENTLY mounted active front page — NEVER unmounted on curl start/end */}
                   <Animated.View
                     style={[
-                      staticStyles.fillLayer,
-                      hasMeasuredStage ? frontInnerTransformStyle : null,
+                      ds.rotatedClipOuter,
+                      hasMeasuredStage ? clipBoxGeometry : staticStyles.fillLayer,
+                      ds.frontClipLayer,
+                      isCurling && hasMeasuredStage ? outerClipTransformStyle : null,
                     ]}
                   >
-                    <View
+                    <Animated.View
                       style={[
-                        ds.centeredPageBox,
-                        hasMeasuredStage ? centeredPageInClipGeometry : staticStyles.fillLayer,
+                        staticStyles.fillLayer,
+                        isCurling && hasMeasuredStage ? frontInnerTransformStyle : null,
                       ]}
                     >
-                      <DiaryPaperFace
-                        entry={topEntry}
-                        pageNumber={topPageNumber}
-                        totalPages={items.length}
-                        loadingOlder={!isCurling ? loadingOlder : false}
-                        selectable={false}
-                        bodyScrollEnabled={!isCurling && bodyCanScroll}
-                        onBodyScrollStateChange={handleBodyScrollStateChange}
-                        ds={ds}
-                      />
-                    </View>
+                      <View
+                        style={[
+                          ds.centeredPageBox,
+                          hasMeasuredStage ? centeredPageInClipGeometry : staticStyles.fillLayer,
+                        ]}
+                      >
+                        <DiaryPaperFace
+                          entry={topEntry}
+                          pageNumber={topPageNumber}
+                          totalPages={items.length}
+                          loadingOlder={!isCurling ? loadingOlder : false}
+                          selectable={false}
+                          bodyScrollEnabled={!isCurling && bodyCanScroll}
+                          onBodyScrollStateChange={handleBodyScrollStateChange}
+                          ds={ds}
+                        />
+                      </View>
+                    </Animated.View>
                   </Animated.View>
-                </Animated.View>
 
-                {/* Layer 3: Angled matte curled paper underside + shaped drop shadow + soft paper lighting */}
-                {isCurling && hasMeasuredStage && (
+                  {/* Layer 3: Angled matte curled paper underside + shaped drop shadow + soft paper lighting */}
                   <Animated.View
                     pointerEvents="none"
                     accessibilityElementsHidden
                     importantForAccessibility="no-hide-descendants"
-                    style={[ds.rotatedClipOuter, clipBoxGeometry, ds.curlBackLayer, outerClipTransformStyle]}
+                    style={[ds.rotatedClipOuter, clipBoxGeometry, ds.curlBackLayer, outerClipTransformStyle,
+                      (!isCurling || !hasMeasuredStage) && staticStyles.hiddenLayer]}
                   >
                     <Animated.View
                       style={[ds.flapDropShadow, centeredPageInClipGeometry, flapShadowFarStyle]}
@@ -1205,32 +1262,40 @@ ${entry.body}`;
                       </Animated.View>
                     </Animated.View>
                   </Animated.View>
-                )}
 
-                {/* Crisp outer hairline border rendered as overlay so viewport content-box never shrinks by 2px */}
-                <View pointerEvents="none" style={ds.paperBorderOverlay} />
+                  {/* Crisp outer hairline border rendered as overlay so viewport content-box never shrinks by 2px */}
+                  <View pointerEvents="none" style={ds.paperBorderOverlay} />
 
-                {/* Unobtrusive tap hot-zones on bottom-right & top-right corners for angled one-tap curls */}
-                {!isCurling && nextEntry && (
-                  <>
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel="翻到下一页"
-                      onPress={() => completePageCurl("next", 0, 22)}
-                      style={ds.cornerBottomNextTapZone}
-                    />
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel="从右上角翻到下一页"
-                      onPress={() => completePageCurl("next", 0, -20)}
-                      style={ds.cornerTopNextTapZone}
-                    />
-                  </>
-                )}
+                  {/* Unobtrusive tap hot-zones on bottom-right & top-right corners for angled one-tap curls */}
+                  {!isCurling && nextEntry && (
+                    <>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="翻到下一页"
+                        onPress={() => completePageCurl("next", 0, 22)}
+                        style={ds.cornerBottomNextTapZone}
+                      />
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="从右上角翻到下一页"
+                        onPress={() => completePageCurl("next", 0, -20)}
+                        style={ds.cornerTopNextTapZone}
+                      />
+                    </>
+                  )}
+                </View>
               </View>
-            </View>
-          </Animated.View>
-        )}
+            </Animated.View>
+          )}
+        </View>
+        {Platform.OS !== "web" && <View
+          style={ds.nativeBackGutter}
+          collapsable={false}
+          accessible={false}
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          {...nativeBackGesture.panHandlers}
+        />}
       </View>
 
       <BottomSheet
@@ -1286,6 +1351,7 @@ ${entry.body}`;
 }
 
 const staticStyles = StyleSheet.create({
+  hiddenLayer: { opacity: 0 },
   fillLayer: {
     position: "absolute",
     top: 0,
@@ -1308,7 +1374,7 @@ const createStyles = (ui: UiPalette, dark: boolean) => {
         overflow: "hidden",
         ...(Platform.OS === "web"
           ? ({
-              overscrollBehavior: "none",
+              overscrollBehaviorY: "none",
             } as object)
           : null),
       },
@@ -1381,10 +1447,18 @@ const createStyles = (ui: UiPalette, dark: boolean) => {
             } as object)
           : null),
       },
+      readerViewport: { flex: 1, position: "relative" },
+      nativeBackGutter: {
+        position: "absolute",
+        left: SYSTEM_EDGE_WIDTH,
+        top: 0,
+        bottom: 0,
+        width: NATIVE_BACK_GUTTER_WIDTH - SYSTEM_EDGE_WIDTH,
+      },
       readerGestureStage: {
         flex: 1,
         overflow: "hidden",
-        paddingLeft: 12,
+        paddingLeft: Platform.OS === "web" ? 12 : NATIVE_BACK_GUTTER_WIDTH,
         paddingRight: 22,
         paddingTop: 4,
         paddingBottom: 26,
@@ -1392,7 +1466,7 @@ const createStyles = (ui: UiPalette, dark: boolean) => {
           ? ({
               userSelect: "none",
               WebkitUserSelect: "none",
-              overscrollBehavior: "none",
+              overscrollBehaviorY: "none",
             } as object)
           : null),
       },
@@ -1586,10 +1660,6 @@ const createStyles = (ui: UiPalette, dark: boolean) => {
       },
       paperBodyScrollContent: {
         paddingBottom: 12,
-      },
-      paperBodyStatic: {
-        flex: 1,
-        overflow: "hidden",
       },
       paperBody: {
         fontSize: 16,

@@ -109,7 +109,9 @@ export function ImportantDaysScreen({ client, scope }: { client: ChatClient; sco
       </>}
     </ScrollView>
     <BottomSheet visible={!!form} title={form?.kind === "divorce" ? "确认离婚" : form?.kind === "marry" ? "登记结婚" : form?.kind === "delete" ? "删除重要日子" : "新增日子"}
-      avoidKeyboard onClose={() => { if (!pending.current) setForm(undefined); }}>
+      actions={<Button primary label={busy ? "正在保存…" : form?.kind === "divorce" ? "确认离婚" : form?.kind === "marry" ? "确认结婚" : form?.kind === "delete" ? "确认删除" : "保存"}
+          disabled={busy || (form?.kind === "add" && (!title.trim() || !validDate))
+            || (form?.kind === "marry" && (!validDate || date > (data?.today ?? "")))} onPress={() => void save()} />} avoidKeyboard onClose={() => { if (!pending.current) setForm(undefined); }}>
       <View style={s.card}>
         {form?.kind === "divorce" && <Text style={s.body}>确认后立即生效，历史记录会保留。</Text>}
         {form?.kind === "delete" && <Text style={s.body}>确认删除这个日子？</Text>}
@@ -120,9 +122,7 @@ export function ImportantDaysScreen({ client, scope }: { client: ChatClient; sco
           <TextInput accessibilityLabel="日期（YYYY-MM-DD）" style={s.input} value={date} maxLength={10}
             editable={!busy} onChangeText={value => { command.current = undefined; setDate(value); }} />}
         {!!error && <Text accessibilityRole="alert" style={s.error}>{error}</Text>}
-        <Button primary label={busy ? "正在保存…" : form?.kind === "divorce" ? "确认离婚" : form?.kind === "marry" ? "确认结婚" : form?.kind === "delete" ? "确认删除" : "保存"}
-          disabled={busy || (form?.kind === "add" && (!title.trim() || !validDate))
-            || (form?.kind === "marry" && (!validDate || date > (data?.today ?? "")))} onPress={() => void save()} />
+
       </View>
     </BottomSheet>
   </>;

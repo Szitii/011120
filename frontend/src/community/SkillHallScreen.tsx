@@ -345,7 +345,12 @@ export function SkillHallScreen({
       </>}
     </ScrollView>
 
-    <BottomSheet visible={visible && !!panel} title={panelTitle} avoidKeyboard onClose={() => openPanel()}>
+    <BottomSheet visible={visible && !!panel} title={panelTitle} avoidKeyboard
+      actions={panel?.type === "submit" || panel?.type === "report" ? <>
+        {panel?.type === "submit" && <Button label={busy ? "正在投稿…" : "提交审核"} primary disabled={busy || !selectedSkill || !validSkillSummary(summary) || !!submissionLimit || mineLoading}
+            onPress={submit} />}
+        {panel?.type === "report" && <Button label={busy ? "正在提交…" : "提交举报"} primary disabled={busy} onPress={() => report(panel.skill)} />}
+      </> : undefined} onClose={() => openPanel()}>
       <View style={s.card}>
         {panel?.type === "companions" && <>
           <Button label="暂不选择，仅浏览" onPress={() => { setCompanionChoice(undefined); openPanel(); }} />
@@ -389,8 +394,7 @@ export function SkillHallScreen({
           <Text style={s.meta}>{skillTextLength(summary.trim())}/{SKILL_SUMMARY_LIMIT} 字，使用一行文字</Text>
           {!!submissionLimit && <Text style={s.error}>{submissionLimit}</Text>}
           {!!mineError && <Button label="重试读取投稿额度" onPress={() => void loadMine()} />}
-          <Button label={busy ? "正在投稿…" : "提交审核"} primary disabled={busy || !selectedSkill || !validSkillSummary(summary) || !!submissionLimit || mineLoading}
-            onPress={submit} />
+
         </>}
         {panel?.type === "withdraw" && <>
           <Text style={s.body}>撤回「{panel.submission.title}」后，
@@ -400,7 +404,7 @@ export function SkillHallScreen({
         {panel?.type === "report" && <>
           <ReportFields reason={reportReason} details={reportDetails} busy={busy}
             onReason={setReportReason} onDetails={setReportDetails} />
-          <Button label={busy ? "正在提交…" : "提交举报"} primary disabled={busy} onPress={() => report(panel.skill)} />
+
         </>}
         {error !== "" && <Text style={s.error} accessibilityRole="alert">{error}</Text>}
       </View>

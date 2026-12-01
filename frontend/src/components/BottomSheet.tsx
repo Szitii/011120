@@ -9,6 +9,7 @@ export function BottomSheet({
   badge,
   avoidKeyboard = false,
   onClose,
+  actions,
   children,
 }: {
   visible: boolean;
@@ -16,6 +17,7 @@ export function BottomSheet({
   badge?: string;
   avoidKeyboard?: boolean;
   onClose: () => void;
+  actions?: React.ReactNode;
   children: React.ReactNode;
 }) {
   const { skin, ui } = useSkin();
@@ -24,16 +26,26 @@ export function BottomSheet({
   const Backdrop = avoidKeyboard && Platform.OS === "ios" ? KeyboardAvoidingView : View;
 
   useEffect(() => {
+    setKeyboardInset(0);
     if (!visible || !avoidKeyboard || Platform.OS !== "web" || typeof window === "undefined") return;
     const viewport = window.visualViewport;
     if (!viewport) return;
-    const update = () => setKeyboardInset(Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop));
+    const update = () => {
+      const editing = document.activeElement?.matches("input, textarea, [contenteditable=true]");
+      const overlap = Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop);
+      if (viewport.scale !== 1) setKeyboardInset(0);
+      else if (editing || overlap === 0) setKeyboardInset(overlap);
+    };
     update();
     viewport.addEventListener("resize", update);
     viewport.addEventListener("scroll", update);
+    document.addEventListener("focusin", update);
+    window.addEventListener("resize", update);
     return () => {
       viewport.removeEventListener("resize", update);
       viewport.removeEventListener("scroll", update);
+      document.removeEventListener("focusin", update);
+      window.removeEventListener("resize", update);
     };
   }, [visible, avoidKeyboard]);
 
@@ -57,9 +69,12 @@ export function BottomSheet({
             <ScrollView style={styles.body} keyboardShouldPersistTaps="handled" nestedScrollEnabled>
               {children}
             </ScrollView>
-            <Pressable accessibilityRole="button" accessibilityLabel="关闭弹层" onPress={onClose} style={styles.close}>
-              <Text style={[styles.closeLabel, { color: skin.colors.ink }]}>关闭</Text>
-            </Pressable>
+            <View style={[styles.footer, actions ? styles.footerWithActions : undefined]}>
+              {actions && <View style={styles.actions}>{actions}</View>}
+              <Pressable accessibilityRole="button" accessibilityLabel="关闭弹层" onPress={onClose} style={styles.close}>
+                <Text style={[styles.closeLabel, { color: skin.colors.ink }]}>关闭</Text>
+              </Pressable>
+            </View>
           </View>
         </Backdrop>
       </SafeAreaView>
@@ -71,11 +86,14 @@ const createStyles = () => StyleSheet.create({
   safe: { flex: 1 },
   backdrop: { flex: 1, justifyContent: "flex-end", paddingTop: CHROME.screenInset },
   panel: { borderTopLeftRadius: RADIUS.roomFrame, borderTopRightRadius: RADIUS.roomFrame, borderTopWidth: 1,
-    maxHeight: "100%", paddingHorizontal: CHROME.screenInset, paddingTop: CHROME.screenInset },
+    maxHeight: "100%", flexShrink: 1, paddingHorizontal: CHROME.screenInset, paddingTop: CHROME.screenInset },
   body: { flexGrow: 0, flexShrink: 1, minHeight: 0 },
   handle: { width: 38, height: 4, borderRadius: 2, alignSelf: "center", marginBottom: 14 },
   header: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 6, marginBottom: 12 },
   title: { fontSize: 17, fontWeight: "700", flexShrink: 1 },
+  footer: { flexShrink: 0 },
+  footerWithActions: { flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 6 },
+  actions: { flex: 1, minWidth: 0 },
   close: { minHeight: 44, justifyContent: "center", alignSelf: "flex-end", paddingHorizontal: 12 },
   closeLabel: { fontSize: 14 },
   badge: { maxWidth: "100%", fontSize: 10.5, paddingHorizontal: 8, paddingVertical: 3, borderRadius: RADIUS.pill, overflow: "hidden" },

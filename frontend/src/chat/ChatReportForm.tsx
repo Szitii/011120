@@ -64,16 +64,16 @@ export function ChatReportForm({ visible, messageIds, send, onClose, onSubmitted
     }
   }
 
-  return <BottomSheet visible={visible} title="举报聊天消息" avoidKeyboard onClose={() => { if (!pending.current) onClose(); }}>
+  return <BottomSheet visible={visible} title="举报聊天消息" avoidKeyboard onClose={() => { if (!pending.current) onClose(); }}
+    actions={<View style={styles.row}>
+        <CommunityButton label="返回多选" disabled={busy} onPress={onClose} />
+        <CommunityButton label={busy ? "正在提交…" : error ? "重试提交" : "提交举报"} primary
+          disabled={!valid || busy || conflict} onPress={() => void submit()} />
+      </View>}>
     <View style={styles.card}>
       <Text style={styles.meta}>已选择 {messageIds.length} 条消息。平台只会收到这些消息和你填写的说明。</Text>
       <ReportFields reason={reason} details={details} busy={busy} onReason={setReason} onDetails={setDetails} />
       {error !== "" && <Text style={styles.error} accessibilityRole="alert">{error}</Text>}
-      <View style={styles.row}>
-        <CommunityButton label="返回多选" disabled={busy} onPress={onClose} />
-        <CommunityButton label={busy ? "正在提交…" : error ? "重试提交" : "提交举报"} primary
-          disabled={!valid || busy || conflict} onPress={() => void submit()} />
-      </View>
     </View>
   </BottomSheet>;
 }
