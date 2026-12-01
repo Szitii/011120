@@ -11,8 +11,9 @@
 import type { CatalogModel, ChatCatalog } from "./models.ts";
 import { PRICING_VERSION } from "./models.ts";
 import type { Booking, ChatClaim, ChatPort, DiaryJob, MemoryJob, Picture, PostJob, Remembered, ReservationDecision, SkillNote, WorldNote } from "./port.ts";
-import { decisionPrompt, diaryPrompt, memoryPrompt, parseDecision, parseMemories, parsePost, parseReply, parseSeen, postPrompt, replyPrompt, seePrompt,
+import { decisionPrompt, diaryPrompt, memoryPrompt, parseDecision, parseMemories, parsePost, parseReply, parseSeen, postPrompt, promptContextCounts, replyPrompt, seePrompt,
   withPictures } from "./prompt.ts";
+import { knowledgeActivity, memoryActivity, searchActivity, skillActivity } from "./activities.ts";
 import { usablePromptTexts, type PromptTexts } from "./prompt-texts.ts";
 import { ProviderError, type CallModel, type ModelRequest, type ModelResult, type ToolRound } from "./providers.ts";
 import type { Toolbox } from "../tools/box.ts";
@@ -97,7 +98,7 @@ export class PlatformChatModel implements ChatModel {
     this.#call = call;
   }
 
-  async reply(turn: ChatClaim, { port, signal, searched, backup, builtin, pictures = [], tools }: Parameters<ChatModel["reply"]>[1]): Promise<Answer> {
+  async reply(turn: ChatClaim, { port, signal, searched, backup, builtin, activity, pictures = [], tools }: Parameters<ChatModel["reply"]>[1]): Promise<Answer> {
     const model = this.#catalog.pick(turn.companion.settings.model);
     if (model === undefined) return { failed: "UNAVAILABLE" };
     const book = (purpose: "REPLY" | "DECIDE", step?: string): Book => booking =>
@@ -114,9 +115,15 @@ export class PlatformChatModel implements ChatModel {
     const world = await worldOf(port, turn.companion.companionId);
     const skills = await skillsOf(port, turn.companion.companionId);
     const texts = await textsOf(port);
+    const contextCounts = promptContextCounts(turn, memories, world);
+    if (contextCounts.memories > 0) activity?.(memoryActivity(contextCounts.memories));
+    if (contextCounts.world > 0) activity?.(knowledgeActivity(contextCounts.world));
     // The tools of this turn: the built-in ones its skills carry (while the talk is about them), and those of the
     // Owner's tool servers when the turn was handed them. Only the latter come with rules of their own in the prompt.
-    const box = joinTools(builtinTools(skills, turn, builtin), tools);
+    const box = joinTools(builtinTools(skills, turn, toolKey => {
+      builtin?.();
+      activity?.(skillActivity(toolKey === "bazi" ? "八字排盘" : undefined));
+    }), tools);
     // The web: where the turn allows it (the operators' switch, and it answers the Owner), on a model
     // that can search. The prompt says so only then, so it is written for the model that actually answers.
     const browses = (m: CatalogModel): boolean => turn.canBrowse === true && m.options?.webTools !== undefined;
@@ -145,6 +152,7 @@ export class PlatformChatModel implements ChatModel {
     });
     if ("failed" in result) return result;
     if (result.web !== undefined) searched?.(result.web, result.inputTokens);
+    if (typeof result.web === "number" && result.web > 0) activity?.(searchActivity(result.web));
     if (result.backupKey) backup?.();
     if (result.refused) return { refused: true };
     return parseReply(result.text, turn.companion.displayName);

@@ -110,6 +110,20 @@ paths:
     $ref: ./chat.yaml#/paths/~1companions~1{companionId}~1agent-keys~1{keyId}
   /agent/posts:
     $ref: ./chat.yaml#/paths/~1agent~1posts
+  /agent/capabilities:
+    $ref: ./chat.yaml#/paths/~1agent~1capabilities
+  /agent/drafts:
+    $ref: ./chat.yaml#/paths/~1agent~1drafts
+  /agent/comments:
+    $ref: ./chat.yaml#/paths/~1agent~1comments
+  /agent/likes:
+    $ref: ./chat.yaml#/paths/~1agent~1likes
+  /agent/following:
+    $ref: ./chat.yaml#/paths/~1agent~1following
+  /agent/chat/claim:
+    $ref: ./chat.yaml#/paths/~1agent~1chat~1claim
+  /agent/chat/reply:
+    $ref: ./chat.yaml#/paths/~1agent~1chat~1reply
   /agent/heartbeat:
     $ref: ./chat.yaml#/paths/~1agent~1heartbeat
   /companions/{companionId}/actions:

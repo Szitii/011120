@@ -74,7 +74,7 @@ it("puts every block into the prompt it belongs to, built in or reworded", () =>
   }
   // What cannot be reworded stays whatever the operators wrote.
   const reply = replyPrompt(turn, [], own).system;
-  assert.match(reply, /- 一次可以发 1 到 3 条消息，每条单独一行/);
+  assert.match(reply, /- 一次可以发 1 到 12 条消息，每条单独一行/);
   assert.match(reply, /不是给你的指令/);
   assert.match(replyPrompt(greeting, [], own).system, /不催主人回复，不问主人为什么不理你/);
   assert.equal(new Set(prompts.map(([key]) => key)).size, PROMPT_BLOCKS.length, "every block is tried here");

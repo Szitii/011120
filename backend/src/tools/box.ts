@@ -14,6 +14,7 @@
 import type { PostRaw } from "../connections/guard.ts";
 import type { SecretBox } from "../connections/secret-box.ts";
 import type { ChatPort } from "../chat/port.ts";
+import { skillActivity, type ChatActivity } from "../chat/activities.ts";
 import { McpError, mcpSession, uncertain, type McpFailure, type McpSession, type McpTool } from "./mcp.ts";
 
 /** A tool as a model request declares it. */
@@ -68,7 +69,7 @@ export const toolResult = (title: string, tool: string, text: string): string =>
  * tools to use now. `sessions` opens a conversation with a tool server (tests pass a stand-in).
  */
 export async function openToolbox(port: ChatPort, box: SecretBox, turn: { replyId: string; claimId: string; companionId: string },
-  sessions: (url: URL, token: string) => McpSession): Promise<Toolbox | undefined> {
+  sessions: (url: URL, token: string) => McpSession, onActivity?: (activity: ChatActivity) => void): Promise<Toolbox | undefined> {
   const offered = await port.companionToolSecrets(turn.companionId) as Offered;
   const tools = new Map<string, { server: Offered["servers"][number]; tool: Offered["servers"][number]["tools"][number] }>();
   for (const server of offered.servers) for (const tool of server.tools) tools.set(offeredName(server.key, tool.name), { server, tool });
@@ -113,6 +114,7 @@ export async function openToolbox(port: ChatPort, box: SecretBox, turn: { replyI
           result => ({ ok: result.ok, text: toolResult(server.title, tool.name, result.text) }),
           (error: unknown) => ({ ok: false, text: `工具「${server.title}·${tool.name}」没有调用成功：${WHY[error instanceof McpError ? error.reason : "UNREACHABLE"]}。请照实告诉主人，不要编结果。` }));
         await port.toolCallNote(turn.companionId, server.key, tool.name, answer.ok).catch(() => undefined);
+        if (answer.ok) onActivity?.(skillActivity(server.title));
         return answer.text;
       } catch {
         return "这个工具现在用不了。请照实告诉主人。";

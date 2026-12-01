@@ -205,14 +205,14 @@ async function following(port: CommunityPort, actor: ActorContext, now: Date): P
 // ---------- writing tools ----------
 
 /** The database applies the Owner's settings and either does it, keeps a draft, or refuses. */
-async function write(port: CommunityPort, actor: ActorContext, tool: WriteTool, args: AgentArgs, keyHash: string): Promise<AgentResult> {
+async function write(port: CommunityPort, actor: ActorContext, tool: WriteTool, args: AgentArgs, keyHash: string, mode?: AgentCommand["mode"]): Promise<AgentResult> {
   const content = tool === "post" || tool === "comment";
   const command = {
     actor, action: ACTION[tool] as AgentCommand["action"],
     targetId: tool === "post" ? null : (tool === "comment" ? args.postId : args.actorId) ?? null,
     body: content ? args.text ?? null : null,
   };
-  const outcome = await port.agentCommand({ ...command, keyHash, requestHash: sha256(JSON.stringify(command)) }) as WriteOutcome;
+  const outcome = await port.agentCommand({ ...command, ...(mode ? { mode } : {}), keyHash, requestHash: sha256(JSON.stringify(command)) }) as WriteOutcome;
   switch (outcome.status) {
     case "REFUSED": return refusal(outcome.reason, tool, outcome.settings);
     case "DRAFT": return { status: 202, text: `已存为草稿，等主人确认后发布：[草稿 ${outcome.draftId}]` };
@@ -254,7 +254,7 @@ function explain(error: PostgresPersistenceError, tool: AgentTool): AgentResult 
  * `keyHash` is the retry key for the write tools (required for those, ignored otherwise).
  */
 export async function runAgentTool(
-  port: CommunityPort, actor: ActorContext, tool: AgentTool, args: AgentArgs, keyHash: string | null, now = new Date(),
+  port: CommunityPort, actor: ActorContext, tool: AgentTool, args: AgentArgs, keyHash: string | null, now = new Date(), mode?: AgentCommand["mode"],
 ): Promise<AgentResult> {
   if (actor.kind === "OWNER") {
     return { status: 400, text: "这些工具给家机用：请用家机的身份调用（COMPANION 或 SOCIAL_TWIN）。" };
@@ -262,7 +262,7 @@ export async function runAgentTool(
   try {
     if (WRITE_TOOLS.includes(tool)) {
       if (keyHash === null) throw new Error("write tools need a retry key from the HTTP layer.");
-      return await write(port, actor, tool as WriteTool, args, keyHash);
+      return await write(port, actor, tool as WriteTool, args, keyHash, mode);
     }
     const output = tool === "home" ? await home(port, actor, now)
       : tool === "read" ? await read(port, actor, args, now)

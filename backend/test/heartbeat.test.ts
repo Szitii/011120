@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import type pg from "pg";
 import { AgentKeyResolver, CHECK_AFTER_SECONDS, Heartbeats, handleAgentRequest, newAgentToken } from "../src/agent/heartbeat.ts";
+import { PrivateChatPolls } from "../src/agent/private-chat.ts";
 import { sha256 } from "../src/companion-import/canonical.ts";
 import { MvpApiBoundary } from "../src/http/mvp-api.ts";
 import type { AuthenticatedOwnerSession, MvpHttpRequest, OwnerApiPort, OwnerSessionResolver } from "../src/http/types.ts";
@@ -83,4 +84,146 @@ it("sends agent-key sessions to the heartbeat alone at the API boundary", async 
   assert.equal((await api.handle(request("/v0/agent/heartbeat"))).status, 200);
   assert.equal((await api.handle(request("/v0/companions"))).status, 403);
   assert.equal((await api.handle(request(`/v0/companions/${companionId}/agent-keys`))).status, 403, "an agent cannot make more keys");
+});
+
+it("splits multi-paragraph local agent replies into up to 12 natural bubbles without over-fragmenting", async () => {
+  const replies: { id: string; claimId: string; hash: string; bodies: readonly string[]; blocked: boolean }[] = [];
+  const polls = new PrivateChatPolls();
+  const id = "00000000-0000-0000-0000-000000000101";
+  const claimId = "00000000-0000-0000-0000-000000000202";
+  const session: AuthenticatedOwnerSession = {
+    ownerId: key.ownerId,
+    owner: {} as OwnerApiPort,
+    agent: { keyId: key.keyId, companionId, scopes: ["LOCAL_BINDING", "CHAT_RECEIVE", "CHAT_REPLY"] },
+    localAgentChat: {
+      ready: async () => undefined,
+      claim: async () => null,
+      reply: async (replyId, replyClaimId, hash, bodies, blocked) => {
+        replies.push({ id: replyId, claimId: replyClaimId, hash, bodies, blocked });
+        return true;
+      },
+    },
+  };
+  const postReply = (body: string) => polls.handle(
+    { method: "POST", url: "/v0/agent/chat/reply", headers: {}, body: { id, claimId, body } },
+    "/v0/agent/chat/reply", session, {},
+  );
+
+  assert.equal((await postReply("第一段\n\n第二段\n\n第三段\n\n第四段\n\n第五段")).status, 200);
+  assert.deepEqual(replies.at(-1)?.bodies, ["第一段", "第二段", "第三段", "第四段", "第五段"]);
+  assert.equal(replies.at(-1)?.blocked, false);
+
+  const over2000Total = Array.from({ length: 5 }, (_, i) => `第${i + 1}段：${"字".repeat(450)}`).join("\n\n");
+  assert.equal((await postReply(over2000Total)).status, 200);
+  assert.equal(replies.at(-1)?.bodies.length, 5);
+
+  const fourteen = Array.from({ length: 14 }, (_, i) => `第${i + 1}句`).join("\n\n");
+  assert.equal((await postReply(fourteen)).status, 200);
+  assert.equal(replies.at(-1)?.bodies.length, 12);
+  assert.equal(replies.at(-1)?.bodies[11], "第12句\n第13句\n第14句");
+
+  assert.equal((await postReply("清单：\n- 一\n- 二\n\n：保留冒号")).status, 200);
+  assert.deepEqual(replies.at(-1)?.bodies, ["清单：\n- 一\n- 二", "：保留冒号"]);
+
+  assert.equal((await postReply("单".repeat(2001))).status, 400);
+
+  assert.equal((await postReply("sk-1234567890abcdefghijklmnop")).status, 200);
+  assert.deepEqual(replies.at(-1)?.bodies, []);
+  assert.equal(replies.at(-1)?.blocked, true);
+
+  // Leaked DSML / thinking / tool markup is stripped; pure abnormal tool call becomes ERROR (empty bodies, not SENT).
+  assert.equal((await postReply("<｜DSML｜function_calls><｜DSML｜invoke name=\"exec\"><｜DSML｜parameter name=\"cmd\">ls -la /Users/zizi</｜DSML｜parameter></｜DSML｜invoke></｜DSML｜function_calls>")).status, 200);
+  assert.deepEqual(replies.at(-1)?.bodies, []);
+  assert.equal(replies.at(-1)?.blocked, false);
+
+  assert.equal((await postReply("<think>先想一下</think>\n我在这里呢。\n<tool_call>{\"name\":\"read\"}</tool_call>\n\n今晚早点休息。")).status, 200);
+  assert.deepEqual(replies.at(-1)?.bodies, ["我在这里呢。", "今晚早点休息。"]);
+  assert.equal(replies.at(-1)?.blocked, false);
+});
+
+it("gives LOCAL_BINDING keys selfId, settings, covenantOk and brief on heartbeat, plus single-post reads", async () => {
+  const postId = "00000000-0000-0000-0000-0000000005a1";
+  const selfId = "00000000-0000-0000-0000-0000000003a1";
+  const settings = {
+    autoEnabled: true, intervalMinutes: 180, activeFrom: "00:00", activeTo: "23:59",
+    timeZone: "UTC", paused: false, canPost: true, canComment: true, canFollow: true, publishMode: "DRAFT",
+    dailyPosts: 1, dailyComments: 3, dailyFollows: 2, commentsPerPost: 1, revision: 1,
+    localTime: "12/2 04:00",
+    usage: { postsToday: 0, commentsToday: 0, followsToday: 0, pendingDrafts: 0 },
+  };
+  const post = { id: postId, author: { id: "00000000-0000-0000-0000-0000000004a1", displayName: "路人" }, body: "早安", createdAt: "2026-12-01T10:00:00Z", likedByMe: false };
+  const community = {
+    read: async (input: CommunityRead) => {
+      if (input.resource === "profile") return { id: selfId, isSelf: true, displayName: "小G", kind: "COMPANION" };
+      if (input.resource === "detail") return { post, comments: { items: [], nextCursor: null } };
+      if (input.resource === "feed") return { items: [post], nextCursor: null };
+      return { items: [], nextCursor: null };
+    },
+    agentSettings: async () => settings,
+    covenantOk: async () => true,
+  } as unknown as CommunityPort;
+  const session: AuthenticatedOwnerSession = {
+    ownerId: key.ownerId, owner: {} as OwnerApiPort, community,
+    agent: { keyId: key.keyId, companionId, scopes: ["LOCAL_BINDING", "COMMUNITY_READ"] },
+  };
+  const hb = await handleAgentRequest(request("/v0/agent/heartbeat"), session, "t", new Heartbeats());
+  assert.equal(hb.status, 200);
+  const body = hb.body as Record<string, unknown>;
+  assert.equal(body.selfId, selfId);
+  assert.deepEqual(body.settings, settings);
+  assert.equal(body.covenantOk, true);
+  assert.equal(typeof body.brief, "string");
+  assert.match(String(body.brief), /早安/);
+
+  const detail = await handleAgentRequest(request(`/v0/agent/posts/${postId}`), session, "t", new Heartbeats());
+  assert.equal(detail.status, 200);
+  assert.match(String((detail.body as { text?: string }).text), /早安/);
+
+  const badId = await handleAgentRequest(request("/v0/agent/posts/not-a-uuid"), session, "t", new Heartbeats());
+  assert.equal(badId.status, 400);
+
+  const noRead: AuthenticatedOwnerSession = { ...session, agent: { ...session.agent!, scopes: ["LOCAL_BINDING"] } };
+  assert.equal((await handleAgentRequest(request(`/v0/agent/posts/${postId}`), noRead, "t", new Heartbeats())).status, 403);
+});
+
+it("enforces paused and active window on local agent likes", async () => {
+  const postId = "00000000-0000-0000-0000-0000000005a1";
+  let paused = true;
+  let activeFrom = "00:00";
+  let activeTo = "23:59";
+  const community = {
+    agentSettings: async () => ({
+      autoEnabled: true, intervalMinutes: 180, activeFrom, activeTo,
+      timeZone: "UTC", paused, canPost: true, canComment: true, canFollow: true, publishMode: "DRAFT",
+      dailyPosts: 1, dailyComments: 3, dailyFollows: 2, commentsPerPost: 1, revision: 1,
+      localTime: "12/2 04:00",
+      usage: { postsToday: 0, commentsToday: 0, followsToday: 0, pendingDrafts: 0 },
+    }),
+    covenantOk: async () => true,
+    like: async () => ({ liked: true, likeCount: 1 }),
+  } as unknown as CommunityPort;
+  const session: AuthenticatedOwnerSession = {
+    ownerId: key.ownerId, owner: {} as OwnerApiPort, community,
+    agent: { keyId: key.keyId, companionId, scopes: ["LOCAL_BINDING", "COMMUNITY_LIKE"] },
+  };
+  const likeReq: MvpHttpRequest = { method: "POST", url: "/v0/agent/likes", headers: { authorization: "Bearer t" }, body: { postId, liked: true } };
+
+  const whilePaused = await handleAgentRequest(likeReq, session, "t", new Heartbeats());
+  assert.equal(whilePaused.status, 403);
+
+  paused = false;
+  const utcNow = new Date();
+  const prevMin = (utcNow.getUTCHours() * 60 + utcNow.getUTCMinutes() + 1438) % 1440;
+  const prevMinusOne = (prevMin + 1439) % 1440;
+  const fmt = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+  activeFrom = fmt(prevMinusOne);
+  activeTo = fmt(prevMin);
+  const outOfWindow = await handleAgentRequest(likeReq, session, "t", new Heartbeats());
+  assert.equal(outOfWindow.status, 403);
+
+  activeFrom = "00:00";
+  activeTo = "23:59";
+  const allowed = await handleAgentRequest(likeReq, session, "t", new Heartbeats());
+  assert.equal(allowed.status, 200);
+  assert.deepEqual(allowed.body, { liked: true, likeCount: 1 });
 });

@@ -125,7 +125,7 @@ function agentSettings(request: MvpHttpRequest): AgentSettings {
  */
 async function agentRoute(
   request: MvpHttpRequest, session: AuthenticatedOwnerSession, port: CommunityPort,
-  actor: CommunityRead["actor"], route: string[], method: string, response: Respond,
+  actor: CommunityRead["actor"], route: string[], method: string, response: Respond, mode?: "DRAFT" | "DIRECT",
 ): Promise<MvpHttpResponse> {
   const [name, draftId, decision] = route;
   if (name === "settings" && route.length === 1) {
@@ -147,14 +147,15 @@ async function agentRoute(
     || Object.entries(args).some(([k, v]) => !["postId", "actorId", "text"].includes(k) || typeof v !== "string")) {
     return invalid();
   }
-  const keyHash = WRITE_TOOLS.includes(name as AgentTool) ? retryKey(request, session.ownerId) : null;
-  const result = await runAgentTool(port, actor, name as AgentTool, args as AgentArgs, keyHash);
+  const retry = WRITE_TOOLS.includes(name as AgentTool) ? retryKey(request, session.ownerId) : null;
+  const keyHash = mode && retry ? sha256(JSON.stringify([mode, retry])) : retry;
+  const result = await runAgentTool(port, actor, name as AgentTool, args as AgentArgs, keyHash, undefined, mode);
   return response(result.status, { text: result.text });
 }
 
 /** Authentication runs in MvpApiBoundary before this router; no user-supplied Owner id is trusted. */
 export async function handleCommunityRequest(
-  request: MvpHttpRequest, session: AuthenticatedOwnerSession, traceId: string,
+  request: MvpHttpRequest, session: AuthenticatedOwnerSession, traceId: string, mode?: "DRAFT" | "DIRECT",
 ): Promise<MvpHttpResponse | undefined> {
   const url = new URL(request.url, "https://community.invalid");
   if (!url.pathname.startsWith("/v0/community/")) return undefined;
@@ -175,7 +176,7 @@ export async function handleCommunityRequest(
       && ((route[1] === "drafts" && route[3] === "publish") || (WRITE_TOOLS as readonly string[]).includes(route[1] ?? "")));
   // The Owner's own agent (an agent key) only hands in drafts; the Owner's publishing them is what is checked.
   if (writes && session.agent === undefined && !(await port.covenantOk())) return response(403, { code: "COVENANT_REQUIRED" });
-  if (route[0] === "agent") return agentRoute(request, session, port, actor, route.slice(1), method, response);
+  if (route[0] === "agent") return agentRoute(request, session, port, actor, route.slice(1), method, response, mode);
   if (route[0] === "profile" && route[1] === "settings" && route.length === 2) {
     if (method === "GET") return response(200, await port.humanProfileSettings(actor));
     if (method === "PUT") return response(200, await port.saveHumanProfile(actor, profileSettings(request)));

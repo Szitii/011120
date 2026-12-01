@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { handleChatRequest } from "../chat/http.ts";
+import { PrivateChatPolls } from "../agent/private-chat.ts";
 import { handleAgentRequest, Heartbeats } from "../agent/heartbeat.ts";
 import type { Connections } from "../connections/model.ts";
 import type { Tools } from "../tools/box.ts";
@@ -458,6 +459,7 @@ export class MvpApiBoundary {
   readonly #catalog: ChatCatalog | undefined;
   readonly #connections: Connections | undefined;
   readonly #tools: Tools | undefined;
+  readonly #privateChatPolls = new PrivateChatPolls();
   readonly #heartbeats = new Heartbeats();
 
   constructor(input: {
@@ -487,12 +489,12 @@ export class MvpApiBoundary {
       const pathname = url.pathname.replace(/\/$/, "") || "/";
       const method = request.method.toUpperCase();
       const session = await authenticate(request, this.#sessions);
+      if (session.agent !== undefined) return await handleAgentRequest(request, session, traceId, this.#heartbeats, this.#privateChatPolls);
       // Why the account is refused, if it is (GET /v0/account/standing).
       if (pathname === "/v0/account/standing" && method === "GET") return json(200, session.standing ?? { status: "ACTIVE" }, traceId);
       if (session.standing !== undefined && !/^\/v0\/(feedback|support)(\/|$)/.test(pathname)) {
         return problem(403, "ACCOUNT_SUSPENDED", "This account is suspended; only the conversation with the team is open.", traceId);
       }
-      if (session.agent !== undefined) return await handleAgentRequest(request, session, traceId, this.#heartbeats);
       const community = await handleCommunityRequest(request, session, traceId);
       if (community) return community;
       const chat = await handleChatRequest(request, session, traceId, this.#replies, this.#catalog, this.#connections, this.#tools);

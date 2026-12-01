@@ -1,3 +1,4 @@
+import type { LocalAgentChat } from "../agent/private-chat.ts";
 import type {
   CompanionIdentity,
   ImportFinding,
@@ -265,7 +266,8 @@ export interface AuthenticatedOwnerSession {
    * appeal) and read this; everything else answers 403 ACCOUNT_SUSPENDED.
    */
   readonly standing?: { readonly status: "SUSPENDED"; readonly since: string; readonly reason: string | null };
-  /** Set when the caller is the Owner's agent with an agent key: it may only check in (agent/heartbeat.ts). */
+  readonly localAgentChat?: LocalAgentChat;
+  /** Agent keys are restricted to the operations in agent/heartbeat.ts. */
   readonly agent?: { readonly keyId: string; readonly companionId: string; readonly scopes: readonly string[] };
 }
 

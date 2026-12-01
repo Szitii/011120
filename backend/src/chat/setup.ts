@@ -35,8 +35,8 @@ export function chatFromEnvironment(mode: "stage1-mobile-dev" | "supabase-auth",
   // And one per attempt at noting memories down (MemoryTrace).
   // Tools need the same server key as connections: an Owner's token for a tool server is sealed with it.
   const tools = box === undefined ? undefined : new Tools(box, createPostRaw());
-  const toolboxes = tools === undefined ? undefined : (turn: ChatClaim, port: ChatPort) =>
-    openToolbox(port, tools.box, { replyId: turn.replyId, claimId: turn.claimId, companionId: turn.companion.companionId }, (url, token) => tools.session(url, token));
+  const toolboxes = tools === undefined ? undefined : (turn: ChatClaim, port: ChatPort, onActivity?: Parameters<typeof openToolbox>[4]) =>
+    openToolbox(port, tools.box, { replyId: turn.replyId, claimId: turn.claimId, companionId: turn.companion.companionId }, (url, token) => tools.session(url, token), onActivity);
   const replies = (model: ChatModel | undefined) =>
     new ChatReplies(model, undefined, voices, undefined, trace => console.log(JSON.stringify(trace)), undefined, toolboxes);
   if (box === undefined || tools === undefined) return { catalog, replies: replies(fallback), background, keys };

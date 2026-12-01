@@ -266,7 +266,7 @@ try {
   assert.equal(await portA.claim(fresh.id), null);
   assert.equal(await portA.finish(claim.replyId, randomUUID(), "SENT", ["冒名"]), false);
   await assert.rejects(portA.finish(claim.replyId, claim.claimId, "PASSED", null), { code: "INVALID_INPUT" });
-  await assert.rejects(portA.finish(claim.replyId, claim.claimId, "SENT", ["1", "2", "3", "4"]), { code: "INVALID_INPUT" });
+  await assert.rejects(portA.finish(claim.replyId, claim.claimId, "SENT", Array.from({ length: 13 }, (_, i) => String(i + 1))), { code: "INVALID_INPUT" });
   await assert.rejects(portA.finish(claim.replyId, claim.claimId, "SENT", [" "]), { code: "INVALID_INPUT" });
   assert.equal(await portA.finish(claim.replyId, claim.claimId, "SENT", ["我在"]), true);
   assert.equal(await portA.finish(claim.replyId, claim.claimId, "SENT", ["又一次"]), false);
@@ -1250,7 +1250,7 @@ try {
   assert.ok(mine.memories.some(m => m.body === "导出里要有这条记忆") && mine.worldEntries.some(e => e.body === "导出里要有这条设定")
     && mine.ownSkills.some(s => s.body === "导出里要有这个技能"), "what the Owner wrote for it");
   assert.deepEqual([mine.officialSkills, Object.keys(mine.agentKeys.at(-1)!).sort()],
-    [[{ id: official.id, title: official.title, summary: official.summary }], ["active", "companionId", "createdAt", "expiresAt", "id", "lastUsedAt", "name", "scopes"]],
+    [[{ id: official.id, title: official.title, summary: official.summary }], ["active", "companionId", "createdAt", "expiresAt", "id", "lastChatReadyAt", "lastUsedAt", "name", "revoked", "scopes"]],
     "an official skill by name, an agent key without what stands for its token");
   assert.deepEqual([copy.sharedSkills, mine.sharedSkills], [[], []], "nothing handed in for the shelf, nothing from it switched on");
   const shown = (await pool.query<{ n: number; voiced: number }>(`select count(*)::int as n, count(a.message_id)::int as voiced

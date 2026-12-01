@@ -7,16 +7,17 @@ import {
   ActivityIndicator, AppState, BackHandler, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable,
   ScrollView, StyleSheet, Text, View,
 } from "react-native";
-import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
+import { ApiProblemError, createCommandKey, safeClientMessage } from "../adapters/real-api";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
-import type { ClientApi, CompanionIdentity, ImportReview } from "../contracts";
+import type { ClientApi, CompanionIdentity, ImportReview, OwnerCompanionSummary } from "../contracts";
 import { useCommandKeys } from "../state/useCommandKeys";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import { BringButton, BringField, Check, Choice, GlassCard, GlassIcon, createStyles } from "./BringControls";
 import { formatCandidatePreview, importCardName, normalizeImportCard } from "./import-card";
+import { clearLocalAgentDraft, readLocalAgentDraft, saveLocalAgentDraft } from "./localAgentDraft";
 import { connectionMessage, extendedImportAvailability, validateExternal } from "./connection-client";
 
-type Step = "templates" | "entry" | "details" | "review" | "reply" | "external";
+type Step = "templates" | "entry" | "details" | "review" | "reply" | "external" | "agent-identity";
 type Method = "card" | "manual";
 
 const options = [
@@ -37,17 +38,20 @@ const options = [
 const COMPANION_LIMIT = 10;
 const COMPANION_LIMIT_MESSAGE = `每个账号最多可接入 ${COMPANION_LIMIT} 位家机。移除一位后可继续添加。`;
 
-export function BringCompanionScreen({ api, existingCompanionId, ownerId, companionCount, canConfigureConnection, onCreated, onBack }: {
+export function BringCompanionScreen({ api, existingCompanionId, ownerId, companionCount, companions, canConfigureConnection, onCreated, onConnectAgent, onBack }: {
   api: ClientApi;
   existingCompanionId?: string;
   ownerId?: string;
   companionCount: number;
+  companions: OwnerCompanionSummary[];
+  onConnectAgent?: (companionId: string) => void;
   canConfigureConnection: boolean;
-  onCreated: (identity: CompanionIdentity, approvedFields: string[], connectionKind?: "key" | "external") => void;
+  onCreated: (identity: CompanionIdentity, approvedFields: string[], connectionKind?: "key" | "external" | "local-agent") => void;
   onBack: () => void;
 }) {
   const s = useThemedStyles(createStyles);
   const { ui } = useSkin();
+  const [agentName, setAgentName] = useState("");
   const [step, setStep] = useState<Step>("entry");
   const [method, setMethod] = useState<Method>("manual");
   const [help, setHelp] = useState(false);
@@ -131,6 +135,7 @@ export function BringCompanionScreen({ api, existingCompanionId, ownerId, compan
     setMessage("");
     switch (step) {
       case "entry": onBack(); break;
+      case "agent-identity":
       case "templates":
       case "details": setStep("entry"); break;
       case "external":
@@ -211,6 +216,75 @@ export function BringCompanionScreen({ api, existingCompanionId, ownerId, compan
     showReview(result);
   }
 
+  async function createNamedIdentity(name: string, operation: string) {
+    const card = { name: name.trim() };
+    const draft = await api.createCompanionImport(card, keys.forRequest(`${operation}-import`, card));
+    const candidate = draft.draft?.candidates?.find(item => item.field === "displayName" && item.approvable);
+    if (!candidate) {
+      if (mounted.current) setMessage("家机名称未通过检查，请修改后重试。");
+      return;
+    }
+    return api.approveCompanionImport(draft.id, [candidate.id], existingCompanionId,
+      keys.forRequest(`${operation}-approve`, [draft.id, candidate.id]));
+  }
+
+  async function createLocalAgent(name: string, importKey: string, approvalKey: string) {
+    if (!ownerId) return;
+    const draft = await api.createCompanionImport({ name }, importKey);
+    const candidate = draft.draft?.candidates?.find(item => item.field === "displayName" && item.approvable);
+    if (!candidate) {
+      await clearLocalAgentDraft(ownerId);
+      if (mounted.current) {
+        setStep("agent-identity");
+        setMessage("家机名称未通过检查，请修改后重试。");
+      }
+      return;
+    }
+    const identity = await api.approveCompanionImport(draft.id, [candidate.id], undefined, approvalKey);
+    await saveLocalAgentDraft(ownerId, { companionId: identity.companionId });
+    if (mounted.current) onCreated(identity, ["displayName"], "local-agent");
+  }
+
+  function chooseExistingAgent(companionId: string) {
+    if (!ownerId) return;
+    void run(async () => {
+      await saveLocalAgentDraft(ownerId, { companionId });
+      if (mounted.current) onConnectAgent?.(companionId);
+    });
+  }
+
+  function connectExistingAgent() {
+    if (existingCompanionId) { chooseExistingAgent(existingCompanionId); return; }
+    if (!ownerId) return;
+    void run(async () => {
+      const saved = await readLocalAgentDraft(ownerId);
+      if (saved && "companionId" in saved) {
+        const exists = companions.some(item => item.companionId === saved.companionId)
+          || (await api.ownerCompanions()).items.some(item => item.companionId === saved.companionId);
+        if (!mounted.current) return;
+        if (exists) { onConnectAgent?.(saved.companionId); return; }
+        await clearLocalAgentDraft(ownerId);
+      } else if (saved) {
+        await createLocalAgent(saved.name, saved.importKey, saved.approvalKey);
+        return;
+      }
+      if (mounted.current) setStep("agent-identity");
+    });
+  }
+
+  function createAgentIdentity() {
+    if (!ownerId || !agentName.trim() || atLimit) return;
+    Keyboard.dismiss();
+    void run(async () => {
+      const saved = await readLocalAgentDraft(ownerId);
+      const draft = saved && "name" in saved ? saved : {
+        name: agentName.trim(), importKey: createCommandKey("local-agent-import"), approvalKey: createCommandKey("local-agent-approve"),
+      };
+      await saveLocalAgentDraft(ownerId, draft);
+      await createLocalAgent(draft.name, draft.importKey, draft.approvalKey);
+    });
+  }
+
   function submitExternal() {
     const saveConnection = api.chat?.saveConnection;
     if (!canConfigureConnection || !saveConnection) {
@@ -231,19 +305,8 @@ export function BringCompanionScreen({ api, existingCompanionId, ownerId, compan
     void run(async () => {
       let identity = createdExternal;
       if (!identity) {
-        const card = { name: extName.trim() };
-        const imp = await api.createCompanionImport(card, keys.forRequest("ext-import", card));
-        const nameCandidate = (imp.draft?.candidates ?? []).find(c => c.field === "displayName" && c.approvable);
-        if (!nameCandidate) {
-          setMessage("家机名称未通过检查，请修改后重试。");
-          return;
-        }
-        identity = await api.approveCompanionImport(
-          imp.id,
-          [nameCandidate.id],
-          existingCompanionId,
-          keys.forRequest("ext-approve", [imp.id, nameCandidate.id]),
-        );
+        identity = await createNamedIdentity(extName, "ext");
+        if (!identity) return;
         if (!mounted.current) return;
         setCreatedExternal(identity);
       }
@@ -313,12 +376,14 @@ export function BringCompanionScreen({ api, existingCompanionId, ownerId, compan
   const heading = step === "entry" ? (existingCompanionId ? "更新家机资料" : "接入你的家机")
     : step === "templates" ? "挑一个人设模板"
     : step === "external" ? "连接自建家机"
+    : step === "agent-identity" ? "选择平台身份"
     : step === "details" ? (method === "manual" ? (existingCompanionId ? "填写家机资料" : "从零创建") : "导入人设与记忆")
     : step === "review" ? "核对家机资料"
     : "选择 TA 的回复方式";
   const subtitle = {
     entry: existingCompanionId ? "选择这次更新资料的方式" : "选一种最适合你们的方式",
     external: "接入你自己的外部 Agent 或本体服务",
+    "agent-identity": "平台只需要一个显示名称。Agent 的人设、记忆和模型仍在原来的地方。",
     templates: "选好后，你可以改名字并核对要导入的资料。",
     details: method === "manual" ? "从名字和性格开始，记忆可以慢慢积累" : "先核对资料，再决定要带入哪些内容",
     review: "这些资料默认只留在你的小家",
@@ -332,7 +397,7 @@ export function BringCompanionScreen({ api, existingCompanionId, ownerId, compan
     </View>
     <ScrollView key={step} style={s.flex} contentContainerStyle={s.page} keyboardShouldPersistTaps="handled"
       keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}>
-      {step !== "entry" && step !== "external" && step !== "templates" && !existingCompanionId && <View style={s.progress} accessible
+      {step !== "entry" && step !== "external" && step !== "templates" && step !== "agent-identity" && !existingCompanionId && <View style={s.progress} accessible
         accessibilityLabel={step === "details" || step === "review" ? "第 1 步，共 2 步" : "第 2 步，共 2 步"}>
         <View style={[s.segment, s.segmentCurrent]} />
         <View style={[s.segment, step === "reply" && s.segmentCurrent]} />
@@ -393,6 +458,21 @@ export function BringCompanionScreen({ api, existingCompanionId, ownerId, compan
             setStep("details");
           }} />
       ))}
+
+      {step === "entry" && onConnectAgent && (!atLimit || companions.length > 0) && (
+        <Choice icon="link-outline" title="连接已有 Agent" description="连接 OpenClaw 或其他自建 Agent"
+          note="沿用原有的人设、记忆和模型" onPress={connectExistingAgent} />
+      )}
+
+      {step === "agent-identity" && <>
+        {companions.map(item => <Choice key={item.companionId} icon="person-outline" title={item.displayName}
+          description="使用这个平台身份接收私聊" note="已有身份" onPress={() => chooseExistingAgent(item.companionId)} />)}
+        {!atLimit && <GlassCard>
+          <BringField label="平台显示名称" placeholder="输入家机的显示名称" value={agentName}
+            onChangeText={setAgentName} editable={!busy} maxLength={200} />
+          <BringButton label="创建身份并继续" disabled={busy || !agentName.trim()} onPress={createAgentIdentity} />
+        </GlassCard>}
+      </>}
 
       {step === "external" && <>
         <GlassCard>
@@ -496,6 +576,10 @@ export function BringCompanionScreen({ api, existingCompanionId, ownerId, compan
             <GlassIcon label="关闭" icon="close" onPress={() => setHelp(false)} />
           </View>
           <ScrollView contentContainerStyle={s.helpContent}>
+            {onConnectAgent && <View style={s.helpItem}>
+              <Text style={s.label}>连接已有 Agent</Text>
+              <Text style={s.body}>适合已经使用 OpenClaw 或其他自建 Agent 的用户。平台身份只用于接收私聊。</Text>
+            </View>}
             {options.filter(option => option.id !== "external" || (!existingCompanionId && canConfigureConnection)).map(option => (
               <View key={option.id} style={s.helpItem}>
                 <Text style={s.label}>{option.title}</Text>

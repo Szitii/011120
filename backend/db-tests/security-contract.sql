@@ -687,9 +687,11 @@ select public.test_assert(
 );
 select public.test_assert(
   not has_function_privilege('authenticated', 'public.chat_claim(uuid)'::regprocedure, 'EXECUTE')
-  and not has_function_privilege('authenticated', 'public.chat_finish(uuid,uuid,text,text[],jsonb,text,jsonb)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('authenticated', 'public.chat_finish(uuid,uuid,text,text[],jsonb,text,jsonb,jsonb)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('authenticated', 'public.chat_activity_set(uuid,uuid,jsonb)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('anon', 'public.chat_send(uuid,text,uuid[],text,jsonb)'::regprocedure, 'EXECUTE')
-  and has_function_privilege('companion_api', 'public.chat_finish(uuid,uuid,text,text[],jsonb,text,jsonb)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_api', 'public.chat_finish(uuid,uuid,text,text[],jsonb,text,jsonb,jsonb)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_api', 'public.chat_activity_set(uuid,uuid,jsonb)'::regprocedure, 'EXECUTE')
   and has_function_privilege('authenticated', 'public.chat_send(uuid,text,uuid[],text,jsonb)'::regprocedure, 'EXECUTE')
   and has_function_privilege('authenticated', 'public.chat_act(uuid,text,text)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('anon', 'public.chat_act(uuid,text,text)'::regprocedure, 'EXECUTE')
@@ -910,6 +912,18 @@ select public.test_assert(
   and not has_function_privilege('authenticated', 'public.agent_key_resolve(text)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('authenticated', 'public.agent_key_create(uuid,text,text,integer,text[])'::regprocedure, 'EXECUTE')
   and has_function_privilege('companion_api', 'public.agent_key_resolve(text)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_api', 'public.local_agent_claim(uuid)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_api', 'public.local_agent_reply(uuid,uuid,uuid,text,text[],boolean)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_api', 'public.local_agent_chat_ready(uuid)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_api', 'public.agent_key_update(uuid,uuid,text[])'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_api', 'public.agent_key_rotate(uuid,uuid,text)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_api', 'public.agent_bound_command(text,uuid,text,uuid,text,text,text,text)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('authenticated', 'public.local_agent_claim(uuid)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('authenticated', 'public.local_agent_reply(uuid,uuid,uuid,text,text[],boolean)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('authenticated', 'public.local_agent_chat_ready(uuid)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('authenticated', 'public.agent_key_update(uuid,uuid,text[])'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('authenticated', 'public.agent_key_rotate(uuid,uuid,text)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('authenticated', 'public.agent_bound_command(text,uuid,text,uuid,text,text,text,text)'::regprocedure, 'EXECUTE')
   and has_function_privilege('authenticated', 'public.agent_key_list(uuid)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('anon', 'public.agent_key_list(uuid)'::regprocedure, 'EXECUTE'),
   'agent keys are made and resolved only by the API server, and stored only as hashes behind functions'

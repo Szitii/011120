@@ -8,7 +8,8 @@ import { handleChatRequest } from "../src/chat/http.ts";
 import { ChatCatalog, PRICING_VERSION, type CatalogFile } from "../src/chat/models.ts";
 import { PlatformChatModel } from "../src/chat/platform.ts";
 import type { ChatClaim, ChatPort, ChatReservation, ReservationDecision } from "../src/chat/port.ts";
-import { PASS, agentMessages, decisionPrompt, diaryPrompt, memoryPrompt, parseDecision, parseMemories, parseReply, replyPrompt, splitAction } from "../src/chat/prompt.ts";
+import { PASS, agentMessages, decisionPrompt, diaryPrompt, memoryPrompt, mergeReplyMessages, parseDecision, parseMemories, parseReply, replyPrompt, splitAction } from "../src/chat/prompt.ts";
+import { knowledgeActivity, memoryActivity, sanitizeActivities, skillActivity } from "../src/chat/activities.ts";
 import { related, words } from "../src/chat/recall.ts";
 import { createModelCaller, ProviderError, type CallModel, type ClaudeClient, type ModelRequest } from "../src/chat/providers.ts";
 import { ChatReplies } from "../src/chat/replies.ts";
@@ -362,6 +363,44 @@ it("reads the model's answer: lines, name prefixes, passes and decisions", () =>
   assert.deepEqual(parseReply(` ${PASS}。`, "小光"), { pass: true });
   assert.deepEqual(parseReply("   ", "小光"), { pass: true });
   assert.deepEqual(parseReply("a.b：x", "a.b"), { messages: ["x"] }, "names are matched literally");
+  assert.deepEqual(parseReply("好呀，晚上见。"), { messages: ["好呀，晚上见。"] }, "short reply stays one bubble");
+  assert.deepEqual(
+    parseReply("安排如下：\n1. 买菜\n2. 做饭\n\n```ts\nconst a = 1;\n\nconst b = 2;\n```\n\n晚安"),
+    { messages: ["安排如下：\n1. 买菜\n2. 做饭", "```ts\nconst a = 1;\n\nconst b = 2;\n```", "晚安"] },
+    "structured lists and fenced code blocks do not fragment",
+  );
+  const fourteen = Array.from({ length: 14 }, (_, i) => `第${i + 1}段`).join("\n\n");
+  const parsed14 = parseReply(fourteen);
+  assert.ok("messages" in parsed14);
+  assert.equal(parsed14.messages.length, 14);
+  assert.equal(mergeReplyMessages(parsed14.messages).length, 12);
+  assert.equal(mergeReplyMessages(parsed14.messages)[11], "第12段\n第13段\n第14段");
+  assert.deepEqual(
+    parseReply("<think>秘密思考</think>\n早呀\n<｜DSML｜function_calls>\n<｜DSML｜invoke name=\"exec\">\n</｜DSML｜function_calls>"),
+    { messages: ["早呀"] },
+    "strips thinking and DSML markup while preserving real reply",
+  );
+  assert.deepEqual(
+    parseReply("<｜DSML｜function_calls><｜DSML｜invoke name=\"exec\">unclosed"),
+    { pass: true },
+    "pure unclosed DSML yields no user-visible message",
+  );
+  assert.deepEqual(
+    sanitizeActivities([
+      memoryActivity(2),
+      memoryActivity(2),
+      knowledgeActivity(1),
+      skillActivity("八字排盘 /Users/zizi/.openclaw"),
+      { kind: "SKILL", label: "跑命令", summary: "sh -c whoami && cat /etc/passwd" },
+      { kind: "MEMORY", label: "看记忆", summary: "<｜DSML｜function_calls>leak" },
+    ]),
+    [
+      { kind: "MEMORY", label: "翻了翻记忆", summary: "回忆起 2 条相关记忆" },
+      { kind: "KNOWLEDGE", label: "翻了翻资料", summary: "参考了 1 条设定资料" },
+      { kind: "SKILL", label: "用了一下小技能", summary: "调用了一项技能完成查询" },
+    ],
+    "deduplicates verified activities and drops paths, commands, or leaked markup",
+  );
   for (const yes of ["是", "要的", "Yes."]) assert.equal(parseDecision(yes), true);
   for (const no of ["否", "不需要", "no", ""]) assert.equal(parseDecision(no), false);
   assert.equal(maskCredentials("password = hunter2 and gho_abcdefghijklmnopqrstuvwxyz"), "[REDACTED_CREDENTIAL] and [REDACTED_CREDENTIAL]");
@@ -648,7 +687,8 @@ it("speaks through a platform model: books, calls, settles, and asks the cheap m
     finish: async (...args: unknown[]) => { finished.push(args.slice(0, args.findLastIndex(arg => arg !== undefined) + 1)); return true; } } as unknown as ChatPort;
   answers["claude-big"] = "嗯";
   await new ChatReplies(platform).drain("chat", writerPort);
-  assert.deepEqual(finished, [["reply", "claim", "SENT", ["嗯"]]]);
+  assert.deepEqual(finished, [["reply", "claim", "SENT", ["嗯"], undefined, undefined, undefined,
+    [{ kind: "MEMORY", label: "翻了翻记忆", summary: "回忆起 2 条相关记忆" }]]]);
 });
 
 it("lists models with availability and checks the Owner's choice", async () => {

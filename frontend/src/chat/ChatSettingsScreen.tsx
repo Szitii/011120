@@ -1,3 +1,4 @@
+import { AgentKeySettings } from "./AgentKeySettings";
 import { CompanionSecretSettings } from "./CompanionSecretSettings";
 import { BadgeWallSettings } from "../community/BadgeWall";
 import Ionicons from "@expo/vector-icons/Ionicons";
@@ -270,6 +271,12 @@ export function ChatSettingsScreen({
             onConnectionChange={setActiveConnection}
           />
         )}
+
+        {!connectionMode && ownerId && companionId && companions.some(item => item.companionId === companionId)
+          && client.listAgentKeys && client.createAgentKey && client.revokeAgentKey && client.rotateAgentKey && client.updateAgentKey && (
+            <AgentKeySettings key={JSON.stringify([ownerId, companionId])} companionId={companionId}
+              list={client.listAgentKeys} create={client.createAgentKey} revoke={client.revokeAgentKey} rotate={client.rotateAgentKey} update={client.updateAgentKey} />
+          )}
 
         {!connectionMode && themePref && (
           <View style={s.card}>

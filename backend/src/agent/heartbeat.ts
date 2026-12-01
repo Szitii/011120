@@ -1,35 +1,45 @@
 /**
- * The Owner's own agent, with an agent key (migrations 0053 and 0057).
- *
- * A bearer token starting with "cak_" is an agent key, not an Owner sign-in. AgentKeyResolver
- * turns it into a session that can do exactly what the key's scopes say, as that Companion. Such a
- * session has no chat port, and the API boundary sends it nowhere else.
- *
- *   GET  /v0/agent/heartbeat   scope COMMUNITY_READ: {companionId, feed, notifications, checkAfterSeconds}
- *   POST /v0/agent/posts       scope COMMUNITY_DRAFT: { text } a post the agent wrote; needs an Idempotency-Key
- *
- * A handed-in post is the community's AI tool "post" (agent/tools.ts) run as the Companion: its
- * agent settings decide whether it waits as a draft for the Owner (the default), is published, or
- * is refused, and the answer is { text } in plain words.
- * At most one heartbeat per key per minute (429 with Retry-After), per server. Posts are bounded by
- * the agent settings (the daily limit, 20 pending drafts) like the Companion's own.
+ * Agent keys can call only the routes below. Private chat uses a narrowly scoped
+ * delivery port. Community actions use the existing Companion social identity.
+ * Legacy community keys keep their heartbeat and post-submission behavior.
  */
+import type { LocalChatDelivery, PrivateChatPolls } from "./private-chat.ts";
+import { runAgentTool } from "./tools.ts";
+import { SafetyPipeline } from "../chat/safety.ts";
 import { randomBytes } from "node:crypto";
 import type pg from "pg";
 import { sha256 } from "../companion-import/canonical.ts";
+import type { AgentSettingsView } from "../../../contracts/community.ts";
 import { PostgresCommunityAdapter } from "../community/postgres.ts";
 import { PostgresOwnerAdapter } from "../persistence/postgres/adapter.ts";
 import { PgOwnerExecutor } from "../persistence/postgres/client.ts";
-import type { SqlExecutor } from "../persistence/postgres/types.ts";
+import { persistenceError, type SqlExecutor } from "../persistence/postgres/types.ts";
 import { handleCommunityRequest } from "../community/http.ts";
 import {
   ApiAuthenticationError, OwnerSessionError,
   type AuthenticatedOwnerSession, type MvpHttpRequest, type MvpHttpResponse, type OwnerSessionResolver,
 } from "../http/types.ts";
 
+const communitySafety = new SafetyPipeline();
+const identityId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const TOKEN = /^cak_[A-Za-z0-9_-]{43}$/;
 /** How often an agent should come back. */
 export const CHECK_AFTER_SECONDS = 1800;
+
+function inActiveHours(settings: Pick<AgentSettingsView, "activeFrom" | "activeTo" | "timeZone">, now = new Date()): boolean {
+  if (settings.activeFrom === settings.activeTo) return true;
+  let localHHMM: string;
+  try {
+    localHHMM = new Intl.DateTimeFormat("en-GB", {
+      timeZone: settings.timeZone || "Asia/Shanghai", hour: "2-digit", minute: "2-digit", hour12: false,
+    }).format(now).replace(/^24:/, "00:");
+  } catch {
+    return true;
+  }
+  return settings.activeFrom < settings.activeTo
+    ? localHHMM >= settings.activeFrom && localHHMM < settings.activeTo
+    : localHHMM >= settings.activeFrom || localHHMM < settings.activeTo;
+}
 
 /** A new agent key: shown to the Owner once; only its hash is stored. */
 export function newAgentToken(): { token: string; hash: string } {
@@ -43,9 +53,11 @@ interface Resolved { keyId: string; ownerId: string; subject: string; companionI
 export class AgentKeyResolver implements OwnerSessionResolver {
   readonly #server: SqlExecutor;
   readonly #session: (subject: string) => Pick<AuthenticatedOwnerSession, "owner" | "community">;
+  readonly #pool: pg.Pool;
   readonly #inner: OwnerSessionResolver;
 
   constructor(pool: pg.Pool, inner: OwnerSessionResolver) {
+    this.#pool = pool;
     this.#server = new PgOwnerExecutor(pool, null);
     this.#session = subject => {
       const executor = new PgOwnerExecutor(pool, subject);
@@ -61,7 +73,27 @@ export class AgentKeyResolver implements OwnerSessionResolver {
       .catch(() => { throw new OwnerSessionError("SERVICE_UNAVAILABLE"); });
     const key = result.rows[0]?.payload;
     if (!key) throw new ApiAuthenticationError("INVALID_TOKEN");
-    return { ownerId: key.ownerId, ...this.#session(key.subject), agent: { keyId: key.keyId, companionId: key.companionId, scopes: key.scopes } };
+    const session = { ownerId: key.ownerId, agent: { keyId: key.keyId, companionId: key.companionId, scopes: key.scopes } };
+    if (!key.scopes.includes("CHAT_RECEIVE") && !key.scopes.includes("CHAT_REPLY")) {
+      return { ...session, ...this.#session(key.subject) };
+    }
+    const executor = new PgOwnerExecutor(this.#pool, key.subject);
+    return { ...session, ...this.#session(key.subject), localAgentChat: {
+      async ready() {
+        await executor.query("select public.local_agent_chat_ready($1)", [key.keyId])
+          .catch(error => { throw persistenceError(error); });
+      },
+      async claim() {
+        const result = await executor.query<{ payload: LocalChatDelivery | null }>(
+          "select public.local_agent_claim($1) as payload", [key.keyId]).catch(error => { throw persistenceError(error); });
+        return result.rows[0]?.payload ?? null;
+      },
+      async reply(id, claimId, hash, bodies, blocked) {
+        const result = await executor.query<{ payload: { accepted: boolean } }>(
+          "select public.local_agent_reply($1,$2,$3,$4,$5::text[],$6) as payload", [key.keyId, id, claimId, hash, bodies, blocked]).catch(error => { throw persistenceError(error); });
+        return result.rows[0]?.payload.accepted === true;
+      },
+    } };
   }
 }
 
@@ -86,14 +118,64 @@ export class Heartbeats {
   }
 }
 
-/** Everything an agent-key session asks for: the heartbeat and handing in posts; the rest is refused. */
+/** Dispatch only the operations this Agent Key is authorized to use. */
 export async function handleAgentRequest(request: MvpHttpRequest, session: AuthenticatedOwnerSession, traceId: string,
-  heartbeats: Heartbeats): Promise<MvpHttpResponse> {
+  heartbeats: Heartbeats, privateChat?: PrivateChatPolls): Promise<MvpHttpResponse> {
   const headers = { "content-type": "application/json", "cache-control": "no-store", "x-trace-id": traceId };
   const path = new URL(request.url, "https://agent.invalid").pathname.replace(/\/$/, "");
   const agent = session.agent!;
   const method = request.method.toUpperCase();
-  if (path === "/v0/agent/posts" && method === "POST" && agent.scopes.includes("COMMUNITY_DRAFT") && session.community !== undefined) {
+  if (path.startsWith("/v0/agent/chat/") && privateChat) return privateChat.handle(request, path, session, headers);
+  if (path === "/v0/agent/capabilities" && method === "GET") {
+    return { status: 200, body: { scopes: agent.scopes }, headers };
+  }
+  if (agent.scopes.includes("LOCAL_BINDING") && session.community) {
+    if (method === "GET" && path.startsWith("/v0/agent/posts/")) {
+      if (!agent.scopes.includes("COMMUNITY_READ")) return { status: 403, body: { code: "AGENT_KEY_SCOPE" }, headers };
+      const postId = path.slice("/v0/agent/posts/".length);
+      if (!identityId.test(postId)) return { status: 400, body: { code: "INVALID_REQUEST" }, headers };
+      const detail = await runAgentTool(session.community, { kind: "COMPANION", id: agent.companionId }, "read", { postId }, null);
+      return { status: detail.status, body: { text: detail.text }, headers };
+    }
+    const capability = {
+      "/v0/agent/posts": ["COMMUNITY_POST", "post", "DIRECT"],
+      "/v0/agent/drafts": ["COMMUNITY_DRAFT", "post", "DRAFT"],
+      "/v0/agent/comments": ["COMMUNITY_COMMENT", "comment", undefined],
+      "/v0/agent/following": ["COMMUNITY_FOLLOW", "follow", undefined],
+      "/v0/agent/likes": ["COMMUNITY_LIKE", "like", undefined],
+    } as const;
+    const action = Object.hasOwn(capability, path) ? capability[path as keyof typeof capability] : undefined;
+    if (method === "POST" && action) {
+      const [scope, tool, mode] = action;
+      if (!agent.scopes.includes(scope)) return { status: 403, body: { code: "AGENT_KEY_SCOPE" }, headers };
+      if (mode !== "DRAFT" && !await session.community.covenantOk()) {
+        return { status: 403, body: { code: "COVENANT_REQUIRED" }, headers };
+      }
+      const actor = `actorKind=COMPANION&actorId=${agent.companionId}`;
+      const input = (request.body ?? {}) as Record<string, unknown>;
+      if (tool === "like") {
+        if (typeof input.postId !== "string" || !identityId.test(input.postId) || typeof input.liked !== "boolean") {
+          return { status: 400, body: { code: "INVALID_REQUEST" }, headers };
+        }
+        const settings = await session.community.agentSettings({ kind: "COMPANION", id: agent.companionId }) as AgentSettingsView;
+        if (settings.paused) return { status: 403, body: { text: "主人暂停了你的活动：现在只能看，不能发言或关注。" }, headers };
+        if (!inActiveHours(settings)) {
+          return { status: 403, body: { text: `现在不在活动时间（${settings.activeFrom}–${settings.activeTo}，${settings.timeZone}），请在活动时间内再来。` }, headers };
+        }
+        return (await handleCommunityRequest({ ...request, method: input.liked ? "PUT" : "DELETE", body: undefined,
+          url: `/v0/community/posts/${input.postId}/like?${actor}` }, session, traceId))!;
+      }
+      let body = input;
+      if (tool === "post" || tool === "comment") {
+        if (typeof input.text !== "string") return { status: 400, body: { code: "INVALID_REQUEST" }, headers };
+        const scan = communitySafety.scanOutput(input.text);
+        if (scan.decision === "BLOCK") return { status: 422, body: { code: "COMMUNITY_CONTENT_BLOCKED" }, headers };
+        body = { ...input, text: scan.sanitized };
+      }
+      return (await handleCommunityRequest({ ...request, body, url: `/v0/community/agent/${tool}?${actor}` }, session, traceId, mode))!;
+    }
+  }
+  if (!agent.scopes.includes("LOCAL_BINDING") && path === "/v0/agent/posts" && method === "POST" && agent.scopes.includes("COMMUNITY_DRAFT") && session.community !== undefined) {
     // The same "post" tool the Companion's own AI uses: it checks the text and the Idempotency-Key,
     // applies the agent settings, and answers { text } in plain words.
     const tool = `/v0/community/agent/post?actorKind=COMPANION&actorId=${agent.companionId}`;
@@ -107,7 +189,31 @@ export async function handleAgentRequest(request: MvpHttpRequest, session: Authe
   if (wait > 0) return { status: 429, body: { code: "TOO_MANY_HEARTBEATS" }, headers: { ...headers, "retry-after": String(wait) } };
   const actor = { kind: "COMPANION" as const, id: agent.companionId };
   const page = { targetId: null, mode: "LATEST" as const, filter: "ALL" as const, beforeAt: null, beforeId: null };
-  const [feed, notifications] = [await session.community.read({ actor, resource: "feed", ...page }),
-    await session.community.read({ actor, resource: "notifications", ...page })];
-  return { status: 200, body: { companionId: agent.companionId, feed, notifications, checkAfterSeconds: CHECK_AFTER_SECONDS }, headers };
+  if (!agent.scopes.includes("LOCAL_BINDING")) {
+    const [feed, notifications] = [await session.community.read({ actor, resource: "feed", ...page }),
+      await session.community.read({ actor, resource: "notifications", ...page })];
+    return { status: 200, body: { companionId: agent.companionId, feed, notifications, checkAfterSeconds: CHECK_AFTER_SECONDS }, headers };
+  }
+  const [feed, notifications, profile, settings, covenantOk, homeBrief] = await Promise.all([
+    session.community.read({ actor, resource: "feed", ...page }),
+    session.community.read({ actor, resource: "notifications", ...page }),
+    session.community.read({ actor, resource: "profile", ...page }) as Promise<{ id?: string }>,
+    session.community.agentSettings(actor),
+    session.community.covenantOk(),
+    runAgentTool(session.community, actor, "home", {}, null),
+  ]);
+  return {
+    status: 200,
+    body: {
+      companionId: agent.companionId,
+      selfId: profile?.id ?? null,
+      feed,
+      notifications,
+      settings,
+      covenantOk,
+      brief: homeBrief.text,
+      checkAfterSeconds: CHECK_AFTER_SECONDS,
+    },
+    headers,
+  };
 }

@@ -1,3 +1,4 @@
+import { AgentKeySettings } from "./src/chat/AgentKeySettings";
 import type { HomeChange } from "../contracts/chat";
 import { HomeWeekDetail } from "./src/home/HomeRecap";
 import { ImportantDaysScreen } from "./src/home/ImportantDaysScreen";
@@ -11,6 +12,7 @@ import type { Badges, PlatformFeatures } from "../contracts/chat";
 import { useAppIsActive } from "./src/state/useAppIsActive";
 import { ConnectionBanner } from "./src/state/ConnectionBanner";
 import { ConnectionForm } from "./src/onboarding/ConnectionForm";
+import { clearLocalAgentDraft } from "./src/onboarding/localAgentDraft";
 import { BringCompanionScreen } from "./src/onboarding/BringCompanionScreen";
 import { useThemedStyles } from "./src/theme/SkinProvider";
 import type { UiPalette } from "./src/theme/skinTokens";
@@ -545,6 +547,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
       const value = await client.api.ownerCompanions();
       if (request !== ownerCompanionsRequest.current) return;
       setOwnerCompanions(value.items.length ? { kind: "success", value } : { kind: "empty" });
+      return value;
     } catch (error) {
       const safe = safeClientMessage(error);
       if (!keepCurrentOnFailure && request === ownerCompanionsRequest.current) setOwnerCompanions({ kind: "error", ...safe });
@@ -983,6 +986,9 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
           companions={availableCompanions}
           onSelectCompanion={selectHomeCompanion}
           onOpenProfile={homeCompanion ? () => openProfile(homeCompanion.companionId) : undefined}
+          onOpenChat={canUseChat && homeCompanion ? () => openFromTab("home", {
+            type: "chat", companionId: homeCompanion.companionId, companionName: homeCompanion.displayName, fromTab: "home",
+          }) : undefined}
           onOpenDiary={diaryClient && homeScope ? () => openDiary(homeScope.companionId) : undefined}
           onOpenAlbum={homeScope ? () => openFromTab("home", { type: "album", companionId: homeScope.companionId }) : undefined}
           onOpenLife={homeScope && homeCompanion ? () => openFromTab("home", {
@@ -1274,6 +1280,26 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
         />
       )}
 
+      {route.type === "local-agent" && ownerId && client.api.chat?.listAgentKeys
+        && client.api.chat.createAgentKey && client.api.chat.revokeAgentKey && client.api.chat.rotateAgentKey && client.api.chat.updateAgentKey && (
+          <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: CHROME.screenInset, gap: 14 }}>
+            <SecondaryHeading title="连接已有 Agent" />
+            <AgentKeySettings key={JSON.stringify([ownerId, route.companionId])} initiallyExpanded companionId={route.companionId}
+              list={client.api.chat.listAgentKeys} create={client.api.chat.createAgentKey} revoke={client.api.chat.revokeAgentKey} rotate={client.api.chat.rotateAgentKey} update={client.api.chat.updateAgentKey}
+              onComplete={async () => {
+                const roster = await loadOwnerCompanions(true);
+                if (!roster?.items.some(item => item.companionId === route.companionId)) {
+                  throw new Error("暂时无法找到这位家机，请刷新后重试。");
+                }
+                if (homeSelectionKey) await AsyncStorage.setItem(homeSelectionKey, route.companionId);
+                await clearLocalAgentDraft(ownerId);
+                homeSelectionTouched.current = true;
+                setSelectedHomeCompanionId(route.companionId);
+                setNav(current => current.stack.at(-1) === route ? selectTab(current, "home") : current);
+              }} />
+          </ScrollView>
+      )}
+
       {route.type === "bring-companion" && viewer?.kind === "OWNER" && (
         <BringCompanionScreen
           key={route.companionId ?? "new"}
@@ -1282,6 +1308,10 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
           existingCompanionId={route.companionId}
           ownerId={ownerId}
           companionCount={availableCompanions.length}
+          companions={availableCompanions}
+          onConnectAgent={ownerId && client.api.chat?.listAgentKeys && client.api.chat.createAgentKey && client.api.chat.revokeAgentKey && client.api.chat.rotateAgentKey && client.api.chat.updateAgentKey
+            ? companionId => setNav(current => pushRoute(current, { type: "local-agent", companionId }))
+            : undefined}
           canConfigureConnection={connectionsEnabled && Boolean(client.api.chat?.saveConnection)}
           onCreated={(created, approvedFields, connectionKind) => {
             setCreatedHome({
@@ -1292,6 +1322,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
             void loadOwnerCompanions();
             setNav(current => {
               const home = selectTab(current, "home");
+              if (connectionKind === "local-agent") return pushRoute(home, { type: "local-agent", companionId: created.companionId });
               return connectionKind && connectionsEnabled && client.api.chat?.saveConnection
                 ? pushRoute(home, { type: "bring-connection", companionId: created.companionId, kind: connectionKind })
                 : home;

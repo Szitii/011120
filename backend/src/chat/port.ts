@@ -1,4 +1,4 @@
-import type { ChatImageInput, ChatSettings, CompanionMood, ConnectionFailure, DiaryEntry, DiarySettings, MoodWord } from "../../../contracts/chat.ts";
+import type { ChatActivity, ChatImageInput, ChatSettings, CompanionMood, ConnectionFailure, DiaryEntry, DiarySettings, MoodWord } from "../../../contracts/chat.ts";
 import type { CompanionAction } from "../../../contracts/companion-actions.ts";
 import type { Connection } from "../connections/model.ts";
 import type { Clip } from "./voices.ts";
@@ -191,8 +191,9 @@ export type DiaryStart = DiaryJob | { status: "OFF" | "WRITING" | "NOTHING_NEW" 
 export type Booking = Pick<ChatReservation, "provider" | "model" | "pricingVersion" | "inputTokens" | "outputTokens" | "costMinor">;
 
 /** What an agent key may do: read the feed and notifications (the heartbeat), hand in posts. */
-export type AgentScope = "COMMUNITY_READ" | "COMMUNITY_DRAFT";
-export const AGENT_SCOPES: readonly AgentScope[] = ["COMMUNITY_READ", "COMMUNITY_DRAFT"];
+export type AgentScope = "COMMUNITY_READ" | "COMMUNITY_DRAFT" | "CHAT_RECEIVE" | "CHAT_REPLY" | "LOCAL_BINDING" | "COMMUNITY_POST" | "COMMUNITY_COMMENT" | "COMMUNITY_LIKE" | "COMMUNITY_FOLLOW";
+export const AGENT_SCOPES: readonly AgentScope[] = ["COMMUNITY_READ", "COMMUNITY_DRAFT", "CHAT_RECEIVE", "CHAT_REPLY", "LOCAL_BINDING",
+  "COMMUNITY_POST", "COMMUNITY_COMMENT", "COMMUNITY_LIKE", "COMMUNITY_FOLLOW"];
 
 /** Every call runs as the signed-in Owner; the database checks ownership. */
 export interface ChatPort {
@@ -322,6 +323,8 @@ export interface ChatPort {
   createAgentKey(companionId: string, name: string, tokenHash: string, days: number, scopes: readonly AgentScope[]): Promise<unknown>;
   /** The Companion's agent keys, newest first ({ items }). */
   agentKeys(companionId: string): Promise<unknown>;
+  updateAgentKey?(companionId: string, keyId: string, scopes: readonly AgentScope[]): Promise<unknown>;
+  rotateAgentKey?(companionId: string, keyId: string, tokenHash: string): Promise<unknown>;
   revokeAgentKey(companionId: string, keyId: string): Promise<unknown>;
   /** Back to the platform's models. */
   removeConnection(companionId: string): Promise<unknown>;
@@ -338,7 +341,9 @@ export interface ChatPort {
    * reply sets and cancels. False when the claim is stale.
    */
   finish(replyId: string, claimId: string, outcome: ChatOutcome, bodies: string[] | null, clips?: readonly (Clip | null)[],
-    action?: CompanionAction, reminders?: ReminderChange): Promise<boolean>;
+    action?: CompanionAction, reminders?: ReminderChange, activities?: readonly ChatActivity[]): Promise<boolean>;
+  /** Server only, during a turn: updates the verified in-flight activities shown while replying. */
+  saveActivity?(replyId: string, claimId: string, activities: readonly ChatActivity[]): Promise<unknown>;
   /** Server only: a reply that just failed did so because the Owner's own key or agent gave no usable answer, and why. */
   failNote(replyId: string, reason: ConnectionFailure): Promise<unknown>;
   /** The tool servers on offer ({ items }). */

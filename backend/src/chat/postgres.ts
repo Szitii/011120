@@ -1,5 +1,5 @@
 import { PostgresPersistenceError, persistenceError, type SqlExecutor } from "../persistence/postgres/types.ts";
-import type { ChatImageInput, ChatSettings, ConnectionFailure, DiaryEntry, DiarySettings } from "../../../contracts/chat.ts";
+import type { ChatActivity, ChatImageInput, ChatSettings, ConnectionFailure, DiaryEntry, DiarySettings } from "../../../contracts/chat.ts";
 import type { CompanionAction } from "../../../contracts/companion-actions.ts";
 import type { Connection } from "../connections/model.ts";
 import type {
@@ -291,6 +291,14 @@ export class PostgresChatAdapter implements ChatPort {
     return this.#object("select public.agent_key_list($1) as payload", [companionId]);
   }
 
+  updateAgentKey(companionId: string, keyId: string, scopes: readonly AgentScope[]): Promise<unknown> {
+    return this.#object("select public.agent_key_update($1,$2,$3::text[]) as payload", [companionId, keyId, scopes]);
+  }
+
+  rotateAgentKey(companionId: string, keyId: string, tokenHash: string): Promise<unknown> {
+    return this.#object("select public.agent_key_rotate($1,$2,$3) as payload", [companionId, keyId, tokenHash]);
+  }
+
   revokeAgentKey(companionId: string, keyId: string): Promise<unknown> {
     return this.#object("select public.agent_key_revoke($1,$2) as payload", [companionId, keyId]);
   }
@@ -321,12 +329,20 @@ export class PostgresChatAdapter implements ChatPort {
   }
 
   async finish(replyId: string, claimId: string, outcome: ChatOutcome, bodies: string[] | null,
-    clips?: readonly (Clip | null)[], action?: CompanionAction, reminders?: ReminderChange): Promise<boolean> {
+    clips?: readonly (Clip | null)[], action?: CompanionAction, reminders?: ReminderChange, activities?: readonly ChatActivity[]): Promise<boolean> {
     const audio = clips === undefined || clips.every(clip => clip === null) ? null : JSON.stringify(clips.map(clip => clip === null ? null
       : { mime: clip.mime, durationMs: clip.durationMs, characters: clip.characters, data: Buffer.from(clip.bytes).toString("base64") }));
-    const payload = await this.#object("select public.chat_finish($1,$2,$3,$4::text[],$5::jsonb,$6,$7::jsonb) as payload",
-      [replyId, claimId, outcome, bodies, audio, action ?? null, reminders === undefined ? null : JSON.stringify(reminders)]);
+    const args: unknown[] = [replyId, claimId, outcome, bodies, audio, action ?? null, reminders === undefined ? null : JSON.stringify(reminders)];
+    const sql = activities?.length
+      ? "select public.chat_finish($1,$2,$3,$4::text[],$5::jsonb,$6,$7::jsonb,$8::jsonb) as payload"
+      : "select public.chat_finish($1,$2,$3,$4::text[],$5::jsonb,$6,$7::jsonb) as payload";
+    if (activities?.length) args.push(JSON.stringify(activities));
+    const payload = await this.#object(sql, args);
     return (payload as { accepted?: unknown }).accepted === true;
+  }
+
+  saveActivity(replyId: string, claimId: string, activities: readonly ChatActivity[]): Promise<unknown> {
+    return this.#object("select public.chat_activity_set($1,$2,$3::jsonb) as payload", [replyId, claimId, JSON.stringify(activities)]);
   }
 
   failNote(replyId: string, reason: ConnectionFailure): Promise<unknown> {

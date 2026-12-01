@@ -26,7 +26,7 @@ import {
 import { setStringAsync } from "expo-clipboard";
 import { LinearGradient } from "expo-linear-gradient";
 import Ionicons from "@expo/vector-icons/Ionicons";
-import type { Chat, ChatMessage, ChatSendResult, ChatVoiceInput, Wallet } from "../../../contracts/chat";
+import type { Chat, ChatActivity, ChatMessage, ChatSendResult, ChatVoiceInput, Wallet } from "../../../contracts/chat";
 import { chatReminderLabel } from "./reminders";
 import { connectionFailureMessage } from "./connection-failure";
 import { formatChatAction } from "./actions";
@@ -263,6 +263,7 @@ export function ChatScreen({
   const [mentions, setMentions] = useState<string[]>(() => draftStore.read(initialDraftKey).mentions);
   const [mentionOpen, setMentionOpen] = useState(false);
   const [expandedVoiceIds, setExpandedVoiceIds] = useState<Record<string, boolean>>({});
+  const [expandedActivities, setExpandedActivities] = useState<Record<string, boolean>>({});
   const [voiceMenuMsg, setVoiceMenuMsg] = useState<ChatMessage>();
   const [reportMenuId, setReportMenuId] = useState<string>();
   const [reportSelection, setReportSelection] = useState<string[]>();
@@ -925,6 +926,46 @@ export function ChatScreen({
   const hasDraft = Boolean(draft.trim() || photos.length) && !showVoiceComposer;
   const directMember = chat?.direct ? chat.members[0] : undefined;
   const profileId = chat ? directMember?.companionId : companionId;
+  const liveActivities = chat?.replying && chat.activities?.length ? chat.activities : [];
+  const waitingLabel = speakingNames ? `${speakingNames} 正在说话…` : typingNames ? `${typingNames} 正在输入…` : `等待 ${title} 回复…`;
+
+  function activityCollapsedLabel(items: readonly ChatActivity[]): string {
+    const labels = [...new Set(items.map(entry => entry.label))];
+    if (labels.length <= 2) return labels.join(" · ");
+    return `${labels.slice(0, 2).join(" · ")} 等 ${items.length} 项`;
+  }
+
+  function renderActivityStrip(keyId: string, items: readonly ChatActivity[], live = false) {
+    if (items.length === 0) return null;
+    const expanded = expandedActivities[keyId] === true;
+    const summaryText = activityCollapsedLabel(items);
+    return (
+      <View style={styles.activityWrap}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded }}
+          accessibilityLabel={`家机活动：${summaryText}`}
+          onPress={() => setExpandedActivities(prev => ({ ...prev, [keyId]: !prev[keyId] }))}
+          style={({ pressed }) => [styles.activityPill, pressed && { opacity: 0.72 }]}
+        >
+          <Ionicons name="sparkles-outline" size={11} color={ui.muted} />
+          <Text style={styles.activityLabel} numberOfLines={1}>
+            {live ? `${summaryText}…` : summaryText}
+          </Text>
+          <Ionicons name={expanded ? "chevron-up" : "chevron-down"} size={12} color={ui.muted} />
+        </Pressable>
+        {expanded && (
+          <View style={styles.activityDetail}>
+            {items.map((entry, idx) => (
+              <Text key={`${entry.kind}-${idx}`} style={styles.activityDetailText}>
+                · {entry.summary}
+              </Text>
+            ))}
+          </View>
+        )}
+      </View>
+    );
+  }
 
   function beginReport(id: string) {
     setQuote(undefined);
@@ -1078,6 +1119,19 @@ export function ChatScreen({
               <Text style={styles.mutedText}>{groupReadOnly ? "还没有群聊消息。" : `和小家里的 ${title} 说第一句话吧。`}</Text>
             </View>
           }
+          ListHeaderComponent={
+            chat?.replying ? (
+              liveActivities.length > 0 ? (
+                <View style={styles.liveActivityRow}>
+                  {renderActivityStrip(`live:${chat.id}`, liveActivities, true)}
+                </View>
+              ) : (
+                <View style={styles.waitingRow}>
+                  <Text style={styles.waitingText}>{waitingLabel}</Text>
+                </View>
+              )
+            ) : undefined
+          }
           ListFooterComponent={
             olderError ? <View style={styles.historyError}>
               <Text accessibilityRole="alert" style={styles.errorText}>{olderError}</Text>
@@ -1159,6 +1213,7 @@ export function ChatScreen({
                   {!isMine && !chat?.direct ? (
                     <Text style={styles.senderLabel}>{senderName}</Text>
                   ) : null}
+                  {!isMine && item.activities?.length ? renderActivityStrip(item.id, item.activities) : null}
                   <View
                     style={[
                       styles.bubble,
@@ -1753,6 +1808,31 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   bubbleWrap: { maxWidth: "74%" },
   bubbleWrapMine: { alignItems: "flex-end" },
   senderLabel: { fontSize: 11, color: ui.muted, marginBottom: 3, marginLeft: 4 },
+  activityWrap: { marginBottom: 5, alignSelf: "flex-start", maxWidth: "100%" },
+  activityPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: RADIUS.pill,
+    backgroundColor: ui.accentWash,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: ui.line,
+  },
+  activityLabel: { fontSize: 11.5, color: ui.muted, flexShrink: 1 },
+  activityDetail: {
+    marginTop: 4,
+    marginLeft: 6,
+    paddingLeft: 8,
+    borderLeftWidth: StyleSheet.hairlineWidth,
+    borderLeftColor: ui.line,
+    gap: 2,
+  },
+  activityDetailText: { fontSize: 11.5, lineHeight: 17, color: ui.muted },
+  liveActivityRow: { paddingTop: 4, paddingLeft: 40 },
+  waitingRow: { paddingTop: 4, paddingLeft: 40 },
+  waitingText: { fontSize: 11.5, color: ui.muted },
   bubble: {
     paddingHorizontal: 14,
     paddingVertical: 10,
