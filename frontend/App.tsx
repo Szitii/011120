@@ -2,6 +2,7 @@ import type { HomeChange } from "../contracts/chat";
 import { HomeWeekDetail } from "./src/home/HomeRecap";
 import { ImportantDaysScreen } from "./src/home/ImportantDaysScreen";
 import { MemorySettings } from "./src/chat/MemorySettings";
+import { CommunityTransition } from "./src/community/CommunityTransition";
 import { CovenantSheet } from "./src/community/CovenantSheet";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { CommunityRequestScope } from "./src/community/request-scope";
@@ -917,16 +918,18 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
           importantForAccessibility={worldVisible ? "auto" : "no-hide-descendants"}
           accessibilityElementsHidden={!worldVisible}
           style={worldVisible ? { flex: 1 } : styles.inactiveRoot}>
-          <CommunityScreen key={viewerKey} client={client.api.community} viewer={viewer}
-            onPublish={() => openFromTab("world", { type: "compose-post" })}
-            onSearch={authenticatedOwner && !isMockMode
-              ? () => openFromTab("world", { type: "community-search" }) : undefined}
-            onOpenSkillHall={skillHallClient
-              ? () => openFromTab("world", { type: "skill-hall", companionId: homeCompanion?.companionId }) : undefined}
-            onNavigate={openCommunity} onFollowList={openFollows} onBack={goBack}
-            revision={communityRevision} onChanged={invalidateCommunity}
-            initialScrollY={nav.scrollByIdentityAndTab[scrollKey(identityId, "world")] ?? 0}
-            onScroll={y => setNav(current => saveScroll(current, identityId, "world", y))} />
+          <CommunityTransition reducedMotion={reducedMotion} visible={worldVisible}>
+            <CommunityScreen key={viewerKey} client={client.api.community} viewer={viewer} visible={worldVisible}
+              onPublish={() => openFromTab("world", { type: "compose-post" })}
+              onSearch={authenticatedOwner && !isMockMode
+                ? () => openFromTab("world", { type: "community-search" }) : undefined}
+              onOpenSkillHall={skillHallClient
+                ? () => openFromTab("world", { type: "skill-hall", companionId: homeCompanion?.companionId }) : undefined}
+              onNavigate={openCommunity} onFollowList={openFollows} onBack={goBack}
+              revision={communityRevision} onChanged={invalidateCommunity}
+              initialScrollY={nav.scrollByIdentityAndTab[scrollKey(identityId, "world")] ?? 0}
+              onScroll={y => setNav(current => saveScroll(current, identityId, "world", y))} />
+          </CommunityTransition>
           {worldVisible && draftSaved?.viewerKey === viewerKey && (
             <View pointerEvents="none" style={styles.draftSavedNotice}>
               <Text accessibilityLiveRegion="polite" style={styles.draftSavedText}>草稿已保存</Text>
@@ -1044,22 +1047,26 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
           accessibilityElementsHidden={route !== skillHallRoute}
           importantForAccessibility={route === skillHallRoute ? "auto" : "no-hide-descendants"}
           style={route === skillHallRoute ? styles.rootContent : styles.inactiveRoot}>
-          <SkillHallScreen key={JSON.stringify([viewerKey, skillHallRoute.companionId, skillHallRoute.skillId])}
-            client={skillHallClient} visible={route === skillHallRoute} companions={availableCompanions}
-            initialCompanionId={skillHallRoute.companionId} initialSkillId={skillHallRoute.skillId}
-            communityRevision={communityRevision} onOpenAuthor={id => openCommunity({ type: "profile", id })} />
+          <CommunityTransition reducedMotion={reducedMotion} visible={route === skillHallRoute}>
+            <SkillHallScreen key={JSON.stringify([viewerKey, skillHallRoute.companionId, skillHallRoute.skillId])}
+              client={skillHallClient} visible={route === skillHallRoute} companions={availableCompanions}
+              initialCompanionId={skillHallRoute.companionId} initialSkillId={skillHallRoute.skillId}
+              communityRevision={communityRevision} onOpenAuthor={id => openCommunity({ type: "profile", id })} />
+          </CommunityTransition>
         </View>
       )}
 
       {route.type === "community-target" && viewer && (client.api.community || profileTarget?.companionId) && (
-        <CommunityScreen key={JSON.stringify([viewerKey, route.target])} client={client.api.community}
-          viewer={viewer} initialTarget={route.target} onNavigate={openCommunity} onFollowList={openFollows}
-          ownedCompanion={managedCompanion} ownedCompanions={ownerId ? availableCompanions : undefined}
-          getManagedActions={ownerId ? companionProfileActions : undefined}
-          legacyProfile={profileTarget?.companionId && profile.kind === "success" ? profile.value : undefined}
-          legacyProfileError={profileTarget?.companionId && profile.kind === "error" ? profile.title : undefined}
-          onRetryLegacyProfile={profileId && profile.kind === "error" && profile.retry ? () => void loadProfile(profileId) : undefined}
-          onBack={goBack} revision={communityRevision} onChanged={invalidateCommunity} onScroll={() => {}} />
+        <CommunityTransition key={JSON.stringify([viewerKey, route.target])} reducedMotion={reducedMotion}>
+          <CommunityScreen client={client.api.community}
+            viewer={viewer} initialTarget={route.target} onNavigate={openCommunity} onFollowList={openFollows}
+            ownedCompanion={managedCompanion} ownedCompanions={ownerId ? availableCompanions : undefined}
+            getManagedActions={ownerId ? companionProfileActions : undefined}
+            legacyProfile={profileTarget?.companionId && profile.kind === "success" ? profile.value : undefined}
+            legacyProfileError={profileTarget?.companionId && profile.kind === "error" ? profile.title : undefined}
+            onRetryLegacyProfile={profileId && profile.kind === "error" && profile.retry ? () => void loadProfile(profileId) : undefined}
+            onBack={goBack} revision={communityRevision} onChanged={invalidateCommunity} onScroll={() => {}} />
+        </CommunityTransition>
       )}
 
       {route.type === "compose-post" && viewer && identityValue && client.api.community && (
@@ -1377,6 +1384,8 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
           avatar={activeAvatar}
           isCompanion={isSampleCompanion}
           walletClient={ownerId ? client.api.chat : undefined}
+          serverVersion={features?.version}
+          minAppVersion={features?.minAppVersion}
           onSwitchIdentity={() => setSwitcherOpen(true)}
           onBlocks={viewer && client.api.community ? () => openCommunity({ type: "blocks" }) : undefined}
           onBringCompanion={isSampleCompanion

@@ -19,7 +19,7 @@ import type {
   PersonaWithExamplesInput,
   CompanionSkills, OwnSkill, OwnSkillInput, WorldEntry, WorldEntryInput, WorldEntryList,
   SharedSkillPage, SharedSkillInput, SharedSkillSubmission, SharedSkillMine, SharedSkillReportInput,
-  PlatformFeatures,
+  PlatformFeatures, BadgeWall,
   ReminderList,
   VoiceList,
   Wallet,
@@ -61,6 +61,8 @@ export interface ChatClient {
   sendVoice?(chatId: string, input: ChatVoiceInput, key: string): Promise<ChatSendResult>;
   wallet?(): Promise<Wallet>;
   features?(): Promise<PlatformFeatures>;
+  companionBadges?(id: string): Promise<BadgeWall>;
+  showCompanionBadges?(id: string, visible: boolean): Promise<BadgeWall>;
   badges?(): Promise<Badges>;
   support?(cursor?: string): Promise<SupportPage>;
   sendSupport?(input: SupportInput, key: string): Promise<SupportMessage>;
@@ -161,6 +163,8 @@ export function createChatClient(send: SendFn, getAudio?: (path: string) => Prom
     async features() {
       const response = await send<Partial<PlatformFeatures> | null>("GET", "/v0/features");
       return {
+        ...(typeof response?.version === "string" ? { version: response.version } : {}),
+        ...(typeof response?.minAppVersion === "string" ? { minAppVersion: response.minAppVersion } : {}),
         groupChatCreate: response?.groupChatCreate === true,
         groupChatSend: response?.groupChatSend === true,
         connections: response?.connections === true,
@@ -169,6 +173,8 @@ export function createChatClient(send: SendFn, getAudio?: (path: string) => Prom
       };
     },
     wallet: () => send("GET", "/v0/wallet"),
+    companionBadges: id => send("GET", `${companion(id)}/badges`),
+    showCompanionBadges: (id, visible) => send("PUT", `${companion(id)}/badges`, { public: visible }),
     badges: () => send("GET", "/v0/badges"),
     support: cursor => send("GET", cursor === undefined ? "/v0/support" : `/v0/support?${new URLSearchParams({ cursor })}`),
     sendSupport: (input, key) => send("POST", "/v0/support/messages", input, key),

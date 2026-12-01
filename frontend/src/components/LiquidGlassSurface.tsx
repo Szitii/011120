@@ -8,12 +8,14 @@ import { RADIUS } from "../theme/layoutTokens";
 
 export function LiquidGlassSurface({
   glass = false,
+  blur = true,
   tint,
   borderRadius = RADIUS.pill,
   style,
   children,
 }: {
   glass?: boolean;
+  blur?: boolean;
   tint?: "light" | "dark";
   borderRadius?: number;
   style?: StyleProp<ViewStyle>;
@@ -47,12 +49,12 @@ export function LiquidGlassSurface({
       >
         {glass && (
           <>
-            <BlurView
+            {blur && <BlurView
               intensity={isDark ? 42 : 46}
               tint={isDark ? "dark" : "light"}
               experimentalBlurMethod={Platform.OS === "android" ? "dimezisBlurView" : undefined}
               style={StyleSheet.absoluteFill}
-            />
+            />}
             <LinearGradient
               colors={
                 isDark

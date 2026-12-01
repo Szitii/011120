@@ -1,4 +1,5 @@
 import { CompanionSecretSettings } from "./CompanionSecretSettings";
+import { BadgeWallSettings } from "../community/BadgeWall";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, BackHandler, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
@@ -245,6 +246,9 @@ export function ChatSettingsScreen({
 
       <ScrollView style={s.scroll} contentContainerStyle={s.content} keyboardShouldPersistTaps="handled">
         {!connectionMode && focusPersona && personaEditor}
+        {!connectionMode && focusPersona && ownerId && companionId && client.companionBadges
+          && companions?.some(item => item.companionId === companionId)
+          && <BadgeWallSettings key={JSON.stringify([ownerId, companionId])} client={client} id={companionId} />}
         {!!(notice || (!form && saveNotice)) && (
           <View style={s.noticeBanner}>
             <Text accessibilityLiveRegion="polite" style={s.noticeText}>{notice || saveNotice}</Text>
