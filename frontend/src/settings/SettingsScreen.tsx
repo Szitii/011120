@@ -1,5 +1,7 @@
+import { PressableScale } from "../components/PressableScale";
+import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { WellTextInput } from "../components/NeumorphicWell";
-import React, { useEffect, useRef, useState, type ComponentProps } from "react";
+import React, { useCallback, useEffect, useRef, useState, type ComponentProps } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Animated, Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import Constants, { ExecutionEnvironment } from "expo-constants";
@@ -9,6 +11,7 @@ import type { SelfServiceResult } from "../auth/account-session";
 import type { ChatClient } from "../chat/client";
 import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
 import { saveAccountExport } from "./account-export";
+import { RaindropGlass } from "../components/RaindropGlass";
 import { LiquidColorSliders } from "./LiquidColorSliders";
 import { ElasticSwitch } from "../components/ElasticSwitch";
 import { LiquidProgressButton } from "../components/LiquidProgressButton";
@@ -72,6 +75,8 @@ export function SettingsScreen({
   onOpenLegal?: (doc: LegalDocKind) => void;
 }) {
   const { ui, textSize, setTextSize } = useSkin();
+  const [splashPreview, setSplashPreview] = useState(false);
+  const closeSplashPreview = useCallback(() => setSplashPreview(false), []);
   const styles = useThemedStyles(createStyles);
   const [privacyOpen, setPrivacyOpen] = useState(false);
   const [passwordSheetOpen, setPasswordSheetOpen] = useState(false);
@@ -343,6 +348,14 @@ export function SettingsScreen({
           <Text style={styles.sectionTitle}>外观</Text>
           <View style={styles.appearanceCard}>
             <LiquidColorSliders />
+            <PressableScale accessibilityRole="button" accessibilityLabel="预览开屏" haptic="selection"
+              onPress={() => setSplashPreview(true)} style={styles.splashPreview}
+              contentStyle={styles.splashPreviewContent}>
+              <LiquidGlassSurface glass blur={false} style={StyleSheet.absoluteFill} />
+              <Ionicons name="water-outline" size={16} color={ui.accentInk} />
+              <Text style={styles.splashPreviewLabel}>预览开屏</Text>
+            </PressableScale>
+            {splashPreview && <RaindropGlass preview onDismiss={closeSplashPreview} />}
 
             <Text style={styles.subLabel}>字体大小</Text>
             <View style={styles.pillRow}>
@@ -868,6 +881,9 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   rowLabel: { fontSize: 15, fontWeight: "600", color: ui.ink, flexShrink: 1 },
   rowLabelDanger: { color: ui.danger },
   rowValue: { fontSize: 13, color: ui.muted, flexShrink: 1, textAlign: "right" },
+  splashPreview: { alignSelf: "flex-start", borderRadius: RADIUS.chip, backgroundColor: "transparent" },
+  splashPreviewContent: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 12, minHeight: 44 },
+  splashPreviewLabel: { color: ui.accentInk, fontSize: 13, fontWeight: "600" },
   appearanceCard: {
     backgroundColor: ui.white,
     borderRadius: RADIUS.cardOuter,

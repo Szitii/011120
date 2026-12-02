@@ -28,13 +28,17 @@ import { createSupabaseAccount } from "./supabase";
 const AVATAR_BOY = require("../../assets/avatar-companion-pixel.png");
 const AVATAR_GIRL = require("../../assets/avatar-owner-pixel.png");
 
-export function AccountGate({ config, children }: {
+export function AccountGate({ config, children, onStartupReady }: {
   config: AuthenticatedClientConfig;
+  onStartupReady?: () => void;
   children: (account: AccountBinding, onSignOut: () => void) => ReactNode;
 }) {
   const [auth] = useState(() => createSupabaseAccount(config));
   const state = useSyncExternalStore(auth.session.subscribe, auth.session.snapshot);
   useEffect(auth.observe, [auth]);
+  useEffect(() => {
+    if (state.kind !== "restoring" && state.kind !== "signed-in") onStartupReady?.();
+  }, [onStartupReady, state.kind]);
   const signOut = () => { void auth.session.signOut(); };
 
   if (state.kind === "signed-in") return children(state.account, signOut);

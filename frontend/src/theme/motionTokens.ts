@@ -40,8 +40,8 @@ export const MOTION_SPRING = {
 
 export type MotionPreset = keyof typeof MOTION_SPRING;
 
-export function useReducedMotion(): boolean {
-  const [reduced, setReduced] = useState(false);
+export function useReducedMotion(initialValue = false): boolean {
+  const [reduced, setReduced] = useState(initialValue);
 
   useEffect(() => {
     let active = true;
