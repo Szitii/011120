@@ -21,12 +21,14 @@ export function ProgressiveBlurEdge({
   edge,
   height = 68,
   opaqueTop = 0,
+  opaqueBottom = 0,
   baseColor,
   style,
 }: {
   edge: "top" | "bottom";
   height?: number;
   opaqueTop?: number;
+  opaqueBottom?: number;
   baseColor?: string;
   style?: StyleProp<ViewStyle>;
 }) {
@@ -34,7 +36,10 @@ export function ProgressiveBlurEdge({
   const baseHex = baseColor ?? (edge === "top" ? ui.background[0] : ui.background[2]);
 
   const hold = edge === "top" && opaqueTop > 0 ? Math.min(0.99, opaqueTop / height) : 0;
-  const colors = hold > 0
+  const bottomFadeEnd = edge === "bottom" && opaqueBottom > 0 ? Math.max(0.01, 1 - opaqueBottom / height) : 0;
+  const colors = bottomFadeEnd > 0
+    ? ([toAlpha(baseHex, 0), toAlpha(baseHex, 0.16), toAlpha(baseHex, 0.48), toAlpha(baseHex, 0.82), toAlpha(baseHex, 1), toAlpha(baseHex, 1)] as const)
+    : hold > 0
     ? ([toAlpha(baseHex, 1), toAlpha(baseHex, 1), toAlpha(baseHex, 0.82),
         toAlpha(baseHex, 0.48), toAlpha(baseHex, 0.16), toAlpha(baseHex, 0)] as const)
     : edge === "top"
@@ -67,7 +72,8 @@ export function ProgressiveBlurEdge({
     >
       <LinearGradient
         colors={colors}
-        locations={hold > 0 ? [0, hold, hold + (1 - hold) * 0.25, hold + (1 - hold) * 0.5, hold + (1 - hold) * 0.75, 1]
+        locations={bottomFadeEnd > 0 ? [0, bottomFadeEnd * 0.25, bottomFadeEnd * 0.5, bottomFadeEnd * 0.75, bottomFadeEnd, 1]
+          : hold > 0 ? [0, hold, hold + (1 - hold) * 0.25, hold + (1 - hold) * 0.5, hold + (1 - hold) * 0.75, 1]
           : [0, 0.2, 0.42, 0.68, 0.88, 1]}
         start={{ x: 0.5, y: 0 }}
         end={{ x: 0.5, y: 1 }}

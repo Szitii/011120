@@ -1,8 +1,8 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import type { AmbientColors, UiPalette } from "./skinTokens";
 
-export type BubbleSkinId = "rose" | "mauve" | "ice" | "taupe";
-export type ChatBgId = "rose" | "mauve" | "ice" | "taupe";
+export type BubbleSkinId = "auto" | "rose" | "mauve" | "ice" | "taupe";
+export type ChatBgId = "auto" | "rose" | "mauve" | "ice" | "taupe";
 
 export type ChatThemePreference = {
   bubbleSkin: BubbleSkinId;
@@ -10,6 +10,7 @@ export type ChatThemePreference = {
 };
 
 export const BUBBLE_SKINS: ReadonlyArray<{ id: BubbleSkinId; label: string; swatch: string }> = [
+  { id: "auto", label: "跟随全局皮肤", swatch: "#9EB2C8" },
   { id: "rose", label: "雾灰粉", swatch: "#CFAEB8" },
   { id: "mauve", label: "烟灰紫", swatch: "#BEB6CC" },
   { id: "ice", label: "冰雾蓝", swatch: "#AEC2D6" },
@@ -17,6 +18,7 @@ export const BUBBLE_SKINS: ReadonlyArray<{ id: BubbleSkinId; label: string; swat
 ];
 
 export const CHAT_BACKGROUNDS = [
+  { id: "auto", label: "跟随全局皮肤", swatch: "#EAE5DF" },
   { id: "rose", label: "雾灰粉", swatch: "#EDE0E4" },
   { id: "mauve", label: "烟灰紫", swatch: "#E6E1EE" },
   { id: "ice", label: "冰雾蓝", swatch: "#E1EBF5" },
@@ -44,7 +46,7 @@ export function buildRadialGlowUri(hex: string, peakOpacity: number): string {
 }
 
 const CHAT_AMBIENT: Record<
-  ChatBgId,
+  Exclude<ChatBgId, "auto">,
   {
     light: AmbientColors;
     dark: AmbientColors;
@@ -111,11 +113,29 @@ const CHAT_AMBIENT: Record<
 };
 
 export function resolveChatThemeStyles(pref: ChatThemePreference, ui: UiPalette, isDark: boolean) {
-  const entry = CHAT_AMBIENT[pref.background];
-  const bg = entry[isDark ? "dark" : "light"];
-  const orbs = entry[isDark ? "darkOrbs" : "lightOrbs"];
+  const bgEntry = pref.background === "auto" ? CHAT_AMBIENT.ice : CHAT_AMBIENT[pref.background];
+  const bg = pref.background === "auto" ? ui.background : bgEntry[isDark ? "dark" : "light"];
+  const orbs = pref.background === "auto"
+    ? ([
+        buildRadialGlowUri(ui.accent, isDark ? 0.24 : 0.22),
+        buildRadialGlowUri(ui.background[1], isDark ? 0.26 : 0.34),
+        buildRadialGlowUri(ui.background[2], isDark ? 0.22 : 0.30),
+      ] as const)
+    : bgEntry[isDark ? "darkOrbs" : "lightOrbs"];
   const otherGlassBg = isDark ? "rgba(38, 42, 54, 0.18)" : "rgba(255, 255, 255, 0.38)";
   const otherGlassBorder = isDark ? "rgba(255, 255, 255, 0.20)" : "rgba(255, 255, 255, 0.86)";
+
+  if (pref.bubbleSkin === "auto") {
+    return {
+      background: bg,
+      orbs,
+      mineBg: isDark ? "rgba(96, 120, 148, 0.24)" : ui.accentWash,
+      mineBorder: isDark ? "rgba(210, 228, 248, 0.28)" : "rgba(255, 255, 255, 0.82)",
+      mineText: isDark ? "#F5F5F7" : ui.accentInk,
+      otherBg: otherGlassBg,
+      otherBorder: otherGlassBorder,
+    };
+  }
 
   if (pref.bubbleSkin === "rose") {
     return {
@@ -164,16 +184,17 @@ export function resolveChatThemeStyles(pref: ChatThemePreference, ui: UiPalette,
 const storageKey = (ownerId: string, chatId: string) => `companion:chat-theme:v2:${JSON.stringify([ownerId, chatId])}`;
 
 function normalizeSkinId(value?: string): BubbleSkinId {
-  if (value === "rose" || value === "mauve" || value === "ice" || value === "taupe") return value;
+  if (value === "auto" || value === "rose" || value === "mauve" || value === "ice" || value === "taupe") return value;
   if (value === "cream") return "taupe";
-  return "ice";
+  return "auto";
 }
 
 function normalizeBgId(value?: string): ChatBgId {
-  if (value === "rose" || value === "mauve" || value === "ice" || value === "taupe") return value;
+  if (value === "auto" || value === "rose" || value === "mauve" || value === "ice" || value === "taupe") return value;
   if (value === "linen") return "taupe";
   if (value === "cloud") return "ice";
-  return "rose";
+  if (value === "pearl") return "rose";
+  return "auto";
 }
 
 export async function loadChatTheme(ownerId: string, chatId: string): Promise<ChatThemePreference> {
@@ -189,7 +210,7 @@ export async function loadChatTheme(ownerId: string, chatId: string): Promise<Ch
   } catch {
     // fallback to default
   }
-  return { bubbleSkin: "ice", background: "rose" };
+  return { bubbleSkin: "auto", background: "auto" };
 }
 
 export async function saveChatTheme(ownerId: string, chatId: string, pref: ChatThemePreference): Promise<void> {

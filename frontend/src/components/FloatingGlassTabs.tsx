@@ -3,7 +3,6 @@ import Ionicons from "@expo/vector-icons/Ionicons";
 import { LiquidGlassSurface } from "./LiquidGlassSurface";
 import { LiquidSegmentedControl } from "./LiquidSegmentedControl";
 import { ProgressiveBlurEdge } from "./ProgressiveBlurEdge";
-import { SpecularSweep } from "./SpecularSweep";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import { CHROME, RADIUS } from "../theme/layoutTokens";
 import { ROOT_TABS, type RootTab } from "../state/navigation";
@@ -40,7 +39,8 @@ export function FloatingGlassTabs({
   return (
     <>
       {showEdgeFade && (
-        <ProgressiveBlurEdge edge="bottom" height={CHROME.scrollBottomClearance} style={styles.blurEdge} />
+        <ProgressiveBlurEdge edge="bottom" height={CHROME.scrollBottomClearance + (current === "my" ? CHROME.sectionGap * 2 : 0)}
+          opaqueBottom={current === "my" ? CHROME.floatingDockBottom + 62 : 0} style={styles.blurEdge} />
       )}
       <View
         pointerEvents="box-none"
@@ -54,8 +54,7 @@ export function FloatingGlassTabs({
         ]}
       >
         <LiquidGlassSurface glass variant="chrome" borderRadius={RADIUS.chip} style={styles.dock}>
-          <SpecularSweep triggerKey={current} borderRadius={RADIUS.chip} />
-          <LiquidSegmentedControl items={tabs} selected={current} onSelect={onSelect} gap={5} tabStyle={styles.tab}
+          <LiquidSegmentedControl items={tabs} selected={current} onSelect={onSelect} subtleRim gap={5} tabStyle={styles.tab}
             renderContent={(key, active) => {
               const item = TAB_ITEMS[key];
               const color = active ? skin.colors.tabActive : ui.secondaryIcon;

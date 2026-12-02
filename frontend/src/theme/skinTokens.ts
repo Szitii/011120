@@ -1,4 +1,12 @@
 export type SkinId = "default" | "glacier" | "pearl" | "titanium";
+export type BuiltinSkinId = SkinId;
+
+export const SKIN_PRESET_ANCHORS: Record<SkinId, { hue: number; tone: number }> = {
+  default: { hue: 36, tone: 0.14 },
+  pearl: { hue: 342, tone: 0.22 },
+  glacier: { hue: 212, tone: 0.24 },
+  titanium: { hue: 218, tone: 0.92 },
+};
 
 export type AmbientColors = readonly [string, string, string];
 
@@ -264,3 +272,147 @@ export const GLASS_MATERIAL = {
   } as const satisfies Record<GlassVariant, { lightIntensity: number; darkIntensity: number }>,
   bubbleGleam: { mine: "rgba(255,255,255,0.34)", dark: "rgba(255,255,255,0.18)", light: "rgba(255,255,255,0.92)" },
 } as const;
+
+function hslToRgb(h: number, s: number, l: number): [number, number, number] {
+  const hue = ((h % 360) + 360) % 360;
+  const sat = Math.max(0, Math.min(100, s)) / 100;
+  const lig = Math.max(0, Math.min(100, l)) / 100;
+  const c = (1 - Math.abs(2 * lig - 1)) * sat;
+  const x = c * (1 - Math.abs(((hue / 60) % 2) - 1));
+  const m = lig - c / 2;
+  let r = 0, g = 0, b = 0;
+  if (hue < 60) [r, g, b] = [c, x, 0];
+  else if (hue < 120) [r, g, b] = [x, c, 0];
+  else if (hue < 180) [r, g, b] = [0, c, x];
+  else if (hue < 240) [r, g, b] = [0, x, c];
+  else if (hue < 300) [r, g, b] = [x, 0, c];
+  else [r, g, b] = [c, 0, x];
+  return [Math.round((r + m) * 255), Math.round((g + m) * 255), Math.round((b + m) * 255)];
+}
+
+export function hslToHex(h: number, s: number, l: number): string {
+  const [r, g, b] = hslToRgb(h, s, l);
+  return `#${[r, g, b].map(v => v.toString(16).padStart(2, "0").toUpperCase()).join("")}`;
+}
+
+export function hslToRgba(h: number, s: number, l: number, alpha: number): string {
+  const [r, g, b] = hslToRgb(h, s, l);
+  return `rgba(${r},${g},${b},${alpha})`;
+}
+
+/** 将色相（0–360°）钳制在低饱和莫兰迪/灰调区间：黄/绿更克制，红/紫/蓝呈灰粉/烟紫/雾霾蓝 */
+export function clampMorandiSaturation(hue: number): number {
+  const h = ((hue % 360) + 360) % 360;
+  // 在 50°（暖黄）与 120°（灰绿）适度压低饱和度，避免发土或刺眼
+  const yellowDip = Math.exp(-Math.pow((h - 52) / 36, 2)) * 8;
+  const greenDip = Math.exp(-Math.pow((h - 125) / 42, 2)) * 6;
+  return Math.max(12, Math.round(24 - yellowDip - greenDip));
+}
+
+/**
+ * 纯函数连续液态皮肤引擎：
+ * - hue: 0–360°
+ * - tone: 0–1（非线性明度曲线，中点 0.5 昼夜分界：0–0.48 浅色柔雾，0.52–1.0 暮色至午夜钛黑）
+ */
+export function deriveDynamicSkin(hue: number, tone: number): SkinTheme {
+  const h = ((hue % 360) + 360) % 360;
+  const clampedTone = Math.max(0, Math.min(1, tone));
+  const isDark = clampedTone >= 0.5;
+  const baseSat = clampMorandiSaturation(h);
+
+  if (!isDark) {
+    const t = Math.min(1, clampedTone / 0.48);
+    const bg0 = hslToHex(h, Math.round(baseSat * (0.45 + 0.35 * t)), 97.5 - 3.2 * t);
+    const bg1 = hslToHex(h, Math.round(baseSat * (0.65 + 0.4 * t)), 93.5 - 5.2 * t);
+    const bg2 = hslToHex(h, Math.round(baseSat * (0.85 + 0.45 * t)), 89.0 - 6.5 * t);
+    const accent = hslToHex(h, Math.min(34, baseSat + 10), 46 - 4 * t);
+    const accentSoft = hslToHex(h, Math.min(26, baseSat + 4), 92 - 4 * t);
+    const accentSoftFg = hslToHex(h, Math.min(36, baseSat + 12), 28);
+    const border = hslToHex(h, Math.round(baseSat * 0.6), 88 - 3 * t);
+
+    return {
+      id: "default",
+      name: "自定义流光",
+      isDark: false,
+      background: [bg0, bg1, bg2],
+      colors: {
+        ...LIGHT_BASE_COLORS,
+        surface: bg0,
+        border,
+        accent,
+        accentSoft,
+        accentSoftFg,
+        tabActive: accentSoftFg,
+      },
+      glass: {
+        ...LIGHT_GLASS,
+        activePillFill: hslToRgba(h, baseSat + 6, 68, 0.26),
+        iconTint: accentSoftFg,
+        border: "rgba(255,255,255,0.96)",
+        outerRing: hslToRgba(h, baseSat, 58, 0.2),
+        controlGlow: [CLEAR, hslToRgba(h, baseSat + 8, 56, 0.48), CLEAR],
+      },
+      chatBubbles: {
+        humanFill: hslToRgba(h, Math.min(32, baseSat + 6), 62, 0.54),
+        humanText: "#FFFFFF",
+        humanBorder: "rgba(255,255,255,0.78)",
+        aiFill: "rgba(255,255,255,0.44)",
+        aiText: "#18181B",
+        aiBorder: "rgba(255,255,255,0.84)",
+      },
+      identityBadges: { avatarRing: "#FFFFFF" },
+    };
+  }
+
+  const t = Math.max(0, Math.min(1, (clampedTone - 0.52) / 0.48));
+  const darkSat = Math.max(8, Math.round(baseSat * (0.78 - 0.25 * t)));
+  const bg0 = hslToHex(h, darkSat, 13 - 8 * t);
+  const bg1 = hslToHex(h, darkSat + 2, 20 - 10 * t);
+  const bg2 = hslToHex(h, darkSat + 4, 27 - 11 * t);
+  const accent = hslToHex(h, Math.min(28, baseSat + 4), 80 + 10 * t);
+  const accentSoft = hslToHex(h, darkSat + 2, 21 - 4 * t);
+  const surface = hslToHex(h, darkSat, 16 - 4 * t);
+  const border = hslToHex(h, darkSat, 24 - 4 * t);
+
+  return {
+    id: "titanium",
+    name: "自定义暗夜",
+    isDark: true,
+    background: [bg0, bg1, bg2],
+    colors: {
+      canvas: "#0A0B10",
+      surface,
+      ink: "#F5F5F7",
+      inkSub: "#9CA3AF",
+      inkMute: "#6B7280",
+      border,
+      accent,
+      accentFg: "#0A0B10",
+      accentSoft,
+      accentSoftFg: "#E2E8F0",
+      tabActive: accent,
+      tabInactive: "#94A3B8",
+    },
+    glass: {
+      activePillFill: hslToRgba(h, darkSat + 6, 78, 0.2),
+      iconTint: "#E2E8F0",
+      border: "rgba(255,255,255,0.22)",
+      outerRing: "rgba(255,255,255,0.08)",
+      rimStops: [
+        [0, "#EAF1FC", 0.48], [0.34, "#AFC2DC", 0.16], [0.70, "#4B596E", 0.14], [1, "#BED2E9", 0.28],
+      ],
+      dropletFill: hslToRgba(h, darkSat + 8, 62, 0.28),
+      tintColor: "rgba(21,29,41,0.10)",
+      controlGlow: [CLEAR, hslToRgba(h, darkSat + 10, 68, 0.56), CLEAR],
+    },
+    chatBubbles: {
+      humanFill: hslToRgba(h, darkSat + 6, 46, 0.24),
+      humanText: "#F5F5F7",
+      humanBorder: "rgba(255,255,255,0.26)",
+      aiFill: "rgba(38,42,54,0.22)",
+      aiText: "#F5F5F7",
+      aiBorder: "rgba(255,255,255,0.18)",
+    },
+    identityBadges: { avatarRing: "#1E293B" },
+  };
+}

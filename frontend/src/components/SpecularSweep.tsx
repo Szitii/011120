@@ -11,9 +11,13 @@ import { useReducedMotion } from "../theme/motionTokens";
 export function SpecularSweep({
   triggerKey,
   borderRadius = 0,
+  active = true,
+  strength = 0.28,
 }: {
   triggerKey: string | number;
   borderRadius?: number;
+  active?: boolean;
+  strength?: number;
 }) {
   const reducedMotion = useReducedMotion();
   const progress = useRef(new Animated.Value(0)).current;
@@ -22,7 +26,7 @@ export function SpecularSweep({
   useEffect(() => {
     if (triggerKey === lastKey.current) return;
     lastKey.current = triggerKey;
-    if (reducedMotion) return;
+    if (reducedMotion || !active) { progress.stopAnimation(); progress.setValue(0); return; }
     progress.stopAnimation();
     progress.setValue(0);
     Animated.timing(progress, {
@@ -31,9 +35,9 @@ export function SpecularSweep({
       easing: Easing.out(Easing.cubic),
       useNativeDriver: Platform.OS !== "web",
     }).start();
-  }, [progress, reducedMotion, triggerKey]);
+  }, [active, progress, reducedMotion, triggerKey]);
 
-  if (reducedMotion) return null;
+  if (reducedMotion || !active) return null;
 
   const translateX = progress.interpolate({
     inputRange: [0, 1],
@@ -56,7 +60,7 @@ export function SpecularSweep({
         ]}
       >
         <LinearGradient
-          colors={["rgba(255,255,255,0)", "rgba(255,255,255,0.28)", "rgba(255,255,255,0)"]}
+          colors={["rgba(255,255,255,0)", `rgba(255,255,255,${strength})`, "rgba(255,255,255,0)"]}
           start={{ x: 0, y: 0.5 }}
           end={{ x: 1, y: 0.5 }}
           style={StyleSheet.absoluteFill}

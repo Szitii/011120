@@ -21,6 +21,7 @@ import {
   AccessibilityInfo,
   BackHandler,
   ActivityIndicator,
+  Animated,
   Image,
   KeyboardAvoidingView,
   Platform,
@@ -90,6 +91,10 @@ import { LiquidSegmentedControl } from "./src/components/LiquidSegmentedControl"
 import { LiquidGlassSurface } from "./src/components/LiquidGlassSurface";
 import { BottomSheet } from "./src/components/BottomSheet";
 import { AvatarReadContext, PixelAvatar } from "./src/components/PixelAvatar";
+import { ProfileCompanionRail } from "./src/components/ProfileCompanionRail";
+import { CompanionBadgeDisplay } from "./src/community/BadgeWall";
+import type { ChatClient } from "./src/chat/client";
+import { useReducedMotion } from "./src/theme/motionTokens";
 import { UnifiedProfileView } from "./src/components/UnifiedProfileView";
 import { PresetAvatarPicker } from "./src/components/PresetAvatarPicker";
 import { FloatingGlassTabs } from "./src/components/FloatingGlassTabs";
@@ -1220,6 +1225,12 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
           companionName={companionDisplayName}
           companions={ownerCompanions}
           homeCompanionId={homeCompanion?.companionId}
+          badgeClient={canUseChat ? client.api.chat : undefined}
+          visible={route.type === "root" && route.tab === "my"}
+          onOpenCompanionHome={item => {
+            selectHomeCompanion(item.companionId);
+            setNav(current => selectTab(current, "home"));
+          }}
           avatar={activeAvatar}
           selfProfile={profile}
           onAddCompanion={() => setNav(current => pushRoute(current, { type: "bring-companion" }))}
@@ -1818,6 +1829,9 @@ function MyScreen({
   companions,
   selfProfile,
   homeCompanionId,
+  badgeClient,
+  visible,
+  onOpenCompanionHome,
   onAddCompanion,
   onOpenCompanionProfile,
   onOpenCompanionChat,
@@ -1838,6 +1852,9 @@ function MyScreen({
   companions: LoadState<OwnerCompanionCollection>;
   selfProfile: LoadState<CompanionProfile>;
   homeCompanionId?: string;
+  badgeClient?: ChatClient;
+  visible: boolean;
+  onOpenCompanionHome: (item: OwnerCompanionSummary) => void;
   onAddCompanion: () => void;
   onOpenCompanionProfile: (item: OwnerCompanionSummary) => void;
   onOpenCompanionChat?: (item: OwnerCompanionSummary) => void;
@@ -1893,6 +1910,8 @@ function MyScreen({
   const displayName = ownProfile?.displayName ?? subject?.presentation.displayName
     ?? (isSampleCompanion ? companionName : "我的账号");
   const bio = ownProfile?.bio;
+  const ownedItems = companions.kind === "success" ? companions.value.items : [];
+  const badgeCompanion = ownedItems.find(item => item.companionId === homeCompanionId) ?? ownedItems[0];
   const defaultSkin = skin.id === "default";
   const ink = defaultSkin ? ui.ink : skin.colors.ink;
   const muted = defaultSkin ? ui.muted : skin.colors.inkSub;
@@ -1907,7 +1926,7 @@ function MyScreen({
   return (
     <ScrollView
       style={styles.rootContent}
-      contentContainerStyle={[styles.mySocialPage, { paddingBottom: CHROME.scrollBottomClearance }]}
+      contentContainerStyle={[styles.mySocialPage, { paddingBottom: CHROME.scrollBottomClearance + CHROME.sectionGap * 2 }]}
       refreshControl={
         <RefreshControl
           refreshing={refreshing}
@@ -1919,9 +1938,8 @@ function MyScreen({
     >
       <UnifiedProfileView name={displayName} role={isSampleCompanion ? "companion" : "owner"}
         avatar={avatar === undefined ? ownProfile?.avatar : avatar} bio={bio}
-        subtitle={[ownProfile ? `@${ownProfile.handle}`
-          : isSampleCompanion && selfProfile.kind === "success" ? `@${selfProfile.value.handle}` : undefined,
-          isSampleCompanion ? "AI 家机" : undefined].filter(Boolean).join(" · ") || undefined}
+        interactive handle={ownProfile?.handle ?? (isSampleCompanion && selfProfile.kind === "success" ? selfProfile.value.handle : undefined)}
+        subtitle={isSampleCompanion ? "AI 家机" : undefined}
         stats={ownProfile} onFollowList={onFollowList}>
         {onEditHumanProfile && (
           <Pressable
@@ -1942,45 +1960,14 @@ function MyScreen({
           <View style={styles.postSectionHeader}>
             <Text style={[styles.privateHomeSectionTitle, { color: ink }]}>我的家机 ({companions.kind === "success" ? companions.value.items.length : 0})</Text>
           </View>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10, paddingVertical: 2 }}>
-            {companions.kind === "success" && companions.value.items.map(item => (
-              <View
-                key={item.companionId}
-                style={{
-                  width: 148,
-                  borderRadius: RADIUS.cardOuter,
-                  ...SOFT_SURFACE_SHADOW,
-                  shadowColor: ui.shadow,
-                  backgroundColor: defaultSkin ? ui.white : skin.colors.surface,
-                  padding: 12,
-                  gap: 8,
-                }}
-              >
-                <Pressable accessibilityRole="button" accessibilityLabel={`打开 ${item.displayName} 的主页`}
-                  onPress={() => onOpenCompanionProfile(item)} style={styles.myCompanionIdentity}>
-                  <PixelAvatar name={item.displayName} role="companion" uri={item.avatar} size={38} />
-                  <Text style={[styles.relTitle, { color: ink }]} numberOfLines={1}>{item.displayName}</Text>
-                  <Text style={[styles.relSub, { color: muted }]} numberOfLines={1}>
-                    {item.companionId === homeCompanionId ? "● 正在小家" : "主页"}
-                  </Text>
-                </Pressable>
-                {onOpenCompanionChat && (
-                  <Pressable accessibilityRole="button" onPress={() => onOpenCompanionChat(item)}
-                    style={[styles.relControlBtn, { alignItems: "center", backgroundColor: ui.iceBlue, borderColor: ui.highlight }]}>
-                    <Text style={[styles.relControlText, { color: ui.accentInk }]}>聊天</Text>
-                  </Pressable>
-                )}
-              </View>
-            ))}
-            <Pressable accessibilityRole="button" accessibilityLabel="添加家机" onPress={onAddCompanion}
-              style={styles.addCompanionCard}>
-              <Ionicons name="add" size={22} color={ui.accentInk} />
-              <Text style={[styles.heroBio, { color: ui.accentInk }]}>添加</Text>
-            </Pressable>
-          </ScrollView>
+          <ProfileCompanionRail visible={visible} items={ownedItems} currentId={homeCompanionId} onAdd={onAddCompanion}
+            onProfile={onOpenCompanionProfile} onChat={onOpenCompanionChat} onHome={onOpenCompanionHome} />
         </View>
       )}
 
+
+      {!isSampleCompanion && <CompanionBadgeDisplay key={badgeCompanion?.companionId ?? "none"}
+        visible={visible} client={badgeClient} companion={badgeCompanion} onAddCompanion={onAddCompanion} refreshTick={manualRefreshTick} />}
 
       {community && actorKind && actorId && (
         <View style={styles.myContents}>
@@ -2007,6 +1994,22 @@ function MyScreen({
   );
 }
 
+function ProfilePostEntrance({ index, reduced, children }: { index: number; reduced: boolean; children: React.ReactNode }) {
+  const progress = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    if (reduced) return;
+    const animation = Animated.timing(progress, {
+      toValue: 1, duration: 270, delay: Math.min(index, 6) * 40, useNativeDriver: Platform.OS !== "web",
+    });
+    animation.start();
+    return () => animation.stop();
+  }, [index, progress, reduced]);
+  return <Animated.View style={!reduced && {
+    opacity: progress,
+    transform: [{ translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [18, 0] }) }],
+  }}>{children}</Animated.View>;
+}
+
 function MyCommunityContent({ client, actorKind, actorId, authorId, tab, revision, refreshTick, onOpenPost }: {
   client: CommunityClient;
   actorKind: ActorContext["kind"];
@@ -2018,6 +2021,7 @@ function MyCommunityContent({ client, actorKind, actorId, authorId, tab, revisio
   onOpenPost: (postId: string) => void;
 }) {
   const styles = useThemedStyles(createStyles);
+  const reducedMotion = useReducedMotion();
   const scope = useRef(new CommunityRequestScope());
   const [page, setPage] = useState<{ items: CommunityPost[]; nextCursor: string | null }>();
   const [loading, setLoading] = useState(true);
@@ -2065,11 +2069,11 @@ function MyCommunityContent({ client, actorKind, actorId, authorId, tab, revisio
   return (
     <View style={styles.privateHomeRecordList}>
       {tab === "likes" && <Text style={styles.myContentNote}>从当前可见的社区动态中查找。较早或已不可见的点赞可能未包含。</Text>}
-      {page?.items.map(post => {
+      {page?.items.map((post, index) => {
         const images = post.media?.filter(item => item.kind === "IMAGE") ?? [];
         const firstImage = images[0];
         return (
-          <Pressable key={post.id} accessibilityRole="button" onPress={() => onOpenPost(post.id)}
+          <ProfilePostEntrance key={post.id} index={index} reduced={reducedMotion}><Pressable accessibilityRole="button" onPress={() => onOpenPost(post.id)}
             style={({ pressed }) => [styles.privateHomeRecordRow, pressed && styles.myRowPressed]}>
             <View style={styles.privateHomeRecordText}>
               <Text style={styles.privateHomeRecordTitle} numberOfLines={3}>{post.body}</Text>
@@ -2082,7 +2086,7 @@ function MyCommunityContent({ client, actorKind, actorId, authorId, tab, revisio
                 {images.length > 1 && <Text style={styles.myThumbnailCount}>+{images.length - 1}</Text>}
               </View>
             )}
-          </Pressable>
+          </Pressable></ProfilePostEntrance>
         );
       })}
       {!loading && !failed && page?.items.length === 0 && <Text style={styles.myContentNote}>{empty}</Text>}
@@ -2434,31 +2438,6 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     marginTop: 4,
     textAlign: "center",
   },
-  addCompanionCard: {
-    width: 88,
-    minHeight: 108,
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: ui.line,
-    backgroundColor: ui.white,
-  },
-  relTitle: {
-    fontSize: 14,
-    fontWeight: "600",
-  },
-  relSub: {
-    fontSize: 11.5,
-    marginTop: 2,
-  },
-  myCompanionIdentity: { gap: 4 },
-  relControlBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 999,
-    borderWidth: 1,
-  },
   editProfilePill: {
     marginTop: 14,
     height: 36,
@@ -2474,10 +2453,7 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     fontWeight: "600",
     color: ui.accentInk,
   },
-  relControlText: {
-    fontSize: 12,
-    fontWeight: "600",
-  },
+
 
 
 });

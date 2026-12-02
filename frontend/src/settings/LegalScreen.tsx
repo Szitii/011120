@@ -1,7 +1,7 @@
 import React from "react";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
 import type { LegalDocKind } from "../state/navigation";
-import { CHROME } from "../theme/layoutTokens";
+import { CHROME, RADIUS } from "../theme/layoutTokens";
 import { useThemedStyles } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
 
@@ -120,25 +120,19 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: 999,
-    borderWidth: 1,
-    borderColor: ui.line,
     backgroundColor: ui.accentWash,
   },
   badgeText: { fontSize: 11.5, fontWeight: "600", color: ui.accentInk },
   noticeCard: {
     backgroundColor: ui.white,
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: ui.line,
+    borderRadius: RADIUS.cardInner,
     paddingHorizontal: 14,
     paddingVertical: 12,
   },
   noticeText: { fontSize: 12.5, lineHeight: 19, color: ui.muted },
   card: {
     backgroundColor: ui.white,
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: ui.line,
+    borderRadius: RADIUS.cardOuter,
     overflow: "hidden",
   },
   sectionBlock: {
