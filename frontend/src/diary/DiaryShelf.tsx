@@ -21,8 +21,11 @@ import { EDITORIAL_TYPOGRAPHY } from "../theme/typographyTokens";
 import { hapticImpactLight } from "../utils/haptics";
 
 const ITEM_STEP = 160;
+const BOOK_SHELL_W = 176;
 const COVER_RADIUS = 14;
 const EDGE_WIDTH = 7;
+const BOOK_BODY_W = BOOK_SHELL_W - EDGE_WIDTH;
+const OPEN_DURATION_MS = 720;
 
 export type ShelfMeta = {
   count: number;
@@ -67,6 +70,7 @@ type BookPalette = {
   year: string;
   pageEdge: string;
   pageEdgeAlt: string;
+  pageLine: string;
   spineShade: readonly [string, string, string];
   foil: readonly [string, string, string];
 };
@@ -82,6 +86,7 @@ function bookPalettes(skin: SkinTheme, ui: UiPalette) {
           year: ui.muted,
           pageEdge: "#353A46",
           pageEdgeAlt: "#2B2F3A",
+          pageLine: "rgba(255,255,255,0.08)",
           spineShade: ["rgba(0,0,0,0.34)", "rgba(255,255,255,0.06)", "rgba(0,0,0,0.22)"] as const,
           foil: ["transparent", "rgba(255,255,255,0.12)", "transparent"] as const,
         },
@@ -92,6 +97,7 @@ function bookPalettes(skin: SkinTheme, ui: UiPalette) {
           year: "rgba(231,220,228,0.62)",
           pageEdge: "#362C34",
           pageEdgeAlt: "#2B2229",
+          pageLine: "rgba(255,255,255,0.08)",
           spineShade: ["rgba(0,0,0,0.32)", "rgba(255,255,255,0.05)", "rgba(0,0,0,0.18)"] as const,
           foil: ["transparent", "rgba(245,228,240,0.14)", "transparent"] as const,
         },
@@ -102,6 +108,7 @@ function bookPalettes(skin: SkinTheme, ui: UiPalette) {
           year: "rgba(220,229,242,0.62)",
           pageEdge: "#2D3644",
           pageEdgeAlt: "#232B37",
+          pageLine: "rgba(255,255,255,0.08)",
           spineShade: ["rgba(0,0,0,0.32)", "rgba(255,255,255,0.05)", "rgba(0,0,0,0.18)"] as const,
           foil: ["transparent", "rgba(218,232,250,0.14)", "transparent"] as const,
         },
@@ -119,6 +126,7 @@ function bookPalettes(skin: SkinTheme, ui: UiPalette) {
         year: "#7E7A74",
         pageEdge: "#FAF8F3",
         pageEdgeAlt: "#E7E2D8",
+        pageLine: "rgba(96,84,74,0.12)",
         spineShade: ["rgba(83,70,60,0.07)", "rgba(255,255,255,0.42)", "rgba(83,70,60,0.08)"] as const,
         foil: ["transparent", "rgba(255,255,255,0.52)", "transparent"] as const,
       },
@@ -129,6 +137,7 @@ function bookPalettes(skin: SkinTheme, ui: UiPalette) {
         year: "rgba(62,52,57,0.7)",
         pageEdge: "#F6F3EC",
         pageEdgeAlt: "#DED8CE",
+        pageLine: "rgba(62,52,57,0.12)",
         spineShade: ["rgba(62,52,57,0.10)", "rgba(255,255,255,0.24)", "rgba(62,52,57,0.10)"] as const,
         foil: ["transparent", "rgba(255,255,255,0.42)", "transparent"] as const,
       },
@@ -139,6 +148,7 @@ function bookPalettes(skin: SkinTheme, ui: UiPalette) {
         year: "rgba(40,51,66,0.72)",
         pageEdge: "#F6F3EC",
         pageEdgeAlt: "#DCE0E6",
+        pageLine: "rgba(40,51,66,0.12)",
         spineShade: ["rgba(40,51,66,0.12)", "rgba(255,255,255,0.24)", "rgba(40,51,66,0.10)"] as const,
         foil: ["transparent", "rgba(255,255,255,0.42)", "transparent"] as const,
       },
@@ -176,7 +186,6 @@ function ShelfVolumeSlot({
   const styles = useThemedStyles(createStyles);
   const centerX = index * ITEM_STEP;
 
-  // Pure native-driver transform interpolations directly from UIScrollView contentOffset.x
   const animatedStyle = useMemo(() => ({
     opacity: scrollX.interpolate({
       inputRange: [
@@ -194,7 +203,6 @@ function ShelfVolumeSlot({
     transform: [
       { perspective: 950 },
       {
-        // Pull adjacent books smoothly closer behind the front book so they overlap like a Cover Flow stack
         translateX: scrollX.interpolate({
           inputRange: [
             centerX - ITEM_STEP * 2,
@@ -286,117 +294,149 @@ function ShelfVolumeSlot({
     ],
   }), [centerX, scrollX]);
 
+  // 0 -> 0.24 轻抬放大；0.24 -> 0.74 舒缓翻开封面；0.74 -> 1.00 (~185ms) 停顿定格内页后再跳页
   const liftScale = openProgress
-    ? openProgress.interpolate({ inputRange: [0, 0.34, 1], outputRange: [1, 1.18, 1.18] })
+    ? openProgress.interpolate({ inputRange: [0, 0.24, 0.74, 1], outputRange: [1, 1.08, 1.1, 1.1] })
     : 1;
   const liftY = openProgress
-    ? openProgress.interpolate({ inputRange: [0, 0.34, 1], outputRange: [0, -8, -8] })
+    ? openProgress.interpolate({ inputRange: [0, 0.24, 0.74, 1], outputRange: [0, -10, -12, -12] })
     : 0;
   const coverFlip = openProgress
-    ? openProgress.interpolate({ inputRange: [0, 0.34, 1], outputRange: ["0deg", "0deg", "-115deg"] })
+    ? openProgress.interpolate({ inputRange: [0, 0.22, 0.74, 1], outputRange: ["0deg", "0deg", "-128deg", "-128deg"] })
     : "0deg";
   const coverFade = openProgress
-    ? openProgress.interpolate({ inputRange: [0, 0.34, 0.85, 1], outputRange: [1, 1, 0.25, 0.1] })
+    ? openProgress.interpolate({ inputRange: [0, 0.54, 0.74, 1], outputRange: [1, 1, 0.12, 0.04] })
     : 1;
 
   return (
     <View style={[styles.slotCell, { zIndex: zOrder }]}>
-      <Animated.View style={[
-        styles.volumeShell,
-        isFront ? styles.frontShadow : styles.backShadow,
-        animatedStyle,
-        openProgress ? { transform: [{ translateY: liftY }, { scale: liftScale }] } : undefined,
-      ]}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={accessibilityLabel}
-          onPress={onPress}
-          style={({ pressed }) => [
-            styles.volumePressable,
-            pressed && { transform: [{ scale: 0.985 }] },
+      <Animated.View style={[styles.volumeShell, isFront ? styles.frontShadow : styles.backShadow, animatedStyle]}>
+        <Animated.View
+          style={[
+            styles.volumeInner,
+            openProgress ? { transform: [{ translateY: liftY }, { scale: liftScale }] } : undefined,
           ]}
         >
-          <View
-            pointerEvents="none"
-            style={[
-              styles.paperStackOuter,
-              {
-                borderTopRightRadius: COVER_RADIUS - 2,
-                borderBottomRightRadius: COVER_RADIUS - 2,
-                backgroundColor: palette.pageEdgeAlt,
-                width: EDGE_WIDTH + 10,
-              },
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={accessibilityLabel}
+            onPress={onPress}
+            style={({ pressed }) => [
+              styles.volumePressable,
+              pressed && { transform: [{ scale: 0.985 }] },
             ]}
           >
             <View
+              pointerEvents="none"
               style={[
-                styles.paperStackInner,
+                styles.paperStackOuter,
                 {
-                  borderTopRightRadius: COVER_RADIUS - 3,
-                  borderBottomRightRadius: COVER_RADIUS - 3,
-                  backgroundColor: palette.pageEdge,
-                  right: 3,
+                  borderTopRightRadius: COVER_RADIUS - 2,
+                  borderBottomRightRadius: COVER_RADIUS - 2,
+                  backgroundColor: palette.pageEdgeAlt,
+                  width: EDGE_WIDTH + 10,
                 },
               ]}
-            />
-          </View>
-
-          <Animated.View
-            style={[
-              styles.bookBody,
-              {
-                borderRadius: COVER_RADIUS,
-                marginRight: EDGE_WIDTH,
-                borderColor: palette.border,
-              },
-              openProgress ? {
-                opacity: coverFade,
-                transformOrigin: "left center",
-                transform: [{ perspective: 900 }, { rotateY: coverFlip }],
-              } : undefined,
-            ]}
-          >
-            <LinearGradient
-              colors={palette.cover}
-              start={{ x: 0.15, y: 0 }}
-              end={{ x: 0.9, y: 1 }}
-              style={styles.fillLayer}
-            />
-            <LinearGradient
-              pointerEvents="none"
-              colors={palette.spineShade}
-              start={{ x: 0, y: 0.5 }}
-              end={{ x: 1, y: 0.5 }}
-              style={styles.spineCrease}
-            />
-            <View pointerEvents="none" style={styles.spineLine} />
-
-            <Animated.View pointerEvents="none" style={[styles.foilSheenWrap, foilStyle]}>
-              <LinearGradient
-                colors={palette.foil}
-                start={{ x: 0, y: 0.5 }}
-                end={{ x: 1, y: 0.5 }}
-                style={styles.fillLayer}
+            >
+              <View
+                style={[
+                  styles.paperStackInner,
+                  {
+                    borderTopRightRadius: COVER_RADIUS - 3,
+                    borderBottomRightRadius: COVER_RADIUS - 3,
+                    backgroundColor: palette.pageEdge,
+                    right: 3,
+                  },
+                ]}
               />
-            </Animated.View>
+            </View>
 
-            <View style={styles.coverTextWrap}>
-              <Text
-                accessibilityRole={isCurrent ? "header" : undefined}
-                numberOfLines={2}
-                style={[EDITORIAL_TYPOGRAPHY.magazineTitle, styles.coverTitle, { color: palette.ink }]}
-              >
-                {title}
-              </Text>
-              <Text style={[EDITORIAL_TYPOGRAPHY.diaryDate, styles.coverYear, { color: palette.year }]}>{year}</Text>
+            {/* 完整内页层：封面沿书脊翻开后露出真实横线纸页 */}
+            <View
+              pointerEvents="none"
+              style={[
+                styles.innerPageSurface,
+                {
+                  borderTopRightRadius: COVER_RADIUS,
+                  borderBottomRightRadius: COVER_RADIUS,
+                  marginRight: EDGE_WIDTH,
+                  backgroundColor: palette.pageEdge,
+                },
+              ]}
+            >
+              <View style={[styles.innerPageSpine, { backgroundColor: palette.pageLine }]} />
+              <View style={styles.innerPageLines}>
+                <View style={[styles.innerPageLine, { backgroundColor: palette.pageLine, width: "62%" }]} />
+                <View style={[styles.innerPageLine, { backgroundColor: palette.pageLine }]} />
+                <View style={[styles.innerPageLine, { backgroundColor: palette.pageLine }]} />
+                <View style={[styles.innerPageLine, { backgroundColor: palette.pageLine, width: "78%" }]} />
+                <View style={[styles.innerPageLine, { backgroundColor: palette.pageLine, width: "54%" }]} />
+              </View>
             </View>
 
             <Animated.View
-              pointerEvents="none"
-              style={[styles.fillLayer, styles.depthVeil, { opacity: veilOpacity }]}
-            />
-          </Animated.View>
-        </Pressable>
+              style={[
+                styles.bookBody,
+                {
+                  borderRadius: COVER_RADIUS,
+                  marginRight: EDGE_WIDTH,
+                  borderColor: palette.border,
+                },
+                openProgress
+                  ? {
+                      opacity: coverFade,
+                      transform: [
+                        { perspective: 1000 },
+                        { translateX: -BOOK_BODY_W / 2 },
+                        { rotateY: coverFlip },
+                        { translateX: BOOK_BODY_W / 2 },
+                      ],
+                    }
+                  : undefined,
+              ]}
+            >
+              <LinearGradient
+                colors={palette.cover}
+                start={{ x: 0.15, y: 0 }}
+                end={{ x: 0.9, y: 1 }}
+                style={styles.fillLayer}
+              />
+              <LinearGradient
+                pointerEvents="none"
+                colors={palette.spineShade}
+                start={{ x: 0, y: 0.5 }}
+                end={{ x: 1, y: 0.5 }}
+                style={styles.spineCrease}
+              />
+              <View pointerEvents="none" style={styles.spineLine} />
+
+              <Animated.View pointerEvents="none" style={[styles.foilSheenWrap, foilStyle]}>
+                <LinearGradient
+                  colors={palette.foil}
+                  start={{ x: 0, y: 0.5 }}
+                  end={{ x: 1, y: 0.5 }}
+                  style={styles.fillLayer}
+                />
+              </Animated.View>
+
+              <View style={styles.coverTextWrap}>
+                <Text
+                  accessibilityRole={isCurrent ? "header" : undefined}
+                  numberOfLines={2}
+                  style={[EDITORIAL_TYPOGRAPHY.magazineTitle, styles.coverTitle, { color: palette.ink }]}
+                >
+                  {title}
+                </Text>
+                <Text style={[EDITORIAL_TYPOGRAPHY.diaryDate, styles.coverYear, { color: palette.year }]}>{year}</Text>
+              </View>
+
+              <Animated.View
+                pointerEvents="none"
+                style={[styles.fillLayer, styles.depthVeil, { opacity: veilOpacity }]}
+              />
+            </Animated.View>
+          </Pressable>
+        </Animated.View>
       </Animated.View>
     </View>
   );
@@ -434,6 +474,7 @@ export function DiaryShelf({ id, name, companions, meta, metaById, reducedMotion
   const scrollX = useRef(new Animated.Value(activeIndex * ITEM_STEP)).current;
   const openProgress = useRef(new Animated.Value(0)).current;
   const openingRef = useRef(false);
+  const resetTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const triggerOpen = useCallback(() => {
     if (openingRef.current) return;
     hapticImpactLight();
@@ -442,17 +483,25 @@ export function DiaryShelf({ id, name, companions, meta, metaById, reducedMotion
       return;
     }
     openingRef.current = true;
+    if (resetTimerRef.current) clearTimeout(resetTimerRef.current);
     openProgress.stopAnimation();
     openProgress.setValue(0);
     Animated.timing(openProgress, {
       toValue: 1,
-      duration: 460,
+      duration: OPEN_DURATION_MS,
       easing: Easing.bezier(0.22, 0.84, 0.32, 1),
       useNativeDriver: Platform.OS !== "web",
     }).start(({ finished }) => {
-      openingRef.current = false;
-      openProgress.setValue(0);
-      if (finished) onOpen();
+      if (finished) {
+        onOpen();
+        resetTimerRef.current = setTimeout(() => {
+          openingRef.current = false;
+          openProgress.setValue(0);
+        }, 160);
+      } else {
+        openingRef.current = false;
+        openProgress.setValue(0);
+      }
     });
   }, [onOpen, openProgress, reducedMotion]);
   const scrollRef = useRef<ComponentRef<typeof ScrollView> | null>(null);
@@ -461,7 +510,6 @@ export function DiaryShelf({ id, name, companions, meta, metaById, reducedMotion
   const programmaticTargetRef = useRef<number | null>(null);
   const webSettleTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
-  // Sync frontIndex only when crossing a 0.5 midpoint so native scroll never stutters
   useEffect(() => {
     const sub = scrollX.addListener(({ value }) => {
       liveOffsetRef.current = value;
@@ -471,7 +519,6 @@ export function DiaryShelf({ id, name, companions, meta, metaById, reducedMotion
     return () => scrollX.removeListener(sub);
   }, [maxIndex, scrollX]);
 
-  // Keep ScrollView aligned if parent changes `id` externally (not during our own tap/scroll)
   useEffect(() => {
     setFrontIndex(activeIndex);
     if (programmaticTargetRef.current === activeIndex) {
@@ -486,6 +533,7 @@ export function DiaryShelf({ id, name, companions, meta, metaById, reducedMotion
 
   useEffect(() => () => {
     if (webSettleTimerRef.current) clearTimeout(webSettleTimerRef.current);
+    if (resetTimerRef.current) clearTimeout(resetTimerRef.current);
   }, []);
 
   const commitSettledIndex = useCallback((idx: number) => {
@@ -710,8 +758,11 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     overflow: "visible",
   },
   volumeShell: {
-    width: 176,
+    width: BOOK_SHELL_W,
     height: 268,
+  },
+  volumeInner: {
+    flex: 1,
   },
   frontShadow: {
     shadowColor: ui.shadow,
@@ -753,6 +804,37 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     left: 0,
     borderRightWidth: StyleSheet.hairlineWidth,
     borderColor: "rgba(0,0,0,0.08)",
+  },
+  innerPageSurface: {
+    position: "absolute",
+    top: 0,
+    bottom: 0,
+    left: 0,
+    right: 0,
+    borderTopLeftRadius: 4,
+    borderBottomLeftRadius: 4,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(0,0,0,0.08)",
+    overflow: "hidden",
+  },
+  innerPageSpine: {
+    position: "absolute",
+    top: 0,
+    bottom: 0,
+    left: 0,
+    width: 10,
+    opacity: 0.7,
+  },
+  innerPageLines: {
+    flex: 1,
+    paddingLeft: 24,
+    paddingRight: 20,
+    paddingTop: 54,
+    gap: 20,
+  },
+  innerPageLine: {
+    height: 1.5,
+    borderRadius: 1,
   },
   bookBody: {
     flex: 1,

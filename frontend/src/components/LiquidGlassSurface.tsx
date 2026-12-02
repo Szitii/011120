@@ -34,6 +34,8 @@ const VARIANT_SHADOW: Record<GlassVariant, string> = {
   popover: "0px 8px 20px -4px",
 };
 
+const WEB_ISOLATE_STYLE = Platform.OS === "web" ? ({ isolation: "isolate" } as unknown as ViewStyle) : undefined;
+
 export function LiquidGlassSurface({
   glass = false,
   variant = "capsule",
@@ -60,29 +62,35 @@ export function LiquidGlassSurface({
     : GLASS_MATERIAL.variants[variant].lightIntensity;
   const panel = variant === "sheet" || variant === "popover";
 
+  const resolvedRadius = useMemo(() => {
+    const flat = StyleSheet.flatten(style);
+    return typeof flat?.borderRadius === "number" ? flat.borderRadius : borderRadius;
+  }, [borderRadius, style]);
+
   return (
     <View pointerEvents={children ? "auto" : "none"} style={[
-      { borderRadius },
+      { borderRadius: resolvedRadius },
       glass
-        ? { backgroundColor: "transparent", boxShadow: `${VARIANT_SHADOW[variant]} ${GLASS_MATERIAL.floatingShadow[finish]}` }
+        ? { boxShadow: `${VARIANT_SHADOW[variant]} ${GLASS_MATERIAL.floatingShadow[finish]}` }
         : [SOFT_SURFACE_SHADOW, { backgroundColor: ui.white, shadowColor: ui.shadow }],
       style,
+      glass ? { backgroundColor: "transparent", borderRadius: resolvedRadius } : undefined,
     ]}>
       {glass && <>
-        <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.glassCore, { borderRadius }]}>
+        <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.glassCore, WEB_ISOLATE_STYLE, { borderRadius: resolvedRadius }]}>
           {blur && Platform.OS !== "android" && (
             <BlurView
               intensity={intensity}
               tint={isDark ? "systemUltraThinMaterialDark" : "systemUltraThinMaterialLight"}
-              style={[StyleSheet.absoluteFill, { borderRadius, overflow: "hidden" }]}
+              style={[StyleSheet.absoluteFill, { borderRadius: resolvedRadius, overflow: "hidden" }]}
             />
           )}
           <View style={[StyleSheet.absoluteFill, {
-            borderRadius,
+            borderRadius: resolvedRadius,
             backgroundColor: panel ? GLASS_MATERIAL.floatingPanelTint[finish] : material.tintColor,
           }]} />
         </View>
-        <GlassRim stops={material.rimStops} borderRadius={borderRadius} />
+        <GlassRim stops={material.rimStops} borderRadius={resolvedRadius} />
       </>}
       {children ? <View style={styles.contentLayer}>{children}</View> : null}
     </View>
