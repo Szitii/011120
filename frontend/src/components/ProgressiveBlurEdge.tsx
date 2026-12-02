@@ -27,7 +27,7 @@ export function ProgressiveBlurEdge({
   style?: StyleProp<ViewStyle>;
 }) {
   const { ui } = useSkin();
-  const baseHex = edge === "top" ? ui.background[0] : ui.background[1];
+  const baseHex = edge === "top" ? ui.background[0] : ui.background[2];
 
   const colors = edge === "top"
     ? ([

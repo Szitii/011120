@@ -13,6 +13,8 @@ import type { ChatDraftStore } from "../chat/draftStore";
 import { ActorLine, CommunityButton as Button, useCommunityStyles } from "../community/components";
 import { communityRequestKey, type CommunityClient } from "../community/client";
 import { PixelAvatar } from "../components/PixelAvatar";
+import { LiquidSegmentedControl } from "../components/LiquidSegmentedControl";
+import { NeumorphicWell } from "../components/NeumorphicWell";
 import { BottomSheet } from "../components/BottomSheet";
 import type { ClientApi, LifeEventInboxCollection, LifeEventInboxItem, OwnerCompanionSummary } from "../contracts";
 import type { CommunityTarget } from "../state/navigation";
@@ -155,28 +157,12 @@ export function MessagesScreen({ api, viewer, chatClient, ownerId, draftStore, u
       <View style={styles.topBar}>
         <Text accessibilityRole="header" style={styles.title}>消息</Text>
         {chatClient && (
-          <View style={styles.segmentWrap}>
-            <Pressable
-              accessibilityRole="tab"
-              accessibilityLabel={unreadLabel("会话", conversationUnread)}
-              accessibilityState={{ selected: section === "chats" }}
-              onPress={() => setSection("chats")}
-              style={[styles.segmentBtn, section === "chats" && styles.segmentBtnActive]}
-            >
-              <Text style={[styles.segmentText, section === "chats" && styles.segmentTextActive]}>会话</Text>
-              {conversationUnread > 0 && <View pointerEvents="none" style={styles.segmentUnreadDot} />}
-            </Pressable>
-            <Pressable
-              accessibilityRole="tab"
-              accessibilityLabel={unreadLabel("通知", noticesUnread)}
-              accessibilityState={{ selected: section === "notices" }}
-              onPress={() => setSection("notices")}
-              style={[styles.segmentBtn, section === "notices" && styles.segmentBtnActive]}
-            >
-              <Text style={[styles.segmentText, section === "notices" && styles.segmentTextActive]}>通知</Text>
-              {noticesUnread > 0 && <View pointerEvents="none" style={styles.segmentUnreadDot} />}
-            </Pressable>
-          </View>
+          <LiquidSegmentedControl selected={section} onSelect={setSection} tabStyle={styles.segmentBtn} gap={2} items={[
+            { key: "chats", label: "会话", accessibilityLabel: unreadLabel("会话", conversationUnread),
+              adornment: conversationUnread > 0 && <View pointerEvents="none" style={[styles.segmentUnreadDot, styles.primaryUnreadDot]} /> },
+            { key: "notices", label: "通知", accessibilityLabel: unreadLabel("通知", noticesUnread),
+              adornment: noticesUnread > 0 && <View pointerEvents="none" style={[styles.segmentUnreadDot, styles.primaryUnreadDot]} /> },
+          ]} />
         )}
       </View>
 
@@ -369,7 +355,8 @@ function ConversationList({ client, ownerId, draftStore, companions, active, onC
       }
     >
       <View style={styles.searchBar}>
-        <Ionicons name="search-outline" size={16} color={ui.muted} />
+        <NeumorphicWell borderRadius={RADIUS.chip} style={StyleSheet.absoluteFill} />
+        <Ionicons name="search-outline" size={16} color={ui.secondaryIcon} />
         <TextInput
           accessibilityLabel="搜索会话"
           placeholder="搜索会话标题或成员"
@@ -388,7 +375,7 @@ function ConversationList({ client, ownerId, draftStore, companions, active, onC
             onPress={() => setSearchQuery("")}
             hitSlop={8}
           >
-            <Ionicons name="close-circle" size={16} color={ui.muted} />
+            <Ionicons name="close-circle" size={16} color={ui.secondaryIcon} />
           </Pressable>
         )}
       </View>
@@ -635,7 +622,7 @@ function ConversationList({ client, ownerId, draftStore, companions, active, onC
                   <Text style={styles.pickerName} numberOfLines={1}>{companion.displayName}</Text>
                   <Text style={styles.pickerMeta}>{existingChat ? "已有会话，继续聊" : "还没有会话，发第一条消息"}</Text>
                 </Pressable>
-                <Ionicons name="chevron-forward" size={15} color={ui.muted} />
+                <Ionicons name="chevron-forward" size={15} color={ui.secondaryIcon} />
               </View>
             );
           })}
@@ -838,30 +825,13 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     paddingBottom: 12,
   },
   title: { fontSize: 24, fontWeight: "800", color: ui.ink },
-  segmentWrap: {
-    flexDirection: "row",
-    backgroundColor: ui.white,
-    borderRadius: RADIUS.pill,
-    borderWidth: 1,
-    borderColor: ui.line,
-    padding: 3,
-    gap: 2,
-  },
-  segmentBtn: {
-    paddingHorizontal: 14,
-    paddingVertical: 6,
-    borderRadius: RADIUS.pill,
-  },
-  segmentBtnActive: {
-    backgroundColor: ui.accent,
-  },
-  segmentText: { fontSize: 13, fontWeight: "600", color: ui.muted },
-  segmentTextActive: { color: ui.onAccent },
+  segmentBtn: { minWidth: 64, paddingHorizontal: 12 },
   segmentUnreadDot: {
     position: "absolute", top: 2, right: 2, width: 8, height: 8,
     borderRadius: RADIUS.pill, borderWidth: StyleSheet.hairlineWidth,
     borderColor: ui.white, backgroundColor: ui.danger,
   },
+  primaryUnreadDot: { top: 7, right: 7 },
   subTabs: {
     flexDirection: "row",
     gap: 8,
@@ -885,10 +855,6 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     gap: 8,
     minHeight: 40,
     paddingHorizontal: 14,
-    borderRadius: RADIUS.pill,
-    borderWidth: 1,
-    borderColor: ui.line,
-    backgroundColor: ui.white,
   },
   searchInput: {
     flex: 1,

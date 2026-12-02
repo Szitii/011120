@@ -1,5 +1,6 @@
+import { WellTextInput } from "../components/NeumorphicWell";
 import { useEffect, useRef, useState } from "react";
-import { ScrollView, Text, TextInput, View } from "react-native";
+import { ScrollView, Text, View } from "react-native";
 import type { CompanionDays } from "../../../contracts/chat.ts";
 import { safeClientMessage } from "../adapters/real-api";
 import { makeIdempotencyKey, type ChatClient } from "../chat/client";
@@ -115,11 +116,11 @@ export function ImportantDaysScreen({ client, scope }: { client: ChatClient; sco
       <View style={s.card}>
         {form?.kind === "divorce" && <Text style={s.body}>确认后立即生效，历史记录会保留。</Text>}
         {form?.kind === "delete" && <Text style={s.body}>确认删除这个日子？</Text>}
-        {form?.kind === "add" && <TextInput accessibilityLabel="日子名称" placeholder="日子名称"
+        {form?.kind === "add" && <WellTextInput accessibilityLabel="日子名称" placeholder="日子名称"
           placeholderTextColor={ui.placeholder} style={s.input} value={title} maxLength={20} editable={!busy}
           onChangeText={value => { command.current = undefined; setTitle(value); }} />}
         {(form?.kind === "add" || form?.kind === "marry") &&
-          <TextInput accessibilityLabel="日期（YYYY-MM-DD）" style={s.input} value={date} maxLength={10}
+          <WellTextInput accessibilityLabel="日期（YYYY-MM-DD）" style={s.input} value={date} maxLength={10}
             editable={!busy} onChangeText={value => { command.current = undefined; setDate(value); }} />}
         {!!error && <Text accessibilityRole="alert" style={s.error}>{error}</Text>}
 

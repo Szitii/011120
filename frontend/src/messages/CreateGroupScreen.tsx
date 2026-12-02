@@ -1,5 +1,6 @@
+import { WellTextInput } from "../components/NeumorphicWell";
 import { useRef, useState } from "react";
-import { ScrollView, Text, TextInput, View } from "react-native";
+import { ScrollView, Text, View } from "react-native";
 import type { Chat } from "../../../contracts/chat";
 import type { OwnerCompanionSummary } from "../contracts";
 import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
@@ -52,7 +53,7 @@ export function CreateGroupScreen({ client, companions, enabled, featureLoadNoti
     </> : <>
       <Text style={s.meta}>从自己的家机中选 2–8 位。已选 {ids.length} 位</Text>
       <View style={s.card}>
-        <TextInput accessibilityLabel="群聊名称" placeholder="群聊名称（可选）" value={title} onChangeText={setTitle} editable={!busy} style={s.input} />
+        <WellTextInput accessibilityLabel="群聊名称" placeholder="群聊名称（可选）" value={title} onChangeText={setTitle} editable={!busy} style={s.input} />
         {count > 40 && <Text style={s.error}>群聊名称最多 40 字。</Text>}
       </View>
       {companions.map(item => <View key={item.companionId} style={s.card}>

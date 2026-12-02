@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Animated, KeyboardAvoidingView, Modal, Platform, Pressable, SafeAreaView, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
+import { AmbientBackdrop } from "./AmbientBackdrop";
 import { LiquidGlassSurface } from "./LiquidGlassSurface";
 import { PressableScale } from "./PressableScale";
 import { CHROME, RADIUS } from "../theme/layoutTokens";
@@ -11,7 +12,7 @@ export function BottomSheet({
   visible,
   title,
   badge,
-  glass = false,
+  glass = true,
   avoidKeyboard = false,
   onClose,
   actions,
@@ -81,20 +82,20 @@ export function BottomSheet({
               {
                 backgroundColor: glass ? "transparent" : ui.background[0],
                 borderColor: skin.colors.border,
+                borderTopWidth: glass ? 0 : StyleSheet.hairlineWidth,
                 opacity: slideProgress,
                 transform: [{ translateY }],
               },
             ]}
           >
-            {glass && (
+            {glass ? (
               <LiquidGlassSurface
                 glass
                 variant="sheet"
-                blur={Platform.OS !== "android"}
                 borderRadius={RADIUS.cardOuter}
                 style={StyleSheet.absoluteFill}
               />
-            )}
+            ) : <AmbientBackdrop />}
             <View style={[styles.handle, { backgroundColor: skin.colors.border }]} />
             {title && (
               <View style={styles.header}>
@@ -126,7 +127,6 @@ const createStyles = () => StyleSheet.create({
   panel: {
     borderTopLeftRadius: RADIUS.cardOuter,
     borderTopRightRadius: RADIUS.cardOuter,
-    borderTopWidth: StyleSheet.hairlineWidth,
     maxHeight: "100%",
     flexShrink: 1,
     paddingHorizontal: CHROME.screenInset,

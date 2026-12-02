@@ -1,6 +1,7 @@
+import { ElasticSwitch } from "../components/ElasticSwitch";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { setStringAsync } from "expo-clipboard";
-import { AppState, Switch, Text, View } from "react-native";
+import { AppState, Text, View } from "react-native";
 import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
 import { CommunityButton, useCommunityStyles } from "../community/components";
 import type { AgentKey, AgentScope, ChatClient } from "./client";
@@ -157,7 +158,7 @@ export function AgentKeySettings({ companionId, list, create, revoke, rotate, up
       {items ? <>
         {PERMISSIONS.map(([scope, label]) => <View key={scope} style={s.row}>
           <Text style={s.body}>{label}</Text>
-          <Switch accessibilityLabel={label} value={enabled.includes(scope)} disabled={busy || !!confirm || binding?.active === false}
+          <ElasticSwitch accessibilityLabel={label} value={enabled.includes(scope)} disabled={busy || !!confirm || binding?.active === false}
             onValueChange={value => change(scope, value)} />
         </View>)}
         {!ready && <Text style={s.meta}>同时允许收取与回复后，新的一对一私聊才会交给本地 Agent。</Text>}

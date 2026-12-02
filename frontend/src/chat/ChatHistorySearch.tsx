@@ -1,5 +1,7 @@
+import { LiquidSegmentedControl } from "../components/LiquidSegmentedControl";
+import { WellTextInput } from "../components/NeumorphicWell";
 import { useEffect, useRef, useState } from "react";
-import { Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
+import { Keyboard, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import type { ChatMessage } from "../../../contracts/chat";
 import { safeClientMessage } from "../adapters/real-api";
 import { CommunityButton } from "../community/components";
@@ -17,6 +19,8 @@ const WEEKDAYS = ["日", "一", "二", "三", "四", "五", "六"];
 function normalized(text: string) {
   return text.normalize("NFKC").toLocaleLowerCase();
 }
+
+const HISTORY_TABS = [{ key: "keyword", label: "关键词" }, { key: "date", label: "按日期" }] as const;
 
 export function ChatHistorySearch({ client, chatId, onClose, onSelect }: {
   client: ChatClient;
@@ -120,18 +124,16 @@ export function ChatHistorySearch({ client, chatId, onClose, onSelect }: {
     <BottomSheet visible title="查找聊天记录" avoidKeyboard onClose={onClose}>
       <ScrollView style={{ maxHeight: height * 0.68 }} contentContainerStyle={styles.body}
         keyboardShouldPersistTaps="handled">
-        <View style={styles.row}>
-          <CommunityButton label="关键词" selected={mode === "keyword"} onPress={() => {
-            if (mode !== "keyword") { setMode("keyword"); clearSearch(); }
-          }} />
-          <CommunityButton label="按日期" selected={mode === "date"} onPress={() => {
-            if (mode !== "date") { Keyboard.dismiss(); setMode("date"); clearSearch(); }
-          }} />
-        </View>
+        <LiquidSegmentedControl items={HISTORY_TABS} selected={mode} onSelect={key => {
+          if (key === mode) return;
+          if (key === "date") Keyboard.dismiss();
+          setMode(key);
+          clearSearch();
+        }} />
         {mode === "keyword" ? (
           <View style={styles.row}>
-            <TextInput accessibilityLabel="聊天记录关键词" placeholder="搜索关键词" placeholderTextColor={ui.placeholder}
-              style={styles.input} value={input} onChangeText={setInput} returnKeyType="search"
+            <WellTextInput accessibilityLabel="聊天记录关键词" placeholder="搜索关键词" placeholderTextColor={ui.placeholder}
+              containerStyle={styles.inputWrap} style={styles.input} value={input} onChangeText={setInput} returnKeyType="search"
               maxLength={200} onSubmitEditing={submitKeyword} />
             <CommunityButton label="搜索" primary disabled={!input.trim() || loading} onPress={submitKeyword} />
           </View>
@@ -190,10 +192,8 @@ export function ChatHistorySearch({ client, chatId, onClose, onSelect }: {
 const createStyles = (ui: UiPalette) => StyleSheet.create({
   body: { gap: 10 },
   row: { flexDirection: "row", gap: 8, alignItems: "center" },
-  input: {
-    flex: 1, minHeight: 44, paddingHorizontal: 12, color: ui.ink, backgroundColor: ui.white,
-    borderWidth: 1, borderColor: ui.line, borderRadius: RADIUS.bubble,
-  },
+  inputWrap: { flex: 1, minWidth: 0 },
+  input: { minHeight: 44, paddingHorizontal: 12, color: ui.ink },
   monthHeader: { justifyContent: "space-between" },
   calendar: { flexDirection: "row", flexWrap: "wrap" },
   day: { width: "14%", minHeight: 38, alignItems: "center", justifyContent: "center", borderRadius: RADIUS.pill },

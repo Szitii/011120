@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { AccessibilityInfo, Animated } from "react-native";
+import { AccessibilityInfo, Animated, Easing, Platform } from "react-native";
 
 /**
  * Companion World — Motion & Spring Physics Tokens
@@ -7,6 +7,9 @@ import { AccessibilityInfo, Animated } from "react-native";
  */
 
 export const REDUCED_MOTION_FADE_MS = 150;
+const ELASTIC_STRETCH = 1.18;
+const ELASTIC_COMPRESSION = 0.91;
+const ELASTIC_STRETCH_MS = 110;
 
 export const MOTION_SPRING = {
   /** 按钮、开关、弹出菜单 */
@@ -20,6 +23,13 @@ export const MOTION_SPRING = {
     tension: 180,
     friction: 24,
     useNativeDriver: true,
+  },
+  /** 玻璃滑块滑动与回弹 */
+  liquid: {
+    tension: 150,
+    friction: 22,
+    useNativeDriver: Platform.OS !== "web",
+    isInteraction: false,
   },
   /** 书本、大图回位 */
   gentle: {
@@ -78,11 +88,14 @@ export function animateWithMotion(
 }
 
 
-export function useElasticMotion(target: number, preset: MotionPreset) {
+export function useElasticMotion(target: number) {
   const reducedMotion = useReducedMotion();
   const position = useRef(new Animated.Value(target)).current;
   const stretch = useRef(new Animated.Value(1)).current;
   const previousTarget = useRef(target);
+  const scaleY = stretch.interpolate({
+    inputRange: [1, ELASTIC_STRETCH], outputRange: [1, ELASTIC_COMPRESSION], extrapolate: "clamp",
+  });
 
   useEffect(() => {
     if (reducedMotion) {
@@ -94,15 +107,21 @@ export function useElasticMotion(target: number, preset: MotionPreset) {
     if (previousTarget.current === target) return;
     previousTarget.current = target;
     const animation = Animated.parallel([
-      animateWithMotion(position, target, preset, false),
+      animateWithMotion(position, target, "liquid", false),
       Animated.sequence([
-        Animated.timing(stretch, { toValue: 1.1, duration: 90, useNativeDriver: true }),
-        animateWithMotion(stretch, 1, "snappy", false),
+        Animated.timing(stretch, {
+          toValue: ELASTIC_STRETCH,
+          duration: ELASTIC_STRETCH_MS,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: Platform.OS !== "web",
+          isInteraction: false,
+        }),
+        animateWithMotion(stretch, 1, "liquid", false),
       ]),
     ]);
     animation.start();
     return () => animation.stop();
-  }, [target, preset, reducedMotion, position, stretch]);
+  }, [target, reducedMotion, position, stretch]);
 
-  return { position, stretch };
+  return { position, scaleX: stretch, scaleY };
 }

@@ -1,5 +1,6 @@
+import { WellTextInput } from "../components/NeumorphicWell";
 import { useEffect, useRef, useState } from "react";
-import { ScrollView, Text, TextInput, View } from "react-native";
+import { ScrollView, Text, View } from "react-native";
 import type { ActorContext, CommunityClient, CommunityReport, ReportReason, ReportTarget } from "../../../contracts/community.ts";
 import { safeClientMessage } from "../adapters/real-api.ts";
 import { communityRequestKey } from "./client.ts";
@@ -23,7 +24,7 @@ export function ReportFields({ reason, details, busy, onReason, onDetails }: {
     <Text style={s.body}>举报原因</Text>
     <View style={s.row}>{reasons.map(item => <Button key={item.value} label={item.label} selected={reason === item.value}
       disabled={busy} onPress={() => onReason(item.value)} />)}</View>
-    <TextInput accessibilityLabel="举报说明" multiline editable={!busy} maxLength={1000} style={s.input}
+    <WellTextInput accessibilityLabel="举报说明" multiline editable={!busy} maxLength={1000} style={s.input}
       placeholder="可补充说明，请避免填写私人记忆或账号密码。" value={details} onChangeText={onDetails} />
   </>;
 }

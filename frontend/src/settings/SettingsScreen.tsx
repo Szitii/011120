@@ -1,7 +1,7 @@
+import { WellTextInput } from "../components/NeumorphicWell";
 import React, { useEffect, useRef, useState, type ComponentProps } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
-import { LinearGradient } from "expo-linear-gradient";
+import { Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import Constants, { ExecutionEnvironment } from "expo-constants";
 import appConfig from "../../app.json";
 import Ionicons from "@expo/vector-icons/Ionicons";
@@ -238,7 +238,6 @@ export function SettingsScreen({
 
   return (
     <View style={styles.page}>
-      <LinearGradient pointerEvents="none" colors={ui.background} style={StyleSheet.absoluteFill} />
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <Text accessibilityRole="header" style={styles.pageTitle}>设置</Text>
         <View style={styles.accountCard}>
@@ -499,7 +498,7 @@ export function SettingsScreen({
               <>
                 <Text style={styles.fieldLabel}>新密码</Text>
                 <View style={styles.passwordRow}>
-                  <TextInput
+                  <WellTextInput
                     accessibilityLabel="新密码"
                     autoCapitalize="none"
                     autoCorrect={false}
@@ -527,7 +526,7 @@ export function SettingsScreen({
 
                 <Text style={styles.fieldLabel}>确认新密码</Text>
                 <View style={styles.passwordRow}>
-                  <TextInput
+                  <WellTextInput
                     accessibilityLabel="确认新密码"
                     autoCapitalize="none"
                     autoCorrect={false}
@@ -588,7 +587,7 @@ export function SettingsScreen({
           <Text style={styles.sheetDescription}>同一邮箱重新注册会创建全新账号，原来的家机和聊天不会回来。{exportAccount ? "如需保存副本，请先在设置中导出我的数据。" : ""}</Text>
           <Text style={styles.fieldLabel}>输入 {account?.email} 的登录密码</Text>
           <View style={styles.passwordRow}>
-            <TextInput
+            <WellTextInput
               accessibilityLabel="当前账号的登录密码"
               autoCapitalize="none"
               autoCorrect={false}

@@ -1,5 +1,7 @@
+import { WellTextInput } from "../components/NeumorphicWell";
+import { ElasticSwitch } from "../components/ElasticSwitch";
 import { useRef, useState } from "react";
-import { Pressable, StyleSheet, Switch, Text, TextInput, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import type { ReplyRule } from "../../../contracts/chat";
 import { CommunityButton } from "../community/components";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
@@ -53,16 +55,16 @@ export function ReplyRulesSettings({ rules, disabled, onChange }: {
           return <View key={keys.current[index]} style={styles.rule}>
             <View style={styles.heading}>
               <Text style={styles.label}>规则 {index + 1}</Text>
-              <Switch disabled={disabled} accessibilityLabel={`启用规则 ${index + 1}`}
-                value={rule.enabled !== false} onValueChange={enabled => update({ enabled })} trackColor={{ true: ui.accent }} />
+              <ElasticSwitch disabled={disabled} accessibilityLabel={`启用规则 ${index + 1}`}
+                value={rule.enabled !== false} onValueChange={enabled => update({ enabled })} />
             </View>
-            <TextInput accessibilityLabel={`规则 ${index + 1} 表达式`} placeholder="表达式" placeholderTextColor={ui.muted}
+            <WellTextInput accessibilityLabel={`规则 ${index + 1} 表达式`} placeholder="表达式" placeholderTextColor={ui.muted}
               style={styles.input} editable={!disabled} autoCorrect={false} autoCapitalize="none" value={rule.pattern}
               onChangeText={pattern => update({ pattern })} />
-            <TextInput accessibilityLabel={`规则 ${index + 1} 标记`} placeholder="标记，例如 g" placeholderTextColor={ui.muted}
+            <WellTextInput accessibilityLabel={`规则 ${index + 1} 标记`} placeholder="标记，例如 g" placeholderTextColor={ui.muted}
               style={styles.input} editable={!disabled} autoCorrect={false} autoCapitalize="none" value={rule.flags ?? "g"}
               onChangeText={flags => update({ flags })} />
-            <TextInput accessibilityLabel={`规则 ${index + 1} 替换内容`} placeholder="替换内容" placeholderTextColor={ui.muted}
+            <WellTextInput accessibilityLabel={`规则 ${index + 1} 替换内容`} placeholder="替换内容" placeholderTextColor={ui.muted}
               style={styles.input} editable={!disabled} autoCorrect={false} autoCapitalize="none" value={rule.replacement ?? ""}
               onChangeText={replacement => update({ replacement })} />
             {!!error && <Text style={styles.error}>{error}</Text>}

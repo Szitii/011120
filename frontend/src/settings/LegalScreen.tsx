@@ -1,9 +1,8 @@
 import React from "react";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
-import { LinearGradient } from "expo-linear-gradient";
 import type { LegalDocKind } from "../state/navigation";
 import { CHROME } from "../theme/layoutTokens";
-import { useSkin, useThemedStyles } from "../theme/SkinProvider";
+import { useThemedStyles } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
 
 interface LegalSection {
@@ -68,13 +67,11 @@ export const LEGAL_DOCUMENTS: Record<LegalDocKind, LegalDocumentContent> = {
 };
 
 export function LegalScreen({ doc }: { doc: LegalDocKind }) {
-  const { ui } = useSkin();
   const styles = useThemedStyles(createStyles);
   const content = LEGAL_DOCUMENTS[doc];
 
   return (
     <View style={styles.page}>
-      <LinearGradient pointerEvents="none" colors={ui.background} style={StyleSheet.absoluteFill} />
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <View style={styles.headerRow}>
           <Text accessibilityRole="header" style={styles.pageTitle}>{content.title}</Text>

@@ -224,7 +224,7 @@ try {
     assert.ok(listedBinding.lastChatReadyAt, "Claim updated the persisted readiness timestamp");
     await freshUi.button("完成接入").click();
     await freshUi.button(`打开 ${name} 的主页`).waitFor();
-    await freshUi.button("开始聊天").click();
+    await freshUi.button("聊天").click();
     const message = "验证首次私聊收发";
     await fresh.getByPlaceholder("发消息…").fill(message);
     await freshUi.button("发送消息").click();

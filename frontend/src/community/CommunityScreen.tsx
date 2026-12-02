@@ -45,7 +45,9 @@ import { UnifiedProfileView } from "../components/UnifiedProfileView";
 import { ReportForm } from "./ReportForm.tsx";
 import { HumanProfileEditor } from "./HumanProfileEditor.tsx";
 import { BottomSheet } from "../components/BottomSheet.tsx";
-import { ElasticTabs } from "../components/ElasticTabs";
+import { LiquidSegmentedControl } from "../components/LiquidSegmentedControl";
+import { AmbientBackdrop } from "../components/AmbientBackdrop";
+import { WellTextInput } from "../components/NeumorphicWell";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { GlassPopover, type GlassPopoverItem } from "../components/GlassPopover";
 import { PressableScale } from "../components/PressableScale";
@@ -91,8 +93,10 @@ export interface ManagedProfileActions {
 type FeedTab = "RECOMMENDED" | CommunityFeedMode;
 const EMPTY_PROFILE_STATS = { postsCount: 0, followersCount: 0, followingCount: 0 };
 const EMPTY_POSTS: CommunityPost[] = [];
-const FEED_MODES = [["RECOMMENDED", "推荐"], ["FOLLOWING", "关注"], ["LATEST", "最新"]] as const;
-const FEED_STICKY_INDICES = [1]; // The title and skill link are the list header.
+const FEED_MODES = [
+  { key: "RECOMMENDED", label: "推荐" }, { key: "FOLLOWING", label: "关注" }, { key: "LATEST", label: "最新" },
+] as const;
+const FEED_STICKY_INDICES = [1]; // The title is the list header.
 const INITIAL_FEED_CELLS = 3; // Tabs, status and the first group of posts.
 const HEADER_ACTION_ICON_SIZE = 18;
 const FEED_CARD_GUTTER = SPACING.gridGap;
@@ -630,28 +634,17 @@ export function CommunityScreen({
   ) : undefined;
   const modeTabs = isFeed ? (
     <View style={localStyles.stickyModes}>
-      <LiquidGlassSurface glass variant="chrome" style={localStyles.modeTabs}>
-        <ElasticTabs index={FEED_MODES.findIndex(([key]) => key === mode)} count={FEED_MODES.length} gap={4}>
-          {FEED_MODES.map(([key, label]) => (
-            <PressableScale key={key} haptic={mode === key ? "none" : "selection"} disabled={busy}
-              accessibilityRole="tab" accessibilityState={{ selected: mode === key }}
-              onPress={() => {
-                if (mode === key) return;
-                scroll.current?.scrollToOffset({ offset: 0, animated: false });
-                setMode(key);
-              }}
-              style={localStyles.modeTabBtn} contentStyle={localStyles.modeTabInner}>
-              <Text numberOfLines={1} style={[localStyles.modeTabText, mode === key && localStyles.modeTabTextActive]}>{label}</Text>
-            </PressableScale>
-          ))}
-        </ElasticTabs>
-      </LiquidGlassSurface>
+      <LiquidSegmentedControl items={FEED_MODES} selected={mode} style={localStyles.modeTabs} disabled={busy}
+        onSelect={key => {
+          if (mode === key) return;
+          scroll.current?.scrollToOffset({ offset: 0, animated: false });
+          setMode(key);
+        }} />
       {onOpenSkillHall && (
         <PressableScale haptic="selection" accessibilityRole="button" accessibilityLabel="技能广场"
           onPress={onOpenSkillHall} style={localStyles.skillInlineBtn} contentStyle={localStyles.skillInlineInner}>
-          <LiquidGlassSurface glass blur={false} style={StyleSheet.absoluteFill} />
           <Text numberOfLines={1} style={localStyles.skillTitle}>技能广场</Text>
-          <Ionicons name="chevron-forward" size={14} color={ui.accentInk} />
+          <Ionicons name="chevron-forward" size={14} color={ui.secondaryIcon} />
         </PressableScale>
       )}
     </View>
@@ -895,7 +888,7 @@ export function CommunityScreen({
                     : viewer.kind === "OWNER" ? "发表评论" : "以家机身份发表评论"}</Text>
                   {replyTarget && <Button label="取消回复" disabled={busy} onPress={() => selectReply()} />}
                 </View>
-                <TextInput
+                <WellTextInput
                   ref={composerInput}
                   accessibilityLabel={replyTarget ? "回复内容" : "评论内容"}
                   multiline
@@ -1118,6 +1111,7 @@ export function CommunityScreen({
       {client && reportTarget && (
         <Modal animationType="slide" onRequestClose={closeReport}>
           <SafeAreaView style={s.page}>
+            <AmbientBackdrop />
             <ReportForm client={client} viewer={viewer} target={reportTarget} onClose={closeReport} />
           </SafeAreaView>
         </Modal>
@@ -1145,23 +1139,11 @@ const createLocalStyles = (ui: UiPalette) => StyleSheet.create({
   searchButtonInner: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
   composePillInner: { flexDirection: "row", alignItems: "center", gap: 6 },
   stickyModes: { flexDirection: "row", flexWrap: "nowrap", alignItems: "center", gap: SPACING.concentricPadding,
-    paddingTop: 4, paddingBottom: FEED_CARD_GUTTER },
-  modeTabs: { flex: 1, minWidth: 0, padding: 4 },
-  modeTabBtn: {
-    flex: 1,
-    minWidth: 0,
-    minHeight: 38,
-    paddingVertical: 6,
-    borderRadius: RADIUS.chip,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  modeTabInner: { alignItems: "center", justifyContent: "center" },
-  modeTabText: { fontSize: 13.5, fontWeight: "600", color: ui.placeholder },
-  modeTabTextActive: { color: ui.accentInk, fontWeight: "700" },
+    paddingTop: 4, paddingBottom: FEED_CARD_GUTTER, backgroundColor: "transparent" },
+  modeTabs: { flex: 1, minWidth: 0 },
   skillInlineBtn: { minHeight: 44, flexShrink: 0, justifyContent: "center" },
   skillInlineInner: { flexDirection: "row", flexWrap: "nowrap", flexShrink: 0, alignItems: "center",
-    justifyContent: "center", gap: 4, minHeight: 44, paddingHorizontal: SPACING.gridGap },
+    justifyContent: "center", gap: 4, minHeight: 44, paddingHorizontal: SPACING.concentricPadding },
   fullWidthPost: { paddingBottom: FEED_CARD_GUTTER },
   statusStack: { gap: FEED_CARD_GUTTER },
   feedStatus: { gap: FEED_CARD_GUTTER, paddingBottom: FEED_CARD_GUTTER },
@@ -1223,7 +1205,6 @@ const createLocalStyles = (ui: UiPalette) => StyleSheet.create({
     padding: SPACING.gridGap,
     borderWidth: 0,
     borderRadius: RADIUS.control,
-    backgroundColor: ui.accentWash,
   },
   noticePill: {
     paddingHorizontal: 14,

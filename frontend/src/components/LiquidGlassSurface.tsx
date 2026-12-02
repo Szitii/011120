@@ -1,18 +1,37 @@
-import React from "react";
-import { Platform, StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
+import { useMemo, useState, type ReactNode } from "react";
+import { PixelRatio, Platform, StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
 import { BlurView } from "expo-blur";
-import { LinearGradient } from "expo-linear-gradient";
-import { BUILTIN_SKINS, GLASS_MATERIAL, type GlassVariant } from "../theme/skinTokens";
+import { Image } from "expo-image";
+import { BUILTIN_SKINS, GLASS_MATERIAL, type GlassRimStop, type GlassVariant } from "../theme/skinTokens";
 import { useSkin } from "../theme/SkinProvider";
+import { glassRimSource } from "../theme/glassRim";
 import { RADIUS, SOFT_SURFACE_SHADOW } from "../theme/layoutTokens";
 
-const RIM_WIDTH = 1;
+export function GlassRim({ stops, borderRadius = RADIUS.chip }: {
+  stops: readonly GlassRimStop[];
+  borderRadius?: number;
+}) {
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  const source = useMemo(() => size.width > 1 && size.height > 1
+    ? { uri: glassRimSource(size.width, size.height, borderRadius, stops) }
+    : undefined, [size, borderRadius, stops]);
 
-const VARIANT_SHADOW: Record<GlassVariant, { height: number; opacity: number; radius: number; elevation: number }> = {
-  chrome: { height: 6, opacity: 0.11, radius: 18, elevation: 3 },
-  capsule: { height: 4, opacity: 0.12, radius: 13, elevation: 2 },
-  sheet: { height: -4, opacity: 0.15, radius: 22, elevation: 6 },
-  popover: { height: 10, opacity: 0.18, radius: 24, elevation: 6 },
+  return (
+    <View pointerEvents="none" style={StyleSheet.absoluteFill} onLayout={({ nativeEvent: { layout } }) => {
+      const width = PixelRatio.roundToNearestPixel(layout.width);
+      const height = PixelRatio.roundToNearestPixel(layout.height);
+      setSize(current => current.width === width && current.height === height ? current : { width, height });
+    }}>
+      {source && <Image source={source} cachePolicy="memory" contentFit="fill" style={StyleSheet.absoluteFill} />}
+    </View>
+  );
+}
+
+const VARIANT_SHADOW: Record<GlassVariant, string> = {
+  chrome: "0px 4px 15px -4px",
+  capsule: "0px 3px 10px -2px",
+  sheet: "0px -4px 20px -5px",
+  popover: "0px 8px 20px -4px",
 };
 
 export function LiquidGlassSurface({
@@ -30,87 +49,46 @@ export function LiquidGlassSurface({
   tint?: "light" | "dark";
   borderRadius?: number;
   style?: StyleProp<ViewStyle>;
-  children?: React.ReactNode;
+  children?: ReactNode;
 }) {
   const { skin, ui } = useSkin();
   const isDark = tint ? tint === "dark" : skin.isDark;
+  const finish = isDark ? "dark" : "light";
   const material = isDark === skin.isDark ? skin.glass : BUILTIN_SKINS[isDark ? "titanium" : "default"].glass;
   const intensity = isDark
     ? GLASS_MATERIAL.variants[variant].darkIntensity
     : GLASS_MATERIAL.variants[variant].lightIntensity;
-  const shadow = VARIANT_SHADOW[variant];
-  const innerRadius = Math.max(0, borderRadius - RIM_WIDTH);
+  const panel = variant === "sheet" || variant === "popover";
 
   return (
-    /* Layer 1: Background / Outer Soft Shadow or Solid Card Surface */
-    <View
-      pointerEvents={children ? "auto" : "none"}
-      style={[
-        { borderRadius },
-        glass
-          ? [
-              styles.shadowBase,
-              {
-                shadowColor: ui.shadow,
-                shadowOffset: { width: 0, height: shadow.height },
-                shadowOpacity: isDark ? shadow.opacity * 1.4 : shadow.opacity,
-                shadowRadius: shadow.radius,
-                elevation: shadow.elevation,
-              },
-            ]
-          : [
-              SOFT_SURFACE_SHADOW,
-              { backgroundColor: ui.white, shadowColor: ui.shadow },
-            ],
-        style,
-      ]}
-    >
-      {/* Layer 2: Continuous 1px LinearGradient Rim -> Concentric Glass Core (360° seamless, zero miter seams) */}
-      {glass && (
-        <LinearGradient
-          pointerEvents="none"
-          colors={material.rimColors}
-          locations={material.rimLocations}
-          start={{ x: 0.1, y: 0 }}
-          end={{ x: 0.9, y: 1 }}
-          style={[StyleSheet.absoluteFill, styles.rimShell, { borderRadius }]}
-        >
-          <View style={[styles.glassCore, { borderRadius: innerRadius }]}>
-            {blur && (
-              <BlurView
-                intensity={intensity}
-                tint={isDark ? "dark" : "light"}
-                experimentalBlurMethod={Platform.OS === "android" ? "dimezisBlurView" : undefined}
-                style={StyleSheet.absoluteFill}
-              />
-            )}
-            <View
-              pointerEvents="none"
-              style={[StyleSheet.absoluteFill, { backgroundColor: material.tintColor }]}
+    <View pointerEvents={children ? "auto" : "none"} style={[
+      { borderRadius },
+      glass
+        ? { boxShadow: `${VARIANT_SHADOW[variant]} ${GLASS_MATERIAL.floatingShadow[finish]}` }
+        : [SOFT_SURFACE_SHADOW, { backgroundColor: ui.white, shadowColor: ui.shadow }],
+      style,
+    ]}>
+      {glass && <>
+        <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.glassCore, { borderRadius }]}>
+          {blur && Platform.OS !== "android" && (
+            <BlurView
+              intensity={intensity}
+              tint={isDark ? "systemUltraThinMaterialDark" : "systemUltraThinMaterialLight"}
+              style={StyleSheet.absoluteFill}
             />
-          </View>
-        </LinearGradient>
-      )}
-
-      {/* Layer 3: Interactive Content (always crisp on top) */}
+          )}
+          <View style={[StyleSheet.absoluteFill, {
+            backgroundColor: panel ? GLASS_MATERIAL.floatingPanelTint[finish] : material.tintColor,
+          }]} />
+        </View>
+        <GlassRim stops={material.rimStops} borderRadius={borderRadius} />
+      </>}
       {children ? <View style={styles.contentLayer}>{children}</View> : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  shadowBase: {
-    backgroundColor: "transparent",
-  },
-  rimShell: {
-    padding: RIM_WIDTH,
-    overflow: "hidden",
-  },
-  glassCore: {
-    flex: 1,
-    overflow: "hidden",
-  },
-  contentLayer: {
-    zIndex: 2,
-  },
+  glassCore: { overflow: "hidden" },
+  contentLayer: { zIndex: 2 },
 });

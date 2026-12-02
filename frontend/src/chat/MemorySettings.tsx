@@ -1,6 +1,7 @@
+import { WellTextInput } from "../components/NeumorphicWell";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useEffect, useRef, useState } from "react";
-import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import type { CompanionMemory } from "../../../contracts/chat";
 import { safeClientMessage } from "../adapters/real-api";
 import { CommunityButton } from "../community/components";
@@ -112,7 +113,7 @@ export function MemorySettings({ client, companionId }: { client: ChatClient; co
           {items && (
             <>
               <View style={s.inputBox}>
-                <TextInput
+                <WellTextInput
                   accessibilityLabel="新记忆"
                   placeholder="写下一条值得 TA 记住的回忆…"
                   placeholderTextColor={ui.muted}
@@ -196,6 +197,7 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   },
   input: {
     minHeight: 76,
+    padding: 8,
     fontSize: 14,
     color: ui.ink,
     textAlignVertical: "top",

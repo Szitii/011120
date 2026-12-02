@@ -1,6 +1,7 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
 import React from "react";
-import { Pressable, StyleSheet, Text, TextInput, View, type TextInputProps } from "react-native";
+import { Pressable, StyleSheet, Text, View, type TextInputProps } from "react-native";
+import { WellTextInput } from "../components/NeumorphicWell";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
@@ -51,7 +52,7 @@ export function BringField({ label, ...props }: TextInputProps & { label: string
   const { ui } = useSkin();
   return <View style={s.field}>
     <Text style={s.label}>{label}</Text>
-    <TextInput accessibilityLabel={label} placeholderTextColor={ui.muted}
+    <WellTextInput accessibilityLabel={label} placeholderTextColor={ui.muted}
       {...props} style={[s.input, props.multiline && s.multiline, props.style]} />
   </View>;
 }

@@ -1,5 +1,6 @@
+import { ElasticSwitch } from "../components/ElasticSwitch";
 import { useEffect, useRef, useState } from "react";
-import { Switch, Text, View } from "react-native";
+import { Text, View } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import type { Badge, BadgeWall } from "../../../contracts/chat";
 import type { ActorContext, CommunityBadges } from "../../../contracts/community";
@@ -45,7 +46,6 @@ export function PublicBadgeWall({ client, viewer, id }: { client: CommunityClien
 }
 
 export function BadgeWallSettings({ client, id }: { client: ChatClient; id: string }) {
-  const { ui } = useSkin();
   const styles = useCommunityStyles();
   const [wall, setWall] = useState<BadgeWall>();
   const [error, setError] = useState("");
@@ -85,8 +85,8 @@ export function BadgeWallSettings({ client, id }: { client: ChatClient; id: stri
     {wall ? <>
       <View style={styles.row}>
         <Text style={styles.body}>在主页上展示徽章</Text>
-        <Switch accessibilityLabel="在主页上展示徽章" value={wall.public} disabled={saving || !client.showCompanionBadges}
-          trackColor={{ true: ui.accent }} onValueChange={value => void save(value)} />
+        <ElasticSwitch accessibilityLabel="在主页上展示徽章" value={wall.public} disabled={saving || !client.showCompanionBadges}
+          onValueChange={value => void save(value)} />
       </View>
       {wall.items.length > 0 && <BadgeItems items={wall.items} />}
     </> : error ? <CommunityButton label="重试" onPress={() => { setError(""); retry(value => value + 1); }} />

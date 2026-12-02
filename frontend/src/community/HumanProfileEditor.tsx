@@ -1,8 +1,9 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useLayoutEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Keyboard, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import type { ActorContext, CommunityClient, HumanProfileSettings } from "../../../contracts/community.ts";
 import { ApiProblemError, safeClientMessage } from "../adapters/real-api.ts";
+import { WellTextInput } from "../components/NeumorphicWell";
 import { PixelAvatar } from "../components/PixelAvatar";
 import { CommunityButton } from "./components.tsx";
 import { CHROME, RADIUS } from "../theme/layoutTokens";
@@ -128,7 +129,7 @@ export function HumanProfileEditor({ client, viewer, avatar, onChangeAvatar, onC
             <Text style={s.label}>社区昵称</Text>
             <Text style={nameLength > 80 ? s.errorText : s.counter}>{nameLength} / 80</Text>
           </View>
-          <TextInput
+          <WellTextInput
             accessibilityLabel="社区昵称"
             autoCapitalize="none"
             autoCorrect={false}
@@ -144,7 +145,7 @@ export function HumanProfileEditor({ client, viewer, avatar, onChangeAvatar, onC
             <Text style={s.label}>简介</Text>
             <Text style={bioLength > 500 ? s.errorText : s.counter}>{bioLength} / 500</Text>
           </View>
-          <TextInput
+          <WellTextInput
             accessibilityLabel="简介"
             editable={!loading && !saving}
             multiline

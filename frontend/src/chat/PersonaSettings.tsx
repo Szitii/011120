@@ -1,6 +1,7 @@
+import { WellTextInput } from "../components/NeumorphicWell";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
 import type { CompanionPersona, PersonaWithExamplesInput } from "../../../contracts/chat";
 import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
 import { CommunityButton } from "../community/components";
@@ -176,7 +177,7 @@ export function PersonaSettings({
           <Text style={s.fieldLabel}>{label}</Text>
           <Text style={[s.charCount, len > limit && s.errorText]}>{len} / {limit}</Text>
         </View>
-        <TextInput
+        <WellTextInput
           accessibilityLabel={label}
           multiline
           maxLength={limit}
