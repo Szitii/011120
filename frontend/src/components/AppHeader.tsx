@@ -11,6 +11,7 @@ import type { RootTab } from "../state/navigation";
 
 export function AppHeader({
   routeIsRoot,
+  homeAccessory,
   rootTab,
   identityTitle,
   isSampleCompanion,
@@ -21,6 +22,7 @@ export function AppHeader({
   onOpenSettings,
 }: {
   routeIsRoot: boolean;
+  homeAccessory?: React.ReactNode;
   rootTab: RootTab;
   identityTitle: string;
   isSampleCompanion: boolean;
@@ -70,7 +72,8 @@ export function AppHeader({
         )}
 
         <View style={styles.headerRight}>
-          {routeIsRoot && (rootTab === "my" || rootTab === "home") && (
+          {routeIsRoot && rootTab === "home" && homeAccessory}
+          {routeIsRoot && rootTab === "my" && (
             <PressableScale
               haptic="impactLight"
               onPress={onOpenSettings}
@@ -128,6 +131,8 @@ const createStyles = () => StyleSheet.create({
     marginTop: -3,
   },
   headerRight: {
+    maxWidth: "50%",
+    minWidth: 0,
     flexDirection: "row",
     alignItems: "center",
     gap: 12,

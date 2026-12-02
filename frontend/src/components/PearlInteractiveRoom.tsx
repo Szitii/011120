@@ -11,6 +11,7 @@ import { roomActivityLabel } from "../home/roomActivity";
 import { RADIUS, SPACING } from "../theme/layoutTokens";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import { BUILTIN_SKINS, type UiPalette } from "../theme/skinTokens";
+import { PressableScale } from "./PressableScale";
 import { LiquidGlassSurface } from "./LiquidGlassSurface";
 import { PearlTransitionLoader } from "./PearlTransitionLoader";
 
@@ -173,6 +174,7 @@ export function PearlInteractiveRoom({ companionName, isActive = true, externalA
   const companion = frame.actors.companion.point;
   const labelColor = night ? ui.onDark : BUILTIN_SKINS.default.colors.ink;
   const activity = roomActivityLabel(frame.actors.companion);
+  const lightGlow = night ? ui.roomLightGlow.night : ui.roomLightGlow.day;
   return <View style={[styles.frame, { borderColor: skin.colors.border, backgroundColor: skin.colors.canvas }]}
     onLayout={event => {
       const { width, height } = event.nativeEvent.layout;
@@ -246,17 +248,17 @@ export function PearlInteractiveRoom({ companionName, isActive = true, externalA
         </LiquidGlassSurface>
       </View>
       <View style={styles.toolActions} pointerEvents="box-none">
-        {onCapture && <Pressable accessibilityRole="button" accessibilityLabel="拍一张小家照片"
+        {onCapture && <PressableScale haptic="impactLight" accessibilityRole="button" accessibilityLabel="拍一张小家照片"
           disabled={!awake || capturing} onPress={() => { if (scene.current) onCapture(scene.current); }}>
           <LiquidGlassSurface glass tint={night ? "dark" : "light"}>
             <View style={styles.icon}><Ionicons name="camera-outline" size={19} color={labelColor} /></View>
           </LiquidGlassSurface>
-        </Pressable>}
-        <Pressable accessibilityRole="button" accessibilityLabel="切换昼夜光线" aria-pressed={night} onPress={() => setNightOverride(!night)}>
+        </PressableScale>}
+        <PressableScale haptic="selection" accessibilityRole="button" accessibilityLabel="切换昼夜光线" aria-pressed={night} onPress={() => setNightOverride(!night)}>
           <LiquidGlassSurface glass tint={night ? "dark" : "light"}>
-            <View style={styles.icon}><Ionicons name={night ? "moon" : "sunny-outline"} size={17} color={labelColor} /></View>
+            <View style={[styles.icon, styles.lightGlow, { backgroundColor: lightGlow, boxShadow: `0px 0px 10px ${lightGlow}` }]}><Ionicons name={night ? "moon" : "sunny-outline"} size={17} color={labelColor} /></View>
           </LiquidGlassSurface>
-        </Pressable>
+        </PressableScale>
       </View>
     </View>}
 
@@ -334,6 +336,7 @@ const styles = StyleSheet.create({
   activity: { flexShrink: 1, minWidth: 0 },
   activityGlass: { minHeight: 36, paddingHorizontal: 12, paddingVertical: 6, justifyContent: "center" },
   icon: { width: 44, height: 44, justifyContent: "center", alignItems: "center" },
+  lightGlow: { borderRadius: RADIUS.chip },
   roomControls: { position: "absolute", right: SPACING.gridGap, bottom: SPACING.gridGap, left: SPACING.gridGap,
     zIndex: 1060, alignItems: "flex-end", gap: SPACING.concentricPadding },
   roomControlRow: { flexDirection: "row", alignItems: "center", gap: SPACING.concentricPadding },

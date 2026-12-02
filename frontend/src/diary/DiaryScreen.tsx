@@ -2,7 +2,6 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import {
   ActivityIndicator,
   Animated,
-  Easing,
   PanResponder,
   Platform,
   Pressable,
@@ -26,6 +25,8 @@ import { CommunityButton, useCommunityStyles } from "../community/components";
 import { DiaryShelf, type ShelfMeta } from "./DiaryShelf";
 import type { OwnerCompanionSummary } from "../contracts";
 import { useAppIsActive } from "../state/useAppIsActive";
+import { animateWithMotion, MOTION_SPRING, REDUCED_MOTION_FADE_MS } from "../theme/motionTokens";
+import { hapticImpactLight } from "../utils/haptics";
 import { CHROME, RADIUS } from "../theme/layoutTokens";
 import { useSkin } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
@@ -48,7 +49,8 @@ const FOLD_SHADOW_WIDTH = 42;
 const FLAP_SHADOW_NEAR_OFFSET = 5;
 const FLAP_SHADOW_FAR_OFFSET = 12;
 const INTERP_RANGE = 3000;
-const PAPER_EASING = Easing.bezier(0.22, 1, 0.36, 1);
+const READER_FADE_HALF = REDUCED_MOTION_FADE_MS / 2;
+const PAGE_SETTLE_SPRING = { ...MOTION_SPRING.gentle, overshootClamping: true };
 
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
@@ -118,6 +120,7 @@ function DiaryPaperFace({
   onBodyScrollStateChange?: (canScroll: boolean) => void;
   ds: ReaderStyles;
 }) {
+  const { typography } = useSkin();
   const viewportHeightRef = useRef(0);
   const contentHeightRef = useRef(0);
 
@@ -138,7 +141,9 @@ function DiaryPaperFace({
       />
       <View style={ds.paperInner}>
         <View style={ds.paperHeader}>
-          <Text style={ds.dateLabel}>{readerDateLabel(entry)}</Text>
+          <Text style={[typography.diaryDate, ds.dateLabel]}>
+            {readerDateLabel(entry)} · {new Date(entry.writtenAt).toLocaleDateString("zh-CN", { weekday: "long" })}
+          </Text>
           <View style={ds.paperRule} />
         </View>
 
@@ -160,7 +165,8 @@ function DiaryPaperFace({
             reportOverflow();
           }) : undefined}
         >
-          <Text selectable={Boolean(onBodyScrollStateChange && selectable)} style={ds.paperBody}>{entry.body}</Text>
+          <Text selectable={Boolean(onBodyScrollStateChange && selectable)}
+            style={[typography.diaryBody, ds.paperBody]}>{entry.body}</Text>
         </ScrollView>
 
         <View style={ds.pageFooter}>
@@ -193,7 +199,7 @@ export function DiaryScreen({
 }) {
   const { width: windowWidth } = useWindowDimensions();
   const s = useCommunityStyles();
-  const { skin, ui } = useSkin();
+  const { skin, ui, typography } = useSkin();
   const ds = useMemo(() => createStyles(ui, skin.isDark), [ui, skin.isDark]);
   const [bookOpen, setBookOpen] = useState(Boolean(entryId));
   const [{ selectedId, curl }, setPage] = useState<{
@@ -201,6 +207,7 @@ export function DiaryScreen({
     curl?: { fromId: string; direction: "next" | "prev" };
   }>({ selectedId: entryId });
   const transition = useRef(new Animated.Value(1)).current;
+  const readerOpacity = useRef(new Animated.Value(1)).current;
 
   // Multi-angle GPU cylindrical page curl:
   // Layer 2 (active page) stays PERMANENTLY mounted so iOS Safari never drops touch.target
@@ -246,6 +253,8 @@ export function DiaryScreen({
   const [sharedNotice, setSharedNotice] = useState<{ id: string; message: string }>();
   const sharing = useRef(false);
   const [generating, setGenerating] = useState(true);
+  const [writeRevision, requestWrite] = useState(0);
+  const announceWrite = useRef(false);
   const [writingElsewhere, setWritingElsewhere] = useState(false);
   const [readError, setReadError] = useState<{ title: string; cursor?: string }>();
   const [notice, setNotice] = useState("");
@@ -376,11 +385,15 @@ export function DiaryScreen({
     if (!bookOpen) return;
     const scope = ++session.current;
     void read();
+    const userRequested = announceWrite.current;
+    announceWrite.current = false;
     write.current ??= client.writeIfDue(companionId);
     void write.current.then(result => {
       if (scope !== session.current) return;
       if (result.status === "WRITTEN" && result.entry) merge([result.entry]);
       if (result.status === "WRITING") setWritingElsewhere(true);
+      if (userRequested && result.status === "NOT_DUE") setNotice("还没到写下一篇日记的时间。");
+      if (userRequested && result.status === "NOTHING_NEW") setNotice("上篇之后暂时没有新的日记素材。");
       if (result.status === "OFF") setNotice("日记已关闭，可以在家机设置里开启。");
       if (result.failure === "UNAVAILABLE") setNotice("当前没有可用模型，暂时无法写日记。已有日记仍可阅读。");
       if (result.failure === "DISABLED") setNotice("日记生成暂未开放。已有日记仍可阅读。");
@@ -397,7 +410,7 @@ export function DiaryScreen({
       reading.current = false;
       polling.current = false;
     };
-  }, [bookOpen, client, companionId, merge, read]);
+  }, [bookOpen, client, companionId, merge, read, writeRevision]);
 
   useEffect(() => {
     if (!appActive || generating || !writingElsewhere) return;
@@ -487,18 +500,25 @@ ${entry.body}`;
   }, [bookOpen, cursor, loading, loadingOlder, read, readError, seeking]);
 
   function openBook() {
-    if (reducedMotion) { setBookOpen(true); return; }
+    if (reducedMotion) {
+      readerOpacity.setValue(0);
+      setBookOpen(true);
+      Animated.timing(readerOpacity, { toValue: 1, duration: REDUCED_MOTION_FADE_MS, useNativeDriver: true }).start();
+      return;
+    }
     transition.stopAnimation();
     transition.setValue(1);
     Animated.timing(transition, { toValue: 1.05, duration: 130, useNativeDriver: true }).start(({ finished }) => {
       if (!finished) return;
       transition.setValue(0.95);
       setBookOpen(true);
-      Animated.timing(transition, { toValue: 1, duration: 190, useNativeDriver: true }).start();
+      animateWithMotion(transition, 1, "gentle", false).start();
     });
   }
 
   const closeBook = useCallback(() => {
+    readerOpacity.stopAnimation();
+    readerOpacity.setValue(1);
     transition.stopAnimation();
     transition.setValue(1);
     resetCurlState();
@@ -506,7 +526,7 @@ ${entry.body}`;
     setSettingsOpen(false);
     setConfirmId(undefined);
     setBookOpen(false);
-  }, [resetCurlState, transition]);
+  }, [readerOpacity, resetCurlState, transition]);
 
   const requestOlderPage = useCallback(() => {
     if (items[pageIndex] && cursor && !loadingOlder) {
@@ -585,22 +605,9 @@ ${entry.body}`;
     const uMax = uMaxForAngle(stageWidth, stageHeight, angle);
     const restP = mode === "next" ? 0 : 1;
     const restU = mode === "next" ? uMax + 4 : -uMax - 4;
-    const dist = Math.abs(restP - liveProgressRef.current);
-    const duration = Math.round(Math.max(130, Math.min(240, dist * 290)));
-
     Animated.parallel([
-      Animated.timing(uFold, {
-        toValue: restU,
-        duration,
-        easing: PAPER_EASING,
-        useNativeDriver: true,
-      }),
-      Animated.timing(curlProgress, {
-        toValue: restP,
-        duration,
-        easing: PAPER_EASING,
-        useNativeDriver: true,
-      }),
+      Animated.spring(uFold, { ...PAGE_SETTLE_SPRING, toValue: restU }),
+      Animated.spring(curlProgress, { ...PAGE_SETTLE_SPRING, toValue: restP }),
     ]).start(() => {
       resetCurlState();
     });
@@ -618,7 +625,15 @@ ${entry.body}`;
       return;
     }
     if (reducedMotion) {
-      resetCurlState(target.id);
+      isAnimatingTurnRef.current = true;
+      Animated.timing(readerOpacity, { toValue: 0, duration: READER_FADE_HALF, useNativeDriver: true })
+        .start(({ finished }) => {
+          if (!finished) return;
+          resetCurlState(target.id);
+          isAnimatingTurnRef.current = true;
+          Animated.timing(readerOpacity, { toValue: 1, duration: READER_FADE_HALF, useNativeDriver: true })
+            .start(({ finished }) => { if (finished) isAnimatingTurnRef.current = false; });
+        });
       return;
     }
     isAnimatingTurnRef.current = true;
@@ -644,29 +659,11 @@ ${entry.body}`;
     );
     const destP = direction === "next" ? 1 : 0;
     const destU = direction === "next" ? -safeUMax - 12 : safeUMax + 12;
-    const remaining = Math.max(0.14, Math.abs(destP - liveProgressRef.current));
-    const speedFactor = Math.max(1, Math.min(2.2, Math.abs(releaseVx) * 1.35));
-    const duration = Math.round(Math.max(160, Math.min(310, (remaining * 320) / speedFactor)));
-
+    const velocity = Math.min(2, Math.abs(releaseVx)) * (direction === "next" ? 1 : -1);
     Animated.parallel([
-      Animated.timing(uFold, {
-        toValue: destU,
-        duration,
-        easing: PAPER_EASING,
-        useNativeDriver: true,
-      }),
-      Animated.timing(curlAngle, {
-        toValue: endAngle,
-        duration,
-        easing: PAPER_EASING,
-        useNativeDriver: true,
-      }),
-      Animated.timing(curlProgress, {
-        toValue: destP,
-        duration,
-        easing: PAPER_EASING,
-        useNativeDriver: true,
-      }),
+      Animated.spring(uFold, { ...PAGE_SETTLE_SPRING, toValue: destU }),
+      Animated.spring(curlAngle, { ...PAGE_SETTLE_SPRING, toValue: endAngle }),
+      Animated.spring(curlProgress, { ...PAGE_SETTLE_SPRING, toValue: destP, velocity }),
     ]).start(({ finished }) => {
       resetCurlState(finished ? target.id : undefined);
     });
@@ -677,6 +674,7 @@ ${entry.body}`;
     entry,
     nextEntry,
     prevEntry,
+    readerOpacity,
     reducedMotion,
     requestOlderPage,
     resetCurlState,
@@ -1014,7 +1012,7 @@ ${entry.body}`;
               <Ionicons name="chevron-back" size={20} color={headerInk} />
             </LiquidGlassSurface>
           </Pressable>
-          <Text accessibilityRole="header" style={ds.topTitle}>日记</Text>
+          <Text accessibilityRole="header" style={[typography.magazineTitle, ds.topTitle]}>日记</Text>
           <View style={ds.circleSpacer} />
         </View>
         <View style={ds.shelfBody}>
@@ -1049,7 +1047,7 @@ ${entry.body}`;
             <Ionicons name="chevron-back" size={20} color={headerInk} />
           </LiquidGlassSurface>
         </Pressable>
-        <Text accessibilityRole="header" numberOfLines={1} style={ds.topTitle}>{companionName}的日记</Text>
+        <Text accessibilityRole="header" numberOfLines={1} style={[typography.magazineTitle, ds.topTitle]}>{companionName}的日记</Text>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="更多日记操作"
@@ -1103,7 +1101,7 @@ ${entry.body}`;
           )}
 
           {entry && topEntry && (
-            <Animated.View style={[ds.bookStage, { transform: [{ scale: transition }] }]}>
+            <Animated.View style={[ds.bookStage, { opacity: readerOpacity, transform: [{ scale: transition }] }]}>
               <View pointerEvents="none" style={ds.stackedEdgeBack} />
               <View pointerEvents="none" style={ds.stackedEdgeMid} />
 
@@ -1223,7 +1221,6 @@ ${entry.body}`;
                   </Animated.View>
 
                   {/* Crisp outer hairline border rendered as overlay so viewport content-box never shrinks by 2px */}
-                  <View pointerEvents="none" style={ds.paperBorderOverlay} />
 
                   {/* Unobtrusive tap hot-zones on bottom-right & top-right corners for angled one-tap curls */}
                   {!isCurling && nextEntry && (
@@ -1297,6 +1294,16 @@ ${entry.body}`;
             </View>
           )}
           <View style={ds.sheetDivider} />
+          <CommunityButton label="检查能否写日记" disabled={writing} onPress={() => {
+            if (writing || announceWrite.current) return;
+            announceWrite.current = true;
+            hapticImpactLight();
+            write.current = undefined;
+            setGenerating(true);
+            setNotice("");
+            setMenuOpen(false);
+            requestWrite(value => value + 1);
+          }} />
           <CommunityButton
             label={settingsOpen ? "收起日记设置" : "日记设置"}
             selected={settingsOpen}
@@ -1368,9 +1375,6 @@ const createStyles = (ui: UiPalette, dark: boolean) => {
       topTitle: {
         flex: 1,
         textAlign: "center",
-        fontSize: 17,
-        fontWeight: "600",
-        letterSpacing: 0.4,
         color: ink,
         paddingHorizontal: 12,
       },
@@ -1449,8 +1453,6 @@ const createStyles = (ui: UiPalette, dark: boolean) => {
         borderTopLeftRadius: 4,
         borderBottomLeftRadius: 4,
         backgroundColor: dark ? "#14171F" : "#EAE5DC",
-        borderWidth: 1,
-        borderColor: dark ? "rgba(255,255,255,0.06)" : "rgba(212, 206, 196, 0.9)",
       },
       stackedEdgeMid: {
         position: "absolute",
@@ -1463,15 +1465,13 @@ const createStyles = (ui: UiPalette, dark: boolean) => {
         borderTopLeftRadius: 5,
         borderBottomLeftRadius: 5,
         backgroundColor: dark ? "#181C25" : "#F3EFE7",
-        borderWidth: 1,
-        borderColor: dark ? "rgba(255,255,255,0.08)" : "rgba(224, 219, 210, 0.95)",
       },
       paperShadowWrap: {
         flex: 1,
-        borderTopLeftRadius: 6,
-        borderBottomLeftRadius: 6,
-        borderTopRightRadius: 18,
-        borderBottomRightRadius: 18,
+        borderTopLeftRadius: RADIUS.micro,
+        borderBottomLeftRadius: RADIUS.micro,
+        borderTopRightRadius: RADIUS.cardOuter,
+        borderBottomRightRadius: RADIUS.cardOuter,
         shadowColor: "#1F2633",
         shadowOpacity: dark ? 0.34 : 0.08,
         shadowRadius: 16,
@@ -1482,25 +1482,11 @@ const createStyles = (ui: UiPalette, dark: boolean) => {
         flex: 1,
         position: "relative",
         overflow: "hidden",
-        backgroundColor: dark ? "#1C2029" : "#FAF7F1",
-        borderTopLeftRadius: 6,
-        borderBottomLeftRadius: 6,
-        borderTopRightRadius: 18,
-        borderBottomRightRadius: 18,
-      },
-      paperBorderOverlay: {
-        position: "absolute",
-        top: 0,
-        right: 0,
-        bottom: 0,
-        left: 0,
-        borderTopLeftRadius: 6,
-        borderBottomLeftRadius: 6,
-        borderTopRightRadius: 18,
-        borderBottomRightRadius: 18,
-        borderWidth: 1,
-        borderColor: dark ? ui.line : "rgba(230, 224, 214, 0.95)",
-        zIndex: 6,
+        backgroundColor: ui.diaryPaper,
+        borderTopLeftRadius: RADIUS.micro,
+        borderBottomLeftRadius: RADIUS.micro,
+        borderTopRightRadius: RADIUS.cardOuter,
+        borderBottomRightRadius: RADIUS.cardOuter,
       },
       underlaySheetLayer: {
         position: "absolute",
@@ -1533,20 +1519,20 @@ const createStyles = (ui: UiPalette, dark: boolean) => {
       flapDropShadow: {
         position: "absolute",
         backgroundColor: dark ? "#06080D" : "#241D16",
-        borderTopLeftRadius: 6,
-        borderBottomLeftRadius: 6,
-        borderTopRightRadius: 18,
-        borderBottomRightRadius: 18,
+        borderTopLeftRadius: RADIUS.micro,
+        borderBottomLeftRadius: RADIUS.micro,
+        borderTopRightRadius: RADIUS.cardOuter,
+        borderBottomRightRadius: RADIUS.cardOuter,
         ...gpuLayerWeb,
       },
       curlBackSheet: {
         position: "absolute",
         overflow: "hidden",
         backgroundColor: dark ? "#222733" : "#F5F1E8",
-        borderTopLeftRadius: 6,
-        borderBottomLeftRadius: 6,
-        borderTopRightRadius: 18,
-        borderBottomRightRadius: 18,
+        borderTopLeftRadius: RADIUS.micro,
+        borderBottomLeftRadius: RADIUS.micro,
+        borderTopRightRadius: RADIUS.cardOuter,
+        borderBottomRightRadius: RADIUS.cardOuter,
         borderWidth: StyleSheet.hairlineWidth,
         borderColor: dark ? "rgba(255,255,255,0.14)" : "rgba(182, 173, 159, 0.55)",
         ...gpuLayerWeb,
@@ -1566,7 +1552,7 @@ const createStyles = (ui: UiPalette, dark: boolean) => {
       paperFace: {
         flex: 1,
         position: "relative",
-        backgroundColor: dark ? "#1C2029" : "#FAF7F1",
+        backgroundColor: ui.diaryPaper,
       },
       spineGutter: {
         position: "absolute",
@@ -1578,20 +1564,15 @@ const createStyles = (ui: UiPalette, dark: boolean) => {
       },
       paperInner: {
         flex: 1,
-        paddingLeft: 34,
-        paddingRight: 28,
-        paddingTop: 28,
-        paddingBottom: 22,
+        paddingLeft: CHROME.screenInset + CHROME.gridGap,
+        paddingRight: CHROME.screenInset,
+        paddingTop: CHROME.sectionGap,
+        paddingBottom: CHROME.sectionGap,
       },
       paperHeader: {
         marginBottom: 20,
       },
-      dateLabel: {
-        fontSize: 13.5,
-        fontWeight: "500",
-        color: dark ? ui.muted : "#888076",
-        letterSpacing: 0.9,
-      },
+      dateLabel: { color: ui.muted },
       paperRule: {
         height: StyleSheet.hairlineWidth,
         backgroundColor: dark ? ui.line : "#E7E1D6",
@@ -1603,12 +1584,7 @@ const createStyles = (ui: UiPalette, dark: boolean) => {
       paperBodyScrollContent: {
         paddingBottom: 12,
       },
-      paperBody: {
-        fontSize: 16,
-        lineHeight: 31,
-        color: ink,
-        letterSpacing: 0.25,
-      },
+      paperBody: { color: ink },
       pageFooter: {
         paddingTop: 16,
         alignItems: "center",

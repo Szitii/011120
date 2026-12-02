@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, FlatList, Platform, Pressable, Share, StyleSheet, Text, View } from "react-native";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ActivityIndicator, FlatList, Platform, Share, StyleSheet, Text, View } from "react-native";
 import { setStringAsync } from "expo-clipboard";
 import { Image } from "expo-image";
 import * as ImagePicker from "expo-image-picker";
 import { CommunityButton, SecondaryHeading, useCommunityStyles } from "../community/components";
+import { PressableScale } from "../components/PressableScale";
+import { CHROME, RADIUS, SPACING } from "../theme/layoutTokens";
 import { MediaLightbox } from "../components/MediaLightbox";
 import { useSkin } from "../theme/SkinProvider";
 import type { HomeScope } from "../home/keys";
@@ -24,6 +26,16 @@ interface InlineFeedback {
   id: string;
   message: string;
   isError: boolean;
+}
+
+function albumRows(items: AlbumEntry[]): AlbumEntry[][] {
+  const rows: AlbumEntry[][] = [];
+  for (const entry of items) {
+    const last = rows.at(-1);
+    if (entry.kind !== "chat_quote" && last?.length === 1 && last[0]?.kind !== "chat_quote") last.push(entry);
+    else rows.push([entry]);
+  }
+  return rows;
 }
 
 export function AlbumScreen({ scope }: { scope: HomeScope }) {
@@ -134,15 +146,16 @@ export function AlbumScreen({ scope }: { scope: HomeScope }) {
   }
 
   const quoteBusy = quoteActionKey !== undefined;
+  const rows = useMemo(() => albumRows(items ?? []), [items]);
 
   return (
     <FlatList
       style={s.page}
       contentContainerStyle={s.content}
-      data={items ?? []}
-      keyExtractor={item => item.id}
+      data={rows}
+      keyExtractor={row => row[0]!.id}
       ListHeaderComponent={<View style={styles.header}>
-        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
+        <View style={styles.headerRow}>
           <SecondaryHeading title="相册" />
           <CommunityButton primary label="添加照片" disabled={busy}
             onPress={() => void change(importPhoto, "照片没保存成功，请再试一次。")} />
@@ -159,44 +172,47 @@ export function AlbumScreen({ scope }: { scope: HomeScope }) {
           <Text style={s.meta}>可以在小家拍张照片，或从聊天里留下一句话。</Text>
         </View>
         : !error ? <ActivityIndicator accessibilityLabel="正在读取相册" /> : undefined}
-      renderItem={({ item }) => <View style={s.card}>
-        <Text style={s.author}>{item.kind === "room_snapshot" ? "小家拍立得" : item.kind === "local_photo" ? "照片" : "聊天金句"}</Text>
-        {item.kind === "chat_quote" ? <Text selectable style={s.body}>{item.quote.text}</Text>
-          : <AlbumPhoto entryId={item.id} createdAt={item.createdAt} kind={item.kind} path={item.localPath} />}
-        <Text style={s.meta}>
-          {item.kind === "chat_quote" ? `${item.quote.speaker} · ` : ""}
-          {formatAlbumDate(item.kind === "chat_quote" ? item.quote.sentAt : item.createdAt)}
-        </Text>
-        {confirmId === item.id ? <View style={s.row}>
-          <CommunityButton label="确认删除" disabled={busy || quoteBusy}
-            onPress={() => void change(() => deleteAlbumEntry(scope, item.id), "这条留念没能删除。")} />
-          <CommunityButton label="取消" disabled={busy || quoteBusy} onPress={() => setConfirmId(undefined)} />
-        </View> : <View style={s.row}>
-          {item.kind === "chat_quote" && <>
-            <CommunityButton
-              label={quoteActionKey === `${item.id}:copy` ? "复制中…" : "复制"}
-              disabled={busy || quoteBusy}
-              onPress={() => void copyQuote(item.id, item.quote)}
-            />
-            {canShareQuote && (
-              <CommunityButton
-                label={quoteActionKey === `${item.id}:share` ? "分享中…" : "分享"}
-                disabled={busy || quoteBusy}
-                onPress={() => void shareQuote(item.id, item.quote)}
-              />
+      renderItem={({ item: row }) => <View style={styles.gridRow}>
+        {row.map(item => <View key={item.id} style={[s.card, styles.albumCard]}>
+            <Text style={s.author}>{item.kind === "room_snapshot" ? "小家拍立得" : item.kind === "local_photo" ? "照片" : "聊天金句"}</Text>
+            {item.kind === "chat_quote" ? <Text selectable style={s.body}>{item.quote.text}</Text>
+              : <AlbumPhoto entryId={item.id} createdAt={item.createdAt} kind={item.kind} path={item.localPath} />}
+            <Text style={s.meta}>
+              {item.kind === "chat_quote" ? `${item.quote.speaker} · ` : ""}
+              {formatAlbumDate(item.kind === "chat_quote" ? item.quote.sentAt : item.createdAt)}
+            </Text>
+            {confirmId === item.id ? <View style={s.row}>
+              <CommunityButton label="确认删除" disabled={busy || quoteBusy}
+                onPress={() => void change(() => deleteAlbumEntry(scope, item.id), "这条留念没能删除。")} />
+              <CommunityButton label="取消" disabled={busy || quoteBusy} onPress={() => setConfirmId(undefined)} />
+            </View> : <View style={s.row}>
+              {item.kind === "chat_quote" && <>
+                <CommunityButton
+                  label={quoteActionKey === `${item.id}:copy` ? "复制中…" : "复制"}
+                  disabled={busy || quoteBusy}
+                  onPress={() => void copyQuote(item.id, item.quote)}
+                />
+                {canShareQuote && (
+                  <CommunityButton
+                    label={quoteActionKey === `${item.id}:share` ? "分享中…" : "分享"}
+                    disabled={busy || quoteBusy}
+                    onPress={() => void shareQuote(item.id, item.quote)}
+                  />
+                )}
+              </>}
+              <CommunityButton label="删除" disabled={busy || quoteBusy} onPress={() => setConfirmId(item.id)} />
+            </View>}
+            {item.kind === "chat_quote" && quoteFeedback?.id === item.id && (
+              <Text
+                accessibilityLiveRegion="polite"
+                accessibilityRole={quoteFeedback.isError ? "alert" : undefined}
+                style={s.meta}
+              >
+                {quoteFeedback.message}
+              </Text>
             )}
-          </>}
-          <CommunityButton label="删除" disabled={busy || quoteBusy} onPress={() => setConfirmId(item.id)} />
-        </View>}
-        {item.kind === "chat_quote" && quoteFeedback?.id === item.id && (
-          <Text
-            accessibilityLiveRegion="polite"
-            accessibilityRole={quoteFeedback.isError ? "alert" : undefined}
-            style={s.meta}
-          >
-            {quoteFeedback.message}
-          </Text>
-        )}
+        </View>)}
+        {row.length === 1 && row[0]?.kind !== "chat_quote" && <View style={styles.emptyColumn} />}
       </View>}
     />
   );
@@ -312,10 +328,10 @@ function AlbumPhoto({
     {failed ? <>
       <Text accessibilityRole="alert" style={s.meta}>这张照片暂时无法读取。</Text>
       <CommunityButton label="重试加载照片" onPress={retryPhoto} />
-    </> : uri ? <Pressable accessibilityRole="button" accessibilityLabel={`查看大图：${label}`} onPress={open}>
-      <Image key={attempt} source={{ uri }} contentFit="contain" style={[styles.photo, { aspectRatio: snapshot ? 4 / 5 : 1 }]}
+    </> : uri ? <PressableScale variant="card" haptic="selection" accessibilityRole="button" accessibilityLabel={`查看大图：${label}`} onPress={open}>
+      <Image key={attempt} source={{ uri }} contentFit="cover" style={styles.photo}
         onError={() => { if (activeAttempt.current === attempt) setFailed(true); }} />
-    </Pressable> : <ActivityIndicator accessibilityLabel="正在读取照片" />}
+    </PressableScale> : <ActivityIndicator accessibilityLabel="正在读取照片" />}
     <MediaLightbox
       visible={preview}
       title={label}
@@ -384,8 +400,12 @@ function AlbumPhoto({
 }
 
 const styles = StyleSheet.create({
-  header: { gap: 10, marginBottom: 10 },
-  photo: { width: "100%", borderRadius: 12 },
+  header: { gap: CHROME.gridGap, marginBottom: CHROME.gridGap },
+  headerRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: CHROME.gridGap },
+  gridRow: { flexDirection: "row", gap: CHROME.gridGap, alignItems: "stretch" },
+  albumCard: { flex: 1, minWidth: 0, padding: SPACING.concentricPadding, borderRadius: RADIUS.cardOuter },
+  emptyColumn: { flex: 1, minWidth: 0 },
+  photo: { width: "100%", aspectRatio: 1, borderRadius: RADIUS.cardInner },
   empty: { alignItems: "center", paddingVertical: 24 },
   emptyIcon: { width: 52, height: 50 },
   preview: { flex: 1 },

@@ -19,7 +19,7 @@ type Form = { kind: "add" | "marry" | "divorce" } | { kind: "delete"; id: string
 
 export function ImportantDaysScreen({ client, scope }: { client: ChatClient; scope: HomeScope }) {
   const s = useCommunityStyles();
-  const { ui } = useSkin();
+  const { ui, typography } = useSkin();
   const [data, setData] = useState<CompanionDays>();
   const [loadError, setLoadError] = useState("");
   const [revision, reload] = useState(0);
@@ -86,21 +86,22 @@ export function ImportantDaysScreen({ client, scope }: { client: ChatClient; sco
 
   return <>
     <ScrollView style={s.page} contentContainerStyle={s.content} keyboardShouldPersistTaps="handled">
-      <SecondaryHeading title="重要日子" />
+      <SecondaryHeading title="纪念日" />
       <AnniversaryPill client={client} scope={scope} active />
       {loadError ? <>
         <Text accessibilityRole="alert" style={s.error}>{loadError}</Text>
         <Button label="重试" onPress={() => reload(value => value + 1)} />
-      </> : !data ? <Text style={s.meta}>正在读取重要日子…</Text> : <>
+      </> : !data ? <Text style={s.meta}>正在读取纪念日…</Text> : <>
+        {data.items.length === 0 && data.firsts.length === 0 && <Text style={s.meta}>还没有纪念日。</Text>}
         {data.items.map(item => <View key={item.id} style={s.card}>
           <Text style={s.author}>{item.title ?? (item.kind === "MARRIED" ? "结婚" : "重要日子")}</Text>
-          <Text style={s.body}>{item.date}</Text>
+          <Text style={[s.body, typography.diaryDate]}>{item.date}</Text>
           {item.endedOn && <Text style={s.meta}>于 {item.endedOn} 离婚</Text>}
           {item.kind === "CUSTOM" && client.deleteCompanionDay &&
             <Button label="删除" onPress={() => open({ kind: "delete", id: item.id })} />}
         </View>)}
         {data.firsts.map(item => <View key={item.kind} style={s.card}>
-          <Text style={s.author}>{FIRSTS[item.kind] ?? "第一次"}</Text><Text style={s.body}>{item.date}</Text>
+          <Text style={s.author}>{FIRSTS[item.kind] ?? "第一次"}</Text><Text style={[s.body, typography.diaryDate]}>{item.date}</Text>
         </View>)}
         <View style={s.row}>
           {client.addCompanionDay && <Button label="新增日子" onPress={() => open({ kind: "add" })} />}

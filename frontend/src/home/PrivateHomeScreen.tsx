@@ -15,6 +15,7 @@ import type { ChatClient } from "../chat/client";
 import { BottomSheet } from "../components/BottomSheet";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { PearlInteractiveRoom } from "../components/PearlInteractiveRoom";
+import { PressableScale } from "../components/PressableScale";
 import { PixelAvatar } from "../components/PixelAvatar";
 import type { OwnerCompanionSummary } from "../contracts";
 import { ALBUM_SLOT_IMAGE, DIARY_SLOT_IMAGE } from "../room/roomSlots";
@@ -24,14 +25,37 @@ import type { HomeScope } from "./keys";
 
 const HOME_MAX_WIDTH = 560;
 
+export function HomeCompanionControl({ name, avatar, onProfile, onSwitch }: {
+  name: string;
+  avatar?: string | null;
+  onProfile: () => void;
+  onSwitch?: () => void;
+}) {
+  const styles = useThemedStyles(createStyles);
+  const { ui } = useSkin();
+
+  return <View style={styles.switchRow}>
+    <LiquidGlassSurface glass style={StyleSheet.absoluteFill} />
+    <PressableScale accessibilityRole="button" accessibilityLabel={`打开 ${name} 的主页`}
+      onPress={onProfile} haptic="selection" style={styles.switchProfile} contentStyle={styles.switchPill}>
+      <PixelAvatar name={name} role="companion" uri={avatar} size={24} />
+      <Text style={styles.switchText} numberOfLines={1}>{name}</Text>
+    </PressableScale>
+    {onSwitch && <PressableScale accessibilityRole="button" accessibilityLabel="切换小家家机"
+      onPress={onSwitch} haptic="selection" style={styles.switchButton}>
+      <Ionicons name="chevron-down" size={16} color={ui.secondaryIcon} />
+    </PressableScale>}
+  </View>;
+}
+
 export function PrivateHomeScreen({
   chatClient,
   scope,
   companionName,
-  companionAvatar,
   companions = [],
   onSelectCompanion,
-  onOpenProfile,
+  switcherOpen,
+  onCloseSwitcher,
   onOpenChat,
   isActive,
   inHomeStack,
@@ -46,10 +70,10 @@ export function PrivateHomeScreen({
   chatClient?: ChatClient;
   scope?: HomeScope;
   companionName: string;
-  companionAvatar?: string | null;
   companions?: OwnerCompanionSummary[];
   onSelectCompanion?: (companionId: string) => void;
-  onOpenProfile?: () => void;
+  switcherOpen: boolean;
+  onCloseSwitcher: () => void;
   onOpenChat?: () => void;
   isActive: boolean;
   inHomeStack: boolean;
@@ -77,7 +101,6 @@ export function PrivateHomeScreen({
   });
   const pendingCapture = useRef(false);
   const [capturing, setCapturing] = useState(false);
-  const [switcherOpen, setSwitcherOpen] = useState(false);
   const [notice, setNotice] = useState("");
   const [mood, setMood] = useState<CompanionMood | null>(null);
   const [recapVisible, setRecapVisible] = useState(false);
@@ -119,19 +142,18 @@ export function PrivateHomeScreen({
     }
   }
 
-  const canSwitch = companions.length > 1 && Boolean(onSelectCompanion);
   function recordTile(label: string, image: typeof DIARY_SLOT_IMAGE | undefined,
     onPress?: () => void, disabled = false, accessibilityLabel = label) {
     const unavailable = disabled || !onPress;
     return (
-      <Pressable accessibilityRole="button" accessibilityLabel={accessibilityLabel} disabled={unavailable}
-        onPress={onPress} style={({ pressed }) => [styles.card, (pressed || unavailable) && styles.pressed]}>
+      <PressableScale variant="card" haptic="selection" accessibilityRole="button" accessibilityLabel={accessibilityLabel} disabled={unavailable}
+        onPress={onPress} style={[styles.card, unavailable && styles.pressed]} contentStyle={styles.cardContent}>
         <View style={styles.iconWell}>
           {image ? <Image source={image} style={styles.icon} resizeMode="contain" />
             : <Ionicons name="calendar-outline" size={19} color={ui.accentInk} />}
         </View>
         <Text style={styles.label}>{label}</Text>
-      </Pressable>
+      </PressableScale>
     );
   }
 
@@ -140,25 +162,7 @@ export function PrivateHomeScreen({
       onLayout={event => { viewport.current.height = event.nativeEvent.layout.height; updateRecapVisibility(); }}
       onScroll={event => { viewport.current.offset = event.nativeEvent.contentOffset.y; updateRecapVisibility(); }}
       scrollEventThrottle={32}>
-      <View style={styles.heading}>
-        <Text accessibilityRole="header" style={styles.title}>小家</Text>
-        {(onOpenProfile || canSwitch) && <View style={styles.switchRow}>
-          {onOpenProfile && (
-            <Pressable accessibilityRole="button" accessibilityLabel={`打开 ${companionName} 的主页`}
-              onPress={onOpenProfile} style={({ pressed }) => [styles.switchPill, pressed && { opacity: 0.8 }]}>
-              <LiquidGlassSurface glass style={StyleSheet.absoluteFill} />
-              <PixelAvatar name={companionName} role="companion" uri={companionAvatar} size={24} />
-              <Text style={styles.switchText} numberOfLines={1}>{companionName}</Text>
-            </Pressable>
-          )}
-          {canSwitch && (
-            <Pressable accessibilityRole="button" accessibilityLabel="切换小家家机"
-              onPress={() => setSwitcherOpen(true)} style={styles.switchButton}>
-              <Ionicons name="chevron-down" size={16} color={ui.accentInk} />
-            </Pressable>
-          )}
-        </View>}
-      </View>
+      <Text accessibilityRole="header" style={styles.title}>小家</Text>
 
       <PearlInteractiveRoom
         key={roomAttempt}
@@ -194,17 +198,17 @@ export function PrivateHomeScreen({
             )}
           </View>
           {onOpenLife && (
-            <Pressable accessibilityRole="button" onPress={onOpenLife}
-              style={({ pressed }) => [styles.lifeCard, pressed && styles.pressed]}>
+            <PressableScale variant="card" haptic="selection" accessibilityRole="button" onPress={onOpenLife}
+              contentStyle={styles.lifeContent}>
               <Ionicons name="time-outline" size={19} color={ui.accentInk} />
               <Text style={styles.lifeLabel}>生活记录</Text>
-              <Ionicons name="chevron-forward" size={15} color={ui.muted} />
-            </Pressable>
+              <Ionicons name="chevron-forward" size={15} color={ui.secondaryIcon} />
+            </PressableScale>
           )}
         </View>
       )}
 
-      <BottomSheet visible={isActive && switcherOpen} title="选择小家家机" onClose={() => setSwitcherOpen(false)}>
+      <BottomSheet visible={isActive && switcherOpen} title="选择小家家机" onClose={onCloseSwitcher}>
         <View style={styles.sheetList}>
           {companions.map(item => {
             const active = item.companionId === scope?.companionId;
@@ -216,7 +220,7 @@ export function PrivateHomeScreen({
                 aria-pressed={active}
                 onPress={() => {
                   onSelectCompanion?.(item.companionId);
-                  setSwitcherOpen(false);
+                  onCloseSwitcher();
                 }}
                 style={[styles.sheetItem, active && styles.sheetItemActive]}
               >
@@ -236,9 +240,9 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   scroll: { flex: 1 },
   content: { width: "100%", maxWidth: HOME_MAX_WIDTH, alignSelf: "center", paddingHorizontal: CHROME.screenInset,
     paddingTop: 8, paddingBottom: CHROME.scrollBottomClearance + 20, gap: 12 },
-  heading: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 8 },
   title: { color: ui.ink, fontSize: 30, fontWeight: "700", letterSpacing: -0.7 },
-  switchRow: { minWidth: 0, maxWidth: "100%", flexShrink: 1, flexDirection: "row", alignItems: "center", gap: 8 },
+  switchRow: { minWidth: 0, flexShrink: 1, flexDirection: "row", alignItems: "center" },
+  switchProfile: { minWidth: 0, flexShrink: 1 },
   switchPill: {
     flexDirection: "row",
     alignItems: "center",
@@ -250,19 +254,19 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     borderRadius: RADIUS.pill,
   },
   switchText: { flexShrink: 1, fontSize: 13, fontWeight: "600", color: ui.ink },
-  switchButton: { width: 44, height: 44, borderRadius: RADIUS.pill, backgroundColor: ui.accentWash,
-    alignItems: "center", justifyContent: "center" },
+  switchButton: { width: 44, height: 44, borderRadius: RADIUS.pill, alignItems: "center", justifyContent: "center" },
   records: { gap: SPACING.concentricPadding },
   sectionTitle: { color: ui.ink, fontSize: 16, fontWeight: "700" },
   cards: { flexDirection: "row", gap: SPACING.concentricPadding },
-  card: {
-    flex: 1, minWidth: 0, minHeight: 70, padding: SPACING.concentricPadding, borderRadius: RADIUS.cardOuter,
-    ...SOFT_SURFACE_SHADOW, shadowColor: ui.shadow,
-    backgroundColor: ui.white, alignItems: "center", justifyContent: "center", gap: 4,
+  card: { flex: 1, minWidth: 0 },
+  cardContent: {
+    minHeight: 70, padding: SPACING.concentricPadding, borderRadius: RADIUS.cardOuter,
+    ...SOFT_SURFACE_SHADOW, shadowColor: ui.shadow, backgroundColor: ui.white,
+    alignItems: "center", justifyContent: "center", gap: SPACING.concentricPadding,
   },
-  lifeCard: {
-    flexDirection: "row", alignItems: "center", gap: SPACING.concentricPadding,
-    minHeight: 48, paddingHorizontal: CHROME.screenInset, borderRadius: RADIUS.cardInner, backgroundColor: ui.white,
+  lifeContent: {
+    minHeight: 48, paddingHorizontal: CHROME.screenInset, borderRadius: RADIUS.cardOuter,
+    backgroundColor: ui.white, flexDirection: "row", alignItems: "center", gap: SPACING.concentricPadding,
   },
   lifeLabel: { flex: 1, fontSize: 13, fontWeight: "600", color: ui.ink },
   iconWell: { width: 30, height: 30, borderRadius: RADIUS.pill, backgroundColor: ui.accentWash,

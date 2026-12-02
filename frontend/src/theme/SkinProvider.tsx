@@ -1,5 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { useColorScheme, useWindowDimensions } from "react-native";
+import { Platform, useColorScheme, useWindowDimensions, type TextStyle } from "react-native";
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { BUILTIN_SKINS, themePalette, type SkinId, type SkinTheme, type UiPalette } from "./skinTokens";
 import { EDITORIAL_TYPOGRAPHY, TYPOGRAPHY, scaleTextStyle } from "./typographyTokens";
@@ -15,7 +15,7 @@ interface SkinContextValue {
   textSize: TextSize;
   setTextSize: (size: TextSize) => void;
   fontScaleFactor: number;
-  typography: typeof TYPOGRAPHY & typeof EDITORIAL_TYPOGRAPHY;
+  typography: typeof TYPOGRAPHY & Omit<typeof EDITORIAL_TYPOGRAPHY, "diaryDate" | "magazineTitle"> & { diaryDate: TextStyle; magazineTitle: TextStyle };
   skin: SkinTheme;
   ui: UiPalette;
   availableSkins: readonly SkinTheme[];
@@ -64,8 +64,9 @@ export function SkinProvider({ children }: { children: React.ReactNode }) {
     body: scaleTextStyle(TYPOGRAPHY.body, fontScaleFactor),
     caption: scaleTextStyle(TYPOGRAPHY.caption, fontScaleFactor),
     micro: scaleTextStyle(TYPOGRAPHY.micro, fontScaleFactor),
-    diaryDate: scaleTextStyle(EDITORIAL_TYPOGRAPHY.diaryDate, fontScaleFactor),
-    magazineTitle: scaleTextStyle(EDITORIAL_TYPOGRAPHY.magazineTitle, fontScaleFactor),
+    diaryDate: scaleTextStyle({ ...EDITORIAL_TYPOGRAPHY.diaryDate, fontFamily: Platform.OS === "android" ? "serif" : EDITORIAL_TYPOGRAPHY.diaryDate.fontFamily }, fontScaleFactor),
+    diaryBody: scaleTextStyle(EDITORIAL_TYPOGRAPHY.diaryBody, fontScaleFactor),
+    magazineTitle: scaleTextStyle({ ...EDITORIAL_TYPOGRAPHY.magazineTitle, fontFamily: Platform.OS === "android" ? "serif" : EDITORIAL_TYPOGRAPHY.magazineTitle.fontFamily }, fontScaleFactor),
   }), [fontScaleFactor]);
   const value = useMemo<SkinContextValue>(() => ({
     skin: BUILTIN_SKINS[skinId],
