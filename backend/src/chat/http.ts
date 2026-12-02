@@ -613,7 +613,21 @@ export async function handleChatRequest(
   }
   if (agentKeysRoute) {
     const companionId = id(path[2]);
-    if (path.length === 5) return method === "DELETE" ? response(200, await port.revokeAgentKey(companionId, id(path[4]))) : notFound();
+    if (path.length === 5) {
+      const keyId = id(path[4]);
+      if (method === "DELETE") return response(200, await port.revokeAgentKey(companionId, keyId));
+      if (method === "POST" && port.rotateAgentKey) {
+        if (request.body !== undefined) return invalid();
+        const { token, hash } = newAgentToken();
+        const key = await port.rotateAgentKey(companionId, keyId, hash) as Record<string, unknown>;
+        return response(201, { ...key, token });
+      }
+      if (method !== "PUT" || !port.updateAgentKey) return notFound();
+      const { scopes } = body(request, ["scopes"]);
+      if (!Array.isArray(scopes) || !scopes.includes("LOCAL_BINDING")
+        || scopes.some(scope => !(AGENT_SCOPES as readonly unknown[]).includes(scope))) return invalid();
+      return response(200, await port.updateAgentKey(companionId, keyId, scopes as AgentScope[]));
+    }
     if (method === "GET") return response(200, await port.agentKeys(companionId));
     if (method !== "POST") return notFound();
     const input = body(request, ["name", "days", "scopes"]);

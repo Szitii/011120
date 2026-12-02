@@ -216,8 +216,14 @@ it("falls back to text when a voice message cannot be made", async () => {
   assert.deepEqual(await run(says(`[语音]${"长".repeat(121)}`), turn("warm"), speaker), text("长".repeat(121)), "too long to say");
   assert.deepEqual(why, ["TOO_LONG"]);
   assert.deepEqual(await run(says("[语音]一", "二", "[语音]三", "[语音]四"), turn("warm"), speaker),
-    ["SENT", ["一", "二", "三\n四"], [clip("一"), null, null]], "joined messages are text");
-  assert.deepEqual(why, ["SPOKEN", "NO_MARK", "MERGED"]);
+    ["SENT", ["一", "二", "三", "四"], [clip("一"), null, clip("三"), clip("四")]], "up to 12 natural bubbles keep their clips");
+  assert.deepEqual(why, ["SPOKEN", "NO_MARK", "SPOKEN", "SPOKEN"]);
+  const thirteen = Array.from({ length: 13 }, (_, idx) => (idx === 1 ? "二" : `[语音]第${idx + 1}条`));
+  assert.deepEqual(await run(says(...thirteen), turn("warm"), speaker),
+    ["SENT", [...thirteen.slice(0, 11).map((line, idx) => (idx === 1 ? line : line.slice(4))), "第12条\n第13条"],
+      [...thirteen.slice(0, 11).map((line, idx) => (idx === 1 ? null : clip(line.slice(4)))), null]],
+    "joined messages beyond 12 are text");
+  assert.deepEqual(why, ["SPOKEN", "NO_MARK", ...Array(9).fill("SPOKEN"), "MERGED"]);
   assert.deepEqual(await run(says("[语音:开心]你好"), turn(null), speaker), text("你好"), "no voice chosen: the mark is dropped");
   assert.deepEqual(why, ["NO_VOICE"]);
   assert.deepEqual(await run(says("[语音]", "嗯"), turn("warm"), speaker), text("嗯"), "a mark alone is nothing");

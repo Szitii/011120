@@ -34,5 +34,15 @@ describe("deterministic safety boundary", () => {
     assert.equal(new SafetyPipeline().scanOutput("A safe bounded reply").decision, "ALLOW");
     assert.equal(new SafetyPipeline().scanInput("call +1 415 555 0100").sanitized, "call [REDACTED_PII]");
     assert.equal(new SafetyPipeline().scanOutput("call +1 415 555 0100").sanitized, "call [REDACTED_PII]");
+    for (const leak of [
+      "<｜DSML｜function_calls><｜DSML｜invoke name=\"read\"></｜DSML｜invoke></｜DSML｜function_calls>",
+      "<think>internal reasoning</think>你好",
+      "<tool_call>{\"name\":\"bash\"}</tool_call>",
+      "<function_calls><invoke name=\"exec\"/></function_calls>",
+    ]) {
+      const scan = new SafetyPipeline().scanOutput(leak);
+      assert.equal(scan.decision, "BLOCK");
+      assert.ok(scan.threatTypes.includes("INTERNAL_LEAK"));
+    }
   });
 });

@@ -10,7 +10,8 @@
  * The operators' kill switches stop these too: "all models off", or the provider `owner-key`
  * (every BYOK connection) or `owner-agent` (every EXTERNAL one).
  */
-import { diaryPrompt, memoryPrompt, parseMemories, parsePost, parseReply, postPrompt, replyPrompt, agentMessages } from "../chat/prompt.ts";
+import { diaryPrompt, memoryPrompt, parseMemories, parsePost, parseReply, postPrompt, promptContextCounts, replyPrompt, agentMessages } from "../chat/prompt.ts";
+import { knowledgeActivity, memoryActivity } from "../chat/activities.ts";
 import { memoriesOf, skillsOf, textsOf, worldOf } from "../chat/platform.ts";
 import { readCompletion, type ModelResult } from "../chat/providers.ts";
 import type { ChatClaim, ChatPort, DiaryJob, MemoryJob, PostJob } from "../chat/port.ts";
@@ -148,9 +149,18 @@ export class ConnectedChatModel implements ChatModel {
     context.via?.(stored.kind);
     const secret = this.#box.open(stored.secret, companionId);
     const texts = await textsOf(context.port);
-    const messages = stored.kind === "EXTERNAL" ? agentMessages(turn, texts)
-      : toMessages(replyPrompt(turn, await memoriesOf(context.port, companionId), texts, undefined,
-        { world: await worldOf(context.port, companionId), skills: await skillsOf(context.port, companionId) }));
+    let messages;
+    if (stored.kind === "EXTERNAL") {
+      messages = agentMessages(turn, texts);
+    } else {
+      const memories = await memoriesOf(context.port, companionId);
+      const world = await worldOf(context.port, companionId);
+      const skills = await skillsOf(context.port, companionId);
+      const counts = promptContextCounts(turn, memories, world);
+      if (counts.memories > 0) context.activity?.(memoryActivity(counts.memories));
+      if (counts.world > 0) context.activity?.(knowledgeActivity(counts.world));
+      messages = toMessages(replyPrompt(turn, memories, texts, undefined, { world, skills }));
+    }
     const result = await complete(this.#post, stored, secret, messages, REPLY_TOKENS, context.signal);
     if (result.refused) return { refused: true };
     if (result.cutOff) throw new Error("the reply was cut off");

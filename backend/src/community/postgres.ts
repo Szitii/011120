@@ -91,9 +91,11 @@ export class PostgresCommunityAdapter implements CommunityPort {
   }
 
   agentCommand(input: AgentCommand): Promise<unknown> {
-    return this.#query("select public.agent_command($1,$2,$3,$4,$5,$6,$7) as payload", [
+    const sql = input.mode ? "select public.agent_bound_command($1,$2,$3,$4,$5,$6,$7,$8) as payload"
+      : "select public.agent_command($1,$2,$3,$4,$5,$6,$7) as payload";
+    return this.#query(sql, [
       input.actor.kind, input.actor.id, input.action, input.targetId,
-      input.body, input.keyHash, input.requestHash,
+      input.body, input.keyHash, input.requestHash, ...(input.mode ? [input.mode] : []),
     ]);
   }
 

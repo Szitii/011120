@@ -609,7 +609,7 @@ export function replyPrompt(turn: ChatClaim, memories: readonly Remembered[] = [
     "",
     "说话方式：",
     ...promptLines(texts, "CHAT_STYLE"),
-    "- 一次可以发 1 到 3 条消息，每条单独一行；通常 1 条就够。",
+    "- 一次可以发 1 到 12 条消息，每条单独一行；通常 1 条就够。",
     `- 只写你自己要说的话，开头不要加名字或【${name}】。`,
     ...(owner ? [`- 你叫主人「${owner}」。`] : []),
     ...voiceRules(turn, texts),
@@ -660,7 +660,7 @@ export function agentMessages(turn: ChatClaim, texts: PromptTexts = {}, now = ne
     `你在 011120 的小家里，以「${name}」的身份和主人聊天。${setting(turn)}`,
     `${nowLine(now, history.at(-1)?.sentAt, clock)}别人的消息开头方括号里的是那条消息的时间。`,
     ...(owner ? [`主人希望你叫 TA「${owner}」。`] : []),
-    "像用微信聊天：短句、口语；一次 1 到 3 条消息，每条单独一行，开头不要加名字。",
+    "像用微信聊天：短句、口语；一次 1 到 12 条消息，每条单独一行，开头不要加名字。",
     ...voiceRules(turn, texts),
     ...actionRules(turn, texts),
     ...remindRules(turn, texts),
@@ -743,13 +743,132 @@ export function parseDecision(text: string): boolean {
   return /^\s*(是|要|需要|yes|y\b|true)/i.test(text);
 }
 
-/** Up to 3 messages, or a pass. Lines are one message each; a name prefix the model added is removed. */
-export function parseReply(text: string, name: string): { pass: true } | { messages: string[] } {
+export const MAX_REPLY_MESSAGES = 12;
+const MAX_BUBBLE_CHARS = 2000;
+const FENCE_LINE = /^\s*(`{3,}|~{3,})/;
+const CONTROL_LINE = /^\[(?:语音|动作|心情|提醒|取消提醒)(?:[:：\s\]])/;
+const LIST_LINE = /^(?:[-*+•]|\d{1,3}[.、)）])\s+\S/;
+const QUOTE_LINE = /^>\s?/;
+const TABLE_LINE = /^\|.*\|$/;
+const HEADING_LINE = /^#{1,6}\s+\S/;
+const LEAD_IN_LINE = /[:：]$/;
+
+type BubbleKind = "text" | "fence" | "control" | "list" | "quote" | "table" | "heading";
+
+function lineKind(line: string): BubbleKind {
+  if (CONTROL_LINE.test(line)) return "control";
+  if (LIST_LINE.test(line)) return "list";
+  if (QUOTE_LINE.test(line)) return "quote";
+  if (TABLE_LINE.test(line)) return "table";
+  if (HEADING_LINE.test(line)) return "heading";
+  return "text";
+}
+
+function shouldJoinBubble(prevKind: BubbleKind, prevText: string, nextKind: BubbleKind, nextText: string): boolean {
+  if (prevKind === "control" || nextKind === "control") return false;
+  if (prevText.length + 1 + nextText.length > MAX_BUBBLE_CHARS) return false;
+  if (prevKind === "heading") return true;
+  if (prevKind === "list" && nextKind === "list") return true;
+  if (prevKind === "quote" && nextKind === "quote") return true;
+  if (prevKind === "table" && nextKind === "table") return true;
+  return LEAD_IN_LINE.test(prevText) && (nextKind === "list" || nextKind === "quote" || nextKind === "table" || nextKind === "fence");
+}
+
+/** Keep at most MAX_REPLY_MESSAGES bubbles, joining overflow lines into the last bubble. */
+export function mergeReplyMessages(parts: readonly string[], max = MAX_REPLY_MESSAGES): string[] {
+  return parts.length <= max ? [...parts]
+    : [...parts.slice(0, max - 1), parts.slice(max - 1).join("\n")];
+}
+
+const DSML_BLOCK = /<[｜|]\s*DSML\s*[｜|][^>]*>[\s\S]*?(?:<\/[｜|]\s*DSML\s*[｜|][^>]*>|$)/gi;
+const DSML_TAG = /<\/?[｜|]\s*DSML\s*[｜|][^>]*>/gi;
+const TOOL_XML_BLOCK = /<(?:function_calls|antml:function_calls|minimax:tool_call|tool_call|tool_response|invoke|parameter)\b[^>]*>[\s\S]*?(?:<\/(?:function_calls|antml:function_calls|minimax:tool_call|tool_call|tool_response|invoke|parameter)>|$)/gi;
+const THINK_XML_BLOCK = /<(?:think|thinking|thought)\b[^>]*>[\s\S]*?(?:<\/(?:think|thinking|thought)>|$)/gi;
+const STRAY_INTERNAL_CLOSE = /<\/(?:[｜|]\s*DSML\s*[｜|][^>]*|function_calls|antml:function_calls|minimax:tool_call|tool_call|tool_response|invoke|parameter|think|thinking|thought)\s*>/gi;
+const INTERNAL_LEAK_HINT = /<[｜|]\s*DSML\s*[｜|]|<\/?(?:function_calls|antml:function_calls|minimax:tool_call|tool_call|tool_response|invoke|parameter|think|thinking|thought)(?:\b[^>]*)?>/i;
+
+/** Strip leaked DSML, XML tool-call markup, and raw thinking blocks from model output. */
+export function stripModelInternalMarkup(text: string): { text: string; stripped: boolean } {
+  const cleaned = text
+    .replace(DSML_BLOCK, "")
+    .replace(DSML_TAG, "")
+    .replace(TOOL_XML_BLOCK, "")
+    .replace(THINK_XML_BLOCK, "")
+    .replace(STRAY_INTERNAL_CLOSE, "")
+    .trim();
+  return { text: cleaned, stripped: cleaned !== text.trim() };
+}
+
+/** Whether text still contains raw DSML, internal tool-call markup, or thinking tags. */
+export function hasInternalModelLeak(text: string): boolean {
+  return INTERNAL_LEAK_HINT.test(text);
+}
+
+/** Exact counts of memories and world-book entries injected into `replyPrompt` for this turn. */
+export function promptContextCounts(turn: ChatClaim, memories: readonly Remembered[], world: readonly WorldNote[], now = new Date()):
+  { memories: number; world: number } {
+  const about = turn.history.slice(-RECALL_MESSAGES).map(message => message.body ?? "").join("\n");
+  const memory = remembered(memories, about, clockOf(turn.timeZone), now);
+  const worldEntries = worldLines(world, about);
+  return {
+    memories: Math.max(0, memory.always.length - 2) + Math.max(0, memory.recalled.length - 2),
+    world: Math.max(0, worldEntries.length - 2),
+  };
+}
+
+/**
+ * Split a reply into natural chat bubbles (or a pass), without forcing short replies apart or
+ * shattering fenced code blocks, lists, quotes, tables, or headings across single line breaks.
+ */
+export function parseReply(text: string, name = ""): { pass: true } | { messages: string[] } {
+  const { text: stripped } = stripModelInternalMarkup(text);
   const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const prefix = new RegExp(`^(?:【${escaped}】|${escaped}\\s*[:：])\\s*`);
-  const said = text.split(/\r?\n/).map(line => line.trim().replace(TIME_PREFIX, "").replace(prefix, "").trim())
-    .filter(line => line.length > 0 && line.replace(/[\s。.]/g, "") !== PASS && !TIME_LINE.test(line));
-  return said.length === 0 ? { pass: true } : { messages: said };
+  const prefix = escaped.length > 0 ? new RegExp(`^(?:【${escaped}】|${escaped}\\s*[:：])\\s*`) : null;
+  const bubbles: { text: string; kind: BubbleKind }[] = [];
+  const rawLines = stripped.replace(/\r\n?/g, "\n").split("\n");
+  let hadBlank = false;
+  for (let i = 0; i < rawLines.length; i++) {
+    const fence = FENCE_LINE.exec(rawLines[i]!);
+    if (fence) {
+      const marker = fence[1]!;
+      const block = [rawLines[i]!.trimEnd()];
+      while (i + 1 < rawLines.length) {
+        i += 1;
+        const line = rawLines[i]!.trimEnd();
+        block.push(line);
+        const trimmed = line.trim();
+        if (trimmed.startsWith(marker[0]!) && trimmed.length >= marker.length && new RegExp(`^${marker[0]}{${marker.length},}\\s*$`).test(trimmed)) break;
+      }
+      const code = block.join("\n").trim();
+      if (code.length > 0) {
+        const prev = bubbles.at(-1);
+        if (!hadBlank && prev && shouldJoinBubble(prev.kind, prev.text, "fence", code)) {
+          prev.text = `${prev.text}\n${code}`;
+          prev.kind = "fence";
+        } else {
+          bubbles.push({ text: code, kind: "fence" });
+        }
+        hadBlank = false;
+      }
+      continue;
+    }
+    const trimmed = rawLines[i]!.trim().replace(TIME_PREFIX, "");
+    const cleaned = (prefix ? trimmed.replace(prefix, "") : trimmed).trim();
+    if (cleaned.length === 0 || cleaned.replace(/[\s。.]/g, "") === PASS || TIME_LINE.test(cleaned)) {
+      hadBlank = true;
+      continue;
+    }
+    const kind = lineKind(cleaned);
+    const prev = bubbles.at(-1);
+    if (!hadBlank && prev && shouldJoinBubble(prev.kind, prev.text, kind, cleaned)) {
+      prev.text = `${prev.text}\n${cleaned}`;
+      prev.kind = kind;
+    } else {
+      bubbles.push({ text: cleaned, kind });
+    }
+    hadBlank = false;
+  }
+  return bubbles.length === 0 ? { pass: true } : { messages: bubbles.map(bubble => bubble.text) };
 }
 
 /** Each post or comment cut at 200 characters: the diary is about the days, not a copy of them. */

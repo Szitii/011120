@@ -138,6 +138,21 @@ export interface AvatarChoice { avatar: string | null }
 /** Result of DELETE /v0/account. A sign-in older than 10 minutes gets 403 { code: "SIGN_IN_AGAIN" } instead. */
 export interface AccountClosed { closed: true }
 
+export type ChatActivityKind = "MEMORY" | "KNOWLEDGE" | "COMMUNITY" | "SKILL" | "SEARCH" | "PICTURE";
+
+/**
+ * A verified, desensitized Companion activity performed for a turn (memory recall, world-book
+ * lookup, skill/tool call, web search, etc.). Never contains raw prompts, thoughts, arguments,
+ * commands, paths, or private data.
+ */
+export interface ChatActivity {
+  kind: ChatActivityKind;
+  /** Short life-like description shown when collapsed. */
+  label: string;
+  /** Desensitized summary shown when expanded. */
+  summary: string;
+}
+
 export interface ChatMessage {
   id: string;
   /** null: the Owner wrote it. */
@@ -194,6 +209,8 @@ export interface ChatMessage {
    * Always sent; optional here so app code written before it still compiles.
    */
   toolRequest?: ToolRequest | null;
+  /** Verified Companion activities shown collapsed above the reply, never as ordinary bubbles. */
+  activities?: ChatActivity[];
   /**
    * Why the Companion wrote without being written to. GREETING: on its own (ChatSettings.proactive).
    * REMINDER: it is delivering a reminder. null: an ordinary reply. Show these as ordinary messages;
@@ -242,6 +259,8 @@ export interface Chat {
   recording?: string[];
   /** More replies are on the way: keep refreshing every 1-2 s while true, even if nobody shows as typing. */
   replying: boolean;
+  /** Verified live activities on the turn currently in progress, if any. */
+  activities?: ChatActivity[];
   activeAt: string;
 }
 

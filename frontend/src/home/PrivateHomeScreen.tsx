@@ -33,6 +33,7 @@ export function PrivateHomeScreen({
   companions = [],
   onSelectCompanion,
   onOpenProfile,
+  onOpenChat,
   isActive,
   inHomeStack,
   onOpenDiary,
@@ -50,6 +51,7 @@ export function PrivateHomeScreen({
   companions?: OwnerCompanionSummary[];
   onSelectCompanion?: (companionId: string) => void;
   onOpenProfile?: () => void;
+  onOpenChat?: () => void;
   isActive: boolean;
   inHomeStack: boolean;
   onOpenDiary?: () => void;
@@ -150,6 +152,7 @@ export function PrivateHomeScreen({
         </View>}
       </View>
 
+      {onOpenChat && <CommunityButton label="开始聊天" onPress={onOpenChat} glass />}
       {moodEnabled && mood && <Text style={styles.notice} accessibilityLabel={`家机心情：${mood.mood}`}>
         {mood.strength === 1 ? "有点" : mood.strength === 3 ? "很" : ""}{mood.mood}
       </Text>}

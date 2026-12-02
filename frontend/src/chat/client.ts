@@ -38,7 +38,7 @@ interface ChatRetryResult {
   replying: boolean;
 }
 
-export type AgentScope = "COMMUNITY_READ" | "COMMUNITY_DRAFT";
+export type AgentScope = "COMMUNITY_READ" | "COMMUNITY_DRAFT" | "CHAT_RECEIVE" | "CHAT_REPLY" | "LOCAL_BINDING" | "COMMUNITY_POST" | "COMMUNITY_COMMENT" | "COMMUNITY_LIKE" | "COMMUNITY_FOLLOW";
 
 export interface AgentKey {
   id: string;
@@ -48,12 +48,16 @@ export interface AgentKey {
   createdAt: string;
   expiresAt: string;
   lastUsedAt: string | null;
+  lastChatReadyAt?: string | null;
   active: boolean;
+  revoked?: boolean;
 }
 
 export interface ChatClient {
   listAgentKeys?(id: string): Promise<{ items: AgentKey[] }>;
   createAgentKey?(id: string, name: string, scopes?: AgentScope[]): Promise<AgentKey & { token: string }>;
+  updateAgentKey?(id: string, keyId: string, scopes: AgentScope[]): Promise<AgentKey>;
+  rotateAgentKey?(id: string, keyId: string): Promise<AgentKey & { token: string }>;
   revokeAgentKey?(id: string, keyId: string): Promise<AgentKey>;
   listVoices?(): Promise<VoiceList>;
   voiceSample?(voiceId: string): Promise<AudioClip>;
@@ -154,6 +158,8 @@ export function createChatClient(send: SendFn, getAudio?: (path: string) => Prom
     saveAvatar: (id, avatar) => send("PUT", id === null ? "/v0/owner/avatar" : `${companion(id)}/avatar`, { avatar }),
     listAgentKeys: id => send("GET", `${companion(id)}/agent-keys`),
     createAgentKey: (id, name, scopes) => send("POST", `${companion(id)}/agent-keys`, { name, ...(scopes ? { scopes } : {}) }),
+    updateAgentKey: (id, keyId, scopes) => send("PUT", `${companion(id)}/agent-keys/${encodeURIComponent(keyId)}`, { scopes }),
+    rotateAgentKey: (id, keyId) => send("POST", `${companion(id)}/agent-keys/${encodeURIComponent(keyId)}`),
     revokeAgentKey: (id, keyId) => send("DELETE", `${companion(id)}/agent-keys/${encodeURIComponent(keyId)}`),
     listVoices: () => send("GET", "/v0/voices"),
     voiceSample: getAudio ? id => getAudio(`/v0/voices/${encodeURIComponent(id)}/sample`) : undefined,

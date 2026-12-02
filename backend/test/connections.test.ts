@@ -149,7 +149,9 @@ it("answers through the Owner's key or agent, and through the platform without a
     name: null, secret: box.seal("sk-ds-1234", companion) };
   const model = new ConnectedChatModel(devChatModel, box, post("好呀\n走吧"));
   const via: string[] = [];
-  assert.deepEqual(await model.reply(turn(), { port: storePort(byok), signal, via: channel => via.push(channel) }), { messages: ["好呀", "走吧"] });
+  const byokActivities: unknown[] = [];
+  assert.deepEqual(await model.reply(turn(), { port: storePort(byok), signal, via: channel => via.push(channel), activity: item => byokActivities.push(item) }), { messages: ["好呀", "走吧"] });
+  assert.equal(byokActivities.length, 1, "BYOK reports verified memory recall activity");
   assert.equal(sent[0]!.url, "https://api.deepseek.com/v1/chat/completions");
   assert.deepEqual(sent[0]!.headers, { authorization: "Bearer sk-ds-1234" });
   assert.equal(sent[0]!.body.model, "deepseek-chat");
@@ -159,7 +161,9 @@ it("answers through the Owner's key or agent, and through the platform without a
     name: "本体", secret: box.seal("", companion) };
   sent.length = 0;
   const agent = new ConnectedChatModel(undefined, box, post("嗯嗯"));
-  assert.deepEqual(await agent.reply(turn(), { port: storePort(external), signal, via: channel => via.push(channel) }), { messages: ["嗯嗯"] });
+  const externalActivities: unknown[] = [];
+  assert.deepEqual(await agent.reply(turn(), { port: storePort(external), signal, via: channel => via.push(channel), activity: item => externalActivities.push(item) }), { messages: ["嗯嗯"] });
+  assert.equal(externalActivities.length, 0, "EXTERNAL never fabricates activities");
   const messages = sent[0]!.body.messages;
   assert.deepEqual(sent[0]!.headers, {}, "no token, no header");
   assert.deepEqual(messages.slice(1).map(m => [m.role, m.content]), [

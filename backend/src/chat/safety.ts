@@ -1,5 +1,6 @@
 import { contentHash } from "../companion-import/canonical.ts";
 import { hasCredential } from "../companion-import/policy.ts";
+import { hasInternalModelLeak } from "./prompt.ts";
 
 export interface SafetyScanResult {
   readonly contentHash: string;
@@ -65,6 +66,7 @@ export class SafetyPipeline {
       ...(content.trim().length === 0 ? ["OUTPUT_EMPTY"] : []),
       ...(content.length > MAX_CHARS ? ["OUTPUT_LENGTH"] : []),
       ...(hasCredential(content) ? ["CREDENTIAL"] : []),
+      ...(hasInternalModelLeak(content) ? ["INTERNAL_LEAK"] : []),
       ...(this.#protectedTerms.some((term) => content.includes(term)) ? ["PRIVATE_CANARY"] : []),
     ];
     if (threats.length > 0) return blocked(content, threats);

@@ -16,7 +16,8 @@
  * asked for that, and to deliver a reminder it promised. The scheduler asks every minute and the
  * database decides; such a turn is written like any other.
  */
-import { ACTION_TEXT, MAX_NOTES, answersAction, localStamp, moodTone, splitAction, splitMood, splitReminders, splitVoice } from "./prompt.ts";
+import { ACTION_TEXT, MAX_NOTES, MAX_REPLY_MESSAGES, answersAction, localStamp, mergeReplyMessages, moodTone, splitAction, splitMood, splitReminders, splitVoice } from "./prompt.ts";
+import { pictureActivity, sanitizeActivities, type ChatActivity } from "./activities.ts";
 import { applyRules } from "./reply-rules.ts";
 import { maskCredentials } from "../companion-import/policy.ts";
 import type { CompanionAction } from "../../../contracts/companion-actions.ts";
@@ -42,7 +43,7 @@ export type Answer =
   | { failed: "UNAVAILABLE" | "DISABLED" | "QUOTA" };
 
 /** Opens the Companion's toolbox for a turn; undefined when it has no tools to use now. */
-export type Toolboxes = (turn: ChatClaim, port: ChatPort) => Promise<Toolbox | undefined>;
+export type Toolboxes = (turn: ChatClaim, port: ChatPort, onActivity?: (activity: ChatActivity) => void) => Promise<Toolbox | undefined>;
 
 /** A chat picture with its bytes. */
 export interface AttachedPicture { path: string; picture: Picture }
@@ -155,6 +156,7 @@ export interface ChatModel {
    */
   reply(turn: ChatClaim, context: { port: ChatPort; signal: AbortSignal; via?: (channel: "BYOK" | "EXTERNAL") => void;
     searched?: (searches: number | "REFUSED", inputTokens: number) => void; backup?: () => void; builtin?: () => void;
+    activity?: (item: ChatActivity) => void;
     pictures?: readonly AttachedPicture[]; tools?: Toolbox }): Promise<Answer>;
   /** Says what one picture the Owner sent shows, for the turn (it is booked with it). Without it, pictures stay unseen. */
   see?(job: SeeJob, context: { port: ChatPort; signal: AbortSignal }): Promise<SeeAnswer>;
@@ -174,7 +176,7 @@ class ModelTimeout extends Error {
   }
 }
 
-const MAX_MESSAGES = 3;
+const MAX_MESSAGES = MAX_REPLY_MESSAGES;
 /** All the looking at pictures of one turn; what is not described by then waits for the next turn. */
 const LOOK_TIMEOUT_MS = 25_000;
 /** The pictures of this many latest messages are handed to a model that takes pictures, four at most. */
@@ -245,7 +247,7 @@ export const devChatModel: ChatModel = {
 };
 
 type Answered = [outcome: ChatOutcome, bodies: string[] | null, clips?: (Clip | null)[] | undefined, action?: CompanionAction | undefined,
-  reminders?: ReminderChange | undefined, mood?: MoodChange | undefined];
+  reminders?: ReminderChange | undefined, mood?: MoodChange | undefined, activities?: ChatActivity[] | undefined];
 
 /** What a reminder says when the model has no words of its own for it: the reminder is delivered all the same. */
 const plainReminder = (note: string): string => `提醒你：${note}`;
@@ -314,13 +316,14 @@ export class ChatReplies {
       const silent = turn.companion.settings.voice ? null : claim.companion.settings.voice ? "VOICE_UNAVAILABLE" : "NO_VOICE";
       const looking = Date.now();
       const shown = await this.#look(turn, port, this.#fetchers.get(chatId) ?? pictures, trace);
-      const [outcome, bodies, clips, action, reminders, mood] = await this.#answer(turn, port, trace, silent, shown, Date.now() - looking);
+      const [outcome, bodies, clips, action, reminders, mood, activities] = await this.#answer(turn, port, trace, silent, shown, Date.now() - looking);
       // A Companion was free to ignore a home-room action, so a failed answer to one just stays quiet.
       // Nobody waits for a message it writes on its own: whatever went wrong with one, nothing is shown.
       const final = (outcome === "ERROR" && answersAction(turn)) || (outcome !== "SENT" && turn.reach) ? "PASSED" : outcome;
       trace.outcome = final;
       try {
-        trace.stored = await port.finish(turn.replyId, turn.claimId, final, bodies, clips, action, reminders);
+        trace.stored = await port.finish(turn.replyId, turn.claimId, final, bodies, clips, action, reminders,
+          final === "SENT" && activities?.length ? activities : undefined);
         // The mood its mark set, once the reply is shown. Without it the mood simply stays as it was.
         if (trace.stored && final === "SENT" && mood !== undefined) {
           const saved = await port.saveMood(turn.replyId, mood).then(answer => (answer as { saved?: unknown }).saved === true, () => false);
@@ -572,11 +575,25 @@ export class ChatReplies {
     if (model === undefined) return [turn.optional ? "PASSED" : "UNAVAILABLE", null];
     try {
       const started = Date.now();
+      const recorded: ChatActivity[] = [];
+      let flushedCount = 0;
+      const pushActivity = (item: ChatActivity): void => {
+        recorded.push(item);
+        const safe = sanitizeActivities(recorded);
+        if (safe.length > flushedCount) {
+          flushedCount = safe.length;
+          void port.saveActivity?.(turn.replyId, turn.claimId, safe).catch(() => undefined);
+        }
+      };
+      if ((trace.seen ?? 0) > 0 || pictures.length > 0) {
+        pushActivity(pictureActivity(Math.max(trace.seen ?? 0, pictures.length)));
+      }
       // The Companion's tools, where the turn may use them. Without them (none connected, or they cannot be read now) it answers as ever.
-      const tools = turn.canUseTools === true ? await this.#toolboxes?.(turn, port).catch(() => undefined) : undefined;
+      const tools = turn.canUseTools === true ? await this.#toolboxes?.(turn, port, pushActivity).catch(() => undefined) : undefined;
       const result = await this.#timed(signal => model.reply(turn, { port, signal, via: channel => { trace.channel = channel; },
         searched: (searches, inputTokens) => { trace.web = searches; trace.webTokens = inputTokens; },
-        backup: () => { trace.key = "BACKUP"; }, builtin: () => { trace.builtin = (trace.builtin ?? 0) + 1; }, ...(pictures.length > 0 ? { pictures } : {}), ...(tools === undefined ? {} : { tools }) }), spentMs)
+        backup: () => { trace.key = "BACKUP"; }, builtin: () => { trace.builtin = (trace.builtin ?? 0) + 1; },
+        activity: pushActivity, ...(pictures.length > 0 ? { pictures } : {}), ...(tools === undefined ? {} : { tools }) }), spentMs)
         .finally(() => {
           trace.modelMs = Date.now() - started;
           if (tools !== undefined) { trace.tools = tools.used.calls; if (tools.used.asked) trace.asked = true; }
@@ -608,8 +625,7 @@ export class ChatReplies {
       const ruled = spoken.map((part, i) => ({ ...part, text: after[i]!.trim() })).filter(part => part.text.length > 0);
       const marked = ruled.length > 0 ? ruled : spoken;
       const parts = marked.map(part => part.text);
-      const messages = parts.length <= MAX_MESSAGES ? parts
-        : [...parts.slice(0, MAX_MESSAGES - 1), parts.slice(MAX_MESSAGES - 1).join("\n")];
+      const messages = mergeReplyMessages(parts, MAX_MESSAGES);
       // Nothing to say (and nothing done) or an over-long message is the model misbehaving, not a safety problem: it may be retried.
       if ((messages.length === 0 && action === undefined) || messages.some(text => text.length > MAX_CHARS)) return ["ERROR", null];
       const scans = messages.map(text => this.#safety.scanOutput(text));
@@ -628,7 +644,8 @@ export class ChatReplies {
       // A voice message without a tone of its own takes the Companion's mood.
       const clips = await this.#speak(turn, port, safe, marked.map(part => part.voice || (feels ? moodTone(turn.mood) : null)), results, trace);
       trace.voice = results.map(result => result ?? "VOICE_UNAVAILABLE");
-      return ["SENT", safe, clips, action, reminders, mood];
+      const activities = sanitizeActivities(recorded);
+      return ["SENT", safe, clips, action, reminders, mood, activities.length > 0 ? activities : undefined];
     } catch (error) {
       // The Owner's own key or agent: why it failed, or that it did not answer within the turn's time.
       if (error instanceof ConnectionFailed) trace.connection = error.reason;

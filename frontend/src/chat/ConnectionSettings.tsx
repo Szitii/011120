@@ -10,7 +10,6 @@ import { connectionMessage, providerPresets, type ProviderId } from "../onboardi
 import { ConnectionForm } from "../onboarding/ConnectionForm";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
-import { AgentKeySettings } from "./AgentKeySettings";
 import type { ChatClient } from "./client";
 
 type ReusableSource = { companion: OwnerCompanionSummary; connection: CompanionConnection };
@@ -376,15 +375,6 @@ export function ConnectionSettings({
             </View>
           )}
 
-          {client.listAgentKeys && client.createAgentKey && client.revokeAgentKey && (
-            <AgentKeySettings
-              key={companionId}
-              companionId={companionId}
-              list={client.listAgentKeys}
-              create={client.createAgentKey}
-              revoke={client.revokeAgentKey}
-            />
-          )}
         </View>
       ) : null}
     </View>

@@ -1094,7 +1094,7 @@ it("shows what the models are told, and rewords a block only when the wording ca
   assert.match(page.body, /你答应过主人、还没到时间的提醒：\n1\. 11月23日 周一 22:00 \(示例\)家机答应过的提醒/);
   assert.match(page.body, /主人之前让你在 11月23日 周一 12:00 提醒 TA：「\(示例\)主人让它提醒的事」。现在到时间了。/);
   assert.match(page.body, /<details class="fixed"><summary>固定的部分\(\d+ 字\)<\/summary><pre class="fixed">你是「小满」，主人的 AI 伴侣。[\s\S]*说话方式：<\/pre><\/details>\s*<div class="own "><b>可以改:说话方式<\/b><span class="tag">内置文字<\/span>\s*<pre>- 像用微信聊天/);
-  assert.match(page.body, /<pre class="fixed">- 一次可以发 1 到 3 条消息，每条单独一行；通常 1 条就够。\n- 只写你自己要说的话/);
+  assert.match(page.body, /<pre class="fixed">- 一次可以发 1 到 12 条消息，每条单独一行；通常 1 条就够。\n- 只写你自己要说的话/);
   assert.match(page.body, /必须保留「\[语音\]」。/);
   assert.match(page.body, /<pre class="fixed">- 写到主人时用「\(示例\)称呼」这个称呼。\n- 语气真诚温和/);
   assert.match(page.body, /现在是 2026年11月23日 周一 12:00。/, "the material is written for now, on the console's clock");
