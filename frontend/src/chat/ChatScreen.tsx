@@ -301,7 +301,7 @@ export function ChatScreen({
   const [voiceBusy, setVoiceBusy] = useState(false);
   const [tray, setTray] = useState<"none" | "emoji" | "attachments">("none");
   const [keyboardVisible, setKeyboardVisible] = useState(false);
-  const [themePref, setThemePref] = useState<ChatThemePreference>({ bubbleSkin: "ice", background: "rose" });
+  const [themePref, setThemePref] = useState<ChatThemePreference>({ bubbleSkin: "auto", background: "auto" });
   const [attachNotice, setAttachNotice] = useState("");
 
   useEffect(() => {

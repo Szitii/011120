@@ -7,8 +7,7 @@ import { AccessibilityInfo, Animated, Easing, Platform } from "react-native";
  */
 
 export const REDUCED_MOTION_FADE_MS = 150;
-const ELASTIC_STRETCH = 1.18;
-const ELASTIC_COMPRESSION = 0.91;
+const ELASTIC_SHAPES = { control: [1.18, 0.91], segmented: [1.24, 0.86] } as const;
 const ELASTIC_STRETCH_MS = 110;
 
 export const MOTION_SPRING = {
@@ -88,13 +87,14 @@ export function animateWithMotion(
 }
 
 
-export function useElasticMotion(target: number) {
+export function useElasticMotion(target: number, shape: keyof typeof ELASTIC_SHAPES = "control") {
+  const [maxStretch, minScaleY] = ELASTIC_SHAPES[shape];
   const reducedMotion = useReducedMotion();
   const position = useRef(new Animated.Value(target)).current;
   const stretch = useRef(new Animated.Value(1)).current;
   const previousTarget = useRef(target);
   const scaleY = stretch.interpolate({
-    inputRange: [1, ELASTIC_STRETCH], outputRange: [1, ELASTIC_COMPRESSION], extrapolate: "clamp",
+    inputRange: [1, maxStretch], outputRange: [1, minScaleY], extrapolate: "clamp",
   });
 
   useEffect(() => {
@@ -110,7 +110,7 @@ export function useElasticMotion(target: number) {
       animateWithMotion(position, target, "liquid", false),
       Animated.sequence([
         Animated.timing(stretch, {
-          toValue: ELASTIC_STRETCH,
+          toValue: maxStretch,
           duration: ELASTIC_STRETCH_MS,
           easing: Easing.out(Easing.cubic),
           useNativeDriver: Platform.OS !== "web",
@@ -121,7 +121,7 @@ export function useElasticMotion(target: number) {
     ]);
     animation.start();
     return () => animation.stop();
-  }, [target, reducedMotion, position, stretch]);
+  }, [target, reducedMotion, position, stretch, maxStretch]);
 
   return { position, scaleX: stretch, scaleY };
 }

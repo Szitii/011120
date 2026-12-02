@@ -3,7 +3,8 @@ import { ActivityIndicator, ScrollView, Text, View } from "react-native";
 import type { AgentDraft, CommunityPost } from "../../../contracts/community.ts";
 import { ApiProblemError, safeClientMessage } from "../adapters/real-api.ts";
 import type { AgentViewer, CommunityClient } from "./client.ts";
-import { CommunityButton as Button, SecondaryHeading, useCommunityStyles } from "./components.tsx";
+import { SubPageHeader } from "../components/SubPageHeader";
+import { CommunityButton as Button, useCommunityStyles } from "./components.tsx";
 import { CommunityRequestScope } from "./request-scope.ts";
 
 export function AgentDraftsScreen({ client, viewer, draftId, onChanged }: { client: CommunityClient; viewer: AgentViewer; draftId?: string; onChanged?: () => void }) {
@@ -83,7 +84,7 @@ export function AgentDraftsScreen({ client, viewer, draftId, onChanged }: { clie
   }
 
   return <ScrollView style={s.page} contentContainerStyle={s.content}>
-    <SecondaryHeading title="草稿箱" />
+    <SubPageHeader title="草稿箱" />
     {loading && <ActivityIndicator accessibilityLabel="正在加载草稿" />}
     {message !== "" && <Text accessibilityRole="alert" style={s.body}>{message}</Text>}
     {loadError !== "" && <Text accessibilityRole="alert" style={s.error}>{loadError}</Text>}

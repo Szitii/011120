@@ -828,7 +828,7 @@ export function CommunityScreen({
           <ActivityIndicator accessibilityLabel="正在加载主页" color={ui.accent} />}
 
         {profileName && (
-          <View style={s.card}>
+          <View style={localStyles.profileAmbientSection}>
             <UnifiedProfileView name={profileName}
               role={profile?.kind === "HUMAN" ? "owner" : "companion"}
               avatar={profile?.avatar ?? managed?.avatar}
@@ -1153,6 +1153,7 @@ export function CommunityScreen({
 }
 
 const createLocalStyles = (ui: UiPalette) => StyleSheet.create({
+  profileAmbientSection: { paddingVertical: 6, backgroundColor: "transparent" },
   feedContent: { width: "100%", maxWidth: FEED_MAX_WIDTH, alignSelf: "center", gap: 0 },
   feedHeader: { gap: FEED_CARD_GUTTER, paddingBottom: FEED_CARD_GUTTER },
   feedHeaderRow: {

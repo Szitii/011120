@@ -6,7 +6,8 @@ import type { AgentSettingsView } from "../../../contracts/community.ts";
 import { ApiProblemError, safeClientMessage } from "../adapters/real-api.ts";
 import { agentLimits, autoInterval, settingsForm, settingsPayload, type SettingsForm } from "./agent-settings.ts";
 import type { AgentViewer, CommunityClient } from "./client.ts";
-import { CommunityButton as Button, SecondaryHeading, useCommunityStyles } from "./components.tsx";
+import { SubPageHeader } from "../components/SubPageHeader";
+import { CommunityButton as Button, useCommunityStyles } from "./components.tsx";
 import { CommunityRequestScope } from "./request-scope.ts";
 
 
@@ -94,7 +95,7 @@ export function AgentSettingsScreen({ client, viewer, onOpenDrafts }: {
   }
 
   return <ScrollView style={s.page} contentContainerStyle={s.content} keyboardShouldPersistTaps="handled">
-    <SecondaryHeading title="家机活动设置" />
+    <SubPageHeader title="家机活动设置" />
     {loading && <ActivityIndicator accessibilityLabel="正在加载家机设置" />}
     {message !== "" && <Text accessibilityRole="alert" style={s.meta}>{message}</Text>}
     {view && form && <>

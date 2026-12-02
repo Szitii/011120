@@ -1,7 +1,7 @@
 import { WellTextInput } from "../components/NeumorphicWell";
 import React, { useEffect, useRef, useState, type ComponentProps } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Animated, Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import Constants, { ExecutionEnvironment } from "expo-constants";
 import appConfig from "../../app.json";
 import Ionicons from "@expo/vector-icons/Ionicons";
@@ -9,14 +9,18 @@ import type { SelfServiceResult } from "../auth/account-session";
 import type { ChatClient } from "../chat/client";
 import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
 import { saveAccountExport } from "./account-export";
+import { LiquidColorSliders } from "./LiquidColorSliders";
 import { ElasticSwitch } from "../components/ElasticSwitch";
+import { LiquidProgressButton } from "../components/LiquidProgressButton";
 import { BottomSheet } from "../components/BottomSheet";
 import { GlassChatBubble } from "../components/GlassChatBubble";
 import { PixelAvatar } from "../components/PixelAvatar";
+import { ProgressiveBlurEdge } from "../components/ProgressiveBlurEdge";
 import type { LegalDocKind } from "../state/navigation";
 import { useSkin, useThemedStyles, TEXT_SIZES } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
 import { CHROME, RADIUS, SOFT_SURFACE_SHADOW } from "../theme/layoutTokens";
+import { useReducedMotion } from "../theme/motionTokens";
 import { WalletBalance } from "../wallet/WalletBalance";
 import { clearAppCache, formatCacheBytes, readPlaybackCacheBytes } from "./cache-management";
 
@@ -67,7 +71,7 @@ export function SettingsScreen({
   onOpenCovenant?: () => void;
   onOpenLegal?: (doc: LegalDocKind) => void;
 }) {
-  const { ui, skinPreference, setSkinById, availableSkins, textSize, setTextSize } = useSkin();
+  const { ui, textSize, setTextSize } = useSkin();
   const styles = useThemedStyles(createStyles);
   const [privacyOpen, setPrivacyOpen] = useState(false);
   const [passwordSheetOpen, setPasswordSheetOpen] = useState(false);
@@ -84,16 +88,21 @@ export function SettingsScreen({
   const passwordPendingRef = useRef(false);
   const exporting = useRef(false);
   const [exportingData, setExportingData] = useState(false);
+  const [exportDone, setExportDone] = useState(false);
   const [exportNotice, setExportNotice] = useState("");
 
   async function exportData() {
     if (!exportAccount || exporting.current) return;
     exporting.current = true;
     setExportingData(true);
+    setExportDone(false);
     setExportNotice("");
     try {
       const saved = await saveAccountExport(exportAccount);
-      if (saved) setExportNotice(Platform.OS === "web" ? "浏览器已开始下载。" : "已交给系统保存或分享。");
+      if (saved) {
+        setExportDone(true);
+        setExportNotice(Platform.OS === "web" ? "浏览器已开始下载。" : "已交给系统保存或分享。");
+      }
     } catch (error) {
       setExportNotice(error instanceof ApiProblemError && error.status === 429 && error.code === "EXPORT_LIMIT"
         ? "导出太频繁，请过一会儿再试。" : `导出失败。${safeClientMessage(error).title}`);
@@ -105,6 +114,7 @@ export function SettingsScreen({
 
   const [cacheSheetOpen, setCacheSheetOpen] = useState(false);
   const [clearingCache, setClearingCache] = useState(false);
+  const [cacheDone, setCacheDone] = useState(false);
   const [cacheBytes, setCacheBytes] = useState<number>();
   const [cacheNotice, setCacheNotice] = useState("");
   const cachePending = useRef(false);
@@ -117,6 +127,7 @@ export function SettingsScreen({
   function openCacheSheet() {
     if (cachePending.current) return;
     if (!webCache) setCacheBytes(readPlaybackCacheBytes());
+    setCacheDone(false);
     setCacheNotice("");
     setCacheSheetOpen(true);
   }
@@ -125,9 +136,11 @@ export function SettingsScreen({
     if (webCache || cachePending.current) return;
     cachePending.current = true;
     setClearingCache(true);
+    setCacheDone(false);
     setCacheNotice("");
     try {
       const result = await clearAppCache();
+      if (!result.failed) setCacheDone(true);
       setCacheNotice(result.failed ? "缓存未完全清除，请重试。"
         : result.inUse ? "已清除可清理的缓存。正在播放的语音会在结束后释放。"
         : "缓存已清除。");
@@ -281,9 +294,19 @@ export function SettingsScreen({
               valueText={canUpdatePassword ? undefined : "需当前登录会话"}
               onPress={openPasswordSheet}
             />
-            {exportAccount && <SettingRow icon="download-outline"
-              label={exportingData ? "正在准备导出…" : "导出我的数据"}
-              disabled={exportingData} onPress={() => void exportData()} />}
+            {exportAccount && (
+              <View style={styles.rowDivider}>
+                <LiquidProgressButton
+                  icon="download-outline"
+                  label="导出我的数据"
+                  busyLabel="正在准备导出…"
+                  doneLabel="已导出数据"
+                  busy={exportingData}
+                  done={exportDone}
+                  onPress={() => void exportData()}
+                />
+              </View>
+            )}
             <SettingRow
               icon="trash-outline"
               label="注销账号"
@@ -319,45 +342,7 @@ export function SettingsScreen({
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>外观</Text>
           <View style={styles.appearanceCard}>
-            <Text style={styles.subLabel}>配色</Text>
-            <View style={styles.pillRow}>
-              <Pressable
-                accessibilityRole="radio"
-                accessibilityLabel="配色跟随系统"
-                accessibilityState={{ checked: skinPreference === "system" }}
-                onPress={() => setSkinById("system")}
-                style={[styles.pill, skinPreference === "system" && styles.pillActive]}
-              >
-                <Text style={[styles.pillText, skinPreference === "system" && styles.pillTextActive]}>
-                  跟随系统
-                </Text>
-              </Pressable>
-            </View>
-            <View style={styles.swatchRow}>
-              {availableSkins.map(preset => {
-                const active = preset.id === skinPreference;
-                return (
-                  <Pressable
-                    key={preset.id}
-                    accessibilityRole="radio"
-                    accessibilityLabel={preset.name}
-                    accessibilityState={{ checked: active }}
-                    onPress={() => setSkinById(preset.id)}
-                    style={({ pressed }) => [styles.swatchItem, pressed && { opacity: 0.72 }]}
-                  >
-                    <View style={[styles.swatchCircle, {
-                      backgroundColor: preset.colors.accent,
-                      borderColor: active ? ui.accent : ui.line,
-                    }]}>
-                      {active && <Ionicons name="checkmark" size={14} color={preset.colors.accentFg} />}
-                    </View>
-                    <Text style={[styles.swatchName, active && styles.swatchNameActive]} numberOfLines={1}>
-                      {preset.name}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
+            <LiquidColorSliders />
 
             <Text style={styles.subLabel}>字体大小</Text>
             <View style={styles.pillRow}>
@@ -388,9 +373,19 @@ export function SettingsScreen({
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>存储</Text>
           <View style={styles.card}>
-            <SettingRow icon="trash-outline" label="清除缓存"
-              valueText={webCache ? "由浏览器管理" : cacheBytes === undefined ? "部分缓存无法统计" : `语音 ${formatCacheBytes(cacheBytes)}`}
-              onPress={openCacheSheet} last />
+            {webCache ? (
+              <SettingRow icon="trash-outline" label="清除缓存" valueText="由浏览器管理" onPress={openCacheSheet} last />
+            ) : (
+              <LiquidProgressButton
+                icon="trash-outline"
+                label={`清除缓存${cacheBytes === undefined ? "" : `（语音 ${formatCacheBytes(cacheBytes)}）`}`}
+                busyLabel="正在清理缓存…"
+                doneLabel="缓存已清除"
+                busy={clearingCache}
+                done={cacheDone}
+                onPress={openCacheSheet}
+              />
+            )}
           </View>
         </View>
 
@@ -659,6 +654,9 @@ function readNotificationPreferences(raw: string | null): NotificationPreference
 }
 
 function NotificationSettings() {
+  const { ui } = useSkin();
+  const reducedMotion = useReducedMotion();
+  const bellSwing = useRef(new Animated.Value(0)).current;
   const styles = useThemedStyles(createStyles);
   const [preferences, setPreferences] = useState<NotificationPreferences>();
   const [loadAttempt, setLoadAttempt] = useState(0);
@@ -698,9 +696,28 @@ function NotificationSettings() {
         <View style={styles.card}>
           {notificationOptions.map(({ key, label }, index) => (
             <View key={key} style={[styles.row, index < notificationOptions.length - 1 && styles.rowDivider]}>
-              <Text style={styles.rowLabel}>{label}</Text>
+              <View style={styles.rowLeft}>
+                <Animated.View style={{
+                  transform: [{ rotate: bellSwing.interpolate({ inputRange: [-1, 0, 1], outputRange: ["-14deg", "0deg", "14deg"] }) }],
+                }}>
+                  <Ionicons name="notifications-outline" size={16} color={ui.accentInk} />
+                </Animated.View>
+                <Text style={styles.rowLabel}>{label}</Text>
+              </View>
               <ElasticSwitch accessibilityLabel={label} value={preferences[key]} disabled={saving}
-                onValueChange={value => updatePreference(key, value)} />
+                onValueChange={value => {
+                  if (!reducedMotion) {
+                    bellSwing.stopAnimation();
+                    bellSwing.setValue(0);
+                    const native = Platform.OS !== "web";
+                    Animated.sequence([
+                      Animated.timing(bellSwing, { toValue: -1, duration: 70, useNativeDriver: native }),
+                      Animated.timing(bellSwing, { toValue: 1, duration: 90, useNativeDriver: native }),
+                      Animated.spring(bellSwing, { toValue: 0, speed: 22, bounciness: 10, useNativeDriver: native }),
+                    ]).start();
+                  }
+                  void updatePreference(key, value);
+                }} />
             </View>
           ))}
         </View>
@@ -885,10 +902,8 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   pillText: { fontSize: 12, color: ui.ink },
   pillTextActive: { color: ui.accentInk, fontWeight: "600" },
   previewBox: {
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: ui.line,
-    backgroundColor: ui.background[0],
+    borderRadius: RADIUS.cardInner,
+    backgroundColor: ui.background[1],
     padding: 12,
     gap: 8,
   },
@@ -900,10 +915,8 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   passwordRow: {
     flexDirection: "row",
     alignItems: "center",
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: ui.line,
-    backgroundColor: ui.white,
+    borderRadius: RADIUS.cardInner,
+    backgroundColor: ui.background[0],
   },
   passwordInput: {
     flex: 1,

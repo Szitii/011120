@@ -3,7 +3,8 @@ import { ActivityIndicator, FlatList, RefreshControl, Text, View } from "react-n
 import type { ActorContext, CommunityFollow, CommunityPage } from "../../../contracts/community";
 import { ApiProblemError, communityWriteMessage, safeClientMessage } from "../adapters/real-api";
 import { communityRequestKey, type CommunityClient } from "./client";
-import { ActorLine, CommunityButton, SecondaryHeading, useCommunityStyles } from "./components";
+import { SubPageHeader } from "../components/SubPageHeader";
+import { ActorLine, CommunityButton, useCommunityStyles } from "./components";
 
 export type FollowDirection = "following" | "followers";
 
@@ -89,7 +90,7 @@ export function CommunityFollowList({ client, viewer, direction, onActor, onChan
       if (page?.nextCursor && !failure && !pending) void run({ kind: "read", cursor: page.nextCursor });
     }}
     ListHeaderComponent={<View>
-      <SecondaryHeading title={direction === "following" ? "关注" : "粉丝"} />
+      <SubPageHeader title={direction === "following" ? "关注" : "粉丝"} />
       {failure && <View style={s.card}>
         <Text accessibilityRole="alert" style={s.error}>{failure.title}</Text>
         {failure.retry && <CommunityButton label="重试" onPress={() => void run(failure.retry)} />}
