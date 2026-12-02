@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
 import {
   Animated,
+  Easing,
   Platform,
   Pressable,
   ScrollView,
@@ -12,11 +13,12 @@ import {
   type NativeSyntheticEvent,
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
-import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import type { OwnerCompanionSummary } from "../contracts";
 import { RADIUS } from "../theme/layoutTokens";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import type { SkinTheme, UiPalette } from "../theme/skinTokens";
+import { EDITORIAL_TYPOGRAPHY } from "../theme/typographyTokens";
+import { hapticImpactLight } from "../utils/haptics";
 
 const ITEM_STEP = 160;
 const COVER_RADIUS = 14;
@@ -156,6 +158,7 @@ function ShelfVolumeSlot({
   year,
   palette,
   accessibilityLabel,
+  openProgress,
   onPress,
 }: {
   index: number;
@@ -167,6 +170,7 @@ function ShelfVolumeSlot({
   year: string;
   palette: BookPalette;
   accessibilityLabel: string;
+  openProgress?: Animated.Value;
   onPress: () => void;
 }) {
   const styles = useThemedStyles(createStyles);
@@ -282,9 +286,27 @@ function ShelfVolumeSlot({
     ],
   }), [centerX, scrollX]);
 
+  const liftScale = openProgress
+    ? openProgress.interpolate({ inputRange: [0, 0.34, 1], outputRange: [1, 1.18, 1.18] })
+    : 1;
+  const liftY = openProgress
+    ? openProgress.interpolate({ inputRange: [0, 0.34, 1], outputRange: [0, -8, -8] })
+    : 0;
+  const coverFlip = openProgress
+    ? openProgress.interpolate({ inputRange: [0, 0.34, 1], outputRange: ["0deg", "0deg", "-115deg"] })
+    : "0deg";
+  const coverFade = openProgress
+    ? openProgress.interpolate({ inputRange: [0, 0.34, 0.85, 1], outputRange: [1, 1, 0.25, 0.1] })
+    : 1;
+
   return (
     <View style={[styles.slotCell, { zIndex: zOrder }]}>
-      <Animated.View style={[styles.volumeShell, isFront ? styles.frontShadow : styles.backShadow, animatedStyle]}>
+      <Animated.View style={[
+        styles.volumeShell,
+        isFront ? styles.frontShadow : styles.backShadow,
+        animatedStyle,
+        openProgress ? { transform: [{ translateY: liftY }, { scale: liftScale }] } : undefined,
+      ]}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={accessibilityLabel}
@@ -319,7 +341,7 @@ function ShelfVolumeSlot({
             />
           </View>
 
-          <View
+          <Animated.View
             style={[
               styles.bookBody,
               {
@@ -327,6 +349,11 @@ function ShelfVolumeSlot({
                 marginRight: EDGE_WIDTH,
                 borderColor: palette.border,
               },
+              openProgress ? {
+                opacity: coverFade,
+                transformOrigin: "left center",
+                transform: [{ perspective: 900 }, { rotateY: coverFlip }],
+              } : undefined,
             ]}
           >
             <LinearGradient
@@ -357,18 +384,18 @@ function ShelfVolumeSlot({
               <Text
                 accessibilityRole={isCurrent ? "header" : undefined}
                 numberOfLines={2}
-                style={[styles.coverTitle, { color: palette.ink }]}
+                style={[EDITORIAL_TYPOGRAPHY.magazineTitle, styles.coverTitle, { color: palette.ink }]}
               >
                 {title}
               </Text>
-              <Text style={[styles.coverYear, { color: palette.year }]}>{year}</Text>
+              <Text style={[EDITORIAL_TYPOGRAPHY.diaryDate, styles.coverYear, { color: palette.year }]}>{year}</Text>
             </View>
 
             <Animated.View
               pointerEvents="none"
               style={[styles.fillLayer, styles.depthVeil, { opacity: veilOpacity }]}
             />
-          </View>
+          </Animated.View>
         </Pressable>
       </Animated.View>
     </View>
@@ -405,6 +432,29 @@ export function DiaryShelf({ id, name, companions, meta, metaById, reducedMotion
   const [stageWidth, setStageWidth] = useState(360);
   const [frontIndex, setFrontIndex] = useState(activeIndex);
   const scrollX = useRef(new Animated.Value(activeIndex * ITEM_STEP)).current;
+  const openProgress = useRef(new Animated.Value(0)).current;
+  const openingRef = useRef(false);
+  const triggerOpen = useCallback(() => {
+    if (openingRef.current) return;
+    hapticImpactLight();
+    if (reducedMotion) {
+      onOpen();
+      return;
+    }
+    openingRef.current = true;
+    openProgress.stopAnimation();
+    openProgress.setValue(0);
+    Animated.timing(openProgress, {
+      toValue: 1,
+      duration: 460,
+      easing: Easing.bezier(0.22, 0.84, 0.32, 1),
+      useNativeDriver: Platform.OS !== "web",
+    }).start(({ finished }) => {
+      openingRef.current = false;
+      openProgress.setValue(0);
+      if (finished) onOpen();
+    });
+  }, [onOpen, openProgress, reducedMotion]);
   const scrollRef = useRef<ComponentRef<typeof ScrollView> | null>(null);
   const liveOffsetRef = useRef(activeIndex * ITEM_STEP);
   const didInitialScrollRef = useRef(false);
@@ -556,6 +606,7 @@ export function DiaryShelf({ id, name, companions, meta, metaById, reducedMotion
                 key={item.companionId}
                 index={i}
                 scrollX={scrollX}
+                openProgress={isFront ? openProgress : undefined}
                 isFront={isFront}
                 zOrder={zOrder}
                 isCurrent={isCurrent}
@@ -565,7 +616,7 @@ export function DiaryShelf({ id, name, companions, meta, metaById, reducedMotion
                 accessibilityLabel={isCurrent ? `打开 ${name} 的日记本` : `切换到 ${item.displayName} 的日记本`}
                 onPress={() => {
                   if (isFront && isCurrent) {
-                    onOpen();
+                    triggerOpen();
                   } else {
                     jumpToCompanion(i, item);
                   }
@@ -577,17 +628,16 @@ export function DiaryShelf({ id, name, companions, meta, metaById, reducedMotion
       </View>
 
       <View style={styles.bottomArea}>
-        <LiquidGlassSurface glass borderRadius={22} style={styles.infoCapsule}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`打开 ${displayName} 的日记`}
-            onPress={onOpen}
-            style={({ pressed }) => [styles.infoInner, pressed && { opacity: 0.82 }]}
-          >
-            <Text style={[styles.infoTitle, typography.magazineTitle]} numberOfLines={1}>{displayName}的日记</Text>
-            <Text style={styles.infoSubtitle} numberOfLines={1}>{shelfSubtitle(displayMeta)}</Text>
-          </Pressable>
-        </LiquidGlassSurface>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`打开 ${displayName} 的日记`}
+          onPress={triggerOpen}
+          style={({ pressed }) => [styles.infoEditorial, pressed && { opacity: 0.72 }]}
+        >
+          <Text style={[styles.infoTitle, typography.magazineTitle]} numberOfLines={1}>{displayName}的日记</Text>
+          <View style={[styles.infoRule, { backgroundColor: ui.line }]} />
+          <Text style={[styles.infoSubtitle, typography.diaryDate]} numberOfLines={1}>{shelfSubtitle(displayMeta)}</Text>
+        </Pressable>
 
         {dots.length > 0 && (
           <View style={styles.dotsRow} accessibilityRole="tablist">
@@ -761,22 +811,24 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     alignItems: "center",
     gap: 16,
   },
-  infoCapsule: {
-    width: 248,
-    maxWidth: "74%",
-  },
-  infoInner: {
+  infoEditorial: {
     alignItems: "center",
     justifyContent: "center",
-    paddingHorizontal: 22,
-    paddingVertical: 16,
+    paddingHorizontal: 20,
+    paddingVertical: 8,
     gap: 6,
+    backgroundColor: "transparent",
+  },
+  infoRule: {
+    width: 28,
+    height: 1,
+    marginVertical: 2,
   },
   infoTitle: {
     color: ui.ink,
-    fontSize: 18,
+    fontSize: 20,
     fontWeight: "600",
-    letterSpacing: 0.2,
+    letterSpacing: 0.3,
   },
   infoSubtitle: {
     color: ui.muted,

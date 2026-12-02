@@ -905,7 +905,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
       <StatusBar style={skin.isDark ? "light" : "dark"} />
       <ConnectionBanner active={appActive} />
 
-      {!isMoment && route.type !== "chat" && route.type !== "chat-settings" && route.type !== "compose-post" && route.type !== "bring-companion" && route.type !== "bring-connection" && route.type !== "diary" && (
+      {!isMoment && route.type !== "chat" && route.type !== "chat-settings" && route.type !== "compose-post" && route.type !== "bring-companion" && route.type !== "bring-connection" && route.type !== "diary" && route.type !== "album" && route.type !== "important-days" && (
         <AppHeader
           routeIsRoot={route.type === "root"}
           rootTab={nav.rootTab}
@@ -1110,7 +1110,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
       )}
 
       {route.type === "album" && homeScope && route.companionId === homeScope.companionId && (
-        <AlbumScreen key={JSON.stringify(homeScope)} scope={homeScope} />
+        <AlbumScreen key={JSON.stringify(homeScope)} scope={homeScope} onBack={goBack} />
       )}
 
       {route.type === "create-group" && canUseChat && client.api.chat && (
@@ -1171,7 +1171,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
       {route.type === "home-week" && homeScope?.companionId === route.companionId &&
         <ScrollView style={styles.secondaryPage} contentContainerStyle={styles.lifePage}><HomeWeekDetail week={route.week} /></ScrollView>}
       {route.type === "important-days" && homeScope?.companionId === route.companionId && client.api.chat?.companionDays &&
-        <ImportantDaysScreen key={JSON.stringify(homeScope)} client={client.api.chat} scope={homeScope} />}
+        <ImportantDaysScreen key={JSON.stringify(homeScope)} client={client.api.chat} scope={homeScope} onBack={goBack} />}
       {route.type === "home-memories" && homeScope?.companionId === route.companionId && client.api.chat?.listMemories &&
         <ScrollView style={styles.secondaryPage} contentContainerStyle={styles.lifePage}>
           <MemorySettings key={JSON.stringify(homeScope)} client={client.api.chat} companionId={homeScope.companionId} />

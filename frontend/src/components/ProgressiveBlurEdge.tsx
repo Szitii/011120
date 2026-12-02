@@ -20,16 +20,22 @@ function toAlpha(hex: string, alpha: number): string {
 export function ProgressiveBlurEdge({
   edge,
   height = 68,
+  opaqueTop = 0,
   style,
 }: {
   edge: "top" | "bottom";
   height?: number;
+  opaqueTop?: number;
   style?: StyleProp<ViewStyle>;
 }) {
   const { ui } = useSkin();
   const baseHex = edge === "top" ? ui.background[0] : ui.background[2];
 
-  const colors = edge === "top"
+  const hold = edge === "top" && opaqueTop > 0 ? Math.min(0.99, opaqueTop / height) : 0;
+  const colors = hold > 0
+    ? ([toAlpha(baseHex, 1), toAlpha(baseHex, 1), toAlpha(baseHex, 0.82),
+        toAlpha(baseHex, 0.48), toAlpha(baseHex, 0.16), toAlpha(baseHex, 0)] as const)
+    : edge === "top"
     ? ([
         toAlpha(baseHex, 0.96),
         toAlpha(baseHex, 0.82),
@@ -59,7 +65,8 @@ export function ProgressiveBlurEdge({
     >
       <LinearGradient
         colors={colors}
-        locations={[0, 0.2, 0.42, 0.68, 0.88, 1]}
+        locations={hold > 0 ? [0, hold, hold + (1 - hold) * 0.25, hold + (1 - hold) * 0.5, hold + (1 - hold) * 0.75, 1]
+          : [0, 0.2, 0.42, 0.68, 0.88, 1]}
         start={{ x: 0.5, y: 0 }}
         end={{ x: 0.5, y: 1 }}
         style={StyleSheet.absoluteFill}

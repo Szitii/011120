@@ -21,6 +21,7 @@ import { safeClientMessage } from "../adapters/real-api";
 import { useWebHorizontalSwipe } from "../components/useWebHorizontalSwipe";
 import { BottomSheet } from "../components/BottomSheet";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
+import { SubPageHeader } from "../components/SubPageHeader";
 import { CommunityButton, useCommunityStyles } from "../community/components";
 import { DiaryShelf, type ShelfMeta } from "./DiaryShelf";
 import type { OwnerCompanionSummary } from "../contracts";
@@ -999,22 +1000,7 @@ ${entry.body}`;
   if (!bookOpen) {
     return (
       <View style={ds.screen}>
-        <View style={ds.topBar}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="返回上一页"
-            disabled={!onBack}
-            onPress={onBack}
-            hitSlop={8}
-            style={({ pressed }) => [ds.circleButtonHit, pressed && onBack ? ds.pressed : null]}
-          >
-            <LiquidGlassSurface glass tint={glassTint} borderRadius={RADIUS.chip} style={ds.circleButton}>
-              <Ionicons name="chevron-back" size={20} color={headerInk} />
-            </LiquidGlassSurface>
-          </Pressable>
-          <Text accessibilityRole="header" style={[typography.magazineTitle, ds.topTitle]}>日记</Text>
-          <View style={ds.circleSpacer} />
-        </View>
+        <SubPageHeader title="日记" onBack={onBack} serifTitle />
         <View style={ds.shelfBody}>
           <Animated.View style={{ width: "100%", alignItems: "center", transform: [{ scale: transition }] }}>
             <DiaryShelf

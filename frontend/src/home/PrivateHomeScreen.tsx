@@ -1,7 +1,7 @@
 import { useThemedStyles, useSkin } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
 import { useEffect, useRef, useState, type ComponentRef } from "react";
-import { Image, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Animated, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import type { CompanionMood, HomeChange, HomeWeek } from "../../../contracts/chat";
 import { HomeRecap } from "./HomeRecap";
@@ -14,11 +14,14 @@ import { useHomeAction } from "../chat/useHomeAction";
 import type { ChatClient } from "../chat/client";
 import { BottomSheet } from "../components/BottomSheet";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
-import { PearlInteractiveRoom } from "../components/PearlInteractiveRoom";
+import { PearlInteractiveRoom, type RoomBookFrame } from "../components/PearlInteractiveRoom";
 import { PressableScale } from "../components/PressableScale";
 import { PixelAvatar } from "../components/PixelAvatar";
 import type { OwnerCompanionSummary } from "../contracts";
-import { ALBUM_SLOT_IMAGE, DIARY_SLOT_IMAGE } from "../room/roomSlots";
+import { animateWithMotion, useReducedMotion } from "../theme/motionTokens";
+import { hapticImpactLight } from "../utils/haptics";
+import { HomeRecordIcon, type HomeRecordKind } from "./HomeRecordIcon";
+import { RoomDiaryTransition } from "./RoomDiaryTransition";
 import { CHROME, RADIUS, SOFT_SURFACE_SHADOW, SPACING } from "../theme/layoutTokens";
 import { AnniversaryPill } from "./AnniversaryPill";
 import type { HomeScope } from "./keys";
@@ -46,6 +49,37 @@ export function HomeCompanionControl({ name, avatar, onProfile, onSwitch }: {
       <Ionicons name="chevron-down" size={16} color={ui.secondaryIcon} />
     </PressableScale>}
   </View>;
+}
+
+function HomeRecordTile({ kind, label, onPress, disabled, accessibilityLabel = label, reducedMotion }: {
+  kind: HomeRecordKind;
+  label: string;
+  onPress?: () => void;
+  disabled?: boolean;
+  accessibilityLabel?: string;
+  reducedMotion: boolean;
+}) {
+  const styles = useThemedStyles(createStyles);
+  const motion = useRef(new Animated.Value(0)).current;
+  const unavailable = disabled || !onPress;
+
+  function lift(target: number) {
+    motion.stopAnimation();
+    if (reducedMotion) motion.setValue(0);
+    else animateWithMotion(motion, target, "gentle", false).start();
+  }
+
+  useEffect(() => () => motion.stopAnimation(), [motion]);
+
+  return (
+    <PressableScale variant="card" haptic="selection" accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel} disabled={unavailable}
+      onPressIn={() => lift(1)} onPressOut={() => lift(0)} onPress={onPress}
+      style={[styles.card, unavailable && styles.pressed]} contentStyle={styles.cardContent}>
+      <HomeRecordIcon kind={kind} motion={motion} />
+      <Text style={styles.label}>{label}</Text>
+    </PressableScale>
+  );
 }
 
 export function PrivateHomeScreen({
@@ -142,20 +176,22 @@ export function PrivateHomeScreen({
     }
   }
 
-  function recordTile(label: string, image: typeof DIARY_SLOT_IMAGE | undefined,
-    onPress?: () => void, disabled = false, accessibilityLabel = label) {
-    const unavailable = disabled || !onPress;
-    return (
-      <PressableScale variant="card" haptic="selection" accessibilityRole="button" accessibilityLabel={accessibilityLabel} disabled={unavailable}
-        onPress={onPress} style={[styles.card, unavailable && styles.pressed]} contentStyle={styles.cardContent}>
-        <View style={styles.iconWell}>
-          {image ? <Image source={image} style={styles.icon} resizeMode="contain" />
-            : <Ionicons name="calendar-outline" size={19} color={ui.accentInk} />}
-        </View>
-        <Text style={styles.label}>{label}</Text>
-      </PressableScale>
-    );
+  const reducedMotion = useReducedMotion();
+  const [diaryFrame, setDiaryFrame] = useState<RoomBookFrame>();
+  const liftingDiary = useRef(false);
+  const roomActive = useRef(isActive);
+  roomActive.current = isActive;
+
+  function stopDiaryLift() {
+    liftingDiary.current = false;
+    setDiaryFrame(undefined);
   }
+
+  useEffect(() => {
+    if (isActive && !switcherOpen) return;
+    liftingDiary.current = false;
+    setDiaryFrame(undefined);
+  }, [isActive, switcherOpen]);
 
   return (
     <ScrollView style={styles.scroll} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}
@@ -170,7 +206,13 @@ export function PrivateHomeScreen({
         isActive={isActive}
         externalAction={externalAction}
         companionSpeech={companionSpeech}
-        onOpenDiary={onOpenDiary}
+        diaryLifted={!!diaryFrame && !reducedMotion}
+        onOpenDiary={onOpenDiary ? frame => {
+          if (!roomActive.current || liftingDiary.current || frame.width <= 0 || frame.height <= 0) return;
+          liftingDiary.current = true;
+          hapticImpactLight();
+          setDiaryFrame(frame);
+        } : undefined}
         onOpenChat={onOpenChat}
         onAction={submitAction}
         onCapture={scope ? scene => void capture(scene) : undefined}
@@ -189,12 +231,13 @@ export function PrivateHomeScreen({
         <View style={styles.records}>
           <Text accessibilityRole="header" style={styles.sectionTitle}>共同生活</Text>
           <View style={styles.cards}>
-            {recordTile("日记", DIARY_SLOT_IMAGE, onOpenDiary)}
-            {recordTile("相册", ALBUM_SLOT_IMAGE, onOpenAlbum, capturing)}
-            {onOpenImportantDays ? recordTile("纪念日", undefined, onOpenImportantDays) : (
+            <HomeRecordTile kind="diary" label="日记" onPress={onOpenDiary} reducedMotion={reducedMotion} />
+            <HomeRecordTile kind="album" label="相册" onPress={onOpenAlbum} disabled={capturing} reducedMotion={reducedMotion} />
+            {onOpenImportantDays ? <HomeRecordTile kind="anniversary" label="纪念日" onPress={onOpenImportantDays} reducedMotion={reducedMotion} /> : (
               <AnniversaryPill scope={scope} client={chatClient} active={isActive}
                 renderTrigger={({ onPress, disabled, accessibilityLabel }) =>
-                  recordTile("纪念日", undefined, onPress, disabled, accessibilityLabel)} />
+                  <HomeRecordTile kind="anniversary" label="纪念日" onPress={onPress} disabled={disabled}
+                    accessibilityLabel={accessibilityLabel} reducedMotion={reducedMotion} />} />
             )}
           </View>
           {onOpenLife && (
@@ -232,6 +275,13 @@ export function PrivateHomeScreen({
           })}
         </View>
       </BottomSheet>
+      {diaryFrame && isActive && !switcherOpen && <RoomDiaryTransition
+        frame={diaryFrame} reducedMotion={reducedMotion}
+        onCancel={stopDiaryLift} onFinish={() => {
+          if (!roomActive.current || !liftingDiary.current) return;
+          stopDiaryLift();
+          onOpenDiary?.();
+        }} />}
     </ScrollView>
   );
 }
@@ -241,8 +291,8 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   content: { width: "100%", maxWidth: HOME_MAX_WIDTH, alignSelf: "center", paddingHorizontal: CHROME.screenInset,
     paddingTop: 8, paddingBottom: CHROME.scrollBottomClearance + 20, gap: 12 },
   title: { color: ui.ink, fontSize: 30, fontWeight: "700", letterSpacing: -0.7 },
-  switchRow: { minWidth: 0, flexShrink: 1, flexDirection: "row", alignItems: "center" },
-  switchProfile: { minWidth: 0, flexShrink: 1 },
+  switchRow: { minWidth: 0, flexShrink: 1, flexDirection: "row", alignItems: "center", borderRadius: RADIUS.chip, backgroundColor: "transparent" },
+  switchProfile: { minWidth: 0, flexShrink: 1, borderRadius: RADIUS.chip, backgroundColor: "transparent" },
   switchPill: {
     flexDirection: "row",
     alignItems: "center",
@@ -269,9 +319,6 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     backgroundColor: ui.white, flexDirection: "row", alignItems: "center", gap: SPACING.concentricPadding,
   },
   lifeLabel: { flex: 1, fontSize: 13, fontWeight: "600", color: ui.ink },
-  iconWell: { width: 30, height: 30, borderRadius: RADIUS.pill, backgroundColor: ui.accentWash,
-    alignItems: "center", justifyContent: "center" },
-  icon: { width: 22, height: 22 },
   label: { fontSize: 13, fontWeight: "600", color: ui.ink, textAlign: "center" },
   pressed: { opacity: 0.72 },
   notice: { textAlign: "center", color: ui.muted, fontSize: 13 },

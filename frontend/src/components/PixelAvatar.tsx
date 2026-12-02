@@ -1,7 +1,7 @@
 import { useThemedStyles } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
 import { createContext, useContext, useLayoutEffect, useState } from "react";
-import { Image, Platform, StyleSheet, View, type ImageSourcePropType } from "react-native";
+import { Image, StyleSheet, View, type ImageSourcePropType } from "react-native";
 import { Image as ExpoImage } from "expo-image";
 import { avatarObjectPath } from "./avatar-upload";
 
@@ -18,6 +18,46 @@ const pixelAvatars: Record<AvatarRole, ImageSourcePropType> = {
   owner: avatarPresets[0].image,
   companion: avatarPresets[1].image,
 };
+
+const MAX_AVATAR_CACHE = 64;
+const resolvedAvatarCache = new Map<string, string>();
+const inflightAvatarReads = new Map<string, Promise<string | undefined>>();
+
+function rememberAvatar(cacheKey: string, dataUri: string): void {
+  if (resolvedAvatarCache.has(cacheKey)) resolvedAvatarCache.delete(cacheKey);
+  resolvedAvatarCache.set(cacheKey, dataUri);
+  if (resolvedAvatarCache.size > MAX_AVATAR_CACHE) {
+    const oldest = resolvedAvatarCache.keys().next().value;
+    if (oldest) resolvedAvatarCache.delete(oldest);
+  }
+}
+
+function blobToDataUri(blob: Blob): Promise<string | undefined> {
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : undefined);
+    reader.onerror = () => resolve(undefined);
+    reader.readAsDataURL(blob);
+  });
+}
+
+function loadCachedAvatar(cacheKey: string, path: string, read: ReadAvatar): Promise<string | undefined> {
+  const existing = inflightAvatarReads.get(cacheKey);
+  if (existing) return existing;
+  const controller = new AbortController();
+  const promise = read(path, controller.signal)
+    .then((blob) => blobToDataUri(blob))
+    .then((dataUri) => {
+      if (dataUri) rememberAvatar(cacheKey, dataUri);
+      return dataUri;
+    })
+    .catch(() => undefined)
+    .finally(() => {
+      if (inflightAvatarReads.get(cacheKey) === promise) inflightAvatarReads.delete(cacheKey);
+    });
+  inflightAvatarReads.set(cacheKey, promise);
+  return promise;
+}
 
 export function PixelAvatar({
   name,
@@ -39,60 +79,96 @@ export function PixelAvatar({
   const frame = { width: size, height: size, borderRadius: radius };
   const preset = uri?.startsWith("preset:") ? avatarPresets.find(option => option.value === uri) : undefined;
   const path = avatarObjectPath(uri);
+  const cacheKey = path && storage ? `${storage.scope}:${path}` : undefined;
+  const cached = cacheKey ? resolvedAvatarCache.get(cacheKey) : undefined;
+  const showFallback = !previewUri && !cached;
 
   return (
     <View
       accessibilityLabel={name}
       style={[styles.frame, frame, role === "companion" && styles.companion]}
     >
-      <Image
-        source={preset?.image ?? pixelAvatars[role]}
-        style={styles.image}
-        resizeMode="cover"
-        fadeDuration={0}
-      />
-      {previewUri ? <AvatarImage key={previewUri} uri={previewUri} />
-        : path && storage ? <AuthenticatedAvatar key={`${storage.scope}:${path}`} path={path} read={storage.read} /> : null}
+      {showFallback && (
+        <Image
+          source={preset?.image ?? pixelAvatars[role]}
+          style={styles.image}
+          resizeMode="cover"
+          fadeDuration={0}
+        />
+      )}
+      {previewUri ? <AvatarImage key={previewUri} uri={previewUri} immediate />
+        : cacheKey && path && storage ? (
+          <AuthenticatedAvatar key={cacheKey} cacheKey={cacheKey} path={path} read={storage.read}
+            fallbackSource={preset?.image ?? pixelAvatars[role]} />
+        ) : null}
     </View>
   );
 }
 
-function AuthenticatedAvatar({ path, read }: { path: string; read: ReadAvatar }) {
-  const [uri, setUri] = useState<string>();
+function AuthenticatedAvatar({
+  cacheKey,
+  path,
+  read,
+  fallbackSource,
+}: {
+  cacheKey: string;
+  path: string;
+  read: ReadAvatar;
+  fallbackSource: ImageSourcePropType;
+}) {
+  const [uri, setUri] = useState<string | undefined>(() => resolvedAvatarCache.get(cacheKey));
+
   useLayoutEffect(() => {
-    const request = new AbortController();
-    let objectUrl: string | undefined;
-    let reader: FileReader | undefined;
+    const hit = resolvedAvatarCache.get(cacheKey);
+    if (hit) {
+      setUri(hit);
+      return;
+    }
+    let mounted = true;
     setUri(undefined);
-    void read(path, request.signal).then(blob => {
-      if (request.signal.aborted) return;
-      if (Platform.OS === "web") {
-        objectUrl = URL.createObjectURL(blob);
-        setUri(objectUrl);
-        return;
-      }
-      reader = new FileReader();
-      reader.onload = () => {
-        if (!request.signal.aborted && typeof reader?.result === "string") setUri(reader.result);
-      };
-      reader.readAsDataURL(blob);
-    }).catch(() => { /* Leave the built-in avatar visible. */ });
+    void loadCachedAvatar(cacheKey, path, read).then((resolved) => {
+      if (mounted && resolved) setUri(resolved);
+    });
     return () => {
-      request.abort();
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-      if (reader) reader.onload = null;
+      mounted = false;
     };
-  }, [path, read]);
-  return uri ? <AvatarImage uri={uri} /> : null;
+  }, [cacheKey, path, read]);
+
+  if (!uri) return null;
+  return <AvatarImage uri={uri} immediate fallbackSource={fallbackSource} />;
 }
 
-function AvatarImage({ uri }: { uri: string }) {
+function AvatarImage({
+  uri,
+  immediate = false,
+  fallbackSource,
+}: {
+  uri: string;
+  immediate?: boolean;
+  fallbackSource?: ImageSourcePropType;
+}) {
   const styles = useThemedStyles(createStyles);
-  const [ready, setReady] = useState(false);
+  const isMemoryUri = immediate || uri.startsWith("data:") || uri.startsWith("blob:");
+  const [ready, setReady] = useState(isMemoryUri);
   const [failed, setFailed] = useState(false);
-  if (failed) return null;
-  return <ExpoImage source={{ uri }} style={[styles.remoteImage, { opacity: ready ? 1 : 0 }]}
-    cachePolicy="none" contentFit="cover" transition={120} onLoad={() => setReady(true)} onError={() => setFailed(true)} />;
+
+  if (failed) {
+    return fallbackSource ? (
+      <Image source={fallbackSource} style={styles.image} resizeMode="cover" fadeDuration={0} />
+    ) : null;
+  }
+
+  return (
+    <ExpoImage
+      source={{ uri }}
+      style={[styles.remoteImage, { opacity: ready ? 1 : 0 }]}
+      cachePolicy="memory-disk"
+      contentFit="cover"
+      transition={isMemoryUri ? 0 : 120}
+      onLoad={() => setReady(true)}
+      onError={() => setFailed(true)}
+    />
+  );
 }
 
 const createStyles = (ui: UiPalette) => StyleSheet.create({
@@ -122,7 +198,5 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     right: 0,
     bottom: 0,
     left: 0,
-    width: "100%",
-    height: "100%",
   },
 });

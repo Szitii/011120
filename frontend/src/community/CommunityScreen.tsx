@@ -45,6 +45,7 @@ import { UnifiedProfileView } from "../components/UnifiedProfileView";
 import { ReportForm } from "./ReportForm.tsx";
 import { HumanProfileEditor } from "./HumanProfileEditor.tsx";
 import { BottomSheet } from "../components/BottomSheet.tsx";
+import { ProgressiveBlurEdge } from "../components/ProgressiveBlurEdge";
 import { LiquidSegmentedControl } from "../components/LiquidSegmentedControl";
 import { AmbientBackdrop } from "../components/AmbientBackdrop";
 import { WellTextInput } from "../components/NeumorphicWell";
@@ -186,6 +187,19 @@ export function CommunityScreen({
   const commentCursors = useRef(new Set<string>());
   const positionedComment = useRef<string | undefined>(undefined);
   const feedY = useRef(initialScrollY);
+  const currentFeedOffset = useRef(initialScrollY);
+  const lastFeedSave = useRef(0);
+  const [feedTitleHeight, setFeedTitleHeight] = useState(0);
+  const [modesHeight, setModesHeight] = useState(0);
+  const [modesPinned, setModesPinned] = useState(false);
+  const modesPinnedRef = useRef(false);
+
+  function updateModesPinned(offset: number, titleHeight: number) {
+    const pinned = titleHeight > 0 && offset >= titleHeight - 1;
+    if (pinned === modesPinnedRef.current) return;
+    modesPinnedRef.current = pinned;
+    setModesPinned(pinned);
+  }
   const restoreFeed = useRef(true);
   const feedPages = useRef(0);
   const wasHidden = useRef(false);
@@ -597,7 +611,10 @@ export function CommunityScreen({
   }
 
   const feedHeader = isFeed ? (
-    <View style={localStyles.feedHeader}>
+    <View style={localStyles.feedHeader} onLayout={({ nativeEvent }) => {
+      setFeedTitleHeight(nativeEvent.layout.height);
+      updateModesPinned(currentFeedOffset.current, nativeEvent.layout.height);
+    }}>
       <View style={localStyles.feedHeaderRow}>
         <Text accessibilityRole="header" style={localStyles.feedTitle}>社区</Text>
         <View style={localStyles.headerActions}>
@@ -633,20 +650,25 @@ export function CommunityScreen({
     </View>
   ) : undefined;
   const modeTabs = isFeed ? (
-    <View style={localStyles.stickyModes}>
-      <LiquidSegmentedControl items={FEED_MODES} selected={mode} style={localStyles.modeTabs} disabled={busy}
-        onSelect={key => {
-          if (mode === key) return;
-          scroll.current?.scrollToOffset({ offset: 0, animated: false });
-          setMode(key);
-        }} />
-      {onOpenSkillHall && (
-        <PressableScale haptic="selection" accessibilityRole="button" accessibilityLabel="技能广场"
-          onPress={onOpenSkillHall} style={localStyles.skillInlineBtn} contentStyle={localStyles.skillInlineInner}>
-          <Text numberOfLines={1} style={localStyles.skillTitle}>技能广场</Text>
-          <Ionicons name="chevron-forward" size={14} color={ui.secondaryIcon} />
-        </PressableScale>
-      )}
+    <View style={localStyles.stickyModes} onLayout={({ nativeEvent }) => setModesHeight(nativeEvent.layout.height)}>
+      {modesPinned && modesHeight > 0 && <ProgressiveBlurEdge edge="top"
+        opaqueTop={modesHeight - FEED_CARD_GUTTER} height={modesHeight + CHROME.gridGap}
+        style={localStyles.modesFade} />}
+      <View style={localStyles.modesControls}>
+        <LiquidSegmentedControl items={FEED_MODES} selected={mode} style={localStyles.modeTabs} disabled={busy}
+          onSelect={key => {
+            if (mode === key) return;
+            scroll.current?.scrollToOffset({ offset: 0, animated: false });
+            setMode(key);
+          }} />
+        {onOpenSkillHall && (
+          <PressableScale haptic="selection" accessibilityRole="button" accessibilityLabel="技能广场"
+            onPress={onOpenSkillHall} style={localStyles.skillInlineBtn} contentStyle={localStyles.skillInlineInner}>
+            <Text numberOfLines={1} style={localStyles.skillTitle}>技能广场</Text>
+            <Ionicons name="chevron-forward" size={14} color={ui.secondaryIcon} />
+          </PressableScale>
+        )}
+      </View>
     </View>
   ) : undefined;
   const detailPost = data?.type === "detail" ? data.value.post : undefined;
@@ -744,12 +766,22 @@ export function CommunityScreen({
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}
         contentContainerStyle={[s.content, s.feedContent, isFeed && localStyles.feedContent]}
         onScroll={(e) => {
-          if (page.type === "feed" && visible && !wasHidden.current && !restoreFeed.current) {
-            feedY.current = e.nativeEvent.contentOffset.y;
-            onScroll(feedY.current);
+          if (page.type === "feed" && visible) {
+            const offset = e.nativeEvent.contentOffset.y;
+            currentFeedOffset.current = offset;
+            updateModesPinned(offset, feedTitleHeight);
+            if (wasHidden.current || restoreFeed.current) return;
+            feedY.current = offset;
+            const now = Date.now();
+            if (now - lastFeedSave.current >= 120) {
+              lastFeedSave.current = now;
+              onScroll(offset);
+            }
           }
         }}
-        scrollEventThrottle={120}
+        onScrollEndDrag={isFeed ? () => onScroll(feedY.current) : undefined}
+        onMomentumScrollEnd={isFeed ? () => onScroll(feedY.current) : undefined}
+        scrollEventThrottle={16}
         onContentSizeChange={() => {
           if (page.type === "feed" && visible && restoreFeed.current && data) {
             restoreFeed.current = false;
@@ -1138,8 +1170,10 @@ const createLocalStyles = (ui: UiPalette) => StyleSheet.create({
   skillTitle: { color: ui.accentInk, fontSize: 13, fontWeight: "700", flexShrink: 0 },
   searchButtonInner: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
   composePillInner: { flexDirection: "row", alignItems: "center", gap: 6 },
-  stickyModes: { flexDirection: "row", flexWrap: "nowrap", alignItems: "center", gap: SPACING.concentricPadding,
-    paddingTop: 4, paddingBottom: FEED_CARD_GUTTER, backgroundColor: "transparent" },
+  stickyModes: { backgroundColor: "transparent" },
+  modesFade: { zIndex: 0 },
+  modesControls: { zIndex: 1, flexDirection: "row", flexWrap: "nowrap", alignItems: "center",
+    gap: SPACING.concentricPadding, paddingTop: 4, paddingBottom: FEED_CARD_GUTTER },
   modeTabs: { flex: 1, minWidth: 0 },
   skillInlineBtn: { minHeight: 44, flexShrink: 0, justifyContent: "center" },
   skillInlineInner: { flexDirection: "row", flexWrap: "nowrap", flexShrink: 0, alignItems: "center",

@@ -27,6 +27,7 @@ const DIARY = ROOM_SLOTS.find(slot => slot.interactive === "diary")!;
 const STATIC_IMAGES = [ROOM_BASE_IMAGE, ...ROOM_SLOTS.map(slot => slot.source), SOFA_FRONT, BED_QUILT_OVERLAY];
 const REQUIRED_IMAGES = new Set([...STATIC_IMAGES, ...Object.values(BOY_SPRITES), ...Object.values(GIRL_SPRITES), ...Object.values(DUO_SPRITES).flat(), ...DUO_COMPANION_PAT_SPRITES]).size;
 type Size = { width: number; height: number };
+export type RoomBookFrame = { x: number; y: number; width: number; height: number };
 type TextureResult = (source: RoomImage, loaded: boolean) => void;
 
 const depth = (ny: number) => Math.round(ny * 1000);
@@ -40,12 +41,12 @@ const SceneImage = memo(function SceneImage({ source, onTexture }: { source: Roo
     cachePolicy="memory" onLoad={() => onTexture(source, true)} onError={() => onTexture(source, false)} />;
 });
 
-const Furniture = memo(function Furniture({ size, onTexture }: { size: Size; onTexture: TextureResult }) {
+const Furniture = memo(function Furniture({ size, onTexture, diaryLifted }: { size: Size; onTexture: TextureResult; diaryLifted: boolean }) {
   return <>
     <View pointerEvents="none" style={StyleSheet.absoluteFill}><SceneImage source={ROOM_BASE_IMAGE} onTexture={onTexture} /></View>
     {ROOM_SLOTS.map(slot => {
       const zIndex = slot.layer === "floor_base" ? 2 : slot.layer === "wall_back" ? 6 : depth(slot.sortY);
-      return <View key={slot.id} pointerEvents="none" style={[box(size, slot.left, slot.top, slot.width, slot.height), { zIndex }]}>
+      return <View key={slot.id} pointerEvents="none" style={[box(size, slot.left, slot.top, slot.width, slot.height), { zIndex, opacity: slot === DIARY && diaryLifted ? 0 : 1 }]}>
         <SceneImage source={slot.source} onTexture={onTexture} />
       </View>;
     })}
@@ -77,13 +78,14 @@ function spriteFor(frame: ActorFrame): CharacterAction {
   return frame.wave ? "wave" : "idle";
 }
 
-export function PearlInteractiveRoom({ companionName, isActive = true, externalAction, companionSpeech, onAction, onOpenDiary, onOpenChat, onCapture, capturing = false, onRetryLoad }: {
+export function PearlInteractiveRoom({ companionName, isActive = true, externalAction, companionSpeech, onAction, onOpenDiary, diaryLifted = false, onOpenChat, onCapture, capturing = false, onRetryLoad }: {
   companionName: string;
   isActive?: boolean;
   externalAction?: { key: number; action: CompanionAction } | null;
   companionSpeech?: string | null;
   onAction?: (action: CompanionAction) => void;
-  onOpenDiary?: () => void;
+  onOpenDiary?: (frame: RoomBookFrame) => void;
+  diaryLifted?: boolean;
   onOpenChat?: () => void;
   onCapture?: (scene: ComponentRef<typeof View>) => void;
   capturing?: boolean;
@@ -181,7 +183,7 @@ export function PearlInteractiveRoom({ companionName, isActive = true, externalA
       if (width > 0 && height > 0) setSize(previous => previous.width === width && previous.height === height ? previous : { width, height });
     }}>
     <View ref={scene} collapsable={false} testID="home-room-scene" style={StyleSheet.absoluteFill}>
-      <Furniture size={size} onTexture={onTexture} />
+      <Furniture size={size} onTexture={onTexture} diaryLifted={diaryLifted} />
       {renderActor("companion")}
       {renderActor("user")}
       {ACTOR_IDS.map(id => frame.actors[id].incoming && renderActor(id, frame.actors[id].incoming, true))}
@@ -238,7 +240,13 @@ export function PearlInteractiveRoom({ companionName, isActive = true, externalA
         onPress={() => engine.addEffect("heart", { nx: PET.left + PET.width / 2, ny: PET.top })} />
       {onOpenDiary && <Pressable accessibilityRole="button" accessibilityLabel="粉色日记本"
         style={[box(size, DIARY.left - .024, DIARY.top - .02, DIARY.width + .048, DIARY.height + .04), styles.objectTarget]}
-        onPress={onOpenDiary} />}
+        disabled={diaryLifted}
+        onPress={() => {
+          const slot = box(size, DIARY.left, DIARY.top, DIARY.width, DIARY.height);
+          scene.current?.measureInWindow((x, y) => onOpenDiary({
+            x: x + slot.left, y: y + slot.top, width: slot.width, height: slot.height,
+          }));
+        }} />}
     </>}
 
     {ready && <View style={styles.tools} pointerEvents="box-none">
@@ -249,12 +257,14 @@ export function PearlInteractiveRoom({ companionName, isActive = true, externalA
       </View>
       <View style={styles.toolActions} pointerEvents="box-none">
         {onCapture && <PressableScale haptic="impactLight" accessibilityRole="button" accessibilityLabel="拍一张小家照片"
-          disabled={!awake || capturing} onPress={() => { if (scene.current) onCapture(scene.current); }}>
+          disabled={!awake || capturing} onPress={() => { if (scene.current) onCapture(scene.current); }}
+          style={styles.pillWrap} contentStyle={styles.pillWrap}>
           <LiquidGlassSurface glass tint={night ? "dark" : "light"}>
             <View style={styles.icon}><Ionicons name="camera-outline" size={19} color={labelColor} /></View>
           </LiquidGlassSurface>
         </PressableScale>}
-        <PressableScale haptic="selection" accessibilityRole="button" accessibilityLabel="切换昼夜光线" aria-pressed={night} onPress={() => setNightOverride(!night)}>
+        <PressableScale haptic="selection" accessibilityRole="button" accessibilityLabel="切换昼夜光线" aria-pressed={night}
+          onPress={() => setNightOverride(!night)} style={styles.pillWrap} contentStyle={styles.pillWrap}>
           <LiquidGlassSurface glass tint={night ? "dark" : "light"}>
             <View style={[styles.icon, styles.lightGlow, { backgroundColor: lightGlow, boxShadow: `0px 0px 10px ${lightGlow}` }]}><Ionicons name={night ? "moon" : "sunny-outline"} size={17} color={labelColor} /></View>
           </LiquidGlassSurface>
@@ -284,26 +294,27 @@ export function PearlInteractiveRoom({ companionName, isActive = true, externalA
       )}
       <View style={styles.roomControlRow} pointerEvents="box-none">
         {onOpenChat && (
-          <Pressable accessibilityRole="button" accessibilityLabel="聊天" onPress={onOpenChat}>
+          <PressableScale haptic="selection" accessibilityRole="button" accessibilityLabel="聊天"
+            onPress={onOpenChat} style={styles.pillWrap} contentStyle={styles.pillWrap}>
             <LiquidGlassSurface glass tint={night ? "dark" : "light"}>
               <View style={styles.controlPill}>
                 <Ionicons name="chatbubble-outline" size={15} color={labelColor} />
                 <Text numberOfLines={1} style={[themed.action, { color: labelColor }]}>聊天</Text>
               </View>
             </LiquidGlassSurface>
-          </Pressable>
+          </PressableScale>
         )}
         {ready && (
-          <Pressable accessibilityRole="button" accessibilityLabel={sleeping ? "起身" : "互动"}
+          <PressableScale haptic="selection" accessibilityRole="button" accessibilityLabel={sleeping ? "起身" : "互动"}
             accessibilityState={{ expanded: !sleeping && menu }}
-            onPress={sleeping ? () => engine.wake() : interact}>
+            onPress={sleeping ? () => engine.wake() : interact} style={styles.pillWrap} contentStyle={styles.pillWrap}>
             <LiquidGlassSurface glass tint={night ? "dark" : "light"}>
               <View style={styles.controlPill}>
                 <Ionicons name={sleeping ? "sunny-outline" : "heart-outline"} size={15} color={labelColor} />
                 <Text numberOfLines={1} style={[themed.action, { color: labelColor }]}>{sleeping ? "起身" : "互动"}</Text>
               </View>
             </LiquidGlassSurface>
-          </Pressable>
+          </PressableScale>
         )}
       </View>
     </View>}
@@ -339,8 +350,9 @@ const styles = StyleSheet.create({
   lightGlow: { borderRadius: RADIUS.chip },
   roomControls: { position: "absolute", right: SPACING.gridGap, bottom: SPACING.gridGap, left: SPACING.gridGap,
     zIndex: 1060, alignItems: "flex-end", gap: SPACING.concentricPadding },
-  roomControlRow: { flexDirection: "row", alignItems: "center", gap: SPACING.concentricPadding },
-  controlPill: { flexDirection: "row", alignItems: "center", minHeight: 44, paddingHorizontal: SPACING.gridGap, gap: 5 },
+  roomControlRow: { flexDirection: "row", alignItems: "center", gap: SPACING.concentricPadding, backgroundColor: "transparent" },
+  pillWrap: { borderRadius: RADIUS.chip, backgroundColor: "transparent" },
+  controlPill: { flexDirection: "row", alignItems: "center", minHeight: 44, paddingHorizontal: SPACING.gridGap, gap: 5, backgroundColor: "transparent" },
   menuGlass: { maxWidth: "100%" },
   actionRow: { flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center", paddingHorizontal: 4 },
   action: { flexDirection: "row", alignItems: "center", minHeight: 44, paddingHorizontal: 10, gap: 4 },

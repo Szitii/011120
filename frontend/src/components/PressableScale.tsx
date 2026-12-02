@@ -63,11 +63,15 @@ export function PressableScale({
       onPressIn={handlePressIn}
       onPressOut={handlePressOut}
       onPress={handlePress}
-      style={style}
+      style={[styles.base, style]}
     >
-      <Animated.View style={[contentStyle, !reducedMotion && { transform: [{ scale }] }]}>
+      <Animated.View style={[styles.base, contentStyle, !reducedMotion && { transform: [{ scale }] }]}>
         {children}
       </Animated.View>
     </Pressable>
   );
 }
+
+const styles = {
+  base: { backgroundColor: "transparent" as const },
+};

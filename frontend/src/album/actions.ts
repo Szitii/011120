@@ -323,7 +323,7 @@ export function formatAlbumDate(iso: string): string {
 
 export function formatQuoteShareText(quote: Pick<QuoteInput, "speaker" | "text" | "sentAt">): string {
   const text = quote.text.trim();
-  const speaker = quote.speaker.trim() || "聊天金句";
+  const speaker = quote.speaker.trim() || "珍藏瞬间";
   const date = formatAlbumDate(quote.sentAt);
   const meta = date ? `—— ${speaker} · ${date}` : `—— ${speaker}`;
   return text ? `「${text}」\n${meta}` : meta;

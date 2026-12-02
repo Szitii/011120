@@ -3,8 +3,11 @@ import { ActivityIndicator, FlatList, Platform, Share, StyleSheet, Text, View } 
 import { setStringAsync } from "expo-clipboard";
 import { Image } from "expo-image";
 import * as ImagePicker from "expo-image-picker";
-import { CommunityButton, SecondaryHeading, useCommunityStyles } from "../community/components";
+import Ionicons from "@expo/vector-icons/Ionicons";
+import { CommunityButton, useCommunityStyles } from "../community/components";
+import { GlassPopover, type GlassPopoverItem } from "../components/GlassPopover";
 import { PressableScale } from "../components/PressableScale";
+import { SubPageHeader } from "../components/SubPageHeader";
 import { CHROME, RADIUS, SPACING } from "../theme/layoutTokens";
 import { MediaLightbox } from "../components/MediaLightbox";
 import { useSkin } from "../theme/SkinProvider";
@@ -38,12 +41,14 @@ function albumRows(items: AlbumEntry[]): AlbumEntry[][] {
   return rows;
 }
 
-export function AlbumScreen({ scope }: { scope: HomeScope }) {
+export function AlbumScreen({ scope, onBack }: { scope: HomeScope; onBack?: () => void }) {
   const s = useCommunityStyles();
+  const { ui, typography } = useSkin();
   const [items, setItems] = useState<AlbumEntry[]>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [confirmId, setConfirmId] = useState<string>();
+  const [menuEntryId, setMenuEntryId] = useState<string>();
   const [quoteActionKey, setQuoteActionKey] = useState<string>();
   const [quoteFeedback, setQuoteFeedback] = useState<InlineFeedback>();
   const pending = useRef(false);
@@ -151,17 +156,20 @@ export function AlbumScreen({ scope }: { scope: HomeScope }) {
   return (
     <FlatList
       style={s.page}
-      contentContainerStyle={s.content}
+      contentContainerStyle={styles.listContent}
       data={rows}
       keyExtractor={row => row[0]!.id}
       ListHeaderComponent={<View style={styles.header}>
-        <View style={styles.headerRow}>
-          <SecondaryHeading title="相册" />
-          <CommunityButton primary label="添加照片" disabled={busy}
-            onPress={() => void change(importPhoto, "照片没保存成功，请再试一次。")} />
-        </View>
-        <Text style={s.meta}>照片和聊天金句都保存在当前设备。</Text>
-        {error !== "" && <View accessibilityRole="alert">
+        <SubPageHeader
+          title="相册"
+          onBack={onBack}
+          right={
+            <CommunityButton primary label="添加照片" disabled={busy}
+              onPress={() => void change(importPhoto, "照片没保存成功，请再试一次。")} />
+          }
+        />
+        <Text style={[s.meta, styles.headerSub]}>照片与珍藏瞬间都保存在当前设备。</Text>
+        {error !== "" && <View accessibilityRole="alert" style={styles.headerSub}>
           <Text style={s.body}>{error}</Text>
           <CommunityButton label="重新加载" onPress={() => { setError(""); void refresh(); }} />
         </View>}
@@ -173,45 +181,108 @@ export function AlbumScreen({ scope }: { scope: HomeScope }) {
         </View>
         : !error ? <ActivityIndicator accessibilityLabel="正在读取相册" /> : undefined}
       renderItem={({ item: row }) => <View style={styles.gridRow}>
-        {row.map(item => <View key={item.id} style={[s.card, styles.albumCard]}>
-            <Text style={s.author}>{item.kind === "room_snapshot" ? "小家拍立得" : item.kind === "local_photo" ? "照片" : "聊天金句"}</Text>
-            {item.kind === "chat_quote" ? <Text selectable style={s.body}>{item.quote.text}</Text>
-              : <AlbumPhoto entryId={item.id} createdAt={item.createdAt} kind={item.kind} path={item.localPath} />}
-            <Text style={s.meta}>
-              {item.kind === "chat_quote" ? `${item.quote.speaker} · ` : ""}
-              {formatAlbumDate(item.kind === "chat_quote" ? item.quote.sentAt : item.createdAt)}
-            </Text>
-            {confirmId === item.id ? <View style={s.row}>
-              <CommunityButton label="确认删除" disabled={busy || quoteBusy}
-                onPress={() => void change(() => deleteAlbumEntry(scope, item.id), "这条留念没能删除。")} />
-              <CommunityButton label="取消" disabled={busy || quoteBusy} onPress={() => setConfirmId(undefined)} />
-            </View> : <View style={s.row}>
-              {item.kind === "chat_quote" && <>
-                <CommunityButton
-                  label={quoteActionKey === `${item.id}:copy` ? "复制中…" : "复制"}
-                  disabled={busy || quoteBusy}
-                  onPress={() => void copyQuote(item.id, item.quote)}
-                />
-                {canShareQuote && (
-                  <CommunityButton
-                    label={quoteActionKey === `${item.id}:share` ? "分享中…" : "分享"}
-                    disabled={busy || quoteBusy}
-                    onPress={() => void shareQuote(item.id, item.quote)}
+        {row.map(item => {
+          const cardTitle = item.kind === "room_snapshot" ? "小家拍立得" : item.kind === "local_photo" ? "照片" : "珍藏瞬间";
+          const dateLabel = formatAlbumDate(item.kind === "chat_quote" ? item.quote.sentAt : item.createdAt);
+          const popoverItems: GlassPopoverItem[] = [];
+          if (item.kind === "chat_quote") {
+            popoverItems.push({
+              key: "copy",
+              label: quoteActionKey === `${item.id}:copy` ? "复制中…" : "复制金句",
+              icon: "copy-outline",
+              disabled: busy || quoteBusy,
+              onPress: () => void copyQuote(item.id, item.quote),
+            });
+            if (canShareQuote) {
+              popoverItems.push({
+                key: "share",
+                label: quoteActionKey === `${item.id}:share` ? "分享中…" : "分享",
+                icon: "share-outline",
+                disabled: busy || quoteBusy,
+                onPress: () => void shareQuote(item.id, item.quote),
+              });
+            }
+          }
+          popoverItems.push({
+            key: "delete",
+            label: "删除",
+            icon: "trash-outline",
+            destructive: true,
+            disabled: busy || quoteBusy,
+            onPress: () => setConfirmId(item.id),
+          });
+
+          return (
+            <View key={item.id} style={[s.card, styles.albumCard]}>
+              {item.kind === "chat_quote" ? (
+                <View style={styles.quoteWrap}>
+                  <View style={styles.polaroidMetaRow}>
+                    <Text style={s.author}>{cardTitle}</Text>
+                    <PressableScale
+                      haptic="selection"
+                      accessibilityRole="button"
+                      accessibilityLabel="更多操作"
+                      onPress={() => setMenuEntryId(item.id)}
+                      style={styles.moreBtn}
+                      contentStyle={styles.moreBtnInner}
+                    >
+                      <Ionicons name="ellipsis-horizontal" size={16} color={ui.muted} />
+                    </PressableScale>
+                  </View>
+                  <Text selectable style={s.body}>{item.quote.text}</Text>
+                  <Text style={s.meta}>{`${item.quote.speaker} · ${dateLabel}`}</Text>
+                </View>
+              ) : (
+                <>
+                  <AlbumPhoto
+                    entryId={item.id}
+                    createdAt={item.createdAt}
+                    kind={item.kind}
+                    path={item.localPath}
+                    onDeleteRequest={() => setConfirmId(item.id)}
                   />
-                )}
-              </>}
-              <CommunityButton label="删除" disabled={busy || quoteBusy} onPress={() => setConfirmId(item.id)} />
-            </View>}
-            {item.kind === "chat_quote" && quoteFeedback?.id === item.id && (
-              <Text
-                accessibilityLiveRegion="polite"
-                accessibilityRole={quoteFeedback.isError ? "alert" : undefined}
-                style={s.meta}
-              >
-                {quoteFeedback.message}
-              </Text>
-            )}
-        </View>)}
+                  <View style={styles.polaroidFooter}>
+                    <View style={styles.polaroidCopy}>
+                      <Text style={s.author} numberOfLines={1}>{cardTitle}</Text>
+                      <Text style={s.meta} numberOfLines={1}>{dateLabel}</Text>
+                    </View>
+                    <PressableScale
+                      haptic="selection"
+                      accessibilityRole="button"
+                      accessibilityLabel="更多操作"
+                      onPress={() => setMenuEntryId(item.id)}
+                      style={styles.moreBtn}
+                      contentStyle={styles.moreBtnInner}
+                    >
+                      <Ionicons name="ellipsis-horizontal" size={16} color={ui.muted} />
+                    </PressableScale>
+                  </View>
+                </>
+              )}
+              <GlassPopover
+                visible={menuEntryId === item.id}
+                onClose={() => setMenuEntryId(undefined)}
+                items={popoverItems}
+              />
+              {confirmId === item.id && (
+                <View style={s.row}>
+                  <CommunityButton label="确认删除" disabled={busy || quoteBusy}
+                    onPress={() => void change(() => deleteAlbumEntry(scope, item.id), "这条留念没能删除。")} />
+                  <CommunityButton label="取消" disabled={busy || quoteBusy} onPress={() => setConfirmId(undefined)} />
+                </View>
+              )}
+              {item.kind === "chat_quote" && quoteFeedback?.id === item.id && (
+                <Text
+                  accessibilityLiveRegion="polite"
+                  accessibilityRole={quoteFeedback.isError ? "alert" : undefined}
+                  style={s.meta}
+                >
+                  {quoteFeedback.message}
+                </Text>
+              )}
+            </View>
+          );
+        })}
         {row.length === 1 && row[0]?.kind !== "chat_quote" && <View style={styles.emptyColumn} />}
       </View>}
     />
@@ -223,11 +294,13 @@ function AlbumPhoto({
   createdAt,
   kind,
   path,
+  onDeleteRequest,
 }: {
   entryId: string;
   createdAt: string;
   kind: AlbumPhotoKind;
   path: string;
+  onDeleteRequest?: () => void;
 }) {
   const s = useCommunityStyles();
   const { ui } = useSkin();
@@ -362,6 +435,16 @@ function AlbumPhoto({
               />
             </>
           )}
+          {onDeleteRequest && (
+            <CommunityButton
+              label="删除"
+              disabled={photoBusy}
+              onPress={() => {
+                close();
+                onDeleteRequest();
+              }}
+            />
+          )}
         </View>
       }
       notice={exportFeedback ? (
@@ -400,10 +483,17 @@ function AlbumPhoto({
 }
 
 const styles = StyleSheet.create({
-  header: { gap: CHROME.gridGap, marginBottom: CHROME.gridGap },
-  headerRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: CHROME.gridGap },
-  gridRow: { flexDirection: "row", gap: CHROME.gridGap, alignItems: "stretch" },
-  albumCard: { flex: 1, minWidth: 0, padding: SPACING.concentricPadding, borderRadius: RADIUS.cardOuter },
+  listContent: { paddingBottom: 48, gap: CHROME.gridGap },
+  header: { gap: 4, marginBottom: 4 },
+  headerSub: { paddingHorizontal: CHROME.screenInset },
+  gridRow: { flexDirection: "row", gap: CHROME.gridGap, paddingHorizontal: CHROME.screenInset, alignItems: "stretch" },
+  albumCard: { flex: 1, minWidth: 0, padding: SPACING.concentricPadding, borderRadius: RADIUS.cardOuter, gap: 8 },
+  polaroidFooter: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6, paddingHorizontal: 4, paddingBottom: 2 },
+  polaroidMetaRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6 },
+  polaroidCopy: { flex: 1, minWidth: 0, gap: 2 },
+  quoteWrap: { padding: 4, gap: 6 },
+  moreBtn: { width: 32, height: 32, borderRadius: RADIUS.chip, backgroundColor: "transparent" },
+  moreBtnInner: { width: 32, height: 32, alignItems: "center", justifyContent: "center" },
   emptyColumn: { flex: 1, minWidth: 0 },
   photo: { width: "100%", aspectRatio: 1, borderRadius: RADIUS.cardInner },
   empty: { alignItems: "center", paddingVertical: 24 },

@@ -37,7 +37,14 @@ export function AnniversaryPill({ scope, client, active, renderTrigger }: {
   scope: HomeScope;
   client?: ChatClient;
   active: boolean;
-  renderTrigger?: (input: { onPress: () => void; disabled: boolean; accessibilityLabel: string }) => ReactNode;
+  renderTrigger?: (input: {
+    onPress: () => void;
+    disabled: boolean;
+    accessibilityLabel: string;
+    days?: number;
+    startDate?: string;
+    ready: boolean;
+  }) => ReactNode;
 }) {
   const { skin, ui } = useSkin();
   const st = useThemedStyles(createStyles);
@@ -186,7 +193,14 @@ export function AnniversaryPill({ scope, client, active, renderTrigger }: {
 
   return (
     <>
-      {renderTrigger ? renderTrigger({ onPress: openSheet, disabled: !ready, accessibilityLabel: label }) : (
+      {renderTrigger ? renderTrigger({
+        onPress: openSheet,
+        disabled: !ready,
+        accessibilityLabel: label,
+        days,
+        startDate: anniversary?.startDate,
+        ready,
+      }) : (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={label}

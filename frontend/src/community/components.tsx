@@ -447,9 +447,9 @@ export function ContentCard({
 export function SecondaryHeading({ title }: { title: string }) {
   const communityStyles = useCommunityStyles();
   return (
-    <LiquidGlassSurface glass borderRadius={18} style={communityStyles.heading}>
+    <View style={communityStyles.heading}>
       <Text accessibilityRole="header" style={communityStyles.title}>{title}</Text>
-    </LiquidGlassSurface>
+    </View>
   );
 }
 
@@ -460,8 +460,8 @@ export const createCommunityStyles = (ui: UiPalette) => StyleSheet.create({
   communityPage: { flex: 1 },
   content: { paddingHorizontal: CHROME.screenInset, paddingTop: 8, paddingBottom: 48, gap: 12 },
   feedContent: { paddingBottom: CHROME.scrollBottomClearance },
-  heading: { paddingHorizontal: 16, paddingVertical: 12 },
-  title: { fontSize: 22, fontWeight: "700", color: ui.ink, letterSpacing: -0.3 },
+  heading: { paddingVertical: 4, backgroundColor: "transparent" },
+  title: { fontSize: 24, fontWeight: "700", color: ui.ink, letterSpacing: -0.3 },
   row: { flexDirection: "row", flexWrap: "wrap", gap: 8, alignItems: "center" },
   button: {
     paddingHorizontal: 14,

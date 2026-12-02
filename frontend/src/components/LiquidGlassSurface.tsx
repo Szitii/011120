@@ -17,12 +17,12 @@ export function GlassRim({ stops, borderRadius = RADIUS.chip }: {
     : undefined, [size, borderRadius, stops]);
 
   return (
-    <View pointerEvents="none" style={StyleSheet.absoluteFill} onLayout={({ nativeEvent: { layout } }) => {
+    <View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderRadius, overflow: "hidden", backgroundColor: "transparent" }]} onLayout={({ nativeEvent: { layout } }) => {
       const width = PixelRatio.roundToNearestPixel(layout.width);
       const height = PixelRatio.roundToNearestPixel(layout.height);
       setSize(current => current.width === width && current.height === height ? current : { width, height });
     }}>
-      {source && <Image source={source} cachePolicy="memory" contentFit="fill" style={StyleSheet.absoluteFill} />}
+      {source && <Image source={source} cachePolicy="memory" contentFit="fill" style={[StyleSheet.absoluteFill, { borderRadius }]} />}
     </View>
   );
 }
@@ -64,7 +64,7 @@ export function LiquidGlassSurface({
     <View pointerEvents={children ? "auto" : "none"} style={[
       { borderRadius },
       glass
-        ? { boxShadow: `${VARIANT_SHADOW[variant]} ${GLASS_MATERIAL.floatingShadow[finish]}` }
+        ? { backgroundColor: "transparent", boxShadow: `${VARIANT_SHADOW[variant]} ${GLASS_MATERIAL.floatingShadow[finish]}` }
         : [SOFT_SURFACE_SHADOW, { backgroundColor: ui.white, shadowColor: ui.shadow }],
       style,
     ]}>
@@ -74,10 +74,11 @@ export function LiquidGlassSurface({
             <BlurView
               intensity={intensity}
               tint={isDark ? "systemUltraThinMaterialDark" : "systemUltraThinMaterialLight"}
-              style={StyleSheet.absoluteFill}
+              style={[StyleSheet.absoluteFill, { borderRadius, overflow: "hidden" }]}
             />
           )}
           <View style={[StyleSheet.absoluteFill, {
+            borderRadius,
             backgroundColor: panel ? GLASS_MATERIAL.floatingPanelTint[finish] : material.tintColor,
           }]} />
         </View>
@@ -89,6 +90,6 @@ export function LiquidGlassSurface({
 }
 
 const styles = StyleSheet.create({
-  glassCore: { overflow: "hidden" },
-  contentLayer: { zIndex: 2 },
+  glassCore: { overflow: "hidden", backgroundColor: "transparent" },
+  contentLayer: { zIndex: 2, backgroundColor: "transparent" },
 });

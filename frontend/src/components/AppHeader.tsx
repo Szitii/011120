@@ -112,6 +112,8 @@ const createStyles = () => StyleSheet.create({
     minWidth: 0,
     flexShrink: 1,
     marginRight: 12,
+    borderRadius: RADIUS.chip,
+    backgroundColor: "transparent",
   },
   identityTrigger: {
     minWidth: 0,
@@ -120,6 +122,8 @@ const createStyles = () => StyleSheet.create({
     alignItems: "center",
     gap: 7,
     paddingHorizontal: 10,
+    borderRadius: RADIUS.chip,
+    backgroundColor: "transparent",
   },
   brand: {
     flexShrink: 1,
@@ -141,11 +145,14 @@ const createStyles = () => StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: RADIUS.chip,
+    backgroundColor: "transparent",
   },
   headerIconInner: {
     width: 44,
     height: 44,
     alignItems: "center",
     justifyContent: "center",
+    borderRadius: RADIUS.chip,
+    backgroundColor: "transparent",
   },
 });
