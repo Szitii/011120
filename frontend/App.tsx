@@ -15,7 +15,8 @@ import { ConnectionForm } from "./src/onboarding/ConnectionForm";
 import { clearLocalAgentDraft } from "./src/onboarding/localAgentDraft";
 import { BringCompanionScreen } from "./src/onboarding/BringCompanionScreen";
 import { useThemedStyles } from "./src/theme/SkinProvider";
-import type { UiPalette } from "./src/theme/skinTokens";
+import { BUILTIN_SKINS, type UiPalette } from "./src/theme/skinTokens";
+import { RaindropGlass } from "./src/components/RaindropGlass";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   AccessibilityInfo,
@@ -32,6 +33,7 @@ import {
   StyleSheet,
   Text,
   View,
+  useColorScheme,
 } from "react-native";
 import { StatusBar } from "expo-status-bar";
 import { createClientBootstrap, type ClientBootstrap } from "./src/adapters";
@@ -144,12 +146,36 @@ function identityLabel(identity?: ActiveIdentityContext, ownerNickname?: string)
 export default function App() {
   return (
     <SkinProvider>
-      <AppShell />
+      <StartupShell />
     </SkinProvider>
   );
 }
 
-function AppShell() {
+function StartupShell() {
+  const { skinHydrated, skin } = useSkin();
+  const systemDark = useColorScheme() === "dark";
+  const [ready, setReady] = useState(false);
+  const [splashVisible, setSplashVisible] = useState(true);
+  const onStartupReady = useCallback(() => setReady(true), []);
+  const closeSplash = useCallback(() => setSplashVisible(false), []);
+  const pendingColor = BUILTIN_SKINS[systemDark ? "titanium" : "default"].background[0];
+
+  return <View style={[startupStyles.root, !skinHydrated && { backgroundColor: pendingColor }]}>
+    <View style={[startupStyles.root, !skinHydrated && startupStyles.hidden]}
+      pointerEvents={splashVisible ? "none" : "auto"}
+      accessibilityElementsHidden={splashVisible}
+      importantForAccessibility={splashVisible ? "no-hide-descendants" : "auto"}
+      aria-hidden={splashVisible}>
+      <AppShell onStartupReady={onStartupReady} />
+    </View>
+    {splashVisible && <StatusBar style={(skinHydrated ? skin.isDark : systemDark) ? "light" : "dark"} />}
+    {skinHydrated && splashVisible && <RaindropGlass ready={ready} onDismiss={closeSplash} />}
+  </View>;
+}
+
+const startupStyles = StyleSheet.create({ root: { flex: 1 }, hidden: { opacity: 0 } });
+
+function AppShell({ onStartupReady }: { onStartupReady: () => void }) {
   const bootstrap = useMemo(() => {
     try {
       return { value: createClientBootstrap() } as const;
@@ -160,25 +186,28 @@ function AppShell() {
     }
   }, []);
 
+  useEffect(() => { if ("error" in bootstrap) onStartupReady(); }, [bootstrap, onStartupReady]);
+
   if ("error" in bootstrap) {
     return <Centered title="Client configuration required" body={bootstrap.error} />;
   }
   const config = bootstrap.value;
-  if (config.dataMode !== "real") return <WorldApp client={config} isMockMode={config.dataMode === "mock"} />;
+  if (config.dataMode !== "real") return <WorldApp client={config} onStartupReady={onStartupReady} isMockMode={config.dataMode === "mock"} />;
 
-  return <AccountGate config={config}>
+  return <AccountGate config={config} onStartupReady={onStartupReady}>
     {(account, onSignOut) => <SignedInWorld key={account.generation}
       baseUrl={config.baseUrl} supabaseUrl={config.supabaseUrl} publishableKey={config.publishableKey}
-      account={account} onSignOut={onSignOut} />}
+      account={account} onSignOut={onSignOut} onStartupReady={onStartupReady} />}
   </AccountGate>;
 }
 
-function SignedInWorld({ baseUrl, supabaseUrl, publishableKey, account, onSignOut }: {
+function SignedInWorld({ baseUrl, supabaseUrl, publishableKey, account, onSignOut, onStartupReady }: {
   baseUrl: string;
   supabaseUrl: string;
   publishableKey: string;
   account: AccountBinding;
   onSignOut: () => void;
+  onStartupReady: () => void;
 }) {
   const [covenant, setCovenant] = useState<"write" | "read">();
   const client = useMemo(
@@ -189,6 +218,7 @@ function SignedInWorld({ baseUrl, supabaseUrl, publishableKey, account, onSignOu
   return <>
     <WorldApp
       client={client}
+      onStartupReady={onStartupReady}
       onOpenCovenant={() => setCovenant("read")}
       isMockMode={false}
       account={{ email: account.email, signOut: onSignOut, updatePassword: account.updatePassword, closeAccount: account.closeAccount }}
@@ -198,7 +228,8 @@ function SignedInWorld({ baseUrl, supabaseUrl, publishableKey, account, onSignOu
   </>;
 }
 
-function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
+function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady }: {
+  onStartupReady: () => void;
   onOpenCovenant?: () => void;
   client: ClientBootstrap;
   isMockMode: boolean;
@@ -247,6 +278,9 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
     type: "root" as const,
     tab: "world" as const,
   };
+  useEffect(() => {
+    if (identity.kind === "success" || identity.kind === "error") onStartupReady();
+  }, [identity.kind, onStartupReady]);
   const identityValue = identity.kind === "success" ? identity.value : undefined;
   const identityId = identityValue?.activeSubject.id ?? "anonymous";
   const subject = identityValue?.activeSubject;

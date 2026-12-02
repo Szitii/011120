@@ -18,6 +18,7 @@ interface SkinContextValue {
   fontScaleFactor: number;
   typography: typeof TYPOGRAPHY & Omit<typeof EDITORIAL_TYPOGRAPHY, "diaryDate" | "magazineTitle"> & { diaryDate: TextStyle; magazineTitle: TextStyle };
   skin: SkinTheme;
+  skinHydrated: boolean;
   ui: UiPalette;
   availableSkins: readonly SkinTheme[];
   skinPreference: SkinPreference;
@@ -32,6 +33,7 @@ const SkinContext = createContext<SkinContextValue | null>(null);
 const availableSkins = Object.values(BUILTIN_SKINS);
 
 export function SkinProvider({ children }: { children: React.ReactNode }) {
+  const [skinHydrated, setSkinHydrated] = useState(false);
   const [skinPreference, setSkinPreference] = useState<SkinPreference>("default");
   const [dynamicState, setDynamicState] = useState<{ hue: number; tone: number; enabled: boolean }>({
     ...SKIN_PRESET_ANCHORS.default,
@@ -45,25 +47,29 @@ export function SkinProvider({ children }: { children: React.ReactNode }) {
   const writes = useRef(Promise.resolve());
   useEffect(() => {
     let current = true;
-    void AsyncStorage.getItem(skinStorage).then(value => {
-      if (current && !selected.current && value && (value === "system" || Object.hasOwn(BUILTIN_SKINS, value))) {
-        const pref = value as SkinPreference;
-        setSkinPreference(pref);
-        const anchor = SKIN_PRESET_ANCHORS[pref === "system" ? (colorScheme === "dark" ? "titanium" : "default") : pref];
-        setDynamicState(prev => prev.enabled ? prev : { ...anchor, enabled: false });
-      }
-    }).catch(() => undefined);
-    void AsyncStorage.getItem(dynamicSkinStorage).then(raw => {
-      if (!current || selected.current || !raw) return;
-      try {
-        const parsed = JSON.parse(raw) as { hue?: number; tone?: number; enabled?: boolean };
-        if (typeof parsed.hue === "number" && typeof parsed.tone === "number" && parsed.enabled === true) {
-          setDynamicState({ hue: parsed.hue, tone: parsed.tone, enabled: true });
+    void Promise.allSettled([AsyncStorage.getItem(skinStorage), AsyncStorage.getItem(dynamicSkinStorage)]).then(([stored, custom]) => {
+      if (!current) return;
+      if (!selected.current) {
+        const value = stored?.status === "fulfilled" ? stored.value : null;
+        const pref = value && (value === "system" || Object.hasOwn(BUILTIN_SKINS, value)) ? value as SkinPreference : "default";
+        const resolved = pref === "system" ? (colorScheme === "dark" ? "titanium" : "default") : pref;
+        let next = { ...SKIN_PRESET_ANCHORS[resolved], enabled: false };
+        if (custom?.status === "fulfilled" && custom.value) {
+          try {
+            const parsed = JSON.parse(custom.value) as { hue?: number; tone?: number; enabled?: boolean } | null;
+            if (parsed?.enabled === true && typeof parsed.hue === "number" && Number.isFinite(parsed.hue)
+              && typeof parsed.tone === "number" && Number.isFinite(parsed.tone)) {
+              next = { hue: parsed.hue, tone: parsed.tone, enabled: true };
+            }
+          } catch {
+            // Retain the selected preset if the stored custom appearance cannot be read.
+          }
         }
-      } catch {
-        // ignore invalid stored dynamic skin
+        setSkinPreference(pref);
+        setDynamicState(next);
       }
-    }).catch(() => undefined);
+      setSkinHydrated(true);
+    });
     void AsyncStorage.getItem(textSizeStorage).then(value => {
       if (current && !textSelected.current && value && Object.hasOwn(TEXT_SIZES, value)) setTextSizeValue(value as TextSize);
     }).catch(() => undefined);
@@ -112,7 +118,7 @@ export function SkinProvider({ children }: { children: React.ReactNode }) {
     [dynamicState, skinId],
   );
   const value = useMemo<SkinContextValue>(() => ({
-    skin: activeSkin,
+    skin: activeSkin, skinHydrated,
     ui: themePalette(activeSkin),
     availableSkins, textSize, setTextSize,
     fontScaleFactor, typography,
@@ -121,7 +127,7 @@ export function SkinProvider({ children }: { children: React.ReactNode }) {
     skinTone: dynamicState.tone,
     isDynamicSkin: dynamicState.enabled,
     setDynamicSkin,
-  }), [activeSkin, textSize, setTextSize, fontScaleFactor, typography, skinPreference, setSkinById, dynamicState.hue, dynamicState.tone, dynamicState.enabled, setDynamicSkin]);
+  }), [activeSkin, skinHydrated, textSize, setTextSize, fontScaleFactor, typography, skinPreference, setSkinById, dynamicState.hue, dynamicState.tone, dynamicState.enabled, setDynamicSkin]);
 
   return <SkinContext.Provider value={value}>{children}</SkinContext.Provider>;
 }
