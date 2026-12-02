@@ -6,6 +6,7 @@ import { GLASS_MATERIAL } from "../theme/skinTokens";
 import { useSkin } from "../theme/SkinProvider";
 import { GlassRim } from "./LiquidGlassSurface";
 import { PressableScale } from "./PressableScale";
+import { SpecularSweep } from "./SpecularSweep";
 
 type Segment<Key extends string> = {
   key: Key;
@@ -52,6 +53,7 @@ export function LiquidSegmentedControl<Key extends string>({
           transform: [{ translateX }, { scaleX }, { scaleY }],
         }]}>
           <GlassRim stops={skin.glass.rimStops} />
+          <SpecularSweep triggerKey={selected} borderRadius={RADIUS.chip} />
         </Animated.View>
       )}
       {items.map(item => {

@@ -265,9 +265,7 @@ export function PersonaSettings({
 
 const createStyles = (ui: UiPalette) => StyleSheet.create({
   card: {
-    borderRadius: 22,
-    borderWidth: 1,
-    borderColor: ui.line,
+    borderRadius: RADIUS.cardOuter,
     backgroundColor: ui.white,
     paddingHorizontal: 16,
     paddingVertical: 14,
@@ -288,10 +286,8 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   charCount: { fontSize: 11.5, color: ui.muted },
   input: {
     minHeight: 72,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: ui.line,
-    backgroundColor: ui.background[0],
+    borderRadius: RADIUS.cardInner,
+    backgroundColor: "transparent",
     padding: 12,
     fontSize: 14,
     lineHeight: 20,

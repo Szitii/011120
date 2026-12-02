@@ -6,6 +6,7 @@ import type { CompanionMemory } from "../../../contracts/chat";
 import { safeClientMessage } from "../adapters/real-api";
 import { CommunityButton } from "../community/components";
 import { useCommandKeys } from "../state/useCommandKeys";
+import { RADIUS } from "../theme/layoutTokens";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
 import type { ChatClient } from "./client";
@@ -167,9 +168,7 @@ export function MemorySettings({ client, companionId }: { client: ChatClient; co
 
 const createStyles = (ui: UiPalette) => StyleSheet.create({
   card: {
-    borderRadius: 22,
-    borderWidth: 1,
-    borderColor: ui.line,
+    borderRadius: RADIUS.cardOuter,
     backgroundColor: ui.white,
     paddingHorizontal: 16,
     paddingVertical: 14,
@@ -188,9 +187,7 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   countText: { fontSize: 13, color: ui.muted, fontWeight: "500" },
   bodyWrap: { gap: 10, paddingTop: 6, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: ui.line },
   inputBox: {
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: ui.line,
+    borderRadius: RADIUS.cardInner,
     backgroundColor: ui.background[0],
     padding: 12,
     gap: 6,

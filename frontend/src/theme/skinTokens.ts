@@ -65,7 +65,7 @@ const LIGHT_BASE_COLORS = {
 
 /** 定稿前端色卡（暖珍珠浅底 × 清透液态毛玻璃 × 冰雾/雾霾灰蓝点缀） */
 const PEARL_UI = {
-  background: ["#FAF9F5", "#F0F2F5", "#EDE5DC"] as const,
+  background: ["#F5F0E8", "#EAE1D5", "#DDD2C2"] as const,
   white: "#FFFFFF",
   ink: "#242322",
   muted: "#7A7672",
@@ -82,10 +82,10 @@ const PEARL_UI = {
 const LIGHT_GLASS = {
   activePillFill: "rgba(164,181,204,0.27)",
   rimStops: [
-    [0, "#FFFFFF", 0.92], [0.34, "#F2F6FC", 0.36], [0.70, "#141C2D", 0.08], [1, "#E3EBF7", 0.43],
+    [0, "#FFFFFF", 1], [0.30, "#F5F8FD", 0.48], [0.58, "#7D8CA3", 0.26], [0.70, "#141C2D", 0.08], [1, "#D6E2F2", 0.52],
   ],
   dropletFill: "rgba(238,247,255,0.54)",
-  tintColor: "rgba(245,249,255,0.10)",
+  tintColor: "rgba(248,251,255,0.03)",
 } as const;
 
 const CLEAR = "rgba(255,255,255,0)";
@@ -106,12 +106,12 @@ export const BUILTIN_SKINS: Record<SkinId, SkinTheme> = {
       controlGlow: LIGHT_CONTROL_GLOW,
     },
     chatBubbles: {
-      humanFill: "rgba(180,192,212,0.84)",
+      humanFill: "rgba(138,158,186,0.58)",
       humanText: "#FFFFFF",
-      humanBorder: "rgba(255,255,255,0.72)",
-      aiFill: "rgba(255,255,255,0.88)",
+      humanBorder: "rgba(255,255,255,0.78)",
+      aiFill: "rgba(255,255,255,0.44)",
       aiText: PEARL_UI.ink,
-      aiBorder: PEARL_UI.highlight,
+      aiBorder: "rgba(255,255,255,0.82)",
     },
     identityBadges: { avatarRing: "#FFFFFF" },
   },
@@ -119,7 +119,7 @@ export const BUILTIN_SKINS: Record<SkinId, SkinTheme> = {
     id: "glacier",
     name: "冰川银雾",
     isDark: false,
-    background: ["#F5FAFC", "#E8F0F6", "#DDE8EF"],
+    background: ["#EDF4F9", "#DCE8F2", "#CADAE8"],
     colors: { ...LIGHT_BASE_COLORS, border: "#D8E5ED", accent: "#397195", accentSoft: "#DBEEF7", accentSoftFg: "#0F4C5C", tabActive: "#0284C7" },
     glass: {
       ...LIGHT_GLASS,
@@ -129,12 +129,12 @@ export const BUILTIN_SKINS: Record<SkinId, SkinTheme> = {
       controlGlow: LIGHT_CONTROL_GLOW,
     },
     chatBubbles: {
-      humanFill: "rgba(14,165,233,0.78)",
+      humanFill: "rgba(74,148,196,0.56)",
       humanText: "#FFFFFF",
-      humanBorder: "rgba(255,255,255,0.55)",
-      aiFill: "rgba(255,255,255,0.84)",
+      humanBorder: "rgba(255,255,255,0.72)",
+      aiFill: "rgba(255,255,255,0.44)",
       aiText: "#18181B",
-      aiBorder: "rgba(255,255,255,0.96)",
+      aiBorder: "rgba(255,255,255,0.82)",
     },
     identityBadges: { avatarRing: "#BAE6FD" },
   },
@@ -142,7 +142,7 @@ export const BUILTIN_SKINS: Record<SkinId, SkinTheme> = {
     id: "pearl",
     name: "蜜桃珠光",
     isDark: false,
-    background: ["#FCF8F6", "#F4ECEE", "#EDE4E9"],
+    background: ["#F7EFEF", "#EDE0E4", "#E1CFD6"],
     colors: { ...LIGHT_BASE_COLORS, border: "#EFDAE0", accent: "#A24B67", accentSoft: "#F8E5EB", accentSoftFg: "#8A3753", tabActive: "#A24B67" },
     glass: {
       ...LIGHT_GLASS,
@@ -152,12 +152,12 @@ export const BUILTIN_SKINS: Record<SkinId, SkinTheme> = {
       controlGlow: [CLEAR, "rgba(174,113,137,0.43)", CLEAR],
     },
     chatBubbles: {
-      humanFill: "rgba(244,114,148,0.82)",
+      humanFill: "rgba(186,112,138,0.58)",
       humanText: "#FFFFFF",
-      humanBorder: "rgba(255,255,255,0.55)",
-      aiFill: "rgba(255,255,255,0.84)",
+      humanBorder: "rgba(255,255,255,0.72)",
+      aiFill: "rgba(255,255,255,0.44)",
       aiText: "#18181B",
-      aiBorder: "rgba(255,255,255,0.96)",
+      aiBorder: "rgba(255,255,255,0.82)",
     },
     identityBadges: { avatarRing: "#FECDD3" },
   },
@@ -186,10 +186,10 @@ export const BUILTIN_SKINS: Record<SkinId, SkinTheme> = {
       border: "rgba(255,255,255,0.22)",
       outerRing: "rgba(255,255,255,0.08)",
       rimStops: [
-        [0, "#DEE8F7", 0.38], [0.34, "#AFC2DC", 0.13], [0.70, "#3A475B", 0.07], [1, "#BED2E9", 0.24],
+        [0, "#EAF1FC", 0.48], [0.34, "#AFC2DC", 0.16], [0.70, "#4B596E", 0.14], [1, "#BED2E9", 0.28],
       ],
       dropletFill: "rgba(138,165,199,0.28)",
-      tintColor: "rgba(21,29,41,0.15)",
+      tintColor: "rgba(21,29,41,0.10)",
       controlGlow: [CLEAR, "rgba(144,183,226,0.62)", CLEAR],
     },
     chatBubbles: {
@@ -242,7 +242,7 @@ export type UiPalette = ReturnType<typeof themePalette>;
 export type GlassVariant = "chrome" | "capsule" | "sheet" | "popover";
 
 export const GLASS_MATERIAL = {
-  floatingShadow: { light: "rgba(20,28,45,0.16)", dark: "rgba(0,0,0,0.27)" },
+  floatingShadow: { light: "rgba(20,28,45,0.25)", dark: "rgba(0,0,0,0.27)" },
   floatingPanelTint: { light: "rgba(247,249,253,0.86)", dark: "rgba(25,32,44,0.88)" },
   well: {
     light: {

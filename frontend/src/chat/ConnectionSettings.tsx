@@ -8,6 +8,7 @@ import type { OwnerCompanionSummary } from "../contracts";
 import { Check } from "../onboarding/BringControls";
 import { connectionMessage, providerPresets, type ProviderId } from "../onboarding/connection-client";
 import { ConnectionForm } from "../onboarding/ConnectionForm";
+import { RADIUS } from "../theme/layoutTokens";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
 import type { ChatClient } from "./client";
@@ -383,9 +384,7 @@ export function ConnectionSettings({
 
 const createStyles = (ui: UiPalette) => StyleSheet.create({
   card: {
-    borderRadius: 22,
-    borderWidth: 1,
-    borderColor: ui.line,
+    borderRadius: RADIUS.cardOuter,
     backgroundColor: ui.white,
     paddingHorizontal: 16,
     paddingVertical: 14,

@@ -1,16 +1,21 @@
 import { useEffect, useRef, useState } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Animated, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import type { ChatReminder } from "../../../contracts/chat";
 import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
 import { CommunityButton } from "../community/components";
-import { useThemedStyles } from "../theme/SkinProvider";
+import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import { RADIUS } from "../theme/layoutTokens";
+import { useReducedMotion } from "../theme/motionTokens";
 import type { UiPalette } from "../theme/skinTokens";
 import type { ChatClient } from "./client";
 import { formatReminderTime } from "./reminders";
 
 export function ReminderSettings({ client, companionId }: { client: ChatClient; companionId: string }) {
+  const { ui } = useSkin();
+  const reducedMotion = useReducedMotion();
   const styles = useThemedStyles(createStyles);
+  const bellSwing = useRef(new Animated.Value(0)).current;
   const [expanded, setExpanded] = useState(false);
   const [items, setItems] = useState<ChatReminder[]>();
   const [busy, setBusy] = useState(false);
@@ -70,11 +75,28 @@ export function ReminderSettings({ client, companionId }: { client: ChatClient; 
     <View style={styles.card}>
       <Pressable accessibilityRole="button" accessibilityState={{ expanded }} disabled={busy}
         style={styles.header} onPress={() => {
+          if (!reducedMotion) {
+            bellSwing.stopAnimation();
+            bellSwing.setValue(0);
+            const native = Platform.OS !== "web";
+            Animated.sequence([
+              Animated.timing(bellSwing, { toValue: -1, duration: 70, useNativeDriver: native }),
+              Animated.timing(bellSwing, { toValue: 1, duration: 90, useNativeDriver: native }),
+              Animated.spring(bellSwing, { toValue: 0, speed: 22, bounciness: 10, useNativeDriver: native }),
+            ]).start();
+          }
           setExpanded(!expanded);
           setConfirmId(undefined);
           if (!expanded) void load();
         }}>
-        <Text style={styles.title}>待提醒</Text>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <Animated.View style={{
+            transform: [{ rotate: bellSwing.interpolate({ inputRange: [-1, 0, 1], outputRange: ["-14deg", "0deg", "14deg"] }) }],
+          }}>
+            <Ionicons name="notifications-outline" size={17} color={ui.accentInk} />
+          </Animated.View>
+          <Text style={styles.title}>待提醒</Text>
+        </View>
         <Text style={styles.meta}>{items ? `${items.length} 条` : "查看"}</Text>
       </Pressable>
       {expanded && <>
@@ -102,7 +124,7 @@ export function ReminderSettings({ client, companionId }: { client: ChatClient; 
 }
 
 const createStyles = (ui: UiPalette) => StyleSheet.create({
-  card: { padding: 14, gap: 8, borderWidth: 1, borderColor: ui.line, borderRadius: RADIUS.bubble, backgroundColor: ui.white },
+  card: { padding: 16, gap: 10, borderRadius: RADIUS.cardOuter, backgroundColor: ui.white },
   header: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", minHeight: 44, gap: 8 },
   title: { color: ui.ink, fontSize: 15, fontWeight: "600", flexShrink: 1 },
   meta: { color: ui.muted, fontSize: 13 },

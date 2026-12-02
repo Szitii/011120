@@ -1,5 +1,10 @@
-import { useEffect, useRef, useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Animated, Easing, PanResponder, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
+import { RADIUS } from "../theme/layoutTokens";
+import { useReducedMotion } from "../theme/motionTokens";
+import { useSkin } from "../theme/SkinProvider";
+import { hapticImpactLight } from "../utils/haptics";
 import {
   getRecordingPermissionsAsync, RecordingPresets, requestRecordingPermissionsAsync,
   setAudioModeAsync, useAudioRecorder,
@@ -39,9 +44,15 @@ export function VoiceComposer({ disabled, onRecord, onChange, onSend }: {
   onSend: (input: ChatVoiceInput, key: string) => Promise<void>;
 }) {
   const s = useCommunityStyles();
+  const { skin, ui } = useSkin();
+  const glassTint = skin.isDark ? "dark" : "light";
+  const reducedMotion = useReducedMotion();
   const recorder = useAudioRecorder(options);
   const appActive = useAppIsActive();
   const [phase, setPhase] = useState<"idle" | "preparing" | "recording" | "sending">("idle");
+  const [cancelPending, setCancelPending] = useState(false);
+  const cancelRef = useRef(false);
+  const waveAnim = useRef(new Animated.Value(0)).current;
   const [notice, setNotice] = useState("");
   const [failed, setFailed] = useState<{ input: ChatVoiceInput; key: string }>();
   const alive = useRef(true);
@@ -177,12 +188,107 @@ export function VoiceComposer({ disabled, onRecord, onChange, onSend }: {
     }
   }
 
-  return <View style={s.card}>
-    <Pressable accessibilityRole="button" accessibilityLabel="按住说话，松开发送"
-      disabled={phase === "sending" || (disabled && phase === "idle")}
-      onPressIn={() => void begin()} onPressOut={() => void finish()} style={s.row}>
-      <Text style={s.author}>{phase === "recording" ? "录音中 · 松开发送" : phase === "preparing" ? "正在准备录音…" : phase === "sending" ? "正在转写并发送…" : "按住说话"}</Text>
-    </Pressable>
+  useEffect(() => {
+    if (phase !== "recording" || reducedMotion) {
+      waveAnim.setValue(0);
+      return;
+    }
+    const native = Platform.OS !== "web";
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(waveAnim, { toValue: 1, duration: 520, easing: Easing.inOut(Easing.sin), useNativeDriver: native }),
+        Animated.timing(waveAnim, { toValue: 0, duration: 520, easing: Easing.inOut(Easing.sin), useNativeDriver: native }),
+      ]),
+    );
+    loop.start();
+    return () => {
+      loop.stop();
+      waveAnim.setValue(0);
+    };
+  }, [phase, reducedMotion, waveAnim]);
+
+  const panResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => phase === "recording",
+        onMoveShouldSetPanResponder: () => phase === "recording",
+        onPanResponderMove: (_evt, gesture) => {
+          if (phase !== "recording") return;
+          const nextCancel = gesture.dy < -42;
+          if (nextCancel !== cancelRef.current) {
+            cancelRef.current = nextCancel;
+            setCancelPending(nextCancel);
+            hapticImpactLight();
+          }
+        },
+        onPanResponderRelease: () => {
+          const shouldDiscard = cancelRef.current;
+          cancelRef.current = false;
+          setCancelPending(false);
+          void finish(shouldDiscard);
+        },
+        onPanResponderTerminate: () => {
+          cancelRef.current = false;
+          setCancelPending(false);
+          void finish(true);
+        },
+      }),
+    [phase],
+  );
+
+  return <View style={{ gap: 8 }}>
+    {phase === "recording" && (
+      <View style={{ borderRadius: RADIUS.pill, overflow: "hidden", backgroundColor: "transparent", paddingVertical: 8, paddingHorizontal: 14 }}>
+        <LiquidGlassSurface glass tint={glassTint} variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, height: 22 }}>
+          {[0.45, 0.78, 1, 0.86, 0.58, 0.92, 0.65, 0.84, 0.5].map((amp, i) => (
+            <Animated.View
+              key={i}
+              style={{
+                width: 2.5,
+                height: cancelPending ? 6 : Math.round(18 * amp),
+                borderRadius: 1.25,
+                backgroundColor: cancelPending ? ui.muted : "#FFFFFF",
+                opacity: cancelPending ? 0.55 : 0.9,
+                transform: !reducedMotion && !cancelPending
+                  ? [{ scaleY: waveAnim.interpolate({ inputRange: [0, 1], outputRange: [i % 2 === 0 ? 0.7 : 1.15, i % 2 === 0 ? 1.15 : 0.7] }) }]
+                  : [],
+              }}
+            />
+          ))}
+        </View>
+      </View>
+    )}
+    <View
+      {...(phase === "recording" ? panResponder.panHandlers : undefined)}
+      style={{ borderRadius: RADIUS.pill, backgroundColor: "transparent", overflow: "hidden", minHeight: 44, justifyContent: "center", paddingHorizontal: 14 }}
+    >
+      <LiquidGlassSurface glass tint={glassTint} variant="capsule" borderRadius={RADIUS.pill} style={[StyleSheet.absoluteFill, { zIndex: 0 }]} />
+      <Pressable accessibilityRole="button" accessibilityLabel="按住说话，松开发送"
+        disabled={phase === "sending" || (disabled && phase === "idle")}
+        onPressIn={() => {
+          cancelRef.current = false;
+          setCancelPending(false);
+          void begin();
+        }}
+        onPressOut={() => {
+          const shouldDiscard = cancelRef.current;
+          cancelRef.current = false;
+          setCancelPending(false);
+          void finish(shouldDiscard);
+        }}
+        style={[s.row, { zIndex: 2, justifyContent: "center" }]}>
+        <Text style={s.author}>
+          {phase === "recording"
+            ? (cancelPending ? "松手取消" : "录音中 · 上滑取消 / 松开发送")
+            : phase === "preparing"
+              ? "正在准备录音…"
+              : phase === "sending"
+                ? "正在转写并发送…"
+                : "按住说话"}
+        </Text>
+      </Pressable>
+    </View>
     {!!notice && <Text accessibilityRole="alert" style={s.meta}>{notice}</Text>}
     {failed && <CommunityButton label="重发语音" disabled={disabled || phase !== "idle"} onPress={() => {
       if (busy.current) return;

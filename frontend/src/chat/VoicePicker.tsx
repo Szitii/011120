@@ -2,6 +2,7 @@ import { ElasticSwitch } from "../components/ElasticSwitch";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import type { VoiceInfo } from "../../../contracts/chat";
+import { RADIUS } from "../theme/layoutTokens";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
 import type { ChatClient } from "./client";
@@ -108,9 +109,7 @@ export function VoicePicker({ sample, voices, saved, selected, onSelect, disable
 
 const createStyles = (ui: UiPalette) => StyleSheet.create({
   card: {
-    borderRadius: 22,
-    borderWidth: 1,
-    borderColor: ui.line,
+    borderRadius: RADIUS.cardOuter,
     backgroundColor: ui.white,
     padding: 16,
     gap: 12,

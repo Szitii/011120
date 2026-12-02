@@ -1,9 +1,12 @@
 import { ElasticSwitch } from "../components/ElasticSwitch";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { setStringAsync } from "expo-clipboard";
-import { AppState, Text, View } from "react-native";
+import { AppState, Pressable, Text, View } from "react-native";
 import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
 import { CommunityButton, useCommunityStyles } from "../community/components";
+import { RADIUS } from "../theme/layoutTokens";
+import { useSkin } from "../theme/SkinProvider";
 import type { AgentKey, AgentScope, ChatClient } from "./client";
 
 const PERMISSIONS = [
@@ -28,6 +31,7 @@ export function AgentKeySettings({ companionId, list, create, revoke, rotate, up
   onComplete?: () => Promise<void>;
 }) {
   const s = useCommunityStyles();
+  const { ui } = useSkin();
   const [items, setItems] = useState<AgentKey[]>();
   const [expanded, setExpanded] = useState(initiallyExpanded);
   const [agentType, setAgentType] = useState<"openclaw" | "custom">("openclaw");
@@ -145,12 +149,22 @@ export function AgentKeySettings({ companionId, list, create, revoke, rotate, up
     }
   }
 
-  return <View style={s.card}>
-    {!initiallyExpanded && <CommunityButton label="Agent 接入与权限" onPress={() => {
-      setExpanded(value => !value);
-      setToken("");
-      setConfirm(undefined);
-    }} />}
+  return <View style={[s.card, { borderWidth: 0, borderRadius: RADIUS.cardOuter }]}>
+    {!initiallyExpanded && (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded }}
+        onPress={() => {
+          setExpanded(value => !value);
+          setToken("");
+          setConfirm(undefined);
+        }}
+        style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 40 }}
+      >
+        <Text style={{ fontSize: 15.5, fontWeight: "700", color: ui.ink }}>Agent 接入与权限</Text>
+        <Ionicons name={expanded ? "chevron-down" : "chevron-forward"} size={17} color={ui.secondaryIcon} />
+      </Pressable>
+    )}
     {expanded && <>
       <Text style={s.author}>本地 Agent 连接密钥</Text>
       <Text style={s.meta}>授权默认关闭。你可以随时修改，同一把密钥继续有效。社区操作仍须符合家机的自治设置和审核要求。</Text>

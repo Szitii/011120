@@ -6,7 +6,7 @@ import { useSkin } from "../theme/SkinProvider";
 import { RADIUS } from "../theme/layoutTokens";
 import type { ChatImageStorage } from "./chat-images";
 
-export function ChatHistoryImage({ image, storage }: { image: ChatImage; storage?: ChatImageStorage }) {
+export function ChatHistoryImage({ image, storage, onOpen }: { image: ChatImage; storage?: ChatImageStorage; onOpen?: (uri: string) => void }) {
   const { ui } = useSkin();
   const [uri, setUri] = useState<string>();
   const [failed, setFailed] = useState(false);
@@ -47,8 +47,17 @@ export function ChatHistoryImage({ image, storage }: { image: ChatImage; storage
         onPress={() => retry(value => value + 1)}>
         <Text style={{ color: ui.accentInk }}>图片加载失败，点此重试</Text>
       </Pressable>
-      : uri ? <Image accessible accessibilityLabel="聊天图片" source={{ uri }} cachePolicy="none" contentFit="contain"
-        onError={() => setFailed(true)} style={{ width: 168, maxWidth: "100%", aspectRatio, borderRadius: RADIUS.bubbleTail }} />
+      : uri ? (
+        onOpen ? (
+          <Pressable accessibilityRole="button" accessibilityLabel="查看大图" onPress={() => onOpen(uri)}>
+            <Image accessible accessibilityLabel="聊天图片" source={{ uri }} cachePolicy="none" contentFit="contain"
+              onError={() => setFailed(true)} style={{ width: 168, maxWidth: "100%", aspectRatio, borderRadius: RADIUS.bubbleTail }} />
+          </Pressable>
+        ) : (
+          <Image accessible accessibilityLabel="聊天图片" source={{ uri }} cachePolicy="none" contentFit="contain"
+            onError={() => setFailed(true)} style={{ width: 168, maxWidth: "100%", aspectRatio, borderRadius: RADIUS.bubbleTail }} />
+        )
+      )
       : <ActivityIndicator accessibilityLabel="正在加载聊天图片" color={ui.accentInk} />}
     {image.seen === false && <Text style={{ color: ui.ink }}>TA 看不到这张图</Text>}
   </View>;

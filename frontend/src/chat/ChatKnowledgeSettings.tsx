@@ -210,13 +210,13 @@ export function ChatKnowledgeSettings({ client, companionId, kind, onOpenSkillHa
 }
 
 const createStyles = (ui: UiPalette) => StyleSheet.create({
-  card: { padding: 14, gap: 8, borderWidth: 1, borderColor: ui.line, borderRadius: RADIUS.bubble, backgroundColor: ui.white },
+  card: { padding: 16, gap: 10, borderRadius: RADIUS.cardOuter, backgroundColor: ui.white },
   heading: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", minHeight: 44, gap: 8 },
   title: { fontSize: 15, color: ui.ink, fontWeight: "600", flexShrink: 1 },
   meta: { fontSize: 13, color: ui.muted },
   error: { color: ui.danger, fontSize: 13 },
   entry: { borderTopWidth: StyleSheet.hairlineWidth, borderColor: ui.line, paddingVertical: 8, gap: 8 },
   actions: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  input: { padding: 8, minHeight: 44, color: ui.ink, borderColor: ui.line, borderWidth: 1, borderRadius: RADIUS.bubbleTail },
+  input: { padding: 10, minHeight: 44, color: ui.ink, backgroundColor: "transparent", borderRadius: RADIUS.cardInner },
   multiline: { minHeight: 80, textAlignVertical: "top" },
 });

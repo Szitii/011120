@@ -2,6 +2,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { PixelRatio, Platform, StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
 import { BlurView } from "expo-blur";
 import { Image } from "expo-image";
+import { GlassTopLeftSheen } from "./GlassSheen";
 import { BUILTIN_SKINS, GLASS_MATERIAL, type GlassRimStop, type GlassVariant } from "../theme/skinTokens";
 import { useSkin } from "../theme/SkinProvider";
 import { glassRimSource } from "../theme/glassRim";
@@ -89,6 +90,7 @@ export function LiquidGlassSurface({
             borderRadius: resolvedRadius,
             backgroundColor: panel ? GLASS_MATERIAL.floatingPanelTint[finish] : material.tintColor,
           }]} />
+          <GlassTopLeftSheen isDark={isDark} borderRadius={resolvedRadius} />
         </View>
         <GlassRim stops={material.rimStops} borderRadius={resolvedRadius} />
       </>}

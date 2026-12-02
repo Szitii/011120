@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import { safeClientMessage } from "../adapters/real-api";
 import { CommunityButton as Button, useCommunityStyles } from "../community/components";
 import { WellTextInput } from "../components/NeumorphicWell";
 import { BottomSheet } from "../components/BottomSheet";
+import { RADIUS } from "../theme/layoutTokens";
 import { useSkin } from "../theme/SkinProvider";
 import type { ChatClient } from "./client";
 
@@ -56,7 +58,24 @@ export function CompanionSecretSettings({ client, id }: { client: ChatClient; id
   }
 
   return <>
-    <Button label="私密暗号" onPress={() => setOpen(true)} />
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel="私密暗号"
+      onPress={() => setOpen(true)}
+      style={{
+        flexDirection: "row",
+        alignItems: "center",
+        justifyContent: "space-between",
+        borderRadius: RADIUS.cardOuter,
+        backgroundColor: ui.white,
+        paddingHorizontal: 16,
+        paddingVertical: 14,
+        minHeight: 52,
+      }}
+    >
+      <Text style={{ fontSize: 15.5, fontWeight: "700", color: ui.ink }}>私密暗号</Text>
+      <Ionicons name="chevron-forward" size={17} color={ui.secondaryIcon} />
+    </Pressable>
     <BottomSheet visible={open} title="私密暗号" avoidKeyboard onClose={() => { if (!pending.current) close(); }}
       actions={loaded && <>
         <Button label="保存暗号" primary disabled={busy || !phrase.trim()} onPress={() => void save(false)} />

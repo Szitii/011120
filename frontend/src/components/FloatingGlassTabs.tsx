@@ -3,6 +3,7 @@ import Ionicons from "@expo/vector-icons/Ionicons";
 import { LiquidGlassSurface } from "./LiquidGlassSurface";
 import { LiquidSegmentedControl } from "./LiquidSegmentedControl";
 import { ProgressiveBlurEdge } from "./ProgressiveBlurEdge";
+import { SpecularSweep } from "./SpecularSweep";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import { CHROME, RADIUS } from "../theme/layoutTokens";
 import { ROOT_TABS, type RootTab } from "../state/navigation";
@@ -53,6 +54,7 @@ export function FloatingGlassTabs({
         ]}
       >
         <LiquidGlassSurface glass variant="chrome" borderRadius={RADIUS.chip} style={styles.dock}>
+          <SpecularSweep triggerKey={current} borderRadius={RADIUS.chip} />
           <LiquidSegmentedControl items={tabs} selected={current} onSelect={onSelect} gap={5} tabStyle={styles.tab}
             renderContent={(key, active) => {
               const item = TAB_ITEMS[key];

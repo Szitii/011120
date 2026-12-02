@@ -2,6 +2,7 @@ import { useThemedStyles } from "../theme/SkinProvider";
 import { GLASS_MATERIAL, type UiPalette } from "../theme/skinTokens";
 import { Platform, StyleSheet, Text, View } from "react-native";
 import { BlurView } from "expo-blur";
+import { LinearGradient } from "expo-linear-gradient";
 import { useSkin } from "../theme/SkinProvider";
 import { RADIUS } from "../theme/layoutTokens";
 
@@ -30,10 +31,20 @@ export function GlassChatBubble({
         ]}
       >
         <BlurView
-          intensity={skin.isDark ? 48 : 36}
+          intensity={skin.isDark ? 40 : 30}
           tint={skin.isDark ? "dark" : "light"}
           experimentalBlurMethod={Platform.OS === "android" ? "dimezisBlurView" : undefined}
           pointerEvents="none"
+          style={StyleSheet.absoluteFill}
+        />
+        <LinearGradient
+          pointerEvents="none"
+          colors={skin.isDark
+            ? ["rgba(255,255,255,0.09)", "rgba(255,255,255,0.0)", "rgba(255,255,255,0.0)"]
+            : ["rgba(255,255,255,0.15)", "rgba(255,255,255,0.0)", "rgba(255,255,255,0.0)"]}
+          locations={[0, 0.38, 1]}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 0.72, y: 0.72 }}
           style={StyleSheet.absoluteFill}
         />
         <View
@@ -72,16 +83,16 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     borderWidth: 1,
     overflow: "hidden",
     shadowColor: ui.shadow,
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.07,
-    shadowRadius: 8,
-    elevation: 1,
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.13,
+    shadowRadius: 14,
+    elevation: 2,
   },
   topGleam: {
     position: "absolute",
     top: 0,
-    left: 10,
-    right: 10,
+    left: 8,
+    right: 8,
     height: 1,
   },
   text: {

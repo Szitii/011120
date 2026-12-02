@@ -1,14 +1,18 @@
 import { AgentKeySettings } from "./AgentKeySettings";
 import { CompanionSecretSettings } from "./CompanionSecretSettings";
 import { BadgeWallSettings } from "../community/BadgeWall";
-import Ionicons from "@expo/vector-icons/Ionicons";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, BackHandler, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Animated, BackHandler, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import type { ChatModelList, ChatSettings, CompanionConnection, VoiceList } from "../../../contracts/chat";
 import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
 import { BottomSheet } from "../components/BottomSheet";
-import { WellTextInput } from "../components/NeumorphicWell";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
+import { WellTextInput } from "../components/NeumorphicWell";
+import { PressableScale } from "../components/PressableScale";
+import { ProgressiveBlurEdge } from "../components/ProgressiveBlurEdge";
+import { SubPageHeader } from "../components/SubPageHeader";
+import { useReducedMotion } from "../theme/motionTokens";
 import { CommunityButton } from "../community/components";
 import type { OwnerCompanionSummary } from "../contracts";
 import { CHROME, RADIUS } from "../theme/layoutTokens";
@@ -69,7 +73,10 @@ export function ChatSettingsScreen({
   focusPersona?: boolean;
   focusConnection?: boolean;
 }) {
-  const { ui } = useSkin();
+  const { skin, ui } = useSkin();
+  const glassTint = skin.isDark ? "dark" : "light";
+  const reducedMotion = useReducedMotion();
+  const proactiveBellSwing = useRef(new Animated.Value(0)).current;
   const s = useThemedStyles(createStyles);
   const [connectionMode, setConnectionMode] = useState<"key" | "external" | undefined>(connectionKind);
   const [activeConnection, setActiveConnection] = useState<CompanionConnection>();
@@ -229,23 +236,14 @@ export function ChatSettingsScreen({
   return (
     <View style={s.root}>
       {onBack && (
-        <View style={s.header}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={connectionMode ? "返回聊天设置" : "返回"}
-            onPress={handleBack}
-            style={({ pressed }) => [s.backBtn, pressed && { opacity: 0.78 }]}
-          >
-            <LiquidGlassSurface glass borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
-            <Ionicons name="chevron-back" size={19} color={ui.ink} />
-          </Pressable>
-          <Text accessibilityRole="header" style={s.headerTitle}>
-            {connectionMode === "key" ? "自带 API Key" : connectionMode === "external" ? "连接自建家机" : focusPersona ? "编辑人设" : "聊天设置"}
-          </Text>
-          <View style={s.headerSpacer} />
-        </View>
+        <SubPageHeader
+          title={connectionMode === "key" ? "自带 API Key" : connectionMode === "external" ? "连接自建家机" : focusPersona ? "编辑人设" : "聊天设置"}
+          onBack={handleBack}
+          backLabel={connectionMode ? "返回聊天设置" : "返回"}
+        />
       )}
 
+      <View style={s.scrollViewport}>
       <ScrollView style={s.scroll} contentContainerStyle={s.content} keyboardShouldPersistTaps="handled">
         {!connectionMode && focusPersona && personaEditor}
         {!connectionMode && focusPersona && ownerId && companionId && client.companionBadges
@@ -284,25 +282,45 @@ export function ChatSettingsScreen({
             <Text style={s.sectionTitle}>气泡皮肤与聊天背景</Text>
             <Text style={s.mutedText}>气泡皮肤</Text>
             <View style={s.pillRow}>
-              {BUBBLE_SKINS.map(skin => (
-                <CommunityButton
-                  key={skin.id}
-                  label={skin.label}
-                  selected={themePref.bubbleSkin === skin.id}
-                  onPress={() => updateTheme({ bubbleSkin: skin.id })}
-                />
-              ))}
+              {BUBBLE_SKINS.map(item => {
+                const selected = themePref.bubbleSkin === item.id;
+                return (
+                  <PressableScale
+                    key={item.id}
+                    haptic="selection"
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
+                    onPress={() => updateTheme({ bubbleSkin: item.id })}
+                    style={s.swatchPillWrap}
+                    contentStyle={[s.swatchPillInner, selected && s.swatchPillSelected]}
+                  >
+                    <LiquidGlassSurface glass tint={glassTint} variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
+                    <View style={[s.swatchDot, { backgroundColor: item.swatch }]} />
+                    <Text style={[s.swatchLabel, selected && s.swatchLabelSelected]}>{item.label}</Text>
+                  </PressableScale>
+                );
+              })}
             </View>
             <Text style={[s.mutedText, { marginTop: 4 }]}>聊天背景</Text>
             <View style={s.pillRow}>
-              {CHAT_BACKGROUNDS.map(bg => (
-                <CommunityButton
-                  key={bg.id}
-                  label={bg.label}
-                  selected={themePref.background === bg.id}
-                  onPress={() => updateTheme({ background: bg.id })}
-                />
-              ))}
+              {CHAT_BACKGROUNDS.map(bg => {
+                const selected = themePref.background === bg.id;
+                return (
+                  <PressableScale
+                    key={bg.id}
+                    haptic="selection"
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
+                    onPress={() => updateTheme({ background: bg.id })}
+                    style={s.swatchPillWrap}
+                    contentStyle={[s.swatchPillInner, selected && s.swatchPillSelected]}
+                  >
+                    <LiquidGlassSurface glass tint={glassTint} variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
+                    <View style={[s.swatchDot, { backgroundColor: bg.swatch }]} />
+                    <Text style={[s.swatchLabel, selected && s.swatchLabelSelected]}>{bg.label}</Text>
+                  </PressableScale>
+                );
+              })}
             </View>
           </View>
         )}
@@ -377,14 +395,33 @@ export function ChatSettingsScreen({
 
                 {companionReachEnabled && (
                   <View style={s.card}>
-                    <Text style={s.sectionTitle}>主动找你</Text>
+                    <View style={s.sectionHeaderWithIcon}>
+                      <Animated.View style={{
+                        transform: [{ rotate: proactiveBellSwing.interpolate({ inputRange: [-1, 0, 1], outputRange: ["-14deg", "0deg", "14deg"] }) }],
+                      }}>
+                        <Ionicons name="notifications-outline" size={16} color={ui.accentInk} />
+                      </Animated.View>
+                      <Text style={s.sectionTitle}>主动找你</Text>
+                    </View>
                     <Text style={s.mutedText}>你有一段时间没来聊天时，TA 有时会主动发消息，夜里不会打扰。</Text>
                     <View style={s.pillRow}>
                       {PROACTIVE.map(([value, label]) => (
                         <CommunityButton key={value} label={label} disabled={busy}
                           accessibilityLabel={`主动找你：${label}`}
                           selected={(form.proactive ?? "OFF") === value}
-                          onPress={() => setForm({ ...form, proactive: value })} />
+                          onPress={() => {
+                            if (!reducedMotion && value !== "OFF") {
+                              proactiveBellSwing.stopAnimation();
+                              proactiveBellSwing.setValue(0);
+                              const native = Platform.OS !== "web";
+                              Animated.sequence([
+                                Animated.timing(proactiveBellSwing, { toValue: -1, duration: 70, useNativeDriver: native }),
+                                Animated.timing(proactiveBellSwing, { toValue: 1, duration: 90, useNativeDriver: native }),
+                                Animated.spring(proactiveBellSwing, { toValue: 0, speed: 22, bounciness: 10, useNativeDriver: native }),
+                              ]).start();
+                            }
+                            setForm({ ...form, proactive: value });
+                          }} />
                       ))}
                     </View>
                   </View>
@@ -470,22 +507,27 @@ export function ChatSettingsScreen({
           <Text style={s.deleteBtnText}>删除会话</Text>
         </Pressable>}
       </ScrollView>
+      <ProgressiveBlurEdge edge="top" height={16} style={s.topBlurEdge} />
+      </View>
 
       {!connectionMode && form && (
-        <View style={s.saveBar}>
+        <View pointerEvents="box-none" style={s.saveOverlay}>
+          <ProgressiveBlurEdge edge="bottom" height={96} style={s.bottomBlurEdge} />
           {(saveNotice || voiceChanged) && (
-            <Text accessibilityLiveRegion="polite" style={s.noticeText}>
+            <Text accessibilityLiveRegion="polite" style={s.noticeTextFloating}>
               {saveNotice || (voices?.available ? "音色尚未保存。" : "音色列表暂不可用，当前选择尚未保存。")}
             </Text>
           )}
-          <Pressable
+          <PressableScale
+            haptic="impactLight"
             accessibilityRole="button"
             disabled={saveDisabled}
             onPress={() => void save()}
-            style={({ pressed }) => [s.saveBtn, saveDisabled && { opacity: 0.55 }, pressed && { opacity: 0.85 }]}
+            style={[s.saveBtnWrap, saveDisabled && { opacity: 0.55 }]}
+            contentStyle={s.saveBtn}
           >
             <Text style={s.saveBtnText}>{busy ? "正在保存…" : "保存设置"}</Text>
-          </Pressable>
+          </PressableScale>
         </View>
       )}
 
@@ -515,28 +557,13 @@ export function ChatSettingsScreen({
 
 const createStyles = (ui: UiPalette) => StyleSheet.create({
   root: { flex: 1 },
-  header: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: CHROME.screenInset,
-    paddingTop: 6,
-    paddingBottom: 10,
-  },
-  backBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: RADIUS.pill,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  headerTitle: { fontSize: 16.5, fontWeight: "700", color: ui.ink },
-  headerSpacer: { width: 38 },
+  scrollViewport: { flex: 1, position: "relative" },
+  topBlurEdge: { position: "absolute", top: 0, left: 0, right: 0 },
   scroll: { flex: 1 },
   content: {
     paddingHorizontal: CHROME.screenInset,
     paddingTop: 6,
-    paddingBottom: 24,
+    paddingBottom: 108,
     gap: 14,
   },
   noticeBanner: {
@@ -547,9 +574,7 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   },
   noticeText: { fontSize: 13, color: ui.accentInk },
   card: {
-    borderRadius: 22,
-    borderWidth: 1,
-    borderColor: ui.line,
+    borderRadius: RADIUS.cardOuter,
     backgroundColor: ui.white,
     padding: 16,
     gap: 10,
@@ -559,30 +584,76 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   charCount: { fontSize: 12, color: ui.muted },
   errorText: { color: ui.danger },
   textInput: {
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: ui.line,
-    backgroundColor: ui.background[0],
+    borderRadius: RADIUS.cardInner,
+    backgroundColor: "transparent",
     paddingHorizontal: 14,
     paddingVertical: 11,
     fontSize: 14.5,
     color: ui.ink,
   },
   pillRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  mutedText: { fontSize: 13, color: ui.muted, lineHeight: 19 },
-  saveBar: {
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderColor: ui.line,
-    backgroundColor: ui.background[0],
-    paddingHorizontal: CHROME.screenInset,
-    paddingTop: 8,
-    paddingBottom: 12,
-    gap: 6,
+  sectionHeaderWithIcon: { flexDirection: "row", alignItems: "center", gap: 6 },
+  swatchPillWrap: {
+    borderRadius: RADIUS.pill,
+    backgroundColor: "transparent",
+    overflow: "hidden",
   },
-  saveBtn: {
+  swatchPillInner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    minHeight: 36,
+    paddingHorizontal: 13,
+    paddingVertical: 7,
+    borderRadius: RADIUS.pill,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: ui.highlight,
+  },
+  swatchPillSelected: {
+    backgroundColor: ui.accentWash,
+    borderWidth: 1,
+    borderColor: ui.accent,
+  },
+  swatchDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: ui.highlight,
+  },
+  swatchLabel: { fontSize: 13, fontWeight: "600", color: ui.ink },
+  swatchLabelSelected: { color: ui.accentInk, fontWeight: "700" },
+  mutedText: { fontSize: 13, color: ui.muted, lineHeight: 19 },
+  saveOverlay: {
+    position: "absolute",
+    bottom: 0,
+    left: 0,
+    right: 0,
+    paddingHorizontal: CHROME.screenInset,
+    paddingTop: 18,
+    paddingBottom: Platform.OS === "ios" ? 20 : 14,
+    gap: 6,
+    backgroundColor: "transparent",
+  },
+  bottomBlurEdge: { position: "absolute", bottom: 0, left: 0, right: 0 },
+  noticeTextFloating: { fontSize: 12.5, color: ui.accentInk, textAlign: "center" },
+  saveBtnWrap: {
     height: 48,
     borderRadius: RADIUS.pill,
+    backgroundColor: "transparent",
+    overflow: "hidden",
+    shadowColor: ui.shadow,
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.16,
+    shadowRadius: 14,
+    elevation: 4,
+  },
+  saveBtn: {
+    flex: 1,
+    borderRadius: RADIUS.pill,
     backgroundColor: ui.accent,
+    borderWidth: 1,
+    borderColor: ui.highlight,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -590,8 +661,6 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   deleteBtn: {
     height: 46,
     borderRadius: RADIUS.pill,
-    borderWidth: 1,
-    borderColor: ui.line,
     backgroundColor: ui.white,
     alignItems: "center",
     justifyContent: "center",

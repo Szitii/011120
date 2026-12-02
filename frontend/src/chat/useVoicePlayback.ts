@@ -32,7 +32,13 @@ function makeSource(audio: AudioClip): Source {
   return { uri: file.uri, dispose };
 }
 
-type Playback = { id: string; status: "loading" | "playing" | "error" | "expired" };
+type Playback = {
+  id: string;
+  status: "loading" | "playing" | "error" | "expired";
+  progress?: number;
+  currentTime?: number;
+  duration?: number;
+};
 
 export function useVoicePlayback() {
   const player = useAudioPlayer();
@@ -71,6 +77,16 @@ export function useVoicePlayback() {
         release();
         setPlayback({ id, status: "error" });
       } else if (status.didJustFinish) stop();
+      else if (status.playing && status.duration > 0) {
+        const progress = Math.max(0, Math.min(1, status.currentTime / status.duration));
+        setPlayback({
+          id: activeTrack.current,
+          status: "playing",
+          progress,
+          currentTime: status.currentTime,
+          duration: status.duration,
+        });
+      }
     });
     return () => {
       sub.remove();
@@ -109,5 +125,15 @@ export function useVoicePlayback() {
     }
   }
 
-  return { playback, toggle, stop };
+  const seek = useCallback((id: string, fraction: number) => {
+    if (activeTrack.current !== id || !playing.current) return;
+    const dur = player.duration;
+    if (!dur || dur <= 0) return;
+    const clamped = Math.max(0, Math.min(1, fraction));
+    const target = dur * clamped;
+    void player.seekTo(target).catch(() => undefined);
+    setPlayback({ id, status: "playing", progress: clamped, currentTime: target, duration: dur });
+  }, [player]);
+
+  return { playback, toggle, stop, seek };
 }

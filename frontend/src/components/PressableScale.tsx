@@ -34,22 +34,26 @@ export function PressableScale({
 }: PressableScaleProps) {
   const reducedMotion = useReducedMotion();
   const scale = useRef(new Animated.Value(1)).current;
+  const gleam = useRef(new Animated.Value(0)).current;
   const pressedScale = variant === "card" ? 0.985 : 0.97;
 
   const handlePressIn = useCallback<NonNullable<PressableProps["onPressIn"]>>((event) => {
     if (!disabled && !reducedMotion) {
       scale.stopAnimation();
+      gleam.stopAnimation();
       scale.setValue(pressedScale);
+      gleam.setValue(1);
     }
     onPressIn?.(event);
-  }, [disabled, reducedMotion, scale, pressedScale, onPressIn]);
+  }, [disabled, reducedMotion, scale, gleam, pressedScale, onPressIn]);
 
   const handlePressOut = useCallback<NonNullable<PressableProps["onPressOut"]>>((event) => {
     if (!reducedMotion) {
       animateWithMotion(scale, 1, "snappy", false).start();
+      animateWithMotion(gleam, 0, "snappy", false).start();
     }
     onPressOut?.(event);
-  }, [reducedMotion, scale, onPressOut]);
+  }, [reducedMotion, scale, gleam, onPressOut]);
 
   const handlePress = useCallback<NonNullable<PressableProps["onPress"]>>((event) => {
     if (!disabled) triggerHaptic(haptic);
@@ -67,6 +71,15 @@ export function PressableScale({
     >
       <Animated.View style={[styles.base, contentStyle, !reducedMotion && { transform: [{ scale }] }]}>
         {children}
+        {!reducedMotion && (
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              styles.pressGleam,
+              { opacity: gleam.interpolate({ inputRange: [0, 1], outputRange: [0, 0.14] }) },
+            ]}
+          />
+        )}
       </Animated.View>
     </Pressable>
   );
@@ -74,4 +87,12 @@ export function PressableScale({
 
 const styles = {
   base: { backgroundColor: "transparent" as const },
+  pressGleam: {
+    position: "absolute" as const,
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: "#FFFFFF",
+  },
 };

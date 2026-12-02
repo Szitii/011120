@@ -21,15 +21,17 @@ export function ProgressiveBlurEdge({
   edge,
   height = 68,
   opaqueTop = 0,
+  baseColor,
   style,
 }: {
   edge: "top" | "bottom";
   height?: number;
   opaqueTop?: number;
+  baseColor?: string;
   style?: StyleProp<ViewStyle>;
 }) {
   const { ui } = useSkin();
-  const baseHex = edge === "top" ? ui.background[0] : ui.background[2];
+  const baseHex = baseColor ?? (edge === "top" ? ui.background[0] : ui.background[2]);
 
   const hold = edge === "top" && opaqueTop > 0 ? Math.min(0.99, opaqueTop / height) : 0;
   const colors = hold > 0

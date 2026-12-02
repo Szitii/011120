@@ -89,12 +89,12 @@ export function ReplyRulesSettings({ rules, disabled, onChange }: {
 }
 
 const createStyles = (ui: UiPalette) => StyleSheet.create({
-  card: { padding: 14, gap: 8, borderWidth: 1, borderColor: ui.line, borderRadius: RADIUS.bubble, backgroundColor: ui.white },
+  card: { padding: 16, gap: 10, borderRadius: RADIUS.cardOuter, backgroundColor: ui.white },
   heading: { minHeight: 44, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   rule: { gap: 8, borderTopWidth: StyleSheet.hairlineWidth, borderColor: ui.line, paddingTop: 6 },
   label: { fontSize: 15, color: ui.ink, fontWeight: "600" },
   meta: { fontSize: 13, color: ui.muted },
-  input: { color: ui.ink, borderRadius: RADIUS.bubbleTail, borderWidth: 1, borderColor: ui.line, minHeight: 44, padding: 8 },
+  input: { color: ui.ink, borderRadius: RADIUS.cardInner, backgroundColor: "transparent", minHeight: 44, padding: 10 },
   error: { color: ui.danger, fontSize: 13 },
   actions: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
 });

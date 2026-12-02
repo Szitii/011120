@@ -1,6 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Keyboard, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
+import { Animated, Keyboard, PanResponder, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import type { Chat, SupportMessage } from "../../../contracts/chat";
 import type { ActorContext, CommunityNotification } from "../../../contracts/community";
@@ -13,13 +13,18 @@ import type { ChatDraftStore } from "../chat/draftStore";
 import { ActorLine, CommunityButton as Button, useCommunityStyles } from "../community/components";
 import { communityRequestKey, type CommunityClient } from "../community/client";
 import { PixelAvatar } from "../components/PixelAvatar";
+import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { LiquidSegmentedControl } from "../components/LiquidSegmentedControl";
 import { NeumorphicWell } from "../components/NeumorphicWell";
+import { PressableScale } from "../components/PressableScale";
+import { ProgressiveBlurEdge } from "../components/ProgressiveBlurEdge";
 import { BottomSheet } from "../components/BottomSheet";
 import type { ClientApi, LifeEventInboxCollection, LifeEventInboxItem, OwnerCompanionSummary } from "../contracts";
 import type { CommunityTarget } from "../state/navigation";
 import { useAppIsActive } from "../state/useAppIsActive";
 import { CHROME, RADIUS } from "../theme/layoutTokens";
+import { useReducedMotion } from "../theme/motionTokens";
+import { hapticImpactLight } from "../utils/haptics";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import { ScreenSkeleton } from "../theme/ScreenSkeleton";
 import type { UiPalette } from "../theme/skinTokens";
@@ -182,27 +187,36 @@ export function MessagesScreen({ api, viewer, chatClient, ownerId, draftStore, u
       )}
 
       {section === "chats" && chatClient && (
-        <ConversationList
-          client={chatClient}
-          ownerId={ownerId}
-          draftStore={draftStore}
-          companions={companions}
-          active={active}
-          onChat={onChat}
-          onOpenSupport={onOpenSupport}
-          supportUnread={supportUnread}
-          onStartChat={onStartChat}
-          onOpenCompanionProfile={onOpenCompanionProfile}
-          onCreateGroup={onCreateGroup}
-        />
+        <View style={styles.listViewport}>
+          <ConversationList
+            client={chatClient}
+            ownerId={ownerId}
+            draftStore={draftStore}
+            companions={companions}
+            active={active}
+            onChat={onChat}
+            onOpenSupport={onOpenSupport}
+            supportUnread={supportUnread}
+            onStartChat={onStartChat}
+            onOpenCompanionProfile={onOpenCompanionProfile}
+            onCreateGroup={onCreateGroup}
+          />
+          <ProgressiveBlurEdge edge="top" height={18} style={styles.topBlurEdge} />
+        </View>
       )}
       {section === "notices" && source === "community" && (
-        api.community
-          ? <CommunityNotices client={api.community} viewer={viewer} visible={active} totalUnread={communityUnread} onOpen={onCommunityTarget} onRead={onRead} />
-          : <Text style={styles.emptyText}>当前版本暂不支持社区通知。</Text>
+        <View style={styles.listViewport}>
+          {api.community
+            ? <CommunityNotices client={api.community} viewer={viewer} visible={active} totalUnread={communityUnread} onOpen={onCommunityTarget} onRead={onRead} />
+            : <Text style={styles.emptyText}>当前版本暂不支持社区通知。</Text>}
+          <ProgressiveBlurEdge edge="top" height={18} style={styles.topBlurEdge} />
+        </View>
       )}
       {section === "notices" && source === "owner" && viewer.kind === "OWNER" && (
-        <OwnerNotices api={api} visible={active} totalUnread={ownerInboxUnread} onOpen={onLife} onRead={onRead} companions={companions} />
+        <View style={styles.listViewport}>
+          <OwnerNotices api={api} visible={active} totalUnread={ownerInboxUnread} onOpen={onLife} onRead={onRead} companions={companions} />
+          <ProgressiveBlurEdge edge="top" height={18} style={styles.topBlurEdge} />
+        </View>
       )}
     </View>
   );
@@ -221,7 +235,18 @@ function ConversationList({ client, ownerId, draftStore, companions, active, onC
   supportUnread: number;
   onCreateGroup?: () => void;
 }) {
-  const { ui } = useSkin();
+  const { skin, ui } = useSkin();
+  const glassTint = skin.isDark ? "dark" : "light";
+  const reducedMotion = useReducedMotion();
+  const searchScale = useRef(new Animated.Value(1)).current;
+  const triggerSearchBounce = useCallback((to = 1.016) => {
+    if (reducedMotion) return;
+    searchScale.stopAnimation();
+    Animated.sequence([
+      Animated.spring(searchScale, { toValue: to, speed: 28, bounciness: 8, useNativeDriver: Platform.OS !== "web" }),
+      Animated.spring(searchScale, { toValue: 1, speed: 24, bounciness: 6, useNativeDriver: Platform.OS !== "web" }),
+    ]).start();
+  }, [reducedMotion, searchScale]);
   const styles = useThemedStyles(createStyles);
   const [items, setItems] = useState<Chat[]>();
   const [supportLatest, setSupportLatest] = useState<SupportMessage>();
@@ -354,40 +379,51 @@ function ConversationList({ client, ownerId, draftStore, companions, active, onC
         />
       }
     >
-      <View style={styles.searchBar}>
-        <NeumorphicWell borderRadius={RADIUS.chip} style={StyleSheet.absoluteFill} />
-        <Ionicons name="search-outline" size={16} color={ui.secondaryIcon} />
-        <TextInput
-          accessibilityLabel="搜索会话"
-          placeholder="搜索会话标题或成员"
-          placeholderTextColor={ui.placeholder}
-          value={searchQuery}
-          onChangeText={setSearchQuery}
-          returnKeyType="search"
-          autoCapitalize="none"
-          autoCorrect={false}
-          style={styles.searchInput}
-        />
-        {searchQuery !== "" && (
-          <Pressable
+      <View style={styles.searchRow}>
+        <Animated.View style={[styles.searchBar, { transform: [{ scale: searchScale }] }]}>
+          <NeumorphicWell borderRadius={RADIUS.chip} style={StyleSheet.absoluteFill} />
+          <Ionicons name="search-outline" size={16} color={ui.secondaryIcon} />
+          <TextInput
+            accessibilityLabel="搜索会话"
+            placeholder="搜索会话标题或成员"
+            placeholderTextColor={ui.placeholder}
+            value={searchQuery}
+            onChangeText={setSearchQuery}
+            onFocus={() => triggerSearchBounce(1.018)}
+            onBlur={() => triggerSearchBounce(0.992)}
+            returnKeyType="search"
+            autoCapitalize="none"
+            autoCorrect={false}
+            style={styles.searchInput}
+          />
+          {searchQuery !== "" && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="清空搜索"
+              onPress={() => {
+                setSearchQuery("");
+                triggerSearchBounce(0.985);
+              }}
+              hitSlop={8}
+            >
+              <Ionicons name="close-circle" size={16} color={ui.secondaryIcon} />
+            </Pressable>
+          )}
+        </Animated.View>
+        {companions.length > 0 && (
+          <PressableScale
+            haptic="selection"
             accessibilityRole="button"
-            accessibilityLabel="清空搜索"
-            onPress={() => setSearchQuery("")}
-            hitSlop={8}
+            accessibilityLabel="发起对话"
+            onPress={() => { Keyboard.dismiss(); setPickerOpen(true); }}
+            style={styles.composeBtnWrap}
+            contentStyle={styles.composeBtnInner}
           >
-            <Ionicons name="close-circle" size={16} color={ui.secondaryIcon} />
-          </Pressable>
+            <LiquidGlassSurface glass tint={glassTint} variant="capsule" borderRadius={RADIUS.chip} style={StyleSheet.absoluteFill} />
+            <Ionicons name="add" size={20} color={ui.ink} />
+          </PressableScale>
         )}
       </View>
-
-      {companions.length > 0 && (
-        <View style={styles.groupActionRow}>
-          <Button label="发起对话" onPress={() => { Keyboard.dismiss(); setPickerOpen(true); }} />
-          {onCreateGroup && companions.length >= 2 && (
-            <Button label="新建群聊" primary onPress={onCreateGroup} />
-          )}
-        </View>
-      )}
       {error !== "" && (
         <View>
           <Text accessibilityRole="alert" style={styles.errorText}>{error}</Text>
@@ -401,31 +437,40 @@ function ConversationList({ client, ownerId, draftStore, companions, active, onC
       {!items && !error && <ScreenSkeleton variant="list" label="正在读取会话" />}
 
       {rows.length > 0 && (
-        <View style={styles.listCard}>
-          {rows.map((chat, index) => {
-            if (!chat) return <Pressable key="official-support" accessibilityRole="button"
-              accessibilityLabel={unreadLabel("打开官方对话", supportUnread)} onPress={onOpenSupport}
-              style={({ pressed }) => [styles.chatRow, index < rows.length - 1 && styles.chatRowDivider, pressed && styles.chatMainPressed]}>
-              <View style={styles.avatarWrap}>
-                <View style={styles.officialAvatar}><Ionicons name="shield-checkmark-outline" size={24} color={ui.accentInk} /></View>
-                {supportUnread > 0 && <View style={styles.unreadDot} />}
-              </View>
-              <View style={styles.chatMain}>
-                <View style={styles.chatHeaderRow}>
-                  <View style={styles.chatTitleWrap}>
-                    <Text style={styles.chatTitle}>官方</Text>
-                    <Text style={styles.officialBadge}>平台官方</Text>
+        <View style={styles.listStack}>
+          {rows.map((chat) => {
+            if (!chat) return (
+              <PressableScale
+                key="official-support"
+                variant="card"
+                haptic="selection"
+                accessibilityRole="button"
+                accessibilityLabel={unreadLabel("打开官方对话", supportUnread)}
+                onPress={onOpenSupport}
+                style={styles.chatCard}
+                contentStyle={styles.chatRow}
+              >
+                <View style={styles.avatarWrap}>
+                  <View style={styles.officialAvatar}><Ionicons name="shield-checkmark" size={22} color={ui.accentInk} /></View>
+                  {supportUnread > 0 && <View style={styles.unreadDot} />}
+                </View>
+                <View style={styles.chatMain}>
+                  <View style={styles.chatHeaderRow}>
+                    <View style={styles.chatTitleWrap}>
+                      <Text style={styles.chatTitle}>官方</Text>
+                      <Text style={styles.officialBadge}>平台官方</Text>
+                    </View>
+                    {supportLatest && <Text style={styles.chatTime}>{formatShortTime(supportLatest.createdAt)}</Text>}
                   </View>
-                  {supportLatest && <Text style={styles.chatTime}>{formatShortTime(supportLatest.createdAt)}</Text>}
+                  <View style={styles.chatFooterRow}>
+                    <Text style={styles.chatPreview} numberOfLines={1}>{supportLatest?.body ?? "人工客服、系统通知与公告"}</Text>
+                    {supportUnread > 0 && <View style={styles.unreadPill}>
+                      <Text style={styles.unreadCount}>{supportUnread > 99 ? "99+" : supportUnread}</Text>
+                    </View>}
+                  </View>
                 </View>
-                <View style={styles.chatFooterRow}>
-                  <Text style={styles.chatPreview} numberOfLines={1}>{supportLatest?.body ?? "人工客服、系统通知与公告"}</Text>
-                  {supportUnread > 0 && <View style={styles.unreadPill}>
-                    <Text style={styles.unreadCount}>{supportUnread > 99 ? "99+" : supportUnread}</Text>
-                  </View>}
-                </View>
-              </View>
-            </Pressable>;
+              </PressableScale>
+            );
             const title = chat.title ?? (chat.members.map(member => member.displayName).join("、") || "会话");
             const last = chat.lastMessage;
             const draft = draftStore?.readByChatId(ownerId, chat.id);
@@ -448,13 +493,25 @@ function ConversationList({ client, ownerId, draftStore, companions, active, onC
               ? () => onOpenCompanionProfile(member.companionId, chat.id)
               : undefined;
             return (
-              <View
+              <ConversationSwipeRow
                 key={chat.id}
-                style={[
-                  styles.chatRow,
-                  isPinned && styles.chatRowPinned,
-                  index < rows.length - 1 && styles.chatRowDivider,
-                ]}
+                isPinned={isPinned}
+                isMuted={isMuted}
+                glassTint={glassTint}
+                onTogglePin={() => updateChatPref(chat.id, { pinned: !isPinned })}
+                onToggleMute={() => updateChatPref(chat.id, { muted: !isMuted })}
+                onMore={openMenu}
+              >
+              <PressableScale
+                variant="card"
+                haptic="selection"
+                accessibilityRole="button"
+                accessibilityLabel={`打开 ${title} 的会话`}
+                onPress={openChat}
+                onLongPress={openMenu}
+                delayLongPress={320}
+                style={[styles.chatCard, isPinned && styles.chatRowPinned]}
+                contentStyle={styles.chatRow}
               >
                 <Pressable
                   accessibilityRole="button"
@@ -468,14 +525,7 @@ function ConversationList({ client, ownerId, draftStore, companions, active, onC
                   <PixelAvatar name={title} role="companion" uri={member?.avatar} size={46} />
                   {hasUnread && <View style={[styles.unreadDot, isMuted && styles.unreadDotMuted]} />}
                 </Pressable>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={`打开 ${title} 的会话`}
-                  onPress={openChat}
-                  onLongPress={openMenu}
-                  delayLongPress={320}
-                  style={({ pressed }) => [styles.chatMain, pressed && styles.chatMainPressed]}
-                >
+                <View style={styles.chatMain}>
                   <View style={styles.chatHeaderRow}>
                     <View style={styles.chatTitleWrap}>
                       {isPinned && (
@@ -520,8 +570,9 @@ function ConversationList({ client, ownerId, draftStore, companions, active, onC
                       )}
                     </View>
                   </View>
-                </Pressable>
-              </View>
+                </View>
+              </PressableScale>
+              </ConversationSwipeRow>
             );
           })}
         </View>
@@ -589,6 +640,26 @@ function ConversationList({ client, ownerId, draftStore, companions, active, onC
       <BottomSheet visible={pickerOpen} title="发起新对话" onClose={() => setPickerOpen(false)}>
         <ScrollView style={{ maxHeight: Math.round(windowHeight * PICKER_MAX_SCREEN_FRACTION) }}
           contentContainerStyle={styles.pickerList} keyboardShouldPersistTaps="handled">
+          {onCreateGroup && companions.length >= 2 && (
+            <PressableScale
+              variant="card"
+              haptic="selection"
+              accessibilityRole="button"
+              accessibilityLabel="新建群聊"
+              onPress={() => { setPickerOpen(false); onCreateGroup(); }}
+              style={styles.groupCreateCard}
+              contentStyle={styles.pickerRow}
+            >
+              <View style={styles.groupCreateIcon}>
+                <Ionicons name="people-outline" size={20} color={ui.accentInk} />
+              </View>
+              <View style={styles.pickerMain}>
+                <Text style={styles.pickerName}>新建群聊</Text>
+                <Text style={styles.pickerMeta}>选择多位家机一起聊天</Text>
+              </View>
+              <Ionicons name="chevron-forward" size={15} color={ui.secondaryIcon} />
+            </PressableScale>
+          )}
           {companions.map(companion => {
             const openCompanionProfile = onOpenCompanionProfile
               ? () => {
@@ -629,6 +700,127 @@ function ConversationList({ client, ownerId, draftStore, companions, active, onC
         </ScrollView>
       </BottomSheet>
     </ScrollView>
+  );
+}
+
+function ConversationSwipeRow({
+  children,
+  isPinned,
+  isMuted,
+  glassTint,
+  onTogglePin,
+  onToggleMute,
+  onMore,
+}: {
+  children: ReactNode;
+  isPinned: boolean;
+  isMuted: boolean;
+  glassTint: "light" | "dark";
+  onTogglePin: () => void;
+  onToggleMute: () => void;
+  onMore: () => void;
+}) {
+  const { ui } = useSkin();
+  const reducedMotion = useReducedMotion();
+  const styles = useThemedStyles(createStyles);
+  const translateX = useRef(new Animated.Value(0)).current;
+  const openRef = useRef(false);
+  const crossedRef = useRef(false);
+  const native = Platform.OS !== "web";
+  const ACTION_WIDTH = 136;
+
+  const snap = useCallback((open: boolean) => {
+    openRef.current = open;
+    if (reducedMotion) {
+      translateX.setValue(open ? -ACTION_WIDTH : 0);
+      return;
+    }
+    Animated.spring(translateX, {
+      toValue: open ? -ACTION_WIDTH : 0,
+      speed: 22,
+      bounciness: 6,
+      useNativeDriver: native,
+    }).start();
+  }, [native, reducedMotion, translateX]);
+
+  const panResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onMoveShouldSetPanResponder: (_e, g) => Math.abs(g.dx) > 10 && Math.abs(g.dx) > Math.abs(g.dy) * 1.4,
+        onPanResponderGrant: () => {
+          crossedRef.current = false;
+        },
+        onPanResponderMove: (_e, g) => {
+          const base = openRef.current ? -ACTION_WIDTH : 0;
+          const next = Math.max(-ACTION_WIDTH - 14, Math.min(0, base + g.dx));
+          translateX.setValue(next);
+          if (next <= -ACTION_WIDTH * 0.55 && !crossedRef.current) {
+            crossedRef.current = true;
+            hapticImpactLight();
+          }
+        },
+        onPanResponderRelease: (_e, g) => {
+          const base = openRef.current ? -ACTION_WIDTH : 0;
+          const projected = base + g.dx;
+          snap(projected < -ACTION_WIDTH * 0.48 || g.vx < -0.35);
+        },
+        onPanResponderTerminate: () => snap(openRef.current),
+      }),
+    [snap, translateX],
+  );
+
+  const orbScale = translateX.interpolate({
+    inputRange: [-ACTION_WIDTH, -32, 0],
+    outputRange: [1, 0.72, 0.4],
+    extrapolate: "clamp",
+  });
+  const orbOpacity = translateX.interpolate({
+    inputRange: [-ACTION_WIDTH, -24, 0],
+    outputRange: [1, 0.45, 0],
+    extrapolate: "clamp",
+  });
+
+  return (
+    <View style={styles.swipeContainer}>
+      <Animated.View style={[styles.swipeActions, { opacity: orbOpacity, transform: [{ scale: orbScale }] }]}>
+        <PressableScale
+          haptic="selection"
+          accessibilityRole="button"
+          accessibilityLabel={isPinned ? "取消置顶" : "置顶会话"}
+          onPress={() => { snap(false); onTogglePin(); }}
+          style={styles.swipeOrbWrap}
+          contentStyle={styles.swipeOrbInner}
+        >
+          <LiquidGlassSurface glass tint={glassTint} variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
+          <Ionicons name={isPinned ? "pin" : "pin-outline"} size={17} color={ui.accentInk} />
+        </PressableScale>
+        <PressableScale
+          haptic="selection"
+          accessibilityRole="button"
+          accessibilityLabel={isMuted ? "取消免打扰" : "设为免打扰"}
+          onPress={() => { snap(false); onToggleMute(); }}
+          style={styles.swipeOrbWrap}
+          contentStyle={styles.swipeOrbInner}
+        >
+          <LiquidGlassSurface glass tint={glassTint} variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
+          <Ionicons name={isMuted ? "notifications-outline" : "notifications-off-outline"} size={17} color={ui.accentInk} />
+        </PressableScale>
+        <PressableScale
+          haptic="selection"
+          accessibilityRole="button"
+          accessibilityLabel="更多会话选项"
+          onPress={() => { snap(false); onMore(); }}
+          style={styles.swipeOrbWrap}
+          contentStyle={styles.swipeOrbInner}
+        >
+          <LiquidGlassSurface glass tint={glassTint} variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
+          <Ionicons name="ellipsis-horizontal" size={17} color={ui.ink} />
+        </PressableScale>
+      </Animated.View>
+      <Animated.View style={{ transform: [{ translateX }] }} {...panResponder.panHandlers}>
+        {children}
+      </Animated.View>
+    </View>
   );
 }
 
@@ -673,7 +865,18 @@ function NoticeList<T extends { id: string; readAt?: string | null }, Cursor>({ 
   onOpen: (item: T) => void;
   onRead: () => void;
 }) {
-  const { ui } = useSkin();
+  const { skin, ui } = useSkin();
+  const glassTint = skin.isDark ? "dark" : "light";
+  const reducedMotion = useReducedMotion();
+  const searchScale = useRef(new Animated.Value(1)).current;
+  const triggerSearchBounce = useCallback((to = 1.016) => {
+    if (reducedMotion) return;
+    searchScale.stopAnimation();
+    Animated.sequence([
+      Animated.spring(searchScale, { toValue: to, speed: 28, bounciness: 8, useNativeDriver: Platform.OS !== "web" }),
+      Animated.spring(searchScale, { toValue: 1, speed: 24, bounciness: 6, useNativeDriver: Platform.OS !== "web" }),
+    ]).start();
+  }, [reducedMotion, searchScale]);
   const s = useCommunityStyles();
   const styles = useThemedStyles(createStyles);
   const [items, setItems] = useState<T[]>();
@@ -816,6 +1019,8 @@ function NoticeList<T extends { id: string; readAt?: string | null }, Cursor>({ 
 
 const createStyles = (ui: UiPalette) => StyleSheet.create({
   page: { flex: 1 },
+  listViewport: { flex: 1, position: "relative" },
+  topBlurEdge: { position: "absolute", top: 0, left: 0, right: 0 },
   topBar: {
     flexDirection: "row",
     alignItems: "center",
@@ -846,15 +1051,25 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   },
   content: {
     paddingHorizontal: CHROME.screenInset,
+    paddingTop: 4,
     paddingBottom: CHROME.scrollBottomClearance + 16,
     gap: 12,
   },
+  searchRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
   searchBar: {
+    flex: 1,
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
     minHeight: 40,
     paddingHorizontal: 14,
+    borderRadius: RADIUS.chip,
+    backgroundColor: "transparent",
+    overflow: "hidden",
   },
   searchInput: {
     flex: 1,
@@ -862,11 +1077,50 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     fontSize: 14,
     color: ui.ink,
   },
-  groupActionRow: { flexDirection: "row", justifyContent: "space-between", gap: 8 },
-  listCard: {
-    borderRadius: 24,
-    borderWidth: 1,
-    borderColor: ui.line,
+  composeBtnWrap: {
+    width: 40,
+    height: 40,
+    borderRadius: RADIUS.chip,
+    backgroundColor: "transparent",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: ui.highlight,
+    overflow: "hidden",
+  },
+  composeBtnInner: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  listStack: {
+    gap: 10,
+  },
+  swipeContainer: {
+    position: "relative",
+    justifyContent: "center",
+    backgroundColor: "transparent",
+  },
+  swipeActions: {
+    position: "absolute",
+    right: 4,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    backgroundColor: "transparent",
+  },
+  swipeOrbWrap: {
+    width: 38,
+    height: 38,
+    borderRadius: RADIUS.pill,
+    backgroundColor: "transparent",
+    overflow: "hidden",
+  },
+  swipeOrbInner: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  chatCard: {
+    borderRadius: RADIUS.cardOuter,
     backgroundColor: ui.white,
     overflow: "hidden",
   },
@@ -880,9 +1134,18 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   chatRowPinned: {
     backgroundColor: ui.background[0],
   },
-  chatRowDivider: {
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: ui.line,
+  groupCreateCard: {
+    borderRadius: RADIUS.cardInner,
+    backgroundColor: ui.accentWash,
+    overflow: "hidden",
+  },
+  groupCreateIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: RADIUS.chip,
+    backgroundColor: ui.white,
+    alignItems: "center",
+    justifyContent: "center",
   },
   avatarWrap: { position: "relative" },
   officialAvatar: { width: 46, height: 46, borderRadius: RADIUS.bubble, backgroundColor: ui.accentWash,

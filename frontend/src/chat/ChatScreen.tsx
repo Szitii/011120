@@ -7,6 +7,7 @@ import { discardChatImages, MAX_CHAT_IMAGES, stageChatImages, type ChatImageDraf
 import { useThemedStyles, useSkin } from "../theme/SkinProvider";
 import { ScreenSkeleton } from "../theme/ScreenSkeleton";
 import type { UiPalette } from "../theme/skinTokens";
+import { GLASS_MATERIAL } from "../theme/skinTokens";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -24,7 +25,9 @@ import {
   View,
 } from "react-native";
 import { setStringAsync } from "expo-clipboard";
+import { BlurView } from "expo-blur";
 import { AmbientBackdrop } from "../components/AmbientBackdrop";
+import { useReducedMotion } from "../theme/motionTokens";
 import { NeumorphicWell } from "../components/NeumorphicWell";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import type { Chat, ChatActivity, ChatMessage, ChatSendResult, ChatVoiceInput, Wallet } from "../../../contracts/chat";
@@ -37,13 +40,19 @@ import { ChatHistorySearch } from "./ChatHistorySearch";
 import { makeIdempotencyKey, type ChatClient } from "./client";
 import { chatDraftKey, type ChatDraftStore } from "./draftStore";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
+import { MediaLightbox } from "../components/MediaLightbox";
 import { PixelAvatar } from "../components/PixelAvatar";
+import { PressableScale } from "../components/PressableScale";
+import { ProgressiveBlurEdge } from "../components/ProgressiveBlurEdge";
 import { CHROME, RADIUS } from "../theme/layoutTokens";
 import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
 import type { QuoteInput } from "../album/store";
 import { BottomSheet } from "../components/BottomSheet";
 import { CommunityButton } from "../community/components";
 import { VoiceComposer } from "./VoiceComposer";
+import { VoiceWaveLine } from "./VoiceWaveLine";
+import { ChatBubbleMotionRow } from "./ChatBubbleMotionRow";
+import { AttachmentBloomMenu } from "./AttachmentBloomMenu";
 import { ChatEmojiPanel } from "./ChatEmojiPanel";
 import { insertChatEmoji, type ComposerSelection } from "./emoji";
 import { quotaMessage } from "../wallet/wallet";
@@ -146,8 +155,25 @@ export function ChatScreen({
   onOpenProfile: (companionId: string | null, chatId?: string) => void;
 }) {
   const { skin, ui } = useSkin();
+  const glassTint = skin.isDark ? "dark" : "light";
+  const reducedMotion = useReducedMotion();
   const styles = useThemedStyles(createStyles);
+  const [lightboxUri, setLightboxUri] = useState<string | undefined>(undefined);
+  const [longPressPulse, setLongPressPulse] = useState<{ id: string; seq: number }>();
+  const [heartPulse, setHeartPulse] = useState<{ id: string; seq: number }>();
+  const [likedIds, setLikedIds] = useState<Record<string, boolean>>({});
+  const lastTapRef = useRef<{ id: string; time: number } | null>(null);
+  const mountTimeRef = useRef(Date.now());
+  const sendPlaneAnim = useRef(new Animated.Value(0)).current;
+  const plusRotateAnim = useRef(new Animated.Value(0)).current;
   const { playback, toggle, stop: stopPlayback } = useVoicePlayback();
+  const [floatingDate, setFloatingDate] = useState("");
+  const floatingDateOpacity = useRef(new Animated.Value(0)).current;
+  const floatingDateTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const topVisibleSentAtRef = useRef<string | undefined>(undefined);
+  const avatarTilt = useRef(new Animated.Value(0)).current;
+  const avatarRipple = useRef(new Animated.Value(0)).current;
+  const dotAnim = useRef(new Animated.Value(0)).current;
   const appActive = useAppIsActive();
   const wasActive = useRef(appActive);
   const [chat, setChat] = useState<Chat | null>(null);
@@ -200,10 +226,50 @@ export function ChatScreen({
     return () => cancelAnimationFrame(frame);
   }, [loading, historySearchOpen, jumpId, jumpIndex, scrollToMessage]);
 
-  useEffect(() => () => clearTimeout(jumpTimer.current), []);
+  useEffect(() => () => {
+    clearTimeout(jumpTimer.current);
+    clearTimeout(floatingDateTimer.current);
+  }, []);
+
+  const triggerCompanionPresence = useCallback(() => {
+    if (reducedMotion) return;
+    const native = Platform.OS !== "web";
+    avatarTilt.stopAnimation();
+    avatarTilt.setValue(0);
+    avatarRipple.stopAnimation();
+    avatarRipple.setValue(0);
+    Animated.parallel([
+      Animated.sequence([
+        Animated.timing(avatarTilt, { toValue: -1, duration: 80, useNativeDriver: native }),
+        Animated.timing(avatarTilt, { toValue: 1, duration: 100, useNativeDriver: native }),
+        Animated.spring(avatarTilt, { toValue: 0, speed: 24, bounciness: 10, useNativeDriver: native }),
+      ]),
+      Animated.timing(avatarRipple, { toValue: 1, duration: 460, useNativeDriver: native }),
+    ]).start();
+  }, [avatarRipple, avatarTilt, reducedMotion]);
+
+  const isReplying = Boolean(chat?.replying);
+  useEffect(() => {
+    if (!isReplying || reducedMotion) {
+      dotAnim.setValue(0);
+      return;
+    }
+    const native = Platform.OS !== "web";
+    const loop = Animated.loop(
+      Animated.timing(dotAnim, { toValue: 1, duration: 960, useNativeDriver: native }),
+    );
+    loop.start();
+    return () => {
+      loop.stop();
+      dotAnim.setValue(0);
+    };
+  }, [dotAnim, isReplying, reducedMotion]);
 
   const onViewableMessages = useCallback<ViewableMessages>(({ viewableItems }) => {
-    const ids = new Set<string>(viewableItems.filter(row => row.isViewable).map(row => row.item.id));
+    const visible = viewableItems.filter(row => row.isViewable);
+    const ids = new Set<string>(visible.map(row => row.item.id));
+    const topRow = visible[visible.length - 1];
+    if (topRow?.item?.sentAt) topVisibleSentAtRef.current = topRow.item.sentAt;
     if (waitingForUnread.current && !ids.has(waitingForUnread.current)) return;
     waitingForUnread.current = undefined;
     visibleAnchor.current = ids.values().next().value;
@@ -235,8 +301,22 @@ export function ChatScreen({
   const [voiceBusy, setVoiceBusy] = useState(false);
   const [tray, setTray] = useState<"none" | "emoji" | "attachments">("none");
   const [keyboardVisible, setKeyboardVisible] = useState(false);
-  const [themePref, setThemePref] = useState<ChatThemePreference>({ bubbleSkin: "default", background: "pearl" });
+  const [themePref, setThemePref] = useState<ChatThemePreference>({ bubbleSkin: "ice", background: "rose" });
   const [attachNotice, setAttachNotice] = useState("");
+
+  useEffect(() => {
+    const target = tray === "attachments" ? 1 : 0;
+    if (reducedMotion) {
+      plusRotateAnim.setValue(target);
+      return;
+    }
+    Animated.spring(plusRotateAnim, {
+      toValue: target,
+      speed: 24,
+      bounciness: 8,
+      useNativeDriver: Platform.OS !== "web",
+    }).start();
+  }, [tray, plusRotateAnim, reducedMotion]);
 
   useEffect(() => {
     if (Platform.OS === "web" || !appActive || !client.sendVoice) { setVoiceInput(false); return; }
@@ -1001,7 +1081,13 @@ export function ChatScreen({
       behavior={Platform.OS === "ios" ? "padding" : undefined}
       keyboardVerticalOffset={Platform.OS === "ios" ? 10 : 0}
     >
-      {theme.background !== ui.background && <AmbientBackdrop colors={theme.background} />}
+      <AmbientBackdrop colors={theme.background} />
+      <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.orbLayer]}>
+        <ExpoImage source={{ uri: theme.orbs[0] }} cachePolicy="memory" contentFit="contain" style={styles.orbTopLeft} />
+        <ExpoImage source={{ uri: theme.orbs[1] }} cachePolicy="memory" contentFit="contain" style={styles.orbMidRight} />
+        <ExpoImage source={{ uri: theme.orbs[2] }} cachePolicy="memory" contentFit="contain" style={styles.orbBottomLeft} />
+      </View>
+      <ProgressiveBlurEdge edge="top" height={84} opaqueTop={46} baseColor={theme.background[0]} style={styles.topBlurEdge} />
 
       <View style={styles.header}>
         <Pressable
@@ -1010,7 +1096,7 @@ export function ChatScreen({
           accessibilityRole="button"
           accessibilityLabel={selectingReport ? "取消举报多选" : backLabel}
         >
-          <LiquidGlassSurface glass borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
+          <LiquidGlassSurface glass tint={glassTint} borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
           <Ionicons name="chevron-back" size={19} color={ui.ink} />
         </Pressable>
 
@@ -1021,11 +1107,57 @@ export function ChatScreen({
           onPress={profileId ? () => onOpenProfile(profileId, chat?.direct ? chat.id : undefined) : undefined}
           style={({ pressed }) => [styles.titleBlock, profileId && pressed && { opacity: 0.72 }]}
         >
-          <LiquidGlassSurface glass style={StyleSheet.absoluteFill} />
-          <ChatAvatar name={title} avatar={directMember?.avatar} size={30} />
+          <View style={styles.headerAvatarWrap}>
+            {!reducedMotion && (
+              <Animated.View
+                pointerEvents="none"
+                style={[
+                  styles.avatarRippleRing,
+                  {
+                    borderColor: ui.accent,
+                    opacity: avatarRipple.interpolate({ inputRange: [0, 0.2, 1], outputRange: [0, 0.55, 0] }),
+                    transform: [{ scale: avatarRipple.interpolate({ inputRange: [0, 1], outputRange: [0.9, 1.48] }) }],
+                  },
+                ]}
+              />
+            )}
+            <Animated.View style={{
+              transform: [{ rotate: avatarTilt.interpolate({ inputRange: [-1, 0, 1], outputRange: ["-6deg", "0deg", "6deg"] }) }],
+            }}>
+              <ChatAvatar name={title} avatar={directMember?.avatar} size={30} />
+            </Animated.View>
+          </View>
           <View style={styles.titleCopy}>
-            <Text style={styles.titleText} numberOfLines={1}>{title}</Text>
-            {replyStatus ? <Text style={styles.typingText} numberOfLines={2}>{replyStatus}</Text> : null}
+            <View style={styles.titleNameRow}>
+              <Text style={styles.titleText} numberOfLines={1}>{title}</Text>
+              {chat?.replying && (
+                <View style={styles.statusMicroPill}>
+                  <LiquidGlassSurface glass tint={glassTint} variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
+                  {[0, 1, 2].map(idx => (
+                    <Animated.View
+                      key={idx}
+                      style={[
+                        styles.statusDot,
+                        { backgroundColor: ui.accent },
+                        !reducedMotion && {
+                          opacity: dotAnim.interpolate({
+                            inputRange: [0, 0.5, 1],
+                            outputRange: idx === 1 ? [0.45, 1, 0.45] : [0.95, 0.35, 0.95],
+                          }),
+                          transform: [{
+                            scale: dotAnim.interpolate({
+                              inputRange: [0, 0.5, 1],
+                              outputRange: idx === 1 ? [0.85, 1.15, 0.85] : [1.1, 0.82, 1.1],
+                            }),
+                          }],
+                        },
+                      ]}
+                    />
+                  ))}
+                </View>
+              )}
+            </View>
+            {replyStatus ? <Text style={styles.typingText} numberOfLines={1}>{replyStatus}</Text> : null}
           </View>
         </Pressable>
 
@@ -1044,7 +1176,7 @@ export function ChatScreen({
                 setHistorySearchOpen(true);
               }}
             >
-              <LiquidGlassSurface glass borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
+              <LiquidGlassSurface glass tint={glassTint} borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
               <Ionicons name="search-outline" size={19} color={ui.ink} />
             </Pressable>
             <Pressable
@@ -1054,7 +1186,7 @@ export function ChatScreen({
               disabled={sending || voiceBusy}
               onPress={() => onOpenSettings(chat.id, directMember?.companionId)}
             >
-              <LiquidGlassSurface glass borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
+              <LiquidGlassSurface glass tint={glassTint} borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
               <Ionicons name="ellipsis-horizontal" size={19} color={ui.ink} />
             </Pressable>
           </View>
@@ -1091,6 +1223,25 @@ export function ChatScreen({
             latestOffset.current = offset;
             setShowReturnToLatest(offset > RETURN_TO_LATEST_SCROLL_DISTANCE);
             if (offset <= LATEST_SCROLL_DISTANCE && !waitingForUnread.current) setNewMessageCount(0);
+            if (offset > 48 && topVisibleSentAtRef.current) {
+              const label = formatFloatingDate(topVisibleSentAtRef.current);
+              if (label) {
+                setFloatingDate(label);
+                if (reducedMotion) {
+                  floatingDateOpacity.setValue(1);
+                } else {
+                  Animated.timing(floatingDateOpacity, { toValue: 1, duration: 140, useNativeDriver: Platform.OS !== "web" }).start();
+                }
+                clearTimeout(floatingDateTimer.current);
+                floatingDateTimer.current = setTimeout(() => {
+                  if (reducedMotion) {
+                    floatingDateOpacity.setValue(0);
+                  } else {
+                    Animated.timing(floatingDateOpacity, { toValue: 0, duration: 240, useNativeDriver: Platform.OS !== "web" }).start();
+                  }
+                }, 1200);
+              }
+            }
           }}
           scrollEventThrottle={100}
           onScrollToIndexFailed={({ index, averageItemLength }) => {
@@ -1148,20 +1299,35 @@ export function ChatScreen({
                 <Text accessibilityRole="header" style={styles.newMessageLabel}>以下为未读消息</Text>
                 <View style={styles.unreadDividerRule} />
               </View>}
-              {time && <Text style={styles.timeDivider}>{time}</Text>}
+              {time && (
+                <View style={styles.dividerRow}>
+                  <View style={styles.microDash} />
+                  <Text style={styles.timeDivider}>{time}</Text>
+                  <View style={styles.microDash} />
+                </View>
+              )}
             </>;
             const canReport = Boolean(chat && client.reportChat && item.status === "SENT");
             const selected = reportSelection?.includes(item.id) === true;
-            if (item.action) return <View nativeID={messageAnchorId(item.id)}>{labels}
+            const echoedAction = !item.images?.length && !item.audio ? normalizeBracketedOwnerAction(item.body) : undefined;
+            if (item.action || echoedAction) return <View nativeID={messageAnchorId(item.id)}>{labels}
               <View style={selected ? styles.highlightedMessage : undefined}>
                 <Pressable disabled={!canReport || selectingReport} onLongPress={() => setReportMenuId(item.id)}
                   accessibilityActions={canReport && !selectingReport ? [{ name: "report", label: "举报" }] : undefined}
                   onAccessibilityAction={event => { if (event.nativeEvent.actionName === "report") beginReport(item.id); }}>
-                  <Text style={styles.actionEvent}>{formatChatAction(item.action, item.companionId)}</Text>
+                  <View style={styles.dividerRow}>
+                    <View style={styles.microDash} />
+                    <Text style={styles.actionEvent}>{item.action ? formatChatAction(item.action, item.companionId) : echoedAction}</Text>
+                    <View style={styles.microDash} />
+                  </View>
                 </Pressable>
                 {selectionControl(item)}
               </View>
             </View>;
+            const prevMsg = visibleMessages[index + 1];
+            const nextMsg = visibleMessages[index - 1];
+            const groupedWithPrev = sameMessageGroup(item, prevMsg) && !time && unreadDivider !== item.id;
+            const groupedWithNext = sameMessageGroup(nextMsg, item) && !chatTimeDivider(nextMsg?.sentAt, item.sentAt) && unreadDivider !== nextMsg?.id;
             const isMine = item.companionId === null;
             const reminderLabel = !isMine && chat?.direct ? chatReminderLabel(item) : undefined;
             const sender = chat?.members.find(member => member.companionId === item.companionId);
@@ -1176,13 +1342,28 @@ export function ChatScreen({
             const quotePayload: QuoteInput | undefined = chat && item.body && item.status === "SENT"
               ? { chatId: chat.id, messageId: item.id, speaker: senderName, text: item.body, sentAt: item.sentAt }
               : undefined;
-            const openMessageMenu = quotePayload || canReport ? () => {
+            const canQuoteToInput = Boolean(item.body && item.status === "SENT" && !groupReadOnly && !voiceBusy);
+            const triggerBubbleMenu = (fn: () => void) => () => {
+              setLongPressPulse(prev => ({ id: item.id, seq: (prev?.seq ?? 0) + 1 }));
+              fn();
+            };
+            const handleBubbleTap = () => {
+              const now = Date.now();
+              if (lastTapRef.current && lastTapRef.current.id === item.id && now - lastTapRef.current.time < 280) {
+                lastTapRef.current = null;
+                setLikedIds(prev => ({ ...prev, [item.id]: !prev[item.id] }));
+                setHeartPulse(prev => ({ id: item.id, seq: (prev?.seq ?? 0) + 1 }));
+                triggerCompanionPresence();
+              } else {
+                lastTapRef.current = { id: item.id, time: now };
+              }
+            };
+            const openMessageMenu = quotePayload || canReport ? triggerBubbleMenu(() => {
               setQuoteResult("");
               setQuote(quotePayload);
               setReportMenuId(canReport ? item.id : undefined);
-            } : undefined;
+            }) : undefined;
             const reportAction = canReport ? [{ name: "report", label: "举报" }] : [];
-            const canQuoteToInput = Boolean(item.body && item.status === "SENT" && !groupReadOnly && !voiceBusy);
             const textA11yActions = quotePayload
               ? [
                   ...reportAction,
@@ -1200,29 +1381,79 @@ export function ChatScreen({
                   ...(onSaveQuote && quotePayload ? [{ name: "save-quote", label: "保存到小家相册" }] : []),
                 ]
               : reportAction;
+            const isRecentMine = isMine && Date.parse(item.sentAt) > mountTimeRef.current;
+            const bubbleRadii = isMine
+              ? { borderTopLeftRadius: 20, borderBottomLeftRadius: 20, borderBottomRightRadius: 20, borderTopRightRadius: 6 }
+              : { borderTopRightRadius: 20, borderBottomRightRadius: 20, borderBottomLeftRadius: 20, borderTopLeftRadius: 6 };
 
             return (
               <View nativeID={messageAnchorId(item.id)} style={highlightedMessage === item.id ? styles.highlightedMessage : undefined}>
               {labels}
               <View style={selected ? styles.highlightedMessage : undefined}>
+              <ChatBubbleMotionRow
+                isMine={isMine}
+                floatIn={isRecentMine}
+                pulseKey={longPressPulse?.id === item.id ? longPressPulse.seq : 0}
+                heartKey={heartPulse?.id === item.id ? heartPulse.seq : 0}
+                onSwipeQuote={canQuoteToInput && !selectingReport && item.body ? () => quoteMessageToInput(item.body!) : undefined}
+              >
               <View pointerEvents={selectingReport ? "none" : "auto"} accessibilityElementsHidden={selectingReport}
                 importantForAccessibility={selectingReport ? "no-hide-descendants" : "auto"}
-                style={[styles.msgRow, isMine && styles.msgRowMine, selectingReport && (isMine ? styles.reportInsetMine : styles.reportInset)]}>
+                style={[
+                  styles.msgRow,
+                  groupedWithNext && styles.msgRowGrouped,
+                  isMine && styles.msgRowMine,
+                  selectingReport && (isMine ? styles.reportInsetMine : styles.reportInset),
+                ]}>
                 <ChatAvatar name={senderName} owner={isMine} avatar={isMine ? ownerAvatar : sender?.avatar} size={32}
                   onPress={() => onOpenProfile(item.companionId, chat?.direct ? chat.id : undefined)} />
                 <View style={[styles.bubbleWrap, isMine && styles.bubbleWrapMine]}>
-                  {!isMine && !chat?.direct ? (
+                  {!isMine && !chat?.direct && !groupedWithPrev ? (
                     <Text style={styles.senderLabel}>{senderName}</Text>
                   ) : null}
                   {!isMine && item.activities?.length ? renderActivityStrip(item.id, item.activities) : null}
+                  {(() => {
+                    const isPureEmoji = item.status !== "BLOCKED"
+                      && item.status !== "FAILED"
+                      && !item.images?.length
+                      && audioLength <= 0
+                      && isPureEmojiMessage(item.body);
+                    return (
                   <View
                     style={[
                       styles.bubble,
-                      isMine
-                        ? { backgroundColor: theme.mineBg, borderColor: theme.mineBorder, borderBottomRightRadius: 6 }
-                        : { backgroundColor: theme.otherBg, borderColor: theme.otherBorder, borderBottomLeftRadius: 6 },
+                      isPureEmoji
+                        ? styles.emojiOnlyBubble
+                        : isMine
+                          ? { backgroundColor: theme.mineBg, borderColor: theme.mineBorder, ...bubbleRadii }
+                          : { backgroundColor: theme.otherBg, borderColor: theme.otherBorder, ...bubbleRadii },
                     ]}
                   >
+                    {!isPureEmoji && (
+                      <>
+                        {Platform.OS !== "android" && (
+                          <BlurView
+                            intensity={skin.isDark ? 42 : 30}
+                            tint={glassTint}
+                            pointerEvents="none"
+                            style={StyleSheet.absoluteFill}
+                          />
+                        )}
+                        <View
+                          pointerEvents="none"
+                          style={[
+                            styles.bubbleGleam,
+                            {
+                              backgroundColor: isMine
+                                ? GLASS_MATERIAL.bubbleGleam.mine
+                                : skin.isDark
+                                  ? GLASS_MATERIAL.bubbleGleam.dark
+                                  : GLASS_MATERIAL.bubbleGleam.light,
+                            },
+                          ]}
+                        />
+                      </>
+                    )}
                     {item.status === "BLOCKED" ? (
                       <Text style={styles.failedText}>这条回复没有通过安全检查</Text>
                     ) : item.status === "FAILED" ? (
@@ -1254,7 +1485,7 @@ export function ChatScreen({
                             accessibilityActions={reportAction} onAccessibilityAction={event => {
                               if (event.nativeEvent.actionName === "report") beginReport(item.id);
                             }}>
-                            <ChatHistoryImage image={image} storage={client.imageStorage} />
+                            <ChatHistoryImage image={image} storage={client.imageStorage} onOpen={setLightboxUri} />
                           </Pressable>
                         ))}
                         {audioLength > 0 ? (
@@ -1294,15 +1525,22 @@ export function ChatScreen({
                               }}
                               style={[
                                 styles.voiceBubble,
-                                { minWidth: Math.min(180, 68 + audioLength * 6) },
+                                { minWidth: Math.min(208, 146 + audioLength * 3) },
                                 isMine && { flexDirection: "row-reverse" },
                               ]}
                             >
-                              <VoiceWave active={voiceStatus === "playing"} color={isMine ? theme.mineText : ui.accentInk} />
+                              <VoiceTriggerCircle
+                                status={voiceStatus}
+                                iconColor={isMine ? theme.mineText : ui.accentInk}
+                                isMine={isMine}
+                                isDark={skin.isDark}
+                              />
+                              <VoiceWaveLine active={voiceStatus === "playing"} isMine={isMine} />
                               <Text style={[styles.voiceDuration, isMine && { color: theme.mineText }]}>
-                                {audioLength}"
+                                {voiceStatus === "playing" && playback?.duration && playback.currentTime !== undefined
+                                  ? Math.max(1, Math.ceil(playback.duration - playback.currentTime))
+                                  : audioLength}"
                               </Text>
-                              {voiceStatus === "loading" && <ActivityIndicator size="small" color={isMine ? theme.mineText : ui.accent} />}
                             </Pressable>
                             {voiceStatus === "expired" && <Text style={styles.voiceMeta}>语音已过期</Text>}
                             {voiceStatus === "error" && <Text accessibilityRole="alert" style={styles.voiceMeta}>播放失败，可重试</Text>}
@@ -1314,7 +1552,7 @@ export function ChatScreen({
                           </View>
                         ) : (
                           item.images?.length && item.body === "[图片]" ? null : <Pressable
-                            disabled={!openMessageMenu}
+                            onPress={handleBubbleTap}
                             onLongPress={openMessageMenu}
                             accessibilityActions={textA11yActions}
                             onAccessibilityAction={event => {
@@ -1333,7 +1571,7 @@ export function ChatScreen({
                               }
                             }}
                           >
-                            <Text style={[styles.msgText, isMine && { color: theme.mineText }]}>
+                            <Text style={[styles.msgText, isMine && !isPureEmoji && { color: theme.mineText }, isPureEmoji && styles.emojiOnlyText]}>
                               {item.body ?? "（消息暂不可显示）"}
                             </Text>
                           </Pressable>
@@ -1341,15 +1579,36 @@ export function ChatScreen({
                       </>
                     )}
                   </View>
+                    );
+                  })()}
+                  {likedIds[item.id] && (
+                    <View
+                      pointerEvents="none"
+                      style={[
+                        styles.heartBadge,
+                        isMine ? styles.heartBadgeMine : styles.heartBadgeOther,
+                        { backgroundColor: skin.isDark ? "rgba(42,32,44,0.72)" : "rgba(255,255,255,0.78)", borderColor: ui.highlight },
+                      ]}
+                    >
+                      <Ionicons name="heart" size={11} color="#D46A84" />
+                    </View>
+                  )}
                   {reminderLabel && <Text style={styles.reminderLabel}>{reminderLabel}</Text>}
                 </View>
               </View>
+              </ChatBubbleMotionRow>
               {selectionControl(item)}
               </View>
               </View>
             );
           }}
         />
+        {floatingDate !== "" && (
+          <Animated.View pointerEvents="none" style={[styles.floatingDateWrap, { opacity: floatingDateOpacity }]}>
+            <LiquidGlassSurface glass tint={glassTint} variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
+            <Text style={[styles.floatingDateText, { color: ui.ink }]}>{floatingDate}</Text>
+          </Animated.View>
+        )}
         {(showReturnToLatest || newMessageCount > 0) && (
           <Pressable
             accessibilityRole="button"
@@ -1523,7 +1782,6 @@ export function ChatScreen({
         </View>
       ) : (
         <View style={styles.composerWrap}>
-          <LiquidGlassSurface glass variant="chrome" borderRadius={RADIUS.cardOuter} style={StyleSheet.absoluteFill} />
           {!!attachNotice && <Text accessibilityLiveRegion="polite" style={styles.attachNotice}>{attachNotice}</Text>}
           {photos.length > 0 && (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled"
@@ -1541,7 +1799,8 @@ export function ChatScreen({
           )}
           <View style={styles.composerRow}>
             {voiceInput && !photos.length && !pickingPhotos && (
-              <Pressable
+              <PressableScale
+                haptic="impactLight"
                 accessibilityRole="button"
                 accessibilityLabel={voiceMode ? "切换打字" : "切换语音"}
                 disabled={voiceBusy || sending}
@@ -1557,17 +1816,23 @@ export function ChatScreen({
                     setVoiceMode(true);
                   }
                 }}
-                style={({ pressed }) => [styles.composerButton, pressed && styles.composerButtonActive]}
+                style={styles.composerButtonWrap}
+                contentStyle={styles.composerButtonInner}
               >
+                <LiquidGlassSurface glass tint={glassTint} variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
                 <Ionicons name={voiceMode ? "keypad-outline" : "mic-outline"} size={20} color={ui.accentInk} />
-              </Pressable>
+              </PressableScale>
             )}
 
             {client.imageStorage && !showVoiceComposer && (
-              <Pressable accessibilityRole="button" accessibilityLabel="附件"
+              <PressableScale
+                haptic="impactLight"
+                accessibilityRole="button"
+                accessibilityLabel="附件"
                 accessibilityState={{ expanded: attachmentsOpen }}
                 disabled={voiceBusy || sending || pickingPhotos || !chat || imageRetry}
-                style={({ pressed }) => [styles.composerButton, (attachmentsOpen || pressed) && styles.composerButtonActive]}
+                style={styles.composerButtonWrap}
+                contentStyle={[styles.composerButtonInner, attachmentsOpen && styles.composerButtonActive]}
                 onPress={() => {
                   setVoiceMode(false);
                   setMentionOpen(false);
@@ -1577,8 +1842,15 @@ export function ChatScreen({
                   }
                   setTray(attachmentsOpen ? "none" : "attachments");
                 }}>
-                <Ionicons name="add" size={21} color={ui.accentInk} />
-              </Pressable>
+                <LiquidGlassSurface glass tint={glassTint} variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
+                <Animated.View
+                  style={{
+                    transform: [{ rotate: plusRotateAnim.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "45deg"] }) }],
+                  }}
+                >
+                  <Ionicons name="add" size={21} color={ui.accentInk} />
+                </Animated.View>
+              </PressableScale>
             )}
 
             {showVoiceComposer ? (
@@ -1587,13 +1859,14 @@ export function ChatScreen({
               </View>
             ) : (
               <View style={styles.inputPill}>
-                <NeumorphicWell borderRadius={RADIUS.cardInner} style={StyleSheet.absoluteFill} />
+                <LiquidGlassSurface glass tint={glassTint} variant="capsule" borderRadius={RADIUS.pill} style={[StyleSheet.absoluteFill, styles.inputGlassBg]} />
                 {chat?.direct === false && !imageRetry && (
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel="提及家机"
                     disabled={voiceBusy}
                     onPress={() => setMentionOpen(value => !value)}
+                    style={styles.mentionBtn}
                   >
                     <Ionicons name="at-outline" size={20} color={ui.accentInk} />
                   </Pressable>
@@ -1622,7 +1895,7 @@ export function ChatScreen({
                   selection={emojiCaret}
                   placeholder="发消息…"
                   placeholderTextColor={ui.muted}
-                  style={styles.input}
+                  style={[styles.input, !draft.includes("\n") && styles.inputSingleLine]}
                   multiline
                   editable={!!chat && !voiceBusy && !(photos.length > 0 && (sending || imageRetry))}
                   returnKeyType="send"
@@ -1631,7 +1904,8 @@ export function ChatScreen({
               </View>
             )}
 
-            <Pressable
+            <PressableScale
+              haptic="impactLight"
               accessibilityRole="button"
               accessibilityLabel={tray === "emoji" ? "切换到键盘" : "表情"}
               disabled={voiceBusy || sending || !chat}
@@ -1647,53 +1921,71 @@ export function ChatScreen({
                   setTray("emoji");
                 }
               }}
-              style={({ pressed }) => [styles.composerButton, (tray === "emoji" || pressed) && styles.composerButtonActive]}
+              style={styles.composerButtonWrap}
+              contentStyle={[styles.composerButtonInner, tray === "emoji" && styles.composerButtonActive]}
             >
+              <LiquidGlassSurface glass tint={glassTint} variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
               <Ionicons name={tray === "emoji" ? "keypad-outline" : "happy-outline"} size={20} color={ui.accentInk} />
-            </Pressable>
+            </PressableScale>
 
             {hasDraft ? (
-              <Pressable
-                onPress={() => void handleSend()}
+              <PressableScale
+                haptic="impactLight"
+                onPress={() => {
+                  if (!reducedMotion) {
+                    sendPlaneAnim.stopAnimation();
+                    sendPlaneAnim.setValue(0);
+                    Animated.sequence([
+                      Animated.timing(sendPlaneAnim, { toValue: 1, duration: 100, useNativeDriver: Platform.OS !== "web" }),
+                      Animated.spring(sendPlaneAnim, { toValue: 0, speed: 24, bounciness: 6, useNativeDriver: Platform.OS !== "web" }),
+                    ]).start();
+                  }
+                  void handleSend();
+                }}
                 disabled={sending || voiceBusy || pickingPhotos || !chat}
                 accessibilityRole="button"
                 accessibilityLabel="发送消息"
-                style={({ pressed }) => [styles.sendBtn, pressed && styles.attachmentPressed]}
+                style={styles.sendBtnWrap}
+                contentStyle={styles.sendBtn}
               >
                 {sending ? (
                   <ActivityIndicator size="small" color={ui.onAccent} />
                 ) : (
-                  <Ionicons name="paper-plane-outline" size={16} color={ui.onAccent} />
+                  <Animated.View style={{
+                    transform: [
+                      { translateX: sendPlaneAnim.interpolate({ inputRange: [0, 1], outputRange: [0, 4] }) },
+                      { translateY: sendPlaneAnim.interpolate({ inputRange: [0, 1], outputRange: [0, -4] }) },
+                      { scale: sendPlaneAnim.interpolate({ inputRange: [0, 1], outputRange: [1, 0.88] }) },
+                    ],
+                  }}>
+                    <Ionicons name="paper-plane-outline" size={16} color={ui.onAccent} />
+                  </Animated.View>
                 )}
-              </Pressable>
+              </PressableScale>
             ) : null}
           </View>
 
           {tray === "emoji" && !imageRetry && <ChatEmojiPanel key={ownerId} ownerId={ownerId} onInsert={insertEmoji} />}
           {attachmentsOpen && !keyboardVisible && (
-            <LiquidGlassSurface glass borderRadius={RADIUS.roomFrame} style={styles.attachmentPanel}>
-              <View style={styles.attachmentOptions}>
-                {photoActions.map(action => (
-                  <Pressable key={action.source} accessibilityRole="button" disabled={!canAddPhoto}
-                    style={({ pressed }) => [styles.attachmentOption, !canAddPhoto && styles.attachmentMuted, pressed && styles.attachmentPressed]}
-                    onPress={() => void pickPhotos(action.source)}>
-                    <View style={styles.attachmentIcon}>
-                      <Ionicons name={action.icon} size={22} color={ui.accentInk} />
-                    </View>
-                    <Text style={styles.attachmentLabel}>{action.label}</Text>
-                  </Pressable>
-                ))}
-                <View accessible accessibilityLabel="文件，暂未开放" accessibilityRole="button"
-                  accessibilityState={{ disabled: true }} style={[styles.attachmentOption, styles.attachmentMuted]}>
-                  <View style={styles.attachmentIcon}>
-                    <Ionicons name="document-outline" size={22} color={ui.accentInk} />
-                  </View>
-                  <Text style={styles.attachmentLabel}>文件</Text>
-                  <Text style={styles.attachmentHint}>暂未开放</Text>
-                </View>
-              </View>
-              {photos.length >= MAX_CHAT_IMAGES && <Text style={styles.attachmentHint}>每条消息最多添加 {MAX_CHAT_IMAGES} 张图片。</Text>}
-            </LiquidGlassSurface>
+            <AttachmentBloomMenu
+              items={[
+                ...photoActions.map(action => ({
+                  key: action.source,
+                  label: action.label,
+                  icon: action.icon,
+                  disabled: !canAddPhoto,
+                  onPress: () => void pickPhotos(action.source),
+                })),
+                {
+                  key: "file",
+                  label: "文件",
+                  hint: "暂未开放",
+                  icon: "document-outline",
+                  disabled: true,
+                },
+              ]}
+              footnote={photos.length >= MAX_CHAT_IMAGES ? `每条消息最多添加 ${MAX_CHAT_IMAGES} 张图片。` : undefined}
+            />
           )}
           {((attachmentsOpen && !keyboardVisible) || photos.length > 0 || pickingPhotos) && <Text style={styles.attachmentHint}
             accessibilityLiveRegion={pickingPhotos || sending ? "polite" : "none"}>
@@ -1703,27 +1995,124 @@ export function ChatScreen({
 
         </View>
       ))}
+      <MediaLightbox
+        visible={Boolean(lightboxUri)}
+        items={lightboxUri ? [{
+          key: lightboxUri,
+          render: () => <ExpoImage source={{ uri: lightboxUri }} contentFit="contain" style={{ width: "100%", height: "100%" }} />,
+        }] : []}
+        onClose={() => setLightboxUri(undefined)}
+      />
     </KeyboardAvoidingView>
   );
 }
 
-function VoiceWave({ active, color }: { active: boolean; color: string }) {
-  const [pulse] = useState(() => new Animated.Value(1));
+function formatFloatingDate(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日`;
+}
+
+const BRACKETED_OWNER_ACTIONS: Record<string, string> = {
+  "（向主人挥了挥手）": "TA 向你挥了挥手",
+  "（摸了摸主人的头）": "TA 摸了摸你的头",
+  "（抱了抱主人）": "TA 抱了抱你",
+  "（和主人贴了贴）": "TA 和你贴了贴",
+};
+
+function normalizeBracketedOwnerAction(body?: string | null): string | undefined {
+  const trimmed = body?.trim();
+  return trimmed ? BRACKETED_OWNER_ACTIONS[trimmed] : undefined;
+}
+
+function sameMessageGroup(a?: ChatMessage, b?: ChatMessage): boolean {
+  if (!a || !b || a.action || b.action) return false;
+  if (a.companionId !== b.companionId) return false;
+  if (normalizeBracketedOwnerAction(a.body) || normalizeBracketedOwnerAction(b.body)) return false;
+  const ta = Date.parse(a.sentAt);
+  const tb = Date.parse(b.sentAt);
+  if (Number.isNaN(ta) || Number.isNaN(tb)) return false;
+  return Math.abs(ta - tb) <= 3 * 60_000;
+}
+
+function isPureEmojiMessage(text?: string | null): boolean {
+  const trimmed = text?.trim() ?? "";
+  if (!trimmed || /\d/.test(trimmed)) return false;
+  return /^(\p{Extended_Pictographic}|\uFE0F|\u200D|\p{Emoji_Modifier}){1,3}$/u.test(trimmed);
+}
+
+function VoiceTriggerCircle({
+  status,
+  iconColor,
+  isMine,
+  isDark,
+}: {
+  status?: "loading" | "playing" | "error" | "expired";
+  iconColor: string;
+  isMine: boolean;
+  isDark: boolean;
+}) {
+  const reducedMotion = useReducedMotion();
+  const spin = useRef(new Animated.Value(0)).current;
+  const isLoading = status === "loading";
+
   useEffect(() => {
-    if (!active) return;
-    const wave = Animated.loop(Animated.sequence([
-      Animated.timing(pulse, { toValue: .45, duration: 320, useNativeDriver: Platform.OS !== "web" }),
-      Animated.timing(pulse, { toValue: 1, duration: 320, useNativeDriver: Platform.OS !== "web" }),
-    ]));
-    wave.start();
+    if (!isLoading || reducedMotion) {
+      spin.setValue(0);
+      return;
+    }
+    const loop = Animated.loop(
+      Animated.timing(spin, {
+        toValue: 1,
+        duration: 900,
+        useNativeDriver: Platform.OS !== "web",
+      }),
+    );
+    loop.start();
     return () => {
-      wave.stop();
-      pulse.setValue(1);
+      loop.stop();
+      spin.setValue(0);
     };
-  }, [active, pulse]);
-  return <Animated.View style={{ opacity: pulse }}>
-    <Ionicons name={active ? "volume-high" : "volume-medium-outline"} size={18} color={color} />
-  </Animated.View>;
+  }, [isLoading, reducedMotion, spin]);
+
+  return (
+    <View
+      style={{
+        width: 30,
+        height: 30,
+        borderRadius: 15,
+        borderWidth: 0.8,
+        borderColor: isMine || isDark ? "rgba(255,255,255,0.65)" : "rgba(255,255,255,0.88)",
+        backgroundColor: isMine || isDark ? "rgba(255,255,255,0.14)" : "rgba(255,255,255,0.46)",
+        alignItems: "center",
+        justifyContent: "center",
+      }}
+    >
+      {isLoading && (
+        <Animated.View
+          pointerEvents="none"
+          style={{
+            position: "absolute",
+            width: 30,
+            height: 30,
+            borderRadius: 15,
+            borderWidth: 1.6,
+            borderColor: "transparent",
+            borderTopColor: iconColor,
+            opacity: reducedMotion ? 0.8 : 0.92,
+            transform: reducedMotion
+              ? []
+              : [{ rotate: spin.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "360deg"] }) }],
+          }}
+        />
+      )}
+      <Ionicons
+        name={status === "playing" ? "pause" : "play"}
+        size={13}
+        color={iconColor}
+      />
+    </View>
+  );
 }
 
 function ChatAvatar({ name, owner, avatar, size, onPress }: {
@@ -1739,15 +2128,62 @@ function ChatAvatar({ name, owner, avatar, size, onPress }: {
 }
 
 const createStyles = (ui: UiPalette) => StyleSheet.create({
-  voiceBubble: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, paddingVertical: 2 },
-  voiceDuration: { fontSize: 14, fontWeight: "600", color: ui.ink },
+  voiceBubble: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 9, paddingVertical: 1 },
+  voiceTriggerCircle: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    borderWidth: 0.8,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  voiceDuration: { fontSize: 13.5, fontWeight: "600", color: ui.ink, fontVariant: ["tabular-nums"], minWidth: 22, textAlign: "right" },
   voiceTranscript: { fontSize: 13.5, lineHeight: 20, color: ui.ink, paddingTop: 6, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: ui.line },
   reminderLabel: { color: ui.muted, fontSize: 12, marginTop: 4 },
   voiceMeta: { fontSize: 12, color: ui.accentInk },
   mentionsBar: { flexDirection: "row", flexWrap: "wrap", paddingHorizontal: 14, gap: 6, paddingBottom: 6 },
-  root: { flex: 1 },
-  timeline: { flex: 1 },
-  timeDivider: { alignSelf: "center", color: ui.muted, fontSize: 12, paddingVertical: 8 },
+  root: { flex: 1, position: "relative" },
+  orbLayer: { overflow: "hidden" },
+  orbTopLeft: { position: "absolute", top: -110, left: -90, width: 380, height: 380 },
+  orbMidRight: { position: "absolute", top: "24%", right: -120, width: 420, height: 420 },
+  orbBottomLeft: { position: "absolute", bottom: -100, left: -80, width: 360, height: 360 },
+  timeline: { flex: 1, position: "relative" },
+  topBlurEdge: { position: "absolute", top: 0, left: 0, right: 0, zIndex: 10 },
+  dividerRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    paddingVertical: 7,
+  },
+  microDash: {
+    width: 18,
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: ui.line,
+  },
+  timeDivider: {
+    color: ui.muted,
+    fontSize: 11,
+    letterSpacing: 0.6,
+    fontVariant: ["tabular-nums"],
+  },
+  floatingDateWrap: {
+    position: "absolute",
+    top: 66,
+    alignSelf: "center",
+    borderRadius: RADIUS.pill,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    backgroundColor: "transparent",
+    overflow: "hidden",
+    zIndex: 11,
+  },
+  floatingDateText: {
+    fontSize: 11,
+    fontWeight: "600",
+    letterSpacing: 0.5,
+    fontVariant: ["tabular-nums"],
+  },
   unreadDivider: { flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 8 },
   unreadDividerRule: { flex: 1, height: StyleSheet.hairlineWidth, backgroundColor: ui.line },
   newMessageLabel: { color: ui.accentInk, fontSize: 13, fontWeight: "600" },
@@ -1763,6 +2199,11 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   quoteResult: { color: ui.muted, textAlign: "center", paddingVertical: 8 },
   quoteSheet: { gap: 10 },
   header: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    zIndex: 12,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
@@ -1770,21 +2211,47 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     paddingTop: 6,
     paddingBottom: 10,
     gap: 10,
+    backgroundColor: "transparent",
   },
   backCircle: {
     width: 38,
     height: 38,
     borderRadius: RADIUS.pill,
     backgroundColor: "transparent",
+    overflow: "hidden",
     alignItems: "center",
     justifyContent: "center",
   },
   headerSpacer: { width: 38 },
   headerActions: { flexDirection: "row", gap: 4 },
   highlightedMessage: { backgroundColor: ui.accentWash, borderRadius: RADIUS.bubble },
-  titleBlock: { flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 1, minWidth: 0,
-    minHeight: 44, paddingHorizontal: 8, paddingVertical: 4, borderRadius: RADIUS.pill, backgroundColor: "transparent" },
+  titleBlock: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8, flexShrink: 1, minWidth: 0,
+    minHeight: 40, paddingHorizontal: 8, paddingVertical: 2, backgroundColor: "transparent" },
+  headerAvatarWrap: { position: "relative", alignItems: "center", justifyContent: "center" },
+  avatarRippleRing: {
+    position: "absolute",
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    borderWidth: 1.5,
+  },
   titleCopy: { flexShrink: 1, minWidth: 0 },
+  titleNameRow: { flexDirection: "row", alignItems: "center", gap: 6 },
+  statusMicroPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 3,
+    paddingHorizontal: 7,
+    paddingVertical: 4,
+    borderRadius: RADIUS.pill,
+    backgroundColor: "transparent",
+    overflow: "hidden",
+  },
+  statusDot: {
+    width: 4,
+    height: 4,
+    borderRadius: 2,
+  },
   titleText: { fontSize: 16, fontWeight: "700", color: ui.ink },
   typingText: { fontSize: 11, color: ui.accent, marginTop: 1 },
   errorBanner: {
@@ -1800,9 +2267,26 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   errorText: { fontSize: 12.5, color: ui.danger },
   emptyWrap: { paddingVertical: 48, alignItems: "center" },
   mutedText: { fontSize: 13.5, color: ui.muted },
-  listContent: { paddingHorizontal: CHROME.screenInset, paddingVertical: 14, gap: 12 },
-  actionEvent: { textAlign: "center", color: ui.muted, fontSize: 12, paddingVertical: 7 },
-  msgRow: { flexDirection: "row", alignItems: "flex-end", gap: 8, marginBottom: 4 },
+  listContent: { paddingHorizontal: CHROME.screenInset, paddingTop: 22, paddingBottom: 72, gap: 0 },
+  actionEvent: { textAlign: "center", color: ui.muted, fontSize: 11, letterSpacing: 0.6 },
+  msgRow: { flexDirection: "row", alignItems: "flex-start", gap: 8, marginBottom: 12 },
+  msgRowGrouped: { marginBottom: 5 },
+  heartBadge: {
+    marginTop: -10,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: "center",
+    justifyContent: "center",
+    shadowColor: ui.shadow,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.12,
+    shadowRadius: 4,
+    elevation: 2,
+  },
+  heartBadgeMine: { alignSelf: "flex-end", marginRight: 6 },
+  heartBadgeOther: { alignSelf: "flex-start", marginLeft: 6 },
   msgRowMine: { flexDirection: "row-reverse" },
   reportInset: { paddingLeft: 30 },
   reportInsetMine: { paddingRight: 30 },
@@ -1838,10 +2322,42 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   waitingRow: { paddingTop: 4, paddingLeft: 40 },
   waitingText: { fontSize: 11.5, color: ui.muted },
   bubble: {
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: 18,
+    paddingHorizontal: 13,
+    paddingVertical: 8.5,
+    borderRadius: 20,
     borderWidth: 1,
+    overflow: "hidden",
+    shadowColor: ui.shadow,
+    shadowOffset: { width: 0, height: 5 },
+    shadowOpacity: 0.1,
+    shadowRadius: 12,
+    elevation: 2,
+  },
+  emojiOnlyBubble: {
+    backgroundColor: "transparent",
+    borderWidth: 0,
+    paddingHorizontal: 4,
+    paddingVertical: 2,
+    shadowOpacity: 0,
+    elevation: 0,
+  },
+  emojiOnlyText: {
+    fontSize: 32,
+    lineHeight: 38,
+  },
+  bubbleGleam: {
+    position: "absolute",
+    top: 0,
+    left: 8,
+    right: 8,
+    height: 1,
+  },
+  bubbleRefraction: {
+    position: "absolute",
+    bottom: 0,
+    left: 12,
+    right: 12,
+    height: 1,
   },
   msgText: { fontSize: 14.5, lineHeight: 21, color: ui.ink },
   failedWrap: { flexDirection: "row", alignItems: "center", gap: 8 },
@@ -1856,10 +2372,12 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   retryText: { fontSize: 12, fontWeight: "600", color: ui.accentInk },
   composerWrap: {
     marginHorizontal: CHROME.screenInset,
-    paddingHorizontal: 8,
-    paddingTop: 10,
+    paddingHorizontal: 4,
+    paddingTop: 8,
     paddingBottom: Platform.OS === "ios" ? 20 : 12,
     gap: 10,
+    backgroundColor: "transparent",
+    zIndex: 12,
   },
   photoStrip: { flexGrow: 0 },
   photoDraft: { alignItems: "center", gap: 12, paddingTop: 4, paddingRight: 4 },
@@ -1884,29 +2402,57 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   attachmentHint: { color: ui.muted, fontSize: 10, lineHeight: 14, textAlign: "center" },
   attachNotice: { fontSize: 12, color: ui.accentInk, textAlign: "center" },
   composerRow: { flexDirection: "row", alignItems: "flex-end", gap: 6 },
-  composerButton: {
+  composerButtonWrap: {
     width: 44, height: 44, borderRadius: RADIUS.pill,
-    backgroundColor: ui.accentWash,
-    borderWidth: StyleSheet.hairlineWidth, borderColor: ui.highlight,
-    alignItems: "center", justifyContent: "center",
+    backgroundColor: "transparent",
+    overflow: "hidden",
   },
-  composerButtonActive: { backgroundColor: ui.iceBlue },
+  composerButtonInner: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  composerButtonActive: { backgroundColor: ui.accentWash },
   inputPill: {
     flex: 1, minWidth: 0, minHeight: 44,
     flexDirection: "row", alignItems: "center",
-    paddingHorizontal: 12, gap: 6,
+    paddingHorizontal: 14, gap: 6,
+    borderRadius: RADIUS.pill,
+    backgroundColor: "transparent",
+    position: "relative",
+  },
+  inputGlassBg: {
+    zIndex: 0,
+  },
+  mentionBtn: {
+    zIndex: 2,
   },
   input: {
     flex: 1,
-    minHeight: 38,
-    maxHeight: 96,
+    minHeight: 42,
+    maxHeight: 100,
     fontSize: 14.5,
+    lineHeight: 20,
     color: ui.ink,
-    paddingVertical: 8,
+    paddingTop: 11,
+    paddingBottom: 11,
+    textAlignVertical: "center",
+    includeFontPadding: false,
+    backgroundColor: "transparent",
+    zIndex: 2,
   },
-  sendBtn: {
+  inputSingleLine: {
+    height: 42,
+  },
+  sendBtnWrap: {
     width: 44,
     height: 44,
+    borderRadius: RADIUS.pill,
+    backgroundColor: "transparent",
+    overflow: "hidden",
+  },
+  sendBtn: {
+    flex: 1,
     borderRadius: RADIUS.pill,
     backgroundColor: ui.accent,
     alignItems: "center",
