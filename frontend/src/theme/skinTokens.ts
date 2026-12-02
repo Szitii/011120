@@ -224,6 +224,8 @@ export function themePalette(skin: SkinTheme) {
     warning: skin.isDark ? "#E5BE83" : "#8E652B",
     warningSurface: skin.isDark ? "#3A2F20" : "#FFF6E8",
     mineInk: tokens.accentSoftFg,
+    diaryPaper: skin.isDark ? "#1C2029" : "#FAF7F1",
+    roomLightGlow: { day: "rgba(208,175,132,0.19)", night: "rgba(135,164,218,0.24)" },
     roomNight: "rgba(26,34,58,0.24)",
     danger: skin.isDark ? "#F6A7AF" : "#984C59",
     affection: skin.isDark ? "#F6A7AF" : "#C87D87",

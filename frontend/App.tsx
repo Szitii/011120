@@ -94,7 +94,8 @@ import { UnifiedProfileView } from "./src/components/UnifiedProfileView";
 import { PresetAvatarPicker } from "./src/components/PresetAvatarPicker";
 import { FloatingGlassTabs } from "./src/components/FloatingGlassTabs";
 import { AppHeader } from "./src/components/AppHeader";
-import { PrivateHomeScreen } from "./src/home/PrivateHomeScreen";
+import { PressableScale } from "./src/components/PressableScale";
+import { HomeCompanionControl, PrivateHomeScreen } from "./src/home/PrivateHomeScreen";
 import { MessagesScreen } from "./src/messages/MessagesScreen";
 import { AlbumScreen } from "./src/album/AlbumScreen";
 import { addAlbumQuote } from "./src/album/store";
@@ -309,6 +310,10 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
   const lifeKey = route.type === "life-archive" && (!archiveHome || archiveHome.companionId === homeScope?.companionId)
     ? JSON.stringify([viewerKey, archiveHome?.companionId]) : undefined;
   const homeVisible = route.type === "root" && route.tab === "home";
+  const [homeSwitcherOpen, setHomeSwitcherOpen] = useState(false);
+  useEffect(() => {
+    setHomeSwitcherOpen(false);
+  }, [homeVisible, homeScope?.ownerId, homeScope?.companionId]);
   const appActive = useAppIsActive();
   const authenticatedOwner = identityValue?.viewer.ownerId;
   const avatarMedia = client.api.community;
@@ -904,6 +909,10 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
         <AppHeader
           routeIsRoot={route.type === "root"}
           rootTab={nav.rootTab}
+          homeAccessory={homeVisible && homeScope && homeCompanion ? <HomeCompanionControl
+            name={homeCompanion.displayName} avatar={homeCompanion.avatar}
+            onProfile={() => openProfile(homeCompanion.companionId)}
+            onSwitch={availableCompanions.length > 1 ? () => setHomeSwitcherOpen(true) : undefined} /> : undefined}
           identityTitle={identityLabel(identityValue, ownerNickname)}
           isSampleCompanion={isSampleCompanion}
           avatar={activeAvatar}
@@ -988,10 +997,10 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
           onOpenImportantDays={homeScope && client.api.chat?.companionDays ? () =>
             openFromTab("home", { type: "important-days", companionId: homeScope.companionId }) : undefined}
           companionName={homeCompanion?.displayName ?? companionDisplayName}
-          companionAvatar={homeCompanion?.avatar}
           companions={availableCompanions}
           onSelectCompanion={selectHomeCompanion}
-          onOpenProfile={homeCompanion ? () => openProfile(homeCompanion.companionId) : undefined}
+          switcherOpen={homeSwitcherOpen}
+          onCloseSwitcher={() => setHomeSwitcherOpen(false)}
           onOpenChat={canUseChat && homeCompanion ? () => openFromTab("home", {
             type: "chat", companionId: homeCompanion.companionId, companionName: homeCompanion.displayName, fromTab: "home",
           }) : undefined}
@@ -1769,9 +1778,9 @@ function LifeScreen({
         <View style={styles.lifeTimelineList}>
           {state.value.items
             .map((item: LifeContinuityItem) => (
-              <Pressable
+              <PressableScale variant="card" haptic="selection"
                 key={item.id}
-                style={styles.lifeContinuityCard}
+                style={styles.lifeContinuityCard} contentStyle={styles.lifeCardContent}
                 disabled={item.kind !== "ENCOUNTER" || item.viewerCapabilities.openDetail !== true}
                 onPress={() => onOpenEncounter(item)}
               >
@@ -1787,7 +1796,7 @@ function LifeScreen({
                 )}
                 {item.summary && <Text style={styles.bodyText}>{item.summary}</Text>}
                 <Text style={styles.feedMeta}>{formatDate(item.occurredAt)}</Text>
-              </Pressable>
+              </PressableScale>
             ))}
         </View>
       )}
@@ -2370,9 +2379,10 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   lifePage: { padding: CHROME.screenInset, paddingBottom: 44 },
   lifeSub: { marginTop: 10, fontSize: 14, lineHeight: 22, color: ui.muted },
   lifeTimelineList: { marginTop: 22, gap: 10 },
-  lifeContinuityCard: { padding: 16, borderRadius: 16, borderWidth: StyleSheet.hairlineWidth, borderColor: ui.line, backgroundColor: ui.white },
+  lifeContinuityCard: { padding: CHROME.screenInset, borderRadius: RADIUS.cardOuter, backgroundColor: ui.white, ...SOFT_SURFACE_SHADOW, shadowColor: ui.shadow },
+  lifeCardContent: { gap: CHROME.gridGap / 2 },
   lifeContinuityTitle: { marginTop: 7, fontSize: 16, lineHeight: 22, fontWeight: "700", color: ui.ink },
-  timelineCard: { flex: 1, marginLeft: 10, padding: 16, borderRadius: 16, backgroundColor: ui.white, borderWidth: StyleSheet.hairlineWidth, borderColor: ui.line },
+  timelineCard: { marginTop: CHROME.gridGap, padding: CHROME.screenInset, borderRadius: RADIUS.cardOuter, backgroundColor: ui.white },
   accountHandle: { marginTop: 3, fontSize: 11, color: ui.placeholder },
   accountArrow: { fontSize: 22, color: ui.placeholder, fontWeight: "300" },
 

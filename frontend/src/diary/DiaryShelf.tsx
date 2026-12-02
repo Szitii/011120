@@ -386,7 +386,7 @@ export function DiaryShelf({ id, name, companions, meta, metaById, reducedMotion
   onOpen: () => void;
 }) {
   const styles = useThemedStyles(createStyles);
-  const { skin, ui } = useSkin();
+  const { skin, ui, typography } = useSkin();
   const palettes = useMemo(() => bookPalettes(skin, ui), [skin, ui]);
 
   const effectiveCompanions = useMemo<ShelfCompanionItem[]>(() => {
@@ -584,7 +584,7 @@ export function DiaryShelf({ id, name, companions, meta, metaById, reducedMotion
             onPress={onOpen}
             style={({ pressed }) => [styles.infoInner, pressed && { opacity: 0.82 }]}
           >
-            <Text style={styles.infoTitle} numberOfLines={1}>{displayName}的日记</Text>
+            <Text style={[styles.infoTitle, typography.magazineTitle]} numberOfLines={1}>{displayName}的日记</Text>
             <Text style={styles.infoSubtitle} numberOfLines={1}>{shelfSubtitle(displayMeta)}</Text>
           </Pressable>
         </LiquidGlassSurface>

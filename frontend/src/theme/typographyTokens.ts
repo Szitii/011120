@@ -47,6 +47,7 @@ export const EDITORIAL_TYPOGRAPHY = {
     fontFamily: SERIF_FONT_FAMILY,
     letterSpacing: 0.4,
   },
+  diaryBody: { ...TYPOGRAPHY.body, fontSize: 16, lineHeight: 30 },
   magazineTitle: {
     ...TYPOGRAPHY.display,
     fontFamily: SERIF_FONT_FAMILY,
