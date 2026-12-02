@@ -224,7 +224,7 @@ export function PrivateHomeScreen({
 const createStyles = (ui: UiPalette) => StyleSheet.create({
   scroll: { flex: 1 },
   content: { width: "100%", maxWidth: HOME_MAX_WIDTH, alignSelf: "center", paddingHorizontal: CHROME.screenInset,
-    paddingTop: 8, paddingBottom: CHROME.scrollBottomClearance, gap: 12 },
+    paddingTop: 8, paddingBottom: CHROME.scrollBottomClearance + 20, gap: 12 },
   heading: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 8 },
   title: { color: ui.ink, fontSize: 30, fontWeight: "700", letterSpacing: -0.7 },
   switchRow: { minWidth: 0, maxWidth: "100%", flexShrink: 1, flexDirection: "row", alignItems: "center", gap: 8 },

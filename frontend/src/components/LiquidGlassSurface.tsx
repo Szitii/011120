@@ -2,19 +2,28 @@ import React from "react";
 import { Platform, StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
 import { BlurView } from "expo-blur";
 import { LinearGradient } from "expo-linear-gradient";
-import { GLASS_MATERIAL } from "../theme/skinTokens";
+import { GLASS_MATERIAL, type GlassVariant } from "../theme/skinTokens";
 import { useSkin } from "../theme/SkinProvider";
 import { RADIUS } from "../theme/layoutTokens";
 
+const VARIANT_SHADOW: Record<GlassVariant, { height: number; opacity: number; radius: number; elevation: number }> = {
+  chrome: { height: 6, opacity: 0.11, radius: 18, elevation: 3 },
+  capsule: { height: 4, opacity: 0.12, radius: 13, elevation: 2 },
+  sheet: { height: -4, opacity: 0.15, radius: 22, elevation: 6 },
+  popover: { height: 10, opacity: 0.18, radius: 24, elevation: 6 },
+};
+
 export function LiquidGlassSurface({
   glass = false,
+  variant = "capsule",
   blur = true,
   tint,
-  borderRadius = RADIUS.pill,
+  borderRadius = RADIUS.chip,
   style,
   children,
 }: {
   glass?: boolean;
+  variant?: GlassVariant;
   blur?: boolean;
   tint?: "light" | "dark";
   borderRadius?: number;
@@ -23,65 +32,85 @@ export function LiquidGlassSurface({
 }) {
   const { skin, ui } = useSkin();
   const isDark = tint ? tint === "dark" : skin.isDark;
+  const intensity = isDark
+    ? GLASS_MATERIAL.variants[variant].darkIntensity
+    : GLASS_MATERIAL.variants[variant].lightIntensity;
+  const shadow = VARIANT_SHADOW[variant];
+  const innerRadius = borderRadius >= RADIUS.chip ? RADIUS.chip : Math.max(0, borderRadius - 1);
 
   return (
+    /* Layer 1: Background / Outer Soft Shadow or Solid Card Surface */
     <View
       pointerEvents={children ? "auto" : "none"}
       style={[
         { borderRadius },
-        glass && [styles.shadow, { shadowColor: ui.shadow }],
-        !glass && { backgroundColor: ui.white },
+        glass
+          ? [
+              styles.shadowBase,
+              {
+                shadowColor: ui.shadow,
+                shadowOffset: { width: 0, height: shadow.height },
+                shadowOpacity: isDark ? shadow.opacity * 1.4 : shadow.opacity,
+                shadowRadius: shadow.radius,
+                elevation: shadow.elevation,
+              },
+            ]
+          : [
+              styles.solidCard,
+              { backgroundColor: ui.white, borderColor: ui.line },
+            ],
         style,
       ]}
     >
-      <View
-        pointerEvents="none"
-        style={[
-          StyleSheet.absoluteFill,
-          styles.edge,
-          {
-            borderRadius,
-            borderColor: glass
-              ? (isDark === skin.isDark ? skin.glass.border : isDark ? GLASS_MATERIAL.darkBorder : GLASS_MATERIAL.lightBorder)
-              : ui.line,
-          },
-        ]}
-      >
-        {glass && (
-          <>
-            {blur && <BlurView
-              intensity={isDark ? 42 : 46}
-              tint={isDark ? "dark" : "light"}
-              experimentalBlurMethod={Platform.OS === "android" ? "dimezisBlurView" : undefined}
-              style={StyleSheet.absoluteFill}
-            />}
-            <LinearGradient
-              colors={
-                isDark
-                  ? GLASS_MATERIAL.darkFinish
-                  : GLASS_MATERIAL.lightFinish
-              }
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 1 }}
-              style={StyleSheet.absoluteFill}
+      {/* Layer 2: Continuous 1px LinearGradient Rim -> Concentric Glass Core (360° seamless, zero miter seams) */}
+      {glass && (
+        <LinearGradient
+          pointerEvents="none"
+          colors={skin.glass.rimColors}
+          locations={skin.glass.rimLocations}
+          start={{ x: 0.1, y: 0 }}
+          end={{ x: 0.9, y: 1 }}
+          style={[StyleSheet.absoluteFill, styles.rimShell, { borderRadius }]}
+        >
+          <View style={[styles.glassCore, { borderRadius: innerRadius }]}>
+            {blur && (
+              <BlurView
+                intensity={intensity}
+                tint={isDark ? "dark" : "light"}
+                experimentalBlurMethod={Platform.OS === "android" ? "dimezisBlurView" : undefined}
+                style={StyleSheet.absoluteFill}
+              />
+            )}
+            <View
+              pointerEvents="none"
+              style={[StyleSheet.absoluteFill, { backgroundColor: skin.glass.tintColor }]}
             />
-          </>
-        )}
-      </View>
-      {children}
+          </View>
+        </LinearGradient>
+      )}
+
+      {/* Layer 3: Interactive Content (always crisp on top) */}
+      {children ? <View style={styles.contentLayer}>{children}</View> : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  shadow: {
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.13,
-    shadowRadius: 15,
-    elevation: 3,
+  shadowBase: {
+    backgroundColor: "transparent",
   },
-  edge: {
+  solidCard: {
     borderWidth: StyleSheet.hairlineWidth,
+  },
+  rimShell: {
+    padding: 1,
     overflow: "hidden",
+  },
+  glassCore: {
+    flex: 1,
+    overflow: "hidden",
+  },
+  contentLayer: {
+    zIndex: 2,
   },
 });

@@ -1,0 +1,73 @@
+import React, { useCallback, useRef } from "react";
+import { Animated, Pressable, type PressableProps, type StyleProp, type ViewStyle } from "react-native";
+import { animateWithMotion, useReducedMotion } from "../theme/motionTokens";
+import { hapticImpactLight, hapticSelection, hapticSoft } from "../utils/haptics";
+
+export type PressableScaleVariant = "control" | "card";
+export type PressableHaptic = "none" | "selection" | "impactLight" | "soft";
+
+export interface PressableScaleProps extends Omit<PressableProps, "style"> {
+  variant?: PressableScaleVariant;
+  haptic?: PressableHaptic;
+  style?: StyleProp<ViewStyle>;
+  contentStyle?: StyleProp<ViewStyle>;
+  children: React.ReactNode;
+}
+
+function triggerHaptic(type: PressableHaptic): void {
+  if (type === "selection") hapticSelection();
+  else if (type === "impactLight") hapticImpactLight();
+  else if (type === "soft") hapticSoft();
+}
+
+export function PressableScale({
+  variant = "control",
+  haptic = "none",
+  disabled,
+  style,
+  contentStyle,
+  onPressIn,
+  onPressOut,
+  onPress,
+  children,
+  ...rest
+}: PressableScaleProps) {
+  const reducedMotion = useReducedMotion();
+  const scale = useRef(new Animated.Value(1)).current;
+  const pressedScale = variant === "card" ? 0.985 : 0.97;
+
+  const handlePressIn = useCallback<NonNullable<PressableProps["onPressIn"]>>((event) => {
+    if (!disabled && !reducedMotion) {
+      scale.stopAnimation();
+      scale.setValue(pressedScale);
+    }
+    onPressIn?.(event);
+  }, [disabled, reducedMotion, scale, pressedScale, onPressIn]);
+
+  const handlePressOut = useCallback<NonNullable<PressableProps["onPressOut"]>>((event) => {
+    if (!reducedMotion) {
+      animateWithMotion(scale, 1, "snappy", false).start();
+    }
+    onPressOut?.(event);
+  }, [reducedMotion, scale, onPressOut]);
+
+  const handlePress = useCallback<NonNullable<PressableProps["onPress"]>>((event) => {
+    if (!disabled) triggerHaptic(haptic);
+    onPress?.(event);
+  }, [disabled, haptic, onPress]);
+
+  return (
+    <Pressable
+      {...rest}
+      disabled={disabled}
+      onPressIn={handlePressIn}
+      onPressOut={handlePressOut}
+      onPress={handlePress}
+      style={style}
+    >
+      <Animated.View style={[contentStyle, !reducedMotion && { transform: [{ scale }] }]}>
+        {children}
+      </Animated.View>
+    </Pressable>
+  );
+}

@@ -24,6 +24,9 @@ export interface SkinTheme {
     iconTint: string;
     border: string;
     outerRing: string;
+    rimColors: readonly [string, string, ...string[]];
+    rimLocations: readonly [number, number, ...number[]];
+    tintColor: string;
   };
   chatBubbles: {
     humanFill: string;
@@ -81,6 +84,9 @@ export const BUILTIN_SKINS: Record<SkinId, SkinTheme> = {
       iconTint: PEARL_UI.accentInk,
       border: PEARL_UI.highlight,
       outerRing: "rgba(123,144,172,0.18)",
+      rimColors: ["rgba(255,255,255,0.86)", "rgba(232,238,247,0.44)", "rgba(240,233,225,0.22)", "rgba(255,255,255,0.06)"],
+      rimLocations: [0, 0.36, 0.72, 1],
+      tintColor: "rgba(255,255,255,0.22)",
     },
     chatBubbles: {
       humanFill: "rgba(180,192,212,0.84)",
@@ -103,6 +109,9 @@ export const BUILTIN_SKINS: Record<SkinId, SkinTheme> = {
       iconTint: "#0284C7",
       border: "rgba(255,255,255,0.96)",
       outerRing: "rgba(148,163,184,0.26)",
+      rimColors: ["rgba(255,255,255,0.88)", "rgba(219,238,247,0.52)", "rgba(186,230,253,0.22)", "rgba(255,255,255,0.06)"],
+      rimLocations: [0, 0.36, 0.72, 1],
+      tintColor: "rgba(242,248,251,0.24)",
     },
     chatBubbles: {
       humanFill: "rgba(14,165,233,0.78)",
@@ -125,6 +134,9 @@ export const BUILTIN_SKINS: Record<SkinId, SkinTheme> = {
       iconTint: "#E11D48",
       border: "rgba(255,255,255,0.96)",
       outerRing: "rgba(148,163,184,0.26)",
+      rimColors: ["rgba(255,255,255,0.88)", "rgba(248,229,235,0.50)", "rgba(244,228,231,0.22)", "rgba(255,255,255,0.06)"],
+      rimLocations: [0, 0.36, 0.72, 1],
+      tintColor: "rgba(251,245,245,0.24)",
     },
     chatBubbles: {
       humanFill: "rgba(244,114,148,0.82)",
@@ -140,34 +152,37 @@ export const BUILTIN_SKINS: Record<SkinId, SkinTheme> = {
     id: "titanium",
     name: "午夜钛黑",
     isDark: true,
-    background: ["#101218", "#171A24"],
+    background: ["#0D0F15", "#131620"],
     colors: {
-      canvas: "#0B0C10",
-      surface: "#16181E",
+      canvas: "#0A0B10",
+      surface: "#1B1E28",
       ink: "#F5F5F7",
-      inkSub: "#989FA8",
-      inkMute: "#636A75",
-      border: "#242730",
+      inkSub: "#9CA3AF",
+      inkMute: "#6B7280",
+      border: "#272B38",
       accent: "#F5F5F7",
-      accentFg: "#0B0C10",
-      accentSoft: "#22252E",
+      accentFg: "#0A0B10",
+      accentSoft: "#222634",
       accentSoftFg: "#E2E8F0",
       tabActive: "#F5F5F7",
       tabInactive: "#94A3B8",
     },
     glass: {
-      activePillFill: "rgba(255,255,255,0.16)",
+      activePillFill: "rgba(255,255,255,0.14)",
       iconTint: "#E2E8F0",
-      border: "rgba(255,255,255,0.20)",
-      outerRing: "rgba(255,255,255,0.10)",
+      border: "rgba(255,255,255,0.22)",
+      outerRing: "rgba(255,255,255,0.08)",
+      rimColors: ["rgba(255,255,255,0.30)", "rgba(180,192,212,0.14)", "rgba(148,163,184,0.06)", "rgba(255,255,255,0.02)"],
+      rimLocations: [0, 0.36, 0.72, 1],
+      tintColor: "rgba(19,22,32,0.34)",
     },
     chatBubbles: {
       humanFill: "rgba(241,245,249,0.88)",
-      humanText: "#0B0C10",
-      humanBorder: "rgba(255,255,255,0.45)",
-      aiFill: "rgba(44,48,60,0.84)",
+      humanText: "#0A0B10",
+      humanBorder: "rgba(255,255,255,0.42)",
+      aiFill: "rgba(38,42,54,0.88)",
       aiText: "#F5F5F7",
-      aiBorder: "rgba(255,255,255,0.22)",
+      aiBorder: "rgba(255,255,255,0.20)",
     },
     identityBadges: { avatarRing: "#525866" },
   },
@@ -204,10 +219,27 @@ export function themePalette(skin: SkinTheme) {
 
 export type UiPalette = ReturnType<typeof themePalette>;
 
+export type GlassVariant = "chrome" | "capsule" | "sheet" | "popover";
+
 export const GLASS_MATERIAL = {
-  lightBorder: "rgba(255,255,255,0.90)",
-  darkBorder: "rgba(255,255,255,0.2)",
-  lightFinish: ["rgba(255,255,255,0.44)", "rgba(255,255,255,0.16)", "rgba(255,255,255,0.34)"],
-  darkFinish: ["rgba(255,255,255,0.16)", "rgba(255,255,255,0.04)", "rgba(255,255,255,0.10)"],
+  lightBorder: "rgba(255,255,255,0.86)",
+  darkBorder: "rgba(255,255,255,0.22)",
+  /** 3D 厚度双界面玻璃参数：外圈 Specular-Rim 倒角 + 内层微弱内凹折射边 */
+  lightFinish: ["rgba(255,255,255,0.62)", "rgba(246,245,240,0.16)", "rgba(214,222,235,0.28)"] as const,
+  darkFinish: ["rgba(255,255,255,0.16)", "rgba(22,25,35,0.22)", "rgba(180,192,212,0.06)"] as const,
+  bevel: {
+    light: { topLeft: "rgba(255,255,255,0.75)", bottomRight: "rgba(0,0,0,0.03)" },
+    dark: { topLeft: "rgba(255,255,255,0.18)", bottomRight: "rgba(0,0,0,0.40)" },
+  },
+  innerBevel: {
+    light: { topLeft: "rgba(0,0,0,0.035)", bottomRight: "rgba(255,255,255,0.34)" },
+    dark: { topLeft: "rgba(0,0,0,0.26)", bottomRight: "rgba(255,255,255,0.07)" },
+  },
+  variants: {
+    chrome: { lightIntensity: 48, darkIntensity: 40 },
+    capsule: { lightIntensity: 52, darkIntensity: 44 },
+    sheet: { lightIntensity: 64, darkIntensity: 54 },
+    popover: { lightIntensity: 58, darkIntensity: 48 },
+  } as const satisfies Record<GlassVariant, { lightIntensity: number; darkIntensity: number }>,
   bubbleGleam: { mine: "rgba(255,255,255,0.34)", dark: "rgba(255,255,255,0.18)", light: "rgba(255,255,255,0.92)" },
 } as const;

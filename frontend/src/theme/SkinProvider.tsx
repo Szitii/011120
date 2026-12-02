@@ -2,6 +2,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useColorScheme, useWindowDimensions } from "react-native";
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { BUILTIN_SKINS, themePalette, type SkinId, type SkinTheme, type UiPalette } from "./skinTokens";
+import { EDITORIAL_TYPOGRAPHY, TYPOGRAPHY, scaleTextStyle } from "./typographyTokens";
 
 export const TEXT_SIZES = { system: "跟随系统", standard: "标准", large: "大", extra: "特大" } as const;
 type TextSize = keyof typeof TEXT_SIZES;
@@ -13,6 +14,8 @@ type SkinPreference = SkinId | "system";
 interface SkinContextValue {
   textSize: TextSize;
   setTextSize: (size: TextSize) => void;
+  fontScaleFactor: number;
+  typography: typeof TYPOGRAPHY & typeof EDITORIAL_TYPOGRAPHY;
   skin: SkinTheme;
   ui: UiPalette;
   availableSkins: readonly SkinTheme[];
@@ -53,12 +56,24 @@ export function SkinProvider({ children }: { children: React.ReactNode }) {
     setTextSizeValue(size);
     writes.current = writes.current.then(() => AsyncStorage.setItem(textSizeStorage, size)).catch(() => undefined);
   }, []);
+  const { fontScale } = useWindowDimensions();
+  const fontScaleFactor = textSize === "system" ? 1 : fontMagnification[textSize] / (fontScale || 1);
+  const typography = useMemo(() => ({
+    display: scaleTextStyle(TYPOGRAPHY.display, fontScaleFactor),
+    title: scaleTextStyle(TYPOGRAPHY.title, fontScaleFactor),
+    body: scaleTextStyle(TYPOGRAPHY.body, fontScaleFactor),
+    caption: scaleTextStyle(TYPOGRAPHY.caption, fontScaleFactor),
+    micro: scaleTextStyle(TYPOGRAPHY.micro, fontScaleFactor),
+    diaryDate: scaleTextStyle(EDITORIAL_TYPOGRAPHY.diaryDate, fontScaleFactor),
+    magazineTitle: scaleTextStyle(EDITORIAL_TYPOGRAPHY.magazineTitle, fontScaleFactor),
+  }), [fontScaleFactor]);
   const value = useMemo<SkinContextValue>(() => ({
     skin: BUILTIN_SKINS[skinId],
     ui: themePalette(BUILTIN_SKINS[skinId]),
     availableSkins, textSize, setTextSize,
+    fontScaleFactor, typography,
     skinPreference, setSkinById,
-  }), [skinId, skinPreference, textSize, setSkinById, setTextSize]);
+  }), [skinId, skinPreference, textSize, setTextSize, fontScaleFactor, typography, setSkinById]);
 
   return <SkinContext.Provider value={value}>{children}</SkinContext.Provider>;
 }

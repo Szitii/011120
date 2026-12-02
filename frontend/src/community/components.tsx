@@ -1,12 +1,12 @@
 import { useThemedStyles, useSkin } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
 import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, FlatList, Modal, Platform, Pressable, SafeAreaView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
 import { Image } from "expo-image";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import type { CommunityActor, CommunityComment, CommunityPost, PostMedia, PostVisibility } from "../../../contracts/community.ts";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
-import { useWebHorizontalSwipe } from "../components/useWebHorizontalSwipe";
+import { MediaLightbox } from "../components/MediaLightbox";
 import { PixelAvatar } from "../components/PixelAvatar";
 import { CHROME, RADIUS } from "../theme/layoutTokens";
 
@@ -248,88 +248,26 @@ function PostMediaGrid({ media, resolveMedia, cacheScope, cover = false }: {
         </View>
       )}
       {previewIndex !== undefined && (
-        <MediaLightbox images={images} initialIndex={Math.min(previewIndex, images.length - 1)}
-          resolveMedia={resolveMedia} cacheScope={cacheScope} onClose={() => setPreviewIndex(undefined)} />
+        <MediaLightbox
+          initialIndex={Math.min(previewIndex, images.length - 1)}
+          onClose={() => setPreviewIndex(undefined)}
+          items={images.map((item, index) => ({
+            key: `${item.path}:${index}`,
+            render: () => (
+              <AuthPostImage
+                retryable
+                media={item}
+                resolveMedia={resolveMedia}
+                cacheScope={cacheScope}
+                contentFit="contain"
+                draggable={false}
+                style={s.mediaImage}
+              />
+            ),
+          }))}
+        />
       )}
     </>
-  );
-}
-
-function MediaLightbox({ images, initialIndex, resolveMedia, cacheScope, onClose }: {
-  images: PostMedia[];
-  initialIndex: number;
-  resolveMedia?: MediaResolver;
-  cacheScope?: string;
-  onClose: () => void;
-}) {
-  const s = useCommunityStyles();
-  const { ui } = useSkin();
-  const [index, setIndex] = useState(initialIndex);
-  const lastIndex = images.length - 1;
-  const visibleIndex = Math.min(index, lastIndex);
-  const move = useCallback((step: number) => {
-    setIndex(current => Math.max(0, Math.min(lastIndex, Math.min(current, lastIndex) + step)));
-  }, [lastIndex]);
-  const [{ width: pageWidth, height: pageHeight }, setPageSize] = useState({ width: 0, height: 0 });
-  const webSwipeRef = useWebHorizontalSwipe({
-    distance: LIGHTBOX_SWIPE_DISTANCE,
-    canStart: event => lastIndex > 0 && !(event.target instanceof Element && event.target.closest("button, [role=button]")),
-    onSwipe: direction => move(direction === "left" ? 1 : -1),
-    onArrow: direction => move(direction === "right" ? 1 : -1),
-  });
-
-  return (
-    <Modal transparent animationType="fade" onRequestClose={onClose}>
-      <SafeAreaView style={s.mediaModal} accessibilityViewIsModal>
-        <View style={s.mediaToolbar}>
-          <Text accessibilityLiveRegion="polite" style={s.mediaCount}>{visibleIndex + 1} / {images.length}</Text>
-          <Pressable accessibilityRole="button" accessibilityLabel="关闭大图预览"
-            onPress={onClose} style={s.mediaControl}>
-            <Ionicons name="close" size={22} color={ui.onDark} />
-          </Pressable>
-        </View>
-        {Platform.OS === "web" ? (
-          <View ref={webSwipeRef} style={[s.mediaStage, { touchAction: "pan-y" } as object]}
-            tabIndex={lastIndex > 0 ? 0 : undefined}
-            accessibilityLabel={lastIndex > 0 ? "大图预览，可左右滑动切换图片" : undefined}>
-            <View style={s.mediaFrame}>
-              <AuthPostImage key={images[visibleIndex].path} retryable media={images[visibleIndex]} resolveMedia={resolveMedia} cacheScope={cacheScope}
-                contentFit="contain" draggable={false} style={s.mediaImage} />
-            </View>
-          </View>
-        ) : (
-          <View style={s.mediaPager} onLayout={event => {
-            const { width, height } = event.nativeEvent.layout;
-            setPageSize(previous => previous.width === width && previous.height === height ? previous : { width, height });
-          }}>
-            {pageWidth > 0 && pageHeight > 0 && <FlatList
-              key={pageWidth}
-              horizontal
-              pagingEnabled
-              scrollEnabled={lastIndex > 0}
-              showsHorizontalScrollIndicator={false}
-              initialScrollIndex={visibleIndex}
-              initialNumToRender={2}
-              windowSize={3}
-              getItemLayout={(_, index) => ({ length: pageWidth, offset: pageWidth * index, index })}
-              data={images}
-              keyExtractor={(image, index) => `${image.path}:${index}`}
-              onScroll={event => {
-                const page = Math.round(event.nativeEvent.contentOffset.x / pageWidth);
-                setIndex(Math.max(0, Math.min(lastIndex, page)));
-              }}
-              scrollEventThrottle={16}
-              renderItem={({ item }) => <View style={[s.mediaStage, { flex: 0, width: pageWidth, height: pageHeight }]}>
-                <View style={s.mediaFrame}>
-                  <AuthPostImage retryable media={item} resolveMedia={resolveMedia} cacheScope={cacheScope}
-                    contentFit="contain" draggable={false} style={s.mediaImage} />
-                </View>
-              </View>}
-            />}
-          </View>
-        )}
-      </SafeAreaView>
-    </Modal>
   );
 }
 

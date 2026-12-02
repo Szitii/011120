@@ -92,6 +92,7 @@ import { AvatarReadContext, PixelAvatar } from "./src/components/PixelAvatar";
 import { UnifiedProfileView } from "./src/components/UnifiedProfileView";
 import { PresetAvatarPicker } from "./src/components/PresetAvatarPicker";
 import { FloatingGlassTabs } from "./src/components/FloatingGlassTabs";
+import { AppHeader } from "./src/components/AppHeader";
 import { PrivateHomeScreen } from "./src/home/PrivateHomeScreen";
 import { MessagesScreen } from "./src/messages/MessagesScreen";
 import { AlbumScreen } from "./src/album/AlbumScreen";
@@ -1388,6 +1389,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
           current={nav.rootTab}
           unread={unread}
           myBadge={feedbackUnread}
+          showEdgeFade={nav.rootTab !== "home"}
           onSelect={(tab) => setNav((state) => selectTab(state, tab))}
         />
       )}
@@ -1438,76 +1440,6 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
       )}
     </SafeAreaView>
     </AvatarReadContext.Provider>
-  );
-}
-
-function AppHeader({
-  routeIsRoot,
-  rootTab,
-  identityTitle,
-  isSampleCompanion,
-  avatar,
-  identityLoading,
-  onBack,
-  onIdentity,
-  onOpenSettings,
-}: {
-  routeIsRoot: boolean;
-  rootTab: RootTab;
-  identityTitle: string;
-  isSampleCompanion: boolean;
-  avatar?: string | null;
-  identityLoading: boolean;
-  onBack: () => void;
-  onIdentity: () => void;
-  onOpenSettings: () => void;
-}) {
-  const styles = useThemedStyles(createStyles);
-  const { skin, ui } = useSkin();
-  const defaultSkin = skin.id === "default";
-  const ink = defaultSkin ? ui.ink : skin.colors.ink;
-
-  return (
-    <View style={!routeIsRoot && { backgroundColor: ui.background[0] }}>
-      <View style={styles.topBar}>
-        {routeIsRoot ? (
-          <Pressable
-            style={({ pressed }) => [styles.identityTrigger, pressed && { opacity: 0.75 }]}
-            onPress={onIdentity}
-            accessibilityRole="button"
-            accessibilityLabel="切换当前身份"
-            accessibilityHint={isSampleCompanion ? "当前为家机身份" : "当前为用户身份"}
-          >
-            <LiquidGlassSurface glass style={StyleSheet.absoluteFill} />
-            <PixelAvatar name={identityTitle} role={isSampleCompanion ? "companion" : "owner"} uri={avatar} size={28} />
-            <Text style={[styles.brand, { color: ink }]} numberOfLines={1}>{isSampleCompanion ? "AI 家机" : "用户身份"} · {identityTitle}</Text>
-
-            <Text style={[styles.chevron, { color: skin.colors.inkMute }]}>⌄</Text>
-          </Pressable>
-        ) : (
-          <Pressable style={styles.headerIconBtn} onPress={onBack} accessibilityRole="button" accessibilityLabel="返回">
-            <LiquidGlassSurface glass style={StyleSheet.absoluteFill} />
-            <Ionicons name="chevron-back" size={19} color={ink} />
-          </Pressable>
-        )}
-
-        <View style={styles.headerRight}>
-          {routeIsRoot && (rootTab === "my" || rootTab === "home") && (
-            <Pressable
-              onPress={onOpenSettings}
-              style={({ pressed }) => [styles.headerIconBtn, pressed && { transform: [{ scale: 0.92 }] }]}
-              accessibilityRole="button"
-              accessibilityLabel="打开设置"
-            >
-              <LiquidGlassSurface glass style={StyleSheet.absoluteFill} />
-              <Ionicons name="settings-outline" size={19} color={ink} />
-            </Pressable>
-          )}
-          {identityLoading && <ActivityIndicator size="small" />}
-        </View>
-      </View>
-
-    </View>
   );
 }
 

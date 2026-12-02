@@ -1,8 +1,11 @@
-import React, { useEffect, useState } from "react";
-import { KeyboardAvoidingView, Modal, Platform, Pressable, SafeAreaView, ScrollView, StyleSheet, Text, View } from "react-native";
+import React, { useEffect, useRef, useState } from "react";
+import { Animated, KeyboardAvoidingView, Modal, Platform, Pressable, SafeAreaView, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import { LiquidGlassSurface } from "./LiquidGlassSurface";
+import { PressableScale } from "./PressableScale";
 import { CHROME, RADIUS } from "../theme/layoutTokens";
+import { animateWithMotion, useReducedMotion } from "../theme/motionTokens";
+import { hapticSoft } from "../utils/haptics";
 
 export function BottomSheet({
   visible,
@@ -23,10 +26,19 @@ export function BottomSheet({
   actions?: React.ReactNode;
   children: React.ReactNode;
 }) {
-  const { skin, ui } = useSkin();
+  const { skin, ui, typography } = useSkin();
   const styles = useThemedStyles(createStyles);
+  const reducedMotion = useReducedMotion();
   const [keyboardInset, setKeyboardInset] = useState(0);
+  const slideProgress = useRef(new Animated.Value(0)).current;
   const Backdrop = avoidKeyboard && Platform.OS === "ios" ? KeyboardAvoidingView : View;
+
+  useEffect(() => {
+    if (!visible) return;
+    hapticSoft();
+    slideProgress.setValue(0);
+    animateWithMotion(slideProgress, 1, "smooth", reducedMotion).start();
+  }, [visible, slideProgress, reducedMotion]);
 
   useEffect(() => {
     setKeyboardInset(0);
@@ -52,21 +64,43 @@ export function BottomSheet({
     };
   }, [visible, avoidKeyboard]);
 
+  const translateY = reducedMotion ? 0 : slideProgress.interpolate({ inputRange: [0, 1], outputRange: [36, 0] });
+
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+    <Modal visible={visible} transparent animationType={reducedMotion ? "fade" : "none"} onRequestClose={onClose}>
       <SafeAreaView style={[styles.safe, { backgroundColor: ui.scrim }]}>
-        <Backdrop behavior={Backdrop === KeyboardAvoidingView ? "padding" : undefined}
-          style={[styles.backdrop, avoidKeyboard && keyboardInset > 0 ? { paddingBottom: keyboardInset } : undefined]}>
+        <Backdrop
+          behavior={Backdrop === KeyboardAvoidingView ? "padding" : undefined}
+          style={[styles.backdrop, avoidKeyboard && keyboardInset > 0 ? { paddingBottom: keyboardInset } : undefined]}
+        >
           <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessible={false} />
-          <View accessibilityViewIsModal
-            style={[styles.panel, { backgroundColor: glass ? skin.chatBubbles.aiFill : ui.background[0], borderColor: skin.colors.border }]}>
-            {glass && <LiquidGlassSurface glass blur={Platform.OS !== "android"} borderRadius={RADIUS.roomFrame} style={StyleSheet.absoluteFill} />}
+          <Animated.View
+            accessibilityViewIsModal
+            style={[
+              styles.panel,
+              {
+                backgroundColor: glass ? "transparent" : ui.background[0],
+                borderColor: skin.colors.border,
+                opacity: slideProgress,
+                transform: [{ translateY }],
+              },
+            ]}
+          >
+            {glass && (
+              <LiquidGlassSurface
+                glass
+                variant="sheet"
+                blur={Platform.OS !== "android"}
+                borderRadius={RADIUS.cardOuter}
+                style={StyleSheet.absoluteFill}
+              />
+            )}
             <View style={[styles.handle, { backgroundColor: skin.colors.border }]} />
             {title && (
               <View style={styles.header}>
-                <Text accessibilityRole="header" style={[styles.title, { color: skin.colors.ink }]}>{title}</Text>
+                <Text accessibilityRole="header" style={[typography.title, styles.title, { color: skin.colors.ink }]}>{title}</Text>
                 {badge && (
-                  <Text style={[styles.badge, { color: skin.colors.inkSub, backgroundColor: skin.colors.surface }]}>{badge}</Text>
+                  <Text style={[typography.micro, styles.badge, { color: skin.colors.inkSub, backgroundColor: skin.colors.surface }]}>{badge}</Text>
                 )}
               </View>
             )}
@@ -75,11 +109,11 @@ export function BottomSheet({
             </ScrollView>
             <View style={[styles.footer, actions ? styles.footerWithActions : undefined]}>
               {actions && <View style={styles.actions}>{actions}</View>}
-              <Pressable accessibilityRole="button" accessibilityLabel="关闭弹层" onPress={onClose} style={styles.close}>
-                <Text style={[styles.closeLabel, { color: skin.colors.ink }]}>关闭</Text>
-              </Pressable>
+              <PressableScale haptic="selection" accessibilityRole="button" accessibilityLabel="关闭弹层" onPress={onClose} style={styles.close}>
+                <Text style={[typography.caption, styles.closeLabel, { color: skin.colors.ink }]}>关闭</Text>
+              </PressableScale>
             </View>
-          </View>
+          </Animated.View>
         </Backdrop>
       </SafeAreaView>
     </Modal>
@@ -89,16 +123,24 @@ export function BottomSheet({
 const createStyles = () => StyleSheet.create({
   safe: { flex: 1 },
   backdrop: { flex: 1, justifyContent: "flex-end", paddingTop: CHROME.screenInset },
-  panel: { borderTopLeftRadius: RADIUS.roomFrame, borderTopRightRadius: RADIUS.roomFrame, borderTopWidth: 1,
-    maxHeight: "100%", flexShrink: 1, paddingHorizontal: CHROME.screenInset, paddingTop: CHROME.screenInset },
+  panel: {
+    borderTopLeftRadius: RADIUS.cardOuter,
+    borderTopRightRadius: RADIUS.cardOuter,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    maxHeight: "100%",
+    flexShrink: 1,
+    paddingHorizontal: CHROME.screenInset,
+    paddingTop: CHROME.screenInset,
+    overflow: "hidden",
+  },
   body: { flexGrow: 0, flexShrink: 1, minHeight: 0 },
-  handle: { width: 38, height: 4, borderRadius: 2, alignSelf: "center", marginBottom: 14 },
+  handle: { width: 38, height: 4, borderRadius: RADIUS.micro, alignSelf: "center", marginBottom: 14 },
   header: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 6, marginBottom: 12 },
-  title: { fontSize: 17, fontWeight: "700", flexShrink: 1 },
+  title: { flexShrink: 1 },
   footer: { flexShrink: 0 },
   footerWithActions: { flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 6 },
   actions: { flex: 1, minWidth: 0 },
   close: { minHeight: 44, justifyContent: "center", alignSelf: "flex-end", paddingHorizontal: 12 },
-  closeLabel: { fontSize: 14 },
-  badge: { maxWidth: "100%", fontSize: 10.5, paddingHorizontal: 8, paddingVertical: 3, borderRadius: RADIUS.pill, overflow: "hidden" },
+  closeLabel: { fontWeight: "600" },
+  badge: { maxWidth: "100%", paddingHorizontal: 8, paddingVertical: 3, borderRadius: RADIUS.chip, overflow: "hidden" },
 });

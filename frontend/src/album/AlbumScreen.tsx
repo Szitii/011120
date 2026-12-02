@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, FlatList, Modal, Platform, Pressable, SafeAreaView, Share, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, FlatList, Platform, Pressable, Share, StyleSheet, Text, View } from "react-native";
 import { setStringAsync } from "expo-clipboard";
 import { Image } from "expo-image";
 import * as ImagePicker from "expo-image-picker";
 import { CommunityButton, SecondaryHeading, useCommunityStyles } from "../community/components";
+import { MediaLightbox } from "../components/MediaLightbox";
 import { useSkin } from "../theme/SkinProvider";
 import type { HomeScope } from "../home/keys";
 import {
@@ -315,20 +316,23 @@ function AlbumPhoto({
       <Image key={attempt} source={{ uri }} contentFit="contain" style={[styles.photo, { aspectRatio: snapshot ? 4 / 5 : 1 }]}
         onError={() => { if (activeAttempt.current === attempt) setFailed(true); }} />
     </Pressable> : <ActivityIndicator accessibilityLabel="正在读取照片" />}
-    <Modal visible={preview} animationType="fade" onRequestClose={close}>
-      <SafeAreaView style={[styles.preview, { backgroundColor: ui.background[0] }]} accessibilityViewIsModal>
-        <View style={styles.previewBar}>
-          <Text accessibilityRole="header" style={s.author}>{label}</Text>
-          <View style={styles.previewActions}>
-            {isWeb && (
-              <CommunityButton
-                primary
-                label={photoAction === "export" ? "导出中…" : "下载原图"}
-                disabled={photoBusy || !photoReady}
-                onPress={() => void handleExport()}
-              />
-            )}
-            {isNativePhotoSupported && <>
+    <MediaLightbox
+      visible={preview}
+      title={label}
+      closeLabel="关闭大图"
+      onClose={close}
+      headerActions={
+        <View style={styles.previewActions}>
+          {isWeb && (
+            <CommunityButton
+              primary
+              label={photoAction === "export" ? "导出中…" : "下载原图"}
+              disabled={photoBusy || !photoReady}
+              onPress={() => void handleExport()}
+            />
+          )}
+          {isNativePhotoSupported && (
+            <>
               <CommunityButton
                 label={photoAction === "share" ? "分享中…" : "分享图片"}
                 disabled={photoBusy || !photoReady}
@@ -340,27 +344,42 @@ function AlbumPhoto({
                 disabled={photoBusy || !photoReady}
                 onPress={() => void handleExport()}
               />
-            </>}
-            <CommunityButton label="关闭大图" disabled={photoBusy} onPress={close} />
-          </View>
+            </>
+          )}
         </View>
-        {exportFeedback && (
-          <Text
-            accessibilityLiveRegion="polite"
-            accessibilityRole={exportFeedback.isError ? "alert" : undefined}
-            style={[s.meta, styles.previewNotice]}
-          >
-            {exportFeedback.message}
-          </Text>
-        )}
-        {preview && (failed || previewFailed ? <View style={styles.previewFailure}>
-          <Text accessibilityRole="alert" style={s.body}>照片加载失败</Text>
-          <CommunityButton label="重试加载照片" disabled={photoBusy} onPress={retryPhoto} />
-        </View> : uri ? <Image key={attempt} accessibilityLabel={label} source={{ uri }} contentFit="contain"
-          style={styles.fullPhoto} onError={() => { if (activeAttempt.current === attempt) setPreviewFailed(true); }} />
-          : <ActivityIndicator style={styles.fullPhoto} accessibilityLabel="正在读取照片" />)}
-      </SafeAreaView>
-    </Modal>
+      }
+      notice={exportFeedback ? (
+        <Text
+          accessibilityLiveRegion="polite"
+          accessibilityRole={exportFeedback.isError ? "alert" : undefined}
+          style={[s.meta, styles.previewNotice, { color: ui.onDark }]}
+        >
+          {exportFeedback.message}
+        </Text>
+      ) : undefined}
+      items={[{
+        key: `album:${attempt}`,
+        render: () => (
+          failed || previewFailed ? (
+            <View style={styles.previewFailure}>
+              <Text accessibilityRole="alert" style={[s.body, { color: ui.onDark }]}>照片加载失败</Text>
+              <CommunityButton label="重试加载照片" disabled={photoBusy} onPress={retryPhoto} />
+            </View>
+          ) : uri ? (
+            <Image
+              key={attempt}
+              accessibilityLabel={label}
+              source={{ uri }}
+              contentFit="contain"
+              style={styles.fullPhoto}
+              onError={() => { if (activeAttempt.current === attempt) setPreviewFailed(true); }}
+            />
+          ) : (
+            <ActivityIndicator style={styles.fullPhoto} accessibilityLabel="正在读取照片" />
+          )
+        ),
+      }]}
+    />
   </>;
 }
 
