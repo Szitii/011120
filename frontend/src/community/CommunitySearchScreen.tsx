@@ -1,6 +1,8 @@
+import { LiquidSegmentedControl } from "../components/LiquidSegmentedControl";
+import { WellTextInput } from "../components/NeumorphicWell";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { FlatList, Keyboard, Pressable, Text, TextInput, View } from "react-native";
+import { FlatList, Keyboard, Pressable, Text, View } from "react-native";
 import type { ActorContext, CommunitySearchCategory, CommunitySearchItem } from "../../../contracts/community.ts";
 import type { CommunityClient } from "./client";
 import type { CommunityTarget } from "../state/navigation";
@@ -23,6 +25,7 @@ import {
 } from "./search";
 
 const TOUCH_TARGET = 44;
+const SEARCH_TABS = SEARCH_CATEGORIES.map(({ id, label }) => ({ key: id, label }));
 
 type Results = {
   key: string;
@@ -166,7 +169,7 @@ export function CommunitySearchScreen({ ownerId, viewer, search, revision, onNav
       ListHeaderComponent={<>
         <SecondaryHeading title="搜索社区" />
         <View style={s.row}>
-          <TextInput
+          <WellTextInput
             accessibilityLabel="搜索社区"
             autoCapitalize="none"
             autoCorrect={false}
@@ -176,25 +179,17 @@ export function CommunitySearchScreen({ ownerId, viewer, search, revision, onNav
             placeholder="昵称、@用户名或动态关键词"
             placeholderTextColor={ui.muted}
             returnKeyType="search"
-            style={[s.input, { flex: 1, minHeight: TOUCH_TARGET, textAlignVertical: "center" }]}
+            containerStyle={{ flex: 1, minWidth: 0 }}
+            style={[s.input, { minHeight: TOUCH_TARGET, textAlignVertical: "center" }]}
             value={input}
           />
           {input !== "" && <CommunityButton label="清除" accessibilityLabel="清除搜索词" onPress={() => changeInput("")} />}
         </View>
-        <View accessibilityRole="tablist" style={s.row}>
-          {SEARCH_CATEGORIES.map(item => <Pressable
-            key={item.id}
-            accessibilityRole="tab"
-            accessibilityState={{ selected: item.id === category }}
-            onPress={() => {
-              if (item.id === category) return;
-              setResults(undefined);
-              setCategory(item.id);
-            }}
-            style={[s.button, { minHeight: TOUCH_TARGET }, item.id === category && s.selected]}>
-            <Text style={s.buttonText}>{item.label}</Text>
-          </Pressable>)}
-        </View>
+        <LiquidSegmentedControl items={SEARCH_TABS} selected={category} onSelect={key => {
+          if (key === category) return;
+          setResults(undefined);
+          setCategory(key);
+        }} />
       </>}
       renderItem={({ item }) => <Pressable
         accessibilityRole="button"

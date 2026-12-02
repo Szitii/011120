@@ -1,3 +1,5 @@
+import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
+import { WellTextInput } from "../components/NeumorphicWell";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as ImagePicker from "expo-image-picker";
 import { findMedia, keepMedia, removeMedia } from "../album/mediaFiles";
@@ -5,7 +7,7 @@ import Ionicons from "@expo/vector-icons/Ionicons";
 import { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator, BackHandler, Image, Keyboard, KeyboardAvoidingView, Platform, Pressable,
-  ScrollView, StyleSheet, Text, TextInput, View,
+  ScrollView, StyleSheet, Text, View,
 } from "react-native";
 import type { ActorContext, CommunityPost, PostVisibility } from "../../../contracts/community";
 import { communityWriteMessage } from "../adapters/real-api";
@@ -385,6 +387,7 @@ export function ComposePostScreen({ client, viewer, ownerId, defaultVisibility, 
 
       <ScrollView style={s.scroll} contentContainerStyle={s.content} keyboardShouldPersistTaps="handled">
         <View style={s.editorCard}>
+          <LiquidGlassSurface borderRadius={RADIUS.cardOuter} style={StyleSheet.absoluteFill} />
           <View style={s.authorRow}>
             {author ? <ActorLine actor={author} /> : <View />}
             <Pressable
@@ -403,7 +406,7 @@ export function ComposePostScreen({ client, viewer, ownerId, defaultVisibility, 
           </View>
 
           {draft ? (
-            <TextInput
+            <WellTextInput
               accessibilityLabel="动态正文"
               multiline
               editable={!busy && !closing}
@@ -439,6 +442,7 @@ export function ComposePostScreen({ client, viewer, ownerId, defaultVisibility, 
       </ScrollView>
 
       <View style={s.toolbar}>
+        <LiquidGlassSurface glass variant="chrome" borderRadius={RADIUS.cardOuter} style={StyleSheet.absoluteFill} />
         <View style={s.toolbarLeft}>
           {client.uploadPostMedia && <>
           <Pressable
@@ -547,13 +551,9 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     gap: 12,
   },
   editorCard: {
-    borderRadius: 24,
-    borderWidth: 1,
-    borderColor: ui.line,
-    backgroundColor: ui.white,
-    padding: 16,
-    gap: 14,
+    padding: CHROME.screenInset,
     minHeight: 260,
+    gap: 14,
   },
   authorRow: {
     flexDirection: "row",
@@ -573,6 +573,7 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   visibilityText: { fontSize: 12, fontWeight: "600", color: ui.accentInk },
   textInput: {
     minHeight: 170,
+    padding: CHROME.gridGap,
     fontSize: 15.5,
     lineHeight: 23,
     color: ui.ink,
@@ -584,12 +585,10 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingHorizontal: CHROME.screenInset,
+    marginHorizontal: CHROME.screenInset,
+    paddingHorizontal: CHROME.gridGap,
     paddingTop: 10,
     paddingBottom: Platform.OS === "ios" ? 20 : 12,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: ui.line,
-    backgroundColor: ui.white,
   },
   toolbarLeft: { flexDirection: "row", alignItems: "center", gap: 18 },
   toolBtn: { padding: 4 },

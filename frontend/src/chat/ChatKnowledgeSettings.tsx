@@ -1,5 +1,7 @@
+import { WellTextInput } from "../components/NeumorphicWell";
+import { ElasticSwitch } from "../components/ElasticSwitch";
 import { useEffect, useRef, useState } from "react";
-import { Pressable, StyleSheet, Switch, Text, TextInput, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import type { CompanionSkills, OwnSkill, WorldEntry } from "../../../contracts/chat";
 import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
 import { CommunityButton } from "../community/components";
@@ -146,7 +148,7 @@ export function ChatKnowledgeSettings({ client, companionId, kind, onOpenSkillHa
             <View key={skill.id} style={styles.entry}>
               <View style={styles.heading}>
                 <Text style={styles.title}>{skill.title}</Text>
-                <Switch value={skill.enabled} disabled={busy} accessibilityLabel={skill.title}
+                <ElasticSwitch value={skill.enabled} disabled={busy} accessibilityLabel={skill.title}
                   onValueChange={value => void run(async () => applySkills(await client.toggleOfficialSkill!(companionId, skill.id, value)))} />
               </View>
               {!!skill.summary && <Text style={styles.meta}>{skill.summary}</Text>}
@@ -186,16 +188,16 @@ export function ChatKnowledgeSettings({ client, companionId, kind, onOpenSkillHa
         )}
         {draft && <View style={styles.entry}>
           <Text style={styles.meta}>{world ? "每行一个触发词（1–8 个）" : "名称最多 20 字"}</Text>
-          <TextInput accessibilityLabel={world ? "触发词" : "技能名称"} style={styles.input}
+          <WellTextInput accessibilityLabel={world ? "触发词" : "技能名称"} style={styles.input}
             value={draft.label} multiline={world} editable={!busy} onChangeText={label => { setDraft({ ...draft, label }); setRefusal(undefined); }} />
           {refusal?.field === "label" && <Text accessibilityRole="alert" style={styles.error}>{refusal.text}</Text>}
           <Text style={styles.meta}>正文（最多 {bodyLimit} 字）</Text>
-          <TextInput accessibilityLabel={world ? "世界书正文" : "技能正文"} style={[styles.input, styles.multiline]} multiline
+          <WellTextInput accessibilityLabel={world ? "世界书正文" : "技能正文"} style={[styles.input, styles.multiline]} multiline
             value={draft.body} editable={!busy} onChangeText={body => { setDraft({ ...draft, body }); setRefusal(undefined); }} />
           {refusal?.field === "body" && <Text accessibilityRole="alert" style={styles.error}>{refusal.text}</Text>}
           <View style={styles.heading}><Text style={styles.meta}>启用</Text>
-            <Switch accessibilityLabel={world ? "启用世界书条目" : "启用自定义技能"} value={draft.enabled} disabled={busy}
-              onValueChange={enabled => setDraft({ ...draft, enabled })} trackColor={{ true: ui.accent }} />
+            <ElasticSwitch accessibilityLabel={world ? "启用世界书条目" : "启用自定义技能"} value={draft.enabled} disabled={busy}
+              onValueChange={enabled => setDraft({ ...draft, enabled })} />
           </View>
           <View style={styles.actions}>
             <CommunityButton label="保存" primary disabled={!validDraft || busy} onPress={save} />

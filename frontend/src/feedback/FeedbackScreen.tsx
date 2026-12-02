@@ -1,5 +1,7 @@
+import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
+import { WellTextInput } from "../components/NeumorphicWell";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ActivityIndicator, FlatList, KeyboardAvoidingView, Platform, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, FlatList, KeyboardAvoidingView, Platform, StyleSheet, Text, View } from "react-native";
 import type { SupportMessage } from "../../../contracts/chat";
 import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
 import { makeIdempotencyKey } from "../chat/client";
@@ -152,12 +154,13 @@ export function FeedbackScreen({ client, onRead }: { client: SupportClient; onRe
         />
       )}
       <View style={styles.composer}>
+        <LiquidGlassSurface glass variant="chrome" borderRadius={RADIUS.cardOuter} style={StyleSheet.absoluteFill} />
         {sendError !== "" && <Text accessibilityRole="alert" style={styles.meta}>{sendError}</Text>}
         {size > MAX_BODY_CHARS && <Text accessibilityRole="alert" style={styles.meta}>消息最多 2000 字。</Text>}
         <View style={styles.row}>
-          <TextInput accessibilityLabel="官方对话消息" multiline editable={!sending} value={draft}
+          <WellTextInput accessibilityLabel="官方对话消息" multiline editable={!sending} value={draft}
             onChangeText={value => { setDraft(value); setSendError(""); }} maxLength={MAX_BODY_CHARS * 2}
-            placeholder="写给人工客服…" placeholderTextColor={ui.placeholder} style={styles.input} />
+            placeholder="写给人工客服…" placeholderTextColor={ui.placeholder} containerStyle={styles.inputWrap} style={styles.input} />
           <CommunityButton primary label={sending ? "发送中…" : sendError ? "重试发送" : "发送"}
             disabled={!size || size > MAX_BODY_CHARS || sending} onPress={() => void send()} />
         </View>
@@ -168,7 +171,7 @@ export function FeedbackScreen({ client, onRead }: { client: SupportClient; onRe
 }
 
 const createStyles = (ui: UiPalette) => StyleSheet.create({
-  page: { flex: 1, backgroundColor: ui.background[0] },
+  page: { flex: 1 },
   heading: { paddingHorizontal: CHROME.screenInset, paddingVertical: 8, color: ui.ink, fontSize: 20, fontWeight: "700" },
   timeline: { flex: 1 },
   history: { padding: CHROME.screenInset, gap: 10 },
@@ -182,8 +185,8 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   meta: { color: ui.muted, fontSize: 12 },
   empty: { color: ui.muted, textAlign: "center" },
   status: { paddingHorizontal: CHROME.screenInset, gap: 6 },
-  composer: { backgroundColor: ui.white, borderColor: ui.line, borderTopWidth: StyleSheet.hairlineWidth, padding: 12, gap: 6 },
+  composer: { marginHorizontal: CHROME.screenInset, padding: CHROME.gridGap, gap: 6 },
   row: { flexDirection: "row", alignItems: "flex-end", gap: 8 },
-  input: { flex: 1, minHeight: 44, maxHeight: 112, color: ui.ink, paddingHorizontal: 12, paddingVertical: 10,
-    backgroundColor: ui.background[0], borderRadius: RADIUS.bubble },
+  inputWrap: { flex: 1, minWidth: 0 },
+  input: { minHeight: 44, maxHeight: 112, color: ui.ink, paddingHorizontal: 12, paddingVertical: 10 },
 });

@@ -1,5 +1,6 @@
+import { WellTextInput } from "../components/NeumorphicWell";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ScrollView, Text, TextInput, View, useWindowDimensions } from "react-native";
+import { ScrollView, Text, View, useWindowDimensions } from "react-native";
 import type { ActorContext, CommunityActor } from "../../../contracts/community";
 import { BottomSheet } from "../components/BottomSheet";
 import { useSkin } from "../theme/SkinProvider";
@@ -100,7 +101,7 @@ export function MentionPicker({ client, viewer, selfId, related = [], selected, 
 
   return <BottomSheet visible avoidKeyboard title="提及谁？" onClose={onClose}>
     <View style={{ gap: 8 }}>
-      <TextInput accessibilityLabel="搜索可提及的用户或家机" placeholder="输入昵称或家机 @账号名"
+      <WellTextInput accessibilityLabel="搜索可提及的用户或家机" placeholder="输入昵称或家机 @账号名"
         placeholderTextColor={ui.placeholder} autoCorrect={false} autoCapitalize="none" autoFocus
         value={input} onChangeText={value => {
           if (searchQuery(value) !== query) setMatches(undefined);

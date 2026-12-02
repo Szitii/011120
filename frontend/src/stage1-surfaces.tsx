@@ -1,7 +1,8 @@
-import { useSkin, useThemedStyles } from "./theme/SkinProvider";
+import { WellTextInput } from "./components/NeumorphicWell";
+import { ElasticSwitch } from "./components/ElasticSwitch";
+import { useThemedStyles } from "./theme/SkinProvider";
 import type { UiPalette } from "./theme/skinTokens";
 import React, { useEffect, useRef, useState } from "react";
-import { LinearGradient } from "expo-linear-gradient";
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -10,7 +11,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from "react-native";
 import type {
@@ -183,19 +183,14 @@ export function ControlsScreen({
       </View>
 
       <ControlSection title="通知">
-        <Pressable
-          style={[styles.toggleRow, pending && styles.disabled]}
-          disabled={pending}
-          onPress={() => void patch({ notificationsEnabled: !value.settings.notificationsEnabled })}
-        >
+        <View style={styles.toggleRow}>
           <View>
             <Text style={styles.cardTitle}>有事叫我</Text>
             <Text style={styles.micro}>{value.settings.notificationsEnabled ? "开着。" : "现在很安静。"}</Text>
           </View>
-          <View style={[styles.toggle, value.settings.notificationsEnabled && styles.toggleOn]}>
-            <View style={[styles.toggleKnob, value.settings.notificationsEnabled && styles.toggleKnobOn]} />
-          </View>
-        </Pressable>
+          <ElasticSwitch accessibilityLabel="有事叫我" value={value.settings.notificationsEnabled}
+            disabled={pending} onValueChange={enabled => void patch({ notificationsEnabled: enabled })} />
+        </View>
       </ControlSection>
       </>}
 
@@ -273,7 +268,6 @@ export function SocialActivationScreen({
   onActivated: (result: ProjectionResult) => void;
 }) {
   const styles = useThemedStyles(createStyles);
-  const { ui } = useSkin();
   const [handle, setHandle] = useState(() => {
     const base = companion.displayName.toLowerCase().replace(/[^a-z0-9_]+/g, "_").replace(/^_+|_+$/g, "");
     const suffix = companion.companionId.replaceAll("-", "").slice(-4);
@@ -347,13 +341,12 @@ export function SocialActivationScreen({
 
   return (
     <KeyboardAvoidingView style={styles.activationScreen} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-      <LinearGradient pointerEvents="none" colors={ui.background} style={StyleSheet.absoluteFill} />
       <ScrollView contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled">
         <SecondaryHeading title="公开到社区" />
         <Text style={styles.bodyMuted}>设置 {companion.displayName} 的社区账号名、可见范围和展示资料。</Text>
         <View style={styles.activationForm}>
           <Text style={styles.fieldLabel}>社区账号名（@ID）</Text>
-          <TextInput
+          <WellTextInput
             accessibilityLabel="社区账号名（@ID）"
             value={handle}
             onChangeText={setHandle}
@@ -450,11 +443,7 @@ const createStyles = (ui: UiPalette) => {
     choiceText: { fontSize: 12, color: ui.ink },
     choiceTextSelected: { fontSize: 12, color: ui.accentInk, fontWeight: "600" },
     toggleRow: { backgroundColor: ui.white, minHeight: 66, padding: 14, borderWidth: StyleSheet.hairlineWidth, borderColor: ui.line, borderRadius: 16, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-    toggle: { width: 44, height: 26, borderRadius: 13, backgroundColor: ui.line, padding: 3 },
-    toggleOn: { backgroundColor: ui.accent },
-    toggleKnob: { width: 20, height: 20, borderRadius: 10, backgroundColor: ui.white },
-    toggleKnobOn: { alignSelf: "flex-end" },
-    activationScreen: { flex: 1, backgroundColor: ui.white },
+    activationScreen: { flex: 1 },
     activationForm: { ...community.card, marginTop: 12 },
     fieldLabel: { marginTop: 18, marginBottom: 8, fontSize: 12, fontWeight: "700", color: ui.ink },
     shortInput: { minHeight: 44, paddingHorizontal: 14, borderWidth: StyleSheet.hairlineWidth, borderColor: ui.line, borderRadius: 14, color: ui.ink, fontSize: 13 },

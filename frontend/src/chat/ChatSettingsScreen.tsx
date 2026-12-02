@@ -3,10 +3,11 @@ import { CompanionSecretSettings } from "./CompanionSecretSettings";
 import { BadgeWallSettings } from "../community/BadgeWall";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, BackHandler, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, BackHandler, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import type { ChatModelList, ChatSettings, CompanionConnection, VoiceList } from "../../../contracts/chat";
 import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
 import { BottomSheet } from "../components/BottomSheet";
+import { WellTextInput } from "../components/NeumorphicWell";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { CommunityButton } from "../community/components";
 import type { OwnerCompanionSummary } from "../contracts";
@@ -362,7 +363,7 @@ export function ChatSettingsScreen({
                     <Text style={[s.charCount, titleLen > 20 && s.errorText]}>{titleLen} / 20 字</Text>
                   </View>
                   <Text style={s.mutedText}>留空时默认使用你的社区名字（私聊和日记都会按此称呼你）。</Text>
-                  <TextInput
+                  <WellTextInput
                     accessibilityLabel="TA 怎么称呼你"
                     maxLength={20}
                     editable={!busy}

@@ -33,7 +33,6 @@ import {
   View,
 } from "react-native";
 import { StatusBar } from "expo-status-bar";
-import { LinearGradient } from "expo-linear-gradient";
 import { createClientBootstrap, type ClientBootstrap } from "./src/adapters";
 import { ApiProblemError, RealApiAdapter, safeClientMessage } from "./src/adapters/real-api";
 import { AccountGate } from "./src/auth/AccountGate";
@@ -86,6 +85,8 @@ import {
 } from "./src/state/navigation";
 import { SkinProvider, useSkin } from "./src/theme/SkinProvider";
 import { CHROME, RADIUS, SOFT_SURFACE_SHADOW } from "./src/theme/layoutTokens";
+import { AmbientBackdrop } from "./src/components/AmbientBackdrop";
+import { LiquidSegmentedControl } from "./src/components/LiquidSegmentedControl";
 import { LiquidGlassSurface } from "./src/components/LiquidGlassSurface";
 import { BottomSheet } from "./src/components/BottomSheet";
 import { AvatarReadContext, PixelAvatar } from "./src/components/PixelAvatar";
@@ -864,6 +865,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
 
   if (identity.kind === "error" && identity.suspended && supportClient) {
     return <SafeAreaView style={styles.safe}>
+      <AmbientBackdrop />
       <StatusBar style={skin.isDark ? "light" : "dark"} />
       <View style={styles.contentNotice}>
         <Text style={styles.tinyMuted}>你的账号已被暂停使用，可在官方对话中查看通知或提交申诉。</Text>
@@ -876,6 +878,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
   if (!identityValue) {
     return (
       <SafeAreaView style={styles.safe}>
+        <AmbientBackdrop />
         <StatusBar style={skin.isDark ? "light" : "dark"} />
         <ConnectionBanner active={appActive} />
         {identity.kind === "error" ? (
@@ -892,11 +895,9 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
 
   return (
     <AvatarReadContext.Provider value={avatarReader}>
-    <SafeAreaView style={[styles.safe, { backgroundColor: skin.colors.canvas }]}>
+    <SafeAreaView style={styles.safe}>
+      <AmbientBackdrop />
       <StatusBar style={skin.isDark ? "light" : "dark"} />
-      {(route.type === "root" || route.type === "bring-companion") && (
-        <LinearGradient pointerEvents="none" colors={ui.background} style={StyleSheet.absoluteFill} />
-      )}
       <ConnectionBanner active={appActive} />
 
       {!isMoment && route.type !== "chat" && route.type !== "chat-settings" && route.type !== "compose-post" && route.type !== "bring-companion" && route.type !== "bring-connection" && route.type !== "diary" && (
@@ -1794,8 +1795,10 @@ function LifeScreen({
   );
 }
 
-const MY_CONTENT_TABS = [["posts", "动态"], ["bookmarks", "收藏"], ["likes", "赞过"]] as const;
-type MyContentTab = typeof MY_CONTENT_TABS[number][0];
+const MY_CONTENT_TABS = [
+  { key: "posts", label: "动态" }, { key: "bookmarks", label: "收藏" }, { key: "likes", label: "赞过" },
+] as const;
+type MyContentTab = typeof MY_CONTENT_TABS[number]["key"];
 
 function MyScreen({
   identity,
@@ -1972,14 +1975,7 @@ function MyScreen({
 
       {community && actorKind && actorId && (
         <View style={styles.myContents}>
-          <View accessibilityRole="tablist" style={styles.myContentTabs}>
-            {MY_CONTENT_TABS.map(([tab, label]) => (
-              <Pressable key={tab} accessibilityRole="tab" accessibilityState={{ selected: contentTab === tab }}
-                onPress={() => onContentTab(tab)} style={[styles.myContentTab, contentTab === tab && styles.myContentTabSelected]}>
-                <Text style={[styles.myContentTabLabel, contentTab === tab && styles.myContentTabLabelSelected]}>{label}</Text>
-              </Pressable>
-            ))}
-          </View>
+          <LiquidSegmentedControl items={MY_CONTENT_TABS} selected={contentTab} onSelect={onContentTab} />
           {contentTab === "posts" && communityError !== "" && (
             <View>
               <Text accessibilityRole="alert" style={[styles.heroBio, { color: muted }]}>{communityError}</Text>
@@ -2234,7 +2230,7 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   draftSavedText: { color: ui.ink, fontWeight: "600", fontSize: 13 },
   postSectionHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "baseline" },
   safe: { flex: 1, backgroundColor: ui.background[0] },
-  content: { flex: 1, backgroundColor: ui.background[0] },
+  content: { flex: 1 },
 
   rootContent: { flex: 1 },
   contentNotice: { paddingHorizontal: CHROME.screenInset, gap: 4, alignItems: "flex-start" },
@@ -2269,12 +2265,6 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   myThumbnailCount: { position: "absolute", right: 4, bottom: 4, overflow: "hidden", backgroundColor: ui.accent,
     color: ui.onAccent, borderRadius: RADIUS.pill, paddingHorizontal: 5, paddingVertical: 1, fontSize: 10, fontWeight: "700" },
   myContents: { marginTop: CHROME.sectionGap },
-  myContentTabs: { flexDirection: "row", borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: ui.line },
-  myContentTab: { flex: 1, minHeight: 44, alignItems: "center", justifyContent: "center",
-    borderBottomWidth: 2, borderBottomColor: "transparent" },
-  myContentTabSelected: { borderBottomColor: ui.accent },
-  myContentTabLabel: { color: ui.muted, fontSize: 14, fontWeight: "600" },
-  myContentTabLabelSelected: { color: ui.accentInk, fontWeight: "700" },
   myContentNote: { color: ui.muted, fontSize: 13, lineHeight: 20, paddingVertical: 8 },
 
   privateHomeRecordText: { flex: 1 },
@@ -2366,7 +2356,7 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   secondaryPillText: { color: ui.ink, fontSize: 13, fontWeight: "600" },
   traceBlock: { marginTop: 26, gap: 6 },
 
-  moment: { flexGrow: 1, padding: 28, justifyContent: "center", backgroundColor: ui.background[0] },
+  moment: { flexGrow: 1, padding: 28, justifyContent: "center" },
   momentBrand: { position: "absolute", top: 18, right: 20, fontSize: 10, letterSpacing: 1.4, fontWeight: "800", color: ui.placeholder },
   momentLabel: { fontSize: 10, letterSpacing: 1.4, color: ui.accentInk, fontWeight: "700" },
   momentTitle: { marginTop: 10, fontSize: 32, lineHeight: 38, fontWeight: "700", color: ui.ink },
@@ -2375,7 +2365,7 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   momentBody: { fontSize: 16, lineHeight: 25, color: ui.ink, marginBottom: 24 },
 
 
-  secondaryPage: { flex: 1, backgroundColor: ui.background[0] },
+  secondaryPage: { flex: 1 },
 
   lifePage: { padding: CHROME.screenInset, paddingBottom: 44 },
   lifeSub: { marginTop: 10, fontSize: 14, lineHeight: 22, color: ui.muted },
@@ -2413,7 +2403,7 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     backgroundColor: ui.warningSurface,
   },
   inlineNoticeText: { fontSize: 11, color: ui.warning },
-  center: { flex: 1, padding: 28, alignItems: "center", justifyContent: "center", gap: 12, backgroundColor: ui.background[0] },
+  center: { flex: 1, padding: 28, alignItems: "center", justifyContent: "center", gap: 12 },
   centerTitle: { fontSize: 22, lineHeight: 28, fontWeight: "700", textAlign: "center", color: ui.ink },
   centerBody: { maxWidth: 360, fontSize: 14, lineHeight: 21, color: ui.muted, textAlign: "center" },
   tinyMuted: { fontSize: 11, lineHeight: 17, color: ui.placeholder },

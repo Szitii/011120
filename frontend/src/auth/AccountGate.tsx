@@ -13,10 +13,10 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from "react-native";
-import { LinearGradient } from "expo-linear-gradient";
+import { WellTextInput } from "../components/NeumorphicWell";
+import { AmbientBackdrop } from "../components/AmbientBackdrop";
 import { StatusBar } from "expo-status-bar";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
@@ -135,7 +135,7 @@ function AccountScreen({ state, onSignIn, onRegister, onRecover, onRetrySignOut,
   return (
     <SafeAreaView style={styles.safe}>
       <StatusBar style={skin.isDark ? "light" : "dark"} />
-      <LinearGradient pointerEvents="none" colors={ui.background} style={StyleSheet.absoluteFill} />
+      <AmbientBackdrop />
       <KeyboardAvoidingView style={styles.fill} behavior={Platform.OS === "ios" ? "padding" : undefined}>
         <ScrollView
           keyboardShouldPersistTaps="handled"
@@ -158,7 +158,7 @@ function AccountScreen({ state, onSignIn, onRegister, onRecover, onRetrySignOut,
               <View style={styles.formCard}>
                 {!result?.ok && <>
                   <Text style={styles.label}>邮箱</Text>
-                  <TextInput
+                  <WellTextInput
                     accessibilityLabel="邮箱"
                     autoCapitalize="none"
                     autoCorrect={false}
@@ -261,7 +261,7 @@ function PasswordField({ label = "密码", value, onChangeText, newPassword, edi
     <>
       <Text style={styles.label}>{label}</Text>
       <View style={styles.passwordRow}>
-        <TextInput
+        <WellTextInput
           accessibilityLabel={label}
           autoCapitalize="none"
           autoCorrect={false}
@@ -274,6 +274,7 @@ function PasswordField({ label = "密码", value, onChangeText, newPassword, edi
           onSubmitEditing={onSubmit}
           value={value}
           onChangeText={onChangeText}
+          containerStyle={styles.passwordInputWrap}
           style={[styles.input, styles.passwordInput]}
         />
         <Pressable
@@ -356,8 +357,8 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     backgroundColor: ui.white,
     marginBottom: 6,
   },
+  passwordInputWrap: { flex: 1, minWidth: 0 },
   passwordInput: {
-    flex: 1,
     borderWidth: 0,
     borderRadius: 0,
     backgroundColor: "transparent",

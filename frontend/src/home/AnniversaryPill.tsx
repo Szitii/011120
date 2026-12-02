@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
@@ -33,7 +33,12 @@ function formatIsoDate(year: number, month: number, day: number) {
   return `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(clamped).padStart(2, "0")}`;
 }
 
-export function AnniversaryPill({ scope, client, active }: { scope: HomeScope; client?: ChatClient; active: boolean }) {
+export function AnniversaryPill({ scope, client, active, renderTrigger }: {
+  scope: HomeScope;
+  client?: ChatClient;
+  active: boolean;
+  renderTrigger?: (input: { onPress: () => void; disabled: boolean; accessibilityLabel: string }) => ReactNode;
+}) {
   const { skin, ui } = useSkin();
   const st = useThemedStyles(createStyles);
   const key = homeStorageKey(scope, "anniversary");
@@ -181,18 +186,20 @@ export function AnniversaryPill({ scope, client, active }: { scope: HomeScope; c
 
   return (
     <>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={label}
-        disabled={!ready}
-        onPress={openSheet}
-        style={({ pressed }) => [st.pill, { borderColor: skin.colors.border }, pressed && { opacity: 0.78 }]}
-      >
-        <LiquidGlassSurface glass borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
-        <Ionicons name="calendar-outline" size={14} color={ui.accentInk} />
-        <Text style={st.pillText}>{label}</Text>
-        <Ionicons name="chevron-forward" size={14} color={ui.muted} />
-      </Pressable>
+      {renderTrigger ? renderTrigger({ onPress: openSheet, disabled: !ready, accessibilityLabel: label }) : (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={label}
+          disabled={!ready}
+          onPress={openSheet}
+          style={({ pressed }) => [st.pill, { borderColor: skin.colors.border }, pressed && { opacity: 0.78 }]}
+        >
+          <LiquidGlassSurface glass borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
+          <Ionicons name="calendar-outline" size={14} color={ui.accentInk} />
+          <Text style={st.pillText}>{label}</Text>
+          <Ionicons name="chevron-forward" size={14} color={ui.muted} />
+        </Pressable>
+      )}
 
       <BottomSheet visible={open} title="纪念日" onClose={() => { if (!saving) setOpen(false); }}>
         <ScrollView contentContainerStyle={st.sheetBody} keyboardShouldPersistTaps="handled">

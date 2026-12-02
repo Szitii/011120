@@ -456,7 +456,7 @@ export function SecondaryHeading({ title }: { title: string }) {
 export function useCommunityStyles() { return useThemedStyles(createCommunityStyles); }
 
 export const createCommunityStyles = (ui: UiPalette) => StyleSheet.create({
-  page: { flex: 1, backgroundColor: ui.background[0] },
+  page: { flex: 1 },
   communityPage: { flex: 1 },
   content: { paddingHorizontal: CHROME.screenInset, paddingTop: 8, paddingBottom: 48, gap: 12 },
   feedContent: { paddingBottom: CHROME.scrollBottomClearance },

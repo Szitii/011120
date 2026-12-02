@@ -24,7 +24,8 @@ import {
   View,
 } from "react-native";
 import { setStringAsync } from "expo-clipboard";
-import { LinearGradient } from "expo-linear-gradient";
+import { AmbientBackdrop } from "../components/AmbientBackdrop";
+import { NeumorphicWell } from "../components/NeumorphicWell";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import type { Chat, ChatActivity, ChatMessage, ChatSendResult, ChatVoiceInput, Wallet } from "../../../contracts/chat";
 import { chatReminderLabel } from "./reminders";
@@ -144,7 +145,7 @@ export function ChatScreen({
   onOpenSettings: (chatId: string, companionId?: string, focusConnection?: boolean) => void;
   onOpenProfile: (companionId: string | null, chatId?: string) => void;
 }) {
-  const { ui } = useSkin();
+  const { skin, ui } = useSkin();
   const styles = useThemedStyles(createStyles);
   const { playback, toggle, stop: stopPlayback } = useVoicePlayback();
   const appActive = useAppIsActive();
@@ -908,7 +909,7 @@ export function ChatScreen({
     return true;
   }
 
-  const theme = resolveChatThemeStyles(themePref, ui);
+  const theme = resolveChatThemeStyles(themePref, ui, skin.isDark);
   const title = chat?.title ?? (chat?.members.map(member => member.displayName).join("、") || companionName);
   const nameFor = (id: string) => chat?.members.find(member => member.companionId === id)?.displayName ?? companionName;
   const speakingIds = chat?.recording ?? [];
@@ -948,11 +949,11 @@ export function ChatScreen({
           onPress={() => setExpandedActivities(prev => ({ ...prev, [keyId]: !prev[keyId] }))}
           style={({ pressed }) => [styles.activityPill, pressed && { opacity: 0.72 }]}
         >
-          <Ionicons name="sparkles-outline" size={11} color={ui.muted} />
+          <Ionicons name="sparkles-outline" size={11} color={ui.secondaryIcon} />
           <Text style={styles.activityLabel} numberOfLines={1}>
             {live ? `${summaryText}…` : summaryText}
           </Text>
-          <Ionicons name={expanded ? "chevron-up" : "chevron-down"} size={12} color={ui.muted} />
+          <Ionicons name={expanded ? "chevron-up" : "chevron-down"} size={12} color={ui.secondaryIcon} />
         </Pressable>
         {expanded && (
           <View style={styles.activityDetail}>
@@ -1000,9 +1001,8 @@ export function ChatScreen({
       behavior={Platform.OS === "ios" ? "padding" : undefined}
       keyboardVerticalOffset={Platform.OS === "ios" ? 10 : 0}
     >
-      <LinearGradient pointerEvents="none" colors={[theme.background[0], theme.background[1]]} style={StyleSheet.absoluteFill} />
+      {theme.background !== ui.background && <AmbientBackdrop colors={theme.background} />}
 
-      {/* Minimal Top Glass Header: icon-only back button */}
       <View style={styles.header}>
         <Pressable
           onPress={selectingReport ? () => setReportSelection(undefined) : onBackToHome}
@@ -1021,6 +1021,7 @@ export function ChatScreen({
           onPress={profileId ? () => onOpenProfile(profileId, chat?.direct ? chat.id : undefined) : undefined}
           style={({ pressed }) => [styles.titleBlock, profileId && pressed && { opacity: 0.72 }]}
         >
+          <LiquidGlassSurface glass style={StyleSheet.absoluteFill} />
           <ChatAvatar name={title} avatar={directMember?.avatar} size={30} />
           <View style={styles.titleCopy}>
             <Text style={styles.titleText} numberOfLines={1}>{title}</Text>
@@ -1522,7 +1523,7 @@ export function ChatScreen({
         </View>
       ) : (
         <View style={styles.composerWrap}>
-          <LiquidGlassSurface glass borderRadius={RADIUS.roomFrame} style={StyleSheet.absoluteFill} />
+          <LiquidGlassSurface glass variant="chrome" borderRadius={RADIUS.cardOuter} style={StyleSheet.absoluteFill} />
           {!!attachNotice && <Text accessibilityLiveRegion="polite" style={styles.attachNotice}>{attachNotice}</Text>}
           {photos.length > 0 && (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled"
@@ -1586,6 +1587,7 @@ export function ChatScreen({
               </View>
             ) : (
               <View style={styles.inputPill}>
+                <NeumorphicWell borderRadius={RADIUS.cardInner} style={StyleSheet.absoluteFill} />
                 {chat?.direct === false && !imageRetry && (
                   <Pressable
                     accessibilityRole="button"
@@ -1779,7 +1781,8 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   headerSpacer: { width: 38 },
   headerActions: { flexDirection: "row", gap: 4 },
   highlightedMessage: { backgroundColor: ui.accentWash, borderRadius: RADIUS.bubble },
-  titleBlock: { flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 1, minWidth: 0 },
+  titleBlock: { flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 1, minWidth: 0,
+    minHeight: 44, paddingHorizontal: 8, paddingVertical: 4 },
   titleCopy: { flexShrink: 1, minWidth: 0 },
   titleText: { fontSize: 16, fontWeight: "700", color: ui.ink },
   typingText: { fontSize: 11, color: ui.accent, marginTop: 1 },
@@ -1851,7 +1854,8 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   },
   retryText: { fontSize: 12, fontWeight: "600", color: ui.accentInk },
   composerWrap: {
-    paddingHorizontal: 12,
+    marginHorizontal: CHROME.screenInset,
+    paddingHorizontal: 8,
     paddingTop: 10,
     paddingBottom: Platform.OS === "ios" ? 20 : 12,
     gap: 10,
@@ -1889,8 +1893,6 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   inputPill: {
     flex: 1, minWidth: 0, minHeight: 44,
     flexDirection: "row", alignItems: "center",
-    backgroundColor: ui.white, borderRadius: RADIUS.bubble,
-    borderWidth: StyleSheet.hairlineWidth, borderColor: ui.line,
     paddingHorizontal: 12, gap: 6,
   },
   input: {

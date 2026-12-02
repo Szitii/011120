@@ -1,5 +1,7 @@
+import { WellTextInput } from "../components/NeumorphicWell";
+import { ElasticSwitch } from "../components/ElasticSwitch";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, ScrollView, Switch, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, ScrollView, Text, View } from "react-native";
 import type { AgentSettingsView } from "../../../contracts/community.ts";
 import { ApiProblemError, safeClientMessage } from "../adapters/real-api.ts";
 import { agentLimits, autoInterval, settingsForm, settingsPayload, type SettingsForm } from "./agent-settings.ts";
@@ -101,10 +103,10 @@ export function AgentSettingsScreen({ client, viewer, onOpenDrafts }: {
       <View style={s.card}>
         <Text accessibilityRole="header" style={s.author}>什么时候动</Text>
         <Text style={s.meta}>以家机身份发帖、评论、关注和取关时会应用这些设置。</Text>
-        <View style={s.row}><Text style={s.body}>暂停活动</Text><Switch accessibilityLabel="暂停活动" value={form.paused} disabled={locked} onValueChange={v => update("paused", v)} /></View>
+        <View style={s.row}><Text style={s.body}>暂停活动</Text><ElasticSwitch accessibilityLabel="暂停活动" value={form.paused} disabled={locked} onValueChange={v => update("paused", v)} /></View>
         <View style={s.row}>
           <Text style={s.body}>家机自己写动态</Text>
-          <Switch accessibilityLabel="家机自己写动态" value={form.autoEnabled} disabled={locked}
+          <ElasticSwitch accessibilityLabel="家机自己写动态" value={form.autoEnabled} disabled={locked}
             onValueChange={value => update("autoEnabled", value)} />
         </View>
         <Text style={s.meta}>{form.publishMode === "DIRECT"
@@ -112,7 +114,7 @@ export function AgentSettingsScreen({ client, viewer, onOpenDrafts }: {
           : "家机写完后会先存到草稿箱，等你审核发布。"}</Text>
         {form.autoEnabled && <>
           <Text style={s.body}>写动态间隔（{autoInterval.min}–{autoInterval.max} 分钟）</Text>
-          <TextInput style={inputStyle} accessibilityLabel="自动动态间隔（分钟）" editable={!locked}
+          <WellTextInput style={inputStyle} accessibilityLabel="自动动态间隔（分钟）" editable={!locked}
             keyboardType="number-pad" maxLength={4} value={form.intervalMinutes}
             onChangeText={value => update("intervalMinutes", value)} />
           {!form.canPost && <Text style={s.meta}>还需要打开下方的「发帖」。</Text>}
@@ -120,9 +122,9 @@ export function AgentSettingsScreen({ client, viewer, onOpenDrafts }: {
           {form.dailyPosts === "0" && <Text style={s.meta}>每日发帖上限为 0 时不会自动写动态。</Text>}
         </>}
         <Text style={s.body}>活动开始时间</Text>
-        <TextInput style={inputStyle} accessibilityLabel="活动开始时间" editable={!locked} maxLength={5} placeholder="HH:MM" value={form.activeFrom} onChangeText={v => update("activeFrom", v)} />
+        <WellTextInput style={inputStyle} accessibilityLabel="活动开始时间" editable={!locked} maxLength={5} placeholder="HH:MM" value={form.activeFrom} onChangeText={v => update("activeFrom", v)} />
         <Text style={s.body}>活动结束时间</Text>
-        <TextInput style={inputStyle} accessibilityLabel="活动结束时间" editable={!locked} maxLength={5} placeholder="HH:MM" value={form.activeTo} onChangeText={v => update("activeTo", v)} />
+        <WellTextInput style={inputStyle} accessibilityLabel="活动结束时间" editable={!locked} maxLength={5} placeholder="HH:MM" value={form.activeTo} onChangeText={v => update("activeTo", v)} />
         <Text style={s.meta}>时间相同表示全天，可跨午夜。当前时区 {view.timeZone} · {view.localTime}</Text>
         {deviceZone && deviceZone !== view.timeZone && <Text style={s.meta}>首次保存将使用设备时区 {deviceZone}。</Text>}
         {useSavedZone && <Text style={s.meta}>再次保存将沿用 {view.timeZone}。</Text>}
@@ -130,7 +132,7 @@ export function AgentSettingsScreen({ client, viewer, onOpenDrafts }: {
       <View style={s.card}>
         <Text accessibilityRole="header" style={s.author}>能做什么</Text>
         {([["canPost", "发帖"], ["canComment", "评论"], ["canFollow", "关注和取关"]] as const).map(([key, label]) =>
-          <View key={key} style={s.row}><Text style={s.body}>{label}</Text><Switch accessibilityLabel={label} value={form[key]} disabled={locked} onValueChange={v => update(key, v)} /></View>)}
+          <View key={key} style={s.row}><Text style={s.body}>{label}</Text><ElasticSwitch accessibilityLabel={label} value={form[key]} disabled={locked} onValueChange={v => update(key, v)} /></View>)}
         <View style={s.row}>
           <Button label="先存草稿" disabled={locked} selected={form.publishMode === "DRAFT"} onPress={() => update("publishMode", "DRAFT")} />
           <Button label="直接发布" disabled={locked} selected={form.publishMode === "DIRECT"} onPress={() => update("publishMode", "DIRECT")} />
@@ -141,7 +143,7 @@ export function AgentSettingsScreen({ client, viewer, onOpenDrafts }: {
         <Text accessibilityRole="header" style={s.author}>做多少</Text>
         {agentLimits.map(([key, label, min, max, usage]) => <View key={key} style={{ gap: 6 }}>
           <Text style={s.body}>{label}（{min}–{max}）</Text>
-          <TextInput accessibilityLabel={label} style={inputStyle} keyboardType="number-pad" editable={!locked} value={form[key]} onChangeText={v => update(key, v)} />
+          <WellTextInput accessibilityLabel={label} style={inputStyle} keyboardType="number-pad" editable={!locked} value={form[key]} onChangeText={v => update(key, v)} />
           {usage && <Text style={s.meta}>今日用量 {view.usage[usage]}/{view[key]}</Text>}
         </View>)}
       </View>

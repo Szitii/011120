@@ -8,7 +8,7 @@ import { BED_FLOOR_EDGE, DUO_SLOT, SOFA_SLOT, type ActorId } from "../room/geome
 import { RoomEngine, type ActorFrame } from "../room/roomEngine";
 import { useAppIsActive } from "../state/useAppIsActive";
 import { roomActivityLabel } from "../home/roomActivity";
-import { RADIUS } from "../theme/layoutTokens";
+import { RADIUS, SPACING } from "../theme/layoutTokens";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import { BUILTIN_SKINS, type UiPalette } from "../theme/skinTokens";
 import { LiquidGlassSurface } from "./LiquidGlassSurface";
@@ -76,13 +76,14 @@ function spriteFor(frame: ActorFrame): CharacterAction {
   return frame.wave ? "wave" : "idle";
 }
 
-export function PearlInteractiveRoom({ companionName, isActive = true, externalAction, companionSpeech, onAction, onOpenDiary, onCapture, capturing = false, onRetryLoad }: {
+export function PearlInteractiveRoom({ companionName, isActive = true, externalAction, companionSpeech, onAction, onOpenDiary, onOpenChat, onCapture, capturing = false, onRetryLoad }: {
   companionName: string;
   isActive?: boolean;
   externalAction?: { key: number; action: CompanionAction } | null;
   companionSpeech?: string | null;
   onAction?: (action: CompanionAction) => void;
   onOpenDiary?: () => void;
+  onOpenChat?: () => void;
   onCapture?: (scene: ComponentRef<typeof View>) => void;
   capturing?: boolean;
   onRetryLoad: () => void;
@@ -259,21 +260,6 @@ export function PearlInteractiveRoom({ companionName, isActive = true, externalA
       </View>
     </View>}
 
-    {ready && <View style={styles.menu} pointerEvents="box-none">
-      <LiquidGlassSurface glass borderRadius={RADIUS.bubble} tint={night ? "dark" : "light"} style={styles.menuGlass}>
-        <View style={styles.actionRow}>
-          {menu && !sleeping && ACTIONS.map(([action, label]) => <Pressable key={action}
-            accessibilityRole="button" style={styles.action} onPress={() => { setMenu(false); engine.action(action); }}>
-            <Text style={[themed.action, { color: labelColor }]}>{label}</Text>
-          </Pressable>)}
-          <Pressable accessibilityRole="button" accessibilityLabel={sleeping ? "起身" : "互动"} accessibilityState={{ expanded: menu }}
-            style={styles.action} onPress={sleeping ? () => engine.wake() : interact}>
-            <Ionicons name={sleeping ? "sunny-outline" : "heart-outline"} size={15} color={labelColor} />
-            <Text style={[themed.action, { color: labelColor }]}>{sleeping ? "起身" : "互动"}</Text>
-          </Pressable>
-        </View>
-      </LiquidGlassSurface>
-    </View>}
     <PearlTransitionLoader visible={isActive && textureState === "loading"} borderRadius={RADIUS.roomFrame} />
     {textureState === "loading" && isActive && <View accessible accessibilityRole="progressbar"
       accessibilityLabel="正在加载房间" pointerEvents="none" style={StyleSheet.absoluteFill} />}
@@ -282,6 +268,42 @@ export function PearlInteractiveRoom({ companionName, isActive = true, externalA
       <Pressable accessibilityRole="button" onPress={onRetryLoad} style={[styles.retry, themed.retry]}>
         <Text style={themed.retryText}>重新加载房间</Text>
       </Pressable>
+    </View>}
+    {(ready || onOpenChat) && <View style={styles.roomControls} pointerEvents="box-none">
+      {ready && menu && !sleeping && (
+        <LiquidGlassSurface glass tint={night ? "dark" : "light"} borderRadius={RADIUS.cardInner} style={styles.menuGlass}>
+          <View style={styles.actionRow}>
+            {ACTIONS.map(([action, label]) => <Pressable key={action} accessibilityRole="button"
+              style={styles.action} onPress={() => { setMenu(false); engine.action(action); }}>
+              <Text style={[themed.action, { color: labelColor }]}>{label}</Text>
+            </Pressable>)}
+          </View>
+        </LiquidGlassSurface>
+      )}
+      <View style={styles.roomControlRow} pointerEvents="box-none">
+        {onOpenChat && (
+          <Pressable accessibilityRole="button" accessibilityLabel="聊天" onPress={onOpenChat}>
+            <LiquidGlassSurface glass tint={night ? "dark" : "light"}>
+              <View style={styles.controlPill}>
+                <Ionicons name="chatbubble-outline" size={15} color={labelColor} />
+                <Text numberOfLines={1} style={[themed.action, { color: labelColor }]}>聊天</Text>
+              </View>
+            </LiquidGlassSurface>
+          </Pressable>
+        )}
+        {ready && (
+          <Pressable accessibilityRole="button" accessibilityLabel={sleeping ? "起身" : "互动"}
+            accessibilityState={{ expanded: !sleeping && menu }}
+            onPress={sleeping ? () => engine.wake() : interact}>
+            <LiquidGlassSurface glass tint={night ? "dark" : "light"}>
+              <View style={styles.controlPill}>
+                <Ionicons name={sleeping ? "sunny-outline" : "heart-outline"} size={15} color={labelColor} />
+                <Text numberOfLines={1} style={[themed.action, { color: labelColor }]}>{sleeping ? "起身" : "互动"}</Text>
+              </View>
+            </LiquidGlassSurface>
+          </Pressable>
+        )}
+      </View>
     </View>}
   </View>;
 }
@@ -312,8 +334,11 @@ const styles = StyleSheet.create({
   activity: { flexShrink: 1, minWidth: 0 },
   activityGlass: { minHeight: 36, paddingHorizontal: 12, paddingVertical: 6, justifyContent: "center" },
   icon: { width: 44, height: 44, justifyContent: "center", alignItems: "center" },
-  menu: { position: "absolute", right: 12, bottom: 12, left: 12, zIndex: 1050, flexDirection: "row", justifyContent: "flex-end" },
-  menuGlass: { flexShrink: 1 },
+  roomControls: { position: "absolute", right: SPACING.gridGap, bottom: SPACING.gridGap, left: SPACING.gridGap,
+    zIndex: 1060, alignItems: "flex-end", gap: SPACING.concentricPadding },
+  roomControlRow: { flexDirection: "row", alignItems: "center", gap: SPACING.concentricPadding },
+  controlPill: { flexDirection: "row", alignItems: "center", minHeight: 44, paddingHorizontal: SPACING.gridGap, gap: 5 },
+  menuGlass: { maxWidth: "100%" },
   actionRow: { flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center", paddingHorizontal: 4 },
   action: { flexDirection: "row", alignItems: "center", minHeight: 44, paddingHorizontal: 10, gap: 4 },
   loadError: { ...StyleSheet.absoluteFill, zIndex: 1050, alignItems: "center", justifyContent: "center", gap: 12, padding: 16 },

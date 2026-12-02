@@ -3,6 +3,7 @@ import type { UiPalette } from "../theme/skinTokens";
 import { useEffect, useRef, useState } from "react";
 import { Animated, Easing, StyleSheet, View } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
+import { AmbientBackdrop } from "./AmbientBackdrop";
 
 /**
  * 极简液态珍珠加载动效：暖珍珠柔雾罩 + 冰雾蓝轻呼吸环 + 斜向流光
@@ -88,12 +89,7 @@ export function PearlTransitionLoader({
       pointerEvents={visible ? "auto" : "none"}
       style={[styles.overlay, { borderRadius, opacity: fade }]}
     >
-      <LinearGradient
-        colors={ui.background}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 1 }}
-        style={StyleSheet.absoluteFill}
-      />
+      <AmbientBackdrop />
       <View style={styles.center}>
         <Animated.View
           style={[

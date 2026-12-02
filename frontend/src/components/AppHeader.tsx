@@ -35,7 +35,7 @@ export function AppHeader({
   const ink = skin.id === "default" ? ui.ink : skin.colors.ink;
 
   return (
-    <View style={[styles.container, !routeIsRoot && { backgroundColor: ui.background[0] }]}>
+    <View style={styles.container}>
       <ProgressiveBlurEdge edge="top" height={72} style={styles.blurEdge} />
       <View style={styles.topBar}>
         {routeIsRoot ? (
@@ -53,7 +53,7 @@ export function AppHeader({
             <Text style={[typography.caption, styles.brand, { color: ink }]} numberOfLines={1}>
               {isSampleCompanion ? "AI 家机" : "用户身份"} · {identityTitle}
             </Text>
-            <Text style={[styles.chevron, { color: skin.colors.inkMute }]}>⌄</Text>
+            <Text style={[styles.chevron, { color: ui.secondaryIcon }]}>⌄</Text>
           </PressableScale>
         ) : (
           <PressableScale

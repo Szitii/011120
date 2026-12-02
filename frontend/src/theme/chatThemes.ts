@@ -1,5 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import type { UiPalette } from "./skinTokens";
+import type { AmbientColors, UiPalette } from "./skinTokens";
 
 export type BubbleSkinId = "default" | "cream" | "mist";
 export type ChatBgId = "pearl" | "linen" | "cloud";
@@ -15,14 +15,19 @@ export const BUBBLE_SKINS: ReadonlyArray<{ id: BubbleSkinId; label: string }> = 
   { id: "mist", label: "雾霭蓝" },
 ];
 
-export const CHAT_BACKGROUNDS: ReadonlyArray<{ id: ChatBgId; label: string; colors: readonly [string, string] }> = [
-  { id: "pearl", label: "暖珍珠", colors: ["#F6F5F0", "#F0E9E1"] },
-  { id: "linen", label: "暖米纸", colors: ["#F8F4EC", "#EFE6D8"] },
-  { id: "cloud", label: "冰云灰", colors: ["#F2F5F9", "#E6ECF4"] },
-];
+export const CHAT_BACKGROUNDS = [
+  { id: "pearl", label: "暖珍珠" },
+  { id: "linen", label: "暖米纸" },
+  { id: "cloud", label: "冰云灰" },
+] as const;
 
-export function resolveChatThemeStyles(pref: ChatThemePreference, ui: UiPalette) {
-  const bg = pref.background === "pearl" ? ui.background : CHAT_BACKGROUNDS.find(b => b.id === pref.background)?.colors ?? ui.background;
+const CHAT_AMBIENT: Record<Exclude<ChatBgId, "pearl">, { light: AmbientColors; dark: AmbientColors }> = {
+  linen: { light: ["#FCF8F1", "#F5EEE2", "#EBE1D3"], dark: ["#101018", "#22212B", "#34313A"] },
+  cloud: { light: ["#F8FAFC", "#EDF2F7", "#E1E9F2"], dark: ["#0C1018", "#192333", "#29374A"] },
+};
+
+export function resolveChatThemeStyles(pref: ChatThemePreference, ui: UiPalette, isDark: boolean) {
+  const bg = pref.background === "pearl" ? ui.background : CHAT_AMBIENT[pref.background][isDark ? "dark" : "light"];
   if (pref.bubbleSkin === "cream") {
     return {
       background: bg,

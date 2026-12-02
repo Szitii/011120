@@ -3,6 +3,9 @@ import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-
 import Ionicons from "@expo/vector-icons/Ionicons";
 import type { CompanionSkills, SharedSkill, SharedSkillMine, SharedSkillReportInput, SharedSkillSubmission } from "../../../contracts/chat";
 import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
+import { LiquidSegmentedControl } from "../components/LiquidSegmentedControl";
+import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
+import { NeumorphicWell, WellTextInput } from "../components/NeumorphicWell";
 import { ElasticSwitch } from "../components/ElasticSwitch";
 import { BottomSheet } from "../components/BottomSheet";
 import { PressableScale } from "../components/PressableScale";
@@ -33,7 +36,7 @@ type Shelf = {
 const layout = StyleSheet.create({
   lineInput: { minHeight: 44, textAlignVertical: "center" },
 });
-const SKILL_VIEWS = [["shelf", "浏览技能"], ["mine", "我的投稿"]] as const;
+const SKILL_VIEWS = [{ key: "shelf", label: "浏览技能" }, { key: "mine", label: "我的投稿" }] as const;
 const SKILL_CATEGORIES = [["all", "全部"], ["popular", "多人使用"], ["mine", "我的创作"]] as const;
 type SkillCategory = (typeof SKILL_CATEGORIES)[number][0];
 const MAX_ENABLED_SKILLS_PER_COMPANION = 5;
@@ -311,31 +314,26 @@ export function SkillHallScreen({
         <Button label="投稿" primary onPress={openSubmission} />
       </View>
       <View style={styles.controls}>
-        <View accessibilityRole="tablist" style={styles.tabs}>
-          {SKILL_VIEWS.map(([key, label]) => (
-            <Pressable key={key} accessibilityRole="tab" aria-selected={view === key}
-              style={[styles.tab, view === key && styles.selectedTab]} onPress={() => {
-                hapticSelection();
-                setNotice("");
-                setView(key);
-                if (key === "mine") void loadMine();
-              }}>
-              <Text style={[styles.tabLabel, view === key && styles.selectedLabel]}>{label}</Text>
-            </Pressable>
-          ))}
-        </View>
+        <LiquidSegmentedControl items={SKILL_VIEWS} selected={view} style={styles.tabs}
+          onSelect={key => {
+            setNotice("");
+            setView(key);
+            if (key === "mine") void loadMine();
+          }} />
         {view === "shelf" && (
           <Pressable accessibilityRole="button" accessibilityLabel={companion ? `选择家机，当前为 ${companion.displayName}` : "选择家机"}
             onPress={() => { hapticSelection(); openPanel({ type: "companions" }); }}
             style={({ pressed }) => [styles.companion, pressed && styles.pressed]}>
+            <LiquidGlassSurface glass style={StyleSheet.absoluteFill} />
             <Text numberOfLines={1} style={styles.companionLabel}>{companion ? companion.displayName : "选择家机"}</Text>
-            <Ionicons name="chevron-down" size={CONTROL_ICON_SIZE} color={ui.accentInk} />
+            <Ionicons name="chevron-down" size={CONTROL_ICON_SIZE} color={ui.secondaryIcon} />
           </Pressable>
         )}
       </View>
       {notice !== "" && <Text style={s.body} accessibilityLiveRegion="polite">{notice}</Text>}
       {view === "shelf" ? <>
         <View style={styles.search}>
+          <NeumorphicWell borderRadius={RADIUS.chip} style={StyleSheet.absoluteFill} />
           <Pressable accessibilityRole="button" accessibilityLabel="搜索" disabled={searchLimitReached}
             onPress={submitSearch} style={({ pressed }) => [styles.searchAction, (pressed || searchLimitReached) && styles.pressed]}>
             <Ionicons name="search-outline" size={CONTROL_ICON_SIZE} color={ui.accentInk} />
@@ -346,7 +344,7 @@ export function SkillHallScreen({
           {!!searchText && <Pressable accessibilityRole="button" accessibilityLabel="清除搜索词"
             onPress={() => { setSearchText(""); setQuery(""); }}
             style={({ pressed }) => [styles.searchAction, pressed && styles.pressed]}>
-            <Ionicons name="close-circle-outline" size={CONTROL_ICON_SIZE} color={ui.placeholder} />
+            <Ionicons name="close-circle-outline" size={CONTROL_ICON_SIZE} color={ui.secondaryIcon} />
           </Pressable>}
         </View>
         {searchLimitReached && <Text style={s.error}>搜索词最多 {SKILL_SEARCH_LIMIT} 字。</Text>}
@@ -364,21 +362,10 @@ export function SkillHallScreen({
               <Text style={[styles.filterChipText, category === key && styles.filterChipTextActive]}>{label}</Text>
             </PressableScale>
           ))}
-          <PressableScale
-            haptic="selection"
-            accessibilityRole="switch"
-            accessibilityState={{ checked: enabledOnly }}
-            onPress={() => setEnabledOnly(value => !value)}
-            style={[styles.filterChip, enabledOnly && styles.filterChipActive]}
-            contentStyle={styles.filterChipInner}
-          >
-            <Ionicons
-              name={enabledOnly ? "checkmark-circle" : "ellipse-outline"}
-              size={14}
-              color={enabledOnly ? ui.onAccent : ui.accentInk}
-            />
-            <Text style={[styles.filterChipText, enabledOnly && styles.filterChipTextActive]}>仅看已启用</Text>
-          </PressableScale>
+          <View style={styles.filterSwitch}>
+            <Text style={styles.filterChipText}>仅看已启用</Text>
+            <ElasticSwitch accessibilityLabel="仅看已启用" value={enabledOnly} onValueChange={setEnabledOnly} />
+          </View>
         </ScrollView>
         {filteredShelfItems.length > 0 && (
           <View style={styles.masonryRow}>
@@ -518,7 +505,7 @@ export function SkillHallScreen({
               selected={skillId === skill.id} disabled={busy} onPress={() => { setSkillId(skill.id); setError(""); }} />)}</View>
             : <Text style={s.meta}>请先在该家机的技能设置中创建自写技能。</Text>}
           {selectedSkill && <Text selectable style={s.body}>{selectedSkill.body}</Text>}
-          <TextInput accessibilityLabel="投稿介绍" placeholder="一句话介绍" placeholderTextColor={ui.muted}
+          <WellTextInput accessibilityLabel="投稿介绍" placeholder="一句话介绍" placeholderTextColor={ui.muted}
             style={[s.input, layout.lineInput]} value={summary} editable={!busy} onChangeText={value => { setSummary(value); setError(""); }}
             maxLength={SKILL_SUMMARY_LIMIT * 2} />
           <Text style={s.meta}>{skillTextLength(summary.trim())}/{SKILL_SUMMARY_LIMIT} 字，使用一行文字</Text>
@@ -546,29 +533,17 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   titleRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
   title: { color: ui.ink, fontSize: 19, fontWeight: "700", flexShrink: 1 },
   controls: { flexDirection: "row", gap: 8 },
-  tabs: {
-    flex: 1, minWidth: 0, flexDirection: "row", padding: 3, borderRadius: RADIUS.pill,
-    borderWidth: StyleSheet.hairlineWidth, borderColor: ui.line, backgroundColor: ui.white,
-  },
-  tab: {
-    flex: 1, minHeight: 36, paddingHorizontal: 4, paddingVertical: 6,
-    borderRadius: RADIUS.pill, alignItems: "center", justifyContent: "center",
-  },
-  tabLabel: { color: ui.placeholder, fontSize: 13, fontWeight: "600", textAlign: "center" },
-  selectedTab: { backgroundColor: ui.accentWash },
-  selectedLabel: { color: ui.accentInk, fontWeight: "700" },
+  tabs: { flex: 1, minWidth: 0 },
   companion: {
     flexDirection: "row", alignItems: "center", gap: 4, maxWidth: "40%", minHeight: 44, paddingHorizontal: 10,
-    borderRadius: RADIUS.pill, borderWidth: StyleSheet.hairlineWidth, borderColor: ui.line, backgroundColor: ui.white,
+    borderRadius: RADIUS.chip,
   },
   companionLabel: { flexShrink: 1, color: ui.accentInk, fontSize: 13, fontWeight: "600" },
-  search: {
-    flexDirection: "row", alignItems: "center", borderRadius: RADIUS.pill,
-    borderWidth: StyleSheet.hairlineWidth, borderColor: ui.line, backgroundColor: ui.white,
-  },
+  search: { flexDirection: "row", alignItems: "center" },
   searchAction: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
   searchInput: { flex: 1, minWidth: 0, minHeight: 44, paddingVertical: 8, paddingRight: 8, color: ui.ink, fontSize: 14 },
-  filterBar: { gap: 8, paddingVertical: 2 },
+  filterBar: { gap: 8, paddingVertical: 2, alignItems: "center" },
+  filterSwitch: { flexDirection: "row", alignItems: "center", gap: 4 },
   filterChip: {
     minHeight: 36,
     paddingHorizontal: 14,

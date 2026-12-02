@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { Text, TextInput, View } from "react-native";
+import { Text, View } from "react-native";
 import { safeClientMessage } from "../adapters/real-api";
 import { CommunityButton as Button, useCommunityStyles } from "../community/components";
+import { WellTextInput } from "../components/NeumorphicWell";
 import { BottomSheet } from "../components/BottomSheet";
 import { useSkin } from "../theme/SkinProvider";
 import type { ChatClient } from "./client";
@@ -65,9 +66,9 @@ export function CompanionSecretSettings({ client, id }: { client: ChatClient; id
         <Text style={s.meta}>暗号只用于和这台家机的一对一私聊。请勿使用真实密码或密钥。</Text>
         {!!error && <Text accessibilityRole="alert" style={s.error}>{error}</Text>}
         {loaded ? <>
-          <TextInput accessibilityLabel="暗号" placeholder="暗号" placeholderTextColor={ui.placeholder}
+          <WellTextInput accessibilityLabel="暗号" placeholder="暗号" placeholderTextColor={ui.placeholder}
             secureTextEntry style={s.input} maxLength={40} editable={!busy} value={phrase} onChangeText={setPhrase} />
-          <TextInput accessibilityLabel="暗号含义" placeholder="含义（选填）" placeholderTextColor={ui.placeholder}
+          <WellTextInput accessibilityLabel="暗号含义" placeholder="含义（选填）" placeholderTextColor={ui.placeholder}
             style={s.input} maxLength={200} editable={!busy} value={meaning} onChangeText={setMeaning} />
         </> : error ? <Button label="重试" onPress={() => retry(value => value + 1)} /> : <Text style={s.meta}>正在读取暗号…</Text>}
       </View>

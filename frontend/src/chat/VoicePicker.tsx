@@ -1,5 +1,6 @@
+import { ElasticSwitch } from "../components/ElasticSwitch";
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { Pressable, StyleSheet, Switch, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import type { VoiceInfo } from "../../../contracts/chat";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
@@ -40,13 +41,11 @@ export function VoicePicker({ sample, voices, saved, selected, onSelect, disable
 
       <View style={s.switchRow}>
         <Text style={s.switchLabel}>只打字</Text>
-        <Switch
+        <ElasticSwitch
           accessibilityLabel="只打字"
           value={textOnly}
           disabled={disabled || (textOnly && voices.length === 0)}
           onValueChange={handleToggleTextOnly}
-          trackColor={{ false: ui.line, true: ui.accent }}
-          thumbColor={ui.white}
         />
       </View>
 

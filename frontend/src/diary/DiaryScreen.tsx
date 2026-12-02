@@ -26,7 +26,7 @@ import { CommunityButton, useCommunityStyles } from "../community/components";
 import { DiaryShelf, type ShelfMeta } from "./DiaryShelf";
 import type { OwnerCompanionSummary } from "../contracts";
 import { useAppIsActive } from "../state/useAppIsActive";
-import { RADIUS } from "../theme/layoutTokens";
+import { CHROME, RADIUS } from "../theme/layoutTokens";
 import { useSkin } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
 import { DiaryFrequency } from "./DiaryFrequency";
@@ -91,45 +91,6 @@ function readerDateLabel(entry: DiaryEntry) {
   const now = new Date();
   const base = `${date.getMonth() + 1} 月 ${date.getDate()} 日`;
   return date.getFullYear() === now.getFullYear() ? base : `${date.getFullYear()} 年 ${base}`;
-}
-
-function DiaryAtmosphere({ mode }: { mode: "shelf" | "reader" }) {
-  const { skin } = useSkin();
-  const baseColor = skin.isDark ? skin.colors.canvas : mode === "shelf" ? "#F5F4F2" : "#F1EEE9";
-  const iceTop = skin.isDark
-    ? (["rgba(125, 165, 200, 0.12)", "rgba(125, 165, 200, 0.02)", "transparent"] as const)
-    : (["rgba(220, 228, 238, 0.65)", "rgba(220, 228, 238, 0.18)", "transparent"] as const);
-  const lilacTop = skin.isDark
-    ? (["rgba(167, 139, 178, 0.1)", "rgba(167, 139, 178, 0.02)", "transparent"] as const)
-    : (["rgba(234, 227, 236, 0.62)", "rgba(234, 227, 236, 0.16)", "transparent"] as const);
-  const warmBottom = skin.isDark
-    ? (["rgba(125, 165, 200, 0.09)", "transparent"] as const)
-    : (["rgba(232, 226, 217, 0.55)", "transparent"] as const);
-
-  return (
-    <View pointerEvents="none" style={[staticStyles.fillLayer, { backgroundColor: baseColor, overflow: "hidden" }]}>
-      <LinearGradient
-        colors={iceTop}
-        locations={[0, 0.42, 1]}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 0.78, y: 0.52 }}
-        style={staticStyles.fillLayer}
-      />
-      <LinearGradient
-        colors={lilacTop}
-        locations={[0, 0.4, 1]}
-        start={{ x: 1, y: 0 }}
-        end={{ x: 0.3, y: 0.48 }}
-        style={staticStyles.fillLayer}
-      />
-      <LinearGradient
-        colors={warmBottom}
-        start={{ x: 0.5, y: 1 }}
-        end={{ x: 0.5, y: 0.55 }}
-        style={staticStyles.fillLayer}
-      />
-    </View>
-  );
 }
 
 type ReaderStyles = ReturnType<typeof createStyles>;
@@ -1040,7 +1001,6 @@ ${entry.body}`;
   if (!bookOpen) {
     return (
       <View style={ds.screen}>
-        <DiaryAtmosphere mode="shelf" />
         <View style={ds.topBar}>
           <Pressable
             accessibilityRole="button"
@@ -1050,7 +1010,7 @@ ${entry.body}`;
             hitSlop={8}
             style={({ pressed }) => [ds.circleButtonHit, pressed && onBack ? ds.pressed : null]}
           >
-            <LiquidGlassSurface glass tint={glassTint} borderRadius={20} style={ds.circleButton}>
+            <LiquidGlassSurface glass tint={glassTint} borderRadius={RADIUS.chip} style={ds.circleButton}>
               <Ionicons name="chevron-back" size={20} color={headerInk} />
             </LiquidGlassSurface>
           </Pressable>
@@ -1077,7 +1037,6 @@ ${entry.body}`;
 
   return (
     <View style={ds.screen}>
-      <DiaryAtmosphere mode="reader" />
       <View style={ds.topBar}>
         <Pressable
           accessibilityRole="button"
@@ -1086,9 +1045,9 @@ ${entry.body}`;
           hitSlop={8}
           style={({ pressed }) => [ds.circleButtonHit, pressed ? ds.pressed : null]}
         >
-          <View style={ds.matteCircleButton}>
+          <LiquidGlassSurface glass blur={false} tint={glassTint} borderRadius={RADIUS.chip} style={ds.circleButton}>
             <Ionicons name="chevron-back" size={20} color={headerInk} />
-          </View>
+          </LiquidGlassSurface>
         </Pressable>
         <Text accessibilityRole="header" numberOfLines={1} style={ds.topTitle}>{companionName}的日记</Text>
         <Pressable
@@ -1098,9 +1057,9 @@ ${entry.body}`;
           hitSlop={8}
           style={({ pressed }) => [ds.circleButtonHit, pressed ? ds.pressed : null]}
         >
-          <View style={ds.matteCircleButton}>
+          <LiquidGlassSurface glass blur={false} tint={glassTint} borderRadius={RADIUS.chip} style={ds.circleButton}>
             <Ionicons name="ellipsis-horizontal" size={19} color={headerInk} />
-          </View>
+          </LiquidGlassSurface>
         </Pressable>
       </View>
 
@@ -1382,7 +1341,7 @@ const createStyles = (ui: UiPalette, dark: boolean) => {
         flexDirection: "row",
         alignItems: "center",
         justifyContent: "space-between",
-        paddingHorizontal: 18,
+        paddingHorizontal: CHROME.screenInset,
         paddingTop: 10,
         paddingBottom: 12,
         zIndex: 2,
@@ -1390,30 +1349,13 @@ const createStyles = (ui: UiPalette, dark: boolean) => {
       circleButtonHit: {
         width: 40,
         height: 40,
-        borderRadius: 20,
+        borderRadius: RADIUS.chip,
       },
       circleButton: {
         width: 40,
         height: 40,
-        borderRadius: 20,
         alignItems: "center",
         justifyContent: "center",
-        backgroundColor: dark ? "rgba(35, 39, 49, 0.72)" : "rgba(255, 255, 255, 0.56)",
-        shadowColor: "#1F2633",
-        shadowOpacity: dark ? 0.24 : 0.08,
-        shadowRadius: 10,
-        shadowOffset: { width: 0, height: 4 },
-        elevation: 2,
-      },
-      matteCircleButton: {
-        width: 40,
-        height: 40,
-        borderRadius: 20,
-        alignItems: "center",
-        justifyContent: "center",
-        backgroundColor: dark ? "rgba(32, 36, 46, 0.88)" : "rgba(250, 248, 244, 0.88)",
-        borderWidth: StyleSheet.hairlineWidth,
-        borderColor: dark ? "rgba(255, 255, 255, 0.1)" : "rgba(45, 40, 35, 0.08)",
       },
       circleSpacer: {
         width: 40,

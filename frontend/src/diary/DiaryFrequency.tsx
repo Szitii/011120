@@ -1,8 +1,8 @@
+import { ElasticSwitch } from "../components/ElasticSwitch";
 import { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Switch, Text, View } from "react-native";
+import { ActivityIndicator, Text, View } from "react-native";
 import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
 import { CommunityButton, useCommunityStyles } from "../community/components";
-import { useSkin } from "../theme/SkinProvider";
 import type { DiarySettings } from "../../../contracts/chat";
 import type { DiaryClient } from "./client";
 
@@ -10,7 +10,6 @@ const options = [["OFF", "不写"], ["RARE", "偶尔"], ["DAILY", "每天"], ["O
 
 export function DiaryFrequency({ client, companionId }: { client: DiaryClient; companionId: string }) {
   const s = useCommunityStyles();
-  const { skin } = useSkin();
   const [settings, setSettings] = useState<DiarySettings>();
   const [busy, setBusy] = useState(true);
   const [confirming, setConfirming] = useState(false);
@@ -79,8 +78,7 @@ export function DiaryFrequency({ client, companionId }: { client: DiaryClient; c
       {autoWriteSupported && <>
         <View style={[s.row, { justifyContent: "space-between", alignItems: "center" }]}>
           <Text style={s.author}>不打开也写日记</Text>
-          <Switch accessibilityLabel="不打开也写日记" value={autoWriteEnabled}
-            trackColor={{ false: skin.colors.border, true: skin.colors.accent }}
+          <ElasticSwitch accessibilityLabel="不打开也写日记" value={autoWriteEnabled}
             disabled={busy || confirming || (noDiary && !autoWriteEnabled)}
             onValueChange={value => {
               if (value) setConfirming(true);
