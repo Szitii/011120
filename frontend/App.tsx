@@ -38,7 +38,7 @@ import { createClientBootstrap, type ClientBootstrap } from "./src/adapters";
 import { ApiProblemError, RealApiAdapter, safeClientMessage } from "./src/adapters/real-api";
 import { AccountGate } from "./src/auth/AccountGate";
 import type { AccountBinding, SelfServiceResult } from "./src/auth/account-session";
-import type { CommunityPost, CommunityProfile } from "../contracts/community";
+import type { ActorContext, CommunityPost, CommunityProfile } from "../contracts/community";
 import { AuthPostImage, CommunityButton, SecondaryHeading } from "./src/community/components";
 import { ChatSettingsScreen } from "./src/chat/ChatSettingsScreen";
 import { FeedbackScreen } from "./src/feedback/FeedbackScreen";
@@ -100,6 +100,7 @@ import { addAlbumQuote } from "./src/album/store";
 import { DiaryScreen } from "./src/diary/DiaryScreen";
 import { ChatScreen } from "./src/chat/ChatScreen";
 import { LegalScreen } from "./src/settings/LegalScreen";
+import { useCommunityPrivacy, type CommunityPrivacy } from "./src/community/privacy-preferences";
 import { SettingsScreen } from "./src/settings/SettingsScreen";
 
 type LoadState<T> =
@@ -243,6 +244,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
   const identityId = identityValue?.activeSubject.id ?? "anonymous";
   const subject = identityValue?.activeSubject;
   const viewer = subject && { kind: subject.kind, id: subject.id };
+  const communityPrivacy = useCommunityPrivacy(identityValue?.viewer.ownerId, viewer);
   const agentViewer = isAgentViewer(viewer) ? viewer : undefined;
   const canUseChat = viewer?.kind === "OWNER" && !identitySwitchPending && !!client.api.chat;
   const availableCompanions = ownerCompanions.kind === "success" ? ownerCompanions.value.items : [];
@@ -300,6 +302,8 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
     : undefined;
   const encounterId = route.type === "encounter" ? route.encounterId : undefined;
   const viewerKey = `${viewer?.kind}:${identityId}`;
+  const [myContentSelection, setMyContentSelection] = useState<{ viewerKey: string; tab: MyContentTab }>();
+  const myContentTab = myContentSelection?.viewerKey === viewerKey ? myContentSelection.tab : "posts";
   const archiveHome = route.type === "life-archive" ? route.home : undefined;
   const lifeKey = route.type === "life-archive" && (!archiveHome || archiveHome.companionId === homeScope?.companionId)
     ? JSON.stringify([viewerKey, archiveHome?.companionId]) : undefined;
@@ -1077,12 +1081,12 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
       )}
 
       {route.type === "compose-post" && viewer && identityValue && client.api.community && (
-        <ComposePostScreen key={viewerKey} client={client.api.community} viewer={viewer}
-          ownerId={identityValue.viewer.ownerId} onBack={goBack}
+        communityPrivacy.value ? <ComposePostScreen key={viewerKey} client={client.api.community} viewer={viewer}
+          ownerId={identityValue.viewer.ownerId} defaultVisibility={communityPrivacy.value.defaultVisibility} onBack={goBack}
           onDraftSaved={() => { setDraftSaved({ viewerKey }); goBack(); }} onPublished={() => {
             setCommunityRevision(value => value + 1);
             goBack();
-          }} />
+          }} /> : <Loading label="正在读取发帖偏好…" />
       )}
 
       {route.type === "community-follows" && viewer && client.api.community && (
@@ -1214,11 +1218,10 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
             type: "chat", companionId: item.companionId, companionName: item.displayName, fromTab: "my",
           })) : undefined}
           onFollowList={openFollows}
-          onPosts={id => openCommunity({ type: "profile", id })}
-          onBookmarks={viewer && client.api.community?.bookmarks ? () => openCommunity({ type: "bookmarks" }) : undefined}
+          contentTab={myContentTab}
+          onContentTab={tab => setMyContentSelection({ viewerKey, tab })}
+          communityPrivacy={communityPrivacy.value}
           onOpenPostDetail={id => openCommunity({ type: "detail", id })}
-          feedbackUnread={feedbackUnread}
-          onOpenFeedback={ownerId && supportClient ? () => setNav(current => pushRoute(current, { type: "feedback" })) : undefined}
           onRefresh={() => {
             refreshBadges();
             if (authenticatedOwner) void loadOwnerCompanions(true);
@@ -1410,6 +1413,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
 
       {route.type === "settings" && (
         <SettingsScreen
+          key={viewerKey}
           account={account}
           closeAccount={ownerId ? account?.closeAccount : undefined}
           exportAccount={ownerId && account && client.api.exportAccount ? () => client.api.exportAccount!() : undefined}
@@ -1430,6 +1434,8 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
           onOpenFeedback={ownerId && supportClient
             ? () => setNav(current => pushRoute(current, { type: "feedback" }))
             : undefined}
+          feedbackUnread={feedbackUnread}
+          communityPrivacy={viewer && client.api.community ? communityPrivacy : undefined}
           onOpenCovenant={onOpenCovenant}
           onOpenLegal={doc => setNav(current => pushRoute(current, { type: "legal", doc }))}
         />
@@ -1788,6 +1794,9 @@ function LifeScreen({
   );
 }
 
+const MY_CONTENT_TABS = [["posts", "动态"], ["bookmarks", "收藏"], ["likes", "赞过"]] as const;
+type MyContentTab = typeof MY_CONTENT_TABS[number][0];
+
 function MyScreen({
   identity,
   avatar,
@@ -1801,11 +1810,10 @@ function MyScreen({
   onOpenCompanionProfile,
   onOpenCompanionChat,
   onFollowList,
-  onPosts,
-  onBookmarks,
+  contentTab,
+  onContentTab,
+  communityPrivacy,
   onOpenPostDetail,
-  feedbackUnread = 0,
-  onOpenFeedback,
   onRefresh,
   communityRevision,
   onEditHumanProfile,
@@ -1823,18 +1831,16 @@ function MyScreen({
   onOpenCompanionChat?: (item: OwnerCompanionSummary) => void;
   onFollowList: (direction: FollowDirection) => void;
   communityRevision: number;
-  onPosts: (id: string) => void;
-  onBookmarks?: () => void;
+  contentTab: MyContentTab;
+  onContentTab: (tab: MyContentTab) => void;
+  communityPrivacy?: CommunityPrivacy;
   onOpenPostDetail: (postId: string) => void;
-  feedbackUnread?: number;
-  onOpenFeedback?: () => void;
   onRefresh: () => void;
   onEditHumanProfile?: () => void;
 }) {
   const styles = useThemedStyles(createStyles);
   const { skin, ui } = useSkin();
 
-  const [communityPosts, setCommunityPosts] = useState<CommunityPost[]>();
   const [communityLoading, setCommunityLoading] = useState(false);
   const [communityError, setCommunityError] = useState("");
   const [ownProfile, setOwnProfile] = useState<CommunityProfile>();
@@ -1848,7 +1854,6 @@ function MyScreen({
     if (!community || !actorKind || !actorId) {
       setRefreshing(false);
       setCommunityLoading(false);
-      setCommunityPosts(undefined);
       setOwnProfile(undefined);
       setCommunityError("");
       return;
@@ -1857,15 +1862,11 @@ function MyScreen({
     let active = true;
     setCommunityLoading(true);
     setCommunityError("");
-    void community.profile(viewer).then(async profile => {
-      if (!active) return;
-      setOwnProfile(profile);
-      const feed = await community.feed(viewer, { authorId: profile.id });
-      if (active) setCommunityPosts(feed.items);
+    void community.profile(viewer).then(profile => {
+      if (active) setOwnProfile(profile);
     }).catch(error => {
       if (!active) return;
       if (error instanceof ApiProblemError && (error.status === 401 || error.status === 403 || error.status === 404)) {
-        setCommunityPosts(undefined);
         setOwnProfile(undefined);
       }
       setCommunityError(safeClientMessage(error).title);
@@ -1969,82 +1970,124 @@ function MyScreen({
       )}
 
 
-      {onBookmarks && <CommunityButton label="我的收藏" onPress={onBookmarks} />}
-
-      <View style={[styles.postSectionHeader, !community && { display: "none" }]}>
-        <Text style={[styles.privateHomeSectionTitle, { color: ink }]}>最近动态</Text>
-        {ownProfile && <Pressable accessibilityRole="button" onPress={() => onPosts(ownProfile.id)}>
-          <Text style={[styles.heroBio, { color: ui.accentInk }]}>查看全部动态</Text>
-        </Pressable>}
-      </View>
-      {communityLoading && !communityPosts && <ActivityIndicator />}
-      {communityError !== "" && (
-        <View>
-          <Text accessibilityRole="alert" style={[styles.heroBio, { color: muted }]}>{communityError}</Text>
-          <CommunityButton label="重试加载动态" onPress={refreshMy} />
-        </View>
-      )}
-      {communityPosts && communityPosts.length > 0 && (
-        <View style={styles.privateHomeRecordList}>
-          {communityPosts.slice(0, 3).map((post) => {
-            const images = post.media?.filter(item => item.kind === "IMAGE") ?? [];
-            const firstImage = images[0];
-            return (
-              <Pressable
-                key={post.id}
-                accessibilityRole="button"
-                onPress={() => onOpenPostDetail(post.id)}
-                style={({ pressed }) => [styles.privateHomeRecordRow, pressed && styles.myRowPressed]}
-              >
-                <View style={styles.privateHomeRecordText}>
-                  <Text style={[styles.privateHomeRecordTitle, { color: ink }]} numberOfLines={3}>{post.body}</Text>
-                  <Text style={[styles.privateHomeRecordCaption, { color: muted }]}>{formatDate(post.createdAt)}</Text>
-                </View>
-                {firstImage && (
-                  <View style={styles.myThumbnail}>
-                    <AuthPostImage
-                      media={firstImage}
-                      resolveMedia={community?.postMediaSource}
-                      cacheScope={`${actorKind ?? ""}:${actorId ?? ""}:${communityRevision}`}
-                      style={StyleSheet.absoluteFill}
-                    />
-                    {images.length > 1 && (
-                      <Text style={styles.myThumbnailCount}>+{images.length - 1}</Text>
-                    )}
-                  </View>
-                )}
+      {community && actorKind && actorId && (
+        <View style={styles.myContents}>
+          <View accessibilityRole="tablist" style={styles.myContentTabs}>
+            {MY_CONTENT_TABS.map(([tab, label]) => (
+              <Pressable key={tab} accessibilityRole="tab" accessibilityState={{ selected: contentTab === tab }}
+                onPress={() => onContentTab(tab)} style={[styles.myContentTab, contentTab === tab && styles.myContentTabSelected]}>
+                <Text style={[styles.myContentTabLabel, contentTab === tab && styles.myContentTabLabelSelected]}>{label}</Text>
               </Pressable>
-            );
-          })}
-        </View>
-      )}
-      {onOpenFeedback && (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="意见反馈"
-          accessibilityHint={feedbackUnread > 0 ? `${feedbackUnread} 条未读反馈` : undefined}
-          onPress={onOpenFeedback}
-          style={({ pressed }) => [styles.myFeedbackRow, pressed && styles.myRowPressed]}
-        >
-          <View style={styles.myFeedbackLabel}>
-            <Ionicons name="chatbox-ellipses-outline" size={18} color={ui.accentInk} />
-            <Text style={styles.myFeedbackTitle}>意见反馈</Text>
+            ))}
           </View>
-          <View style={styles.myFeedbackLabel}>
-            {feedbackUnread > 0 && (
-              <Text style={styles.myFeedbackBadge}>{feedbackUnread > 99 ? "99+" : feedbackUnread}</Text>
+          {contentTab === "posts" && communityError !== "" && (
+            <View>
+              <Text accessibilityRole="alert" style={[styles.heroBio, { color: muted }]}>{communityError}</Text>
+              <CommunityButton label="重试读取社区资料" onPress={refreshMy} />
+            </View>
+          )}
+          {((contentTab === "posts" && !ownProfile && communityLoading) || (contentTab !== "posts" && !communityPrivacy))
+            && <ActivityIndicator accessibilityLabel="正在读取个人内容" />}
+          {((contentTab === "bookmarks" && communityPrivacy?.showBookmarks === false)
+            || (contentTab === "likes" && communityPrivacy?.showLikes === false))
+            ? <Text style={styles.myContentNote}>已在本机隐藏，可在设置中的「隐私设置」恢复显示。</Text>
+            : ((contentTab === "posts" && ownProfile) || (contentTab !== "posts" && communityPrivacy)) && (
+              <MyCommunityContent key={contentTab} client={community} actorKind={actorKind} actorId={actorId}
+                authorId={contentTab === "posts" ? ownProfile?.id : undefined}
+                tab={contentTab} revision={communityRevision} refreshTick={manualRefreshTick} onOpenPost={onOpenPostDetail} />
             )}
-            <Ionicons name="chevron-forward" size={16} color={muted} />
-          </View>
-        </Pressable>
-      )}
-      {community && !communityLoading && !communityError && communityPosts?.length === 0 && (
-        <View style={styles.privateHomeEmpty}>
-          <Text style={[styles.privateHomeRecordCaption, { color: muted }]}>暂无动态</Text>
         </View>
       )}
-
     </ScrollView>
+  );
+}
+
+function MyCommunityContent({ client, actorKind, actorId, authorId, tab, revision, refreshTick, onOpenPost }: {
+  client: CommunityClient;
+  actorKind: ActorContext["kind"];
+  actorId: string;
+  authorId?: string;
+  tab: MyContentTab;
+  revision: number;
+  refreshTick: number;
+  onOpenPost: (postId: string) => void;
+}) {
+  const styles = useThemedStyles(createStyles);
+  const scope = useRef(new CommunityRequestScope());
+  const [page, setPage] = useState<{ items: CommunityPost[]; nextCursor: string | null }>();
+  const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState<{ message: string; cursor?: string }>();
+
+  const load = useCallback(async (cursor?: string) => {
+    const current = scope.current.begin();
+    const viewer = { kind: actorKind, id: actorId };
+    setLoading(true);
+    setFailed(undefined);
+    if (!cursor) setPage(undefined);
+    try {
+      const result = tab === "bookmarks"
+        ? await client.bookmarks!(viewer, cursor)
+        : await client.feed(viewer, { authorId, cursor });
+      if (!current()) return;
+      const posts = tab === "likes" ? result.items.filter(post => post.likedByMe) : result.items;
+      setPage(previous => ({
+        items: cursor && previous
+          ? [...new Map([...previous.items, ...posts].map(post => [post.id, post])).values()] : posts,
+        nextCursor: result.nextCursor === cursor ? null : result.nextCursor,
+      }));
+    } catch (error) {
+      if (!current()) return;
+      if (error instanceof ApiProblemError && (error.status === 401 || error.status === 403)) setPage(undefined);
+      setFailed({ message: safeClientMessage(error).title, cursor });
+    } finally {
+      if (current()) setLoading(false);
+    }
+  }, [client, actorKind, actorId, authorId, tab]);
+
+  const available = tab !== "bookmarks" || !!client.bookmarks;
+  useEffect(() => {
+    if (!available) return;
+    void load();
+    const requests = scope.current;
+    return () => requests.invalidate();
+  }, [available, load, revision, refreshTick]);
+
+  if (!available) return <Text style={styles.myContentNote}>当前版本暂不支持读取收藏。</Text>;
+  const next = page?.nextCursor;
+  const empty = tab === "posts" ? "暂无动态" : tab === "bookmarks" ? "暂无收藏"
+    : next ? "已查看的动态中暂无赞过的内容。" : "当前可查询的社区动态中暂无赞过的内容。";
+
+  return (
+    <View style={styles.privateHomeRecordList}>
+      {tab === "likes" && <Text style={styles.myContentNote}>从当前可见的社区动态中查找。较早或已不可见的点赞可能未包含。</Text>}
+      {page?.items.map(post => {
+        const images = post.media?.filter(item => item.kind === "IMAGE") ?? [];
+        const firstImage = images[0];
+        return (
+          <Pressable key={post.id} accessibilityRole="button" onPress={() => onOpenPost(post.id)}
+            style={({ pressed }) => [styles.privateHomeRecordRow, pressed && styles.myRowPressed]}>
+            <View style={styles.privateHomeRecordText}>
+              <Text style={styles.privateHomeRecordTitle} numberOfLines={3}>{post.body}</Text>
+              <Text style={styles.privateHomeRecordCaption}>{formatDate(post.createdAt)}</Text>
+            </View>
+            {firstImage && (
+              <View style={styles.myThumbnail}>
+                <AuthPostImage media={firstImage} resolveMedia={client.postMediaSource}
+                  cacheScope={`${actorKind}:${actorId}:${revision}`} style={StyleSheet.absoluteFill} />
+                {images.length > 1 && <Text style={styles.myThumbnailCount}>+{images.length - 1}</Text>}
+              </View>
+            )}
+          </Pressable>
+        );
+      })}
+      {!loading && !failed && page?.items.length === 0 && <Text style={styles.myContentNote}>{empty}</Text>}
+      {loading && <ActivityIndicator accessibilityLabel="正在加载个人内容" />}
+      {failed && <>
+        <Text accessibilityRole="alert" style={styles.myContentNote}>{failed.message}</Text>
+        <CommunityButton label="重试" onPress={() => void load(failed.cursor)} />
+      </>}
+      {!loading && !failed && next && <CommunityButton label={tab === "likes" ? "继续查找" : "加载更多"} onPress={() => void load(next)} />}
+    </View>
   );
 }
 
@@ -2218,18 +2261,19 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   headerRight: { flexDirection: "row", alignItems: "center", gap: 14 },
   privateHomeSectionTitle: { marginTop: 28, fontSize: 18, fontWeight: "700", color: ui.ink },
   privateHomeRecordList: { marginTop: 12, gap: 9 },
-  privateHomeEmpty: { minHeight: 74, marginTop: 10, paddingHorizontal: 16, backgroundColor: ui.white, borderWidth: 1, borderColor: ui.highlight, borderRadius: 20, alignItems: "center", justifyContent: "center", gap: 8 },
   privateHomeRecordRow: { minHeight: 70, paddingHorizontal: 16, paddingVertical: 14, backgroundColor: ui.white, borderWidth: StyleSheet.hairlineWidth, borderColor: ui.line, borderRadius: 20, flexDirection: "row", alignItems: "center", gap: 12, shadowColor: ui.shadow, shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.06, shadowRadius: 10, elevation: 1 },
   myRowPressed: { opacity: 0.8 },
   myThumbnail: { width: 56, height: 56, overflow: "hidden", borderRadius: RADIUS.bubbleTail, backgroundColor: ui.accentWash },
   myThumbnailCount: { position: "absolute", right: 4, bottom: 4, overflow: "hidden", backgroundColor: ui.accent,
     color: ui.onAccent, borderRadius: RADIUS.pill, paddingHorizontal: 5, paddingVertical: 1, fontSize: 10, fontWeight: "700" },
-  myFeedbackRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", padding: 14,
-    borderRadius: RADIUS.bubble, borderWidth: StyleSheet.hairlineWidth, borderColor: ui.line, backgroundColor: ui.white },
-  myFeedbackLabel: { flexDirection: "row", alignItems: "center", gap: 8 },
-  myFeedbackTitle: { color: ui.ink, fontSize: 15, fontWeight: "600" },
-  myFeedbackBadge: { color: ui.white, backgroundColor: ui.danger, overflow: "hidden", borderRadius: RADIUS.pill,
-    paddingHorizontal: 6, paddingVertical: 2, fontSize: 11, fontWeight: "700" },
+  myContents: { marginTop: CHROME.sectionGap },
+  myContentTabs: { flexDirection: "row", borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: ui.line },
+  myContentTab: { flex: 1, minHeight: 44, alignItems: "center", justifyContent: "center",
+    borderBottomWidth: 2, borderBottomColor: "transparent" },
+  myContentTabSelected: { borderBottomColor: ui.accent },
+  myContentTabLabel: { color: ui.muted, fontSize: 14, fontWeight: "600" },
+  myContentTabLabelSelected: { color: ui.accentInk, fontWeight: "700" },
+  myContentNote: { color: ui.muted, fontSize: 13, lineHeight: 20, paddingVertical: 8 },
 
   privateHomeRecordText: { flex: 1 },
   privateHomeRecordTitle: { fontSize: 14, fontWeight: "600", color: ui.ink },

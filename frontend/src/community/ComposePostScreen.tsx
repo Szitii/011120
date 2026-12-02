@@ -14,6 +14,7 @@ import { CHROME, RADIUS } from "../theme/layoutTokens";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
 import { communityRequestKey, type CommunityClient } from "./client";
+import { POST_VISIBILITIES } from "./privacy-preferences";
 import { ActorLine, CommunityButton, POST_VISIBILITY_LABELS } from "./components";
 import {
   preparePostImage,
@@ -28,7 +29,6 @@ import { insertMention, typedMentionOffset } from "./mention-text";
 // Topic creation has no community endpoint yet.
 const COMMUNITY_TOPICS_AVAILABLE = false;
 const MAX_PHOTOS = 9;
-const VISIBILITIES = ["PUBLIC", "FOLLOWERS", "PRIVATE"] as const;
 type DraftPhoto = {
   localPath: string;
   contentType: AllowedImageMime;
@@ -70,8 +70,8 @@ function readDraftPhotos(value: unknown): DraftPhoto[] {
   return result;
 }
 
-function hasDraftContent(draft?: Draft) {
-  return Boolean(draft && (draft.text.trim() || draft.photos.length || draft.mentions.length || draft.visibility !== "PUBLIC"));
+function hasDraftContent(draft: Draft | undefined, defaultVisibility: PostVisibility) {
+  return Boolean(draft && (draft.text.trim() || draft.photos.length || draft.mentions.length || draft.visibility !== defaultVisibility));
 }
 
 function readMentions(value: unknown): Mention[] {
@@ -106,10 +106,11 @@ function DraftPhotoPreview({ path }: { path: string }) {
   </View>;
 }
 
-export function ComposePostScreen({ client, viewer, ownerId, onBack, onDraftSaved, onPublished }: {
+export function ComposePostScreen({ client, viewer, ownerId, defaultVisibility, onBack, onDraftSaved, onPublished }: {
   client: CommunityClient;
   viewer: ActorContext;
   ownerId: string;
+  defaultVisibility: PostVisibility;
   onBack: () => void;
   onDraftSaved: () => void;
   onPublished: (post: CommunityPost) => void;
@@ -119,7 +120,7 @@ export function ComposePostScreen({ client, viewer, ownerId, onBack, onDraftSave
   const storageKey = `companion:post-draft:v1:${ownerId}:${viewer.kind}:${viewer.id}`;
   const [draft, setDraft] = useState<Draft>();
   const photos = draft?.photos ?? [];
-  const hasContent = hasDraftContent(draft);
+  const hasContent = hasDraftContent(draft, defaultVisibility);
   const picking = useRef(false);
   const [author, setAuthor] = useState<Awaited<ReturnType<CommunityClient["profile"]>>>();
   const [busy, setBusy] = useState(false);
@@ -135,7 +136,7 @@ export function ComposePostScreen({ client, viewer, ownerId, onBack, onDraftSave
   useEffect(() => {
     alive.current = true;
     let current = true;
-    const empty = (): Draft => ({ text: "", key: communityRequestKey(), photos: [], visibility: "PUBLIC", mentions: [] });
+    const empty = (): Draft => ({ text: "", key: communityRequestKey(), photos: [], visibility: defaultVisibility, mentions: [] });
     void AsyncStorage.getItem(storageKey).then(raw => {
       if (!current) return;
       const saved: unknown = raw ? JSON.parse(raw) : null;
@@ -144,7 +145,7 @@ export function ComposePostScreen({ client, viewer, ownerId, onBack, onDraftSave
         const photos = "photos" in saved ? readDraftPhotos(saved.photos) : [];
         const rawVisibility = "visibility" in saved ? saved.visibility : undefined;
         const visibility = rawVisibility === undefined ? "PUBLIC"
-          : VISIBILITIES.find(value => value === rawVisibility) ?? "PRIVATE";
+          : POST_VISIBILITIES.find(value => value === rawVisibility) ?? "PRIVATE";
         setDraft({ text: saved.text, key: saved.key, photos,
           visibility, mentions: readMentions("mentions" in saved ? saved.mentions : undefined) });
       } else setDraft(empty());
@@ -153,7 +154,7 @@ export function ComposePostScreen({ client, viewer, ownerId, onBack, onDraftSave
     });
     void client.profile(viewer).then(value => { if (current) setAuthor(value); }).catch(() => undefined);
     return () => { alive.current = false; current = false; };
-  }, [storageKey, client, viewer.kind, viewer.id]);
+  }, [storageKey, client, viewer.kind, viewer.id, defaultVisibility]);
 
   useEffect(() => {
     const back = BackHandler.addEventListener("hardwareBackPress", () => {
@@ -168,7 +169,7 @@ export function ComposePostScreen({ client, viewer, ownerId, onBack, onDraftSave
   }, [hasContent, closing, onBack]);
 
   function persist(next?: Draft) {
-    const operation = writes.current.then(() => next && hasDraftContent(next)
+    const operation = writes.current.then(() => next && hasDraftContent(next, defaultVisibility)
       ? AsyncStorage.setItem(storageKey, JSON.stringify(next))
       : AsyncStorage.removeItem(storageKey));
     writes.current = operation.catch(() => undefined);
@@ -388,14 +389,14 @@ export function ComposePostScreen({ client, viewer, ownerId, onBack, onDraftSave
             {author ? <ActorLine actor={author} /> : <View />}
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={`可见范围：${POST_VISIBILITY_LABELS[draft?.visibility ?? "PUBLIC"]}`}
+              accessibilityLabel={`可见范围：${POST_VISIBILITY_LABELS[draft?.visibility ?? defaultVisibility]}`}
               disabled={busy || closing || !draft}
               onPress={() => { Keyboard.dismiss(); setVisibilityOpen(true); }}
               style={s.visibilityPill}
             >
               <Ionicons name="globe-outline" size={13} color={ui.accentInk} />
               <Text style={s.visibilityText}>
-                {POST_VISIBILITY_LABELS[draft?.visibility ?? "PUBLIC"]}
+                {POST_VISIBILITY_LABELS[draft?.visibility ?? defaultVisibility]}
               </Text>
               <Ionicons name="chevron-down" size={13} color={ui.accentInk} />
             </Pressable>
@@ -491,7 +492,7 @@ export function ComposePostScreen({ client, viewer, ownerId, onBack, onDraftSave
 
       <BottomSheet visible={visibilityOpen} title="谁可以看这条动态？" onClose={() => setVisibilityOpen(false)}>
         <View style={s.sheetActions}>
-          {VISIBILITIES.map(visibility => (
+          {POST_VISIBILITIES.map(visibility => (
             <CommunityButton key={visibility} label={POST_VISIBILITY_LABELS[visibility]} selected={draft?.visibility === visibility}
               onPress={() => {
                 if (draft && draft.visibility !== visibility) edit({ visibility });

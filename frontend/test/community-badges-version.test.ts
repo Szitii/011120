@@ -3,7 +3,7 @@ import test from "node:test";
 import type { CommunityPost } from "../../contracts/community.ts";
 import { createChatClient } from "../src/chat/client.ts";
 import { createCommunityClient } from "../src/community/client.ts";
-import { buildCommunityCells } from "../src/community/feed-layout.ts";
+import { buildCommunityCells, buildMixedCommunityCells, sortRecommendedPosts } from "../src/community/feed-layout.ts";
 import { needsAppUpdate } from "../src/settings/version.ts";
 
 test("client version compares numeric segments and tolerates missing or invalid versions", () => {
@@ -48,4 +48,26 @@ test("community feed places text and image posts into the same two columns", () 
     { kind: "columns", key: "posts:a", columns: [[posts[0], posts[2]], [posts[1], posts[3]]] },
   ]);
   assert.equal(buildCommunityCells(posts, false).every(cell => cell.kind === "post"), true);
+});
+
+test("mixed community feed puts text-only posts full-width and image posts into two columns, with lightweight recommendation sort", () => {
+  const mk = (id: string, opts: { image?: boolean; likeCount?: number; commentsCount?: number; createdAt?: string } = {}) => ({
+    id,
+    media: opts.image ? [{ kind: "IMAGE" }] : [],
+    likeCount: opts.likeCount ?? 0,
+    commentsCount: opts.commentsCount ?? 0,
+    createdAt: opts.createdAt ?? "2026-12-02T10:00:00Z",
+  } as CommunityPost);
+  const textPost = mk("t1", { likeCount: 1 });
+  const imgA = mk("i1", { image: true, likeCount: 8, commentsCount: 2 });
+  const imgB = mk("i2", { image: true, likeCount: 2 });
+  const mixed = buildMixedCommunityCells([imgA, imgB, textPost], true);
+  assert.deepEqual(mixed, [
+    { kind: "modes", key: "modes" },
+    { kind: "status", key: "status" },
+    { kind: "columns", key: "cols:i1", columns: [[imgA], [imgB]] },
+    { kind: "post", key: "t1", post: textPost },
+  ]);
+  const ranked = sortRecommendedPosts([textPost, imgB, imgA], Date.parse("2026-12-02T12:00:00Z"));
+  assert.deepEqual(ranked.map(p => p.id), ["i1", "i2", "t1"]);
 });

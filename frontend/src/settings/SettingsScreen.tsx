@@ -19,6 +19,8 @@ import { CHROME, RADIUS } from "../theme/layoutTokens";
 import { WalletBalance } from "../wallet/WalletBalance";
 import { clearAppCache, formatCacheBytes, readPlaybackCacheBytes } from "./cache-management";
 
+import { CommunityButton, POST_VISIBILITY_LABELS } from "../community/components";
+import { POST_VISIBILITIES, type CommunityPrivacy, type useCommunityPrivacy } from "../community/privacy-preferences";
 import { needsAppUpdate } from "./version";
 
 export function SettingsScreen({
@@ -36,6 +38,8 @@ export function SettingsScreen({
   onBringCompanion,
   onAgentSettings,
   onOpenFeedback,
+  feedbackUnread = 0,
+  communityPrivacy,
   onOpenLegal,
   onOpenCovenant,
 }: {
@@ -57,11 +61,14 @@ export function SettingsScreen({
   onBringCompanion?: () => void;
   onAgentSettings?: () => void;
   onOpenFeedback?: () => void;
+  feedbackUnread?: number;
+  communityPrivacy?: ReturnType<typeof useCommunityPrivacy>;
   onOpenCovenant?: () => void;
   onOpenLegal?: (doc: LegalDocKind) => void;
 }) {
   const { ui, skinPreference, setSkinById, availableSkins, textSize, setTextSize } = useSkin();
   const styles = useThemedStyles(createStyles);
+  const [privacyOpen, setPrivacyOpen] = useState(false);
   const [passwordSheetOpen, setPasswordSheetOpen] = useState(false);
   const [deleteInfoOpen, setDeleteInfoOpen] = useState(false);
   const [deletionPassword, setDeletionPassword] = useState("");
@@ -248,9 +255,12 @@ export function SettingsScreen({
 
         <View style={styles.card}>
           <SettingRow icon="swap-horizontal-outline" label="切换身份" onPress={onSwitchIdentity}
-            last={!onBlocks && !onOpenFeedback} />
+            last={!communityPrivacy && !onBlocks && !onOpenFeedback} />
+          {communityPrivacy && <SettingRow icon="lock-closed-outline" label="隐私设置"
+            onPress={() => setPrivacyOpen(true)} last={!onBlocks && !onOpenFeedback} />}
           {onBlocks && <SettingRow icon="shield-checkmark-outline" label="屏蔽管理" onPress={onBlocks} last={!onOpenFeedback} />}
-          {onOpenFeedback && <SettingRow icon="chatbubble-ellipses-outline" label="意见反馈" onPress={onOpenFeedback} last />}
+          {onOpenFeedback && <SettingRow icon="chatbubble-ellipses-outline" label="意见反馈" onPress={onOpenFeedback}
+            valueText={feedbackUnread > 0 ? `${feedbackUnread > 99 ? "99+" : feedbackUnread} 条未读` : undefined} last />}
         </View>
 
         <View style={styles.section}>
@@ -439,6 +449,8 @@ export function SettingsScreen({
 
         <Text style={styles.footnote}>外观设置只在这台设备生效。</Text>
       </ScrollView>
+
+      {communityPrivacy && privacyOpen && <PrivacySheet privacy={communityPrivacy} onClose={() => setPrivacyOpen(false)} />}
 
       <BottomSheet visible={cacheSheetOpen} title="清除缓存"
         onClose={() => { if (!cachePending.current) setCacheSheetOpen(false); }}>
@@ -708,6 +720,62 @@ function NotificationSettings() {
   );
 }
 
+function PrivacySheet({ privacy, onClose }: { privacy: ReturnType<typeof useCommunityPrivacy>; onClose: () => void }) {
+  const styles = useThemedStyles(createStyles);
+  const pending = useRef(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState(false);
+  const value = privacy.value;
+
+  async function update(patch: Partial<CommunityPrivacy>) {
+    if (!value || !privacy.save || pending.current) return;
+    pending.current = true;
+    setSaving(true);
+    setError(false);
+    try {
+      await privacy.save({ ...value, ...patch });
+    } catch {
+      setError(true);
+    } finally {
+      pending.current = false;
+      setSaving(false);
+    }
+  }
+
+  return (
+    <BottomSheet visible title="隐私设置" onClose={() => { if (!pending.current) onClose(); }}>
+      <View style={styles.sheetBody}>
+        {!value ? <Text style={styles.sheetDescription}>正在读取隐私设置…</Text> : <>
+          {privacy.readError && <Text accessibilityRole="alert" style={styles.sheetHint}>
+            本机偏好读取失败，已暂用私密范围。可重新保存设置。
+          </Text>}
+          <Text accessibilityRole="header" style={styles.rowLabel}>新动态默认可见范围</Text>
+          <Text style={styles.sheetDescription}>发布时可单独调整。已发布动态保留各自的可见范围。</Text>
+          {POST_VISIBILITIES.map(defaultVisibility => (
+            <CommunityButton key={defaultVisibility} label={POST_VISIBILITY_LABELS[defaultVisibility]}
+              selected={value.defaultVisibility === defaultVisibility} disabled={saving}
+              onPress={() => void update({ defaultVisibility })} />
+          ))}
+          <View style={styles.card}>
+            <View style={[styles.row, styles.rowDivider]}>
+              <Text style={styles.rowLabel}>在我的页显示收藏</Text>
+              <Switch accessibilityLabel="在我的页显示收藏" value={value.showBookmarks} disabled={saving}
+                onValueChange={showBookmarks => void update({ showBookmarks })} />
+            </View>
+            <View style={styles.row}>
+              <Text style={styles.rowLabel}>在我的页显示赞过</Text>
+              <Switch accessibilityLabel="在我的页显示赞过" value={value.showLikes} disabled={saving}
+                onValueChange={showLikes => void update({ showLikes })} />
+            </View>
+          </View>
+          <Text style={styles.sheetDescription}>列表开关只影响本机的本人页。收藏仍为私有，单条动态的点赞名单继续遵循社区规则。</Text>
+          {error && <Text accessibilityRole="alert" style={styles.sheetHint}>隐私设置未保存，请重试。</Text>}
+        </>}
+      </View>
+    </BottomSheet>
+  );
+}
+
 function SettingRow({ icon, label, valueText, danger, last, disabled = false, onPress }: {
   icon?: ComponentProps<typeof Ionicons>["name"];
   label: string;
@@ -723,6 +791,7 @@ function SettingRow({ icon, label, valueText, danger, last, disabled = false, on
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
+      accessibilityValue={valueText ? { text: valueText } : undefined}
       disabled={disabled}
       onPress={onPress}
       style={({ pressed }) => [styles.row, !last && styles.rowDivider, pressed && { opacity: 0.72 }]}

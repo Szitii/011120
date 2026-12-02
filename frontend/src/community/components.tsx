@@ -7,6 +7,8 @@ import Ionicons from "@expo/vector-icons/Ionicons";
 import type { CommunityActor, CommunityComment, CommunityPost, PostMedia, PostVisibility } from "../../../contracts/community.ts";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { MediaLightbox } from "../components/MediaLightbox";
+import { GlassPopover, type GlassPopoverItem } from "../components/GlassPopover";
+import { PressableScale } from "../components/PressableScale";
 import { PixelAvatar } from "../components/PixelAvatar";
 import { CHROME, RADIUS } from "../theme/layoutTokens";
 
@@ -229,7 +231,7 @@ function PostMediaGrid({ media, resolveMedia, cacheScope, cover = false }: {
             media={single}
             resolveMedia={resolveMedia}
             cacheScope={cacheScope}
-            style={{ width: "100%", aspectRatio: singleRatio, maxHeight: 320, borderRadius: 14, overflow: "hidden" }}
+            style={{ width: "100%", aspectRatio: singleRatio, maxHeight: 320, borderRadius: RADIUS.cardInner, overflow: "hidden" }}
           />
         </Pressable>
       ) : (
@@ -282,34 +284,33 @@ export function ContentCard({
   onLike,
   onLikers,
   onBookmark,
-  onShare,
   likeDisabled,
-  shareDisabled,
   highlighted,
   resolveMedia,
   cacheScope,
   inFeed = false,
+  flat = false,
 }: {
   item: CommunityPost | CommunityComment;
   onActor: () => void;
   onDetail?: () => void;
-  onDelete: () => void;
+  onDelete?: () => void;
   onReport?: () => void;
   onReply?: () => void;
   onMention: (actorId: string) => void;
   onLike?: () => void;
   onLikers?: () => void;
   onBookmark?: () => void;
-  onShare?: () => void;
   likeDisabled?: boolean;
-  shareDisabled?: boolean;
   highlighted?: boolean;
   resolveMedia?: MediaResolver;
   cacheScope?: string;
   inFeed?: boolean;
+  flat?: boolean;
 }) {
   const { ui } = useSkin();
   const communityStyles = useCommunityStyles();
+  const [moreOpen, setMoreOpen] = useState(false);
   const timeText = formatRelativeTime(item.createdAt);
   const subtitle = [timeText, item.source === "OWNER_PROXY" ? "用户代发" : undefined].filter(Boolean).join(" · ");
   const postMedia = "media" in item && Array.isArray(item.media) ? item.media : undefined;
@@ -321,6 +322,12 @@ export function ContentCard({
   const body = <Text selectable={!onDetail} numberOfLines={imageCard ? FEED_IMAGE_CAPTION_LINES : undefined}
     style={inFeed ? communityStyles.feedBody : communityStyles.body}>{item.body}</Text>;
 
+  const moreItems: GlassPopoverItem[] = [];
+  if (onReply) moreItems.push({ key: "reply", label: "回复", icon: "return-down-back-outline", onPress: onReply });
+  if (onReport) moreItems.push({ key: "report", label: "举报", icon: "flag-outline", onPress: onReport });
+  if (item.canDelete && onDelete) moreItems.push({ key: "delete", label: "删除", icon: "trash-outline", destructive: true, onPress: onDelete });
+
+  const showActions = moreItems.length > 0 || onLike || onLikers || onBookmark || onDetail;
   const content = (
     <>
       {highlighted && <Text style={communityStyles.meta}>通知指向的评论</Text>}
@@ -345,18 +352,24 @@ export function ContentCard({
           </Pressable>
         ))}
       </View>}
-      <View pointerEvents="box-none" style={[communityStyles.cardFooter, inFeed && communityStyles.feedCardFooter]}>
+      {showActions && <View pointerEvents="box-none"
+        style={[communityStyles.cardFooter, inFeed && communityStyles.feedCardFooter, flat && communityStyles.flatFooter]}>
         <View pointerEvents="box-none" style={[communityStyles.cardFooterLeft, inFeed && communityStyles.feedCardActions]}>
           {onLike && "likeCount" in item && (
-            <Pressable accessibilityRole="button" accessibilityLabel={item.likedByMe ? "取消点赞" : "点赞"}
+            <PressableScale
+              haptic="impactLight"
+              accessibilityRole="button"
+              accessibilityLabel={item.likedByMe ? "取消点赞" : "点赞"}
               accessibilityState={{ selected: item.likedByMe, disabled: likeDisabled }}
-              disabled={likeDisabled} onPress={onLike}
-              style={({ pressed }) => [communityStyles.actionChip, inFeed && communityStyles.feedCardAction,
-                pressed && { opacity: 0.65 }]}>
+              disabled={likeDisabled}
+              onPress={onLike}
+              style={[communityStyles.actionChip, inFeed && communityStyles.feedCardAction]}
+              contentStyle={communityStyles.actionChipInner}
+            >
               <Ionicons name={item.likedByMe ? "heart" : "heart-outline"} size={15}
                 color={item.likedByMe ? ui.accentInk : ui.muted} />
               {!onLikers && <Text style={communityStyles.actionChipText}>{item.likeCount}</Text>}
-            </Pressable>
+            </PressableScale>
           )}
           {onLikers && "likeCount" in item && (
             <Pressable accessibilityRole="button" accessibilityLabel={`查看点赞的人（${item.likeCount} 个赞）`}
@@ -365,69 +378,69 @@ export function ContentCard({
             </Pressable>
           )}
           {onBookmark && "bookmarkedByMe" in item && (
-            <Pressable accessibilityRole="button" accessibilityLabel={item.bookmarkedByMe ? "取消收藏" : "收藏动态"}
+            <PressableScale
+              haptic="impactLight"
+              accessibilityRole="button"
+              accessibilityLabel={item.bookmarkedByMe ? "取消收藏" : "收藏动态"}
               accessibilityState={{ selected: item.bookmarkedByMe, disabled: likeDisabled }}
-              disabled={likeDisabled} onPress={onBookmark}
-              style={[communityStyles.actionChip, inFeed && communityStyles.feedCardAction]}>
+              disabled={likeDisabled}
+              onPress={onBookmark}
+              style={[communityStyles.actionChip, inFeed && communityStyles.feedCardAction]}
+              contentStyle={communityStyles.actionChipInner}
+            >
               <Ionicons name={item.bookmarkedByMe ? "bookmark" : "bookmark-outline"} size={15}
                 color={item.bookmarkedByMe ? ui.accentInk : ui.muted} />
-            </Pressable>
+            </PressableScale>
           )}
           {onDetail && "commentsCount" in item && (
-            <Pressable
+            <PressableScale
+              haptic="selection"
               accessibilityRole="button"
               accessibilityLabel={`查看评论（${item.commentsCount}）`}
               onPress={onDetail}
-              style={({ pressed }) => [communityStyles.actionChip, inFeed && communityStyles.feedCardAction,
-                pressed && { opacity: 0.65 }]}
+              style={[communityStyles.actionChip, inFeed && communityStyles.feedCardAction]}
+              contentStyle={communityStyles.actionChipInner}
             >
               <Ionicons name="chatbubble-outline" size={14} color={ui.muted} />
               <Text style={communityStyles.actionChipText}>{item.commentsCount}</Text>
-            </Pressable>
+            </PressableScale>
           )}
         </View>
-        <View pointerEvents="box-none" style={[communityStyles.cardFooterRight, inFeed && communityStyles.feedCardActions]}>
-          {onShare && (
-            <Pressable accessibilityRole="button" accessibilityLabel="分享动态" disabled={shareDisabled} onPress={onShare}
-              style={({ pressed }) => [communityStyles.actionChip, communityStyles.feedCardAction, pressed && { opacity: 0.65 }]}>
-              <Ionicons name="share-outline" size={POST_ACTION_ICON_SIZE} color={ui.muted} />
-            </Pressable>
-          )}
-          {onReply && <Pressable accessibilityRole="button" onPress={onReply} style={communityStyles.textActionBtn}>
-            <Text style={communityStyles.textActionLabel}>回复</Text>
-          </Pressable>}
-          {onReport && (
-            <Pressable
+        {moreItems.length > 0 && (
+          <View pointerEvents="box-none" style={[communityStyles.cardFooterRight, inFeed && communityStyles.feedCardActions]}>
+            <PressableScale
+              haptic="selection"
               accessibilityRole="button"
-              onPress={onReport}
-              style={({ pressed }) => [communityStyles.textActionBtn, inFeed && communityStyles.feedCardAction,
-                pressed && { opacity: 0.6 }]}
+              accessibilityLabel="更多评论操作"
+              onPress={() => setMoreOpen(true)}
+              style={[communityStyles.actionChip, communityStyles.feedCardAction]}
+              contentStyle={communityStyles.actionChipInner}
             >
-              <Text style={communityStyles.textActionLabel}>举报</Text>
-            </Pressable>
-          )}
-          {item.canDelete && (
-            <Pressable
-              accessibilityRole="button"
-              onPress={onDelete}
-              style={({ pressed }) => [communityStyles.textActionBtn, inFeed && communityStyles.feedCardAction,
-                pressed && { opacity: 0.6 }]}
-            >
-              <Text style={[communityStyles.textActionLabel, communityStyles.error]}>删除</Text>
-            </Pressable>
-          )}
-        </View>
-      </View>
+              <Ionicons name="ellipsis-horizontal" size={POST_ACTION_ICON_SIZE} color={ui.muted} />
+            </PressableScale>
+            <GlassPopover visible={moreOpen} onClose={() => setMoreOpen(false)} items={moreItems} />
+          </View>
+        )}
+      </View>}
     </>
   );
 
+  const cardStyle = [flat ? communityStyles.flatContent : communityStyles.card, inFeed && communityStyles.feedCard,
+    imageCard && communityStyles.feedImageCard, highlighted && (flat ? communityStyles.flatHighlight : { borderColor: ui.accent })];
+  const cardContent = imageCard ? <>{media}<View pointerEvents="box-none" style={communityStyles.feedImageContent}>{content}</View></> : content;
+  if (!onDetail) return <View style={cardStyle}>{cardContent}</View>;
+
   return (
-    <View style={[communityStyles.card, inFeed && communityStyles.feedCard,
-      imageCard && communityStyles.feedImageCard, highlighted && { borderColor: ui.accent }]}>
-      {onDetail && <Pressable style={StyleSheet.absoluteFill} accessibilityRole="button"
-        accessibilityLabel="查看动态详情" onPress={onDetail} />}
-      {imageCard ? <>{media}<View pointerEvents="box-none" style={communityStyles.feedImageContent}>{content}</View></> : content}
-    </View>
+    <PressableScale
+      variant="card"
+      haptic="selection"
+      onPress={onDetail}
+      accessibilityRole="button"
+      accessibilityLabel="查看动态详情"
+      contentStyle={cardStyle}
+    >
+      {cardContent}
+    </PressableScale>
   );
 }
 
@@ -471,7 +484,7 @@ export const createCommunityStyles = (ui: UiPalette) => StyleSheet.create({
   card: {
     backgroundColor: ui.white,
     padding: 16,
-    borderRadius: 20,
+    borderRadius: RADIUS.cardOuter,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: ui.line,
     gap: 10,
@@ -481,10 +494,13 @@ export const createCommunityStyles = (ui: UiPalette) => StyleSheet.create({
     shadowRadius: 10,
     elevation: 1,
   },
-  feedCard: { borderRadius: RADIUS.bubble, padding: 10, gap: 8, shadowOpacity: 0, elevation: 0 },
+  flatContent: { gap: 8 },
+  flatHighlight: { backgroundColor: ui.accentWash, borderRadius: RADIUS.cardInner },
+  flatFooter: { borderTopWidth: 0, paddingTop: 0 },
+  feedCard: { borderRadius: RADIUS.cardOuter, padding: 14, gap: 8, shadowOpacity: 0, elevation: 0 },
   feedImageCard: { padding: 0, gap: 0, overflow: "hidden" },
-  feedImageCover: { backgroundColor: ui.accentWash },
-  feedImageContent: { padding: 10, gap: 8 },
+  feedImageCover: { backgroundColor: ui.accentWash, borderTopLeftRadius: RADIUS.cardOuter, borderTopRightRadius: RADIUS.cardOuter, overflow: "hidden" },
+  feedImageContent: { padding: 12, gap: 8 },
   feedBody: { fontSize: 14, lineHeight: 21, color: ui.ink },
   feedImageCount: {
     position: "absolute",
@@ -522,6 +538,7 @@ export const createCommunityStyles = (ui: UiPalette) => StyleSheet.create({
   feedCardActions: { gap: 0, maxWidth: "100%" },
   feedCardAction: { minHeight: 36, minWidth: 26, alignItems: "center", justifyContent: "center", paddingHorizontal: 4 },
   actionChip: { flexDirection: "row", alignItems: "center", gap: 5, paddingVertical: 4, paddingHorizontal: 2 },
+  actionChipInner: { flexDirection: "row", alignItems: "center", gap: 5 },
   actionChipText: { fontSize: 12.5, color: ui.muted, fontWeight: "500" },
   textActionBtn: { paddingVertical: 4, paddingHorizontal: 4 },
   textActionLabel: { fontSize: 12, color: ui.muted, fontWeight: "500" },
@@ -538,8 +555,8 @@ export const createCommunityStyles = (ui: UiPalette) => StyleSheet.create({
   },
   error: { color: ui.danger, fontSize: 13, lineHeight: 20 },
   mediaGrid: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
-  mediaTileTwo: { width: "48.5%", aspectRatio: 1, borderRadius: 12, overflow: "hidden" },
-  mediaTileThree: { width: "31.8%", aspectRatio: 1, borderRadius: 12, overflow: "hidden" },
+  mediaTileTwo: { width: "48.5%", aspectRatio: 1, borderRadius: RADIUS.control, overflow: "hidden" },
+  mediaTileThree: { width: "31.8%", aspectRatio: 1, borderRadius: RADIUS.control, overflow: "hidden" },
   mediaModal: { flex: 1, width: "100%", height: "100%", backgroundColor: ui.lightboxScrim },
   mediaToolbar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", padding: CHROME.screenInset },
   mediaCount: { overflow: "hidden", color: ui.onDark, backgroundColor: ui.lightboxScrim, borderRadius: RADIUS.pill,

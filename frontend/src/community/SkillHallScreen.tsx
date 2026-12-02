@@ -1,13 +1,16 @@
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Animated, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import type { CompanionSkills, SharedSkill, SharedSkillMine, SharedSkillReportInput, SharedSkillSubmission } from "../../../contracts/chat";
 import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
 import { BottomSheet } from "../components/BottomSheet";
+import { PressableScale } from "../components/PressableScale";
 import type { OwnerCompanionSummary } from "../contracts";
-import { CHROME, RADIUS } from "../theme/layoutTokens";
+import { CHROME, RADIUS, SPACING } from "../theme/layoutTokens";
+import { animateWithMotion, useReducedMotion } from "../theme/motionTokens";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
+import { hapticImpactLight, hapticSelection } from "../utils/haptics";
 import { ActorLine, CommunityButton as Button, useCommunityStyles } from "./components";
 import { ReportFields } from "./ReportForm";
 import { CommunityRequestScope } from "./request-scope";
@@ -31,6 +34,9 @@ const layout = StyleSheet.create({
   lineInput: { minHeight: 44, textAlignVertical: "center" },
 });
 const SKILL_VIEWS = [["shelf", "浏览技能"], ["mine", "我的投稿"]] as const;
+const SKILL_CATEGORIES = [["all", "全部"], ["popular", "多人使用"], ["mine", "我的创作"]] as const;
+type SkillCategory = (typeof SKILL_CATEGORIES)[number][0];
+const MAX_ENABLED_SKILLS_PER_COMPANION = 5;
 const CONTROL_ICON_SIZE = 17;
 
 export function SkillHallScreen({
@@ -47,7 +53,10 @@ export function SkillHallScreen({
   const s = useCommunityStyles();
   const styles = useThemedStyles(createStyles);
   const { ui } = useSkin();
+  const reducedMotion = useReducedMotion();
   const [view, setView] = useState<"shelf" | "mine">("shelf");
+  const [category, setCategory] = useState<SkillCategory>("all");
+  const [enabledOnly, setEnabledOnly] = useState(false);
   const [companionChoice, setCompanionChoice] = useState(initialCompanionId);
   const companion = companions.find(item => item.companionId === companionChoice);
   const companionId = companion?.companionId;
@@ -266,7 +275,33 @@ export function SkillHallScreen({
 
   const ownSkills = currentSkills?.skills?.own;
   const selectedSkill = ownSkills?.find(skill => skill.id === skillId);
-  const detailEnabled = panel?.type === "detail" && currentSkills?.skills?.shared?.some(item => item.id === panel.skill.id);
+  const sharedIds = useMemo(
+    () => new Set(currentSkills?.skills?.shared?.map(item => item.id) ?? []),
+    [currentSkills?.skills?.shared],
+  );
+  const enabledCount = currentSkills?.skills?.shared?.length ?? 0;
+  const detailEnabled = panel?.type === "detail" && sharedIds.has(panel.skill.id);
+  const switchAnim = useRef(new Animated.Value(detailEnabled ? 1 : 0)).current;
+  useEffect(() => {
+    animateWithMotion(switchAnim, detailEnabled ? 1 : 0, "snappy", reducedMotion).start();
+  }, [detailEnabled, switchAnim, reducedMotion]);
+
+  const filteredShelfItems = useMemo(() => {
+    const items = currentShelf?.items ?? [];
+    return items.filter(skill => {
+      if (category === "popular" && skill.usedBy <= 0) return false;
+      if (category === "mine" && !skill.mine) return false;
+      if (enabledOnly && !(skill.enabled || sharedIds.has(skill.id))) return false;
+      return true;
+    });
+  }, [currentShelf?.items, category, enabledOnly, sharedIds]);
+
+  const shelfColumns = useMemo<[SharedSkill[], SharedSkill[]]>(() => {
+    const cols: [SharedSkill[], SharedSkill[]] = [[], []];
+    filteredShelfItems.forEach((skill, idx) => cols[idx % 2]!.push(skill));
+    return cols;
+  }, [filteredShelfItems]);
+
   const panelTitle = panel?.type === "detail" ? panel.skill.title : panel?.type === "submit" ? "投稿到广场"
     : panel?.type === "report" ? "举报技能" : panel?.type === "withdraw" ? "撤回投稿" : "选择家机";
 
@@ -285,6 +320,7 @@ export function SkillHallScreen({
           {SKILL_VIEWS.map(([key, label]) => (
             <Pressable key={key} accessibilityRole="tab" aria-selected={view === key}
               style={[styles.tab, view === key && styles.selectedTab]} onPress={() => {
+                hapticSelection();
                 setNotice("");
                 setView(key);
                 if (key === "mine") void loadMine();
@@ -295,7 +331,7 @@ export function SkillHallScreen({
         </View>
         {view === "shelf" && (
           <Pressable accessibilityRole="button" accessibilityLabel={companion ? `选择家机，当前为 ${companion.displayName}` : "选择家机"}
-            onPress={() => openPanel({ type: "companions" })}
+            onPress={() => { hapticSelection(); openPanel({ type: "companions" }); }}
             style={({ pressed }) => [styles.companion, pressed && styles.pressed]}>
             <Text numberOfLines={1} style={styles.companionLabel}>{companion ? companion.displayName : "选择家机"}</Text>
             <Ionicons name="chevron-down" size={CONTROL_ICON_SIZE} color={ui.accentInk} />
@@ -319,18 +355,68 @@ export function SkillHallScreen({
           </Pressable>}
         </View>
         {searchLimitReached && <Text style={s.error}>搜索词最多 {SKILL_SEARCH_LIMIT} 字。</Text>}
-        {currentShelf?.items.map(skill => (
-          <Pressable key={skill.id} accessibilityRole="button" accessibilityLabel={`查看技能 ${skill.title}`}
-            style={({ pressed }) => [s.card, styles.skillCard, pressed && styles.pressed]}
-            onPress={() => openPanel({ type: "detail", skill })}>
-            <View style={styles.titleRow}>
-              <Text style={styles.skillTitle}>{skill.title}</Text>
-              <Ionicons name="chevron-forward" size={CONTROL_ICON_SIZE} color={ui.placeholder} />
-            </View>
-            <Text style={styles.summary}>{skill.summary}</Text>
-            <Text style={s.meta}>{skill.author?.displayName ?? "匿名"} · {skill.usedBy} 个家机在用{skill.enabled ? " · 已开启" : ""}</Text>
-          </Pressable>
-        ))}
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterBar}>
+          {SKILL_CATEGORIES.map(([key, label]) => (
+            <PressableScale
+              key={key}
+              haptic="selection"
+              accessibilityRole="tab"
+              aria-selected={category === key}
+              onPress={() => setCategory(key)}
+              style={[styles.filterChip, category === key && styles.filterChipActive]}
+              contentStyle={styles.filterChipInner}
+            >
+              <Text style={[styles.filterChipText, category === key && styles.filterChipTextActive]}>{label}</Text>
+            </PressableScale>
+          ))}
+          <PressableScale
+            haptic="selection"
+            accessibilityRole="switch"
+            accessibilityState={{ checked: enabledOnly }}
+            onPress={() => setEnabledOnly(value => !value)}
+            style={[styles.filterChip, enabledOnly && styles.filterChipActive]}
+            contentStyle={styles.filterChipInner}
+          >
+            <Ionicons
+              name={enabledOnly ? "checkmark-circle" : "ellipse-outline"}
+              size={14}
+              color={enabledOnly ? ui.onAccent : ui.accentInk}
+            />
+            <Text style={[styles.filterChipText, enabledOnly && styles.filterChipTextActive]}>仅看已启用</Text>
+          </PressableScale>
+        </ScrollView>
+        {filteredShelfItems.length > 0 && (
+          <View style={styles.masonryRow}>
+            {shelfColumns.map((column, colIdx) => (
+              <View key={colIdx} style={styles.masonryColumn}>
+                {column.map(skill => {
+                  const isOn = skill.enabled || sharedIds.has(skill.id);
+                  return (
+                    <PressableScale
+                      key={skill.id}
+                      variant="card"
+                      haptic="selection"
+                      accessibilityRole="button"
+                      accessibilityLabel={`查看技能 ${skill.title}`}
+                      onPress={() => openPanel({ type: "detail", skill })}
+                      contentStyle={[s.card, styles.skillCard]}
+                    >
+                      <View style={styles.cardBadgeRow}>
+                        <Text style={styles.cardTag}>{skill.mine ? "我的创作" : "广场技能"}</Text>
+                        {isOn && <Text style={styles.enabledPill}>已开启</Text>}
+                      </View>
+                      <Text style={styles.skillTitle} numberOfLines={2}>{skill.title}</Text>
+                      <Text style={styles.summary} numberOfLines={3}>{skill.summary}</Text>
+                      <Text style={s.meta} numberOfLines={1}>
+                        {skill.author?.displayName ?? "匿名"} · {skill.usedBy} 个家机在用
+                      </Text>
+                    </PressableScale>
+                  );
+                })}
+              </View>
+            ))}
+          </View>
+        )}
         {(currentShelf?.loading || !currentShelf) && <Text style={s.meta} accessibilityLiveRegion="polite">正在加载技能…</Text>}
         {!!currentShelf?.error && <>
           <Text accessibilityRole="alert" style={s.error}>{currentShelf.error}</Text>
@@ -338,7 +424,7 @@ export function SkillHallScreen({
         </>}
         {currentShelf && !currentShelf.loading && !currentShelf.error && (
           currentShelf.nextCursor ? <Button label="加载更多" onPress={() => void loadPage(currentShelf.nextCursor!)} />
-            : !currentShelf.items.length ? <Text style={s.meta}>{query ? "没有找到符合条件的技能。" : "广场暂时没有上架技能。"}</Text> : null
+            : !filteredShelfItems.length ? <Text style={s.meta}>{query || enabledOnly || category !== "all" ? "没有找到符合条件的技能。" : "广场暂时没有上架技能。"}</Text> : null
         )}
       </> : <>
         {mine && <Text style={s.meta}>待审核 {mine.waiting}/{mine.maxWaiting} · 待审核及已上架 {mine.shared}/{mine.maxShared} · 今日剩余 {mine.todayLeft}</Text>}
@@ -385,9 +471,63 @@ export function SkillHallScreen({
           <Text style={s.meta}>{panel.skill.usedBy} 个家机在用</Text>
           <Text style={s.author}>技能全文</Text>
           <Text selectable style={s.body}>{panel.skill.body}</Text>
-          {companion && currentSkills?.skills ? <Button primary label={detailEnabled ? `为 ${companion.displayName} 关闭` : `为 ${companion.displayName} 启用`}
-            disabled={busy || currentShelf?.loading} onPress={() => toggle(panel.skill)} />
-            : <Text style={s.meta}>{companion ? "家机技能尚未读取。" : "请先选择家机，再启用技能。"}</Text>}
+          {companions.length > 0 && (
+            <View style={styles.detailSection}>
+              <Text style={s.meta}>选择应用家机</Text>
+              <View style={s.row}>
+                {companions.map(item => (
+                  <Button
+                    key={item.companionId}
+                    label={item.displayName}
+                    selected={companionId === item.companionId}
+                    disabled={busy}
+                    onPress={() => {
+                      hapticSelection();
+                      setCompanionChoice(item.companionId);
+                      setError("");
+                    }}
+                  />
+                ))}
+              </View>
+            </View>
+          )}
+          {companion && currentSkills?.skills ? (
+            <View style={styles.toggleRow}>
+              <View style={styles.toggleCopy}>
+                <Text style={s.author}>为 {companion.displayName} {detailEnabled ? "已启用" : "未启用"}</Text>
+                <Text style={s.meta}>
+                  当前已启用 {enabledCount}/{MAX_ENABLED_SKILLS_PER_COMPANION} 个（每台家机最多 {MAX_ENABLED_SKILLS_PER_COMPANION} 个）
+                </Text>
+              </View>
+              <Pressable
+                accessibilityRole="switch"
+                accessibilityLabel={detailEnabled ? `关闭 ${panel.skill.title}` : `启用 ${panel.skill.title}`}
+                accessibilityState={{ checked: detailEnabled, disabled: busy || currentShelf?.loading }}
+                disabled={busy || currentShelf?.loading}
+                onPress={() => {
+                  hapticImpactLight();
+                  toggle(panel.skill);
+                }}
+                style={[
+                  styles.switchTrack,
+                  { backgroundColor: detailEnabled ? ui.accent : ui.accentWash },
+                  (busy || currentShelf?.loading) && { opacity: 0.5 },
+                ]}
+              >
+                <Animated.View
+                  style={[
+                    styles.switchThumb,
+                    {
+                      backgroundColor: ui.white,
+                      transform: [{ translateX: switchAnim.interpolate({ inputRange: [0, 1], outputRange: [2, 22] }) }],
+                    },
+                  ]}
+                />
+              </Pressable>
+            </View>
+          ) : (
+            <Text style={s.meta}>{companion ? "家机技能尚未读取。" : "请先选择家机，再启用技能。"}</Text>
+          )}
           {!!currentSkills?.error && <Button label="重试读取家机技能" onPress={() => refreshOwn(value => value + 1)} />}
           {!panel.skill.mine && <Button label="举报" disabled={busy} onPress={() => {
             setReportReason("SPAM"); setReportDetails(""); openPanel({ type: "report", skill: panel.skill });
@@ -455,8 +595,41 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   },
   searchAction: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
   searchInput: { flex: 1, minWidth: 0, minHeight: 44, paddingVertical: 8, paddingRight: 8, color: ui.ink, fontSize: 14 },
-  skillCard: { paddingHorizontal: 14, paddingVertical: 12, gap: 4, shadowOpacity: 0, elevation: 0 },
+  filterBar: { gap: 8, paddingVertical: 2 },
+  filterChip: {
+    minHeight: 36,
+    paddingHorizontal: 14,
+    borderRadius: RADIUS.chip,
+    backgroundColor: ui.white,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: ui.line,
+    justifyContent: "center",
+  },
+  filterChipActive: { backgroundColor: ui.accent, borderColor: "transparent" },
+  filterChipInner: { flexDirection: "row", alignItems: "center", gap: 5 },
+  filterChipText: { fontSize: 13, fontWeight: "600", color: ui.accentInk },
+  filterChipTextActive: { color: ui.onAccent, fontWeight: "700" },
+  masonryRow: { flexDirection: "row", gap: SPACING.gridGap, alignItems: "flex-start" },
+  masonryColumn: { flex: 1, minWidth: 0, gap: SPACING.gridGap },
+  skillCard: { borderRadius: RADIUS.cardOuter, padding: 14, gap: 6, shadowOpacity: 0, elevation: 0 },
+  cardBadgeRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6 },
+  cardTag: {
+    fontSize: 11, fontWeight: "600", color: ui.muted, backgroundColor: ui.accentWash,
+    borderRadius: RADIUS.cardInner, paddingHorizontal: 8, paddingVertical: 3, overflow: "hidden",
+  },
+  enabledPill: {
+    fontSize: 11, fontWeight: "700", color: ui.onAccent, backgroundColor: ui.accent,
+    borderRadius: RADIUS.chip, paddingHorizontal: 8, paddingVertical: 3, overflow: "hidden",
+  },
   skillTitle: { color: ui.ink, fontSize: 15, fontWeight: "700", flexShrink: 1 },
-  summary: { color: ui.ink, fontSize: 14, lineHeight: 20 },
+  summary: { color: ui.ink, fontSize: 13.5, lineHeight: 19 },
+  detailSection: { gap: 6 },
+  toggleRow: {
+    flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12,
+    padding: 12, borderRadius: RADIUS.cardInner, backgroundColor: ui.accentWash,
+  },
+  toggleCopy: { flex: 1, minWidth: 0, gap: 2 },
+  switchTrack: { width: 48, height: 28, borderRadius: RADIUS.chip, justifyContent: "center" },
+  switchThumb: { width: 24, height: 24, borderRadius: RADIUS.chip },
   pressed: { opacity: 0.7 },
 });

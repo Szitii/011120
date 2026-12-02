@@ -2,9 +2,11 @@ import React from "react";
 import { Platform, StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
 import { BlurView } from "expo-blur";
 import { LinearGradient } from "expo-linear-gradient";
-import { GLASS_MATERIAL, type GlassVariant } from "../theme/skinTokens";
+import { BUILTIN_SKINS, GLASS_MATERIAL, type GlassVariant } from "../theme/skinTokens";
 import { useSkin } from "../theme/SkinProvider";
 import { RADIUS } from "../theme/layoutTokens";
+
+const RIM_WIDTH = 1;
 
 const VARIANT_SHADOW: Record<GlassVariant, { height: number; opacity: number; radius: number; elevation: number }> = {
   chrome: { height: 6, opacity: 0.11, radius: 18, elevation: 3 },
@@ -32,11 +34,12 @@ export function LiquidGlassSurface({
 }) {
   const { skin, ui } = useSkin();
   const isDark = tint ? tint === "dark" : skin.isDark;
+  const material = isDark === skin.isDark ? skin.glass : BUILTIN_SKINS[isDark ? "titanium" : "default"].glass;
   const intensity = isDark
     ? GLASS_MATERIAL.variants[variant].darkIntensity
     : GLASS_MATERIAL.variants[variant].lightIntensity;
   const shadow = VARIANT_SHADOW[variant];
-  const innerRadius = borderRadius >= RADIUS.chip ? RADIUS.chip : Math.max(0, borderRadius - 1);
+  const innerRadius = Math.max(0, borderRadius - RIM_WIDTH);
 
   return (
     /* Layer 1: Background / Outer Soft Shadow or Solid Card Surface */
@@ -66,8 +69,8 @@ export function LiquidGlassSurface({
       {glass && (
         <LinearGradient
           pointerEvents="none"
-          colors={skin.glass.rimColors}
-          locations={skin.glass.rimLocations}
+          colors={material.rimColors}
+          locations={material.rimLocations}
           start={{ x: 0.1, y: 0 }}
           end={{ x: 0.9, y: 1 }}
           style={[StyleSheet.absoluteFill, styles.rimShell, { borderRadius }]}
@@ -83,7 +86,7 @@ export function LiquidGlassSurface({
             )}
             <View
               pointerEvents="none"
-              style={[StyleSheet.absoluteFill, { backgroundColor: skin.glass.tintColor }]}
+              style={[StyleSheet.absoluteFill, { backgroundColor: material.tintColor }]}
             />
           </View>
         </LinearGradient>
@@ -103,7 +106,7 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
   },
   rimShell: {
-    padding: 1,
+    padding: RIM_WIDTH,
     overflow: "hidden",
   },
   glassCore: {
