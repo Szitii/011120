@@ -168,7 +168,7 @@ export const BUILTIN_SKINS: Record<SkinId, SkinTheme> = {
       tabInactive: "#94A3B8",
     },
     glass: {
-      activePillFill: "rgba(255,255,255,0.14)",
+      activePillFill: "rgba(212,222,238,0.20)",
       iconTint: "#E2E8F0",
       border: "rgba(255,255,255,0.22)",
       outerRing: "rgba(255,255,255,0.08)",

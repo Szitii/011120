@@ -39,3 +39,11 @@ export const CHROME = {
   floatingDockBottom: 12,
   scrollBottomClearance: 96,
 } as const;
+
+
+export const SOFT_SURFACE_SHADOW = {
+  shadowOffset: { width: 0, height: 2 },
+  shadowOpacity: 0.06,
+  shadowRadius: 8,
+  elevation: 1,
+} as const;

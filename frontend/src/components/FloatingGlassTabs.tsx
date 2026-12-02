@@ -1,12 +1,11 @@
-import { useEffect, useRef } from "react";
-import { Animated, StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text, View } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { LiquidGlassSurface } from "./LiquidGlassSurface";
+import { ElasticTabs } from "./ElasticTabs";
 import { PressableScale } from "./PressableScale";
 import { ProgressiveBlurEdge } from "./ProgressiveBlurEdge";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import { CHROME, RADIUS } from "../theme/layoutTokens";
-import { animateWithMotion, useReducedMotion } from "../theme/motionTokens";
 import { ROOT_TABS, type RootTab } from "../state/navigation";
 
 export function FloatingGlassTabs({
@@ -24,18 +23,6 @@ export function FloatingGlassTabs({
 }) {
   const { skin, ui } = useSkin();
   const styles = useThemedStyles(createStyles);
-  const reducedMotion = useReducedMotion();
-  const pulse = useRef(new Animated.Value(1)).current;
-
-  useEffect(() => {
-    if (reducedMotion) {
-      pulse.setValue(1);
-      return;
-    }
-    pulse.setValue(0.92);
-    animateWithMotion(pulse, 1, "smooth", false).start();
-  }, [current, pulse, reducedMotion]);
-
   const items: Record<RootTab, {
     label: string;
     icon: keyof typeof Ionicons.glyphMap;
@@ -63,8 +50,8 @@ export function FloatingGlassTabs({
           },
         ]}
       >
-        <LiquidGlassSurface glass variant="chrome" borderRadius={RADIUS.chip}>
-          <View style={styles.row}>
+        <LiquidGlassSurface glass variant="chrome" borderRadius={RADIUS.chip} style={styles.dock}>
+          <ElasticTabs index={ROOT_TABS.indexOf(current)} count={ROOT_TABS.length} gap={5}>
             {ROOT_TABS.map((key) => {
               const item = items[key];
               const active = current === key;
@@ -73,38 +60,28 @@ export function FloatingGlassTabs({
               return (
                 <PressableScale
                   key={key}
-                  haptic="selection"
+                  haptic={active ? "none" : "selection"}
                   accessibilityRole="tab"
                   accessibilityLabel={item.label}
                   accessibilityHint={count ? `${count} 条未读` : undefined}
                   accessibilityState={{ selected: active }}
                   onPress={() => onSelect(key)}
-                  style={[
-                    styles.tab,
-                    active && styles.activeLens,
-                    active && {
-                      backgroundColor: skin.glass.activePillFill,
-                      borderColor: skin.glass.border,
-                      shadowColor: skin.colors.accent,
-                    },
-                  ]}
+                  style={styles.tab}
                   contentStyle={styles.tabInner}
                 >
-                  <Animated.View style={[styles.tabInner, active && !reducedMotion && { transform: [{ scale: pulse }] }]}>
-                    <Ionicons name={active ? item.activeIcon : item.icon} size={18} color={color} />
-                    {count > 0 && (
-                      <Text style={[styles.badge, key === "my" ? { color: ui.white, backgroundColor: ui.danger } : { color: ui.accentInk, backgroundColor: ui.accentWash }]}>
-                        {count > 99 ? "99+" : count}
-                      </Text>
-                    )}
-                    <Text style={[styles.label, { color, fontWeight: active ? "700" : "500" }]}>
-                      {item.label}
+                  <Ionicons name={active ? item.activeIcon : item.icon} size={18} color={color} />
+                  {count > 0 && (
+                    <Text style={[styles.badge, key === "my" ? { color: ui.white, backgroundColor: ui.danger } : { color: ui.accentInk, backgroundColor: ui.accentWash }]}>
+                      {count > 99 ? "99+" : count}
                     </Text>
-                  </Animated.View>
+                  )}
+                  <Text style={[styles.label, { color, fontWeight: active ? "700" : "500" }]}>
+                    {item.label}
+                  </Text>
                 </PressableScale>
               );
             })}
-          </View>
+          </ElasticTabs>
         </LiquidGlassSurface>
       </View>
     </>
@@ -124,20 +101,14 @@ const createStyles = () => StyleSheet.create({
     fontWeight: "700",
   },
   wrapper: { position: "absolute", zIndex: 30 },
-  row: { flexDirection: "row", alignItems: "center", padding: 5, gap: 5 },
+  dock: { padding: 5 },
   tab: {
     flex: 1,
+    minWidth: 0,
     minHeight: 50,
     borderRadius: RADIUS.chip,
     alignItems: "center",
     justifyContent: "center",
-  },
-  activeLens: {
-    borderWidth: StyleSheet.hairlineWidth,
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.16,
-    shadowRadius: 8,
-    elevation: 2,
   },
   tabInner: {
     alignItems: "center",

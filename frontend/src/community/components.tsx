@@ -10,7 +10,7 @@ import { MediaLightbox } from "../components/MediaLightbox";
 import { GlassPopover, type GlassPopoverItem } from "../components/GlassPopover";
 import { PressableScale } from "../components/PressableScale";
 import { PixelAvatar } from "../components/PixelAvatar";
-import { CHROME, RADIUS } from "../theme/layoutTokens";
+import { CHROME, RADIUS, SOFT_SURFACE_SHADOW } from "../theme/layoutTokens";
 
 export const POST_VISIBILITY_LABELS = {
   PUBLIC: "所有人可见",
@@ -426,7 +426,7 @@ export function ContentCard({
   );
 
   const cardStyle = [flat ? communityStyles.flatContent : communityStyles.card, inFeed && communityStyles.feedCard,
-    imageCard && communityStyles.feedImageCard, highlighted && (flat ? communityStyles.flatHighlight : { borderColor: ui.accent })];
+    imageCard && communityStyles.feedImageCard, highlighted && communityStyles.flatHighlight];
   const cardContent = imageCard ? <>{media}<View pointerEvents="box-none" style={communityStyles.feedImageContent}>{content}</View></> : content;
   if (!onDetail) return <View style={cardStyle}>{cardContent}</View>;
 
@@ -483,21 +483,16 @@ export const createCommunityStyles = (ui: UiPalette) => StyleSheet.create({
   primaryText: { color: ui.onAccent, fontWeight: "600" },
   card: {
     backgroundColor: ui.white,
-    padding: 16,
+    padding: CHROME.screenInset,
     borderRadius: RADIUS.cardOuter,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: ui.line,
     gap: 10,
+    ...SOFT_SURFACE_SHADOW,
     shadowColor: ui.shadow,
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.06,
-    shadowRadius: 10,
-    elevation: 1,
   },
   flatContent: { gap: 8 },
   flatHighlight: { backgroundColor: ui.accentWash, borderRadius: RADIUS.cardInner },
   flatFooter: { borderTopWidth: 0, paddingTop: 0 },
-  feedCard: { borderRadius: RADIUS.cardOuter, padding: 14, gap: 8, shadowOpacity: 0, elevation: 0 },
+  feedCard: { padding: 14, gap: 8 },
   feedImageCard: { padding: 0, gap: 0, overflow: "hidden" },
   feedImageCover: { backgroundColor: ui.accentWash, borderTopLeftRadius: RADIUS.cardOuter, borderTopRightRadius: RADIUS.cardOuter, overflow: "hidden" },
   feedImageContent: { padding: 12, gap: 8 },
@@ -534,7 +529,7 @@ export const createCommunityStyles = (ui: UiPalette) => StyleSheet.create({
   },
   cardFooterLeft: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 14 },
   cardFooterRight: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 12 },
-  feedCardFooter: { columnGap: 8, paddingTop: 0 },
+  feedCardFooter: { columnGap: 8, paddingTop: 0, borderTopWidth: 0 },
   feedCardActions: { gap: 0, maxWidth: "100%" },
   feedCardAction: { minHeight: 36, minWidth: 26, alignItems: "center", justifyContent: "center", paddingHorizontal: 4 },
   actionChip: { flexDirection: "row", alignItems: "center", gap: 5, paddingVertical: 4, paddingHorizontal: 2 },

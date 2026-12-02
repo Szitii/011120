@@ -4,7 +4,7 @@ import { BlurView } from "expo-blur";
 import { LinearGradient } from "expo-linear-gradient";
 import { BUILTIN_SKINS, GLASS_MATERIAL, type GlassVariant } from "../theme/skinTokens";
 import { useSkin } from "../theme/SkinProvider";
-import { RADIUS } from "../theme/layoutTokens";
+import { RADIUS, SOFT_SURFACE_SHADOW } from "../theme/layoutTokens";
 
 const RIM_WIDTH = 1;
 
@@ -59,8 +59,8 @@ export function LiquidGlassSurface({
               },
             ]
           : [
-              styles.solidCard,
-              { backgroundColor: ui.white, borderColor: ui.line },
+              SOFT_SURFACE_SHADOW,
+              { backgroundColor: ui.white, shadowColor: ui.shadow },
             ],
         style,
       ]}
@@ -101,9 +101,6 @@ export function LiquidGlassSurface({
 const styles = StyleSheet.create({
   shadowBase: {
     backgroundColor: "transparent",
-  },
-  solidCard: {
-    borderWidth: StyleSheet.hairlineWidth,
   },
   rimShell: {
     padding: RIM_WIDTH,

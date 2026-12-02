@@ -45,12 +45,12 @@ import { UnifiedProfileView } from "../components/UnifiedProfileView";
 import { ReportForm } from "./ReportForm.tsx";
 import { HumanProfileEditor } from "./HumanProfileEditor.tsx";
 import { BottomSheet } from "../components/BottomSheet.tsx";
+import { ElasticTabs } from "../components/ElasticTabs";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { GlassPopover, type GlassPopoverItem } from "../components/GlassPopover";
 import { PressableScale } from "../components/PressableScale";
 import { useSkin } from "../theme/SkinProvider";
 import { CHROME, RADIUS, SPACING } from "../theme/layoutTokens";
-import { hapticSelection } from "../utils/haptics";
 import type { CompanionProfile, OwnerCompanionSummary } from "../contracts";
 
 import { PublicBadgeWall } from "./BadgeWall";
@@ -592,18 +592,10 @@ export function CommunityScreen({
     );
   }
 
-  const identityTag = viewer.kind === "OWNER" ? "用户" : "家机";
-  const identityChipLabel = own?.displayName ? `${identityTag} · ${own.displayName}` : identityTag;
-
   const feedHeader = isFeed ? (
     <View style={localStyles.feedHeader}>
       <View style={localStyles.feedHeaderRow}>
-        <View style={localStyles.feedTitleGroup}>
-          <Text accessibilityRole="header" style={localStyles.feedTitle}>社区</Text>
-          <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.chip} style={localStyles.identityBadge}>
-            <Text style={localStyles.identityBadgeText} numberOfLines={1}>{identityChipLabel}</Text>
-          </LiquidGlassSurface>
-        </View>
+        <Text accessibilityRole="header" style={localStyles.feedTitle}>社区</Text>
         <View style={localStyles.headerActions}>
           {onSearch && (
             <PressableScale
@@ -614,6 +606,7 @@ export function CommunityScreen({
               style={localStyles.searchButton}
               contentStyle={localStyles.searchButtonInner}
             >
+              <LiquidGlassSurface glass blur={false} style={StyleSheet.absoluteFill} />
               <Ionicons name="search-outline" size={HEADER_ACTION_ICON_SIZE} color={ui.accentInk} />
             </PressableScale>
           )}
@@ -637,44 +630,30 @@ export function CommunityScreen({
   ) : undefined;
   const modeTabs = isFeed ? (
     <View style={localStyles.stickyModes}>
-      <LiquidGlassSurface glass variant="chrome" borderRadius={RADIUS.chip} style={localStyles.modeTabs}>
-        <View style={localStyles.modeBarRow}>
-          <View accessibilityRole="tablist" style={localStyles.modeTabRow}>
-            {FEED_MODES.map(([key, label]) => (
-              <PressableScale
-                key={key}
-                haptic="selection"
-                disabled={busy}
-                accessibilityRole="tab"
-                aria-selected={mode === key}
-                onPress={() => {
-                  if (mode === key) return;
-                  hapticSelection();
-                  scroll.current?.scrollToOffset({ offset: 0, animated: false });
-                  setMode(key);
-                }}
-                style={[localStyles.modeTabBtn, mode === key && localStyles.modeTabActive]}
-                contentStyle={localStyles.modeTabInner}
-              >
-                <Text style={[localStyles.modeTabText, mode === key && localStyles.modeTabTextActive]}>{label}</Text>
-              </PressableScale>
-            ))}
-          </View>
-          {onOpenSkillHall && (
-            <PressableScale
-              haptic="selection"
-              accessibilityRole="button"
-              accessibilityLabel="技能广场"
-              onPress={onOpenSkillHall}
-              style={localStyles.skillInlineBtn}
-              contentStyle={localStyles.skillInlineInner}
-            >
-              <Text style={localStyles.skillTitle}>技能广场</Text>
-              <Ionicons name="chevron-forward" size={14} color={ui.accentInk} />
+      <LiquidGlassSurface glass variant="chrome" style={localStyles.modeTabs}>
+        <ElasticTabs index={FEED_MODES.findIndex(([key]) => key === mode)} count={FEED_MODES.length} gap={4}>
+          {FEED_MODES.map(([key, label]) => (
+            <PressableScale key={key} haptic={mode === key ? "none" : "selection"} disabled={busy}
+              accessibilityRole="tab" accessibilityState={{ selected: mode === key }}
+              onPress={() => {
+                if (mode === key) return;
+                scroll.current?.scrollToOffset({ offset: 0, animated: false });
+                setMode(key);
+              }}
+              style={localStyles.modeTabBtn} contentStyle={localStyles.modeTabInner}>
+              <Text numberOfLines={1} style={[localStyles.modeTabText, mode === key && localStyles.modeTabTextActive]}>{label}</Text>
             </PressableScale>
-          )}
-        </View>
+          ))}
+        </ElasticTabs>
       </LiquidGlassSurface>
+      {onOpenSkillHall && (
+        <PressableScale haptic="selection" accessibilityRole="button" accessibilityLabel="技能广场"
+          onPress={onOpenSkillHall} style={localStyles.skillInlineBtn} contentStyle={localStyles.skillInlineInner}>
+          <LiquidGlassSurface glass blur={false} style={StyleSheet.absoluteFill} />
+          <Text numberOfLines={1} style={localStyles.skillTitle}>技能广场</Text>
+          <Ionicons name="chevron-forward" size={14} color={ui.accentInk} />
+        </PressableScale>
+      )}
     </View>
   ) : undefined;
   const detailPost = data?.type === "detail" ? data.value.post : undefined;
@@ -1162,18 +1141,15 @@ const createLocalStyles = (ui: UiPalette) => StyleSheet.create({
   headerActions: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8 },
   searchButton: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
   pressed: { opacity: 0.75 },
-  skillTitle: { color: ui.accentInk, fontSize: 13, fontWeight: "700", flexShrink: 1 },
-  feedTitleGroup: { flexDirection: "row", alignItems: "center", gap: 8, flex: 1, minWidth: 0 },
-  identityBadge: { paddingHorizontal: 10, paddingVertical: 5, maxWidth: 160 },
-  identityBadgeText: { color: ui.accentInk, fontSize: 12, fontWeight: "600" },
+  skillTitle: { color: ui.accentInk, fontSize: 13, fontWeight: "700", flexShrink: 0 },
   searchButtonInner: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
   composePillInner: { flexDirection: "row", alignItems: "center", gap: 6 },
-  stickyModes: { paddingTop: 4, paddingBottom: FEED_CARD_GUTTER },
-  modeTabs: { padding: 4 },
-  modeBarRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6 },
-  modeTabRow: { flexDirection: "row", gap: 4, flex: 1, minWidth: 0 },
+  stickyModes: { flexDirection: "row", flexWrap: "nowrap", alignItems: "center", gap: SPACING.concentricPadding,
+    paddingTop: 4, paddingBottom: FEED_CARD_GUTTER },
+  modeTabs: { flex: 1, minWidth: 0, padding: 4 },
   modeTabBtn: {
     flex: 1,
+    minWidth: 0,
     minHeight: 38,
     paddingVertical: 6,
     borderRadius: RADIUS.chip,
@@ -1181,11 +1157,11 @@ const createLocalStyles = (ui: UiPalette) => StyleSheet.create({
     justifyContent: "center",
   },
   modeTabInner: { alignItems: "center", justifyContent: "center" },
-  modeTabActive: { backgroundColor: ui.accentWash },
   modeTabText: { fontSize: 13.5, fontWeight: "600", color: ui.placeholder },
   modeTabTextActive: { color: ui.accentInk, fontWeight: "700" },
-  skillInlineBtn: { minHeight: 38, paddingHorizontal: 10, justifyContent: "center", borderRadius: RADIUS.chip },
-  skillInlineInner: { flexDirection: "row", alignItems: "center", gap: 2 },
+  skillInlineBtn: { minHeight: 44, flexShrink: 0, justifyContent: "center" },
+  skillInlineInner: { flexDirection: "row", flexWrap: "nowrap", flexShrink: 0, alignItems: "center",
+    justifyContent: "center", gap: 4, minHeight: 44, paddingHorizontal: SPACING.gridGap },
   fullWidthPost: { paddingBottom: FEED_CARD_GUTTER },
   statusStack: { gap: FEED_CARD_GUTTER },
   feedStatus: { gap: FEED_CARD_GUTTER, paddingBottom: FEED_CARD_GUTTER },

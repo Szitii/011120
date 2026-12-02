@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AccessibilityInfo, Animated } from "react-native";
 
 /**
@@ -75,4 +75,34 @@ export function animateWithMotion(
     toValue,
     ...MOTION_SPRING[preset],
   });
+}
+
+
+export function useElasticMotion(target: number, preset: MotionPreset) {
+  const reducedMotion = useReducedMotion();
+  const position = useRef(new Animated.Value(target)).current;
+  const stretch = useRef(new Animated.Value(1)).current;
+  const previousTarget = useRef(target);
+
+  useEffect(() => {
+    if (reducedMotion) {
+      position.setValue(target);
+      stretch.setValue(1);
+      previousTarget.current = target;
+      return;
+    }
+    if (previousTarget.current === target) return;
+    previousTarget.current = target;
+    const animation = Animated.parallel([
+      animateWithMotion(position, target, preset, false),
+      Animated.sequence([
+        Animated.timing(stretch, { toValue: 1.1, duration: 90, useNativeDriver: true }),
+        animateWithMotion(stretch, 1, "snappy", false),
+      ]),
+    ]);
+    animation.start();
+    return () => animation.stop();
+  }, [target, preset, reducedMotion, position, stretch]);
+
+  return { position, stretch };
 }

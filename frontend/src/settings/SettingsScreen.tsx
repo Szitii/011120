@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState, type ComponentProps } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { Keyboard, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from "react-native";
+import { Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import Constants, { ExecutionEnvironment } from "expo-constants";
 import appConfig from "../../app.json";
@@ -9,13 +9,14 @@ import type { SelfServiceResult } from "../auth/account-session";
 import type { ChatClient } from "../chat/client";
 import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
 import { saveAccountExport } from "./account-export";
+import { ElasticSwitch } from "../components/ElasticSwitch";
 import { BottomSheet } from "../components/BottomSheet";
 import { GlassChatBubble } from "../components/GlassChatBubble";
 import { PixelAvatar } from "../components/PixelAvatar";
 import type { LegalDocKind } from "../state/navigation";
 import { useSkin, useThemedStyles, TEXT_SIZES } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
-import { CHROME, RADIUS } from "../theme/layoutTokens";
+import { CHROME, RADIUS, SOFT_SURFACE_SHADOW } from "../theme/layoutTokens";
 import { WalletBalance } from "../wallet/WalletBalance";
 import { clearAppCache, formatCacheBytes, readPlaybackCacheBytes } from "./cache-management";
 
@@ -660,7 +661,6 @@ function readNotificationPreferences(raw: string | null): NotificationPreference
 
 function NotificationSettings() {
   const styles = useThemedStyles(createStyles);
-  const { ui } = useSkin();
   const [preferences, setPreferences] = useState<NotificationPreferences>();
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [failure, setFailure] = useState<"read" | "write">();
@@ -700,10 +700,8 @@ function NotificationSettings() {
           {notificationOptions.map(({ key, label }, index) => (
             <View key={key} style={[styles.row, index < notificationOptions.length - 1 && styles.rowDivider]}>
               <Text style={styles.rowLabel}>{label}</Text>
-              <Switch accessibilityLabel={label} value={preferences[key]} disabled={saving}
-                onValueChange={value => updatePreference(key, value)}
-                trackColor={{ false: ui.line, true: ui.accent }} thumbColor={ui.onAccent}
-                ios_backgroundColor={ui.line} />
+              <ElasticSwitch accessibilityLabel={label} value={preferences[key]} disabled={saving}
+                onValueChange={value => updatePreference(key, value)} />
             </View>
           ))}
         </View>
@@ -759,12 +757,12 @@ function PrivacySheet({ privacy, onClose }: { privacy: ReturnType<typeof useComm
           <View style={styles.card}>
             <View style={[styles.row, styles.rowDivider]}>
               <Text style={styles.rowLabel}>在我的页显示收藏</Text>
-              <Switch accessibilityLabel="在我的页显示收藏" value={value.showBookmarks} disabled={saving}
+              <ElasticSwitch accessibilityLabel="在我的页显示收藏" value={value.showBookmarks} disabled={saving}
                 onValueChange={showBookmarks => void update({ showBookmarks })} />
             </View>
             <View style={styles.row}>
               <Text style={styles.rowLabel}>在我的页显示赞过</Text>
-              <Switch accessibilityLabel="在我的页显示赞过" value={value.showLikes} disabled={saving}
+              <ElasticSwitch accessibilityLabel="在我的页显示赞过" value={value.showLikes} disabled={saving}
                 onValueChange={showLikes => void update({ showLikes })} />
             </View>
           </View>
@@ -821,9 +819,9 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   pageTitle: { fontSize: 24, fontWeight: "800", color: ui.ink, paddingLeft: 4 },
   accountCard: {
     backgroundColor: ui.white,
-    borderRadius: 22,
-    borderWidth: 1,
-    borderColor: ui.line,
+    borderRadius: RADIUS.cardOuter,
+    ...SOFT_SURFACE_SHADOW,
+    shadowColor: ui.shadow,
     padding: 16,
   },
   accountTop: { flexDirection: "row", alignItems: "center", gap: 12 },
@@ -835,14 +833,14 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   sectionTitle: { fontSize: 12.5, fontWeight: "700", color: ui.muted, paddingLeft: 4 },
   card: {
     backgroundColor: ui.white,
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: ui.line,
+    borderRadius: RADIUS.cardOuter,
+    ...SOFT_SURFACE_SHADOW,
+    shadowColor: ui.shadow,
     overflow: "hidden",
   },
   row: {
     minHeight: 52,
-    paddingHorizontal: 16,
+    paddingHorizontal: CHROME.screenInset,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
@@ -856,9 +854,9 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   rowValue: { fontSize: 13, color: ui.muted, flexShrink: 1, textAlign: "right" },
   appearanceCard: {
     backgroundColor: ui.white,
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: ui.line,
+    borderRadius: RADIUS.cardOuter,
+    ...SOFT_SURFACE_SHADOW,
+    shadowColor: ui.shadow,
     padding: 14,
     gap: 10,
   },

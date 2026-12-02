@@ -1,16 +1,16 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Animated, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import type { CompanionSkills, SharedSkill, SharedSkillMine, SharedSkillReportInput, SharedSkillSubmission } from "../../../contracts/chat";
 import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
+import { ElasticSwitch } from "../components/ElasticSwitch";
 import { BottomSheet } from "../components/BottomSheet";
 import { PressableScale } from "../components/PressableScale";
 import type { OwnerCompanionSummary } from "../contracts";
 import { CHROME, RADIUS, SPACING } from "../theme/layoutTokens";
-import { animateWithMotion, useReducedMotion } from "../theme/motionTokens";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
-import { hapticImpactLight, hapticSelection } from "../utils/haptics";
+import { hapticSelection } from "../utils/haptics";
 import { ActorLine, CommunityButton as Button, useCommunityStyles } from "./components";
 import { ReportFields } from "./ReportForm";
 import { CommunityRequestScope } from "./request-scope";
@@ -53,7 +53,6 @@ export function SkillHallScreen({
   const s = useCommunityStyles();
   const styles = useThemedStyles(createStyles);
   const { ui } = useSkin();
-  const reducedMotion = useReducedMotion();
   const [view, setView] = useState<"shelf" | "mine">("shelf");
   const [category, setCategory] = useState<SkillCategory>("all");
   const [enabledOnly, setEnabledOnly] = useState(false);
@@ -239,7 +238,7 @@ export function SkillHallScreen({
       if (!alive.current) return;
       setOwn({ companionId, skills: result });
       const activeSkill = result.shared.find(item => item.id === skill.id);
-      const updated = activeSkill ?? { ...skill, enabled: false, usedBy: Math.max(0, skill.usedBy - 1) };
+      const updated = activeSkill ?? { ...skill, enabled: false };
       setShelf(previous => previous?.key === shelfKey
         ? { ...previous, items: previous.items.map(item => item.id === updated.id ? updated : item) }
         : previous);
@@ -281,10 +280,6 @@ export function SkillHallScreen({
   );
   const enabledCount = currentSkills?.skills?.shared?.length ?? 0;
   const detailEnabled = panel?.type === "detail" && sharedIds.has(panel.skill.id);
-  const switchAnim = useRef(new Animated.Value(detailEnabled ? 1 : 0)).current;
-  useEffect(() => {
-    animateWithMotion(switchAnim, detailEnabled ? 1 : 0, "snappy", reducedMotion).start();
-  }, [detailEnabled, switchAnim, reducedMotion]);
 
   const filteredShelfItems = useMemo(() => {
     const items = currentShelf?.items ?? [];
@@ -499,31 +494,9 @@ export function SkillHallScreen({
                   当前已启用 {enabledCount}/{MAX_ENABLED_SKILLS_PER_COMPANION} 个（每台家机最多 {MAX_ENABLED_SKILLS_PER_COMPANION} 个）
                 </Text>
               </View>
-              <Pressable
-                accessibilityRole="switch"
-                accessibilityLabel={detailEnabled ? `关闭 ${panel.skill.title}` : `启用 ${panel.skill.title}`}
-                accessibilityState={{ checked: detailEnabled, disabled: busy || currentShelf?.loading }}
-                disabled={busy || currentShelf?.loading}
-                onPress={() => {
-                  hapticImpactLight();
-                  toggle(panel.skill);
-                }}
-                style={[
-                  styles.switchTrack,
-                  { backgroundColor: detailEnabled ? ui.accent : ui.accentWash },
-                  (busy || currentShelf?.loading) && { opacity: 0.5 },
-                ]}
-              >
-                <Animated.View
-                  style={[
-                    styles.switchThumb,
-                    {
-                      backgroundColor: ui.white,
-                      transform: [{ translateX: switchAnim.interpolate({ inputRange: [0, 1], outputRange: [2, 22] }) }],
-                    },
-                  ]}
-                />
-              </Pressable>
+              <ElasticSwitch key={JSON.stringify([companionId, panel.skill.id])} value={detailEnabled}
+                accessibilityLabel={`为 ${companion.displayName} 启用 ${panel.skill.title}`}
+                disabled={busy || currentShelf?.loading} onValueChange={() => toggle(panel.skill)} />
             </View>
           ) : (
             <Text style={s.meta}>{companion ? "家机技能尚未读取。" : "请先选择家机，再启用技能。"}</Text>
@@ -629,7 +602,5 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     padding: 12, borderRadius: RADIUS.cardInner, backgroundColor: ui.accentWash,
   },
   toggleCopy: { flex: 1, minWidth: 0, gap: 2 },
-  switchTrack: { width: 48, height: 28, borderRadius: RADIUS.chip, justifyContent: "center" },
-  switchThumb: { width: 24, height: 24, borderRadius: RADIUS.chip },
   pressed: { opacity: 0.7 },
 });

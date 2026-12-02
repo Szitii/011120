@@ -85,7 +85,7 @@ import {
   type CommunityTarget,
 } from "./src/state/navigation";
 import { SkinProvider, useSkin } from "./src/theme/SkinProvider";
-import { CHROME, RADIUS } from "./src/theme/layoutTokens";
+import { CHROME, RADIUS, SOFT_SURFACE_SHADOW } from "./src/theme/layoutTokens";
 import { LiquidGlassSurface } from "./src/components/LiquidGlassSurface";
 import { BottomSheet } from "./src/components/BottomSheet";
 import { AvatarReadContext, PixelAvatar } from "./src/components/PixelAvatar";
@@ -1936,9 +1936,9 @@ function MyScreen({
                 key={item.companionId}
                 style={{
                   width: 148,
-                  borderRadius: 20,
-                  borderWidth: 1,
-                  borderColor: skin.colors.border,
+                  borderRadius: RADIUS.cardOuter,
+                  ...SOFT_SURFACE_SHADOW,
+                  shadowColor: ui.shadow,
                   backgroundColor: defaultSkin ? ui.white : skin.colors.surface,
                   padding: 12,
                   gap: 8,
@@ -2261,9 +2261,11 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   headerRight: { flexDirection: "row", alignItems: "center", gap: 14 },
   privateHomeSectionTitle: { marginTop: 28, fontSize: 18, fontWeight: "700", color: ui.ink },
   privateHomeRecordList: { marginTop: 12, gap: 9 },
-  privateHomeRecordRow: { minHeight: 70, paddingHorizontal: 16, paddingVertical: 14, backgroundColor: ui.white, borderWidth: StyleSheet.hairlineWidth, borderColor: ui.line, borderRadius: 20, flexDirection: "row", alignItems: "center", gap: 12, shadowColor: ui.shadow, shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.06, shadowRadius: 10, elevation: 1 },
+  privateHomeRecordRow: { minHeight: 70, paddingHorizontal: CHROME.screenInset, paddingVertical: 14, backgroundColor: ui.white,
+    borderRadius: RADIUS.cardOuter, flexDirection: "row", alignItems: "center", gap: CHROME.gridGap,
+    ...SOFT_SURFACE_SHADOW, shadowColor: ui.shadow },
   myRowPressed: { opacity: 0.8 },
-  myThumbnail: { width: 56, height: 56, overflow: "hidden", borderRadius: RADIUS.bubbleTail, backgroundColor: ui.accentWash },
+  myThumbnail: { width: 56, height: 56, overflow: "hidden", borderRadius: RADIUS.micro, backgroundColor: ui.accentWash },
   myThumbnailCount: { position: "absolute", right: 4, bottom: 4, overflow: "hidden", backgroundColor: ui.accent,
     color: ui.onAccent, borderRadius: RADIUS.pill, paddingHorizontal: 5, paddingVertical: 1, fontSize: 10, fontWeight: "700" },
   myContents: { marginTop: CHROME.sectionGap },
