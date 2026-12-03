@@ -21,6 +21,7 @@ import { EDITORIAL_TYPOGRAPHY } from "../theme/typographyTokens";
 import { hapticImpactLight } from "../utils/haptics";
 
 const ITEM_STEP = 160;
+const STAGE_HEIGHT = 356;
 const BOOK_SHELL_W = 176;
 const COVER_RADIUS = 14;
 const EDGE_WIDTH = 7;
@@ -84,9 +85,9 @@ function bookPalettes(skin: SkinTheme, ui: UiPalette) {
           border: skin.glass.border,
           ink: ui.ink,
           year: ui.muted,
-          pageEdge: "#353A46",
-          pageEdgeAlt: "#2B2F3A",
-          pageLine: "rgba(255,255,255,0.08)",
+          pageEdge: "#3A3F4B",
+          pageEdgeAlt: "#2E323D",
+          pageLine: "rgba(255,255,255,0.13)",
           spineShade: ["rgba(0,0,0,0.34)", "rgba(255,255,255,0.06)", "rgba(0,0,0,0.22)"] as const,
           foil: ["transparent", "rgba(255,255,255,0.12)", "transparent"] as const,
         },
@@ -95,9 +96,9 @@ function bookPalettes(skin: SkinTheme, ui: UiPalette) {
           border: "rgba(255,255,255,0.16)",
           ink: "#E7DCE4",
           year: "rgba(231,220,228,0.62)",
-          pageEdge: "#362C34",
-          pageEdgeAlt: "#2B2229",
-          pageLine: "rgba(255,255,255,0.08)",
+          pageEdge: "#3F343D",
+          pageEdgeAlt: "#312730",
+          pageLine: "rgba(255,255,255,0.13)",
           spineShade: ["rgba(0,0,0,0.32)", "rgba(255,255,255,0.05)", "rgba(0,0,0,0.18)"] as const,
           foil: ["transparent", "rgba(245,228,240,0.14)", "transparent"] as const,
         },
@@ -106,9 +107,9 @@ function bookPalettes(skin: SkinTheme, ui: UiPalette) {
           border: "rgba(255,255,255,0.16)",
           ink: "#DCE5F2",
           year: "rgba(220,229,242,0.62)",
-          pageEdge: "#2D3644",
-          pageEdgeAlt: "#232B37",
-          pageLine: "rgba(255,255,255,0.08)",
+          pageEdge: "#354050",
+          pageEdgeAlt: "#293240",
+          pageLine: "rgba(255,255,255,0.13)",
           spineShade: ["rgba(0,0,0,0.32)", "rgba(255,255,255,0.05)", "rgba(0,0,0,0.18)"] as const,
           foil: ["transparent", "rgba(218,232,250,0.14)", "transparent"] as const,
         },
@@ -294,18 +295,18 @@ function ShelfVolumeSlot({
     ],
   }), [centerX, scrollX]);
 
-  // 0 -> 0.24 轻抬放大；0.24 -> 0.74 舒缓翻开封面；0.74 -> 1.00 (~185ms) 停顿定格内页后再跳页
+  // 0 -> 0.22 轻抬放大；0.22 -> 0.72 沿左侧书脊丝滑翻开封面；0.72 -> 1.00 (~200ms) 停顿定格内页后再跳页
   const liftScale = openProgress
-    ? openProgress.interpolate({ inputRange: [0, 0.24, 0.74, 1], outputRange: [1, 1.08, 1.1, 1.1] })
+    ? openProgress.interpolate({ inputRange: [0, 0.22, 0.72, 1], outputRange: [1, 1.07, 1.08, 1.08] })
     : 1;
   const liftY = openProgress
-    ? openProgress.interpolate({ inputRange: [0, 0.24, 0.74, 1], outputRange: [0, -10, -12, -12] })
+    ? openProgress.interpolate({ inputRange: [0, 0.22, 0.72, 1], outputRange: [0, -10, -10, -10] })
     : 0;
   const coverFlip = openProgress
-    ? openProgress.interpolate({ inputRange: [0, 0.22, 0.74, 1], outputRange: ["0deg", "0deg", "-128deg", "-128deg"] })
+    ? openProgress.interpolate({ inputRange: [0, 0.22, 0.72, 1], outputRange: ["0deg", "0deg", "-118deg", "-118deg"] })
     : "0deg";
   const coverFade = openProgress
-    ? openProgress.interpolate({ inputRange: [0, 0.54, 0.74, 1], outputRange: [1, 1, 0.12, 0.04] })
+    ? openProgress.interpolate({ inputRange: [0, 0.50, 0.70, 1], outputRange: [1, 1, 0, 0] })
     : 1;
 
   return (
@@ -351,7 +352,7 @@ function ShelfVolumeSlot({
               />
             </View>
 
-            {/* 完整内页层：封面沿书脊翻开后露出真实横线纸页 */}
+            {/* 完整内页层：封面沿书脊翻开后露出温润纸页 */}
             <View
               pointerEvents="none"
               style={[
@@ -366,11 +367,11 @@ function ShelfVolumeSlot({
             >
               <View style={[styles.innerPageSpine, { backgroundColor: palette.pageLine }]} />
               <View style={styles.innerPageLines}>
-                <View style={[styles.innerPageLine, { backgroundColor: palette.pageLine, width: "62%" }]} />
+                <View style={[styles.innerPageHeader, { backgroundColor: palette.pageLine }]} />
+                <View style={[styles.innerPageLine, { backgroundColor: palette.pageLine, width: "68%" }]} />
                 <View style={[styles.innerPageLine, { backgroundColor: palette.pageLine }]} />
-                <View style={[styles.innerPageLine, { backgroundColor: palette.pageLine }]} />
-                <View style={[styles.innerPageLine, { backgroundColor: palette.pageLine, width: "78%" }]} />
-                <View style={[styles.innerPageLine, { backgroundColor: palette.pageLine, width: "54%" }]} />
+                <View style={[styles.innerPageLine, { backgroundColor: palette.pageLine, width: "86%" }]} />
+                <View style={[styles.innerPageLine, { backgroundColor: palette.pageLine, width: "58%" }]} />
               </View>
             </View>
 
@@ -474,7 +475,11 @@ export function DiaryShelf({ id, name, companions, meta, metaById, reducedMotion
   const scrollX = useRef(new Animated.Value(activeIndex * ITEM_STEP)).current;
   const openProgress = useRef(new Animated.Value(0)).current;
   const openingRef = useRef(false);
-  const resetTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => {
+    openingRef.current = false;
+    openProgress.stopAnimation();
+    openProgress.setValue(0);
+  }, [id, openProgress]);
   const triggerOpen = useCallback(() => {
     if (openingRef.current) return;
     hapticImpactLight();
@@ -483,7 +488,6 @@ export function DiaryShelf({ id, name, companions, meta, metaById, reducedMotion
       return;
     }
     openingRef.current = true;
-    if (resetTimerRef.current) clearTimeout(resetTimerRef.current);
     openProgress.stopAnimation();
     openProgress.setValue(0);
     Animated.timing(openProgress, {
@@ -494,10 +498,6 @@ export function DiaryShelf({ id, name, companions, meta, metaById, reducedMotion
     }).start(({ finished }) => {
       if (finished) {
         onOpen();
-        resetTimerRef.current = setTimeout(() => {
-          openingRef.current = false;
-          openProgress.setValue(0);
-        }, 160);
       } else {
         openingRef.current = false;
         openProgress.setValue(0);
@@ -533,7 +533,6 @@ export function DiaryShelf({ id, name, companions, meta, metaById, reducedMotion
 
   useEffect(() => () => {
     if (webSettleTimerRef.current) clearTimeout(webSettleTimerRef.current);
-    if (resetTimerRef.current) clearTimeout(resetTimerRef.current);
   }, []);
 
   const commitSettledIndex = useCallback((idx: number) => {
@@ -729,13 +728,15 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   },
   booksStage: {
     width: "100%",
-    height: 310,
+    height: STAGE_HEIGHT,
     alignItems: "center",
     justifyContent: "center",
+    overflow: "visible",
   },
   carouselScroll: {
     width: "100%",
-    height: 310,
+    height: STAGE_HEIGHT,
+    overflow: "visible",
     ...(Platform.OS === "web"
       ? ({
           touchAction: "pan-x",
@@ -748,11 +749,12 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   },
   carouselContent: {
     alignItems: "center",
-    height: 310,
+    height: STAGE_HEIGHT,
+    overflow: "visible",
   },
   slotCell: {
     width: ITEM_STEP,
-    height: 310,
+    height: STAGE_HEIGHT,
     alignItems: "center",
     justifyContent: "center",
     overflow: "visible",
@@ -760,9 +762,11 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   volumeShell: {
     width: BOOK_SHELL_W,
     height: 268,
+    overflow: "visible",
   },
   volumeInner: {
     flex: 1,
+    overflow: "visible",
   },
   frontShadow: {
     shadowColor: ui.shadow,
@@ -829,8 +833,15 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     flex: 1,
     paddingLeft: 24,
     paddingRight: 20,
-    paddingTop: 54,
-    gap: 20,
+    paddingTop: 52,
+    gap: 18,
+  },
+  innerPageHeader: {
+    width: "42%",
+    height: 5,
+    borderRadius: 3,
+    opacity: 0.75,
+    marginBottom: 4,
   },
   innerPageLine: {
     height: 1.5,
@@ -840,6 +851,7 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     flex: 1,
     borderWidth: 1,
     overflow: "hidden",
+    backfaceVisibility: "hidden",
     borderTopLeftRadius: 4,
     borderBottomLeftRadius: 4,
   },

@@ -177,42 +177,64 @@ export function PrivateHomeScreen({
   }
 
   const reducedMotion = useReducedMotion();
+  const screenRef = useRef<ComponentRef<typeof View> | null>(null);
   const [diaryFrame, setDiaryFrame] = useState<RoomBookFrame>();
   const liftingDiary = useRef(false);
+  const resetFallbackRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const roomActive = useRef(isActive);
   roomActive.current = isActive;
 
   function stopDiaryLift() {
+    if (resetFallbackRef.current) {
+      clearTimeout(resetFallbackRef.current);
+      resetFallbackRef.current = undefined;
+    }
     liftingDiary.current = false;
     setDiaryFrame(undefined);
   }
 
   useEffect(() => {
     if (isActive && !switcherOpen) return;
-    liftingDiary.current = false;
-    setDiaryFrame(undefined);
+    stopDiaryLift();
   }, [isActive, switcherOpen]);
 
-  return (
-    <ScrollView style={styles.scroll} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}
-      onLayout={event => { viewport.current.height = event.nativeEvent.layout.height; updateRecapVisibility(); }}
-      onScroll={event => { viewport.current.offset = event.nativeEvent.contentOffset.y; updateRecapVisibility(); }}
-      scrollEventThrottle={32}>
-      <Text accessibilityRole="header" style={styles.title}>小家</Text>
+  useEffect(() => () => {
+    if (resetFallbackRef.current) clearTimeout(resetFallbackRef.current);
+  }, []);
 
-      <PearlInteractiveRoom
-        key={roomAttempt}
-        companionName={companionName}
-        isActive={isActive}
-        externalAction={externalAction}
-        companionSpeech={companionSpeech}
-        diaryLifted={!!diaryFrame && !reducedMotion}
-        onOpenDiary={onOpenDiary ? frame => {
-          if (!roomActive.current || liftingDiary.current || frame.width <= 0 || frame.height <= 0) return;
-          liftingDiary.current = true;
-          hapticImpactLight();
-          setDiaryFrame(frame);
-        } : undefined}
+  return (
+    <View ref={screenRef} collapsable={false} style={styles.root}>
+      <ScrollView style={styles.scroll} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}
+        onLayout={event => { viewport.current.height = event.nativeEvent.layout.height; updateRecapVisibility(); }}
+        onScroll={event => { viewport.current.offset = event.nativeEvent.contentOffset.y; updateRecapVisibility(); }}
+        scrollEventThrottle={32}>
+        <Text accessibilityRole="header" style={styles.title}>小家</Text>
+
+        <PearlInteractiveRoom
+          key={roomAttempt}
+          companionName={companionName}
+          isActive={isActive}
+          externalAction={externalAction}
+          companionSpeech={companionSpeech}
+          diaryLifted={!!diaryFrame}
+          onOpenDiary={onOpenDiary ? frame => {
+            if (!roomActive.current || liftingDiary.current || frame.width <= 0 || frame.height <= 0) return;
+            liftingDiary.current = true;
+            hapticImpactLight();
+            const commit = (ox: number, oy: number) => {
+              if (!roomActive.current || !liftingDiary.current) return;
+              setDiaryFrame({
+                ...frame,
+                x: frame.x - (Number.isFinite(ox) ? ox : 0),
+                y: frame.y - (Number.isFinite(oy) ? oy : 0),
+              });
+            };
+            if (screenRef.current?.measureInWindow) {
+              screenRef.current.measureInWindow((ox, oy) => commit(ox, oy));
+            } else {
+              commit(0, 0);
+            }
+          } : undefined}
         onOpenChat={onOpenChat}
         onAction={submitAction}
         onCapture={scope ? scene => void capture(scene) : undefined}
@@ -275,18 +297,21 @@ export function PrivateHomeScreen({
           })}
         </View>
       </BottomSheet>
+      </ScrollView>
       {diaryFrame && isActive && !switcherOpen && <RoomDiaryTransition
         frame={diaryFrame} reducedMotion={reducedMotion}
         onCancel={stopDiaryLift} onFinish={() => {
           if (!roomActive.current || !liftingDiary.current) return;
-          stopDiaryLift();
           onOpenDiary?.();
+          if (resetFallbackRef.current) clearTimeout(resetFallbackRef.current);
+          resetFallbackRef.current = setTimeout(stopDiaryLift, 450);
         }} />}
-    </ScrollView>
+    </View>
   );
 }
 
 const createStyles = (ui: UiPalette) => StyleSheet.create({
+  root: { flex: 1, position: "relative" },
   scroll: { flex: 1 },
   content: { width: "100%", maxWidth: HOME_MAX_WIDTH, alignSelf: "center", paddingHorizontal: CHROME.screenInset,
     paddingTop: 8, paddingBottom: CHROME.scrollBottomClearance + 20, gap: 12 },

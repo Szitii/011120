@@ -243,9 +243,12 @@ export function PearlInteractiveRoom({ companionName, isActive = true, externalA
         disabled={diaryLifted}
         onPress={() => {
           const slot = box(size, DIARY.left, DIARY.top, DIARY.width, DIARY.height);
-          scene.current?.measureInWindow((x, y) => onOpenDiary({
-            x: x + slot.left, y: y + slot.top, width: slot.width, height: slot.height,
-          }));
+          scene.current?.measureInWindow((x, y) => {
+            if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+            onOpenDiary({
+              x: x + slot.left, y: y + slot.top, width: slot.width, height: slot.height,
+            });
+          });
         }} />}
     </>}
 

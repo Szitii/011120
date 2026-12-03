@@ -501,18 +501,17 @@ ${entry.body}`;
   }, [bookOpen, cursor, loading, loadingOlder, read, readError, seeking]);
 
   function openBook() {
+    readerOpacity.stopAnimation();
+    readerOpacity.setValue(1);
+    transition.stopAnimation();
     if (reducedMotion) {
-      readerOpacity.setValue(0);
+      transition.setValue(1);
       setBookOpen(true);
-      Animated.timing(readerOpacity, { toValue: 1, duration: REDUCED_MOTION_FADE_MS, useNativeDriver: true }).start();
       return;
     }
-    transition.stopAnimation();
-    transition.setValue(1);
-    Animated.timing(transition, { toValue: 1.05, duration: 130, useNativeDriver: true }).start(({ finished }) => {
-      if (!finished) return;
-      transition.setValue(0.95);
-      setBookOpen(true);
+    transition.setValue(0.97);
+    setBookOpen(true);
+    requestAnimationFrame(() => {
       animateWithMotion(transition, 1, "gentle", false).start();
     });
   }
