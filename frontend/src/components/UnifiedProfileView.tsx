@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { Animated, StyleSheet, Text, View } from "react-native";
 import type { CommunityProfile } from "../../../contracts/community";
 import { PressableScale } from "./PressableScale";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
+import { useReducedMotion } from "../theme/motionTokens";
 import { setStringAsync } from "expo-clipboard";
 import { LiquidGlassSurface } from "./LiquidGlassSurface";
 import { ProfileIdentityMotion } from "./ProfileIdentityMotion";
@@ -11,7 +12,7 @@ import { PixelAvatar } from "./PixelAvatar";
 
 type Stats = Pick<CommunityProfile, "postsCount" | "followersCount" | "followingCount">;
 
-export function UnifiedProfileView({ name, role, avatar, bio, subtitle, handle, interactive, afterBio, stats, onFollowList, children }: {
+export function UnifiedProfileView({ name, role, avatar, bio, subtitle, handle, interactive, afterBio, stats, onFollowList, scrollY, children }: {
   name: string;
   role: "owner" | "companion";
   avatar?: string | null;
@@ -22,14 +23,25 @@ export function UnifiedProfileView({ name, role, avatar, bio, subtitle, handle, 
   afterBio?: ReactNode;
   stats?: Stats;
   onFollowList?: (direction: "followers" | "following") => void;
+  scrollY?: Animated.Value;
   children?: ReactNode;
 }) {
   const { ui } = useSkin();
   const s = useThemedStyles(createStyles);
+  const reducedMotion = useReducedMotion();
   const [copyNotice, setCopyNotice] = useState("");
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
   const avatarNode = <PixelAvatar name={name} role={role} uri={avatar} size={78} />;
+  const avatarScrollStyle = scrollY && !reducedMotion
+    ? {
+        opacity: scrollY.interpolate({ inputRange: [0, 72], outputRange: [1, 0], extrapolate: "clamp" }),
+        transform: [
+          { translateY: scrollY.interpolate({ inputRange: [0, 72], outputRange: [0, -10], extrapolate: "clamp" }) },
+          { scale: scrollY.interpolate({ inputRange: [-40, 0, 72], outputRange: [1.08, 1, 0.72], extrapolate: "clamp" }) },
+        ],
+      }
+    : undefined;
   const shortHandle = handle && (handle.length > 16 ? `${handle.slice(0, 10)}…${handle.slice(-4)}` : handle);
   async function copyHandle() {
     if (!handle) return;
@@ -45,10 +57,12 @@ export function UnifiedProfileView({ name, role, avatar, bio, subtitle, handle, 
 
   return (
     <View style={s.profile}>
-      {interactive ? <ProfileIdentityMotion name={name} identity={role === "owner" ? "用户身份" : "AI 家机"}>{avatarNode}</ProfileIdentityMotion> : <View style={s.avatarHaloWrap}>
-        <View pointerEvents="none" style={[s.avatarHalo, { backgroundColor: ui.accentWash }]} />
-        {avatarNode}
-      </View>}
+      <Animated.View style={avatarScrollStyle}>
+        {interactive ? <ProfileIdentityMotion name={name} identity={role === "owner" ? "用户身份" : "AI 家机"}>{avatarNode}</ProfileIdentityMotion> : <View style={s.avatarHaloWrap}>
+          <View pointerEvents="none" style={[s.avatarHalo, { backgroundColor: ui.accentWash }]} />
+          {avatarNode}
+        </View>}
+      </Animated.View>
       {!interactive && <Text accessibilityRole="header" style={s.name}>{name}</Text>}
       {shortHandle && <PressableScale haptic="selection" accessibilityRole="button" accessibilityLabel={`复制完整 ID @${handle}`}
         onPress={() => void copyHandle()} style={s.handle} contentStyle={s.handleContent}>

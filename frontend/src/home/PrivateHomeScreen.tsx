@@ -308,15 +308,17 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   records: { gap: SPACING.concentricPadding },
   sectionTitle: { color: ui.ink, fontSize: 16, fontWeight: "700" },
   cards: { flexDirection: "row", gap: SPACING.concentricPadding },
-  card: { flex: 1, minWidth: 0 },
+  card: { flex: 1, minWidth: 0, borderRadius: RADIUS.cardOuter, overflow: "hidden", backgroundColor: "transparent" },
   cardContent: {
     minHeight: 70, padding: SPACING.concentricPadding, borderRadius: RADIUS.cardOuter,
     ...SOFT_SURFACE_SHADOW, shadowColor: ui.shadow, backgroundColor: ui.white,
     alignItems: "center", justifyContent: "center", gap: SPACING.concentricPadding,
+    overflow: "hidden",
   },
   lifeContent: {
     minHeight: 48, paddingHorizontal: CHROME.screenInset, borderRadius: RADIUS.cardOuter,
     backgroundColor: ui.white, flexDirection: "row", alignItems: "center", gap: SPACING.concentricPadding,
+    overflow: "hidden",
   },
   lifeLabel: { flex: 1, fontSize: 13, fontWeight: "600", color: ui.ink },
   label: { fontSize: 13, fontWeight: "600", color: ui.ink, textAlign: "center" },

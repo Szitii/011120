@@ -188,10 +188,11 @@ export function AuthPostImage({
       source={{ ...current.source, cacheKey }}
       recyclingKey={requestKey}
       cachePolicy={attempt > 0 ? "none" : "memory"}
+      transition={220}
       accessibilityLabel={media.alt ?? "动态图片"}
       contentFit={contentFit}
       draggable={draggable}
-      style={style}
+      style={[{ backgroundColor: ui.accentWash }, style]}
       onError={() => setResolved(previous => previous === current ? { key: requestKey } : previous)}
     />
   );

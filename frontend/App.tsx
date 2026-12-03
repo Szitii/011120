@@ -91,6 +91,7 @@ import { CHROME, RADIUS, SOFT_SURFACE_SHADOW } from "./src/theme/layoutTokens";
 import { AmbientBackdrop } from "./src/components/AmbientBackdrop";
 import { LiquidSegmentedControl } from "./src/components/LiquidSegmentedControl";
 import { LiquidGlassSurface } from "./src/components/LiquidGlassSurface";
+import { ProgressiveBlurEdge } from "./src/components/ProgressiveBlurEdge";
 import { BottomSheet } from "./src/components/BottomSheet";
 import { AvatarReadContext, PixelAvatar } from "./src/components/PixelAvatar";
 import { ProfileCompanionRail } from "./src/components/ProfileCompanionRail";
@@ -944,7 +945,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady 
       <StatusBar style={skin.isDark ? "light" : "dark"} />
       <ConnectionBanner active={appActive} />
 
-      {!isMoment && route.type !== "chat" && route.type !== "chat-settings" && route.type !== "compose-post" && route.type !== "bring-companion" && route.type !== "bring-connection" && route.type !== "diary" && route.type !== "album" && route.type !== "important-days" && (
+      {!isMoment && route.type !== "chat" && route.type !== "chat-settings" && route.type !== "compose-post" && route.type !== "bring-companion" && route.type !== "bring-connection" && route.type !== "diary" && route.type !== "album" && route.type !== "important-days" && route.type !== "skill-hall" && (
         <AppHeader
           routeIsRoot={route.type === "root"}
           rootTab={nav.rootTab}
@@ -1111,7 +1112,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady 
             <SkillHallScreen key={JSON.stringify([viewerKey, skillHallRoute.companionId, skillHallRoute.skillId])}
               client={skillHallClient} visible={route === skillHallRoute} companions={availableCompanions}
               initialCompanionId={skillHallRoute.companionId} initialSkillId={skillHallRoute.skillId}
-              communityRevision={communityRevision} onOpenAuthor={id => openCommunity({ type: "profile", id })} />
+              communityRevision={communityRevision} onBack={goBack} onOpenAuthor={id => openCommunity({ type: "profile", id })} />
           </CommunityTransition>
         </View>
       )}
@@ -1950,6 +1951,8 @@ function MyScreen({
   const ink = defaultSkin ? ui.ink : skin.colors.ink;
   const muted = defaultSkin ? ui.muted : skin.colors.inkSub;
 
+  const scrollY = useRef(new Animated.Value(0)).current;
+
   function refreshMy() {
     if (communityLoading) return;
     setRefreshing(true);
@@ -1958,23 +1961,29 @@ function MyScreen({
   }
 
   return (
-    <ScrollView
-      style={styles.rootContent}
-      contentContainerStyle={[styles.mySocialPage, { paddingBottom: CHROME.scrollBottomClearance + CHROME.sectionGap * 2 }]}
-      refreshControl={
-        <RefreshControl
-          refreshing={refreshing}
-          tintColor={ui.accentInk}
-          colors={[ui.accentInk]}
-          onRefresh={refreshMy}
-        />
-      }
-    >
-      <UnifiedProfileView name={displayName} role={isSampleCompanion ? "companion" : "owner"}
-        avatar={avatar === undefined ? ownProfile?.avatar : avatar} bio={bio}
-        interactive handle={ownProfile?.handle ?? (isSampleCompanion && selfProfile.kind === "success" ? selfProfile.value.handle : undefined)}
-        subtitle={isSampleCompanion ? "AI 家机" : undefined}
-        stats={ownProfile} onFollowList={onFollowList}>
+    <View style={styles.rootContent}>
+      <Animated.ScrollView
+        style={styles.rootContent}
+        contentContainerStyle={[styles.mySocialPage, { paddingBottom: CHROME.scrollBottomClearance + CHROME.sectionGap * 2 }]}
+        scrollEventThrottle={16}
+        onScroll={Animated.event(
+          [{ nativeEvent: { contentOffset: { y: scrollY } } }],
+          { useNativeDriver: Platform.OS !== "web" },
+        )}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            tintColor={ui.accentInk}
+            colors={[ui.accentInk]}
+            onRefresh={refreshMy}
+          />
+        }
+      >
+        <UnifiedProfileView name={displayName} role={isSampleCompanion ? "companion" : "owner"}
+          avatar={avatar === undefined ? ownProfile?.avatar : avatar} bio={bio}
+          interactive handle={ownProfile?.handle ?? (isSampleCompanion && selfProfile.kind === "success" ? selfProfile.value.handle : undefined)}
+          subtitle={isSampleCompanion ? "AI 家机" : undefined}
+          stats={ownProfile} onFollowList={onFollowList} scrollY={scrollY}>
         {onEditHumanProfile && (
           <Pressable
             accessibilityRole="button"
@@ -2024,7 +2033,9 @@ function MyScreen({
             )}
         </View>
       )}
-    </ScrollView>
+      </Animated.ScrollView>
+      <ProgressiveBlurEdge edge="top" height={24} style={{ position: "absolute", top: 0, left: 0, right: 0 }} />
+    </View>
   );
 }
 

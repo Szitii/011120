@@ -9,6 +9,7 @@ import { NeumorphicWell, WellTextInput } from "../components/NeumorphicWell";
 import { ElasticSwitch } from "../components/ElasticSwitch";
 import { BottomSheet } from "../components/BottomSheet";
 import { PressableScale } from "../components/PressableScale";
+import { SubPageHeader } from "../components/SubPageHeader";
 import type { OwnerCompanionSummary } from "../contracts";
 import { CHROME, RADIUS, SPACING } from "../theme/layoutTokens";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
@@ -43,7 +44,7 @@ const MAX_ENABLED_SKILLS_PER_COMPANION = 5;
 const CONTROL_ICON_SIZE = 17;
 
 export function SkillHallScreen({
-  client, companions, initialCompanionId, initialSkillId, visible, communityRevision, onOpenAuthor,
+  client, companions, initialCompanionId, initialSkillId, visible, communityRevision, onBack, onOpenAuthor,
 }: {
   client: SkillHallClient;
   companions: OwnerCompanionSummary[];
@@ -51,6 +52,7 @@ export function SkillHallScreen({
   initialSkillId?: string;
   visible: boolean;
   communityRevision: number;
+  onBack?: () => void;
   onOpenAuthor: (actorId: string) => void;
 }) {
   const s = useCommunityStyles();
@@ -309,10 +311,11 @@ export function SkillHallScreen({
 
   return <>
     <ScrollView style={s.page} contentContainerStyle={[s.content, styles.content]} keyboardShouldPersistTaps="handled">
-      <View style={styles.titleRow}>
-        <Text accessibilityRole="header" style={styles.title}>技能广场</Text>
-        <Button label="投稿" primary onPress={openSubmission} />
-      </View>
+      <SubPageHeader
+        title="技能广场"
+        onBack={onBack}
+        right={<Button label="投稿" primary onPress={openSubmission} />}
+      />
       <View style={styles.controls}>
         <LiquidSegmentedControl items={SKILL_VIEWS} selected={view} style={styles.tabs}
           onSelect={key => {

@@ -1,5 +1,5 @@
-import React, { useCallback, useRef } from "react";
-import { Animated, Pressable, type PressableProps, type StyleProp, type ViewStyle } from "react-native";
+import React, { useCallback, useMemo, useRef } from "react";
+import { Animated, Pressable, StyleSheet, type PressableProps, type StyleProp, type ViewStyle } from "react-native";
 import { animateWithMotion, useReducedMotion } from "../theme/motionTokens";
 import { hapticImpactLight, hapticSelection, hapticSoft } from "../utils/haptics";
 
@@ -36,6 +36,10 @@ export function PressableScale({
   const scale = useRef(new Animated.Value(1)).current;
   const gleam = useRef(new Animated.Value(0)).current;
   const pressedScale = variant === "card" ? 0.985 : 0.97;
+  const resolvedRadius = useMemo(() => {
+    const flat = StyleSheet.flatten([style, contentStyle]);
+    return typeof flat?.borderRadius === "number" ? flat.borderRadius : undefined;
+  }, [contentStyle, style]);
 
   const handlePressIn = useCallback<NonNullable<PressableProps["onPressIn"]>>((event) => {
     if (!disabled && !reducedMotion) {
@@ -69,13 +73,21 @@ export function PressableScale({
       onPress={handlePress}
       style={[styles.base, style]}
     >
-      <Animated.View style={[styles.base, contentStyle, !reducedMotion && { transform: [{ scale }] }]}>
+      <Animated.View
+        style={[
+          styles.base,
+          contentStyle,
+          resolvedRadius !== undefined && { borderRadius: resolvedRadius, overflow: "hidden" as const },
+          !reducedMotion && { transform: [{ scale }] },
+        ]}
+      >
         {children}
         {!reducedMotion && (
           <Animated.View
             pointerEvents="none"
             style={[
               styles.pressGleam,
+              resolvedRadius !== undefined && { borderRadius: resolvedRadius },
               { opacity: gleam.interpolate({ inputRange: [0, 1], outputRange: [0, 0.14] }) },
             ]}
           />

@@ -62,7 +62,7 @@ export function ProfileCompanionRail({ items, currentId, visible, onAdd, onProfi
   return <>
     <Animated.ScrollView horizontal showsHorizontalScrollIndicator={false}
       onLayout={event => setWidth(event.nativeEvent.layout.width)}
-      contentContainerStyle={[styles.row, { paddingHorizontal: Math.max(0, (width - CARD) / 2) }]} scrollEventThrottle={16}
+      contentContainerStyle={[styles.row, { paddingHorizontal: CHROME.screenInset }]} scrollEventThrottle={16}
       onScroll={Animated.event([{ nativeEvent: { contentOffset: { x: scroll } } }], {
         useNativeDriver: Platform.OS !== "web",
         listener: (event: { nativeEvent: { contentOffset: { x: number } } }) => {

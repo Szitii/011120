@@ -162,7 +162,7 @@ export function MessagesScreen({ api, viewer, chatClient, ownerId, draftStore, u
       <View style={styles.topBar}>
         <Text accessibilityRole="header" style={styles.title}>消息</Text>
         {chatClient && (
-          <LiquidSegmentedControl selected={section} onSelect={setSection} tabStyle={styles.segmentBtn} gap={2} items={[
+          <LiquidSegmentedControl selected={section} onSelect={setSection} style={styles.segmentControl} tabStyle={styles.segmentBtn} gap={2} items={[
             { key: "chats", label: "会话", accessibilityLabel: unreadLabel("会话", conversationUnread),
               adornment: conversationUnread > 0 && <View pointerEvents="none" style={[styles.segmentUnreadDot, styles.primaryUnreadDot]} /> },
             { key: "notices", label: "通知", accessibilityLabel: unreadLabel("通知", noticesUnread),
@@ -186,14 +186,14 @@ export function MessagesScreen({ api, viewer, chatClient, ownerId, draftStore, u
         </View>
       )}
 
-      {section === "chats" && chatClient && (
-        <View style={styles.listViewport}>
+      {chatClient && (
+        <View style={[styles.listViewport, section !== "chats" && styles.hiddenPane]}>
           <ConversationList
             client={chatClient}
             ownerId={ownerId}
             draftStore={draftStore}
             companions={companions}
-            active={active}
+            active={active && section === "chats"}
             onChat={onChat}
             onOpenSupport={onOpenSupport}
             supportUnread={supportUnread}
@@ -204,17 +204,15 @@ export function MessagesScreen({ api, viewer, chatClient, ownerId, draftStore, u
           <ProgressiveBlurEdge edge="top" height={18} style={styles.topBlurEdge} />
         </View>
       )}
-      {section === "notices" && source === "community" && (
-        <View style={styles.listViewport}>
-          {api.community
-            ? <CommunityNotices client={api.community} viewer={viewer} visible={active} totalUnread={communityUnread} onOpen={onCommunityTarget} onRead={onRead} />
-            : <Text style={styles.emptyText}>当前版本暂不支持社区通知。</Text>}
-          <ProgressiveBlurEdge edge="top" height={18} style={styles.topBlurEdge} />
-        </View>
-      )}
-      {section === "notices" && source === "owner" && viewer.kind === "OWNER" && (
-        <View style={styles.listViewport}>
-          <OwnerNotices api={api} visible={active} totalUnread={ownerInboxUnread} onOpen={onLife} onRead={onRead} companions={companions} />
+      <View style={[styles.listViewport, !(section === "notices" && source === "community") && styles.hiddenPane]}>
+        {api.community
+          ? <CommunityNotices client={api.community} viewer={viewer} visible={active && section === "notices" && source === "community"} totalUnread={communityUnread} onOpen={onCommunityTarget} onRead={onRead} />
+          : <Text style={styles.emptyText}>当前版本暂不支持社区通知。</Text>}
+        <ProgressiveBlurEdge edge="top" height={18} style={styles.topBlurEdge} />
+      </View>
+      {viewer.kind === "OWNER" && (
+        <View style={[styles.listViewport, !(section === "notices" && source === "owner") && styles.hiddenPane]}>
+          <OwnerNotices api={api} visible={active && section === "notices" && source === "owner"} totalUnread={ownerInboxUnread} onOpen={onLife} onRead={onRead} companions={companions} />
           <ProgressiveBlurEdge edge="top" height={18} style={styles.topBlurEdge} />
         </View>
       )}
@@ -1020,6 +1018,7 @@ function NoticeList<T extends { id: string; readAt?: string | null }, Cursor>({ 
 const createStyles = (ui: UiPalette) => StyleSheet.create({
   page: { flex: 1 },
   listViewport: { flex: 1, position: "relative" },
+  hiddenPane: { display: "none" },
   topBlurEdge: { position: "absolute", top: 0, left: 0, right: 0 },
   topBar: {
     flexDirection: "row",
@@ -1030,6 +1029,7 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     paddingBottom: 12,
   },
   title: { fontSize: 24, fontWeight: "800", color: ui.ink },
+  segmentControl: { width: 136, flexShrink: 0 },
   segmentBtn: { minWidth: 64, paddingHorizontal: 12 },
   segmentUnreadDot: {
     position: "absolute", top: 2, right: 2, width: 8, height: 8,

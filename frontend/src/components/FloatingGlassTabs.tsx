@@ -39,8 +39,12 @@ export function FloatingGlassTabs({
   return (
     <>
       {showEdgeFade && (
-        <ProgressiveBlurEdge edge="bottom" height={CHROME.scrollBottomClearance + (current === "my" ? CHROME.sectionGap * 2 : 0)}
-          opaqueBottom={current === "my" ? CHROME.floatingDockBottom + 62 : 0} style={styles.blurEdge} />
+        <ProgressiveBlurEdge
+          edge="bottom"
+          height={CHROME.scrollBottomClearance + CHROME.sectionGap * 2}
+          opaqueBottom={CHROME.floatingDockBottom + 56}
+          style={styles.blurEdge}
+        />
       )}
       <View
         pointerEvents="box-none"
