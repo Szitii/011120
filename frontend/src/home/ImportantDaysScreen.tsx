@@ -144,8 +144,8 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
             style={styles.addBtn}
             contentStyle={styles.addBtnInner}
           >
-            <Ionicons name="add" size={16} color={ui.onAccent} />
-            <Text style={[styles.addBtnText, { color: ui.onAccent }]}>新增</Text>
+            <Ionicons name="add" size={16} color={ui.primaryInk} />
+            <Text style={[styles.addBtnText, { color: ui.primaryInk }]}>新增</Text>
           </PressableScale>
         ) : undefined}
       />
@@ -218,7 +218,7 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
                       style={[
                         styles.daysBadge,
                         row.status.upcoming
-                          ? { color: ui.onAccent, backgroundColor: ui.accent }
+                          ? { color: ui.primaryInk, backgroundColor: ui.primaryFill, borderWidth: StyleSheet.hairlineWidth, borderColor: ui.primaryBorder }
                           : { color: ui.accentInk, backgroundColor: ui.accentWash },
                       ]}
                     >
@@ -357,7 +357,7 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
 const createStyles = (ui: UiPalette) => StyleSheet.create({
   scrollContent: { paddingBottom: 48, gap: SPACING.gridGap },
   body: { paddingHorizontal: CHROME.screenInset, gap: SPACING.gridGap },
-  addBtn: { borderRadius: RADIUS.chip, backgroundColor: ui.accent },
+  addBtn: { borderRadius: RADIUS.chip, backgroundColor: ui.primaryFill, borderWidth: 1, borderColor: ui.primaryBorder, overflow: "hidden" },
   addBtnInner: { flexDirection: "row", alignItems: "center", gap: 4, minHeight: 36, paddingHorizontal: 14 },
   addBtnText: { fontSize: 13, fontWeight: "700" },
   heroCard: {
@@ -400,14 +400,14 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   sheetCard: { gap: 12, paddingBottom: 8 },
   formTabs: { flexDirection: "row", gap: 8 },
   formTab: { flex: 1, borderRadius: RADIUS.chip, backgroundColor: ui.accentWash },
-  formTabActive: { backgroundColor: ui.accent },
+  formTabActive: { backgroundColor: ui.primaryFill, borderWidth: 1, borderColor: ui.primaryBorder },
   formTabInner: { minHeight: 38, alignItems: "center", justifyContent: "center", paddingHorizontal: 10 },
   formTabText: { fontSize: 13, fontWeight: "600", color: ui.accentInk },
-  formTabTextActive: { color: ui.onAccent, fontWeight: "700" },
+  formTabTextActive: { color: ui.primaryInk, fontWeight: "700" },
   presetRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   presetChip: { borderRadius: RADIUS.chip, backgroundColor: ui.accentWash },
-  presetChipActive: { backgroundColor: ui.accent },
+  presetChipActive: { backgroundColor: ui.primaryFill, borderWidth: 1, borderColor: ui.primaryBorder },
   presetChipInner: { minHeight: 32, paddingHorizontal: 12, alignItems: "center", justifyContent: "center" },
   presetText: { fontSize: 12.5, fontWeight: "600", color: ui.accentInk },
-  presetTextActive: { color: ui.onAccent, fontWeight: "700" },
+  presetTextActive: { color: ui.primaryInk, fontWeight: "700" },
 });

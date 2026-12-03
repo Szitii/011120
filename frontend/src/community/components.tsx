@@ -50,6 +50,7 @@ export function CommunityButton({
   primary?: boolean;
 }) {
   const communityStyles = useCommunityStyles();
+  const { skin } = useSkin();
   return (
     <Pressable
       accessibilityRole="button"
@@ -66,10 +67,16 @@ export function CommunityButton({
         pressed && !disabled && { transform: [{ scale: 0.96 }] },
       ]}
     >
-      {glass && (
+      {(glass || (primary && skin.isDark)) && (
         <LiquidGlassSurface
           glass
-          style={[StyleSheet.absoluteFill, selected && communityStyles.selectedFilter]}
+          tint={skin.isDark ? "dark" : "light"}
+          variant="capsule"
+          borderRadius={RADIUS.pill}
+          style={[
+            StyleSheet.absoluteFill,
+            glass && selected && communityStyles.selectedFilter,
+          ]}
         />
       )}
       <Text
@@ -475,13 +482,13 @@ export const createCommunityStyles = (ui: UiPalette) => StyleSheet.create({
     justifyContent: "center",
     alignItems: "center",
   },
-  glassFilter: { backgroundColor: "transparent", borderWidth: 0 },
+  glassFilter: { backgroundColor: "transparent", borderWidth: 0, overflow: "hidden" },
   selected: { backgroundColor: ui.accentWash, borderColor: "transparent" },
-  selectedFilter: { backgroundColor: ui.accent },
-  primaryBtn: { backgroundColor: ui.accent, borderColor: "transparent" },
+  selectedFilter: { backgroundColor: ui.primaryFill, borderColor: ui.primaryBorder, borderWidth: 1 },
+  primaryBtn: { backgroundColor: ui.primaryFill, borderColor: ui.primaryBorder, borderWidth: 1, overflow: "hidden" },
   buttonText: { color: ui.accentInk, fontSize: 13, fontWeight: "600" },
   selectedText: { fontWeight: "700" },
-  primaryText: { color: ui.onAccent, fontWeight: "600" },
+  primaryText: { color: ui.primaryInk, fontWeight: "600" },
   card: {
     backgroundColor: ui.white,
     padding: CHROME.screenInset,

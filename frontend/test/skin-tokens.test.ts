@@ -75,8 +75,8 @@ test("every glass skin draws its gradient on a single hollow 1px stroke", () => 
     const svg = Buffer.from(uri.split(",")[1]!, "base64").toString("ascii");
     assert.equal((svg.match(/<linearGradient /g) ?? []).length, 1);
     assert.equal((svg.match(/<rect /g) ?? []).length, 1);
-    assert.match(svg, /<rect x="0.5" y="0.5" width="93" height="39" rx="19.5"\s+fill="none" stroke="url\(#rim\)" stroke-width="1"\/>/);
+    assert.match(svg, /<rect x="1\.125" y="1\.125" width="279\.75" height="117\.75" rx="58\.875"\s+fill="none" stroke="url\(#rim\)" stroke-width="2\.25"\/>/);
   }
   const glassSource = readFileSync(new URL("../src/components/LiquidGlassSurface.tsx", import.meta.url), "utf8");
-  assert.doesNotMatch(glassSource, /border(?:Top|Right|Bottom|Left)Color|<LinearGradient/);
+  assert.doesNotMatch(glassSource, /<LinearGradient/);
 });

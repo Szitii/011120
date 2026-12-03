@@ -83,9 +83,9 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     borderWidth: 1,
     overflow: "hidden",
     shadowColor: ui.shadow,
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.13,
-    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.08,
+    shadowRadius: 8,
     elevation: 2,
   },
   topGleam: {

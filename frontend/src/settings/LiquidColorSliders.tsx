@@ -93,8 +93,32 @@ export function LiquidColorSliders() {
   const spectrumColors = useMemo(
     () =>
       [0, 60, 120, 180, 240, 300, 360].map(h =>
-        hslToHex(h, clampMorandiSaturation(h) + 8, skin.isDark ? 56 : 74),
+        hslToHex(h, clampMorandiSaturation(h) + 10, skin.isDark ? 56 : 72),
       ) as [string, string, ...string[]],
+    [skin.isDark],
+  );
+
+  const toneTrackColors = useMemo(() => {
+    const s = clampMorandiSaturation(skinHue);
+    return [
+      hslToHex(skinHue, Math.round(s * 0.75), 91),
+      hslToHex(skinHue, Math.round(s * 0.9), 76),
+      hslToHex(skinHue, Math.round(s * 0.8), 48),
+      hslToHex(skinHue, Math.round(s * 0.7), 24),
+      hslToHex(skinHue, Math.round(s * 0.55), 11),
+    ] as const;
+  }, [skinHue]);
+
+  const thumbContrastStyle = useMemo(
+    () => ({
+      borderWidth: 1.25,
+      borderColor: skin.isDark ? "rgba(226,236,250,0.48)" : "rgba(130,148,172,0.52)",
+      shadowColor: "#1E293B",
+      shadowOffset: { width: 0, height: 3 },
+      shadowOpacity: skin.isDark ? 0.45 : 0.24,
+      shadowRadius: 6,
+      elevation: 4,
+    }),
     [skin.isDark],
   );
 
@@ -125,9 +149,7 @@ export function LiquidColorSliders() {
           const ratio = Math.max(0, Math.min(1, (e.nativeEvent.locationX - THUMB_SIZE / 2) / usableWidth));
           hueRatioRef.current = ratio;
           hueAnim.setValue(ratio);
-          const nextHue = Math.round(ratio * 360);
-          liveHue.current = nextHue;
-          setDynamicSkin(nextHue, liveTone.current, false);
+          liveHue.current = Math.round(ratio * 360);
         },
         onPanResponderMove: (_e, g) => {
           const baseX = hueRatioRef.current * usableWidth;
@@ -140,7 +162,6 @@ export function LiquidColorSliders() {
             lastHueTick.current = tick;
             hapticSelection();
           }
-          setDynamicSkin(nextHue, liveTone.current, false);
         },
         onPanResponderRelease: (_e, g) => {
           draggingHue.current = false;
@@ -173,7 +194,6 @@ export function LiquidColorSliders() {
           toneAnim.setValue(ratio);
           liveTone.current = ratio;
           lastIsDark.current = ratio >= 0.5;
-          setDynamicSkin(liveHue.current, ratio, false);
         },
         onPanResponderMove: (_e, g) => {
           const baseX = toneRatioRef.current * usableWidth;
@@ -193,13 +213,13 @@ export function LiquidColorSliders() {
               hapticSelection();
             }
           }
-          setDynamicSkin(liveHue.current, ratio, false);
         },
         onPanResponderRelease: (_e, g) => {
           draggingTone.current = false;
           setThumbLift(toneLift, false);
           const baseX = toneRatioRef.current * usableWidth;
-          const ratio = Math.max(0, Math.min(1, (baseX + g.dx) / usableWidth));
+          let ratio = Math.max(0, Math.min(1, (baseX + g.dx) / usableWidth));
+          if (Math.abs(ratio - 0.5) < 0.015) ratio = 0.5;
           liveTone.current = ratio;
           setDynamicSkin(liveHue.current, ratio, true);
         },
@@ -229,12 +249,12 @@ export function LiquidColorSliders() {
           contentStyle={[
             styles.systemPill,
             {
-              borderColor: !isDynamicSkin && skinPreference === "system" ? ui.accent : ui.line,
-              backgroundColor: !isDynamicSkin && skinPreference === "system" ? ui.accentWash : "transparent",
+              borderColor: !isDynamicSkin && skinPreference === "system" ? ui.primaryBorder : ui.line,
+              backgroundColor: !isDynamicSkin && skinPreference === "system" ? ui.primaryFill : "transparent",
             },
           ]}
         >
-          <Text style={[styles.systemPillText, { color: !isDynamicSkin && skinPreference === "system" ? ui.accentInk : ui.muted }]}>
+          <Text style={[styles.systemPillText, { color: !isDynamicSkin && skinPreference === "system" ? ui.primaryInk : ui.muted }]}>
             跟随系统
           </Text>
         </PressableScale>
@@ -260,11 +280,22 @@ export function LiquidColorSliders() {
               style={styles.orbItem}
               contentStyle={styles.orbItemInner}
             >
-              <View style={[styles.orbCircleWrap, active && { borderColor: ui.accent, borderWidth: 1.5 }]}>
+              <View
+                style={[
+                  styles.orbCircleWrap,
+                  active && {
+                    borderColor: skin.isDark ? "rgba(226,236,250,0.82)" : ui.accentInk,
+                    borderWidth: 1.75,
+                  },
+                ]}
+              >
                 <LiquidGlassSurface glass tint={preset.isDark ? "dark" : "light"} variant="capsule" borderRadius={20} style={StyleSheet.absoluteFill} />
-                <View style={[styles.orbCore, { backgroundColor: preset.background[1] }]}>
-                  <View style={[styles.orbAccentDot, { backgroundColor: preset.colors.accent }]} />
-                </View>
+                <LinearGradient
+                  colors={[preset.background[0], preset.background[2]]}
+                  start={{ x: 0.2, y: 0.1 }}
+                  end={{ x: 0.85, y: 0.95 }}
+                  style={styles.orbCore}
+                />
               </View>
               <Text style={[styles.orbLabel, { color: active ? ui.ink : ui.muted, fontWeight: active ? "700" : "500" }]} numberOfLines={1}>
                 {PRESET_LABELS[id]}
@@ -295,6 +326,7 @@ export function LiquidColorSliders() {
             pointerEvents="none"
             style={[
               styles.thumbWrap,
+              thumbContrastStyle,
               {
                 transform: [
                   { translateX: hueAnim.interpolate({ inputRange: [0, 1], outputRange: [0, usableWidth] }) },
@@ -325,10 +357,10 @@ export function LiquidColorSliders() {
         <View style={styles.trackWrap} {...toneResponder.panHandlers}>
           <NeumorphicWell borderRadius={RADIUS.pill} style={styles.trackWell}>
             <LinearGradient
-              colors={["#FAF7F2", "#EAE2D8", "#6C7584", "#242B37", "#0A0B10"]}
+              colors={toneTrackColors}
               start={{ x: 0, y: 0.5 }}
               end={{ x: 1, y: 0.5 }}
-              style={[StyleSheet.absoluteFill, { borderRadius: RADIUS.pill, opacity: 0.9 }]}
+              style={[StyleSheet.absoluteFill, { borderRadius: RADIUS.pill, opacity: 0.92 }]}
             />
             <View style={styles.midpointTick} />
           </NeumorphicWell>
@@ -336,6 +368,7 @@ export function LiquidColorSliders() {
             pointerEvents="none"
             style={[
               styles.thumbWrap,
+              thumbContrastStyle,
               {
                 transform: [
                   { translateX: toneAnim.interpolate({ inputRange: [0, 1], outputRange: [0, usableWidth] }) },
@@ -381,13 +414,8 @@ const styles = StyleSheet.create({
     width: 30,
     height: 30,
     borderRadius: 15,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  orbAccentDot: {
-    width: 12,
-    height: 12,
-    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.62)",
   },
   orbLabel: { fontSize: 11.5 },
   sliderSection: { gap: 8, paddingTop: 2 },

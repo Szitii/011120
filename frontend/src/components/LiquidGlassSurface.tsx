@@ -1,38 +1,52 @@
-import { useMemo, useState, type ReactNode } from "react";
-import { PixelRatio, Platform, StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
+import { useMemo, type ReactNode } from "react";
+import { Platform, StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
 import { BlurView } from "expo-blur";
-import { Image } from "expo-image";
 import { GlassTopLeftSheen } from "./GlassSheen";
 import { BUILTIN_SKINS, GLASS_MATERIAL, type GlassRimStop, type GlassVariant } from "../theme/skinTokens";
 import { useSkin } from "../theme/SkinProvider";
-import { glassRimSource } from "../theme/glassRim";
 import { RADIUS, SOFT_SURFACE_SHADOW } from "../theme/layoutTokens";
 
+/**
+ * 原生 Retina 级四向高光玻璃边：
+ * 替代 1x 栅格化 SVG 描边，消除 iOS 高清屏放大发虚与双影问题。
+ */
 export function GlassRim({ stops, borderRadius = RADIUS.chip }: {
   stops: readonly GlassRimStop[];
   borderRadius?: number;
 }) {
-  const [size, setSize] = useState({ width: 0, height: 0 });
-  const source = useMemo(() => size.width > 1 && size.height > 1
-    ? { uri: glassRimSource(size.width, size.height, borderRadius, stops) }
-    : undefined, [size, borderRadius, stops]);
+  const { skin } = useSkin();
+  const isDark = skin.isDark;
+  const topLeftColor = stops[0]?.[1]
+    ? (isDark ? "rgba(255,255,255,0.28)" : "rgba(255,255,255,0.92)")
+    : (isDark ? "rgba(255,255,255,0.26)" : "rgba(255,255,255,0.88)");
+  const bottomRightColor = isDark
+    ? "rgba(210,224,244,0.16)"
+    : "rgba(96,110,130,0.18)";
 
   return (
-    <View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderRadius, overflow: "hidden", backgroundColor: "transparent" }]} onLayout={({ nativeEvent: { layout } }) => {
-      const width = PixelRatio.roundToNearestPixel(layout.width);
-      const height = PixelRatio.roundToNearestPixel(layout.height);
-      setSize(current => current.width === width && current.height === height ? current : { width, height });
-    }}>
-      {source && <Image source={source} cachePolicy="memory" contentFit="fill" style={[StyleSheet.absoluteFill, { borderRadius }]} />}
-    </View>
+    <View
+      pointerEvents="none"
+      style={[
+        StyleSheet.absoluteFill,
+        {
+          borderRadius,
+          borderWidth: Platform.OS === "web" ? 1 : StyleSheet.hairlineWidth * 1.5,
+          borderTopColor: topLeftColor,
+          borderLeftColor: topLeftColor,
+          borderRightColor: bottomRightColor,
+          borderBottomColor: bottomRightColor,
+          backgroundColor: "transparent",
+        },
+      ]}
+    />
   );
 }
 
 const VARIANT_SHADOW: Record<GlassVariant, string> = {
-  chrome: "0px 4px 15px -4px",
-  capsule: "0px 3px 10px -2px",
-  sheet: "0px -4px 20px -5px",
-  popover: "0px 8px 20px -4px",
+  chrome: "0px 2px 6px -2px",
+  capsule: "0px 1px 4px -1px",
+  sheet: "0px -2px 10px -3px",
+  popover: "0px 4px 10px -3px",
 };
 
 const WEB_ISOLATE_STYLE = Platform.OS === "web" ? ({ isolation: "isolate" } as unknown as ViewStyle) : undefined;
@@ -68,6 +82,9 @@ export function LiquidGlassSurface({
     return typeof flat?.borderRadius === "number" ? flat.borderRadius : borderRadius;
   }, [borderRadius, style]);
 
+  const borderTopLeft = isDark ? "rgba(255,255,255,0.28)" : "rgba(255,255,255,0.92)";
+  const borderBottomRight = isDark ? "rgba(210,224,244,0.16)" : "rgba(96,110,130,0.20)";
+
   return (
     <View pointerEvents={children ? "auto" : "none"} style={[
       { borderRadius: resolvedRadius },
@@ -77,7 +94,7 @@ export function LiquidGlassSurface({
       style,
       glass ? { backgroundColor: "transparent", borderRadius: resolvedRadius } : undefined,
     ]}>
-      {glass && <>
+      {glass && (
         <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.glassCore, WEB_ISOLATE_STYLE, { borderRadius: resolvedRadius }]}>
           {blur && Platform.OS !== "android" && (
             <BlurView
@@ -91,9 +108,16 @@ export function LiquidGlassSurface({
             backgroundColor: panel ? GLASS_MATERIAL.floatingPanelTint[finish] : material.tintColor,
           }]} />
           <GlassTopLeftSheen isDark={isDark} borderRadius={resolvedRadius} />
+          <View style={[StyleSheet.absoluteFill, {
+            borderRadius: resolvedRadius,
+            borderWidth: Platform.OS === "web" ? 1 : StyleSheet.hairlineWidth * 1.5,
+            borderTopColor: borderTopLeft,
+            borderLeftColor: borderTopLeft,
+            borderRightColor: borderBottomRight,
+            borderBottomColor: borderBottomRight,
+          }]} />
         </View>
-        <GlassRim stops={material.rimStops} borderRadius={resolvedRadius} />
-      </>}
+      )}
       {children ? <View style={styles.contentLayer}>{children}</View> : null}
     </View>
   );

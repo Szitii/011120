@@ -641,7 +641,10 @@ export function CommunityScreen({
               style={localStyles.composePill}
               contentStyle={localStyles.composePillInner}
             >
-              <Ionicons name="create-outline" size={HEADER_ACTION_ICON_SIZE} color={ui.white} />
+              {skin.isDark && (
+                <LiquidGlassSurface glass tint="dark" variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
+              )}
+              <Ionicons name="create-outline" size={HEADER_ACTION_ICON_SIZE} color={ui.primaryInk} />
               <Text style={localStyles.composePillText}>发动态</Text>
             </PressableScale>
           )}
@@ -1195,10 +1198,13 @@ const createLocalStyles = (ui: UiPalette) => StyleSheet.create({
     paddingVertical: 8,
     paddingHorizontal: CHROME.screenInset,
     borderRadius: RADIUS.pill,
-    backgroundColor: ui.accentInk,
+    backgroundColor: ui.primaryFill,
+    borderWidth: 1,
+    borderColor: ui.primaryBorder,
+    overflow: "hidden",
   },
   composePillText: {
-    color: ui.white,
+    color: ui.primaryInk,
     fontSize: 13,
     fontWeight: "600",
   },

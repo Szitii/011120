@@ -1087,7 +1087,7 @@ export function ChatScreen({
         <ExpoImage source={{ uri: theme.orbs[1] }} cachePolicy="memory" contentFit="contain" style={styles.orbMidRight} />
         <ExpoImage source={{ uri: theme.orbs[2] }} cachePolicy="memory" contentFit="contain" style={styles.orbBottomLeft} />
       </View>
-      <ProgressiveBlurEdge edge="top" height={84} opaqueTop={46} baseColor={theme.background[0]} style={styles.topBlurEdge} />
+      <ProgressiveBlurEdge edge="top" height={68} opaqueTop={0} baseColor={theme.background[0]} style={styles.topBlurEdge} />
 
       <View style={styles.header}>
         <Pressable
@@ -1309,7 +1309,18 @@ export function ChatScreen({
             </>;
             const canReport = Boolean(chat && client.reportChat && item.status === "SENT");
             const selected = reportSelection?.includes(item.id) === true;
-            const echoedAction = !item.images?.length && !item.audio ? normalizeBracketedOwnerAction(item.body) : undefined;
+            const echoed = !item.images?.length && !item.audio ? normalizeBracketedOwnerAction(item.body) : undefined;
+            const echoedAction = echoed?.label;
+            const adjacentForAction = [visibleMessages[index + 1], visibleMessages[index - 1]];
+            const isDuplicateEchoedAction = Boolean(
+              echoed
+              && adjacentForAction.some(
+                adj =>
+                  adj?.action === echoed.action
+                  && Math.abs(Date.parse(item.sentAt) - Date.parse(adj.sentAt)) <= 2 * 60_000,
+              ),
+            );
+            if (isDuplicateEchoedAction) return labels ? <View nativeID={messageAnchorId(item.id)}>{labels}</View> : null;
             if (item.action || echoedAction) return <View nativeID={messageAnchorId(item.id)}>{labels}
               <View style={selected ? styles.highlightedMessage : undefined}>
                 <Pressable disabled={!canReport || selectingReport} onLongPress={() => setReportMenuId(item.id)}
@@ -1535,7 +1546,7 @@ export function ChatScreen({
                                 isMine={isMine}
                                 isDark={skin.isDark}
                               />
-                              <VoiceWaveLine active={voiceStatus === "playing"} isMine={isMine} />
+                              <VoiceWaveLine active={voiceStatus === "playing"} isMine={isMine} seed={item.id} />
                               <Text style={[styles.voiceDuration, isMine && { color: theme.mineText }]}>
                                 {voiceStatus === "playing" && playback?.duration && playback.currentTime !== undefined
                                   ? Math.max(1, Math.ceil(playback.duration - playback.currentTime))
@@ -2013,16 +2024,22 @@ function formatFloatingDate(iso: string): string {
   return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日`;
 }
 
-const BRACKETED_OWNER_ACTIONS: Record<string, string> = {
-  "（向主人挥了挥手）": "TA 向你挥了挥手",
-  "（摸了摸主人的头）": "TA 摸了摸你的头",
-  "（抱了抱主人）": "TA 抱了抱你",
-  "（和主人贴了贴）": "TA 和你贴了贴",
+const BRACKETED_OWNER_ACTIONS: Record<string, { action: string; label: string }> = {
+  "向主人挥了挥手": { action: "WAVE", label: "TA 向你挥了挥手" },
+  "摸了摸主人的头": { action: "PAT_HEAD", label: "TA 摸了摸你的头" },
+  "抱了抱主人": { action: "HUG", label: "TA 抱了抱你" },
+  "和主人抱了抱": { action: "HUG", label: "TA 抱了抱你" },
+  "和主人贴了贴": { action: "CUDDLE", label: "TA 和你贴了贴" },
+  "贴了贴主人": { action: "CUDDLE", label: "TA 和你贴了贴" },
 };
 
-function normalizeBracketedOwnerAction(body?: string | null): string | undefined {
+const BRACKETED_ACTION_RE = /^[（(]\s*(向主人挥了挥手|摸了摸主人的头|抱了抱主人|和主人抱了抱|和主人贴了贴|贴了贴主人)\s*[）)]$/;
+
+function normalizeBracketedOwnerAction(body?: string | null): { action: string; label: string } | undefined {
   const trimmed = body?.trim();
-  return trimmed ? BRACKETED_OWNER_ACTIONS[trimmed] : undefined;
+  if (!trimmed) return undefined;
+  const match = BRACKETED_ACTION_RE.exec(trimmed);
+  return match ? BRACKETED_OWNER_ACTIONS[match[1]!] : undefined;
 }
 
 function sameMessageGroup(a?: ChatMessage, b?: ChatMessage): boolean {

@@ -194,7 +194,7 @@ export const BUILTIN_SKINS: Record<SkinId, SkinTheme> = {
       border: "rgba(255,255,255,0.22)",
       outerRing: "rgba(255,255,255,0.08)",
       rimStops: [
-        [0, "#EAF1FC", 0.48], [0.34, "#AFC2DC", 0.16], [0.70, "#4B596E", 0.14], [1, "#BED2E9", 0.28],
+        [0, "#EAF1FC", 0.62], [0.34, "#AFC2DC", 0.30], [0.70, "#6E8099", 0.26], [1, "#BED2E9", 0.38],
       ],
       dropletFill: "rgba(138,165,199,0.28)",
       tintColor: "rgba(21,29,41,0.10)",
@@ -227,6 +227,9 @@ export function themePalette(skin: SkinTheme) {
     iceBlue: skin.id === "default" ? PEARL_UI.iceBlue : tokens.accentSoft,
     line: tokens.border,
     onAccent: tokens.accentFg,
+    primaryFill: skin.isDark ? skin.glass.dropletFill : tokens.accent,
+    primaryBorder: skin.isDark ? "rgba(226,236,250,0.36)" : "rgba(255,255,255,0.48)",
+    primaryInk: skin.isDark ? "#F5F7FA" : tokens.accentFg,
     highlight: skin.glass.border,
     shadow: skin.isDark ? "#000000" : PEARL_UI.shadow,
     warning: skin.isDark ? "#E5BE83" : "#8E652B",
@@ -322,9 +325,9 @@ export function deriveDynamicSkin(hue: number, tone: number): SkinTheme {
 
   if (!isDark) {
     const t = Math.min(1, clampedTone / 0.48);
-    const bg0 = hslToHex(h, Math.round(baseSat * (0.45 + 0.35 * t)), 97.5 - 3.2 * t);
-    const bg1 = hslToHex(h, Math.round(baseSat * (0.65 + 0.4 * t)), 93.5 - 5.2 * t);
-    const bg2 = hslToHex(h, Math.round(baseSat * (0.85 + 0.45 * t)), 89.0 - 6.5 * t);
+    const bg0 = hslToHex(h, Math.round(baseSat * (0.72 + 0.36 * t)), 94.5 - 4.0 * t);
+    const bg1 = hslToHex(h, Math.round(baseSat * (0.95 + 0.42 * t)), 89.5 - 5.2 * t);
+    const bg2 = hslToHex(h, Math.round(baseSat * (1.10 + 0.45 * t)), 84.5 - 6.0 * t);
     const accent = hslToHex(h, Math.min(34, baseSat + 10), 46 - 4 * t);
     const accentSoft = hslToHex(h, Math.min(26, baseSat + 4), 92 - 4 * t);
     const accentSoftFg = hslToHex(h, Math.min(36, baseSat + 12), 28);
@@ -399,7 +402,7 @@ export function deriveDynamicSkin(hue: number, tone: number): SkinTheme {
       border: "rgba(255,255,255,0.22)",
       outerRing: "rgba(255,255,255,0.08)",
       rimStops: [
-        [0, "#EAF1FC", 0.48], [0.34, "#AFC2DC", 0.16], [0.70, "#4B596E", 0.14], [1, "#BED2E9", 0.28],
+        [0, "#EAF1FC", 0.62], [0.34, "#AFC2DC", 0.30], [0.70, "#6E8099", 0.26], [1, "#BED2E9", 0.38],
       ],
       dropletFill: hslToRgba(h, darkSat + 8, 62, 0.28),
       tintColor: "rgba(21,29,41,0.10)",
