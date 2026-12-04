@@ -17,6 +17,8 @@
       "expo-status-bar",
       "expo-secure-store",
       "expo-image",
+      "expo-video",
+      "expo-asset",
       [
         "expo-image-picker",
         {
