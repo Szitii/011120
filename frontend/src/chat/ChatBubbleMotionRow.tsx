@@ -2,9 +2,9 @@ import { useEffect, useMemo, useRef, type ReactNode } from "react";
 import { Animated, PanResponder, Platform, StyleSheet, View } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { SpecularSweep } from "../components/SpecularSweep";
-import { useReducedMotion } from "../theme/motionTokens";
+import { motionTokens, useReducedMotion } from "../theme/motionTokens";
 import { useSkin } from "../theme/SkinProvider";
-import { hapticImpactLight } from "../utils/haptics";
+import { hapticImpactLight, hapticImpactMedium } from "../utils/haptics";
 
 const SWIPE_THRESHOLD = 34;
 const MAX_SWIPE_DISTANCE = 52;
@@ -34,8 +34,9 @@ export function ChatBubbleMotionRow({
   const reducedMotion = useReducedMotion();
   const native = Platform.OS !== "web";
 
-  const enterY = useRef(new Animated.Value(floatIn && !reducedMotion ? 12 : 0)).current;
+  const enterY = useRef(new Animated.Value(floatIn && !reducedMotion ? 10 : 0)).current;
   const enterScale = useRef(new Animated.Value(floatIn && !reducedMotion ? 0.96 : 1)).current;
+  const enterOpacity = useRef(new Animated.Value(floatIn && !reducedMotion ? 0 : 1)).current;
   const swipeX = useRef(new Animated.Value(0)).current;
   const pressScale = useRef(new Animated.Value(1)).current;
   const crossed = useRef(false);
@@ -48,23 +49,47 @@ export function ChatBubbleMotionRow({
     if (!floatIn || reducedMotion) {
       enterY.setValue(0);
       enterScale.setValue(1);
+      enterOpacity.setValue(1);
       return;
     }
     Animated.parallel([
-      Animated.spring(enterY, { toValue: 0, speed: 22, bounciness: 6, useNativeDriver: native }),
-      Animated.spring(enterScale, { toValue: 1, speed: 22, bounciness: 6, useNativeDriver: native }),
+      Animated.spring(enterY, {
+        toValue: 0,
+        stiffness: motionTokens.cardSpring.stiffness,
+        damping: motionTokens.cardSpring.damping,
+        mass: motionTokens.cardSpring.mass,
+        useNativeDriver: native,
+      }),
+      Animated.spring(enterScale, {
+        toValue: 1,
+        stiffness: motionTokens.cardSpring.stiffness,
+        damping: motionTokens.cardSpring.damping,
+        mass: motionTokens.cardSpring.mass,
+        useNativeDriver: native,
+      }),
+      Animated.timing(enterOpacity, {
+        toValue: 1,
+        duration: 180,
+        useNativeDriver: native,
+      }),
     ]).start();
-  }, [enterScale, enterY, floatIn, native, reducedMotion]);
+  }, [enterOpacity, enterScale, enterY, floatIn, native, reducedMotion]);
 
   useEffect(() => {
     if (pulseKey === lastPulse.current) return;
     lastPulse.current = pulseKey;
-    hapticImpactLight();
+    hapticImpactMedium();
     if (reducedMotion) return;
     pressScale.stopAnimation();
     Animated.sequence([
-      Animated.timing(pressScale, { toValue: 0.965, duration: 90, useNativeDriver: native }),
-      Animated.spring(pressScale, { toValue: 1, speed: 24, bounciness: 6, useNativeDriver: native }),
+      Animated.timing(pressScale, { toValue: 0.97, duration: 90, useNativeDriver: native }),
+      Animated.spring(pressScale, {
+        toValue: 1,
+        stiffness: motionTokens.cardSpring.stiffness,
+        damping: motionTokens.cardSpring.damping,
+        mass: motionTokens.cardSpring.mass,
+        useNativeDriver: native,
+      }),
     ]).start();
   }, [native, pressScale, pulseKey, reducedMotion]);
 
@@ -142,6 +167,7 @@ export function ChatBubbleMotionRow({
       )}
       <Animated.View
         style={{
+          opacity: enterOpacity,
           transform: [
             { translateX: swipeX },
             { translateY: enterY },

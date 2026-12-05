@@ -22,6 +22,12 @@ export function hapticImpactLight(): void {
   void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
 }
 
+/** 长按消息气泡与操作菜单触发 */
+export function hapticImpactMedium(): void {
+  if (Platform.OS === "web") return;
+  void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => undefined);
+}
+
 /** 抽屉吸顶、大图回弹与手势取消 */
 export function hapticSoft(): void {
   if (Platform.OS === "web") return;
@@ -31,5 +37,6 @@ export function hapticSoft(): void {
 export const haptics = {
   selection: hapticSelection,
   impactLight: hapticImpactLight,
+  impactMedium: hapticImpactMedium,
   soft: hapticSoft,
 } as const;

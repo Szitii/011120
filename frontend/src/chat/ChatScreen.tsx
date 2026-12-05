@@ -27,7 +27,8 @@ import {
 import { setStringAsync } from "expo-clipboard";
 import { BlurView } from "expo-blur";
 import { AmbientBackdrop } from "../components/AmbientBackdrop";
-import { useReducedMotion } from "../theme/motionTokens";
+import { motionTokens, REDUCED_MOTION_FADE_MS, useReducedMotion } from "../theme/motionTokens";
+import { hapticImpactLight } from "../utils/haptics";
 import { NeumorphicWell } from "../components/NeumorphicWell";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import type { Chat, ChatActivity, ChatMessage, ChatSendResult, ChatVoiceInput, Wallet } from "../../../contracts/chat";
@@ -165,6 +166,7 @@ export function ChatScreen({
   const lastTapRef = useRef<{ id: string; time: number } | null>(null);
   const mountTimeRef = useRef(Date.now());
   const sendPlaneAnim = useRef(new Animated.Value(0)).current;
+  const sendBtnScale = useRef(new Animated.Value(0)).current;
   const plusRotateAnim = useRef(new Animated.Value(0)).current;
   const { playback, toggle, stop: stopPlayback } = useVoicePlayback();
   const [floatingDate, setFloatingDate] = useState("");
@@ -1001,12 +1003,31 @@ export function ChatScreen({
     .filter(Boolean).join("  ");
   const showVoiceComposer = !photos.length && voiceMode && voiceInput && !!chat && mentions.length === 0;
   const canAddPhoto = !voiceBusy && !sending && !pickingPhotos && !!chat && !imageRetry && photos.length < MAX_CHAT_IMAGES;
+  const hasDraft = Boolean(draft.trim() || photos.length) && !showVoiceComposer;
+
+  useEffect(() => {
+    const native = Platform.OS !== "web";
+    if (reducedMotion) {
+      Animated.timing(sendBtnScale, {
+        toValue: hasDraft ? 1 : 0,
+        duration: REDUCED_MOTION_FADE_MS,
+        useNativeDriver: native,
+      }).start();
+      return;
+    }
+    Animated.spring(sendBtnScale, {
+      toValue: hasDraft ? 1 : 0,
+      stiffness: motionTokens.cardSpring.stiffness,
+      damping: motionTokens.cardSpring.damping,
+      mass: motionTokens.cardSpring.mass,
+      useNativeDriver: native,
+    }).start();
+  }, [hasDraft, reducedMotion, sendBtnScale]);
   const attachmentsOpen = tray === "attachments";
   const photoActions = [
     { label: "照片", icon: "images-outline", source: "library" },
     { label: "拍摄", icon: "camera-outline", source: "camera" },
   ] as const;
-  const hasDraft = Boolean(draft.trim() || photos.length) && !showVoiceComposer;
   const directMember = chat?.direct ? chat.members[0] : undefined;
   const profileId = chat ? directMember?.companionId : companionId;
   const liveActivities = chat?.replying && chat.activities?.length ? chat.activities : [];
@@ -1395,7 +1416,7 @@ export function ChatScreen({
                   ...(onSaveQuote && quotePayload ? [{ name: "save-quote", label: "保存到小家相册" }] : []),
                 ]
               : reportAction;
-            const isRecentMine = isMine && Date.parse(item.sentAt) > mountTimeRef.current;
+            const isRecentMessage = Date.parse(item.sentAt) > mountTimeRef.current;
             const bubbleRadii = isMine
               ? { borderTopLeftRadius: 20, borderBottomLeftRadius: 20, borderBottomRightRadius: 20, borderTopRightRadius: 6 }
               : { borderTopRightRadius: 20, borderBottomRightRadius: 20, borderBottomLeftRadius: 20, borderTopLeftRadius: 6 };
@@ -1406,7 +1427,7 @@ export function ChatScreen({
               <View style={selected ? styles.highlightedMessage : undefined}>
               <ChatBubbleMotionRow
                 isMine={isMine}
-                floatIn={isRecentMine}
+                floatIn={isRecentMessage}
                 pulseKey={longPressPulse?.id === item.id ? longPressPulse.seq : 0}
                 heartKey={heartPulse?.id === item.id ? heartPulse.seq : 0}
                 onSwipeQuote={canQuoteToInput && !selectingReport && item.body ? () => quoteMessageToInput(item.body!) : undefined}
@@ -1510,6 +1531,7 @@ export function ChatScreen({
                               disabled={voiceBusy || (!canReport && !item.body && (!client.messageAudio || voiceStatus === "expired"))}
                               onPress={() => {
                                 if (client.messageAudio && chat && voiceStatus !== "expired") {
+                                  hapticImpactLight();
                                   void toggle(item.id, () => client.messageAudio!(chat.id, item.id));
                                 }
                               }}
@@ -1872,7 +1894,10 @@ export function ChatScreen({
                 <VoiceComposer disabled={sending} onRecord={stopPlayback} onChange={setVoiceBusy} onSend={sendVoice} />
               </View>
             ) : (
-              <View style={styles.inputPill}>
+              <View style={[styles.inputPill, {
+                borderWidth: 0.5,
+                borderColor: skin.isDark ? "rgba(226, 232, 242, 0.24)" : "rgba(220, 228, 240, 0.88)",
+              }]}>
                 <LiquidGlassSurface glass tint={glassTint} variant="capsule" borderRadius={RADIUS.pill} style={[StyleSheet.absoluteFill, styles.inputGlassBg]} />
                 {chat?.direct === false && !imageRetry && (
                   <Pressable
@@ -1943,39 +1968,41 @@ export function ChatScreen({
             </PressableScale>
 
             {hasDraft ? (
-              <PressableScale
-                haptic="impactLight"
-                onPress={() => {
-                  if (!reducedMotion) {
-                    sendPlaneAnim.stopAnimation();
-                    sendPlaneAnim.setValue(0);
-                    Animated.sequence([
-                      Animated.timing(sendPlaneAnim, { toValue: 1, duration: 100, useNativeDriver: Platform.OS !== "web" }),
-                      Animated.spring(sendPlaneAnim, { toValue: 0, speed: 24, bounciness: 6, useNativeDriver: Platform.OS !== "web" }),
-                    ]).start();
-                  }
-                  void handleSend();
-                }}
-                disabled={sending || voiceBusy || pickingPhotos || !chat}
-                accessibilityRole="button"
-                accessibilityLabel="发送消息"
-                style={styles.sendBtnWrap}
-                contentStyle={styles.sendBtn}
-              >
-                {sending ? (
-                  <ActivityIndicator size="small" color={ui.onAccent} />
-                ) : (
-                  <Animated.View style={{
-                    transform: [
-                      { translateX: sendPlaneAnim.interpolate({ inputRange: [0, 1], outputRange: [0, 4] }) },
-                      { translateY: sendPlaneAnim.interpolate({ inputRange: [0, 1], outputRange: [0, -4] }) },
-                      { scale: sendPlaneAnim.interpolate({ inputRange: [0, 1], outputRange: [1, 0.88] }) },
-                    ],
-                  }}>
-                    <Ionicons name="paper-plane-outline" size={16} color={ui.onAccent} />
-                  </Animated.View>
-                )}
-              </PressableScale>
+              <Animated.View style={{ opacity: sendBtnScale, transform: [{ scale: sendBtnScale }] }}>
+                <PressableScale
+                  haptic="impactLight"
+                  onPress={() => {
+                    if (!reducedMotion) {
+                      sendPlaneAnim.stopAnimation();
+                      sendPlaneAnim.setValue(0);
+                      Animated.sequence([
+                        Animated.timing(sendPlaneAnim, { toValue: 1, duration: 100, useNativeDriver: Platform.OS !== "web" }),
+                        Animated.spring(sendPlaneAnim, { toValue: 0, speed: 24, bounciness: 6, useNativeDriver: Platform.OS !== "web" }),
+                      ]).start();
+                    }
+                    void handleSend();
+                  }}
+                  disabled={sending || voiceBusy || pickingPhotos || !chat}
+                  accessibilityRole="button"
+                  accessibilityLabel="发送消息"
+                  style={styles.sendBtnWrap}
+                  contentStyle={styles.sendBtn}
+                >
+                  {sending ? (
+                    <ActivityIndicator size="small" color={ui.onAccent} />
+                  ) : (
+                    <Animated.View style={{
+                      transform: [
+                        { translateX: sendPlaneAnim.interpolate({ inputRange: [0, 1], outputRange: [0, 4] }) },
+                        { translateY: sendPlaneAnim.interpolate({ inputRange: [0, 1], outputRange: [0, -4] }) },
+                        { scale: sendPlaneAnim.interpolate({ inputRange: [0, 1], outputRange: [1, 0.88] }) },
+                      ],
+                    }}>
+                      <Ionicons name="paper-plane-outline" size={16} color={ui.onAccent} />
+                    </Animated.View>
+                  )}
+                </PressableScale>
+              </Animated.View>
             ) : null}
           </View>
 

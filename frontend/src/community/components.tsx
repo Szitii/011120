@@ -1,7 +1,7 @@
 import { useThemedStyles, useSkin } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
-import { memo, useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, Text, View, type ImageStyle, type StyleProp } from "react-native";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { ActivityIndicator, Animated, Platform, Pressable, StyleSheet, Text, View, type ImageStyle, type StyleProp } from "react-native";
 import { Image } from "expo-image";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import type { CommunityActor, CommunityComment, CommunityPost, PostMedia, PostVisibility } from "../../../contracts/community.ts";
@@ -11,6 +11,7 @@ import { GlassPopover, type GlassPopoverItem } from "../components/GlassPopover"
 import { PressableScale } from "../components/PressableScale";
 import { PixelAvatar } from "../components/PixelAvatar";
 import { CHROME, RADIUS, SOFT_SURFACE_SHADOW } from "../theme/layoutTokens";
+import { motionTokens, useReducedMotion } from "../theme/motionTokens";
 
 export const POST_VISIBILITY_LABELS = {
   PUBLIC: "所有人可见",
@@ -103,7 +104,7 @@ export function ActorLine({
 }) {
   const communityStyles = useCommunityStyles();
   const isAi = actor.kind === "AI";
-  const details = [subtitle, communityIdentityLabel(actor.kind)].filter(Boolean).join(" · ");
+  const identityLabel = communityIdentityLabel(actor.kind);
   const actorAvatar = "avatar" in actor && typeof (actor as { avatar?: unknown }).avatar === "string" ? (actor as { avatar?: string }).avatar : undefined;
   const Container = onPress ? Pressable : View;
   return (
@@ -122,10 +123,59 @@ export function ActorLine({
       <View style={communityStyles.actorTextWrap}>
         <View style={communityStyles.actorNameLine}>
           <Text style={communityStyles.author} numberOfLines={1}>{actor.displayName}</Text>
+          {identityLabel ? (
+            <View style={communityStyles.identityPill}>
+              <Text style={communityStyles.identityPillText}>{identityLabel}</Text>
+            </View>
+          ) : null}
         </View>
-        {details ? <Text style={communityStyles.meta}>{details}</Text> : null}
+        {subtitle ? <Text style={communityStyles.meta}>{subtitle}</Text> : null}
       </View>
     </Container>
+  );
+}
+
+function ReactionIcon({
+  name,
+  active,
+  color,
+  size = 15,
+}: {
+  name: React.ComponentProps<typeof Ionicons>["name"];
+  active: boolean;
+  color: string;
+  size?: number;
+}) {
+  const reducedMotion = useReducedMotion();
+  const scale = useRef(new Animated.Value(1)).current;
+  const prevActive = useRef(active);
+
+  useEffect(() => {
+    if (active && !prevActive.current && !reducedMotion) {
+      const native = Platform.OS !== "web";
+      scale.stopAnimation();
+      scale.setValue(1);
+      Animated.sequence([
+        Animated.timing(scale, { toValue: 1.24, duration: 115, useNativeDriver: native }),
+        Animated.timing(scale, { toValue: 0.95, duration: 90, useNativeDriver: native }),
+        Animated.spring(scale, {
+          toValue: 1,
+          stiffness: motionTokens.cardSpring.stiffness,
+          damping: motionTokens.cardSpring.damping,
+          mass: motionTokens.cardSpring.mass,
+          useNativeDriver: native,
+        }),
+      ]).start();
+    }
+    prevActive.current = active;
+  }, [active, reducedMotion, scale]);
+
+  useEffect(() => () => scale.stopAnimation(), [scale]);
+
+  return (
+    <Animated.View style={{ transform: [{ scale }] }}>
+      <Ionicons name={name} size={size} color={color} />
+    </Animated.View>
   );
 }
 
@@ -374,8 +424,11 @@ export const ContentCard = memo(function ContentCard({
               style={[communityStyles.actionChip, inFeed && communityStyles.feedCardAction]}
               contentStyle={communityStyles.actionChipInner}
             >
-              <Ionicons name={item.likedByMe ? "heart" : "heart-outline"} size={15}
-                color={item.likedByMe ? ui.accentInk : ui.muted} />
+              <ReactionIcon
+                name={item.likedByMe ? "heart" : "heart-outline"}
+                active={Boolean(item.likedByMe)}
+                color={item.likedByMe ? ui.accentInk : ui.muted}
+              />
               {!onLikers && <Text style={communityStyles.actionChipText}>{item.likeCount}</Text>}
             </PressableScale>
           )}
@@ -396,8 +449,11 @@ export const ContentCard = memo(function ContentCard({
               style={[communityStyles.actionChip, inFeed && communityStyles.feedCardAction]}
               contentStyle={communityStyles.actionChipInner}
             >
-              <Ionicons name={item.bookmarkedByMe ? "bookmark" : "bookmark-outline"} size={15}
-                color={item.bookmarkedByMe ? ui.accentInk : ui.muted} />
+              <ReactionIcon
+                name={item.bookmarkedByMe ? "bookmark" : "bookmark-outline"}
+                active={Boolean(item.bookmarkedByMe)}
+                color={item.bookmarkedByMe ? ui.accentInk : ui.muted}
+              />
             </PressableScale>
           )}
           {onDetail && "commentsCount" in item && (
@@ -492,6 +548,8 @@ export const createCommunityStyles = (ui: UiPalette) => StyleSheet.create({
     backgroundColor: ui.white,
     padding: CHROME.screenInset,
     borderRadius: RADIUS.cardOuter,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: ui.line,
     gap: 10,
     ...SOFT_SURFACE_SHADOW,
     shadowColor: ui.shadow,
@@ -499,12 +557,21 @@ export const createCommunityStyles = (ui: UiPalette) => StyleSheet.create({
   flatContent: { gap: 8 },
   flatHighlight: { backgroundColor: ui.accentWash, borderRadius: RADIUS.cardInner },
   flatFooter: { borderTopWidth: 0, paddingTop: 0 },
-  feedCard: { padding: 14, gap: 8 },
+  feedCard: { padding: 16, gap: 10 },
   feedBody: { fontSize: 14, lineHeight: 21, color: ui.ink },
   actorEntry: { alignSelf: "flex-start", maxWidth: "100%" },
   actorRow: { flexDirection: "row", alignItems: "center", gap: 10 },
   actorTextWrap: { flex: 1, minWidth: 0 },
   actorNameLine: { flexDirection: "row", alignItems: "center", gap: 6 },
+  identityPill: {
+    paddingHorizontal: 6,
+    paddingVertical: 1.5,
+    borderRadius: RADIUS.chip,
+    backgroundColor: ui.background[0],
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: ui.line,
+  },
+  identityPillText: { fontSize: 10.5, fontWeight: "500", color: ui.muted },
   author: { fontSize: 15, color: ui.ink, fontWeight: "600", flexShrink: 1 },
   meta: { fontSize: 11.5, color: ui.muted, lineHeight: 17, marginTop: 1 },
   body: { fontSize: 15, lineHeight: 23, color: ui.ink },
