@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Animated, StyleSheet, Text, View } from "react-native";
+import Ionicons from "@expo/vector-icons/Ionicons";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Animated, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import type { CommunityProfile } from "../../../contracts/community";
 import { PressableScale } from "./PressableScale";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
@@ -8,6 +9,10 @@ import { useReducedMotion } from "../theme/motionTokens";
 import { setStringAsync } from "expo-clipboard";
 import { LiquidGlassSurface } from "./LiquidGlassSurface";
 import { ProfileIdentityMotion } from "./ProfileIdentityMotion";
+import { BottomSheet } from "./BottomSheet";
+import { parseProfileArchive } from "./profile-archive";
+import { CHROME, RADIUS } from "../theme/layoutTokens";
+import { motionTokens } from "../theme/motionTokens";
 import { PixelAvatar } from "./PixelAvatar";
 
 type Stats = Pick<CommunityProfile, "postsCount" | "followersCount" | "followingCount">;
@@ -29,6 +34,10 @@ export function UnifiedProfileView({ name, role, avatar, bio, subtitle, handle, 
   const { ui } = useSkin();
   const s = useThemedStyles(createStyles);
   const reducedMotion = useReducedMotion();
+  const [archiveOpen, setArchiveOpen] = useState(false);
+  const companion = role === "companion";
+  const archive = useMemo(() => parseProfileArchive(companion ? bio : undefined), [bio, companion]);
+  const status = companion ? archive.signature : bio;
   const [copyNotice, setCopyNotice] = useState("");
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -73,7 +82,17 @@ export function UnifiedProfileView({ name, role, avatar, bio, subtitle, handle, 
         <Text accessibilityLiveRegion="polite" style={s.meta}>{copyNotice}</Text>
       </LiquidGlassSurface>}
       {!!subtitle && <Text style={s.meta}>{subtitle}</Text>}
-      {!!bio && <Text style={s.bio}>{bio}</Text>}
+      {!!status && <Text style={s.bio} numberOfLines={companion ? 2 : undefined}>{status}</Text>}
+      {archive.interests.length > 0 && (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false}
+          accessibilityLabel="公开兴趣" style={s.fullWidth} contentContainerStyle={s.interestRail}>
+          {archive.interests.map(interest => (
+            <View key={interest} style={s.interest}>
+              <Text style={s.interestText} numberOfLines={1}>{interest}</Text>
+            </View>
+          ))}
+        </ScrollView>
+      )}
       {afterBio}
       {stats && <View style={s.stats}>
         <Stat count={stats.postsCount} label="动态" />
@@ -81,6 +100,32 @@ export function UnifiedProfileView({ name, role, avatar, bio, subtitle, handle, 
         <Stat count={stats.followingCount} label="关注" onPress={onFollowList && (() => onFollowList("following"))} />
       </View>}
       {children}
+      {archive.sections.length > 0 && (
+        <>
+          <Pressable accessibilityRole="button" accessibilityLabel="记忆档案，查看完整设定"
+            onPress={() => setArchiveOpen(true)}
+            style={({ pressed }) => [s.fullWidth, s.archiveEntry,
+              pressed && { transform: [{ scale: motionTokens.pressScale }] }]}>
+            <LiquidGlassSurface glass borderRadius={RADIUS.bubble} style={StyleSheet.absoluteFill} />
+            <Ionicons name="book-outline" size={19} color={ui.accentInk} />
+            <View style={s.entryLabel}>
+              <Text style={s.entryTitle}>记忆档案</Text>
+              <Text style={s.interestText}>查看完整设定</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={17} color={ui.muted} />
+          </Pressable>
+          <BottomSheet visible={archiveOpen} title="记忆档案" onClose={() => setArchiveOpen(false)}>
+            <View style={s.archiveContent}>
+              {archive.sections.map((section, index) => (
+                <View key={index} style={s.section}>
+                  <Text accessibilityRole="header" style={s.sectionTitle}>{section.title}</Text>
+                  <Text selectable style={s.sectionText}>{section.body}</Text>
+                </View>
+              ))}
+            </View>
+          </BottomSheet>
+        </>
+      )}
     </View>
   );
 }
@@ -94,7 +139,24 @@ function Stat({ count, label, onPress }: { count: number; label: string; onPress
 }
 
 const createStyles = (ui: UiPalette) => StyleSheet.create({
-  profile: { alignItems: "center", gap: 8, paddingVertical: 10, backgroundColor: "transparent" },
+  fullWidth: { width: "100%", alignSelf: "stretch", minWidth: 0 },
+  interestRail: { gap: 7, paddingVertical: 2, flexGrow: 1, justifyContent: "center" },
+  interest: {
+    maxWidth: 220, paddingHorizontal: 11, paddingVertical: 5, borderRadius: RADIUS.pill,
+    backgroundColor: ui.background[0], borderWidth: StyleSheet.hairlineWidth, borderColor: ui.line,
+  },
+  interestText: { fontSize: 12, color: ui.muted },
+  archiveEntry: {
+    flexDirection: "row", alignItems: "center", gap: 10, minHeight: 52,
+    paddingHorizontal: CHROME.screenInset, paddingVertical: 8,
+  },
+  entryLabel: { flex: 1, gap: 2 },
+  entryTitle: { fontSize: 14, fontWeight: "600", color: ui.ink },
+  archiveContent: { width: "100%", alignSelf: "stretch", gap: 10 },
+  section: { width: "100%", padding: CHROME.screenInset, gap: 7, backgroundColor: ui.background[0], borderRadius: RADIUS.bubble },
+  sectionTitle: { fontSize: 14, fontWeight: "700", color: ui.ink, textAlign: "left" },
+  sectionText: { fontSize: 14, lineHeight: 23, color: ui.ink, textAlign: "left" },
+  profile: { width: "100%", alignSelf: "stretch", minWidth: 0, alignItems: "center", gap: 8, paddingVertical: 10, backgroundColor: "transparent" },
   avatarHaloWrap: { position: "relative", alignItems: "center", justifyContent: "center" },
   avatarHalo: { position: "absolute", width: 96, height: 96, borderRadius: 48, opacity: 0.45 },
   name: { fontSize: 22, fontWeight: "700", textAlign: "center", color: ui.ink },

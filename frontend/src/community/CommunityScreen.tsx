@@ -720,6 +720,8 @@ export function CommunityScreen({
     <KeyboardAvoidingView style={isFeed || skin.id === "default" ? s.communityPage : s.page} behavior={Platform.OS === "ios" ? "padding" : undefined}>
       <FlatList
         ref={scroll}
+        style={page.type === "profile" && localStyles.profileWidth}
+        ListHeaderComponentStyle={page.type === "profile" && localStyles.profileWidth}
         data={cells}
         keyExtractor={item => item.key}
         removeClippedSubviews={isFeed ? false : undefined}
@@ -742,14 +744,14 @@ export function CommunityScreen({
               )}
             </View>
           ) : null;
-          return <View style={localStyles.fullWidthPost}>{renderPost(item.post)}</View>;
+          return <View style={[localStyles.fullWidthPost, page.type === "profile" && localStyles.profileWidth]}>{renderPost(item.post)}</View>;
         }}
         ListFooterComponent={nextCursor ? <Button disabled={loading || busy} label={loading ? "正在加载…" : error ? "重试加载更多" : "加载更多"} onPress={() => void load(nextCursor)} /> : undefined}
         onEndReached={() => { if (!targetCommentId && nextCursor && !loading && !busy && !error && !failedRead) void load(nextCursor); }}
         onEndReachedThreshold={0.4}
         keyboardShouldPersistTaps="handled"
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}
-        contentContainerStyle={[s.content, s.feedContent, isFeed && localStyles.feedContent]}
+        contentContainerStyle={[s.content, s.feedContent, isFeed && localStyles.feedContent, page.type === "profile" && localStyles.profileWidth]}
         onScroll={(e) => {
           if (page.type === "feed" && visible) {
             const offset = e.nativeEvent.contentOffset.y;
@@ -813,8 +815,9 @@ export function CommunityScreen({
           <ActivityIndicator accessibilityLabel="正在加载主页" color={ui.accent} />}
 
         {profileName && (
-          <View style={localStyles.profileAmbientSection}>
-            <UnifiedProfileView name={profileName}
+          <View style={[localStyles.profileAmbientSection, localStyles.profileWidth]}>
+            <UnifiedProfileView key={profile?.id ?? (page.type === "profile" ? page.companionId ?? page.id : undefined) ?? profileName}
+              name={profileName}
               role={profile?.kind === "HUMAN" ? "owner" : "companion"}
               avatar={profile?.avatar ?? managed?.avatar}
               subtitle={profileSubtitle || undefined}
@@ -849,12 +852,13 @@ export function CommunityScreen({
                   />
                 ) : null}
               </View>
-              {client?.profileBadges && profile?.kind === "AI" && profile.id && (
-                <PublicBadgeWall key={JSON.stringify([viewer.kind, viewer.id, profile.id, revision])}
-                  client={client} viewer={viewer} id={profile.id} />
-              )}
             </UnifiedProfileView>
           </View>
+        )}
+
+        {client?.profileBadges && profile?.kind === "AI" && profile.id && (
+          <PublicBadgeWall key={JSON.stringify([viewer.kind, viewer.id, profile.id, revision])}
+            client={client} viewer={viewer} id={profile.id} />
         )}
 
         {page.type === "profile" && profileName && !loading && !error && posts.length === 0 && (
@@ -1169,6 +1173,7 @@ const CommunityPostCard = memo(function CommunityPostCard({
 });
 
 const createLocalStyles = (ui: UiPalette) => StyleSheet.create({
+  profileWidth: { width: "100%", alignSelf: "stretch", minWidth: 0 },
   profileAmbientSection: { paddingVertical: 6, backgroundColor: "transparent" },
   feedContent: { width: "100%", maxWidth: FEED_MAX_WIDTH, alignSelf: "center", gap: 0 },
   feedHeader: { gap: FEED_CARD_GUTTER, paddingBottom: FEED_CARD_GUTTER },

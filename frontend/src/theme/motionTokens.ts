@@ -125,3 +125,10 @@ export function useElasticMotion(target: number, shape: keyof typeof ELASTIC_SHA
 
   return { position, scaleX: stretch, scaleY };
 }
+
+export const motionTokens = {
+  sheetSpring: { damping: 22, stiffness: 280, mass: 0.9 },
+  cardSpring: { damping: 20, stiffness: 300, mass: 0.8 },
+  pressScale: 0.97,
+  scrimDuration: 180,
+} as const;

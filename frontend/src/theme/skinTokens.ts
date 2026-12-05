@@ -447,3 +447,25 @@ export function deriveDynamicSkin(hue: number, tone: number): SkinTheme {
     identityBadges: { avatarRing: "#1E293B" },
   };
 }
+
+export const BADGE_MATERIAL = {
+  light: {
+    face: ["#F2EEE8", "#D8D5D1", "#E4DBCF"],
+    rim: "#AAA4A1",
+    ring: "rgba(86,77,74,0.23)",
+    highlight: "rgba(255,255,255,0.73)",
+    engraving: "#57545C",
+    slot: "#EEEAE7",
+    slotRim: "#BDB7B7",
+  },
+  dark: {
+    face: ["#5D5C63", "#41424B", "#514946"],
+    rim: "#252830",
+    ring: "rgba(21,22,27,0.46)",
+    highlight: "rgba(235,238,250,0.35)",
+    engraving: "#E7E0DD",
+    slot: "#23262E",
+    slotRim: "#51535D",
+  },
+  sheen: ["rgba(255,255,255,0)", "rgba(247,249,255,0.48)", "rgba(255,255,255,0)"],
+} as const;
