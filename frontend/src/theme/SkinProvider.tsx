@@ -1,7 +1,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Platform, useColorScheme, useWindowDimensions, type TextStyle } from "react-native";
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { BUILTIN_SKINS, SKIN_PRESET_ANCHORS, deriveDynamicSkin, themePalette, type SkinId, type SkinTheme, type UiPalette } from "./skinTokens";
+import { BUILTIN_SKINS, SKIN_PRESET_ANCHORS, SKIN_PRESET_IDS, deriveDynamicSkin, skinPresetState, themePalette, type SkinId, type SkinPresetId, type SkinTheme, type UiPalette } from "./skinTokens";
 import { EDITORIAL_TYPOGRAPHY, TYPOGRAPHY, scaleTextStyle } from "./typographyTokens";
 
 export const TEXT_SIZES = { system: "跟随系统", standard: "标准", large: "大", extra: "特大" } as const;
@@ -22,7 +22,7 @@ interface SkinContextValue {
   ui: UiPalette;
   availableSkins: readonly SkinTheme[];
   skinPreference: SkinPreference;
-  setSkinById: (id: SkinPreference) => void;
+  setSkinById: (id: SkinPresetId | "system") => void;
   skinHue: number;
   skinTone: number;
   isDynamicSkin: boolean;
@@ -30,7 +30,7 @@ interface SkinContextValue {
 }
 
 const SkinContext = createContext<SkinContextValue | null>(null);
-const availableSkins = Object.values(BUILTIN_SKINS);
+const availableSkins = SKIN_PRESET_IDS.map(id => BUILTIN_SKINS[id]);
 
 export function SkinProvider({ children }: { children: React.ReactNode }) {
   const [skinHydrated, setSkinHydrated] = useState(false);
@@ -41,6 +41,7 @@ export function SkinProvider({ children }: { children: React.ReactNode }) {
   });
   const colorScheme = useColorScheme();
   const skinId = skinPreference === "system" ? (colorScheme === "dark" ? "titanium" : "default") : skinPreference;
+  const { hue: skinHue, tone: skinTone } = dynamicState.enabled ? dynamicState : SKIN_PRESET_ANCHORS[skinId];
   const [textSize, setTextSizeValue] = useState<TextSize>("system");
   const textSelected = useRef(false);
   const selected = useRef(false);
@@ -75,17 +76,18 @@ export function SkinProvider({ children }: { children: React.ReactNode }) {
     }).catch(() => undefined);
     return () => { current = false; };
   }, [colorScheme]);
-  const setSkinById = useCallback((id: SkinPreference) => {
+  const setSkinById = useCallback((id: SkinPresetId | "system") => {
     selected.current = true;
     setSkinPreference(id);
-    const resolved = id === "system" ? (colorScheme === "dark" ? "titanium" : "default") : id;
-    const anchor = SKIN_PRESET_ANCHORS[resolved];
-    setDynamicState({ ...anchor, enabled: false });
+    const next = id === "system"
+      ? { ...SKIN_PRESET_ANCHORS[colorScheme === "dark" ? "titanium" : "default"], enabled: false }
+      : skinPresetState(id, skinId, skinTone);
+    setDynamicState(next);
     writes.current = writes.current
       .then(() => AsyncStorage.setItem(skinStorage, id))
-      .then(() => AsyncStorage.setItem(dynamicSkinStorage, JSON.stringify({ ...anchor, enabled: false })))
+      .then(() => AsyncStorage.setItem(dynamicSkinStorage, JSON.stringify(next)))
       .catch(() => undefined);
-  }, [colorScheme]);
+  }, [colorScheme, skinId, skinTone]);
   const setDynamicSkin = useCallback((hue: number, tone: number, persist = true) => {
     selected.current = true;
     const next = { hue, tone, enabled: true };
@@ -123,11 +125,11 @@ export function SkinProvider({ children }: { children: React.ReactNode }) {
     availableSkins, textSize, setTextSize,
     fontScaleFactor, typography,
     skinPreference, setSkinById,
-    skinHue: dynamicState.hue,
-    skinTone: dynamicState.tone,
+    skinHue,
+    skinTone,
     isDynamicSkin: dynamicState.enabled,
     setDynamicSkin,
-  }), [activeSkin, skinHydrated, textSize, setTextSize, fontScaleFactor, typography, skinPreference, setSkinById, dynamicState.hue, dynamicState.tone, dynamicState.enabled, setDynamicSkin]);
+  }), [activeSkin, skinHydrated, textSize, setTextSize, fontScaleFactor, typography, skinPreference, setSkinById, skinHue, skinTone, dynamicState.enabled, setDynamicSkin]);
 
   return <SkinContext.Provider value={value}>{children}</SkinContext.Provider>;
 }

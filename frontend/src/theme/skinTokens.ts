@@ -1,12 +1,21 @@
 export type SkinId = "default" | "glacier" | "pearl" | "titanium";
 export type BuiltinSkinId = SkinId;
 
+export const SKIN_PRESET_IDS = ["default", "pearl", "glacier"] as const;
+export type SkinPresetId = typeof SKIN_PRESET_IDS[number];
+
 export const SKIN_PRESET_ANCHORS: Record<SkinId, { hue: number; tone: number }> = {
-  default: { hue: 36, tone: 0.14 },
+  default: { hue: 218, tone: 0.14 },
   pearl: { hue: 342, tone: 0.22 },
   glacier: { hue: 212, tone: 0.24 },
   titanium: { hue: 218, tone: 0.92 },
 };
+
+export function skinPresetState(id: SkinPresetId, current: SkinId, tone: number) {
+  const anchor = SKIN_PRESET_ANCHORS[id];
+  const keepTone = tone >= 0.5 || tone !== SKIN_PRESET_ANCHORS[current].tone;
+  return { hue: anchor.hue, tone: keepTone ? tone : anchor.tone, enabled: keepTone && tone !== anchor.tone };
+}
 
 export type AmbientColors = readonly [string, string, string];
 
@@ -71,9 +80,9 @@ const LIGHT_BASE_COLORS = {
   tabInactive: "#475363",
 };
 
-/** 定稿前端色卡（暖珍珠浅底 × 清透液态毛玻璃 × 冰雾/雾霾灰蓝点缀） */
+/** 云雾白浅底与既有浅色玻璃共用色卡。 */
 const PEARL_UI = {
-  background: ["#F5F0E8", "#EAE1D5", "#DDD2C2"] as const,
+  background: ["#F7F8FA", "#EDF0F3", "#E2E6EB"] as const,
   white: "#FFFFFF",
   ink: "#242322",
   muted: "#7A7672",
@@ -102,10 +111,10 @@ const LIGHT_CONTROL_GLOW = [CLEAR, "rgba(124,156,199,0.55)", CLEAR] as const;
 export const BUILTIN_SKINS: Record<SkinId, SkinTheme> = {
   default: {
     id: "default",
-    name: "清透珍珠白",
+    name: "云雾白",
     isDark: false,
     background: PEARL_UI.background,
-    colors: { ...LIGHT_BASE_COLORS },
+    colors: { ...LIGHT_BASE_COLORS, surface: "#F3F5F7", inkSub: "#6F7680", inkMute: "#858D97", border: "#E0E5EB" },
     glass: {
       ...LIGHT_GLASS,
       iconTint: PEARL_UI.accentInk,
@@ -125,7 +134,7 @@ export const BUILTIN_SKINS: Record<SkinId, SkinTheme> = {
   },
   glacier: {
     id: "glacier",
-    name: "冰川银雾",
+    name: "雾霾蓝",
     isDark: false,
     background: ["#EDF4F9", "#DCE8F2", "#CADAE8"],
     colors: { ...LIGHT_BASE_COLORS, border: "#D8E5ED", accent: "#397195", accentSoft: "#DBEEF7", accentSoftFg: "#0F4C5C", tabActive: "#0284C7" },
@@ -148,7 +157,7 @@ export const BUILTIN_SKINS: Record<SkinId, SkinTheme> = {
   },
   pearl: {
     id: "pearl",
-    name: "蜜桃珠光",
+    name: "雾灰粉",
     isDark: false,
     background: ["#F7EFEF", "#EDE0E4", "#E1CFD6"],
     colors: { ...LIGHT_BASE_COLORS, border: "#EFDAE0", accent: "#A24B67", accentSoft: "#F8E5EB", accentSoftFg: "#8A3753", tabActive: "#A24B67" },
