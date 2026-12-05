@@ -82,7 +82,7 @@ const LIGHT_BASE_COLORS = {
 
 /** 云雾白浅底与既有浅色玻璃共用色卡。 */
 const PEARL_UI = {
-  background: ["#F7F8FA", "#EDF0F3", "#E2E6EB"] as const,
+  background: ["#F7F7F7", "#EFEFEF", "#E5E5E5"] as const,
   white: "#FFFFFF",
   ink: "#242322",
   muted: "#7A7672",
@@ -114,16 +114,33 @@ export const BUILTIN_SKINS: Record<SkinId, SkinTheme> = {
     name: "云雾白",
     isDark: false,
     background: PEARL_UI.background,
-    colors: { ...LIGHT_BASE_COLORS, surface: "#F3F5F7", inkSub: "#6F7680", inkMute: "#858D97", border: "#E0E5EB" },
+    colors: {
+      ...LIGHT_BASE_COLORS,
+      surface: "#F4F4F4",
+      inkSub: "#707070",
+      inkMute: "#888888",
+      border: "#E2E2E2",
+      accent: "#686868",
+      accentSoft: "#ECECEC",
+      accentSoftFg: "#414141",
+      tabActive: "#414141",
+      tabInactive: "#585858",
+    },
     glass: {
       ...LIGHT_GLASS,
-      iconTint: PEARL_UI.accentInk,
+      activePillFill: "rgba(180,180,180,0.27)",
+      rimStops: [
+        [0, "#FFFFFF", 1], [0.30, "#F8F8F8", 0.48], [0.58, "#8B8B8B", 0.26], [0.70, "#141C2D", 0.08], [1, "#E0E0E0", 0.52],
+      ],
+      dropletFill: "rgba(247,247,247,0.54)",
+      tintColor: "rgba(251,251,251,0.03)",
+      iconTint: "#414141",
       border: PEARL_UI.highlight,
-      outerRing: "rgba(123,144,172,0.18)",
-      controlGlow: LIGHT_CONTROL_GLOW,
+      outerRing: "rgba(144,144,144,0.18)",
+      controlGlow: [CLEAR, "rgba(156,156,156,0.55)", CLEAR],
     },
     chatBubbles: {
-      humanFill: "rgba(138,158,186,0.58)",
+      humanFill: "rgba(116,116,116,0.58)",
       humanText: "#FFFFFF",
       humanBorder: "rgba(255,255,255,0.78)",
       aiFill: "rgba(255,255,255,0.44)",
@@ -223,24 +240,25 @@ export const BUILTIN_SKINS: Record<SkinId, SkinTheme> = {
 
 export function themePalette(skin: SkinTheme) {
   const tokens = skin.colors;
+  const neutral = skin === BUILTIN_SKINS.default;
   return {
     background: skin.background,
     white: skin.isDark ? tokens.surface : tokens.canvas,
     ink: skin.id === "default" ? PEARL_UI.ink : tokens.ink,
     muted: tokens.inkSub,
     secondaryIcon: tokens.tabInactive,
-    placeholder: skin.isDark ? "#929CB2" : "#746D67",
+    placeholder: skin.isDark ? "#929CB2" : neutral ? "#707070" : "#746D67",
     accent: tokens.accent,
     accentInk: tokens.accentSoftFg,
     accentWash: tokens.accentSoft,
-    iceBlue: skin.id === "default" ? PEARL_UI.iceBlue : tokens.accentSoft,
+    iceBlue: neutral ? "#C2C2C2" : skin.id === "default" ? PEARL_UI.iceBlue : tokens.accentSoft,
     line: tokens.border,
     onAccent: tokens.accentFg,
     primaryFill: skin.isDark ? skin.glass.dropletFill : tokens.accent,
     primaryBorder: skin.isDark ? "rgba(226,236,250,0.36)" : "rgba(255,255,255,0.48)",
     primaryInk: skin.isDark ? "#F5F7FA" : tokens.accentFg,
     highlight: skin.glass.border,
-    shadow: skin.isDark ? "#000000" : PEARL_UI.shadow,
+    shadow: skin.isDark ? "#000000" : neutral ? "#484848" : PEARL_UI.shadow,
     warning: skin.isDark ? "#E5BE83" : "#8E652B",
     warningSurface: skin.isDark ? "#3A2F20" : "#FFF6E8",
     mineInk: tokens.accentSoftFg,
@@ -253,7 +271,8 @@ export function themePalette(skin: SkinTheme) {
     onDark: "#F8FAFC",
     lightboxScrim: "rgba(12,14,18,0.92)",
     scrim: skin.isDark ? "rgba(0,0,0,0.58)" : "rgba(15,23,42,0.34)",
-    sheen: skin.isDark ? ["#303645", "#232734", "#363D50"] as const : PEARL_UI.sheen,
+    sheen: skin.isDark ? ["#303645", "#232734", "#363D50"] as const
+      : neutral ? ["rgba(255,255,255,0.78)", "rgba(245,245,245,0.44)", "rgba(255,255,255,0.62)"] as const : PEARL_UI.sheen,
   };
 }
 
