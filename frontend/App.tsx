@@ -15,8 +15,8 @@ import { ConnectionForm } from "./src/onboarding/ConnectionForm";
 import { clearLocalAgentDraft } from "./src/onboarding/localAgentDraft";
 import { BringCompanionScreen } from "./src/onboarding/BringCompanionScreen";
 import { useThemedStyles } from "./src/theme/SkinProvider";
-import { BUILTIN_SKINS, type UiPalette } from "./src/theme/skinTokens";
-import { DreamcoreGlassSplash } from "./src/components/splash";
+import type { UiPalette } from "./src/theme/skinTokens";
+import { DreamcoreGlassSplash, SPLASH_FIRST_FRAME } from "./src/components/splash";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   AccessibilityInfo,
@@ -159,7 +159,7 @@ function StartupShell() {
   const [splashVisible, setSplashVisible] = useState(true);
   const onStartupReady = useCallback(() => setReady(true), []);
   const closeSplash = useCallback(() => setSplashVisible(false), []);
-  const pendingColor = BUILTIN_SKINS[systemDark ? "titanium" : "default"].background[0];
+  const pendingColor = SPLASH_FIRST_FRAME;
 
   return <View style={[startupStyles.root, !skinHydrated && { backgroundColor: pendingColor }]}>
     <View style={[startupStyles.root, !skinHydrated && startupStyles.hidden]}

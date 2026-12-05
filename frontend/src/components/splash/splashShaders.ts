@@ -109,6 +109,11 @@ void main() {
   vec3 col = mix(uColorBot, uColorMid, ramp(0.0, 0.55, y));
   col = mix(col, uColorTop, ramp(0.55, 1.0, y));
 
+  // Broad, cool light reaching the upper water.
+  vec2 glowUV = (vUv - vec2(0.47, 0.89)) * vec2(1.25, 2.6);
+  float glow = exp(-dot(glowUV, glowUV)) * 0.13;
+  col = mix(col, vec3(0.96, 0.99, 1.0), glow);
+
   // Crisp underwater caustic filaments that pop sharply when fog is wiped away
   vec2 aspectUv = (vUv - 0.5) * vec2(uResolution.x / max(1.0, uResolution.y), 1.0);
   float c1 = causticWave(aspectUv * 1.75, uTime * 0.62);
@@ -279,8 +284,8 @@ void main() {
     vec2 b = vec2(uCurrPointer.x * uAspect, uCurrPointer.y);
 
     float d = sdSegment(p, a, b);
-    // Solid 1.0 core across inner 62% of stroke radius so a single swipe reaches 100% full clarity
-    float stroke = ramp(uRadius, uRadius * 0.62, d);
+    // A solid center and wider feather keep the edges soft at low mask resolution.
+    float stroke = ramp(uRadius, uRadius * 0.47, d);
     mask = max(mask, stroke);
   }
 
@@ -436,6 +441,8 @@ void main() {
   // Synchronously scale frostVeil by clearMask so wiped region has 0% leftover veil
   vec3 frostedGlass = mix(blurCol, uFrostTint, uMistOpacity * clearMask);
   vec3 col = mix(sharpCol, frostedGlass, frostFactor);
+  // Wet trails catch diffuse ice-blue light rather than exposing a dark streak.
+  col = mix(col, uFrostTint, clamp(c.y * 0.20 * clearMask, 0.0, 0.15));
 
   // Subtle crystalline specular glint on water droplet curvature only
   float spec = clamp(dot(normalize(vec3(n * 20.0, 1.0)), normalize(vec3(-0.35, 0.55, 0.75))) - 0.86, 0.0, 1.0);

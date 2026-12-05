@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { Asset } from "expo-asset";
 import type { SharedValue } from "react-native-reanimated";
-import { MASK_SIZE, SPLASH_ASSETS, SPLASH_CONFIG } from "./splashConfig";
+import { WEB_MASK_SIZE, SPLASH_ASSETS, SPLASH_CONFIG, type SplashColors } from "./splashConfig";
 import { advanceJellies, createJellies, NO_WIPE, readWipe, type WipePoint } from "./splashMotion";
 import { FS_BACKGROUND, FS_BLUR, FS_HEARTFELT, FS_JELLY, FS_WIPE, VS_FULLSCREEN, VS_JELLY } from "./splashShaders";
 
@@ -53,11 +53,12 @@ function createPass(gl: GL, vertex: string, fragment: string, programs: WebGLPro
   };
 }
 
-export function SplashScene({ width, height, reduced, wipe }: {
+export function SplashScene({ width, height, reduced, wipe, colors }: {
   width: number;
   height: number;
   reduced: boolean;
   wipe: SharedValue<WipePoint>;
+  colors: SplashColors;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const reducedRef = useRef(reduced);
@@ -69,7 +70,7 @@ export function SplashScene({ width, height, reduced, wipe }: {
     const gl = canvas.getContext("webgl2", { alpha: false, antialias: false, depth: false, stencil: false, powerPreference: "high-performance" });
     if (!gl) return;
 
-    const { performance: quality, paletteColors, heartfelt, jellyfish, atmosphere } = SPLASH_CONFIG;
+    const { performance: quality, heartfelt, jellyfish, atmosphere } = SPLASH_CONFIG;
     const dpr = Math.min(window.devicePixelRatio || 1, quality.maxDpr);
     canvas.width = Math.max(1, Math.round(width * dpr));
     canvas.height = Math.max(1, Math.round(height * dpr));
@@ -125,8 +126,8 @@ export function SplashScene({ width, height, reduced, wipe }: {
       const sharp = target(sharpWidth, sharpHeight);
       const horizontal = target(blurWidth, blurHeight);
       const vertical = target(blurWidth, blurHeight);
-      let maskRead = target(MASK_SIZE.width, MASK_SIZE.height);
-      let maskWrite = target(MASK_SIZE.width, MASK_SIZE.height);
+      let maskRead = target(WEB_MASK_SIZE.width, WEB_MASK_SIZE.height);
+      let maskWrite = target(WEB_MASK_SIZE.width, WEB_MASK_SIZE.height);
       const jellyTex = makeTexture(1, 1);
       const upload = (texture: WebGLTexture, source: TexImageSource) => {
         gl.bindTexture(gl.TEXTURE_2D, texture);
@@ -165,9 +166,9 @@ export function SplashScene({ width, height, reduced, wipe }: {
         background.use();
         background.point("uResolution", sharpWidth, sharpHeight);
         background.number("uTime", elapsed);
-        background.color("uColorTop", paletteColors.top);
-        background.color("uColorMid", paletteColors.mid);
-        background.color("uColorBot", paletteColors.bot);
+        background.color("uColorTop", colors.top);
+        background.color("uColorMid", colors.mid);
+        background.color("uColorBot", colors.bot);
         background.number("uCaustics", atmosphere.caustics);
         draw();
 
@@ -180,8 +181,8 @@ export function SplashScene({ width, height, reduced, wipe }: {
           jelly.number("uTime", elapsed);
           jelly.number("uSwimAmp", jellyfish.swimAmplitude);
           jelly.number("uSwayAmp", jellyfish.tentacleSway);
-          jelly.color("uPearlTint", paletteColors.pearl);
-          jelly.color("uShadowColor", paletteColors.bot);
+          jelly.color("uPearlTint", colors.pearl);
+          jelly.color("uShadowColor", colors.bot);
           for (let i = jellies.length - 1; i >= 0; i--) {
             const item = jellies[i]!;
             jelly.point("uSize", item.scale * 0.68, item.scale * 1.18);
@@ -214,7 +215,7 @@ export function SplashScene({ width, height, reduced, wipe }: {
         const point = wipe.value;
         const stroke = readWipe(point, previousPoint);
         previousPoint = point;
-        view(maskWrite.buffer, MASK_SIZE.width, MASK_SIZE.height);
+        view(maskWrite.buffer, WEB_MASK_SIZE.width, WEB_MASK_SIZE.height);
         mask.use();
         mask.texture("uPrevMask", maskRead.texture);
         mask.number("uAspect", aspect);
@@ -237,7 +238,7 @@ export function SplashScene({ width, height, reduced, wipe }: {
         glass.number("uDropSpeed", heartfelt.dropSpeed);
         glass.number("uRefraction", heartfelt.refraction);
         glass.number("uMistOpacity", heartfelt.mistOpacity);
-        glass.color("uFrostTint", paletteColors.frost);
+        glass.color("uFrostTint", colors.frost);
         glass.number("uBloom", atmosphere.bloom);
         draw();
         frame = requestAnimationFrame(render);
@@ -249,7 +250,7 @@ export function SplashScene({ width, height, reduced, wipe }: {
     }
 
     return cleanup;
-  }, [height, width, wipe]);
+  }, [colors, height, width, wipe]);
 
   return <canvas ref={canvasRef} aria-hidden style={{ position: "absolute", inset: 0, width: "100%", height: "100%", pointerEvents: "none" }} />;
 }

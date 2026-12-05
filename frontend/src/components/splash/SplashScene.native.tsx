@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useCallback, useEffect, useMemo } from "react";
 import { PixelRatio, StyleSheet } from "react-native";
 import {
   Canvas, FilterMode, MipmapMode, Image as SkiaImage, Skia, TileMode,
@@ -6,8 +6,9 @@ import {
   type SkCanvas, type SkImage, type SkPaint, type SkRect, type SkRuntimeEffect, type SkShader,
   type SkSurface, type Uniforms,
 } from "@shopify/react-native-skia";
-import { useDerivedValue, useFrameCallback, useSharedValue, type SharedValue } from "react-native-reanimated";
-import { MASK_SIZE, SPLASH_ASSETS, SPLASH_CONFIG } from "./splashConfig";
+import { useFrameCallback, useSharedValue, type SharedValue } from "react-native-reanimated";
+import { scheduleOnUI } from "react-native-worklets";
+import { NATIVE_MASK_SCALE, SPLASH_ASSETS, SPLASH_CONFIG, type SplashColors } from "./splashConfig";
 import { advanceJellies, createJellies, NO_WIPE, readWipe, type WipePoint } from "./splashMotion";
 import { BACKGROUND_SKSL, BLUR_SKSL, HEARTFELT_SKSL, JELLY_SKSL, WIPE_SKSL } from "./splashSkSL";
 
@@ -15,27 +16,96 @@ function imageShader(image: SkImage) {
   "worklet";
   const matrix = Skia.Matrix();
   matrix.scale(1 / image.width(), 1 / image.height());
-  return image.makeShaderOptions(TileMode.Clamp, TileMode.Clamp, FilterMode.Linear, MipmapMode.None, matrix);
+  const shader = image.makeShaderOptions(TileMode.Clamp, TileMode.Clamp, FilterMode.Linear, MipmapMode.None, matrix);
+  matrix.dispose();
+  return shader;
 }
 
 function snapshotShader(surface: SkSurface) {
   "worklet";
-  surface.flush();
-  return imageShader(surface.makeImageSnapshot());
+  const snapshot = surface.makeImageSnapshot();
+  try {
+    return imageShader(snapshot);
+  } finally {
+    // The native shader retains its own reference to the image.
+    snapshot.dispose();
+  }
 }
 
 function drawPass(canvas: SkCanvas, rect: SkRect, paint: SkPaint, effect: SkRuntimeEffect, uniforms: Uniforms, inputs: SkShader[]) {
   "worklet";
   const values = processUniforms(effect, uniforms);
-  paint.setShader(inputs.length ? effect.makeShaderWithChildren(values, inputs) : effect.makeShader(values));
-  canvas.drawRect(rect, paint);
+  const shader = inputs.length ? effect.makeShaderWithChildren(values, inputs) : effect.makeShader(values);
+  try {
+    paint.setShader(shader);
+    canvas.drawRect(rect, paint);
+  } finally {
+    paint.setShader(null);
+    shader.dispose();
+  }
 }
 
-export function SplashScene({ width, height, reduced, wipe }: {
+type SceneProps = {
   width: number;
   height: number;
   reduced: boolean;
   wipe: SharedValue<WipePoint>;
+  colors: SplashColors;
+};
+
+const MIN_FRAME_INTERVAL = (1000 / 60) - 1;
+const { performance: quality, heartfelt, jellyfish, atmosphere } = SPLASH_CONFIG;
+
+function createPipeline(pixelWidth: number, pixelHeight: number, seedJellies: ReturnType<typeof createJellies>) {
+  "worklet";
+  const sharpWidth = Math.max(1, Math.round(pixelWidth * quality.sharpScale));
+  const sharpHeight = Math.max(1, Math.round(pixelHeight * quality.sharpScale));
+  const blurWidth = Math.max(1, Math.round(pixelWidth * quality.blurScale));
+  const blurHeight = Math.max(1, Math.round(pixelHeight * quality.blurScale));
+  const maskWidth = Math.max(1, Math.round(pixelWidth * NATIVE_MASK_SCALE));
+  const maskHeight = Math.max(1, Math.round(pixelHeight * NATIVE_MASK_SCALE));
+  const sharp = Skia.Surface.MakeOffscreen(sharpWidth, sharpHeight);
+  const horizontal = Skia.Surface.MakeOffscreen(blurWidth, blurHeight);
+  const vertical = Skia.Surface.MakeOffscreen(blurWidth, blurHeight);
+  const output = Skia.Surface.MakeOffscreen(pixelWidth, pixelHeight);
+  const maskRead = Skia.Surface.MakeOffscreen(maskWidth, maskHeight);
+  const maskWrite = Skia.Surface.MakeOffscreen(maskWidth, maskHeight);
+  const surfaces = [sharp, horizontal, vertical, output, maskRead, maskWrite];
+  if (!sharp || !horizontal || !vertical || !output || !maskRead || !maskWrite) {
+    surfaces.forEach(surface => surface?.dispose());
+    return null;
+  }
+  const black = Skia.Color("black");
+  maskRead.getCanvas().clear(black);
+  maskWrite.getCanvas().clear(black);
+  return {
+    sharp, horizontal, vertical, output, maskRead, maskWrite, surfaces,
+    outputRect: Skia.XYWHRect(0, 0, pixelWidth, pixelHeight),
+    sharpRect: Skia.XYWHRect(0, 0, sharpWidth, sharpHeight),
+    blurRect: Skia.XYWHRect(0, 0, blurWidth, blurHeight),
+    maskRect: Skia.XYWHRect(0, 0, maskWidth, maskHeight),
+    paint: Skia.Paint(),
+    jellies: seedJellies.map(item => ({ ...item })),
+    elapsed: 0, maskTime: 0, lastFrame: undefined as number | undefined, previousPoint: NO_WIPE,
+    hasDrawnStill: false, previousTexture: null as SkImage | null,
+    jellySample: null as SkShader | null,
+    maskSample: snapshotShader(maskRead),
+    // Refresh only the slot that is not currently published to the Canvas.
+    outputImages: [null, null] as [SkImage | null, SkImage | null],
+    outputSlot: 0,
+  };
+}
+
+export function SplashScene(props: SceneProps) {
+  const dpr = Math.min(PixelRatio.get(), quality.maxDpr);
+  const pixelWidth = Math.max(1, Math.round(props.width * dpr));
+  const pixelHeight = Math.max(1, Math.round(props.height * dpr));
+  return <NativeRenderer key={`${pixelWidth}x${pixelHeight}`} {...props} pixelWidth={pixelWidth} pixelHeight={pixelHeight} />;
+}
+
+function NativeRenderer({ width, height, pixelWidth, pixelHeight, reduced, wipe, colors }: SceneProps & {
+  pixelWidth: number;
+  pixelHeight: number;
 }) {
   const texture = useImage(SPLASH_ASSETS.pearlJellyfish);
   const effects = useMemo(() => ({
@@ -46,52 +116,52 @@ export function SplashScene({ width, height, reduced, wipe }: {
     glass: Skia.RuntimeEffect.Make(HEARTFELT_SKSL),
   }), []);
   const frame = useSharedValue<SkImage | null>(null);
-  const { performance: quality, paletteColors, heartfelt, jellyfish, atmosphere } = SPLASH_CONFIG;
-  const dpr = Math.min(PixelRatio.get(), quality.maxDpr);
-  const pixelWidth = Math.max(1, Math.round(width * dpr));
-  const pixelHeight = Math.max(1, Math.round(height * dpr));
+  const active = useSharedValue(false);
   const initialJellies = useMemo(createJellies, []);
-  const pipeline = useDerivedValue(() => {
-    const sharpWidth = Math.max(1, Math.round(pixelWidth * quality.sharpScale));
-    const sharpHeight = Math.max(1, Math.round(pixelHeight * quality.sharpScale));
-    const blurWidth = Math.max(1, Math.round(pixelWidth * quality.blurScale));
-    const blurHeight = Math.max(1, Math.round(pixelHeight * quality.blurScale));
-    const sharp = Skia.Surface.MakeOffscreen(sharpWidth, sharpHeight);
-    const horizontal = Skia.Surface.MakeOffscreen(blurWidth, blurHeight);
-    const vertical = Skia.Surface.MakeOffscreen(blurWidth, blurHeight);
-    const output = Skia.Surface.MakeOffscreen(pixelWidth, pixelHeight);
-    const maskRead = Skia.Surface.MakeOffscreen(MASK_SIZE.width, MASK_SIZE.height);
-    const maskWrite = Skia.Surface.MakeOffscreen(MASK_SIZE.width, MASK_SIZE.height);
-    if (!sharp || !horizontal || !vertical || !output || !maskRead || !maskWrite) return null;
+  const pipeline = useSharedValue<ReturnType<typeof createPipeline> | undefined>(undefined);
 
-    const black = Skia.Color("black");
-    maskRead.getCanvas().clear(black);
-    maskWrite.getCanvas().clear(black);
-    return {
-      sharp, horizontal, vertical, output, maskRead, maskWrite, black,
-      outputRect: Skia.XYWHRect(0, 0, pixelWidth, pixelHeight),
-      sharpRect: Skia.XYWHRect(0, 0, sharpWidth, sharpHeight),
-      blurRect: Skia.XYWHRect(0, 0, blurWidth, blurHeight),
-      maskRect: Skia.XYWHRect(0, 0, MASK_SIZE.width, MASK_SIZE.height),
-      paint: Skia.Paint(),
-      jellies: initialJellies.map(item => ({ ...item })),
-      elapsed: 0, maskTime: 0, previousPoint: NO_WIPE,
-      hasDrawnStill: false, previousTexture: null as SkImage | null,
-    };
-  });
+  useEffect(() => {
+    scheduleOnUI(() => {
+      "worklet";
+      active.value = true;
+    });
+    return () => scheduleOnUI(() => {
+      "worklet";
+      active.value = false;
+      const state = pipeline.value;
+      pipeline.value = undefined;
+      frame.value = null;
+      if (!state) return;
 
-  useFrameCallback(({ timeSincePreviousFrame }) => {
+      state.jellySample?.dispose();
+      state.maskSample.dispose();
+      state.outputImages.forEach(image => image?.dispose());
+      state.paint.dispose();
+      state.surfaces.forEach(surface => surface?.dispose());
+    });
+  }, [active, frame, pipeline]);
+
+  useFrameCallback(useCallback(({ timestamp }: { timestamp: number }) => {
     "worklet";
-    const state = pipeline.value;
     const { background, jelly, blur, mask, glass } = effects;
-    if (!state || !background || !jelly || !blur || !mask || !glass) return;
+    if (!active.value || !background || !jelly || !blur || !mask || !glass) return;
+    if (pipeline.value === undefined) pipeline.value = createPipeline(pixelWidth, pixelHeight, initialJellies);
+    const state = pipeline.value;
+    if (!state) return;
+    const interval = timestamp - (state.lastFrame ?? timestamp);
+    if (state.lastFrame !== undefined && interval < MIN_FRAME_INTERVAL) return;
+    state.lastFrame = timestamp;
     const point = wipe.value;
     const stroke = readWipe(point, state.previousPoint);
     state.previousPoint = point;
-    const dt = Math.min(0.05, (timeSincePreviousFrame ?? 0) / 1000);
+    const dt = Math.min(0.05, interval / 1000);
     if (reduced && state.hasDrawnStill && !stroke.draw && state.maskTime <= 0 && state.previousTexture === texture) return;
     state.hasDrawnStill = reduced;
-    state.previousTexture = texture;
+    if (state.previousTexture !== texture) {
+      state.jellySample?.dispose();
+      state.jellySample = texture ? imageShader(texture) : null;
+      state.previousTexture = texture;
+    }
     if (!reduced) state.elapsed += dt;
     advanceJellies(state.jellies, reduced ? 0 : dt, state.elapsed, jellyfish.swimAmplitude);
 
@@ -101,12 +171,12 @@ export function SplashScene({ width, height, reduced, wipe }: {
     const sharpCanvas = sharp.getCanvas();
     drawPass(sharpCanvas, sharpRect, paint, background, {
       uSurfaceSize: sharpSize, uResolution: sharpSize, uTime: elapsed,
-      uColorTop: paletteColors.top, uColorMid: paletteColors.mid, uColorBot: paletteColors.bot,
+      uColorTop: colors.top, uColorMid: colors.mid, uColorBot: colors.bot,
       uCaustics: atmosphere.caustics,
     }, []);
 
-    if (texture) {
-      const image = imageShader(texture);
+    const image = state.jellySample;
+    if (image) {
       for (let i = state.jellies.length - 1; i >= 0; i--) {
         const item = state.jellies[i]!;
         const jellyWidth = item.scale * 0.68;
@@ -121,7 +191,7 @@ export function SplashScene({ width, height, reduced, wipe }: {
           uTime: elapsed, uPulse: item.contraction, uDelayedPulse: item.delayedContraction,
           uAlphaScale: item.alpha, uDepthSoft: item.depthSoft, uSeed: item.seed,
           uSwimAmp: jellyfish.swimAmplitude, uSwayAmp: jellyfish.tentacleSway,
-          uPearlTint: paletteColors.pearl, uShadowColor: paletteColors.bot,
+          uPearlTint: colors.pearl, uShadowColor: colors.bot,
         };
         const shadowX = item.x + 0.022;
         const shadowY = item.y - 0.026;
@@ -135,35 +205,54 @@ export function SplashScene({ width, height, reduced, wipe }: {
     }
 
     const sharpImage = snapshotShader(sharp);
-    drawPass(horizontal.getCanvas(), blurRect, paint, blur, {
-      uSurfaceSize: blurSize, uTexelStep: [heartfelt.blurSpread / blurRect.width, 0],
-    }, [sharpImage]);
-    drawPass(vertical.getCanvas(), blurRect, paint, blur, {
-      uSurfaceSize: blurSize, uTexelStep: [0, heartfelt.blurSpread / blurRect.height],
-    }, [snapshotShader(horizontal)]);
+    try {
+      drawPass(horizontal.getCanvas(), blurRect, paint, blur, {
+        uSurfaceSize: blurSize, uTexelStep: [heartfelt.blurSpread / blurRect.width, 0],
+      }, [sharpImage]);
+      const horizontalImage = snapshotShader(horizontal);
+      try {
+        drawPass(vertical.getCanvas(), blurRect, paint, blur, {
+          uSurfaceSize: blurSize, uTexelStep: [0, heartfelt.blurSpread / blurRect.height],
+        }, [horizontalImage]);
+      } finally {
+        horizontalImage.dispose();
+      }
 
-    const decay = heartfelt.reFogSpeed * 0.66 * dt;
-    if (stroke.draw || state.maskTime > 0) {
-      drawPass(state.maskWrite.getCanvas(), maskRect, paint, mask, {
-        uSurfaceSize: [MASK_SIZE.width, MASK_SIZE.height], uAspect: pixelWidth / pixelHeight,
-        uPrevPointer: [stroke.previousX, stroke.previousY], uCurrPointer: [point.x, point.y],
-        uIsWiping: Number(stroke.draw), uRadius: heartfelt.wipeRadius, uDecay: decay,
-      }, [snapshotShader(state.maskRead)]);
-      [state.maskRead, state.maskWrite] = [state.maskWrite, state.maskRead];
-      state.maskTime = stroke.draw ? 1 : Math.max(0, state.maskTime - decay);
+      const decay = heartfelt.reFogSpeed * 0.66 * dt;
+      if (stroke.draw || state.maskTime > 0) {
+        drawPass(state.maskWrite.getCanvas(), maskRect, paint, mask, {
+          uSurfaceSize: [maskRect.width, maskRect.height], uAspect: pixelWidth / pixelHeight,
+          uPrevPointer: [stroke.previousX, stroke.previousY], uCurrPointer: [point.x, point.y],
+          uIsWiping: Number(stroke.draw), uRadius: heartfelt.wipeRadius, uDecay: decay,
+        }, [state.maskSample]);
+        [state.maskRead, state.maskWrite] = [state.maskWrite, state.maskRead];
+        const nextMask = snapshotShader(state.maskRead);
+        state.maskSample.dispose();
+        state.maskSample = nextMask;
+        state.maskTime = stroke.draw ? 1 : Math.max(0, state.maskTime - decay);
+      }
+
+      const blurredImage = snapshotShader(vertical);
+      try {
+        drawPass(state.output.getCanvas(), state.outputRect, paint, glass, {
+          uSurfaceSize: [pixelWidth, pixelHeight], uResolution: [pixelWidth, pixelHeight], uTime: elapsed,
+          uRainAmount: heartfelt.rainAmount, uDropSpeed: heartfelt.dropSpeed,
+          uRefraction: heartfelt.refraction, uMistOpacity: heartfelt.mistOpacity,
+          uFrostTint: colors.frost, uBloom: atmosphere.bloom,
+        }, [sharpImage, blurredImage, state.maskSample]);
+      } finally {
+        blurredImage.dispose();
+      }
+      state.output.flush();
+      const slot = state.outputSlot;
+      const outputImage = state.output.makeImageSnapshot(state.outputRect, state.outputImages[slot] ?? undefined);
+      state.outputImages[slot] = outputImage;
+      frame.value = outputImage;
+      state.outputSlot = 1 - slot;
+    } finally {
+      sharpImage.dispose();
     }
-
-    const canvas = state.output.getCanvas();
-    canvas.clear(state.black);
-    drawPass(canvas, state.outputRect, paint, glass, {
-      uSurfaceSize: [pixelWidth, pixelHeight], uResolution: [pixelWidth, pixelHeight], uTime: elapsed,
-      uRainAmount: heartfelt.rainAmount, uDropSpeed: heartfelt.dropSpeed,
-      uRefraction: heartfelt.refraction, uMistOpacity: heartfelt.mistOpacity,
-      uFrostTint: paletteColors.frost, uBloom: atmosphere.bloom,
-    }, [sharpImage, snapshotShader(vertical), snapshotShader(state.maskRead)]);
-    state.output.flush();
-    frame.value = state.output.makeImageSnapshot();
-  });
+  }, [active, colors, effects, frame, initialJellies, pipeline, pixelHeight, pixelWidth, reduced, texture, wipe]));
 
   return <Canvas pointerEvents="none" style={StyleSheet.absoluteFill}>
     <SkiaImage image={frame} x={0} y={0} width={width} height={height} fit="fill" />
