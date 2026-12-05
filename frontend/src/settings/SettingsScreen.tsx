@@ -11,7 +11,7 @@ import type { SelfServiceResult } from "../auth/account-session";
 import type { ChatClient } from "../chat/client";
 import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
 import { saveAccountExport } from "./account-export";
-import { RaindropGlass } from "../components/RaindropGlass";
+import { DreamcoreGlassSplash } from "../components/splash";
 import { LiquidColorSliders } from "./LiquidColorSliders";
 import { ElasticSwitch } from "../components/ElasticSwitch";
 import { LiquidProgressButton } from "../components/LiquidProgressButton";
@@ -355,7 +355,7 @@ export function SettingsScreen({
               <Ionicons name="water-outline" size={16} color={ui.accentInk} />
               <Text style={styles.splashPreviewLabel}>预览开屏</Text>
             </PressableScale>
-            {splashPreview && <RaindropGlass preview onDismiss={closeSplashPreview} />}
+            {splashPreview && <DreamcoreGlassSplash preview onDismiss={closeSplashPreview} />}
 
             <Text style={styles.subLabel}>字体大小</Text>
             <View style={styles.pillRow}>

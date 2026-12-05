@@ -15,8 +15,8 @@ import { ConnectionForm } from "./src/onboarding/ConnectionForm";
 import { clearLocalAgentDraft } from "./src/onboarding/localAgentDraft";
 import { BringCompanionScreen } from "./src/onboarding/BringCompanionScreen";
 import { useThemedStyles } from "./src/theme/SkinProvider";
-import { BUILTIN_SKINS, type UiPalette } from "./src/theme/skinTokens";
-import { RaindropGlass } from "./src/components/RaindropGlass";
+import type { UiPalette } from "./src/theme/skinTokens";
+import { DreamcoreGlassSplash, preloadJellyfishArtwork, SPLASH_FIRST_FRAME } from "./src/components/splash";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   AccessibilityInfo,
@@ -157,20 +157,27 @@ function StartupShell() {
   const systemDark = useColorScheme() === "dark";
   const [ready, setReady] = useState(false);
   const [splashVisible, setSplashVisible] = useState(true);
+  const [splashLeaving, setSplashLeaving] = useState(false);
+  const splashBlocksApp = splashVisible && !splashLeaving;
+  const startSplashExit = useCallback(() => setSplashLeaving(true), []);
   const onStartupReady = useCallback(() => setReady(true), []);
   const closeSplash = useCallback(() => setSplashVisible(false), []);
-  const pendingColor = BUILTIN_SKINS[systemDark ? "titanium" : "default"].background[0];
+  const pendingColor = SPLASH_FIRST_FRAME;
+
+  useEffect(() => {
+    void preloadJellyfishArtwork().catch(() => undefined);
+  }, []);
 
   return <View style={[startupStyles.root, !skinHydrated && { backgroundColor: pendingColor }]}>
     <View style={[startupStyles.root, !skinHydrated && startupStyles.hidden]}
-      pointerEvents={splashVisible ? "none" : "auto"}
-      accessibilityElementsHidden={splashVisible}
-      importantForAccessibility={splashVisible ? "no-hide-descendants" : "auto"}
-      aria-hidden={splashVisible}>
+      pointerEvents={splashBlocksApp ? "none" : "auto"}
+      accessibilityElementsHidden={splashBlocksApp}
+      importantForAccessibility={splashBlocksApp ? "no-hide-descendants" : "auto"}
+      aria-hidden={splashBlocksApp}>
       <AppShell onStartupReady={onStartupReady} />
     </View>
     {splashVisible && <StatusBar style={(skinHydrated ? skin.isDark : systemDark) ? "light" : "dark"} />}
-    {skinHydrated && splashVisible && <RaindropGlass ready={ready} onDismiss={closeSplash} />}
+    {skinHydrated && splashVisible && <DreamcoreGlassSplash ready={ready} onExitStart={startSplashExit} onDismiss={closeSplash} />}
   </View>;
 }
 

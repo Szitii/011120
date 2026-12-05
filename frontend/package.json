@@ -16,9 +16,11 @@
     "@expo/metro-runtime": "~58.0.17",
     "@expo/vector-icons": "^15.1.1",
     "@react-native-async-storage/async-storage": "2.2.0",
+    "@shopify/react-native-skia": "2.14.0",
     "@supabase/auth-js": "^2.119.2",
     "expo": "^58.0.26",
     "expo-application": "~58.1.2",
+    "expo-asset": "~58.0.21",
     "expo-audio": "~58.0.12",
     "expo-blur": "~58.0.6",
     "expo-clipboard": "~58.0.4",
@@ -38,9 +40,11 @@
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "react-native": "0.88.1",
+    "react-native-reanimated": "4.7.1",
     "react-native-url-polyfill": "^3.0.0",
     "react-native-view-shot": "6.1.1",
-    "react-native-web": "^0.21.0"
+    "react-native-web": "^0.21.0",
+    "react-native-worklets": "0.13.0"
   },
   "devDependencies": {
     "@types/node": "^22.20.2",
