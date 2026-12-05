@@ -35,7 +35,7 @@ export const DEFAULT_CONFIG = {
   atmosphere: {
     caustics: 0.16,        // 清透水下焦散光斑
     bloom: 0.03,           // 极克制柔光，不糊平水母纹理
-    showWatermark: true    // 水底极简诗行水印（强虚实对比参照）
+    showWatermark: false   // 关闭水底诗行水印
   },
   palettes: {
     // 默认：清透深浅冰雾蓝（压深半个度、零褐灰脏感，白色珍珠水母一擦即亮）
