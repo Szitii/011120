@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useRef, useState, type ComponentRef } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Animated, Easing, Pressable, StyleSheet, Text, View } from "react-native";
 import { Image } from "expo-image";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import type { CompanionAction } from "../../../contracts/companion-actions.ts";
@@ -9,14 +9,15 @@ import { RoomEngine, type ActorFrame } from "../room/roomEngine";
 import { useAppIsActive } from "../state/useAppIsActive";
 import { roomActivityLabel } from "../home/roomActivity";
 import { RADIUS, SPACING } from "../theme/layoutTokens";
+import { motionTokens, REDUCED_MOTION_FADE_MS, useReducedMotion } from "../theme/motionTokens";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import { BUILTIN_SKINS, type UiPalette } from "../theme/skinTokens";
+import { hapticImpactLight } from "../utils/haptics";
 import { PressableScale } from "./PressableScale";
 import { LiquidGlassSurface } from "./LiquidGlassSurface";
 import { PearlTransitionLoader } from "./PearlTransitionLoader";
 
 const ACTIONS = [["WAVE", "挥手"], ["PAT_HEAD", "摸头"], ["HUG", "抱抱"], ["CUDDLE", "贴贴"]] as const;
-const ACTOR_IDS = ["companion", "user"] as const;
 const WALK = ["walk_1", "walk_2", "walk_3", "walk_4"] as const;
 const WALK_FRONT = ["walk_front_1", "walk_front_2", "walk_front_3", "walk_front_4"] as const;
 const WALK_BACK = ["walk_back_1", "walk_back_2", "walk_back_3", "walk_back_4"] as const;
@@ -78,6 +79,278 @@ function spriteFor(frame: ActorFrame): CharacterAction {
   return frame.wave ? "wave" : "idle";
 }
 
+function actorPoseKey(frame: ActorFrame): string {
+  if (frame.phase === "WALK") return "WALK";
+  return `${frame.phase}:${frame.furniture ?? ""}:${frame.wave ? "wave" : ""}`;
+}
+
+const ACTOR_EXIT_MS = 110;
+const ACTOR_GAP_MS = 30;
+const MIST_RING_MS = 380;
+const BREATH_HALF_MS = 2100;
+
+const AnimatedActorLayer = memo(function AnimatedActorLayer({
+  id,
+  actor,
+  size,
+  duoActive,
+  awake,
+  ready,
+  reducedMotion,
+  tapSignal,
+  mistColor,
+  onTexture,
+}: {
+  id: ActorId;
+  actor: ActorFrame;
+  size: Size;
+  duoActive: boolean;
+  awake: boolean;
+  ready: boolean;
+  reducedMotion: boolean;
+  tapSignal: number;
+  mistColor: string;
+  onTexture: TextureResult;
+}) {
+  const targetActor = actor.incoming ?? actor;
+  const targetKey = actorPoseKey(targetActor);
+
+  const [displayActor, setDisplayActor] = useState<ActorFrame>(targetActor);
+  const committedKeyRef = useRef(targetKey);
+  const transitionRunRef = useRef(0);
+  const latestTargetRef = useRef(targetActor);
+  latestTargetRef.current = targetActor;
+
+  const stateOpacity = useRef(new Animated.Value(1)).current;
+  const stateScale = useRef(new Animated.Value(1)).current;
+  const stateSinkY = useRef(new Animated.Value(0)).current;
+  const breathY = useRef(new Animated.Value(0)).current;
+  const tapScale = useRef(new Animated.Value(1)).current;
+  const mistScale = useRef(new Animated.Value(0.8)).current;
+  const mistOpacity = useRef(new Animated.Value(0)).current;
+
+  const triggerMistRing = useCallback(() => {
+    if (reducedMotion) return;
+    mistScale.stopAnimation();
+    mistOpacity.stopAnimation();
+    mistScale.setValue(0.8);
+    mistOpacity.setValue(0.22);
+    Animated.parallel([
+      Animated.timing(mistScale, {
+        toValue: 1.35,
+        duration: MIST_RING_MS,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+      Animated.timing(mistOpacity, {
+        toValue: 0,
+        duration: MIST_RING_MS,
+        easing: Easing.out(Easing.quad),
+        useNativeDriver: true,
+      }),
+    ]).start();
+  }, [mistOpacity, mistScale, reducedMotion]);
+
+  // Two-stage staggered pose transition (110ms exit -> 30ms gap -> cardSpring entrance)
+  useEffect(() => {
+    if (committedKeyRef.current === targetKey) {
+      setDisplayActor(targetActor);
+      return;
+    }
+    committedKeyRef.current = targetKey;
+    const runId = ++transitionRunRef.current;
+
+    stateOpacity.stopAnimation();
+    stateScale.stopAnimation();
+    stateSinkY.stopAnimation();
+
+    if (reducedMotion) {
+      Animated.timing(stateOpacity, {
+        toValue: 0,
+        duration: REDUCED_MOTION_FADE_MS / 2,
+        useNativeDriver: true,
+      }).start(({ finished }) => {
+        if (!finished || transitionRunRef.current !== runId) return;
+        setDisplayActor(latestTargetRef.current);
+        stateScale.setValue(1);
+        stateSinkY.setValue(0);
+        Animated.timing(stateOpacity, {
+          toValue: 1,
+          duration: REDUCED_MOTION_FADE_MS / 2,
+          useNativeDriver: true,
+        }).start();
+      });
+      return;
+    }
+
+    Animated.sequence([
+      Animated.parallel([
+        Animated.timing(stateOpacity, {
+          toValue: 0,
+          duration: ACTOR_EXIT_MS,
+          easing: Easing.in(Easing.quad),
+          useNativeDriver: true,
+        }),
+        Animated.timing(stateScale, {
+          toValue: 0.97,
+          duration: ACTOR_EXIT_MS,
+          easing: Easing.in(Easing.quad),
+          useNativeDriver: true,
+        }),
+        Animated.timing(stateSinkY, {
+          toValue: 2,
+          duration: ACTOR_EXIT_MS,
+          easing: Easing.in(Easing.quad),
+          useNativeDriver: true,
+        }),
+      ]),
+      Animated.delay(ACTOR_GAP_MS),
+    ]).start(({ finished }) => {
+      if (!finished || transitionRunRef.current !== runId) return;
+      setDisplayActor(latestTargetRef.current);
+      stateOpacity.setValue(0);
+      stateScale.setValue(0.96);
+      stateSinkY.setValue(0);
+      triggerMistRing();
+      Animated.parallel([
+        Animated.spring(stateScale, {
+          toValue: 1,
+          stiffness: motionTokens.cardSpring.stiffness,
+          damping: motionTokens.cardSpring.damping,
+          mass: motionTokens.cardSpring.mass,
+          useNativeDriver: true,
+        }),
+        Animated.timing(stateOpacity, {
+          toValue: 1,
+          duration: 180,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true,
+        }),
+      ]).start();
+    });
+  }, [reducedMotion, stateOpacity, stateScale, stateSinkY, targetActor, targetKey, triggerMistRing]);
+
+  // Weightless idle breathing (4.2s cycle, 0 -> -2.5px -> 0)
+  useEffect(() => {
+    if (reducedMotion || !awake || !ready || duoActive) {
+      breathY.stopAnimation();
+      breathY.setValue(0);
+      return;
+    }
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(breathY, {
+          toValue: -2.5,
+          duration: BREATH_HALF_MS,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: true,
+        }),
+        Animated.timing(breathY, {
+          toValue: 0,
+          duration: BREATH_HALF_MS,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: true,
+        }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [awake, breathY, duoActive, ready, reducedMotion]);
+
+  // Tap micro-bounce (1 -> 0.96 -> 1.02 -> 1)
+  const lastTapRef = useRef(0);
+  useEffect(() => {
+    if (tapSignal === 0 || tapSignal === lastTapRef.current) return;
+    lastTapRef.current = tapSignal;
+    if (reducedMotion) return;
+    tapScale.stopAnimation();
+    tapScale.setValue(1);
+    Animated.sequence([
+      Animated.timing(tapScale, {
+        toValue: 0.96,
+        duration: 75,
+        easing: Easing.out(Easing.quad),
+        useNativeDriver: true,
+      }),
+      Animated.timing(tapScale, {
+        toValue: 1.02,
+        duration: 110,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+      Animated.spring(tapScale, {
+        toValue: 1,
+        stiffness: motionTokens.cardSpring.stiffness,
+        damping: motionTokens.cardSpring.damping,
+        mass: motionTokens.cardSpring.mass,
+        useNativeDriver: true,
+      }),
+    ]).start();
+  }, [reducedMotion, tapScale, tapSignal]);
+
+  useEffect(() => () => {
+    stateOpacity.stopAnimation();
+    stateScale.stopAnimation();
+    stateSinkY.stopAnimation();
+    breathY.stopAnimation();
+    tapScale.stopAnimation();
+    mistScale.stopAnimation();
+    mistOpacity.stopAnimation();
+  }, [breathY, mistOpacity, mistScale, stateOpacity, stateScale, stateSinkY, tapScale]);
+
+  const action = spriteFor(displayActor);
+  const sprites = id === "user" ? GIRL_SPRITES : BOY_SPRITES;
+  const mirrored = displayActor.phase === "WALK" && (
+    displayActor.facingDir === "side" && displayActor.facingLeft
+    || displayActor.facingDir === "front" && displayActor.step === 3 && sprites === GIRL_SPRITES
+  );
+  const inBed = displayActor.furniture === "bed" && displayActor.point.ny < BED_FLOOR_EDGE;
+  const beforeSofaFront = displayActor.furniture === "sofa" && displayActor.point.ny < SOFA_SLOT.top + SOFA_SLOT.height;
+  const zIndex = inBed ? 530 : beforeSofaFront ? 660 : depth(displayActor.point.ny) + 1;
+  const height = 0.175;
+  const width = height;
+  const actorBox = box(size, displayActor.point.nx - width / 2, displayActor.point.ny - height * 0.973, width, height);
+
+  return (
+    <>
+      {!reducedMotion && !duoActive && (
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            styles.mistRing,
+            {
+              left: Math.round(size.width * displayActor.point.nx) - 22,
+              top: Math.round(size.height * displayActor.point.ny) - 10,
+              zIndex: Math.max(1, zIndex - 1),
+              borderColor: mistColor,
+              opacity: mistOpacity,
+              transform: [{ scale: mistScale }],
+            },
+          ]}
+        />
+      )}
+      <Animated.View
+        testID={`room-actor-${id}`}
+        pointerEvents="none"
+        style={[
+          actorBox,
+          {
+            zIndex,
+            opacity: duoActive ? 0 : stateOpacity,
+            transform: [
+              { translateY: Animated.add(breathY, stateSinkY) },
+              { scaleX: mirrored ? -1 : 1 },
+              { scale: Animated.multiply(stateScale, tapScale) },
+            ],
+          },
+        ]}
+      >
+        <SpriteFrames sources={sprites} current={action} onTexture={onTexture} />
+      </Animated.View>
+    </>
+  );
+});
+
 export function PearlInteractiveRoom({ companionName, isActive = true, externalAction, companionSpeech, onAction, onOpenDiary, diaryLifted = false, onOpenChat, onCapture, capturing = false, onRetryLoad }: {
   companionName: string;
   isActive?: boolean;
@@ -93,9 +366,11 @@ export function PearlInteractiveRoom({ companionName, isActive = true, externalA
 }) {
   const { skin, ui } = useSkin();
   const themed = useThemedStyles(createThemedStyles);
+  const reducedMotion = useReducedMotion();
   const appActive = useAppIsActive();
   const [engine] = useState(() => new RoomEngine());
   const [frame, setFrame] = useState(() => engine.snapshot());
+  const [companionTapSignal, setCompanionTapSignal] = useState(0);
   const [size, setSize] = useState<Size>({ width: 344, height: 430 });
   // 深色外观默认使用夜间光线；右上角的日/月按钮作为一次性手动覆盖。
   const [nightOverride, setNightOverride] = useState<boolean | null>(null);
@@ -145,38 +420,16 @@ export function PearlInteractiveRoom({ companionName, isActive = true, externalA
 
   function interact() {
     if (!awake || !ready || sleeping) return;
+    hapticImpactLight();
+    setCompanionTapSignal(count => count + 1);
     setMenu(open => !open);
   }
-
-  // `incoming` is the pose fading in during a crossfade; it needs only its one image.
-  const renderActor = (id: ActorId, actor: ActorFrame = frame.actors[id], incoming = false) => {
-    const action = spriteFor(actor);
-    const sprites = id === "user" ? GIRL_SPRITES : BOY_SPRITES;
-    const mirrored = actor.phase === "WALK" && (
-      actor.facingDir === "side" && actor.facingLeft
-      || actor.facingDir === "front" && actor.step === 3 && sprites === GIRL_SPRITES
-    );
-    const inBed = actor.furniture === "bed" && actor.point.ny < BED_FLOOR_EDGE;
-    const beforeSofaFront = actor.furniture === "sofa" && actor.point.ny < SOFA_SLOT.top + SOFA_SLOT.height;
-    const zIndex = inBed ? 530 : beforeSofaFront ? 660 : depth(actor.point.ny) + 1;
-    // All poses share the same canvas and foot baseline.
-    const height = .175;
-    const width = height;
-    const key = incoming ? `${id}-incoming` : id;
-    return <View key={key} testID={`room-actor-${key}`} pointerEvents="none" style={[box(size, actor.point.nx - width / 2,
-      actor.point.ny - height * .973, width, height), {
-      zIndex, opacity: frame.duo ? 0 : actor.opacity ?? 1,
-      transform: [{ scaleX: mirrored ? -1 : 1 }],
-    }]}>
-      {incoming ? <SceneImage source={sprites[action]} onTexture={onTexture} />
-        : <SpriteFrames sources={sprites} current={action} onTexture={onTexture} />}
-    </View>;
-  };
 
   const companion = frame.actors.companion.point;
   const labelColor = night ? ui.onDark : BUILTIN_SKINS.default.colors.ink;
   const activity = roomActivityLabel(frame.actors.companion);
   const lightGlow = night ? ui.roomLightGlow.night : ui.roomLightGlow.day;
+  const mistColor = night ? "rgba(228, 236, 248, 0.65)" : "rgba(245, 247, 252, 0.85)";
   return <View style={[styles.frame, { borderColor: skin.colors.border, backgroundColor: skin.colors.canvas }]}
     onLayout={event => {
       const { width, height } = event.nativeEvent.layout;
@@ -184,9 +437,30 @@ export function PearlInteractiveRoom({ companionName, isActive = true, externalA
     }}>
     <View ref={scene} collapsable={false} testID="home-room-scene" style={StyleSheet.absoluteFill}>
       <Furniture size={size} onTexture={onTexture} diaryLifted={diaryLifted} />
-      {renderActor("companion")}
-      {renderActor("user")}
-      {ACTOR_IDS.map(id => frame.actors[id].incoming && renderActor(id, frame.actors[id].incoming, true))}
+      <AnimatedActorLayer
+        id="companion"
+        actor={frame.actors.companion}
+        size={size}
+        duoActive={Boolean(frame.duo)}
+        awake={awake}
+        ready={ready}
+        reducedMotion={reducedMotion}
+        tapSignal={companionTapSignal}
+        mistColor={mistColor}
+        onTexture={onTexture}
+      />
+      <AnimatedActorLayer
+        id="user"
+        actor={frame.actors.user}
+        size={size}
+        duoActive={Boolean(frame.duo)}
+        awake={awake}
+        ready={ready}
+        reducedMotion={reducedMotion}
+        tapSignal={0}
+        mistColor={mistColor}
+        onTexture={onTexture}
+      />
       <View pointerEvents="none" style={[box(size, SOFA.left, SOFA.top, SOFA.width, SOFA.height), { zIndex: 680 }]}>
         <SceneImage source={SOFA_FRONT} onTexture={onTexture} />
       </View>
@@ -340,6 +614,14 @@ const styles = StyleSheet.create({
   },
   speechText: { fontSize: 12, lineHeight: 16, fontWeight: "500" },
   ripple: { width: 28, height: 17, borderWidth: 1.5, borderRadius: 16 },
+  mistRing: {
+    position: "absolute",
+    width: 44,
+    height: 22,
+    borderRadius: 22,
+    borderWidth: 1.25,
+    backgroundColor: "rgba(235, 241, 250, 0.14)",
+  },
   hitLayer: { ...StyleSheet.absoluteFill, zIndex: 1000 },
   target: { zIndex: 1001 },
   actorTarget: { zIndex: 1002 },

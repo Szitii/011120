@@ -6,9 +6,10 @@ import * as ImagePicker from "expo-image-picker";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { CommunityButton, useCommunityStyles } from "../community/components";
 import { GlassPopover, type GlassPopoverItem } from "../components/GlassPopover";
+import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { PressableScale } from "../components/PressableScale";
 import { SubPageHeader } from "../components/SubPageHeader";
-import { CHROME, RADIUS, SPACING } from "../theme/layoutTokens";
+import { CHROME, RADIUS, SOFT_SURFACE_SHADOW, SPACING } from "../theme/layoutTokens";
 import { MediaLightbox } from "../components/MediaLightbox";
 import { useSkin } from "../theme/SkinProvider";
 import type { HomeScope } from "../home/keys";
@@ -303,7 +304,7 @@ function AlbumPhoto({
   onDeleteRequest?: () => void;
 }) {
   const s = useCommunityStyles();
-  const { ui } = useSkin();
+  const { skin, ui } = useSkin();
   const [preview, setPreview] = useState(false);
   const [uri, setUri] = useState<string>();
   const [failed, setFailed] = useState(false);
@@ -407,51 +408,82 @@ function AlbumPhoto({
     </PressableScale> : <ActivityIndicator accessibilityLabel="正在读取照片" />}
     <MediaLightbox
       visible={preview}
+      frostedBackdrop
       title={label}
       closeLabel="关闭大图"
       onClose={close}
       headerActions={
-        <View style={styles.previewActions}>
-          {isWeb && (
-            <CommunityButton
-              primary
-              label={photoAction === "export" ? "导出中…" : "下载原图"}
-              disabled={photoBusy || !photoReady}
-              onPress={() => void handleExport()}
-            />
-          )}
-          {isNativePhotoSupported && (
-            <>
-              <CommunityButton
-                label={photoAction === "share" ? "分享中…" : "分享图片"}
-                disabled={photoBusy || !photoReady}
-                onPress={() => void handleShare()}
-              />
-              <CommunityButton
-                primary
-                label={photoAction === "export" ? "保存中…" : "保存图片"}
+        <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.pill} style={styles.previewCapsule}>
+          <View style={styles.previewActions}>
+            {isWeb && (
+              <PressableScale
+                haptic="selection"
+                accessibilityRole="button"
+                accessibilityLabel={photoAction === "export" ? "导出中" : "下载原图"}
                 disabled={photoBusy || !photoReady}
                 onPress={() => void handleExport()}
-              />
-            </>
-          )}
-          {onDeleteRequest && (
-            <CommunityButton
-              label="删除"
-              disabled={photoBusy}
-              onPress={() => {
-                close();
-                onDeleteRequest();
-              }}
-            />
-          )}
-        </View>
+                style={[styles.capsuleAction, (photoBusy || !photoReady) && styles.capsuleActionDisabled]}
+              >
+                <Ionicons name="download-outline" size={16} color={skin.colors.ink} />
+                <Text style={[styles.capsuleActionText, { color: skin.colors.ink }]}>
+                  {photoAction === "export" ? "导出中…" : "下载"}
+                </Text>
+              </PressableScale>
+            )}
+            {isNativePhotoSupported && (
+              <>
+                <PressableScale
+                  haptic="selection"
+                  accessibilityRole="button"
+                  accessibilityLabel={photoAction === "share" ? "分享中" : "分享图片"}
+                  disabled={photoBusy || !photoReady}
+                  onPress={() => void handleShare()}
+                  style={[styles.capsuleAction, (photoBusy || !photoReady) && styles.capsuleActionDisabled]}
+                >
+                  <Ionicons name="share-outline" size={16} color={skin.colors.ink} />
+                  <Text style={[styles.capsuleActionText, { color: skin.colors.ink }]}>
+                    {photoAction === "share" ? "分享中…" : "分享"}
+                  </Text>
+                </PressableScale>
+                <PressableScale
+                  haptic="selection"
+                  accessibilityRole="button"
+                  accessibilityLabel={photoAction === "export" ? "保存中" : "保存图片"}
+                  disabled={photoBusy || !photoReady}
+                  onPress={() => void handleExport()}
+                  style={[styles.capsuleAction, (photoBusy || !photoReady) && styles.capsuleActionDisabled]}
+                >
+                  <Ionicons name="download-outline" size={16} color={skin.colors.ink} />
+                  <Text style={[styles.capsuleActionText, { color: skin.colors.ink }]}>
+                    {photoAction === "export" ? "保存中…" : "保存"}
+                  </Text>
+                </PressableScale>
+              </>
+            )}
+            {onDeleteRequest && (
+              <PressableScale
+                haptic="selection"
+                accessibilityRole="button"
+                accessibilityLabel="删除"
+                disabled={photoBusy}
+                onPress={() => {
+                  close();
+                  onDeleteRequest();
+                }}
+                style={[styles.capsuleAction, photoBusy && styles.capsuleActionDisabled]}
+              >
+                <Ionicons name="trash-outline" size={16} color={ui.danger} />
+                <Text style={[styles.capsuleActionText, { color: ui.danger }]}>删除</Text>
+              </PressableScale>
+            )}
+          </View>
+        </LiquidGlassSurface>
       }
       notice={exportFeedback ? (
         <Text
           accessibilityLiveRegion="polite"
           accessibilityRole={exportFeedback.isError ? "alert" : undefined}
-          style={[s.meta, styles.previewNotice, { color: ui.onDark }]}
+          style={[s.meta, styles.previewNotice, { color: exportFeedback.isError ? ui.danger : skin.colors.inkSub }]}
         >
           {exportFeedback.message}
         </Text>
@@ -461,18 +493,27 @@ function AlbumPhoto({
         render: () => (
           failed || previewFailed ? (
             <View style={styles.previewFailure}>
-              <Text accessibilityRole="alert" style={[s.body, { color: ui.onDark }]}>照片加载失败</Text>
+              <Text accessibilityRole="alert" style={[s.body, { color: skin.colors.ink }]}>照片加载失败</Text>
               <CommunityButton label="重试加载照片" disabled={photoBusy} onPress={retryPhoto} />
             </View>
           ) : uri ? (
-            <Image
-              key={attempt}
-              accessibilityLabel={label}
-              source={{ uri }}
-              contentFit="contain"
-              style={styles.fullPhoto}
-              onError={() => { if (activeAttempt.current === attempt) setPreviewFailed(true); }}
-            />
+            <View style={[styles.polaroidLightboxFrame, SOFT_SURFACE_SHADOW, {
+              backgroundColor: skin.isDark ? "#F2F0EC" : "#FAF9F7",
+              shadowColor: ui.shadow,
+            }]}>
+              <Image
+                key={attempt}
+                accessibilityLabel={label}
+                source={{ uri }}
+                contentFit="contain"
+                style={styles.fullPhoto}
+                onError={() => { if (activeAttempt.current === attempt) setPreviewFailed(true); }}
+              />
+              <View style={styles.polaroidLightboxFooter}>
+                <Text style={styles.polaroidLightboxCaption}>{label}</Text>
+                <Text style={styles.polaroidLightboxDate}>{formatAlbumDate(createdAt)}</Text>
+              </View>
+            </View>
           ) : (
             <ActivityIndicator style={styles.fullPhoto} accessibilityLabel="正在读取照片" />
           )
@@ -500,8 +541,32 @@ const styles = StyleSheet.create({
   emptyIcon: { width: 52, height: 50 },
   preview: { flex: 1 },
   previewBar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10, paddingHorizontal: 16, paddingVertical: 10 },
-  previewActions: { flexDirection: "row", alignItems: "center", gap: 8 },
+  previewCapsule: { borderRadius: RADIUS.pill },
+  previewActions: { flexDirection: "row", alignItems: "center", paddingHorizontal: 6, minHeight: 40 },
+  capsuleAction: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 10, minHeight: 40 },
+  capsuleActionDisabled: { opacity: 0.45 },
+  capsuleActionText: { fontSize: 13, fontWeight: "600" },
   previewNotice: { paddingHorizontal: 16, paddingBottom: 6 },
   previewFailure: { flex: 1, alignItems: "center", justifyContent: "center", gap: 8 },
-  fullPhoto: { flex: 1, marginHorizontal: 12, marginBottom: 12 },
+  polaroidLightboxFrame: {
+    flex: 1,
+    width: "100%",
+    maxWidth: 420,
+    alignSelf: "center",
+    padding: 12,
+    paddingBottom: 16,
+    borderRadius: RADIUS.cardOuter,
+    borderWidth: 0.5,
+    borderColor: "rgba(226, 232, 242, 0.85)",
+    gap: 10,
+  },
+  polaroidLightboxFooter: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 4,
+  },
+  polaroidLightboxCaption: { fontSize: 13, fontWeight: "600", color: "#3A3A40" },
+  polaroidLightboxDate: { fontSize: 12, color: "#7B7A82" },
+  fullPhoto: { flex: 1, width: "100%", borderRadius: RADIUS.cardInner },
 });

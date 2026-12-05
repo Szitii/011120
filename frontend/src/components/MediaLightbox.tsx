@@ -1,15 +1,17 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Animated, FlatList, Modal, PanResponder, Platform, SafeAreaView, StyleSheet, Text, View } from "react-native";
+import { BlurView } from "expo-blur";
 import Ionicons from "@expo/vector-icons/Ionicons";
+import { LiquidGlassSurface } from "./LiquidGlassSurface";
 import { PressableScale } from "./PressableScale";
 import { useWebHorizontalSwipe } from "./useWebHorizontalSwipe";
 import { useSkin } from "../theme/SkinProvider";
 import { RADIUS } from "../theme/layoutTokens";
-import { animateWithMotion, MOTION_SPRING, REDUCED_MOTION_FADE_MS, useReducedMotion } from "../theme/motionTokens";
+import { animateWithMotion, motionTokens, REDUCED_MOTION_FADE_MS, useReducedMotion } from "../theme/motionTokens";
 import { hapticSoft } from "../utils/haptics";
 
 const LIGHTBOX_SWIPE_DISTANCE = 48;
-const DISMISS_DRAG_DISTANCE = 96;
+const DISMISS_DRAG_DISTANCE = 100;
 const DISMISS_DRAG_VELOCITY = 0.7;
 const DRAG_SOFT_THRESHOLD = 120;
 
@@ -32,6 +34,7 @@ export function MediaLightbox({
   notice,
   headerActions,
   closeLabel = "关闭大图预览",
+  frostedBackdrop = false,
   onClose,
 }: {
   visible?: boolean;
@@ -41,9 +44,10 @@ export function MediaLightbox({
   notice?: React.ReactNode;
   headerActions?: React.ReactNode;
   closeLabel?: string;
+  frostedBackdrop?: boolean;
   onClose: () => void;
 }) {
-  const { ui, typography } = useSkin();
+  const { skin, ui, typography } = useSkin();
   const reducedMotion = useReducedMotion();
   const [index, setIndex] = useState(initialIndex);
   const lastIndex = Math.max(0, items.length - 1);
@@ -94,8 +98,9 @@ export function MediaLightbox({
       } else {
         Animated.spring(dragY, {
           toValue: 0,
-          tension: MOTION_SPRING.gentle.tension + 30,
-          friction: MOTION_SPRING.gentle.friction - 4,
+          stiffness: motionTokens.sheetSpring.stiffness,
+          damping: motionTokens.sheetSpring.damping,
+          mass: motionTokens.sheetSpring.mass,
           velocity: Math.max(-2, Math.min(2, gesture.vy)),
           useNativeDriver: true,
         }).start();
@@ -121,26 +126,46 @@ export function MediaLightbox({
 
   const dragScale = reducedMotion ? 1 : dragY.interpolate({
     inputRange: [0, 260],
-    outputRange: [1, 0.84],
+    outputRange: [1, 0.85],
     extrapolate: "clamp",
   });
   const dragOpacity = dragY.interpolate({
     inputRange: [0, 260],
-    outputRange: [1, 0.45],
+    outputRange: [1, 0.38],
     extrapolate: "clamp",
   });
+  const backdropOpacity = Animated.multiply(fade, dragOpacity);
+  const frostedTintColor = skin.isDark
+    ? (Platform.OS === "android" ? "rgba(22, 26, 34, 0.94)" : "rgba(24, 28, 36, 0.82)")
+    : (Platform.OS === "android" ? "rgba(244, 245, 248, 0.95)" : "rgba(244, 245, 248, 0.84)");
+  const chromeInk = frostedBackdrop ? skin.colors.ink : ui.onDark;
 
   return (
-    <Modal visible={visible} transparent animationType="none" onRequestClose={dismiss}>
-      <Animated.View style={[styles.backdrop, { backgroundColor: ui.lightboxScrim, opacity: Animated.multiply(fade, dragOpacity) }]}>
+    <Modal visible={visible} transparent statusBarTranslucent animationType="none" onRequestClose={dismiss}>
+      <Animated.View style={[styles.backdrop, {
+        backgroundColor: frostedBackdrop ? "transparent" : ui.lightboxScrim,
+        opacity: backdropOpacity,
+      }]}>
+        {frostedBackdrop && (
+          <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+            {Platform.OS !== "android" && (
+              <BlurView
+                intensity={skin.isDark ? 36 : 48}
+                tint={skin.isDark ? "systemUltraThinMaterialDark" : "systemUltraThinMaterialLight"}
+                style={StyleSheet.absoluteFill}
+              />
+            )}
+            <View style={[StyleSheet.absoluteFill, { backgroundColor: frostedTintColor }]} />
+          </View>
+        )}
         <SafeAreaView style={styles.modal} accessibilityViewIsModal>
-          <View style={styles.toolbar}>
+          <Animated.View style={[styles.toolbar, { opacity: fade }]}>
             {title ? (
-              <Text accessibilityRole="header" style={[typography.body, styles.title, { color: ui.onDark }]} numberOfLines={1}>
+              <Text accessibilityRole="header" style={[typography.body, styles.title, { color: chromeInk }]} numberOfLines={1}>
                 {title}
               </Text>
             ) : (
-              <Text accessibilityLiveRegion="polite" style={[typography.caption, styles.count, { color: ui.onDark, backgroundColor: ui.lightboxScrim }]}>
+              <Text accessibilityLiveRegion="polite" style={[typography.caption, styles.count, { color: chromeInk, backgroundColor: frostedBackdrop ? "transparent" : ui.lightboxScrim }]}>
                 {visibleIndex + 1} / {items.length}
               </Text>
             )}
@@ -151,13 +176,16 @@ export function MediaLightbox({
                 accessibilityRole="button"
                 accessibilityLabel={closeLabel}
                 onPress={dismiss}
-                style={[styles.control, { backgroundColor: ui.lightboxScrim }]}
+                style={[styles.control, !frostedBackdrop && { backgroundColor: ui.lightboxScrim }]}
                 contentStyle={styles.controlInner}
               >
-                <Ionicons name="close" size={22} color={ui.onDark} />
+                {frostedBackdrop && (
+                  <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.chip} style={StyleSheet.absoluteFill} />
+                )}
+                <Ionicons name="close" size={20} color={chromeInk} />
               </PressableScale>
             </View>
-          </View>
+          </Animated.View>
           {notice}
           <Animated.View
             style={[

@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Animated, Platform, Pressable, ScrollView, StyleSheet, Text, View, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
+import { LinearGradient } from "expo-linear-gradient";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { CommunityButton } from "../community/components";
 import { BottomSheet } from "../components/BottomSheet";
@@ -8,6 +9,8 @@ import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
 import { RADIUS } from "../theme/layoutTokens";
+import { useReducedMotion } from "../theme/motionTokens";
+import { hapticSelection } from "../utils/haptics";
 import { ApiProblemError } from "../adapters/real-api";
 import type { ChatClient } from "../chat/client";
 import type { Anniversary as RemoteAnniversary } from "../../../contracts/chat";
@@ -33,6 +36,180 @@ function formatIsoDate(year: number, month: number, day: number) {
   return `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(clamped).padStart(2, "0")}`;
 }
 
+const WHEEL_ITEM_HEIGHT = 36;
+const WHEEL_VISIBLE_ROWS = 5;
+const WHEEL_HEIGHT = WHEEL_ITEM_HEIGHT * WHEEL_VISIBLE_ROWS;
+const WHEEL_EDGE_PAD = (WHEEL_HEIGHT - WHEEL_ITEM_HEIGHT) / 2;
+const MIN_YEAR = 1900;
+
+function DateWheelColumn({
+  options,
+  selectedValue,
+  formatLabel,
+  accessibilityLabel,
+  disabled,
+  visibleKey,
+  reducedMotion,
+  inkColor,
+  onSelect,
+}: {
+  options: readonly number[];
+  selectedValue: number;
+  formatLabel: (val: number) => string;
+  accessibilityLabel: string;
+  disabled: boolean;
+  visibleKey: number;
+  reducedMotion: boolean;
+  inkColor: string;
+  onSelect: (val: number) => void;
+}) {
+  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
+  const scrollY = useRef(new Animated.Value(0)).current;
+  const lastHapticIndex = useRef(-1);
+  const syncingRef = useRef(false);
+
+  const selectedIndex = Math.max(0, options.indexOf(selectedValue));
+
+  useEffect(() => {
+    const targetY = selectedIndex * WHEEL_ITEM_HEIGHT;
+    syncingRef.current = true;
+    lastHapticIndex.current = selectedIndex;
+    scrollY.setValue(targetY);
+    const id = requestAnimationFrame(() => {
+      scrollRef.current?.scrollTo({ y: targetY, animated: false });
+      syncingRef.current = false;
+    });
+    return () => cancelAnimationFrame(id);
+  }, [visibleKey, options.length]);
+
+  function commitOffset(offsetY: number) {
+    if (disabled) return;
+    const idx = Math.max(0, Math.min(options.length - 1, Math.round(offsetY / WHEEL_ITEM_HEIGHT)));
+    const nextVal = options[idx];
+    if (nextVal !== undefined && nextVal !== selectedValue) {
+      onSelect(nextVal);
+    }
+  }
+
+  function handleScroll(event: NativeSyntheticEvent<NativeScrollEvent>) {
+    const y = event.nativeEvent.contentOffset.y;
+    scrollY.setValue(y);
+    if (syncingRef.current) return;
+    const idx = Math.max(0, Math.min(options.length - 1, Math.round(y / WHEEL_ITEM_HEIGHT)));
+    if (idx !== lastHapticIndex.current) {
+      lastHapticIndex.current = idx;
+      hapticSelection();
+    }
+  }
+
+  function handleScrollEnd(event: NativeSyntheticEvent<NativeScrollEvent>) {
+    commitOffset(event.nativeEvent.contentOffset.y);
+  }
+
+  function tapOption(idx: number) {
+    if (disabled) return;
+    const targetY = idx * WHEEL_ITEM_HEIGHT;
+    lastHapticIndex.current = idx;
+    hapticSelection();
+    scrollRef.current?.scrollTo({ y: targetY, animated: !reducedMotion });
+    const nextVal = options[idx];
+    if (nextVal !== undefined && nextVal !== selectedValue) {
+      onSelect(nextVal);
+    }
+  }
+
+  return (
+    <View style={wheelStyles.column} accessibilityLabel={accessibilityLabel}>
+      <ScrollView
+        ref={scrollRef}
+        showsVerticalScrollIndicator={false}
+        snapToInterval={WHEEL_ITEM_HEIGHT}
+        decelerationRate="fast"
+        bounces={Platform.OS === "ios"}
+        scrollEnabled={!disabled}
+        nestedScrollEnabled
+        scrollEventThrottle={16}
+        onScroll={handleScroll}
+        onMomentumScrollEnd={handleScrollEnd}
+        onScrollEndDrag={(e) => {
+          const vy = e.nativeEvent.velocity?.y ?? 0;
+          if (Math.abs(vy) < 0.05) handleScrollEnd(e);
+        }}
+        contentContainerStyle={{ paddingVertical: WHEEL_EDGE_PAD }}
+      >
+        {options.map((val, idx) => {
+          const center = idx * WHEEL_ITEM_HEIGHT;
+          const opacity = scrollY.interpolate({
+            inputRange: [
+              center - WHEEL_ITEM_HEIGHT * 2,
+              center - WHEEL_ITEM_HEIGHT,
+              center,
+              center + WHEEL_ITEM_HEIGHT,
+              center + WHEEL_ITEM_HEIGHT * 2,
+            ],
+            outputRange: [0.26, 0.62, 1, 0.62, 0.26],
+            extrapolate: "clamp",
+          });
+          const scale = scrollY.interpolate({
+            inputRange: [
+              center - WHEEL_ITEM_HEIGHT * 2,
+              center - WHEEL_ITEM_HEIGHT,
+              center,
+              center + WHEEL_ITEM_HEIGHT,
+              center + WHEEL_ITEM_HEIGHT * 2,
+            ],
+            outputRange: [0.86, 0.94, 1, 0.94, 0.86],
+            extrapolate: "clamp",
+          });
+          const isSelected = val === selectedValue;
+          return (
+            <Pressable
+              key={val}
+              accessibilityRole="button"
+              accessibilityState={{ selected: isSelected }}
+              accessibilityLabel={formatLabel(val)}
+              onPress={() => tapOption(idx)}
+              style={wheelStyles.item}
+            >
+              <Animated.Text
+                numberOfLines={1}
+                style={[
+                  wheelStyles.itemText,
+                  {
+                    color: inkColor,
+                    fontWeight: isSelected ? "700" : "500",
+                    opacity,
+                    transform: [{ scale }],
+                  },
+                ]}
+              >
+                {formatLabel(val)}
+              </Animated.Text>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+    </View>
+  );
+}
+
+const wheelStyles = StyleSheet.create({
+  column: {
+    flex: 1,
+    height: WHEEL_HEIGHT,
+    overflow: "hidden",
+  },
+  item: {
+    height: WHEEL_ITEM_HEIGHT,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  itemText: {
+    fontSize: 15,
+    fontVariant: ["tabular-nums"],
+  },
+});
+
 export function AnniversaryPill({ scope, client, active, renderTrigger }: {
   scope: HomeScope;
   client?: ChatClient;
@@ -48,10 +225,12 @@ export function AnniversaryPill({ scope, client, active, renderTrigger }: {
 }) {
   const { skin, ui } = useSkin();
   const st = useThemedStyles(createStyles);
+  const reducedMotion = useReducedMotion();
   const key = homeStorageKey(scope, "anniversary");
   const [anniversary, setAnniversary] = useState<Anniversary>();
   const [ready, setReady] = useState(false);
   const [open, setOpen] = useState(false);
+  const [openSeq, setOpenSeq] = useState(0);
   const [draft, setDraft] = useState("");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -116,24 +295,15 @@ export function AnniversaryPill({ scope, client, active, renderTrigger }: {
       setDraft(formatIsoDate(now.getFullYear(), now.getMonth() + 1, now.getDate()));
     }
     if (!usesCloud || remote) setError("");
+    setOpenSeq(seq => seq + 1);
     setOpen(true);
   }
 
-  function stepDate(field: "year" | "month" | "day", delta: number) {
+  function updateDatePart(field: "year" | "month" | "day", value: number) {
     const cur = parseDateParts(draft);
-    let { year, month, day } = cur;
-    if (field === "year") year = Math.max(1900, Math.min(new Date().getFullYear(), year + delta));
-    if (field === "month") {
-      month += delta;
-      if (month > 12) month = 1;
-      if (month < 1) month = 12;
-    }
-    if (field === "day") {
-      const maxD = daysInMonth(year, month);
-      day += delta;
-      if (day > maxD) day = 1;
-      if (day < 1) day = maxD;
-    }
+    const year = field === "year" ? value : cur.year;
+    const month = field === "month" ? value : cur.month;
+    const day = field === "day" ? value : cur.day;
     setDraft(formatIsoDate(year, month, day));
     setError("");
   }
@@ -190,6 +360,24 @@ export function AnniversaryPill({ scope, client, active, renderTrigger }: {
   });
   const nextMilestone = previewDays === undefined ? undefined : (Math.floor(previewDays / 100) + 1) * 100;
   const parts = parseDateParts(draft);
+  const currentYear = new Date().getFullYear();
+  const yearOptions = useMemo(
+    () => Array.from({ length: Math.max(1, currentYear - MIN_YEAR + 1) }, (_, idx) => MIN_YEAR + idx),
+    [currentYear],
+  );
+  const monthOptions = useMemo(() => Array.from({ length: 12 }, (_, idx) => idx + 1), []);
+  const dayOptions = useMemo(
+    () => Array.from({ length: daysInMonth(parts.year, parts.month) }, (_, idx) => idx + 1),
+    [parts.year, parts.month],
+  );
+  const fadeTopColors = useMemo(
+    () => [ui.white, skin.isDark ? "rgba(28, 32, 42, 0)" : "rgba(255, 255, 255, 0)"] as const,
+    [skin.isDark, ui.white],
+  );
+  const fadeBottomColors = useMemo(
+    () => [skin.isDark ? "rgba(28, 32, 42, 0)" : "rgba(255, 255, 255, 0)", ui.white] as const,
+    [skin.isDark, ui.white],
+  );
 
   return (
     <>
@@ -233,36 +421,49 @@ export function AnniversaryPill({ scope, client, active, renderTrigger }: {
 
           <View style={st.formCard}>
             <Text style={st.fieldLabel}>开始日期</Text>
-            <View style={st.wheelRow}>
-              {[
-                { key: "year" as const, label: "年份", value: `${parts.year} 年` },
-                { key: "month" as const, label: "月份", value: `${parts.month} 月` },
-                { key: "day" as const, label: "日期", value: `${parts.day} 日` },
-              ].map(col => (
-                <View key={col.key} style={st.wheelCol}>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={`增加${col.label}`}
-                    disabled={saving}
-                    onPress={() => stepDate(col.key, 1)}
-                    style={st.stepBtn}
-                  >
-                    <Ionicons name="chevron-up" size={18} color={ui.accentInk} />
-                  </Pressable>
-                  <View style={st.wheelValBox}>
-                    <Text style={st.wheelValText}>{col.value}</Text>
-                  </View>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={`减少${col.label}`}
-                    disabled={saving}
-                    onPress={() => stepDate(col.key, -1)}
-                    style={st.stepBtn}
-                  >
-                    <Ionicons name="chevron-down" size={18} color={ui.accentInk} />
-                  </Pressable>
-                </View>
-              ))}
+            <View style={st.wheelStage}>
+              <View pointerEvents="none" style={[st.specularBand, {
+                borderColor: skin.isDark ? "rgba(226, 232, 242, 0.28)" : "rgba(220, 228, 240, 0.85)",
+              }]}>
+                <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.chip} style={StyleSheet.absoluteFill} />
+              </View>
+              <View style={st.wheelRow}>
+                <DateWheelColumn
+                  options={yearOptions}
+                  selectedValue={parts.year}
+                  formatLabel={val => `${val} 年`}
+                  accessibilityLabel="选择年份"
+                  disabled={saving}
+                  visibleKey={openSeq}
+                  reducedMotion={reducedMotion}
+                  inkColor={ui.ink}
+                  onSelect={val => updateDatePart("year", val)}
+                />
+                <DateWheelColumn
+                  options={monthOptions}
+                  selectedValue={parts.month}
+                  formatLabel={val => `${val} 月`}
+                  accessibilityLabel="选择月份"
+                  disabled={saving}
+                  visibleKey={openSeq}
+                  reducedMotion={reducedMotion}
+                  inkColor={ui.ink}
+                  onSelect={val => updateDatePart("month", val)}
+                />
+                <DateWheelColumn
+                  options={dayOptions}
+                  selectedValue={parts.day}
+                  formatLabel={val => `${val} 日`}
+                  accessibilityLabel="选择日期"
+                  disabled={saving}
+                  visibleKey={openSeq}
+                  reducedMotion={reducedMotion}
+                  inkColor={ui.ink}
+                  onSelect={val => updateDatePart("day", val)}
+                />
+              </View>
+              <LinearGradient pointerEvents="none" colors={fadeTopColors} style={st.wheelFadeTop} />
+              <LinearGradient pointerEvents="none" colors={fadeBottomColors} style={st.wheelFadeBottom} />
             </View>
           </View>
 
@@ -319,31 +520,39 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     gap: 10,
   },
   fieldLabel: { fontSize: 13.5, fontWeight: "700", color: ui.ink },
+  wheelStage: {
+    position: "relative",
+    height: WHEEL_HEIGHT,
+    justifyContent: "center",
+    overflow: "hidden",
+  },
+  specularBand: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    top: WHEEL_EDGE_PAD,
+    height: WHEEL_ITEM_HEIGHT,
+    borderRadius: RADIUS.chip,
+    borderWidth: 0.5,
+    overflow: "hidden",
+  },
   wheelRow: {
     flexDirection: "row",
-    gap: 8,
+    gap: 6,
   },
-  wheelCol: {
-    flex: 1,
-    alignItems: "center",
-    gap: 4,
+  wheelFadeTop: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    height: WHEEL_EDGE_PAD * 0.72,
   },
-  stepBtn: {
-    width: "100%",
-    height: 32,
-    borderRadius: 10,
-    backgroundColor: ui.background[0],
-    alignItems: "center",
-    justifyContent: "center",
+  wheelFadeBottom: {
+    position: "absolute",
+    bottom: 0,
+    left: 0,
+    right: 0,
+    height: WHEEL_EDGE_PAD * 0.72,
   },
-  wheelValBox: {
-    width: "100%",
-    height: 40,
-    borderRadius: 12,
-    backgroundColor: ui.accentWash,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  wheelValText: { fontSize: 15, fontWeight: "700", color: ui.ink },
   errorText: { fontSize: 12.5, color: ui.danger, textAlign: "center" },
 });
