@@ -6,6 +6,25 @@ export function createJellies() {
   }));
 }
 
+const JELLY_FADE_MS = 500;
+const HERO_ENTRY_MS = 1350;
+const hero = SPLASH_CONFIG.jellyfish.lanes[0]!;
+const HERO_ENTRY_OFFSET = hero.y + hero.scale * 1.18 / 2 + 0.04;
+
+export function jellyfishEntry(ageMs: number, reduced: boolean) {
+  "worklet";
+  const fade = Math.max(0, Math.min(ageMs / JELLY_FADE_MS, 1));
+  const rise = Math.max(0, Math.min(ageMs / HERO_ENTRY_MS, 1));
+  return {
+    opacity: 1 - (1 - fade) ** 3,
+    heroOffset: reduced ? 0 : -HERO_ENTRY_OFFSET * (1 - rise * rise * (3 - 2 * rise)),
+  };
+}
+
+export function fingertipRadius(width: number, height: number) {
+  return Math.min(30, Math.min(width, height) * SPLASH_CONFIG.heartfelt.wipeRadius) / height;
+}
+
 export type Jelly = ReturnType<typeof createJellies>[number];
 
 export type WipePoint = { x: number; y: number; active: boolean; stroke: number };

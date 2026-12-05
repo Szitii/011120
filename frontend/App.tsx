@@ -16,7 +16,7 @@ import { clearLocalAgentDraft } from "./src/onboarding/localAgentDraft";
 import { BringCompanionScreen } from "./src/onboarding/BringCompanionScreen";
 import { useThemedStyles } from "./src/theme/SkinProvider";
 import type { UiPalette } from "./src/theme/skinTokens";
-import { DreamcoreGlassSplash, SPLASH_FIRST_FRAME } from "./src/components/splash";
+import { DreamcoreGlassSplash, preloadJellyfishArtwork, SPLASH_FIRST_FRAME } from "./src/components/splash";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   AccessibilityInfo,
@@ -163,6 +163,10 @@ function StartupShell() {
   const onStartupReady = useCallback(() => setReady(true), []);
   const closeSplash = useCallback(() => setSplashVisible(false), []);
   const pendingColor = SPLASH_FIRST_FRAME;
+
+  useEffect(() => {
+    void preloadJellyfishArtwork().catch(() => undefined);
+  }, []);
 
   return <View style={[startupStyles.root, !skinHydrated && { backgroundColor: pendingColor }]}>
     <View style={[startupStyles.root, !skinHydrated && startupStyles.hidden]}

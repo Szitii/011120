@@ -2,7 +2,8 @@ import { useEffect, useRef } from "react";
 import { Asset } from "expo-asset";
 import type { SharedValue } from "react-native-reanimated";
 import { MASK_SIZE, SPLASH_ASSETS, SPLASH_CONFIG } from "./splashConfig";
-import { advanceJellies, createJellies, NO_WIPE, readWipe, type WipePoint } from "./splashMotion";
+import { preloadJellyfishArtwork } from "./splashArtwork";
+import { advanceJellies, createJellies, fingertipRadius, jellyfishEntry, NO_WIPE, readWipe, type WipePoint } from "./splashMotion";
 import { FS_BACKGROUND, FS_BLUR, FS_HEARTFELT, FS_JELLY, FS_WIPE, VS_FULLSCREEN, VS_JELLY } from "./splashShaders";
 
 type GL = WebGL2RenderingContext;
@@ -83,12 +84,11 @@ export function SplashScene({ width, height, reduced, wipe }: {
     const buffers: WebGLFramebuffer[] = [];
     const vao = gl.createVertexArray();
     let frame = 0;
-    const image = new Image();
+    let disposed = false;
     const watermark = new Image();
     const cleanup = () => {
       cancelAnimationFrame(frame);
-      image.onload = null;
-      image.onerror = null;
+      disposed = true;
       watermark.onload = null;
       programs.forEach(program => gl.deleteProgram(program));
       textures.forEach(texture => gl.deleteTexture(texture));
@@ -138,14 +138,14 @@ export function SplashScene({ width, height, reduced, wipe }: {
       watermark.crossOrigin = "anonymous";
       watermark.onload = () => upload(watermarkTex, watermark);
       watermark.src = Asset.fromModule(SPLASH_ASSETS.watermark).uri;
-      let hasJelly = false;
-      image.crossOrigin = "anonymous";
-      image.onload = () => {
-        upload(jellyTex, image);
-        hasJelly = true;
-      };
-      image.onerror = () => console.warn("Could not load the splash jellyfish texture");
-      image.src = Asset.fromModule(SPLASH_ASSETS.pearlJellyfish).uri;
+      let jellyReadyAt: number | undefined;
+      void preloadJellyfishArtwork().then(({ webImage }) => {
+        if (disposed || !webImage) return;
+        upload(jellyTex, webImage);
+        jellyReadyAt = performance.now();
+      }).catch((error: unknown) => {
+        if (!disposed) console.warn(error);
+      });
 
       let previousPoint = NO_WIPE;
       let previousTime: number | undefined;
@@ -153,6 +153,7 @@ export function SplashScene({ width, height, reduced, wipe }: {
       let elapsed = 0;
       const jellies = createJellies();
       const aspect = canvas.width / canvas.height;
+      const brush = fingertipRadius(width, height);
       gl.bindVertexArray(vao);
       const draw = () => gl.drawArrays(gl.TRIANGLES, 0, 3);
       const view = (buffer: WebGLFramebuffer | null, w: number, h: number) => {
@@ -164,7 +165,8 @@ export function SplashScene({ width, height, reduced, wipe }: {
         const staticScene = reducedRef.current;
         previousTime = now;
         if (!staticScene) elapsed += dt;
-        if (!staticScene) advanceJellies(jellies, dt, elapsed, jellyfish.swimAmplitude);
+        const entry = jellyReadyAt === undefined ? null : jellyfishEntry(now - jellyReadyAt, staticScene);
+        if (!staticScene && entry) advanceJellies(jellies, dt, elapsed, jellyfish.swimAmplitude);
 
         view(sharp.buffer, sharpWidth, sharpHeight);
         background.use();
@@ -178,7 +180,7 @@ export function SplashScene({ width, height, reduced, wipe }: {
         background.number("uShowWatermark", Number(atmosphere.showWatermark));
         draw();
 
-        if (hasJelly) {
+        if (entry) {
           gl.enable(gl.BLEND);
           gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
           jelly.use();
@@ -195,13 +197,14 @@ export function SplashScene({ width, height, reduced, wipe }: {
             jelly.number("uAngle", item.angle);
             jelly.number("uPulse", item.contraction);
             jelly.number("uDelayedPulse", item.delayedContraction);
-            jelly.number("uAlphaScale", item.alpha);
+            jelly.number("uAlphaScale", item.alpha * entry.opacity);
+            const y = item.y + (i === 0 ? entry.heroOffset : 0);
             jelly.number("uDepthSoft", item.depthSoft);
             jelly.number("uSeed", item.seed);
-            jelly.point("uCenter", item.x + 0.022, item.y - 0.026);
+            jelly.point("uCenter", item.x + 0.022, y - 0.026);
             jelly.number("uIsShadow", 1);
             gl.drawArrays(gl.TRIANGLES, 0, 6);
-            jelly.point("uCenter", item.x, item.y);
+            jelly.point("uCenter", item.x, y);
             jelly.number("uIsShadow", 0);
             gl.drawArrays(gl.TRIANGLES, 0, 6);
           }
@@ -228,7 +231,7 @@ export function SplashScene({ width, height, reduced, wipe }: {
         mask.point("uPrevPointer", stroke.previousX, stroke.previousY);
         mask.point("uCurrPointer", point.x, point.y);
         mask.number("uIsWiping", Number(stroke.draw));
-        mask.number("uRadius", heartfelt.wipeRadius);
+        mask.number("uRadius", brush);
         mask.number("uDecay", heartfelt.reFogSpeed * 0.66 * dt);
         mask.number("uClearAll", Number(clearMask));
         clearMask = false;

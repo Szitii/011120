@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { PixelRatio, StyleSheet } from "react-native";
 import {
   Canvas, FilterMode, MipmapMode, Image as SkiaImage, Skia, TileMode,
@@ -9,7 +9,8 @@ import {
 import { useFrameCallback, useSharedValue, type SharedValue } from "react-native-reanimated";
 import { scheduleOnUI } from "react-native-worklets";
 import { MASK_SIZE, SPLASH_ASSETS, SPLASH_CONFIG } from "./splashConfig";
-import { advanceJellies, createJellies, NO_WIPE, readWipe, type WipePoint } from "./splashMotion";
+import { preloadJellyfishArtwork } from "./splashArtwork";
+import { advanceJellies, createJellies, fingertipRadius, jellyfishEntry, NO_WIPE, readWipe, type WipePoint } from "./splashMotion";
 import { BACKGROUND_SKSL, BLUR_SKSL, HEARTFELT_SKSL, JELLY_SKSL, WIPE_SKSL } from "./splashSkSL";
 
 function imageShader(image: SkImage) {
@@ -87,6 +88,7 @@ function createPipeline(pixelWidth: number, pixelHeight: number, seedJellies: Re
     maskTime: 0, previousPoint: NO_WIPE,
     hasDrawnStill: false, previousTexture: null as SkImage | null,
     jellySample: null as SkShader | null,
+    jellyReadyAt: null as number | null,
     watermarkSample: Skia.Shader.MakeColor(Skia.Color("transparent")),
     hasWatermark: false,
     maskSample: snapshotShader(maskRead),
@@ -104,7 +106,18 @@ function NativeRenderer({ width, height, pixelWidth, pixelHeight, reduced, wipe 
   pixelWidth: number;
   pixelHeight: number;
 }) {
-  const texture = useImage(SPLASH_ASSETS.pearlJellyfish);
+  const [textureUri, setTextureUri] = useState<string | null>(null);
+  useEffect(() => {
+    let active = true;
+    void preloadJellyfishArtwork().then(({ uri }) => {
+      if (active) setTextureUri(uri);
+    }).catch((error: unknown) => {
+      if (active) console.warn(error);
+    });
+    return () => { active = false; };
+  }, []);
+  const texture = useImage(textureUri);
+  const brush = fingertipRadius(width, height);
   const watermark = useImage(SPLASH_ASSETS.watermark);
   const effects = useMemo(() => ({
     background: Skia.RuntimeEffect.Make(BACKGROUND_SKSL),
@@ -160,19 +173,24 @@ function NativeRenderer({ width, height, pixelWidth, pixelHeight, reduced, wipe 
     const stroke = readWipe(point, state.previousPoint);
     state.previousPoint = point;
     const watermarkReady = watermark !== null && !state.hasWatermark;
-    if (reduced && state.hasDrawnStill && !stroke.draw && !watermarkReady && state.maskTime <= 0 && state.previousTexture === texture) return;
-    state.hasDrawnStill = reduced;
-    if (state.previousTexture !== texture) {
+    const textureChanged = state.previousTexture !== texture;
+    if (textureChanged) {
       state.jellySample?.dispose();
       state.jellySample = texture ? imageShader(texture) : null;
+      state.jellyReadyAt = texture ? timestamp : null;
       state.previousTexture = texture;
     }
+    const entry = state.jellyReadyAt === null ? null : jellyfishEntry(timestamp - state.jellyReadyAt, reduced);
+    const fading = entry !== null && entry.opacity < 1;
+    if (reduced && state.hasDrawnStill && !stroke.draw && !watermarkReady && !textureChanged && !fading
+      && state.maskTime <= 0) return;
+    state.hasDrawnStill = reduced && !fading;
     if (watermarkReady) {
       state.watermarkSample.dispose();
       state.watermarkSample = imageShader(watermark);
       state.hasWatermark = true;
     }
-    if (!reduced) advanceJellies(state.jellies, dt, elapsed, jellyfish.swimAmplitude);
+    if (!reduced && entry) advanceJellies(state.jellies, dt, elapsed, jellyfish.swimAmplitude);
 
     const { sharp, horizontal, vertical, sharpRect, blurRect, maskRect, paint } = state;
     const sharpSize = [sharpRect.width, sharpRect.height];
@@ -185,7 +203,7 @@ function NativeRenderer({ width, height, pixelWidth, pixelHeight, reduced, wipe 
     }, [state.watermarkSample]);
 
     const image = state.jellySample;
-    if (image) {
+    if (image && entry) {
       for (let i = state.jellies.length - 1; i >= 0; i--) {
         const item = state.jellies[i]!;
         const jellyWidth = item.scale * 0.68;
@@ -198,17 +216,18 @@ function NativeRenderer({ width, height, pixelWidth, pixelHeight, reduced, wipe 
         const uniforms = {
           uSurfaceSize: sharpSize, uSize: [jellyWidth, jellyHeight], uAngle: item.angle,
           uTime: elapsed, uPulse: item.contraction, uDelayedPulse: item.delayedContraction,
-          uAlphaScale: item.alpha, uDepthSoft: item.depthSoft, uSeed: item.seed,
+          uAlphaScale: item.alpha * entry.opacity, uDepthSoft: item.depthSoft, uSeed: item.seed,
           uSwimAmp: jellyfish.swimAmplitude, uSwayAmp: jellyfish.tentacleSway,
           uPearlTint: colors.pearl, uShadowColor: colors.bot,
         };
+        const y = item.y + (i === 0 ? entry.heroOffset : 0);
         const shadowX = item.x + 0.022;
-        const shadowY = item.y - 0.026;
+        const shadowY = y - 0.026;
         drawPass(sharpCanvas, bounds(shadowX, shadowY), paint, jelly, {
           ...uniforms, uCenter: [shadowX, shadowY], uIsShadow: 1,
         }, [image]);
-        drawPass(sharpCanvas, bounds(item.x, item.y), paint, jelly, {
-          ...uniforms, uCenter: [item.x, item.y], uIsShadow: 0,
+        drawPass(sharpCanvas, bounds(item.x, y), paint, jelly, {
+          ...uniforms, uCenter: [item.x, y], uIsShadow: 0,
         }, [image]);
       }
     }
@@ -232,7 +251,7 @@ function NativeRenderer({ width, height, pixelWidth, pixelHeight, reduced, wipe 
         drawPass(state.maskWrite.getCanvas(), maskRect, paint, mask, {
           uSurfaceSize: [maskRect.width, maskRect.height], uAspect: pixelWidth / pixelHeight,
           uPrevPointer: [stroke.previousX, stroke.previousY], uCurrPointer: [point.x, point.y],
-          uIsWiping: Number(stroke.draw), uRadius: heartfelt.wipeRadius, uDecay: decay, uClearAll: 0,
+          uIsWiping: Number(stroke.draw), uRadius: brush, uDecay: decay, uClearAll: 0,
         }, [state.maskSample]);
         [state.maskRead, state.maskWrite] = [state.maskWrite, state.maskRead];
         const nextMask = snapshotShader(state.maskRead);
@@ -261,7 +280,7 @@ function NativeRenderer({ width, height, pixelWidth, pixelHeight, reduced, wipe 
     } finally {
       sharpImage.dispose();
     }
-  }, [active, clock, effects, frame, initialJellies, pipeline, pixelHeight, pixelWidth, reduced, texture, watermark, wipe]));
+  }, [active, brush, clock, effects, frame, initialJellies, pipeline, pixelHeight, pixelWidth, reduced, texture, watermark, wipe]));
 
   return <Canvas pointerEvents="none" style={StyleSheet.absoluteFill}>
     <SkiaImage image={frame} x={0} y={0} width={width} height={height} fit="fill" />

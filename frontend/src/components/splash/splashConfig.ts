@@ -3,14 +3,14 @@ export const SPLASH_ASSETS = {
   watermark: require("../../../assets/splash/lucid-tide-watermark.png") as number,
 };
 
-// The visual defaults are copied from DEFAULT_CONFIG in webgl2.html.
+// The visual defaults follow webgl2.html, with the smaller fingertip wipe radius.
 export const DEFAULT_CONFIG = {
   palette: 'mistBlue',
   maxDpr: 1.25,
   heartfelt: {
     mistOpacity: 0.24,     // 未擦区域绵密冷调晨雾厚度（擦开后 100% 清除）
     blurSpread: 4.20,      // 未擦区域重霜柔焦强度（0.25x 双通道高斯模糊）
-    wipeRadius: 0.105,     // 单指擦拭半径（内核 56% 一笔直达 1.0 满清）
+    wipeRadius: 0.08,      // 指腹半径以短边为基准，双端限制为 30 个逻辑像素
     reFogSpeed: 0.10,      // 缓慢柔和回雾（保留约 3.2s 清晰窗口）
     rainAmount: 0.76,      // Heartfelt 水珠密度
     dropSpeed: 0.85,       // 水珠滑落速度
