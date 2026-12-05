@@ -143,10 +143,11 @@ void main() {
  * SkSL version for @shopify/react-native-skia (iOS Metal / Android Vulkan).
  * Takes `sharpImage` (layer 1+2+3 snapshot/composite) and `blurImage` (pre-blurred).
  */
+export const HEARTFELT_SAMPLE_RADIUS = 24;
+
 export const HEARTFELT_SKSL = `
 uniform shader sharpImage;
 uniform shader blurImage;
-uniform shader maskImage;
 uniform float2 uResolution;
 uniform float uTime;
 uniform float uFrostVeil;
@@ -166,7 +167,7 @@ float N(float t) {
 }
 
 float Saw(float b, float t) {
-  return smoothstep(0.0, b, t) * smoothstep(1.0, b, t);
+  return smoothstep(0.0, b, t) * (1.0 - smoothstep(b, 1.0, t));
 }
 
 float2 DropLayer2(float2 uv, float t) {
@@ -190,20 +191,17 @@ float2 DropLayer2(float2 uv, float t) {
   float2 p = float2(x, y);
 
   float d = length((st - p) * a.yx);
-  float mainDrop = smoothstep(0.4, 0.0, d);
+  float mainDrop = (1.0 - smoothstep(0.0, 0.4, d));
 
-  float r = sqrt(smoothstep(1.0, y, st.y));
+  float r = sqrt((1.0 - smoothstep(y, 1.0, st.y)));
   float cd = abs(st.x - x);
-  float trail = smoothstep(0.23 * r, 0.15 * r * r, cd);
+  float trail = (1.0 - smoothstep(0.15 * r * r, max(0.23 * r, 0.0001), cd));
   float trailFront = smoothstep(-0.02, 0.02, st.y - y);
   trail *= trailFront * r * r;
 
-  y = UV.y;
-  float trail2 = smoothstep(0.2 * r, 0.0, cd);
-  float droplets = max(0.0, (sin(y * (1.0 - y) * 120.0) - st.y)) * trail2 * trailFront * n.z;
-  y = fract(y * 10.0) + (st.y - 0.5);
+  y = fract(UV.y * 10.0) + (st.y - 0.5);
   float dd = length(st - float2(x, y));
-  droplets = smoothstep(0.3, 0.0, dd);
+  float droplets = 1.0 - smoothstep(0.0, 0.3, dd);
   float m = mainDrop + droplets * r * trailFront;
 
   return float2(m, trail);
@@ -217,7 +215,7 @@ float StaticDrops(float2 uv, float t) {
   float2 p = (n.xy - 0.5) * 0.7;
   float d = length(uv - p);
   float fade = Saw(0.025, fract(t + n.z));
-  return smoothstep(0.3, 0.0, d) * fract(n.z * 10.0) * fade;
+  return (1.0 - smoothstep(0.0, 0.3, d)) * fract(n.z * 10.0) * fade;
 }
 
 float2 Drops(float2 uv, float t, float l0, float l1, float l2) {
@@ -229,7 +227,6 @@ float2 Drops(float2 uv, float t, float l0, float l1, float l2) {
 }
 
 half4 main(float2 fragCoord) {
-  float2 UV = fragCoord / max(uResolution, float2(1.0));
   float2 uv = (fragCoord - 0.5 * uResolution) / max(uResolution.y, 1.0);
   uv.y = -uv.y; // Match GLSL bottom-up gravity
   float t = uTime * 0.2;
@@ -244,21 +241,21 @@ half4 main(float2 fragCoord) {
   float cy = Drops(uv + e.yx, t, staticDrops, layer1, layer2).x;
   float2 n = float2(cx - c.x, -(cy - c.x));
 
-  float wiped = maskImage.eval(fragCoord).r;
-  float fogPresence = clamp(1.0 - wiped, 0.0, 1.0);
-  float clearFactor = clamp(max(wiped, clamp(c.y * 1.35, 0.0, 1.0) * 0.72), 0.0, 1.0);
-
-  float2 refractCoord = clamp(fragCoord + n * uRefraction * uResolution.y * 0.45, float2(1.0), uResolution - float2(1.0));
+  float2 limit = float2(${HEARTFELT_SAMPLE_RADIUS}.0);
+  float2 displacement = clamp(n * uRefraction * uResolution.y * 0.45, -limit, limit);
+  float2 refractCoord = clamp(fragCoord + displacement, float2(0.5), uResolution - float2(0.5));
   float3 sharpCol = sharpImage.eval(fragCoord).rgb;
   float3 refractCol = sharpImage.eval(refractCoord).rgb;
   float3 blurCol = blurImage.eval(fragCoord).rgb;
 
+  float trail = min(c.y * 1.35, 1.0) * 0.72;
   float3 frosted = mix(blurCol, uFrostTint, uFrostVeil * 0.52);
-  float3 baseCol = mix(frosted, sharpCol, smoothstep(0.08, 0.85, clearFactor));
-  float3 finalCol = mix(baseCol, refractCol, clamp(c.x, 0.0, 1.0) * (0.45 + 0.55 * fogPresence));
+  float3 baseCol = mix(frosted, sharpCol, smoothstep(0.08, 0.85, trail));
+  float3 finalCol = mix(baseCol, refractCol, clamp(c.x, 0.0, 1.0));
 
-  float edgeRim = smoothstep(0.15, 0.5, wiped) * (1.0 - smoothstep(0.5, 0.88, wiped));
-  finalCol += float3(0.045, 0.048, 0.055) * edgeRim;
+  // The slope facing the light catches a narrow silver highlight.
+  float highlight = smoothstep(0.025, 0.22, dot(n, float2(-0.65, -0.76)));
+  finalCol = mix(finalCol, float3(0.94, 0.96, 1.0), highlight * smoothstep(0.01, 0.32, c.x) * 0.38);
 
   return half4(half3(finalCol), 1.0);
 }

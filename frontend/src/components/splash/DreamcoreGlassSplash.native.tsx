@@ -5,13 +5,14 @@ import {
 } from "react-native";
 import { Asset } from "expo-asset";
 import {
-  BackdropFilter, Blur, Canvas, Circle, ColorMatrix, DashPathEffect, Fill, Group,
-  Image as SkiaImage, Line, Oval, Path, Rect, useImage, useVideo,
+  BackdropFilter, Blur, BlurMask, Canvas, Circle, ColorMatrix, DashPathEffect, Fill, Group,
+  Image as SkiaImage, ImageFilter, Line, Path, Rect, Skia, TileMode, useClock, useImage, useVideo,
 } from "@shopify/react-native-skia";
-import { cancelAnimation, useDerivedValue, useSharedValue, withDelay, withRepeat, withTiming } from "react-native-reanimated";
+import { cancelAnimation, useAnimatedReaction, useDerivedValue, useSharedValue, withDelay, withRepeat, withTiming } from "react-native-reanimated";
 import { useSkin } from "../../theme/SkinProvider";
 import { useReducedMotion } from "../../theme/motionTokens";
 import { hapticImpactLight } from "../../utils/haptics";
+import { HEARTFELT_SAMPLE_RADIUS, HEARTFELT_SKSL } from "./heartfeltShader";
 import { SPLASH_ASSETS, SPLASH_CONFIG } from "./splashConfig";
 
 export interface DreamcoreGlassSplashProps {
@@ -22,7 +23,11 @@ export interface DreamcoreGlassSplashProps {
 
 const { layer1_background: backdrop, layer2_jellyfish: jelly, layer3_constellationTracking: stars,
   layer4_heartfeltGlass: glass, timing } = SPLASH_CONFIG;
-const VIDEO_ASSETS = [SPLASH_ASSETS.jellyFar, SPLASH_ASSETS.jellyMid, SPLASH_ASSETS.jellyHero] as const;
+const VIDEO_ASSETS = { far: SPLASH_ASSETS.jellyFar, mid: SPLASH_ASSETS.jellyMid, hero: SPLASH_ASSETS.jellyHero };
+const FROST_BLUR = 22;
+const WIPE_FEATHER = 18;
+const LIGHT_FROST_TINT = "#c3b9d1";
+const DARK_FROST_TINT = "#a4a0b9";
 const MAX_WIPE_SEGMENTS = 96;
 const REFOG_INTERVAL_MS = 80;
 
@@ -35,21 +40,92 @@ const videoMatrix = rgbMatrix(1 / (1 - jelly.blackFloor), -jelly.blackFloor / (1
 type Point = { x: number; y: number };
 type WipeSegment = { from: Point; to: Point; at: number; id: number };
 
-function useLocalVideoUris() {
-  const [uris, setUris] = useState<(string | null)[]>([null, null, null]);
+type VideoLayer = keyof typeof VIDEO_ASSETS;
+type VideoFrame = ReturnType<typeof useVideo>["currentFrame"];
+
+function LocalVideo({ layer, reduced, onFrame }: {
+  layer: VideoLayer;
+  reduced: boolean;
+  onFrame: (layer: VideoLayer, frame: VideoFrame) => void;
+}) {
+  const [uri, setUri] = useState<string>();
   useEffect(() => {
     let active = true;
-    VIDEO_ASSETS.forEach((moduleId, index) => {
-      void Asset.fromModule(moduleId).downloadAsync().then(asset => {
-        if (active && asset.localUri) {
-          const uri = asset.localUri;
-          setUris(current => current.map((value, i) => i === index ? uri : value));
+    async function download() {
+      try {
+        const { localUri } = await Asset.fromModule(VIDEO_ASSETS[layer]).downloadAsync();
+        if (!active) return;
+        if (localUri?.startsWith("file://")) {
+          setUri(localUri);
+        } else if (localUri?.startsWith("/")) {
+          setUri(`file://${localUri}`);
+        } else {
+          console.warn(`Dreamcore splash: no local file for the ${layer} video`);
         }
-      }).catch(() => undefined);
-    });
+      } catch {
+        if (active) console.warn(`Dreamcore splash: could not download the ${layer} video`);
+      }
+    }
+    void download();
     return () => { active = false; };
-  }, []);
-  return uris;
+  }, [layer]);
+
+  return uri ? <VideoFrames uri={uri} layer={layer} reduced={reduced} onFrame={onFrame} /> : null;
+}
+
+function VideoFrames({ uri, layer, reduced, onFrame }: {
+  uri: string;
+  layer: VideoLayer;
+  reduced: boolean;
+  onFrame: (layer: VideoLayer, frame: VideoFrame) => void;
+}) {
+  const paused = useSharedValue(false);
+  const { currentFrame } = useVideo(uri, { looping: true, volume: 0, paused });
+  useAnimatedReaction(
+    () => reduced && currentFrame.value !== null,
+    shouldPause => {
+      // AVPlayer needs to play long enough to decode the first still.
+      if (paused.value !== shouldPause) paused.value = shouldPause;
+    },
+  );
+  useEffect(() => onFrame(layer, currentFrame), [currentFrame, layer, onFrame]);
+  return null;
+}
+
+function HeartfeltBackdrop({ width, height, tint, reduced }: {
+  width: number;
+  height: number;
+  tint: string;
+  reduced: boolean;
+}) {
+  const effect = useMemo(() => Skia.RuntimeEffect.Make(HEARTFELT_SKSL), []);
+  const blur = useMemo(() => Skia.ImageFilter.MakeBlur(FROST_BLUR, FROST_BLUR, TileMode.Clamp), []);
+  const frostTint = useMemo(() => Array.from(Skia.Color(tint)).slice(0, 3), [tint]);
+  const clock = useClock();
+  const { frostVeil, rainAmount, staticDrops, refraction } = glass;
+  const filter = useDerivedValue(() => {
+    if (!effect || width < 1 || height < 1) return blur;
+
+    const builder = Skia.RuntimeShaderBuilder(effect);
+    builder.setUniform("uResolution", [width, height]);
+    builder.setUniform("uTime", [reduced ? 0 : clock.value / 1000]);
+    builder.setUniform("uFrostVeil", [frostVeil]);
+    builder.setUniform("uRainAmount", [rainAmount]);
+    builder.setUniform("uStaticDrops", [staticDrops]);
+    builder.setUniform("uRefraction", [refraction]);
+    builder.setUniform("uFrostTint", frostTint);
+    // null binds the live backdrop. The second input blurs that same backdrop.
+    return Skia.ImageFilter.MakeRuntimeShaderWithChildren(
+      builder, HEARTFELT_SAMPLE_RADIUS, ["sharpImage", "blurImage"], [null, blur],
+    );
+  });
+
+  return (
+    <BackdropFilter filter={effect ? <ImageFilter filter={filter} /> : <Blur blur={FROST_BLUR} mode="clamp" />}
+      clip={{ x: 0, y: 0, width, height }}>
+      {!effect && <Fill color={tint} opacity={frostVeil * 0.52} />}
+    </BackdropFilter>
+  );
 }
 
 export function DreamcoreGlassSplash({ ready = false, preview = false, onDismiss }: DreamcoreGlassSplashProps) {
@@ -57,10 +133,11 @@ export function DreamcoreGlassSplash({ ready = false, preview = false, onDismiss
   const { skin, ui } = useSkin();
   const reduced = useReducedMotion(true);
   const bgImage = useImage(SPLASH_ASSETS.background);
-  const [farUri, midUri, heroUri] = useLocalVideoUris();
-  const farFrame = useVideo(reduced ? null : farUri ?? null, { looping: true, volume: 0, paused: reduced }).currentFrame;
-  const midFrame = useVideo(reduced ? null : midUri ?? null, { looping: true, volume: 0, paused: reduced }).currentFrame;
-  const heroFrame = useVideo(reduced ? null : heroUri ?? null, { looping: true, volume: 0, paused: reduced }).currentFrame;
+  const [videoFrames, setVideoFrames] = useState<Partial<Record<VideoLayer, VideoFrame>>>({});
+  const registerVideoFrame = useCallback((layer: VideoLayer, frame: VideoFrame) => {
+    setVideoFrames(current => current[layer] === frame ? current : { ...current, [layer]: frame });
+  }, []);
+  const { far: farFrame, mid: midFrame, hero: heroFrame } = videoFrames;
   const approach = useSharedValue(1);
   const starPhase = useSharedValue(0);
   const starPulse = useDerivedValue(() => reduced ? 0.55 : 0.44 + 0.36 * (1 - Math.cos(starPhase.value * Math.PI * 2)) / 2);
@@ -194,29 +271,29 @@ export function DreamcoreGlassSplash({ ready = false, preview = false, onDismiss
     <SkiaImage image={bgImage} x={0} y={0} width={width} height={height} fit="cover">
       <ColorMatrix matrix={backgroundMatrix} />
     </SkiaImage>
-    {!reduced && <Group blendMode="screen">
+    <Group blendMode="screen">
       {jelly.farInstances.map((item, index) => {
         const size = width * item.scale;
         const center = { x: width * item.x, y: height * item.y };
         return <Group key={index} origin={center} transform={item.flipX ? [{ scaleX: -1 }] : undefined}>
-          <SkiaImage image={farFrame} x={center.x - size / 2} y={center.y - size / 2}
+          <SkiaImage image={farFrame ?? null} x={center.x - size / 2} y={center.y - size / 2}
             width={size} height={size} fit="contain" opacity={item.opacity}>
             <ColorMatrix matrix={videoMatrix} />
           </SkiaImage>
         </Group>;
       })}
-      <SkiaImage image={midFrame} x={width * (jelly.mid.x - jelly.mid.scale / 2)}
+      <SkiaImage image={midFrame ?? null} x={width * (jelly.mid.x - jelly.mid.scale / 2)}
         y={height * jelly.mid.y - width * jelly.mid.scale / 2}
         width={width * jelly.mid.scale} height={width * jelly.mid.scale} fit="contain" opacity={0.88}>
         <ColorMatrix matrix={videoMatrix} />
       </SkiaImage>
       <Group origin={{ x: width * jelly.hero.x, y: height * jelly.hero.y }} transform={heroTransform}>
-        <SkiaImage image={heroFrame} x={width * jelly.hero.x - heroWidth / 2} y={height * jelly.hero.y - heroWidth / 2}
+        <SkiaImage image={heroFrame ?? null} x={width * jelly.hero.x - heroWidth / 2} y={height * jelly.hero.y - heroWidth / 2}
           width={heroWidth} height={heroWidth} fit="contain">
           <ColorMatrix matrix={videoMatrix} />
         </SkiaImage>
       </Group>
-    </Group>}
+    </Group>
     {stars.enabled && width > 0 && height > 0 && <Group opacity={starPulse}>
       <Path path={constellation.path} style="stroke" strokeWidth={0.8} color="#ffffff" opacity={stars.webOpacity * 0.65}>
         <DashPathEffect intervals={[3, 4]} />
@@ -231,28 +308,27 @@ export function DreamcoreGlassSplash({ ready = false, preview = false, onDismiss
 
   const content = (
     <Animated.View style={[styles.root, { opacity: fade, backgroundColor: ui.background[0] }]} accessibilityViewIsModal>
+      <LocalVideo layer="far" reduced={reduced} onFrame={registerVideoFrame} />
+      <LocalVideo layer="mid" reduced={reduced} onFrame={registerVideoFrame} />
+      <LocalVideo layer="hero" reduced={reduced} onFrame={registerVideoFrame} />
       <Canvas pointerEvents="none" style={StyleSheet.absoluteFill}>
         {scene}
         {glass.enabled && <Group layer>
           {/* Give the backdrop filter the complete scene within this offscreen layer. */}
           {scene}
-          <BackdropFilter filter={<Blur blur={22} />} clip={{ x: 0, y: 0, width, height }}>
-            <Fill color={skin.isDark ? "#a4a0b9" : "#c3b9d1"} opacity={glass.frostVeil} />
-          </BackdropFilter>
-          {[[0.18, 0.16, 4], [0.69, 0.12, 5], [0.82, 0.57, 6], [0.29, 0.74, 3]].map(([x, y, r], index) => (
-            <Group key={index}>
-              <Oval x={width * x!} y={height * y!} width={r! * 2} height={r! * 2.6}
-                color="#aab6cd" opacity={0.58} style="stroke" strokeWidth={1} />
-              <Circle cx={width * x! + r! * 0.52} cy={height * y! + r! * 0.66} r={1} color="#fff" opacity={0.85} />
-            </Group>
-          ))}
+          <HeartfeltBackdrop width={width} height={height} reduced={reduced}
+            tint={skin.isDark ? DARK_FROST_TINT : LIGHT_FROST_TINT} />
           <Group blendMode="dstOut">
             {wipeSegments.map(segment => {
               const opacity = reduced ? 1 : 1 - Math.min(1, Math.max(0, refogTime - segment.at - 2200) * glass.refogSpeed / 2500);
               return segment.from === segment.to
-                ? <Circle key={segment.id} cx={segment.to.x} cy={segment.to.y} r={glass.brushSize} color="white" opacity={opacity} />
+                ? <Circle key={segment.id} cx={segment.to.x} cy={segment.to.y} r={glass.brushSize} color="white" opacity={opacity}>
+                    <BlurMask blur={WIPE_FEATHER} style="solid" />
+                  </Circle>
                 : <Line key={segment.id} p1={segment.from} p2={segment.to} strokeWidth={glass.brushSize * 2}
-                    strokeCap="round" color="white" opacity={opacity} />;
+                    strokeCap="round" color="white" opacity={opacity}>
+                    <BlurMask blur={WIPE_FEATHER} style="solid" />
+                  </Line>;
             })}
           </Group>
         </Group>}
