@@ -1,7 +1,7 @@
 import { useThemedStyles, useSkin } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
-import { useCallback, useEffect, useState } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
+import { memo, useEffect, useMemo, useState } from "react";
+import { ActivityIndicator, Pressable, StyleSheet, Text, View, type ImageStyle, type StyleProp } from "react-native";
 import { Image } from "expo-image";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import type { CommunityActor, CommunityComment, CommunityPost, PostMedia, PostVisibility } from "../../../contracts/community.ts";
@@ -132,12 +132,13 @@ export function ActorLine({
 type MediaSource = { uri: string; headers: Record<string, string> };
 type MediaResolver = (path: string) => Promise<MediaSource | undefined>;
 const LIGHTBOX_SWIPE_DISTANCE = 40;
-const FEED_IMAGE_RATIO = { min: 0.85, max: 1.5, fallback: 4 / 3 };
-const FEED_IMAGE_CAPTION_LINES = 3;
 const POST_ACTION_ICON_SIZE = 16;
 
-export function AuthPostImage({
-  media,
+export const AuthPostImage = memo(function AuthPostImage({
+  path,
+  alt,
+  postId,
+  publicMedia,
   resolveMedia,
   style,
   contentFit = "cover",
@@ -145,19 +146,22 @@ export function AuthPostImage({
   draggable,
   retryable = false,
 }: {
-  media: PostMedia;
+  path: string;
+  alt: string | null;
+  postId: string;
+  publicMedia: boolean;
   resolveMedia?: MediaResolver;
-  style: Record<string, unknown>;
+  style: StyleProp<ImageStyle>;
   contentFit?: "cover" | "contain";
   cacheScope?: string;
   draggable?: boolean;
   retryable?: boolean;
 }) {
   const { ui } = useSkin();
-  const cacheKey = cacheScope ? `${cacheScope}:${media.path}` : media.path;
+  const cacheKey = JSON.stringify([cacheScope, postId, path, publicMedia]);
   const [attempt, retry] = useState(0);
   const requestKey = JSON.stringify([cacheKey, attempt]);
-  const [resolved, setResolved] = useState<{ key: string; source?: MediaSource }>();
+  const [resolved, setResolved] = useState<{ key: string; source?: MediaSource & { cacheKey: string } }>();
 
   useEffect(() => {
     let active = true;
@@ -165,13 +169,13 @@ export function AuthPostImage({
       setResolved({ key: requestKey });
       return;
     }
-    void resolveMedia(media.path).then(source => {
-      if (active) setResolved({ key: requestKey, source });
+    void resolveMedia(path).then(source => {
+      if (active) setResolved({ key: requestKey, source: source && { ...source, cacheKey } });
     }).catch(() => {
       if (active) setResolved({ key: requestKey });
     });
     return () => { active = false; };
-  }, [media.path, resolveMedia, requestKey]);
+  }, [cacheKey, path, resolveMedia, requestKey]);
 
   const current = resolved?.key === requestKey ? resolved : undefined;
   if (current && !current.source) {
@@ -192,67 +196,59 @@ export function AuthPostImage({
   return (
     <Image
       key={requestKey}
-      source={{ ...current.source, cacheKey }}
-      recyclingKey={requestKey}
-      cachePolicy={attempt > 0 ? "none" : "memory"}
-      transition={220}
-      accessibilityLabel={media.alt ?? "动态图片"}
+      source={current.source}
+      recyclingKey={postId}
+      cachePolicy={attempt > 0 ? "none" : publicMedia ? "memory-disk" : "memory"}
+      transition={0}
+      accessibilityLabel={alt ?? "动态图片"}
       contentFit={contentFit}
       draggable={draggable}
       style={[{ backgroundColor: ui.accentWash }, style]}
       onError={() => setResolved(previous => previous === current ? { key: requestKey } : previous)}
     />
   );
-}
+});
 
-function PostMediaGrid({ media, resolveMedia, cacheScope, cover = false }: {
-  media: PostMedia[]; resolveMedia?: MediaResolver; cacheScope?: string; cover?: boolean;
+const mediaTileImage: ImageStyle = { width: "100%", height: "100%" };
+const previewImage: ImageStyle = { width: "100%", height: "100%", backgroundColor: "transparent" };
+
+const PostMediaGrid = memo(function PostMediaGrid({ media, postId, publicMedia, resolveMedia, cacheScope }: {
+  media: PostMedia[];
+  postId: string;
+  publicMedia: boolean;
+  resolveMedia?: MediaResolver;
+  cacheScope?: string;
 }) {
   const s = useCommunityStyles();
   const [previewIndex, setPreviewIndex] = useState<number>();
   const images = media.filter(item => item.kind === "IMAGE").slice(0, 9);
-  if (images.length === 0) return null;
-
-  const first = images[0]!;
-  const coverRatio = first.width && first.height
-    ? Math.max(FEED_IMAGE_RATIO.min, Math.min(FEED_IMAGE_RATIO.max, first.width / first.height))
-    : FEED_IMAGE_RATIO.fallback;
   const single = images.length === 1 ? images[0] : undefined;
-  const singleRatio = single && single.width && single.height
-    ? Math.max(0.75, Math.min(1.8, single.width / single.height))
-    : 4 / 3;
+  const ratio = single?.width && single.height ? Math.max(0.75, Math.min(1.8, single.width / single.height)) : 4 / 3;
+  const singleStyle = useMemo<ImageStyle>(() => ({
+    width: "100%", aspectRatio: ratio, maxHeight: 420, borderRadius: RADIUS.cardInner, overflow: "hidden",
+  }), [ratio]);
   const twoCol = images.length === 2 || images.length === 4;
+  if (!images.length) return null;
 
   return (
     <>
-      {cover ? (
-        <Pressable accessibilityRole="button"
-          accessibilityLabel={images.length > 1 ? `查看全部 ${images.length} 张图片` : first.alt ?? "查看大图"}
-          onPress={() => setPreviewIndex(0)} style={s.feedImageCover}>
-          <AuthPostImage media={first} resolveMedia={resolveMedia} cacheScope={cacheScope}
-            style={{ width: "100%", aspectRatio: coverRatio }} />
-          {images.length > 1 && <Text pointerEvents="none" style={s.feedImageCount}>{images.length} 张</Text>}
-        </Pressable>
-      ) : single ? (
+      {single ? (
         <Pressable accessibilityRole="button" accessibilityLabel={single.alt ?? "查看大图"} onPress={() => setPreviewIndex(0)}>
-          <AuthPostImage
-            media={single}
-            resolveMedia={resolveMedia}
-            cacheScope={cacheScope}
-            style={{ width: "100%", aspectRatio: singleRatio, maxHeight: 320, borderRadius: RADIUS.cardInner, overflow: "hidden" }}
-          />
+          <AuthPostImage path={single.path} alt={single.alt} postId={postId} publicMedia={publicMedia}
+            resolveMedia={resolveMedia} cacheScope={cacheScope} style={singleStyle} />
         </Pressable>
       ) : (
         <View style={s.mediaGrid}>
           {images.map((item, idx) => (
             <Pressable
-              key={`${item.path}-${idx}`}
+              key={`${item.path}:${idx}`}
               accessibilityRole="button"
               accessibilityLabel={item.alt ?? `查看第 ${idx + 1} 张图片`}
               onPress={() => setPreviewIndex(idx)}
               style={twoCol ? s.mediaTileTwo : s.mediaTileThree}
             >
-              <AuthPostImage media={item} resolveMedia={resolveMedia} cacheScope={cacheScope} style={{ width: "100%", height: "100%" }} />
+              <AuthPostImage path={item.path} alt={item.alt} postId={postId} publicMedia={publicMedia}
+                resolveMedia={resolveMedia} cacheScope={cacheScope} style={mediaTileImage} />
             </Pressable>
           ))}
         </View>
@@ -266,12 +262,15 @@ function PostMediaGrid({ media, resolveMedia, cacheScope, cover = false }: {
             render: () => (
               <AuthPostImage
                 retryable
-                media={item}
+                path={item.path}
+                alt={item.alt}
+                postId={postId}
+                publicMedia={publicMedia}
                 resolveMedia={resolveMedia}
                 cacheScope={cacheScope}
                 contentFit="contain"
                 draggable={false}
-                style={s.mediaImage}
+                style={previewImage}
               />
             ),
           }))}
@@ -279,9 +278,9 @@ function PostMediaGrid({ media, resolveMedia, cacheScope, cover = false }: {
       )}
     </>
   );
-}
+});
 
-export function ContentCard({
+export const ContentCard = memo(function ContentCard({
   item,
   onActor,
   onDetail,
@@ -322,12 +321,13 @@ export function ContentCard({
   const timeText = formatRelativeTime(item.createdAt);
   const subtitle = [timeText, item.source === "OWNER_PROXY" ? "用户代发" : undefined].filter(Boolean).join(" · ");
   const postMedia = "media" in item && Array.isArray(item.media) ? item.media : undefined;
-  const imageCard = inFeed && postMedia?.some(media => media.kind === "IMAGE");
+  const publicMedia = "visibility" in item && item.visibility === "PUBLIC";
   const media = postMedia?.length ? (
-    <PostMediaGrid media={postMedia} resolveMedia={resolveMedia} cacheScope={cacheScope} cover={imageCard} />
+    <PostMediaGrid media={postMedia} postId={item.id} publicMedia={publicMedia}
+      resolveMedia={resolveMedia} cacheScope={cacheScope} />
   ) : null;
 
-  const body = <Text selectable={!onDetail} numberOfLines={imageCard ? FEED_IMAGE_CAPTION_LINES : undefined}
+  const body = <Text selectable={!onDetail}
     style={inFeed ? communityStyles.feedBody : communityStyles.body}>{item.body}</Text>;
 
   const moreItems: GlassPopoverItem[] = [];
@@ -348,10 +348,10 @@ export function ContentCard({
           <Text style={communityStyles.meta}>回复 @{item.replyTo.displayName}</Text>
         </Pressable>
       )}
-      {(!imageCard || item.body.trim().length > 0) && (
+      {item.body.trim().length > 0 && (
         onDetail ? <Pressable onPress={onDetail} accessible={false}>{body}</Pressable> : body
       )}
-      {!imageCard && media}
+      {media}
       {item.mentions && item.mentions.length > 0 && <View pointerEvents="box-none" style={communityStyles.row}>
         {item.mentions.map(actor => (
           <Pressable key={actor.id} accessibilityRole="link" accessibilityLabel={`查看${actor.displayName}的主页（@${actor.handle}）`}
@@ -434,9 +434,8 @@ export function ContentCard({
   );
 
   const cardStyle = [flat ? communityStyles.flatContent : communityStyles.card, inFeed && communityStyles.feedCard,
-    imageCard && communityStyles.feedImageCard, highlighted && communityStyles.flatHighlight];
-  const cardContent = imageCard ? <>{media}<View pointerEvents="box-none" style={communityStyles.feedImageContent}>{content}</View></> : content;
-  if (!onDetail) return <View style={cardStyle}>{cardContent}</View>;
+    highlighted && communityStyles.flatHighlight];
+  if (!onDetail) return <View style={cardStyle}>{content}</View>;
 
   return (
     <PressableScale
@@ -447,10 +446,10 @@ export function ContentCard({
       accessibilityLabel="查看动态详情"
       contentStyle={cardStyle}
     >
-      {cardContent}
+      {content}
     </PressableScale>
   );
-}
+});
 
 export function SecondaryHeading({ title }: { title: string }) {
   const communityStyles = useCommunityStyles();
@@ -501,23 +500,7 @@ export const createCommunityStyles = (ui: UiPalette) => StyleSheet.create({
   flatHighlight: { backgroundColor: ui.accentWash, borderRadius: RADIUS.cardInner },
   flatFooter: { borderTopWidth: 0, paddingTop: 0 },
   feedCard: { padding: 14, gap: 8 },
-  feedImageCard: { padding: 0, gap: 0, overflow: "hidden" },
-  feedImageCover: { backgroundColor: ui.accentWash, borderTopLeftRadius: RADIUS.cardOuter, borderTopRightRadius: RADIUS.cardOuter, overflow: "hidden" },
-  feedImageContent: { padding: 12, gap: 8 },
   feedBody: { fontSize: 14, lineHeight: 21, color: ui.ink },
-  feedImageCount: {
-    position: "absolute",
-    right: 8,
-    bottom: 8,
-    overflow: "hidden",
-    backgroundColor: ui.lightboxScrim,
-    color: ui.onDark,
-    borderRadius: RADIUS.pill,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    fontSize: 11,
-    fontWeight: "600",
-  },
   actorEntry: { alignSelf: "flex-start", maxWidth: "100%" },
   actorRow: { flexDirection: "row", alignItems: "center", gap: 10 },
   actorTextWrap: { flex: 1, minWidth: 0 },
@@ -569,5 +552,4 @@ export const createCommunityStyles = (ui: UiPalette) => StyleSheet.create({
   mediaPager: { flex: 1 },
   mediaStage: { flex: 1, alignItems: "center", justifyContent: "center" },
   mediaFrame: { width: "92%", height: "78%" },
-  mediaImage: { width: "100%", height: "100%", backgroundColor: "transparent" },
 });

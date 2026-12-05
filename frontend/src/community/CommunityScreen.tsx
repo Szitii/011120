@@ -1,7 +1,7 @@
 import { useThemedStyles } from "../theme/SkinProvider";
 import { ScreenSkeleton } from "../theme/ScreenSkeleton";
 import type { UiPalette } from "../theme/skinTokens";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, memo, type ComponentRef, type RefObject } from "react";
 import {
   ActivityIndicator,
   Keyboard,
@@ -57,7 +57,7 @@ import { CHROME, RADIUS, SPACING } from "../theme/layoutTokens";
 import type { CompanionProfile, OwnerCompanionSummary } from "../contracts";
 
 import { PublicBadgeWall } from "./BadgeWall";
-import { buildMixedCommunityCells, sortRecommendedPosts, type CommunityCell } from "./feed-layout";
+import { buildCommunityCells, sortRecommendedPosts, type CommunityCell } from "./feed-layout";
 
 type Page = { type: "feed" } | CommunityTarget;
 function buildPostShareUrl(postId: string): string | undefined {
@@ -98,7 +98,7 @@ const FEED_MODES = [
   { key: "RECOMMENDED", label: "推荐" }, { key: "FOLLOWING", label: "关注" }, { key: "LATEST", label: "最新" },
 ] as const;
 const FEED_STICKY_INDICES = [1]; // The title is the list header.
-const INITIAL_FEED_CELLS = 3; // Tabs, status and the first group of posts.
+const INITIAL_FEED_CELLS = 6; // Tabs, status and the first four posts.
 const HEADER_ACTION_ICON_SIZE = 18;
 const FEED_CARD_GUTTER = SPACING.gridGap;
 const FEED_MAX_WIDTH = 640;
@@ -195,7 +195,7 @@ export function CommunityScreen({
   const modesPinnedRef = useRef(false);
 
   function updateModesPinned(offset: number, titleHeight: number) {
-    const pinned = titleHeight > 0 && offset >= titleHeight - 1;
+    const pinned = titleHeight > 0 && offset > 16 && offset >= titleHeight - 1;
     if (pinned === modesPinnedRef.current) return;
     modesPinnedRef.current = pinned;
     setModesPinned(pinned);
@@ -445,7 +445,7 @@ export function CommunityScreen({
     () => (isFeed && mode === "RECOMMENDED" ? sortRecommendedPosts(rawPosts) : rawPosts),
     [isFeed, mode, rawPosts],
   );
-  const cells = useMemo(() => buildMixedCommunityCells(posts, isFeed), [posts, isFeed]);
+  const cells = useMemo(() => buildCommunityCells(posts, isFeed), [posts, isFeed]);
   const pageCursor = data?.type === "detail" ? data.value.comments.nextCursor : data?.value.nextCursor;
   const nextCursor = data?.type === "detail" && pageCursor && commentCursors.current.has(pageCursor)
     ? undefined : pageCursor;
@@ -576,6 +576,11 @@ export function CommunityScreen({
     setReportTarget(undefined);
   }
 
+  const postActions = useRef({ openActor, navigate, toggleLike, toggleBookmark });
+  useLayoutEffect(() => {
+    postActions.current = { openActor, navigate, toggleLike, toggleBookmark };
+  });
+
   if (editingProfile && client) {
     return (
       <HumanProfileEditor
@@ -590,24 +595,12 @@ export function CommunityScreen({
     );
   }
 
-  const mediaCacheScope = `${viewer.kind}:${viewer.id}:${revision}`;
-  function renderPost(post: CommunityPost, inFeed = false) {
-    return (
-      <View key={post.id} style={inFeed ? undefined : localStyles.postCardGroup}>
-        <ContentCard item={post}
-          inFeed={inFeed}
-          resolveMedia={client?.postMediaSource}
-          cacheScope={mediaCacheScope}
-          onActor={() => openActor(post.author.id)}
-          onMention={openActor}
-          onLike={client?.like ? () => toggleLike(post) : undefined}
-          onLikers={client?.likers ? () => navigate({ type: "likers", id: post.id }) : undefined}
-          onBookmark={client?.bookmark ? () => toggleBookmark(post) : undefined}
-          likeDisabled={busy || loading}
-          onDetail={() => navigate({ type: "detail", id: post.id })}
-        />
-      </View>
-    );
+  const mediaCacheScope = `${viewer.kind}:${viewer.id}`;
+  function renderPost(post: CommunityPost) {
+    return <CommunityPostCard key={post.id} post={post} actions={postActions}
+      cacheScope={mediaCacheScope} resolveMedia={client?.postMediaSource}
+      canLike={Boolean(client?.like)} canLikers={Boolean(client?.likers)} canBookmark={Boolean(client?.bookmark)}
+      disabled={busy || loading} inFeed={isFeed} />;
   }
 
   const feedHeader = isFeed ? (
@@ -654,7 +647,7 @@ export function CommunityScreen({
   ) : undefined;
   const modeTabs = isFeed ? (
     <View style={localStyles.stickyModes} onLayout={({ nativeEvent }) => setModesHeight(nativeEvent.layout.height)}>
-      {modesPinned && modesHeight > 0 && <ProgressiveBlurEdge edge="top"
+      {modesHeight > 0 && <ProgressiveBlurEdge edge="top" visible={modesPinned}
         opaqueTop={modesHeight - FEED_CARD_GUTTER} height={modesHeight + CHROME.gridGap}
         style={localStyles.modesFade} />}
       <View style={localStyles.modesControls}>
@@ -749,18 +742,7 @@ export function CommunityScreen({
               )}
             </View>
           ) : null;
-          if (item.kind === "post") return (
-            <View style={localStyles.fullWidthPost}>{renderPost(item.post, isFeed)}</View>
-          );
-          return (
-            <View style={localStyles.feedColumns}>
-              {item.columns.map((column, index) => (
-                <View key={index} style={localStyles.feedColumn}>
-                  {column.map(post => renderPost(post, true))}
-                </View>
-              ))}
-            </View>
-          );
+          return <View style={localStyles.fullWidthPost}>{renderPost(item.post)}</View>;
         }}
         ListFooterComponent={nextCursor ? <Button disabled={loading || busy} label={loading ? "正在加载…" : error ? "重试加载更多" : "加载更多"} onPress={() => void load(nextCursor)} /> : undefined}
         onEndReached={() => { if (!targetCommentId && nextCursor && !loading && !busy && !error && !failedRead) void load(nextCursor); }}
@@ -1155,6 +1137,37 @@ export function CommunityScreen({
   );
 }
 
+type PostActions = {
+  openActor: (actorId: string) => void;
+  navigate: (target: CommunityTarget) => void;
+  toggleLike: (post: CommunityPost) => void;
+  toggleBookmark: (post: CommunityPost) => void;
+};
+
+const CommunityPostCard = memo(function CommunityPostCard({
+  post, actions, cacheScope, resolveMedia, canLike, canLikers, canBookmark, disabled, inFeed,
+}: {
+  post: CommunityPost;
+  actions: RefObject<PostActions>;
+  cacheScope: string;
+  resolveMedia?: CommunityClient["postMediaSource"];
+  canLike: boolean;
+  canLikers: boolean;
+  canBookmark: boolean;
+  disabled: boolean;
+  inFeed: boolean;
+}) {
+  return <ContentCard item={post} inFeed={inFeed} resolveMedia={resolveMedia} cacheScope={cacheScope}
+    onActor={() => actions.current.openActor(post.author.id)}
+    onMention={id => actions.current.openActor(id)}
+    onLike={canLike ? () => actions.current.toggleLike(post) : undefined}
+    onLikers={canLikers ? () => actions.current.navigate({ type: "likers", id: post.id }) : undefined}
+    onBookmark={canBookmark ? () => actions.current.toggleBookmark(post) : undefined}
+    likeDisabled={disabled}
+    onDetail={() => actions.current.navigate({ type: "detail", id: post.id })}
+  />;
+});
+
 const createLocalStyles = (ui: UiPalette) => StyleSheet.create({
   profileAmbientSection: { paddingVertical: 6, backgroundColor: "transparent" },
   feedContent: { width: "100%", maxWidth: FEED_MAX_WIDTH, alignSelf: "center", gap: 0 },
@@ -1255,11 +1268,6 @@ const createLocalStyles = (ui: UiPalette) => StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: ui.line,
   },
-  postCardGroup: {
-    gap: 6,
-  },
-  feedColumns: { flexDirection: "row", gap: FEED_CARD_GUTTER, paddingBottom: FEED_CARD_GUTTER },
-  feedColumn: { flex: 1, minWidth: 0, gap: FEED_CARD_GUTTER },
   emptyCard: {
     paddingVertical: 32,
     paddingHorizontal: 20,

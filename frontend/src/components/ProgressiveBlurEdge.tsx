@@ -1,5 +1,5 @@
-import React from "react";
-import { StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
+import React, { useEffect, useRef } from "react";
+import { Animated, Platform, StyleSheet, type StyleProp, type ViewStyle } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { useSkin } from "../theme/SkinProvider";
 
@@ -22,6 +22,7 @@ export function ProgressiveBlurEdge({
   opaqueTop = 0,
   opaqueBottom = 0,
   baseColor,
+  visible = true,
   style,
 }: {
   edge: "top" | "bottom";
@@ -29,9 +30,21 @@ export function ProgressiveBlurEdge({
   opaqueTop?: number;
   opaqueBottom?: number;
   baseColor?: string;
+  visible?: boolean;
   style?: StyleProp<ViewStyle>;
 }) {
   const { ui } = useSkin();
+  const opacity = useRef(new Animated.Value(visible ? 1 : 0)).current;
+  const previousVisible = useRef(visible);
+  useEffect(() => {
+    if (previousVisible.current === visible) return;
+    previousVisible.current = visible;
+    const fade = Animated.timing(opacity, {
+      toValue: visible ? 1 : 0, duration: 160, useNativeDriver: Platform.OS !== "web", isInteraction: false,
+    });
+    fade.start();
+    return () => fade.stop();
+  }, [opacity, visible]);
   const baseHex = baseColor ?? (edge === "top" ? ui.background[0] : ui.background[2]);
 
   // 压紧有效高度，防止调用方传入过大高度导致半屏发雾
@@ -54,12 +67,12 @@ export function ProgressiveBlurEdge({
       ] as const);
 
   return (
-    <View
+    <Animated.View
       pointerEvents="none"
       style={[
         styles.base,
         edge === "top" ? styles.top : styles.bottom,
-        { height: effectiveHeight },
+        { height: effectiveHeight, opacity },
         style,
       ]}
     >
@@ -70,7 +83,7 @@ export function ProgressiveBlurEdge({
         end={{ x: 0.5, y: 1 }}
         style={StyleSheet.absoluteFill}
       />
-    </View>
+    </Animated.View>
   );
 }
 

@@ -22,6 +22,7 @@ interface SkinContextValue {
   ui: UiPalette;
   availableSkins: readonly SkinTheme[];
   skinPreference: SkinPreference;
+  selectedPreset?: SkinPresetId;
   setSkinById: (id: SkinPresetId | "system") => void;
   skinHue: number;
   skinTone: number;
@@ -35,6 +36,7 @@ const availableSkins = SKIN_PRESET_IDS.map(id => BUILTIN_SKINS[id]);
 export function SkinProvider({ children }: { children: React.ReactNode }) {
   const [skinHydrated, setSkinHydrated] = useState(false);
   const [skinPreference, setSkinPreference] = useState<SkinPreference>("default");
+  const [hasSavedPreference, setHasSavedPreference] = useState(false);
   const [dynamicState, setDynamicState] = useState<{ hue: number; tone: number; enabled: boolean }>({
     ...SKIN_PRESET_ANCHORS.default,
     enabled: false,
@@ -52,7 +54,9 @@ export function SkinProvider({ children }: { children: React.ReactNode }) {
       if (!current) return;
       if (!selected.current) {
         const value = stored?.status === "fulfilled" ? stored.value : null;
-        const pref = value && (value === "system" || Object.hasOwn(BUILTIN_SKINS, value)) ? value as SkinPreference : "default";
+        const hasPreference = Boolean(value && (value === "system" || Object.hasOwn(BUILTIN_SKINS, value)));
+        const pref = hasPreference ? value as SkinPreference : "default";
+        setHasSavedPreference(hasPreference);
         const resolved = pref === "system" ? (colorScheme === "dark" ? "titanium" : "default") : pref;
         let next = { ...SKIN_PRESET_ANCHORS[resolved], enabled: false };
         if (custom?.status === "fulfilled" && custom.value) {
@@ -79,6 +83,7 @@ export function SkinProvider({ children }: { children: React.ReactNode }) {
   const setSkinById = useCallback((id: SkinPresetId | "system") => {
     selected.current = true;
     setSkinPreference(id);
+    setHasSavedPreference(true);
     const next = id === "system"
       ? { ...SKIN_PRESET_ANCHORS[colorScheme === "dark" ? "titanium" : "default"], enabled: false }
       : skinPresetState(id, skinId, skinTone);
@@ -119,17 +124,19 @@ export function SkinProvider({ children }: { children: React.ReactNode }) {
     () => (dynamicState.enabled ? deriveDynamicSkin(dynamicState.hue, dynamicState.tone) : BUILTIN_SKINS[skinId]),
     [dynamicState, skinId],
   );
+  const selectedPreset = hasSavedPreference && skinPreference !== "system" && skinPreference !== "titanium"
+    ? skinPreference : undefined;
   const value = useMemo<SkinContextValue>(() => ({
     skin: activeSkin, skinHydrated,
     ui: themePalette(activeSkin),
     availableSkins, textSize, setTextSize,
     fontScaleFactor, typography,
-    skinPreference, setSkinById,
+    skinPreference, selectedPreset, setSkinById,
     skinHue,
     skinTone,
     isDynamicSkin: dynamicState.enabled,
     setDynamicSkin,
-  }), [activeSkin, skinHydrated, textSize, setTextSize, fontScaleFactor, typography, skinPreference, setSkinById, skinHue, skinTone, dynamicState.enabled, setDynamicSkin]);
+  }), [activeSkin, skinHydrated, textSize, setTextSize, fontScaleFactor, typography, skinPreference, selectedPreset, setSkinById, skinHue, skinTone, dynamicState.enabled, setDynamicSkin]);
 
   return <SkinContext.Provider value={value}>{children}</SkinContext.Provider>;
 }

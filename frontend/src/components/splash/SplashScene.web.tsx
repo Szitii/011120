@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { Asset } from "expo-asset";
 import type { SharedValue } from "react-native-reanimated";
-import { MASK_SIZE, SPLASH_ASSETS, SPLASH_CONFIG } from "./splashConfig";
+import { MASK_SIZE, SPLASH_ASSETS, SPLASH_CONFIG, type SplashPalette } from "./splashConfig";
 import { preloadJellyfishArtwork } from "./splashArtwork";
 import { advanceJellies, createJellies, fingertipRadius, jellyfishOpacity, NO_WIPE, readWipe, type WipePoint } from "./splashMotion";
 import { FS_BACKGROUND, FS_BLUR, FS_HEARTFELT, FS_JELLY, FS_WIPE, VS_FULLSCREEN, VS_JELLY } from "./splashShaders";
@@ -54,11 +54,12 @@ function createPass(gl: GL, vertex: string, fragment: string, programs: WebGLPro
   };
 }
 
-export function SplashScene({ width, height, reduced, wipe }: {
+export function SplashScene({ width, height, reduced, wipe, colors }: {
   width: number;
   height: number;
   reduced: boolean;
   wipe: SharedValue<WipePoint>;
+  colors: SplashPalette;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const reducedRef = useRef(reduced);
@@ -70,7 +71,7 @@ export function SplashScene({ width, height, reduced, wipe }: {
     const gl = canvas.getContext("webgl2", { alpha: false, antialias: false, depth: false, stencil: false, powerPreference: "high-performance" });
     if (!gl) return;
 
-    const { performance: quality, paletteColors: colors, heartfelt, jellyfish, atmosphere } = SPLASH_CONFIG;
+    const { performance: quality, heartfelt, jellyfish, atmosphere } = SPLASH_CONFIG;
     const dpr = Math.min(window.devicePixelRatio || 1, quality.maxDpr);
     canvas.width = Math.max(1, Math.floor(width * dpr));
     canvas.height = Math.max(1, Math.floor(height * dpr));
@@ -260,7 +261,7 @@ export function SplashScene({ width, height, reduced, wipe }: {
     }
 
     return cleanup;
-  }, [height, width, wipe]);
+  }, [colors, height, width, wipe]);
 
   return <canvas ref={canvasRef} aria-hidden style={{ position: "absolute", inset: 0, width: "100%", height: "100%", pointerEvents: "none" }} />;
 }
