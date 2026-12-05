@@ -78,7 +78,7 @@ export const SPLASH_CONFIG = {
   ...DEFAULT_CONFIG,
   paletteColors: DEFAULT_CONFIG.palettes[DEFAULT_CONFIG.palette as keyof typeof DEFAULT_CONFIG.palettes],
   performance: { maxDpr: DEFAULT_CONFIG.maxDpr, sharpScale: 1, blurScale: 0.25 },
-  timing: { autoDismissMs: 3600, idleAfterWipeMs: 2200, fadeOutMs: 420, reducedFadeOutMs: 220 },
+  timing: { autoDismissMs: 3600, idleAfterWipeMs: 2200, fadeOutMs: 500 },
 };
 
 export const SPLASH_FIRST_FRAME = `rgb(${SPLASH_CONFIG.paletteColors.mid.map(channel => Math.round(channel * 255)).join(",")})`;
