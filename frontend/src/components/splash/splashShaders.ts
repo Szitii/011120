@@ -101,15 +101,16 @@ float microMotes(vec2 aspectUv, float t) {
 
 void main() {
   float y = vUv.y;
-  // Richer bottom -> serene midtone -> clean readable top 1/3 (removed harsh center white hotspot)
-  vec3 col = mix(uColorBot, uColorMid, smoothstep(0.0, 0.55, y));
-  col = mix(col, uColorTop, smoothstep(0.55, 1.0, y));
+  // Keep the brightest part of the gradient above the main wipe area.
+  const float upperLight = 0.79;
+  vec3 col = mix(uColorBot, uColorMid, smoothstep(0.0, upperLight, y));
+  col = mix(col, uColorTop, smoothstep(upperLight, 1.0, y));
 
   // Crisp underwater caustic filaments that pop sharply when fog is wiped away
   vec2 aspectUv = (vUv - 0.5) * vec2(uResolution.x / max(1.0, uResolution.y), 1.0);
   float c1 = causticWave(aspectUv * 1.75, uTime * 0.62);
   float c2 = causticWave(aspectUv * 2.65 + 1.9, uTime * 0.46);
-  float caustMask = smoothstep(0.04, 0.42, y) * smoothstep(1.0, 0.68, y);
+  float caustMask = smoothstep(0.64, 0.86, y) * (1.0 - smoothstep(0.90, 1.0, y)) * 0.35;
   col += vec3(0.96, 0.99, 0.98) * (c1 * 0.64 + c2 * 0.36) * caustMask * uCaustics;
 
   // Subtle razor-sharp micro-dust motes for instant optical clarity reference

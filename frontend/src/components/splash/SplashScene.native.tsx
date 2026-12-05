@@ -10,7 +10,7 @@ import { useFrameCallback, useSharedValue, type SharedValue } from "react-native
 import { scheduleOnUI } from "react-native-worklets";
 import { MASK_SIZE, SPLASH_ASSETS, SPLASH_CONFIG } from "./splashConfig";
 import { preloadJellyfishArtwork } from "./splashArtwork";
-import { advanceJellies, createJellies, fingertipRadius, jellyfishEntry, NO_WIPE, readWipe, type WipePoint } from "./splashMotion";
+import { advanceJellies, createJellies, fingertipRadius, jellyfishOpacity, NO_WIPE, readWipe, type WipePoint } from "./splashMotion";
 import { BACKGROUND_SKSL, BLUR_SKSL, HEARTFELT_SKSL, JELLY_SKSL, WIPE_SKSL } from "./splashSkSL";
 
 function imageShader(image: SkImage) {
@@ -180,8 +180,8 @@ function NativeRenderer({ width, height, pixelWidth, pixelHeight, reduced, wipe 
       state.jellyReadyAt = texture ? timestamp : null;
       state.previousTexture = texture;
     }
-    const entry = state.jellyReadyAt === null ? null : jellyfishEntry(timestamp - state.jellyReadyAt, reduced);
-    const fading = entry !== null && entry.opacity < 1;
+    const opacity = state.jellyReadyAt === null ? null : jellyfishOpacity(timestamp - state.jellyReadyAt);
+    const fading = opacity !== null && opacity < 1;
     if (reduced && state.hasDrawnStill && !stroke.draw && !watermarkReady && !textureChanged && !fading
       && state.maskTime <= 0) return;
     state.hasDrawnStill = reduced && !fading;
@@ -190,7 +190,7 @@ function NativeRenderer({ width, height, pixelWidth, pixelHeight, reduced, wipe 
       state.watermarkSample = imageShader(watermark);
       state.hasWatermark = true;
     }
-    if (!reduced && entry) advanceJellies(state.jellies, dt, elapsed, jellyfish.swimAmplitude);
+    if (!reduced && opacity !== null) advanceJellies(state.jellies, dt, elapsed, jellyfish.swimAmplitude);
 
     const { sharp, horizontal, vertical, sharpRect, blurRect, maskRect, paint } = state;
     const sharpSize = [sharpRect.width, sharpRect.height];
@@ -203,7 +203,7 @@ function NativeRenderer({ width, height, pixelWidth, pixelHeight, reduced, wipe 
     }, [state.watermarkSample]);
 
     const image = state.jellySample;
-    if (image && entry) {
+    if (image && opacity !== null) {
       for (let i = state.jellies.length - 1; i >= 0; i--) {
         const item = state.jellies[i]!;
         const jellyWidth = item.scale * 0.68;
@@ -216,18 +216,17 @@ function NativeRenderer({ width, height, pixelWidth, pixelHeight, reduced, wipe 
         const uniforms = {
           uSurfaceSize: sharpSize, uSize: [jellyWidth, jellyHeight], uAngle: item.angle,
           uTime: elapsed, uPulse: item.contraction, uDelayedPulse: item.delayedContraction,
-          uAlphaScale: item.alpha * entry.opacity, uDepthSoft: item.depthSoft, uSeed: item.seed,
+          uAlphaScale: item.alpha * opacity, uDepthSoft: item.depthSoft, uSeed: item.seed,
           uSwimAmp: jellyfish.swimAmplitude, uSwayAmp: jellyfish.tentacleSway,
           uPearlTint: colors.pearl, uShadowColor: colors.bot,
         };
-        const y = item.y + (i === 0 ? entry.heroOffset : 0);
         const shadowX = item.x + 0.022;
-        const shadowY = y - 0.026;
+        const shadowY = item.y - 0.026;
         drawPass(sharpCanvas, bounds(shadowX, shadowY), paint, jelly, {
           ...uniforms, uCenter: [shadowX, shadowY], uIsShadow: 1,
         }, [image]);
-        drawPass(sharpCanvas, bounds(item.x, y), paint, jelly, {
-          ...uniforms, uCenter: [item.x, y], uIsShadow: 0,
+        drawPass(sharpCanvas, bounds(item.x, item.y), paint, jelly, {
+          ...uniforms, uCenter: [item.x, item.y], uIsShadow: 0,
         }, [image]);
       }
     }

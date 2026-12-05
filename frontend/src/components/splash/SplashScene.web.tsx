@@ -3,7 +3,7 @@ import { Asset } from "expo-asset";
 import type { SharedValue } from "react-native-reanimated";
 import { MASK_SIZE, SPLASH_ASSETS, SPLASH_CONFIG } from "./splashConfig";
 import { preloadJellyfishArtwork } from "./splashArtwork";
-import { advanceJellies, createJellies, fingertipRadius, jellyfishEntry, NO_WIPE, readWipe, type WipePoint } from "./splashMotion";
+import { advanceJellies, createJellies, fingertipRadius, jellyfishOpacity, NO_WIPE, readWipe, type WipePoint } from "./splashMotion";
 import { FS_BACKGROUND, FS_BLUR, FS_HEARTFELT, FS_JELLY, FS_WIPE, VS_FULLSCREEN, VS_JELLY } from "./splashShaders";
 
 type GL = WebGL2RenderingContext;
@@ -165,8 +165,8 @@ export function SplashScene({ width, height, reduced, wipe }: {
         const staticScene = reducedRef.current;
         previousTime = now;
         if (!staticScene) elapsed += dt;
-        const entry = jellyReadyAt === undefined ? null : jellyfishEntry(now - jellyReadyAt, staticScene);
-        if (!staticScene && entry) advanceJellies(jellies, dt, elapsed, jellyfish.swimAmplitude);
+        const opacity = jellyReadyAt === undefined ? null : jellyfishOpacity(now - jellyReadyAt);
+        if (!staticScene && opacity !== null) advanceJellies(jellies, dt, elapsed, jellyfish.swimAmplitude);
 
         view(sharp.buffer, sharpWidth, sharpHeight);
         background.use();
@@ -180,7 +180,7 @@ export function SplashScene({ width, height, reduced, wipe }: {
         background.number("uShowWatermark", Number(atmosphere.showWatermark));
         draw();
 
-        if (entry) {
+        if (opacity !== null) {
           gl.enable(gl.BLEND);
           gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
           jelly.use();
@@ -197,14 +197,13 @@ export function SplashScene({ width, height, reduced, wipe }: {
             jelly.number("uAngle", item.angle);
             jelly.number("uPulse", item.contraction);
             jelly.number("uDelayedPulse", item.delayedContraction);
-            jelly.number("uAlphaScale", item.alpha * entry.opacity);
-            const y = item.y + (i === 0 ? entry.heroOffset : 0);
+            jelly.number("uAlphaScale", item.alpha * opacity);
             jelly.number("uDepthSoft", item.depthSoft);
             jelly.number("uSeed", item.seed);
-            jelly.point("uCenter", item.x + 0.022, y - 0.026);
+            jelly.point("uCenter", item.x + 0.022, item.y - 0.026);
             jelly.number("uIsShadow", 1);
             gl.drawArrays(gl.TRIANGLES, 0, 6);
-            jelly.point("uCenter", item.x, y);
+            jelly.point("uCenter", item.x, item.y);
             jelly.number("uIsShadow", 0);
             gl.drawArrays(gl.TRIANGLES, 0, 6);
           }
