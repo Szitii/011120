@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { AMBIENT_STOPS, BUILTIN_SKINS, themePalette } from "../src/theme/skinTokens.ts";
+import { AMBIENT_STOPS, BUILTIN_SKINS, SKIN_PRESET_IDS, skinPresetState, themePalette } from "../src/theme/skinTokens.ts";
 import { glassRimSource } from "../src/theme/glassRim.ts";
 
 test("all light built-in skins preserve pure crisp white canvas and dark charcoal ink", () => {
@@ -15,13 +15,20 @@ test("all light built-in skins preserve pure crisp white canvas and dark charcoa
   }
 });
 
-test("the skin picker keeps all four presets selectable by their own IDs", () => {
+test("the skin picker offers three light tones and retains the internal dark palette", () => {
+  assert.deepEqual(SKIN_PRESET_IDS.map(id => BUILTIN_SKINS[id].name), ["云雾白", "雾灰粉", "雾霾蓝"]);
   assert.deepEqual(
     Object.entries(BUILTIN_SKINS).map(([key, skin]) => [key, skin.id]),
     [["default", "default"], ["glacier", "glacier"], ["pearl", "pearl"], ["titanium", "titanium"]],
   );
   assert.equal(BUILTIN_SKINS.titanium.isDark, true);
   assert.equal(BUILTIN_SKINS.titanium.colors.tabInactive, "#94A3B8");
+});
+
+test("picking a tone preserves manual brightness and the current dark setting", () => {
+  assert.deepEqual(skinPresetState("pearl", "default", 0.14), { hue: 342, tone: 0.22, enabled: false });
+  assert.deepEqual(skinPresetState("glacier", "pearl", 0.36), { hue: 212, tone: 0.36, enabled: true });
+  assert.deepEqual(skinPresetState("default", "titanium", 0.92), { hue: 218, tone: 0.92, enabled: true });
 });
 
 test("ice and peach palettes use different page, button and selection colors", () => {

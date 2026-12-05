@@ -16,7 +16,6 @@ import { LiquidColorSliders } from "./LiquidColorSliders";
 import { ElasticSwitch } from "../components/ElasticSwitch";
 import { LiquidProgressButton } from "../components/LiquidProgressButton";
 import { BottomSheet } from "../components/BottomSheet";
-import { GlassChatBubble } from "../components/GlassChatBubble";
 import { PixelAvatar } from "../components/PixelAvatar";
 import { ProgressiveBlurEdge } from "../components/ProgressiveBlurEdge";
 import type { LegalDocKind } from "../state/navigation";
@@ -373,12 +372,6 @@ export function SettingsScreen({
                   </Pressable>
                 );
               })}
-            </View>
-
-            <Text style={styles.subLabel}>聊天样式预览</Text>
-            <View style={styles.previewBox}>
-              <GlassChatBubble senderRole="ai" text="看你昨晚说肩颈酸，把靠枕换软了。" />
-              <GlassChatBubble senderRole="human" text="收到啦，今晚早点回来。" />
             </View>
           </View>
         </View>
@@ -917,12 +910,6 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   pillActive: { backgroundColor: ui.accentWash, borderColor: ui.primaryBorder },
   pillText: { fontSize: 12, color: ui.ink },
   pillTextActive: { color: ui.accentInk, fontWeight: "600" },
-  previewBox: {
-    borderRadius: RADIUS.cardInner,
-    backgroundColor: ui.background[1],
-    padding: 12,
-    gap: 8,
-  },
   footnote: { textAlign: "center", fontSize: 11, color: ui.muted, paddingTop: 4 },
   sheetBody: { gap: 10 },
   sheetHint: { fontSize: 12.5, color: ui.muted },

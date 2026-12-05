@@ -9,9 +9,9 @@ import { useSkin } from "../theme/SkinProvider";
 import {
   BUILTIN_SKINS,
   SKIN_PRESET_ANCHORS,
+  SKIN_PRESET_IDS,
   clampMorandiSaturation,
   hslToHex,
-  type SkinId,
 } from "../theme/skinTokens";
 import { RADIUS } from "../theme/layoutTokens";
 import { useReducedMotion } from "../theme/motionTokens";
@@ -19,17 +19,9 @@ import { hapticImpactLight, hapticSelection } from "../utils/haptics";
 
 const TRACK_HEIGHT = 20;
 const THUMB_SIZE = 30;
-const PRESET_LABELS: Record<SkinId, string> = {
-  default: "珍珠暖沙",
-  pearl: "雾灰粉",
-  glacier: "雾霾蓝",
-  titanium: "午夜钛黑",
-};
-const PRESET_ORDER: readonly SkinId[] = ["default", "pearl", "glacier", "titanium"];
-
 /**
  * 苹果级“放大镜水珠滑杆”连续液态调色器：
- * - 上方 4 颗精选预设微玻璃色球（点击时下方滑杆玻璃珠弹簧滑至对应锚点）；
+ * - 上方 3 颗精选预设微玻璃色球（点击时下方滑杆玻璃珠弹簧滑至对应锚点）；
  * - 下方两根 NeumorphicWell 微凹轨道（莫兰迪低饱和光谱 + 0.5 昼夜分界明度轨）；
  * - 按住拖动时玻璃水珠轻幅浮起放大、实时折射当前位置色彩并驱动全站无缝换肤。
  */
@@ -46,6 +38,7 @@ export function LiquidColorSliders() {
   } = useSkin();
   const reducedMotion = useReducedMotion();
   const glassTint = skin.isDark ? "dark" : "light";
+  const followsSystem = !isDynamicSkin && skinPreference === "system";
 
   const [trackWidth, setTrackWidth] = useState(240);
   const usableWidth = Math.max(1, trackWidth - THUMB_SIZE);
@@ -243,40 +236,35 @@ export function LiquidColorSliders() {
           haptic="selection"
           accessibilityRole="radio"
           accessibilityLabel="配色跟随系统"
-          accessibilityState={{ checked: !isDynamicSkin && skinPreference === "system" }}
+          aria-checked={followsSystem}
           onPress={() => setSkinById("system")}
           style={styles.systemPillWrap}
           contentStyle={[
             styles.systemPill,
             {
-              borderColor: !isDynamicSkin && skinPreference === "system" ? ui.primaryBorder : ui.line,
-              backgroundColor: !isDynamicSkin && skinPreference === "system" ? ui.primaryFill : "transparent",
+              borderColor: followsSystem ? ui.primaryBorder : ui.line,
+              backgroundColor: followsSystem ? ui.primaryFill : "transparent",
             },
           ]}
         >
-          <Text style={[styles.systemPillText, { color: !isDynamicSkin && skinPreference === "system" ? ui.primaryInk : ui.muted }]}>
+          <Text style={[styles.systemPillText, { color: followsSystem ? ui.primaryInk : ui.muted }]}>
             跟随系统
           </Text>
         </PressableScale>
       </View>
 
       <View style={styles.orbRow}>
-        {PRESET_ORDER.map(id => {
+        {SKIN_PRESET_IDS.map(id => {
           const preset = BUILTIN_SKINS[id];
-          const active = !isDynamicSkin && skinPreference === id;
+          const active = skinPreference === id && skinHue === SKIN_PRESET_ANCHORS[id].hue;
           return (
             <PressableScale
               key={id}
               haptic="selection"
               accessibilityRole="radio"
-              accessibilityLabel={PRESET_LABELS[id]}
-              accessibilityState={{ checked: active }}
-              onPress={() => {
-                const anchor = SKIN_PRESET_ANCHORS[id];
-                liveHue.current = anchor.hue;
-                liveTone.current = anchor.tone;
-                setSkinById(id);
-              }}
+              accessibilityLabel={preset.name}
+              aria-checked={active}
+              onPress={() => setSkinById(id)}
               style={styles.orbItem}
               contentStyle={styles.orbItemInner}
             >
@@ -289,7 +277,7 @@ export function LiquidColorSliders() {
                   },
                 ]}
               >
-                <LiquidGlassSurface glass tint={preset.isDark ? "dark" : "light"} variant="capsule" borderRadius={20} style={StyleSheet.absoluteFill} />
+                <LiquidGlassSurface glass tint="light" variant="capsule" borderRadius={20} style={StyleSheet.absoluteFill} />
                 <LinearGradient
                   colors={[preset.background[0], preset.background[2]]}
                   start={{ x: 0.2, y: 0.1 }}
@@ -298,7 +286,7 @@ export function LiquidColorSliders() {
                 />
               </View>
               <Text style={[styles.orbLabel, { color: active ? ui.ink : ui.muted, fontWeight: active ? "700" : "500" }]} numberOfLines={1}>
-                {PRESET_LABELS[id]}
+                {preset.name}
               </Text>
             </PressableScale>
           );
@@ -311,7 +299,7 @@ export function LiquidColorSliders() {
       >
         <View style={styles.sliderLabelRow}>
           <Ionicons name="color-palette-outline" size={14} color={ui.accentInk} />
-          <Text style={[styles.subLabel, { color: ui.muted }]}>莫兰迪色相</Text>
+          <Text style={[styles.subLabel, { color: ui.muted }]}>色相</Text>
         </View>
         <View style={styles.trackWrap} {...hueResponder.panHandlers}>
           <NeumorphicWell borderRadius={RADIUS.pill} style={styles.trackWell}>
@@ -398,7 +386,7 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
   },
   systemPillText: { fontSize: 11.5, fontWeight: "600" },
-  orbRow: { flexDirection: "row", justifyContent: "space-between", gap: 8 },
+  orbRow: { alignSelf: "center", width: "100%", maxWidth: 288, flexDirection: "row", justifyContent: "center", gap: 8 },
   orbItem: { flex: 1, backgroundColor: "transparent" },
   orbItemInner: { alignItems: "center", gap: 5 },
   orbCircleWrap: {
