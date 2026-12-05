@@ -162,13 +162,13 @@ function StartupShell() {
   const startSplashExit = useCallback(() => setSplashLeaving(true), []);
   const onStartupReady = useCallback(() => setReady(true), []);
   const closeSplash = useCallback(() => setSplashVisible(false), []);
-  const pendingColor = SPLASH_FIRST_FRAME;
+  const shellColor = skinHydrated ? skin.background[0] : SPLASH_FIRST_FRAME;
 
   useEffect(() => {
     void preloadJellyfishArtwork().catch(() => undefined);
   }, []);
 
-  return <View style={[startupStyles.root, !skinHydrated && { backgroundColor: pendingColor }]}>
+  return <View style={[startupStyles.root, { backgroundColor: shellColor }]}>
     <View style={[startupStyles.root, !skinHydrated && startupStyles.hidden]}
       pointerEvents={splashBlocksApp ? "none" : "auto"}
       accessibilityElementsHidden={splashBlocksApp}
@@ -2133,8 +2133,9 @@ function MyCommunityContent({ client, actorKind, actorId, authorId, tab, revisio
             </View>
             {firstImage && (
               <View style={styles.myThumbnail}>
-                <AuthPostImage media={firstImage} resolveMedia={client.postMediaSource}
-                  cacheScope={`${actorKind}:${actorId}:${revision}`} style={StyleSheet.absoluteFill} />
+                <AuthPostImage path={firstImage.path} alt={firstImage.alt} postId={post.id}
+                  publicMedia={post.visibility === "PUBLIC"} resolveMedia={client.postMediaSource}
+                  cacheScope={`${actorKind}:${actorId}`} style={StyleSheet.absoluteFill} />
                 {images.length > 1 && <Text style={styles.myThumbnailCount}>+{images.length - 1}</Text>}
               </View>
             )}
@@ -2294,7 +2295,7 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   },
   draftSavedText: { color: ui.ink, fontWeight: "600", fontSize: 13 },
   postSectionHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "baseline" },
-  safe: { flex: 1, backgroundColor: ui.background[0] },
+  safe: { flex: 1, backgroundColor: "transparent" },
   content: { flex: 1 },
 
   rootContent: { flex: 1 },

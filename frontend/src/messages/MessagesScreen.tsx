@@ -17,7 +17,6 @@ import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { LiquidSegmentedControl } from "../components/LiquidSegmentedControl";
 import { NeumorphicWell } from "../components/NeumorphicWell";
 import { PressableScale } from "../components/PressableScale";
-import { ProgressiveBlurEdge } from "../components/ProgressiveBlurEdge";
 import { BottomSheet } from "../components/BottomSheet";
 import type { ClientApi, LifeEventInboxCollection, LifeEventInboxItem, OwnerCompanionSummary } from "../contracts";
 import type { CommunityTarget } from "../state/navigation";
@@ -201,19 +200,16 @@ export function MessagesScreen({ api, viewer, chatClient, ownerId, draftStore, u
             onOpenCompanionProfile={onOpenCompanionProfile}
             onCreateGroup={onCreateGroup}
           />
-          <ProgressiveBlurEdge edge="top" height={18} style={styles.topBlurEdge} />
         </View>
       )}
       <View style={[styles.listViewport, !(section === "notices" && source === "community") && styles.hiddenPane]}>
         {api.community
           ? <CommunityNotices client={api.community} viewer={viewer} visible={active && section === "notices" && source === "community"} totalUnread={communityUnread} onOpen={onCommunityTarget} onRead={onRead} />
           : <Text style={styles.emptyText}>当前版本暂不支持社区通知。</Text>}
-        <ProgressiveBlurEdge edge="top" height={18} style={styles.topBlurEdge} />
       </View>
       {viewer.kind === "OWNER" && (
         <View style={[styles.listViewport, !(section === "notices" && source === "owner") && styles.hiddenPane]}>
           <OwnerNotices api={api} visible={active && section === "notices" && source === "owner"} totalUnread={ownerInboxUnread} onOpen={onLife} onRead={onRead} companions={companions} />
-          <ProgressiveBlurEdge edge="top" height={18} style={styles.topBlurEdge} />
         </View>
       )}
     </View>
@@ -1019,7 +1015,6 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   page: { flex: 1 },
   listViewport: { flex: 1, position: "relative" },
   hiddenPane: { display: "none" },
-  topBlurEdge: { position: "absolute", top: 0, left: 0, right: 0 },
   topBar: {
     flexDirection: "row",
     alignItems: "center",

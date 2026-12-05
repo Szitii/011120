@@ -1,3 +1,5 @@
+import type { SkinPresetId } from "../../theme/skinTokens";
+
 export const SPLASH_ASSETS = {
   pearlJellyfish: require("../../../assets/splash/pearl-jellyfish.jpg") as number,
   watermark: require("../../../assets/splash/lucid-tide-watermark.png") as number,
@@ -5,7 +7,7 @@ export const SPLASH_ASSETS = {
 
 // The visual defaults follow webgl2.html, with the smaller fingertip wipe radius.
 export const DEFAULT_CONFIG = {
-  palette: 'mistBlue',
+  palette: 'mistBlue' as const,
   maxDpr: 1.25,
   heartfelt: {
     mistOpacity: 0.24,     // 未擦区域绵密冷调晨雾厚度（擦开后 100% 清除）
@@ -47,39 +49,47 @@ export const DEFAULT_CONFIG = {
       frost: [0.835, 0.888, 0.935],   // 绵密清冷的晨雾薄纱
       pearl: [0.96,  0.99,  1.00]
     },
-    sage: {
-      name: '月影鼠尾草',
-      top:   [0.455, 0.532, 0.504],
-      mid:   [0.535, 0.606, 0.580],
-      bot:   [0.312, 0.388, 0.364],
-      frost: [0.822, 0.858, 0.844],
-      pearl: [0.95,  1.00,  0.98]
-    },
     dustyRose: {
-      name: '灰粉',
-      top:   [0.542, 0.462, 0.492],
-      mid:   [0.612, 0.538, 0.566],
-      bot:   [0.382, 0.308, 0.338],
-      frost: [0.852, 0.808, 0.822],
-      pearl: [1.00,  0.96,  0.97]
+      name: '雾灰粉',
+      top:   [0.553, 0.417, 0.501],
+      mid:   [0.659, 0.496, 0.581],
+      bot:   [0.378, 0.268, 0.348],
+      frost: [0.931, 0.856, 0.902],
+      pearl: [1.00, 0.97, 0.99]
     },
-    mutedMauve: {
-      name: '灰紫',
-      top:   [0.522, 0.498, 0.586],
-      mid:   [0.606, 0.582, 0.668],
-      bot:   [0.372, 0.348, 0.438],
-      frost: [0.838, 0.826, 0.875],
-      pearl: [0.98,  0.96,  1.00]
+    moonGray: {
+      name: '月影雾灰',
+      top:   [0.462, 0.476, 0.508],
+      mid:   [0.558, 0.568, 0.596],
+      bot:   [0.306, 0.320, 0.350],
+      frost: [0.866, 0.883, 0.912],
+      pearl: [0.98, 0.99, 1.00]
     }
   }
 };
 
 export const SPLASH_CONFIG = {
   ...DEFAULT_CONFIG,
-  paletteColors: DEFAULT_CONFIG.palettes[DEFAULT_CONFIG.palette as keyof typeof DEFAULT_CONFIG.palettes],
+  paletteColors: DEFAULT_CONFIG.palettes[DEFAULT_CONFIG.palette],
   performance: { maxDpr: DEFAULT_CONFIG.maxDpr, sharpScale: 1, blurScale: 0.25 },
   timing: { autoDismissMs: 3600, idleAfterWipeMs: 2200, fadeOutMs: 500 },
 };
 
-export const SPLASH_FIRST_FRAME = `rgb(${SPLASH_CONFIG.paletteColors.mid.map(channel => Math.round(channel * 255)).join(",")})`;
+const SPLASH_PALETTE_BY_PRESET = {
+  default: "moonGray",
+  pearl: "dustyRose",
+  glacier: "mistBlue",
+} as const satisfies Record<SkinPresetId, keyof typeof DEFAULT_CONFIG.palettes>;
+
+export type SplashPalette = typeof SPLASH_CONFIG.paletteColors;
+
+export function splashPaletteForPreset(preset: SkinPresetId | undefined): SplashPalette {
+  return preset ? DEFAULT_CONFIG.palettes[SPLASH_PALETTE_BY_PRESET[preset]] : SPLASH_CONFIG.paletteColors;
+}
+
+export function splashFirstFrame(palette: SplashPalette) {
+  return `rgb(${palette.mid.map(channel => Math.round(channel * 255)).join(",")})`;
+}
+
+export const SPLASH_FIRST_FRAME = splashFirstFrame(SPLASH_CONFIG.paletteColors);
 export const MASK_SIZE = { width: 256, height: 512 };

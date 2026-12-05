@@ -194,6 +194,7 @@ export function ChatScreen({
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [olderError, setOlderError] = useState("");
   const [showReturnToLatest, setShowReturnToLatest] = useState(false);
+  const [headerScrolled, setHeaderScrolled] = useState(false);
   const messageList = useRef<FlatList<ChatMessage>>(null);
   const [historySearchOpen, setHistorySearchOpen] = useState(false);
   const [highlightedMessage, setHighlightedMessage] = useState<string>();
@@ -576,6 +577,7 @@ export function ChatScreen({
       setLoadingOlder(false);
       setOlderError("");
       setShowReturnToLatest(false);
+      setHeaderScrolled(false);
       setUnreadDivider(undefined);
       setNewMessageCount(0);
       setViewedIds(new Set());
@@ -1087,7 +1089,7 @@ export function ChatScreen({
         <ExpoImage source={{ uri: theme.orbs[1] }} cachePolicy="memory" contentFit="contain" style={styles.orbMidRight} />
         <ExpoImage source={{ uri: theme.orbs[2] }} cachePolicy="memory" contentFit="contain" style={styles.orbBottomLeft} />
       </View>
-      <ProgressiveBlurEdge edge="top" height={68} opaqueTop={0} baseColor={theme.background[0]} style={styles.topBlurEdge} />
+      <ProgressiveBlurEdge edge="top" height={60} opaqueTop={42} visible={headerScrolled} baseColor={theme.background[0]} style={styles.topBlurEdge} />
 
       <View style={styles.header}>
         <Pressable
@@ -1221,6 +1223,7 @@ export function ChatScreen({
           onScroll={event => {
             const offset = Math.abs(event.nativeEvent.contentOffset.y);
             latestOffset.current = offset;
+            setHeaderScrolled(offset > 16);
             setShowReturnToLatest(offset > RETURN_TO_LATEST_SCROLL_DISTANCE);
             if (offset <= LATEST_SCROLL_DISTANCE && !waitingForUnread.current) setNewMessageCount(0);
             if (offset > 48 && topVisibleSentAtRef.current) {

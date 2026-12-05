@@ -8,7 +8,7 @@ import {
 } from "@shopify/react-native-skia";
 import { useFrameCallback, useSharedValue, type SharedValue } from "react-native-reanimated";
 import { scheduleOnUI } from "react-native-worklets";
-import { MASK_SIZE, SPLASH_ASSETS, SPLASH_CONFIG } from "./splashConfig";
+import { MASK_SIZE, SPLASH_ASSETS, SPLASH_CONFIG, type SplashPalette } from "./splashConfig";
 import { preloadJellyfishArtwork } from "./splashArtwork";
 import { advanceJellies, createJellies, fingertipRadius, jellyfishOpacity, NO_WIPE, readWipe, type WipePoint } from "./splashMotion";
 import { BACKGROUND_SKSL, BLUR_SKSL, HEARTFELT_SKSL, JELLY_SKSL, WIPE_SKSL } from "./splashSkSL";
@@ -51,10 +51,11 @@ type SceneProps = {
   height: number;
   reduced: boolean;
   wipe: SharedValue<WipePoint>;
+  colors: SplashPalette;
 };
 
 const MIN_FRAME_INTERVAL = (1000 / 60) - 1;
-const { performance: quality, paletteColors: colors, heartfelt, jellyfish, atmosphere } = SPLASH_CONFIG;
+const { performance: quality, heartfelt, jellyfish, atmosphere } = SPLASH_CONFIG;
 
 function createPipeline(pixelWidth: number, pixelHeight: number, seedJellies: ReturnType<typeof createJellies>) {
   "worklet";
@@ -102,7 +103,7 @@ export function SplashScene(props: SceneProps) {
   return <NativeRenderer key={`${pixelWidth}x${pixelHeight}`} {...props} pixelWidth={pixelWidth} pixelHeight={pixelHeight} />;
 }
 
-function NativeRenderer({ width, height, pixelWidth, pixelHeight, reduced, wipe }: SceneProps & {
+function NativeRenderer({ width, height, pixelWidth, pixelHeight, reduced, wipe, colors }: SceneProps & {
   pixelWidth: number;
   pixelHeight: number;
 }) {
@@ -279,7 +280,7 @@ function NativeRenderer({ width, height, pixelWidth, pixelHeight, reduced, wipe 
     } finally {
       sharpImage.dispose();
     }
-  }, [active, brush, clock, effects, frame, initialJellies, pipeline, pixelHeight, pixelWidth, reduced, texture, watermark, wipe]));
+  }, [active, brush, clock, colors, effects, frame, initialJellies, pipeline, pixelHeight, pixelWidth, reduced, texture, watermark, wipe]));
 
   return <Canvas pointerEvents="none" style={StyleSheet.absoluteFill}>
     <SkiaImage image={frame} x={0} y={0} width={width} height={height} fit="fill" />

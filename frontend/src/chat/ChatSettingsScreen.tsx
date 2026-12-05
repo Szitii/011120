@@ -507,7 +507,6 @@ export function ChatSettingsScreen({
           <Text style={s.deleteBtnText}>删除会话</Text>
         </Pressable>}
       </ScrollView>
-      <ProgressiveBlurEdge edge="top" height={16} style={s.topBlurEdge} />
       </View>
 
       {!connectionMode && form && (
@@ -558,7 +557,6 @@ export function ChatSettingsScreen({
 const createStyles = (ui: UiPalette) => StyleSheet.create({
   root: { flex: 1 },
   scrollViewport: { flex: 1, position: "relative" },
-  topBlurEdge: { position: "absolute", top: 0, left: 0, right: 0 },
   scroll: { flex: 1 },
   content: {
     paddingHorizontal: CHROME.screenInset,

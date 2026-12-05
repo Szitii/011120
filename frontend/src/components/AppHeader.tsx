@@ -3,7 +3,6 @@ import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { LiquidGlassSurface } from "./LiquidGlassSurface";
 import { PressableScale } from "./PressableScale";
-import { ProgressiveBlurEdge } from "./ProgressiveBlurEdge";
 import { PixelAvatar } from "./PixelAvatar";
 import { CHROME, RADIUS } from "../theme/layoutTokens";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
@@ -38,7 +37,6 @@ export function AppHeader({
 
   return (
     <View style={styles.container}>
-      <ProgressiveBlurEdge edge="top" height={72} style={styles.blurEdge} />
       <View style={styles.topBar}>
         {routeIsRoot ? (
           <PressableScale
@@ -96,13 +94,12 @@ export function AppHeader({
 const createStyles = () => StyleSheet.create({
   container: {
     zIndex: 20,
-  },
-  blurEdge: {
-    zIndex: 0,
+    backgroundColor: "transparent",
   },
   topBar: {
     zIndex: 1,
     minHeight: 58,
+    paddingTop: 4,
     paddingHorizontal: CHROME.screenInset,
     flexDirection: "row",
     alignItems: "center",

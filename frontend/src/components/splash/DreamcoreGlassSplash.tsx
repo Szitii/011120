@@ -5,9 +5,10 @@ import {
 } from "react-native";
 import { useSharedValue } from "react-native-reanimated";
 import { useReducedMotion } from "../../theme/motionTokens";
+import { useSkin } from "../../theme/SkinProvider";
 import { hapticImpactLight } from "../../utils/haptics";
 import { SplashScene } from "./SplashScene";
-import { SPLASH_CONFIG, SPLASH_FIRST_FRAME } from "./splashConfig";
+import { SPLASH_CONFIG, splashFirstFrame, splashPaletteForPreset } from "./splashConfig";
 import { NO_WIPE, type WipePoint } from "./splashMotion";
 
 export interface DreamcoreGlassSplashProps {
@@ -19,6 +20,8 @@ export interface DreamcoreGlassSplashProps {
 
 export function DreamcoreGlassSplash({ ready = false, preview = false, onExitStart, onDismiss }: DreamcoreGlassSplashProps) {
   const reduced = useReducedMotion();
+  const { selectedPreset } = useSkin();
+  const colors = splashPaletteForPreset(selectedPreset);
   const wipe = useSharedValue<WipePoint>(NO_WIPE);
   const point = useRef(NO_WIPE);
   const [size, setSize] = useState({ width: 0, height: 0 });
@@ -117,13 +120,13 @@ export function DreamcoreGlassSplash({ ready = false, preview = false, onExitSta
 
   const content = (
     <View style={styles.clip} pointerEvents={leaving ? "none" : "box-none"}>
-      <Animated.View ref={container} style={[styles.root, { opacity, transform: [{ scale }] }]}
+      <Animated.View ref={container} style={[styles.root, { backgroundColor: splashFirstFrame(colors), opacity, transform: [{ scale }] }]}
         pointerEvents={leaving ? "none" : "auto"} accessibilityViewIsModal={!leaving}
         accessibilityElementsHidden={leaving} importantForAccessibility={leaving ? "no-hide-descendants" : "auto"}
         onLayout={({ nativeEvent: { layout: { width, height } } }) => {
           setSize(current => current.width === width && current.height === height ? current : { width, height });
         }}>
-        {size.width > 0 && size.height > 0 && <SplashScene {...size} reduced={reduced} wipe={wipe} />}
+        {size.width > 0 && size.height > 0 && <SplashScene {...size} reduced={reduced} wipe={wipe} colors={colors} />}
         <View style={[StyleSheet.absoluteFill, Platform.OS === "web" && styles.webTouch]} {...pan.panHandlers} />
         <SafeAreaView pointerEvents={leaving ? "none" : "box-none"} style={styles.hud}>
           <View pointerEvents={leaving ? "none" : "box-none"} style={styles.hudRow}>
@@ -144,7 +147,7 @@ export function DreamcoreGlassSplash({ ready = false, preview = false, onExitSta
 const webTouch: ViewStyle & { touchAction: "none" } = { touchAction: "none" };
 const styles = StyleSheet.create({
   clip: { ...StyleSheet.absoluteFill, zIndex: 999, overflow: "hidden" },
-  root: { ...StyleSheet.absoluteFill, backgroundColor: SPLASH_FIRST_FRAME },
+  root: { ...StyleSheet.absoluteFill },
   webTouch,
   hud: { position: "absolute", left: 0, right: 0, bottom: 0 },
   hudRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 22, paddingBottom: 24 },
