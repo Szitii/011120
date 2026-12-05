@@ -1,13 +1,13 @@
 import { FS_BACKGROUND, FS_BLUR, FS_HEARTFELT, FS_JELLY, FS_WIPE } from "./splashShaders";
 
 // Skia evaluates in top-down pixel coordinates. The WebGL shaders operate in
-// bottom-up framebuffer UVs; source artwork (JPEG and watermark) is top-down.
+// bottom-up framebuffer UVs; the source JPEG is top-down.
 function toSkSL(source: string, jelly = false) {
   const textureHelpers: string[] = [];
   const body = source
     .replace(/^#version[^\n]+\n|^precision[^\n]+\n|^in vec2 vUv;\n|^out vec4 fragColor;\n/gm, "")
     .replace(/^uniform sampler2D (\w+);/gm, (_, name: string) => {
-      const artwork = name === "uJellyTex" || name === "uWatermarkTex";
+      const artwork = name === "uJellyTex";
       const uv = artwork ? "uv" : "float2(uv.x, 1.0 - uv.y)";
       textureHelpers.push(`float4 sample_${name}(float2 uv) { return float4(${name}.eval(${uv})); }`);
       return `uniform shader ${name};`;

@@ -1,13 +1,13 @@
 import { useMemo } from "react";
 import { PixelRatio, StyleSheet } from "react-native";
 import {
-  Canvas, FilterMode, FontSlant, FontWeight, FontWidth, MipmapMode, Image as SkiaImage, Skia, TileMode,
+  Canvas, FilterMode, MipmapMode, Image as SkiaImage, Skia, TileMode,
   processUniforms, useImage,
   type SkCanvas, type SkImage, type SkPaint, type SkRect, type SkRuntimeEffect, type SkShader,
   type SkSurface, type Uniforms,
 } from "@shopify/react-native-skia";
 import { useDerivedValue, useFrameCallback, useSharedValue, type SharedValue } from "react-native-reanimated";
-import { MASK_SIZE, SPLASH_ASSETS, SPLASH_CONFIG, WATERMARK, WATERMARK_SIZE } from "./splashConfig";
+import { MASK_SIZE, SPLASH_ASSETS, SPLASH_CONFIG } from "./splashConfig";
 import { advanceJellies, createJellies, NO_WIPE, readWipe, type WipePoint } from "./splashMotion";
 import { BACKGROUND_SKSL, BLUR_SKSL, HEARTFELT_SKSL, JELLY_SKSL, WIPE_SKSL } from "./splashSkSL";
 
@@ -26,30 +26,9 @@ function snapshotShader(surface: SkSurface) {
 
 function drawPass(canvas: SkCanvas, rect: SkRect, paint: SkPaint, effect: SkRuntimeEffect, uniforms: Uniforms, inputs: SkShader[]) {
   "worklet";
-  paint.setShader(effect.makeShaderWithChildren(processUniforms(effect, uniforms), inputs));
+  const values = processUniforms(effect, uniforms);
+  paint.setShader(inputs.length ? effect.makeShaderWithChildren(values, inputs) : effect.makeShader(values));
   canvas.drawRect(rect, paint);
-}
-
-function buildWatermark() {
-  const surface = Skia.Surface.Make(WATERMARK_SIZE.width, WATERMARK_SIZE.height);
-  if (!surface) return null;
-  const canvas = surface.getCanvas();
-  canvas.clear(Skia.Color("transparent"));
-  const paint = Skia.Paint();
-  paint.setColor(Skia.Color("white"));
-  paint.setAntiAlias(true);
-  const families = Skia.FontMgr.System();
-  const style = { weight: FontWeight.Normal, width: FontWidth.Normal, slant: FontSlant.Italic };
-  const serif = Skia.Font(families.matchFamilyStyle("Georgia", style), 22);
-  const sans = Skia.Font(undefined, 10);
-  const baselines = [442, 474, 512];
-  WATERMARK.forEach((text, i) => {
-    const font = i === 2 ? sans : serif;
-    const advance = font.getGlyphWidths(font.getGlyphIDs(text)).reduce((sum, value) => sum + value, 0);
-    canvas.drawText(text, (WATERMARK_SIZE.width - advance) / 2, baselines[i]!, paint, font);
-  });
-  surface.flush();
-  return surface.makeImageSnapshot();
 }
 
 export function SplashScene({ width, height, reduced, wipe }: {
@@ -59,7 +38,6 @@ export function SplashScene({ width, height, reduced, wipe }: {
   wipe: SharedValue<WipePoint>;
 }) {
   const texture = useImage(SPLASH_ASSETS.pearlJellyfish);
-  const watermark = useMemo(buildWatermark, []);
   const effects = useMemo(() => ({
     background: Skia.RuntimeEffect.Make(BACKGROUND_SKSL),
     jelly: Skia.RuntimeEffect.Make(JELLY_SKSL),
@@ -106,7 +84,7 @@ export function SplashScene({ width, height, reduced, wipe }: {
     "worklet";
     const state = pipeline.value;
     const { background, jelly, blur, mask, glass } = effects;
-    if (!state || !background || !jelly || !blur || !mask || !glass || !watermark) return;
+    if (!state || !background || !jelly || !blur || !mask || !glass) return;
     const point = wipe.value;
     const stroke = readWipe(point, state.previousPoint);
     state.previousPoint = point;
@@ -124,8 +102,8 @@ export function SplashScene({ width, height, reduced, wipe }: {
     drawPass(sharpCanvas, sharpRect, paint, background, {
       uSurfaceSize: sharpSize, uResolution: sharpSize, uTime: elapsed,
       uColorTop: paletteColors.top, uColorMid: paletteColors.mid, uColorBot: paletteColors.bot,
-      uCaustics: atmosphere.caustics, uShowWatermark: Number(atmosphere.showWatermark),
-    }, [imageShader(watermark)]);
+      uCaustics: atmosphere.caustics,
+    }, []);
 
     if (texture) {
       const image = imageShader(texture);

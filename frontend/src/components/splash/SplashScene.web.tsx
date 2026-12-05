@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { Asset } from "expo-asset";
 import type { SharedValue } from "react-native-reanimated";
-import { MASK_SIZE, SPLASH_ASSETS, SPLASH_CONFIG, WATERMARK, WATERMARK_SIZE } from "./splashConfig";
+import { MASK_SIZE, SPLASH_ASSETS, SPLASH_CONFIG } from "./splashConfig";
 import { advanceJellies, createJellies, NO_WIPE, readWipe, type WipePoint } from "./splashMotion";
 import { FS_BACKGROUND, FS_BLUR, FS_HEARTFELT, FS_JELLY, FS_WIPE, VS_FULLSCREEN, VS_JELLY } from "./splashShaders";
 
@@ -53,23 +53,6 @@ function createPass(gl: GL, vertex: string, fragment: string, programs: WebGLPro
   };
 }
 
-function drawWatermark(): HTMLCanvasElement {
-  const canvas = document.createElement("canvas");
-  canvas.width = WATERMARK_SIZE.width;
-  canvas.height = WATERMARK_SIZE.height;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return canvas;
-  ctx.fillStyle = "#fff";
-  ctx.textAlign = "center";
-  ctx.font = 'italic 400 22px "Cormorant Garamond", Georgia, serif';
-  ctx.fillText(WATERMARK[0]!, 256, 442);
-  ctx.fillText(WATERMARK[1]!, 256, 474);
-  ctx.font = '500 10px "Inter", sans-serif';
-  ctx.letterSpacing = "4px";
-  ctx.fillText(WATERMARK[2]!, 256, 512);
-  return canvas;
-}
-
 export function SplashScene({ width, height, reduced, wipe }: {
   width: number;
   height: number;
@@ -100,10 +83,8 @@ export function SplashScene({ width, height, reduced, wipe }: {
     const buffers: WebGLFramebuffer[] = [];
     const vao = gl.createVertexArray();
     let frame = 0;
-    let stopped = false;
     const image = new Image();
     const cleanup = () => {
-      stopped = true;
       cancelAnimationFrame(frame);
       image.onload = null;
       image.onerror = null;
@@ -146,14 +127,11 @@ export function SplashScene({ width, height, reduced, wipe }: {
       const vertical = target(blurWidth, blurHeight);
       let maskRead = target(MASK_SIZE.width, MASK_SIZE.height);
       let maskWrite = target(MASK_SIZE.width, MASK_SIZE.height);
-      const watermarkTex = makeTexture(1, 1);
       const jellyTex = makeTexture(1, 1);
       const upload = (texture: WebGLTexture, source: TexImageSource) => {
         gl.bindTexture(gl.TEXTURE_2D, texture);
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
       };
-      upload(watermarkTex, drawWatermark());
-      void document.fonts?.ready.then(() => { if (!stopped) upload(watermarkTex, drawWatermark()); });
       let hasJelly = false;
       image.crossOrigin = "anonymous";
       image.onload = () => {
@@ -191,8 +169,6 @@ export function SplashScene({ width, height, reduced, wipe }: {
         background.color("uColorMid", paletteColors.mid);
         background.color("uColorBot", paletteColors.bot);
         background.number("uCaustics", atmosphere.caustics);
-        background.texture("uWatermarkTex", watermarkTex);
-        background.number("uShowWatermark", Number(atmosphere.showWatermark));
         draw();
 
         if (hasJelly) {

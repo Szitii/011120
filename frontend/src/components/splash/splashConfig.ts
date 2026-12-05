@@ -14,25 +14,17 @@ export const SPLASH_CONFIG = {
   },
   performance: { maxDpr: 1.25, sharpScale: 1, blurScale: 0.25 },
   heartfelt: {
-    mistOpacity: 0.08,
+    mistOpacity: 0.45,
     blurSpread: 3.3,
     wipeRadius: 0.105,
-    reFogSpeed: 0.1,
+    reFogSpeed: 0.32,
     rainAmount: 0.76,
     dropSpeed: 0.85,
     refraction: 1.15,
   },
   jellyfish: { count: 5, swimAmplitude: 1.25, tentacleSway: 1.15 },
-  atmosphere: { caustics: 0.17, bloom: 0.03, showWatermark: true },
+  atmosphere: { caustics: 0.17, bloom: 0.03 },
   timing: { autoDismissMs: 3600, idleAfterWipeMs: 2200, fadeOutMs: 420, reducedFadeOutMs: 220 },
 };
 
 export const MASK_SIZE = { width: 256, height: 512 };
-
-export const WATERMARK = [
-  "drifting through translucent tides,",
-  "a quiet breath before waking.",
-  "STILLNESS  ·  01",
-];
-
-export const WATERMARK_SIZE = { width: 512, height: 1024 };

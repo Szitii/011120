@@ -56,8 +56,6 @@ uniform vec3 uColorTop;
 uniform vec3 uColorMid;
 uniform vec3 uColorBot;
 uniform float uCaustics;
-uniform sampler2D uWatermarkTex;
-uniform float uShowWatermark;
 
 float ramp(float a, float b, float value) {
   float range = b - a;
@@ -121,13 +119,6 @@ void main() {
   // Subtle razor-sharp micro-dust motes for instant optical clarity reference
   float motes = microMotes(aspectUv, uTime);
   col += vec3(0.96, 0.99, 1.0) * motes;
-
-  // Delicate editorial watermark behind the glass (soft bokeh when frosted, razor-sharp when wiped)
-  if (uShowWatermark > 0.5) {
-    vec2 wmUv = vec2(vUv.x, 1.0 - vUv.y);
-    float wmAlpha = texture(uWatermarkTex, wmUv).a;
-    col = mix(col, vec3(0.97, 0.99, 0.98), wmAlpha * 0.24);
-  }
 
   fragColor = vec4(col, 1.0);
 }`;
