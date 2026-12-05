@@ -1,4 +1,4 @@
-// Rendering passes from the supplied webgl2.html. Both renderers use these formulas.
+// GLSL from the supplied webgl2.html. SkSL is generated from this source.
 
 export const VS_FULLSCREEN = `#version 300 es
 precision highp float;
@@ -9,9 +9,9 @@ const vec2 verts[3] = vec2[3](
 );
 out vec2 vUv;
 void main() {
-  vec2 pos = verts[gl_VertexID];
-  vUv = pos * 0.5 + 0.5;
-  gl_Position = vec4(pos, 0.0, 1.0);
+  vec2 p = verts[gl_VertexID];
+  vUv = p * 0.5 + 0.5;
+  gl_Position = vec4(p, 0.0, 1.0);
 }`;
 
 export const VS_JELLY = `#version 300 es
@@ -56,12 +56,8 @@ uniform vec3 uColorTop;
 uniform vec3 uColorMid;
 uniform vec3 uColorBot;
 uniform float uCaustics;
-
-float ramp(float a, float b, float value) {
-  float range = b - a;
-  float x = clamp((value - a) / (abs(range) < 1e-6 ? 1e-6 : range), 0.0, 1.0);
-  return x * x * (3.0 - 2.0 * x);
-}
+uniform sampler2D uWatermarkTex;
+uniform float uShowWatermark;
 
 float hash12(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -95,7 +91,7 @@ float microMotes(vec2 aspectUv, float t) {
       vec2 offset = (vec2(rnd, rnd2) - 0.5) * 0.68;
       float d = length(f - offset);
       float radius = mix(0.016, 0.032, rnd2);
-      float core = ramp(radius, radius * 0.25, d);
+      float core = smoothstep(radius, radius * 0.25, d);
       float twinkle = 0.55 + 0.45 * sin(t * (1.1 + rnd2 * 1.4) + rnd * 25.0);
       acc += core * twinkle * (0.42 - fl * 0.12);
     }
@@ -106,24 +102,26 @@ float microMotes(vec2 aspectUv, float t) {
 void main() {
   float y = vUv.y;
   // Richer bottom -> serene midtone -> clean readable top 1/3 (removed harsh center white hotspot)
-  vec3 col = mix(uColorBot, uColorMid, ramp(0.0, 0.55, y));
-  col = mix(col, uColorTop, ramp(0.55, 1.0, y));
-
-  // Broad, cool light reaching the upper water.
-  vec2 glowUV = (vUv - vec2(0.47, 0.89)) * vec2(1.25, 2.6);
-  float glow = exp(-dot(glowUV, glowUV)) * 0.13;
-  col = mix(col, vec3(0.96, 0.99, 1.0), glow);
+  vec3 col = mix(uColorBot, uColorMid, smoothstep(0.0, 0.55, y));
+  col = mix(col, uColorTop, smoothstep(0.55, 1.0, y));
 
   // Crisp underwater caustic filaments that pop sharply when fog is wiped away
   vec2 aspectUv = (vUv - 0.5) * vec2(uResolution.x / max(1.0, uResolution.y), 1.0);
   float c1 = causticWave(aspectUv * 1.75, uTime * 0.62);
   float c2 = causticWave(aspectUv * 2.65 + 1.9, uTime * 0.46);
-  float caustMask = ramp(0.04, 0.42, y) * ramp(1.0, 0.68, y);
+  float caustMask = smoothstep(0.04, 0.42, y) * smoothstep(1.0, 0.68, y);
   col += vec3(0.96, 0.99, 0.98) * (c1 * 0.64 + c2 * 0.36) * caustMask * uCaustics;
 
   // Subtle razor-sharp micro-dust motes for instant optical clarity reference
   float motes = microMotes(aspectUv, uTime);
   col += vec3(0.96, 0.99, 1.0) * motes;
+
+  // Delicate editorial watermark behind the glass (soft bokeh when frosted, razor-sharp when wiped)
+  if (uShowWatermark > 0.5) {
+    vec2 wmUv = vec2(vUv.x, 1.0 - vUv.y);
+    float wmAlpha = texture(uWatermarkTex, wmUv).a;
+    col = mix(col, vec3(0.97, 0.99, 0.98), wmAlpha * 0.24);
+  }
 
   fragColor = vec4(col, 1.0);
 }`;
@@ -146,18 +144,12 @@ uniform vec3 uPearlTint;
 uniform vec3 uShadowColor;
 uniform float uIsShadow;
 
-float ramp(float a, float b, float value) {
-  float range = b - a;
-  float x = clamp((value - a) / (abs(range) < 1e-6 ? 1e-6 : range), 0.0, 1.0);
-  return x * x * (3.0 - 2.0 * x);
-}
-
 void main() {
   vec2 uv = vUv;
 
   // 1. BELL (top 0% - 36% UV.y): Pronounced asymmetric contraction & elastic expansion
-  float bellMask = ramp(0.42, 0.06, uv.y);
-  float bellRim = ramp(0.08, 0.30, uv.y) * ramp(0.44, 0.28, uv.y);
+  float bellMask = smoothstep(0.42, 0.06, uv.y);
+  float bellRim = smoothstep(0.08, 0.30, uv.y) * smoothstep(0.44, 0.28, uv.y);
   float squeeze = 1.0 + uPulse * (0.20 * uSwimAmp) * bellMask;
   uv.x = (uv.x - 0.5) * squeeze + 0.5;
   uv.y -= uPulse * (0.048 * uSwimAmp) * bellMask;
@@ -165,13 +157,13 @@ void main() {
   uv.x += sin(uv.y * 16.0 - uTime * 3.2 + uSeed) * 0.008 * bellRim * uSwayAmp;
 
   // 2. ORAL ARMS (36% - 75% UV.y): Phase-delayed billowing sinusoidal wave
-  float oralMask = ramp(0.30, 0.45, uv.y) * ramp(0.84, 0.62, uv.y);
+  float oralMask = smoothstep(0.30, 0.45, uv.y) * smoothstep(0.84, 0.62, uv.y);
   float oralWave = sin(uv.y * 11.0 - uTime * 2.6 + uSeed) * 0.026
                  + uDelayedPulse * 0.022 * sin(uv.y * 8.0 + uSeed);
   uv.x += oralWave * oralMask * uSwayAmp;
 
   // 3. FINE TRAILING TENTACLES (35% - 100% UV.y): Progressive phase-delayed ribbon sway
-  float tentacleMask = ramp(0.32, 0.96, uv.y);
+  float tentacleMask = smoothstep(0.32, 0.96, uv.y);
   float tipProgress = clamp((uv.y - 0.32) / 0.68, 0.0, 1.0);
   float tipAmp = (0.25 + tipProgress * tipProgress * 1.15) * uSwayAmp;
   float ribbon = sin(uv.y * 12.5 - uTime * 2.9 + uSeed) * 0.028
@@ -197,11 +189,11 @@ void main() {
 
   // Luminance-to-Alpha + STRICT Black-Fringe Elimination + Sculpted Pearlescent Shading
   float lum = max(rgb.r, max(rgb.g, rgb.b));
-  float alpha = ramp(0.05, 0.36, lum);
+  float alpha = smoothstep(0.05, 0.36, lum);
   if (alpha < 0.004) discard;
 
-  float edgeFade = ramp(0.0, 0.05, uv.x) * ramp(1.0, 0.95, uv.x)
-                 * ramp(0.0, 0.04, uv.y) * ramp(1.0, 0.96, uv.y);
+  float edgeFade = smoothstep(0.0, 0.05, uv.x) * smoothstep(1.0, 0.95, uv.x)
+                 * smoothstep(0.0, 0.04, uv.y) * smoothstep(1.0, 0.96, uv.y);
 
   // Soft tonal underwater drop-shadow pass lifts the translucent jellyfish off the water
   if (uIsShadow > 0.5) {
@@ -209,16 +201,16 @@ void main() {
     return;
   }
 
-  // Un-premultiply RGB away from black & preserve rich silvery-translucent volume (no washed-out white blob)
+  // Un-premultiply RGB away from black & preserve rich silvery-translucent volume (luminous against deep mist-blue)
   vec3 pureRgb = rgb / max(lum, 0.075);
-  float sculpted = ramp(0.06, 0.94, lum);
-  vec3 coolBody = mix(uShadowColor * 1.18, pureRgb * 0.92, 0.72);
-  vec3 pearlColor = mix(coolBody, uPearlTint, 0.34);
-  // Crisp specular ridge highlight only on brightest bell ribs & pearl beads
-  float rimHighlight = pow(sculpted, 2.35);
-  pearlColor = mix(pearlColor, vec3(1.0), rimHighlight * 0.38);
+  float sculpted = smoothstep(0.05, 0.90, lum);
+  vec3 coolBody = mix(uShadowColor * 1.32, pureRgb * 0.96, 0.78);
+  vec3 pearlColor = mix(coolBody, uPearlTint, 0.42);
+  // Crisp pearl luminescence on bell dome & delicate tentacles so jellyfish pops cleanly when wiped
+  float rimHighlight = pow(sculpted, 1.95);
+  pearlColor = mix(pearlColor, vec3(1.0), rimHighlight * 0.46);
 
-  fragColor = vec4(pearlColor, clamp(alpha * uAlphaScale * edgeFade, 0.0, 0.96));
+  fragColor = vec4(pearlColor, clamp(alpha * uAlphaScale * edgeFade, 0.0, 0.98));
 }`;
 
 export const FS_BLUR = `#version 300 es
@@ -228,12 +220,6 @@ out vec4 fragColor;
 
 uniform sampler2D uSourceTex;
 uniform vec2 uTexelStep; // (spread/w, 0) for H-pass, (0, spread/h) for V-pass
-
-float ramp(float a, float b, float value) {
-  float range = b - a;
-  float x = clamp((value - a) / (abs(range) < 1e-6 ? 1e-6 : range), 0.0, 1.0);
-  return x * x * (3.0 - 2.0 * x);
-}
 
 void main() {
   // 5-tap linear-optimized Gaussian weights (effectively 9-tap quality)
@@ -257,12 +243,7 @@ uniform vec2 uCurrPointer;
 uniform float uIsWiping;
 uniform float uRadius;
 uniform float uDecay;
-
-float ramp(float a, float b, float value) {
-  float range = b - a;
-  float x = clamp((value - a) / (abs(range) < 1e-6 ? 1e-6 : range), 0.0, 1.0);
-  return x * x * (3.0 - 2.0 * x);
-}
+uniform float uClearAll;
 
 float sdSegment(vec2 p, vec2 a, vec2 b) {
   vec2 pa = p - a;
@@ -272,9 +253,13 @@ float sdSegment(vec2 p, vec2 a, vec2 b) {
 }
 
 void main() {
-  // Two channels preserve per-frame decay below one 8-bit quantization step.
-  vec2 saved = texture(uPrevMask, vUv).rg;
-  float mask = saved.r + saved.g / 255.0;
+  if (uClearAll > 0.5) {
+    fragColor = vec4(0.0, 0.0, 0.0, 1.0);
+    return;
+  }
+
+  vec2 maskRG = texture(uPrevMask, vUv).rg;
+  float mask = maskRG.r + maskRG.g / 255.0;
   // Smooth organic re-condensation decay
   mask = max(0.0, mask - uDecay);
 
@@ -284,13 +269,13 @@ void main() {
     vec2 b = vec2(uCurrPointer.x * uAspect, uCurrPointer.y);
 
     float d = sdSegment(p, a, b);
-    // A solid center and wider feather keep the edges soft at low mask resolution.
-    float stroke = ramp(uRadius, uRadius * 0.47, d);
+    // Solid 1.0 core across inner 56% of stroke radius so a single swipe reaches 100% full clarity
+    float stroke = smoothstep(uRadius, uRadius * 0.56, d);
     mask = max(mask, stroke);
   }
 
-  float encoded = mask * 255.0;
-  fragColor = vec4(floor(encoded) / 255.0, fract(encoded), 0.0, 1.0);
+  float packedMask = mask * 255.0;
+  fragColor = vec4(floor(packedMask) / 255.0, fract(packedMask), 0.0, 1.0);
 }`;
 
 export const FS_HEARTFELT = `#version 300 es
@@ -310,11 +295,7 @@ uniform float uMistOpacity;
 uniform vec3 uFrostTint;
 uniform float uBloom;
 
-float ramp(float a, float b, float value) {
-  float range = b - a;
-  float x = clamp((value - a) / (abs(range) < 1e-6 ? 1e-6 : range), 0.0, 1.0);
-  return x * x * (3.0 - 2.0 * x);
-}
+#define S(a, b, t) smoothstep(a, b, t)
 
 // =====================================================================
 // Authentic BigWings (Martijn Steinrucken) "Heartfelt" GLSL Functions
@@ -330,7 +311,7 @@ float N(float t) {
 }
 
 float Saw(float b, float t) {
-  return ramp(0.0, b, t) * ramp(1.0, b, t);
+  return S(0.0, b, t) * S(1.0, b, t);
 }
 
 vec2 DropLayer2(vec2 uv, float t) {
@@ -358,17 +339,20 @@ vec2 DropLayer2(vec2 uv, float t) {
   vec2 p = vec2(x, y);
 
   float d = length((st - p) * a.yx);
-  float mainDrop = ramp(0.4, 0.0, d);
+  float mainDrop = S(0.4, 0.0, d);
 
-  float r = sqrt(ramp(1.0, y, st.y));
+  float r = sqrt(S(1.0, y, st.y));
   float cd = abs(st.x - x);
-  float trail = ramp(0.23 * r, 0.15 * r * r, cd);
-  float trailFront = ramp(-0.02, 0.02, st.y - y);
+  float trail = S(0.23 * r, 0.15 * r * r, cd);
+  float trailFront = S(-0.02, 0.02, st.y - y);
   trail *= trailFront * r * r;
 
-  y = fract(UV.y * 10.0) + (st.y - 0.5);
+  y = UV.y;
+  float trail2 = S(0.2 * r, 0.0, cd);
+  float droplets = max(0.0, (sin(y * (1.0 - y) * 120.0) - st.y)) * trail2 * trailFront * n.z;
+  y = fract(y * 10.0) + (st.y - 0.5);
   float dd = length(st - vec2(x, y));
-  float droplets = ramp(0.3, 0.0, dd);
+  droplets = S(0.3, 0.0, dd);
   float m = mainDrop + droplets * r * trailFront;
 
   return vec2(m, trail);
@@ -383,7 +367,7 @@ float StaticDrops(vec2 uv, float t) {
   float d = length(uv - p);
 
   float fade = Saw(0.025, fract(t + n.z));
-  return ramp(0.3, 0.0, d) * fract(n.z * 10.0) * fade;
+  return S(0.3, 0.0, d) * fract(n.z * 10.0) * fade;
 }
 
 // Optimized BigWings Drops: 1 static layer (cleared when wiped) + 1 dynamic sliding layer
@@ -391,7 +375,7 @@ vec2 Drops(vec2 uv, float t, float l0, float l1) {
   float s = StaticDrops(uv, t) * l0;
   vec2 m1 = DropLayer2(uv * 1.15, t) * l1;
 
-  float c = ramp(0.3, 1.0, s + m1.x);
+  float c = S(0.3, 1.0, s + m1.x);
   return vec2(c, m1.y * l1);
 }
 
@@ -400,34 +384,30 @@ void main() {
   vec2 UV = vUv;
 
   // Persistent wipe mask:
-  // Values [0.64 .. 1.0] map to 1.0 (100% crystal-clear hold plateau ~2.8s)
-  // Values [0.0 .. 0.64] smoothly re-condense (~6.5s)
-  vec2 saved = texture(uWipeMask, UV).rg;
-  float rawMask = saved.r + saved.g / 255.0;
-  float wiped = ramp(0.04, 0.64, rawMask);
-  if (wiped >= 1.0) {
-    fragColor = vec4(texture(uSharpTex, UV).rgb, 1.0);
-    return;
-  }
+  // Values [0.62 .. 1.0] map to 1.0 (100% crystal-clear hold plateau ~3.2s)
+  // Values [0.0 .. 0.62] smoothly re-condense (~6.5s)
+  vec2 maskRG = texture(uWipeMask, UV).rg;
+  float rawMask = maskRG.r + maskRG.g / 255.0;
+  float wiped = smoothstep(0.03, 0.62, rawMask);
   float clearMask = 1.0 - wiped;
 
   float T = uTime * uDropSpeed;
   float t = T * 0.2;
 
   float rainAmount = uRainAmount;
-  // Completely eliminate static micro-droplets inside wiped area so nothing stays hazy
-  float staticDrops = ramp(-0.5, 1.0, rainAmount) * 1.85 * clearMask;
-  float layer1 = ramp(0.15, 0.75, rainAmount);
+  // 100% eliminate static micro-droplets inside wiped area so nothing stays hazy
+  float staticDrops = S(-0.5, 1.0, rainAmount) * 1.85 * clearMask;
+  float layer1 = S(0.15, 0.75, rainAmount);
 
   // Lightweight 2-tap forward finite difference for crisp optical refraction normals
   vec2 c = Drops(uv, t, staticDrops, layer1);
   vec2 e = vec2(0.0012, 0.0);
   float cx = Drops(uv + e.xy, t, staticDrops, layer1).x;
   float cy = Drops(uv + e.yx, t, staticDrops, layer1).x;
-  vec2 n = vec2(cx - c.x, cy - c.x) * mix(1.0, 0.35, wiped);
+  vec2 n = vec2(cx - c.x, cy - c.x) * mix(1.0, 0.28, wiped);
 
-  // Optical refraction offset (zero residual static distortion in wiped window)
-  float refractScale = uRefraction * clearMask;
+  // Optical refraction offset (clean glass inside wiped window)
+  float refractScale = uRefraction * mix(1.0, 0.08, wiped);
   vec2 refractedUV = clamp(UV + n * refractScale, 0.002, 0.998);
 
   // Sample 1.0x Native Sharp Scene and 0.25x Heavy Frosted Blur
@@ -438,11 +418,9 @@ void main() {
   float dropClear = clamp(c.x * 1.60 + c.y * 0.92, 0.0, 1.0);
   float frostFactor = clearMask * (1.0 - dropClear);
 
-  // Synchronously scale frostVeil by clearMask so wiped region has 0% leftover veil
+  // Velvety cool frost veil strictly multiplied by clearMask (0% leftover veil inside wiped window)
   vec3 frostedGlass = mix(blurCol, uFrostTint, uMistOpacity * clearMask);
   vec3 col = mix(sharpCol, frostedGlass, frostFactor);
-  // Wet trails catch diffuse ice-blue light rather than exposing a dark streak.
-  col = mix(col, uFrostTint, clamp(c.y * 0.20 * clearMask, 0.0, 0.15));
 
   // Subtle crystalline specular glint on water droplet curvature only
   float spec = clamp(dot(normalize(vec3(n * 20.0, 1.0)), normalize(vec3(-0.35, 0.55, 0.75))) - 0.86, 0.0, 1.0);
@@ -451,7 +429,7 @@ void main() {
   // Restrained dreamcore bloom (attenuated in wiped window to preserve 100% razor sharpness)
   if (uBloom > 0.001) {
     float bLum = dot(blurCol, vec3(0.299, 0.587, 0.114));
-    col += blurCol * ramp(0.84, 1.0, bLum) * uBloom * clearMask;
+    col += blurCol * smoothstep(0.84, 1.0, bLum) * uBloom * mix(1.0, 0.20, wiped);
   }
 
   fragColor = vec4(col, 1.0);

@@ -1,17 +1,8 @@
 import { SPLASH_CONFIG } from "./splashConfig";
 
-const initialJellies = [
-  { x: 0.51, y: 0.49, homeX: 0.51, homeY: 0.49, orbitRx: 0.042, orbitRy: 0.052, orbitSpeed: 0.24,
-    scale: 0.29, alpha: 0.96, depthSoft: 0, phase: 0.10, freq: 0.33, seed: 1.1, lift: 0.045 },
-  { x: 0.18, y: 0.85, homeX: 0.18, homeY: 0.85, orbitRx: 0.044, orbitRy: 0.035, orbitSpeed: 0.18,
-    scale: 0.145, alpha: 0.58, depthSoft: 0.007, phase: 0.47, freq: 0.39, seed: 4.3, lift: 0.029 },
-  { x: 0.82, y: 0.141, homeX: 0.82, homeY: 0.141, orbitRx: 0.040, orbitRy: 0.035, orbitSpeed: 0.20,
-    scale: 0.115, alpha: 0.48, depthSoft: 0.009, phase: 0.83, freq: 0.46, seed: 7.5, lift: 0.022 },
-];
-
 export function createJellies() {
-  return initialJellies.slice(0, SPLASH_CONFIG.jellyfish.count).map(jelly => ({
-    ...jelly, angle: 0, contraction: 0, delayedContraction: 0,
+  return SPLASH_CONFIG.jellyfish.lanes.slice(0, SPLASH_CONFIG.jellyfish.count).map(lane => ({
+    ...lane, x: lane.laneX, angle: 0, contraction: 0, delayedContraction: 0,
   }));
 }
 
@@ -46,19 +37,21 @@ function pulse(phase: number) {
 export function advanceJellies(jellies: Jelly[], dt: number, elapsed: number, amplitude: number) {
   "worklet";
   for (const jelly of jellies) {
-    jelly.phase = (jelly.phase + dt * jelly.freq * (0.75 + 0.25 * amplitude)) % 1;
+    jelly.phase = (jelly.phase + dt * jelly.freq * (0.78 + 0.22 * amplitude)) % 1;
     const { contraction, thrust } = pulse(jelly.phase);
     jelly.contraction = contraction;
     jelly.delayedContraction = pulse(jelly.phase - 0.14).contraction;
 
-    const orbit = elapsed * jelly.orbitSpeed + jelly.seed;
-    const curve = Math.sin(elapsed * 0.55 + jelly.seed) * 0.009 * amplitude;
-    const targetX = jelly.homeX + Math.sin(orbit) * jelly.orbitRx;
-    const targetY = jelly.homeY + Math.sin(orbit * 0.72 + 0.8) * jelly.orbitRy;
-    const dx = (targetX - jelly.x) * 1.45 + curve * (0.4 + thrust);
-    const dy = (targetY - jelly.y) * 1.45 + thrust * jelly.lift * amplitude;
-    jelly.x += dx * dt;
+    const speed = (0.36 + thrust * 1.65) * amplitude;
+    const dy = jelly.vy * speed;
+    const previousX = jelly.x;
+    jelly.x = jelly.laneX + Math.sin(elapsed * 0.42 + jelly.seed) * jelly.laneSway;
     jelly.y += dy * dt;
-    jelly.angle = Math.max(-0.28, Math.min(0.28, -dx * 1.8));
+
+    const dx = (jelly.x - previousX) / Math.max(dt, 0.001);
+    jelly.angle = Math.max(-0.28, Math.min(0.28, -Math.atan2(dx, dy + 0.05) * 0.55));
+
+    const margin = 0.30 + jelly.scale * 0.45;
+    if (jelly.y > 1 + margin) jelly.y = -margin;
   }
 }
