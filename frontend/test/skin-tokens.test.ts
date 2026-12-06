@@ -4,8 +4,15 @@ import { readFileSync } from "node:fs";
 import { AMBIENT_STOPS, BUILTIN_SKINS, SKIN_PRESET_IDS, skinPresetState, themePalette } from "../src/theme/skinTokens.ts";
 import { glassRimSource } from "../src/theme/glassRim.ts";
 
-test("all light built-in skins preserve pure crisp white canvas and dark charcoal ink", () => {
-  for (const key of ["default", "glacier", "pearl"] as const) {
+test("all light built-in skins preserve cool mist or crisp white canvas and dark charcoal ink", () => {
+  assert.equal(BUILTIN_SKINS.default.isDark, false);
+  assert.equal(BUILTIN_SKINS.default.colors.canvas, "#ECEEF0");
+  assert.equal(BUILTIN_SKINS.default.colors.surface, "#F9F9FA");
+  assert.equal(BUILTIN_SKINS.default.colors.ink, "#18181B");
+  assert.ok(BUILTIN_SKINS.default.chatBubbles.humanFill.length > 0);
+  assert.ok(BUILTIN_SKINS.default.chatBubbles.aiFill.length > 0);
+
+  for (const key of ["glacier", "pearl"] as const) {
     const skin = BUILTIN_SKINS[key];
     assert.equal(skin.isDark, false);
     assert.equal(skin.colors.canvas, "#FFFFFF");

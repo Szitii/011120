@@ -62,7 +62,13 @@ export function SkinProvider({ children }: { children: React.ReactNode }) {
         if (custom?.status === "fulfilled" && custom.value) {
           try {
             const parsed = JSON.parse(custom.value) as { hue?: number; tone?: number; enabled?: boolean } | null;
-            if (parsed?.enabled === true && typeof parsed.hue === "number" && Number.isFinite(parsed.hue)
+            const isStaleDefaultAnchor =
+              resolved === "default"
+              && parsed?.hue === SKIN_PRESET_ANCHORS.default.hue
+              && typeof parsed?.tone === "number"
+              && parsed.tone < 0.5;
+            if (parsed?.enabled === true && !isStaleDefaultAnchor
+              && typeof parsed.hue === "number" && Number.isFinite(parsed.hue)
               && typeof parsed.tone === "number" && Number.isFinite(parsed.tone)) {
               next = { hue: parsed.hue, tone: parsed.tone, enabled: true };
             }
@@ -84,9 +90,12 @@ export function SkinProvider({ children }: { children: React.ReactNode }) {
     selected.current = true;
     setSkinPreference(id);
     setHasSavedPreference(true);
-    const next = id === "system"
+    const rawNext = id === "system"
       ? { ...SKIN_PRESET_ANCHORS[colorScheme === "dark" ? "titanium" : "default"], enabled: false }
       : skinPresetState(id, skinId, skinTone);
+    const next = id === "default" && rawNext.tone < 0.5
+      ? { ...SKIN_PRESET_ANCHORS.default, enabled: false }
+      : rawNext;
     setDynamicState(next);
     writes.current = writes.current
       .then(() => AsyncStorage.setItem(skinStorage, id))

@@ -205,7 +205,7 @@ export function DiaryScreen({
   const [bookOpen, setBookOpen] = useState(Boolean(entryId));
   const [{ selectedId, curl }, setPage] = useState<{
     selectedId?: string;
-    curl?: { fromId: string; direction: "next" | "prev" };
+    curl?: { fromId: string; direction: "next" | "prev"; phase?: "curling" | "committing" };
   }>({ selectedId: entryId });
   const transition = useRef(new Animated.Value(1)).current;
   const readerOpacity = useRef(new Animated.Value(1)).current;
@@ -281,9 +281,6 @@ export function DiaryScreen({
     curlAngle.stopAnimation();
     uFold.stopAnimation();
     curlProgress.stopAnimation();
-    curlAngle.setValue(0);
-    uFold.setValue(restFoldX);
-    curlProgress.setValue(0);
     liveAngleRef.current = 0;
     liveProgressRef.current = 0;
     touchRelYRef.current = null;
@@ -291,16 +288,46 @@ export function DiaryScreen({
     turnModeRef.current = "idle";
     isAnimatingTurnRef.current = false;
     setPage(previous => ({ selectedId: nextId ?? previous.selectedId }));
-  }, [curlAngle, curlProgress, restFoldX, uFold]);
+  }, [curlAngle, curlProgress, uFold]);
 
-  // Keep rest fold aligned whenever viewport width is measured while idle
+  // Two-phase "next" handoff: keep Layer 2 offscreen while React commits new text,
+  // wait 2 rAFs for native UIManager commit, then silently snap Layer 2 back to restFoldX.
+  const isCommittingNext = curl?.phase === "committing" && curl.direction === "next";
+  useEffect(() => {
+    if (!isCommittingNext) return;
+    let raf1 = 0;
+    let raf2 = 0;
+    raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => {
+        curlAngle.stopAnimation();
+        uFold.stopAnimation();
+        curlProgress.stopAnimation();
+        curlAngle.setValue(0);
+        uFold.setValue(restFoldX);
+        curlProgress.setValue(0);
+        liveAngleRef.current = 0;
+        liveProgressRef.current = 0;
+        touchRelYRef.current = null;
+        gestureAxisRef.current = "none";
+        turnModeRef.current = "idle";
+        isAnimatingTurnRef.current = false;
+        setPage(previous => ({ selectedId: previous.selectedId }));
+      });
+    });
+    return () => {
+      cancelAnimationFrame(raf1);
+      cancelAnimationFrame(raf2);
+    };
+  }, [curlAngle, curlProgress, isCommittingNext, restFoldX, uFold]);
+
+  // Keep rest fold aligned whenever idle (including after "prev" completion or viewport resize)
   useLayoutEffect(() => {
-    if (turnModeRef.current === "idle" && !isAnimatingTurnRef.current && stageSize.width > 0) {
+    if (!curl && turnModeRef.current === "idle" && !isAnimatingTurnRef.current && stageSize.width > 0) {
       uFold.setValue(stageSize.width / 2 + 2);
       curlAngle.setValue(0);
       curlProgress.setValue(0);
     }
-  }, [curlAngle, curlProgress, stageSize.width, uFold]);
+  }, [curl, curlAngle, curlProgress, selectedId, stageSize.width, uFold]);
 
   const measureViewportTop = useCallback(() => {
     viewportRef.current?.measureInWindow?.((_x, y) => {
@@ -638,7 +665,8 @@ ${entry.body}`;
     }
     isAnimatingTurnRef.current = true;
     const startAngle = presetAngleDeg !== undefined ? presetAngleDeg : liveAngleRef.current;
-    if (turnModeRef.current !== direction) {
+    const needsEnter = turnModeRef.current !== direction;
+    if (needsEnter) {
       turnModeRef.current = direction;
       const startP = direction === "next" ? 0 : 1;
       const startUMax = uMaxForAngle(stageWidth, stageHeight, startAngle);
@@ -648,25 +676,44 @@ ${entry.body}`;
       curlAngle.setValue(startAngle);
       uFold.setValue(startU);
       curlProgress.setValue(startP);
-      setPage(previous => ({ ...previous, curl: { fromId: entry.id, direction } }));
+      setPage(previous => ({ ...previous, curl: { fromId: entry.id, direction, phase: "curling" } }));
     }
 
-    // Gently straighten as the page sweeps past the bound spine
-    const endAngle = direction === "next" ? startAngle * 0.42 : startAngle * 0.35;
-    const safeUMax = Math.max(
-      uMaxForAngle(stageWidth, stageHeight, startAngle),
-      uMaxForAngle(stageWidth, stageHeight, endAngle),
-    );
-    const destP = direction === "next" ? 1 : 0;
-    const destU = direction === "next" ? -safeUMax - 12 : safeUMax + 12;
-    const velocity = Math.min(2, Math.abs(releaseVx)) * (direction === "next" ? 1 : -1);
-    Animated.parallel([
-      Animated.spring(uFold, { ...PAGE_SETTLE_SPRING, toValue: destU }),
-      Animated.spring(curlAngle, { ...PAGE_SETTLE_SPRING, toValue: endAngle }),
-      Animated.spring(curlProgress, { ...PAGE_SETTLE_SPRING, toValue: destP, velocity }),
-    ]).start(({ finished }) => {
-      resetCurlState(finished ? target.id : undefined);
-    });
+    const startSpring = () => {
+      // Gently straighten as the page sweeps past the bound spine
+      const endAngle = direction === "next" ? startAngle * 0.42 : startAngle * 0.35;
+      const safeUMax = Math.max(
+        uMaxForAngle(stageWidth, stageHeight, startAngle),
+        uMaxForAngle(stageWidth, stageHeight, endAngle),
+      );
+      const destP = direction === "next" ? 1 : 0;
+      const destU = direction === "next" ? -safeUMax - 12 : safeUMax + 12;
+      const velocity = Math.min(2, Math.abs(releaseVx)) * (direction === "next" ? 1 : -1);
+      Animated.parallel([
+        Animated.spring(uFold, { ...PAGE_SETTLE_SPRING, toValue: destU }),
+        Animated.spring(curlAngle, { ...PAGE_SETTLE_SPRING, toValue: endAngle }),
+        Animated.spring(curlProgress, { ...PAGE_SETTLE_SPRING, toValue: destP, velocity }),
+      ]).start(({ finished }) => {
+        if (!finished) {
+          resetCurlState();
+          return;
+        }
+        if (direction === "next") {
+          setPage({
+            selectedId: target.id,
+            curl: { fromId: target.id, direction: "next", phase: "committing" },
+          });
+        } else {
+          resetCurlState(target.id);
+        }
+      });
+    };
+
+    if (needsEnter) {
+      requestAnimationFrame(startSpring);
+    } else {
+      startSpring();
+    }
   }, [
     cancelCurlToRest,
     curlAngle,
@@ -961,12 +1008,21 @@ ${entry.body}`;
       : undefined;
 
   // Commit the new paper and hide the old fold layers in the same render.
-  const turnMode = curl && curl.fromId === entry?.id ? curl.direction : "idle";
+  const turnMode = !isCommittingNext && curl && curl.fromId === entry?.id ? curl.direction : "idle";
   const isCurling = turnMode !== "idle";
+  const showUnderlay = isCurling || isCommittingNext;
   const topEntry = turnMode === "prev" && prevEntry ? prevEntry : entry;
   const topPageNumber = turnMode === "prev" && prevEntry ? pageIndex : pageIndex + 1;
-  const bottomEntry = turnMode === "prev" && prevEntry ? entry : nextEntry;
-  const bottomPageNumber = turnMode === "prev" && prevEntry ? pageIndex + 1 : pageIndex + 2;
+  const bottomEntry = isCommittingNext
+    ? entry
+    : turnMode === "prev" && prevEntry
+      ? entry
+      : nextEntry;
+  const bottomPageNumber = isCommittingNext
+    ? pageIndex + 1
+    : turnMode === "prev" && prevEntry
+      ? pageIndex + 1
+      : pageIndex + 2;
 
   const clipBoxGeometry = useMemo(() => ({
     left: (stageWidth - clipSize) / 2,
@@ -1102,7 +1158,7 @@ ${entry.body}`;
                     pointerEvents="none"
                     accessibilityElementsHidden
                     importantForAccessibility="no-hide-descendants"
-                    style={[ds.underlaySheetLayer, (!isCurling || !bottomEntry) && staticStyles.hiddenLayer]}
+                    style={[ds.underlaySheetLayer, (!showUnderlay || !bottomEntry) && staticStyles.hiddenLayer]}
                   >
                     <DiaryPaperFace
                       entry={bottomEntry ?? topEntry}
@@ -1134,13 +1190,13 @@ ${entry.body}`;
                       ds.rotatedClipOuter,
                       hasMeasuredStage ? clipBoxGeometry : staticStyles.fillLayer,
                       ds.frontClipLayer,
-                      isCurling && hasMeasuredStage ? outerClipTransformStyle : null,
+                      hasMeasuredStage ? outerClipTransformStyle : null,
                     ]}
                   >
                     <Animated.View
                       style={[
                         staticStyles.fillLayer,
-                        isCurling && hasMeasuredStage ? frontInnerTransformStyle : null,
+                        hasMeasuredStage ? frontInnerTransformStyle : null,
                       ]}
                     >
                       <View
