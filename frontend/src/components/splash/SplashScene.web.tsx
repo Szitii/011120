@@ -54,16 +54,19 @@ function createPass(gl: GL, vertex: string, fragment: string, programs: WebGLPro
   };
 }
 
-export function SplashScene({ width, height, reduced, wipe, colors }: {
+export function SplashScene({ width, height, reduced, wipe, colors, pureJellyfish = false }: {
   width: number;
   height: number;
   reduced: boolean;
   wipe: SharedValue<WipePoint>;
   colors: SplashPalette;
+  pureJellyfish?: boolean;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const reducedRef = useRef(reduced);
+  const pureJellyfishRef = useRef(pureJellyfish);
   useEffect(() => { reducedRef.current = reduced; }, [reduced]);
+  useEffect(() => { pureJellyfishRef.current = pureJellyfish; }, [pureJellyfish]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -169,9 +172,12 @@ export function SplashScene({ width, height, reduced, wipe, colors }: {
         const opacity = jellyReadyAt === undefined ? null : jellyfishOpacity(now - jellyReadyAt);
         if (!staticScene && opacity !== null) advanceJellies(jellies, dt, elapsed, jellyfish.swimAmplitude);
 
-        view(sharp.buffer, sharpWidth, sharpHeight);
+        const pure = pureJellyfishRef.current;
+        const targetWidth = pure ? canvas.width : sharpWidth;
+        const targetHeight = pure ? canvas.height : sharpHeight;
+        view(pure ? null : sharp.buffer, targetWidth, targetHeight);
         background.use();
-        background.point("uResolution", sharpWidth, sharpHeight);
+        background.point("uResolution", targetWidth, targetHeight);
         background.number("uTime", elapsed);
         background.color("uColorTop", colors.top);
         background.color("uColorMid", colors.mid);
@@ -186,7 +192,7 @@ export function SplashScene({ width, height, reduced, wipe, colors }: {
           gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
           jelly.use();
           jelly.texture("uJellyTex", jellyTex);
-          jelly.point("uResolution", sharpWidth, sharpHeight);
+          jelly.point("uResolution", targetWidth, targetHeight);
           jelly.number("uTime", elapsed);
           jelly.number("uSwimAmp", jellyfish.swimAmplitude);
           jelly.number("uSwayAmp", jellyfish.tentacleSway);
@@ -209,6 +215,11 @@ export function SplashScene({ width, height, reduced, wipe, colors }: {
             gl.drawArrays(gl.TRIANGLES, 0, 6);
           }
           gl.disable(gl.BLEND);
+        }
+
+        if (pure) {
+          frame = requestAnimationFrame(render);
+          return;
         }
 
         blur.use();

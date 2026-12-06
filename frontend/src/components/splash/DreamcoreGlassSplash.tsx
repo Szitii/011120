@@ -8,7 +8,7 @@ import { useReducedMotion } from "../../theme/motionTokens";
 import { useSkin } from "../../theme/SkinProvider";
 import { hapticImpactLight } from "../../utils/haptics";
 import { SplashScene } from "./SplashScene";
-import { SPLASH_CONFIG, splashFirstFrame, splashPaletteForPreset } from "./splashConfig";
+import { SPLASH_CONFIG, splashFirstFrame, splashPaletteForSkin } from "./splashConfig";
 import { NO_WIPE, type WipePoint } from "./splashMotion";
 
 export interface DreamcoreGlassSplashProps {
@@ -20,8 +20,8 @@ export interface DreamcoreGlassSplashProps {
 
 export function DreamcoreGlassSplash({ ready = false, preview = false, onExitStart, onDismiss }: DreamcoreGlassSplashProps) {
   const reduced = useReducedMotion();
-  const { selectedPreset } = useSkin();
-  const colors = splashPaletteForPreset(selectedPreset);
+  const { skin, selectedPreset } = useSkin();
+  const colors = splashPaletteForSkin(skin, selectedPreset);
   const wipe = useSharedValue<WipePoint>(NO_WIPE);
   const point = useRef(NO_WIPE);
   const [size, setSize] = useState({ width: 0, height: 0 });

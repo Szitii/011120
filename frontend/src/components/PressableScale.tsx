@@ -3,7 +3,7 @@ import { Animated, Pressable, StyleSheet, type PressableProps, type StyleProp, t
 import { animateWithMotion, useReducedMotion } from "../theme/motionTokens";
 import { hapticImpactLight, hapticSelection, hapticSoft } from "../utils/haptics";
 
-export type PressableScaleVariant = "control" | "card";
+export type PressableScaleVariant = "control" | "card" | "capsule";
 export type PressableHaptic = "none" | "selection" | "impactLight" | "soft";
 
 export interface PressableScaleProps extends Omit<PressableProps, "style"> {
@@ -35,7 +35,7 @@ export function PressableScale({
   const reducedMotion = useReducedMotion();
   const scale = useRef(new Animated.Value(1)).current;
   const gleam = useRef(new Animated.Value(0)).current;
-  const pressedScale = variant === "card" ? 0.985 : 0.97;
+  const pressedScale = variant === "card" ? 0.985 : variant === "capsule" ? 0.95 : 0.97;
   const resolvedRadius = useMemo(() => {
     const flat = StyleSheet.flatten([style, contentStyle]);
     return typeof flat?.borderRadius === "number" ? flat.borderRadius : undefined;

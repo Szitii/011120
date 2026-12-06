@@ -50,6 +50,7 @@ import { LiquidSegmentedControl } from "../components/LiquidSegmentedControl";
 import { AmbientBackdrop } from "../components/AmbientBackdrop";
 import { WellTextInput } from "../components/NeumorphicWell";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
+import { opticalCapsulePadding } from "../components/OpticalCapsule";
 import { GlassPopover, type GlassPopoverItem } from "../components/GlassPopover";
 import { PressableScale } from "../components/PressableScale";
 import { useSkin } from "../theme/SkinProvider";
@@ -125,6 +126,7 @@ export function CommunityScreen({
   legacyProfile,
   legacyProfileError,
   onRetryLegacyProfile,
+  onInitialFeedReady,
 }: {
   client?: CommunityClient;
   viewer: ActorContext;
@@ -146,6 +148,7 @@ export function CommunityScreen({
   legacyProfile?: CompanionProfile;
   legacyProfileError?: string;
   onRetryLegacyProfile?: () => void;
+  onInitialFeedReady?: () => void;
 }) {
   const localStyles = useThemedStyles(createLocalStyles);
   const s = useCommunityStyles();
@@ -182,6 +185,7 @@ export function CommunityScreen({
   const [shareBusy, setShareBusy] = useState(false);
   const [shareNotice, setShareNotice] = useState("");
   const sharePending = useRef(false);
+  const initialFeedNotified = useRef(false);
   const scope = useMemo(() => new CommunityRequestScope(), []);
   const scroll = useRef<FlatList<CommunityCell>>(null);
   const commentCursors = useRef(new Set<string>());
@@ -342,9 +346,15 @@ export function CommunityScreen({
         setError(safeClientMessage(e).title);
       }
     } finally {
-      if (current()) setLoading(false);
+      if (current()) {
+        setLoading(false);
+        if (!cursor && !initialFeedNotified.current) {
+          initialFeedNotified.current = true;
+          onInitialFeedReady?.();
+        }
+      }
     }
-  }, [client, viewer.kind, viewer.id, page, mode, scope, managedId, managedReady]);
+  }, [client, viewer.kind, viewer.id, page, mode, scope, managedId, managedReady, onInitialFeedReady]);
 
   useEffect(() => {
     feedPages.current = 0;
@@ -626,13 +636,17 @@ export function CommunityScreen({
           )}
           {canCompose && onPublish && (
             <PressableScale
+              variant="capsule"
               haptic="impactLight"
               disabled={busy}
               accessibilityRole="button"
               accessibilityLabel="发布动态"
               onPress={onPublish}
-              style={localStyles.composePill}
-              contentStyle={localStyles.composePillInner}
+              style={[localStyles.composePill, {
+                borderWidth: 0.5,
+                borderColor: skin.isDark ? "rgba(255,255,255,0.16)" : "rgba(255,255,255,0.72)",
+              }]}
+              contentStyle={[localStyles.composePillInner, opticalCapsulePadding("leadingIcon", 14)]}
             >
               {skin.isDark && (
                 <LiquidGlassSurface glass tint="dark" variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />

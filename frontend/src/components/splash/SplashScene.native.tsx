@@ -52,6 +52,7 @@ type SceneProps = {
   reduced: boolean;
   wipe: SharedValue<WipePoint>;
   colors: SplashPalette;
+  pureJellyfish?: boolean;
 };
 
 const MIN_FRAME_INTERVAL = (1000 / 60) - 1;
@@ -103,7 +104,7 @@ export function SplashScene(props: SceneProps) {
   return <NativeRenderer key={`${pixelWidth}x${pixelHeight}`} {...props} pixelWidth={pixelWidth} pixelHeight={pixelHeight} />;
 }
 
-function NativeRenderer({ width, height, pixelWidth, pixelHeight, reduced, wipe, colors }: SceneProps & {
+function NativeRenderer({ width, height, pixelWidth, pixelHeight, reduced, wipe, colors, pureJellyfish = false }: SceneProps & {
   pixelWidth: number;
   pixelHeight: number;
 }) {
@@ -232,6 +233,14 @@ function NativeRenderer({ width, height, pixelWidth, pixelHeight, reduced, wipe,
       }
     }
 
+    if (pureJellyfish) {
+      sharp.flush();
+      const published = frame.value;
+      frame.value = sharp.makeImageSnapshot();
+      published?.dispose();
+      return;
+    }
+
     const sharpImage = snapshotShader(sharp);
     try {
       drawPass(horizontal.getCanvas(), blurRect, paint, blur, {
@@ -280,7 +289,7 @@ function NativeRenderer({ width, height, pixelWidth, pixelHeight, reduced, wipe,
     } finally {
       sharpImage.dispose();
     }
-  }, [active, brush, clock, colors, effects, frame, initialJellies, pipeline, pixelHeight, pixelWidth, reduced, texture, watermark, wipe]));
+  }, [active, brush, clock, colors, effects, frame, initialJellies, pipeline, pixelHeight, pixelWidth, pureJellyfish, reduced, texture, watermark, wipe]));
 
   return <Canvas pointerEvents="none" style={StyleSheet.absoluteFill}>
     <SkiaImage image={frame} x={0} y={0} width={width} height={height} fit="fill" />

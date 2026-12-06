@@ -6,6 +6,7 @@ import { LiquidGlassSurface } from "./LiquidGlassSurface";
 import { PressableScale } from "./PressableScale";
 import { CHROME, RADIUS } from "../theme/layoutTokens";
 import { animateWithMotion, useReducedMotion } from "../theme/motionTokens";
+import { useModalDepthRegistration } from "../state/modalDepth";
 import { hapticSoft } from "../utils/haptics";
 
 export function BottomSheet({
@@ -33,6 +34,7 @@ export function BottomSheet({
   const [keyboardInset, setKeyboardInset] = useState(0);
   const slideProgress = useRef(new Animated.Value(0)).current;
   const Backdrop = avoidKeyboard && Platform.OS === "ios" ? KeyboardAvoidingView : View;
+  useModalDepthRegistration(visible);
 
   useEffect(() => {
     if (!visible) return;

@@ -2,6 +2,7 @@ import React, { useEffect, useRef } from "react";
 import { ActivityIndicator, Animated, Platform, StyleSheet, Text, View } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { LiquidGlassSurface } from "./LiquidGlassSurface";
+import { concentricRadius, opticalCapsulePadding } from "./OpticalCapsule";
 import { PressableScale } from "./PressableScale";
 import { PixelAvatar } from "./PixelAvatar";
 import { CHROME, RADIUS } from "../theme/layoutTokens";
@@ -41,6 +42,9 @@ export function AppHeader({
   const avatarScale = useRef(new Animated.Value(1)).current;
   const identityKey = `${isSampleCompanion ? "c" : "o"}:${identityTitle}`;
   const prevIdentityKey = useRef(identityKey);
+  const capsuleRim = skin.isDark ? "rgba(255,255,255,0.16)" : "rgba(255,255,255,0.72)";
+  const identityPad = opticalCapsulePadding("trailingChevron", 12);
+  const avatarBoxRadius = concentricRadius(RADIUS.chip, 4);
 
   const pulseAvatar = () => {
     if (reducedMotion) return;
@@ -68,6 +72,7 @@ export function AppHeader({
       <View style={styles.topBar}>
         {routeIsRoot ? (
           <PressableScale
+            variant="capsule"
             haptic="selection"
             onPress={() => {
               pulseAvatar();
@@ -77,16 +82,16 @@ export function AppHeader({
               styles.identityTriggerWrap,
               {
                 borderWidth: 0.5,
-                borderColor: skin.isDark ? "rgba(226, 232, 242, 0.24)" : "rgba(220, 228, 240, 0.88)",
+                borderColor: capsuleRim,
               },
             ]}
-            contentStyle={styles.identityTrigger}
+            contentStyle={[styles.identityTrigger, identityPad]}
             accessibilityRole="button"
             accessibilityLabel="切换当前身份"
             accessibilityHint={isSampleCompanion ? "当前为家机身份" : "当前为用户身份"}
           >
             <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.chip} style={StyleSheet.absoluteFill} />
-            <Animated.View style={{ transform: [{ scale: avatarScale }] }}>
+            <Animated.View style={{ transform: [{ scale: avatarScale }], borderRadius: avatarBoxRadius, overflow: "hidden" }}>
               <PixelAvatar name={identityTitle} role={isSampleCompanion ? "companion" : "owner"} uri={avatar} size={28} />
             </Animated.View>
             <Text style={[typography.caption, styles.brand, { color: ink }]} numberOfLines={1}>
@@ -113,13 +118,14 @@ export function AppHeader({
           {routeIsRoot && rootTab === "my" && (
             <>
               <PressableScale
+                variant="capsule"
                 haptic="impactLight"
                 onPress={onOpenAppearance ?? onOpenSettings}
                 style={[
                   styles.headerIconBtn,
                   {
                     borderWidth: 0.5,
-                    borderColor: skin.isDark ? "rgba(226, 232, 242, 0.24)" : "rgba(220, 228, 240, 0.88)",
+                    borderColor: capsuleRim,
                   },
                 ]}
                 contentStyle={styles.headerIconInner}
@@ -130,13 +136,14 @@ export function AppHeader({
                 <Ionicons name="color-palette-outline" size={18} color={ink} />
               </PressableScale>
               <PressableScale
+                variant="capsule"
                 haptic="impactLight"
                 onPress={onOpenSettings}
                 style={[
                   styles.headerIconBtn,
                   {
                     borderWidth: 0.5,
-                    borderColor: skin.isDark ? "rgba(226, 232, 242, 0.24)" : "rgba(220, 228, 240, 0.88)",
+                    borderColor: capsuleRim,
                   },
                 ]}
                 contentStyle={styles.headerIconInner}

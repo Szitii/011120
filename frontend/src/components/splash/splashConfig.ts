@@ -1,4 +1,4 @@
-import type { SkinPresetId } from "../../theme/skinTokens";
+import type { SkinPresetId, SkinTheme } from "../../theme/skinTokens";
 
 export const SPLASH_ASSETS = {
   pearlJellyfish: require("../../../assets/splash/pearl-jellyfish.jpg") as number,
@@ -64,6 +64,14 @@ export const DEFAULT_CONFIG = {
       bot:   [0.306, 0.320, 0.350],
       frost: [0.866, 0.883, 0.912],
       pearl: [0.98, 0.99, 1.00]
+    },
+    midnightTitanium: {
+      name: '午夜钛黑',
+      top:   [0.055, 0.072, 0.112],
+      mid:   [0.095, 0.125, 0.185],
+      bot:   [0.145, 0.195, 0.240],
+      frost: [0.680, 0.745, 0.835],
+      pearl: [0.93, 0.96, 1.00]
     }
   }
 };
@@ -85,6 +93,47 @@ export type SplashPalette = typeof SPLASH_CONFIG.paletteColors;
 
 export function splashPaletteForPreset(preset: SkinPresetId | undefined): SplashPalette {
   return preset ? DEFAULT_CONFIG.palettes[SPLASH_PALETTE_BY_PRESET[preset]] : SPLASH_CONFIG.paletteColors;
+}
+
+function parseHexRgb(hex: string): [number, number, number] | null {
+  const match = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
+  if (!match) return null;
+  const n = parseInt(match[1]!, 16);
+  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+}
+
+export function splashPaletteForSkin(skin: SkinTheme, selectedPreset?: SkinPresetId): SplashPalette {
+  if (skin.name === "自定义流光") {
+    const c0 = parseHexRgb(skin.background[0]);
+    const c1 = parseHexRgb(skin.background[1]);
+    const c2 = parseHexRgb(skin.background[2]);
+    if (c0 && c1 && c2) {
+      if (skin.isDark) {
+        const clampDark = (v: number) => Math.max(0.04, Math.min(0.34, v));
+        return {
+          name: skin.name,
+          top: [clampDark(c0[0]), clampDark(c0[1]), clampDark(c0[2])],
+          mid: [clampDark(c1[0]), clampDark(c1[1]), clampDark(c1[2])],
+          bot: [clampDark(c2[0]), clampDark(c2[1]), clampDark(c2[2])],
+          frost: [Math.min(0.84, c1[0] + 0.45), Math.min(0.86, c1[1] + 0.45), Math.min(0.90, c1[2] + 0.45)],
+          pearl: [0.94, 0.97, 1.00],
+        };
+      }
+      return {
+        name: skin.name,
+        top: [c0[0] * 0.56, c0[1] * 0.56, c0[2] * 0.56],
+        mid: [c1[0] * 0.64, c1[1] * 0.64, c1[2] * 0.64],
+        bot: [c2[0] * 0.36, c2[1] * 0.36, c2[2] * 0.36],
+        frost: [c0[0] * 0.94, c0[1] * 0.94, c0[2] * 0.94],
+        pearl: [0.98, 0.99, 1.00],
+      };
+    }
+  }
+  if (skin.isDark || skin.id === "titanium") {
+    return DEFAULT_CONFIG.palettes.midnightTitanium;
+  }
+  const key = selectedPreset ?? (skin.id in SPLASH_PALETTE_BY_PRESET ? (skin.id as SkinPresetId) : undefined);
+  return splashPaletteForPreset(key);
 }
 
 export function splashFirstFrame(palette: SplashPalette) {

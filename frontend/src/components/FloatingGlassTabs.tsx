@@ -57,7 +57,18 @@ export function FloatingGlassTabs({
           },
         ]}
       >
-        <LiquidGlassSurface glass variant="chrome" borderRadius={RADIUS.chip} style={styles.dock}>
+        <LiquidGlassSurface
+          glass
+          variant="chrome"
+          borderRadius={RADIUS.chip}
+          style={[
+            styles.dock,
+            {
+              borderWidth: 0.5,
+              borderColor: skin.isDark ? "rgba(255,255,255,0.16)" : "rgba(255,255,255,0.72)",
+            },
+          ]}
+        >
           <LiquidSegmentedControl items={tabs} selected={current} onSelect={onSelect} subtleRim gap={5} tabStyle={styles.tab}
             renderContent={(key, active) => {
               const item = TAB_ITEMS[key];

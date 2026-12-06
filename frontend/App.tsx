@@ -101,6 +101,9 @@ import { UnifiedProfileView } from "./src/components/UnifiedProfileView";
 import { PresetAvatarPicker } from "./src/components/PresetAvatarPicker";
 import { FloatingGlassTabs } from "./src/components/FloatingGlassTabs";
 import { AppHeader } from "./src/components/AppHeader";
+import { DewdropAtmosphere } from "./src/components/DewdropAtmosphere";
+import { TabDepthTransition } from "./src/components/TabDepthTransition";
+import { ModalDepthProvider, SpatialDepthStage } from "./src/state/modalDepth";
 import { PressableScale } from "./src/components/PressableScale";
 import { HomeCompanionControl, PrivateHomeScreen } from "./src/home/PrivateHomeScreen";
 import { MessagesScreen } from "./src/messages/MessagesScreen";
@@ -202,19 +205,20 @@ function AppShell({ onStartupReady }: { onStartupReady: () => void }) {
   if (config.dataMode !== "real") return <WorldApp client={config} onStartupReady={onStartupReady} isMockMode={config.dataMode === "mock"} />;
 
   return <AccountGate config={config} onStartupReady={onStartupReady}>
-    {(account, onSignOut) => <SignedInWorld key={account.generation}
+    {(account, onSignOut, onHomeVisualReady) => <SignedInWorld key={account.generation}
       baseUrl={config.baseUrl} supabaseUrl={config.supabaseUrl} publishableKey={config.publishableKey}
-      account={account} onSignOut={onSignOut} onStartupReady={onStartupReady} />}
+      account={account} onSignOut={onSignOut} onStartupReady={onStartupReady} onHomeVisualReady={onHomeVisualReady} />}
   </AccountGate>;
 }
 
-function SignedInWorld({ baseUrl, supabaseUrl, publishableKey, account, onSignOut, onStartupReady }: {
+function SignedInWorld({ baseUrl, supabaseUrl, publishableKey, account, onSignOut, onStartupReady, onHomeVisualReady }: {
   baseUrl: string;
   supabaseUrl: string;
   publishableKey: string;
   account: AccountBinding;
   onSignOut: () => void;
   onStartupReady: () => void;
+  onHomeVisualReady?: () => void;
 }) {
   const [covenant, setCovenant] = useState<"write" | "read">();
   const client = useMemo(
@@ -226,6 +230,7 @@ function SignedInWorld({ baseUrl, supabaseUrl, publishableKey, account, onSignOu
     <WorldApp
       client={client}
       onStartupReady={onStartupReady}
+      onHomeVisualReady={onHomeVisualReady}
       onOpenCovenant={() => setCovenant("read")}
       isMockMode={false}
       account={{ email: account.email, signOut: onSignOut, updatePassword: account.updatePassword, closeAccount: account.closeAccount }}
@@ -235,8 +240,9 @@ function SignedInWorld({ baseUrl, supabaseUrl, publishableKey, account, onSignOu
   </>;
 }
 
-function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady }: {
+function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady, onHomeVisualReady }: {
   onStartupReady: () => void;
+  onHomeVisualReady?: () => void;
   onOpenCovenant?: () => void;
   client: ClientBootstrap;
   isMockMode: boolean;
@@ -287,7 +293,11 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady 
   };
   useEffect(() => {
     if (identity.kind === "success" || identity.kind === "error") onStartupReady();
-  }, [identity.kind, onStartupReady]);
+    if (identity.kind === "error") onHomeVisualReady?.();
+    if (identity.kind === "success" && !client.api.community) {
+      onHomeVisualReady?.();
+    }
+  }, [client.api.community, identity.kind, onHomeVisualReady, onStartupReady]);
   const identityValue = identity.kind === "success" ? identity.value : undefined;
   const identityId = identityValue?.activeSubject.id ?? "anonymous";
   const subject = identityValue?.activeSubject;
@@ -926,25 +936,29 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady 
     </SafeAreaView>;
   }
 
-  if (!identityValue) {
+  if (identity.kind === "error") {
     return (
       <SafeAreaView style={styles.safe}>
         <AmbientBackdrop />
         <StatusBar style={skin.isDark ? "light" : "dark"} />
         <ConnectionBanner active={appActive} />
-        {identity.kind === "error" ? (
-          <ErrorState
-            title={identity.title}
-            retry={identity.retry}
-            onRetry={() => setIdentityRevision(value => value + 1)}
-            onSignOut={account?.signOut}
-          />
-        ) : <Loading label="正在加载账号身份…" />}
+        <ErrorState
+          title={identity.title}
+          retry={identity.retry}
+          onRetry={() => setIdentityRevision(value => value + 1)}
+          onSignOut={account?.signOut}
+        />
       </SafeAreaView>
     );
   }
 
+  if (!identityValue) {
+    return <View style={{ flex: 1, backgroundColor: "transparent" }} />;
+  }
+
   return (
+    <ModalDepthProvider>
+    <SpatialDepthStage>
     <AvatarReadContext.Provider value={avatarReader}>
     <SafeAreaView style={styles.safe}>
       <AmbientBackdrop />
@@ -985,6 +999,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady 
           style={worldVisible ? { flex: 1 } : styles.inactiveRoot}>
           <CommunityTransition reducedMotion={reducedMotion} visible={worldVisible}>
             <CommunityScreen key={viewerKey} client={client.api.community} viewer={viewer} visible={worldVisible}
+              onInitialFeedReady={onHomeVisualReady}
               onPublish={() => openFromTab("world", { type: "compose-post" })}
               onSearch={authenticatedOwner && !isMockMode
                 ? () => openFromTab("world", { type: "community-search" }) : undefined}
@@ -1014,6 +1029,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady 
         importantForAccessibility={homeVisible ? "auto" : "no-hide-descendants"}
         style={homeVisible ? styles.rootContent : styles.inactiveRoot}
       >
+        <TabDepthTransition visible={homeVisible}>
         {!ownerId ? (
           <View style={styles.center}>
             <Text accessibilityRole="header" style={styles.centerTitle}>私人小家</Text>
@@ -1057,6 +1073,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady 
             type: "life-archive", home: { companionId: homeScope.companionId, companionName: homeCompanion.displayName },
           }) : undefined}
         />}
+        </TabDepthTransition>
       </View>
 
       {viewer && (
@@ -1067,6 +1084,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady 
           importantForAccessibility={messagesVisible ? "auto" : "no-hide-descendants"}
           style={messagesVisible ? { flex: 1 } : styles.inactiveRoot}
         >
+          <TabDepthTransition visible={messagesVisible}>
           <MessagesScreen
             key={JSON.stringify([viewerKey, companionDeleteRevision])}
             api={client.api}
@@ -1097,6 +1115,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady 
               ? openFromTab("messages", { type: "agent-drafts", companionId: item.companionId, draftId: item.linkedObject?.id })
               : openFromTab("messages", { type: "life-archive" })}
           />
+          </TabDepthTransition>
         </View>
       )}
 
@@ -1259,6 +1278,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady 
               : { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, opacity: 0, zIndex: -2 }
           }
         >
+        <TabDepthTransition visible={route.tab === "my"}>
         <MyScreen
           key={`${currentKind}:${identityId}`}
           community={client.api.community}
@@ -1292,6 +1312,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady 
           onEditHumanProfile={identityValue?.activeSubject.kind === "OWNER" && client.api.community
             ? () => setNav(current => pushRoute(current, { type: "edit-human-profile" })) : undefined}
         />
+        </TabDepthTransition>
         </View>
       )}
 
@@ -1508,6 +1529,8 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady 
       )}
     </SafeAreaView>
     </AvatarReadContext.Provider>
+    </SpatialDepthStage>
+    </ModalDepthProvider>
   );
 }
 
@@ -2254,10 +2277,11 @@ function IdentitySwitcher({
 
 function Loading({ label = "稍等。" }: { label?: string } = {}) {
   const styles = useThemedStyles(createStyles);
+  const { ui } = useSkin();
   return (
-    <View style={styles.center}>
-      <ActivityIndicator />
-      <Text accessibilityLiveRegion="polite" style={styles.tinyMuted}>{label}</Text>
+    <View style={[styles.center, { gap: 10 }]}>
+      <ActivityIndicator size="small" color={ui.accent} />
+      <Text style={{ color: ui.muted, fontSize: 13.5 }}>{label}</Text>
     </View>
   );
 }
