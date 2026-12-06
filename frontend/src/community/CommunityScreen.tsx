@@ -3,7 +3,7 @@ import { ScreenSkeleton } from "../theme/ScreenSkeleton";
 import type { UiPalette } from "../theme/skinTokens";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, memo, type ComponentRef, type RefObject } from "react";
 import {
-  ActivityIndicator,
+  Animated,
   Keyboard,
   KeyboardAvoidingView,
   Modal,
@@ -18,6 +18,7 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { DewdropLoader } from "../components/DewdropLoader";
 import { setStringAsync } from "expo-clipboard";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import type {
@@ -197,12 +198,19 @@ export function CommunityScreen({
   const [modesHeight, setModesHeight] = useState(0);
   const [modesPinned, setModesPinned] = useState(false);
   const modesPinnedRef = useRef(false);
+  const [composerFocused, setComposerFocused] = useState(false);
+  const headerCompactAnim = useRef(new Animated.Value(0)).current;
 
   function updateModesPinned(offset: number, titleHeight: number) {
     const pinned = titleHeight > 0 && offset > 16 && offset >= titleHeight - 1;
     if (pinned === modesPinnedRef.current) return;
     modesPinnedRef.current = pinned;
     setModesPinned(pinned);
+    Animated.timing(headerCompactAnim, {
+      toValue: pinned ? 1 : 0,
+      duration: 200,
+      useNativeDriver: Platform.OS !== "web",
+    }).start();
   }
   const restoreFeed = useRef(true);
   const feedPages = useRef(0);
@@ -606,15 +614,18 @@ export function CommunityScreen({
   }
 
   const mediaCacheScope = `${viewer.kind}:${viewer.id}`;
-  function renderPost(post: CommunityPost) {
+  function renderPost(post: CommunityPost, entranceIndex?: number) {
     return <CommunityPostCard key={post.id} post={post} actions={postActions}
       cacheScope={mediaCacheScope} resolveMedia={client?.postMediaSource}
       canLike={Boolean(client?.like)} canLikers={Boolean(client?.likers)} canBookmark={Boolean(client?.bookmark)}
-      disabled={busy || loading} inFeed={isFeed} />;
+      disabled={busy || loading} inFeed={isFeed} entranceIndex={entranceIndex} />;
   }
 
+  const titleOpacity = headerCompactAnim.interpolate({ inputRange: [0, 1], outputRange: [1, 0] });
+  const titleTranslateY = headerCompactAnim.interpolate({ inputRange: [0, 1], outputRange: [0, -10] });
+
   const feedHeader = isFeed ? (
-    <View style={localStyles.feedHeader} onLayout={({ nativeEvent }) => {
+    <Animated.View style={[localStyles.feedHeader, { opacity: titleOpacity, transform: [{ translateY: titleTranslateY }] }]} onLayout={({ nativeEvent }) => {
       setFeedTitleHeight(nativeEvent.layout.height);
       updateModesPinned(currentFeedOffset.current, nativeEvent.layout.height);
     }}>
@@ -657,21 +668,53 @@ export function CommunityScreen({
           )}
         </View>
       </View>
-    </View>
+    </Animated.View>
   ) : undefined;
   const modeTabs = isFeed ? (
     <View style={localStyles.stickyModes} onLayout={({ nativeEvent }) => setModesHeight(nativeEvent.layout.height)}>
       {modesHeight > 0 && <ProgressiveBlurEdge edge="top" visible={modesPinned}
         opaqueTop={modesHeight - FEED_CARD_GUTTER} height={modesHeight + CHROME.gridGap}
         style={localStyles.modesFade} />}
-      <View style={localStyles.modesControls}>
+      <View
+        style={[
+          localStyles.modesControls,
+          modesPinned && {
+            borderRadius: RADIUS.pill,
+            paddingHorizontal: 8,
+            paddingVertical: 4,
+            borderWidth: 0.5,
+            borderColor: skin.isDark ? "rgba(255,255,255,0.20)" : "rgba(255,255,255,0.84)",
+            overflow: "hidden",
+          },
+        ]}
+      >
+        {modesPinned && (
+          <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
+        )}
         <LiquidSegmentedControl items={FEED_MODES} selected={mode} style={localStyles.modeTabs} disabled={busy}
           onSelect={key => {
             if (mode === key) return;
             scroll.current?.scrollToOffset({ offset: 0, animated: false });
             setMode(key);
           }} />
-        {onOpenSkillHall && (
+        {modesPinned && canCompose && onPublish ? (
+          <PressableScale
+            variant="capsule"
+            haptic="impactLight"
+            disabled={busy}
+            accessibilityRole="button"
+            accessibilityLabel="发布动态"
+            onPress={onPublish}
+            style={[localStyles.compactComposePill, {
+              backgroundColor: ui.primaryFill,
+              borderColor: skin.isDark ? "rgba(255,255,255,0.22)" : "rgba(255,255,255,0.72)",
+            }]}
+            contentStyle={[localStyles.composePillInner, opticalCapsulePadding("leadingIcon", 10)]}
+          >
+            <Ionicons name="create-outline" size={15} color={ui.primaryInk} />
+            <Text style={[localStyles.composePillText, { fontSize: 12 }]}>发动态</Text>
+          </PressableScale>
+        ) : onOpenSkillHall && (
           <PressableScale haptic="selection" accessibilityRole="button" accessibilityLabel="技能广场"
             onPress={onOpenSkillHall} style={localStyles.skillInlineBtn} contentStyle={localStyles.skillInlineInner}>
             <Text numberOfLines={1} style={localStyles.skillTitle}>技能广场</Text>
@@ -741,10 +784,15 @@ export function CommunityScreen({
         removeClippedSubviews={isFeed ? false : undefined}
         stickyHeaderIndices={isFeed ? FEED_STICKY_INDICES : undefined}
         initialNumToRender={isFeed ? INITIAL_FEED_CELLS : undefined}
-        renderItem={({ item }) => {
+        renderItem={({ item, index }) => {
           if (item.kind === "modes") return modeTabs;
-          if (item.kind === "status") return showFeedStatus ? (
+          if (item.kind === "status") return (showFeedStatus || refreshing) ? (
             <View style={localStyles.feedStatus}>
+              {refreshing && (
+                <View style={localStyles.refreshBanner}>
+                  <DewdropLoader size="sm" label="凝露刷新中…" />
+                </View>
+              )}
               {notices}
               {loading && !data && <ScreenSkeleton variant="feed" label="正在加载社区动态" />}
               {feedEmpty && (
@@ -758,7 +806,7 @@ export function CommunityScreen({
               )}
             </View>
           ) : null;
-          return <View style={[localStyles.fullWidthPost, page.type === "profile" && localStyles.profileWidth]}>{renderPost(item.post)}</View>;
+          return <View style={[localStyles.fullWidthPost, page.type === "profile" && localStyles.profileWidth]}>{renderPost(item.post, index)}</View>;
         }}
         ListFooterComponent={nextCursor ? <Button disabled={loading || busy} label={loading ? "正在加载…" : error ? "重试加载更多" : "加载更多"} onPress={() => void load(nextCursor)} /> : undefined}
         onEndReached={() => { if (!targetCommentId && nextCursor && !loading && !busy && !error && !failedRead) void load(nextCursor); }}
@@ -817,7 +865,7 @@ export function CommunityScreen({
           </View>
 
         {notices}
-        {loading && <ActivityIndicator accessibilityLabel="正在加载社区" color={ui.accent} />}
+        {loading && <DewdropLoader size="sm" accessibilityLabel="正在加载社区" />}
 
         {legacyProfileError && (
           <View style={s.card}>
@@ -826,7 +874,7 @@ export function CommunityScreen({
           </View>
         )}
         {page.type === "profile" && page.companionId && !profileName && !legacyProfileError && !loading &&
-          <ActivityIndicator accessibilityLabel="正在加载主页" color={ui.accent} />}
+          <DewdropLoader size="sm" accessibilityLabel="正在加载主页" />}
 
         {profileName && (
           <View style={[localStyles.profileAmbientSection, localStyles.profileWidth]}>
@@ -917,7 +965,22 @@ export function CommunityScreen({
               评论（{data.value.post.commentsCount}）
             </Text>
             {canCompose && (
-              <View style={localStyles.commentComposer} onLayout={event => { composerY.current = event.nativeEvent.layout.y; }}>
+              <View
+                style={[
+                  localStyles.commentComposer,
+                  {
+                    borderRadius: RADIUS.roomFrame,
+                    borderWidth: composerFocused ? 1 : 0.5,
+                    borderColor: composerFocused
+                      ? (skin.isDark ? "rgba(255,255,255,0.42)" : "rgba(255,255,255,0.96)")
+                      : (skin.isDark ? "rgba(255,255,255,0.16)" : "rgba(255,255,255,0.72)"),
+                    overflow: "hidden",
+                    padding: SPACING.gridGap,
+                  },
+                ]}
+                onLayout={event => { composerY.current = event.nativeEvent.layout.y; }}
+              >
+                <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.roomFrame} style={StyleSheet.absoluteFill} />
                 <View style={s.row}>
                   <Text style={s.meta}>{replyTarget ? `回复 @${replyTarget.author.displayName}`
                     : viewer.kind === "OWNER" ? "发表评论" : "以家机身份发表评论"}</Text>
@@ -931,6 +994,8 @@ export function CommunityScreen({
                   placeholder="写下你的回应…"
                   placeholderTextColor={ui.placeholder}
                   value={commentDraft}
+                  onFocus={() => setComposerFocused(true)}
+                  onBlur={() => setComposerFocused(false)}
                   style={[s.input, localStyles.commentInput]}
                   onChangeText={(text) => {
                     const trigger = typedMentionOffset(commentDraft, text);
@@ -1163,7 +1228,7 @@ type PostActions = {
 };
 
 const CommunityPostCard = memo(function CommunityPostCard({
-  post, actions, cacheScope, resolveMedia, canLike, canLikers, canBookmark, disabled, inFeed,
+  post, actions, cacheScope, resolveMedia, canLike, canLikers, canBookmark, disabled, inFeed, entranceIndex,
 }: {
   post: CommunityPost;
   actions: RefObject<PostActions>;
@@ -1174,8 +1239,9 @@ const CommunityPostCard = memo(function CommunityPostCard({
   canBookmark: boolean;
   disabled: boolean;
   inFeed: boolean;
+  entranceIndex?: number;
 }) {
-  return <ContentCard item={post} inFeed={inFeed} resolveMedia={resolveMedia} cacheScope={cacheScope}
+  return <ContentCard item={post} inFeed={inFeed} entranceIndex={entranceIndex} resolveMedia={resolveMedia} cacheScope={cacheScope}
     onActor={() => actions.current.openActor(post.author.id)}
     onMention={id => actions.current.openActor(id)}
     onLike={canLike ? () => actions.current.toggleLike(post) : undefined}
@@ -1239,6 +1305,21 @@ const createLocalStyles = (ui: UiPalette) => StyleSheet.create({
     color: ui.primaryInk,
     fontSize: 13,
     fontWeight: "600",
+  },
+  compactComposePill: {
+    flexDirection: "row",
+    alignItems: "center",
+    minHeight: 34,
+    paddingVertical: 5,
+    paddingHorizontal: 11,
+    borderRadius: RADIUS.pill,
+    borderWidth: 0.5,
+    overflow: "hidden",
+  },
+  refreshBanner: {
+    alignItems: "center",
+    justifyContent: "center",
+    paddingVertical: 6,
   },
 
   subHeader: {

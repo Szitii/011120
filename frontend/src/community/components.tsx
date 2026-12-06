@@ -1,7 +1,8 @@
 import { useThemedStyles, useSkin } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Animated, Platform, Pressable, StyleSheet, Text, View, type ImageStyle, type StyleProp } from "react-native";
+import { Animated, Platform, Pressable, StyleSheet, Text, View, type ImageStyle, type StyleProp } from "react-native";
+import { DewdropLoader } from "../components/DewdropLoader";
 import { Image } from "expo-image";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import type { CommunityActor, CommunityComment, CommunityPost, PostMedia, PostVisibility } from "../../../contracts/community.ts";
@@ -146,36 +147,68 @@ function ReactionIcon({
   color: string;
   size?: number;
 }) {
+  const { skin } = useSkin();
   const reducedMotion = useReducedMotion();
   const scale = useRef(new Animated.Value(1)).current;
+  const rippleScale = useRef(new Animated.Value(0.7)).current;
+  const rippleOpacity = useRef(new Animated.Value(0)).current;
   const prevActive = useRef(active);
 
   useEffect(() => {
     if (active && !prevActive.current && !reducedMotion) {
       const native = Platform.OS !== "web";
       scale.stopAnimation();
+      rippleScale.stopAnimation();
+      rippleOpacity.stopAnimation();
       scale.setValue(1);
-      Animated.sequence([
-        Animated.timing(scale, { toValue: 1.24, duration: 115, useNativeDriver: native }),
-        Animated.timing(scale, { toValue: 0.95, duration: 90, useNativeDriver: native }),
-        Animated.spring(scale, {
-          toValue: 1,
-          stiffness: motionTokens.cardSpring.stiffness,
-          damping: motionTokens.cardSpring.damping,
-          mass: motionTokens.cardSpring.mass,
-          useNativeDriver: native,
-        }),
+      rippleScale.setValue(0.7);
+      rippleOpacity.setValue(0.7);
+      Animated.parallel([
+        Animated.sequence([
+          Animated.timing(scale, { toValue: 1.28, duration: 115, useNativeDriver: native }),
+          Animated.timing(scale, { toValue: 0.95, duration: 85, useNativeDriver: native }),
+          Animated.spring(scale, {
+            toValue: 1,
+            stiffness: motionTokens.cardSpring.stiffness,
+            damping: motionTokens.cardSpring.damping,
+            mass: motionTokens.cardSpring.mass,
+            useNativeDriver: native,
+          }),
+        ]),
+        Animated.timing(rippleScale, { toValue: 1.7, duration: 320, useNativeDriver: native }),
+        Animated.timing(rippleOpacity, { toValue: 0, duration: 320, useNativeDriver: native }),
       ]).start();
     }
     prevActive.current = active;
-  }, [active, reducedMotion, scale]);
+  }, [active, reducedMotion, rippleOpacity, rippleScale, scale]);
 
-  useEffect(() => () => scale.stopAnimation(), [scale]);
+  useEffect(() => () => {
+    scale.stopAnimation();
+    rippleScale.stopAnimation();
+    rippleOpacity.stopAnimation();
+  }, [rippleOpacity, rippleScale, scale]);
+
+  const rippleBorder = skin.isDark ? "rgba(255,255,255,0.56)" : "rgba(148,163,184,0.62)";
 
   return (
-    <Animated.View style={{ transform: [{ scale }] }}>
-      <Ionicons name={name} size={size} color={color} />
-    </Animated.View>
+    <View style={{ alignItems: "center", justifyContent: "center" }}>
+      <Animated.View
+        pointerEvents="none"
+        style={{
+          position: "absolute",
+          width: size + 8,
+          height: size + 8,
+          borderRadius: (size + 8) / 2,
+          borderWidth: 1,
+          borderColor: rippleBorder,
+          opacity: rippleOpacity,
+          transform: [{ scale: rippleScale }],
+        }}
+      />
+      <Animated.View style={{ transform: [{ scale }] }}>
+        <Ionicons name={name} size={size} color={color} />
+      </Animated.View>
+    </View>
   );
 }
 
@@ -240,7 +273,7 @@ export const AuthPostImage = memo(function AuthPostImage({
   }
   if (!current?.source) {
     return <View style={[{ backgroundColor: ui.background[0], justifyContent: "center" }, style]}>
-      {retryable && <ActivityIndicator accessibilityLabel="正在加载图片" color={ui.accent} />}
+      {retryable && <DewdropLoader size="sm" accessibilityLabel="正在加载图片" />}
     </View>;
   }
   return (
@@ -347,6 +380,7 @@ export const ContentCard = memo(function ContentCard({
   cacheScope,
   inFeed = false,
   flat = false,
+  entranceIndex,
 }: {
   item: CommunityPost | CommunityComment;
   onActor: () => void;
@@ -364,6 +398,7 @@ export const ContentCard = memo(function ContentCard({
   cacheScope?: string;
   inFeed?: boolean;
   flat?: boolean;
+  entranceIndex?: number;
 }) {
   const { ui } = useSkin();
   const communityStyles = useCommunityStyles();
@@ -491,9 +526,33 @@ export const ContentCard = memo(function ContentCard({
 
   const cardStyle = [flat ? communityStyles.flatContent : communityStyles.card, inFeed && communityStyles.feedCard,
     highlighted && communityStyles.flatHighlight];
-  if (!onDetail) return <View style={cardStyle}>{content}</View>;
+  const reducedMotion = useReducedMotion();
+  const shouldStagger = inFeed && entranceIndex !== undefined && entranceIndex < 6 && !reducedMotion;
+  const enterOpacity = useRef(new Animated.Value(shouldStagger ? 0 : 1)).current;
+  const enterY = useRef(new Animated.Value(shouldStagger ? 10 : 0)).current;
 
-  return (
+  useEffect(() => {
+    if (!shouldStagger) return;
+    const native = Platform.OS !== "web";
+    const anim = Animated.parallel([
+      Animated.timing(enterOpacity, {
+        toValue: 1,
+        duration: 180,
+        delay: (entranceIndex ?? 0) * 45,
+        useNativeDriver: native,
+      }),
+      Animated.timing(enterY, {
+        toValue: 0,
+        duration: 200,
+        delay: (entranceIndex ?? 0) * 45,
+        useNativeDriver: native,
+      }),
+    ]);
+    anim.start();
+    return () => anim.stop();
+  }, [enterOpacity, enterY, entranceIndex, shouldStagger]);
+
+  const cardNode = !onDetail ? <View style={cardStyle}>{content}</View> : (
     <PressableScale
       variant="card"
       haptic="selection"
@@ -504,6 +563,13 @@ export const ContentCard = memo(function ContentCard({
     >
       {content}
     </PressableScale>
+  );
+
+  if (!shouldStagger) return cardNode;
+  return (
+    <Animated.View style={{ opacity: enterOpacity, transform: [{ translateY: enterY }] }}>
+      {cardNode}
+    </Animated.View>
   );
 });
 

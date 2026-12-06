@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, FlatList, Platform, Share, StyleSheet, Text, View } from "react-native";
+import { FlatList, Platform, Share, StyleSheet, Text, View } from "react-native";
+import { DewdropLoader } from "../components/DewdropLoader";
 import { setStringAsync } from "expo-clipboard";
 import { Image } from "expo-image";
 import * as ImagePicker from "expo-image-picker";
@@ -180,7 +181,7 @@ export function AlbumScreen({ scope, onBack }: { scope: HomeScope; onBack?: () =
           <Text style={s.author}>还没有留念</Text>
           <Text style={s.meta}>可以在小家拍张照片，或从聊天里留下一句话。</Text>
         </View>
-        : !error ? <ActivityIndicator accessibilityLabel="正在读取相册" /> : undefined}
+        : !error ? <DewdropLoader size="sm" accessibilityLabel="正在读取相册" /> : undefined}
       renderItem={({ item: row }) => <View style={styles.gridRow}>
         {row.map(item => {
           const cardTitle = item.kind === "room_snapshot" ? "小家拍立得" : item.kind === "local_photo" ? "照片" : "珍藏瞬间";
@@ -405,7 +406,7 @@ function AlbumPhoto({
     </> : uri ? <PressableScale variant="card" haptic="selection" accessibilityRole="button" accessibilityLabel={`查看大图：${label}`} onPress={open}>
       <Image key={attempt} source={{ uri }} contentFit="cover" style={styles.photo}
         onError={() => { if (activeAttempt.current === attempt) setFailed(true); }} />
-    </PressableScale> : <ActivityIndicator accessibilityLabel="正在读取照片" />}
+    </PressableScale> : <DewdropLoader size="sm" accessibilityLabel="正在读取照片" />}
     <MediaLightbox
       visible={preview}
       frostedBackdrop
@@ -515,7 +516,7 @@ function AlbumPhoto({
               </View>
             </View>
           ) : (
-            <ActivityIndicator style={styles.fullPhoto} accessibilityLabel="正在读取照片" />
+            <DewdropLoader size="sm" style={styles.fullPhoto} accessibilityLabel="正在读取照片" />
           )
         ),
       }]}

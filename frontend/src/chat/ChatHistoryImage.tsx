@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { ActivityIndicator, Platform, Pressable, Text, View } from "react-native";
+import { Platform, Pressable, Text, View } from "react-native";
+import { DewdropLoader } from "../components/DewdropLoader";
 import { Image } from "expo-image";
 import type { ChatImage } from "../../../contracts/chat";
 import { useSkin } from "../theme/SkinProvider";
@@ -58,7 +59,7 @@ export function ChatHistoryImage({ image, storage, onOpen }: { image: ChatImage;
             onError={() => setFailed(true)} style={{ width: 168, maxWidth: "100%", aspectRatio, borderRadius: RADIUS.bubbleTail }} />
         )
       )
-      : <ActivityIndicator accessibilityLabel="正在加载聊天图片" color={ui.accentInk} />}
+      : <DewdropLoader size="sm" accessibilityLabel="正在加载聊天图片" />}
     {image.seen === false && <Text style={{ color: ui.ink }}>TA 看不到这张图</Text>}
   </View>;
 }

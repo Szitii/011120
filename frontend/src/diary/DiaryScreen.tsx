@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef } from "react";
+import { DewdropLoader } from "../components/DewdropLoader";
 import {
-  ActivityIndicator,
   Animated,
   PanResponder,
   Platform,
@@ -1182,7 +1182,7 @@ ${entry.body}`;
 
           {loading && items.length === 0 && (
             <View style={ds.centerState}>
-              <ActivityIndicator accessibilityLabel="正在读取日记" color={ui.accent} />
+              <DewdropLoader size="sm" accessibilityLabel="正在读取日记" />
             </View>
           )}
 

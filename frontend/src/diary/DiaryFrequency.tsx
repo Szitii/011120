@@ -1,6 +1,7 @@
 import { ElasticSwitch } from "../components/ElasticSwitch";
 import { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Text, View } from "react-native";
+import { Text, View } from "react-native";
+import { DewdropLoader } from "../components/DewdropLoader";
 import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
 import { CommunityButton, useCommunityStyles } from "../community/components";
 import type { DiarySettings } from "../../../contracts/chat";
@@ -96,7 +97,7 @@ export function DiaryFrequency({ client, companionId }: { client: DiaryClient; c
           </View>
         </>}
       </>}
-    </> : busy ? <ActivityIndicator accessibilityLabel="正在读取日记设置" />
+    </> : busy ? <DewdropLoader size="sm" accessibilityLabel="正在读取日记设置" />
       : <CommunityButton label="重新加载" onPress={() => void update()} />}
   </View>;
 }

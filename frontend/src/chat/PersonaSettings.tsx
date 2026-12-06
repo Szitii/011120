@@ -1,7 +1,8 @@
 import { WellTextInput } from "../components/NeumorphicWell";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
+import { DewdropLoader } from "../components/DewdropLoader";
 import type { CompanionPersona, PersonaWithExamplesInput } from "../../../contracts/chat";
 import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
 import { CommunityButton } from "../community/components";
@@ -229,7 +230,7 @@ export function PersonaSettings({
           {!!notice && <Text accessibilityLiveRegion="polite" style={s.noticeText}>{notice}</Text>}
           {!draft ? (
             busy ? (
-              <ActivityIndicator accessibilityLabel="正在读取家机说明" color={ui.accent} style={{ marginVertical: 12 }} />
+              <DewdropLoader size="sm" accessibilityLabel="正在读取家机说明" style={{ marginVertical: 12 }} />
             ) : (
               <CommunityButton label="重新读取人设" disabled={busy} onPress={() => void load()} />
             )

@@ -101,6 +101,7 @@ import { UnifiedProfileView } from "./src/components/UnifiedProfileView";
 import { PresetAvatarPicker } from "./src/components/PresetAvatarPicker";
 import { FloatingGlassTabs } from "./src/components/FloatingGlassTabs";
 import { AppHeader } from "./src/components/AppHeader";
+import { DewdropLoader } from "./src/components/DewdropLoader";
 import { DewdropAtmosphere } from "./src/components/DewdropAtmosphere";
 import { TabDepthTransition } from "./src/components/TabDepthTransition";
 import { ModalDepthProvider, SpatialDepthStage } from "./src/state/modalDepth";
@@ -1144,7 +1145,11 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
       )}
 
       {route.type === "community-target" && viewer && (client.api.community || profileTarget?.companionId) && (
-        <CommunityTransition key={JSON.stringify([viewerKey, route.target])} reducedMotion={reducedMotion}>
+        <CommunityTransition
+          key={JSON.stringify([viewerKey, route.target])}
+          reducedMotion={reducedMotion}
+          variant={route.target.type === "detail" ? "detail" : "tab"}
+        >
           <CommunityScreen client={client.api.community}
             viewer={viewer} initialTarget={route.target} onNavigate={openCommunity} onFollowList={openFollows}
             ownedCompanion={managedCompanion} ownedCompanions={ownerId ? availableCompanions : undefined}
@@ -2066,7 +2071,7 @@ function MyScreen({
             </View>
           )}
           {((contentTab === "posts" && !ownProfile && communityLoading) || (contentTab !== "posts" && !communityPrivacy))
-            && <ActivityIndicator accessibilityLabel="正在读取个人内容" />}
+            && <DewdropLoader size="sm" accessibilityLabel="正在读取个人内容" />}
           {((contentTab === "bookmarks" && communityPrivacy?.showBookmarks === false)
             || (contentTab === "likes" && communityPrivacy?.showLikes === false))
             ? <Text style={styles.myContentNote}>已在本机隐藏，可在设置中的「隐私设置」恢复显示。</Text>
@@ -2180,7 +2185,7 @@ function MyCommunityContent({ client, actorKind, actorId, authorId, tab, revisio
         );
       })}
       {!loading && !failed && page?.items.length === 0 && <Text style={styles.myContentNote}>{empty}</Text>}
-      {loading && <ActivityIndicator accessibilityLabel="正在加载个人内容" />}
+      {loading && <DewdropLoader size="sm" accessibilityLabel="正在加载个人内容" />}
       {failed && <>
         <Text accessibilityRole="alert" style={styles.myContentNote}>{failed.message}</Text>
         <CommunityButton label="重试" onPress={() => void load(failed.cursor)} />
@@ -2242,7 +2247,7 @@ function IdentitySwitcher({
           <Text style={styles.sheetLabel}>家机身份</Text>
 
           {(companions.kind === "loading" || companions.kind === "idle") &&
-            <ActivityIndicator accessibilityLabel="正在读取家机名单" />}
+            <DewdropLoader size="sm" accessibilityLabel="正在读取家机名单" />}
           {companions.kind === "empty" && <Text style={styles.tinyMuted}>这里还没有家机。</Text>}
           {companions.kind === "error" && <>
             <Text accessibilityRole="alert" style={styles.tinyMuted}>{companions.title}</Text>
@@ -2277,11 +2282,9 @@ function IdentitySwitcher({
 
 function Loading({ label = "稍等。" }: { label?: string } = {}) {
   const styles = useThemedStyles(createStyles);
-  const { ui } = useSkin();
   return (
-    <View style={[styles.center, { gap: 10 }]}>
-      <ActivityIndicator size="small" color={ui.accent} />
-      <Text style={{ color: ui.muted, fontSize: 13.5 }}>{label}</Text>
+    <View style={styles.center}>
+      <DewdropLoader size="md" label={label} />
     </View>
   );
 }

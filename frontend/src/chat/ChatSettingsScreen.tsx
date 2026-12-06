@@ -2,7 +2,8 @@ import { AgentKeySettings } from "./AgentKeySettings";
 import { CompanionSecretSettings } from "./CompanionSecretSettings";
 import { BadgeWallSettings } from "../community/BadgeWall";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Animated, BackHandler, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Animated, BackHandler, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { DewdropLoader } from "../components/DewdropLoader";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import type { ChatModelList, ChatSettings, CompanionConnection, VoiceList } from "../../../contracts/chat";
 import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
@@ -337,7 +338,7 @@ export function ChatSettingsScreen({
 
             {!form ? (
               busy ? (
-                <ActivityIndicator accessibilityLabel="正在读取聊天设置" color={ui.accent} style={{ marginVertical: 20 }} />
+                <DewdropLoader size="sm" accessibilityLabel="正在读取聊天设置" style={{ marginVertical: 20 }} />
               ) : (
                 <CommunityButton label="重新加载" onPress={() => {
                   setSaveNotice("");
