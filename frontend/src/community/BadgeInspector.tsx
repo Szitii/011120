@@ -7,7 +7,7 @@ import Ionicons from "@expo/vector-icons/Ionicons";
 import { LinearGradient } from "expo-linear-gradient";
 import type { Badge } from "../../../contracts/chat";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
-import { CHROME, RADIUS } from "../theme/layoutTokens";
+import { CHROME, RADIUS, SOFT_SURFACE_SHADOW } from "../theme/layoutTokens";
 import { motionTokens } from "../theme/motionTokens";
 import { BADGE_MATERIAL, type UiPalette } from "../theme/skinTokens";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
@@ -37,35 +37,40 @@ export function Medallion({ item, large = false, sheen }: {
   large?: boolean;
   sheen?: { x: Animated.AnimatedInterpolation<number>; y: Animated.AnimatedInterpolation<number> };
 }) {
-  const { skin } = useSkin();
-  const tones = BADGE_MATERIAL[skin.isDark ? "dark" : "light"];
+  const { skin, ui } = useSkin();
   const size = large ? MEDAL_SIZE : DISPLAY_SIZE;
   const shape = { width: size, height: size, borderRadius: size / 2 };
   if (!item.earnedAt) {
     return <View pointerEvents="none" style={[styles.slot, shape, {
-      backgroundColor: tones.slot, borderColor: tones.slotRim, borderTopColor: tones.rim,
+      backgroundColor: "transparent",
+      borderColor: skin.isDark ? "rgba(210, 220, 236, 0.22)" : "rgba(150, 158, 172, 0.34)",
     }]} />;
   }
 
   const icon = BADGE_ICONS[item.id as keyof typeof BADGE_ICONS] ?? "ribbon-outline";
+  const silverRim = skin.isDark ? "rgba(226, 234, 246, 0.34)" : "rgba(206, 214, 226, 0.85)";
+  const faceGradient = skin.isDark
+    ? ([ui.accentWash, "rgba(38, 44, 56, 0.72)"] as const)
+    : ([ui.white, ui.accentWash] as const);
+  const iconColor = skin.isDark ? ui.ink : ui.accent;
+
   return (
-    <View pointerEvents="none" style={[styles.medal, shape, {
-      backgroundColor: tones.rim, borderColor: tones.rim, borderTopColor: tones.highlight,
+    <View pointerEvents="none" style={[styles.medal, shape, SOFT_SURFACE_SHADOW, {
+      borderColor: silverRim,
+      shadowColor: ui.shadow,
+      shadowOpacity: skin.isDark ? 0.24 : 0.08,
     }]}>
-      <View style={[styles.face, { borderColor: tones.highlight, borderBottomColor: tones.ring }]}>
-        <LinearGradient colors={tones.face} start={{ x: 0.25, y: 0 }} end={{ x: 0.75, y: 1 }}
-          style={StyleSheet.absoluteFill} />
-        <View style={[styles.engraving, { borderColor: tones.ring, borderBottomColor: tones.highlight }]} />
-        <Ionicons name={icon} size={large ? 48 : 22} color={tones.engraving} />
-        {sheen && (
-          <Animated.View style={[styles.beam, {
-            transform: [{ translateX: sheen.x }, { translateY: sheen.y }, { rotate: "-32deg" }],
-          }]}>
-            <LinearGradient colors={BADGE_MATERIAL.sheen} start={{ x: 0, y: 0.5 }} end={{ x: 1, y: 0.5 }}
-              style={StyleSheet.absoluteFill} />
-          </Animated.View>
-        )}
-      </View>
+      <LinearGradient colors={faceGradient} start={{ x: 0.2, y: 0 }} end={{ x: 0.8, y: 1 }}
+        style={StyleSheet.absoluteFill} />
+      <Ionicons name={icon} size={large ? 40 : 19} color={iconColor} />
+      {sheen && (
+        <Animated.View style={[styles.beam, {
+          transform: [{ translateX: sheen.x }, { translateY: sheen.y }, { rotate: "-32deg" }],
+        }]}>
+          <LinearGradient colors={BADGE_MATERIAL.sheen} start={{ x: 0, y: 0.5 }} end={{ x: 1, y: 0.5 }}
+            style={StyleSheet.absoluteFill} />
+        </Animated.View>
+      )}
     </View>
   );
 }
@@ -152,12 +157,12 @@ export function BadgeInspector({ badge, onClose }: { badge: Badge; onClose: () =
 }
 
 const styles = StyleSheet.create({
-  medal: { borderWidth: 1, padding: 2, paddingBottom: 4 },
-  face: {
-    flex: 1, borderRadius: RADIUS.pill, overflow: "hidden",
-    borderWidth: Math.max(0.5, StyleSheet.hairlineWidth), alignItems: "center", justifyContent: "center",
+  medal: {
+    borderWidth: 1,
+    overflow: "hidden",
+    alignItems: "center",
+    justifyContent: "center",
   },
-  engraving: { position: "absolute", inset: "10%", borderRadius: RADIUS.pill, borderWidth: StyleSheet.hairlineWidth },
   slot: { borderWidth: 1, borderStyle: "dashed" },
   beam: { position: "absolute", width: 46, top: -MEDAL_SIZE / 2, bottom: -MEDAL_SIZE / 2 },
 });

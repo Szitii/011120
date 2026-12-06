@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { hapticImpactLight } from "../utils/haptics";
+import { hapticImpactLight, hapticSelection } from "../utils/haptics";
 import { ElasticSwitch } from "../components/ElasticSwitch";
+import { PressableScale } from "../components/PressableScale";
 import type { OwnerCompanionSummary } from "../contracts";
 import type { Badge, BadgeWall } from "../../../contracts/chat";
 import type { ActorContext, CommunityBadges } from "../../../contracts/community";
@@ -25,31 +26,36 @@ function badgeStatus(item: Badge) {
   return item.progress ? `${item.progress.now} / ${item.progress.target}` : "未点亮";
 }
 
-function BadgeItems({ items, embedded = false }: { items: Badge[]; embedded?: boolean }) {
+function BadgeItems({ items, embedded = false, compact = false }: { items: Badge[]; embedded?: boolean; compact?: boolean }) {
   const styles = useCommunityStyles();
   const gridStyles = useThemedStyles(createGridStyles);
+  const { ui } = useSkin();
   const [focused, setFocused] = useState<Badge>();
   const [locked, setLocked] = useState<Badge>();
   const [showProgress, setShowProgress] = useState(false);
+  const [sheetOpen, setSheetOpen] = useState(false);
   const rows = Array.from({ length: Math.ceil(items.length / COLUMNS) }, (_, index) =>
     items.slice(index * COLUMNS, (index + 1) * COLUMNS));
   const earned = items.filter(item => item.earnedAt).length;
+
+  const compactPreviewItems = useMemo(() => {
+    const unlocked = items.filter(item => item.earnedAt);
+    const nextLocked = items.find(item => !item.earnedAt);
+    return nextLocked ? [...unlocked, nextLocked] : unlocked;
+  }, [items]);
 
   function open(item: Badge) {
     if (item.earnedAt) {
       hapticImpactLight();
       setFocused(item);
     } else {
+      hapticSelection();
       setLocked(item);
       setShowProgress(true);
     }
   }
 
-  return <View style={[!embedded && styles.card, gridStyles.fullWidth, embedded && gridStyles.embedded]}>
-    <View style={gridStyles.heading}>
-      <Text accessibilityRole="header" style={styles.author}>纪念章</Text>
-      <Text style={gridStyles.count}>{embedded ? `${earned} / ${items.length}` : `${earned} 枚`}</Text>
-    </View>
+  const renderGrid = () => (
     <View style={[gridStyles.fullWidth, gridStyles.grid]}>
       {rows.map(row => (
         <View key={row[0].id} style={[gridStyles.fullWidth, gridStyles.row]}>
@@ -70,8 +76,67 @@ function BadgeItems({ items, embedded = false }: { items: Badge[]; embedded?: bo
         </View>
       ))}
     </View>
+  );
+
+  return <View style={[!embedded && styles.card, gridStyles.fullWidth, embedded && gridStyles.embedded]}>
+    {compact ? (
+      <PressableScale
+        haptic="selection"
+        accessibilityRole="button"
+        accessibilityLabel={`纪念章，已点亮 ${earned} / ${items.length}，查看全部`}
+        onPress={() => setSheetOpen(true)}
+        style={gridStyles.headingPress}
+        contentStyle={gridStyles.heading}
+      >
+        <Text accessibilityRole="header" style={styles.author}>纪念章</Text>
+        <View style={gridStyles.headingRight}>
+          <Text style={gridStyles.count}>{`${earned} / ${items.length}`}</Text>
+          <Ionicons name="chevron-forward" size={14} color={ui.muted} />
+        </View>
+      </PressableScale>
+    ) : (
+      <View style={gridStyles.heading}>
+        <Text accessibilityRole="header" style={styles.author}>纪念章</Text>
+        <Text style={gridStyles.count}>{embedded ? `${earned} / ${items.length}` : `${earned} 枚`}</Text>
+      </View>
+    )}
+
+    {compact ? (
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={gridStyles.compactRow}
+      >
+        {compactPreviewItems.map(item => (
+          <Pressable
+            key={item.id}
+            accessibilityRole="button"
+            accessibilityLabel={`${item.title}，${badgeStatus(item)}`}
+            onPress={() => open(item)}
+            style={({ pressed }) => [gridStyles.compactTile, pressed && { transform: [{ scale: motionTokens.pressScale }] }]}
+          >
+            <Medallion item={item} />
+            <Text style={gridStyles.tileTitle} numberOfLines={1}>{item.title}</Text>
+            <Text style={gridStyles.status} numberOfLines={1}>
+              {item.earnedAt ? badgeDate(item.earnedAt, true) || badgeStatus(item) : badgeStatus(item)}
+            </Text>
+          </Pressable>
+        ))}
+      </ScrollView>
+    ) : renderGrid()}
+
+    {compact && (
+      <BottomSheet
+        visible={sheetOpen && !focused && !showProgress}
+        title="纪念章"
+        badge={`${earned} / ${items.length}`}
+        onClose={() => setSheetOpen(false)}
+      >
+        {renderGrid()}
+      </BottomSheet>
+    )}
     {focused && <BadgeInspector badge={focused} onClose={() => setFocused(undefined)} />}
-    {embedded && (
+    {(embedded || compact) && (
       <BottomSheet visible={showProgress} title={locked?.title} onClose={() => setShowProgress(false)}>
         {locked && <View style={gridStyles.detailContent}>
           {!!locked.description && <Text style={styles.body}>{locked.description}</Text>}
@@ -85,8 +150,15 @@ function BadgeItems({ items, embedded = false }: { items: Badge[]; embedded?: bo
 const createGridStyles = (ui: UiPalette) => StyleSheet.create({
   fullWidth: { width: "100%", alignSelf: "stretch", minWidth: 0 },
   embedded: { gap: GRID_GAP },
-  heading: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: GRID_GAP },
+  headingPress: { width: "100%" },
+  heading: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: GRID_GAP, minHeight: 28 },
+  headingRight: { flexDirection: "row", alignItems: "center", gap: 3 },
   count: { fontSize: 12, color: ui.muted, fontVariant: ["tabular-nums"] },
+  compactRow: { flexDirection: "row", gap: 10, paddingTop: 2, paddingBottom: 2 },
+  compactTile: {
+    width: 78, minHeight: 92, borderRadius: RADIUS.bubble,
+    paddingVertical: 6, paddingHorizontal: 4, alignItems: "center", gap: 4,
+  },
   grid: { gap: GRID_GAP },
   row: { flexDirection: "row", gap: GRID_GAP },
   column: { flex: 1, flexBasis: 0, minWidth: 0 },
@@ -150,7 +222,7 @@ export function PublicBadgeWall({ client, viewer, id }: { client: CommunityClien
     void client.profileBadges?.(actor, id).then(value => { if (current) setWall(value); }).catch(() => {});
     return () => { current = false; };
   }, [client, viewer.kind, viewer.id, id]);
-  return wall?.public && wall.items.length > 0 ? <BadgeItems items={wall.items} /> : null;
+  return wall?.public && wall.items.length > 0 ? <BadgeItems items={wall.items} compact /> : null;
 }
 
 export function BadgeWallSettings({ client, id }: { client: ChatClient; id: string }) {

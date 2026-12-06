@@ -104,13 +104,13 @@ export function LiquidColorSliders() {
 
   const thumbContrastStyle = useMemo(
     () => ({
-      borderWidth: 1.25,
-      borderColor: skin.isDark ? "rgba(226,236,250,0.48)" : "rgba(130,148,172,0.52)",
+      borderWidth: 0.5,
+      borderColor: skin.isDark ? "rgba(255,255,255,0.42)" : "rgba(255,255,255,0.92)",
       shadowColor: "#1E293B",
-      shadowOffset: { width: 0, height: 3 },
-      shadowOpacity: skin.isDark ? 0.45 : 0.24,
-      shadowRadius: 6,
-      elevation: 4,
+      shadowOffset: { width: 0, height: 2 },
+      shadowOpacity: skin.isDark ? 0.36 : 0.16,
+      shadowRadius: 5,
+      elevation: 3,
     }),
     [skin.isDark],
   );
@@ -148,10 +148,15 @@ export function LiquidColorSliders() {
           const baseX = hueRatioRef.current * usableWidth;
           const ratio = Math.max(0, Math.min(1, (baseX + g.dx) / usableWidth));
           hueAnim.setValue(ratio);
+          const prevHue = liveHue.current;
           const nextHue = Math.round(ratio * 360);
           liveHue.current = nextHue;
+          const crossedPresetAnchor = SKIN_PRESET_IDS.some(id => {
+            const anchorHue = SKIN_PRESET_ANCHORS[id].hue;
+            return (prevHue < anchorHue && nextHue >= anchorHue) || (prevHue > anchorHue && nextHue <= anchorHue);
+          });
           const tick = Math.round(nextHue / 15);
-          if (tick !== lastHueTick.current) {
+          if (crossedPresetAnchor || tick !== lastHueTick.current) {
             lastHueTick.current = tick;
             hapticSelection();
           }
@@ -272,12 +277,12 @@ export function LiquidColorSliders() {
                 style={[
                   styles.orbCircleWrap,
                   active && {
-                    borderColor: skin.isDark ? "rgba(226,236,250,0.82)" : ui.accentInk,
-                    borderWidth: 1.75,
+                    borderColor: skin.isDark ? "rgba(226,236,250,0.82)" : ui.accent,
+                    borderWidth: 1.5,
                   },
                 ]}
               >
-                <LiquidGlassSurface glass tint="light" variant="capsule" borderRadius={20} style={StyleSheet.absoluteFill} />
+                <LiquidGlassSurface glass tint="light" variant="capsule" borderRadius={21} style={StyleSheet.absoluteFill} />
                 <LinearGradient
                   colors={[preset.background[0], preset.background[2]]}
                   start={{ x: 0.2, y: 0.1 }}
@@ -390,20 +395,21 @@ const styles = StyleSheet.create({
   orbItem: { flex: 1, backgroundColor: "transparent" },
   orbItemInner: { alignItems: "center", gap: 5 },
   orbCircleWrap: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    padding: 2,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: "transparent",
     overflow: "hidden",
   },
   orbCore: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.62)",
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    borderWidth: 0.5,
+    borderColor: "rgba(255,255,255,0.68)",
   },
   orbLabel: { fontSize: 11.5 },
   sliderSection: { gap: 8, paddingTop: 2 },

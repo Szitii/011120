@@ -1,10 +1,11 @@
-import React from "react";
-import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
+import React, { useEffect, useRef } from "react";
+import { ActivityIndicator, Animated, Platform, StyleSheet, Text, View } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { LiquidGlassSurface } from "./LiquidGlassSurface";
 import { PressableScale } from "./PressableScale";
 import { PixelAvatar } from "./PixelAvatar";
 import { CHROME, RADIUS } from "../theme/layoutTokens";
+import { motionTokens, useReducedMotion } from "../theme/motionTokens";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import type { RootTab } from "../state/navigation";
 
@@ -18,6 +19,7 @@ export function AppHeader({
   identityLoading,
   onBack,
   onIdentity,
+  onOpenAppearance,
   onOpenSettings,
 }: {
   routeIsRoot: boolean;
@@ -29,11 +31,37 @@ export function AppHeader({
   identityLoading: boolean;
   onBack: () => void;
   onIdentity: () => void;
+  onOpenAppearance?: () => void;
   onOpenSettings: () => void;
 }) {
   const styles = useThemedStyles(createStyles);
   const { skin, ui, typography } = useSkin();
+  const reducedMotion = useReducedMotion();
   const ink = skin.id === "default" ? ui.ink : skin.colors.ink;
+  const avatarScale = useRef(new Animated.Value(1)).current;
+  const identityKey = `${isSampleCompanion ? "c" : "o"}:${identityTitle}`;
+  const prevIdentityKey = useRef(identityKey);
+
+  const pulseAvatar = () => {
+    if (reducedMotion) return;
+    avatarScale.stopAnimation();
+    avatarScale.setValue(0.94);
+    Animated.spring(avatarScale, {
+      toValue: 1,
+      stiffness: motionTokens.cardSpring.stiffness,
+      damping: motionTokens.cardSpring.damping,
+      mass: motionTokens.cardSpring.mass,
+      useNativeDriver: Platform.OS !== "web",
+    }).start();
+  };
+
+  useEffect(() => {
+    if (prevIdentityKey.current === identityKey) return;
+    prevIdentityKey.current = identityKey;
+    pulseAvatar();
+  }, [identityKey, reducedMotion]);
+
+  useEffect(() => () => avatarScale.stopAnimation(), [avatarScale]);
 
   return (
     <View style={styles.container}>
@@ -41,15 +69,26 @@ export function AppHeader({
         {routeIsRoot ? (
           <PressableScale
             haptic="selection"
-            onPress={onIdentity}
-            style={styles.identityTriggerWrap}
+            onPress={() => {
+              pulseAvatar();
+              onIdentity();
+            }}
+            style={[
+              styles.identityTriggerWrap,
+              {
+                borderWidth: 0.5,
+                borderColor: skin.isDark ? "rgba(226, 232, 242, 0.24)" : "rgba(220, 228, 240, 0.88)",
+              },
+            ]}
             contentStyle={styles.identityTrigger}
             accessibilityRole="button"
             accessibilityLabel="切换当前身份"
             accessibilityHint={isSampleCompanion ? "当前为家机身份" : "当前为用户身份"}
           >
             <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.chip} style={StyleSheet.absoluteFill} />
-            <PixelAvatar name={identityTitle} role={isSampleCompanion ? "companion" : "owner"} uri={avatar} size={28} />
+            <Animated.View style={{ transform: [{ scale: avatarScale }] }}>
+              <PixelAvatar name={identityTitle} role={isSampleCompanion ? "companion" : "owner"} uri={avatar} size={28} />
+            </Animated.View>
             <Text style={[typography.caption, styles.brand, { color: ink }]} numberOfLines={1}>
               {isSampleCompanion ? "AI 家机" : "用户身份"} · {identityTitle}
             </Text>
@@ -72,17 +111,42 @@ export function AppHeader({
         <View style={styles.headerRight}>
           {routeIsRoot && rootTab === "home" && homeAccessory}
           {routeIsRoot && rootTab === "my" && (
-            <PressableScale
-              haptic="impactLight"
-              onPress={onOpenSettings}
-              style={styles.headerIconBtn}
-              contentStyle={styles.headerIconInner}
-              accessibilityRole="button"
-              accessibilityLabel="打开设置"
-            >
-              <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.chip} style={StyleSheet.absoluteFill} />
-              <Ionicons name="settings-outline" size={19} color={ink} />
-            </PressableScale>
+            <>
+              <PressableScale
+                haptic="impactLight"
+                onPress={onOpenAppearance ?? onOpenSettings}
+                style={[
+                  styles.headerIconBtn,
+                  {
+                    borderWidth: 0.5,
+                    borderColor: skin.isDark ? "rgba(226, 232, 242, 0.24)" : "rgba(220, 228, 240, 0.88)",
+                  },
+                ]}
+                contentStyle={styles.headerIconInner}
+                accessibilityRole="button"
+                accessibilityLabel="外观与主题"
+              >
+                <LiquidGlassSurface glass variant="capsule" borderRadius={20} style={StyleSheet.absoluteFill} />
+                <Ionicons name="color-palette-outline" size={18} color={ink} />
+              </PressableScale>
+              <PressableScale
+                haptic="impactLight"
+                onPress={onOpenSettings}
+                style={[
+                  styles.headerIconBtn,
+                  {
+                    borderWidth: 0.5,
+                    borderColor: skin.isDark ? "rgba(226, 232, 242, 0.24)" : "rgba(220, 228, 240, 0.88)",
+                  },
+                ]}
+                contentStyle={styles.headerIconInner}
+                accessibilityRole="button"
+                accessibilityLabel="打开设置"
+              >
+                <LiquidGlassSurface glass variant="capsule" borderRadius={20} style={StyleSheet.absoluteFill} />
+                <Ionicons name="settings-outline" size={18} color={ink} />
+              </PressableScale>
+            </>
           )}
           {identityLoading && <ActivityIndicator size="small" />}
         </View>
@@ -136,20 +200,20 @@ const createStyles = () => StyleSheet.create({
     minWidth: 0,
     flexDirection: "row",
     alignItems: "center",
-    gap: 12,
+    gap: 8,
   },
   headerIconBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: RADIUS.chip,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     backgroundColor: "transparent",
   },
   headerIconInner: {
-    width: 44,
-    height: 44,
+    width: 40,
+    height: 40,
     alignItems: "center",
     justifyContent: "center",
-    borderRadius: RADIUS.chip,
+    borderRadius: 20,
     backgroundColor: "transparent",
   },
 });

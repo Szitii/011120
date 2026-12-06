@@ -75,8 +75,7 @@ export function UnifiedProfileView({ name, role, avatar, bio, subtitle, handle, 
       {!interactive && <Text accessibilityRole="header" style={s.name}>{name}</Text>}
       {shortHandle && <PressableScale haptic="selection" accessibilityRole="button" accessibilityLabel={`复制完整 ID @${handle}`}
         onPress={() => void copyHandle()} style={s.handle} contentStyle={s.handleContent}>
-        <LiquidGlassSurface glass blur={false} style={StyleSheet.absoluteFill} />
-        <Text numberOfLines={1} style={s.meta}>@{shortHandle}</Text>
+        <Text numberOfLines={1} style={s.handleMeta}>@{shortHandle}</Text>
       </PressableScale>}
       {!!copyNotice && <LiquidGlassSurface glass blur={false} style={s.notice}>
         <Text accessibilityLiveRegion="polite" style={s.meta}>{copyNotice}</Text>
@@ -161,7 +160,8 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   avatarHalo: { position: "absolute", width: 96, height: 96, borderRadius: 48, opacity: 0.45 },
   name: { fontSize: 22, fontWeight: "700", textAlign: "center", color: ui.ink },
   handle: { maxWidth: "90%", backgroundColor: "transparent" },
-  handleContent: { paddingHorizontal: 12, minHeight: 34, justifyContent: "center" },
+  handleContent: { paddingHorizontal: 8, minHeight: 24, justifyContent: "center" },
+  handleMeta: { fontSize: 11.5, textAlign: "center", color: ui.muted, opacity: 0.78 },
   notice: { position: "absolute", top: 4, right: 4, zIndex: 3, paddingHorizontal: 12, paddingVertical: 6 },
   meta: { fontSize: 12.5, textAlign: "center", color: ui.muted },
   bio: { fontSize: 14, lineHeight: 21, textAlign: "center", color: ui.ink, paddingHorizontal: 12 },

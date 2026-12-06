@@ -95,7 +95,6 @@ import { ProgressiveBlurEdge } from "./src/components/ProgressiveBlurEdge";
 import { BottomSheet } from "./src/components/BottomSheet";
 import { AvatarReadContext, PixelAvatar } from "./src/components/PixelAvatar";
 import { ProfileCompanionRail } from "./src/components/ProfileCompanionRail";
-import { CompanionBadgeDisplay } from "./src/community/BadgeWall";
 import type { ChatClient } from "./src/chat/client";
 import { useReducedMotion } from "./src/theme/motionTokens";
 import { UnifiedProfileView } from "./src/components/UnifiedProfileView";
@@ -966,6 +965,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady 
           identityLoading={identity.kind === "loading"}
           onBack={goBack}
           onIdentity={() => setSwitcherOpen(true)}
+          onOpenAppearance={() => setNav(current => pushRoute(current, { type: "settings" }))}
           onOpenSettings={() => setNav(current => pushRoute(current, { type: "settings" }))}
         />
       )}
@@ -1267,7 +1267,6 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady 
           companionName={companionDisplayName}
           companions={ownerCompanions}
           homeCompanionId={homeCompanion?.companionId}
-          badgeClient={canUseChat ? client.api.chat : undefined}
           visible={route.type === "root" && route.tab === "my"}
           onOpenCompanionHome={item => {
             selectHomeCompanion(item.companionId);
@@ -1871,7 +1870,6 @@ function MyScreen({
   companions,
   selfProfile,
   homeCompanionId,
-  badgeClient,
   visible,
   onOpenCompanionHome,
   onAddCompanion,
@@ -1894,7 +1892,6 @@ function MyScreen({
   companions: LoadState<OwnerCompanionCollection>;
   selfProfile: LoadState<CompanionProfile>;
   homeCompanionId?: string;
-  badgeClient?: ChatClient;
   visible: boolean;
   onOpenCompanionHome: (item: OwnerCompanionSummary) => void;
   onAddCompanion: () => void;
@@ -1911,6 +1908,7 @@ function MyScreen({
 }) {
   const styles = useThemedStyles(createStyles);
   const { skin, ui } = useSkin();
+  const reducedMotion = useReducedMotion();
 
   const [communityLoading, setCommunityLoading] = useState(false);
   const [communityError, setCommunityError] = useState("");
@@ -1953,12 +1951,32 @@ function MyScreen({
     ?? (isSampleCompanion ? companionName : "我的账号");
   const bio = ownProfile?.bio;
   const ownedItems = companions.kind === "success" ? companions.value.items : [];
-  const badgeCompanion = ownedItems.find(item => item.companionId === homeCompanionId) ?? ownedItems[0];
   const defaultSkin = skin.id === "default";
   const ink = defaultSkin ? ui.ink : skin.colors.ink;
   const muted = defaultSkin ? ui.muted : skin.colors.inkSub;
 
   const scrollY = useRef(new Animated.Value(0)).current;
+  const contentFade = useRef(new Animated.Value(1)).current;
+  const identitySwitchKey = `${actorKind ?? "none"}:${actorId ?? "none"}`;
+  const prevSwitchKey = useRef(identitySwitchKey);
+
+  useEffect(() => {
+    if (prevSwitchKey.current === identitySwitchKey) return;
+    prevSwitchKey.current = identitySwitchKey;
+    if (reducedMotion) {
+      contentFade.setValue(1);
+      return;
+    }
+    contentFade.stopAnimation();
+    contentFade.setValue(0.18);
+    Animated.timing(contentFade, {
+      toValue: 1,
+      duration: 180,
+      useNativeDriver: Platform.OS !== "web",
+    }).start();
+  }, [contentFade, identitySwitchKey, reducedMotion]);
+
+  useEffect(() => () => contentFade.stopAnimation(), [contentFade]);
 
   function refreshMy() {
     if (communityLoading) return;
@@ -1968,7 +1986,7 @@ function MyScreen({
   }
 
   return (
-    <View style={styles.rootContent}>
+    <Animated.View style={[styles.rootContent, { opacity: contentFade }]}>
       <Animated.ScrollView
         style={styles.rootContent}
         contentContainerStyle={[styles.mySocialPage, { paddingBottom: CHROME.scrollBottomClearance + CHROME.sectionGap * 2 }]}
@@ -2015,10 +2033,6 @@ function MyScreen({
         </View>
       )}
 
-
-      {!isSampleCompanion && <CompanionBadgeDisplay key={badgeCompanion?.companionId ?? "none"}
-        visible={visible} client={badgeClient} companion={badgeCompanion} onAddCompanion={onAddCompanion} refreshTick={manualRefreshTick} />}
-
       {community && actorKind && actorId && (
         <View style={styles.myContents}>
           <LiquidSegmentedControl items={MY_CONTENT_TABS} selected={contentTab} onSelect={onContentTab} />
@@ -2042,7 +2056,7 @@ function MyScreen({
       )}
       </Animated.ScrollView>
       <ProgressiveBlurEdge edge="top" height={24} style={{ position: "absolute", top: 0, left: 0, right: 0 }} />
-    </View>
+    </Animated.View>
   );
 }
 

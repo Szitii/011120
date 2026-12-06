@@ -73,10 +73,32 @@ export function SettingsScreen({
   onOpenCovenant?: () => void;
   onOpenLegal?: (doc: LegalDocKind) => void;
 }) {
-  const { ui, textSize, setTextSize } = useSkin();
+  const { skin, ui, textSize, setTextSize } = useSkin();
+  const reducedMotion = useReducedMotion();
   const [splashPreview, setSplashPreview] = useState(false);
+  const [signOutSheetOpen, setSignOutSheetOpen] = useState(false);
   const closeSplashPreview = useCallback(() => setSplashPreview(false), []);
   const styles = useThemedStyles(createStyles);
+  const appearanceFade = useRef(new Animated.Value(1)).current;
+  const prevSkinId = useRef(skin.id);
+
+  useEffect(() => {
+    if (prevSkinId.current === skin.id) return;
+    prevSkinId.current = skin.id;
+    if (reducedMotion) {
+      appearanceFade.setValue(1);
+      return;
+    }
+    appearanceFade.stopAnimation();
+    appearanceFade.setValue(0.86);
+    Animated.timing(appearanceFade, {
+      toValue: 1,
+      duration: 200,
+      useNativeDriver: Platform.OS !== "web",
+    }).start();
+  }, [appearanceFade, reducedMotion, skin.id]);
+
+  useEffect(() => () => appearanceFade.stopAnimation(), [appearanceFade]);
   const [privacyOpen, setPrivacyOpen] = useState(false);
   const [passwordSheetOpen, setPasswordSheetOpen] = useState(false);
   const [deleteInfoOpen, setDeleteInfoOpen] = useState(false);
@@ -283,7 +305,7 @@ export function SettingsScreen({
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>账号与安全</Text>
           <View style={styles.card}>
-            <View style={[styles.row, styles.rowDivider]}>
+            <View style={styles.row}>
               <View style={styles.rowLeft}>
                 <Ionicons name="mail-outline" size={18} color={ui.accentInk} />
                 <Text style={styles.rowLabel}>登录邮箱</Text>
@@ -292,6 +314,7 @@ export function SettingsScreen({
                 {account?.email ?? "未登录邮箱会话"}
               </Text>
             </View>
+            <View style={[styles.insetDivider, styles.insetDividerWithIcon]} />
             <SettingRow
               icon="key-outline"
               label="修改密码"
@@ -299,7 +322,7 @@ export function SettingsScreen({
               onPress={openPasswordSheet}
             />
             {exportAccount && (
-              <View style={styles.rowDivider}>
+              <>
                 <LiquidProgressButton
                   icon="download-outline"
                   label="导出我的数据"
@@ -309,7 +332,8 @@ export function SettingsScreen({
                   done={exportDone}
                   onPress={() => void exportData()}
                 />
-              </View>
+                <View style={[styles.insetDivider, styles.insetDividerWithIcon]} />
+              </>
             )}
             <SettingRow
               icon="trash-outline"
@@ -345,7 +369,7 @@ export function SettingsScreen({
 
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>外观</Text>
-          <View style={styles.appearanceCard}>
+          <Animated.View style={[styles.appearanceCard, { opacity: appearanceFade }]}>
             <LiquidColorSliders />
             <PressableScale accessibilityRole="button" accessibilityLabel="预览开屏" haptic="selection"
               onPress={() => setSplashPreview(true)} style={styles.splashPreview}
@@ -373,7 +397,7 @@ export function SettingsScreen({
                 );
               })}
             </View>
-          </View>
+          </Animated.View>
         </View>
 
         <View style={styles.section}>
@@ -418,17 +442,28 @@ export function SettingsScreen({
         <View style={styles.section}>
           <Text accessibilityRole="header" style={styles.sectionTitle}>关于</Text>
           <View style={styles.card}>
-            <View style={[styles.row, styles.rowDivider]}>
+            <View style={styles.row}>
               <Text style={styles.rowLabel}>App 版本</Text>
               <Text selectable style={styles.rowValue}>{appVersion ?? versionFallback}</Text>
             </View>
-            {!!serverVersion && <View style={[styles.row, styles.rowDivider]}>
-              <Text style={styles.rowLabel}>服务器版本</Text>
-              <Text selectable style={styles.rowValue}>{serverVersion}</Text>
-            </View>}
-            {needsAppUpdate(appVersion, minAppVersion) && <View style={[styles.row, styles.rowDivider]}>
-              <Text accessibilityLiveRegion="polite" style={styles.rowLabel}>请更新应用至 {minAppVersion} 或更高版本</Text>
-            </View>}
+            <View style={styles.insetDivider} />
+            {!!serverVersion && (
+              <>
+                <View style={styles.row}>
+                  <Text style={styles.rowLabel}>服务器版本</Text>
+                  <Text selectable style={styles.rowValue}>{serverVersion}</Text>
+                </View>
+                <View style={styles.insetDivider} />
+              </>
+            )}
+            {needsAppUpdate(appVersion, minAppVersion) && (
+              <>
+                <View style={styles.row}>
+                  <Text accessibilityLiveRegion="polite" style={styles.rowLabel}>请更新应用至 {minAppVersion} 或更高版本</Text>
+                </View>
+                <View style={styles.insetDivider} />
+              </>
+            )}
             <View style={styles.row}>
               <Text style={styles.rowLabel}>构建号</Text>
               <Text selectable style={styles.rowValue}>{buildVersion}</Text>
@@ -443,13 +478,39 @@ export function SettingsScreen({
               label="退出登录"
               danger
               last
-              onPress={account.signOut}
+              onPress={() => setSignOutSheetOpen(true)}
             />
           </View>
         )}
 
         <Text style={styles.footnote}>外观设置只在这台设备生效。</Text>
       </ScrollView>
+      <ProgressiveBlurEdge edge="top" height={24} style={{ position: "absolute", top: 0, left: 0, right: 0 }} />
+
+      {account && (
+        <BottomSheet
+          visible={signOutSheetOpen}
+          title="退出登录"
+          onClose={() => setSignOutSheetOpen(false)}
+          actions={
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="确认退出登录"
+              onPress={() => {
+                setSignOutSheetOpen(false);
+                account.signOut();
+              }}
+              style={({ pressed }) => [styles.secondaryButton, pressed && { opacity: 0.82 }]}
+            >
+              <Text style={[styles.secondaryButtonText, styles.rowLabelDanger]}>确认退出登录</Text>
+            </Pressable>
+          }
+        >
+          <View style={styles.sheetBody}>
+            <Text style={styles.sheetDescription}>退出当前账号后，将返回登录页，本机未同步的草稿不会丢失。</Text>
+          </View>
+        </BottomSheet>
+      )}
 
       {communityPrivacy && privacyOpen && <PrivacySheet privacy={communityPrivacy} onClose={() => setPrivacyOpen(false)} />}
 
@@ -808,25 +869,28 @@ function SettingRow({ icon, label, valueText, danger, last, disabled = false, on
   const { ui } = useSkin();
   const styles = useThemedStyles(createStyles);
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      accessibilityValue={valueText ? { text: valueText } : undefined}
-      disabled={disabled}
-      onPress={onPress}
-      style={({ pressed }) => [styles.row, !last && styles.rowDivider, pressed && { opacity: 0.72 }]}
-    >
-      <View style={styles.rowLeft}>
-        {icon ? <Ionicons name={icon} size={18} color={danger ? ui.danger : ui.accentInk} /> : null}
-        <Text style={[styles.rowLabel, danger && styles.rowLabelDanger]}>{label}</Text>
-      </View>
-      {!danger && (
-        <View style={styles.rowRight}>
-          {valueText ? <Text style={styles.rowValue}>{valueText}</Text> : null}
-          <Ionicons name="chevron-forward" size={15} color={ui.muted} />
+    <>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        accessibilityValue={valueText ? { text: valueText } : undefined}
+        disabled={disabled}
+        onPress={onPress}
+        style={({ pressed }) => [styles.row, pressed && { backgroundColor: ui.accentWash }]}
+      >
+        <View style={styles.rowLeft}>
+          {icon ? <Ionicons name={icon} size={18} color={danger ? ui.danger : ui.accentInk} /> : null}
+          <Text style={[styles.rowLabel, danger && styles.rowLabelDanger]}>{label}</Text>
         </View>
-      )}
-    </Pressable>
+        {!danger && (
+          <View style={styles.rowRight}>
+            {valueText ? <Text style={styles.rowValue}>{valueText}</Text> : null}
+            <Ionicons name="chevron-forward" size={15} color={ui.muted} />
+          </View>
+        )}
+      </Pressable>
+      {!last && <View style={[styles.insetDivider, icon && styles.insetDividerWithIcon]} />}
+    </>
   );
 }
 
@@ -834,14 +898,16 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   page: { flex: 1 },
   content: {
     paddingHorizontal: CHROME.screenInset,
-    paddingTop: 8,
+    paddingTop: 12,
     paddingBottom: CHROME.scrollBottomClearance + 24,
-    gap: 16,
+    gap: 18,
   },
   pageTitle: { fontSize: 24, fontWeight: "800", color: ui.ink, paddingLeft: 4 },
   accountCard: {
     backgroundColor: ui.white,
     borderRadius: RADIUS.cardOuter,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: ui.line,
     ...SOFT_SURFACE_SHADOW,
     shadowColor: ui.shadow,
     padding: 16,
@@ -856,6 +922,8 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   card: {
     backgroundColor: ui.white,
     borderRadius: RADIUS.cardOuter,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: ui.line,
     ...SOFT_SURFACE_SHADOW,
     shadowColor: ui.shadow,
     overflow: "hidden",
@@ -869,6 +937,14 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     gap: 10,
   },
   rowDivider: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: ui.line },
+  insetDivider: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: ui.line,
+    marginLeft: CHROME.screenInset,
+  },
+  insetDividerWithIcon: {
+    marginLeft: CHROME.screenInset + 28,
+  },
   rowLeft: { flexDirection: "row", alignItems: "center", gap: 10, flexShrink: 1, minWidth: 0 },
   rowRight: { flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 1, maxWidth: "60%" },
   rowLabel: { fontSize: 15, fontWeight: "600", color: ui.ink, flexShrink: 1 },
@@ -880,6 +956,8 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   appearanceCard: {
     backgroundColor: ui.white,
     borderRadius: RADIUS.cardOuter,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: ui.line,
     ...SOFT_SURFACE_SHADOW,
     shadowColor: ui.shadow,
     padding: 14,
