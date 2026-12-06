@@ -52,6 +52,7 @@ const FLAP_SHADOW_FAR_OFFSET = 12;
 const INTERP_RANGE = 3000;
 const READER_FADE_HALF = REDUCED_MOTION_FADE_MS / 2;
 const PAGE_SETTLE_SPRING = { ...MOTION_SPRING.gentle, overshootClamping: true };
+const USE_IOS_PAGE_SLIDE = Platform.OS === "ios";
 
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
@@ -97,10 +98,34 @@ function readerDateLabel(entry: DiaryEntry) {
 }
 
 type ReaderStyles = ReturnType<typeof createStyles>;
+type PageSlot = 0 | 1;
+type TurnDirection = "next" | "prev";
+type Curl = { direction: TurnDirection; targetId?: string };
+
+function otherPageSlot(slot: PageSlot): PageSlot {
+  return slot === 0 ? 1 : 0;
+}
+
+function createPageMotion() {
+  return { angle: new Animated.Value(0), fold: new Animated.Value(200) };
+}
+
+function usePageClip({ angle, fold }: ReturnType<typeof createPageMotion>, halfClip: number) {
+  return useMemo(() => {
+    const rotation = angle.interpolate({ inputRange: [-45, 45], outputRange: ["-45deg", "45deg"] });
+    const inverseRotation = angle.interpolate({ inputRange: [-45, 45], outputRange: ["45deg", "-45deg"] });
+    const shift = Animated.subtract(fold, halfClip);
+    return {
+      outer: { transform: [{ rotate: rotation }, { translateX: shift }] },
+      inner: { transform: [{ translateX: Animated.multiply(shift, -1) }, { rotate: inverseRotation }] },
+      inverseRotation,
+    };
+  }, [angle, fold, halfClip]);
+}
 
 /**
- * Pure matte book paper face — NO LiquidGlassSurface / backdrop-filter inside the book.
- * Keeps editorial stationery aesthetics and eliminates GPU blur stalls during 60fps page curl.
+- Pure matte book paper face — NO LiquidGlassSurface / backdrop-filter inside the book.
+- Keeps editorial stationery aesthetics and eliminates GPU blur stalls during 60fps page curl.
  */
 function DiaryPaperFace({
   entry,
@@ -131,6 +156,8 @@ function DiaryPaperFace({
     onBodyScrollStateChange(overflows);
   }, [onBodyScrollStateChange]);
 
+  useLayoutEffect(reportOverflow, [reportOverflow]);
+
   return (
     <View style={ds.paperFace}>
       <LinearGradient
@@ -157,14 +184,14 @@ function DiaryPaperFace({
           bounces={false}
           alwaysBounceVertical={false}
           showsVerticalScrollIndicator={false}
-          onLayout={onBodyScrollStateChange ? (event => {
+          onLayout={event => {
             viewportHeightRef.current = event.nativeEvent.layout.height;
             reportOverflow();
-          }) : undefined}
-          onContentSizeChange={onBodyScrollStateChange ? ((_w, h) => {
+          }}
+          onContentSizeChange={(_w, h) => {
             contentHeightRef.current = h;
             reportOverflow();
-          }) : undefined}
+          }}
         >
           <Text selectable={Boolean(onBodyScrollStateChange && selectable)}
             style={[typography.diaryBody, ds.paperBody]}>{entry.body}</Text>
@@ -203,18 +230,22 @@ export function DiaryScreen({
   const { skin, ui, typography } = useSkin();
   const ds = useMemo(() => createStyles(ui, skin.isDark), [ui, skin.isDark]);
   const [bookOpen, setBookOpen] = useState(Boolean(entryId));
-  const [{ selectedId, curl }, setPage] = useState<{
+  const [{ selectedId, activeSlot, curl, resetSelectedPage }, setPage] = useState<{
     selectedId?: string;
-    curl?: { fromId: string; direction: "next" | "prev"; phase?: "curling" | "committing" };
-  }>({ selectedId: entryId });
+    activeSlot: PageSlot;
+    curl?: Curl;
+    resetSelectedPage?: boolean;
+  }>({ selectedId: entryId, activeSlot: 0 });
   const transition = useRef(new Animated.Value(1)).current;
   const readerOpacity = useRef(new Animated.Value(1)).current;
 
-  // Multi-angle GPU cylindrical page curl:
-  // Layer 2 (active page) stays PERMANENTLY mounted so iOS Safari never drops touch.target
-  // and text layout dimensions NEVER change by even 1px between idle and curling.
-  const curlAngle = useRef(new Animated.Value(0)).current;
-  const uFold = useRef(new Animated.Value(200)).current;
+  const [pageMotion] = useState(() => [createPageMotion(), createPageMotion()] as const);
+  const [slidePosition] = useState(() => new Animated.Value(0));
+  const [slideOffsets] = useState(() => [new Animated.Value(0), new Animated.Value(1)] as const);
+  const settledPosition = useRef(0);
+  const rearSlot = otherPageSlot(activeSlot);
+  const foldingSlot = curl?.direction === "prev" ? rearSlot : activeSlot;
+  const { angle: curlAngle, fold: uFold } = pageMotion[foldingSlot];
   const curlProgress = useRef(new Animated.Value(0)).current;
   const liveAngleRef = useRef(0);
   const liveProgressRef = useRef(0);
@@ -225,6 +256,14 @@ export function DiaryScreen({
   const touchRelYRef = useRef<number | null>(null);
   const viewportTopYRef = useRef<number | null>(null);
   const viewportRef = useRef<ComponentRef<typeof View>>(null);
+  const pendingLaunchFrameRef = useRef<number | null>(null);
+  const pendingTurnStart = useRef<{
+    direction: TurnDirection;
+    targetId?: string;
+    apply: () => void;
+    settle?: () => void;
+  } | null>(null);
+  const settlingAnimation = useRef<Animated.CompositeAnimation | null>(null);
 
   const [stageSize, setStageSize] = useState({ width: 0, height: 0 });
   const stageWidth = stageSize.width > 0 ? stageSize.width : 356;
@@ -277,57 +316,88 @@ export function DiaryScreen({
 
   const restFoldX = stageWidth / 2 + 2;
 
+  const cancelPendingFrames = useCallback(() => {
+    if (pendingLaunchFrameRef.current !== null) {
+      cancelAnimationFrame(pendingLaunchFrameRef.current);
+      pendingLaunchFrameRef.current = null;
+    }
+    pendingTurnStart.current = null;
+  }, []);
+
   const resetCurlState = useCallback((nextId?: string) => {
-    curlAngle.stopAnimation();
-    uFold.stopAnimation();
-    curlProgress.stopAnimation();
+    cancelPendingFrames();
+    const animation = settlingAnimation.current;
+    settlingAnimation.current = null;
+    animation?.stop();
     liveAngleRef.current = 0;
     liveProgressRef.current = 0;
     touchRelYRef.current = null;
     gestureAxisRef.current = "none";
     turnModeRef.current = "idle";
     isAnimatingTurnRef.current = false;
-    setPage(previous => ({ selectedId: nextId ?? previous.selectedId }));
-  }, [curlAngle, curlProgress, uFold]);
+    setPage(previous => ({
+      activeSlot: previous.activeSlot,
+      selectedId: nextId ?? previous.selectedId,
+      resetSelectedPage: true,
+    }));
+  }, [cancelPendingFrames]);
 
-  // Two-phase "next" handoff: keep Layer 2 offscreen while React commits new text,
-  // wait 2 rAFs for native UIManager commit, then silently snap Layer 2 back to restFoldX.
-  const isCommittingNext = curl?.phase === "committing" && curl.direction === "next";
-  useEffect(() => {
-    if (!isCommittingNext) return;
-    let raf1 = 0;
-    let raf2 = 0;
-    raf1 = requestAnimationFrame(() => {
-      raf2 = requestAnimationFrame(() => {
-        curlAngle.stopAnimation();
-        uFold.stopAnimation();
-        curlProgress.stopAnimation();
-        curlAngle.setValue(0);
-        uFold.setValue(restFoldX);
-        curlProgress.setValue(0);
-        liveAngleRef.current = 0;
-        liveProgressRef.current = 0;
-        touchRelYRef.current = null;
-        gestureAxisRef.current = "none";
-        turnModeRef.current = "idle";
-        isAnimatingTurnRef.current = false;
-        setPage(previous => ({ selectedId: previous.selectedId }));
-      });
+  useLayoutEffect(() => {
+    if (curl) return;
+    if (USE_IOS_PAGE_SLIDE) {
+      if (resetSelectedPage) slidePosition.setValue(settledPosition.current);
+    } else {
+      // Recycle the rear clip after the stacking order has changed.
+      pageMotion[rearSlot].angle.setValue(0);
+      pageMotion[rearSlot].fold.setValue(restFoldX);
+      curlProgress.setValue(0);
+      if (resetSelectedPage) {
+        pageMotion[activeSlot].angle.setValue(0);
+        pageMotion[activeSlot].fold.setValue(restFoldX);
+      }
+    }
+    if (turnModeRef.current !== "idle") {
+      turnModeRef.current = "idle";
+      isAnimatingTurnRef.current = false;
+    }
+  }, [activeSlot, curl, curlProgress, pageMotion, rearSlot, resetSelectedPage, restFoldX, slidePosition]);
+
+  useLayoutEffect(() => {
+    if (turnModeRef.current !== "idle") {
+      resetCurlState();
+      return;
+    }
+    for (const { angle, fold } of pageMotion) {
+      angle.setValue(0);
+      fold.setValue(restFoldX);
+    }
+  }, [stageHeight, restFoldX, pageMotion, resetCurlState]);
+
+  useLayoutEffect(() => {
+    const pending = pendingTurnStart.current;
+    if (!pending || curl?.direction !== pending.direction) return;
+    if (USE_IOS_PAGE_SLIDE) {
+      const side = curl.direction === "next" ? 1 : -1;
+      slideOffsets[rearSlot].setValue(side - settledPosition.current);
+    } else if (curl.direction === "next") {
+      // On reversal, the previous page has just moved behind the selected one.
+      pageMotion[rearSlot].angle.setValue(0);
+      pageMotion[rearSlot].fold.setValue(restFoldX);
+    }
+    pendingLaunchFrameRef.current = requestAnimationFrame(() => {
+      pendingLaunchFrameRef.current = null;
+      if (pendingTurnStart.current !== pending) return;
+      pendingTurnStart.current = null;
+      pending.apply();
+      pending.settle?.();
     });
     return () => {
-      cancelAnimationFrame(raf1);
-      cancelAnimationFrame(raf2);
+      if (pendingLaunchFrameRef.current !== null) {
+        cancelAnimationFrame(pendingLaunchFrameRef.current);
+        pendingLaunchFrameRef.current = null;
+      }
     };
-  }, [curlAngle, curlProgress, isCommittingNext, restFoldX, uFold]);
-
-  // Keep rest fold aligned whenever idle (including after "prev" completion or viewport resize)
-  useLayoutEffect(() => {
-    if (!curl && turnModeRef.current === "idle" && !isAnimatingTurnRef.current && stageSize.width > 0) {
-      uFold.setValue(stageSize.width / 2 + 2);
-      curlAngle.setValue(0);
-      curlProgress.setValue(0);
-    }
-  }, [curl, curlAngle, curlProgress, selectedId, stageSize.width, uFold]);
+  }, [curl, pageMotion, rearSlot, restFoldX, slideOffsets]);
 
   const measureViewportTop = useCallback(() => {
     viewportRef.current?.measureInWindow?.((_x, y) => {
@@ -514,12 +584,12 @@ ${entry.body}`;
   const prevEntry = pageIndex > 0 ? items[pageIndex - 1] : undefined;
   const pendingTurn = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (!pendingTurn.current || loadingOlder) return;
+    if (!pendingTurn.current || loadingOlder || curl) return;
     const from = items.findIndex(item => item.id === pendingTurn.current);
     pendingTurn.current = undefined;
     const target = from >= 0 ? items[from + 1] : undefined;
-    if (target) setPage({ selectedId: target.id });
-  }, [items, loadingOlder]);
+    if (target) resetCurlState(target.id);
+  }, [curl, items, loadingOlder, resetCurlState]);
   useEffect(() => {
     if (!bookOpen || !seeking || loading || loadingOlder || readError || !cursor
       || lookupCursors.current.has(cursor) || lookupCursors.current.size >= 10) return;
@@ -622,33 +692,116 @@ ${entry.body}`;
     return true;
   }, [entry, menuOpen, windowWidth]);
 
-  const cancelCurlToRest = useCallback((mode: "next" | "prev") => {
-    if (reducedMotion) {
-      resetCurlState();
-      return;
+  const updateCurl = useCallback((direction: TurnDirection, angle: number, fold: number, progress: number) => {
+    const entering = turnModeRef.current !== direction;
+    const motion = pageMotion[direction === "next" ? activeSlot : rearSlot];
+    const targetId = direction === "next" ? nextEntry?.id : prevEntry?.id;
+    const apply = () => {
+      if (USE_IOS_PAGE_SLIDE) {
+        const displacement = direction === "next" ? -progress : 1 - progress;
+        slidePosition.setValue(settledPosition.current + displacement);
+        return;
+      }
+      motion.angle.setValue(angle);
+      motion.fold.setValue(fold);
+      curlProgress.setValue(progress);
+    };
+    liveAngleRef.current = angle;
+    liveProgressRef.current = progress;
+    if (entering) {
+      cancelPendingFrames();
+      if (USE_IOS_PAGE_SLIDE) {
+        slidePosition.setValue(settledPosition.current);
+      } else {
+        // Start the curl from its resting edge when a drag changes direction.
+        pageMotion[activeSlot].angle.setValue(0);
+        pageMotion[activeSlot].fold.setValue(restFoldX);
+        if (direction === "prev") {
+          motion.angle.setValue(angle);
+          motion.fold.setValue(-uMaxForAngle(stageWidth, stageHeight, angle));
+        }
+        curlProgress.setValue(direction === "next" ? 0 : 1);
+      }
+      turnModeRef.current = direction;
+      pendingTurnStart.current = { direction, targetId, apply };
+      setPage(previous => ({ ...previous, selectedId: entry?.id, curl: { direction, targetId } }));
+    } else if (pendingTurnStart.current) {
+      pendingTurnStart.current.apply = apply;
+    } else {
+      apply();
     }
+  }, [
+    activeSlot, cancelPendingFrames, curlProgress, entry?.id, nextEntry?.id, pageMotion,
+    prevEntry?.id, rearSlot, restFoldX, slidePosition, stageHeight, stageWidth,
+  ]);
+
+  const settleCurl = useCallback((direction: TurnDirection, targetId?: string, releaseVx = 0) => {
     isAnimatingTurnRef.current = true;
-    const angle = liveAngleRef.current;
-    const uMax = uMaxForAngle(stageWidth, stageHeight, angle);
-    const restP = mode === "next" ? 0 : 1;
-    const restU = mode === "next" ? uMax + 4 : -uMax - 4;
-    Animated.parallel([
-      Animated.spring(uFold, { ...PAGE_SETTLE_SPRING, toValue: restU }),
-      Animated.spring(curlProgress, { ...PAGE_SETTLE_SPRING, toValue: restP }),
-    ]).start(() => {
-      resetCurlState();
-    });
-  }, [curlProgress, reducedMotion, resetCurlState, stageHeight, stageWidth, uFold]);
+    const { angle, fold } = pageMotion[direction === "next" ? activeSlot : rearSlot];
+    const startAngle = liveAngleRef.current;
+    const endAngle = targetId ? startAngle * (direction === "next" ? 0.42 : 0.35) : startAngle;
+    const safeUMax = Math.max(
+      uMaxForAngle(stageWidth, stageHeight, startAngle),
+      uMaxForAngle(stageWidth, stageHeight, endAngle),
+    );
+    const endsCovered = targetId ? direction === "next" : direction === "prev";
+    const destP = endsCovered ? 1 : 0;
+    const destU = (destP === 1 ? -1 : 1) * (safeUMax + (targetId ? 12 : 4));
+    const velocity = Math.min(2, Math.abs(releaseVx)) * (direction === "next" ? 1 : -1);
+    const slideDestination = settledPosition.current + (targetId ? (direction === "next" ? -1 : 1) : 0);
+
+    const runSpring = () => {
+      const animation = USE_IOS_PAGE_SLIDE
+        ? Animated.spring(slidePosition, {
+            ...PAGE_SETTLE_SPRING,
+            toValue: slideDestination,
+            velocity: -velocity,
+          })
+        : Animated.parallel([
+            Animated.spring(fold, { ...PAGE_SETTLE_SPRING, toValue: destU }),
+            ...(targetId ? [Animated.spring(angle, { ...PAGE_SETTLE_SPRING, toValue: endAngle })] : []),
+            Animated.spring(curlProgress, { ...PAGE_SETTLE_SPRING, toValue: destP, velocity }),
+          ]);
+      settlingAnimation.current = animation;
+      animation.start(({ finished }) => {
+        if (settlingAnimation.current !== animation) return;
+        settlingAnimation.current = null;
+        if (!finished || !targetId) {
+          resetCurlState();
+          return;
+        }
+        liveAngleRef.current = 0;
+        liveProgressRef.current = 0;
+        touchRelYRef.current = null;
+        gestureAxisRef.current = "none";
+        if (USE_IOS_PAGE_SLIDE) settledPosition.current = slideDestination;
+        setPage({ selectedId: targetId, activeSlot: rearSlot });
+      });
+    };
+
+    if (pendingTurnStart.current) {
+      pendingTurnStart.current.settle = runSpring;
+    } else {
+      runSpring();
+    }
+  }, [activeSlot, curlProgress, pageMotion, rearSlot, resetCurlState, slidePosition, stageHeight, stageWidth]);
 
   const completePageCurl = useCallback((
-    direction: "next" | "prev",
+    direction: TurnDirection,
     releaseVx = 0,
     presetAngleDeg?: number,
   ) => {
-    const target = direction === "next" ? nextEntry : prevEntry;
+    if (isAnimatingTurnRef.current) return;
+    const pending = pendingTurnStart.current;
+    const targetId = pending?.direction === direction
+      ? pending.targetId
+      : curl?.direction === direction ? curl.targetId : undefined;
+    const target = targetId
+      ? items.find(item => item.id === targetId)
+      : direction === "next" ? nextEntry : prevEntry;
     if (!entry || !target) {
       if (direction === "next") requestOlderPage();
-      cancelCurlToRest(direction);
+      if (turnModeRef.current !== "idle") settleCurl(direction);
       return;
     }
     if (reducedMotion) {
@@ -663,71 +816,16 @@ ${entry.body}`;
         });
       return;
     }
-    isAnimatingTurnRef.current = true;
-    const startAngle = presetAngleDeg !== undefined ? presetAngleDeg : liveAngleRef.current;
-    const needsEnter = turnModeRef.current !== direction;
-    if (needsEnter) {
-      turnModeRef.current = direction;
-      const startP = direction === "next" ? 0 : 1;
-      const startUMax = uMaxForAngle(stageWidth, stageHeight, startAngle);
-      const startU = direction === "next" ? startUMax : -startUMax;
-      liveAngleRef.current = startAngle;
-      liveProgressRef.current = startP;
-      curlAngle.setValue(startAngle);
-      uFold.setValue(startU);
-      curlProgress.setValue(startP);
-      setPage(previous => ({ ...previous, curl: { fromId: entry.id, direction, phase: "curling" } }));
+    if (turnModeRef.current !== direction) {
+      const angle = presetAngleDeg ?? 0;
+      const uMax = uMaxForAngle(stageWidth, stageHeight, angle);
+      updateCurl(direction, angle, direction === "next" ? uMax : -uMax, direction === "next" ? 0 : 1);
     }
 
-    const startSpring = () => {
-      // Gently straighten as the page sweeps past the bound spine
-      const endAngle = direction === "next" ? startAngle * 0.42 : startAngle * 0.35;
-      const safeUMax = Math.max(
-        uMaxForAngle(stageWidth, stageHeight, startAngle),
-        uMaxForAngle(stageWidth, stageHeight, endAngle),
-      );
-      const destP = direction === "next" ? 1 : 0;
-      const destU = direction === "next" ? -safeUMax - 12 : safeUMax + 12;
-      const velocity = Math.min(2, Math.abs(releaseVx)) * (direction === "next" ? 1 : -1);
-      Animated.parallel([
-        Animated.spring(uFold, { ...PAGE_SETTLE_SPRING, toValue: destU }),
-        Animated.spring(curlAngle, { ...PAGE_SETTLE_SPRING, toValue: endAngle }),
-        Animated.spring(curlProgress, { ...PAGE_SETTLE_SPRING, toValue: destP, velocity }),
-      ]).start(({ finished }) => {
-        if (!finished) {
-          resetCurlState();
-          return;
-        }
-        if (direction === "next") {
-          setPage({
-            selectedId: target.id,
-            curl: { fromId: target.id, direction: "next", phase: "committing" },
-          });
-        } else {
-          resetCurlState(target.id);
-        }
-      });
-    };
-
-    if (needsEnter) {
-      requestAnimationFrame(startSpring);
-    } else {
-      startSpring();
-    }
+    settleCurl(direction, target.id, releaseVx);
   }, [
-    cancelCurlToRest,
-    curlAngle,
-    curlProgress,
-    entry,
-    nextEntry,
-    prevEntry,
-    readerOpacity,
-    reducedMotion,
-    requestOlderPage,
-    resetCurlState,
-    stageHeight,
-    stageWidth,
-    uFold,
+    curl, entry, items, nextEntry, prevEntry, readerOpacity, reducedMotion, requestOlderPage,
+    resetCurlState, settleCurl, stageHeight, stageWidth, updateCurl,
   ]);
 
   const pageGesture = useMemo(() => PanResponder.create({
@@ -782,15 +880,7 @@ ${entry.body}`;
         const p = nextEntry ? clamp(rawP, 0, 1) : Math.min(0.07, rawP * 0.18);
         const nextU = uMax * (1 - 2 * p);
 
-        liveAngleRef.current = angle;
-        liveProgressRef.current = p;
-        curlAngle.setValue(angle);
-        uFold.setValue(nextU);
-        curlProgress.setValue(p);
-        if (entering) {
-          turnModeRef.current = "next";
-          setPage(previous => ({ ...previous, curl: { fromId: entry.id, direction: "next" } }));
-        }
+        updateCurl("next", angle, nextU, p);
       } else if (dx > GRAB_SLOP_PX && prevEntry) {
         const entering = turnModeRef.current !== "prev";
         const targetAngle = computeCurlAngleDeg("prev", relY, stageHeight, dy);
@@ -802,15 +892,7 @@ ${entry.body}`;
         const p = clamp(1 - effectiveDx / travelSpan, 0, 1);
         const nextU = uMax * (1 - 2 * p);
 
-        liveAngleRef.current = angle;
-        liveProgressRef.current = p;
-        curlAngle.setValue(angle);
-        uFold.setValue(nextU);
-        curlProgress.setValue(p);
-        if (entering) {
-          turnModeRef.current = "prev";
-          setPage(previous => ({ ...previous, curl: { fromId: entry.id, direction: "prev" } }));
-        }
+        updateCurl("prev", angle, nextU, p);
       }
     },
     onPanResponderRelease: (event, gesture) => {
@@ -835,7 +917,7 @@ ${entry.body}`;
       }
       const mode = turnModeRef.current;
       if (axis !== "horizontal") {
-        if (mode !== "idle") cancelCurlToRest(mode);
+        if (mode !== "idle") settleCurl(mode);
         return;
       }
       if (mode === "next") {
@@ -847,7 +929,7 @@ ${entry.body}`;
         if (shouldComplete && (nextEntry || cursor)) {
           completePageCurl("next", gesture.vx);
         } else {
-          cancelCurlToRest("next");
+          settleCurl("next");
         }
       } else if (mode === "prev") {
         const progressed = 1 - liveProgressRef.current;
@@ -858,7 +940,7 @@ ${entry.body}`;
         if (shouldComplete && prevEntry) {
           completePageCurl("prev", gesture.vx);
         } else {
-          cancelCurlToRest("prev");
+          settleCurl("prev");
         }
       }
     },
@@ -866,34 +948,39 @@ ${entry.body}`;
       nativeTouchStart.current = undefined;
       gestureAxisRef.current = "none";
       const mode = turnModeRef.current;
-      if (mode !== "idle" && !isAnimatingTurnRef.current) cancelCurlToRest(mode);
+      if (mode !== "idle" && !isAnimatingTurnRef.current) settleCurl(mode);
     },
   }), [
-    cancelCurlToRest,
     claimHorizontalGesture,
     closeBook,
     completePageCurl,
-    curlAngle,
-    curlProgress,
     cursor,
     entry,
     nextEntry,
     prevEntry,
     reducedMotion,
+    settleCurl,
     stageHeight,
     stageWidth,
-    uFold,
+    updateCurl,
   ]);
 
   useEffect(() => () => {
+    cancelPendingFrames();
+    const animation = settlingAnimation.current;
+    settlingAnimation.current = null;
+    animation?.stop();
     transition.stopAnimation();
-    curlAngle.stopAnimation();
-    uFold.stopAnimation();
+    for (const { angle, fold } of pageMotion) {
+      angle.stopAnimation();
+      fold.stopAnimation();
+    }
     curlProgress.stopAnimation();
-  }, [curlAngle, curlProgress, transition, uFold]);
+  }, [cancelPendingFrames, curlProgress, pageMotion, transition]);
 
   const onViewportLayout = useCallback((event: LayoutChangeEvent) => {
-    const width = Math.round(event.nativeEvent.layout.width);
+    const measuredWidth = event.nativeEvent.layout.width;
+    const width = USE_IOS_PAGE_SLIDE ? measuredWidth : Math.round(measuredWidth);
     const height = Math.round(event.nativeEvent.layout.height);
     if (width > 120 && height > 200) {
       setStageSize(prev => (prev.width === width && prev.height === height ? prev : { width, height }));
@@ -901,28 +988,20 @@ ${entry.body}`;
     measureViewportTop();
   }, [measureViewportTop]);
 
-  // Pure GPU linear interpolations (100% useNativeDriver: true, 0px error across any angle)
+  const halfClip = clipSize / 2;
+  // One position keeps the two native pages adjacent. The incoming page
+  // reaches zero before selection changes, with the same transform attached.
+  const slideStyles = useMemo(() => slideOffsets.map(offset => ({
+    transform: [{ translateX: Animated.multiply(Animated.add(slidePosition, offset), stageWidth) }],
+  })), [slideOffsets, slidePosition, stageWidth]);
+  const firstClip = usePageClip(pageMotion[0], halfClip);
+  const secondClip = usePageClip(pageMotion[1], halfClip);
+  const foldingClip = foldingSlot === 0 ? firstClip : secondClip;
+  const { outer: outerClipTransformStyle, inverseRotation: rotNeg } = foldingClip;
   const rotPos = useMemo(() => curlAngle.interpolate({
     inputRange: [-45, 45],
     outputRange: ["-45deg", "45deg"],
   }), [curlAngle]);
-
-  const rotNeg = useMemo(() => curlAngle.interpolate({
-    inputRange: [-45, 45],
-    outputRange: ["45deg", "-45deg"],
-  }), [curlAngle]);
-
-  const halfClip = clipSize / 2;
-
-  const clipShift = useMemo(() => uFold.interpolate({
-    inputRange: [-INTERP_RANGE, INTERP_RANGE],
-    outputRange: [-INTERP_RANGE - halfClip, INTERP_RANGE - halfClip],
-  }), [halfClip, uFold]);
-
-  const negClipShift = useMemo(() => uFold.interpolate({
-    inputRange: [-INTERP_RANGE, INTERP_RANGE],
-    outputRange: [INTERP_RANGE + halfClip, -INTERP_RANGE + halfClip],
-  }), [halfClip, uFold]);
 
   const backShift = useMemo(() => uFold.interpolate({
     inputRange: [-INTERP_RANGE, INTERP_RANGE],
@@ -954,14 +1033,6 @@ ${entry.body}`;
     inputRange: [-INTERP_RANGE, INTERP_RANGE],
     outputRange: [-INTERP_RANGE + FOLD_SHADOW_WIDTH / 2, INTERP_RANGE + FOLD_SHADOW_WIDTH / 2],
   }), [uFold]);
-
-  const outerClipTransformStyle = useMemo(() => ({
-    transform: [{ rotate: rotPos }, { translateX: clipShift }],
-  }), [clipShift, rotPos]);
-
-  const frontInnerTransformStyle = useMemo(() => ({
-    transform: [{ translateX: negClipShift }, { rotate: rotNeg }],
-  }), [negClipShift, rotNeg]);
 
   const backSheetTransformStyle = useMemo(() => ({
     transform: [{ translateX: backShift }, { scaleX: -1 }, { rotate: rotNeg }],
@@ -1007,22 +1078,13 @@ ${entry.body}`;
       ? { count: items.length, hasMore: Boolean(cursor), latestAt: items[0]?.writtenAt, loading: false }
       : undefined;
 
-  // Commit the new paper and hide the old fold layers in the same render.
-  const turnMode = !isCommittingNext && curl && curl.fromId === entry?.id ? curl.direction : "idle";
-  const isCurling = turnMode !== "idle";
-  const showUnderlay = isCurling || isCommittingNext;
-  const topEntry = turnMode === "prev" && prevEntry ? prevEntry : entry;
-  const topPageNumber = turnMode === "prev" && prevEntry ? pageIndex : pageIndex + 1;
-  const bottomEntry = isCommittingNext
-    ? entry
-    : turnMode === "prev" && prevEntry
-      ? entry
-      : nextEntry;
-  const bottomPageNumber = isCommittingNext
-    ? pageIndex + 1
-    : turnMode === "prev" && prevEntry
-      ? pageIndex + 1
-      : pageIndex + 2;
+  const isCurling = Boolean(curl);
+  const rearPageIndex = curl?.targetId
+    ? items.findIndex(item => item.id === curl.targetId)
+    : pageIndex + 1;
+  const rearEntry = items[rearPageIndex];
+  const topEntry = curl?.direction === "prev" ? rearEntry ?? entry : entry;
+  const topPageNumber = (curl?.direction === "prev" && rearEntry ? rearPageIndex : pageIndex) + 1;
 
   const clipBoxGeometry = useMemo(() => ({
     left: (stageWidth - clipSize) / 2,
@@ -1153,24 +1215,8 @@ ${entry.body}`;
                   onLayout={onViewportLayout}
                   style={ds.paperViewport}
                 >
-                  {/* Layer 1: Stationary 1:1 underlying page revealed smoothly as top page curls away */}
-                  <View
-                    pointerEvents="none"
-                    accessibilityElementsHidden
-                    importantForAccessibility="no-hide-descendants"
-                    style={[ds.underlaySheetLayer, (!showUnderlay || !bottomEntry) && staticStyles.hiddenLayer]}
-                  >
-                    <DiaryPaperFace
-                      entry={bottomEntry ?? topEntry}
-                      pageNumber={bottomPageNumber}
-                      totalPages={items.length}
-                      selectable={false}
-                      ds={ds}
-                    />
-                  </View>
-
                   {/* Shadow cast across the diagonal fold crease onto the stationary underlying page */}
-                  <Animated.View
+                  {!USE_IOS_PAGE_SLIDE && <Animated.View
                     pointerEvents="none"
                     style={[ds.rightFoldShadow, rightShadowGeometry,
                       isCurling && hasMeasuredStage ? rightFoldShadowStyle : staticStyles.hiddenLayer]}
@@ -1182,45 +1228,54 @@ ${entry.body}`;
                       end={{ x: 1, y: 0.5 }}
                       style={staticStyles.fillLayer}
                     />
-                  </Animated.View>
+                  </Animated.View>}
 
-                  {/* Layer 2: PERMANENTLY mounted active front page — NEVER unmounted on curl start/end */}
-                  <Animated.View
-                    style={[
-                      ds.rotatedClipOuter,
-                      hasMeasuredStage ? clipBoxGeometry : staticStyles.fillLayer,
-                      ds.frontClipLayer,
-                      hasMeasuredStage ? outerClipTransformStyle : null,
-                    ]}
-                  >
-                    <Animated.View
-                      style={[
-                        staticStyles.fillLayer,
-                        hasMeasuredStage ? frontInnerTransformStyle : null,
-                      ]}
-                    >
-                      <View
-                        style={[
-                          ds.centeredPageBox,
-                          hasMeasuredStage ? centeredPageInClipGeometry : staticStyles.fillLayer,
+                  {([0, 1] as const).map(slot => {
+                    const isSelected = slot === activeSlot;
+                    const isTop = slot === foldingSlot;
+                    const isReadable = isSelected && !isCurling;
+                    const slotEntry = isSelected ? entry : rearEntry ?? entry;
+                    const clip = slot === 0 ? firstClip : secondClip;
+                    return (
+                      <Animated.View
+                        key={slot}
+                        pointerEvents={isSelected ? "auto" : "none"}
+                        accessibilityElementsHidden={!isReadable}
+                        importantForAccessibility={isReadable ? "auto" : "no-hide-descendants"}
+                        style={USE_IOS_PAGE_SLIDE ? [staticStyles.fillLayer, slideStyles[slot]] : [
+                          ds.rotatedClipOuter,
+                          hasMeasuredStage ? clipBoxGeometry : staticStyles.fillLayer,
+                          isTop ? ds.frontClipLayer : ds.rearClipLayer,
+                          hasMeasuredStage ? clip.outer : null,
                         ]}
                       >
-                        <DiaryPaperFace
-                          entry={topEntry}
-                          pageNumber={topPageNumber}
-                          totalPages={items.length}
-                          loadingOlder={!isCurling ? loadingOlder : false}
-                          selectable={false}
-                          bodyScrollEnabled={!isCurling && bodyCanScroll}
-                          onBodyScrollStateChange={handleBodyScrollStateChange}
-                          ds={ds}
-                        />
-                      </View>
-                    </Animated.View>
-                  </Animated.View>
+                        <Animated.View style={[staticStyles.fillLayer,
+                          !USE_IOS_PAGE_SLIDE && hasMeasuredStage ? clip.inner : null,
+                        ]}>
+                          <View style={[
+                            ds.centeredPageBox,
+                            !USE_IOS_PAGE_SLIDE && hasMeasuredStage
+                              ? centeredPageInClipGeometry
+                              : staticStyles.fillLayer,
+                          ]}>
+                            <DiaryPaperFace
+                              key={slotEntry.id}
+                              entry={slotEntry}
+                              pageNumber={isSelected || !rearEntry ? pageIndex + 1 : rearPageIndex + 1}
+                              totalPages={items.length}
+                              loadingOlder={isReadable && loadingOlder}
+                              bodyScrollEnabled={isReadable && bodyCanScroll}
+                              onBodyScrollStateChange={isReadable ? handleBodyScrollStateChange : undefined}
+                              ds={ds}
+                            />
+                          </View>
+                        </Animated.View>
+                      </Animated.View>
+                    );
+                  })}
 
-                  {/* Layer 3: Angled matte curled paper underside + shaped drop shadow + soft paper lighting */}
-                  <Animated.View
+                  {/* Reverse side of the cylindrical curl. */}
+                  {!USE_IOS_PAGE_SLIDE && <Animated.View
                     pointerEvents="none"
                     accessibilityElementsHidden
                     importantForAccessibility="no-hide-descendants"
@@ -1259,9 +1314,7 @@ ${entry.body}`;
                         />
                       </Animated.View>
                     </Animated.View>
-                  </Animated.View>
-
-                  {/* Crisp outer hairline border rendered as overlay so viewport content-box never shrinks by 2px */}
+                  </Animated.View>}
 
                   {/* Unobtrusive tap hot-zones on bottom-right & top-right corners for angled one-tap curls */}
                   {!isCurling && nextEntry && (
@@ -1529,12 +1582,7 @@ const createStyles = (ui: UiPalette, dark: boolean) => {
         borderTopRightRadius: RADIUS.cardOuter,
         borderBottomRightRadius: RADIUS.cardOuter,
       },
-      underlaySheetLayer: {
-        position: "absolute",
-        top: 0,
-        right: 0,
-        bottom: 0,
-        left: 0,
+      rearClipLayer: {
         zIndex: 1,
       },
       rightFoldShadow: {
