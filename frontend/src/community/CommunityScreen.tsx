@@ -39,7 +39,7 @@ import { communityRequestKey, type CommunityClient } from "./client.ts";
 import type { CommunityTarget } from "../state/navigation";
 import { CommentThread } from "./CommentThread";
 import { CommunityRequestScope } from "./request-scope.ts";
-import { ActorLine, CommunityButton as Button, ContentCard, communityIdentityLabel, useCommunityStyles } from "./components.tsx";
+import { ActorLine, CommunityButton as Button, ContentCard, communityIdentityLabel, ReactionIcon, useCommunityStyles } from "./components.tsx";
 import { MentionChips, MentionPicker, type Mention } from "./MentionPicker";
 import { insertMention, typedMentionOffset } from "./mention-text";
 import { UnifiedProfileView } from "../components/UnifiedProfileView";
@@ -55,7 +55,9 @@ import { opticalCapsulePadding } from "../components/OpticalCapsule";
 import { GlassPopover, type GlassPopoverItem } from "../components/GlassPopover";
 import { PressableScale } from "../components/PressableScale";
 import { useSkin } from "../theme/SkinProvider";
-import { CHROME, RADIUS, SPACING } from "../theme/layoutTokens";
+import { CHROME, RADIUS, SOFT_SURFACE_SHADOW, SPACING } from "../theme/layoutTokens";
+import { MOTION_SPRING, REDUCED_MOTION_FADE_MS, useReducedMotion } from "../theme/motionTokens";
+import { hapticImpactLight, hapticSelection } from "../utils/haptics";
 import type { CompanionProfile, OwnerCompanionSummary } from "../contracts";
 
 import { PublicBadgeWall } from "./BadgeWall";
@@ -173,6 +175,7 @@ export function CommunityScreen({
   const [commentDraft, setCommentDraft] = useState("");
   const [replyTarget, setReplyTarget] = useState<CommunityComment>();
   const [sentReply, setSentReply] = useState<{ rootId: string; id: string }>();
+  const [latestSentCommentId, setLatestSentCommentId] = useState<string>();
   const composerInput = useRef<ComponentRef<typeof TextInput>>(null);
   const composerY = useRef(0);
   const [commentMentions, setCommentMentions] = useState<Mention[]>([]);
@@ -501,13 +504,13 @@ export function CommunityScreen({
     commentKey.current = communityRequestKey();
     if (comment) {
       setError("");
-      scroll.current?.scrollToOffset({ offset: Math.max(0, composerY.current - CHROME.screenInset), animated: true });
       composerInput.current?.focus();
     }
   }
 
   function renderComment(comment: CommunityComment, highlighted: boolean) {
     return <ContentCard item={comment} flat
+      animateEntrance={comment.id === latestSentCommentId}
       onActor={() => openActor(comment.author.id)}
       onMention={openActor} highlighted={highlighted}
       onDelete={() => remove("comments", comment.id)}
@@ -813,7 +816,13 @@ export function CommunityScreen({
         onEndReachedThreshold={0.4}
         keyboardShouldPersistTaps="handled"
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}
-        contentContainerStyle={[s.content, s.feedContent, isFeed && localStyles.feedContent, page.type === "profile" && localStyles.profileWidth]}
+        contentContainerStyle={[
+          s.content,
+          s.feedContent,
+          isFeed && localStyles.feedContent,
+          page.type === "profile" && localStyles.profileWidth,
+          page.type === "detail" && canCompose && { paddingBottom: 112 },
+        ]}
         onScroll={(e) => {
           if (page.type === "feed" && visible) {
             const offset = e.nativeEvent.contentOffset.y;
@@ -964,74 +973,6 @@ export function CommunityScreen({
             <Text accessibilityRole="header" style={localStyles.detailCommentsHeading}>
               评论（{data.value.post.commentsCount}）
             </Text>
-            {canCompose && (
-              <View
-                style={[
-                  localStyles.commentComposer,
-                  {
-                    borderRadius: RADIUS.roomFrame,
-                    borderWidth: composerFocused ? 1 : 0.5,
-                    borderColor: composerFocused
-                      ? (skin.isDark ? "rgba(255,255,255,0.42)" : "rgba(255,255,255,0.96)")
-                      : (skin.isDark ? "rgba(255,255,255,0.16)" : "rgba(255,255,255,0.72)"),
-                    overflow: "hidden",
-                    padding: SPACING.gridGap,
-                  },
-                ]}
-                onLayout={event => { composerY.current = event.nativeEvent.layout.y; }}
-              >
-                <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.roomFrame} style={StyleSheet.absoluteFill} />
-                <View style={s.row}>
-                  <Text style={s.meta}>{replyTarget ? `回复 @${replyTarget.author.displayName}`
-                    : viewer.kind === "OWNER" ? "发表评论" : "以家机身份发表评论"}</Text>
-                  {replyTarget && <Button label="取消回复" disabled={busy} onPress={() => selectReply()} />}
-                </View>
-                <WellTextInput
-                  ref={composerInput}
-                  accessibilityLabel={replyTarget ? "回复内容" : "评论内容"}
-                  multiline
-                  editable={!busy}
-                  placeholder="写下你的回应…"
-                  placeholderTextColor={ui.placeholder}
-                  value={commentDraft}
-                  onFocus={() => setComposerFocused(true)}
-                  onBlur={() => setComposerFocused(false)}
-                  style={[s.input, localStyles.commentInput]}
-                  onChangeText={(text) => {
-                    const trigger = typedMentionOffset(commentDraft, text);
-                    setCommentDraft(text);
-                    commentKey.current = communityRequestKey();
-                    if (trigger !== undefined && own) setMentionPicker({ trigger });
-                  }}
-                />
-                <MentionChips mentions={commentMentions} disabled={busy}
-                  onRemove={id => editCommentMentions(commentMentions.filter(mention => mention.id !== id))} />
-                <Text style={draftLength > draftLimit ? s.error : s.meta}>{draftLength} / {draftLimit}</Text>
-                <View style={[s.row, { justifyContent: "space-between" }]}>
-                  <Button label="@ 提及" disabled={busy || loading}
-                    onPress={() => setMentionPicker({})} />
-                  <Button
-                    primary
-                    disabled={busy || loading || !canSubmit}
-                    label={busy ? "正在提交…" : replyTarget ? "发送回复" : "发表评论"}
-                    onPress={() =>
-                      void mutate(
-                        () => client.comment(viewer, data.value.post.id, commentDraft, commentKey.current, {
-                          mentions: commentMentions.map(mention => mention.id),
-                          ...(replyTarget ? { replyToCommentId: replyTarget.id } : {}),
-                        }),
-                        { write: "评论", refreshCommunity: true, success: saved => {
-                          if (saved.parentCommentId) setSentReply({ rootId: saved.parentCommentId, id: saved.id });
-                          setReplyTarget(undefined);
-                          setCommentDraft("");
-                          editCommentMentions([]);
-                        } },
-                      )
-                    }
-                  />
-                </View>
-              </View>
-            )}
             {targetCommentId && !targetCommentFound && !loading && !error && (!nextCursor || lookupLimitReached) && (
               <Text accessibilityLiveRegion="polite" style={s.meta}>
                 {nextCursor ? "暂未定位到这条评论，可以继续加载。" : "这条评论可能已删除或暂不可见。"}
@@ -1077,6 +1018,60 @@ export function CommunityScreen({
 
         </View>}
       />
+
+      {client && data?.type === "detail" && canCompose && (
+        <PostDetailFloatingComposer
+          post={data.value.post}
+          composerInput={composerInput}
+          commentDraft={commentDraft}
+          commentMentions={commentMentions}
+          replyTarget={replyTarget}
+          composerFocused={composerFocused}
+          busy={busy}
+          loading={loading}
+          canSubmit={canSubmit}
+          draftLength={draftLength}
+          draftLimit={draftLimit}
+          canMention={Boolean(own)}
+          canLike={Boolean(client.like)}
+          canBookmark={Boolean(client.bookmark)}
+          onFocus={() => setComposerFocused(true)}
+          onBlur={() => setComposerFocused(false)}
+          onChangeText={(text) => {
+            const trigger = typedMentionOffset(commentDraft, text);
+            setCommentDraft(text);
+            commentKey.current = communityRequestKey();
+            if (trigger !== undefined && own) setMentionPicker({ trigger });
+          }}
+          onCancelReply={() => selectReply()}
+          onRemoveMention={(id) => editCommentMentions(commentMentions.filter(mention => mention.id !== id))}
+          onOpenMention={() => setMentionPicker({})}
+          onLike={() => toggleLike(data.value.post)}
+          onBookmark={() => toggleBookmark(data.value.post)}
+          onSubmit={() => {
+            hapticImpactLight();
+            void mutate(
+              () => client.comment(viewer, data.value.post.id, commentDraft, commentKey.current, {
+                mentions: commentMentions.map(mention => mention.id),
+                ...(replyTarget ? { replyToCommentId: replyTarget.id } : {}),
+              }),
+              {
+                write: "评论",
+                refreshCommunity: true,
+                success: saved => {
+                  setLatestSentCommentId(saved.id);
+                  if (saved.parentCommentId) setSentReply({ rootId: saved.parentCommentId, id: saved.id });
+                  setReplyTarget(undefined);
+                  setCommentDraft("");
+                  editCommentMentions([]);
+                  composerInput.current?.blur();
+                  Keyboard.dismiss();
+                },
+              },
+            );
+          }}
+        />
+      )}
 
       <BottomSheet glass
         visible={Boolean(sharePostTarget)}
@@ -1383,5 +1378,352 @@ const createLocalStyles = (ui: UiPalette) => StyleSheet.create({
     color: ui.muted,
     textAlign: "center",
     lineHeight: 20,
+  },
+});
+
+function PostDetailFloatingComposer({
+  post,
+  composerInput,
+  commentDraft,
+  commentMentions,
+  replyTarget,
+  composerFocused,
+  busy,
+  loading,
+  canSubmit,
+  draftLength,
+  draftLimit,
+  canMention,
+  canLike,
+  canBookmark,
+  onFocus,
+  onBlur,
+  onChangeText,
+  onCancelReply,
+  onRemoveMention,
+  onOpenMention,
+  onLike,
+  onBookmark,
+  onSubmit,
+}: {
+  post: CommunityPost;
+  composerInput: RefObject<ComponentRef<typeof TextInput> | null>;
+  commentDraft: string;
+  commentMentions: Mention[];
+  replyTarget?: CommunityComment;
+  composerFocused: boolean;
+  busy: boolean;
+  loading: boolean;
+  canSubmit: boolean;
+  draftLength: number;
+  draftLimit: number;
+  canMention: boolean;
+  canLike: boolean;
+  canBookmark: boolean;
+  onFocus: () => void;
+  onBlur: () => void;
+  onChangeText: (text: string) => void;
+  onCancelReply: () => void;
+  onRemoveMention: (id: string) => void;
+  onOpenMention: () => void;
+  onLike: () => void;
+  onBookmark: () => void;
+  onSubmit: () => void;
+}) {
+  const { skin, ui } = useSkin();
+  const reducedMotion = useReducedMotion();
+  const active = composerFocused || commentDraft.length > 0 || commentMentions.length > 0 || Boolean(replyTarget);
+  const hasText = commentDraft.trim().length > 0;
+  const focusAnim = useRef(new Animated.Value(active ? 1 : 0)).current;
+  const sendScale = useRef(new Animated.Value(hasText ? 1 : 0.85)).current;
+  const sendOpacity = useRef(new Animated.Value(hasText ? 1 : 0)).current;
+
+  useEffect(() => {
+    const native = Platform.OS !== "web";
+    if (reducedMotion) {
+      focusAnim.setValue(active ? 1 : 0);
+      return;
+    }
+    Animated.spring(focusAnim, {
+      toValue: active ? 1 : 0,
+      ...MOTION_SPRING.snappy,
+      useNativeDriver: false,
+    }).start();
+  }, [active, focusAnim, reducedMotion]);
+
+  useEffect(() => {
+    const native = Platform.OS !== "web";
+    if (reducedMotion) {
+      sendScale.setValue(1);
+      sendOpacity.setValue(hasText ? 1 : 0);
+      return;
+    }
+    Animated.parallel([
+      Animated.spring(sendScale, {
+        toValue: hasText ? 1 : 0.85,
+        ...MOTION_SPRING.snappy,
+        useNativeDriver: native,
+      }),
+      Animated.timing(sendOpacity, {
+        toValue: hasText ? 1 : 0,
+        duration: REDUCED_MOTION_FADE_MS,
+        useNativeDriver: native,
+      }),
+    ]).start();
+  }, [hasText, reducedMotion, sendOpacity, sendScale]);
+
+  const actionsOpacity = focusAnim.interpolate({ inputRange: [0, 1], outputRange: [1, 0] });
+  const actionsMaxWidth = focusAnim.interpolate({ inputRange: [0, 1], outputRange: [148, 0] });
+  const actionsMarginLeft = focusAnim.interpolate({ inputRange: [0, 1], outputRange: [10, 0] });
+  const silverRim = skin.isDark ? "rgba(255,255,255,0.18)" : "rgba(255,255,255,0.82)";
+  const focusHalo = skin.isDark ? "rgba(255,255,255,0.44)" : "rgba(255,255,255,0.98)";
+
+  return (
+    <View pointerEvents="box-none" style={floatingComposerStyles.wrapper}>
+      <ProgressiveBlurEdge edge="bottom" height={34} opaqueBottom={12} visible style={floatingComposerStyles.fadeEdge} />
+      <View style={floatingComposerStyles.barRow}>
+        <View
+          style={[
+            floatingComposerStyles.capsule,
+            SOFT_SURFACE_SHADOW,
+            {
+              shadowColor: ui.shadow,
+              borderWidth: active ? 1 : 0.5,
+              borderColor: active ? focusHalo : silverRim,
+            },
+          ]}
+        >
+          <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.roomFrame} style={StyleSheet.absoluteFill} />
+
+          {replyTarget ? (
+            <View style={floatingComposerStyles.replyHeader}>
+              <Text style={[floatingComposerStyles.replyLabel, { color: ui.muted }]} numberOfLines={1}>
+                回复 @{replyTarget.author.displayName}
+              </Text>
+              <PressableScale
+                haptic="selection"
+                disabled={busy}
+                accessibilityRole="button"
+                accessibilityLabel="取消回复"
+                onPress={onCancelReply}
+                contentStyle={floatingComposerStyles.replyCancel}
+              >
+                <Ionicons name="close" size={14} color={ui.muted} />
+              </PressableScale>
+            </View>
+          ) : null}
+
+          {commentMentions.length > 0 ? (
+            <View style={{ paddingHorizontal: 12, paddingTop: 4 }}>
+              <MentionChips mentions={commentMentions} disabled={busy} onRemove={onRemoveMention} />
+            </View>
+          ) : null}
+
+          <View style={floatingComposerStyles.inputRow}>
+            <TextInput
+              ref={composerInput}
+              accessibilityLabel={replyTarget ? "回复内容" : "评论内容"}
+              multiline
+              editable={!busy}
+              placeholder="写下你的回应..."
+              placeholderTextColor={ui.placeholder}
+              value={commentDraft}
+              onFocus={onFocus}
+              onBlur={onBlur}
+              style={[floatingComposerStyles.input, { color: ui.ink }]}
+              onChangeText={onChangeText}
+            />
+
+            {active && canMention ? (
+              <PressableScale
+                haptic="selection"
+                disabled={busy || loading}
+                accessibilityRole="button"
+                accessibilityLabel="提及用户"
+                onPress={onOpenMention}
+                contentStyle={floatingComposerStyles.mentionBtn}
+              >
+                <Ionicons name="at-outline" size={18} color={ui.accentInk} />
+              </PressableScale>
+            ) : null}
+
+            {hasText ? (
+              <Animated.View style={{ opacity: sendOpacity, transform: [{ scale: sendScale }] }}>
+                <PressableScale
+                  variant="capsule"
+                  haptic="impactLight"
+                  disabled={busy || loading || !canSubmit}
+                  accessibilityRole="button"
+                  accessibilityLabel={replyTarget ? "发送回复" : "发表评论"}
+                  onPress={onSubmit}
+                  style={[
+                    floatingComposerStyles.sendBtn,
+                    { backgroundColor: ui.primaryFill, borderColor: silverRim },
+                    (busy || loading || !canSubmit) && { opacity: 0.45 },
+                  ]}
+                  contentStyle={floatingComposerStyles.sendBtnInner}
+                >
+                  {busy ? (
+                    <DewdropLoader size="sm" />
+                  ) : (
+                    <Ionicons name="arrow-up" size={16} color={ui.primaryInk} />
+                  )}
+                </PressableScale>
+              </Animated.View>
+            ) : null}
+          </View>
+
+          {draftLength > draftLimit ? (
+            <Text style={{ fontSize: 11, color: ui.danger, paddingHorizontal: 14, paddingBottom: 6 }}>
+              {draftLength} / {draftLimit}
+            </Text>
+          ) : null}
+        </View>
+
+        <Animated.View
+          pointerEvents={active ? "none" : "auto"}
+          style={[
+            floatingComposerStyles.reactionsWrap,
+            {
+              opacity: actionsOpacity,
+              maxWidth: actionsMaxWidth,
+              marginLeft: actionsMarginLeft,
+            },
+          ]}
+        >
+          {canLike ? (
+            <PressableScale
+              haptic="impactLight"
+              disabled={busy || loading}
+              accessibilityRole="button"
+              accessibilityLabel={post.likedByMe ? "取消点赞" : "点赞"}
+              onPress={onLike}
+              contentStyle={floatingComposerStyles.reactionBtn}
+            >
+              <ReactionIcon
+                name={post.likedByMe ? "heart" : "heart-outline"}
+                active={Boolean(post.likedByMe)}
+                color={post.likedByMe ? ui.affection : ui.ink}
+                size={20}
+              />
+              {post.likeCount > 0 ? (
+                <Text style={[floatingComposerStyles.reactionCount, { color: ui.muted }]}>{post.likeCount}</Text>
+              ) : null}
+            </PressableScale>
+          ) : null}
+
+          {canBookmark ? (
+            <PressableScale
+              haptic="impactLight"
+              disabled={busy || loading}
+              accessibilityRole="button"
+              accessibilityLabel={post.bookmarkedByMe ? "取消收藏" : "收藏"}
+              onPress={onBookmark}
+              contentStyle={floatingComposerStyles.reactionBtn}
+            >
+              <ReactionIcon
+                name={post.bookmarkedByMe ? "bookmark" : "bookmark-outline"}
+                active={Boolean(post.bookmarkedByMe)}
+                color={post.bookmarkedByMe ? ui.accent : ui.ink}
+                size={19}
+              />
+            </PressableScale>
+          ) : null}
+        </Animated.View>
+      </View>
+    </View>
+  );
+}
+
+const floatingComposerStyles = StyleSheet.create({
+  wrapper: {
+    position: "relative",
+    paddingHorizontal: 16,
+    paddingTop: 6,
+    paddingBottom: Platform.OS === "ios" ? 10 : 12,
+  },
+  fadeEdge: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    top: -34,
+  },
+  barRow: {
+    flexDirection: "row",
+    alignItems: "flex-end",
+  },
+  capsule: {
+    flex: 1,
+    minWidth: 0,
+    borderRadius: RADIUS.roomFrame,
+    overflow: "hidden",
+  },
+  replyHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingLeft: 14,
+    paddingRight: 8,
+    paddingTop: 8,
+    paddingBottom: 2,
+  },
+  replyLabel: { fontSize: 12, fontWeight: "500", flex: 1 },
+  replyCancel: { width: 26, height: 26, alignItems: "center", justifyContent: "center" },
+  inputRow: {
+    flexDirection: "row",
+    alignItems: "flex-end",
+    paddingLeft: 14,
+    paddingRight: 6,
+    paddingVertical: 5,
+    gap: 6,
+  },
+  input: {
+    flex: 1,
+    minHeight: 34,
+    maxHeight: 96,
+    fontSize: 14.5,
+    lineHeight: 20,
+    paddingVertical: 6,
+    backgroundColor: "transparent",
+  },
+  mentionBtn: {
+    width: 32,
+    height: 34,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  sendBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    borderWidth: 0.5,
+    overflow: "hidden",
+  },
+  sendBtnInner: {
+    width: 34,
+    height: 34,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  reactionsWrap: {
+    flexDirection: "row",
+    alignItems: "center",
+    overflow: "hidden",
+    gap: 4,
+    height: 44,
+  },
+  reactionBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    minWidth: 38,
+    height: 44,
+    paddingHorizontal: 6,
+    justifyContent: "center",
+  },
+  reactionCount: {
+    fontSize: 12.5,
+    fontWeight: "600",
+    fontVariant: ["tabular-nums"],
   },
 });

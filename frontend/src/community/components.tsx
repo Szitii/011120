@@ -136,7 +136,7 @@ export function ActorLine({
   );
 }
 
-function ReactionIcon({
+export function ReactionIcon({
   name,
   active,
   color,
@@ -381,6 +381,7 @@ export const ContentCard = memo(function ContentCard({
   inFeed = false,
   flat = false,
   entranceIndex,
+  animateEntrance = false,
 }: {
   item: CommunityPost | CommunityComment;
   onActor: () => void;
@@ -399,6 +400,7 @@ export const ContentCard = memo(function ContentCard({
   inFeed?: boolean;
   flat?: boolean;
   entranceIndex?: number;
+  animateEntrance?: boolean;
 }) {
   const { ui } = useSkin();
   const communityStyles = useCommunityStyles();
@@ -527,30 +529,31 @@ export const ContentCard = memo(function ContentCard({
   const cardStyle = [flat ? communityStyles.flatContent : communityStyles.card, inFeed && communityStyles.feedCard,
     highlighted && communityStyles.flatHighlight];
   const reducedMotion = useReducedMotion();
-  const shouldStagger = inFeed && entranceIndex !== undefined && entranceIndex < 6 && !reducedMotion;
+  const shouldStagger = (animateEntrance || (inFeed && entranceIndex !== undefined && entranceIndex < 6)) && !reducedMotion;
   const enterOpacity = useRef(new Animated.Value(shouldStagger ? 0 : 1)).current;
   const enterY = useRef(new Animated.Value(shouldStagger ? 10 : 0)).current;
 
   useEffect(() => {
     if (!shouldStagger) return;
     const native = Platform.OS !== "web";
+    const delayMs = animateEntrance ? 0 : (entranceIndex ?? 0) * 45;
     const anim = Animated.parallel([
       Animated.timing(enterOpacity, {
         toValue: 1,
         duration: 180,
-        delay: (entranceIndex ?? 0) * 45,
+        delay: delayMs,
         useNativeDriver: native,
       }),
       Animated.timing(enterY, {
         toValue: 0,
         duration: 200,
-        delay: (entranceIndex ?? 0) * 45,
+        delay: delayMs,
         useNativeDriver: native,
       }),
     ]);
     anim.start();
     return () => anim.stop();
-  }, [enterOpacity, enterY, entranceIndex, shouldStagger]);
+  }, [animateEntrance, enterOpacity, enterY, entranceIndex, shouldStagger]);
 
   const cardNode = !onDetail ? <View style={cardStyle}>{content}</View> : (
     <PressableScale
