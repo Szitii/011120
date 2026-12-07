@@ -14,7 +14,7 @@ import {
   hslToHex,
 } from "../theme/skinTokens";
 import { RADIUS } from "../theme/layoutTokens";
-import { useReducedMotion } from "../theme/motionTokens";
+import { MOTION_SPRING, useReducedMotion } from "../theme/motionTokens";
 import { hapticImpactLight, hapticSelection } from "../utils/haptics";
 
 const TRACK_HEIGHT = 20;
@@ -263,37 +263,17 @@ export function LiquidColorSliders() {
           const preset = BUILTIN_SKINS[id];
           const active = skinPreference === id && skinHue === SKIN_PRESET_ANCHORS[id].hue;
           return (
-            <PressableScale
+            <PresetOrbItem
               key={id}
-              haptic="selection"
-              accessibilityRole="radio"
-              accessibilityLabel={preset.name}
-              aria-checked={active}
-              onPress={() => setSkinById(id)}
-              style={styles.orbItem}
-              contentStyle={styles.orbItemInner}
-            >
-              <View
-                style={[
-                  styles.orbCircleWrap,
-                  active && {
-                    borderColor: skin.isDark ? "rgba(226,236,250,0.82)" : ui.accent,
-                    borderWidth: 1.5,
-                  },
-                ]}
-              >
-                <LiquidGlassSurface glass tint="light" variant="capsule" borderRadius={21} style={StyleSheet.absoluteFill} />
-                <LinearGradient
-                  colors={[preset.background[0], preset.background[2]]}
-                  start={{ x: 0.2, y: 0.1 }}
-                  end={{ x: 0.85, y: 0.95 }}
-                  style={styles.orbCore}
-                />
-              </View>
-              <Text style={[styles.orbLabel, { color: active ? ui.ink : ui.muted, fontWeight: active ? "700" : "500" }]} numberOfLines={1}>
-                {preset.name}
-              </Text>
-            </PressableScale>
+              preset={preset}
+              active={active}
+              isDark={skin.isDark}
+              accent={ui.accent}
+              ink={ui.ink}
+              muted={ui.muted}
+              reducedMotion={reducedMotion}
+              onSelect={() => setSkinById(id)}
+            />
           );
         })}
       </View>
@@ -376,6 +356,78 @@ export function LiquidColorSliders() {
         </View>
       </View>
     </View>
+  );
+}
+
+function PresetOrbItem({
+  preset,
+  active,
+  isDark,
+  accent,
+  ink,
+  muted,
+  reducedMotion,
+  onSelect,
+}: {
+  preset: (typeof BUILTIN_SKINS)[keyof typeof BUILTIN_SKINS];
+  active: boolean;
+  isDark: boolean;
+  accent: string;
+  ink: string;
+  muted: string;
+  reducedMotion: boolean;
+  onSelect: () => void;
+}) {
+  const ringScale = useRef(new Animated.Value(1)).current;
+  const prevActive = useRef(active);
+
+  useEffect(() => {
+    if (active && !prevActive.current && !reducedMotion) {
+      const native = Platform.OS !== "web";
+      ringScale.stopAnimation();
+      ringScale.setValue(1);
+      Animated.sequence([
+        Animated.timing(ringScale, { toValue: 1.12, duration: 110, useNativeDriver: native }),
+        Animated.spring(ringScale, { toValue: 1, ...MOTION_SPRING.snappy, useNativeDriver: native }),
+      ]).start();
+    }
+    prevActive.current = active;
+  }, [active, reducedMotion, ringScale]);
+
+  return (
+    <PressableScale
+      haptic="selection"
+      accessibilityRole="radio"
+      accessibilityLabel={preset.name}
+      aria-checked={active}
+      onPress={onSelect}
+      style={styles.orbItem}
+      contentStyle={styles.orbItemInner}
+    >
+      <Animated.View
+        style={[
+          styles.orbCircleWrap,
+          {
+            borderWidth: active ? 1.5 : 0.5,
+            borderColor: active
+              ? (isDark ? "rgba(226,236,250,0.88)" : accent)
+              : (isDark ? "rgba(255,255,255,0.22)" : "rgba(255,255,255,0.84)"),
+            transform: [{ scale: ringScale }],
+          },
+        ]}
+      >
+        <LiquidGlassSurface glass tint="light" variant="capsule" borderRadius={21} style={StyleSheet.absoluteFill} />
+        <LinearGradient
+          colors={[preset.background[0], preset.background[2]]}
+          start={{ x: 0.2, y: 0.1 }}
+          end={{ x: 0.85, y: 0.95 }}
+          style={styles.orbCore}
+        />
+      </Animated.View>
+      <Text style={[styles.orbLabel, { color: active ? ink : muted, fontWeight: active ? "700" : "500" }]} numberOfLines={1}>
+        {preset.name}
+      </Text>
+    </PressableScale>
   );
 }
 

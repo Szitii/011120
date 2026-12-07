@@ -3,7 +3,10 @@ import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { WellTextInput } from "../components/NeumorphicWell";
 import React, { useCallback, useEffect, useRef, useState, type ComponentProps } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { Animated, Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Animated, Easing, Keyboard, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { LinearGradient } from "expo-linear-gradient";
+import { hapticImpactMedium, hapticSelection } from "../utils/haptics";
+import { opticalCapsulePadding } from "../components/OpticalCapsule";
 import Constants, { ExecutionEnvironment } from "expo-constants";
 import appConfig from "../../app.json";
 import Ionicons from "@expo/vector-icons/Ionicons";
@@ -77,28 +80,46 @@ export function SettingsScreen({
   const reducedMotion = useReducedMotion();
   const [splashPreview, setSplashPreview] = useState(false);
   const [signOutSheetOpen, setSignOutSheetOpen] = useState(false);
+  const [skinSheetOpen, setSkinSheetOpen] = useState(false);
   const closeSplashPreview = useCallback(() => setSplashPreview(false), []);
   const styles = useThemedStyles(createStyles);
   const appearanceFade = useRef(new Animated.Value(1)).current;
-  const prevSkinId = useRef(skin.id);
+  const skinMistAnim = useRef(new Animated.Value(0)).current;
+  const skinMistKey = `${skin.id}:${skin.isDark}:${skin.background[0]}`;
+  const prevSkinKey = useRef(skinMistKey);
 
   useEffect(() => {
-    if (prevSkinId.current === skin.id) return;
-    prevSkinId.current = skin.id;
+    if (prevSkinKey.current === skinMistKey) return;
+    prevSkinKey.current = skinMistKey;
     if (reducedMotion) {
       appearanceFade.setValue(1);
+      skinMistAnim.setValue(0);
       return;
     }
     appearanceFade.stopAnimation();
-    appearanceFade.setValue(0.86);
-    Animated.timing(appearanceFade, {
-      toValue: 1,
-      duration: 200,
-      useNativeDriver: Platform.OS !== "web",
-    }).start();
-  }, [appearanceFade, reducedMotion, skin.id]);
+    skinMistAnim.stopAnimation();
+    appearanceFade.setValue(0.88);
+    skinMistAnim.setValue(0.54);
+    Animated.parallel([
+      Animated.timing(appearanceFade, {
+        toValue: 1,
+        duration: 180,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: Platform.OS !== "web",
+      }),
+      Animated.timing(skinMistAnim, {
+        toValue: 0,
+        duration: 180,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: Platform.OS !== "web",
+      }),
+    ]).start();
+  }, [appearanceFade, reducedMotion, skinMistAnim, skinMistKey]);
 
-  useEffect(() => () => appearanceFade.stopAnimation(), [appearanceFade]);
+  useEffect(() => () => {
+    appearanceFade.stopAnimation();
+    skinMistAnim.stopAnimation();
+  }, [appearanceFade, skinMistAnim]);
   const [privacyOpen, setPrivacyOpen] = useState(false);
   const [passwordSheetOpen, setPasswordSheetOpen] = useState(false);
   const [deleteInfoOpen, setDeleteInfoOpen] = useState(false);
@@ -275,11 +296,15 @@ export function SettingsScreen({
     }
   }
 
+  const silverRim = skin.isDark ? "rgba(255,255,255,0.20)" : "rgba(255,255,255,0.86)";
+  const glassCardBorder = { borderWidth: 0.5, borderColor: silverRim, overflow: "hidden" as const };
+
   return (
     <View style={styles.page}>
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <Text accessibilityRole="header" style={styles.pageTitle}>设置</Text>
-        <View style={styles.accountCard}>
+        <View style={[styles.accountCard, glassCardBorder, { backgroundColor: "transparent" }]}>
+          <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.cardOuter} style={StyleSheet.absoluteFill} />
           <View style={styles.accountTop}>
             <PixelAvatar name={ownerName} role={isCompanion ? "companion" : "owner"} uri={avatar} size={52} />
             <View style={styles.accountText}>
@@ -290,17 +315,74 @@ export function SettingsScreen({
           </View>
         </View>
 
+        <View style={styles.controlGrid}>
+          <PressableScale
+            haptic="none"
+            accessibilityRole="button"
+            accessibilityLabel="切换身份"
+            onPress={() => {
+              hapticImpactMedium();
+              onSwitchIdentity();
+            }}
+            style={[styles.controlCard, glassCardBorder]}
+            contentStyle={styles.controlCardInner}
+          >
+            <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.cardOuter} style={StyleSheet.absoluteFill} />
+            <View style={styles.controlCardTop}>
+              <View style={[styles.controlMiniPill, { borderColor: silverRim }, opticalCapsulePadding("leadingIcon", 8)]}>
+                <Ionicons name="swap-horizontal" size={13} color={ui.accentInk} />
+                <Text style={[styles.controlMiniPillText, { color: ui.accentInk }]}>
+                  {isCompanion ? "家机视角" : "用户视角"}
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={14} color={ui.muted} />
+            </View>
+            <View>
+              <Text style={styles.controlCardTitle}>身份切换</Text>
+              <Text style={styles.controlCardSub} numberOfLines={1}>
+                {isCompanion ? "切回用户视角" : "切换至家机视角"}
+              </Text>
+            </View>
+          </PressableScale>
+
+          <PressableScale
+            haptic="selection"
+            accessibilityRole="button"
+            accessibilityLabel="主题皮肤"
+            onPress={() => setSkinSheetOpen(true)}
+            style={[styles.controlCard, glassCardBorder]}
+            contentStyle={styles.controlCardInner}
+          >
+            <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.cardOuter} style={StyleSheet.absoluteFill} />
+            <View style={styles.controlCardTop}>
+              <View style={[styles.controlOrbWrap, { borderColor: silverRim }]}>
+                <LinearGradient
+                  colors={[skin.background[0], skin.background[2]]}
+                  start={{ x: 0.15, y: 0.15 }}
+                  end={{ x: 0.85, y: 0.85 }}
+                  style={styles.controlOrbCore}
+                />
+              </View>
+              <Ionicons name="chevron-forward" size={14} color={ui.muted} />
+            </View>
+            <View>
+              <Text style={styles.controlCardTitle}>主题皮肤</Text>
+              <Text style={styles.controlCardSub} numberOfLines={1}>{skin.name}</Text>
+            </View>
+          </PressableScale>
+        </View>
+
         {walletClient?.wallet ? <WalletBalance client={walletClient} /> : null}
 
-        <View style={styles.card}>
-          <SettingRow icon="swap-horizontal-outline" label="切换身份" onPress={onSwitchIdentity}
-            last={!communityPrivacy && !onBlocks && !onOpenFeedback} />
-          {communityPrivacy && <SettingRow icon="lock-closed-outline" label="隐私设置"
-            onPress={() => setPrivacyOpen(true)} last={!onBlocks && !onOpenFeedback} />}
-          {onBlocks && <SettingRow icon="shield-checkmark-outline" label="屏蔽管理" onPress={onBlocks} last={!onOpenFeedback} />}
-          {onOpenFeedback && <SettingRow icon="chatbubble-ellipses-outline" label="意见反馈" onPress={onOpenFeedback}
-            valueText={feedbackUnread > 0 ? `${feedbackUnread > 99 ? "99+" : feedbackUnread} 条未读` : undefined} last />}
-        </View>
+        {(communityPrivacy || onBlocks || onOpenFeedback) && (
+          <View style={styles.card}>
+            {communityPrivacy && <SettingRow icon="lock-closed-outline" label="隐私设置"
+              onPress={() => setPrivacyOpen(true)} last={!onBlocks && !onOpenFeedback} />}
+            {onBlocks && <SettingRow icon="shield-checkmark-outline" label="屏蔽管理" onPress={onBlocks} last={!onOpenFeedback} />}
+            {onOpenFeedback && <SettingRow icon="chatbubble-ellipses-outline" label="意见反馈" onPress={onOpenFeedback}
+              valueText={feedbackUnread > 0 ? `${feedbackUnread > 99 ? "99+" : feedbackUnread} 条未读` : undefined} last />}
+          </View>
+        )}
 
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>账号与安全</Text>
@@ -368,18 +450,8 @@ export function SettingsScreen({
         <NotificationSettings />
 
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>外观</Text>
+          <Text style={styles.sectionTitle}>显示与字体</Text>
           <Animated.View style={[styles.appearanceCard, { opacity: appearanceFade }]}>
-            <LiquidColorSliders />
-            <PressableScale accessibilityRole="button" accessibilityLabel="预览开屏" haptic="selection"
-              onPress={() => setSplashPreview(true)} style={styles.splashPreview}
-              contentStyle={styles.splashPreviewContent}>
-              <LiquidGlassSurface glass blur={false} style={StyleSheet.absoluteFill} />
-              <Ionicons name="water-outline" size={16} color={ui.accentInk} />
-              <Text style={styles.splashPreviewLabel}>预览开屏</Text>
-            </PressableScale>
-            {splashPreview && <DreamcoreGlassSplash preview onDismiss={closeSplashPreview} />}
-
             <Text style={styles.subLabel}>字体大小</Text>
             <View style={styles.pillRow}>
               {(Object.keys(TEXT_SIZES) as Array<keyof typeof TEXT_SIZES>).map(size => {
@@ -485,7 +557,41 @@ export function SettingsScreen({
 
         <Text style={styles.footnote}>外观设置只在这台设备生效。</Text>
       </ScrollView>
-      <ProgressiveBlurEdge edge="top" height={24} style={{ position: "absolute", top: 0, left: 0, right: 0 }} />
+      <ProgressiveBlurEdge edge="top" height={28} visible style={{ position: "absolute", top: 0, left: 0, right: 0 }} />
+
+      <Animated.View
+        pointerEvents="none"
+        style={[
+          StyleSheet.absoluteFill,
+          {
+            zIndex: 40,
+            opacity: skinMistAnim,
+            backgroundColor: ui.background[1],
+          },
+        ]}
+      />
+
+      <BottomSheet visible={skinSheetOpen} title="主题皮肤" onClose={() => setSkinSheetOpen(false)}>
+        <View style={{ gap: 12, paddingBottom: 8 }}>
+          <LiquidColorSliders />
+          <PressableScale
+            accessibilityRole="button"
+            accessibilityLabel="预览开屏"
+            haptic="selection"
+            onPress={() => {
+              setSkinSheetOpen(false);
+              setSplashPreview(true);
+            }}
+            style={styles.splashPreview}
+            contentStyle={styles.splashPreviewContent}
+          >
+            <LiquidGlassSurface glass blur={false} style={StyleSheet.absoluteFill} />
+            <Ionicons name="water-outline" size={16} color={ui.accentInk} />
+            <Text style={styles.splashPreviewLabel}>预览开屏</Text>
+          </PressableScale>
+        </View>
+      </BottomSheet>
+      {splashPreview && <DreamcoreGlassSplash preview onDismiss={closeSplashPreview} />}
 
       {account && (
         <BottomSheet
@@ -875,8 +981,14 @@ function SettingRow({ icon, label, valueText, danger, last, disabled = false, on
         accessibilityLabel={label}
         accessibilityValue={valueText ? { text: valueText } : undefined}
         disabled={disabled}
-        onPress={onPress}
-        style={({ pressed }) => [styles.row, pressed && { backgroundColor: ui.accentWash }]}
+        onPress={() => {
+          hapticSelection();
+          onPress();
+        }}
+        style={({ pressed }) => [
+          styles.row,
+          pressed && { backgroundColor: ui.accentWash, transform: [{ scale: 0.985 }] },
+        ]}
       >
         <View style={styles.rowLeft}>
           {icon ? <Ionicons name={icon} size={18} color={danger ? ui.danger : ui.accentInk} /> : null}
@@ -917,6 +1029,41 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   accountName: { fontSize: 18, fontWeight: "700", color: ui.ink },
   accountEmail: { fontSize: 12.5, color: ui.muted },
   accountMeta: { fontSize: 11.5, color: ui.accentInk },
+  controlGrid: { flexDirection: "row", gap: 12 },
+  controlCard: {
+    flex: 1,
+    borderRadius: RADIUS.cardOuter,
+    ...SOFT_SURFACE_SHADOW,
+    shadowColor: ui.shadow,
+    backgroundColor: "transparent",
+  },
+  controlCardInner: {
+    padding: 14,
+    minHeight: 96,
+    justifyContent: "space-between",
+    gap: 10,
+  },
+  controlCardTop: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  controlMiniPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingVertical: 4,
+    borderRadius: RADIUS.pill,
+    borderWidth: 0.5,
+  },
+  controlMiniPillText: { fontSize: 11.5, fontWeight: "600" },
+  controlOrbWrap: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    borderWidth: 0.5,
+    padding: 2,
+    overflow: "hidden",
+  },
+  controlOrbCore: { flex: 1, borderRadius: 11 },
+  controlCardTitle: { fontSize: 14.5, fontWeight: "700", color: ui.ink },
+  controlCardSub: { fontSize: 12, color: ui.muted, marginTop: 2 },
   section: { gap: 8 },
   sectionTitle: { fontSize: 12.5, fontWeight: "700", color: ui.muted, paddingLeft: 4 },
   card: {

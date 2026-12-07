@@ -23,6 +23,7 @@ import {
   BackHandler,
   ActivityIndicator,
   Animated,
+  Easing,
   Image,
   KeyboardAvoidingView,
   Platform,
@@ -104,6 +105,8 @@ import { AppHeader } from "./src/components/AppHeader";
 import { DewdropLoader } from "./src/components/DewdropLoader";
 import { DewdropAtmosphere } from "./src/components/DewdropAtmosphere";
 import { TabDepthTransition } from "./src/components/TabDepthTransition";
+import { opticalCapsulePadding } from "./src/components/OpticalCapsule";
+import { hapticImpactMedium } from "./src/utils/haptics";
 import { ModalDepthProvider, SpatialDepthStage } from "./src/state/modalDepth";
 import { PressableScale } from "./src/components/PressableScale";
 import { HomeCompanionControl, PrivateHomeScreen } from "./src/home/PrivateHomeScreen";
@@ -273,6 +276,15 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
   const identitySwitchBusy = useRef(false);
   const [identitySwitchError, setIdentitySwitchError] = useState<string>();
   const [switcherOpen, setSwitcherOpen] = useState(false);
+  const [identityMistVisible, setIdentityMistVisible] = useState(false);
+  const identityMistAnim = useRef(new Animated.Value(0)).current;
+  const [identityToastText, setIdentityToastText] = useState<string>();
+  const identityToastAnim = useRef(new Animated.Value(0)).current;
+  const identityToastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  useEffect(() => () => {
+    if (identityToastTimer.current) clearTimeout(identityToastTimer.current);
+  }, []);
   const [companionDisplayName, setCompanionDisplayName] = useState("我的家机");
   const [communityRevision, setCommunityRevision] = useState(0);
   const [draftSaved, setDraftSaved] = useState<{ viewerKey: string }>();
@@ -725,16 +737,34 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
   ) {
     if (identitySwitchBusy.current) return;
     identitySwitchBusy.current = true;
+    hapticImpactMedium();
     setIdentitySwitchError(undefined);
     const previousIdentity = identityValue;
     const previousName = companionDisplayName;
 
     setSwitcherOpen(false);
+    setIdentityMistVisible(true);
+    const native = Platform.OS !== "web";
+    if (!reducedMotion) {
+      identityMistAnim.stopAnimation();
+      identityMistAnim.setValue(0);
+      await new Promise<void>(resolve => {
+        Animated.timing(identityMistAnim, {
+          toValue: 1,
+          duration: 180,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: native,
+        }).start(() => resolve());
+      });
+    } else {
+      identityMistAnim.setValue(1);
+    }
+
     if (target.kind !== "OWNER" && (route.type === "chat" || route.type === "chat-settings" || route.type === "diary" || route.type === "album")) {
       setNav((current) => selectTab(current, current.rootTab));
     }
     setIdentitySwitchPending(true);
-    setIdentity({ kind: "loading" });
+    if (!previousIdentity) setIdentity({ kind: "loading" });
     setWorld({ kind: "idle" });
     setLife(undefined);
     setEncounterResult(undefined);
@@ -754,6 +784,35 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
       if (target.kind === "COMPANION") setCompanionDisplayName(target.displayName);
       setIdentity({ kind: "success", value });
       setNav((current) => selectTab(current, current.rootTab));
+
+      const toastMsg = target.kind === "COMPANION" ? "已切换至家机视角" : "已切换至用户视角";
+      setIdentityToastText(toastMsg);
+      if (identityToastTimer.current) clearTimeout(identityToastTimer.current);
+      identityToastAnim.stopAnimation();
+      if (reducedMotion) {
+        identityToastAnim.setValue(1);
+      } else {
+        identityToastAnim.setValue(0);
+        Animated.spring(identityToastAnim, {
+          toValue: 1,
+          tension: 260,
+          friction: 24,
+          useNativeDriver: native,
+        }).start();
+      }
+      identityToastTimer.current = setTimeout(() => {
+        if (reducedMotion) {
+          identityToastAnim.setValue(0);
+          setIdentityToastText(undefined);
+          return;
+        }
+        Animated.timing(identityToastAnim, {
+          toValue: 0,
+          duration: 220,
+          easing: Easing.in(Easing.cubic),
+          useNativeDriver: native,
+        }).start(() => setIdentityToastText(undefined));
+      }, 1200);
     } catch (error) {
       if (epoch !== cache.epoch) return;
       const safe = safeClientMessage(error);
@@ -780,6 +839,17 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
     } finally {
       identitySwitchBusy.current = false;
       setIdentitySwitchPending(false);
+      if (reducedMotion) {
+        identityMistAnim.setValue(0);
+        setIdentityMistVisible(false);
+      } else {
+        Animated.timing(identityMistAnim, {
+          toValue: 0,
+          duration: 220,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: native,
+        }).start(() => setIdentityMistVisible(false));
+      }
     }
   }
 
@@ -1532,6 +1602,64 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
       {route.type === "legal" && (
         <LegalScreen doc={route.doc} />
       )}
+
+      {identityToastText ? (
+        <Animated.View
+          pointerEvents="none"
+          style={{
+            position: "absolute",
+            top: 12,
+            alignSelf: "center",
+            zIndex: 85,
+            opacity: identityToastAnim,
+            transform: [
+              {
+                translateY: reducedMotion
+                  ? 0
+                  : identityToastAnim.interpolate({ inputRange: [0, 1], outputRange: [-12, 0] }),
+              },
+            ],
+          }}
+        >
+          <View
+            style={[
+              {
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 6,
+                paddingVertical: 7,
+                borderRadius: RADIUS.pill,
+                borderWidth: 0.5,
+                borderColor: skin.isDark ? "rgba(255,255,255,0.22)" : "rgba(255,255,255,0.88)",
+                overflow: "hidden",
+              },
+              opticalCapsulePadding("leadingIcon", 12),
+            ]}
+          >
+            <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
+            <Ionicons name="swap-horizontal" size={13} color={ui.accentInk} />
+            <Text style={{ fontSize: 12.5, fontWeight: "600", color: ui.ink }}>{identityToastText}</Text>
+          </View>
+        </Animated.View>
+      ) : null}
+
+      {identityMistVisible ? (
+        <Animated.View
+          pointerEvents="auto"
+          style={[
+            StyleSheet.absoluteFill,
+            {
+              zIndex: 90,
+              opacity: identityMistAnim,
+              backgroundColor: ui.background[1],
+              alignItems: "center",
+              justifyContent: "center",
+            },
+          ]}
+        >
+          <DewdropLoader size="md" />
+        </Animated.View>
+      ) : null}
     </SafeAreaView>
     </AvatarReadContext.Provider>
     </SpatialDepthStage>

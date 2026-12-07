@@ -47,6 +47,7 @@ export function AccountGate({ config, children, onStartupReady }: {
   const [auth] = useState(() => createSupabaseAccount(config));
   const state = useSyncExternalStore(auth.session.subscribe, auth.session.snapshot);
   const [transitionActive, setTransitionActive] = useState(() => state.kind === "restoring");
+  const [enterFromSignOut, setEnterFromSignOut] = useState(false);
   const [homeReady, setHomeReady] = useState(false);
   const [dissolving, setDissolving] = useState(false);
   const transitionStartRef = useRef<number>(Date.now());
@@ -63,6 +64,7 @@ export function AccountGate({ config, children, onStartupReady }: {
     prevKindRef.current = state.kind;
 
     if (state.kind === "signing-in" || state.kind === "restoring") {
+      setEnterFromSignOut(false);
       setTransitionActive(true);
       setHomeReady(false);
       setDissolving(false);
@@ -70,7 +72,16 @@ export function AccountGate({ config, children, onStartupReady }: {
       return;
     }
 
+    if (state.kind === "signing-out") {
+      setEnterFromSignOut(true);
+      setTransitionActive(false);
+      setHomeReady(false);
+      setDissolving(false);
+      return;
+    }
+
     if (state.kind === "signed-in") {
+      setEnterFromSignOut(false);
       if (prev === "signing-in" || prev === "restoring") {
         setTransitionActive(true);
         signedInAtRef.current = Date.now();
@@ -117,8 +128,9 @@ export function AccountGate({ config, children, onStartupReady }: {
       {showBackdrop ? (
         <JellyfishAuthBackdrop
           isOverlay={state.kind === "signed-in" || state.kind === "restoring"}
-          mistVisible={!isRestoringOrSigningIn && state.kind !== "signed-in"}
+          mistVisible={!isRestoringOrSigningIn && state.kind !== "signed-in" && state.kind !== "signing-out"}
           showLoadingLabel={isRestoringOrSigningIn || (state.kind === "signed-in" && !dissolving)}
+          enterFromSignOut={enterFromSignOut}
           dissolving={dissolving}
           onDissolved={() => {
             setTransitionActive(false);
@@ -151,12 +163,14 @@ function JellyfishAuthBackdrop({
   isOverlay,
   mistVisible,
   showLoadingLabel,
+  enterFromSignOut,
   dissolving,
   onDissolved,
 }: {
   isOverlay: boolean;
   mistVisible: boolean;
   showLoadingLabel: boolean;
+  enterFromSignOut: boolean;
   dissolving: boolean;
   onDissolved: () => void;
 }) {
@@ -175,8 +189,20 @@ function JellyfishAuthBackdrop({
   const [size, setSize] = useState({ width: 0, height: 0 });
   const mistOpacity = useRef(new Animated.Value(mistVisible ? 1 : 0)).current;
   const labelOpacity = useRef(new Animated.Value(showLoadingLabel ? 1 : 0)).current;
-  const dissolveOpacity = useRef(new Animated.Value(1)).current;
+  const dissolveOpacity = useRef(new Animated.Value(enterFromSignOut ? 0 : 1)).current;
   const dissolveScale = useRef(new Animated.Value(1)).current;
+
+  useEffect(() => {
+    if (!enterFromSignOut || dissolving) return;
+    const native = Platform.OS !== "web";
+    dissolveOpacity.setValue(0);
+    Animated.timing(dissolveOpacity, {
+      toValue: 1,
+      duration: reducedMotion ? 120 : 240,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: native,
+    }).start();
+  }, [dissolveOpacity, dissolving, enterFromSignOut, reducedMotion]);
 
   useEffect(() => {
     const native = Platform.OS !== "web";
