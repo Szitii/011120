@@ -423,7 +423,7 @@ export const ContentCard = memo(function ContentCard({
   if (onReport) moreItems.push({ key: "report", label: "举报", icon: "flag-outline", onPress: onReport });
   if (item.canDelete && onDelete) moreItems.push({ key: "delete", label: "删除", icon: "trash-outline", destructive: true, onPress: onDelete });
 
-  const likeCountNode = "likeCount" in item ? (
+  const likeCountNode = "likeCount" in item && item.likeCount > 0 ? (
     onLikers ? (
       <Pressable
         accessibilityRole="button"
@@ -441,120 +441,168 @@ export const ContentCard = memo(function ContentCard({
     ? (item as { bookmarkCount: number }).bookmarkCount
     : ("bookmarkedByMe" in item && item.bookmarkedByMe ? 1 : 0);
 
+  const { skin } = useSkin();
+  const isAiAuthor = item.author.kind === "AI";
+  const authorIdentityLabel = communityIdentityLabel(item.author.kind);
+  const authorAvatar = "avatar" in item.author && typeof (item.author as { avatar?: unknown }).avatar === "string"
+    ? (item.author as { avatar?: string }).avatar
+    : undefined;
+  const silverRim = skin.isDark ? "rgba(255,255,255,0.16)" : "rgba(255,255,255,0.82)";
+
   const showActions = moreItems.length > 0 || onLike || onLikers || onBookmark || onDetail;
   const content = (
-    <>
-      {highlighted && <Text style={communityStyles.meta}>通知指向的评论</Text>}
-      <ActorLine actor={item.author} onPress={onActor} subtitle={subtitle} />
-      {"visibility" in item && (item.visibility === "PRIVATE" || item.visibility === "FOLLOWERS") && (
-        <Text style={communityStyles.meta}>{POST_VISIBILITY_LABELS[item.visibility]}</Text>
-      )}
-      {"replyTo" in item && item.replyTo && (
-        <Pressable accessibilityRole="link" onPress={() => item.replyTo && onMention(item.replyTo.id)}>
-          <Text style={communityStyles.meta}>回复 @{item.replyTo.displayName}</Text>
-        </Pressable>
-      )}
-      {item.body.trim().length > 0 && (
-        onDetail ? <Pressable onPress={onDetail} accessible={false}>{body}</Pressable> : body
-      )}
-      {media}
-      {item.mentions && item.mentions.length > 0 && <View pointerEvents="box-none" style={communityStyles.row}>
-        {item.mentions.map(actor => (
-          <Pressable key={actor.id} accessibilityRole="link" accessibilityLabel={`查看${actor.displayName}的主页（@${actor.handle}）`}
-            onPress={() => onMention(actor.id)} style={communityStyles.actionChip}>
-            <Text style={[communityStyles.actionChipText, { color: ui.accentInk }]}>@{actor.displayName}</Text>
+    <View style={communityStyles.coaxialRow}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`查看${item.author.displayName}的主页`}
+        onPress={onActor}
+        style={communityStyles.coaxialAvatarCol}
+      >
+        <StableAvatar
+          entityId={item.author.id}
+          name={item.author.displayName}
+          role={isAiAuthor ? "companion" : "owner"}
+          uri={authorAvatar}
+          size={38}
+        />
+      </Pressable>
+      <View style={communityStyles.coaxialBodyCol}>
+        {highlighted && <Text style={communityStyles.meta}>通知指向的评论</Text>}
+        <View style={communityStyles.coaxialHeaderRow}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`查看${item.author.displayName}的主页`}
+            onPress={onActor}
+            style={communityStyles.coaxialAuthorBtn}
+          >
+            <Text style={communityStyles.author} numberOfLines={1}>{item.author.displayName}</Text>
+            {authorIdentityLabel ? (
+              <View style={communityStyles.identityPill}>
+                <Text style={communityStyles.identityPillText}>{authorIdentityLabel}</Text>
+              </View>
+            ) : null}
+            {subtitle ? <Text style={communityStyles.coaxialTime} numberOfLines={1}>· {subtitle}</Text> : null}
           </Pressable>
-        ))}
-      </View>}
-      {showActions && <View pointerEvents="box-none"
-        style={[communityStyles.cardFooter, inFeed && communityStyles.feedCardFooter, flat && communityStyles.flatFooter]}>
-        <View pointerEvents="box-none" style={[communityStyles.cardFooterLeft, inFeed && communityStyles.feedCardActions]}>
-          {(onLike || onLikers) && "likeCount" in item && (
-            <View pointerEvents="box-none" style={communityStyles.actionGroup}>
-              {onLike && (
-                <PressableScale
-                  haptic="impactLight"
-                  accessibilityRole="button"
-                  accessibilityLabel={item.likedByMe ? "取消点赞" : "点赞"}
-                  accessibilityState={{ selected: item.likedByMe, disabled: likeDisabled }}
-                  disabled={likeDisabled}
-                  onPress={onLike}
-                  style={communityStyles.reactionBtn}
-                  contentStyle={communityStyles.actionChipInner}
-                >
-                  <ReactionIcon
-                    name={item.likedByMe ? "heart" : "heart-outline"}
-                    active={Boolean(item.likedByMe)}
-                    color={item.likedByMe ? ui.danger : ui.muted}
-                    size={15}
-                  />
-                  {!onLikers && (
-                    <Text style={[communityStyles.actionChipText, item.likedByMe && { color: ui.danger }]}>
-                      {item.likeCount}
-                    </Text>
-                  )}
-                </PressableScale>
-              )}
-              {likeCountNode}
-            </View>
-          )}
-          {onBookmark && "bookmarkedByMe" in item && (
-            <PressableScale
-              haptic="impactLight"
-              accessibilityRole="button"
-              accessibilityLabel={item.bookmarkedByMe ? "取消收藏" : "收藏动态"}
-              accessibilityState={{ selected: item.bookmarkedByMe, disabled: likeDisabled }}
-              disabled={likeDisabled}
-              onPress={onBookmark}
-              style={communityStyles.actionItem}
-              contentStyle={communityStyles.actionChipInner}
-            >
-              <ReactionIcon
-                name={item.bookmarkedByMe ? "bookmark" : "bookmark-outline"}
-                active={Boolean(item.bookmarkedByMe)}
-                color={item.bookmarkedByMe ? ui.ink : ui.muted}
-                size={15}
-              />
-              <Text style={[communityStyles.actionChipText, item.bookmarkedByMe && { color: ui.ink }]}>
-                {bookmarkCount}
-              </Text>
-            </PressableScale>
-          )}
-          {onDetail && "commentsCount" in item && (
-            <PressableScale
-              haptic="impactLight"
-              accessibilityRole="button"
-              accessibilityLabel={`查看评论（${item.commentsCount}）`}
-              onPress={onDetail}
-              style={communityStyles.actionItem}
-              contentStyle={communityStyles.actionChipInner}
-            >
-              <Ionicons name="chatbubble-outline" size={15} color={ui.muted} />
-              <Text style={communityStyles.actionChipText}>{item.commentsCount}</Text>
-            </PressableScale>
+          {"visibility" in item && (item.visibility === "PRIVATE" || item.visibility === "FOLLOWERS") && (
+            <Text style={communityStyles.coaxialVisibility}>{POST_VISIBILITY_LABELS[item.visibility]}</Text>
           )}
         </View>
-        {moreItems.length > 0 && (
-          <View pointerEvents="box-none" style={[communityStyles.cardFooterRight, inFeed && communityStyles.feedCardActions]}>
-            <PressableScale
-              haptic="selection"
-              accessibilityRole="button"
-              accessibilityLabel="更多评论操作"
-              onPress={() => setMoreOpen(true)}
-              style={[communityStyles.actionChip, communityStyles.feedCardAction]}
-              contentStyle={communityStyles.actionChipInner}
-            >
-              <Ionicons name="ellipsis-horizontal" size={POST_ACTION_ICON_SIZE} color={ui.muted} />
-            </PressableScale>
-            <GlassPopover visible={moreOpen} onClose={() => setMoreOpen(false)} items={moreItems} />
-          </View>
+        {"replyTo" in item && item.replyTo && (
+          <Pressable accessibilityRole="link" onPress={() => item.replyTo && onMention(item.replyTo.id)}>
+            <Text style={communityStyles.meta}>回复 @{item.replyTo.displayName}</Text>
+          </Pressable>
         )}
-      </View>}
-    </>
+        {item.body.trim().length > 0 && (
+          onDetail ? <Pressable onPress={onDetail} accessible={false}>{body}</Pressable> : body
+        )}
+        {media}
+        {item.mentions && item.mentions.length > 0 && <View pointerEvents="box-none" style={communityStyles.row}>
+          {item.mentions.map(actor => (
+            <Pressable key={actor.id} accessibilityRole="link" accessibilityLabel={`查看${actor.displayName}的主页（@${actor.handle}）`}
+              onPress={() => onMention(actor.id)} style={communityStyles.actionChip}>
+              <Text style={[communityStyles.actionChipText, { color: ui.accentInk }]}>@{actor.displayName}</Text>
+            </Pressable>
+          ))}
+        </View>}
+        {showActions && <View pointerEvents="box-none"
+          style={[communityStyles.cardFooter, inFeed && communityStyles.feedCardFooter, flat && communityStyles.flatFooter]}>
+          <View pointerEvents="box-none" style={[communityStyles.cardFooterLeft, inFeed && communityStyles.feedCardActions]}>
+            {onDetail && "commentsCount" in item && (
+              <PressableScale
+                haptic="impactLight"
+                accessibilityRole="button"
+                accessibilityLabel={`查看评论（${item.commentsCount}）`}
+                onPress={onDetail}
+                style={communityStyles.actionItem}
+                contentStyle={communityStyles.actionChipInner}
+              >
+                <Ionicons name="chatbubble-outline" size={15} color={ui.muted} />
+                {item.commentsCount > 0 ? (
+                  <Text style={communityStyles.actionChipText}>{item.commentsCount}</Text>
+                ) : null}
+              </PressableScale>
+            )}
+            {(onLike || onLikers) && "likeCount" in item && (
+              <View pointerEvents="box-none" style={communityStyles.actionGroup}>
+                {onLike && (
+                  <PressableScale
+                    haptic="impactLight"
+                    accessibilityRole="button"
+                    accessibilityLabel={item.likedByMe ? "取消点赞" : "点赞"}
+                    accessibilityState={{ selected: item.likedByMe, disabled: likeDisabled }}
+                    disabled={likeDisabled}
+                    onPress={onLike}
+                    style={communityStyles.reactionBtn}
+                    contentStyle={communityStyles.actionChipInner}
+                  >
+                    <ReactionIcon
+                      name={item.likedByMe ? "heart" : "heart-outline"}
+                      active={Boolean(item.likedByMe)}
+                      color={item.likedByMe ? ui.danger : ui.muted}
+                      size={15}
+                    />
+                    {!onLikers && item.likeCount > 0 ? (
+                      <Text style={[communityStyles.actionChipText, item.likedByMe && { color: ui.danger }]}>
+                        {item.likeCount}
+                      </Text>
+                    ) : null}
+                  </PressableScale>
+                )}
+                {likeCountNode}
+              </View>
+            )}
+          </View>
+          <View pointerEvents="box-none" style={communityStyles.cardFooterRight}>
+            {onBookmark && "bookmarkedByMe" in item && (
+              <PressableScale
+                haptic="impactLight"
+                accessibilityRole="button"
+                accessibilityLabel={item.bookmarkedByMe ? "取消收藏" : "收藏动态"}
+                accessibilityState={{ selected: item.bookmarkedByMe, disabled: likeDisabled }}
+                disabled={likeDisabled}
+                onPress={onBookmark}
+                style={communityStyles.bookmarkAnchor}
+                contentStyle={communityStyles.actionChipInner}
+              >
+                <ReactionIcon
+                  name={item.bookmarkedByMe ? "bookmark" : "bookmark-outline"}
+                  active={Boolean(item.bookmarkedByMe)}
+                  color={item.bookmarkedByMe ? ui.ink : ui.muted}
+                  size={15}
+                />
+                {bookmarkCount > 0 ? (
+                  <Text style={[communityStyles.actionChipText, item.bookmarkedByMe && { color: ui.ink }]}>
+                    {bookmarkCount}
+                  </Text>
+                ) : null}
+              </PressableScale>
+            )}
+            {moreItems.length > 0 && (
+              <>
+                <PressableScale
+                  haptic="selection"
+                  accessibilityRole="button"
+                  accessibilityLabel="更多评论操作"
+                  onPress={() => setMoreOpen(true)}
+                  style={[communityStyles.actionChip, communityStyles.feedCardAction]}
+                  contentStyle={communityStyles.actionChipInner}
+                >
+                  <Ionicons name="ellipsis-horizontal" size={POST_ACTION_ICON_SIZE} color={ui.muted} />
+                </PressableScale>
+                <GlassPopover visible={moreOpen} onClose={() => setMoreOpen(false)} items={moreItems} />
+              </>
+            )}
+          </View>
+        </View>}
+      </View>
+    </View>
   );
 
-  const cardStyle = [flat ? communityStyles.flatContent : communityStyles.card, inFeed && communityStyles.feedCard,
-    highlighted && communityStyles.flatHighlight];
+  const cardStyle = [
+    flat ? communityStyles.flatContent : [communityStyles.card, { borderWidth: 0.5, borderColor: silverRim }],
+    inFeed && communityStyles.feedCard,
+    highlighted && communityStyles.flatHighlight,
+  ];
   const reducedMotion = useReducedMotion();
   const shouldStagger = (animateEntrance || (inFeed && entranceIndex !== undefined && entranceIndex < 6)) && !reducedMotion;
   const enterOpacity = useRef(new Animated.Value(shouldStagger ? 0 : 1)).current;
@@ -671,23 +719,31 @@ export const createCommunityStyles = (ui: UiPalette) => StyleSheet.create({
   author: { fontSize: 15, color: ui.ink, fontWeight: "600", flexShrink: 1 },
   meta: { fontSize: 11.5, color: ui.muted, lineHeight: 17, marginTop: 1 },
   body: { fontSize: 15, lineHeight: 23, color: ui.ink },
+  coaxialRow: { flexDirection: "row", alignItems: "flex-start", gap: 11 },
+  coaxialAvatarCol: { paddingTop: 1, flexShrink: 0 },
+  coaxialBodyCol: { flex: 1, minWidth: 0, gap: 7 },
+  coaxialHeaderRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6 },
+  coaxialAuthorBtn: { flexDirection: "row", alignItems: "center", gap: 6, flex: 1, minWidth: 0 },
+  coaxialTime: { fontSize: 12, color: ui.muted, flexShrink: 1 },
+  coaxialVisibility: { fontSize: 11, color: ui.muted, flexShrink: 0 },
   cardFooter: {
     flexDirection: "row",
     flexWrap: "nowrap",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingTop: 10,
+    paddingTop: 8,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: ui.line,
   },
-  cardFooterLeft: { flexDirection: "row", flexWrap: "nowrap", alignItems: "center", gap: 24, flexShrink: 0 },
-  cardFooterRight: { flexDirection: "row", flexWrap: "nowrap", alignItems: "center", gap: 12, flexShrink: 0 },
-  feedCardFooter: { columnGap: 8, marginTop: 2, paddingTop: 12, borderTopWidth: 0 },
-  feedCardActions: { gap: 24, flexWrap: "nowrap", alignItems: "center" },
-  actionGroup: { flexDirection: "row", alignItems: "center", minWidth: 56, flexShrink: 0 },
-  actionItem: { minWidth: 56, minHeight: 36, flexShrink: 0, flexDirection: "row", alignItems: "center", paddingHorizontal: 2 },
-  reactionBtn: { minHeight: 36, minWidth: 26, alignItems: "center", justifyContent: "center", paddingHorizontal: 2 },
-  countTrigger: { minHeight: 36, justifyContent: "center", paddingLeft: 4, paddingRight: 6 },
+  cardFooterLeft: { flexDirection: "row", flexWrap: "nowrap", alignItems: "center", gap: 20, flexShrink: 0 },
+  cardFooterRight: { marginLeft: "auto", flexDirection: "row", flexWrap: "nowrap", alignItems: "center", gap: 10, flexShrink: 0 },
+  feedCardFooter: { columnGap: 8, marginTop: 2, paddingTop: 8, borderTopWidth: 0 },
+  feedCardActions: { gap: 20, flexWrap: "nowrap", alignItems: "center" },
+  actionGroup: { flexDirection: "row", alignItems: "center", minWidth: 48, flexShrink: 0 },
+  actionItem: { minWidth: 48, minHeight: 34, flexShrink: 0, flexDirection: "row", alignItems: "center", paddingHorizontal: 2 },
+  bookmarkAnchor: { minWidth: 36, minHeight: 34, flexShrink: 0, flexDirection: "row", alignItems: "center", justifyContent: "flex-end", paddingHorizontal: 2 },
+  reactionBtn: { minHeight: 34, minWidth: 26, alignItems: "center", justifyContent: "center", paddingHorizontal: 2 },
+  countTrigger: { minHeight: 34, justifyContent: "center", paddingLeft: 3, paddingRight: 4 },
   feedCardAction: { minHeight: 36, minWidth: 26, alignItems: "center", justifyContent: "center", paddingHorizontal: 4 },
   actionChip: { flexDirection: "row", alignItems: "center", gap: 5, paddingVertical: 4, paddingHorizontal: 2 },
   actionChipInner: { flexDirection: "row", alignItems: "center", gap: 5 },

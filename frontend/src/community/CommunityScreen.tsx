@@ -751,55 +751,7 @@ export function CommunityScreen({
       disabled={busy || loading} inFeed={isFeed} entranceIndex={entranceIndex} />;
   }
 
-  const titleOpacity = headerCompactAnim.interpolate({ inputRange: [0, 1], outputRange: [1, 0] });
-  const titleTranslateY = headerCompactAnim.interpolate({ inputRange: [0, 1], outputRange: [0, -10] });
-
-  const feedHeader = isFeed ? (
-    <Animated.View style={[localStyles.feedHeader, { opacity: titleOpacity, transform: [{ translateY: titleTranslateY }] }]} onLayout={({ nativeEvent }) => {
-      setFeedTitleHeight(nativeEvent.layout.height);
-      updateModesPinned(currentFeedOffset.current, nativeEvent.layout.height);
-    }}>
-      <View style={localStyles.feedHeaderRow}>
-        <Text accessibilityRole="header" style={localStyles.feedTitle}>社区</Text>
-        <View style={localStyles.headerActions}>
-          {onSearch && (
-            <PressableScale
-              haptic="selection"
-              accessibilityRole="button"
-              accessibilityLabel="搜索社区"
-              onPress={onSearch}
-              style={localStyles.searchButton}
-              contentStyle={localStyles.searchButtonInner}
-            >
-              <LiquidGlassSurface glass blur={false} style={StyleSheet.absoluteFill} />
-              <Ionicons name="search-outline" size={HEADER_ACTION_ICON_SIZE} color={ui.accentInk} />
-            </PressableScale>
-          )}
-          {canCompose && onPublish && (
-            <PressableScale
-              variant="capsule"
-              haptic="impactLight"
-              disabled={busy}
-              accessibilityRole="button"
-              accessibilityLabel="发布动态"
-              onPress={onPublish}
-              style={[localStyles.composePill, {
-                borderWidth: 0.5,
-                borderColor: skin.isDark ? "rgba(255,255,255,0.16)" : "rgba(255,255,255,0.72)",
-              }]}
-              contentStyle={[localStyles.composePillInner, opticalCapsulePadding("leadingIcon", 14)]}
-            >
-              {skin.isDark && (
-                <LiquidGlassSurface glass tint="dark" variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
-              )}
-              <Ionicons name="create-outline" size={HEADER_ACTION_ICON_SIZE} color={ui.primaryInk} />
-              <Text style={localStyles.composePillText}>发动态</Text>
-            </PressableScale>
-          )}
-        </View>
-      </View>
-    </Animated.View>
-  ) : undefined;
+  const feedHeader = undefined;
   const modeTabs = isFeed ? (
     <View style={localStyles.stickyModes} onLayout={({ nativeEvent }) => setModesHeight(nativeEvent.layout.height)}>
       {modesHeight > 0 && <ProgressiveBlurEdge edge="top" visible={modesPinned}
@@ -827,30 +779,46 @@ export function CommunityScreen({
             scroll.current?.scrollToOffset({ offset: 0, animated: false });
             setMode(key);
           }} />
-        {modesPinned && canCompose && onPublish ? (
-          <PressableScale
-            variant="capsule"
-            haptic="impactLight"
-            disabled={busy}
-            accessibilityRole="button"
-            accessibilityLabel="发布动态"
-            onPress={onPublish}
-            style={[localStyles.compactComposePill, {
-              backgroundColor: ui.primaryFill,
-              borderColor: skin.isDark ? "rgba(255,255,255,0.22)" : "rgba(255,255,255,0.72)",
-            }]}
-            contentStyle={[localStyles.composePillInner, opticalCapsulePadding("leadingIcon", 10)]}
-          >
-            <Ionicons name="create-outline" size={15} color={ui.primaryInk} />
-            <Text style={[localStyles.composePillText, { fontSize: 12 }]}>发动态</Text>
-          </PressableScale>
-        ) : onOpenSkillHall && (
-          <PressableScale haptic="selection" accessibilityRole="button" accessibilityLabel="技能广场"
-            onPress={onOpenSkillHall} style={localStyles.skillInlineBtn} contentStyle={localStyles.skillInlineInner}>
-            <Text numberOfLines={1} style={localStyles.skillTitle}>技能广场</Text>
-            <Ionicons name="chevron-forward" size={14} color={ui.secondaryIcon} />
-          </PressableScale>
-        )}
+        <View style={localStyles.headerActions}>
+          {!modesPinned && onOpenSkillHall && (
+            <PressableScale haptic="selection" accessibilityRole="button" accessibilityLabel="技能广场"
+              onPress={onOpenSkillHall} style={localStyles.skillInlineBtn} contentStyle={localStyles.skillInlineInner}>
+              <Text numberOfLines={1} style={localStyles.skillTitle}>技能</Text>
+              <Ionicons name="chevron-forward" size={13} color={ui.secondaryIcon} />
+            </PressableScale>
+          )}
+          {!modesPinned && onSearch && (
+            <PressableScale
+              haptic="selection"
+              accessibilityRole="button"
+              accessibilityLabel="搜索社区"
+              onPress={onSearch}
+              style={localStyles.searchButton}
+              contentStyle={localStyles.searchButtonInner}
+            >
+              <LiquidGlassSurface glass blur={false} borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
+              <Ionicons name="search-outline" size={17} color={ui.accentInk} />
+            </PressableScale>
+          )}
+          {canCompose && onPublish && (
+            <PressableScale
+              variant="capsule"
+              haptic="impactLight"
+              disabled={busy}
+              accessibilityRole="button"
+              accessibilityLabel="发布动态"
+              onPress={onPublish}
+              style={[localStyles.compactComposePill, {
+                backgroundColor: ui.primaryFill,
+                borderColor: skin.isDark ? "rgba(255,255,255,0.22)" : "rgba(255,255,255,0.72)",
+              }]}
+              contentStyle={[localStyles.composePillInner, opticalCapsulePadding("leadingIcon", 10)]}
+            >
+              <Ionicons name="create-outline" size={15} color={ui.primaryInk} />
+              <Text style={[localStyles.composePillText, { fontSize: 12.5 }]}>发动态</Text>
+            </PressableScale>
+          )}
+        </View>
       </View>
     </View>
   ) : undefined;
