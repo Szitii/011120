@@ -1103,18 +1103,6 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     gap: 10,
   },
   subLabel: { fontSize: 11.5, fontWeight: "700", color: ui.muted, paddingLeft: 2 },
-  swatchRow: { flexDirection: "row", gap: 8 },
-  swatchItem: { flex: 1, alignItems: "center", gap: 6, paddingVertical: 4 },
-  swatchCircle: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    borderWidth: 1.5,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  swatchName: { fontSize: 10.5, color: ui.muted, textAlign: "center" },
-  swatchNameActive: { color: ui.accentInk, fontWeight: "600" },
   pillRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   pill: {
     paddingHorizontal: 13,

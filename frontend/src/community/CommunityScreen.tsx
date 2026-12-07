@@ -1359,13 +1359,6 @@ const createLocalStyles = (ui: UiPalette) => StyleSheet.create({
     fontWeight: "700",
     color: ui.ink,
   },
-  commentComposer: { gap: SPACING.concentricPadding, paddingBottom: SPACING.concentricPadding },
-  commentInput: {
-    minHeight: 74,
-    padding: SPACING.gridGap,
-    borderWidth: 0,
-    borderRadius: RADIUS.control,
-  },
   noticePill: {
     paddingHorizontal: 14,
     paddingVertical: 10,
@@ -1373,22 +1366,6 @@ const createLocalStyles = (ui: UiPalette) => StyleSheet.create({
     backgroundColor: ui.white,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: ui.line,
-  },
-  emptyCard: {
-    paddingVertical: 32,
-    paddingHorizontal: 20,
-    borderRadius: RADIUS.cardOuter,
-    backgroundColor: ui.white,
-    borderWidth: 1,
-    borderColor: ui.highlight,
-    alignItems: "center",
-    gap: 8,
-  },
-  emptyText: {
-    fontSize: 13,
-    color: ui.muted,
-    textAlign: "center",
-    lineHeight: 20,
   },
 });
 

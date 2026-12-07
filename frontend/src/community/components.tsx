@@ -662,8 +662,6 @@ export const createCommunityStyles = (ui: UiPalette) => StyleSheet.create({
   actionChip: { flexDirection: "row", alignItems: "center", gap: 5, paddingVertical: 4, paddingHorizontal: 2 },
   actionChipInner: { flexDirection: "row", alignItems: "center", gap: 5 },
   actionChipText: { fontSize: 12.5, color: ui.muted, fontWeight: "500" },
-  textActionBtn: { paddingVertical: 4, paddingHorizontal: 4 },
-  textActionLabel: { fontSize: 12, color: ui.muted, fontWeight: "500" },
   input: {
     minHeight: 110,
     textAlignVertical: "top",
@@ -679,13 +677,4 @@ export const createCommunityStyles = (ui: UiPalette) => StyleSheet.create({
   mediaGrid: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
   mediaTileTwo: { width: "48.5%", aspectRatio: 1, borderRadius: RADIUS.control, overflow: "hidden" },
   mediaTileThree: { width: "31.8%", aspectRatio: 1, borderRadius: RADIUS.control, overflow: "hidden" },
-  mediaModal: { flex: 1, width: "100%", height: "100%", backgroundColor: ui.lightboxScrim },
-  mediaToolbar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", padding: CHROME.screenInset },
-  mediaCount: { overflow: "hidden", color: ui.onDark, backgroundColor: ui.lightboxScrim, borderRadius: RADIUS.pill,
-    paddingHorizontal: 10, paddingVertical: 4, fontSize: 13, fontWeight: "600" },
-  mediaControl: { width: 44, height: 44, borderRadius: RADIUS.pill, backgroundColor: ui.lightboxScrim,
-    alignItems: "center", justifyContent: "center" },
-  mediaPager: { flex: 1 },
-  mediaStage: { flex: 1, alignItems: "center", justifyContent: "center" },
-  mediaFrame: { width: "92%", height: "78%" },
 });

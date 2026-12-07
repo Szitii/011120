@@ -50,7 +50,7 @@ import { MediaLightbox } from "../components/MediaLightbox";
 import { PixelAvatar } from "../components/PixelAvatar";
 import { PressableScale } from "../components/PressableScale";
 import { ProgressiveBlurEdge } from "../components/ProgressiveBlurEdge";
-import { CHROME, RADIUS } from "../theme/layoutTokens";
+import { CHROME, RADIUS, SOFT_SURFACE_SHADOW } from "../theme/layoutTokens";
 import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
 import type { QuoteInput } from "../album/store";
 import { CommunityButton } from "../community/components";
@@ -77,7 +77,8 @@ const replyFailureMessages = {
 };
 
 const MAX_MESSAGE_LENGTH = 2000;
-const RETURN_TO_LATEST_SCROLL_DISTANCE = 160;
+const RETURN_TO_LATEST_SCROLL_DISTANCE = 360;
+const KEYBOARD_ANCHOR_THRESHOLD = 120;
 const LATEST_SCROLL_DISTANCE = 24;
 const REPLY_POLL_MS = 1_500;
 const IDLE_CHAT_POLL_MS = 10_000;
@@ -237,6 +238,18 @@ export function ChatScreen({
     clearTimeout(jumpTimer.current);
     clearTimeout(floatingDateTimer.current);
   }, []);
+
+  useEffect(() => {
+    const showEvent = Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
+    const sub = Keyboard.addListener(showEvent, () => {
+      if (latestOffset.current <= KEYBOARD_ANCHOR_THRESHOLD) {
+        requestAnimationFrame(() => {
+          messageList.current?.scrollToOffset({ offset: 0, animated: !reducedMotion });
+        });
+      }
+    });
+    return () => sub.remove();
+  }, [reducedMotion]);
 
   const triggerCompanionPresence = useCallback(() => {
     if (reducedMotion) return;
@@ -1636,27 +1649,22 @@ export function ChatScreen({
             <Text style={[styles.floatingDateText, { color: ui.ink }]}>{floatingDate}</Text>
           </Animated.View>
         )}
-        {(showReturnToLatest || newMessageCount > 0) && (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={newMessageCount > 0 ? `${newMessageCount} 条新消息，回到最新` : "回到底部"}
-            style={styles.returnToLatest}
-            onPress={() => {
-              clearTimeout(jumpTimer.current);
-              jump.current = undefined;
-              waitingForUnread.current = undefined;
-              setHighlightedMessage(undefined);
-              messageList.current?.scrollToOffset({ offset: 0, animated: true });
-              setShowReturnToLatest(false);
-              setNewMessageCount(0);
-            }}
-          >
-            <Ionicons name="arrow-down" size={18} color={ui.accentInk} />
-            {newMessageCount > 0 && <Text accessibilityLiveRegion="polite" style={styles.newMessageLabel}>
-              {newMessageCount} 条新消息
-            </Text>}
-          </Pressable>
-        )}
+        <ReturnToLatestPill
+          visible={showReturnToLatest || newMessageCount > 0}
+          newMessageCount={newMessageCount}
+          glassTint={glassTint}
+          reducedMotion={reducedMotion}
+          onPress={() => {
+            hapticImpactLight();
+            clearTimeout(jumpTimer.current);
+            jump.current = undefined;
+            waitingForUnread.current = undefined;
+            setHighlightedMessage(undefined);
+            messageList.current?.scrollToOffset({ offset: 0, animated: !reducedMotion });
+            setShowReturnToLatest(false);
+            setNewMessageCount(0);
+          }}
+        />
         </View>
       )}
 
@@ -2117,14 +2125,6 @@ function ChatAvatar({ name, owner, avatar, size, onPress }: {
 
 const createStyles = (ui: UiPalette) => StyleSheet.create({
   voiceBubble: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 9, paddingVertical: 1 },
-  voiceTriggerCircle: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
-    borderWidth: 0.8,
-    alignItems: "center",
-    justifyContent: "center",
-  },
   voiceDuration: { fontSize: 13.5, fontWeight: "600", color: ui.ink, fontVariant: ["tabular-nums"], minWidth: 22, textAlign: "right" },
   voiceTranscript: { fontSize: 13.5, lineHeight: 20, color: ui.ink, paddingTop: 6, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: ui.line },
   reminderLabel: { color: ui.muted, fontSize: 12, marginTop: 4 },
@@ -2178,15 +2178,7 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   newMessageLabel: { color: ui.accentInk, fontSize: 13, fontWeight: "600" },
   historyError: { alignItems: "center", gap: 8, padding: CHROME.screenInset },
   historySpinner: { marginVertical: 12 },
-  returnToLatest: {
-    position: "absolute", right: CHROME.screenInset, bottom: CHROME.screenInset,
-    minWidth: 44, minHeight: 44, borderRadius: RADIUS.pill,
-    flexDirection: "row", gap: 6, paddingHorizontal: 12,
-    alignItems: "center", justifyContent: "center", backgroundColor: ui.white,
-    borderWidth: 1, borderColor: ui.line, elevation: 2,
-  },
   quoteResult: { color: ui.muted, textAlign: "center", paddingVertical: 8 },
-  quoteSheet: { gap: 10 },
   header: {
     position: "absolute",
     top: 0,
@@ -2236,24 +2228,7 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     borderWidth: 1.5,
   },
   titleCopy: { flexShrink: 1, minWidth: 0 },
-  titleNameRow: { flexDirection: "row", alignItems: "center", gap: 6 },
-  statusMicroPill: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 3,
-    paddingHorizontal: 7,
-    paddingVertical: 4,
-    borderRadius: RADIUS.pill,
-    backgroundColor: "transparent",
-    overflow: "hidden",
-  },
-  statusDot: {
-    width: 4,
-    height: 4,
-    borderRadius: 2,
-  },
   titleText: { fontSize: 16, fontWeight: "700", color: ui.ink },
-  typingText: { fontSize: 11, color: ui.accent, marginTop: 1 },
   errorBanner: {
     marginHorizontal: CHROME.screenInset,
     marginBottom: 8,
@@ -2265,9 +2240,8 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     borderColor: ui.line,
   },
   errorText: { fontSize: 12.5, color: ui.danger },
-  emptyWrap: { paddingVertical: 48, alignItems: "center" },
   mutedText: { fontSize: 13.5, color: ui.muted },
-  listContent: { paddingHorizontal: CHROME.screenInset, paddingTop: 22, paddingBottom: 88, gap: 0 },
+  listContent: { paddingHorizontal: CHROME.screenInset, paddingTop: 26, paddingBottom: 88, gap: 0 },
   actionEvent: { textAlign: "center", color: ui.muted, fontSize: 11, letterSpacing: 0.6 },
   msgRow: { flexDirection: "row", alignItems: "flex-start", gap: 8, marginBottom: 12 },
   msgRowGrouped: { marginBottom: 5 },
@@ -2319,8 +2293,6 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   },
   activityDetailText: { fontSize: 11.5, lineHeight: 17, color: ui.muted },
   liveActivityRow: { paddingTop: 4, paddingLeft: 40 },
-  waitingRow: { paddingTop: 4, paddingLeft: 40 },
-  waitingText: { fontSize: 11.5, color: ui.muted },
   bubble: {
     paddingHorizontal: 13,
     paddingVertical: 8.5,
@@ -2352,13 +2324,6 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     right: 8,
     height: 1,
   },
-  bubbleRefraction: {
-    position: "absolute",
-    bottom: 0,
-    left: 12,
-    right: 12,
-    height: 1,
-  },
   msgText: { fontSize: 14.5, lineHeight: 21, color: ui.ink },
   failedWrap: { flexDirection: "row", alignItems: "center", gap: 8 },
   connectionFailureWrap: { alignItems: "flex-start", gap: 8 },
@@ -2386,19 +2351,6 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   photoRemove: { position: "absolute", top: -4, right: -4, width: 24, height: 24,
     alignItems: "center", justifyContent: "center", borderRadius: RADIUS.pill,
     borderWidth: StyleSheet.hairlineWidth, borderColor: ui.line, backgroundColor: ui.background[0] },
-  attachmentPanel: {
-    paddingHorizontal: 12, paddingVertical: 12, gap: 8,
-  },
-  attachmentOptions: { flexDirection: "row", alignItems: "flex-start", gap: 8 },
-  attachmentOption: { flex: 1, minWidth: 0, alignItems: "center", gap: 4, paddingVertical: 4 },
-  attachmentIcon: {
-    width: 48, height: 48, borderRadius: RADIUS.bubble,
-    backgroundColor: ui.accentWash, borderWidth: StyleSheet.hairlineWidth, borderColor: ui.highlight,
-    alignItems: "center", justifyContent: "center",
-  },
-  attachmentMuted: { opacity: 0.55 },
-  attachmentPressed: { opacity: 0.76 },
-  attachmentLabel: { color: ui.ink, fontSize: 13, fontWeight: "500", textAlign: "center" },
   attachmentHint: { color: ui.muted, fontSize: 10, lineHeight: 14, textAlign: "center" },
   attachNotice: { fontSize: 12, color: ui.accentInk, textAlign: "center" },
   composerRow: { flexDirection: "row", alignItems: "flex-end", gap: 6 },
@@ -2744,4 +2696,141 @@ const headerSwapStyles = StyleSheet.create({
   layer: { position: "absolute", left: 0, right: 0, alignItems: "center", justifyContent: "center" },
   typingLayer: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5 },
   typingLabel: { fontSize: 13.5, fontWeight: "600", flexShrink: 0 },
+});
+
+function ReturnToLatestPill({
+  visible,
+  newMessageCount,
+  glassTint,
+  reducedMotion,
+  onPress,
+}: {
+  visible: boolean;
+  newMessageCount: number;
+  glassTint: "light" | "dark";
+  reducedMotion: boolean;
+  onPress: () => void;
+}) {
+  const { skin, ui } = useSkin();
+  const [rendered, setRendered] = useState(visible);
+  const anim = useRef(new Animated.Value(visible ? 1 : 0)).current;
+
+  useEffect(() => {
+    const native = Platform.OS !== "web";
+    if (visible) {
+      setRendered(true);
+      anim.stopAnimation();
+      if (reducedMotion) {
+        anim.setValue(1);
+        return;
+      }
+      Animated.timing(anim, {
+        toValue: 1,
+        duration: 200,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: native,
+      }).start();
+    } else if (rendered) {
+      anim.stopAnimation();
+      if (reducedMotion) {
+        anim.setValue(0);
+        setRendered(false);
+        return;
+      }
+      Animated.timing(anim, {
+        toValue: 0,
+        duration: 180,
+        easing: Easing.in(Easing.cubic),
+        useNativeDriver: native,
+      }).start(({ finished }) => {
+        if (finished) setRendered(false);
+      });
+    }
+  }, [anim, reducedMotion, rendered, visible]);
+
+  if (!rendered) return null;
+
+  const hasUnread = newMessageCount > 0;
+  const silverRim = skin.isDark ? "rgba(255,255,255,0.22)" : "rgba(255,255,255,0.88)";
+
+  return (
+    <Animated.View
+      pointerEvents={visible ? "box-none" : "none"}
+      style={[
+        returnPillStyles.wrap,
+        {
+          opacity: anim,
+          transform: [
+            {
+              translateY: reducedMotion
+                ? 0
+                : anim.interpolate({ inputRange: [0, 1], outputRange: [8, 0] }),
+            },
+          ],
+        },
+      ]}
+    >
+      <PressableScale
+        variant="capsule"
+        haptic="none"
+        accessibilityRole="button"
+        accessibilityLabel={hasUnread ? `${newMessageCount} 条新消息，回到最新` : "回到底部"}
+        onPress={onPress}
+        style={[
+          returnPillStyles.pill,
+          SOFT_SURFACE_SHADOW,
+          { shadowColor: ui.shadow, borderColor: silverRim },
+          !hasUnread && returnPillStyles.compactCircle,
+        ]}
+        contentStyle={[
+          returnPillStyles.inner,
+          hasUnread ? opticalCapsulePadding("leadingIcon", 13) : returnPillStyles.compactInner,
+        ]}
+      >
+        <LiquidGlassSurface glass tint={glassTint} variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
+        <Ionicons name="arrow-down" size={17} color={ui.accentInk} />
+        {hasUnread ? (
+          <Text accessibilityLiveRegion="polite" style={[returnPillStyles.label, { color: ui.ink }]}>
+            {newMessageCount} 条新消息
+          </Text>
+        ) : null}
+      </PressableScale>
+    </Animated.View>
+  );
+}
+
+const returnPillStyles = StyleSheet.create({
+  wrap: {
+    position: "absolute",
+    right: 16,
+    bottom: 12,
+    zIndex: 14,
+  },
+  pill: {
+    borderRadius: RADIUS.pill,
+    borderWidth: 0.5,
+    overflow: "hidden",
+  },
+  compactCircle: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+  },
+  inner: {
+    minHeight: 40,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 5,
+  },
+  compactInner: {
+    width: 40,
+    height: 40,
+    paddingHorizontal: 0,
+  },
+  label: {
+    fontSize: 12.5,
+    fontWeight: "600",
+    fontVariant: ["tabular-nums"],
+  },
 });

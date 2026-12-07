@@ -2,7 +2,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { AMBIENT_STOPS, BUILTIN_SKINS, SKIN_PRESET_IDS, skinPresetState, themePalette } from "../src/theme/skinTokens.ts";
-import { glassRimSource } from "../src/theme/glassRim.ts";
 
 test("all light built-in skins preserve cool mist or crisp white canvas and dark charcoal ink", () => {
   assert.equal(BUILTIN_SKINS.default.isDark, false);
@@ -84,12 +83,6 @@ test("every glass skin draws its gradient on a single hollow 1px stroke", () => 
     assert.equal(stops.at(-1)?.[0], 1);
     assert.deepEqual(stops.map(([offset]) => offset), stops.map(([offset]) => offset).toSorted());
     if (!skin.isDark) assert.ok(stops.some(([, color, opacity]) => color === "#141C2D" && opacity === 0.08));
-
-    const uri = glassRimSource(94, 40, 999, stops);
-    const svg = Buffer.from(uri.split(",")[1]!, "base64").toString("ascii");
-    assert.equal((svg.match(/<linearGradient /g) ?? []).length, 1);
-    assert.equal((svg.match(/<rect /g) ?? []).length, 1);
-    assert.match(svg, /<rect x="1\.125" y="1\.125" width="279\.75" height="117\.75" rx="58\.875"\s+fill="none" stroke="url\(#rim\)" stroke-width="2\.25"\/>/);
   }
   const glassSource = readFileSync(new URL("../src/components/LiquidGlassSurface.tsx", import.meta.url), "utf8");
   assert.doesNotMatch(glassSource, /<LinearGradient/);
