@@ -18,9 +18,11 @@ export function GlassConfirmSheet({
   message,
   confirmLabel = "确认",
   cancelLabel = "取消",
+  discardLabel,
   danger = false,
   busy = false,
   onConfirm,
+  onDiscard,
   onClose,
 }: {
   visible: boolean;
@@ -28,9 +30,11 @@ export function GlassConfirmSheet({
   message: string;
   confirmLabel?: string;
   cancelLabel?: string;
+  discardLabel?: string;
   danger?: boolean;
   busy?: boolean;
   onConfirm: () => void;
+  onDiscard?: () => void;
   onClose: () => void;
 }) {
   const { skin, ui } = useSkin();
@@ -62,6 +66,27 @@ export function GlassConfirmSheet({
             <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
             <Text style={[styles.label, { color: ui.ink }]}>{cancelLabel}</Text>
           </PressableScale>
+
+          {discardLabel && onDiscard && (
+            <PressableScale
+              variant="capsule"
+              haptic="impactLight"
+              disabled={busy}
+              accessibilityRole="button"
+              accessibilityLabel={discardLabel}
+              onPress={onDiscard}
+              style={[
+                styles.pill,
+                {
+                  borderColor: dangerRim,
+                  backgroundColor: dangerTint,
+                },
+              ]}
+              contentStyle={styles.pillInner}
+            >
+              <Text style={[styles.label, { color: dangerInk }]}>{discardLabel}</Text>
+            </PressableScale>
+          )}
 
           <PressableScale
             variant="capsule"

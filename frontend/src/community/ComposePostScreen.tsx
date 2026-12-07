@@ -15,19 +15,28 @@ import type { OwnerCompanionSummary } from "../contracts";
 import { ApiProblemError, communityWriteMessage } from "../adapters/real-api";
 import { BottomSheet } from "../components/BottomSheet";
 import { DewdropLoader } from "../components/DewdropLoader";
+import { GlassConfirmSheet } from "../components/GlassConfirmSheet";
+import { GlassEmptyState } from "../components/GlassEmptyState";
 import { StableAvatar } from "../components/StableAvatar";
 import { CHROME, RADIUS } from "../theme/layoutTokens";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
 import { communityRequestKey, type CommunityClient } from "./client";
+import {
+  collectReferencedPhotoPaths,
+  deleteDraftFromBox,
+  loadDraftBox,
+  saveDraftToBox,
+  sanitizeDraftPhotos,
+  type DraftPhoto,
+  type SavedPostDraft,
+} from "./draftBox";
 import { POST_VISIBILITIES } from "./privacy-preferences";
 import { CommunityButton, POST_VISIBILITY_LABELS } from "./components";
 import {
   preparePostImage,
   randomUuidLower,
   readMediaBytes,
-  type AllowedImageExt,
-  type AllowedImageMime,
 } from "./imagePrep";
 import { MAX_MENTIONS, MentionChips, MentionPicker, type Mention } from "./MentionPicker";
 import { insertMention, typedMentionOffset } from "./mention-text";
@@ -35,16 +44,14 @@ import { insertMention, typedMentionOffset } from "./mention-text";
 // Topic creation has no community endpoint yet.
 const COMMUNITY_TOPICS_AVAILABLE = false;
 const MAX_PHOTOS = 9;
-type DraftPhoto = {
-  localPath: string;
-  contentType: AllowedImageMime;
-  ext: AllowedImageExt;
-  width?: number;
-  height?: number;
-  storagePath?: string;
-  sessionUri?: string;
+type Draft = {
+  id: string;
+  text: string;
+  key: string;
+  photos: DraftPhoto[];
+  visibility: PostVisibility;
+  mentions: Mention[];
 };
-type Draft = { text: string; key: string; photos: DraftPhoto[]; visibility: PostVisibility; mentions: Mention[] };
 
 function isLocalPhotoPath(value: unknown): value is string {
   return typeof value === "string" && /^post-community-[a-z0-9-]+\.[a-z0-9]{1,8}$/.test(value);
@@ -79,6 +86,69 @@ function readDraftPhotos(value: unknown): DraftPhoto[] {
 
 function hasDraftContent(draft: Draft | undefined, defaultVisibility: PostVisibility) {
   return Boolean(draft && (draft.text.trim() || draft.photos.length || draft.mentions.length || draft.visibility !== defaultVisibility));
+}
+
+function firstDraftLine(text: string): string {
+  const line = text.split(/\r?\n/).map(item => item.trim()).find(Boolean);
+  return line ?? "纯图片草稿";
+}
+
+function formatDraftTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "刚刚";
+  const diffMin = Math.floor((Date.now() - date.getTime()) / 60_000);
+  if (diffMin < 1) return "刚刚";
+  if (diffMin < 60) return `${diffMin} 分钟前`;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const now = new Date();
+  const sameDay =
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate();
+  if (sameDay) return `今天 ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function DraftThumbnail({ localPath, ui }: { localPath: string; ui: UiPalette }) {
+  const [uri, setUri] = useState<string | null>(null);
+  useEffect(() => {
+    let active = true;
+    void findMedia(localPath)
+      .then(found => {
+        if (!active) {
+          if (Platform.OS === "web" && found) URL.revokeObjectURL(found);
+          return;
+        }
+        setUri(found ?? null);
+      })
+      .catch(() => { if (active) setUri(null); });
+    return () => {
+      active = false;
+      if (Platform.OS === "web" && uri) URL.revokeObjectURL(uri);
+    };
+  }, [localPath]);
+
+  return (
+    <View
+      style={{
+        width: 44,
+        height: 44,
+        borderRadius: RADIUS.micro,
+        overflow: "hidden",
+        backgroundColor: ui.white,
+        borderWidth: StyleSheet.hairlineWidth,
+        borderColor: ui.line,
+        alignItems: "center",
+        justifyContent: "center",
+      }}
+    >
+      {uri ? (
+        <Image source={{ uri }} style={{ width: "100%", height: "100%" }} fadeDuration={0} />
+      ) : (
+        <Ionicons name="image-outline" size={18} color={ui.muted} />
+      )}
+    </View>
+  );
 }
 
 function readMentions(value: unknown): Mention[] {
@@ -187,7 +257,12 @@ export function ComposePostScreen({
   const { skin, ui } = useSkin();
   const s = useThemedStyles(createStyles);
   const storageKey = `companion:post-draft:v1:${ownerId}:${viewer.kind}:${viewer.id}`;
+  const boxKey = `companion:post-drafts:v2:${ownerId}:${viewer.kind}:${viewer.id}`;
   const [draft, setDraft] = useState<Draft>();
+  const [draftBox, setDraftBox] = useState<SavedPostDraft[]>([]);
+  const [dirty, setDirty] = useState(false);
+  const [draftSheetOpen, setDraftSheetOpen] = useState(false);
+  const [pendingSwitchDraft, setPendingSwitchDraft] = useState<SavedPostDraft>();
   const photos = draft?.photos ?? [];
   const hasContent = hasDraftContent(draft, defaultVisibility);
   const picking = useRef(false);
@@ -247,64 +322,50 @@ export function ComposePostScreen({
     let current = true;
     if (didRestoreDraft.current) return () => { alive.current = false; current = false; };
     didRestoreDraft.current = true;
-    const empty = (): Draft => ({ text: "", key: communityRequestKey(), photos: [], visibility: defaultVisibility, mentions: [] });
-    void AsyncStorage.getItem(storageKey).then(async raw => {
-      if (!current) return;
-      const saved: unknown = raw ? JSON.parse(raw) : null;
-      if (saved && typeof saved === "object" && "text" in saved && "key" in saved &&
-          typeof saved.text === "string" && typeof saved.key === "string") {
-        const rawPhotos = "photos" in saved ? readDraftPhotos(saved.photos) : [];
-        const validPhotos: DraftPhoto[] = [];
-        let cleanedCount = 0;
-        for (const photo of rawPhotos) {
-          try {
-            const found = await findMedia(photo.localPath);
-            if (Platform.OS === "web" && found) URL.revokeObjectURL(found);
-            if (found) validPhotos.push(photo);
-            else cleanedCount++;
-          } catch {
-            cleanedCount++;
-          }
-        }
-        if (!current) return;
-        const rawVisibility = "visibility" in saved ? saved.visibility : undefined;
-        const visibility = rawVisibility === undefined ? "PUBLIC"
-          : POST_VISIBILITIES.find(value => value === rawVisibility) ?? "PRIVATE";
-        const restored: Draft = {
-          text: saved.text,
-          key: saved.key,
-          photos: validPhotos,
-          visibility,
-          mentions: readMentions("mentions" in saved ? saved.mentions : undefined),
-        };
-        setDraft(restored);
-        if (cleanedCount > 0) {
-          void persist(restored).catch(() => undefined);
-          setToastMessage("已自动清理失效的草稿图片");
-        }
-      } else setDraft(empty());
+    const empty = (): Draft => ({
+      id: `draft-${communityRequestKey()}`,
+      text: "",
+      key: communityRequestKey(),
+      photos: [],
+      visibility: defaultVisibility,
+      mentions: [],
+    });
+    const fallbackLabel = initialAuthor?.displayName || (viewer.kind === "OWNER" ? "我的账号" : "我的家机");
+    setDraft(empty());
+    setDirty(false);
+    void loadDraftBox({
+      boxKey,
+      legacyKey: storageKey,
+      readPhotos: readDraftPhotos,
+      readMentions,
+      allowedVisibilities: POST_VISIBILITIES,
+      defaultAccountLabel: fallbackLabel,
+    }).then(loaded => {
+      if (current) setDraftBox(loaded);
     }).catch(() => {
-      if (current) { setDraft(empty()); setError("本机草稿暂时无法读取。"); }
+      if (current) setToastMessage("草稿箱暂时无法读取");
     });
     void client.profile(viewer).then(value => { if (current) setAuthor(value); }).catch(() => undefined);
     return () => { alive.current = false; current = false; };
-  }, [storageKey, client, viewer.kind, viewer.id, defaultVisibility]);
+  }, [boxKey, storageKey, client, viewer.kind, viewer.id, defaultVisibility]);
 
   useEffect(() => {
     const back = BackHandler.addEventListener("hardwareBackPress", () => {
       if (!pending.current && !picking.current) {
-        if (closing) setClosing(false);
-        else if (hasContent) { Keyboard.dismiss(); setClosing(true); }
+        if (pendingSwitchDraft) setPendingSwitchDraft(undefined);
+        else if (draftSheetOpen) setDraftSheetOpen(false);
+        else if (closing) setClosing(false);
+        else if (hasContent && dirty) { Keyboard.dismiss(); setClosing(true); }
         else onBack();
       }
       return true;
     });
     return () => back.remove();
-  }, [hasContent, closing, onBack]);
+  }, [hasContent, dirty, closing, draftSheetOpen, pendingSwitchDraft, onBack]);
 
   function persist(next?: Draft) {
     const sanitized = next
-      ? { ...next, photos: next.photos.map(({ sessionUri: _sessionUri, ...rest }) => rest) }
+      ? { ...next, photos: sanitizeDraftPhotos(next.photos) }
       : undefined;
     const operation = writes.current.then(() => sanitized && hasDraftContent(sanitized, defaultVisibility)
       ? AsyncStorage.setItem(storageKey, JSON.stringify(sanitized))
@@ -317,6 +378,7 @@ export function ComposePostScreen({
     if (!draft || pending.current || picking.current) return;
     const next = { ...draft, ...options, key: communityRequestKey() };
     setDraft(next);
+    setDirty(true);
     void persist(next).catch(() => { if (alive.current) setError("草稿未保存，请保留页面再试。"); });
   }
 
@@ -371,7 +433,10 @@ export function ComposePostScreen({
       if (!alive.current) { await Promise.allSettled(added.map(item => removeMedia(item.localPath))); return; }
       const next = { ...draft, photos: [...photos, ...added] };
       await persist(next);
-      if (alive.current) setDraft(next);
+      if (alive.current) {
+        setDraft(next);
+        if (added.length > 0) setDirty(true);
+      }
     } catch (err) {
       await Promise.allSettled(added.map(item => removeMedia(item.localPath)));
       if (alive.current) {
@@ -394,13 +459,32 @@ export function ComposePostScreen({
     try {
       const next = { ...draft, photos: photos.filter(photo => photo.localPath !== localPath) };
       await persist(next);
-      if (alive.current) setDraft(next);
-      await removeMedia(localPath).catch(() => undefined);
+      if (alive.current) {
+        setDraft(next);
+        setDirty(true);
+      }
+      const referenced = collectReferencedPhotoPaths(draftBox);
+      if (!referenced.has(localPath)) {
+        await removeMedia(localPath).catch(() => undefined);
+      }
       if (target?.storagePath) {
         await client.deletePostMedia?.(target.storagePath).catch(() => undefined);
       }
     } catch { if (alive.current) setError("照片未移除，请重试。"); }
     finally { pending.current = false; if (alive.current) setIsExiting(false); }
+  }
+
+  function toSavedDraft(source: Draft): SavedPostDraft {
+    return {
+      id: source.id,
+      text: source.text,
+      key: communityRequestKey(),
+      photos: sanitizeDraftPhotos(source.photos),
+      visibility: source.visibility,
+      mentions: source.mentions,
+      updatedAt: new Date().toISOString(),
+      accountLabel: author?.displayName || initialAuthor?.displayName || (viewer.kind === "OWNER" ? "我的账号" : "我的家机"),
+    };
   }
 
   async function exit(keep: boolean) {
@@ -409,22 +493,122 @@ export function ComposePostScreen({
     setIsExiting(true);
     setExitError("");
     try {
-      await persist(keep ? draft : undefined);
-      if (!keep) {
+      if (keep && draft && hasContent) {
+        const savedList = await saveDraftToBox(boxKey, toSavedDraft(draft));
+        if (alive.current) setDraftBox(savedList);
+        await persist(undefined);
+        if (alive.current) {
+          setClosing(false);
+          setDirty(false);
+          setToastMessage("已存为草稿");
+          onDraftSaved();
+        }
+      } else {
+        await persist(undefined);
+        const referenced = collectReferencedPhotoPaths(draftBox);
         await Promise.allSettled([
-          ...photos.map(photo => removeMedia(photo.localPath)),
+          ...photos
+            .filter(photo => !referenced.has(photo.localPath))
+            .map(photo => removeMedia(photo.localPath)),
           ...photos.filter(photo => photo.storagePath).map(photo => client.deletePostMedia?.(photo.storagePath!)),
         ]);
-      }
-      if (alive.current) {
-        if (keep) onDraftSaved();
-        else onBack();
+        if (alive.current) {
+          setClosing(false);
+          onBack();
+        }
       }
     } catch {
       if (alive.current) setExitError(keep ? "草稿未保存，请重试。" : "本机草稿未能清除，请重试。");
     } finally {
       pending.current = false;
       if (alive.current) setIsExiting(false);
+    }
+  }
+
+  async function applySavedDraft(entry: SavedPostDraft) {
+    const validPhotos: DraftPhoto[] = [];
+    let cleanedCount = 0;
+    for (const photo of entry.photos) {
+      try {
+        const found = await findMedia(photo.localPath);
+        if (Platform.OS === "web" && found) URL.revokeObjectURL(found);
+        if (found) validPhotos.push(photo);
+        else cleanedCount++;
+      } catch {
+        cleanedCount++;
+      }
+    }
+    if (!alive.current) return;
+    const nextDraft: Draft = {
+      id: entry.id,
+      text: entry.text,
+      key: communityRequestKey(),
+      photos: validPhotos,
+      visibility: entry.visibility,
+      mentions: entry.mentions,
+    };
+    setDraft(nextDraft);
+    setDirty(false);
+    setDraftSheetOpen(false);
+    setPendingSwitchDraft(undefined);
+    await persist(undefined).catch(() => undefined);
+    if (cleanedCount > 0) {
+      const updated = await saveDraftToBox(boxKey, { ...entry, photos: validPhotos }).catch(() => draftBox);
+      if (alive.current) {
+        setDraftBox(updated);
+        setToastMessage("已自动清理失效的草稿图片");
+      }
+    }
+  }
+
+  function requestSwitchDraft(entry: SavedPostDraft) {
+    if (pending.current || picking.current) return;
+    if (hasContent && dirty && draft?.id !== entry.id) {
+      setDraftSheetOpen(false);
+      setPendingSwitchDraft(entry);
+      return;
+    }
+    void applySavedDraft(entry);
+  }
+
+  async function confirmSwitchDraft(saveCurrent: boolean) {
+    const target = pendingSwitchDraft;
+    if (!target || pending.current || picking.current) return;
+    pending.current = true;
+    setIsExiting(true);
+    try {
+      if (saveCurrent && draft && hasContent) {
+        const savedList = await saveDraftToBox(boxKey, toSavedDraft(draft));
+        if (alive.current) setDraftBox(savedList);
+      } else {
+        const referenced = collectReferencedPhotoPaths(draftBox);
+        await Promise.allSettled(
+          photos
+            .filter(photo => !referenced.has(photo.localPath))
+            .map(photo => removeMedia(photo.localPath)),
+        );
+      }
+      await applySavedDraft(target);
+      if (alive.current && saveCurrent) setToastMessage("原草稿已保存");
+    } catch {
+      if (alive.current) setToastMessage("切换草稿失败，请重试");
+    } finally {
+      pending.current = false;
+      if (alive.current) setIsExiting(false);
+    }
+  }
+
+  async function handleDeleteDraft(draftId: string) {
+    if (pending.current || picking.current) return;
+    pending.current = true;
+    try {
+      const { next, unreferencedPaths } = await deleteDraftFromBox(boxKey, draftId, draft?.photos ?? []);
+      if (alive.current) setDraftBox(next);
+      await Promise.allSettled(unreferencedPaths.map(path => removeMedia(path)));
+    } catch {
+      if (alive.current) setToastMessage("草稿删除失败，请重试");
+    } finally {
+      pending.current = false;
     }
   }
 
@@ -483,7 +667,12 @@ export function ComposePostScreen({
     if (currentDraft.visibility !== "PUBLIC" && post.visibility !== currentDraft.visibility) {
       throw new Error("服务端返回的可见范围与你选择的不一致。请先核对动态，草稿已保留。");
     }
-    await Promise.allSettled(currentDraft.photos.map(photo => removeMedia(photo.localPath)));
+    const { next: nextBox, unreferencedPaths } = await deleteDraftFromBox(boxKey, currentDraft.id, []).catch(() => ({
+      next: draftBox,
+      unreferencedPaths: currentDraft.photos.map(photo => photo.localPath),
+    }));
+    if (alive.current) setDraftBox(nextBox);
+    await Promise.allSettled(unreferencedPaths.map(path => removeMedia(path)));
     await persist().catch(() => undefined);
     return post;
   }
@@ -553,24 +742,40 @@ export function ComposePostScreen({
         <Pressable
           accessibilityRole="button"
           disabled={busy || isUploadingMedia || !draft}
-          onPress={() => { if (hasContent) { Keyboard.dismiss(); setClosing(true); } else onBack(); }}
+          onPress={() => { if (hasContent && dirty) { Keyboard.dismiss(); setClosing(true); } else onBack(); }}
           style={({ pressed }) => [s.cancelBtn, pressed && { opacity: 0.7 }]}
         >
           <Text style={s.cancelText}>取消</Text>
         </Pressable>
         <View style={{ flex: 1 }} />
-        <Pressable
-          accessibilityRole="button"
-          disabled={!canPublish}
-          onPress={() => void publish()}
-          style={({ pressed }) => [
-            s.publishBtn,
-            !canPublish && s.publishBtnDisabled,
-            pressed && canPublish && { opacity: 0.85 },
-          ]}
-        >
-          <Text style={s.publishText}>{isPublishing ? "发布中" : "发布"}</Text>
-        </Pressable>
+        <View style={s.headerRight}>
+          {draftBox.length > 0 && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`草稿箱，共 ${draftBox.length} 条`}
+              disabled={busy || isUploadingMedia}
+              onPress={() => { Keyboard.dismiss(); setDraftSheetOpen(true); }}
+              style={({ pressed }) => [s.draftBtn, pressed && { opacity: 0.72 }]}
+            >
+              <Text style={s.draftBtnText}>草稿</Text>
+              <View style={s.draftCountBadge}>
+                <Text style={s.draftCountText}>{draftBox.length}</Text>
+              </View>
+            </Pressable>
+          )}
+          <Pressable
+            accessibilityRole="button"
+            disabled={!canPublish}
+            onPress={() => void publish()}
+            style={({ pressed }) => [
+              s.publishBtn,
+              !canPublish && s.publishBtnDisabled,
+              pressed && canPublish && { opacity: 0.85 },
+            ]}
+          >
+            <Text style={s.publishText}>{isPublishing ? "发布中" : "发布"}</Text>
+          </Pressable>
+        </View>
       </View>
 
       <View
@@ -729,16 +934,89 @@ export function ComposePostScreen({
         </View>
       </BottomSheet>
 
-      <BottomSheet visible={closing} title="这条动态还没发布" onClose={() => {
-        if (!busy) { setClosing(false); setExitError(""); }
-      }}>
-        <View style={s.sheetActions}>
-          <Text style={s.sheetHint}>保存后下次进入发动态页可继续编辑。</Text>
-          {exitError !== "" && <Text accessibilityRole="alert" style={s.sheetHint}>{exitError}</Text>}
-          <CommunityButton primary label="存为草稿" disabled={busy} onPress={() => void exit(true)} />
-          <CommunityButton label="不保存，直接离开" disabled={busy} onPress={() => void exit(false)} />
-          <CommunityButton label="继续编辑" disabled={busy} onPress={() => { setClosing(false); setExitError(""); }} />
-        </View>
+      <GlassConfirmSheet
+        visible={closing}
+        title="要保存这条草稿吗？"
+        message={exitError || "保存后可在右上角「草稿」中随时继续编辑。"}
+        confirmLabel="保存草稿"
+        discardLabel="不保存"
+        cancelLabel="继续编辑"
+        busy={busy}
+        onConfirm={() => void exit(true)}
+        onDiscard={() => void exit(false)}
+        onClose={() => {
+          if (!busy) { setClosing(false); setExitError(""); }
+        }}
+      />
+
+      <GlassConfirmSheet
+        visible={Boolean(pendingSwitchDraft)}
+        title="替换当前编辑内容？"
+        message="当前编辑区有未保存改动，加载草稿前可先保存为草稿。"
+        confirmLabel="保存并切换"
+        discardLabel="直接替换"
+        cancelLabel="继续编辑"
+        busy={busy}
+        onConfirm={() => void confirmSwitchDraft(true)}
+        onDiscard={() => void confirmSwitchDraft(false)}
+        onClose={() => {
+          if (!busy) setPendingSwitchDraft(undefined);
+        }}
+      />
+
+      <BottomSheet
+        visible={draftSheetOpen}
+        title="草稿箱"
+        badge={draftBox.length > 0 ? `${draftBox.length}` : undefined}
+        onClose={() => setDraftSheetOpen(false)}
+      >
+        {draftBox.length === 0 ? (
+          <GlassEmptyState
+            icon="document-text-outline"
+            title="还没有草稿"
+            subtitle="未发布的动态保存后会出现在这里。"
+          />
+        ) : (
+          <ScrollView style={s.draftListScroll} contentContainerStyle={s.draftListContent}>
+            {draftBox.map(item => (
+              <Pressable
+                key={item.id}
+                accessibilityRole="button"
+                onPress={() => requestSwitchDraft(item)}
+                style={({ pressed }) => [s.draftRow, pressed && { opacity: 0.78 }]}
+              >
+                {item.photos[0] ? (
+                  <DraftThumbnail localPath={item.photos[0].localPath} ui={ui} />
+                ) : (
+                  <View style={s.draftTextTile}>
+                    <Ionicons name="document-text-outline" size={18} color={ui.muted} />
+                  </View>
+                )}
+                <View style={s.draftRowBody}>
+                  <Text style={s.draftRowTitle} numberOfLines={1}>
+                    {firstDraftLine(item.text)}
+                  </Text>
+                  <Text style={s.draftRowMeta} numberOfLines={1}>
+                    {formatDraftTime(item.updatedAt)} · {item.accountLabel}
+                    {item.photos.length > 0 ? ` · ${item.photos.length} 图` : ""}
+                  </Text>
+                </View>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="删除草稿"
+                  hitSlop={8}
+                  onPress={event => {
+                    event.stopPropagation?.();
+                    void handleDeleteDraft(item.id);
+                  }}
+                  style={({ pressed }) => [s.draftDeleteBtn, pressed && { opacity: 0.6 }]}
+                >
+                  <Ionicons name="trash-outline" size={17} color={ui.muted} />
+                </Pressable>
+              </Pressable>
+            ))}
+          </ScrollView>
+        )}
       </BottomSheet>
     </View>
   );
@@ -756,6 +1034,29 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   },
   cancelBtn: { paddingVertical: 6, paddingHorizontal: 4 },
   cancelText: { fontSize: 15, color: ui.muted, fontWeight: "500" },
+  headerRight: { flexDirection: "row", alignItems: "center", gap: 10 },
+  draftBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: RADIUS.pill,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: ui.line,
+    backgroundColor: ui.white,
+  },
+  draftBtnText: { fontSize: 13.5, fontWeight: "600", color: ui.ink },
+  draftCountBadge: {
+    minWidth: 18,
+    height: 18,
+    paddingHorizontal: 5,
+    borderRadius: RADIUS.pill,
+    backgroundColor: ui.accentWash,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  draftCountText: { fontSize: 11, fontWeight: "700", color: ui.accentInk },
   publishBtn: {
     paddingHorizontal: 18,
     paddingVertical: 8,
@@ -835,4 +1136,37 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   counter: { fontSize: 12.5, color: ui.muted },
   sheetActions: { gap: 10 },
   sheetHint: { fontSize: 13, color: ui.muted, marginBottom: 4 },
+  draftListScroll: { maxHeight: 360 },
+  draftListContent: { gap: 8, paddingBottom: 6 },
+  draftRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: RADIUS.cardInner,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: ui.line,
+    backgroundColor: ui.white,
+  },
+  draftTextTile: {
+    width: 44,
+    height: 44,
+    borderRadius: RADIUS.micro,
+    backgroundColor: ui.accentWash,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: ui.line,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  draftRowBody: { flex: 1, minWidth: 0, gap: 3 },
+  draftRowTitle: { fontSize: 14.5, fontWeight: "600", color: ui.ink },
+  draftRowMeta: { fontSize: 12, color: ui.muted },
+  draftDeleteBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: RADIUS.pill,
+    alignItems: "center",
+    justifyContent: "center",
+  },
 });
