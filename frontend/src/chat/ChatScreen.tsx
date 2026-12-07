@@ -1630,7 +1630,7 @@ export function ChatScreen({
                         { backgroundColor: skin.isDark ? "rgba(42,32,44,0.72)" : "rgba(255,255,255,0.78)", borderColor: ui.highlight },
                       ]}
                     >
-                      <Ionicons name="heart" size={11} color="#D46A84" />
+                      <Ionicons name="heart" size={11} color={ui.affection} />
                     </View>
                   )}
                   {reminderLabel && <Text style={styles.reminderLabel}>{reminderLabel}</Text>}

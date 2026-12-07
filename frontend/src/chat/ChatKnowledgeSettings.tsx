@@ -158,7 +158,7 @@ export function ChatKnowledgeSettings({ client, companionId, kind, onOpenSkillHa
           {catalog.skills.shared?.map(skill => (
             <View key={skill.id} style={[styles.entry, styles.heading]}>
               <Text style={styles.title}>{skill.title}</Text>
-              <CommunityButton label="关闭" disabled={busy}
+              <CommunityButton label="停用" disabled={busy}
                 onPress={() => void run(async () => applySkills(await client.toggleOfficialSkill!(companionId, skill.id, false)))} />
             </View>
           ))}

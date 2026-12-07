@@ -1,4 +1,5 @@
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
+import { useReducedMotion } from "../theme/motionTokens";
 import type { UiPalette } from "../theme/skinTokens";
 import { useEffect, useRef, useState } from "react";
 import { Animated, Easing, StyleSheet, View } from "react-native";
@@ -18,6 +19,7 @@ export function PearlTransitionLoader({
 }) {
   const styles = useThemedStyles(createStyles);
   const { ui } = useSkin();
+  const reducedMotion = useReducedMotion();
   const [mounted, setMounted] = useState(visible);
   const fade = useRef(new Animated.Value(visible ? 1 : 0)).current;
   const breath = useRef(new Animated.Value(0)).current;
@@ -26,6 +28,10 @@ export function PearlTransitionLoader({
   useEffect(() => {
     if (visible) {
       setMounted(true);
+      if (reducedMotion) {
+        fade.setValue(1);
+        return;
+      }
       Animated.timing(fade, {
         toValue: 1,
         duration: 120,
@@ -33,6 +39,11 @@ export function PearlTransitionLoader({
         useNativeDriver: true,
       }).start();
     } else if (mounted) {
+      if (reducedMotion) {
+        fade.setValue(0);
+        setMounted(false);
+        return;
+      }
       Animated.timing(fade, {
         toValue: 0,
         duration: 240,
@@ -42,10 +53,10 @@ export function PearlTransitionLoader({
         if (finished) setMounted(false);
       });
     }
-  }, [visible, mounted, fade]);
+  }, [visible, mounted, fade, reducedMotion]);
 
   useEffect(() => {
-    if (!mounted) return;
+    if (!mounted || reducedMotion) return;
     const breathLoop = Animated.loop(
       Animated.sequence([
         Animated.timing(breath, {
@@ -76,7 +87,7 @@ export function PearlTransitionLoader({
       breathLoop.stop();
       ringLoop.stop();
     };
-  }, [mounted, breath, ringExpand]);
+  }, [mounted, reducedMotion, breath, ringExpand]);
 
   if (!mounted) return null;
 

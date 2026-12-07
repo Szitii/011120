@@ -106,7 +106,7 @@ export function LiquidColorSliders() {
     () => ({
       borderWidth: 0.5,
       borderColor: skin.isDark ? "rgba(255,255,255,0.42)" : "rgba(255,255,255,0.92)",
-      shadowColor: "#1E293B",
+      shadowColor: ui.shadow,
       shadowOffset: { width: 0, height: 2 },
       shadowOpacity: skin.isDark ? 0.36 : 0.16,
       shadowRadius: 5,

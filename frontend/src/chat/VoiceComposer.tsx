@@ -248,7 +248,7 @@ export function VoiceComposer({ disabled, onRecord, onChange, onSend }: {
                 width: 2.5,
                 height: cancelPending ? 6 : Math.round(18 * amp),
                 borderRadius: 1.25,
-                backgroundColor: cancelPending ? ui.muted : "#FFFFFF",
+                backgroundColor: cancelPending ? ui.muted : ui.onDark,
                 opacity: cancelPending ? 0.55 : 0.9,
                 transform: !reducedMotion && !cancelPending
                   ? [{ scaleY: waveAnim.interpolate({ inputRange: [0, 1], outputRange: [i % 2 === 0 ? 0.7 : 1.15, i % 2 === 0 ? 1.15 : 0.7] }) }]
