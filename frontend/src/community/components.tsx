@@ -455,7 +455,7 @@ export const ContentCard = memo(function ContentCard({
               event.stopPropagation?.();
               onTopicPress(segment.value);
             }}
-            style={{ color: ui.accentInk, fontWeight: "600" }}
+            style={{ color: ui.accentInk, fontWeight: "500" }}
           >
             {segment.raw}
           </Text>
@@ -551,23 +551,6 @@ export const ContentCard = memo(function ContentCard({
       {showActions && <View pointerEvents="box-none"
         style={[communityStyles.cardFooter, inFeed && communityStyles.feedCardFooter, flat && communityStyles.flatFooter]}>
         <View pointerEvents="box-none" style={[communityStyles.cardFooterLeft, inFeed && communityStyles.feedCardActions]}>
-          {onDetail && "commentsCount" in item && (
-            <PressableScale
-              haptic="impactLight"
-              accessibilityRole="button"
-              accessibilityLabel={`查看评论（${item.commentsCount}）`}
-              onPress={onDetail}
-              style={communityStyles.actionItem}
-              contentStyle={communityStyles.actionChipInner}
-            >
-              <Ionicons name="chatbubble-outline" size={15} color={ui.muted} />
-              <View style={communityStyles.countSlot}>
-                <Text style={communityStyles.actionChipText}>
-                  {item.commentsCount > 0 ? item.commentsCount : ""}
-                </Text>
-              </View>
-            </PressableScale>
-          )}
           {(onLike || onLikers) && "likeCount" in item && (
             <View pointerEvents="box-none" style={communityStyles.actionGroup}>
               {onLike && (
@@ -619,6 +602,23 @@ export const ContentCard = memo(function ContentCard({
               <View style={communityStyles.countSlot}>
                 <Text style={[communityStyles.actionChipText, item.bookmarkedByMe && { color: ui.ink }]}>
                   {bookmarkCount > 0 ? bookmarkCount : ""}
+                </Text>
+              </View>
+            </PressableScale>
+          )}
+          {onDetail && "commentsCount" in item && (
+            <PressableScale
+              haptic="impactLight"
+              accessibilityRole="button"
+              accessibilityLabel={`查看评论（${item.commentsCount}）`}
+              onPress={onDetail}
+              style={communityStyles.actionItem}
+              contentStyle={communityStyles.actionChipInner}
+            >
+              <Ionicons name="chatbubble-outline" size={15} color={ui.muted} />
+              <View style={communityStyles.countSlot}>
+                <Text style={communityStyles.actionChipText}>
+                  {item.commentsCount > 0 ? item.commentsCount : ""}
                 </Text>
               </View>
             </PressableScale>

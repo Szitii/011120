@@ -1,13 +1,19 @@
-import { LiquidSegmentedControl } from "../components/LiquidSegmentedControl";
-import { WellTextInput } from "../components/NeumorphicWell";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { FlatList, Keyboard, Pressable, Text, View } from "react-native";
+import Ionicons from "@expo/vector-icons/Ionicons";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentRef } from "react";
+import { FlatList, Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import type { ActorContext, CommunitySearchCategory, CommunitySearchItem } from "../../../contracts/community.ts";
-import type { CommunityClient } from "./client";
+import { DewdropLoader } from "../components/DewdropLoader";
+import { GlassEmptyState } from "../components/GlassEmptyState";
+import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
+import { LiquidSegmentedControl } from "../components/LiquidSegmentedControl";
+import { PressableScale } from "../components/PressableScale";
 import type { CommunityTarget } from "../state/navigation";
-import { useSkin } from "../theme/SkinProvider";
-import { ActorLine, CommunityButton, SecondaryHeading, useCommunityStyles } from "./components";
+import { CHROME, RADIUS } from "../theme/layoutTokens";
+import { useSkin, useThemedStyles } from "../theme/SkinProvider";
+import type { UiPalette } from "../theme/skinTokens";
+import type { CommunityClient } from "./client";
+import { ActorLine, CommunityButton, useCommunityStyles } from "./components";
 import {
   addRecentSearch,
   mergeSearchResults,
@@ -18,11 +24,12 @@ import {
   SEARCH_DEBOUNCE_MS,
   SEARCH_QUERY_LIMIT,
   SEARCH_TIMEOUT_MS,
-  searchQuery,
   searchErrorMessage,
+  searchQuery,
   searchResultKey,
   searchResultTarget,
 } from "./search";
+import { SEED_TOPICS } from "./topic-text";
 
 const TOUCH_TARGET = 44;
 const SEARCH_TABS = SEARCH_CATEGORIES.map(({ id, label }) => ({ key: id, label }));
@@ -41,22 +48,43 @@ export function CommunitySearchScreen({
   viewer,
   search,
   revision,
+  visible = true,
   initialQuery,
   initialCategory,
+  onBack,
   onNavigate,
 }: {
   ownerId: string;
   viewer: ActorContext;
   search: CommunityClient["search"];
   revision: number;
+  visible?: boolean;
   initialQuery?: string;
   initialCategory?: CommunitySearchCategory;
+  onBack?: () => void;
   onNavigate: (target: CommunityTarget) => void;
 }) {
   const s = useCommunityStyles();
   const { ui } = useSkin();
+  const ls = useThemedStyles(createLocalStyles);
+  const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
+
   const [input, setInput] = useState(initialQuery ?? "");
   const [category, setCategory] = useState<CommunitySearchCategory>(initialCategory ?? "ALL");
+  const [results, setResults] = useState<Results>();
+  const [recent, setRecent] = useState<string[]>();
+  const [historyVersion, setHistoryVersion] = useState(0);
+  const [historyError, setHistoryError] = useState("");
+  const writing = useRef(false);
+  const [savingHistory, setSavingHistory] = useState(false);
+  const request = useRef<AbortController | undefined>(undefined);
+  const query = searchQuery(input);
+  const hasInput = input.trim().length > 0;
+  const key = JSON.stringify([viewer.kind, viewer.id, query, category, revision]);
+  const invalidQuery = !query && input.replace(/^\s*@*/, "").trim() !== "";
+  const visibleResult = results?.key === key ? results : undefined;
+  const historyKey = recentSearchKey(ownerId);
+  const { kind: viewerKind, id: viewerId } = viewer;
 
   useEffect(() => {
     if (initialQuery !== undefined) {
@@ -67,19 +95,23 @@ export function CommunitySearchScreen({
       setCategory(initialCategory);
     }
   }, [initialQuery, initialCategory]);
-  const [results, setResults] = useState<Results>();
-  const [recent, setRecent] = useState<string[]>();
-  const [historyVersion, setHistoryVersion] = useState(0);
-  const [historyError, setHistoryError] = useState("");
-  const writing = useRef(false);
-  const [savingHistory, setSavingHistory] = useState(false);
-  const request = useRef<AbortController | undefined>(undefined);
-  const query = searchQuery(input);
-  const key = JSON.stringify([viewer.kind, viewer.id, query, category, revision]);
-  const invalidQuery = !query && input.replace(/^\s*@*/, "").trim() !== "";
-  const visible = results?.key === key ? results : undefined;
-  const historyKey = recentSearchKey(ownerId);
-  const { kind: viewerKind, id: viewerId } = viewer;
+
+  useEffect(() => {
+    if (!visible || initialQuery) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const raf = requestAnimationFrame(() => {
+      if (cancelled) return;
+      timer = setTimeout(() => {
+        if (!cancelled) inputRef.current?.focus();
+      }, 80);
+    });
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(raf);
+      if (timer) clearTimeout(timer);
+    };
+  }, [visible, initialQuery]);
 
   useEffect(() => {
     let current = true;
@@ -164,13 +196,24 @@ export function CommunitySearchScreen({
     };
   }, [search, query, run]);
 
-  function changeInput(value: string) {
+  function changeInput(value: string, nextCategory?: CommunitySearchCategory) {
     if (searchQuery(value) !== query) setResults(undefined);
+    if (nextCategory && nextCategory !== category) {
+      setResults(undefined);
+      setCategory(nextCategory);
+    }
     setInput(value);
   }
 
-  function rememberQuery() {
-    if (recent && query) void writeRecent(addRecentSearch(recent, query));
+  function rememberQuery(explicit?: string) {
+    const target = explicit ? searchQuery(explicit) : query;
+    if (recent && target) void writeRecent(addRecentSearch(recent, target));
+  }
+
+  function pickSuggestion(term: string, nextCategory?: CommunitySearchCategory) {
+    changeInput(term, nextCategory);
+    rememberQuery(term);
+    Keyboard.dismiss();
   }
 
   function openResult(result: CommunitySearchItem) {
@@ -179,83 +222,318 @@ export function CommunitySearchScreen({
     onNavigate(searchResultTarget(result));
   }
 
-  return <View style={s.page}>
-    <FlatList
-      data={query ? visible?.items ?? [] : []}
-      keyExtractor={searchResultKey}
-      keyboardShouldPersistTaps="handled"
-      keyboardDismissMode="on-drag"
-      contentContainerStyle={[s.content, s.feedContent]}
-      ListHeaderComponent={<>
-        <SecondaryHeading title="搜索社区" />
-        <View style={s.row}>
-          <WellTextInput
+  return (
+    <View style={s.page}>
+      {/* Single-line SafeArea Header: [<] + [Search Glass Capsule] */}
+      <View style={ls.headerRow}>
+        {onBack && (
+          <PressableScale
+            haptic="impactLight"
+            accessibilityRole="button"
+            accessibilityLabel="返回"
+            onPress={() => {
+              Keyboard.dismiss();
+              onBack();
+            }}
+            style={ls.backBtn}
+            contentStyle={ls.backBtnInner}
+          >
+            <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
+            <Ionicons name="chevron-back" size={20} color={ui.ink} />
+          </PressableScale>
+        )}
+
+        <View style={ls.searchCapsule}>
+          <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
+          <Ionicons name="search-outline" size={17} color={ui.muted} />
+          <TextInput
+            ref={inputRef}
             accessibilityLabel="搜索社区"
             autoCapitalize="none"
             autoCorrect={false}
             maxLength={SEARCH_QUERY_LIMIT * 2}
-            onChangeText={changeInput}
-            onSubmitEditing={rememberQuery}
-            placeholder="昵称、@用户名或动态关键词"
-            placeholderTextColor={ui.muted}
+            onChangeText={text => changeInput(text)}
+            onSubmitEditing={() => rememberQuery()}
+            placeholder="搜索昵称、@账号、#话题或动态"
+            placeholderTextColor={ui.placeholder}
             returnKeyType="search"
-            containerStyle={{ flex: 1, minWidth: 0 }}
-            style={[s.input, { minHeight: TOUCH_TARGET, textAlignVertical: "center" }]}
+            style={ls.searchInput}
             value={input}
           />
-          {input !== "" && <CommunityButton label="清除" accessibilityLabel="清除搜索词" onPress={() => changeInput("")} />}
-        </View>
-        <LiquidSegmentedControl items={SEARCH_TABS} selected={category} onSelect={key => {
-          if (key === category) return;
-          setResults(undefined);
-          setCategory(key);
-        }} />
-      </>}
-      renderItem={({ item }) => <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={item.type === "ACTOR" ? `查看${item.actor.displayName}的主页` : `查看动态，${item.excerpt}`}
-        style={s.card}
-        onPress={() => openResult(item)}>
-        {item.type === "ACTOR" ? <ActorLine actor={item.actor}
-          subtitle={`@${item.actor.handle}`} />
-          : <>
-            <ActorLine actor={item.author} subtitle={`@${item.author.handle}`} />
-            <Text style={s.body} numberOfLines={3}>{item.excerpt}</Text>
-          </>}
-      </Pressable>}
-      ListEmptyComponent={
-        invalidQuery ? <Text style={s.error}>请输入不超过 {SEARCH_QUERY_LIMIT} 个字的搜索词。</Text>
-          : query && (!visible || visible.loading) ? <Text accessibilityLiveRegion="polite" style={s.meta}>正在搜索…</Text>
-          : query && !visible?.error ? <Text accessibilityLiveRegion="polite" style={s.meta}>没有找到匹配的结果。</Text>
-          : undefined
-      }
-      ListFooterComponent={<>
-        {!!query && visible?.error && <View style={s.card}>
-          <Text accessibilityRole="alert" style={s.error}>{visible.error.title}</Text>
-          <CommunityButton label="重试" onPress={() => void run(visible.error?.cursor)} />
-        </View>}
-        {!!query && visible?.nextCursor && !visible.error && <CommunityButton
-          label={visible.loading ? "正在加载…" : "加载更多"} disabled={visible.loading}
-          onPress={() => void run(visible.nextCursor ?? undefined)} />}
-        {!input.trim() && !!recent?.length && <View style={s.card}>
-          <View style={s.row}>
-            <Text style={[s.author, s.actorTextWrap]}>近期搜索</Text>
-            <CommunityButton label="全部清空" disabled={savingHistory} onPress={() => void writeRecent([])} />
-          </View>
-          {recent.map(term => <View key={term} style={s.row}>
-            <Pressable accessibilityRole="button"
-              onPress={() => changeInput(term)} style={[s.actorTextWrap, { minHeight: TOUCH_TARGET, justifyContent: "center" }]}>
-              <Text style={s.body} numberOfLines={1}>{term}</Text>
+          {input !== "" && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="清除搜索词"
+              hitSlop={8}
+              onPress={() => changeInput("")}
+              style={ls.clearCircle}
+            >
+              <Ionicons name="close" size={14} color={ui.muted} />
             </Pressable>
-            <CommunityButton label="删除" accessibilityLabel={`删除近期搜索：${term}`} disabled={savingHistory}
-              onPress={() => void writeRecent(recent.filter(value => value !== term))} />
-          </View>)}
-        </View>}
-        {!input.trim() && historyError !== "" && <View style={s.card}>
-          <Text accessibilityRole="alert" style={s.error}>{historyError}</Text>
-          {!recent && <CommunityButton label="重试读取" onPress={() => setHistoryVersion(value => value + 1)} />}
-        </View>}
-      </>}
-    />
-  </View>;
+          )}
+        </View>
+      </View>
+
+      {!hasInput ? (
+        /* Discovery State: hide 4 result tabs, show Recent Searches + Recommended Topics */
+        <ScrollView
+          style={{ flex: 1 }}
+          contentContainerStyle={ls.discoveryContent}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+        >
+          {!!recent?.length && (
+            <View style={ls.sectionCard}>
+              <LiquidGlassSurface glass variant="chrome" borderRadius={RADIUS.cardOuter} style={StyleSheet.absoluteFill} />
+              <View style={ls.sectionHeader}>
+                <Text style={ls.sectionTitle}>最近搜索</Text>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="清空最近搜索"
+                  disabled={savingHistory}
+                  hitSlop={8}
+                  onPress={() => void writeRecent([])}
+                  style={({ pressed }) => [ls.trashBtn, pressed && { opacity: 0.65 }]}
+                >
+                  <Ionicons name="trash-outline" size={16} color={ui.muted} />
+                </Pressable>
+              </View>
+              <View style={ls.pillWrap}>
+                {recent.map(term => (
+                  <Pressable
+                    key={term}
+                    accessibilityRole="button"
+                    accessibilityLabel={`搜索 ${term}`}
+                    onPress={() => pickSuggestion(term)}
+                    style={({ pressed }) => [ls.glassPill, pressed && { opacity: 0.72 }]}
+                  >
+                    <Text style={ls.glassPillText} numberOfLines={1}>{term}</Text>
+                  </Pressable>
+                ))}
+              </View>
+            </View>
+          )}
+
+          <View style={ls.sectionCard}>
+            <LiquidGlassSurface glass variant="chrome" borderRadius={RADIUS.cardOuter} style={StyleSheet.absoluteFill} />
+            <View style={ls.sectionHeader}>
+              <Text style={ls.sectionTitle}>推荐话题</Text>
+            </View>
+            <View style={ls.pillWrap}>
+              {SEED_TOPICS.map(topic => (
+                <Pressable
+                  key={topic}
+                  accessibilityRole="button"
+                  accessibilityLabel={`探索话题 ${topic}`}
+                  onPress={() => pickSuggestion(`#${topic}`, "POST")}
+                  style={({ pressed }) => [ls.topicPill, pressed && { opacity: 0.72 }]}
+                >
+                  <Text style={ls.topicPillText} numberOfLines={1}>#{topic}</Text>
+                </Pressable>
+              ))}
+            </View>
+          </View>
+
+          {historyError !== "" && (
+            <View style={s.card}>
+              <Text accessibilityRole="alert" style={s.error}>{historyError}</Text>
+              {!recent && <CommunityButton label="重试读取" onPress={() => setHistoryVersion(value => value + 1)} />}
+            </View>
+          )}
+        </ScrollView>
+      ) : (
+        /* Result State: expand 4 category tabs + result list */
+        <FlatList
+          data={query ? visibleResult?.items ?? [] : []}
+          keyExtractor={searchResultKey}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+          contentContainerStyle={[s.content, s.feedContent]}
+          ListHeaderComponent={
+            <View style={ls.tabsWrap}>
+              <LiquidSegmentedControl
+                items={SEARCH_TABS}
+                selected={category}
+                onSelect={nextKey => {
+                  if (nextKey === category) return;
+                  setResults(undefined);
+                  setCategory(nextKey);
+                }}
+              />
+            </View>
+          }
+          renderItem={({ item }) => (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={item.type === "ACTOR" ? `查看${item.actor.displayName}的主页` : `查看动态，${item.excerpt}`}
+              style={s.card}
+              onPress={() => openResult(item)}
+            >
+              {item.type === "ACTOR" ? (
+                <ActorLine actor={item.actor} subtitle={`@${item.actor.handle}`} />
+              ) : (
+                <>
+                  <ActorLine actor={item.author} subtitle={`@${item.author.handle}`} />
+                  <Text style={s.body} numberOfLines={3}>{item.excerpt}</Text>
+                </>
+              )}
+            </Pressable>
+          )}
+          ListEmptyComponent={
+            invalidQuery ? (
+              <GlassEmptyState
+                icon="alert-circle-outline"
+                title="搜索词过长"
+                subtitle={`请输入不超过 ${SEARCH_QUERY_LIMIT} 个字的搜索词。`}
+              />
+            ) : query && (!visibleResult || visibleResult.loading) ? (
+              <View style={ls.loadingWrap}>
+                <DewdropLoader size="md" accessibilityLabel="正在搜索社区内容" />
+              </View>
+            ) : query && visibleResult?.error ? (
+              <GlassEmptyState
+                icon="cloud-offline-outline"
+                title={visibleResult.error.title}
+                actionLabel="重试"
+                onAction={() => void run(visibleResult.error?.cursor)}
+              />
+            ) : query ? (
+              <GlassEmptyState
+                icon="search-outline"
+                title="没有找到相关内容"
+                subtitle="换个昵称、@账号或 #话题试试"
+              />
+            ) : undefined
+          }
+          ListFooterComponent={
+            !!query && visibleResult?.nextCursor && !visibleResult.error ? (
+              <CommunityButton
+                label={visibleResult.loading ? "正在加载…" : "加载更多"}
+                disabled={visibleResult.loading}
+                onPress={() => void run(visibleResult.nextCursor ?? undefined)}
+              />
+            ) : undefined
+          }
+        />
+      )}
+    </View>
+  );
 }
+
+const createLocalStyles = (ui: UiPalette) =>
+  StyleSheet.create({
+    headerRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 10,
+      paddingHorizontal: CHROME.screenInset,
+      paddingTop: 6,
+      paddingBottom: 10,
+    },
+    backBtn: {
+      width: TOUCH_TARGET,
+      height: TOUCH_TARGET,
+      borderRadius: RADIUS.pill,
+      overflow: "hidden",
+    },
+    backBtnInner: {
+      width: TOUCH_TARGET,
+      height: TOUCH_TARGET,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    searchCapsule: {
+      flex: 1,
+      minWidth: 0,
+      minHeight: TOUCH_TARGET,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
+      paddingHorizontal: 14,
+      borderRadius: RADIUS.pill,
+      overflow: "hidden",
+    },
+    searchInput: {
+      flex: 1,
+      minWidth: 0,
+      minHeight: TOUCH_TARGET,
+      fontSize: 15,
+      color: ui.ink,
+      paddingVertical: 0,
+    },
+    clearCircle: {
+      width: 24,
+      height: 24,
+      borderRadius: RADIUS.pill,
+      backgroundColor: ui.accentWash,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    discoveryContent: {
+      paddingHorizontal: CHROME.screenInset,
+      paddingTop: 6,
+      paddingBottom: 32,
+      gap: 14,
+    },
+    sectionCard: {
+      borderRadius: RADIUS.cardOuter,
+      overflow: "hidden",
+      padding: 16,
+      gap: 12,
+    },
+    sectionHeader: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+    },
+    sectionTitle: {
+      fontSize: 13.5,
+      fontWeight: "600",
+      color: ui.muted,
+    },
+    trashBtn: {
+      width: 30,
+      height: 30,
+      borderRadius: RADIUS.pill,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    pillWrap: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      gap: 8,
+    },
+    glassPill: {
+      paddingHorizontal: 12,
+      paddingVertical: 7,
+      borderRadius: RADIUS.pill,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: ui.line,
+      backgroundColor: ui.white,
+    },
+    glassPillText: {
+      fontSize: 13.5,
+      color: ui.ink,
+    },
+    topicPill: {
+      paddingHorizontal: 12,
+      paddingVertical: 7,
+      borderRadius: RADIUS.pill,
+      borderWidth: StyleSheet.hairlineWidth,
+      borderColor: ui.line,
+      backgroundColor: ui.accentWash,
+    },
+    topicPillText: {
+      fontSize: 13.5,
+      fontWeight: "500",
+      color: ui.accentInk,
+    },
+    tabsWrap: {
+      marginBottom: 8,
+    },
+    loadingWrap: {
+      paddingVertical: 48,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+  });

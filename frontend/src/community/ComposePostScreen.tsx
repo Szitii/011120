@@ -863,6 +863,15 @@ export function ComposePostScreen({
                 </>}
                 {draft && <MentionChips mentions={draft.mentions} disabled={busy || closing}
                   onRemove={id => edit({ mentions: draft.mentions.filter(mention => mention.id !== id) })} />}
+                {draft && extractTopics(draft.text).length > 0 && (
+                  <View style={s.topicChipRow}>
+                    {extractTopics(draft.text).map(topic => (
+                      <View key={topic} style={s.topicPreviewChip}>
+                        <Text style={s.topicPreviewText} numberOfLines={1}>#{topic}</Text>
+                      </View>
+                    ))}
+                  </View>
+                )}
               </View>
             </View>
 
@@ -1140,6 +1149,24 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   },
   noticeText: { fontSize: 12.5, color: ui.accentInk, paddingHorizontal: 4 },
   errorText: { fontSize: 12.5, color: ui.danger, paddingHorizontal: 4 },
+  topicChipRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+  },
+  topicPreviewChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: RADIUS.pill,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: ui.line,
+    backgroundColor: ui.accentWash,
+  },
+  topicPreviewText: {
+    fontSize: 12.5,
+    fontWeight: "500",
+    color: ui.accentInk,
+  },
   dock: {
     marginHorizontal: CHROME.screenInset,
     marginBottom: 4,

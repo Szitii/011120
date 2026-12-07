@@ -1270,8 +1270,10 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
           style={communitySearchVisible ? styles.rootContent : styles.inactiveRoot}>
           <CommunitySearchScreen key={JSON.stringify([authenticatedOwner, viewerKey])} ownerId={authenticatedOwner}
             viewer={viewer} search={client.api.community.search} revision={communityRevision}
+            visible={communitySearchVisible}
             initialQuery={activeCommunitySearchRoute?.initialQuery}
             initialCategory={activeCommunitySearchRoute?.initialCategory}
+            onBack={goBack}
             onNavigate={openCommunity} />
         </View>
       )}
