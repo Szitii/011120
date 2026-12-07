@@ -374,6 +374,11 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
     : undefined;
   const encounterId = route.type === "encounter" ? route.encounterId : undefined;
   const viewerKey = `${viewer?.kind}:${identityId}`;
+  const [communityAuthor, setCommunityAuthor] = useState<{ viewerKey: string; profile?: CommunityProfile }>();
+  const syncCommunityAuthor = useCallback((profile?: CommunityProfile) => {
+    setCommunityAuthor({ viewerKey, profile });
+  }, [viewerKey]);
+  const feedAuthor = communityAuthor?.viewerKey === viewerKey ? communityAuthor.profile : undefined;
   const [myContentSelection, setMyContentSelection] = useState<{ viewerKey: string; tab: MyContentTab }>();
   const myContentTab = myContentSelection?.viewerKey === viewerKey ? myContentSelection.tab : "posts";
   const archiveHome = route.type === "life-archive" ? route.home : undefined;
@@ -401,6 +406,10 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
     : subject?.kind === "SOCIAL_TWIN" && item.socialTwinId === subject.id);
   const activeAvatar = subject?.kind === "OWNER" ? ownerAvatar
     : activeCompanion ? activeCompanion.avatar ?? null : subject?.presentation.avatar;
+  const avatarIdentityKey = JSON.stringify([authenticatedOwner, viewerKey]);
+  const composeAvatar = activeAvatar ?? feedAuthor?.avatar;
+  const previousRoute = nav.stack.at(-2);
+  const composingFromFeed = route.type === "compose-post" && previousRoute?.type === "root" && previousRoute.tab === "world";
   const settingsViewer = route.type === "agent-settings" && route.companionId && ownerId
     ? { kind: "COMPANION" as const, id: route.companionId } : agentViewer;
   const [profileRevision, reloadOwnerProfile] = useState(0);
@@ -1046,8 +1055,9 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
             onProfile={() => openProfile(homeCompanion.companionId)}
             onSwitch={availableCompanions.length > 1 ? () => setHomeSwitcherOpen(true) : undefined} /> : undefined}
           identityTitle={identityLabel(identityValue, ownerNickname)}
+          avatarIdentityKey={avatarIdentityKey}
           isSampleCompanion={isSampleCompanion}
-          avatar={activeAvatar}
+          avatar={worldVisible ? composeAvatar : activeAvatar}
           identityLoading={identity.kind === "loading"}
           onBack={goBack}
           onIdentity={() => setSwitcherOpen(true)}
@@ -1069,12 +1079,13 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
           importantForAccessibility={worldVisible ? "auto" : "no-hide-descendants"}
           accessibilityElementsHidden={!worldVisible}
           style={worldVisible ? { flex: 1 } : styles.inactiveRoot}>
-          <CommunityTransition reducedMotion={reducedMotion} visible={worldVisible}>
+          <CommunityTransition reducedMotion={reducedMotion} visible={worldVisible || composingFromFeed}>
             <CommunityScreen key={viewerKey} client={client.api.community} viewer={viewer} visible={worldVisible}
               onInitialFeedReady={onHomeVisualReady}
               ownedCompanions={ownerId ? availableCompanions : undefined}
               listChats={client.api.chat?.listChats}
               onPublish={() => openFromTab("world", { type: "compose-post" })}
+              onOwnProfileChange={syncCommunityAuthor}
               onSearch={authenticatedOwner && !isMockMode
                 ? () => openFromTab("world", { type: "community-search" }) : undefined}
               onOpenSkillHall={skillHallClient
@@ -1237,6 +1248,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
 
       {route.type === "compose-post" && viewer && identityValue && client.api.community && (
         communityPrivacy.value ? <ComposePostScreen key={viewerKey} client={client.api.community} viewer={viewer}
+          initialAuthor={feedAuthor} avatar={composeAvatar} avatarIdentityKey={avatarIdentityKey}
           ownerId={identityValue.viewer.ownerId} defaultVisibility={communityPrivacy.value.defaultVisibility}
           ownedCompanions={availableCompanions} listChats={client.api.chat?.listChats} onBack={goBack}
           onDraftSaved={() => { setDraftSaved({ viewerKey }); goBack(); }} onPublished={(post) => {
