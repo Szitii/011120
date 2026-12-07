@@ -270,6 +270,8 @@ export function themePalette(skin: SkinTheme) {
     roomNight: "rgba(26,34,58,0.24)",
     danger: skin.isDark ? "#F6A7AF" : "#984C59",
     affection: skin.isDark ? "#F6A7AF" : "#C87D87",
+    topicInk: skin.isDark ? "#93B4D4" : BUILTIN_SKINS.glacier.colors.accent,
+    topicWash: skin.isDark ? "rgba(147,180,212,0.14)" : "rgba(57,113,149,0.09)",
     onDark: "#F8FAFC",
     lightboxScrim: "rgba(12,14,18,0.92)",
     scrim: skin.isDark ? "rgba(0,0,0,0.58)" : "rgba(15,23,42,0.34)",

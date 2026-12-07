@@ -283,8 +283,7 @@ export function CommunitySearchScreen({
           keyboardDismissMode="on-drag"
         >
           {!!recent?.length && (
-            <View style={ls.sectionCard}>
-              <LiquidGlassSurface glass variant="chrome" borderRadius={RADIUS.cardOuter} style={StyleSheet.absoluteFill} />
+            <View style={ls.sectionGroup}>
               <View style={ls.sectionHeader}>
                 <Text style={ls.sectionTitle}>最近搜索</Text>
                 <Pressable
@@ -314,8 +313,7 @@ export function CommunitySearchScreen({
             </View>
           )}
 
-          <View style={ls.sectionCard}>
-            <LiquidGlassSurface glass variant="chrome" borderRadius={RADIUS.cardOuter} style={StyleSheet.absoluteFill} />
+          <View style={ls.sectionGroup}>
             <View style={ls.sectionHeader}>
               <Text style={ls.sectionTitle}>推荐话题</Text>
             </View>
@@ -471,15 +469,12 @@ const createLocalStyles = (ui: UiPalette) =>
     },
     discoveryContent: {
       paddingHorizontal: CHROME.screenInset,
-      paddingTop: 6,
+      paddingTop: 10,
       paddingBottom: 32,
-      gap: 14,
+      gap: 20,
     },
-    sectionCard: {
-      borderRadius: RADIUS.cardOuter,
-      overflow: "hidden",
-      padding: 16,
-      gap: 12,
+    sectionGroup: {
+      gap: 10,
     },
     sectionHeader: {
       flexDirection: "row",
@@ -521,12 +516,12 @@ const createLocalStyles = (ui: UiPalette) =>
       borderRadius: RADIUS.pill,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: ui.line,
-      backgroundColor: ui.accentWash,
+      backgroundColor: ui.topicWash,
     },
     topicPillText: {
       fontSize: 13.5,
       fontWeight: "500",
-      color: ui.accentInk,
+      color: ui.topicInk,
     },
     tabsWrap: {
       marginBottom: 8,

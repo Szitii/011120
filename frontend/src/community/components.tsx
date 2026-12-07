@@ -455,7 +455,7 @@ export const ContentCard = memo(function ContentCard({
               event.stopPropagation?.();
               onTopicPress(segment.value);
             }}
-            style={{ color: ui.accentInk, fontWeight: "500" }}
+            style={{ color: ui.topicInk, fontWeight: "500" }}
           >
             {segment.raw}
           </Text>

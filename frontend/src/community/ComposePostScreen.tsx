@@ -1160,12 +1160,12 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     borderRadius: RADIUS.pill,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: ui.line,
-    backgroundColor: ui.accentWash,
+    backgroundColor: ui.topicWash,
   },
   topicPreviewText: {
     fontSize: 12.5,
     fontWeight: "500",
-    color: ui.accentInk,
+    color: ui.topicInk,
   },
   dock: {
     marginHorizontal: CHROME.screenInset,

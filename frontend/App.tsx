@@ -1062,7 +1062,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
       <ConnectionBanner active={appActive} />
       <TopGlassToast message={publishToast || undefined} topOffset={60} onHide={() => setPublishToast("")} />
 
-      {!isMoment && route.type !== "chat" && route.type !== "chat-settings" && route.type !== "compose-post" && route.type !== "bring-companion" && route.type !== "bring-connection" && route.type !== "diary" && route.type !== "album" && route.type !== "important-days" && route.type !== "skill-hall" && (
+      {!isMoment && route.type !== "chat" && route.type !== "chat-settings" && route.type !== "compose-post" && route.type !== "community-search" && route.type !== "bring-companion" && route.type !== "bring-connection" && route.type !== "diary" && route.type !== "album" && route.type !== "important-days" && route.type !== "skill-hall" && (
         <AppHeader
           routeIsRoot={route.type === "root"}
           rootTab={nav.rootTab}
