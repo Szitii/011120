@@ -1,5 +1,5 @@
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
-import { WellTextInput } from "../components/NeumorphicWell";
+import { TopGlassToast } from "../components/TopGlassToast";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as ImagePicker from "expo-image-picker";
 import { findMedia, keepMedia, removeMedia } from "../album/mediaFiles";
@@ -7,9 +7,11 @@ import Ionicons from "@expo/vector-icons/Ionicons";
 import { useEffect, useRef, useState } from "react";
 import {
   BackHandler, Image, Keyboard, KeyboardAvoidingView, Platform, Pressable,
-  ScrollView, StyleSheet, Text, View,
+  ScrollView, StyleSheet, Text, TextInput, View,
 } from "react-native";
 import type { ActorContext, CommunityPost, PostVisibility } from "../../../contracts/community";
+import type { Chat } from "../../../contracts/chat";
+import type { OwnerCompanionSummary } from "../contracts";
 import { communityWriteMessage } from "../adapters/real-api";
 import { BottomSheet } from "../components/BottomSheet";
 import { DewdropLoader } from "../components/DewdropLoader";
@@ -87,10 +89,17 @@ function readMentions(value: unknown): Mention[] {
   }
   return [...entries.values()].slice(0, MAX_MENTIONS);
 }
-function DraftPhotoPreview({ path }: { path: string }) {
+function DraftPhotoPreview({
+  path,
+  uploading = false,
+  onInvalid,
+}: {
+  path: string;
+  uploading?: boolean;
+  onInvalid?: (path: string) => void;
+}) {
   const { ui } = useSkin();
   const [uri, setUri] = useState<string>();
-  const [missing, setMissing] = useState(false);
   useEffect(() => {
     let active = true;
     let resolved: string | undefined;
@@ -98,27 +107,41 @@ function DraftPhotoPreview({ path }: { path: string }) {
     void findMedia(path).then(value => {
       resolved = value;
       if (!active) { release(); return; }
-      if (value) setUri(value); else setMissing(true);
-    }).catch(() => { if (active) setMissing(true); });
+      if (value) setUri(value);
+      else onInvalid?.(path);
+    }).catch(() => {
+      if (active) onInvalid?.(path);
+    });
     return () => { active = false; release(); };
-  }, [path]);
-  return <View style={{ width: 82, height: 82, justifyContent: "center" }}>
-    {missing ? <Text style={{ color: ui.muted }}>照片不可读</Text>
-      : uri ? <Image source={{ uri }} style={{ width: "100%", height: "100%", borderRadius: 10 }} onError={() => setMissing(true)} />
-      : <DewdropLoader size="sm" accessibilityLabel="正在读取照片" />}
-  </View>;
+  }, [onInvalid, path]);
+  return (
+    <View style={{ width: 82, height: 82, borderRadius: RADIUS.control, overflow: "hidden", justifyContent: "center", alignItems: "center", backgroundColor: ui.background[0] }}>
+      {uri ? (
+        <Image source={{ uri }} style={{ width: "100%", height: "100%" }} fadeDuration={0} onError={() => onInvalid?.(path)} />
+      ) : (
+        <DewdropLoader size="sm" accessibilityLabel="正在读取照片" />
+      )}
+      {uploading && (
+        <View style={[StyleSheet.absoluteFill, { backgroundColor: "rgba(18, 22, 30, 0.36)", alignItems: "center", justifyContent: "center" }]}>
+          <DewdropLoader size="sm" accessibilityLabel="正在上传照片" />
+        </View>
+      )}
+    </View>
+  );
 }
 
-export function ComposePostScreen({ client, viewer, ownerId, defaultVisibility, onBack, onDraftSaved, onPublished }: {
+export function ComposePostScreen({ client, viewer, ownerId, defaultVisibility, ownedCompanions, listChats, onBack, onDraftSaved, onPublished }: {
   client: CommunityClient;
   viewer: ActorContext;
   ownerId: string;
   defaultVisibility: PostVisibility;
+  ownedCompanions?: OwnerCompanionSummary[];
+  listChats?: () => Promise<{ items: Chat[] }>;
   onBack: () => void;
   onDraftSaved: () => void;
   onPublished: (post: CommunityPost) => void;
 }) {
-  const { ui } = useSkin();
+  const { skin, ui } = useSkin();
   const s = useThemedStyles(createStyles);
   const storageKey = `companion:post-draft:v1:${ownerId}:${viewer.kind}:${viewer.id}`;
   const [draft, setDraft] = useState<Draft>();
@@ -126,31 +149,60 @@ export function ComposePostScreen({ client, viewer, ownerId, defaultVisibility, 
   const hasContent = hasDraftContent(draft, defaultVisibility);
   const picking = useRef(false);
   const [author, setAuthor] = useState<Awaited<ReturnType<CommunityClient["profile"]>>>();
-  const [busy, setBusy] = useState(false);
+  const [isUploadingMedia, setIsUploadingMedia] = useState(false);
+  const [uploadingPaths, setUploadingPaths] = useState<string[]>([]);
+  const [isPublishing, setIsPublishing] = useState(false);
+  const [isExiting, setIsExiting] = useState(false);
+  const busy = isPublishing || isExiting;
   const [closing, setClosing] = useState(false);
   const [exitError, setExitError] = useState("");
   const [mentionPicker, setMentionPicker] = useState<{ trigger?: number }>();
   const [visibilityOpen, setVisibilityOpen] = useState(false);
   const [error, setError] = useState("");
+  const [toastMessage, setToastMessage] = useState("");
   const pending = useRef(false);
   const alive = useRef(false);
   const writes = useRef(Promise.resolve());
+  const silverRim = skin.isDark ? "rgba(255,255,255,0.22)" : "rgba(255,255,255,0.86)";
 
   useEffect(() => {
     alive.current = true;
     let current = true;
     const empty = (): Draft => ({ text: "", key: communityRequestKey(), photos: [], visibility: defaultVisibility, mentions: [] });
-    void AsyncStorage.getItem(storageKey).then(raw => {
+    void AsyncStorage.getItem(storageKey).then(async raw => {
       if (!current) return;
       const saved: unknown = raw ? JSON.parse(raw) : null;
       if (saved && typeof saved === "object" && "text" in saved && "key" in saved &&
           typeof saved.text === "string" && typeof saved.key === "string") {
-        const photos = "photos" in saved ? readDraftPhotos(saved.photos) : [];
+        const rawPhotos = "photos" in saved ? readDraftPhotos(saved.photos) : [];
+        const validPhotos: DraftPhoto[] = [];
+        let cleanedCount = 0;
+        for (const photo of rawPhotos) {
+          try {
+            const found = await findMedia(photo.localPath);
+            if (Platform.OS === "web" && found) URL.revokeObjectURL(found);
+            if (found) validPhotos.push(photo);
+            else cleanedCount++;
+          } catch {
+            cleanedCount++;
+          }
+        }
+        if (!current) return;
         const rawVisibility = "visibility" in saved ? saved.visibility : undefined;
         const visibility = rawVisibility === undefined ? "PUBLIC"
           : POST_VISIBILITIES.find(value => value === rawVisibility) ?? "PRIVATE";
-        setDraft({ text: saved.text, key: saved.key, photos,
-          visibility, mentions: readMentions("mentions" in saved ? saved.mentions : undefined) });
+        const restored: Draft = {
+          text: saved.text,
+          key: saved.key,
+          photos: validPhotos,
+          visibility,
+          mentions: readMentions("mentions" in saved ? saved.mentions : undefined),
+        };
+        setDraft(restored);
+        if (cleanedCount > 0) {
+          void persist(restored).catch(() => undefined);
+          setToastMessage("已自动清理失效的草稿图片");
+        }
       } else setDraft(empty());
     }).catch(() => {
       if (current) { setDraft(empty()); setError("本机草稿暂时无法读取。"); }
@@ -189,7 +241,7 @@ export function ComposePostScreen({ client, viewer, ownerId, defaultVisibility, 
   async function pickPhotos(camera: boolean) {
     if (!draft || !client.uploadPostMedia || pending.current || picking.current || photos.length >= MAX_PHOTOS) return;
     picking.current = true;
-    setBusy(true);
+    setIsUploadingMedia(true);
     setError("");
     const added: DraftPhoto[] = [];
     try {
@@ -239,15 +291,26 @@ export function ComposePostScreen({ client, viewer, ownerId, defaultVisibility, 
       }
     } finally {
       picking.current = false;
-      if (alive.current) setBusy(false);
+      if (alive.current) setIsUploadingMedia(false);
     }
+  }
+
+  function handleInvalidPhoto(localPath: string) {
+    setDraft(current => {
+      if (!current || !current.photos.some(p => p.localPath === localPath)) return current;
+      const next = { ...current, photos: current.photos.filter(p => p.localPath !== localPath) };
+      void persist(next).catch(() => undefined);
+      return next;
+    });
+    void removeMedia(localPath).catch(() => undefined);
+    setToastMessage("已自动清理失效的草稿图片");
   }
 
   async function removePhoto(localPath: string) {
     if (!draft || pending.current || picking.current) return;
     const target = photos.find(photo => photo.localPath === localPath);
     pending.current = true;
-    setBusy(true);
+    setIsExiting(true);
     try {
       const next = { ...draft, photos: photos.filter(photo => photo.localPath !== localPath) };
       await persist(next);
@@ -257,13 +320,13 @@ export function ComposePostScreen({ client, viewer, ownerId, defaultVisibility, 
         await client.deletePostMedia?.(target.storagePath).catch(() => undefined);
       }
     } catch { if (alive.current) setError("照片未移除，请重试。"); }
-    finally { pending.current = false; if (alive.current) setBusy(false); }
+    finally { pending.current = false; if (alive.current) setIsExiting(false); }
   }
 
   async function exit(keep: boolean) {
     if (pending.current || picking.current) return;
     pending.current = true;
-    setBusy(true);
+    setIsExiting(true);
     setExitError("");
     try {
       await persist(keep ? draft : undefined);
@@ -281,18 +344,18 @@ export function ComposePostScreen({ client, viewer, ownerId, defaultVisibility, 
       if (alive.current) setExitError(keep ? "草稿未保存，请重试。" : "本机草稿未能清除，请重试。");
     } finally {
       pending.current = false;
-      if (alive.current) setBusy(false);
+      if (alive.current) setIsExiting(false);
     }
   }
 
   const length = Array.from(draft?.text.trim() ?? "").length;
   const mediaUnsupported = photos.length > 0 && !client.uploadPostMedia;
-  const canPublish = !busy && !closing && !mediaUnsupported && length >= 1 && length <= 4000;
+  const canPublish = !busy && !isUploadingMedia && !closing && !mediaUnsupported && length >= 1 && length <= 4000;
 
   async function publish() {
     if (!draft || pending.current || picking.current || mediaUnsupported || length < 1 || length > 4000) return;
     pending.current = true;
-    setBusy(true);
+    setIsPublishing(true);
     setError("");
     try {
       let currentDraft = draft;
@@ -311,6 +374,7 @@ export function ComposePostScreen({ client, viewer, ownerId, defaultVisibility, 
             uploadedPhotos.push(photo);
             continue;
           }
+          if (alive.current) setUploadingPaths(prev => [...prev, photo.localPath]);
           const localUri = await findMedia(photo.localPath);
           if (!localUri) throw new Error("草稿照片已失效，请移除后重新添加。");
           let bytes: ArrayBuffer;
@@ -327,7 +391,10 @@ export function ComposePostScreen({ client, viewer, ownerId, defaultVisibility, 
             photos: [...uploadedPhotos, ...currentDraft.photos.slice(uploadedPhotos.length)],
           };
           await persist(currentDraft).catch(() => undefined);
-          if (alive.current) setDraft(currentDraft);
+          if (alive.current) {
+            setUploadingPaths(prev => prev.filter(p => p !== photo.localPath));
+            setDraft(currentDraft);
+          }
         }
       }
       const mediaInputs = currentDraft.photos.flatMap(photo => photo.storagePath ? [{
@@ -356,16 +423,24 @@ export function ComposePostScreen({ client, viewer, ownerId, defaultVisibility, 
       }
     } finally {
       pending.current = false;
-      if (alive.current) setBusy(false);
+      if (alive.current) {
+        setUploadingPaths([]);
+        setIsPublishing(false);
+      }
     }
   }
 
   return (
-    <KeyboardAvoidingView style={s.root} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+    <KeyboardAvoidingView
+      style={s.root}
+      behavior={Platform.OS === "ios" ? "padding" : undefined}
+      keyboardVerticalOffset={Platform.OS === "ios" ? 88 : 0}
+    >
+      <TopGlassToast message={toastMessage || undefined} onHide={() => setToastMessage("")} />
       <View style={s.header}>
         <Pressable
           accessibilityRole="button"
-          disabled={busy || !draft}
+          disabled={busy || isUploadingMedia || !draft}
           onPress={() => { if (hasContent) { Keyboard.dismiss(); setClosing(true); } else onBack(); }}
           style={({ pressed }) => [s.cancelBtn, pressed && { opacity: 0.7 }]}
         >
@@ -382,7 +457,7 @@ export function ComposePostScreen({ client, viewer, ownerId, defaultVisibility, 
             pressed && canPublish && { opacity: 0.85 },
           ]}
         >
-          <Text style={s.publishText}>{busy ? "发布中" : "发布"}</Text>
+          <Text style={s.publishText}>{isPublishing ? "发布中" : "发布"}</Text>
         </Pressable>
       </View>
 
@@ -390,16 +465,19 @@ export function ComposePostScreen({ client, viewer, ownerId, defaultVisibility, 
         <View style={s.editorCard}>
           <LiquidGlassSurface borderRadius={RADIUS.cardOuter} style={StyleSheet.absoluteFill} />
           <View style={s.authorRow}>
-            {author ? <ActorLine actor={author} /> : <View />}
+            <View style={s.authorWrap}>
+              {author ? <ActorLine actor={author} /> : null}
+            </View>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={`可见范围：${POST_VISIBILITY_LABELS[draft?.visibility ?? defaultVisibility]}`}
               disabled={busy || closing || !draft}
               onPress={() => { Keyboard.dismiss(); setVisibilityOpen(true); }}
-              style={s.visibilityPill}
+              style={[s.visibilityPill, { borderColor: silverRim }]}
             >
+              <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
               <Ionicons name="globe-outline" size={13} color={ui.accentInk} />
-              <Text style={s.visibilityText}>
+              <Text style={s.visibilityText} numberOfLines={1}>
                 {POST_VISIBILITY_LABELS[draft?.visibility ?? defaultVisibility]}
               </Text>
               <Ionicons name="chevron-down" size={13} color={ui.accentInk} />
@@ -407,7 +485,7 @@ export function ComposePostScreen({ client, viewer, ownerId, defaultVisibility, 
           </View>
 
           {draft ? (
-            <WellTextInput
+            <TextInput
               accessibilityLabel="动态正文"
               multiline
               editable={!busy && !closing}
@@ -418,7 +496,7 @@ export function ComposePostScreen({ client, viewer, ownerId, defaultVisibility, 
                 if (trigger !== undefined && author) setMentionPicker({ trigger });
               }}
               placeholder="分享今天的小事和心情…"
-              placeholderTextColor={ui.muted}
+              placeholderTextColor={ui.placeholder}
               style={s.textInput}
             />
           ) : (
@@ -427,10 +505,14 @@ export function ComposePostScreen({ client, viewer, ownerId, defaultVisibility, 
           {photos.length > 0 && <>
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
               {photos.map((photo, index) => <View key={photo.localPath} style={{ position: "relative" }}>
-                <DraftPhotoPreview path={photo.localPath} />
+                <DraftPhotoPreview
+                  path={photo.localPath}
+                  uploading={isUploadingMedia || uploadingPaths.includes(photo.localPath)}
+                  onInvalid={handleInvalidPhoto}
+                />
                 <Pressable accessibilityRole="button" accessibilityLabel={`移除第 ${index + 1} 张照片`}
-                  disabled={busy || closing} style={{ position: "absolute", top: 1, right: 1, backgroundColor: ui.white, borderRadius: 14 }}
-                  onPress={() => void removePhoto(photo.localPath)}><Ionicons name="close-circle-outline" size={23} color={ui.ink} /></Pressable>
+                  disabled={busy || closing} style={{ position: "absolute", top: 2, right: 2, backgroundColor: ui.white, borderRadius: 14 }}
+                  onPress={() => void removePhoto(photo.localPath)}><Ionicons name="close-circle-outline" size={22} color={ui.ink} /></Pressable>
               </View>)}
             </View>
             {mediaUnsupported && <Text style={s.noticeText}>当前连接不支持发布图片。草稿照片仍可保留，也可以移除后发布文字。</Text>}
@@ -449,7 +531,7 @@ export function ComposePostScreen({ client, viewer, ownerId, defaultVisibility, 
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="添加照片"
-            disabled={busy || closing || !draft || photos.length >= MAX_PHOTOS}
+            disabled={busy || isUploadingMedia || closing || !draft || photos.length >= MAX_PHOTOS}
             onPress={() => void pickPhotos(false)}
             style={s.toolBtn}
           >
@@ -458,7 +540,7 @@ export function ComposePostScreen({ client, viewer, ownerId, defaultVisibility, 
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="拍照"
-            disabled={busy || closing || !draft || photos.length >= MAX_PHOTOS}
+            disabled={busy || isUploadingMedia || closing || !draft || photos.length >= MAX_PHOTOS}
             onPress={() => void pickPhotos(true)}
             style={s.toolBtn}
           >
@@ -488,6 +570,8 @@ export function ComposePostScreen({ client, viewer, ownerId, defaultVisibility, 
       </View>
 
       {mentionPicker && author && draft && <MentionPicker client={client} viewer={viewer} selfId={author.id}
+        ownedCompanions={ownedCompanions}
+        listChats={listChats}
         selected={draft.mentions}
         onChange={(mentions, inserted) => edit({
           mentions,
@@ -553,31 +637,42 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   },
   editorCard: {
     padding: CHROME.screenInset,
-    minHeight: 260,
+    minHeight: 240,
+    borderRadius: RADIUS.cardOuter,
+    overflow: "hidden",
     gap: 14,
   },
   authorRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    gap: 8,
+    gap: 10,
+  },
+  authorWrap: {
+    flex: 1,
+    minWidth: 0,
   },
   visibilityPill: {
     flexDirection: "row",
     alignItems: "center",
+    flexShrink: 0,
     gap: 4,
     paddingHorizontal: 10,
-    paddingVertical: 5,
+    paddingVertical: 6,
     borderRadius: RADIUS.pill,
-    backgroundColor: ui.accentWash,
+    borderWidth: 0.5,
+    overflow: "hidden",
+    backgroundColor: "transparent",
   },
   visibilityText: { fontSize: 12, fontWeight: "600", color: ui.accentInk },
   textInput: {
-    minHeight: 170,
-    padding: CHROME.gridGap,
+    minHeight: 160,
+    paddingHorizontal: 2,
+    paddingVertical: 4,
     fontSize: 15.5,
     lineHeight: 23,
     color: ui.ink,
+    backgroundColor: "transparent",
     textAlignVertical: "top",
   },
   noticeText: { fontSize: 12.5, color: ui.accentInk, paddingHorizontal: 4 },
@@ -587,9 +682,12 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     marginHorizontal: CHROME.screenInset,
+    marginBottom: 4,
     paddingHorizontal: CHROME.gridGap,
     paddingTop: 10,
-    paddingBottom: Platform.OS === "ios" ? 20 : 12,
+    paddingBottom: Platform.OS === "ios" ? 18 : 12,
+    borderRadius: RADIUS.cardOuter,
+    overflow: "hidden",
   },
   toolbarLeft: { flexDirection: "row", alignItems: "center", gap: 18 },
   toolBtn: { padding: 4 },

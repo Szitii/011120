@@ -21,6 +21,8 @@ import {
 import { DewdropLoader } from "../components/DewdropLoader";
 import { GlassEmptyState } from "../components/GlassEmptyState";
 import { TopGlassToast } from "../components/TopGlassToast";
+import type { Chat } from "../../../contracts/chat.ts";
+import { applyPostReactionOverlay, setPostReaction, subscribePostReactions } from "./postReactionStore";
 import { setStringAsync } from "expo-clipboard";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import type {
@@ -127,6 +129,7 @@ export function CommunityScreen({
   initialTarget,
   ownedCompanion,
   ownedCompanions,
+  listChats,
   getManagedActions,
   legacyProfile,
   legacyProfileError,
@@ -149,6 +152,7 @@ export function CommunityScreen({
   initialTarget?: CommunityTarget;
   ownedCompanion?: OwnerCompanionSummary;
   ownedCompanions?: OwnerCompanionSummary[];
+  listChats?: () => Promise<{ items: Chat[] }>;
   getManagedActions?: (companion: OwnerCompanionSummary) => ManagedProfileActions;
   legacyProfile?: CompanionProfile;
   legacyProfileError?: string;
@@ -158,6 +162,7 @@ export function CommunityScreen({
   const localStyles = useThemedStyles(createLocalStyles);
   const s = useCommunityStyles();
   const { skin, ui } = useSkin();
+  const reactionInflight = useRef(new Set<string>());
   const [reportTarget, setReportTarget] = useState<ReportTarget>();
   const [blockTarget, setBlockTarget] = useState<CommunityProfile>();
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
@@ -324,33 +329,49 @@ export function CommunityScreen({
       if (!current()) return;
       if (cursor && next.type === "detail") commentCursors.current.add(cursor);
       if (next.type === "profile") visibleProfile.current = next.profile;
-      setData((previous) => {
-        if (!cursor || !previous || previous.type !== next.type) return next;
-        if (next.type === "detail" && previous.type === "detail") {
+      const withOverlay = (nextData: Data): Data => {
+        if (nextData.type === "detail") {
+          return { ...nextData, value: { ...nextData.value, post: applyPostReactionOverlay(viewer, nextData.value.post) } };
+        }
+        if (nextData.type === "feed" || nextData.type === "profile" || nextData.type === "bookmarks") {
           return {
-            ...next,
+            ...nextData,
             value: {
-              ...next.value,
+              ...nextData.value,
+              items: nextData.value.items.map(item => applyPostReactionOverlay(viewer, item)),
+            },
+          };
+        }
+        return nextData;
+      };
+      const overlaidNext = withOverlay(next);
+      setData((previous) => {
+        if (!cursor || !previous || previous.type !== overlaidNext.type) return overlaidNext;
+        if (overlaidNext.type === "detail" && previous.type === "detail") {
+          return {
+            ...overlaidNext,
+            value: {
+              ...overlaidNext.value,
               comments: {
-                ...next.value.comments,
-                items: mergeRows(previous.value.comments.items, next.value.comments.items),
+                ...overlaidNext.value.comments,
+                items: mergeRows(previous.value.comments.items, overlaidNext.value.comments.items),
               },
             },
           };
         }
-        if ((next.type === "feed" && previous.type === "feed") || (next.type === "bookmarks" && previous.type === "bookmarks")) {
-          return { ...next, value: { ...next.value, items: mergeRows(previous.value.items, next.value.items) } };
+        if ((overlaidNext.type === "feed" && previous.type === "feed") || (overlaidNext.type === "bookmarks" && previous.type === "bookmarks")) {
+          return { ...overlaidNext, value: { ...overlaidNext.value, items: mergeRows(previous.value.items, overlaidNext.value.items) } };
         }
-        if (next.type === "likers" && previous.type === "likers") {
-          return { ...next, value: { ...next.value, items: mergeRows(previous.value.items, next.value.items) } };
+        if (overlaidNext.type === "likers" && previous.type === "likers") {
+          return { ...overlaidNext, value: { ...overlaidNext.value, items: mergeRows(previous.value.items, overlaidNext.value.items) } };
         }
-        if (next.type === "profile" && previous.type === "profile") {
-          return { ...next, value: { ...next.value, items: mergeRows(previous.value.items, next.value.items) } };
+        if (overlaidNext.type === "profile" && previous.type === "profile") {
+          return { ...overlaidNext, value: { ...overlaidNext.value, items: mergeRows(previous.value.items, overlaidNext.value.items) } };
         }
-        if (next.type === "blocks" && previous.type === "blocks") {
-          return { ...next, value: { ...next.value, items: mergeRows(previous.value.items, next.value.items) } };
+        if (overlaidNext.type === "blocks" && previous.type === "blocks") {
+          return { ...overlaidNext, value: { ...overlaidNext.value, items: mergeRows(previous.value.items, overlaidNext.value.items) } };
         }
-        return next;
+        return overlaidNext;
       });
     } catch (e) {
       if (current()) {
@@ -411,36 +432,66 @@ export function CommunityScreen({
     }
   }
 
-  function updatePost(postId: string, changes: Partial<CommunityPost>) {
-    const update = (item: CommunityPost) => item.id === postId ? { ...item, ...changes } : item;
-    setData(previous => {
-      if (previous?.type === "detail") return { ...previous, value: { ...previous.value, post: update(previous.value.post) } };
-      if (previous?.type === "feed" || previous?.type === "profile" || previous?.type === "bookmarks") {
-        const items = previous.type === "bookmarks" && changes.bookmarkedByMe === false
-          ? previous.value.items.filter(item => item.id !== postId) : previous.value.items.map(update);
-        return { ...previous, value: { ...previous.value, items } };
-      }
-      return previous;
+  useEffect(() => {
+    const currentViewerKey = `${viewer.kind}:${viewer.id}`;
+    return subscribePostReactions((viewerKey, postId, changes) => {
+      if (viewerKey !== currentViewerKey) return;
+      const update = (item: CommunityPost) => item.id === postId ? { ...item, ...changes } : item;
+      setData(previous => {
+        if (previous?.type === "detail" && previous.value.post.id === postId) {
+          return { ...previous, value: { ...previous.value, post: update(previous.value.post) } };
+        }
+        if (previous?.type === "feed" || previous?.type === "profile" || previous?.type === "bookmarks") {
+          const hasPost = previous.value.items.some(item => item.id === postId);
+          if (!hasPost) return previous;
+          const items = previous.type === "bookmarks" && changes.bookmarkedByMe === false
+            ? previous.value.items.filter(item => item.id !== postId) : previous.value.items.map(update);
+          return { ...previous, value: { ...previous.value, items } };
+        }
+        return previous;
+      });
     });
-    // Refresh other mounted screens while preserving this screen's pagination.
-    seenRevision.current = revision + 1;
-  }
+  }, [viewer.kind, viewer.id]);
 
   function toggleBookmark(post: CommunityPost) {
     if (!client?.bookmark || loading) return;
-    const bookmark = client.bookmark;
-    void mutate(() => bookmark(viewer, post.id, !post.bookmarkedByMe), {
-      refreshCommunity: true,
-      success: result => updatePost(post.id, { bookmarkedByMe: result.bookmarked }),
+    const inflightKey = `bookmark:${post.id}`;
+    if (reactionInflight.current.has(inflightKey)) return;
+    reactionInflight.current.add(inflightKey);
+    const prev = { likedByMe: post.likedByMe, likeCount: post.likeCount, bookmarkedByMe: post.bookmarkedByMe };
+    const nextBookmarked = !post.bookmarkedByMe;
+    setError("");
+    setPostReaction(viewer, post.id, { ...prev, bookmarkedByMe: nextBookmarked });
+    void client.bookmark(viewer, post.id, nextBookmarked).then(result => {
+      if (!active.current) return;
+      setPostReaction(viewer, post.id, { ...prev, bookmarkedByMe: result.bookmarked });
+    }).catch(e => {
+      setPostReaction(viewer, post.id, prev);
+      if (active.current) setError(communityWriteMessage(e, viewer.kind));
+    }).finally(() => {
+      reactionInflight.current.delete(inflightKey);
     });
   }
 
   function toggleLike(post: CommunityPost) {
     if (!client?.like || loading) return;
-    const like = client.like;
-    void mutate(() => like(viewer, post.id, !post.likedByMe), { refreshCommunity: true, success: result => {
-      updatePost(post.id, { likedByMe: result.liked, likeCount: result.likeCount });
-    } });
+    const inflightKey = `like:${post.id}`;
+    if (reactionInflight.current.has(inflightKey)) return;
+    reactionInflight.current.add(inflightKey);
+    const prev = { likedByMe: post.likedByMe, likeCount: post.likeCount, bookmarkedByMe: post.bookmarkedByMe };
+    const nextLiked = !post.likedByMe;
+    const nextCount = Math.max(0, post.likeCount + (nextLiked ? 1 : -1));
+    setError("");
+    setPostReaction(viewer, post.id, { ...prev, likedByMe: nextLiked, likeCount: nextCount });
+    void client.like(viewer, post.id, nextLiked).then(result => {
+      if (!active.current) return;
+      setPostReaction(viewer, post.id, { ...prev, likedByMe: result.liked, likeCount: result.likeCount });
+    }).catch(e => {
+      setPostReaction(viewer, post.id, prev);
+      if (active.current) setError(communityWriteMessage(e, viewer.kind));
+    }).finally(() => {
+      reactionInflight.current.delete(inflightKey);
+    });
   }
 
   function navigate(next: Page, afterWrite = false) {
@@ -779,7 +830,11 @@ export function CommunityScreen({
   const showFeedStatus = (loading && !data) || feedEmpty || ownUnavailable || showError || showShareNotice || showPublishNotice;
 
   return (
-    <KeyboardAvoidingView style={isFeed || skin.id === "default" ? s.communityPage : s.page} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+    <KeyboardAvoidingView
+      style={isFeed || skin.id === "default" ? s.communityPage : s.page}
+      behavior={Platform.OS === "ios" ? "padding" : undefined}
+      keyboardVerticalOffset={Platform.OS === "ios" && page.type === "detail" ? 88 : 0}
+    >
       <FlatList
         ref={scroll}
         style={page.type === "profile" && localStyles.profileWidth}
@@ -988,6 +1043,8 @@ export function CommunityScreen({
             ))}
             {mentionPicker && own && <MentionPicker client={client} viewer={viewer} selfId={own.id}
               related={[data.value.post.author, ...data.value.comments.items.map(comment => comment.author)]}
+              ownedCompanions={ownedCompanions}
+              listChats={listChats}
               selected={commentMentions}
               onChange={(mentions, inserted) => {
                 if (inserted) setCommentDraft(insertMention(commentDraft, inserted.displayName, mentionPicker.trigger));
@@ -1387,6 +1444,7 @@ const createLocalStyles = (ui: UiPalette) => StyleSheet.create({
 
 function PostDetailFloatingComposer({
   post,
+  bottomInset = 0,
   composerInput,
   commentDraft,
   commentMentions,
@@ -1411,6 +1469,7 @@ function PostDetailFloatingComposer({
   onSubmit,
 }: {
   post: CommunityPost;
+  bottomInset?: number;
   composerInput: RefObject<ComponentRef<typeof TextInput> | null>;
   commentDraft: string;
   commentMentions: Mention[];
@@ -1435,6 +1494,7 @@ function PostDetailFloatingComposer({
   onSubmit: () => void;
 }) {
   const { skin, ui } = useSkin();
+  const reactionInflight = useRef(new Set<string>());
   const reducedMotion = useReducedMotion();
   const active = composerFocused || commentDraft.length > 0 || commentMentions.length > 0 || Boolean(replyTarget);
   const hasText = commentDraft.trim().length > 0;
@@ -1483,7 +1543,7 @@ function PostDetailFloatingComposer({
   const focusHalo = skin.isDark ? "rgba(255,255,255,0.44)" : "rgba(255,255,255,0.98)";
 
   return (
-    <View pointerEvents="box-none" style={floatingComposerStyles.wrapper}>
+    <View pointerEvents="box-none" style={[floatingComposerStyles.wrapper, { paddingBottom: Math.max(bottomInset, 10) }]}>
       <ProgressiveBlurEdge edge="bottom" height={34} opaqueBottom={12} visible style={floatingComposerStyles.fadeEdge} />
       <View style={floatingComposerStyles.barRow}>
         <View

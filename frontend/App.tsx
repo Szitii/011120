@@ -1071,6 +1071,8 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
           <CommunityTransition reducedMotion={reducedMotion} visible={worldVisible}>
             <CommunityScreen key={viewerKey} client={client.api.community} viewer={viewer} visible={worldVisible}
               onInitialFeedReady={onHomeVisualReady}
+              ownedCompanions={ownerId ? availableCompanions : undefined}
+              listChats={client.api.chat?.listChats}
               onPublish={() => openFromTab("world", { type: "compose-post" })}
               onSearch={authenticatedOwner && !isMockMode
                 ? () => openFromTab("world", { type: "community-search" }) : undefined}
@@ -1223,6 +1225,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
           <CommunityScreen client={client.api.community}
             viewer={viewer} initialTarget={route.target} onNavigate={openCommunity} onFollowList={openFollows}
             ownedCompanion={managedCompanion} ownedCompanions={ownerId ? availableCompanions : undefined}
+            listChats={client.api.chat?.listChats}
             getManagedActions={ownerId ? companionProfileActions : undefined}
             legacyProfile={profileTarget?.companionId && profile.kind === "success" ? profile.value : undefined}
             legacyProfileError={profileTarget?.companionId && profile.kind === "error" ? profile.title : undefined}
@@ -1233,7 +1236,8 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
 
       {route.type === "compose-post" && viewer && identityValue && client.api.community && (
         communityPrivacy.value ? <ComposePostScreen key={viewerKey} client={client.api.community} viewer={viewer}
-          ownerId={identityValue.viewer.ownerId} defaultVisibility={communityPrivacy.value.defaultVisibility} onBack={goBack}
+          ownerId={identityValue.viewer.ownerId} defaultVisibility={communityPrivacy.value.defaultVisibility}
+          ownedCompanions={availableCompanions} listChats={client.api.chat?.listChats} onBack={goBack}
           onDraftSaved={() => { setDraftSaved({ viewerKey }); goBack(); }} onPublished={() => {
             setCommunityRevision(value => value + 1);
             goBack();

@@ -428,10 +428,10 @@ export const ContentCard = memo(function ContentCard({
         accessibilityRole="button"
         accessibilityLabel={`查看点赞的人（${item.likeCount} 个赞）`}
         onPress={onLikers}
-        style={[communityStyles.actionChip, inFeed && communityStyles.feedCardAction, { paddingLeft: 0 }]}
+        style={communityStyles.countTrigger}
       >
         <Text style={[communityStyles.actionChipText, item.likedByMe && { color: ui.danger }]}>
-          {inFeed ? item.likeCount : `${item.likeCount} 赞`}
+          {item.likeCount}
         </Text>
       </Pressable>
     ) : null
@@ -478,7 +478,7 @@ export const ContentCard = memo(function ContentCard({
                   accessibilityState={{ selected: item.likedByMe, disabled: likeDisabled }}
                   disabled={likeDisabled}
                   onPress={onLike}
-                  style={[communityStyles.actionChip, inFeed && communityStyles.feedCardAction]}
+                  style={communityStyles.reactionBtn}
                   contentStyle={communityStyles.actionChipInner}
                 >
                   <ReactionIcon
@@ -505,7 +505,7 @@ export const ContentCard = memo(function ContentCard({
               accessibilityState={{ selected: item.bookmarkedByMe, disabled: likeDisabled }}
               disabled={likeDisabled}
               onPress={onBookmark}
-              style={[communityStyles.actionChip, inFeed && communityStyles.feedCardAction]}
+              style={communityStyles.actionItem}
               contentStyle={communityStyles.actionChipInner}
             >
               <ReactionIcon
@@ -525,7 +525,7 @@ export const ContentCard = memo(function ContentCard({
               accessibilityRole="button"
               accessibilityLabel={`查看评论（${item.commentsCount}）`}
               onPress={onDetail}
-              style={[communityStyles.actionChip, inFeed && communityStyles.feedCardAction]}
+              style={communityStyles.actionItem}
               contentStyle={communityStyles.actionChipInner}
             >
               <Ionicons name="chatbubble-outline" size={15} color={ui.muted} />
@@ -672,23 +672,25 @@ export const createCommunityStyles = (ui: UiPalette) => StyleSheet.create({
   body: { fontSize: 15, lineHeight: 23, color: ui.ink },
   cardFooter: {
     flexDirection: "row",
-    flexWrap: "wrap",
-    rowGap: 4,
+    flexWrap: "nowrap",
     alignItems: "center",
     justifyContent: "space-between",
-    paddingTop: 4,
+    paddingTop: 10,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: ui.line,
   },
-  cardFooterLeft: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 18 },
-  cardFooterRight: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 12 },
+  cardFooterLeft: { flexDirection: "row", flexWrap: "nowrap", alignItems: "center", gap: 24, flexShrink: 0 },
+  cardFooterRight: { flexDirection: "row", flexWrap: "nowrap", alignItems: "center", gap: 12, flexShrink: 0 },
   feedCardFooter: { columnGap: 8, marginTop: 2, paddingTop: 12, borderTopWidth: 0 },
-  feedCardActions: { gap: 20, maxWidth: "100%" },
-  actionGroup: { flexDirection: "row", alignItems: "center", gap: 4 },
+  feedCardActions: { gap: 24, flexWrap: "nowrap", alignItems: "center" },
+  actionGroup: { flexDirection: "row", alignItems: "center", minWidth: 56, flexShrink: 0 },
+  actionItem: { minWidth: 56, minHeight: 36, flexShrink: 0, flexDirection: "row", alignItems: "center", paddingHorizontal: 2 },
+  reactionBtn: { minHeight: 36, minWidth: 26, alignItems: "center", justifyContent: "center", paddingHorizontal: 2 },
+  countTrigger: { minHeight: 36, justifyContent: "center", paddingLeft: 4, paddingRight: 6 },
   feedCardAction: { minHeight: 36, minWidth: 26, alignItems: "center", justifyContent: "center", paddingHorizontal: 4 },
   actionChip: { flexDirection: "row", alignItems: "center", gap: 5, paddingVertical: 4, paddingHorizontal: 2 },
   actionChipInner: { flexDirection: "row", alignItems: "center", gap: 5 },
-  actionChipText: { fontSize: 12.5, color: ui.muted, fontWeight: "500" },
+  actionChipText: { fontSize: 12.5, color: ui.muted, fontWeight: "500", fontVariant: ["tabular-nums"] },
   input: {
     minHeight: 110,
     textAlignVertical: "top",
