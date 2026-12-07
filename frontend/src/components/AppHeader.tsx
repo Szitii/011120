@@ -6,6 +6,7 @@ import { LiquidGlassSurface } from "./LiquidGlassSurface";
 import { concentricRadius, opticalCapsulePadding } from "./OpticalCapsule";
 import { PressableScale } from "./PressableScale";
 import { PixelAvatar } from "./PixelAvatar";
+import { StableAvatar } from "./StableAvatar";
 import { CHROME, RADIUS } from "../theme/layoutTokens";
 import { motionTokens, useReducedMotion } from "../theme/motionTokens";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
@@ -93,7 +94,7 @@ export function AppHeader({
           >
             <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.chip} style={StyleSheet.absoluteFill} />
             <Animated.View style={{ transform: [{ scale: avatarScale }], borderRadius: avatarBoxRadius, overflow: "hidden" }}>
-              <PixelAvatar name={identityTitle} role={isSampleCompanion ? "companion" : "owner"} uri={avatar} size={28} />
+              <StableAvatar entityId={identityKey} name={identityTitle} role={isSampleCompanion ? "companion" : "owner"} uri={avatar} size={28} />
             </Animated.View>
             <Text style={[typography.caption, styles.brand, { color: ink }]} numberOfLines={1}>
               {identityTitle}

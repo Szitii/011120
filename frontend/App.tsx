@@ -47,6 +47,7 @@ import { FeedbackScreen } from "./src/feedback/FeedbackScreen";
 import { supportsSupport } from "./src/feedback/support";
 import { CreateGroupScreen } from "./src/messages/CreateGroupScreen";
 import { ComposePostScreen } from "./src/community/ComposePostScreen";
+import { prependFeedPost } from "./src/community/postReactionStore";
 import { CommunityScreen, type ManagedProfileActions } from "./src/community/CommunityScreen";
 import { CommunitySearchScreen } from "./src/community/CommunitySearchScreen";
 import { SkillHallScreen } from "./src/community/SkillHallScreen";
@@ -1238,7 +1239,8 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
         communityPrivacy.value ? <ComposePostScreen key={viewerKey} client={client.api.community} viewer={viewer}
           ownerId={identityValue.viewer.ownerId} defaultVisibility={communityPrivacy.value.defaultVisibility}
           ownedCompanions={availableCompanions} listChats={client.api.chat?.listChats} onBack={goBack}
-          onDraftSaved={() => { setDraftSaved({ viewerKey }); goBack(); }} onPublished={() => {
+          onDraftSaved={() => { setDraftSaved({ viewerKey }); goBack(); }} onPublished={(post) => {
+            prependFeedPost(viewer, post);
             setCommunityRevision(value => value + 1);
             goBack();
           }} /> : <Loading label="正在读取发帖偏好…" />

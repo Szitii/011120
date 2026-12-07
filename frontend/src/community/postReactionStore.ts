@@ -7,9 +7,12 @@ export type PostReactionSnapshot = {
 };
 
 type Listener = (viewerKey: string, postId: string, state: PostReactionSnapshot) => void;
+type PrependListener = (viewerKey: string, post: CommunityPost) => void;
 
 const reactionStore = new Map<string, PostReactionSnapshot>();
 const listeners = new Set<Listener>();
+const prependedFeedStore = new Map<string, CommunityPost[]>();
+const prependListeners = new Set<PrependListener>();
 
 function makeViewerKey(viewer: Pick<ActorContext, "kind" | "id">): string {
   return `${viewer.kind}:${viewer.id}`;
@@ -56,5 +59,31 @@ export function subscribePostReactions(listener: Listener): () => void {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
+  };
+}
+
+export function prependFeedPost(
+  viewer: Pick<ActorContext, "kind" | "id">,
+  post: CommunityPost,
+): void {
+  const viewerKey = makeViewerKey(viewer);
+  const existing = prependedFeedStore.get(viewerKey) ?? [];
+  const next = [post, ...existing.filter(item => item.id !== post.id)].slice(0, 10);
+  prependedFeedStore.set(viewerKey, next);
+  for (const listener of prependListeners) {
+    listener(viewerKey, post);
+  }
+}
+
+export function getPrependedFeedPosts(
+  viewer: Pick<ActorContext, "kind" | "id">,
+): CommunityPost[] {
+  return prependedFeedStore.get(makeViewerKey(viewer)) ?? [];
+}
+
+export function subscribePrependedPosts(listener: PrependListener): () => void {
+  prependListeners.add(listener);
+  return () => {
+    prependListeners.delete(listener);
   };
 }

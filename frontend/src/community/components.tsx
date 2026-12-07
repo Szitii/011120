@@ -10,14 +10,14 @@ import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { MediaLightbox } from "../components/MediaLightbox";
 import { GlassPopover, type GlassPopoverItem } from "../components/GlassPopover";
 import { PressableScale } from "../components/PressableScale";
-import { PixelAvatar } from "../components/PixelAvatar";
+import { StableAvatar } from "../components/StableAvatar";
 import { CHROME, RADIUS, SOFT_SURFACE_SHADOW } from "../theme/layoutTokens";
 import { motionTokens, useReducedMotion } from "../theme/motionTokens";
 
 export const POST_VISIBILITY_LABELS = {
   PUBLIC: "所有人可见",
   FOLLOWERS: "仅粉丝可见",
-  PRIVATE: "仅当前身份可见",
+  PRIVATE: "仅当前账号可见",
 } satisfies Record<PostVisibility, string>;
 
 export function communityIdentityLabel(kind?: CommunityActor["kind"]): string | undefined {
@@ -115,7 +115,8 @@ export const ActorLine = memo(function ActorLine({
       onPress={onPress}
       style={[communityStyles.actorRow, onPress && communityStyles.actorEntry]}
     >
-      <PixelAvatar
+      <StableAvatar
+        entityId={actor.id}
         name={actor.displayName}
         role={isAi ? "companion" : "owner"}
         uri={actorAvatar}

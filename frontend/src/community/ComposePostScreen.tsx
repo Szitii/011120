@@ -4,7 +4,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as ImagePicker from "expo-image-picker";
 import { findMedia, keepMedia, removeMedia } from "../album/mediaFiles";
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ComponentRef } from "react";
 import {
   BackHandler, Image, Keyboard, KeyboardAvoidingView, Platform, Pressable,
   ScrollView, StyleSheet, Text, TextInput, View,
@@ -15,12 +15,13 @@ import type { OwnerCompanionSummary } from "../contracts";
 import { communityWriteMessage } from "../adapters/real-api";
 import { BottomSheet } from "../components/BottomSheet";
 import { DewdropLoader } from "../components/DewdropLoader";
+import { StableAvatar } from "../components/StableAvatar";
 import { CHROME, RADIUS } from "../theme/layoutTokens";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
 import { communityRequestKey, type CommunityClient } from "./client";
 import { POST_VISIBILITIES } from "./privacy-preferences";
-import { ActorLine, CommunityButton, POST_VISIBILITY_LABELS } from "./components";
+import { CommunityButton, POST_VISIBILITY_LABELS } from "./components";
 import {
   preparePostImage,
   randomUuidLower,
@@ -115,7 +116,7 @@ function DraftPhotoPreview({
     return () => { active = false; release(); };
   }, [onInvalid, path]);
   return (
-    <View style={{ width: 82, height: 82, borderRadius: RADIUS.control, overflow: "hidden", justifyContent: "center", alignItems: "center", backgroundColor: ui.background[0] }}>
+    <View style={{ width: 82, height: 82, borderRadius: RADIUS.cardInner, overflow: "hidden", justifyContent: "center", alignItems: "center", backgroundColor: ui.background[0] }}>
       {uri ? (
         <Image source={{ uri }} style={{ width: "100%", height: "100%" }} fadeDuration={0} onError={() => onInvalid?.(path)} />
       ) : (
@@ -163,7 +164,40 @@ export function ComposePostScreen({ client, viewer, ownerId, defaultVisibility, 
   const pending = useRef(false);
   const alive = useRef(false);
   const writes = useRef(Promise.resolve());
-  const silverRim = skin.isDark ? "rgba(255,255,255,0.22)" : "rgba(255,255,255,0.86)";
+  const textInputRef = useRef<ComponentRef<typeof TextInput>>(null);
+  const didAutoFocus = useRef(false);
+  const keyboardAvoidRef = useRef<ComponentRef<typeof View>>(null);
+  const [keyboardOffset, setKeyboardOffset] = useState(Platform.OS === "ios" ? 96 : 0);
+  const [keyboardVisible, setKeyboardVisible] = useState(false);
+
+  useEffect(() => {
+    const showEvent = Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
+    const hideEvent = Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide";
+    const showSub = Keyboard.addListener(showEvent, () => setKeyboardVisible(true));
+    const hideSub = Keyboard.addListener(hideEvent, () => setKeyboardVisible(false));
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!draft || didAutoFocus.current) return;
+    didAutoFocus.current = true;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const raf = requestAnimationFrame(() => {
+      if (cancelled) return;
+      timer = setTimeout(() => {
+        if (!cancelled) textInputRef.current?.focus();
+      }, 80);
+    });
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(raf);
+      if (timer) clearTimeout(timer);
+    };
+  }, [draft]);
 
   useEffect(() => {
     alive.current = true;
@@ -431,11 +465,7 @@ export function ComposePostScreen({ client, viewer, ownerId, defaultVisibility, 
   }
 
   return (
-    <KeyboardAvoidingView
-      style={s.root}
-      behavior={Platform.OS === "ios" ? "padding" : undefined}
-      keyboardVerticalOffset={Platform.OS === "ios" ? 88 : 0}
-    >
+    <View style={s.root}>
       <TopGlassToast message={toastMessage || undefined} onHide={() => setToastMessage("")} />
       <View style={s.header}>
         <Pressable
@@ -446,7 +476,7 @@ export function ComposePostScreen({ client, viewer, ownerId, defaultVisibility, 
         >
           <Text style={s.cancelText}>取消</Text>
         </Pressable>
-        <Text accessibilityRole="header" style={s.headerTitle}>发动态</Text>
+        <View style={{ flex: 1 }} />
         <Pressable
           accessibilityRole="button"
           disabled={!canPublish}
@@ -461,112 +491,137 @@ export function ComposePostScreen({ client, viewer, ownerId, defaultVisibility, 
         </Pressable>
       </View>
 
-      <ScrollView style={s.scroll} contentContainerStyle={s.content} keyboardShouldPersistTaps="handled">
-        <View style={s.editorCard}>
-          <LiquidGlassSurface borderRadius={RADIUS.cardOuter} style={StyleSheet.absoluteFill} />
-          <View style={s.authorRow}>
-            <View style={s.authorWrap}>
-              {author ? <ActorLine actor={author} /> : null}
+      <View
+        ref={keyboardAvoidRef}
+        style={{ flex: 1 }}
+        onLayout={() => {
+          if (Platform.OS === "web") return;
+          keyboardAvoidRef.current?.measureInWindow((_x, y) => {
+            if (y > 0) setKeyboardOffset(Math.round(y));
+          });
+        }}
+      >
+        <KeyboardAvoidingView
+          style={{ flex: 1 }}
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+          keyboardVerticalOffset={keyboardOffset}
+        >
+          <ScrollView style={s.scroll} contentContainerStyle={s.content} keyboardShouldPersistTaps="handled">
+            <View style={s.composerRow}>
+              <View style={s.avatarColumn}>
+                <StableAvatar
+                  entityId={author?.id ?? viewer.id}
+                  name={author?.displayName ?? "我"}
+                  role={viewer.kind === "OWNER" ? "owner" : "companion"}
+                  uri={author?.avatar}
+                  size={38}
+                />
+              </View>
+              <View style={s.inputColumn}>
+                {draft ? (
+                  <TextInput
+                    ref={textInputRef}
+                    accessibilityLabel="动态正文"
+                    multiline
+                    scrollEnabled={false}
+                    editable={!busy && !closing}
+                    value={draft.text}
+                    onChangeText={text => {
+                      const trigger = typedMentionOffset(draft.text, text);
+                      edit({ text });
+                      if (trigger !== undefined && author) setMentionPicker({ trigger });
+                    }}
+                    placeholder="分享今天的小事和心情…"
+                    placeholderTextColor={ui.placeholder}
+                    style={s.textInput}
+                  />
+                ) : (
+                  <DewdropLoader size="sm" accessibilityLabel="正在读取草稿" style={{ marginVertical: 20 }} />
+                )}
+                {photos.length > 0 && <>
+                  <View style={s.photoGrid}>
+                    {photos.map((photo, index) => <View key={photo.localPath} style={{ position: "relative" }}>
+                      <DraftPhotoPreview
+                        path={photo.localPath}
+                        uploading={isUploadingMedia || uploadingPaths.includes(photo.localPath)}
+                        onInvalid={handleInvalidPhoto}
+                      />
+                      <Pressable accessibilityRole="button" accessibilityLabel={`移除第 ${index + 1} 张照片`}
+                        disabled={busy || closing} style={{ position: "absolute", top: 2, right: 2, backgroundColor: ui.white, borderRadius: 14 }}
+                        onPress={() => void removePhoto(photo.localPath)}><Ionicons name="close-circle-outline" size={22} color={ui.ink} /></Pressable>
+                    </View>)}
+                  </View>
+                  {mediaUnsupported && <Text style={s.noticeText}>当前连接不支持发布图片。草稿照片仍可保留，也可以移除后发布文字。</Text>}
+                </>}
+                {draft && <MentionChips mentions={draft.mentions} disabled={busy || closing}
+                  onRemove={id => edit({ mentions: draft.mentions.filter(mention => mention.id !== id) })} />}
+              </View>
             </View>
+
+            {!!error && <Text accessibilityRole="alert" style={s.errorText}>{error}</Text>}
+          </ScrollView>
+
+          <View style={[s.dock, { paddingBottom: keyboardVisible ? 8 : (Platform.OS === "ios" ? 16 : 12) }]}>
+            <LiquidGlassSurface glass variant="chrome" borderRadius={RADIUS.cardOuter} style={StyleSheet.absoluteFill} />
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={`可见范围：${POST_VISIBILITY_LABELS[draft?.visibility ?? defaultVisibility]}`}
               disabled={busy || closing || !draft}
               onPress={() => { Keyboard.dismiss(); setVisibilityOpen(true); }}
-              style={[s.visibilityPill, { borderColor: silverRim }]}
+              style={s.visibilityDockRow}
             >
-              <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
-              <Ionicons name="globe-outline" size={13} color={ui.accentInk} />
+              <Ionicons name="globe-outline" size={14} color={ui.accentInk} />
               <Text style={s.visibilityText} numberOfLines={1}>
                 {POST_VISIBILITY_LABELS[draft?.visibility ?? defaultVisibility]}
               </Text>
               <Ionicons name="chevron-down" size={13} color={ui.accentInk} />
             </Pressable>
-          </View>
-
-          {draft ? (
-            <TextInput
-              accessibilityLabel="动态正文"
-              multiline
-              editable={!busy && !closing}
-              value={draft.text}
-              onChangeText={text => {
-                const trigger = typedMentionOffset(draft.text, text);
-                edit({ text });
-                if (trigger !== undefined && author) setMentionPicker({ trigger });
-              }}
-              placeholder="分享今天的小事和心情…"
-              placeholderTextColor={ui.placeholder}
-              style={s.textInput}
-            />
-          ) : (
-            <DewdropLoader size="sm" accessibilityLabel="正在读取草稿" style={{ marginVertical: 24 }} />
-          )}
-          {photos.length > 0 && <>
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
-              {photos.map((photo, index) => <View key={photo.localPath} style={{ position: "relative" }}>
-                <DraftPhotoPreview
-                  path={photo.localPath}
-                  uploading={isUploadingMedia || uploadingPaths.includes(photo.localPath)}
-                  onInvalid={handleInvalidPhoto}
-                />
-                <Pressable accessibilityRole="button" accessibilityLabel={`移除第 ${index + 1} 张照片`}
-                  disabled={busy || closing} style={{ position: "absolute", top: 2, right: 2, backgroundColor: ui.white, borderRadius: 14 }}
-                  onPress={() => void removePhoto(photo.localPath)}><Ionicons name="close-circle-outline" size={22} color={ui.ink} /></Pressable>
-              </View>)}
+            <View style={s.dockDivider} />
+            <View style={s.toolbar}>
+              <View style={s.toolbarLeft}>
+                {client.uploadPostMedia && <>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="添加照片"
+                  disabled={busy || isUploadingMedia || closing || !draft || photos.length >= MAX_PHOTOS}
+                  onPress={() => void pickPhotos(false)}
+                  style={s.toolBtn}
+                >
+                  <Ionicons name="image-outline" size={22} color={ui.accentInk} />
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="拍照"
+                  disabled={busy || isUploadingMedia || closing || !draft || photos.length >= MAX_PHOTOS}
+                  onPress={() => void pickPhotos(true)}
+                  style={s.toolBtn}
+                >
+                  <Ionicons name="camera-outline" size={22} color={ui.accentInk} />
+                </Pressable>
+                </>}
+                {COMMUNITY_TOPICS_AVAILABLE && <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="添加话题"
+                  disabled={busy || closing || !draft}
+                  onPress={() => { if (draft) edit({ text: `${draft.text}#` }); }}
+                  style={s.toolBtn}
+                >
+                  <Text style={s.toolGlyph}>#</Text>
+                </Pressable>}
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="提及"
+                  disabled={busy || closing || !draft || !author}
+                  onPress={() => setMentionPicker({})}
+                  style={s.toolBtn}
+                >
+                  <Text style={s.toolGlyph}>@</Text>
+                </Pressable>
+              </View>
+              <Text style={length > 4000 ? s.errorText : s.counter}>{length} / 4000</Text>
             </View>
-            {mediaUnsupported && <Text style={s.noticeText}>当前连接不支持发布图片。草稿照片仍可保留，也可以移除后发布文字。</Text>}
-          </>}
-          {draft && <MentionChips mentions={draft.mentions} disabled={busy || closing}
-            onRemove={id => edit({ mentions: draft.mentions.filter(mention => mention.id !== id) })} />}
-        </View>
-
-        {!!error && <Text accessibilityRole="alert" style={s.errorText}>{error}</Text>}
-      </ScrollView>
-
-      <View style={s.toolbar}>
-        <LiquidGlassSurface glass variant="chrome" borderRadius={RADIUS.cardOuter} style={StyleSheet.absoluteFill} />
-        <View style={s.toolbarLeft}>
-          {client.uploadPostMedia && <>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="添加照片"
-            disabled={busy || isUploadingMedia || closing || !draft || photos.length >= MAX_PHOTOS}
-            onPress={() => void pickPhotos(false)}
-            style={s.toolBtn}
-          >
-            <Ionicons name="image-outline" size={22} color={ui.accentInk} />
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="拍照"
-            disabled={busy || isUploadingMedia || closing || !draft || photos.length >= MAX_PHOTOS}
-            onPress={() => void pickPhotos(true)}
-            style={s.toolBtn}
-          >
-            <Ionicons name="camera-outline" size={22} color={ui.accentInk} />
-          </Pressable>
-          </>}
-          {COMMUNITY_TOPICS_AVAILABLE && <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="添加话题"
-            disabled={busy || closing || !draft}
-            onPress={() => { if (draft) edit({ text: `${draft.text}#` }); }}
-            style={s.toolBtn}
-          >
-            <Text style={s.toolGlyph}>#</Text>
-          </Pressable>}
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="提及"
-            disabled={busy || closing || !draft || !author}
-            onPress={() => setMentionPicker({})}
-            style={s.toolBtn}
-          >
-            <Text style={s.toolGlyph}>@</Text>
-          </Pressable>
-        </View>
-        <Text style={length > 4000 ? s.errorText : s.counter}>{length} / 4000</Text>
+          </View>
+        </KeyboardAvoidingView>
       </View>
 
       {mentionPicker && author && draft && <MentionPicker client={client} viewer={viewer} selfId={author.id}
@@ -588,7 +643,7 @@ export function ComposePostScreen({ client, viewer, ownerId, defaultVisibility, 
                 setVisibilityOpen(false);
               }} />
           ))}
-          <Text style={s.sheetHint}>仅当前身份可见时，切换到其他身份也看不到这条动态。</Text>
+          <Text style={s.sheetHint}>仅当前账号可见时，切换为其他账号后看不到这条动态。</Text>
         </View>
       </BottomSheet>
 
@@ -603,7 +658,7 @@ export function ComposePostScreen({ client, viewer, ownerId, defaultVisibility, 
           <CommunityButton label="继续编辑" disabled={busy} onPress={() => { setClosing(false); setExitError(""); }} />
         </View>
       </BottomSheet>
-    </KeyboardAvoidingView>
+    </View>
   );
 }
 
@@ -619,7 +674,6 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   },
   cancelBtn: { paddingVertical: 6, paddingHorizontal: 4 },
   cancelText: { fontSize: 15, color: ui.muted, fontWeight: "500" },
-  headerTitle: { fontSize: 16.5, fontWeight: "700", color: ui.ink },
   publishBtn: {
     paddingHorizontal: 18,
     paddingVertical: 8,
@@ -631,63 +685,67 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   scroll: { flex: 1 },
   content: {
     paddingHorizontal: CHROME.screenInset,
-    paddingTop: 6,
+    paddingTop: 10,
     paddingBottom: 24,
     gap: 12,
   },
-  editorCard: {
-    padding: CHROME.screenInset,
-    minHeight: 240,
-    borderRadius: RADIUS.cardOuter,
-    overflow: "hidden",
-    gap: 14,
-  },
-  authorRow: {
+  composerRow: {
     flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 10,
+    alignItems: "flex-start",
+    gap: 12,
   },
-  authorWrap: {
+  avatarColumn: {
+    paddingTop: 2,
+  },
+  inputColumn: {
     flex: 1,
     minWidth: 0,
+    gap: 14,
   },
-  visibilityPill: {
+  photoGrid: {
     flexDirection: "row",
-    alignItems: "center",
-    flexShrink: 0,
-    gap: 4,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: RADIUS.pill,
-    borderWidth: 0.5,
-    overflow: "hidden",
-    backgroundColor: "transparent",
+    flexWrap: "wrap",
+    gap: 8,
   },
-  visibilityText: { fontSize: 12, fontWeight: "600", color: ui.accentInk },
   textInput: {
-    minHeight: 160,
-    paddingHorizontal: 2,
-    paddingVertical: 4,
-    fontSize: 15.5,
-    lineHeight: 23,
+    minHeight: 140,
+    paddingHorizontal: 0,
+    paddingVertical: 2,
+    fontSize: 16,
+    lineHeight: 24,
     color: ui.ink,
     backgroundColor: "transparent",
     textAlignVertical: "top",
   },
   noticeText: { fontSize: 12.5, color: ui.accentInk, paddingHorizontal: 4 },
   errorText: { fontSize: 12.5, color: ui.danger, paddingHorizontal: 4 },
+  dock: {
+    marginHorizontal: CHROME.screenInset,
+    marginBottom: 4,
+    borderRadius: RADIUS.cardOuter,
+    overflow: "hidden",
+    backgroundColor: "transparent",
+  },
+  visibilityDockRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    alignSelf: "flex-start",
+    gap: 5,
+    paddingHorizontal: CHROME.gridGap + 2,
+    paddingVertical: 9,
+  },
+  visibilityText: { fontSize: 12.5, fontWeight: "600", color: ui.accentInk },
+  dockDivider: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: ui.line,
+    marginHorizontal: CHROME.gridGap,
+  },
   toolbar: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    marginHorizontal: CHROME.screenInset,
-    marginBottom: 4,
     paddingHorizontal: CHROME.gridGap,
-    paddingTop: 10,
-    paddingBottom: Platform.OS === "ios" ? 18 : 12,
-    borderRadius: RADIUS.cardOuter,
-    overflow: "hidden",
+    paddingTop: 8,
   },
   toolbarLeft: { flexDirection: "row", alignItems: "center", gap: 18 },
   toolBtn: { padding: 4 },

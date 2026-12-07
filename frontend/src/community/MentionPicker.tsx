@@ -253,7 +253,7 @@ export function MentionPicker({
           )}
           {error && <CommunityButton label="关注列表暂时无法读取，重试" onPress={() => setReload(value => value + 1)} />}
           {!loading && !error && myCompanionActors.length === 0 && recentChatActors.length === 0 && (
-            <Text style={s.meta}>输入关键词搜索社区身份。</Text>
+            <Text style={s.meta}>输入关键词搜索社区用户或家机。</Text>
           )}
           {!loading && !error && cursor && <CommunityButton label="加载更多" onPress={() => setNext(cursor)} />}
         </> : <Text style={s.meta}>请输入 1–{SEARCH_QUERY_LIMIT} 个字的关键词。</Text>}

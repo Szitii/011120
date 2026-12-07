@@ -14,13 +14,13 @@ export const avatarPresets = [
   { value: "preset:pixel_short_hair", label: "短发像素", image: require("../../assets/avatar-companion-pixel.png") },
 ] as const;
 
-const pixelAvatars: Record<AvatarRole, ImageSourcePropType> = {
+export const pixelAvatars: Record<AvatarRole, ImageSourcePropType> = {
   owner: avatarPresets[0].image,
   companion: avatarPresets[1].image,
 };
 
 const MAX_AVATAR_CACHE = 64;
-const resolvedAvatarCache = new Map<string, string>();
+export const resolvedAvatarCache = new Map<string, string>();
 const inflightAvatarReads = new Map<string, Promise<string | undefined>>();
 
 function rememberAvatar(cacheKey: string, dataUri: string): void {
@@ -41,7 +41,7 @@ function blobToDataUri(blob: Blob): Promise<string | undefined> {
   });
 }
 
-function loadCachedAvatar(cacheKey: string, path: string, read: ReadAvatar): Promise<string | undefined> {
+export function loadCachedAvatar(cacheKey: string, path: string, read: ReadAvatar): Promise<string | undefined> {
   const existing = inflightAvatarReads.get(cacheKey);
   if (existing) return existing;
   const controller = new AbortController();

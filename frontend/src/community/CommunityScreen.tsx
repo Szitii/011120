@@ -22,7 +22,13 @@ import { DewdropLoader } from "../components/DewdropLoader";
 import { GlassEmptyState } from "../components/GlassEmptyState";
 import { TopGlassToast } from "../components/TopGlassToast";
 import type { Chat } from "../../../contracts/chat.ts";
-import { applyPostReactionOverlay, setPostReaction, subscribePostReactions } from "./postReactionStore";
+import {
+  applyPostReactionOverlay,
+  getPrependedFeedPosts,
+  setPostReaction,
+  subscribePostReactions,
+  subscribePrependedPosts,
+} from "./postReactionStore";
 import { setStringAsync } from "expo-clipboard";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import type {
@@ -163,6 +169,9 @@ export function CommunityScreen({
   const s = useCommunityStyles();
   const { skin, ui } = useSkin();
   const reactionInflight = useRef(new Set<string>());
+  const keyboardAvoidRef = useRef<ComponentRef<typeof View>>(null);
+  const [keyboardOffset, setKeyboardOffset] = useState(Platform.OS === "ios" ? 96 : 0);
+  const [keyboardVisible, setKeyboardVisible] = useState(false);
   const [reportTarget, setReportTarget] = useState<ReportTarget>();
   const [blockTarget, setBlockTarget] = useState<CommunityProfile>();
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
@@ -333,7 +342,20 @@ export function CommunityScreen({
         if (nextData.type === "detail") {
           return { ...nextData, value: { ...nextData.value, post: applyPostReactionOverlay(viewer, nextData.value.post) } };
         }
-        if (nextData.type === "feed" || nextData.type === "profile" || nextData.type === "bookmarks") {
+        if (nextData.type === "feed") {
+          const prepended = !cursor ? getPrependedFeedPosts(viewer) : [];
+          const merged = prepended.length > 0
+            ? mergeRows(prepended, nextData.value.items)
+            : nextData.value.items;
+          return {
+            ...nextData,
+            value: {
+              ...nextData.value,
+              items: merged.map(item => applyPostReactionOverlay(viewer, item)),
+            },
+          };
+        }
+        if (nextData.type === "profile" || nextData.type === "bookmarks") {
           return {
             ...nextData,
             value: {
@@ -396,6 +418,29 @@ export function CommunityScreen({
     void load();
     return () => scope.invalidate();
   }, [load, scope]);
+
+  useEffect(() => {
+    const showEvent = Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
+    const hideEvent = Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide";
+    const showSub = Keyboard.addListener(showEvent, () => setKeyboardVisible(true));
+    const hideSub = Keyboard.addListener(hideEvent, () => setKeyboardVisible(false));
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
+
+  useEffect(() => {
+    const currentViewerKey = `${viewer.kind}:${viewer.id}`;
+    return subscribePrependedPosts((viewerKey, post) => {
+      if (viewerKey !== currentViewerKey) return;
+      setData(previous => {
+        if (previous?.type !== "feed") return previous;
+        const merged = [post, ...previous.value.items.filter(item => item.id !== post.id)];
+        return { ...previous, value: { ...previous.value, items: merged } };
+      });
+    });
+  }, [viewer.kind, viewer.id]);
 
   const seenRevision = useRef(revision);
   useEffect(() => {
@@ -830,14 +875,24 @@ export function CommunityScreen({
   const showFeedStatus = (loading && !data) || feedEmpty || ownUnavailable || showError || showShareNotice || showPublishNotice;
 
   return (
+    <View
+      ref={keyboardAvoidRef}
+      style={{ flex: 1 }}
+      onLayout={() => {
+        if (page.type !== "detail" || Platform.OS === "web") return;
+        keyboardAvoidRef.current?.measureInWindow((_x, y) => {
+          if (y > 0) setKeyboardOffset(Math.round(y));
+        });
+      }}
+    >
     <KeyboardAvoidingView
-      style={isFeed || skin.id === "default" ? s.communityPage : s.page}
-      behavior={Platform.OS === "ios" ? "padding" : undefined}
-      keyboardVerticalOffset={Platform.OS === "ios" && page.type === "detail" ? 88 : 0}
+      style={[{ flex: 1 }, isFeed || skin.id === "default" ? s.communityPage : s.page]}
+      behavior={Platform.OS === "ios" ? "padding" : "height"}
+      keyboardVerticalOffset={page.type === "detail" ? keyboardOffset : 0}
     >
       <FlatList
         ref={scroll}
-        style={page.type === "profile" && localStyles.profileWidth}
+        style={[{ flex: 1 }, page.type === "profile" && localStyles.profileWidth]}
         ListHeaderComponentStyle={page.type === "profile" && localStyles.profileWidth}
         data={cells}
         keyExtractor={item => item.key}
@@ -1090,6 +1145,7 @@ export function CommunityScreen({
       {client && data?.type === "detail" && canCompose && (
         <PostDetailFloatingComposer
           post={data.value.post}
+          keyboardVisible={keyboardVisible}
           composerInput={composerInput}
           commentDraft={commentDraft}
           commentMentions={commentMentions}
@@ -1128,7 +1184,23 @@ export function CommunityScreen({
                 refreshCommunity: true,
                 success: saved => {
                   setLatestSentCommentId(saved.id);
-                  if (saved.parentCommentId) setSentReply({ rootId: saved.parentCommentId, id: saved.id });
+                  if (!saved.parentCommentId) {
+                    setData(previous => {
+                      if (previous?.type !== "detail") return previous;
+                      const exists = previous.value.comments.items.some(item => item.id === saved.id);
+                      const items = exists ? previous.value.comments.items : [...previous.value.comments.items, saved];
+                      return {
+                        ...previous,
+                        value: {
+                          ...previous.value,
+                          post: { ...previous.value.post, commentsCount: previous.value.post.commentsCount + (exists ? 0 : 1) },
+                          comments: { ...previous.value.comments, items },
+                        },
+                      };
+                    });
+                  } else {
+                    setSentReply({ rootId: saved.parentCommentId, id: saved.id });
+                  }
                   setReplyTarget(undefined);
                   setCommentDraft("");
                   editCommentMentions([]);
@@ -1280,6 +1352,7 @@ export function CommunityScreen({
         </Modal>
       )}
     </KeyboardAvoidingView>
+    </View>
   );
 }
 
@@ -1444,7 +1517,7 @@ const createLocalStyles = (ui: UiPalette) => StyleSheet.create({
 
 function PostDetailFloatingComposer({
   post,
-  bottomInset = 0,
+  keyboardVisible = false,
   composerInput,
   commentDraft,
   commentMentions,
@@ -1469,7 +1542,7 @@ function PostDetailFloatingComposer({
   onSubmit,
 }: {
   post: CommunityPost;
-  bottomInset?: number;
+  keyboardVisible?: boolean;
   composerInput: RefObject<ComponentRef<typeof TextInput> | null>;
   commentDraft: string;
   commentMentions: Mention[];
@@ -1494,7 +1567,6 @@ function PostDetailFloatingComposer({
   onSubmit: () => void;
 }) {
   const { skin, ui } = useSkin();
-  const reactionInflight = useRef(new Set<string>());
   const reducedMotion = useReducedMotion();
   const active = composerFocused || commentDraft.length > 0 || commentMentions.length > 0 || Boolean(replyTarget);
   const hasText = commentDraft.trim().length > 0;
@@ -1543,7 +1615,7 @@ function PostDetailFloatingComposer({
   const focusHalo = skin.isDark ? "rgba(255,255,255,0.44)" : "rgba(255,255,255,0.98)";
 
   return (
-    <View pointerEvents="box-none" style={[floatingComposerStyles.wrapper, { paddingBottom: Math.max(bottomInset, 10) }]}>
+    <View pointerEvents="box-none" style={[floatingComposerStyles.wrapper, { paddingBottom: keyboardVisible ? 8 : (Platform.OS === "ios" ? 16 : 12) }]}>
       <ProgressiveBlurEdge edge="bottom" height={34} opaqueBottom={12} visible style={floatingComposerStyles.fadeEdge} />
       <View style={floatingComposerStyles.barRow}>
         <View
