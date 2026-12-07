@@ -5,10 +5,13 @@ import type { CompanionSkills, SharedSkill, SharedSkillMine, SharedSkillReportIn
 import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
 import { LiquidSegmentedControl } from "../components/LiquidSegmentedControl";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
-import { NeumorphicWell, WellTextInput } from "../components/NeumorphicWell";
+import { WellTextInput } from "../components/NeumorphicWell";
+import { DewdropLoader } from "../components/DewdropLoader";
 import { ElasticSwitch } from "../components/ElasticSwitch";
 import { BottomSheet } from "../components/BottomSheet";
+import { GlassEmptyState } from "../components/GlassEmptyState";
 import { PressableScale } from "../components/PressableScale";
+import { StableAvatar } from "../components/StableAvatar";
 import { SubPageHeader } from "../components/SubPageHeader";
 import type { OwnerCompanionSummary } from "../contracts";
 import { CHROME, RADIUS, SPACING } from "../theme/layoutTokens";
@@ -38,7 +41,7 @@ const layout = StyleSheet.create({
   lineInput: { minHeight: 44, textAlignVertical: "center" },
 });
 const SKILL_VIEWS = [{ key: "shelf", label: "浏览技能" }, { key: "mine", label: "我的投稿" }] as const;
-const SKILL_CATEGORIES = [["all", "全部"], ["popular", "多人使用"], ["mine", "我的创作"]] as const;
+const SKILL_CATEGORIES = [["all", "全部"], ["popular", "热门"], ["enabled", "已启用"]] as const;
 type SkillCategory = (typeof SKILL_CATEGORIES)[number][0];
 const MAX_ENABLED_SKILLS_PER_COMPANION = 5;
 const CONTROL_ICON_SIZE = 17;
@@ -60,7 +63,6 @@ export function SkillHallScreen({
   const { ui } = useSkin();
   const [view, setView] = useState<"shelf" | "mine">("shelf");
   const [category, setCategory] = useState<SkillCategory>("all");
-  const [enabledOnly, setEnabledOnly] = useState(false);
   const [companionChoice, setCompanionChoice] = useState(initialCompanionId);
   const companion = companions.find(item => item.companionId === companionChoice);
   const companionId = companion?.companionId;
@@ -290,11 +292,10 @@ export function SkillHallScreen({
     const items = currentShelf?.items ?? [];
     return items.filter(skill => {
       if (category === "popular" && skill.usedBy <= 0) return false;
-      if (category === "mine" && !skill.mine) return false;
-      if (enabledOnly && !(skill.enabled || sharedIds.has(skill.id))) return false;
+      if (category === "enabled" && !(skill.enabled || sharedIds.has(skill.id))) return false;
       return true;
     });
-  }, [currentShelf?.items, category, enabledOnly, sharedIds]);
+  }, [currentShelf?.items, category, sharedIds]);
 
   const shelfColumns = useMemo<[SharedSkill[], SharedSkill[]]>(() => {
     const cols: [SharedSkill[], SharedSkill[]] = [[], []];
@@ -316,38 +317,58 @@ export function SkillHallScreen({
         onBack={onBack}
         right={<Button label="投稿" primary onPress={openSubmission} />}
       />
-      <View style={styles.controls}>
-        <LiquidSegmentedControl items={SKILL_VIEWS} selected={view} style={styles.tabs}
-          onSelect={key => {
-            setNotice("");
-            setView(key);
-            if (key === "mine") void loadMine();
-          }} />
-        {view === "shelf" && (
-          <Pressable accessibilityRole="button" accessibilityLabel={companion ? `选择家机，当前为 ${companion.displayName}` : "选择家机"}
-            onPress={() => { hapticSelection(); openPanel({ type: "companions" }); }}
-            style={({ pressed }) => [styles.companion, pressed && styles.pressed]}>
-            <LiquidGlassSurface glass style={StyleSheet.absoluteFill} />
-            <Text numberOfLines={1} style={styles.companionLabel}>{companion ? companion.displayName : "选择家机"}</Text>
-            <Ionicons name="chevron-down" size={CONTROL_ICON_SIZE} color={ui.secondaryIcon} />
-          </Pressable>
-        )}
-      </View>
+      <LiquidSegmentedControl items={SKILL_VIEWS} selected={view} style={styles.tabs}
+        onSelect={key => {
+          setNotice("");
+          setView(key);
+          if (key === "mine") void loadMine();
+        }} />
       {notice !== "" && <Text style={s.body} accessibilityLiveRegion="polite">{notice}</Text>}
       {view === "shelf" ? <>
-        <View style={styles.search}>
-          <NeumorphicWell borderRadius={RADIUS.chip} style={StyleSheet.absoluteFill} />
+        <PressableScale
+          haptic="selection"
+          accessibilityRole="button"
+          accessibilityLabel={companion ? `当前配置家机 ${companion.displayName}，点击切换` : "选择家机以启用技能"}
+          onPress={() => openPanel({ type: "companions" })}
+          style={styles.companionBanner}
+          contentStyle={styles.companionBannerInner}
+        >
+          <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
+          {companion ? (
+            <>
+              <Text style={styles.companionPrefix}>当前配置：</Text>
+              <StableAvatar
+                entityId={companion.companionId}
+                name={companion.displayName}
+                role="companion"
+                uri={companion.avatar}
+                size={22}
+              />
+              <Text numberOfLines={1} style={styles.companionName}>{companion.displayName}</Text>
+              <Ionicons name="chevron-down" size={14} color={ui.secondaryIcon} />
+            </>
+          ) : (
+            <>
+              <Ionicons name="sparkles-outline" size={15} color={ui.accentInk} />
+              <Text numberOfLines={1} style={styles.companionName}>选择家机以启用技能</Text>
+              <Ionicons name="chevron-down" size={14} color={ui.secondaryIcon} />
+            </>
+          )}
+        </PressableScale>
+        <View style={styles.searchCapsule}>
+          <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
           <Pressable accessibilityRole="button" accessibilityLabel="搜索" disabled={searchLimitReached}
             onPress={submitSearch} style={({ pressed }) => [styles.searchAction, (pressed || searchLimitReached) && styles.pressed]}>
-            <Ionicons name="search-outline" size={CONTROL_ICON_SIZE} color={ui.accentInk} />
+            <Ionicons name="search-outline" size={CONTROL_ICON_SIZE} color={ui.muted} />
           </Pressable>
           <TextInput accessibilityLabel="搜索技能" placeholder="搜索技能名称或介绍" placeholderTextColor={ui.placeholder}
             value={searchText} onChangeText={setSearchText} maxLength={SKILL_SEARCH_LIMIT * 2}
             style={styles.searchInput} returnKeyType="search" onSubmitEditing={submitSearch} />
           {!!searchText && <Pressable accessibilityRole="button" accessibilityLabel="清除搜索词"
+            hitSlop={8}
             onPress={() => { setSearchText(""); setQuery(""); }}
-            style={({ pressed }) => [styles.searchAction, pressed && styles.pressed]}>
-            <Ionicons name="close-circle-outline" size={CONTROL_ICON_SIZE} color={ui.secondaryIcon} />
+            style={({ pressed }) => [styles.clearCircle, pressed && styles.pressed]}>
+            <Ionicons name="close" size={14} color={ui.muted} />
           </Pressable>}
         </View>
         {searchLimitReached && <Text style={s.error}>搜索词最多 {SKILL_SEARCH_LIMIT} 字。</Text>}
@@ -365,10 +386,6 @@ export function SkillHallScreen({
               <Text style={[styles.filterChipText, category === key && styles.filterChipTextActive]}>{label}</Text>
             </PressableScale>
           ))}
-          <View style={styles.filterSwitch}>
-            <Text style={styles.filterChipText}>仅看已启用</Text>
-            <ElasticSwitch accessibilityLabel="仅看已启用" value={enabledOnly} onValueChange={setEnabledOnly} />
-          </View>
         </ScrollView>
         {filteredShelfItems.length > 0 && (
           <View style={styles.masonryRow}>
@@ -402,14 +419,41 @@ export function SkillHallScreen({
             ))}
           </View>
         )}
-        {(currentShelf?.loading || !currentShelf) && <Text style={s.meta} accessibilityLiveRegion="polite">正在加载技能…</Text>}
-        {!!currentShelf?.error && <>
-          <Text accessibilityRole="alert" style={s.error}>{currentShelf.error}</Text>
-          <Button label="重试" onPress={() => void loadPage(currentShelf.nextCursor ?? undefined)} />
-        </>}
+        {(currentShelf?.loading || !currentShelf) && (
+          <View style={styles.centerLoader}>
+            <DewdropLoader size="md" accessibilityLabel="正在加载技能" />
+          </View>
+        )}
+        {!!currentShelf?.error && (
+          <GlassEmptyState
+            icon="cloud-offline-outline"
+            title={currentShelf.error}
+            actionLabel="重试"
+            onAction={() => void loadPage(currentShelf.nextCursor ?? undefined)}
+          />
+        )}
         {currentShelf && !currentShelf.loading && !currentShelf.error && (
-          currentShelf.nextCursor ? <Button label="加载更多" onPress={() => void loadPage(currentShelf.nextCursor!)} />
-            : !filteredShelfItems.length ? <Text style={s.meta}>{query || enabledOnly || category !== "all" ? "没有找到符合条件的技能。" : "广场暂时没有上架技能。"}</Text> : null
+          currentShelf.nextCursor ? (
+            <Button label="加载更多" onPress={() => void loadPage(currentShelf.nextCursor!)} />
+          ) : !filteredShelfItems.length ? (
+            query || category !== "all" ? (
+              <GlassEmptyState
+                icon="search-outline"
+                title="没有找到符合条件的技能"
+                subtitle="换个关键词或切换筛选条件试试"
+                actionLabel="清空搜索"
+                onAction={() => { setSearchText(""); setQuery(""); setCategory("all"); }}
+              />
+            ) : (
+              <GlassEmptyState
+                icon="sparkles-outline"
+                title="广场还没有上架技能"
+                subtitle="把你的自写技能投稿到广场，大家都能一起用"
+                actionLabel="去投稿"
+                onAction={openSubmission}
+              />
+            )
+          ) : null
         )}
       </> : <>
         {mine && <Text style={s.meta}>待审核 {mine.waiting}/{mine.maxWaiting} · 待审核及已上架 {mine.shared}/{mine.maxShared} · 今日剩余 {mine.todayLeft}</Text>}
@@ -423,10 +467,31 @@ export function SkillHallScreen({
             <Button label="撤回" onPress={() => openPanel({ type: "withdraw", submission: item })} />
           </View>
         ))}
-        {mineLoading ? <Text style={s.meta}>正在读取投稿…</Text> : <>
-          {!!mineError && <Text style={s.error} accessibilityRole="alert">{mineError}</Text>}
-          {mine?.items.length === 0 && <Text style={s.meta}>还没有投稿。</Text>}
-          <Button label={mineError ? "重试" : "刷新投稿状态"} onPress={() => void loadMine()} />
+        {mineLoading ? (
+          <View style={styles.centerLoader}>
+            <DewdropLoader size="md" accessibilityLabel="正在读取投稿" />
+          </View>
+        ) : <>
+          {!!mineError && (
+            <GlassEmptyState
+              icon="cloud-offline-outline"
+              title={mineError}
+              actionLabel="重试"
+              onAction={() => void loadMine()}
+            />
+          )}
+          {!mineError && mine?.items.length === 0 && (
+            <GlassEmptyState
+              icon="document-text-outline"
+              title="还没有投稿"
+              subtitle="投稿审核通过后，会展示在技能广场中"
+              actionLabel="去投稿"
+              onAction={openSubmission}
+            />
+          )}
+          {!mineError && (mine?.items.length ?? 0) > 0 && (
+            <Button label="刷新投稿状态" onPress={() => void loadMine()} />
+          )}
         </>}
       </>}
     </ScrollView>
@@ -440,12 +505,58 @@ export function SkillHallScreen({
           disabled={busy} onPress={() => report(panel.skill)} />}
       </> : undefined} onClose={() => openPanel()}>
       <View style={s.card}>
-        {panel?.type === "companions" && <>
-          <Button label="暂不选择，仅浏览" onPress={() => { setCompanionChoice(undefined); openPanel(); }} />
-          {companions.map(item => <Button key={item.companionId} label={item.displayName}
-            selected={companionId === item.companionId} onPress={() => { setCompanionChoice(item.companionId); openPanel(); }} />)}
-          {!companions.length && <Text style={s.meta}>创建家机后即可为 TA 启用技能。</Text>}
-        </>}
+        {panel?.type === "companions" && (
+          <ScrollView style={styles.companionSheetScroll} contentContainerStyle={styles.companionSheetList}>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => { setCompanionChoice(undefined); openPanel(); }}
+              style={({ pressed }) => [
+                styles.companionOption,
+                !companionId && styles.companionOptionActive,
+                pressed && styles.pressed,
+              ]}
+            >
+              <Ionicons name="eye-outline" size={18} color={!companionId ? ui.primaryInk : ui.muted} />
+              <Text style={[styles.companionOptionText, !companionId && styles.companionOptionTextActive]}>
+                暂不选择，仅浏览
+              </Text>
+            </Pressable>
+            {companions.map(item => {
+              const selected = companionId === item.companionId;
+              return (
+                <Pressable
+                  key={item.companionId}
+                  accessibilityRole="button"
+                  onPress={() => { setCompanionChoice(item.companionId); openPanel(); }}
+                  style={({ pressed }) => [
+                    styles.companionOption,
+                    selected && styles.companionOptionActive,
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <StableAvatar
+                    entityId={item.companionId}
+                    name={item.displayName}
+                    role="companion"
+                    uri={item.avatar}
+                    size={28}
+                  />
+                  <Text style={[styles.companionOptionText, selected && styles.companionOptionTextActive]} numberOfLines={1}>
+                    {item.displayName}
+                  </Text>
+                  {selected && <Ionicons name="checkmark" size={17} color={ui.primaryInk} />}
+                </Pressable>
+              );
+            })}
+            {!companions.length && (
+              <GlassEmptyState
+                icon="sparkles-outline"
+                title="还没有家机"
+                subtitle="创建家机后即可为 TA 启用技能"
+              />
+            )}
+          </ScrollView>
+        )}
         {panel?.type === "detail" && <>
           <Text style={s.body}>{panel.skill.summary}</Text>
           {panel.skill.author ? <ActorLine actor={panel.skill.author} subtitle="技能作者" onPress={() => {
@@ -532,21 +643,65 @@ export function SkillHallScreen({
 }
 
 const createStyles = (ui: UiPalette) => StyleSheet.create({
-  content: { paddingHorizontal: CHROME.screenInset, paddingTop: 4, gap: 8 },
+  content: { paddingHorizontal: CHROME.screenInset, paddingTop: 4, gap: 10 },
   titleRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
   title: { color: ui.ink, fontSize: 19, fontWeight: "700", flexShrink: 1 },
-  controls: { flexDirection: "row", gap: 8 },
-  tabs: { flex: 1, minWidth: 0 },
-  companion: {
-    flexDirection: "row", alignItems: "center", gap: 4, maxWidth: "40%", minHeight: 44, paddingHorizontal: 10,
-    borderRadius: RADIUS.chip,
+  tabs: { width: "100%" },
+  companionBanner: {
+    alignSelf: "flex-start",
+    borderRadius: RADIUS.pill,
+    overflow: "hidden",
   },
-  companionLabel: { flexShrink: 1, color: ui.accentInk, fontSize: 13, fontWeight: "600" },
-  search: { flexDirection: "row", alignItems: "center" },
-  searchAction: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
-  searchInput: { flex: 1, minWidth: 0, minHeight: 44, paddingVertical: 8, paddingRight: 8, color: ui.ink, fontSize: 14 },
+  companionBannerInner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+  },
+  companionPrefix: { color: ui.muted, fontSize: 12.5, fontWeight: "500" },
+  companionName: { color: ui.ink, fontSize: 13, fontWeight: "600", flexShrink: 1 },
+  searchCapsule: {
+    flexDirection: "row",
+    alignItems: "center",
+    minHeight: 44,
+    paddingHorizontal: 6,
+    borderRadius: RADIUS.pill,
+    overflow: "hidden",
+  },
+  searchAction: { width: 38, height: 44, alignItems: "center", justifyContent: "center" },
+  searchInput: { flex: 1, minWidth: 0, minHeight: 44, paddingVertical: 8, paddingRight: 8, color: ui.ink, fontSize: 14.5 },
+  clearCircle: {
+    width: 24,
+    height: 24,
+    marginRight: 8,
+    borderRadius: RADIUS.pill,
+    backgroundColor: ui.accentWash,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   filterBar: { gap: 8, paddingVertical: 2, alignItems: "center" },
-  filterSwitch: { flexDirection: "row", alignItems: "center", gap: 4 },
+  centerLoader: { paddingVertical: 36, alignItems: "center", justifyContent: "center" },
+  companionSheetScroll: { maxHeight: 320 },
+  companionSheetList: { gap: 8, paddingBottom: 18 },
+  companionOption: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    minHeight: 48,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: RADIUS.cardInner,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: ui.line,
+    backgroundColor: ui.white,
+  },
+  companionOptionActive: {
+    backgroundColor: ui.primaryFill,
+    borderColor: ui.primaryBorder,
+  },
+  companionOptionText: { flex: 1, minWidth: 0, fontSize: 14.5, fontWeight: "600", color: ui.ink },
+  companionOptionTextActive: { color: ui.primaryInk },
   filterChip: {
     minHeight: 36,
     paddingHorizontal: 14,
