@@ -779,46 +779,13 @@ export function CommunityScreen({
             scroll.current?.scrollToOffset({ offset: 0, animated: false });
             setMode(key);
           }} />
-        <View style={localStyles.headerActions}>
-          {!modesPinned && onOpenSkillHall && (
-            <PressableScale haptic="selection" accessibilityRole="button" accessibilityLabel="技能广场"
-              onPress={onOpenSkillHall} style={localStyles.skillInlineBtn} contentStyle={localStyles.skillInlineInner}>
-              <Text numberOfLines={1} style={localStyles.skillTitle}>技能</Text>
-              <Ionicons name="chevron-forward" size={13} color={ui.secondaryIcon} />
-            </PressableScale>
-          )}
-          {!modesPinned && onSearch && (
-            <PressableScale
-              haptic="selection"
-              accessibilityRole="button"
-              accessibilityLabel="搜索社区"
-              onPress={onSearch}
-              style={localStyles.searchButton}
-              contentStyle={localStyles.searchButtonInner}
-            >
-              <LiquidGlassSurface glass blur={false} borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
-              <Ionicons name="search-outline" size={17} color={ui.accentInk} />
-            </PressableScale>
-          )}
-          {canCompose && onPublish && (
-            <PressableScale
-              variant="capsule"
-              haptic="impactLight"
-              disabled={busy}
-              accessibilityRole="button"
-              accessibilityLabel="发布动态"
-              onPress={onPublish}
-              style={[localStyles.compactComposePill, {
-                backgroundColor: ui.primaryFill,
-                borderColor: skin.isDark ? "rgba(255,255,255,0.22)" : "rgba(255,255,255,0.72)",
-              }]}
-              contentStyle={[localStyles.composePillInner, opticalCapsulePadding("leadingIcon", 10)]}
-            >
-              <Ionicons name="create-outline" size={15} color={ui.primaryInk} />
-              <Text style={[localStyles.composePillText, { fontSize: 12.5 }]}>发动态</Text>
-            </PressableScale>
-          )}
-        </View>
+        {onOpenSkillHall && (
+          <PressableScale haptic="selection" accessibilityRole="button" accessibilityLabel="技能广场"
+            onPress={onOpenSkillHall} style={localStyles.skillInlineBtn} contentStyle={localStyles.skillInlineInner}>
+            <Text numberOfLines={1} style={localStyles.skillTitle}>技能广场</Text>
+            <Ionicons name="chevron-forward" size={14} color={ui.secondaryIcon} />
+          </PressableScale>
+        )}
       </View>
     </View>
   ) : undefined;

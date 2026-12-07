@@ -15,6 +15,7 @@ import type { RootTab } from "../state/navigation";
 export function AppHeader({
   routeIsRoot,
   homeAccessory,
+  worldAccessory,
   rootTab,
   identityTitle,
   avatarIdentityKey,
@@ -28,6 +29,7 @@ export function AppHeader({
 }: {
   routeIsRoot: boolean;
   homeAccessory?: React.ReactNode;
+  worldAccessory?: React.ReactNode;
   rootTab: RootTab;
   identityTitle: string;
   avatarIdentityKey: string;
@@ -119,6 +121,7 @@ export function AppHeader({
 
         <View style={styles.headerRight}>
           {routeIsRoot && rootTab === "home" && homeAccessory}
+          {routeIsRoot && rootTab === "world" && worldAccessory}
           {routeIsRoot && rootTab === "my" && (
             <>
               <PressableScale

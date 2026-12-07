@@ -1054,6 +1054,48 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
             name={homeCompanion.displayName} avatar={homeCompanion.avatar}
             onProfile={() => openProfile(homeCompanion.companionId)}
             onSwitch={availableCompanions.length > 1 ? () => setHomeSwitcherOpen(true) : undefined} /> : undefined}
+          worldAccessory={worldVisible && client.api.community ? (
+            <>
+              {authenticatedOwner && !isMockMode && (
+                <PressableScale
+                  variant="capsule"
+                  haptic="selection"
+                  accessibilityRole="button"
+                  accessibilityLabel="搜索社区"
+                  onPress={() => openFromTab("world", { type: "community-search" })}
+                  style={[
+                    styles.headerIconBtn,
+                    {
+                      borderWidth: 0.5,
+                      borderColor: skin.isDark ? "rgba(255,255,255,0.22)" : "rgba(255,255,255,0.86)",
+                    },
+                  ]}
+                  contentStyle={styles.headerIconInner}
+                >
+                  <LiquidGlassSurface glass variant="capsule" borderRadius={20} style={StyleSheet.absoluteFill} />
+                  <Ionicons name="search-outline" size={18} color={ui.ink} />
+                </PressableScale>
+              )}
+              <PressableScale
+                variant="capsule"
+                haptic="impactLight"
+                accessibilityRole="button"
+                accessibilityLabel="发动态"
+                onPress={() => openFromTab("world", { type: "compose-post" })}
+                style={[
+                  styles.headerIconBtn,
+                  {
+                    backgroundColor: ui.primaryFill,
+                    borderWidth: 0.5,
+                    borderColor: ui.primaryBorder,
+                  },
+                ]}
+                contentStyle={styles.headerIconInner}
+              >
+                <Ionicons name="add" size={21} color={ui.primaryInk} />
+              </PressableScale>
+            </>
+          ) : undefined}
           identityTitle={identityLabel(identityValue, ownerNickname)}
           avatarIdentityKey={avatarIdentityKey}
           isSampleCompanion={isSampleCompanion}
@@ -2667,6 +2709,20 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   centerBody: { maxWidth: 360, fontSize: 14, lineHeight: 21, color: ui.muted, textAlign: "center" },
   tinyMuted: { fontSize: 11, lineHeight: 17, color: ui.placeholder },
   disabled: { opacity: 0.38 },
+  headerIconBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    overflow: "hidden",
+    backgroundColor: "transparent",
+  },
+  headerIconInner: {
+    width: 40,
+    height: 40,
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: 20,
+  },
   mySocialPage: {
     paddingHorizontal: CHROME.screenInset,
     paddingTop: 18,
