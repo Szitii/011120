@@ -258,11 +258,37 @@ export class RealApiAdapter implements ClientApi {
   }
 
   private async uploadStorageObject(path: string, bytes: ArrayBuffer, contentType: string, localUri?: string): Promise<void> {
-    if (localUri && typeof FormData !== "undefined" && typeof navigator !== "undefined" && navigator.product === "ReactNative") {
-      const form = new FormData();
-      const filename = path.split("/").pop() || "upload.jpg";
-      form.append("", { uri: localUri, name: filename, type: contentType } as unknown as Blob);
-      await this.storageRequest("POST", path, { body: form });
+    if (localUri && typeof navigator !== "undefined" && navigator.product === "ReactNative") {
+      const { supabaseUrl, publishableKey } = this.config;
+      if (!supabaseUrl || !publishableKey) throw new Error("存储服务配置不可用。");
+      const session = "session" in this.config ? this.config.session : undefined;
+      if (session?.signal.aborted) throw new Error("上传已取消。");
+      const url = `${supabaseUrl.replace(/\/$/, "")}/storage/v1/object/media/${encodeStoragePath(path)}`;
+      const fs = await import("expo-file-system/legacy");
+      const sendNative = async (token: string) => fs.uploadAsync(url, localUri, {
+        httpMethod: "POST",
+        uploadType: fs.FileSystemUploadType.BINARY_CONTENT,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          apikey: publishableKey,
+          "Content-Type": contentType,
+        },
+      });
+      let token = await this.getAccessToken();
+      let res = await sendNative(token);
+      if (session && res.status === 401) {
+        token = await session.refreshToken(token);
+        res = await sendNative(token);
+        if (res.status === 401) session.rejectToken(token);
+      }
+      if (res.status < 200 || res.status >= 300) {
+        let code = "STORAGE_ERROR";
+        try {
+          const parsed = res.body ? JSON.parse(res.body) as Record<string, unknown> : undefined;
+          if (parsed?.error || parsed?.code) code = String(parsed.error ?? parsed.code);
+        } catch { /* ignore */ }
+        throw new ApiProblemError(res.status || 500, code, "INTERNAL", "DO_NOT_RETRY", "storage");
+      }
       return;
     }
     await this.storageRequest("POST", path, {

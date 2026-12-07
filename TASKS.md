@@ -20,10 +20,10 @@
     - 新写作布局已接入。当前在服务端确认发布后本地置顶，请求结束前的乐观展示待实现。
   - [x] `B-01.4` 消除社区下拉刷新双转圈/「凝露刷新中...」文案，并实现动态详情页快照首帧直出 ｜ 完成：2026-12-08 01:18（`9112083`）
     - 待真机验证：下拉刷新单指示器手感与详情页首帧进入流畅度。
-  - [~] `B-01.5` 手机选图 `no such file` 未捕获报错与误清草稿图修复 + 纯图发布动态（前后端）与真机发图闭环 ｜ 新增：2026-12-08 01:31 ｜ 更新：2026-12-08 01:55
-    - 前端修复已自检通过（`keepMedia` legacy fallback + 仅首次加载清理历史草稿 + `DraftPhotoPreview` 禁止删图 + RN `FormData` 上传 + 纯图按钮放宽）。
+  - [~] `B-01.5` 手机选图 `no such file` 未捕获报错与误清草稿图修复 + 纯图发布动态（前后端）与真机发图闭环 ｜ 新增：2026-12-08 01:31 ｜ 更新：2026-12-08 02:20
+    - 前端修复已自检通过（`keepMedia` legacy fallback + 仅首次加载清理历史草稿 + `DraftPhotoPreview` 禁止删图 + Native 改用 `expo-file-system/legacy` `uploadAsync` 二进制直传修复 `Unsupported FormDataPart implementation` + `TopGlassToast` 下移避让发布按钮 + 英文报错中文映射 + 纯图按钮放宽）。
     - 后端联调 Issue：https://github.com/Szitii/011120/issues/202 （`@yl17148`）。
-    - 待联调/真机验收：iOS/Android 真机选图无红屏且不被误清、RN `FormData` 上传成功、后端纯图发布契约确认与数据库迁移 `202612080112_allow_media_only_posts.sql` 执行。
+    - 待联调/真机验收：iOS/Android 真机选图无红屏且不被误清、`uploadAsync` 上传成功、后端纯图发布契约确认与数据库迁移 `202612080112_allow_media_only_posts.sql` 执行。
 
 - [ ] `B-02` 社区主信息流 X 化减重 ｜ 新增：2026-12-07 10:45 ｜ 依赖：`B-01` 合入后开启
   - [ ] `B-02.1` 顶栏三层压缩为两层 + 右下角轻玻璃悬浮 `+` 发帖入口 ｜ 新增：2026-12-07 10:45

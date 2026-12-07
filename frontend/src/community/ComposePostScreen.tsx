@@ -12,7 +12,7 @@ import {
 import type { ActorContext, CommunityPost, PostVisibility } from "../../../contracts/community";
 import type { Chat } from "../../../contracts/chat";
 import type { OwnerCompanionSummary } from "../contracts";
-import { communityWriteMessage } from "../adapters/real-api";
+import { ApiProblemError, communityWriteMessage } from "../adapters/real-api";
 import { BottomSheet } from "../components/BottomSheet";
 import { DewdropLoader } from "../components/DewdropLoader";
 import { StableAvatar } from "../components/StableAvatar";
@@ -91,6 +91,26 @@ function readMentions(value: unknown): Mention[] {
   }
   return [...entries.values()].slice(0, MAX_MENTIONS);
 }
+function friendlyComposeError(problem: unknown, viewerKind: ActorContext["kind"]): string {
+  if (problem instanceof ApiProblemError) {
+    return communityWriteMessage(problem, viewerKind, "发帖");
+  }
+  if (problem instanceof Error && problem.message) {
+    if (/[\u4e00-\u9fa5]/.test(problem.message)) return problem.message;
+    const lower = problem.message.toLowerCase();
+    if (lower.includes("network") || lower.includes("timeout") || lower.includes("fetch")) {
+      return "网络连接异常，请检查网络后重试。";
+    }
+    if (lower.includes("cancel") || lower.includes("abort")) {
+      return "操作已取消。";
+    }
+    if (lower.includes("storage") || lower.includes("formdata") || lower.includes("upload")) {
+      return "图片上传失败，请稍后重试。";
+    }
+  }
+  return communityWriteMessage(problem, viewerKind, "发帖");
+}
+
 function DraftPhotoPreview({
   path,
   sessionUri,
@@ -348,7 +368,10 @@ export function ComposePostScreen({ client, viewer, ownerId, defaultVisibility, 
     } catch (err) {
       await Promise.allSettled(added.map(item => removeMedia(item.localPath)));
       if (alive.current) {
-        setToastMessage(err instanceof Error && err.message ? err.message : "照片没能存到本机草稿，请再试一次。");
+        const msg = err instanceof Error && /[\u4e00-\u9fa5]/.test(err.message)
+          ? err.message
+          : "照片没能存到本机草稿，请再试一次。";
+        setToastMessage(msg);
       }
     } finally {
       picking.current = false;
@@ -466,9 +489,7 @@ export function ComposePostScreen({ client, viewer, ownerId, defaultVisibility, 
       if (alive.current) onPublished(post);
     } catch (problem) {
       if (alive.current) {
-        const message = problem instanceof Error && !("status" in problem) && problem.message
-          ? problem.message
-          : communityWriteMessage(problem, viewer.kind, "发帖");
+        const message = friendlyComposeError(problem, viewer.kind);
         setError(message);
         setToastMessage(message);
       }
@@ -483,7 +504,7 @@ export function ComposePostScreen({ client, viewer, ownerId, defaultVisibility, 
 
   return (
     <View style={s.root}>
-      <TopGlassToast message={toastMessage || undefined} onHide={() => setToastMessage("")} />
+      <TopGlassToast message={toastMessage || undefined} topOffset={56} onHide={() => setToastMessage("")} />
       <View style={s.header}>
         <Pressable
           accessibilityRole="button"

@@ -14,11 +14,13 @@ export function TopGlassToast({
   message,
   icon = "alert-circle-outline",
   durationMs = 1800,
+  topOffset = 12,
   onHide,
 }: {
   message?: string;
   icon?: React.ComponentProps<typeof Ionicons>["name"];
   durationMs?: number;
+  topOffset?: number;
   onHide?: () => void;
 }) {
   const { skin, ui } = useSkin();
@@ -77,6 +79,7 @@ export function TopGlassToast({
       style={[
         styles.wrap,
         {
+          top: topOffset,
           opacity: anim,
           transform: [
             {
