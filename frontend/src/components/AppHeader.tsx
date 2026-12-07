@@ -17,6 +17,7 @@ export function AppHeader({
   homeAccessory,
   rootTab,
   identityTitle,
+  avatarIdentityKey,
   isSampleCompanion,
   avatar,
   identityLoading,
@@ -29,6 +30,7 @@ export function AppHeader({
   homeAccessory?: React.ReactNode;
   rootTab: RootTab;
   identityTitle: string;
+  avatarIdentityKey: string;
   isSampleCompanion: boolean;
   avatar?: string | null;
   identityLoading: boolean;
@@ -94,7 +96,7 @@ export function AppHeader({
           >
             <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.chip} style={StyleSheet.absoluteFill} />
             <Animated.View style={{ transform: [{ scale: avatarScale }], borderRadius: avatarBoxRadius, overflow: "hidden" }}>
-              <StableAvatar entityId={identityKey} name={identityTitle} role={isSampleCompanion ? "companion" : "owner"} uri={avatar} size={28} />
+              <StableAvatar entityId={avatarIdentityKey} name={identityTitle} role={isSampleCompanion ? "companion" : "owner"} uri={avatar} size={28} />
             </Animated.View>
             <Text style={[typography.caption, styles.brand, { color: ink }]} numberOfLines={1}>
               {identityTitle}

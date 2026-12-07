@@ -126,6 +126,7 @@ export function CommunityScreen({
   initialScrollY = 0,
   visible = true,
   onPublish,
+  onOwnProfileChange,
   onSearch,
   onOpenSkillHall,
   onNavigate,
@@ -149,6 +150,7 @@ export function CommunityScreen({
   initialScrollY?: number;
   visible?: boolean;
   onPublish?: () => void;
+  onOwnProfileChange?: (profile?: CommunityProfile) => void;
   onSearch?: () => void;
   onOpenSkillHall?: () => void;
   onNavigate: (target: CommunityTarget) => void;
@@ -170,6 +172,7 @@ export function CommunityScreen({
   const localStyles = useThemedStyles(createLocalStyles);
   const s = useCommunityStyles();
   const { skin, ui } = useSkin();
+  const reducedMotion = useReducedMotion();
   const reactionInflight = useRef(new Set<string>());
   const keyboardAvoidRef = useRef<ComponentRef<typeof View>>(null);
   const [keyboardOffset, setKeyboardOffset] = useState(Platform.OS === "ios" ? 96 : 0);
@@ -233,6 +236,10 @@ export function CommunityScreen({
     if (pinned === modesPinnedRef.current) return;
     modesPinnedRef.current = pinned;
     setModesPinned(pinned);
+    if (reducedMotion) {
+      headerCompactAnim.setValue(pinned ? 1 : 0);
+      return;
+    }
     Animated.timing(headerCompactAnim, {
       toValue: pinned ? 1 : 0,
       duration: 200,
@@ -615,6 +622,9 @@ export function CommunityScreen({
   const draftLength = Array.from(commentDraft.trim()).length;
   const canSubmit = draftLength > 0 && draftLength <= draftLimit;
   const canCompose = own?.canPublish === true;
+  useEffect(() => {
+    onOwnProfileChange?.(own);
+  }, [onOwnProfileChange, own]);
   const openActor = (id: string) => navigate({ type: "profile", id });
   function selectReply(comment?: CommunityComment) {
     setReplyTarget(comment);
@@ -845,8 +855,13 @@ export function CommunityScreen({
     </View>
   ) : undefined;
   const detailPost = data?.type === "detail" ? data.value.post : undefined;
+  const showInlineDetailReactions = !canCompose && Boolean(own || ownUnavailable);
   const postMenuItems: GlassPopoverItem[] = [];
   if (detailPost) {
+    if (canCompose && client?.likers && detailPost.likeCount > 0) {
+      postMenuItems.push({ key: "likers", label: "查看点赞的用户", icon: "heart-outline",
+        onPress: () => navigate({ type: "likers", id: detailPost.id }) });
+    }
     if (detailPost.visibility === "PUBLIC") {
       postMenuItems.push({ key: "share", label: "分享动态", icon: "share-outline", disabled: shareBusy,
         onPress: () => openShareSheet(detailPost) });
@@ -1105,9 +1120,9 @@ export function CommunityScreen({
               cacheScope={mediaCacheScope}
               onActor={() => openActor(data.value.post.author.id)}
               onMention={openActor}
-              onLike={client.like ? () => toggleLike(data.value.post) : undefined}
-              onLikers={client.likers ? () => navigate({ type: "likers", id: data.value.post.id }) : undefined}
-              onBookmark={client.bookmark ? () => toggleBookmark(data.value.post) : undefined}
+              onLike={showInlineDetailReactions && client.like ? () => toggleLike(data.value.post) : undefined}
+              onLikers={showInlineDetailReactions && client.likers ? () => navigate({ type: "likers", id: data.value.post.id }) : undefined}
+              onBookmark={showInlineDetailReactions && client.bookmark ? () => toggleBookmark(data.value.post) : undefined}
               likeDisabled={busy}
             />
             <Text accessibilityRole="header" style={localStyles.detailCommentsHeading}>

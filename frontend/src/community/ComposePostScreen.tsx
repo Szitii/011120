@@ -166,9 +166,15 @@ function DraftPhotoPreview({
   );
 }
 
-export function ComposePostScreen({ client, viewer, ownerId, defaultVisibility, ownedCompanions, listChats, onBack, onDraftSaved, onPublished }: {
+export function ComposePostScreen({
+  client, viewer, initialAuthor, avatar, avatarIdentityKey, ownerId, defaultVisibility,
+  ownedCompanions, listChats, onBack, onDraftSaved, onPublished,
+}: {
   client: CommunityClient;
   viewer: ActorContext;
+  initialAuthor?: Awaited<ReturnType<CommunityClient["profile"]>>;
+  avatar?: string | null;
+  avatarIdentityKey: string;
   ownerId: string;
   defaultVisibility: PostVisibility;
   ownedCompanions?: OwnerCompanionSummary[];
@@ -184,7 +190,7 @@ export function ComposePostScreen({ client, viewer, ownerId, defaultVisibility, 
   const photos = draft?.photos ?? [];
   const hasContent = hasDraftContent(draft, defaultVisibility);
   const picking = useRef(false);
-  const [author, setAuthor] = useState<Awaited<ReturnType<CommunityClient["profile"]>>>();
+  const [author, setAuthor] = useState(initialAuthor);
   const [isUploadingMedia, setIsUploadingMedia] = useState(false);
   const [uploadingPaths, setUploadingPaths] = useState<string[]>([]);
   const [isPublishing, setIsPublishing] = useState(false);
@@ -548,10 +554,10 @@ export function ComposePostScreen({ client, viewer, ownerId, defaultVisibility, 
             <View style={s.composerRow}>
               <View style={s.avatarColumn}>
                 <StableAvatar
-                  entityId={author?.id ?? viewer.id}
+                  entityId={avatarIdentityKey}
                   name={author?.displayName ?? "我"}
                   role={viewer.kind === "OWNER" ? "owner" : "companion"}
-                  uri={author?.avatar}
+                  uri={avatar ?? author?.avatar}
                   size={38}
                 />
               </View>
