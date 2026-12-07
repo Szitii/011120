@@ -85,8 +85,8 @@ export class RealApiAdapter implements ClientApi {
     this.diary = createDiaryClient((method, path, body) => method === "GET"
       ? this.get(path) : this.send(method, path, body));
     const media = this.config.supabaseUrl && this.config.publishableKey ? {
-      uploadPostMedia: (path: string, bytes: ArrayBuffer, contentType: string) =>
-        this.uploadStorageObject(path, bytes, contentType),
+      uploadPostMedia: (path: string, bytes: ArrayBuffer, contentType: string, localUri?: string) =>
+        this.uploadStorageObject(path, bytes, contentType, localUri),
       deletePostMedia: (path: string) => this.deleteStorageObject(path),
       postMediaSource: (path: string) => this.storageMediaSource(path),
       readAvatar: (path: string, signal: AbortSignal) => this.readAvatar(path, signal),
@@ -257,7 +257,14 @@ export class RealApiAdapter implements ClientApi {
     };
   }
 
-  private async uploadStorageObject(path: string, bytes: ArrayBuffer, contentType: string): Promise<void> {
+  private async uploadStorageObject(path: string, bytes: ArrayBuffer, contentType: string, localUri?: string): Promise<void> {
+    if (localUri && typeof FormData !== "undefined" && typeof navigator !== "undefined" && navigator.product === "ReactNative") {
+      const form = new FormData();
+      const filename = path.split("/").pop() || "upload.jpg";
+      form.append("", { uri: localUri, name: filename, type: contentType } as unknown as Blob);
+      await this.storageRequest("POST", path, { body: form });
+      return;
+    }
     await this.storageRequest("POST", path, {
       headers: { "Content-Type": contentType },
       body: bytes,
@@ -286,7 +293,7 @@ export class RealApiAdapter implements ClientApi {
   private async storageRequest(
     method: "GET" | "POST" | "DELETE",
     path: string,
-    init: { headers?: Record<string, string>; body?: ArrayBuffer | string; signal?: AbortSignal } = {},
+    init: { headers?: Record<string, string>; body?: ArrayBuffer | FormData | string; signal?: AbortSignal } = {},
   ): Promise<Response> {
     const { supabaseUrl, publishableKey } = this.config;
     if (!supabaseUrl || !publishableKey) throw new Error("Storage configuration unavailable.");

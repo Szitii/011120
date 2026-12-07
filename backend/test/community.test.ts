@@ -95,6 +95,11 @@ it("takes the images of a new post: uploaded files named by their path, nine at 
   assert.deepEqual((await send("posts", { body: "hi", media: [] })).media, []);
   assert.deepEqual((await send("posts", { body: "hi", media: [{ path: file(1), width: 1080, height: 1440, alt: " 晚霞 " }, { path: file(2, "webp"), alt: "  " }] })).media,
     [{ path: file(1), width: 1080, height: 1440, alt: "晚霞" }, { path: file(2, "webp") }]);
+  const mediaOnly = await send("posts", { body: "   ", media: [{ path: file(1) }] });
+  assert.equal(mediaOnly.body, "");
+  assert.deepEqual(mediaOnly.media, [{ path: file(1) }]);
+  await assert.rejects(handleCommunityRequest(request("posts", "POST", { body: "   ", media: [] }), session, "t"), { code: "INVALID_INPUT" });
+  await assert.rejects(handleCommunityRequest(request(`posts/${target}/comments`, "POST", { body: "   " }), session, "t"), { code: "INVALID_INPUT" });
   assert.equal((await send("posts", { body: "hi", media: Array.from({ length: 9 }, (_, i) => ({ path: file(i) })) })).media!.length, 9);
   for (const media of ["a.jpg", [file(1)], [{ path: "a.jpg" }], [{ path: `../${file(1)}` }], [{ path: file(1, "gif") }], [{ path: file(1).toUpperCase() }],
     [{ path: file(1), width: 0 }], [{ path: file(1), height: 1.5 }], [{ path: file(1), width: 100_000 }], [{ path: file(1), alt: 7 }],

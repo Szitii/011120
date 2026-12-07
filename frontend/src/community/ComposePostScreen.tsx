@@ -280,7 +280,11 @@ export function ComposePostScreen({ client, viewer, ownerId, defaultVisibility, 
     const added: DraftPhoto[] = [];
     try {
       if (camera && Platform.OS !== "web" && !(await ImagePicker.requestCameraPermissionsAsync()).granted) {
-        if (alive.current) setError("请允许相机权限，或从相册选择。");
+        if (alive.current) setToastMessage("请允许相机权限，或从相册选择。");
+        return;
+      }
+      if (!camera && Platform.OS !== "web" && !(await ImagePicker.requestMediaLibraryPermissionsAsync()).granted) {
+        if (alive.current) setToastMessage("请在系统设置中允许访问相册权限。");
         return;
       }
       const available = MAX_PHOTOS - photos.length;
@@ -321,7 +325,7 @@ export function ComposePostScreen({ client, viewer, ownerId, defaultVisibility, 
     } catch (err) {
       await Promise.allSettled(added.map(item => removeMedia(item.localPath)));
       if (alive.current) {
-        setError(err instanceof Error && err.message ? err.message : "照片没能存到本机草稿，请再试一次。");
+        setToastMessage(err instanceof Error && err.message ? err.message : "照片没能存到本机草稿，请再试一次。");
       }
     } finally {
       picking.current = false;
@@ -384,10 +388,11 @@ export function ComposePostScreen({ client, viewer, ownerId, defaultVisibility, 
 
   const length = Array.from(draft?.text.trim() ?? "").length;
   const mediaUnsupported = photos.length > 0 && !client.uploadPostMedia;
-  const canPublish = !busy && !isUploadingMedia && !closing && !mediaUnsupported && length >= 1 && length <= 4000;
+  const hasBodyOrMedia = length >= 1 || photos.length > 0;
+  const canPublish = !busy && !isUploadingMedia && !closing && !mediaUnsupported && hasBodyOrMedia && length <= 4000;
 
   async function publish() {
-    if (!draft || pending.current || picking.current || mediaUnsupported || length < 1 || length > 4000) return;
+    if (!draft || pending.current || picking.current || mediaUnsupported || !hasBodyOrMedia || length > 4000) return;
     pending.current = true;
     setIsPublishing(true);
     setError("");
@@ -411,14 +416,13 @@ export function ComposePostScreen({ client, viewer, ownerId, defaultVisibility, 
           if (alive.current) setUploadingPaths(prev => [...prev, photo.localPath]);
           const localUri = await findMedia(photo.localPath);
           if (!localUri) throw new Error("草稿照片已失效，请移除后重新添加。");
-          let bytes: ArrayBuffer;
+          const storagePath = `${folder}/${randomUuidLower()}.${photo.ext}`;
           try {
-            bytes = await readMediaBytes(localUri);
+            const bytes = Platform.OS === "web" ? await readMediaBytes(localUri) : new ArrayBuffer(0);
+            await upload(storagePath, bytes, photo.contentType, localUri);
           } finally {
             if (Platform.OS === "web") URL.revokeObjectURL(localUri);
           }
-          const storagePath = `${folder}/${randomUuidLower()}.${photo.ext}`;
-          await upload(storagePath, bytes, photo.contentType);
           uploadedPhotos.push({ ...photo, storagePath });
           currentDraft = {
             ...currentDraft,
@@ -454,6 +458,7 @@ export function ComposePostScreen({ client, viewer, ownerId, defaultVisibility, 
           ? problem.message
           : communityWriteMessage(problem, viewer.kind, "发帖");
         setError(message);
+        setToastMessage(message);
       }
     } finally {
       pending.current = false;

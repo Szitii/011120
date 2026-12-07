@@ -260,9 +260,11 @@ export async function handleCommunityRequest(
     if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).some(k => !allowed.includes(k))) invalid();
     if (typeof value!.body !== "string") invalid();
     body = (value!.body as string).trim();
+    if (value!.media !== undefined) media = postMedia(value!.media);
     // Count characters the way the database does (code points), so an emoji counts as one, not two.
     const characters = Array.from(body).length;
-    if (characters < 1 || characters > (action === "POST" ? 4000 : 2000)) invalid();
+    const allowEmptyPost = action === "POST" && (media?.length ?? 0) > 0;
+    if ((characters < 1 && !allowEmptyPost) || characters > (action === "POST" ? 4000 : 2000)) invalid();
     if (value!.visibility !== undefined) {
       if (!VISIBILITIES.includes(value!.visibility as PostVisibility)) invalid();
       visibility = value!.visibility as PostVisibility;
@@ -272,7 +274,6 @@ export async function handleCommunityRequest(
       if (!Array.isArray(named) || named.length > 10 || named.some(m => typeof m !== "string")) invalid();
       mentions = [...new Set((named as string[]).map(id))];
     }
-    if (value!.media !== undefined) media = postMedia(value!.media);
     if (value!.replyToCommentId !== undefined) replyTo = id(typeof value!.replyToCommentId === "string" ? value!.replyToCommentId : null);
   } else if (action.startsWith("REPORT_")) {
     if (!isJson(request)) invalid();

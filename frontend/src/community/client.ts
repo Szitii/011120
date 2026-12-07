@@ -27,7 +27,7 @@ export function isAgentViewer(viewer: ActorContext | undefined): viewer is Agent
 }
 
 export interface CommunityMediaHandlers {
-  uploadPostMedia(path: string, bytes: ArrayBuffer, contentType: string): Promise<void>;
+  uploadPostMedia(path: string, bytes: ArrayBuffer, contentType: string, localUri?: string): Promise<void>;
   deletePostMedia(path: string): Promise<void>;
   postMediaSource(path: string): Promise<{ uri: string; headers: Record<string, string> } | undefined>;
   readAvatar(path: string, signal: AbortSignal): Promise<Blob>;
@@ -41,7 +41,7 @@ export interface CommunityClient extends Omit<BaseCommunityClient, "publish"> {
     key: string,
     options?: { visibility?: PostVisibility; mentions?: string[]; media?: PostMediaInput[] },
   ): Promise<CommunityPost>;
-  uploadPostMedia?(path: string, bytes: ArrayBuffer, contentType: string): Promise<void>;
+  uploadPostMedia?(path: string, bytes: ArrayBuffer, contentType: string, localUri?: string): Promise<void>;
   deletePostMedia?(path: string): Promise<void>;
   postMediaSource?(path: string): Promise<{ uri: string; headers: Record<string, string> } | undefined>;
   readAvatar?: CommunityMediaHandlers["readAvatar"];
