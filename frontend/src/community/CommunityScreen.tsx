@@ -26,6 +26,8 @@ import {
   applyPostReactionOverlay,
   getPostSnapshot,
   getPrependedFeedPosts,
+  getStablePostRenderKey,
+  isOptimisticPostPending,
   rememberPostSnapshots,
   setPostReaction,
   subscribePostReactions,
@@ -458,12 +460,25 @@ export function CommunityScreen({
 
   useEffect(() => {
     const currentViewerKey = `${viewer.kind}:${viewer.id}`;
-    return subscribePrependedPosts((viewerKey, post) => {
+    return subscribePrependedPosts((viewerKey, event) => {
       if (viewerKey !== currentViewerKey) return;
       setData(previous => {
         if (previous?.type !== "feed") return previous;
-        const merged = [post, ...previous.value.items.filter(item => item.id !== post.id)];
-        return { ...previous, value: { ...previous.value, items: merged } };
+        if (event.type === "prepend") {
+          const merged = [event.post, ...previous.value.items.filter(item => item.id !== event.post.id)];
+          return { ...previous, value: { ...previous.value, items: merged } };
+        }
+        if (event.type === "replace") {
+          const hasTemp = previous.value.items.some(item => item.id === event.tempId);
+          const items = hasTemp
+            ? previous.value.items.map(item => (item.id === event.tempId ? event.post : item))
+            : [event.post, ...previous.value.items.filter(item => item.id !== event.post.id)];
+          return { ...previous, value: { ...previous.value, items } };
+        }
+        return {
+          ...previous,
+          value: { ...previous.value, items: previous.value.items.filter(item => item.id !== event.tempId) },
+        };
       });
     });
   }, [viewer.kind, viewer.id]);
@@ -745,10 +760,12 @@ export function CommunityScreen({
 
   const mediaCacheScope = `${viewer.kind}:${viewer.id}`;
   function renderPost(post: CommunityPost, entranceIndex?: number) {
-    return <CommunityPostCard key={post.id} post={post} actions={postActions}
+    const isPending = isOptimisticPostPending(post.id);
+    return <CommunityPostCard key={getStablePostRenderKey(post.id)} post={post} actions={postActions}
       cacheScope={mediaCacheScope} resolveMedia={client?.postMediaSource}
-      canLike={Boolean(client?.like)} canLikers={Boolean(client?.likers)} canBookmark={Boolean(client?.bookmark)}
-      disabled={busy || loading} inFeed={isFeed} entranceIndex={entranceIndex} />;
+      canLike={!isPending && Boolean(client?.like)} canLikers={!isPending && Boolean(client?.likers)}
+      canBookmark={!isPending && Boolean(client?.bookmark)}
+      disabled={busy || loading || isPending} inFeed={isFeed} pending={isPending} entranceIndex={entranceIndex} />;
   }
 
   const feedHeader = undefined;
@@ -864,7 +881,7 @@ export function CommunityScreen({
         style={[{ flex: 1 }, page.type === "profile" && localStyles.profileWidth]}
         ListHeaderComponentStyle={page.type === "profile" && localStyles.profileWidth}
         data={cells}
-        keyExtractor={item => item.key}
+        keyExtractor={item => item.kind === "post" ? getStablePostRenderKey(item.post.id) : item.key}
         removeClippedSubviews={isFeed ? false : undefined}
         stickyHeaderIndices={isFeed ? FEED_STICKY_INDICES : undefined}
         initialNumToRender={isFeed ? INITIAL_FEED_CELLS : undefined}
@@ -1345,7 +1362,7 @@ type PostActions = {
 };
 
 const CommunityPostCard = memo(function CommunityPostCard({
-  post, actions, cacheScope, resolveMedia, canLike, canLikers, canBookmark, disabled, inFeed, entranceIndex,
+  post, actions, cacheScope, resolveMedia, canLike, canLikers, canBookmark, disabled, inFeed, pending = false, entranceIndex,
 }: {
   post: CommunityPost;
   actions: RefObject<PostActions>;
@@ -1356,6 +1373,7 @@ const CommunityPostCard = memo(function CommunityPostCard({
   canBookmark: boolean;
   disabled: boolean;
   inFeed: boolean;
+  pending?: boolean;
   entranceIndex?: number;
 }) {
   const onActor = useCallback(() => actions.current.openActor(post.author.id), [actions, post.author.id]);
@@ -1364,7 +1382,10 @@ const CommunityPostCard = memo(function CommunityPostCard({
     () => (canLikers ? () => actions.current.navigate({ type: "likers", id: post.id }) : undefined),
     [actions, canLikers, post.id],
   );
-  const onDetail = useCallback(() => actions.current.navigate({ type: "detail", id: post.id }), [actions, post.id]);
+  const onDetail = useMemo(
+    () => (pending ? undefined : () => actions.current.navigate({ type: "detail", id: post.id })),
+    [actions, pending, post.id],
+  );
   const onLike = useMemo(
     () => (canLike ? () => actions.current.toggleLike(post) : undefined),
     [actions, canLike, post],
@@ -1374,7 +1395,7 @@ const CommunityPostCard = memo(function CommunityPostCard({
     [actions, canBookmark, post],
   );
 
-  return <ContentCard item={post} inFeed={inFeed} entranceIndex={entranceIndex} resolveMedia={resolveMedia} cacheScope={cacheScope}
+  return <ContentCard item={post} inFeed={inFeed} pending={pending} entranceIndex={entranceIndex} resolveMedia={resolveMedia} cacheScope={cacheScope}
     onActor={onActor}
     onMention={onMention}
     onLike={onLike}

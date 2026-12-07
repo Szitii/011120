@@ -8,7 +8,8 @@ import { useSkin } from "../theme/SkinProvider";
 import { RADIUS } from "../theme/layoutTokens";
 import { AvatarPreviewError, prepareAvatarPreview, type AvatarPreview } from "./avatar-preview";
 import { writeAvatar, type AvatarStorage } from "./avatar-upload";
-import { avatarPresets, PixelAvatar } from "./PixelAvatar";
+import { avatarPresets } from "./PixelAvatar";
+import { StableAvatar } from "./StableAvatar";
 
 const PREVIEW_AVATAR_SIZE = 64;
 const options = [{ value: null, label: "默认头像" }, ...avatarPresets];
@@ -107,7 +108,7 @@ export function PresetAvatarPicker({ current, name, role, storage, onSave, onClo
     <SecondaryHeading title={role === "owner" ? "更换我的头像" : `更换 ${name} 的头像`} />
     {storage && <View style={s.card}>
       <View style={s.actorRow}>
-        <PixelAvatar name={preview ? "本机照片预览" : "头像预览"} role={role}
+        <StableAvatar entityId={`preview:${role}:${name}`} name={preview ? "本机照片预览" : "头像预览"} role={role}
           uri={selection} previewUri={preview?.uri} size={PREVIEW_AVATAR_SIZE} />
         <View style={s.actorTextWrap}>
           <Text style={s.author}>{preview ? "本机照片预览" : "头像预览"}</Text>
@@ -129,7 +130,7 @@ export function PresetAvatarPicker({ current, name, role, storage, onSave, onClo
           accessibilityState={{ checked: !preview && option.value === selection, disabled: busy }} disabled={busy}
           style={{ alignItems: "center", gap: 6, padding: 8, borderRadius: RADIUS.bubble, backgroundColor: !preview && selection === option.value ? ui.accentWash : ui.white }}
           onPress={() => { setPreview(undefined); setSelection(option.value); setError(""); }}>
-          <PixelAvatar name={option.label} role={role} uri={option.value} size={52} />
+          <StableAvatar entityId={`preset:${option.value ?? "default"}`} name={option.label} role={role} uri={option.value} size={52} />
           <Text style={s.meta}>{option.label}</Text>
         </Pressable>
       ))}

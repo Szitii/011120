@@ -7,7 +7,7 @@ import { animateWithMotion, useReducedMotion } from "../theme/motionTokens";
 import { useSkin } from "../theme/SkinProvider";
 import { GlassPopover } from "./GlassPopover";
 import { LiquidGlassSurface } from "./LiquidGlassSurface";
-import { PixelAvatar } from "./PixelAvatar";
+import { StableAvatar } from "./StableAvatar";
 import { PressableScale } from "./PressableScale";
 import { SpecularSweep } from "./SpecularSweep";
 import { hapticImpactLight } from "../utils/haptics";
@@ -87,7 +87,7 @@ export function ProfileCompanionRail({ items, currentId, visible, onAdd, onProfi
               setMenu({ id: item.companionId, x: event.nativeEvent.pageX, y: event.nativeEvent.pageY });
             }}
             style={styles.transparent} contentStyle={styles.identity}>
-            <PixelAvatar name={item.displayName} role="companion" uri={item.avatar} size={38} />
+            <StableAvatar entityId={item.companionId} name={item.displayName} role="companion" uri={item.avatar} size={38} />
             <Text numberOfLines={1} style={[styles.name, { color: ui.ink }]}>{item.displayName}</Text>
             <View style={styles.status}>
               {active && <StatusDroplet />}

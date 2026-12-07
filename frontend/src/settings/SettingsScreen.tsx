@@ -20,7 +20,7 @@ import { ElasticSwitch } from "../components/ElasticSwitch";
 import { LiquidProgressButton } from "../components/LiquidProgressButton";
 import { BottomSheet } from "../components/BottomSheet";
 import { GlassConfirmSheet } from "../components/GlassConfirmSheet";
-import { PixelAvatar } from "../components/PixelAvatar";
+import { StableAvatar } from "../components/StableAvatar";
 import { ProgressiveBlurEdge } from "../components/ProgressiveBlurEdge";
 import type { LegalDocKind } from "../state/navigation";
 import { useSkin, useThemedStyles, TEXT_SIZES } from "../theme/SkinProvider";
@@ -307,7 +307,7 @@ export function SettingsScreen({
         <View style={[styles.accountCard, glassCardBorder, { backgroundColor: "transparent" }]}>
           <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.cardOuter} style={StyleSheet.absoluteFill} />
           <View style={styles.accountTop}>
-            <PixelAvatar name={ownerName} role={isCompanion ? "companion" : "owner"} uri={avatar} size={52} />
+            <StableAvatar entityId={isCompanion ? ownerName : (account?.email ?? ownerName)} name={ownerName} role={isCompanion ? "companion" : "owner"} uri={avatar} size={52} />
             <View style={styles.accountText}>
               <Text style={styles.accountName} numberOfLines={1}>{ownerName}</Text>
               {account?.email ? <Text style={styles.accountEmail} numberOfLines={1}>{account.email}</Text> : null}

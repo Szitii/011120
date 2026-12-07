@@ -168,7 +168,7 @@ function DraftPhotoPreview({
 
 export function ComposePostScreen({
   client, viewer, initialAuthor, avatar, avatarIdentityKey, ownerId, defaultVisibility,
-  ownedCompanions, listChats, onBack, onDraftSaved, onPublished,
+  ownedCompanions, listChats, onBack, onDraftSaved, onPublished, onOptimisticPublish,
 }: {
   client: CommunityClient;
   viewer: ActorContext;
@@ -182,6 +182,7 @@ export function ComposePostScreen({
   onBack: () => void;
   onDraftSaved: () => void;
   onPublished: (post: CommunityPost) => void;
+  onOptimisticPublish?: (optimisticPost: CommunityPost, runPublish: () => Promise<CommunityPost>) => void;
 }) {
   const { skin, ui } = useSkin();
   const s = useThemedStyles(createStyles);
@@ -432,66 +433,103 @@ export function ComposePostScreen({
   const hasBodyOrMedia = length >= 1 || photos.length > 0;
   const canPublish = !busy && !isUploadingMedia && !closing && !mediaUnsupported && hasBodyOrMedia && length <= 4000;
 
+  async function executePublish(snapshotDraft: Draft): Promise<CommunityPost> {
+    let currentDraft = snapshotDraft;
+    if (currentDraft.photos.length > 0) {
+      const upload = client.uploadPostMedia;
+      if (!upload) {
+        throw new Error("当前环境不支持上传图片。");
+      }
+      const profile = author ?? await client.profile(viewer);
+      const folder = profile.id.toLowerCase();
+      const uploadedPhotos: DraftPhoto[] = [];
+      for (const photo of currentDraft.photos) {
+        if (photo.storagePath) {
+          uploadedPhotos.push(photo);
+          continue;
+        }
+        if (alive.current) setUploadingPaths(prev => [...prev, photo.localPath]);
+        const localUri = await findMedia(photo.localPath);
+        if (!localUri) throw new Error("草稿照片已失效，请移除后重新添加。");
+        const storagePath = `${folder}/${randomUuidLower()}.${photo.ext}`;
+        try {
+          const bytes = Platform.OS === "web" ? await readMediaBytes(localUri) : new ArrayBuffer(0);
+          await upload(storagePath, bytes, photo.contentType, localUri);
+        } finally {
+          if (Platform.OS === "web") URL.revokeObjectURL(localUri);
+        }
+        uploadedPhotos.push({ ...photo, storagePath });
+        currentDraft = {
+          ...currentDraft,
+          photos: [...uploadedPhotos, ...currentDraft.photos.slice(uploadedPhotos.length)],
+        };
+        await persist(currentDraft).catch(() => undefined);
+        if (alive.current) {
+          setUploadingPaths(prev => prev.filter(p => p !== photo.localPath));
+          setDraft(currentDraft);
+        }
+      }
+    }
+    const mediaInputs = currentDraft.photos.flatMap(photo => photo.storagePath ? [{
+      path: photo.storagePath,
+      ...(photo.width ? { width: photo.width } : {}),
+      ...(photo.height ? { height: photo.height } : {}),
+    }] : []);
+    const post = await client.publish(viewer, currentDraft.text, currentDraft.key, {
+      visibility: currentDraft.visibility,
+      mentions: currentDraft.mentions.map(mention => mention.id),
+      ...(mediaInputs.length > 0 ? { media: mediaInputs } : {}),
+    });
+    if (currentDraft.visibility !== "PUBLIC" && post.visibility !== currentDraft.visibility) {
+      throw new Error("服务端返回的可见范围与你选择的不一致。请先核对动态，草稿已保留。");
+    }
+    await Promise.allSettled(currentDraft.photos.map(photo => removeMedia(photo.localPath)));
+    await persist().catch(() => undefined);
+    return post;
+  }
+
   async function publish() {
     if (!draft || pending.current || picking.current || mediaUnsupported || !hasBodyOrMedia || length > 4000) return;
+    if (onOptimisticPublish) {
+      const tempId = `optimistic-${draft.key}`;
+      const optimisticAuthor = author ?? initialAuthor ?? {
+        id: viewer.id,
+        displayName: "我",
+        handle: "",
+        kind: viewer.kind === "OWNER" ? "HUMAN" : "AI",
+        bio: "",
+        avatar: avatar ?? null,
+      };
+      const optimisticPost: CommunityPost = {
+        id: tempId,
+        author: optimisticAuthor,
+        body: draft.text.trim(),
+        createdAt: new Date().toISOString(),
+        source: viewer.kind === "OWNER" ? "HUMAN_MANUAL" : "OWNER_PROXY",
+        visibility: draft.visibility,
+        mentions: draft.mentions.map(m => ({ id: m.id, displayName: m.displayName, handle: m.handle, kind: "HUMAN", bio: "", avatar: null })),
+        media: draft.photos.map(p => ({
+          kind: "IMAGE",
+          path: p.storagePath ?? p.localPath,
+          width: p.width ?? null,
+          height: p.height ?? null,
+          alt: null,
+        })),
+        commentsCount: 0,
+        likeCount: 0,
+        likedByMe: false,
+        bookmarkedByMe: false,
+        canDelete: false,
+      };
+      const snapshotDraft = draft;
+      onOptimisticPublish(optimisticPost, () => executePublish(snapshotDraft));
+      return;
+    }
     pending.current = true;
     setIsPublishing(true);
     setError("");
     try {
-      let currentDraft = draft;
-      if (currentDraft.photos.length > 0) {
-        const upload = client.uploadPostMedia;
-        if (!upload) {
-          if (alive.current) setError("当前环境不支持上传图片。");
-          return;
-        }
-        const profile = author ?? await client.profile(viewer);
-        if (!alive.current) return;
-        const folder = profile.id.toLowerCase();
-        const uploadedPhotos: DraftPhoto[] = [];
-        for (const photo of currentDraft.photos) {
-          if (photo.storagePath) {
-            uploadedPhotos.push(photo);
-            continue;
-          }
-          if (alive.current) setUploadingPaths(prev => [...prev, photo.localPath]);
-          const localUri = await findMedia(photo.localPath);
-          if (!localUri) throw new Error("草稿照片已失效，请移除后重新添加。");
-          const storagePath = `${folder}/${randomUuidLower()}.${photo.ext}`;
-          try {
-            const bytes = Platform.OS === "web" ? await readMediaBytes(localUri) : new ArrayBuffer(0);
-            await upload(storagePath, bytes, photo.contentType, localUri);
-          } finally {
-            if (Platform.OS === "web") URL.revokeObjectURL(localUri);
-          }
-          uploadedPhotos.push({ ...photo, storagePath });
-          currentDraft = {
-            ...currentDraft,
-            photos: [...uploadedPhotos, ...currentDraft.photos.slice(uploadedPhotos.length)],
-          };
-          await persist(currentDraft).catch(() => undefined);
-          if (alive.current) {
-            setUploadingPaths(prev => prev.filter(p => p !== photo.localPath));
-            setDraft(currentDraft);
-          }
-        }
-      }
-      const mediaInputs = currentDraft.photos.flatMap(photo => photo.storagePath ? [{
-        path: photo.storagePath,
-        ...(photo.width ? { width: photo.width } : {}),
-        ...(photo.height ? { height: photo.height } : {}),
-      }] : []);
-      const post = await client.publish(viewer, currentDraft.text, currentDraft.key, {
-        visibility: currentDraft.visibility,
-        mentions: currentDraft.mentions.map(mention => mention.id),
-        ...(mediaInputs.length > 0 ? { media: mediaInputs } : {}),
-      });
-      if (currentDraft.visibility !== "PUBLIC" && post.visibility !== currentDraft.visibility) {
-        if (alive.current) setError("服务端返回的可见范围与你选择的不一致。请先核对动态，草稿已保留。");
-        return;
-      }
-      await Promise.allSettled(currentDraft.photos.map(photo => removeMedia(photo.localPath)));
-      await persist().catch(() => undefined);
+      const post = await executePublish(draft);
       if (alive.current) onPublished(post);
     } catch (problem) {
       if (alive.current) {

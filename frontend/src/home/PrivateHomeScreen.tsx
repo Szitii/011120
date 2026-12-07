@@ -16,7 +16,7 @@ import { BottomSheet } from "../components/BottomSheet";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { PearlInteractiveRoom, type RoomBookFrame } from "../components/PearlInteractiveRoom";
 import { PressableScale } from "../components/PressableScale";
-import { PixelAvatar } from "../components/PixelAvatar";
+import { StableAvatar } from "../components/StableAvatar";
 import type { OwnerCompanionSummary } from "../contracts";
 import { animateWithMotion, useReducedMotion } from "../theme/motionTokens";
 import { hapticImpactLight } from "../utils/haptics";
@@ -41,7 +41,7 @@ export function HomeCompanionControl({ name, avatar, onProfile, onSwitch }: {
     <LiquidGlassSurface glass style={StyleSheet.absoluteFill} />
     <PressableScale accessibilityRole="button" accessibilityLabel={`打开 ${name} 的主页`}
       onPress={onProfile} haptic="selection" style={styles.switchProfile} contentStyle={styles.switchPill}>
-      <PixelAvatar name={name} role="companion" uri={avatar} size={24} />
+      <StableAvatar entityId={name} name={name} role="companion" uri={avatar} size={24} />
       <Text style={styles.switchText} numberOfLines={1}>{name}</Text>
     </PressableScale>
     {onSwitch && <PressableScale accessibilityRole="button" accessibilityLabel="切换小家家机"
@@ -289,7 +289,7 @@ export function PrivateHomeScreen({
                 }}
                 style={[styles.sheetItem, active && styles.sheetItemActive]}
               >
-                <PixelAvatar name={item.displayName} role="companion" uri={item.avatar} size={34} />
+                <StableAvatar entityId={item.companionId} name={item.displayName} role="companion" uri={item.avatar} size={34} />
                 <Text style={[styles.sheetName, active && styles.sheetNameActive]}>{item.displayName}</Text>
                 {active && <Ionicons name="checkmark-circle" size={20} color={ui.accent} />}
               </Pressable>

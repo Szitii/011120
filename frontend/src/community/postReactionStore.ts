@@ -6,14 +6,21 @@ export type PostReactionSnapshot = {
   bookmarkedByMe: boolean;
 };
 
+export type OptimisticPostEvent =
+  | { type: "prepend"; post: CommunityPost }
+  | { type: "replace"; tempId: string; post: CommunityPost }
+  | { type: "remove"; tempId: string };
+
 type Listener = (viewerKey: string, postId: string, state: PostReactionSnapshot) => void;
-type PrependListener = (viewerKey: string, post: CommunityPost) => void;
+type PrependListener = (viewerKey: string, event: OptimisticPostEvent) => void;
 
 const reactionStore = new Map<string, PostReactionSnapshot>();
 const listeners = new Set<Listener>();
 const prependedFeedStore = new Map<string, CommunityPost[]>();
 const prependListeners = new Set<PrependListener>();
 const postSnapshotStore = new Map<string, CommunityPost>();
+const pendingOptimisticIds = new Set<string>();
+const stableRenderKeyMap = new Map<string, string>();
 
 function makeViewerKey(viewer: Pick<ActorContext, "kind" | "id">): string {
   return `${viewer.kind}:${viewer.id}`;
@@ -66,15 +73,62 @@ export function subscribePostReactions(listener: Listener): () => void {
 export function prependFeedPost(
   viewer: Pick<ActorContext, "kind" | "id">,
   post: CommunityPost,
+  options?: { pending?: boolean },
 ): void {
   const viewerKey = makeViewerKey(viewer);
+  if (options?.pending) pendingOptimisticIds.add(post.id);
+  else pendingOptimisticIds.delete(post.id);
   postSnapshotStore.set(makeEntryKey(viewer, post.id), post);
   const existing = prependedFeedStore.get(viewerKey) ?? [];
   const next = [post, ...existing.filter(item => item.id !== post.id)].slice(0, 10);
   prependedFeedStore.set(viewerKey, next);
   for (const listener of prependListeners) {
-    listener(viewerKey, post);
+    listener(viewerKey, { type: "prepend", post });
   }
+}
+
+export function replaceOptimisticPost(
+  viewer: Pick<ActorContext, "kind" | "id">,
+  tempId: string,
+  realPost: CommunityPost,
+): void {
+  const viewerKey = makeViewerKey(viewer);
+  pendingOptimisticIds.delete(tempId);
+  pendingOptimisticIds.delete(realPost.id);
+  const stableKey = stableRenderKeyMap.get(tempId) ?? tempId;
+  stableRenderKeyMap.set(realPost.id, stableKey);
+  postSnapshotStore.delete(makeEntryKey(viewer, tempId));
+  postSnapshotStore.set(makeEntryKey(viewer, realPost.id), realPost);
+  const existing = prependedFeedStore.get(viewerKey) ?? [];
+  const replaced = existing.some(item => item.id === tempId)
+    ? existing.map(item => (item.id === tempId ? realPost : item))
+    : [realPost, ...existing.filter(item => item.id !== realPost.id)];
+  prependedFeedStore.set(viewerKey, replaced.slice(0, 10));
+  for (const listener of prependListeners) {
+    listener(viewerKey, { type: "replace", tempId, post: realPost });
+  }
+}
+
+export function removeOptimisticPost(
+  viewer: Pick<ActorContext, "kind" | "id">,
+  tempId: string,
+): void {
+  const viewerKey = makeViewerKey(viewer);
+  pendingOptimisticIds.delete(tempId);
+  postSnapshotStore.delete(makeEntryKey(viewer, tempId));
+  const existing = prependedFeedStore.get(viewerKey) ?? [];
+  prependedFeedStore.set(viewerKey, existing.filter(item => item.id !== tempId));
+  for (const listener of prependListeners) {
+    listener(viewerKey, { type: "remove", tempId });
+  }
+}
+
+export function isOptimisticPostPending(postId: string): boolean {
+  return pendingOptimisticIds.has(postId);
+}
+
+export function getStablePostRenderKey(postId: string): string {
+  return stableRenderKeyMap.get(postId) ?? postId;
 }
 
 export function rememberPostSnapshots(

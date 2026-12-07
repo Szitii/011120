@@ -47,7 +47,8 @@ import { FeedbackScreen } from "./src/feedback/FeedbackScreen";
 import { supportsSupport } from "./src/feedback/support";
 import { CreateGroupScreen } from "./src/messages/CreateGroupScreen";
 import { ComposePostScreen } from "./src/community/ComposePostScreen";
-import { prependFeedPost } from "./src/community/postReactionStore";
+import { prependFeedPost, removeOptimisticPost, replaceOptimisticPost } from "./src/community/postReactionStore";
+import { TopGlassToast } from "./src/components/TopGlassToast";
 import { CommunityScreen, type ManagedProfileActions } from "./src/community/CommunityScreen";
 import { CommunitySearchScreen } from "./src/community/CommunitySearchScreen";
 import { SkillHallScreen } from "./src/community/SkillHallScreen";
@@ -94,7 +95,8 @@ import { LiquidSegmentedControl } from "./src/components/LiquidSegmentedControl"
 import { LiquidGlassSurface } from "./src/components/LiquidGlassSurface";
 import { ProgressiveBlurEdge } from "./src/components/ProgressiveBlurEdge";
 import { BottomSheet } from "./src/components/BottomSheet";
-import { AvatarReadContext, PixelAvatar } from "./src/components/PixelAvatar";
+import { AvatarReadContext } from "./src/components/PixelAvatar";
+import { StableAvatar } from "./src/components/StableAvatar";
 import { ProfileCompanionRail } from "./src/components/ProfileCompanionRail";
 import type { ChatClient } from "./src/chat/client";
 import { useReducedMotion } from "./src/theme/motionTokens";
@@ -289,6 +291,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
   const [companionDisplayName, setCompanionDisplayName] = useState("我的家机");
   const [communityRevision, setCommunityRevision] = useState(0);
   const [draftSaved, setDraftSaved] = useState<{ viewerKey: string }>();
+  const [publishToast, setPublishToast] = useState("");
   useEffect(() => {
     if (!draftSaved) return;
     const timeout = setTimeout(() => setDraftSaved(undefined), DRAFT_SAVED_NOTICE_MS);
@@ -1045,6 +1048,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
       <AmbientBackdrop />
       <StatusBar style={skin.isDark ? "light" : "dark"} />
       <ConnectionBanner active={appActive} />
+      <TopGlassToast message={publishToast || undefined} topOffset={60} onHide={() => setPublishToast("")} />
 
       {!isMoment && route.type !== "chat" && route.type !== "chat-settings" && route.type !== "compose-post" && route.type !== "bring-companion" && route.type !== "bring-connection" && route.type !== "diary" && route.type !== "album" && route.type !== "important-days" && route.type !== "skill-hall" && (
         <AppHeader
@@ -1293,10 +1297,28 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
           initialAuthor={feedAuthor} avatar={composeAvatar} avatarIdentityKey={avatarIdentityKey}
           ownerId={identityValue.viewer.ownerId} defaultVisibility={communityPrivacy.value.defaultVisibility}
           ownedCompanions={availableCompanions} listChats={client.api.chat?.listChats} onBack={goBack}
-          onDraftSaved={() => { setDraftSaved({ viewerKey }); goBack(); }} onPublished={(post) => {
+          onDraftSaved={() => { setDraftSaved({ viewerKey }); goBack(); }}
+          onPublished={(post) => {
             prependFeedPost(viewer, post);
             setCommunityRevision(value => value + 1);
             goBack();
+          }}
+          onOptimisticPublish={(optimisticPost, runPublish) => {
+            const targetViewer = { kind: viewer.kind, id: viewer.id };
+            prependFeedPost(targetViewer, optimisticPost, { pending: true });
+            goBack();
+            void runPublish()
+              .then(serverPost => {
+                replaceOptimisticPost(targetViewer, optimisticPost.id, serverPost);
+                setCommunityRevision(value => value + 1);
+              })
+              .catch(err => {
+                removeOptimisticPost(targetViewer, optimisticPost.id);
+                const msg = err instanceof Error && /[\u4e00-\u9fa5]/.test(err.message)
+                  ? err.message
+                  : "发布失败，草稿已保留，请重试。";
+                setPublishToast(msg);
+              });
           }} /> : <Loading label="正在读取发帖偏好…" />
       )}
 
@@ -1808,7 +1830,8 @@ function FeedItem({
   return (
     <View style={styles.feedItem}>
       <Pressable style={styles.feedAuthorRow} disabled={!onOpenActor} onPress={onOpenActor}>
-        <PixelAvatar
+        <StableAvatar
+          entityId={item.author.displayName}
           name={item.author.displayName}
           role={item.author.subjectKind === "OWNER" ? "owner" : "companion"}
           size={38}
@@ -1934,7 +1957,7 @@ function EncounterScreen({
           if (canOpen && participant?.companionId) onProfile(participant.companionId);
         }}
       >
-        <PixelAvatar name={displayName} role="companion" uri={avatar} size={46} />
+        <StableAvatar entityId={participant?.companionId ?? displayName} name={displayName} role="companion" uri={avatar} size={46} />
         <Text style={styles.participantName} numberOfLines={2} ellipsizeMode="tail">{displayName}</Text>
         {participant?.presentationAvailable === true && participant.handle && (
           <Text style={styles.participantHandle} numberOfLines={2} ellipsizeMode="tail">@{participant.handle}</Text>
@@ -2428,7 +2451,7 @@ function IdentitySwitcher({
             onPress={onOwner}
             disabled={pending}
           >
-            <PixelAvatar name={ownerName} role="owner" uri={ownerAvatar} size={42} />
+            <StableAvatar entityId={ownerName} role="owner" name={ownerName} uri={ownerAvatar} size={42} />
             <View style={styles.switchAccountText}>
               <Text style={styles.switchAccountName}>{ownerName}</Text>
             </View>
@@ -2463,7 +2486,7 @@ function IdentitySwitcher({
                 onPress={() => onCompanion(item)}
                 disabled={!item.socialReady || pending}
               >
-                <PixelAvatar name={item.displayName} role="companion" uri={item.avatar} size={42} />
+                <StableAvatar entityId={item.companionId} name={item.displayName} role="companion" uri={item.avatar} size={42} />
                 <View style={styles.switchAccountText}>
                   <Text style={styles.switchAccountName}>{item.displayName}</Text>
                   {!item.socialReady && (

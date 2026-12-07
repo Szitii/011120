@@ -8,6 +8,7 @@ import Ionicons from "@expo/vector-icons/Ionicons";
 import type { CommunityActor, CommunityComment, CommunityPost, PostMedia, PostVisibility } from "../../../contracts/community.ts";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { MediaLightbox } from "../components/MediaLightbox";
+import { findMedia } from "../album/mediaFiles";
 import { GlassPopover, type GlassPopoverItem } from "../components/GlassPopover";
 import { PressableScale } from "../components/PressableScale";
 import { StableAvatar } from "../components/StableAvatar";
@@ -249,6 +250,27 @@ export const AuthPostImage = memo(function AuthPostImage({
 
   useEffect(() => {
     let active = true;
+    let objectUrl: string | undefined;
+    if (path.startsWith("post-")) {
+      void findMedia(path).then(localUri => {
+        if (!active) {
+          if (Platform.OS === "web" && localUri) URL.revokeObjectURL(localUri);
+          return;
+        }
+        if (localUri) {
+          if (Platform.OS === "web") objectUrl = localUri;
+          setResolved({ key: requestKey, source: { uri: localUri, headers: {}, cacheKey } });
+        } else {
+          setResolved({ key: requestKey });
+        }
+      }).catch(() => {
+        if (active) setResolved({ key: requestKey });
+      });
+      return () => {
+        active = false;
+        if (objectUrl) URL.revokeObjectURL(objectUrl);
+      };
+    }
     if (!resolveMedia) {
       setResolved({ key: requestKey });
       return;
@@ -381,6 +403,7 @@ export const ContentCard = memo(function ContentCard({
   cacheScope,
   inFeed = false,
   flat = false,
+  pending = false,
   entranceIndex,
   animateEntrance = false,
 }: {
@@ -400,6 +423,7 @@ export const ContentCard = memo(function ContentCard({
   cacheScope?: string;
   inFeed?: boolean;
   flat?: boolean;
+  pending?: boolean;
   entranceIndex?: number;
   animateEntrance?: boolean;
 }) {
@@ -449,7 +473,7 @@ export const ContentCard = memo(function ContentCard({
     : undefined;
   const silverRim = skin.isDark ? "rgba(255,255,255,0.16)" : "rgba(255,255,255,0.82)";
 
-  const showActions = moreItems.length > 0 || onLike || onLikers || onBookmark || onDetail;
+  const showActions = !pending && (moreItems.length > 0 || onLike || onLikers || onBookmark || onDetail);
   const content = (
     <View style={communityStyles.cardInner}>
       {highlighted && <Text style={communityStyles.meta}>通知指向的评论</Text>}
@@ -477,7 +501,9 @@ export const ContentCard = memo(function ContentCard({
             {subtitle ? <Text style={communityStyles.coaxialTime} numberOfLines={1}>· {subtitle}</Text> : null}
           </View>
         </Pressable>
-        {"visibility" in item && (item.visibility === "PRIVATE" || item.visibility === "FOLLOWERS") && (
+        {pending ? (
+          <DewdropLoader size="sm" accessibilityLabel="正在发布动态" />
+        ) : "visibility" in item && (item.visibility === "PRIVATE" || item.visibility === "FOLLOWERS") && (
           <Text style={communityStyles.coaxialVisibility}>{POST_VISIBILITY_LABELS[item.visibility]}</Text>
         )}
       </View>

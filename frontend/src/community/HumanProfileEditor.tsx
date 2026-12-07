@@ -5,7 +5,7 @@ import { DewdropLoader } from "../components/DewdropLoader";
 import type { ActorContext, CommunityClient, HumanProfileSettings } from "../../../contracts/community.ts";
 import { ApiProblemError, safeClientMessage } from "../adapters/real-api.ts";
 import { WellTextInput } from "../components/NeumorphicWell";
-import { PixelAvatar } from "../components/PixelAvatar";
+import { StableAvatar } from "../components/StableAvatar";
 import { CommunityButton } from "./components.tsx";
 import { CHROME, RADIUS } from "../theme/layoutTokens";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
@@ -114,7 +114,7 @@ export function HumanProfileEditor({ client, viewer, avatar, onChangeAvatar, onC
         style={({ pressed }) => [s.avatarBlock, pressed && { opacity: 0.85 }]}
       >
         <View style={s.avatarRing}>
-          <PixelAvatar name={displayName || "我"} role="owner" uri={avatar} size={88} />
+          <StableAvatar entityId={displayName || "owner-editor"} name={displayName || "我"} role="owner" uri={avatar} size={88} />
           {onChangeAvatar && <View style={s.cameraBadge}>
             <Ionicons name="image-outline" size={16} color={ui.onAccent} />
           </View>}

@@ -13,7 +13,7 @@ import { BottomSheet } from "./BottomSheet";
 import { parseProfileArchive } from "./profile-archive";
 import { CHROME, RADIUS } from "../theme/layoutTokens";
 import { motionTokens } from "../theme/motionTokens";
-import { PixelAvatar } from "./PixelAvatar";
+import { StableAvatar } from "./StableAvatar";
 
 type Stats = Pick<CommunityProfile, "postsCount" | "followersCount" | "followingCount">;
 
@@ -41,7 +41,7 @@ export function UnifiedProfileView({ name, role, avatar, bio, subtitle, handle, 
   const [copyNotice, setCopyNotice] = useState("");
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
-  const avatarNode = <PixelAvatar name={name} role={role} uri={avatar} size={78} />;
+  const avatarNode = <StableAvatar entityId={handle || name} name={name} role={role} uri={avatar} size={78} />;
   const avatarScrollStyle = scrollY && !reducedMotion
     ? {
         opacity: scrollY.interpolate({ inputRange: [0, 72], outputRange: [1, 0], extrapolate: "clamp" }),

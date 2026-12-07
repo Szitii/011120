@@ -47,7 +47,7 @@ import { makeIdempotencyKey, type ChatClient } from "./client";
 import { chatDraftKey, type ChatDraftStore } from "./draftStore";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { MediaLightbox } from "../components/MediaLightbox";
-import { PixelAvatar } from "../components/PixelAvatar";
+import { StableAvatar } from "../components/StableAvatar";
 import { PressableScale } from "../components/PressableScale";
 import { ProgressiveBlurEdge } from "../components/ProgressiveBlurEdge";
 import { CHROME, RADIUS, SOFT_SURFACE_SHADOW } from "../theme/layoutTokens";
@@ -2118,7 +2118,7 @@ function ChatAvatar({ name, owner, avatar, size, onPress }: {
   size: number;
   onPress?: () => void;
 }) {
-  const face = <PixelAvatar name={name} role={owner ? "owner" : "companion"} uri={avatar} size={size} />;
+  const face = <StableAvatar entityId={name} name={name} role={owner ? "owner" : "companion"} uri={avatar} size={size} />;
   return onPress ? <Pressable accessibilityRole="button" accessibilityLabel={`查看 ${name} 的主页`}
     hitSlop={6} onPress={onPress}>{face}</Pressable> : face;
 }

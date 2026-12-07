@@ -12,7 +12,7 @@ import type { ChatClient } from "../chat/client";
 import type { ChatDraftStore } from "../chat/draftStore";
 import { ActorLine, CommunityButton as Button, useCommunityStyles } from "../community/components";
 import { communityRequestKey, type CommunityClient } from "../community/client";
-import { PixelAvatar } from "../components/PixelAvatar";
+import { StableAvatar } from "../components/StableAvatar";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { LiquidSegmentedControl } from "../components/LiquidSegmentedControl";
 import { NeumorphicWell } from "../components/NeumorphicWell";
@@ -517,7 +517,7 @@ function ConversationList({ client, ownerId, draftStore, companions, active, onC
                   style={styles.avatarWrap}
                   hitSlop={4}
                 >
-                  <PixelAvatar name={title} role="companion" uri={member?.avatar} size={46} />
+                  <StableAvatar entityId={member?.companionId ?? chat.id} name={title} role="companion" uri={member?.avatar} size={46} />
                   {hasUnread && <View style={[styles.unreadDot, isMuted && styles.unreadDotMuted]} />}
                 </Pressable>
                 <View style={styles.chatMain}>
@@ -675,7 +675,7 @@ function ConversationList({ client, ownerId, draftStore, companions, active, onC
                   onPress={openCompanionProfile ?? openConversation}
                   hitSlop={4}
                 >
-                  <PixelAvatar name={companion.displayName} role="companion" uri={companion.avatar} size={40} />
+                  <StableAvatar entityId={companion.companionId} name={companion.displayName} role="companion" uri={companion.avatar} size={40} />
                 </Pressable>
                 <Pressable
                   accessibilityRole="button"
