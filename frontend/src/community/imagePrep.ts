@@ -100,13 +100,17 @@ function removeTemporaryImage(file: File) {
 async function compressNativeImage(asset: ImagePickerAsset): Promise<PreparedPostImage> {
   const format = resolveMimeAndExt(asset);
   const hasDimensions = asset.width > 0 && asset.height > 0;
+  const isDirectFileUri = asset.uri.startsWith("file://");
   let size = 0;
-  try {
-    size = new File(asset.uri).size;
-  } catch {
-    size = 0;
+  if (isDirectFileUri) {
+    try {
+      const file = new File(asset.uri);
+      if (file.exists) size = file.size;
+    } catch {
+      size = 0;
+    }
   }
-  if (format && !isHeicLike(asset) && hasDimensions
+  if (isDirectFileUri && format && !isHeicLike(asset) && hasDimensions
     && Math.max(asset.width, asset.height) <= MAX_LONG_EDGE && size > 0 && size <= TARGET_MAX_BYTES) {
     return {
       previewUri: asset.uri,

@@ -64,17 +64,38 @@ function readHeaderBytes(file: File): Uint8Array | undefined {
 
 export async function keepMedia(path: string, uri: string): Promise<void> {
   directory.create({ idempotent: true, intermediates: true });
-  new File(uri).copy(new File(directory, path));
+  const dest = new File(directory, path);
+  if (dest.exists) {
+    try { dest.delete(); } catch { /* ignore */ }
+  }
+  try {
+    new File(uri).copy(dest);
+    if (dest.exists) return;
+  } catch {
+    // Fallback to legacy copyAsync for iOS temp/ph:// or Android content:// URIs.
+  }
+  const legacy = await import("expo-file-system/legacy").catch(() => undefined);
+  if (legacy?.copyAsync) {
+    await legacy.copyAsync({ from: uri, to: dest.uri });
+    if (dest.exists) return;
+  }
+  throw new Error("无法保存所选图片到本地草稿目录。");
 }
 
 export async function findMedia(path: string): Promise<string | undefined> {
-  const file = new File(directory, path);
-  return file.exists ? file.uri : undefined;
+  try {
+    const file = new File(directory, path);
+    return file.exists ? file.uri : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export async function removeMedia(path: string): Promise<void> {
-  const file = new File(directory, path);
-  if (file.exists) file.delete();
+  try {
+    const file = new File(directory, path);
+    if (file.exists) file.delete();
+  } catch { /* ignore */ }
   try {
     const cached = new Directory(Paths.cache, "cw-album-share-v1", path);
     if (cached.exists) cached.delete();

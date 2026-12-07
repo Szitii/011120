@@ -42,6 +42,7 @@ type DraftPhoto = {
   width?: number;
   height?: number;
   storagePath?: string;
+  sessionUri?: string;
 };
 type Draft = { text: string; key: string; photos: DraftPhoto[]; visibility: PostVisibility; mentions: Mention[] };
 
@@ -92,33 +93,47 @@ function readMentions(value: unknown): Mention[] {
 }
 function DraftPhotoPreview({
   path,
+  sessionUri,
   uploading = false,
-  onInvalid,
 }: {
   path: string;
+  sessionUri?: string;
   uploading?: boolean;
-  onInvalid?: (path: string) => void;
 }) {
   const { ui } = useSkin();
-  const [uri, setUri] = useState<string>();
+  const [uri, setUri] = useState<string | undefined>(sessionUri);
+  const [failed, setFailed] = useState(false);
+
   useEffect(() => {
+    if (sessionUri) {
+      setUri(sessionUri);
+      setFailed(false);
+      return;
+    }
     let active = true;
     let resolved: string | undefined;
     const release = () => { if (Platform.OS === "web" && resolved) URL.revokeObjectURL(resolved); };
     void findMedia(path).then(value => {
       resolved = value;
       if (!active) { release(); return; }
-      if (value) setUri(value);
-      else onInvalid?.(path);
+      if (value) {
+        setUri(value);
+        setFailed(false);
+      } else {
+        setFailed(true);
+      }
     }).catch(() => {
-      if (active) onInvalid?.(path);
+      if (active) setFailed(true);
     });
     return () => { active = false; release(); };
-  }, [onInvalid, path]);
+  }, [path, sessionUri]);
+
   return (
     <View style={{ width: 82, height: 82, borderRadius: RADIUS.cardInner, overflow: "hidden", justifyContent: "center", alignItems: "center", backgroundColor: ui.background[0] }}>
-      {uri ? (
-        <Image source={{ uri }} style={{ width: "100%", height: "100%" }} fadeDuration={0} onError={() => onInvalid?.(path)} />
+      {failed ? (
+        <Ionicons name="image-outline" size={22} color={ui.muted} />
+      ) : uri ? (
+        <Image source={{ uri }} style={{ width: "100%", height: "100%" }} fadeDuration={0} onError={() => setFailed(true)} />
       ) : (
         <DewdropLoader size="sm" accessibilityLabel="正在读取照片" />
       )}
@@ -166,6 +181,7 @@ export function ComposePostScreen({ client, viewer, ownerId, defaultVisibility, 
   const writes = useRef(Promise.resolve());
   const textInputRef = useRef<ComponentRef<typeof TextInput>>(null);
   const didAutoFocus = useRef(false);
+  const didRestoreDraft = useRef(false);
   const keyboardAvoidRef = useRef<ComponentRef<typeof View>>(null);
   const [keyboardOffset, setKeyboardOffset] = useState(Platform.OS === "ios" ? 96 : 0);
   const [keyboardVisible, setKeyboardVisible] = useState(false);
@@ -202,6 +218,8 @@ export function ComposePostScreen({ client, viewer, ownerId, defaultVisibility, 
   useEffect(() => {
     alive.current = true;
     let current = true;
+    if (didRestoreDraft.current) return () => { alive.current = false; current = false; };
+    didRestoreDraft.current = true;
     const empty = (): Draft => ({ text: "", key: communityRequestKey(), photos: [], visibility: defaultVisibility, mentions: [] });
     void AsyncStorage.getItem(storageKey).then(async raw => {
       if (!current) return;
@@ -258,8 +276,11 @@ export function ComposePostScreen({ client, viewer, ownerId, defaultVisibility, 
   }, [hasContent, closing, onBack]);
 
   function persist(next?: Draft) {
-    const operation = writes.current.then(() => next && hasDraftContent(next, defaultVisibility)
-      ? AsyncStorage.setItem(storageKey, JSON.stringify(next))
+    const sanitized = next
+      ? { ...next, photos: next.photos.map(({ sessionUri: _sessionUri, ...rest }) => rest) }
+      : undefined;
+    const operation = writes.current.then(() => sanitized && hasDraftContent(sanitized, defaultVisibility)
+      ? AsyncStorage.setItem(storageKey, JSON.stringify(sanitized))
       : AsyncStorage.removeItem(storageKey));
     writes.current = operation.catch(() => undefined);
     return operation;
@@ -310,12 +331,14 @@ export function ComposePostScreen({ client, viewer, ownerId, defaultVisibility, 
         } finally {
           prepared.revokePreview?.();
         }
+        const persistedUri = Platform.OS === "web" ? undefined : await findMedia(localPath);
         added.push({
           localPath,
           contentType: prepared.contentType,
           ext: prepared.ext,
           width: prepared.width,
           height: prepared.height,
+          ...(persistedUri ? { sessionUri: persistedUri } : {}),
         });
       }
       if (!alive.current) { await Promise.allSettled(added.map(item => removeMedia(item.localPath))); return; }
@@ -331,17 +354,6 @@ export function ComposePostScreen({ client, viewer, ownerId, defaultVisibility, 
       picking.current = false;
       if (alive.current) setIsUploadingMedia(false);
     }
-  }
-
-  function handleInvalidPhoto(localPath: string) {
-    setDraft(current => {
-      if (!current || !current.photos.some(p => p.localPath === localPath)) return current;
-      const next = { ...current, photos: current.photos.filter(p => p.localPath !== localPath) };
-      void persist(next).catch(() => undefined);
-      return next;
-    });
-    void removeMedia(localPath).catch(() => undefined);
-    setToastMessage("已自动清理失效的草稿图片");
   }
 
   async function removePhoto(localPath: string) {
@@ -548,8 +560,8 @@ export function ComposePostScreen({ client, viewer, ownerId, defaultVisibility, 
                     {photos.map((photo, index) => <View key={photo.localPath} style={{ position: "relative" }}>
                       <DraftPhotoPreview
                         path={photo.localPath}
+                        sessionUri={photo.sessionUri}
                         uploading={isUploadingMedia || uploadingPaths.includes(photo.localPath)}
-                        onInvalid={handleInvalidPhoto}
                       />
                       <Pressable accessibilityRole="button" accessibilityLabel={`移除第 ${index + 1} 张照片`}
                         disabled={busy || closing} style={{ position: "absolute", top: 2, right: 2, backgroundColor: ui.white, borderRadius: 14 }}
