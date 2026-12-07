@@ -1,0 +1,132 @@
+import React, { useEffect, useRef } from "react";
+import { Animated, Easing, Platform, StyleSheet, Text, View } from "react-native";
+import Ionicons from "@expo/vector-icons/Ionicons";
+import { useSkin } from "../theme/SkinProvider";
+import { RADIUS } from "../theme/layoutTokens";
+import { useReducedMotion } from "../theme/motionTokens";
+import { LiquidGlassSurface } from "./LiquidGlassSurface";
+import { opticalCapsulePadding } from "./OpticalCapsule";
+
+/**
+ * 顶部悬浮灵动岛迷你玻璃轻提示（1.8s 自动微浮淡出，零新增颜色）
+ */
+export function TopGlassToast({
+  message,
+  icon = "alert-circle-outline",
+  durationMs = 1800,
+  onHide,
+}: {
+  message?: string;
+  icon?: React.ComponentProps<typeof Ionicons>["name"];
+  durationMs?: number;
+  onHide?: () => void;
+}) {
+  const { skin, ui } = useSkin();
+  const reducedMotion = useReducedMotion();
+  const anim = useRef(new Animated.Value(0)).current;
+  const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  useEffect(() => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    if (!message) {
+      anim.setValue(0);
+      return;
+    }
+    const native = Platform.OS !== "web";
+    anim.stopAnimation();
+    if (reducedMotion) {
+      anim.setValue(1);
+    } else {
+      anim.setValue(0);
+      Animated.spring(anim, {
+        toValue: 1,
+        tension: 260,
+        friction: 24,
+        useNativeDriver: native,
+      }).start();
+    }
+
+    timerRef.current = setTimeout(() => {
+      if (reducedMotion) {
+        anim.setValue(0);
+        onHide?.();
+        return;
+      }
+      Animated.timing(anim, {
+        toValue: 0,
+        duration: 220,
+        easing: Easing.in(Easing.cubic),
+        useNativeDriver: native,
+      }).start(({ finished }) => {
+        if (finished) onHide?.();
+      });
+    }, durationMs);
+
+    return () => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+    };
+  }, [anim, durationMs, message, onHide, reducedMotion]);
+
+  if (!message) return null;
+
+  const silverRim = skin.isDark ? "rgba(255,255,255,0.22)" : "rgba(255,255,255,0.88)";
+
+  return (
+    <Animated.View
+      pointerEvents="none"
+      style={[
+        styles.wrap,
+        {
+          opacity: anim,
+          transform: [
+            {
+              translateY: reducedMotion
+                ? 0
+                : anim.interpolate({ inputRange: [0, 1], outputRange: [-12, 0] }),
+            },
+          ],
+        },
+      ]}
+    >
+      <View
+        style={[
+          styles.pill,
+          { borderColor: silverRim },
+          opticalCapsulePadding("leadingIcon", 12),
+        ]}
+      >
+        <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
+        <Ionicons name={icon} size={14} color={ui.accentInk} />
+        <Text style={[styles.text, { color: ui.ink }]} numberOfLines={2}>
+          {message}
+        </Text>
+      </View>
+    </Animated.View>
+  );
+}
+
+const styles = StyleSheet.create({
+  wrap: {
+    position: "absolute",
+    top: 12,
+    left: 20,
+    right: 20,
+    alignItems: "center",
+    zIndex: 95,
+  },
+  pill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingVertical: 7,
+    borderRadius: RADIUS.pill,
+    borderWidth: 0.5,
+    overflow: "hidden",
+    maxWidth: 340,
+  },
+  text: {
+    fontSize: 12.5,
+    fontWeight: "600",
+    flexShrink: 1,
+  },
+});

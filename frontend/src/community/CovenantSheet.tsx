@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Text, View } from "react-native";
+import { Text, View } from "react-native";
+import { DewdropLoader } from "../components/DewdropLoader";
 import type { Covenant } from "../../../contracts/chat";
 import { ApiProblemError, safeClientMessage, type RealApiAdapter } from "../adapters/real-api";
 import { BottomSheet } from "../components/BottomSheet";
@@ -60,7 +61,7 @@ export function CovenantSheet({ api, requireAcceptance, onClose }: {
   return (
     <BottomSheet visible title="社区约定" onClose={() => { if (!pending.current) onClose(); }}>
       <View style={styles.card}>
-        {loading && <ActivityIndicator accessibilityLabel="正在读取社区约定" />}
+        {loading && <DewdropLoader size="sm" accessibilityLabel="正在读取社区约定" />}
         {updated && <Text accessibilityLiveRegion="polite" style={styles.meta}>社区约定已更新，请重新阅读。</Text>}
         {error !== "" && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
         {!loading && !rules && <CommunityButton label="重试读取" onPress={() => retry(value => value + 1)} />}

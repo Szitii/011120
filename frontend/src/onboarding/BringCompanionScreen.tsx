@@ -4,11 +4,12 @@ import type { PersonaTemplate } from "../../../contracts/chat";
 import { File } from "expo-file-system";
 import { useEffect, useRef, useState } from "react";
 import {
-  ActivityIndicator, AppState, BackHandler, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable,
+  AppState, BackHandler, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable,
   ScrollView, StyleSheet, Text, View,
 } from "react-native";
 import { ApiProblemError, createCommandKey, safeClientMessage } from "../adapters/real-api";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
+import { DewdropLoader } from "../components/DewdropLoader";
 import type { ClientApi, CompanionIdentity, ImportReview, OwnerCompanionSummary } from "../contracts";
 import { useCommandKeys } from "../state/useCommandKeys";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
@@ -418,7 +419,7 @@ export function BringCompanionScreen({ api, existingCompanionId, ownerId, compan
           }} />
       )}
       {step === "templates" && <>
-        {busy && !templates && <ActivityIndicator accessibilityLabel="正在读取人设模板" color={ui.accent} />}
+        {busy && !templates && <DewdropLoader size="sm" accessibilityLabel="正在读取人设模板" />}
         {!busy && !templates && <BringButton label="重试读取模板" onPress={loadTemplates} />}
         {templates?.length === 0 && <Text style={s.body}>暂时没有可选模板。</Text>}
         {templates?.map(item => (
@@ -562,7 +563,7 @@ export function BringCompanionScreen({ api, existingCompanionId, ownerId, compan
           onPress={() => approve(selectedConnection)} />
       </>}
 
-      {busy && <ActivityIndicator color={ui.accent} accessibilityLabel="正在处理家机资料" />}
+      {busy && <DewdropLoader size="sm" accessibilityLabel="正在处理家机资料" />}
       {message !== "" && <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={s.alert}>{message}</Text>}
       {step === "entry" && !existingCompanionId && <Text style={s.hint}>随时可以在设置中调整连接方式</Text>}
     </ScrollView>

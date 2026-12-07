@@ -21,7 +21,6 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import {
   AccessibilityInfo,
   BackHandler,
-  ActivityIndicator,
   Animated,
   Easing,
   Image,
@@ -103,6 +102,7 @@ import { PresetAvatarPicker } from "./src/components/PresetAvatarPicker";
 import { FloatingGlassTabs } from "./src/components/FloatingGlassTabs";
 import { AppHeader } from "./src/components/AppHeader";
 import { DewdropLoader } from "./src/components/DewdropLoader";
+import { GlassEmptyState } from "./src/components/GlassEmptyState";
 import { DewdropAtmosphere } from "./src/components/DewdropAtmosphere";
 import { TabDepthTransition } from "./src/components/TabDepthTransition";
 import { opticalCapsulePadding } from "./src/components/OpticalCapsule";
@@ -2441,17 +2441,15 @@ function ErrorState({
   const styles = useThemedStyles(createStyles);
   return (
     <View style={styles.center}>
-      <Text accessibilityRole="alert" style={styles.centerTitle}>{title}</Text>
-      {retry && (
-        <Pressable accessibilityRole="button" style={styles.secondaryPill} onPress={onRetry}>
-          <Text style={styles.secondaryPillText}>重试</Text>
-        </Pressable>
-      )}
-      {onSignOut && (
-        <Pressable accessibilityRole="button" style={styles.secondaryPill} onPress={onSignOut}>
-          <Text style={styles.secondaryPillText}>退出登录</Text>
-        </Pressable>
-      )}
+      <GlassEmptyState
+        icon="cloud-offline-outline"
+        title={title}
+        subtitle="请检查网络连接后再试一次"
+        actionLabel={retry ? "重试" : undefined}
+        onAction={retry ? onRetry : undefined}
+        secondaryActionLabel={onSignOut ? "退出登录" : undefined}
+        onSecondaryAction={onSignOut}
+      />
     </View>
   );
 }

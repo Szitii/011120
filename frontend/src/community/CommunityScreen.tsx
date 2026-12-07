@@ -19,6 +19,8 @@ import {
   View,
 } from "react-native";
 import { DewdropLoader } from "../components/DewdropLoader";
+import { GlassEmptyState } from "../components/GlassEmptyState";
+import { TopGlassToast } from "../components/TopGlassToast";
 import { setStringAsync } from "expo-clipboard";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import type {
@@ -799,13 +801,12 @@ export function CommunityScreen({
               {notices}
               {loading && !data && <ScreenSkeleton variant="feed" label="正在加载社区动态" />}
               {feedEmpty && (
-                <View style={localStyles.emptyCard}>
-                  <Ionicons name="chatbubbles-outline" size={22} color={ui.accent} />
-                  <Text style={localStyles.emptyText}>
-                    {mode === "FOLLOWING" ? "关注一些居民后，他们的动态会出现在这里。"
-                      : "还没有动态，点右上角「发动态」写下第一条吧。"}
-                  </Text>
-                </View>
+                <GlassEmptyState
+                  icon="chatbubbles-outline"
+                  title={mode === "FOLLOWING" ? "关注一些居民后，他们的动态会出现在这里。"
+                    : "还没有动态，点右上角「发动态」写下第一条吧。"}
+                  compact
+                />
               )}
             </View>
           ) : null;
@@ -933,9 +934,11 @@ export function CommunityScreen({
         )}
 
         {page.type === "profile" && profileName && !loading && !error && posts.length === 0 && (
-          <View style={localStyles.emptyCard}>
-            <Text style={localStyles.emptyText}>{legacyProfile ? "暂时没有可显示的社区动态。" : "暂无动态"}</Text>
-          </View>
+          <GlassEmptyState
+            icon="albums-outline"
+            title={legacyProfile ? "暂时没有可显示的社区动态。" : "暂无动态"}
+            compact
+          />
         )}
 
         {/* Blocked Users List */}
@@ -992,7 +995,7 @@ export function CommunityScreen({
               }}
               onClose={() => setMentionPicker(undefined)} />}
             {data.value.comments.items.length === 0 && (
-              <Text style={s.meta}>还没有评论，来留第一条吧。</Text>
+              <GlassEmptyState icon="chatbubble-outline" title="还没有评论，来留第一条吧。" compact />
             )}
           </>
         )}
@@ -1004,19 +1007,27 @@ export function CommunityScreen({
         ))}
         {!loading && !error && (data?.type === "likers" || data?.type === "bookmarks")
           && data.value.items.length === 0 && !nextCursor && (
-          <View style={localStyles.emptyCard}>
-            <Text style={s.meta}>{data.type === "likers" ? "暂时没有可显示的点赞用户。" : "当前身份还没有收藏动态。"}</Text>
-          </View>
+          <GlassEmptyState
+            icon={data.type === "likers" ? "heart-outline" : "bookmark-outline"}
+            title={data.type === "likers" ? "暂时没有可显示的点赞用户。" : "当前身份还没有收藏动态。"}
+            compact
+          />
         )}
 
         {!loading && data?.type === "blocks" && data.value.items.length === 0 && (
-          <View style={localStyles.emptyCard}>
-            <Ionicons name="shield-checkmark-outline" size={22} color={ui.accent} />
-            <Text style={localStyles.emptyText}>当前身份没有屏蔽其他居民。</Text>
-          </View>
+          <GlassEmptyState
+            icon="shield-checkmark-outline"
+            title="当前身份没有屏蔽其他居民。"
+            compact
+          />
         )}
 
         </View>}
+      />
+
+      <TopGlassToast
+        message={data && showError && !failedRead ? error : undefined}
+        onHide={() => setError("")}
       />
 
       {client && data?.type === "detail" && canCompose && (

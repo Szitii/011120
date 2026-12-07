@@ -1,7 +1,8 @@
 import { WellTextInput } from "../components/NeumorphicWell";
 import { ElasticSwitch } from "../components/ElasticSwitch";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, ScrollView, Text, View } from "react-native";
+import { ScrollView, Text, View } from "react-native";
+import { DewdropLoader } from "../components/DewdropLoader";
 import type { AgentSettingsView } from "../../../contracts/community.ts";
 import { ApiProblemError, safeClientMessage } from "../adapters/real-api.ts";
 import { agentLimits, autoInterval, settingsForm, settingsPayload, type SettingsForm } from "./agent-settings.ts";
@@ -96,7 +97,7 @@ export function AgentSettingsScreen({ client, viewer, onOpenDrafts }: {
 
   return <ScrollView style={s.page} contentContainerStyle={s.content} keyboardShouldPersistTaps="handled">
     <SubPageHeader title="家机活动设置" />
-    {loading && <ActivityIndicator accessibilityLabel="正在加载家机设置" />}
+    {loading && <DewdropLoader size="sm" accessibilityLabel="正在加载家机设置" />}
     {message !== "" && <Text accessibilityRole="alert" style={s.meta}>{message}</Text>}
     {view && form && <>
       <Button glass label={`草稿 ${view.usage.pendingDrafts}/20`} disabled={locked || edited} onPress={onOpenDrafts} />

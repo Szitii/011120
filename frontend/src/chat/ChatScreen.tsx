@@ -30,6 +30,7 @@ import { BlurView } from "expo-blur";
 import { LinearGradient } from "expo-linear-gradient";
 import { AmbientBackdrop } from "../components/AmbientBackdrop";
 import { DewdropLoader } from "../components/DewdropLoader";
+import { GlassEmptyState } from "../components/GlassEmptyState";
 import { MOTION_SPRING, motionTokens, REDUCED_MOTION_FADE_MS, useReducedMotion } from "../theme/motionTokens";
 import { hapticImpactLight, hapticImpactMedium } from "../utils/haptics";
 import { opticalCapsulePadding } from "../components/OpticalCapsule";
@@ -1284,9 +1285,11 @@ export function ChatScreen({
           onEndReached={() => { if (!olderError) void handleLoadOlder(); }}
           onEndReachedThreshold={0.2}
           ListEmptyComponent={
-            <View style={styles.emptyWrap}>
-              <Text style={styles.mutedText}>{groupReadOnly ? "还没有群聊消息。" : `和小家里的 ${title} 说第一句话吧。`}</Text>
-            </View>
+            <GlassEmptyState
+              icon="chatbubble-ellipses-outline"
+              title={groupReadOnly ? "还没有群聊消息。" : `和小家里的 ${title} 说第一句话吧。`}
+              compact
+            />
           }
           ListHeaderComponent={
             chat?.replying && liveActivities.length > 0 ? (

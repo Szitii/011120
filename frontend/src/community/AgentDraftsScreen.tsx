@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, ScrollView, Text, View } from "react-native";
+import { ScrollView, Text, View } from "react-native";
+import { DewdropLoader } from "../components/DewdropLoader";
 import type { AgentDraft, CommunityPost } from "../../../contracts/community.ts";
 import { ApiProblemError, safeClientMessage } from "../adapters/real-api.ts";
 import type { AgentViewer, CommunityClient } from "./client.ts";
@@ -85,7 +86,7 @@ export function AgentDraftsScreen({ client, viewer, draftId, onChanged }: { clie
 
   return <ScrollView style={s.page} contentContainerStyle={s.content}>
     <SubPageHeader title="草稿箱" />
-    {loading && <ActivityIndicator accessibilityLabel="正在加载草稿" />}
+    {loading && <DewdropLoader size="sm" accessibilityLabel="正在加载草稿" />}
     {message !== "" && <Text accessibilityRole="alert" style={s.body}>{message}</Text>}
     {loadError !== "" && <Text accessibilityRole="alert" style={s.error}>{loadError}</Text>}
     {!loading && items?.length === 0 && <Text style={s.meta}>暂无待处理草稿。</Text>}

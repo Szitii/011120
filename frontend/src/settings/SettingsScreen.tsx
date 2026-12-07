@@ -19,6 +19,7 @@ import { LiquidColorSliders } from "./LiquidColorSliders";
 import { ElasticSwitch } from "../components/ElasticSwitch";
 import { LiquidProgressButton } from "../components/LiquidProgressButton";
 import { BottomSheet } from "../components/BottomSheet";
+import { GlassConfirmSheet } from "../components/GlassConfirmSheet";
 import { PixelAvatar } from "../components/PixelAvatar";
 import { ProgressiveBlurEdge } from "../components/ProgressiveBlurEdge";
 import type { LegalDocKind } from "../state/navigation";
@@ -594,28 +595,19 @@ export function SettingsScreen({
       {splashPreview && <DreamcoreGlassSplash preview onDismiss={closeSplashPreview} />}
 
       {account && (
-        <BottomSheet
+        <GlassConfirmSheet
           visible={signOutSheetOpen}
           title="退出登录"
+          message="退出当前账号后，将返回登录页，本机未同步的草稿不会丢失。"
+          confirmLabel="确认退出"
+          cancelLabel="取消"
+          danger
           onClose={() => setSignOutSheetOpen(false)}
-          actions={
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="确认退出登录"
-              onPress={() => {
-                setSignOutSheetOpen(false);
-                account.signOut();
-              }}
-              style={({ pressed }) => [styles.secondaryButton, pressed && { opacity: 0.82 }]}
-            >
-              <Text style={[styles.secondaryButtonText, styles.rowLabelDanger]}>确认退出登录</Text>
-            </Pressable>
-          }
-        >
-          <View style={styles.sheetBody}>
-            <Text style={styles.sheetDescription}>退出当前账号后，将返回登录页，本机未同步的草稿不会丢失。</Text>
-          </View>
-        </BottomSheet>
+          onConfirm={() => {
+            setSignOutSheetOpen(false);
+            account.signOut();
+          }}
+        />
       )}
 
       {communityPrivacy && privacyOpen && <PrivacySheet privacy={communityPrivacy} onClose={() => setPrivacyOpen(false)} />}

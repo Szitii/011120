@@ -1,6 +1,7 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useLayoutEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Keyboard, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Keyboard, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { DewdropLoader } from "../components/DewdropLoader";
 import type { ActorContext, CommunityClient, HumanProfileSettings } from "../../../contracts/community.ts";
 import { ApiProblemError, safeClientMessage } from "../adapters/real-api.ts";
 import { WellTextInput } from "../components/NeumorphicWell";
@@ -121,7 +122,7 @@ export function HumanProfileEditor({ client, viewer, avatar, onChangeAvatar, onC
         {onChangeAvatar && <Text style={s.avatarHint}>更换预设头像</Text>}
       </Pressable>
 
-      {loading && <ActivityIndicator accessibilityLabel="正在加载资料" color={ui.accent} style={{ marginVertical: 16 }} />}
+      {loading && <DewdropLoader size="sm" accessibilityLabel="正在加载资料" style={{ marginVertical: 16 }} />}
 
       {settings && (
         <View style={s.card}>

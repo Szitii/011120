@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from "react";
-import { ActivityIndicator, Animated, Platform, StyleSheet, Text, View } from "react-native";
+import { Animated, Platform, StyleSheet, Text, View } from "react-native";
+import { DewdropLoader } from "./DewdropLoader";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { LiquidGlassSurface } from "./LiquidGlassSurface";
 import { concentricRadius, opticalCapsulePadding } from "./OpticalCapsule";
@@ -155,7 +156,7 @@ export function AppHeader({
               </PressableScale>
             </>
           )}
-          {identityLoading && <ActivityIndicator size="small" />}
+          {identityLoading && <DewdropLoader size="sm" />}
         </View>
       </View>
     </View>

@@ -1,10 +1,10 @@
 import { WellTextInput } from "./components/NeumorphicWell";
+import { DewdropLoader } from "./components/DewdropLoader";
 import { ElasticSwitch } from "./components/ElasticSwitch";
 import { useThemedStyles } from "./theme/SkinProvider";
 import type { UiPalette } from "./theme/skinTokens";
 import React, { useEffect, useRef, useState } from "react";
 import {
-  ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -127,7 +127,7 @@ export function ControlsScreen({
   }
 
   if (state.kind === "loading") {
-    return <View style={styles.center}><ActivityIndicator /><Text style={styles.micro}>稍等。</Text></View>;
+    return <View style={styles.center}><DewdropLoader size="md" label="稍等。" /></View>;
   }
   if (state.kind === "error") {
     return <ErrorBlock title={state.title} retry={state.retry} onRetry={() => void load()} />;

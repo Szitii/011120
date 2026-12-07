@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef } from "react";
 import { DewdropLoader } from "../components/DewdropLoader";
+import { GlassEmptyState } from "../components/GlassEmptyState";
 import {
   Animated,
   PanResponder,
@@ -1187,16 +1188,17 @@ ${entry.body}`;
           )}
 
           {readError && (
-            <View style={[s.card, ds.errorCard]}>
-              <Text accessibilityRole="alert" style={s.body}>{readError.title}</Text>
-              <CommunityButton label="重新加载" onPress={() => void read(readError.cursor)} />
-            </View>
+            <GlassEmptyState
+              icon="cloud-offline-outline"
+              title={readError.title}
+              actionLabel="重新加载"
+              onAction={() => void read(readError.cursor)}
+              compact
+            />
           )}
 
           {!loading && !writing && !readError && items.length === 0 && (
-            <View style={ds.centerState}>
-              <Text style={ds.emptyText}>这里还没有日记。</Text>
-            </View>
+            <GlassEmptyState icon="book-outline" title="这里还没有日记。" compact />
           )}
 
           {seeking && !canSeek && !loading && !loadingOlder && !readError && (

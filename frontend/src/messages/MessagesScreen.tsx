@@ -18,6 +18,7 @@ import { LiquidSegmentedControl } from "../components/LiquidSegmentedControl";
 import { NeumorphicWell } from "../components/NeumorphicWell";
 import { PressableScale } from "../components/PressableScale";
 import { BottomSheet } from "../components/BottomSheet";
+import { GlassEmptyState } from "../components/GlassEmptyState";
 import type { ClientApi, LifeEventInboxCollection, LifeEventInboxItem, OwnerCompanionSummary } from "../contracts";
 import type { CommunityTarget } from "../state/navigation";
 import { useAppIsActive } from "../state/useAppIsActive";
@@ -573,17 +574,15 @@ function ConversationList({ client, ownerId, draftStore, companions, active, onC
       )}
 
       {items && rows.length === 0 && trimmedQuery !== "" && (
-        <Text style={styles.emptyText}>未找到匹配的会话。</Text>
+        <GlassEmptyState icon="search-outline" title="未找到匹配的会话。" compact />
       )}
 
       {items?.length === 0 && rows.length === 0 && trimmedQuery === "" && (
-        <Text style={styles.emptyText}>
-          {trimmedQuery !== ""
-            ? "暂无可搜索的会话。"
-            : companions.length > 0
-              ? "还没有会话，点「发起对话」开始。"
-              : "还没有会话，下滑可刷新。"}
-        </Text>
+        <GlassEmptyState
+          icon="chatbubbles-outline"
+          title={companions.length > 0 ? "还没有会话，点「发起对话」开始。" : "还没有会话，下滑可刷新。"}
+          compact
+        />
       )}
 
       <BottomSheet
@@ -994,7 +993,7 @@ function NoticeList<T extends { id: string; readAt?: string | null }, Cursor>({ 
       {error !== "" && <Text accessibilityRole="alert" style={styles.errorText}>{error}</Text>}
       {failedRead && <Button label="重试加载通知" disabled={busy} onPress={() => void read(failedRead.cursor)} />}
       {!items && !error && <ScreenSkeleton variant="list" label="正在读取通知" />}
-      {items?.length === 0 && <Text style={styles.emptyText}>暂时没有通知，下滑可刷新。</Text>}
+      {items?.length === 0 && <GlassEmptyState icon="notifications-outline" title="暂时没有通知，下滑可刷新。" compact />}
       {items?.map(item => (
         <View key={item.id} style={s.card}>
           {renderSummary(item)}

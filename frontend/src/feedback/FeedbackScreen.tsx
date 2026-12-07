@@ -1,7 +1,8 @@
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { WellTextInput } from "../components/NeumorphicWell";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ActivityIndicator, FlatList, KeyboardAvoidingView, Platform, StyleSheet, Text, View } from "react-native";
+import { FlatList, KeyboardAvoidingView, Platform, StyleSheet, Text, View } from "react-native";
+import { DewdropLoader } from "../components/DewdropLoader";
 import type { SupportMessage } from "../../../contracts/chat";
 import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
 import { makeIdempotencyKey } from "../chat/client";
@@ -164,7 +165,7 @@ export function FeedbackScreen({ client, onRead }: { client: SupportClient; onRe
           <CommunityButton primary label={sending ? "发送中…" : sendError ? "重试发送" : "发送"}
             disabled={!size || size > MAX_BODY_CHARS || sending} onPress={() => void send()} />
         </View>
-        {sending && <ActivityIndicator accessibilityLabel="正在发送" color={ui.accent} />}
+        {sending && <DewdropLoader size="sm" accessibilityLabel="正在发送" />}
       </View>
     </KeyboardAvoidingView>
   );

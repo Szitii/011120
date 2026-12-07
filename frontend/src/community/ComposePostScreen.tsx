@@ -6,12 +6,13 @@ import { findMedia, keepMedia, removeMedia } from "../album/mediaFiles";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useEffect, useRef, useState } from "react";
 import {
-  ActivityIndicator, BackHandler, Image, Keyboard, KeyboardAvoidingView, Platform, Pressable,
+  BackHandler, Image, Keyboard, KeyboardAvoidingView, Platform, Pressable,
   ScrollView, StyleSheet, Text, View,
 } from "react-native";
 import type { ActorContext, CommunityPost, PostVisibility } from "../../../contracts/community";
 import { communityWriteMessage } from "../adapters/real-api";
 import { BottomSheet } from "../components/BottomSheet";
+import { DewdropLoader } from "../components/DewdropLoader";
 import { CHROME, RADIUS } from "../theme/layoutTokens";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
@@ -104,7 +105,7 @@ function DraftPhotoPreview({ path }: { path: string }) {
   return <View style={{ width: 82, height: 82, justifyContent: "center" }}>
     {missing ? <Text style={{ color: ui.muted }}>照片不可读</Text>
       : uri ? <Image source={{ uri }} style={{ width: "100%", height: "100%", borderRadius: 10 }} onError={() => setMissing(true)} />
-      : <ActivityIndicator accessibilityLabel="正在读取照片" />}
+      : <DewdropLoader size="sm" accessibilityLabel="正在读取照片" />}
   </View>;
 }
 
@@ -421,7 +422,7 @@ export function ComposePostScreen({ client, viewer, ownerId, defaultVisibility, 
               style={s.textInput}
             />
           ) : (
-            <ActivityIndicator accessibilityLabel="正在读取草稿" color={ui.accent} style={{ marginVertical: 24 }} />
+            <DewdropLoader size="sm" accessibilityLabel="正在读取草稿" style={{ marginVertical: 24 }} />
           )}
           {photos.length > 0 && <>
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>

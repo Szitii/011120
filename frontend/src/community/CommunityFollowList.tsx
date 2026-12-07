@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, FlatList, RefreshControl, Text, View } from "react-native";
+import { FlatList, RefreshControl, Text, View } from "react-native";
+import { DewdropLoader } from "../components/DewdropLoader";
 import type { ActorContext, CommunityFollow, CommunityPage } from "../../../contracts/community";
 import { ApiProblemError, communityWriteMessage, safeClientMessage } from "../adapters/real-api";
 import { communityRequestKey, type CommunityClient } from "./client";
@@ -96,8 +97,8 @@ export function CommunityFollowList({ client, viewer, direction, onActor, onChan
         {failure.retry && <CommunityButton label="重试" onPress={() => void run(failure.retry)} />}
       </View>}
     </View>}
-    ListFooterComponent={pending?.kind === "read" && pending.cursor ? <ActivityIndicator accessibilityLabel="正在加载更多" /> : undefined}
-    ListEmptyComponent={!page && !failure ? <ActivityIndicator accessibilityLabel="正在读取列表" />
+    ListFooterComponent={pending?.kind === "read" && pending.cursor ? <DewdropLoader size="sm" accessibilityLabel="正在加载更多" /> : undefined}
+    ListEmptyComponent={!page && !failure ? <DewdropLoader size="md" accessibilityLabel="正在读取列表" />
       : page && !pending && !failure ? <View style={s.card}><Text style={s.body}>
         {direction === "following" ? "还没有关注任何人。" : "这里还没有粉丝。"}
       </Text></View> : undefined}

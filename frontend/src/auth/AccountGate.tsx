@@ -2,7 +2,6 @@ import { useThemedStyles, useSkin } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
-  ActivityIndicator,
   Animated,
   BackHandler,
   Easing,
@@ -18,6 +17,7 @@ import {
 } from "react-native";
 import { useSharedValue } from "react-native-reanimated";
 import { WellTextInput } from "../components/NeumorphicWell";
+import { DewdropLoader } from "../components/DewdropLoader";
 import { SpecularSweep } from "../components/SpecularSweep";
 import { SplashScene } from "../components/splash/SplashScene";
 import { splashPaletteForSkin } from "../components/splash/splashConfig";
@@ -983,7 +983,7 @@ function AccountScreen({ state, onSignIn, onRegister, onRecover, onRetrySignOut,
                             onPress={() => void submit()}
                           >
                             {submitting ? (
-                              <ActivityIndicator size="small" color={ui.primaryInk} />
+                              <DewdropLoader size="sm" />
                             ) : (
                               <>
                                 {readySweepCount > 0 && canSubmit && (
@@ -1028,8 +1028,7 @@ function AccountScreen({ state, onSignIn, onRegister, onRecover, onRetrySignOut,
             <View style={[styles.glassCapsuleWrap, SOFT_SURFACE_SHADOW, { shadowColor: ui.shadow, borderColor: silverRim }]}>
               <LiquidGlassSurface glass variant="sheet" borderRadius={RADIUS.roomFrame} style={StyleSheet.absoluteFill} />
               <View style={[styles.capsuleInner, { alignItems: "center", paddingVertical: 28 }]}>
-                <ActivityIndicator size="small" color={ui.accent} />
-                <Text style={styles.subtitle}>正在退出…</Text>
+                <DewdropLoader size="sm" label="正在退出…" />
               </View>
             </View>
           )}
