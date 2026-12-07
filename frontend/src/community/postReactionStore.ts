@@ -154,6 +154,18 @@ export function getPrependedFeedPosts(
   return prependedFeedStore.get(makeViewerKey(viewer)) ?? [];
 }
 
+export function getCachedViewerPosts(
+  viewer: Pick<ActorContext, "kind" | "id">,
+): CommunityPost[] {
+  const viewerKey = makeViewerKey(viewer);
+  const prefix = `${viewerKey}:`;
+  const list: CommunityPost[] = [...(prependedFeedStore.get(viewerKey) ?? [])];
+  for (const [key, post] of postSnapshotStore.entries()) {
+    if (key.startsWith(prefix)) list.push(post);
+  }
+  return list;
+}
+
 export function subscribePrependedPosts(listener: PrependListener): () => void {
   prependListeners.add(listener);
   return () => {

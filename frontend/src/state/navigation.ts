@@ -1,4 +1,5 @@
 import type { HomeWeek } from "../../../contracts/chat.ts";
+import type { CommunitySearchCategory } from "../../../contracts/community.ts";
 
 export const ROOT_TABS = ["world", "home", "messages", "my"] as const;
 export type RootTab = typeof ROOT_TABS[number];
@@ -15,7 +16,7 @@ export type Route =
   | { type: "root"; tab: RootTab }
   | { type: "chat"; chatId?: string; companionId?: string; companionName?: string; autoFocus?: boolean; fromTab?: RootTab }
   | { type: "community-target"; target: CommunityTarget }
-  | { type: "community-search" }
+  | { type: "community-search"; initialQuery?: string; initialCategory?: CommunitySearchCategory }
   | { type: "skill-hall"; companionId?: string; skillId?: string }
   | { type: "compose-post" }
   | { type: "create-group" }

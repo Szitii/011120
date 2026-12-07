@@ -14,6 +14,7 @@ import { PressableScale } from "../components/PressableScale";
 import { StableAvatar } from "../components/StableAvatar";
 import { CHROME, RADIUS, SOFT_SURFACE_SHADOW } from "../theme/layoutTokens";
 import { motionTokens, useReducedMotion } from "../theme/motionTokens";
+import { splitTopicSegments } from "./topics";
 
 export const POST_VISIBILITY_LABELS = {
   PUBLIC: "所有人可见",
@@ -397,6 +398,7 @@ export const ContentCard = memo(function ContentCard({
   onLike,
   onLikers,
   onBookmark,
+  onTopicPress,
   likeDisabled,
   highlighted,
   resolveMedia,
@@ -414,6 +416,7 @@ export const ContentCard = memo(function ContentCard({
   onReport?: () => void;
   onReply?: () => void;
   onMention: (actorId: string) => void;
+  onTopicPress?: (topic: string) => void;
   onLike?: () => void;
   onLikers?: () => void;
   onBookmark?: () => void;
@@ -439,8 +442,29 @@ export const ContentCard = memo(function ContentCard({
       resolveMedia={resolveMedia} cacheScope={cacheScope} />
   ) : null;
 
-  const body = <Text selectable={!onDetail}
-    style={inFeed ? communityStyles.feedBody : communityStyles.body}>{item.body}</Text>;
+  const bodySegments = splitTopicSegments(item.body);
+  const body = (
+    <Text selectable={!onDetail} style={inFeed ? communityStyles.feedBody : communityStyles.body}>
+      {bodySegments.map((segment, index) =>
+        segment.kind === "topic" && onTopicPress ? (
+          <Text
+            key={`${index}-${segment.value}`}
+            accessibilityRole="link"
+            accessibilityLabel={`搜索话题 ${segment.value}`}
+            onPress={event => {
+              event.stopPropagation?.();
+              onTopicPress(segment.value);
+            }}
+            style={{ color: ui.accentInk, fontWeight: "600" }}
+          >
+            {segment.raw}
+          </Text>
+        ) : (
+          <Text key={index}>{segment.kind === "topic" ? segment.raw : segment.value}</Text>
+        ),
+      )}
+    </Text>
+  );
 
   const moreItems: GlassPopoverItem[] = [];
   if (onReply) moreItems.push({ key: "reply", label: "回复", icon: "return-down-back-outline", onPress: onReply });

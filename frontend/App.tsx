@@ -363,6 +363,9 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
   const worldVisible = route.type === "root" && route.tab === "world";
   const communitySearchVisible = route.type === "community-search";
   const communitySearchInStack = nav.stack.some(item => item.type === "community-search");
+  const activeCommunitySearchRoute = nav.stack
+    .filter((item): item is Extract<Route, { type: "community-search" }> => item.type === "community-search")
+    .at(-1);
   const skillHallRoute = nav.stack.filter(item => item.type === "skill-hall").at(-1);
   const skillHallClient = ownerId && supportsSkillHall(client.api.chat) ? client.api.chat : undefined;
   const homeScope = ownerId && homeCompanion ? { ownerId, companionId: homeCompanion.companionId } : undefined;
@@ -967,6 +970,15 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
     setNav(current => pushRoute(current, { type: "community-target", target }));
   }
 
+  function openTopicSearch(topic: string) {
+    if (!authenticatedOwner || isMockMode) return;
+    setNav(current => pushRoute(current, {
+      type: "community-search",
+      initialQuery: `#${topic}`,
+      initialCategory: "POST",
+    }));
+  }
+
   function openFollows(direction: FollowDirection) {
     setNav(current => pushRoute(current, { type: "community-follows", direction }));
   }
@@ -1134,6 +1146,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
               onOwnProfileChange={syncCommunityAuthor}
               onSearch={authenticatedOwner && !isMockMode
                 ? () => openFromTab("world", { type: "community-search" }) : undefined}
+              onTopicPress={authenticatedOwner && !isMockMode ? openTopicSearch : undefined}
               onOpenSkillHall={skillHallClient
                 ? () => openFromTab("world", { type: "skill-hall", companionId: homeCompanion?.companionId }) : undefined}
               onNavigate={openCommunity} onFollowList={openFollows} onBack={goBack}
@@ -1256,7 +1269,10 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
           importantForAccessibility={communitySearchVisible ? "auto" : "no-hide-descendants"}
           style={communitySearchVisible ? styles.rootContent : styles.inactiveRoot}>
           <CommunitySearchScreen key={JSON.stringify([authenticatedOwner, viewerKey])} ownerId={authenticatedOwner}
-            viewer={viewer} search={client.api.community.search} revision={communityRevision} onNavigate={openCommunity} />
+            viewer={viewer} search={client.api.community.search} revision={communityRevision}
+            initialQuery={activeCommunitySearchRoute?.initialQuery}
+            initialCategory={activeCommunitySearchRoute?.initialCategory}
+            onNavigate={openCommunity} />
         </View>
       )}
 
@@ -1282,6 +1298,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
         >
           <CommunityScreen client={client.api.community}
             viewer={viewer} initialTarget={route.target} onNavigate={openCommunity} onFollowList={openFollows}
+            onTopicPress={authenticatedOwner && !isMockMode ? openTopicSearch : undefined}
             ownedCompanion={managedCompanion} ownedCompanions={ownerId ? availableCompanions : undefined}
             listChats={client.api.chat?.listChats}
             getManagedActions={ownerId ? companionProfileActions : undefined}

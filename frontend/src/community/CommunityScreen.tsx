@@ -130,6 +130,7 @@ export function CommunityScreen({
   onPublish,
   onOwnProfileChange,
   onSearch,
+  onTopicPress,
   onOpenSkillHall,
   onNavigate,
   onFollowList,
@@ -154,6 +155,7 @@ export function CommunityScreen({
   onPublish?: () => void;
   onOwnProfileChange?: (profile?: CommunityProfile) => void;
   onSearch?: () => void;
+  onTopicPress?: (topic: string) => void;
   onOpenSkillHall?: () => void;
   onNavigate: (target: CommunityTarget) => void;
   onFollowList: (direction: FollowDirection) => void;
@@ -739,9 +741,9 @@ export function CommunityScreen({
     setReportTarget(undefined);
   }
 
-  const postActions = useRef({ openActor, navigate, toggleLike, toggleBookmark });
+  const postActions = useRef({ openActor, navigate, toggleLike, toggleBookmark, onTopicPress });
   useLayoutEffect(() => {
-    postActions.current = { openActor, navigate, toggleLike, toggleBookmark };
+    postActions.current = { openActor, navigate, toggleLike, toggleBookmark, onTopicPress };
   });
 
   if (editingProfile && client) {
@@ -1072,6 +1074,7 @@ export function CommunityScreen({
               cacheScope={mediaCacheScope}
               onActor={() => openActor(data.value.post.author.id)}
               onMention={openActor}
+              onTopicPress={onTopicPress}
               onLike={showInlineDetailReactions && client.like ? () => toggleLike(data.value.post) : undefined}
               onLikers={showInlineDetailReactions && client.likers ? () => navigate({ type: "likers", id: data.value.post.id }) : undefined}
               onBookmark={showInlineDetailReactions && client.bookmark ? () => toggleBookmark(data.value.post) : undefined}
@@ -1359,6 +1362,7 @@ type PostActions = {
   navigate: (target: CommunityTarget) => void;
   toggleLike: (post: CommunityPost) => void;
   toggleBookmark: (post: CommunityPost) => void;
+  onTopicPress?: (topic: string) => void;
 };
 
 const CommunityPostCard = memo(function CommunityPostCard({
@@ -1378,6 +1382,10 @@ const CommunityPostCard = memo(function CommunityPostCard({
 }) {
   const onActor = useCallback(() => actions.current.openActor(post.author.id), [actions, post.author.id]);
   const onMention = useCallback((id: string) => actions.current.openActor(id), [actions]);
+  const onTopicPress = useMemo(
+    () => (actions.current.onTopicPress ? (topic: string) => actions.current.onTopicPress?.(topic) : undefined),
+    [actions],
+  );
   const onLikers = useMemo(
     () => (canLikers ? () => actions.current.navigate({ type: "likers", id: post.id }) : undefined),
     [actions, canLikers, post.id],
@@ -1398,6 +1406,7 @@ const CommunityPostCard = memo(function CommunityPostCard({
   return <ContentCard item={post} inFeed={inFeed} pending={pending} entranceIndex={entranceIndex} resolveMedia={resolveMedia} cacheScope={cacheScope}
     onActor={onActor}
     onMention={onMention}
+    onTopicPress={onTopicPress}
     onLike={onLike}
     onLikers={onLikers}
     onBookmark={onBookmark}

@@ -36,17 +36,37 @@ type Results = {
   error?: { title: string; cursor?: string };
 };
 
-export function CommunitySearchScreen({ ownerId, viewer, search, revision, onNavigate }: {
+export function CommunitySearchScreen({
+  ownerId,
+  viewer,
+  search,
+  revision,
+  initialQuery,
+  initialCategory,
+  onNavigate,
+}: {
   ownerId: string;
   viewer: ActorContext;
   search: CommunityClient["search"];
   revision: number;
+  initialQuery?: string;
+  initialCategory?: CommunitySearchCategory;
   onNavigate: (target: CommunityTarget) => void;
 }) {
   const s = useCommunityStyles();
   const { ui } = useSkin();
-  const [input, setInput] = useState("");
-  const [category, setCategory] = useState<CommunitySearchCategory>("ALL");
+  const [input, setInput] = useState(initialQuery ?? "");
+  const [category, setCategory] = useState<CommunitySearchCategory>(initialCategory ?? "ALL");
+
+  useEffect(() => {
+    if (initialQuery !== undefined) {
+      setInput(initialQuery);
+      setResults(undefined);
+    }
+    if (initialCategory !== undefined) {
+      setCategory(initialCategory);
+    }
+  }, [initialQuery, initialCategory]);
   const [results, setResults] = useState<Results>();
   const [recent, setRecent] = useState<string[]>();
   const [historyVersion, setHistoryVersion] = useState(0);

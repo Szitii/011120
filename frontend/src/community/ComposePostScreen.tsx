@@ -40,9 +40,17 @@ import {
 } from "./imagePrep";
 import { MAX_MENTIONS, MentionChips, MentionPicker, type Mention } from "./MentionPicker";
 import { insertMention, typedMentionOffset } from "./mention-text";
+import { getCachedViewerPosts } from "./postReactionStore";
+import { TopicPicker } from "./TopicPicker";
+import {
+  activeTopicQuery,
+  extractTopics,
+  insertTopic,
+  loadRecentTopics,
+  recordRecentTopics,
+  typedTopicOffset,
+} from "./topics";
 
-// Topic creation has no community endpoint yet.
-const COMMUNITY_TOPICS_AVAILABLE = false;
 const MAX_PHOTOS = 9;
 type Draft = {
   id: string;
@@ -275,6 +283,8 @@ export function ComposePostScreen({
   const [closing, setClosing] = useState(false);
   const [exitError, setExitError] = useState("");
   const [mentionPicker, setMentionPicker] = useState<{ trigger?: number }>();
+  const [topicPicker, setTopicPicker] = useState<{ trigger?: number }>();
+  const [recentTopics, setRecentTopics] = useState<string[]>([]);
   const [visibilityOpen, setVisibilityOpen] = useState(false);
   const [error, setError] = useState("");
   const [toastMessage, setToastMessage] = useState("");
@@ -344,6 +354,9 @@ export function ComposePostScreen({
       if (current) setDraftBox(loaded);
     }).catch(() => {
       if (current) setToastMessage("草稿箱暂时无法读取");
+    });
+    void loadRecentTopics(ownerId).then(loaded => {
+      if (current) setRecentTopics(loaded);
     });
     void client.profile(viewer).then(value => { if (current) setAuthor(value); }).catch(() => undefined);
     return () => { alive.current = false; current = false; };
@@ -667,6 +680,12 @@ export function ComposePostScreen({
     if (currentDraft.visibility !== "PUBLIC" && post.visibility !== currentDraft.visibility) {
       throw new Error("服务端返回的可见范围与你选择的不一致。请先核对动态，草稿已保留。");
     }
+    const usedTopics = extractTopics(currentDraft.text);
+    if (usedTopics.length > 0) {
+      void recordRecentTopics(ownerId, usedTopics).then(updated => {
+        if (alive.current) setRecentTopics(updated);
+      });
+    }
     const { next: nextBox, unreferencedPaths } = await deleteDraftFromBox(boxKey, currentDraft.id, []).catch(() => ({
       next: draftBox,
       unreferencedPaths: currentDraft.photos.map(photo => photo.localPath),
@@ -814,9 +833,11 @@ export function ComposePostScreen({
                     editable={!busy && !closing}
                     value={draft.text}
                     onChangeText={text => {
-                      const trigger = typedMentionOffset(draft.text, text);
+                      const mentionTrigger = typedMentionOffset(draft.text, text);
+                      const topicTrigger = typedTopicOffset(draft.text, text);
                       edit({ text });
-                      if (trigger !== undefined && author) setMentionPicker({ trigger });
+                      if (mentionTrigger !== undefined && author) setMentionPicker({ trigger: mentionTrigger });
+                      else if (topicTrigger !== undefined) setTopicPicker({ trigger: topicTrigger });
                     }}
                     placeholder="分享今天的小事和心情…"
                     placeholderTextColor={ui.placeholder}
@@ -886,15 +907,15 @@ export function ComposePostScreen({
                   <Ionicons name="camera-outline" size={22} color={ui.accentInk} />
                 </Pressable>
                 </>}
-                {COMMUNITY_TOPICS_AVAILABLE && <Pressable
+                <Pressable
                   accessibilityRole="button"
                   accessibilityLabel="添加话题"
                   disabled={busy || closing || !draft}
-                  onPress={() => { if (draft) edit({ text: `${draft.text}#` }); }}
+                  onPress={() => setTopicPicker({})}
                   style={s.toolBtn}
                 >
                   <Text style={s.toolGlyph}>#</Text>
-                </Pressable>}
+                </Pressable>
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel="提及"
@@ -920,6 +941,23 @@ export function ComposePostScreen({
           ...(inserted && { text: insertMention(draft.text, inserted.displayName, mentionPicker.trigger) }),
         })}
         onClose={() => setMentionPicker(undefined)} />}
+
+      {draft && (
+        <TopicPicker
+          visible={Boolean(topicPicker)}
+          initialQuery={activeTopicQuery(draft.text, topicPicker?.trigger)}
+          recentTopics={recentTopics}
+          feedTopics={getCachedViewerPosts(viewer).flatMap(post => extractTopics(post.body))}
+          onSelect={topic => {
+            edit({ text: insertTopic(draft.text, topic, topicPicker?.trigger) });
+            setTopicPicker(undefined);
+            void recordRecentTopics(ownerId, [topic]).then(updated => {
+              if (alive.current) setRecentTopics(updated);
+            });
+          }}
+          onClose={() => setTopicPicker(undefined)}
+        />
+      )}
 
       <BottomSheet visible={visibilityOpen} title="谁可以看这条动态？" onClose={() => setVisibilityOpen(false)}>
         <View style={s.sheetActions}>
