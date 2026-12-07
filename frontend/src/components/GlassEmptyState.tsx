@@ -20,6 +20,7 @@ export function GlassEmptyState({
   title,
   subtitle,
   actionLabel,
+  actionIcon,
   onAction,
   retrying = false,
   secondaryActionLabel,
@@ -31,6 +32,7 @@ export function GlassEmptyState({
   title: string;
   subtitle?: string;
   actionLabel?: string;
+  actionIcon?: React.ComponentProps<typeof Ionicons>["name"] | null;
   onAction?: () => void;
   retrying?: boolean;
   secondaryActionLabel?: string;
@@ -66,14 +68,16 @@ export function GlassEmptyState({
                 onAction();
               }}
               style={[styles.actionPill, { borderColor: silverRim }]}
-              contentStyle={[styles.actionPillInner, opticalCapsulePadding("leadingIcon", 16)]}
+              contentStyle={[styles.actionPillInner, opticalCapsulePadding(actionIcon === null ? "balanced" : "leadingIcon", 16)]}
             >
               <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
               {retrying ? (
                 <DewdropLoader size="sm" />
               ) : (
                 <>
-                  <Ionicons name="refresh-outline" size={14} color={ui.accentInk} />
+                  {actionIcon !== null && (
+                    <Ionicons name={actionIcon ?? "refresh-outline"} size={14} color={ui.accentInk} />
+                  )}
                   <Text style={[styles.actionText, { color: ui.ink }]}>{actionLabel}</Text>
                 </>
               )}

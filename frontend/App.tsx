@@ -1287,7 +1287,9 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
             <SkillHallScreen key={JSON.stringify([viewerKey, skillHallRoute.companionId, skillHallRoute.skillId])}
               client={skillHallClient} visible={route === skillHallRoute} companions={availableCompanions}
               initialCompanionId={skillHallRoute.companionId} initialSkillId={skillHallRoute.skillId}
-              communityRevision={communityRevision} onBack={goBack} onOpenAuthor={id => openCommunity({ type: "profile", id })} />
+              communityRevision={communityRevision} onBack={goBack}
+              onOpenCompanionSkills={targetCompanionId => setNav(current => pushRoute(current, { type: "chat-settings", companionId: targetCompanionId }))}
+              onOpenAuthor={id => openCommunity({ type: "profile", id })} />
           </CommunityTransition>
         </View>
       )}

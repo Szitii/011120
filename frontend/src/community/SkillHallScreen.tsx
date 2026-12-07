@@ -13,6 +13,7 @@ import { GlassEmptyState } from "../components/GlassEmptyState";
 import { PressableScale } from "../components/PressableScale";
 import { StableAvatar } from "../components/StableAvatar";
 import { SubPageHeader } from "../components/SubPageHeader";
+import { TopGlassToast } from "../components/TopGlassToast";
 import type { OwnerCompanionSummary } from "../contracts";
 import { CHROME, RADIUS, SPACING } from "../theme/layoutTokens";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
@@ -47,7 +48,7 @@ const MAX_ENABLED_SKILLS_PER_COMPANION = 5;
 const CONTROL_ICON_SIZE = 17;
 
 export function SkillHallScreen({
-  client, companions, initialCompanionId, initialSkillId, visible, communityRevision, onBack, onOpenAuthor,
+  client, companions, initialCompanionId, initialSkillId, visible, communityRevision, onBack, onOpenAuthor, onOpenCompanionSkills,
 }: {
   client: SkillHallClient;
   companions: OwnerCompanionSummary[];
@@ -57,6 +58,7 @@ export function SkillHallScreen({
   communityRevision: number;
   onBack?: () => void;
   onOpenAuthor: (actorId: string) => void;
+  onOpenCompanionSkills?: (companionId: string) => void;
 }) {
   const s = useCommunityStyles();
   const styles = useThemedStyles(createStyles);
@@ -86,6 +88,7 @@ export function SkillHallScreen({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [toastMessage, setToastMessage] = useState("");
   const readScope = useRef(new CommunityRequestScope());
   const mineScope = useRef(new CommunityRequestScope());
   const alive = useRef(false);
@@ -287,6 +290,7 @@ export function SkillHallScreen({
   );
   const enabledCount = currentSkills?.skills?.shared?.length ?? 0;
   const detailEnabled = panel?.type === "detail" && sharedIds.has(panel.skill.id);
+  const noOwnSkills = Boolean(companionId && ownSkills && ownSkills.length === 0 && !currentSkills?.error);
 
   const filteredShelfItems = useMemo(() => {
     const items = currentShelf?.items ?? [];
@@ -311,11 +315,41 @@ export function SkillHallScreen({
   }
 
   return <>
+    <TopGlassToast message={toastMessage || undefined} topOffset={58} onHide={() => setToastMessage("")} />
     <ScrollView style={s.page} contentContainerStyle={[s.content, styles.content]} keyboardShouldPersistTaps="handled">
       <SubPageHeader
         title="技能广场"
         onBack={onBack}
-        right={<Button label="投稿" primary onPress={openSubmission} />}
+        right={
+          <View style={styles.headerRight}>
+            <PressableScale
+              haptic="selection"
+              accessibilityRole="button"
+              accessibilityLabel={companion ? `当前配置家机 ${companion.displayName}，点击切换` : "选择家机"}
+              onPress={() => openPanel({ type: "companions" })}
+              style={styles.headerCompanionPill}
+              contentStyle={styles.headerCompanionInner}
+            >
+              <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
+              {companion ? (
+                <>
+                  <StableAvatar
+                    entityId={companion.companionId}
+                    name={companion.displayName}
+                    role="companion"
+                    uri={companion.avatar}
+                    size={18}
+                  />
+                  <Text numberOfLines={1} style={styles.headerCompanionName}>{companion.displayName}</Text>
+                </>
+              ) : (
+                <Text numberOfLines={1} style={styles.headerCompanionName}>选家机</Text>
+              )}
+              <Ionicons name="chevron-down" size={12} color={ui.secondaryIcon} />
+            </PressableScale>
+            <Button label="投稿" primary onPress={openSubmission} />
+          </View>
+        }
       />
       <LiquidSegmentedControl items={SKILL_VIEWS} selected={view} style={styles.tabs}
         onSelect={key => {
@@ -325,36 +359,6 @@ export function SkillHallScreen({
         }} />
       {notice !== "" && <Text style={s.body} accessibilityLiveRegion="polite">{notice}</Text>}
       {view === "shelf" ? <>
-        <PressableScale
-          haptic="selection"
-          accessibilityRole="button"
-          accessibilityLabel={companion ? `当前配置家机 ${companion.displayName}，点击切换` : "选择家机以启用技能"}
-          onPress={() => openPanel({ type: "companions" })}
-          style={styles.companionBanner}
-          contentStyle={styles.companionBannerInner}
-        >
-          <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
-          {companion ? (
-            <>
-              <Text style={styles.companionPrefix}>当前配置：</Text>
-              <StableAvatar
-                entityId={companion.companionId}
-                name={companion.displayName}
-                role="companion"
-                uri={companion.avatar}
-                size={22}
-              />
-              <Text numberOfLines={1} style={styles.companionName}>{companion.displayName}</Text>
-              <Ionicons name="chevron-down" size={14} color={ui.secondaryIcon} />
-            </>
-          ) : (
-            <>
-              <Ionicons name="sparkles-outline" size={15} color={ui.accentInk} />
-              <Text numberOfLines={1} style={styles.companionName}>选择家机以启用技能</Text>
-              <Ionicons name="chevron-down" size={14} color={ui.secondaryIcon} />
-            </>
-          )}
-        </PressableScale>
         <View style={styles.searchCapsule}>
           <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
           <Pressable accessibilityRole="button" accessibilityLabel="搜索" disabled={searchLimitReached}
@@ -446,10 +450,11 @@ export function SkillHallScreen({
               />
             ) : (
               <GlassEmptyState
-                icon="sparkles-outline"
+                icon="layers-outline"
                 title="广场还没有上架技能"
                 subtitle="把你的自写技能投稿到广场，大家都能一起用"
                 actionLabel="去投稿"
+                actionIcon="add-outline"
                 onAction={openSubmission}
               />
             )
@@ -482,10 +487,11 @@ export function SkillHallScreen({
           )}
           {!mineError && mine?.items.length === 0 && (
             <GlassEmptyState
-              icon="document-text-outline"
+              icon="layers-outline"
               title="还没有投稿"
               subtitle="投稿审核通过后，会展示在技能广场中"
               actionLabel="去投稿"
+              actionIcon="add-outline"
               onAction={openSubmission}
             />
           )}
@@ -498,9 +504,26 @@ export function SkillHallScreen({
 
     <BottomSheet glass visible={visible && !!panel} title={panelTitle} avoidKeyboard
       actions={panel?.type === "submit" || panel?.type === "report" ? <>
-        {panel.type === "submit" && <Button label={busy ? "正在投稿…" : "提交审核"} primary
-          disabled={busy || !selectedSkill || !validSkillSummary(summary) || !!submissionLimit || mineLoading || !!mineError}
-          onPress={submit} />}
+        {panel.type === "submit" && (noOwnSkills ? (
+          <Button
+            label="前往设置技能"
+            primary
+            disabled={busy}
+            onPress={() => {
+              const targetId = companionId;
+              openPanel();
+              if (targetId && onOpenCompanionSkills) {
+                onOpenCompanionSkills(targetId);
+              } else {
+                setToastMessage("请前往该家机聊天页右上角「设置 → 技能」创建");
+              }
+            }}
+          />
+        ) : (
+          <Button label={busy ? "正在投稿…" : "提交审核"} primary
+            disabled={busy || !selectedSkill || !validSkillSummary(summary) || !!submissionLimit || mineLoading || !!mineError}
+            onPress={submit} />
+        ))}
         {panel.type === "report" && <Button label={busy ? "正在提交…" : "提交举报"} primary
           disabled={busy} onPress={() => report(panel.skill)} />}
       </> : undefined} onClose={() => openPanel()}>
@@ -617,12 +640,14 @@ export function SkillHallScreen({
             : !ownSkills ? <Text style={s.meta}>正在读取自写技能…</Text>
             : ownSkills.length ? <View style={s.row}>{ownSkills.map(skill => <Button key={skill.id} label={skill.title}
               selected={skillId === skill.id} disabled={busy} onPress={() => { setSkillId(skill.id); setError(""); }} />)}</View>
-            : <Text style={s.meta}>请先在该家机的技能设置中创建自写技能。</Text>}
-          {selectedSkill && <Text selectable style={s.body}>{selectedSkill.body}</Text>}
-          <WellTextInput accessibilityLabel="投稿介绍" placeholder="一句话介绍" placeholderTextColor={ui.muted}
-            style={[s.input, layout.lineInput]} value={summary} editable={!busy} onChangeText={value => { setSummary(value); setError(""); }}
-            maxLength={SKILL_SUMMARY_LIMIT * 2} />
-          <Text style={s.meta}>{skillTextLength(summary.trim())}/{SKILL_SUMMARY_LIMIT} 字，使用一行文字</Text>
+            : <Text style={s.meta}>当前家机还没有自写技能。请先前往该家机聊天页的技能设置中创建，再回来投稿。</Text>}
+          {!noOwnSkills && <>
+            {selectedSkill && <Text selectable style={s.body}>{selectedSkill.body}</Text>}
+            <WellTextInput accessibilityLabel="投稿介绍" placeholder="一句话介绍" placeholderTextColor={ui.muted}
+              style={[s.input, layout.lineInput]} value={summary} editable={!busy} onChangeText={value => { setSummary(value); setError(""); }}
+              maxLength={SKILL_SUMMARY_LIMIT * 2} />
+            <Text style={s.meta}>{skillTextLength(summary.trim())}/{SKILL_SUMMARY_LIMIT} 字，使用一行文字</Text>
+          </>}
           {!!submissionLimit && <Text style={s.error}>{submissionLimit}</Text>}
           {!!mineError && <Button label="重试读取投稿额度" onPress={() => void loadMine()} />}
         </>}
@@ -646,21 +671,21 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   content: { paddingHorizontal: CHROME.screenInset, paddingTop: 4, gap: 10 },
   titleRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
   title: { color: ui.ink, fontSize: 19, fontWeight: "700", flexShrink: 1 },
-  tabs: { width: "100%" },
-  companionBanner: {
-    alignSelf: "flex-start",
+  headerRight: { flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 0 },
+  headerCompanionPill: {
+    maxWidth: 108,
     borderRadius: RADIUS.pill,
     overflow: "hidden",
   },
-  companionBannerInner: {
+  headerCompanionInner: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
+    gap: 5,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
   },
-  companionPrefix: { color: ui.muted, fontSize: 12.5, fontWeight: "500" },
-  companionName: { color: ui.ink, fontSize: 13, fontWeight: "600", flexShrink: 1 },
+  headerCompanionName: { color: ui.ink, fontSize: 12.5, fontWeight: "600", flexShrink: 1 },
+  tabs: { width: "100%" },
   searchCapsule: {
     flexDirection: "row",
     alignItems: "center",
