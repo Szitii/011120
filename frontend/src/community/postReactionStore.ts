@@ -13,6 +13,7 @@ const reactionStore = new Map<string, PostReactionSnapshot>();
 const listeners = new Set<Listener>();
 const prependedFeedStore = new Map<string, CommunityPost[]>();
 const prependListeners = new Set<PrependListener>();
+const postSnapshotStore = new Map<string, CommunityPost>();
 
 function makeViewerKey(viewer: Pick<ActorContext, "kind" | "id">): string {
   return `${viewer.kind}:${viewer.id}`;
@@ -67,12 +68,30 @@ export function prependFeedPost(
   post: CommunityPost,
 ): void {
   const viewerKey = makeViewerKey(viewer);
+  postSnapshotStore.set(makeEntryKey(viewer, post.id), post);
   const existing = prependedFeedStore.get(viewerKey) ?? [];
   const next = [post, ...existing.filter(item => item.id !== post.id)].slice(0, 10);
   prependedFeedStore.set(viewerKey, next);
   for (const listener of prependListeners) {
     listener(viewerKey, post);
   }
+}
+
+export function rememberPostSnapshots(
+  viewer: Pick<ActorContext, "kind" | "id">,
+  posts: readonly CommunityPost[],
+): void {
+  for (const post of posts) {
+    postSnapshotStore.set(makeEntryKey(viewer, post.id), post);
+  }
+}
+
+export function getPostSnapshot(
+  viewer: Pick<ActorContext, "kind" | "id">,
+  postId: string,
+): CommunityPost | undefined {
+  const cached = postSnapshotStore.get(makeEntryKey(viewer, postId));
+  return cached ? applyPostReactionOverlay(viewer, cached) : undefined;
 }
 
 export function getPrependedFeedPosts(

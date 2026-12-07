@@ -24,7 +24,9 @@ import { TopGlassToast } from "../components/TopGlassToast";
 import type { Chat } from "../../../contracts/chat.ts";
 import {
   applyPostReactionOverlay,
+  getPostSnapshot,
   getPrependedFeedPosts,
+  rememberPostSnapshots,
   setPostReaction,
   subscribePostReactions,
   subscribePrependedPosts,
@@ -178,7 +180,13 @@ export function CommunityScreen({
   const [postMenuOpen, setPostMenuOpen] = useState(false);
   const page = useMemo<Page>(() => initialTarget ?? { type: "feed" }, [initialTarget]);
   const [mode, setMode] = useState<FeedTab>("RECOMMENDED");
-  const [data, setData] = useState<Data>();
+  const initialDetailSnapshot = page.type === "detail" ? getPostSnapshot(viewer, page.id) : undefined;
+  const [data, setData] = useState<Data | undefined>(() => (
+    initialDetailSnapshot && page.type === "detail"
+      ? { type: "detail", value: { post: initialDetailSnapshot, comments: { items: [], nextCursor: null } } }
+      : undefined
+  ));
+  const [detailCommentsReady, setDetailCommentsReady] = useState(() => !initialDetailSnapshot);
   const [own, setOwn] = useState<CommunityProfile>();
   const [ownUnavailable, setOwnUnavailable] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -340,6 +348,7 @@ export function CommunityScreen({
       if (next.type === "profile") visibleProfile.current = next.profile;
       const withOverlay = (nextData: Data): Data => {
         if (nextData.type === "detail") {
+          rememberPostSnapshots(viewer, [nextData.value.post]);
           return { ...nextData, value: { ...nextData.value, post: applyPostReactionOverlay(viewer, nextData.value.post) } };
         }
         if (nextData.type === "feed") {
@@ -347,6 +356,7 @@ export function CommunityScreen({
           const merged = prepended.length > 0
             ? mergeRows(prepended, nextData.value.items)
             : nextData.value.items;
+          rememberPostSnapshots(viewer, merged);
           return {
             ...nextData,
             value: {
@@ -356,6 +366,7 @@ export function CommunityScreen({
           };
         }
         if (nextData.type === "profile" || nextData.type === "bookmarks") {
+          rememberPostSnapshots(viewer, nextData.value.items);
           return {
             ...nextData,
             value: {
@@ -366,6 +377,7 @@ export function CommunityScreen({
         }
         return nextData;
       };
+      if (next.type === "detail") setDetailCommentsReady(true);
       const overlaidNext = withOverlay(next);
       setData((previous) => {
         if (!cursor || !previous || previous.type !== overlaidNext.type) return overlaidNext;
@@ -414,10 +426,17 @@ export function CommunityScreen({
 
   useEffect(() => {
     feedPages.current = 0;
-    setData(undefined);
+    const snapshot = page.type === "detail" ? getPostSnapshot(viewer, page.id) : undefined;
+    if (snapshot && page.type === "detail") {
+      setDetailCommentsReady(false);
+      setData({ type: "detail", value: { post: snapshot, comments: { items: [], nextCursor: null } } });
+    } else {
+      setDetailCommentsReady(true);
+      setData(undefined);
+    }
     void load();
     return () => scope.invalidate();
-  }, [load, scope]);
+  }, [load, page, scope, viewer.kind, viewer.id]);
 
   useEffect(() => {
     const showEvent = Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
@@ -905,7 +924,7 @@ export function CommunityScreen({
             <View style={localStyles.feedStatus}>
               {refreshing && (
                 <View style={localStyles.refreshBanner}>
-                  <DewdropLoader size="sm" label="凝露刷新中…" />
+                  <DewdropLoader size="sm" accessibilityLabel="正在刷新" />
                 </View>
               )}
               {notices}
@@ -926,7 +945,15 @@ export function CommunityScreen({
         onEndReached={() => { if (!targetCommentId && nextCursor && !loading && !busy && !error && !failedRead) void load(nextCursor); }}
         onEndReachedThreshold={0.4}
         keyboardShouldPersistTaps="handled"
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} />}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => void refresh()}
+            tintColor="transparent"
+            colors={["transparent"]}
+            progressBackgroundColor="transparent"
+          />
+        }
         contentContainerStyle={[
           s.content,
           s.feedContent,
@@ -1081,7 +1108,7 @@ export function CommunityScreen({
               onLike={client.like ? () => toggleLike(data.value.post) : undefined}
               onLikers={client.likers ? () => navigate({ type: "likers", id: data.value.post.id }) : undefined}
               onBookmark={client.bookmark ? () => toggleBookmark(data.value.post) : undefined}
-              likeDisabled={busy || loading}
+              likeDisabled={busy}
             />
             <Text accessibilityRole="header" style={localStyles.detailCommentsHeading}>
               评论（{data.value.post.commentsCount}）
@@ -1106,7 +1133,11 @@ export function CommunityScreen({
                 editCommentMentions(mentions);
               }}
               onClose={() => setMentionPicker(undefined)} />}
-            {data.value.comments.items.length === 0 && (
+            {!detailCommentsReady && data.value.comments.items.length === 0 ? (
+              <View style={{ paddingVertical: 20, alignItems: "center" }}>
+                <DewdropLoader size="sm" accessibilityLabel="正在加载评论" />
+              </View>
+            ) : data.value.comments.items.length === 0 && (
               <GlassEmptyState icon="chatbubble-outline" title="还没有评论，来留第一条吧。" compact />
             )}
           </>
