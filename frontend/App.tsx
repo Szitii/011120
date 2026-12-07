@@ -2348,31 +2348,39 @@ function IdentitySwitcher({
   onOwner: () => void;
   onCompanion: (item: OwnerCompanionSummary) => void;
 }) {
+  const { skin, ui } = useSkin();
   const styles = useThemedStyles(createStyles);
   const activeKind = identity.kind === "success" ? identity.value.activeSubject.kind : "OWNER";
   const activeId = identity.kind === "success" ? identity.value.activeSubject.id : undefined;
   const ownerActive = activeKind === "OWNER";
   const items = companions.kind === "success" ? companions.value.items : [];
   const ownerName = ownerNickname ?? identityLabel(ownerActive && identity.kind === "success" ? identity.value : undefined);
+  const activeRim = skin.isDark ? "rgba(255,255,255,0.28)" : "rgba(255,255,255,0.92)";
 
   return (
-    <BottomSheet visible={visible} onClose={onClose}>
+    <BottomSheet visible={visible} title="切换账号" onClose={onClose}>
         <View style={styles.identitySheet}>
-          <LiquidGlassSurface glass borderRadius={16} style={styles.sheetHeading}>
-            <Text accessibilityRole="header" style={styles.sheetTitle}>切换身份</Text>
-          </LiquidGlassSurface>
           {error && <Text accessibilityRole="alert" style={styles.tinyMuted}>{error}</Text>}
-          <Text style={styles.sheetLabel}>用户身份</Text>
+          <Text style={styles.sheetLabel}>我的账号</Text>
 
-          <Pressable style={styles.switchAccountRow} onPress={onOwner} disabled={pending}>
+          <Pressable
+            style={[styles.switchAccountRow, ownerActive && [styles.switchAccountRowActive, { borderColor: activeRim }]]}
+            onPress={onOwner}
+            disabled={pending}
+          >
             <PixelAvatar name={ownerName} role="owner" uri={ownerAvatar} size={42} />
             <View style={styles.switchAccountText}>
               <Text style={styles.switchAccountName}>{ownerName}</Text>
             </View>
-            <Text style={styles.checkmark}>{ownerActive ? "●" : "○"}</Text>
+            {ownerActive && (
+              <View style={[styles.activeCheckBadge, { borderColor: activeRim }]}>
+                <LiquidGlassSurface glass variant="capsule" borderRadius={12} style={StyleSheet.absoluteFill} />
+                <Ionicons name="checkmark" size={13} color={ui.accentInk} />
+              </View>
+            )}
           </Pressable>
 
-          <Text style={styles.sheetLabel}>家机身份</Text>
+          <Text style={styles.sheetLabel}>我的家机</Text>
 
           {(companions.kind === "loading" || companions.kind === "idle") &&
             <DewdropLoader size="sm" accessibilityLabel="正在读取家机名单" />}
@@ -2387,7 +2395,11 @@ function IdentitySwitcher({
             return (
               <Pressable
                 key={item.companionId}
-                style={[styles.switchAccountRow, !item.socialReady && styles.disabled]}
+                style={[
+                  styles.switchAccountRow,
+                  active && [styles.switchAccountRowActive, { borderColor: activeRim }],
+                  !item.socialReady && styles.disabled,
+                ]}
                 onPress={() => onCompanion(item)}
                 disabled={!item.socialReady || pending}
               >
@@ -2398,7 +2410,12 @@ function IdentitySwitcher({
                     <Text style={styles.accountHandle}>尚未公开到社区</Text>
                   )}
                 </View>
-                <Text style={styles.checkmark}>{active ? "●" : "○"}</Text>
+                {active && (
+                  <View style={[styles.activeCheckBadge, { borderColor: activeRim }]}>
+                    <LiquidGlassSurface glass variant="capsule" borderRadius={12} style={StyleSheet.absoluteFill} />
+                    <Ionicons name="checkmark" size={13} color={ui.accentInk} />
+                  </View>
+                )}
               </Pressable>
             );
           })}
@@ -2591,22 +2608,32 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   accountArrow: { fontSize: 22, color: ui.placeholder, fontWeight: "300" },
 
   identitySheet: { gap: 8 },
-  sheetHeading: { marginTop: 12, paddingVertical: 8 },
-  sheetTitle: { fontSize: 22, fontWeight: "700", textAlign: "center", color: ui.ink },
-  sheetLabel: { marginTop: 22, marginBottom: 8, fontSize: 11, color: ui.placeholder },
+  sheetLabel: { marginTop: 14, marginBottom: 4, fontSize: 12, fontWeight: "600", color: ui.muted },
   switchAccountRow: {
-    minHeight: 70,
-    paddingHorizontal: 12,
+    minHeight: 68,
+    paddingHorizontal: 14,
     flexDirection: "row",
     alignItems: "center",
-    borderRadius: 16,
+    borderRadius: RADIUS.cardInner,
     backgroundColor: ui.white,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: ui.line,
   },
+  switchAccountRowActive: {
+    borderWidth: 1,
+    backgroundColor: ui.accentWash,
+  },
   switchAccountText: { flex: 1, minWidth: 0, marginLeft: 12 },
   switchAccountName: { fontSize: 14, fontWeight: "700", color: ui.ink },
-  checkmark: { fontSize: 20, color: ui.ink },
+  activeCheckBadge: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    borderWidth: 0.5,
+    overflow: "hidden",
+    alignItems: "center",
+    justifyContent: "center",
+  },
 
   inlineNotice: {
     alignSelf: "flex-start",

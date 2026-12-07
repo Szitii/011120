@@ -56,6 +56,7 @@ export function MediaLightbox({
 
   const dragY = useRef(new Animated.Value(0)).current;
   const fade = useRef(new Animated.Value(0)).current;
+  const scaleRef = useRef(1);
 
   useEffect(() => {
     setIndex(Math.max(0, Math.min(lastIndex, initialIndex)));
@@ -82,8 +83,10 @@ export function MediaLightbox({
   }, [fade, onClose]);
 
   const panResponder = useMemo(() => PanResponder.create({
+    onMoveShouldSetPanResponderCapture: (_, gesture) =>
+      scaleRef.current <= 1.02 && gesture.dy > 10 && Math.abs(gesture.dy) > Math.abs(gesture.dx) * 1.2,
     onMoveShouldSetPanResponder: (_, gesture) =>
-      gesture.dy > 8 && Math.abs(gesture.dy) > Math.abs(gesture.dx) * 1.2,
+      scaleRef.current <= 1.02 && gesture.dy > 10 && Math.abs(gesture.dy) > Math.abs(gesture.dx) * 1.2,
     onPanResponderMove: (_, gesture) => {
       if (gesture.dy > 0) dragY.setValue(dampDragDistance(gesture.dy));
     },

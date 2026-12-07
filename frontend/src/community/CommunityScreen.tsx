@@ -1247,14 +1247,30 @@ const CommunityPostCard = memo(function CommunityPostCard({
   inFeed: boolean;
   entranceIndex?: number;
 }) {
+  const onActor = useCallback(() => actions.current.openActor(post.author.id), [actions, post.author.id]);
+  const onMention = useCallback((id: string) => actions.current.openActor(id), [actions]);
+  const onLikers = useMemo(
+    () => (canLikers ? () => actions.current.navigate({ type: "likers", id: post.id }) : undefined),
+    [actions, canLikers, post.id],
+  );
+  const onDetail = useCallback(() => actions.current.navigate({ type: "detail", id: post.id }), [actions, post.id]);
+  const onLike = useMemo(
+    () => (canLike ? () => actions.current.toggleLike(post) : undefined),
+    [actions, canLike, post],
+  );
+  const onBookmark = useMemo(
+    () => (canBookmark ? () => actions.current.toggleBookmark(post) : undefined),
+    [actions, canBookmark, post],
+  );
+
   return <ContentCard item={post} inFeed={inFeed} entranceIndex={entranceIndex} resolveMedia={resolveMedia} cacheScope={cacheScope}
-    onActor={() => actions.current.openActor(post.author.id)}
-    onMention={id => actions.current.openActor(id)}
-    onLike={canLike ? () => actions.current.toggleLike(post) : undefined}
-    onLikers={canLikers ? () => actions.current.navigate({ type: "likers", id: post.id }) : undefined}
-    onBookmark={canBookmark ? () => actions.current.toggleBookmark(post) : undefined}
+    onActor={onActor}
+    onMention={onMention}
+    onLike={onLike}
+    onLikers={onLikers}
+    onBookmark={onBookmark}
     likeDisabled={disabled}
-    onDetail={() => actions.current.navigate({ type: "detail", id: post.id })}
+    onDetail={onDetail}
   />;
 });
 

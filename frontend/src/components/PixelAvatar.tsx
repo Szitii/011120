@@ -1,6 +1,6 @@
 import { useThemedStyles } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
-import { createContext, useContext, useLayoutEffect, useState } from "react";
+import { createContext, memo, useContext, useLayoutEffect, useMemo, useState } from "react";
 import { Image, StyleSheet, View, type ImageSourcePropType } from "react-native";
 import { Image as ExpoImage } from "expo-image";
 import { avatarObjectPath } from "./avatar-upload";
@@ -59,7 +59,7 @@ function loadCachedAvatar(cacheKey: string, path: string, read: ReadAvatar): Pro
   return promise;
 }
 
-export function PixelAvatar({
+export const PixelAvatar = memo(function PixelAvatar({
   name,
   role,
   uri,
@@ -76,7 +76,7 @@ export function PixelAvatar({
   const storage = useContext(AvatarReadContext);
 
   const radius = Math.round(size * 0.34);
-  const frame = { width: size, height: size, borderRadius: radius };
+  const frame = useMemo(() => ({ width: size, height: size, borderRadius: radius }), [radius, size]);
   const preset = uri?.startsWith("preset:") ? avatarPresets.find(option => option.value === uri) : undefined;
   const path = avatarObjectPath(uri);
   const cacheKey = path && storage ? `${storage.scope}:${path}` : undefined;
@@ -103,9 +103,9 @@ export function PixelAvatar({
         ) : null}
     </View>
   );
-}
+});
 
-function AuthenticatedAvatar({
+const AuthenticatedAvatar = memo(function AuthenticatedAvatar({
   cacheKey,
   path,
   read,
@@ -136,9 +136,9 @@ function AuthenticatedAvatar({
 
   if (!uri) return null;
   return <AvatarImage uri={uri} immediate fallbackSource={fallbackSource} />;
-}
+});
 
-function AvatarImage({
+const AvatarImage = memo(function AvatarImage({
   uri,
   immediate = false,
   fallbackSource,
@@ -151,6 +151,7 @@ function AvatarImage({
   const isMemoryUri = immediate || uri.startsWith("data:") || uri.startsWith("blob:");
   const [ready, setReady] = useState(isMemoryUri);
   const [failed, setFailed] = useState(false);
+  const source = useMemo(() => ({ uri }), [uri]);
 
   if (failed) {
     return fallbackSource ? (
@@ -160,16 +161,16 @@ function AvatarImage({
 
   return (
     <ExpoImage
-      source={{ uri }}
+      source={source}
       style={[styles.remoteImage, { opacity: ready ? 1 : 0 }]}
       cachePolicy="memory-disk"
       contentFit="cover"
-      transition={isMemoryUri ? 0 : 120}
+      transition={0}
       onLoad={() => setReady(true)}
       onError={() => setFailed(true)}
     />
   );
-}
+});
 
 const createStyles = (ui: UiPalette) => StyleSheet.create({
   frame: {

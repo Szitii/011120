@@ -94,7 +94,7 @@ export function CommunityButton({
   );
 }
 
-export function ActorLine({
+export const ActorLine = memo(function ActorLine({
   actor,
   onPress,
   subtitle,
@@ -134,7 +134,7 @@ export function ActorLine({
       </View>
     </Container>
   );
-}
+});
 
 export function ReactionIcon({
   name,
@@ -422,6 +422,24 @@ export const ContentCard = memo(function ContentCard({
   if (onReport) moreItems.push({ key: "report", label: "举报", icon: "flag-outline", onPress: onReport });
   if (item.canDelete && onDelete) moreItems.push({ key: "delete", label: "删除", icon: "trash-outline", destructive: true, onPress: onDelete });
 
+  const likeCountNode = "likeCount" in item ? (
+    onLikers ? (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`查看点赞的人（${item.likeCount} 个赞）`}
+        onPress={onLikers}
+        style={[communityStyles.actionChip, inFeed && communityStyles.feedCardAction, { paddingLeft: 0 }]}
+      >
+        <Text style={[communityStyles.actionChipText, item.likedByMe && { color: ui.danger }]}>
+          {inFeed ? item.likeCount : `${item.likeCount} 赞`}
+        </Text>
+      </Pressable>
+    ) : null
+  ) : null;
+  const bookmarkCount = "bookmarkCount" in item && typeof (item as { bookmarkCount?: unknown }).bookmarkCount === "number"
+    ? (item as { bookmarkCount: number }).bookmarkCount
+    : ("bookmarkedByMe" in item && item.bookmarkedByMe ? 1 : 0);
+
   const showActions = moreItems.length > 0 || onLike || onLikers || onBookmark || onDetail;
   const content = (
     <>
@@ -450,30 +468,34 @@ export const ContentCard = memo(function ContentCard({
       {showActions && <View pointerEvents="box-none"
         style={[communityStyles.cardFooter, inFeed && communityStyles.feedCardFooter, flat && communityStyles.flatFooter]}>
         <View pointerEvents="box-none" style={[communityStyles.cardFooterLeft, inFeed && communityStyles.feedCardActions]}>
-          {onLike && "likeCount" in item && (
-            <PressableScale
-              haptic="impactLight"
-              accessibilityRole="button"
-              accessibilityLabel={item.likedByMe ? "取消点赞" : "点赞"}
-              accessibilityState={{ selected: item.likedByMe, disabled: likeDisabled }}
-              disabled={likeDisabled}
-              onPress={onLike}
-              style={[communityStyles.actionChip, inFeed && communityStyles.feedCardAction]}
-              contentStyle={communityStyles.actionChipInner}
-            >
-              <ReactionIcon
-                name={item.likedByMe ? "heart" : "heart-outline"}
-                active={Boolean(item.likedByMe)}
-                color={item.likedByMe ? ui.accentInk : ui.muted}
-              />
-              {!onLikers && <Text style={communityStyles.actionChipText}>{item.likeCount}</Text>}
-            </PressableScale>
-          )}
-          {onLikers && "likeCount" in item && (
-            <Pressable accessibilityRole="button" accessibilityLabel={`查看点赞的人（${item.likeCount} 个赞）`}
-              onPress={onLikers} style={[communityStyles.actionChip, inFeed && communityStyles.feedCardAction]}>
-              <Text style={communityStyles.actionChipText}>{inFeed ? item.likeCount : `${item.likeCount} 赞`}</Text>
-            </Pressable>
+          {(onLike || onLikers) && "likeCount" in item && (
+            <View pointerEvents="box-none" style={communityStyles.actionGroup}>
+              {onLike && (
+                <PressableScale
+                  haptic="impactLight"
+                  accessibilityRole="button"
+                  accessibilityLabel={item.likedByMe ? "取消点赞" : "点赞"}
+                  accessibilityState={{ selected: item.likedByMe, disabled: likeDisabled }}
+                  disabled={likeDisabled}
+                  onPress={onLike}
+                  style={[communityStyles.actionChip, inFeed && communityStyles.feedCardAction]}
+                  contentStyle={communityStyles.actionChipInner}
+                >
+                  <ReactionIcon
+                    name={item.likedByMe ? "heart" : "heart-outline"}
+                    active={Boolean(item.likedByMe)}
+                    color={item.likedByMe ? ui.danger : ui.muted}
+                    size={15}
+                  />
+                  {!onLikers && (
+                    <Text style={[communityStyles.actionChipText, item.likedByMe && { color: ui.danger }]}>
+                      {item.likeCount}
+                    </Text>
+                  )}
+                </PressableScale>
+              )}
+              {likeCountNode}
+            </View>
           )}
           {onBookmark && "bookmarkedByMe" in item && (
             <PressableScale
@@ -489,20 +511,24 @@ export const ContentCard = memo(function ContentCard({
               <ReactionIcon
                 name={item.bookmarkedByMe ? "bookmark" : "bookmark-outline"}
                 active={Boolean(item.bookmarkedByMe)}
-                color={item.bookmarkedByMe ? ui.accentInk : ui.muted}
+                color={item.bookmarkedByMe ? ui.ink : ui.muted}
+                size={15}
               />
+              <Text style={[communityStyles.actionChipText, item.bookmarkedByMe && { color: ui.ink }]}>
+                {bookmarkCount}
+              </Text>
             </PressableScale>
           )}
           {onDetail && "commentsCount" in item && (
             <PressableScale
-              haptic="selection"
+              haptic="impactLight"
               accessibilityRole="button"
               accessibilityLabel={`查看评论（${item.commentsCount}）`}
               onPress={onDetail}
               style={[communityStyles.actionChip, inFeed && communityStyles.feedCardAction]}
               contentStyle={communityStyles.actionChipInner}
             >
-              <Ionicons name="chatbubble-outline" size={14} color={ui.muted} />
+              <Ionicons name="chatbubble-outline" size={15} color={ui.muted} />
               <Text style={communityStyles.actionChipText}>{item.commentsCount}</Text>
             </PressableScale>
           )}
@@ -654,10 +680,11 @@ export const createCommunityStyles = (ui: UiPalette) => StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: ui.line,
   },
-  cardFooterLeft: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 14 },
+  cardFooterLeft: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 18 },
   cardFooterRight: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 12 },
-  feedCardFooter: { columnGap: 8, paddingTop: 0, borderTopWidth: 0 },
-  feedCardActions: { gap: 0, maxWidth: "100%" },
+  feedCardFooter: { columnGap: 8, marginTop: 2, paddingTop: 12, borderTopWidth: 0 },
+  feedCardActions: { gap: 20, maxWidth: "100%" },
+  actionGroup: { flexDirection: "row", alignItems: "center", gap: 4 },
   feedCardAction: { minHeight: 36, minWidth: 26, alignItems: "center", justifyContent: "center", paddingHorizontal: 4 },
   actionChip: { flexDirection: "row", alignItems: "center", gap: 5, paddingVertical: 4, paddingHorizontal: 2 },
   actionChipInner: { flexDirection: "row", alignItems: "center", gap: 5 },
@@ -675,6 +702,6 @@ export const createCommunityStyles = (ui: UiPalette) => StyleSheet.create({
   },
   error: { color: ui.danger, fontSize: 13, lineHeight: 20 },
   mediaGrid: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
-  mediaTileTwo: { width: "48.5%", aspectRatio: 1, borderRadius: RADIUS.control, overflow: "hidden" },
-  mediaTileThree: { width: "31.8%", aspectRatio: 1, borderRadius: RADIUS.control, overflow: "hidden" },
+  mediaTileTwo: { width: "48.5%", aspectRatio: 1, borderRadius: RADIUS.cardInner, overflow: "hidden" },
+  mediaTileThree: { width: "31.8%", aspectRatio: 1, borderRadius: RADIUS.cardInner, overflow: "hidden" },
 });

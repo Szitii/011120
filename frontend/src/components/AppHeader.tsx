@@ -88,15 +88,15 @@ export function AppHeader({
             ]}
             contentStyle={[styles.identityTrigger, identityPad]}
             accessibilityRole="button"
-            accessibilityLabel="切换当前身份"
-            accessibilityHint={isSampleCompanion ? "当前为家机身份" : "当前为用户身份"}
+            accessibilityLabel="切换账号"
+            accessibilityHint={isSampleCompanion ? "当前为家机账号" : "当前为我的账号"}
           >
             <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.chip} style={StyleSheet.absoluteFill} />
             <Animated.View style={{ transform: [{ scale: avatarScale }], borderRadius: avatarBoxRadius, overflow: "hidden" }}>
               <PixelAvatar name={identityTitle} role={isSampleCompanion ? "companion" : "owner"} uri={avatar} size={28} />
             </Animated.View>
             <Text style={[typography.caption, styles.brand, { color: ink }]} numberOfLines={1}>
-              {isSampleCompanion ? "AI 家机" : "用户身份"} · {identityTitle}
+              {identityTitle}
             </Text>
             <Text style={[styles.chevron, { color: ui.secondaryIcon }]}>⌄</Text>
           </PressableScale>
