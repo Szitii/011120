@@ -16,6 +16,7 @@ export const CommunityShareCard = memo(function CommunityShareCard({ share, note
   resolveImage?: ResolveSharedImage;
 }) {
   const { ui } = useSkin();
+  const comment = share.kind === "comment";
   const { postId, imagePath } = share;
   const [image, setImage] = useState<{ postId: string; path: string; source: CardImage }>();
   useEffect(() => {
@@ -29,24 +30,33 @@ export const CommunityShareCard = memo(function CommunityShareCard({ share, note
   const thumbnail = image?.postId === postId && image.path === imagePath ? image.source : undefined;
   return (
     <View style={[styles.card, { borderColor: ui.highlight }]}>
-      <LiquidGlassSurface glass blur={false} borderRadius={RADIUS.cardInner} style={StyleSheet.absoluteFill} />
+      <LiquidGlassSurface glass blur={false} borderRadius={RADIUS.cardInner} variant="popover" style={StyleSheet.absoluteFill} />
       <View style={styles.heading}>
         <Text numberOfLines={1} style={[styles.title, { color: ui.ink }]}>
-          {share.author}的{share.kind === "comment" ? "评论" : "动态"}
+          {share.author}的{comment ? "评论" : "动态"}
         </Text>
         <Ionicons name="chevron-forward" size={16} color={ui.secondaryIcon} />
       </View>
       {thumbnail && <Image source={thumbnail} style={styles.image} contentFit="cover" transition={0} cachePolicy="none" />}
-      <Text numberOfLines={3} style={{ color: ui.ink }}>{share.excerpt || "图片动态"}</Text>
-      {note !== "" && <Text style={{ color: ui.muted }}>{note}</Text>}
+      {share.excerpt ? <Text numberOfLines={3} style={[styles.excerpt, { color: ui.ink }]}>{share.excerpt}</Text> : null}
+      {note !== "" && <Text numberOfLines={2} style={[styles.note, { color: ui.muted }]}>{note}</Text>}
+      <View style={[styles.source, { borderColor: ui.line }]}>
+        <Ionicons name={comment ? "chatbubble-outline" : "document-text-outline"} size={12} color={ui.secondaryIcon} />
+        <Text style={[styles.sourceLabel, { color: ui.muted }]}>{comment ? "社区评论" : "社区动态"}</Text>
+      </View>
     </View>
   );
 });
 
 const styles = StyleSheet.create({
-  card: { minWidth: 156, borderWidth: 0.5, borderRadius: RADIUS.cardInner,
-    padding: SPACING.concentricPadding, gap: SPACING.concentricPadding, overflow: "hidden" },
+  card: { minWidth: 156, width: 218, maxWidth: "100%", borderWidth: 0.5, borderRadius: RADIUS.cardInner,
+    padding: SPACING.concentricPadding, gap: 5, overflow: "hidden" },
   heading: { flexDirection: "row", alignItems: "center", gap: SPACING.concentricPadding },
   title: { fontWeight: "600", flex: 1 },
-  image: { width: "100%", aspectRatio: 2, borderRadius: RADIUS.micro },
+  image: { width: "100%", aspectRatio: 16 / 9, borderRadius: RADIUS.micro },
+  excerpt: { fontSize: 13, lineHeight: 18 },
+  note: { fontSize: 12, lineHeight: 17 },
+  source: { flexDirection: "row", alignItems: "center", gap: 5,
+    borderTopWidth: StyleSheet.hairlineWidth, paddingTop: 5 },
+  sourceLabel: { fontSize: 11 },
 });

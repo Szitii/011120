@@ -21,6 +21,7 @@ export function ProgressiveBlurEdge({
   height = 28,
   opaqueTop = 0,
   opaqueBottom = 0,
+  topOpacity = 0.72,
   baseColor,
   visible = true,
   style,
@@ -29,6 +30,7 @@ export function ProgressiveBlurEdge({
   height?: number;
   opaqueTop?: number;
   opaqueBottom?: number;
+  topOpacity?: number;
   baseColor?: string;
   visible?: boolean;
   style?: StyleProp<ViewStyle>;
@@ -54,7 +56,7 @@ export function ProgressiveBlurEdge({
 
   const colors = edge === "top"
     ? ([
-        toAlpha(baseHex, 0.72),
+        toAlpha(baseHex, topOpacity),
         toAlpha(baseHex, 0.34),
         toAlpha(baseHex, 0.08),
         toAlpha(baseHex, 0),
