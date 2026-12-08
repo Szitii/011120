@@ -17,6 +17,7 @@ import { BottomSheet } from "../components/BottomSheet";
 import { DewdropLoader } from "../components/DewdropLoader";
 import { GlassConfirmSheet } from "../components/GlassConfirmSheet";
 import { GlassEmptyState } from "../components/GlassEmptyState";
+import { MediaLightbox } from "../components/MediaLightbox";
 import { StableAvatar } from "../components/StableAvatar";
 import { CHROME, RADIUS } from "../theme/layoutTokens";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
@@ -189,6 +190,47 @@ function friendlyComposeError(problem: unknown, viewerKind: ActorContext["kind"]
   return communityWriteMessage(problem, viewerKind, "发帖");
 }
 
+function DraftLightboxImage({ path, sessionUri }: { path: string; sessionUri?: string }) {
+  const [uri, setUri] = useState<string | null>(sessionUri ?? null);
+  useEffect(() => {
+    let active = true;
+    let objectUrl: string | undefined;
+    if (sessionUri) {
+      setUri(sessionUri);
+      return;
+    }
+    void findMedia(path).then(found => {
+      if (!active) {
+        if (Platform.OS === "web" && found) URL.revokeObjectURL(found);
+        return;
+      }
+      if (Platform.OS === "web" && found) objectUrl = found;
+      setUri(found ?? null);
+    }).catch(() => {
+      if (active) setUri(null);
+    });
+    return () => {
+      active = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [path, sessionUri]);
+
+  if (!uri) {
+    return (
+      <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
+        <DewdropLoader size="sm" accessibilityLabel="正在读取照片" />
+      </View>
+    );
+  }
+  return (
+    <Image
+      source={{ uri }}
+      style={{ width: "100%", height: "100%" }}
+      resizeMode="contain"
+    />
+  );
+}
+
 function DraftPhotoPreview({
   path,
   sessionUri,
@@ -271,6 +313,7 @@ export function ComposePostScreen({
   const [dirty, setDirty] = useState(false);
   const [draftSheetOpen, setDraftSheetOpen] = useState(false);
   const [pendingSwitchDraft, setPendingSwitchDraft] = useState<SavedPostDraft>();
+  const [previewIndex, setPreviewIndex] = useState<number>();
   const photos = draft?.photos ?? [];
   const hasContent = hasDraftContent(draft, defaultVisibility);
   const picking = useRef(false);
@@ -850,11 +893,17 @@ export function ComposePostScreen({
                 {photos.length > 0 && <>
                   <View style={s.photoGrid}>
                     {photos.map((photo, index) => <View key={photo.localPath} style={{ position: "relative" }}>
-                      <DraftPhotoPreview
-                        path={photo.localPath}
-                        sessionUri={photo.sessionUri}
-                        uploading={isUploadingMedia || uploadingPaths.includes(photo.localPath)}
-                      />
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`预览第 ${index + 1} 张照片`}
+                        onPress={() => setPreviewIndex(index)}
+                      >
+                        <DraftPhotoPreview
+                          path={photo.localPath}
+                          sessionUri={photo.sessionUri}
+                          uploading={isUploadingMedia || uploadingPaths.includes(photo.localPath)}
+                        />
+                      </Pressable>
                       <Pressable accessibilityRole="button" accessibilityLabel={`移除第 ${index + 1} 张照片`}
                         disabled={busy || closing} style={{ position: "absolute", top: 2, right: 2, backgroundColor: ui.white, borderRadius: 14 }}
                         onPress={() => void removePhoto(photo.localPath)}><Ionicons name="close-circle-outline" size={22} color={ui.ink} /></Pressable>
@@ -981,6 +1030,16 @@ export function ComposePostScreen({
           <Text style={s.sheetHint}>仅当前账号可见时，切换为其他账号后看不到这条动态。</Text>
         </View>
       </BottomSheet>
+
+      <MediaLightbox
+        visible={previewIndex !== undefined && photos.length > 0}
+        initialIndex={previewIndex ?? 0}
+        onClose={() => setPreviewIndex(undefined)}
+        items={photos.map(photo => ({
+          key: photo.localPath,
+          render: () => <DraftLightboxImage path={photo.localPath} sessionUri={photo.sessionUri} />,
+        }))}
+      />
 
       <GlassConfirmSheet
         visible={closing}

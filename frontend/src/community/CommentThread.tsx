@@ -1,15 +1,18 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
+import Ionicons from "@expo/vector-icons/Ionicons";
 import type { CommunityComment, CommunityPage } from "../../../contracts/community";
 import { safeClientMessage, ApiProblemError } from "../adapters/real-api";
+import { useSkin } from "../theme/SkinProvider";
 import { CommunityButton, useCommunityStyles } from "./components";
 import { CommunityRequestScope } from "./request-scope";
 
 const MAX_AUTO_PAGES = 10;
 
-export function CommentThread({ root, targetId, highlighted, revision, read, renderComment, onPosition }: {
+export function CommentThread({ root, targetId, notificationTargetId, highlighted, revision, read, renderComment, onPosition }: {
   root: CommunityComment;
   targetId?: string;
+  notificationTargetId?: string;
   highlighted: boolean;
   revision: number;
   read?: (rootId: string, cursor?: string) => Promise<CommunityPage<CommunityComment>>;
@@ -17,6 +20,7 @@ export function CommentThread({ root, targetId, highlighted, revision, read, ren
   onPosition: (id: string, offset: number) => void;
 }) {
   const styles = useCommunityStyles();
+  const { ui } = useSkin();
   const [expanded, setExpanded] = useState(Boolean(targetId));
   const [locating, setLocating] = useState(Boolean(targetId));
   const [page, setPage] = useState<CommunityPage<CommunityComment>>();
@@ -91,21 +95,39 @@ export function CommentThread({ root, targetId, highlighted, revision, read, ren
     <View style={{ gap: 8 }} onLayout={event => { rootY.current = event.nativeEvent.layout.y; reportPosition(); }}>
       {renderComment(root, highlighted)}
       {read && (root.replyCount > 0 || expanded) && (
-        <CommunityButton label={expanded ? `收起回复（${root.replyCount ?? 0}）` : `展开 ${root.replyCount} 条回复`}
-          selected={expanded} onPress={() => {
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => {
             if (expanded) {
               setLocating(false);
               replyY.current = undefined;
             }
             setExpanded(value => !value);
-          }} />
+          }}
+          style={({ pressed }) => [
+            {
+              marginLeft: 40,
+              alignSelf: "flex-start",
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 4,
+              paddingVertical: 4,
+            },
+            pressed && { opacity: 0.7 },
+          ]}
+        >
+          <Text style={{ fontSize: 12.5, fontWeight: "500", color: ui.topicInk }}>
+            {expanded ? `收起回复（${root.replyCount ?? 0}）` : `展开 ${root.replyCount} 条回复`}
+          </Text>
+          <Ionicons name={expanded ? "chevron-up" : "chevron-down"} size={13} color={ui.topicInk} />
+        </Pressable>
       )}
       {expanded && page?.items.map(reply => (
-        <View key={reply.id} style={{ marginLeft: 12 }} onLayout={reply.id === targetId ? event => {
+        <View key={reply.id} style={{ marginLeft: 40 }} onLayout={reply.id === targetId ? event => {
           replyY.current = event.nativeEvent.layout.y;
           reportPosition();
         } : undefined}>
-          {renderComment(reply, reply.id === targetId)}
+          {renderComment(reply, Boolean(notificationTargetId && reply.id === notificationTargetId))}
         </View>
       ))}
       {expanded && loading && <Text style={styles.meta} accessibilityLiveRegion="polite">正在加载回复…</Text>}

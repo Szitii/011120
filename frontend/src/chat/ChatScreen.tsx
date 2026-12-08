@@ -1,3 +1,5 @@
+import { CommunityShareCard, type ResolveSharedImage } from "./CommunityShareCard";
+import { formatCommunityShare, parseCommunityShare, type CommunityShare } from "../community/share-message";
 import * as ImagePicker from "expo-image-picker";
 import { Image as ExpoImage } from "expo-image";
 import { preparePostImage, randomUuidLower, readMediaBytes } from "../community/imagePrep";
@@ -133,6 +135,8 @@ export function ChatScreen({
   onSaveQuote,
   onOpenSettings,
   onOpenProfile,
+  onOpenCommunityShare,
+  resolveSharedImage,
   onRead,
   groupSendEnabled,
   featureLoadNotice,
@@ -159,6 +163,8 @@ export function ChatScreen({
   onRead?: () => void;
   onOpenSettings: (chatId: string, companionId?: string, focusConnection?: boolean) => void;
   onOpenProfile: (companionId: string | null, chatId?: string) => void;
+  onOpenCommunityShare?: (share: CommunityShare) => void;
+  resolveSharedImage?: ResolveSharedImage;
 }) {
   const { skin, ui } = useSkin();
   const glassTint = skin.isDark ? "dark" : "light";
@@ -1377,8 +1383,11 @@ export function ChatScreen({
             const audioLength = item.audio ? Math.max(1, Math.ceil(item.audio.durationMs / 1000)) : 0;
             const voiceLabel = voiceStatus === "loading" ? "取消加载"
               : voiceStatus === "playing" ? "停止播放" : voiceStatus === "expired" ? "语音已过期" : "播放语音";
-            const quotePayload: QuoteInput | undefined = chat && item.body && item.status === "SENT"
-              ? { chatId: chat.id, messageId: item.id, speaker: senderName, text: item.body, sentAt: item.sentAt }
+            const forwarded = item.status === "SENT" && !item.audio && !item.images?.length
+              ? parseCommunityShare(item.body) : undefined;
+            const readableBody = forwarded ? formatCommunityShare(forwarded.share, forwarded.note) : item.body;
+            const quotePayload: QuoteInput | undefined = chat && readableBody && item.status === "SENT"
+              ? { chatId: chat.id, messageId: item.id, speaker: senderName, text: readableBody, sentAt: item.sentAt }
               : undefined;
             const canQuoteToInput = Boolean(item.body && item.status === "SENT" && !groupReadOnly && !voiceBusy);
             const triggerBubbleMenu = (fn: () => void) => () => {
@@ -1434,7 +1443,7 @@ export function ChatScreen({
                 floatIn={isRecentMessage}
                 pulseKey={longPressPulse?.id === item.id ? longPressPulse.seq : 0}
                 heartKey={heartPulse?.id === item.id ? heartPulse.seq : 0}
-                onSwipeQuote={canQuoteToInput && !selectingReport && item.body ? () => quoteMessageToInput(item.body!) : undefined}
+                onSwipeQuote={canQuoteToInput && !selectingReport && readableBody ? () => quoteMessageToInput(readableBody) : undefined}
               >
               <View pointerEvents={selectingReport ? "none" : "auto"} accessibilityElementsHidden={selectingReport}
                 importantForAccessibility={selectingReport ? "no-hide-descendants" : "auto"}
@@ -1592,7 +1601,9 @@ export function ChatScreen({
                           </View>
                         ) : (
                           item.images?.length && item.body === "[图片]" ? null : <Pressable
-                            onPress={handleBubbleTap}
+                            onPress={forwarded && onOpenCommunityShare
+                              ? () => onOpenCommunityShare(forwarded.share) : handleBubbleTap}
+                            accessibilityRole={forwarded && onOpenCommunityShare ? "button" : undefined}
                             onLongPress={openMessageMenu}
                             accessibilityActions={textA11yActions}
                             onAccessibilityAction={event => {
@@ -1611,9 +1622,13 @@ export function ChatScreen({
                               }
                             }}
                           >
-                            <Text style={[styles.msgText, isMine && !isPureEmoji && { color: theme.mineText }, isPureEmoji && styles.emojiOnlyText]}>
-                              {item.body ?? "（消息暂不可显示）"}
-                            </Text>
+                            {forwarded ? (
+                              <CommunityShareCard share={forwarded.share} note={forwarded.note} resolveImage={resolveSharedImage} />
+                            ) : (
+                              <Text style={[styles.msgText, isMine && !isPureEmoji && { color: theme.mineText }, isPureEmoji && styles.emojiOnlyText]}>
+                                {item.body ?? "（消息暂不可显示）"}
+                              </Text>
+                            )}
                           </Pressable>
                         )}
                       </>

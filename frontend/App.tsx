@@ -322,6 +322,16 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
   const communityPrivacy = useCommunityPrivacy(identityValue?.viewer.ownerId, viewer);
   const agentViewer = isAgentViewer(viewer) ? viewer : undefined;
   const canUseChat = viewer?.kind === "OWNER" && !identitySwitchPending && !!client.api.chat;
+  const viewerKind = viewer?.kind;
+  const viewerId = viewer?.id;
+  const resolveSharedImage = useCallback(async (postId: string, path: string) => {
+    const community = client.api.community;
+    if (!community?.postMediaSource || !viewerKind || !viewerId) return;
+    const detail = await community.detail({ kind: viewerKind, id: viewerId }, postId);
+    if (detail.post.visibility === "PUBLIC" && detail.post.media?.some(media => media.kind === "IMAGE" && media.path === path)) {
+      return community.postMediaSource(path);
+    }
+  }, [client.api.community, viewerKind, viewerId]);
   const availableCompanions = ownerCompanions.kind === "success" ? ownerCompanions.value.items : [];
   const avatarCompanion = route.type === "avatar-settings" && route.companionId
     ? availableCompanions.find(item => item.companionId === route.companionId) : undefined;
@@ -1062,7 +1072,8 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
       <ConnectionBanner active={appActive} />
       <TopGlassToast message={publishToast || undefined} topOffset={60} onHide={() => setPublishToast("")} />
 
-      {!isMoment && route.type !== "chat" && route.type !== "chat-settings" && route.type !== "compose-post" && route.type !== "community-search" && route.type !== "bring-companion" && route.type !== "bring-connection" && route.type !== "diary" && route.type !== "album" && route.type !== "important-days" && route.type !== "skill-hall" && (
+      {!isMoment && !(route.type === "community-target" && (route.target.type === "detail" || route.target.type === "likers"))
+        && route.type !== "chat" && route.type !== "chat-settings" && route.type !== "compose-post" && route.type !== "community-search" && route.type !== "bring-companion" && route.type !== "bring-connection" && route.type !== "diary" && route.type !== "album" && route.type !== "important-days" && route.type !== "skill-hall" && (
         <AppHeader
           routeIsRoot={route.type === "root"}
           rootTab={nav.rootTab}
@@ -1142,6 +1153,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
               onInitialFeedReady={onHomeVisualReady}
               ownedCompanions={ownerId ? availableCompanions : undefined}
               listChats={client.api.chat?.listChats}
+              shareChatClient={canUseChat ? client.api.chat : undefined} groupSendEnabled={groupSendEnabled}
               onPublish={() => openFromTab("world", { type: "compose-post" })}
               onOwnProfileChange={syncCommunityAuthor}
               onSearch={authenticatedOwner && !isMockMode
@@ -1305,6 +1317,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
             onTopicPress={authenticatedOwner && !isMockMode ? openTopicSearch : undefined}
             ownedCompanion={managedCompanion} ownedCompanions={ownerId ? availableCompanions : undefined}
             listChats={client.api.chat?.listChats}
+            shareChatClient={canUseChat ? client.api.chat : undefined} groupSendEnabled={groupSendEnabled}
             getManagedActions={ownerId ? companionProfileActions : undefined}
             legacyProfile={profileTarget?.companionId && profile.kind === "success" ? profile.value : undefined}
             legacyProfileError={profileTarget?.companionId && profile.kind === "error" ? profile.title : undefined}
@@ -1405,6 +1418,9 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
             if (companionId) openProfile(companionId, chatId);
             else if (client.api.community) openCommunity({ type: "profile" });
           }}
+          onOpenCommunityShare={({ postId, commentId, parentCommentId }) =>
+            openCommunity({ type: "detail", id: postId, commentId, parentCommentId })}
+          resolveSharedImage={resolveSharedImage}
           onRead={refreshBadges}
           groupSendEnabled={groupSendEnabled} featureLoadNotice={featureLoadNotice} retryFeatures={retryFeatures}
           onAvailabilityChanged={refreshFeatures}

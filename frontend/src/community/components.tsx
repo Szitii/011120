@@ -9,11 +9,11 @@ import type { CommunityActor, CommunityComment, CommunityPost, PostMedia, PostVi
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { MediaLightbox } from "../components/MediaLightbox";
 import { findMedia } from "../album/mediaFiles";
-import { GlassPopover, type GlassPopoverItem } from "../components/GlassPopover";
 import { PressableScale } from "../components/PressableScale";
 import { StableAvatar } from "../components/StableAvatar";
-import { CHROME, RADIUS, SOFT_SURFACE_SHADOW } from "../theme/layoutTokens";
+import { CHROME, RADIUS, SOFT_SURFACE_SHADOW, SPACING } from "../theme/layoutTokens";
 import { motionTokens, useReducedMotion } from "../theme/motionTokens";
+import { hapticImpactLight } from "../utils/haptics";
 import { isExplicitOwnerProxy } from "./postSource";
 import { splitBodySegments } from "./topics";
 
@@ -221,6 +221,8 @@ type MediaResolver = (path: string) => Promise<MediaSource | undefined>;
 const LIGHTBOX_SWIPE_DISTANCE = 40;
 const POST_ACTION_ICON_SIZE = 16;
 
+export const resolvedMediaCache = new Map<string, MediaSource & { cacheKey: string }>();
+
 export const AuthPostImage = memo(function AuthPostImage({
   path,
   alt,
@@ -232,6 +234,7 @@ export const AuthPostImage = memo(function AuthPostImage({
   cacheScope,
   draggable,
   retryable = false,
+  onLoadStateChange,
 }: {
   path: string;
   alt: string | null;
@@ -243,16 +246,30 @@ export const AuthPostImage = memo(function AuthPostImage({
   cacheScope?: string;
   draggable?: boolean;
   retryable?: boolean;
+  onLoadStateChange?: (ready: boolean) => void;
 }) {
   const { ui } = useSkin();
   const cacheKey = JSON.stringify([cacheScope, postId, path, publicMedia]);
   const [attempt, retry] = useState(0);
   const requestKey = JSON.stringify([cacheKey, attempt]);
-  const [resolved, setResolved] = useState<{ key: string; source?: MediaSource & { cacheKey: string } }>();
+  const [resolved, setResolved] = useState<{ key: string; source?: MediaSource & { cacheKey: string } } | undefined>(() => {
+    const cached = resolvedMediaCache.get(cacheKey);
+    return cached ? { key: requestKey, source: cached } : undefined;
+  });
 
   useEffect(() => {
     let active = true;
     let objectUrl: string | undefined;
+    if (attempt === 0) {
+      const cached = resolvedMediaCache.get(cacheKey);
+      if (cached) {
+        setResolved({ key: requestKey, source: cached });
+        onLoadStateChange?.(true);
+        return;
+      }
+    } else {
+      resolvedMediaCache.delete(cacheKey);
+    }
     if (path.startsWith("post-")) {
       void findMedia(path).then(localUri => {
         if (!active) {
@@ -261,12 +278,19 @@ export const AuthPostImage = memo(function AuthPostImage({
         }
         if (localUri) {
           if (Platform.OS === "web") objectUrl = localUri;
-          setResolved({ key: requestKey, source: { uri: localUri, headers: {}, cacheKey } });
+          const src = { uri: localUri, headers: {}, cacheKey };
+          if (Platform.OS !== "web") resolvedMediaCache.set(cacheKey, src);
+          setResolved({ key: requestKey, source: src });
+          onLoadStateChange?.(true);
         } else {
           setResolved({ key: requestKey });
+          onLoadStateChange?.(false);
         }
       }).catch(() => {
-        if (active) setResolved({ key: requestKey });
+        if (active) {
+          setResolved({ key: requestKey });
+          onLoadStateChange?.(false);
+        }
       });
       return () => {
         active = false;
@@ -275,15 +299,23 @@ export const AuthPostImage = memo(function AuthPostImage({
     }
     if (!resolveMedia) {
       setResolved({ key: requestKey });
+      onLoadStateChange?.(false);
       return;
     }
     void resolveMedia(path).then(source => {
-      if (active) setResolved({ key: requestKey, source: source && { ...source, cacheKey } });
+      if (!active) return;
+      const src = source && { ...source, cacheKey };
+      if (src) resolvedMediaCache.set(cacheKey, src);
+      setResolved({ key: requestKey, source: src });
+      onLoadStateChange?.(Boolean(src));
     }).catch(() => {
-      if (active) setResolved({ key: requestKey });
+      if (active) {
+        setResolved({ key: requestKey });
+        onLoadStateChange?.(false);
+      }
     });
     return () => { active = false; };
-  }, [cacheKey, path, resolveMedia, requestKey]);
+  }, [attempt, cacheKey, path, resolveMedia, requestKey, onLoadStateChange]);
 
   const current = resolved?.key === requestKey ? resolved : undefined;
   if (current && !current.source) {
@@ -312,7 +344,11 @@ export const AuthPostImage = memo(function AuthPostImage({
       contentFit={contentFit}
       draggable={draggable}
       style={[{ backgroundColor: ui.accentWash }, style]}
-      onError={() => setResolved(previous => previous === current ? { key: requestKey } : previous)}
+      onError={() => {
+        resolvedMediaCache.delete(cacheKey);
+        onLoadStateChange?.(false);
+        setResolved(previous => previous === current ? { key: requestKey } : previous);
+      }}
     />
   );
 });
@@ -329,6 +365,7 @@ const PostMediaGrid = memo(function PostMediaGrid({ media, postId, publicMedia, 
 }) {
   const s = useCommunityStyles();
   const [previewIndex, setPreviewIndex] = useState<number>();
+  const [zoomableByKey, setZoomableByKey] = useState<Record<string, boolean>>({});
   const images = media.filter(item => item.kind === "IMAGE").slice(0, 9);
   const single = images.length === 1 ? images[0] : undefined;
   const ratio = single?.width && single.height ? Math.max(0.75, Math.min(1.8, single.width / single.height)) : 4 / 3;
@@ -365,23 +402,30 @@ const PostMediaGrid = memo(function PostMediaGrid({ media, postId, publicMedia, 
         <MediaLightbox
           initialIndex={Math.min(previewIndex, images.length - 1)}
           onClose={() => setPreviewIndex(undefined)}
-          items={images.map((item, index) => ({
-            key: `${item.path}:${index}`,
-            render: () => (
-              <AuthPostImage
-                retryable
-                path={item.path}
-                alt={item.alt}
-                postId={postId}
-                publicMedia={publicMedia}
-                resolveMedia={resolveMedia}
-                cacheScope={cacheScope}
-                contentFit="contain"
-                draggable={false}
-                style={previewImage}
-              />
-            ),
-          }))}
+          items={images.map((item, index) => {
+            const itemKey = `${item.path}:${index}`;
+            return {
+              key: itemKey,
+              canZoom: zoomableByKey[itemKey] !== false,
+              render: () => (
+                <AuthPostImage
+                  retryable
+                  path={item.path}
+                  alt={item.alt}
+                  postId={postId}
+                  publicMedia={publicMedia}
+                  resolveMedia={resolveMedia}
+                  cacheScope={cacheScope}
+                  contentFit="contain"
+                  draggable={false}
+                  style={previewImage}
+                  onLoadStateChange={ready => {
+                    setZoomableByKey(prev => (prev[itemKey] === ready ? prev : { ...prev, [itemKey]: ready }));
+                  }}
+                />
+              ),
+            };
+          })}
         />
       )}
     </>
@@ -392,13 +436,17 @@ export const ContentCard = memo(function ContentCard({
   item,
   onActor,
   onDetail,
-  onDelete,
-  onReport,
   onReply,
+  onCommentPress,
+  onCommentActions,
+  onShare,
   onMention,
   onLike,
   onLikers,
   onBookmark,
+  commentLiked = false,
+  commentLikeCount = 0,
+  onCommentLike,
   onTopicPress,
   likeDisabled,
   highlighted,
@@ -413,14 +461,18 @@ export const ContentCard = memo(function ContentCard({
   item: CommunityPost | CommunityComment;
   onActor: () => void;
   onDetail?: () => void;
-  onDelete?: () => void;
-  onReport?: () => void;
   onReply?: () => void;
+  onCommentPress?: () => void;
+  onCommentActions?: () => void;
+  onShare?: () => void;
   onMention: (actorId: string) => void;
   onTopicPress?: (topic: string) => void;
   onLike?: () => void;
   onLikers?: () => void;
   onBookmark?: () => void;
+  commentLiked?: boolean;
+  commentLikeCount?: number;
+  onCommentLike?: () => void;
   likeDisabled?: boolean;
   highlighted?: boolean;
   resolveMedia?: MediaResolver;
@@ -433,7 +485,6 @@ export const ContentCard = memo(function ContentCard({
 }) {
   const { ui } = useSkin();
   const communityStyles = useCommunityStyles();
-  const [moreOpen, setMoreOpen] = useState(false);
   const timeText = formatRelativeTime(item.createdAt);
   const subtitle = [timeText, isExplicitOwnerProxy(item) ? "用户代发" : undefined].filter(Boolean).join(" · ");
   const postMedia = "media" in item && Array.isArray(item.media) ? item.media : undefined;
@@ -443,9 +494,35 @@ export const ContentCard = memo(function ContentCard({
       resolveMedia={resolveMedia} cacheScope={cacheScope} />
   ) : null;
 
+  const isComment = "postId" in item;
   const bodySegments = splitBodySegments(item.body, item.mentions);
+  const bodyTextStyle = isComment
+    ? communityStyles.commentBody
+    : flat
+      ? communityStyles.detailBody
+      : inFeed
+        ? communityStyles.feedBody
+        : communityStyles.body;
+  const replyPrefix = "replyTo" in item && item.replyTo ? (
+    <>
+      <Text style={communityStyles.commentReplyPrefix}>回复 </Text>
+      <Text
+        accessibilityRole="link"
+        accessibilityLabel={`查看 ${item.replyTo.displayName} 的主页`}
+        onPress={event => {
+          event.stopPropagation?.();
+          if (item.replyTo) onMention(item.replyTo.id);
+        }}
+        style={{ color: ui.topicInk, fontWeight: "500" }}
+      >
+        @{item.replyTo.displayName}
+      </Text>
+      <Text style={communityStyles.commentReplyPrefix}>：</Text>
+    </>
+  ) : null;
   const body = (
-    <Text selectable={!onDetail} style={inFeed ? communityStyles.feedBody : communityStyles.body}>
+    <Text selectable={!onDetail && !onCommentActions} style={bodyTextStyle}>
+      {replyPrefix}
       {bodySegments.map((segment, index) => {
         if (segment.kind === "topic" && onTopicPress) {
           return (
@@ -486,11 +563,6 @@ export const ContentCard = memo(function ContentCard({
     </Text>
   );
 
-  const moreItems: GlassPopoverItem[] = [];
-  if (onReply) moreItems.push({ key: "reply", label: "回复", icon: "return-down-back-outline", onPress: onReply });
-  if (onReport) moreItems.push({ key: "report", label: "举报", icon: "flag-outline", onPress: onReport });
-  if (item.canDelete && onDelete) moreItems.push({ key: "delete", label: "删除", icon: "trash-outline", destructive: true, onPress: onDelete });
-
   const likeCountNode = "likeCount" in item ? (
     onLikers ? (
       <Pressable
@@ -517,24 +589,99 @@ export const ContentCard = memo(function ContentCard({
     : undefined;
   const silverRim = skin.isDark ? "rgba(255,255,255,0.16)" : "rgba(255,255,255,0.82)";
 
-  const showActions = !pending && (moreItems.length > 0 || onLike || onLikers || onBookmark || onDetail);
-  const content = (
-    <View style={communityStyles.cardInner}>
-      {highlighted && <Text style={communityStyles.meta}>通知指向的评论</Text>}
-      <View style={communityStyles.coaxialHeaderRow}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`查看${item.author.displayName}的主页`}
-          onPress={onActor}
-          style={communityStyles.coaxialAuthorBtn}
-        >
-          <StableAvatar
-            entityId={item.author.id}
-            name={item.author.displayName}
-            role={isAiAuthor ? "companion" : "owner"}
-            uri={authorAvatar}
-            size={38}
-          />
+  const showActions = !pending && (onShare || onLike || onLikers || onBookmark || onDetail || onCommentPress);
+  const commentTrigger = onDetail ?? onCommentPress;
+  const content = isComment ? (
+    <View style={communityStyles.commentLayout}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`查看${item.author.displayName}的主页`}
+        onPress={onActor}
+        style={communityStyles.commentAvatarBtn}
+      >
+        <StableAvatar
+          entityId={item.author.id}
+          name={item.author.displayName}
+          role={isAiAuthor ? "companion" : "owner"}
+          uri={authorAvatar}
+          size={30}
+        />
+      </Pressable>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={onReply ? `回复 ${item.author.displayName}` : "评论操作"}
+        onPress={onReply ?? onCommentActions}
+        onLongPress={onCommentActions}
+        style={communityStyles.commentRightCol}
+      >
+        {highlighted && <Text style={communityStyles.meta}>通知指向的评论</Text>}
+        <View style={communityStyles.commentHeaderRow}>
+          <View style={communityStyles.coaxialAuthorMeta}>
+            <Text style={communityStyles.commentAuthor} numberOfLines={1}>{item.author.displayName}</Text>
+            {authorIdentityLabel ? (
+              <View style={communityStyles.identityPill}>
+                <Text style={communityStyles.identityPillText}>{authorIdentityLabel}</Text>
+              </View>
+            ) : null}
+            {subtitle ? <Text style={communityStyles.coaxialTime} numberOfLines={1}>· {subtitle}</Text> : null}
+          </View>
+          {onCommentLike && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={commentLiked ? "取消点赞评论" : "点赞评论"}
+              accessibilityState={{ selected: commentLiked }}
+              hitSlop={6}
+              onPress={event => {
+                event.stopPropagation?.();
+                hapticImpactLight();
+                onCommentLike();
+              }}
+              style={({ pressed }) => [communityStyles.commentLikeBtn, pressed && { opacity: 0.7 }]}
+            >
+              <ReactionIcon
+                name={commentLiked ? "heart" : "heart-outline"}
+                active={commentLiked}
+                color={commentLiked ? ui.danger : ui.secondaryIcon}
+                size={13}
+              />
+              <Text style={[communityStyles.commentLikeCount, commentLiked && { color: ui.danger }]}>
+                {commentLikeCount > 0 ? commentLikeCount : ""}
+              </Text>
+            </Pressable>
+          )}
+        </View>
+        {(item.body.trim().length > 0 || ("replyTo" in item && Boolean(item.replyTo))) && body}
+        {item.mentions && item.mentions.length > 0 && <View pointerEvents="box-none" style={communityStyles.row}>
+          {item.mentions.map(actor => (
+            <Pressable key={actor.id} accessibilityRole="link" accessibilityLabel={`查看${actor.displayName}的主页（@${actor.handle}）`}
+              onPress={event => {
+                event.stopPropagation?.();
+                onMention(actor.id);
+              }} style={communityStyles.actionChip}>
+              <Text style={[communityStyles.actionChipText, { color: ui.topicInk, fontWeight: "500" }]}>@{actor.displayName}</Text>
+            </Pressable>
+          ))}
+        </View>}
+      </Pressable>
+    </View>
+  ) : inFeed && !flat ? (
+    <View style={communityStyles.feedCoaxialRow}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`查看${item.author.displayName}的主页`}
+        onPress={onActor}
+        style={communityStyles.feedAvatarBtn}
+      >
+        <StableAvatar
+          entityId={item.author.id}
+          name={item.author.displayName}
+          role={isAiAuthor ? "companion" : "owner"}
+          uri={authorAvatar}
+          size={38}
+        />
+      </Pressable>
+      <View style={communityStyles.feedRightCol}>
+        <View style={communityStyles.coaxialHeaderRow}>
           <View style={communityStyles.coaxialAuthorMeta}>
             <Text style={communityStyles.author} numberOfLines={1}>{item.author.displayName}</Text>
             {authorIdentityLabel ? (
@@ -544,35 +691,26 @@ export const ContentCard = memo(function ContentCard({
             ) : null}
             {subtitle ? <Text style={communityStyles.coaxialTime} numberOfLines={1}>· {subtitle}</Text> : null}
           </View>
-        </Pressable>
-        {pending ? (
-          <DewdropLoader size="sm" accessibilityLabel="正在发布动态" />
-        ) : "visibility" in item && (item.visibility === "PRIVATE" || item.visibility === "FOLLOWERS") && (
-          <Text style={communityStyles.coaxialVisibility}>{POST_VISIBILITY_LABELS[item.visibility]}</Text>
+          {pending ? (
+            <DewdropLoader size="sm" accessibilityLabel="正在发布动态" />
+          ) : "visibility" in item && (item.visibility === "PRIVATE" || item.visibility === "FOLLOWERS") && (
+            <Text style={communityStyles.coaxialVisibility}>{POST_VISIBILITY_LABELS[item.visibility]}</Text>
+          )}
+        </View>
+        {item.body.trim().length > 0 && (
+          onDetail ? <Pressable onPress={onDetail} accessible={false}>{body}</Pressable> : body
         )}
-      </View>
-      {"replyTo" in item && item.replyTo && (
-        <Pressable accessibilityRole="link" onPress={() => item.replyTo && onMention(item.replyTo.id)}>
-          <Text style={communityStyles.meta}>
-            回复 <Text style={{ color: ui.topicInk, fontWeight: "500" }}>@{item.replyTo.displayName}</Text>
-          </Text>
-        </Pressable>
-      )}
-      {item.body.trim().length > 0 && (
-        onDetail ? <Pressable onPress={onDetail} accessible={false}>{body}</Pressable> : body
-      )}
-      {media}
-      {item.mentions && item.mentions.length > 0 && <View pointerEvents="box-none" style={communityStyles.row}>
-        {item.mentions.map(actor => (
-          <Pressable key={actor.id} accessibilityRole="link" accessibilityLabel={`查看${actor.displayName}的主页（@${actor.handle}）`}
-            onPress={() => onMention(actor.id)} style={communityStyles.actionChip}>
-            <Text style={[communityStyles.actionChipText, { color: ui.topicInk, fontWeight: "500" }]}>@{actor.displayName}</Text>
-          </Pressable>
-        ))}
-      </View>}
-      {showActions && <View pointerEvents="box-none"
-        style={[communityStyles.cardFooter, inFeed && communityStyles.feedCardFooter, flat && communityStyles.flatFooter]}>
-        <View pointerEvents="box-none" style={[communityStyles.cardFooterLeft, inFeed && communityStyles.feedCardActions]}>
+        {media}
+        {item.mentions && item.mentions.length > 0 && <View pointerEvents="box-none" style={communityStyles.row}>
+          {item.mentions.map(actor => (
+            <Pressable key={actor.id} accessibilityRole="link" accessibilityLabel={`查看${actor.displayName}的主页（@${actor.handle}）`}
+              onPress={() => onMention(actor.id)} style={communityStyles.actionChip}>
+              <Text style={[communityStyles.actionChipText, { color: ui.topicInk, fontWeight: "500" }]}>@{actor.displayName}</Text>
+            </Pressable>
+          ))}
+        </View>}
+        {showActions && <View pointerEvents="box-none"
+          style={[communityStyles.cardFooter, communityStyles.feedCardFooter]}>
           {(onLike || onLikers) && "likeCount" in item && (
             <View pointerEvents="box-none" style={communityStyles.actionGroup}>
               {onLike && (
@@ -589,7 +727,7 @@ export const ContentCard = memo(function ContentCard({
                   <ReactionIcon
                     name={item.likedByMe ? "heart" : "heart-outline"}
                     active={Boolean(item.likedByMe)}
-                    color={item.likedByMe ? ui.danger : ui.muted}
+                    color={item.likedByMe ? ui.danger : ui.secondaryIcon}
                     size={15}
                   />
                   {!onLikers && (
@@ -618,26 +756,26 @@ export const ContentCard = memo(function ContentCard({
               <ReactionIcon
                 name={item.bookmarkedByMe ? "bookmark" : "bookmark-outline"}
                 active={Boolean(item.bookmarkedByMe)}
-                color={item.bookmarkedByMe ? ui.ink : ui.muted}
-                size={15}
+                color={item.bookmarkedByMe ? ui.topicInk : ui.secondaryIcon}
+                size={14}
               />
               <View style={communityStyles.countSlot}>
-                <Text style={[communityStyles.actionChipText, item.bookmarkedByMe && { color: ui.ink }]}>
+                <Text style={[communityStyles.actionChipText, item.bookmarkedByMe && { color: ui.topicInk }]}>
                   {bookmarkCount > 0 ? bookmarkCount : ""}
                 </Text>
               </View>
             </PressableScale>
           )}
-          {onDetail && "commentsCount" in item && (
+          {commentTrigger && "commentsCount" in item && (
             <PressableScale
               haptic="impactLight"
               accessibilityRole="button"
               accessibilityLabel={`查看评论（${item.commentsCount}）`}
-              onPress={onDetail}
+              onPress={commentTrigger}
               style={communityStyles.actionItem}
               contentStyle={communityStyles.actionChipInner}
             >
-              <Ionicons name="chatbubble-outline" size={15} color={ui.muted} />
+              <Ionicons name="chatbubble-outline" size={15} color={ui.secondaryIcon} />
               <View style={communityStyles.countSlot}>
                 <Text style={communityStyles.actionChipText}>
                   {item.commentsCount > 0 ? item.commentsCount : ""}
@@ -645,30 +783,154 @@ export const ContentCard = memo(function ContentCard({
               </View>
             </PressableScale>
           )}
-        </View>
-        {moreItems.length > 0 && (
-          <View pointerEvents="box-none" style={communityStyles.cardFooterRight}>
-            <PressableScale
-              haptic="selection"
-              accessibilityRole="button"
-              accessibilityLabel="更多评论操作"
-              onPress={() => setMoreOpen(true)}
-              style={[communityStyles.actionChip, communityStyles.feedCardAction]}
-              contentStyle={communityStyles.actionChipInner}
-            >
-              <Ionicons name="ellipsis-horizontal" size={POST_ACTION_ICON_SIZE} color={ui.muted} />
+          {onShare ? (
+            <PressableScale haptic="selection" accessibilityRole="button" accessibilityLabel="分享动态"
+              onPress={onShare} style={communityStyles.shareActionSlot} contentStyle={communityStyles.feedCardAction}>
+              <Ionicons name="paper-plane-outline" size={15} color={ui.secondaryIcon} />
             </PressableScale>
-            <GlassPopover visible={moreOpen} onClose={() => setMoreOpen(false)} items={moreItems} />
+          ) : <View style={communityStyles.sharePlaceholder} />}
+        </View>}
+      </View>
+    </View>
+  ) : (
+    <View style={communityStyles.cardInner}>
+      {highlighted && <Text style={communityStyles.meta}>通知指向的评论</Text>}
+      <View style={communityStyles.coaxialHeaderRow}>
+        <View style={communityStyles.coaxialAuthorBtn}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`查看${item.author.displayName}的主页`}
+            onPress={onActor}
+            style={flat ? communityStyles.detailAvatarBtn : communityStyles.feedAvatarBtn}
+          >
+            <StableAvatar
+              entityId={item.author.id}
+              name={item.author.displayName}
+              role={isAiAuthor ? "companion" : "owner"}
+              uri={authorAvatar}
+              size={flat ? 40 : 38}
+            />
+          </Pressable>
+          <View style={communityStyles.coaxialAuthorMeta}>
+            <Text style={communityStyles.author} numberOfLines={1}>{item.author.displayName}</Text>
+            {authorIdentityLabel ? (
+              <View style={communityStyles.identityPill}>
+                <Text style={communityStyles.identityPillText}>{authorIdentityLabel}</Text>
+              </View>
+            ) : null}
+            {subtitle ? <Text style={communityStyles.coaxialTime} numberOfLines={1}>· {subtitle}</Text> : null}
+          </View>
+        </View>
+        {pending ? (
+          <DewdropLoader size="sm" accessibilityLabel="正在发布动态" />
+        ) : "visibility" in item && (item.visibility === "PRIVATE" || item.visibility === "FOLLOWERS") && (
+          <Text style={communityStyles.coaxialVisibility}>{POST_VISIBILITY_LABELS[item.visibility]}</Text>
+        )}
+      </View>
+      {item.body.trim().length > 0 && (
+        onDetail ? <Pressable onPress={onDetail} accessible={false}>{body}</Pressable> : body
+      )}
+      {media}
+      {item.mentions && item.mentions.length > 0 && <View pointerEvents="box-none" style={communityStyles.row}>
+        {item.mentions.map(actor => (
+          <Pressable key={actor.id} accessibilityRole="link" accessibilityLabel={`查看${actor.displayName}的主页（@${actor.handle}）`}
+            onPress={() => onMention(actor.id)} style={communityStyles.actionChip}>
+            <Text style={[communityStyles.actionChipText, { color: ui.topicInk, fontWeight: "500" }]}>@{actor.displayName}</Text>
+          </Pressable>
+        ))}
+      </View>}
+      {showActions && <View pointerEvents="box-none"
+        style={[communityStyles.cardFooter, inFeed && communityStyles.feedCardFooter, flat && communityStyles.flatFooter]}>
+        {(onLike || onLikers) && "likeCount" in item && (
+          <View pointerEvents="box-none" style={communityStyles.actionGroup}>
+            {onLike && (
+              <PressableScale
+                haptic="impactLight"
+                accessibilityRole="button"
+                accessibilityLabel={item.likedByMe ? "取消点赞" : "点赞"}
+                accessibilityState={{ selected: item.likedByMe, disabled: likeDisabled }}
+                disabled={likeDisabled}
+                onPress={onLike}
+                style={communityStyles.reactionBtn}
+                contentStyle={communityStyles.actionChipInner}
+              >
+                <ReactionIcon
+                  name={item.likedByMe ? "heart" : "heart-outline"}
+                  active={Boolean(item.likedByMe)}
+                  color={item.likedByMe ? ui.danger : ui.secondaryIcon}
+                  size={15}
+                />
+                {!onLikers && (
+                  <View style={communityStyles.countSlot}>
+                    <Text style={[communityStyles.actionChipText, item.likedByMe && { color: ui.danger }]}>
+                      {item.likeCount > 0 ? item.likeCount : ""}
+                    </Text>
+                  </View>
+                )}
+              </PressableScale>
+            )}
+            {likeCountNode}
           </View>
         )}
+        {onBookmark && "bookmarkedByMe" in item && (
+          <PressableScale
+            haptic="impactLight"
+            accessibilityRole="button"
+            accessibilityLabel={item.bookmarkedByMe ? "取消收藏" : "收藏动态"}
+            accessibilityState={{ selected: item.bookmarkedByMe, disabled: likeDisabled }}
+            disabled={likeDisabled}
+            onPress={onBookmark}
+            style={communityStyles.actionItem}
+            contentStyle={communityStyles.actionChipInner}
+          >
+            <ReactionIcon
+              name={item.bookmarkedByMe ? "bookmark" : "bookmark-outline"}
+              active={Boolean(item.bookmarkedByMe)}
+              color={item.bookmarkedByMe ? ui.topicInk : ui.secondaryIcon}
+              size={14}
+            />
+            <View style={communityStyles.countSlot}>
+              <Text style={[communityStyles.actionChipText, item.bookmarkedByMe && { color: ui.topicInk }]}>
+                {bookmarkCount > 0 ? bookmarkCount : ""}
+              </Text>
+            </View>
+          </PressableScale>
+        )}
+        {commentTrigger && "commentsCount" in item && (
+          <PressableScale
+            haptic="impactLight"
+            accessibilityRole="button"
+            accessibilityLabel={`查看评论（${item.commentsCount}）`}
+            onPress={commentTrigger}
+            style={communityStyles.actionItem}
+            contentStyle={communityStyles.actionChipInner}
+          >
+            <Ionicons name="chatbubble-outline" size={15} color={ui.secondaryIcon} />
+            <View style={communityStyles.countSlot}>
+              <Text style={communityStyles.actionChipText}>
+                {item.commentsCount > 0 ? item.commentsCount : ""}
+              </Text>
+            </View>
+          </PressableScale>
+        )}
+        {onShare ? (
+          <PressableScale haptic="selection" accessibilityRole="button" accessibilityLabel="分享动态"
+            onPress={onShare} style={communityStyles.shareActionSlot} contentStyle={communityStyles.feedCardAction}>
+            <Ionicons name="paper-plane-outline" size={15} color={ui.secondaryIcon} />
+          </PressableScale>
+        ) : <View style={communityStyles.sharePlaceholder} />}
       </View>}
     </View>
   );
 
   const cardStyle = [
-    flat ? communityStyles.flatContent : [communityStyles.card, { borderWidth: 0.5, borderColor: silverRim }],
-    inFeed && communityStyles.feedCard,
+    flat
+      ? communityStyles.flatContent
+      : inFeed
+        ? [communityStyles.feedCard, { borderBottomColor: ui.line }]
+        : [communityStyles.card, { borderWidth: 0.5, borderColor: silverRim }],
     highlighted && communityStyles.flatHighlight,
+    onCommentActions && communityStyles.commentActionCard,
   ];
   const reducedMotion = useReducedMotion();
   const shouldStagger = (animateEntrance || (inFeed && entranceIndex !== undefined && entranceIndex < 6)) && !reducedMotion;
@@ -697,13 +959,28 @@ export const ContentCard = memo(function ContentCard({
     return () => anim.stop();
   }, [animateEntrance, enterOpacity, enterY, entranceIndex, shouldStagger]);
 
-  const cardNode = !onDetail ? <View style={cardStyle}>{content}</View> : (
+  if (isComment) {
+    const commentNode = <View style={cardStyle}>{content}</View>;
+    if (!shouldStagger) return commentNode;
+    return (
+      <Animated.View style={{ opacity: enterOpacity, transform: [{ translateY: enterY }] }}>
+        {commentNode}
+      </Animated.View>
+    );
+  }
+
+  const cardNode = !onDetail && !onReply && !onCommentActions ? <View style={cardStyle}>{content}</View> : (
     <PressableScale
       variant="card"
       haptic="selection"
-      onPress={onDetail}
+      onPress={onDetail ?? onReply ?? onCommentActions}
+      onLongPress={onCommentActions}
       accessibilityRole="button"
-      accessibilityLabel="查看动态详情"
+      accessibilityLabel={onDetail ? "查看动态详情" : onReply ? "回复评论" : "评论操作"}
+      accessibilityActions={onCommentActions ? [{ name: "comment-actions", label: "更多评论操作" }] : undefined}
+      onAccessibilityAction={onCommentActions ? event => {
+        if (event.nativeEvent.actionName === "comment-actions") onCommentActions();
+      } : undefined}
       contentStyle={cardStyle}
     >
       {content}
@@ -768,8 +1045,15 @@ export const createCommunityStyles = (ui: UiPalette) => StyleSheet.create({
   flatContent: { gap: 8 },
   flatHighlight: { backgroundColor: ui.accentWash, borderRadius: RADIUS.cardInner },
   flatFooter: { borderTopWidth: 0, paddingTop: 0 },
-  feedCard: { padding: 16, gap: 10 },
-  feedBody: { fontSize: 14, lineHeight: 21, color: ui.ink },
+  feedCard: {
+    backgroundColor: "transparent",
+    paddingHorizontal: CHROME.screenInset,
+    paddingVertical: 13,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  feedCoaxialRow: { flexDirection: "row", alignItems: "flex-start", gap: 10 },
+  feedRightCol: { flex: 1, minWidth: 0, gap: 6 },
+  feedBody: { fontSize: 14.5, lineHeight: 21, color: ui.ink },
   actorEntry: { alignSelf: "flex-start", maxWidth: "100%" },
   actorRow: { flexDirection: "row", alignItems: "center", gap: 10 },
   actorTextWrap: { flex: 1, minWidth: 0 },
@@ -786,9 +1070,21 @@ export const createCommunityStyles = (ui: UiPalette) => StyleSheet.create({
   author: { fontSize: 15, color: ui.ink, fontWeight: "600", flexShrink: 1 },
   meta: { fontSize: 11.5, color: ui.muted, lineHeight: 17, marginTop: 1 },
   body: { fontSize: 15, lineHeight: 23, color: ui.ink },
-  cardInner: { gap: 9 },
+  detailBody: { fontSize: 16, lineHeight: 25, color: ui.ink },
+  commentLayout: { flexDirection: "row", alignItems: "flex-start", gap: 10 },
+  commentAvatarBtn: { width: 30, height: 30, borderRadius: 15, overflow: "hidden", marginTop: 1, flexShrink: 0 },
+  commentRightCol: { flex: 1, minWidth: 0, gap: 4 },
+  commentHeaderRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
+  commentAuthor: { fontSize: 13.5, color: ui.ink, fontWeight: "600", flexShrink: 1 },
+  commentLikeBtn: { flexDirection: "row", alignItems: "center", gap: 3, minWidth: 32, justifyContent: "flex-end", paddingVertical: 2 },
+  commentLikeCount: { fontSize: 11.5, color: ui.muted, fontWeight: "500", fontVariant: ["tabular-nums"], minWidth: 12, textAlign: "left" },
+  commentBody: { fontSize: 14, lineHeight: 20, color: ui.ink },
+  commentReplyPrefix: { fontSize: 14, lineHeight: 20, color: ui.muted },
+  cardInner: { gap: 7 },
   coaxialHeaderRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
   coaxialAuthorBtn: { flexDirection: "row", alignItems: "center", gap: 10, flex: 1, minWidth: 0 },
+  feedAvatarBtn: { width: 38, height: 38, borderRadius: 19, overflow: "hidden", flexShrink: 0 },
+  detailAvatarBtn: { width: 40, height: 40, borderRadius: 20, overflow: "hidden", flexShrink: 0 },
   coaxialAuthorMeta: { flexDirection: "row", alignItems: "center", gap: 6, flex: 1, minWidth: 0 },
   coaxialTime: { fontSize: 12, color: ui.muted, flexShrink: 1 },
   coaxialVisibility: { fontSize: 11, color: ui.muted, flexShrink: 0 },
@@ -802,11 +1098,15 @@ export const createCommunityStyles = (ui: UiPalette) => StyleSheet.create({
     borderTopColor: ui.line,
   },
   cardFooterLeft: { flexDirection: "row", flexWrap: "nowrap", alignItems: "center", gap: 24, flexShrink: 0 },
+  shareArrow: { transform: [{ rotate: "45deg" }] },
+  commentActionCard: { paddingVertical: SPACING.concentricPadding / 2 },
   cardFooterRight: { marginLeft: "auto", flexDirection: "row", flexWrap: "nowrap", alignItems: "center", gap: 10, flexShrink: 0 },
-  feedCardFooter: { columnGap: 8, marginTop: 2, paddingTop: 8, borderTopWidth: 0 },
+  shareActionSlot: { flexShrink: 0, alignItems: "flex-end", justifyContent: "center" },
+  sharePlaceholder: { width: 26, flexShrink: 0 },
+  feedCardFooter: { columnGap: 8, marginTop: 0, paddingTop: 4, borderTopWidth: 0 },
   feedCardActions: { gap: 24, flexWrap: "nowrap", alignItems: "center" },
-  actionGroup: { flexDirection: "row", alignItems: "center", minWidth: 44, flexShrink: 0 },
-  actionItem: { minWidth: 44, minHeight: 34, flexShrink: 0, flexDirection: "row", alignItems: "center", paddingHorizontal: 2 },
+  actionGroup: { flexDirection: "row", alignItems: "center", minWidth: 38, flexShrink: 0 },
+  actionItem: { minWidth: 38, minHeight: 34, flexShrink: 0, flexDirection: "row", alignItems: "center", paddingHorizontal: 2 },
   countSlot: { minWidth: 16 },
   reactionBtn: { minHeight: 34, minWidth: 26, alignItems: "center", justifyContent: "center", paddingHorizontal: 2 },
   countTrigger: { minWidth: 16, minHeight: 34, justifyContent: "center", paddingLeft: 2, paddingRight: 4 },

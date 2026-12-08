@@ -17,6 +17,7 @@ export function BottomSheet({
   glass = true,
   avoidKeyboard = false,
   onClose,
+  onDismiss,
   actions,
   children,
 }: {
@@ -26,6 +27,7 @@ export function BottomSheet({
   glass?: boolean;
   avoidKeyboard?: boolean;
   onClose: () => void;
+  onDismiss?: () => void;
   actions?: React.ReactNode;
   children: React.ReactNode;
 }) {
@@ -103,7 +105,8 @@ export function BottomSheet({
   const translateY = reducedMotion ? 0 : slideProgress.interpolate({ inputRange: [0, 1], outputRange: [36, 0] });
 
   return (
-    <Modal visible={visible} transparent animationType={reducedMotion ? "fade" : "none"} onRequestClose={onClose}>
+    <Modal visible={visible} transparent animationType={reducedMotion ? "fade" : "none"}
+      onRequestClose={onClose} onDismiss={onDismiss}>
       <SafeAreaView style={[styles.safe, { backgroundColor: ui.scrim }]}>
         <Backdrop
           behavior={Backdrop === KeyboardAvoidingView ? "padding" : undefined}
