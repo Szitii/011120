@@ -15,7 +15,7 @@ import { StableAvatar } from "../components/StableAvatar";
 import { CHROME, RADIUS, SOFT_SURFACE_SHADOW } from "../theme/layoutTokens";
 import { motionTokens, useReducedMotion } from "../theme/motionTokens";
 import { isExplicitOwnerProxy } from "./postSource";
-import { splitTopicSegments } from "./topics";
+import { splitBodySegments } from "./topics";
 
 export const POST_VISIBILITY_LABELS = {
   PUBLIC: "所有人可见",
@@ -443,27 +443,46 @@ export const ContentCard = memo(function ContentCard({
       resolveMedia={resolveMedia} cacheScope={cacheScope} />
   ) : null;
 
-  const bodySegments = splitTopicSegments(item.body);
+  const bodySegments = splitBodySegments(item.body, item.mentions);
   const body = (
     <Text selectable={!onDetail} style={inFeed ? communityStyles.feedBody : communityStyles.body}>
-      {bodySegments.map((segment, index) =>
-        segment.kind === "topic" && onTopicPress ? (
-          <Text
-            key={`${index}-${segment.value}`}
-            accessibilityRole="link"
-            accessibilityLabel={`搜索话题 ${segment.value}`}
-            onPress={event => {
-              event.stopPropagation?.();
-              onTopicPress(segment.value);
-            }}
-            style={{ color: ui.topicInk, fontWeight: "500" }}
-          >
-            {segment.raw}
-          </Text>
-        ) : (
+      {bodySegments.map((segment, index) => {
+        if (segment.kind === "topic" && onTopicPress) {
+          return (
+            <Text
+              key={`${index}-${segment.value}`}
+              accessibilityRole="link"
+              accessibilityLabel={`搜索话题 ${segment.value}`}
+              onPress={event => {
+                event.stopPropagation?.();
+                onTopicPress(segment.value);
+              }}
+              style={{ color: ui.topicInk, fontWeight: "500" }}
+            >
+              {segment.raw}
+            </Text>
+          );
+        }
+        if (segment.kind === "mention") {
+          return (
+            <Text
+              key={`${index}-${segment.value}`}
+              accessibilityRole={segment.actorId ? "link" : undefined}
+              accessibilityLabel={segment.actorId ? `查看 ${segment.value} 的主页` : undefined}
+              onPress={segment.actorId ? event => {
+                event.stopPropagation?.();
+                onMention(segment.actorId!);
+              } : undefined}
+              style={{ color: ui.topicInk, fontWeight: "500" }}
+            >
+              {segment.raw}
+            </Text>
+          );
+        }
+        return (
           <Text key={index}>{segment.kind === "topic" ? segment.raw : segment.value}</Text>
-        ),
-      )}
+        );
+      })}
     </Text>
   );
 
@@ -534,7 +553,9 @@ export const ContentCard = memo(function ContentCard({
       </View>
       {"replyTo" in item && item.replyTo && (
         <Pressable accessibilityRole="link" onPress={() => item.replyTo && onMention(item.replyTo.id)}>
-          <Text style={communityStyles.meta}>回复 @{item.replyTo.displayName}</Text>
+          <Text style={communityStyles.meta}>
+            回复 <Text style={{ color: ui.topicInk, fontWeight: "500" }}>@{item.replyTo.displayName}</Text>
+          </Text>
         </Pressable>
       )}
       {item.body.trim().length > 0 && (
@@ -545,7 +566,7 @@ export const ContentCard = memo(function ContentCard({
         {item.mentions.map(actor => (
           <Pressable key={actor.id} accessibilityRole="link" accessibilityLabel={`查看${actor.displayName}的主页（@${actor.handle}）`}
             onPress={() => onMention(actor.id)} style={communityStyles.actionChip}>
-            <Text style={[communityStyles.actionChipText, { color: ui.accentInk }]}>@{actor.displayName}</Text>
+            <Text style={[communityStyles.actionChipText, { color: ui.topicInk, fontWeight: "500" }]}>@{actor.displayName}</Text>
           </Pressable>
         ))}
       </View>}

@@ -14,7 +14,86 @@ const TOPIC_TOKEN_RE = /(?:^|(?<=[\s,，。！？；：、()（）「」『』\[
 
 export type BodySegment =
   | { kind: "text"; value: string }
-  | { kind: "topic"; value: string; raw: string };
+  | { kind: "topic"; value: string; raw: string }
+  | { kind: "mention"; value: string; raw: string; actorId?: string };
+
+export type BodyMentionActor = {
+  id: string;
+  displayName: string;
+  handle?: string;
+};
+
+const GENERIC_MENTION_RE = /(?:^|(?<=[\s,，。！？；：、()（）「」『』\[\]]))@([^\s#@,，。！？；：、()（）「」『』\[\]]{1,40})/gu;
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function splitMentionsInPlainText(
+  text: string,
+  mentions?: readonly BodyMentionActor[],
+): BodySegment[] {
+  if (!text) return [];
+  const actorByName = new Map<string, string>();
+  const knownNames: string[] = [];
+  if (mentions?.length) {
+    for (const actor of mentions) {
+      for (const candidate of [actor.displayName, actor.handle]) {
+        const trimmed = candidate?.trim();
+        if (!trimmed) continue;
+        const lower = trimmed.toLowerCase();
+        if (!actorByName.has(lower)) {
+          actorByName.set(lower, actor.id);
+          knownNames.push(trimmed);
+        }
+      }
+    }
+  }
+  knownNames.sort((a, b) => b.length - a.length);
+
+  const boundary = `(?:^|(?<=[\\s,，。！？；：、()（）「」『』\\[\\]]))`;
+  const knownPart = knownNames.length > 0 ? `${knownNames.map(escapeRegExp).join("|")}|` : "";
+  const re = new RegExp(
+    `${boundary}@(${knownPart}[^\\s#@,，。！？；：、()（）「」『』\\[\\]]{1,40})`,
+    "gu",
+  );
+
+  const segments: BodySegment[] = [];
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(text)) !== null) {
+    const start = match.index;
+    const raw = match[0];
+    const value = match[1];
+    if (start > lastIndex) {
+      segments.push({ kind: "text", value: text.slice(lastIndex, start) });
+    }
+    const actorId = actorByName.get(value.toLowerCase());
+    segments.push({ kind: "mention", value, raw, ...(actorId ? { actorId } : {}) });
+    lastIndex = start + raw.length;
+  }
+  if (lastIndex < text.length) {
+    segments.push({ kind: "text", value: text.slice(lastIndex) });
+  }
+  return segments;
+}
+
+export function splitBodySegments(
+  text: string,
+  mentions?: readonly BodyMentionActor[],
+): BodySegment[] {
+  if (!text) return [];
+  const topicSegments = splitTopicSegments(text);
+  const result: BodySegment[] = [];
+  for (const seg of topicSegments) {
+    if (seg.kind !== "text") {
+      result.push(seg);
+      continue;
+    }
+    result.push(...splitMentionsInPlainText(seg.value, mentions));
+  }
+  return result;
+}
 
 export function normalizeTopicName(raw: string): string {
   const cleaned = raw.trim().replace(/^#+/, "").replace(/[\s#]/g, "");

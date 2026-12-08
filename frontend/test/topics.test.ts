@@ -6,6 +6,7 @@ import {
   extractTopics,
   insertTopic,
   mergeTopicCandidates,
+  splitBodySegments,
   splitTopicSegments,
   typedTopicOffset,
 } from "../src/community/topic-text.ts";
@@ -46,4 +47,18 @@ test("topics: merges recent, feed, and seed topics with case-insensitive dedupli
     mergeTopicCandidates({ recent: ["深夜对话"], feedTopics: [], query: "深夜" }),
     ["深夜对话"],
   );
+});
+
+test("topics: splitBodySegments parses both #topics and @mentions with actorId resolution", () => {
+  const segments = splitBodySegments("和 @林屿 同学 #今日碎片 一起聊 @unknown", [
+    { id: "c-1", displayName: "林屿", handle: "linyu" },
+  ]);
+  assert.deepEqual(segments, [
+    { kind: "text", value: "和 " },
+    { kind: "mention", value: "林屿", raw: "@林屿", actorId: "c-1" },
+    { kind: "text", value: " 同学 " },
+    { kind: "topic", value: "今日碎片", raw: "#今日碎片" },
+    { kind: "text", value: " 一起聊 " },
+    { kind: "mention", value: "unknown", raw: "@unknown" },
+  ]);
 });

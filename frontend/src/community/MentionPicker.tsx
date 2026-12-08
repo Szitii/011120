@@ -1,11 +1,12 @@
 import { WellTextInput } from "../components/NeumorphicWell";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ScrollView, Text, View, useWindowDimensions } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import type { ActorContext, CommunityActor } from "../../../contracts/community";
 import type { Chat } from "../../../contracts/chat";
 import type { OwnerCompanionSummary } from "../contracts";
 import { BottomSheet } from "../components/BottomSheet";
 import { DewdropLoader } from "../components/DewdropLoader";
+import { RADIUS } from "../theme/layoutTokens";
 import { useSkin } from "../theme/SkinProvider";
 import type { CommunityClient } from "./client";
 import { CommunityRequestScope } from "./request-scope";
@@ -24,13 +25,37 @@ export function MentionChips({ mentions, onRemove, disabled }: {
   disabled: boolean;
 }) {
   const s = useCommunityStyles();
+  const { ui } = useSkin();
   if (!mentions.length) return null;
   return <View style={s.row}>
     <Text style={s.meta}>提及</Text>
     {mentions.map(mention => (
-      <CommunityButton key={mention.id} selected label={`@${mention.displayName} ×`}
+      <Pressable
+        key={mention.id}
+        accessibilityRole="button"
         accessibilityLabel={`移除提及 ${mention.displayName}（@${mention.handle}）`}
-        onPress={() => onRemove(mention.id)} disabled={disabled} />
+        disabled={disabled}
+        onPress={() => onRemove(mention.id)}
+        style={({ pressed }) => [
+          {
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 4,
+            paddingHorizontal: 10,
+            paddingVertical: 5,
+            borderRadius: RADIUS.pill,
+            borderWidth: StyleSheet.hairlineWidth,
+            borderColor: ui.line,
+            backgroundColor: ui.topicWash,
+          },
+          disabled && { opacity: 0.5 },
+          pressed && !disabled && { opacity: 0.72 },
+        ]}
+      >
+        <Text style={{ fontSize: 12.5, fontWeight: "500", color: ui.topicInk }}>
+          @{mention.displayName} ×
+        </Text>
+      </Pressable>
     ))}
   </View>;
 }
