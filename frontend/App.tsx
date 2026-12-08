@@ -24,6 +24,7 @@ import {
   Animated,
   Easing,
   Image,
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -113,7 +114,10 @@ import { hapticImpactMedium } from "./src/utils/haptics";
 import { ModalDepthProvider, SpatialDepthStage } from "./src/state/modalDepth";
 import { PressableScale } from "./src/components/PressableScale";
 import { HomeCompanionControl, PrivateHomeScreen } from "./src/home/PrivateHomeScreen";
-import { MessagesScreen } from "./src/messages/MessagesScreen";
+import { MessagesHeaderActions, MessagesScreen, type ChatPreferenceMap } from "./src/messages/MessagesScreen";
+import { NewMessageBanner } from "./src/messages/NewMessageBanner";
+import { chatUnreadTotal, isCurrentConversation } from "./src/messages/conversation-summary";
+import { useConversationInbox } from "./src/messages/useConversationInbox";
 import { AlbumScreen } from "./src/album/AlbumScreen";
 import { addAlbumQuote } from "./src/album/store";
 import { DiaryScreen } from "./src/diary/DiaryScreen";
@@ -476,13 +480,29 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
   const groupCreateEnabled = features?.groupChatCreate === true;
   const groupSendEnabled = features?.groupChatSend === true;
   const connectionsEnabled = features?.connections === true;
+  const [messagesHeaderMode, setMessagesHeaderMode] = useState<"search" | "start">();
+  const closeMessagesHeader = useCallback(() => setMessagesHeaderMode(undefined), []);
+  useEffect(() => {
+    if (route.type !== "root" || route.tab !== "messages") closeMessagesHeader();
+  }, [closeMessagesHeader, route]);
+  const chatPreferences = useRef<ChatPreferenceMap>({});
+  const receiveChatPreferences = useCallback((prefs: ChatPreferenceMap) => { chatPreferences.current = prefs; }, []);
+  const isChatMuted = useCallback((id: string) => chatPreferences.current[id]?.muted === true, []);
+  const currentConversation = route.type === "chat" ? route : undefined;
+  const inbox = useConversationInbox(canUseChat ? client.api.chat : undefined, ownerId, appActive, currentConversation, isChatMuted);
+  const banner = inbox.incoming && !isCurrentConversation(inbox.incoming, currentConversation) ? inbox.incoming : undefined;
+  const chatCount = useMemo(() => inbox.items ? chatUnreadTotal(inbox.items) : undefined, [inbox.items]);
   const [badgeRevision, setBadgeRevision] = useState(0);
-  const [badgeState, setBadgeState] = useState<{ key: string; revision: number; data: Badges }>();
+  const [badgeState, setBadgeState] = useState<{ key: string; data: Badges }>();
   const badgeRequests = useMemo(() => new CommunityRequestScope(), []);
   const refreshBadges = useCallback(() => {
     badgeRequests.invalidate();
     setBadgeRevision(value => value + 1);
   }, [badgeRequests]);
+  const refreshChatBadges = useCallback(() => {
+    refreshBadges();
+    void inbox.refresh();
+  }, [inbox.refresh, refreshBadges]);
   const refreshNoticeBadges = useMemo(() => {
     const scope = { active: false };
     return { scope, refresh: () => { if (scope.active) refreshBadges(); } };
@@ -492,23 +512,35 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
     return () => { refreshNoticeBadges.scope.active = false; };
   }, [refreshNoticeBadges]);
   useLayoutEffect(() => {
-    if (!appActive || !subject || !client.api.chat?.badges) return;
-    const isCurrent = badgeRequests.begin();
-    void client.api.chat.badges().then(data => {
-      if (isCurrent()) setBadgeState({ key: viewerKey, revision: badgeRevision, data });
-    }).catch(() => { /* Keep the last badge count during a transient failure. */ });
-    return () => badgeRequests.invalidate();
+    const badges = client.api.chat?.badges;
+    if (!appActive || !subject || !badges) return;
+    let polling = false;
+    async function loadBadges() {
+      if (!badges || polling) return;
+      polling = true;
+      const isCurrent = badgeRequests.begin();
+      try {
+        const data = await badges();
+        if (isCurrent()) setBadgeState({ key: viewerKey, data });
+      } catch { /* Keep the last count during a transient failure. */ }
+      finally { polling = false; }
+    }
+    void loadBadges();
+    const timer = setInterval(() => void loadBadges(), 12000);
+    return () => {
+      clearInterval(timer);
+      badgeRequests.invalidate();
+    };
   }, [appActive, viewerKey, nav.rootTab, badgeRevision, client.api, badgeRequests]);
   const badgeData = badgeState?.key === viewerKey ? badgeState.data : undefined;
   const communityUnread = Array.isArray(badgeData?.community)
     ? badgeData.community.find(row => row?.actorId === identityId)?.unread ?? 0
     : 0;
-  const chatsUnread = ownerId ? (badgeData?.chats ?? 0) : 0;
+  const chatsUnread = ownerId ? (chatCount ?? badgeData?.chats ?? 0) : 0;
   const ownerInboxUnread = ownerId ? (badgeData?.ownerInbox ?? 0) : 0;
   const supportClient = supportsSupport(client.api.chat) ? client.api.chat : undefined;
   const feedbackUnread = ownerId ? (badgeData?.support ?? 0) : 0;
   const unread = communityUnread + chatsUnread + ownerInboxUnread + feedbackUnread;
-  const noticeCountsCurrent = badgeData !== undefined && badgeState?.revision === badgeRevision;
   const profileKey = profileId ? `${viewerKey}:${profileId}` : undefined;
   const encounterKey = encounterId ? `${viewerKey}:${encounterId}` : undefined;
   const detailScope = useRef({ profileKey, encounterKey, profileRequest: 0, encounterRequest: 0 });
@@ -1070,6 +1102,12 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
       <AmbientBackdrop />
       <StatusBar style={skin.isDark ? "light" : "dark"} />
       <ConnectionBanner active={appActive} />
+      {banner?.lastMessage && <NewMessageBanner key={`${banner.id}:${banner.lastMessage.id}`} chat={banner} onDismiss={inbox.clearIncoming}
+        onOpen={chat => setNav(current => pushRoute(current, {
+          type: "chat", chatId: chat.id, companionId: chat.direct ? chat.members[0]?.companionId : undefined,
+          companionName: chat.title ?? chat.members.map(member => member.displayName).join("、"),
+          fromTab: current.rootTab,
+        }))} />}
       <TopGlassToast message={publishToast || undefined} topOffset={60} onHide={() => setPublishToast("")} />
 
       {!isMoment && !(route.type === "community-target" && (route.target.type === "detail" || route.target.type === "likers"))
@@ -1081,6 +1119,13 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
             name={homeCompanion.displayName} avatar={homeCompanion.avatar}
             onProfile={() => openProfile(homeCompanion.companionId)}
             onSwitch={availableCompanions.length > 1 ? () => setHomeSwitcherOpen(true) : undefined} /> : undefined}
+          messagesAccessory={messagesVisible ? <MessagesHeaderActions
+            searching={messagesHeaderMode === "search"}
+            onSearch={() => {
+              if (messagesHeaderMode === "search") Keyboard.dismiss();
+              setMessagesHeaderMode(mode => mode === "search" ? undefined : "search");
+            }}
+            onStart={canUseChat ? () => { Keyboard.dismiss(); setMessagesHeaderMode("start"); } : undefined} /> : undefined}
           worldAccessory={worldVisible && client.api.community ? (
             <>
               {authenticatedOwner && !isMockMode && (
@@ -1264,8 +1309,10 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
             onOpenCompanionProfile={openProfile}
             onCreateGroup={groupCreateEnabled ? () => openFromTab("messages", { type: "create-group" }) : undefined}
             onCommunityTarget={target => openFromTab("messages", { type: "community-target", target })}
-            communityUnread={noticeCountsCurrent ? communityUnread : undefined}
-            ownerInboxUnread={noticeCountsCurrent ? badgeData?.ownerInbox : undefined}
+            inbox={inbox}
+            headerMode={messagesHeaderMode}
+            onCloseHeaderMode={closeMessagesHeader}
+            onPreferences={receiveChatPreferences}
             onRead={refreshNoticeBadges.refresh}
             onLife={item => item.kind === "AGENT_DRAFT" || item.linkedObject?.type === "AGENT_DRAFT"
               ? openFromTab("messages", { type: "agent-drafts", companionId: item.companionId, draftId: item.linkedObject?.id })
@@ -1411,7 +1458,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
           ownerAvatar={ownerAvatar}
           ownerId={ownerId!}
           autoFocus={route.autoFocus === true}
-          backLabel={route.fromTab === "messages" ? "返回消息" : route.fromTab === "my" ? "返回" : "返回小家"}
+          backLabel={route.fromTab === "messages" ? "返回消息" : route.fromTab === "world" ? "返回社区" : route.fromTab === "my" ? "返回" : "返回小家"}
           onSaveQuote={ownerId && route.companionId ? quote => addAlbumQuote({ ownerId, companionId: route.companionId! }, quote) : undefined}
           onOpenSettings={(chatId, companionId, focusConnection) => setNav(current => pushRoute(current, { type: "chat-settings", chatId, companionId, focusConnection }))}
           onOpenProfile={(companionId, chatId) => {
@@ -1421,7 +1468,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
           onOpenCommunityShare={({ postId, commentId, parentCommentId }) =>
             openCommunity({ type: "detail", id: postId, commentId, parentCommentId })}
           resolveSharedImage={resolveSharedImage}
-          onRead={refreshBadges}
+          onRead={refreshChatBadges}
           groupSendEnabled={groupSendEnabled} featureLoadNotice={featureLoadNotice} retryFeatures={retryFeatures}
           onAvailabilityChanged={refreshFeatures}
           onBackToHome={goBack}

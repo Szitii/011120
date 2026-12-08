@@ -16,6 +16,7 @@ export function AppHeader({
   routeIsRoot,
   homeAccessory,
   worldAccessory,
+  messagesAccessory,
   rootTab,
   identityTitle,
   avatarIdentityKey,
@@ -30,6 +31,7 @@ export function AppHeader({
   routeIsRoot: boolean;
   homeAccessory?: React.ReactNode;
   worldAccessory?: React.ReactNode;
+  messagesAccessory?: React.ReactNode;
   rootTab: RootTab;
   identityTitle: string;
   avatarIdentityKey: string;
@@ -122,6 +124,7 @@ export function AppHeader({
         <View style={styles.headerRight}>
           {routeIsRoot && rootTab === "home" && homeAccessory}
           {routeIsRoot && rootTab === "world" && worldAccessory}
+          {routeIsRoot && rootTab === "messages" && messagesAccessory}
           {routeIsRoot && rootTab === "my" && (
             <>
               <PressableScale
