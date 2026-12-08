@@ -14,6 +14,7 @@ import { PressableScale } from "../components/PressableScale";
 import { StableAvatar } from "../components/StableAvatar";
 import { CHROME, RADIUS, SOFT_SURFACE_SHADOW } from "../theme/layoutTokens";
 import { motionTokens, useReducedMotion } from "../theme/motionTokens";
+import { isExplicitOwnerProxy } from "./postSource";
 import { splitTopicSegments } from "./topics";
 
 export const POST_VISIBILITY_LABELS = {
@@ -434,7 +435,7 @@ export const ContentCard = memo(function ContentCard({
   const communityStyles = useCommunityStyles();
   const [moreOpen, setMoreOpen] = useState(false);
   const timeText = formatRelativeTime(item.createdAt);
-  const subtitle = [timeText, item.source === "OWNER_PROXY" ? "用户代发" : undefined].filter(Boolean).join(" · ");
+  const subtitle = [timeText, isExplicitOwnerProxy(item) ? "用户代发" : undefined].filter(Boolean).join(" · ");
   const postMedia = "media" in item && Array.isArray(item.media) ? item.media : undefined;
   const publicMedia = "visibility" in item && item.visibility === "PUBLIC";
   const media = postMedia?.length ? (

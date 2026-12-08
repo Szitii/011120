@@ -714,6 +714,7 @@ export function ComposePostScreen({
         body: draft.text.trim(),
         createdAt: new Date().toISOString(),
         source: viewer.kind === "OWNER" ? "HUMAN_MANUAL" : "OWNER_PROXY",
+        ...(viewer.kind !== "OWNER" ? { isProxy: true } : {}),
         visibility: draft.visibility,
         mentions: draft.mentions.map(m => ({ id: m.id, displayName: m.displayName, handle: m.handle, kind: "HUMAN", bio: "", avatar: null })),
         media: draft.photos.map(p => ({
