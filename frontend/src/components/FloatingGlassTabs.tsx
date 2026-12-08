@@ -77,7 +77,7 @@ export function FloatingGlassTabs({
               return <>
                 <Ionicons name={active ? item.activeIcon : item.icon} size={18} color={color} />
                 {count > 0 && (
-                  <Text style={[styles.badge, key === "my" ? { color: ui.white, backgroundColor: ui.danger } : { color: ui.accentInk, backgroundColor: ui.accentWash }]}>
+                  <Text style={[styles.badge, { color: ui.white, backgroundColor: ui.danger }]}>
                     {count > 99 ? "99+" : count}
                   </Text>
                 )}

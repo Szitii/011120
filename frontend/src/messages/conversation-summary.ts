@@ -1,0 +1,52 @@
+import type { Chat, ChatMessage } from "../../../contracts/chat.ts";
+import { parseCommunityShare } from "../community/share-message.ts";
+import { formatChatAction } from "../chat/actions.ts";
+import { compareChatMessages } from "../chat/unread.ts";
+
+export function conversationSummary(message: ChatMessage | null): string {
+  if (!message) return "轻点开始聊聊";
+  if (message.action) return formatChatAction(message.action, message.companionId);
+  if (message.status !== "SENT") return "消息未送达";
+  const shared = parseCommunityShare(message.body);
+  if (shared) {
+    const { share, note } = shared;
+    const label = share.kind === "comment" ? "评论" : "动态";
+    const detail = note || share.excerpt;
+    return `转发了 ${share.author} 的${label}${detail ? ` · ${detail}` : ""}`;
+  }
+  if (message.audio) return "语音消息";
+  if (message.images?.length && (!message.body || message.body === "[图片]")) return "图片";
+  return message.body?.replace(/\s+/g, " ").trim() || "轻点开始聊聊";
+}
+
+export function chatUnreadTotal(chats: readonly Chat[]): number | undefined {
+  if (chats.some(chat => chat.unreadCount === undefined)) return undefined;
+  return chats.reduce((total, chat) => total + (chat.unreadCount ?? 0), 0);
+}
+
+type OpenConversation = { chatId?: string; companionId?: string };
+
+export function isCurrentConversation(chat: Chat, current: OpenConversation | undefined): boolean {
+  if (current?.chatId) return current.chatId === chat.id;
+  return Boolean(current?.companionId && chat.direct
+    && chat.members.some(member => member.companionId === current.companionId));
+}
+
+export function incomingConversation(
+  previous: readonly Chat[],
+  next: readonly Chat[],
+  current: OpenConversation | undefined,
+  isMuted: (id: string) => boolean,
+): Chat | undefined {
+  const previousHeads = new Map(previous.map(chat => [chat.id, chat.lastMessage]));
+  let latest: { chat: Chat; message: ChatMessage } | undefined;
+  for (const chat of next) {
+    const message = chat.lastMessage;
+    if (!message?.companionId || message.status !== "SENT" || (chat.unreadCount ?? 0) <= 0 || isMuted(chat.id)) continue;
+    if (isCurrentConversation(chat, current)) continue;
+    const previousHead = previousHeads.get(chat.id);
+    if (previousHead && (previousHead.id === message.id || compareChatMessages(message, previousHead) >= 0)) continue;
+    if (!latest || compareChatMessages(message, latest.message) < 0) latest = { chat, message };
+  }
+  return latest?.chat;
+}
