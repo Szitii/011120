@@ -23,7 +23,7 @@ export const PASS = "[不说话]";
 
 /** How a message the Companion says aloud is marked: [语音] or [语音:开心] at the start of its line. */
 export const VOICE_TONES: Readonly<Record<string, Emotion>> = {
-  开心: "happy", 难过: "sad", 生气: "angry", 惊讶: "surprised", 平静: "calm", 害怕: "fearful",
+  开心: "happy", 难过: "sad", 生气: "angry", 惊讶: "surprised", 平静: "calm", 害怕: "fearful", 厌恶: "disgusted",
 };
 const VOICE_MARK = /^\[语音(?:\s*[:：]\s*([^\]\s]*))?\s*\]\s*/;
 
@@ -34,6 +34,27 @@ export function splitVoice(message: string): { text: string; voice: false | Emot
   const tone = mark[1] ?? "";
   return { text: message.slice(mark[0].length).trim(), voice: Object.hasOwn(VOICE_TONES, tone) ? VOICE_TONES[tone]! : null };
 }
+
+/**
+ * Sounds a voice message may hold, written （笑） in the message: the speech provider's own tags.
+ * The Owner reads the message without them; the voice makes the sound. The tags' English names are
+ * read too, so one the model wrote in English is not shown either. Any other word in brackets stays.
+ */
+export const VOICE_SOUNDS: Readonly<Record<string, string>> = {
+  笑: "laughs", 轻笑: "chuckle", 叹气: "sighs", 吸气: "inhale", 呼气: "exhale", 倒吸一口气: "gasps",
+  吸鼻子: "sniffs", 抽泣: "sniffs", 哼: "snorts", 嗯: "emm", 哼歌: "humming", 喘气: "pant", 清嗓子: "clear-throat",
+};
+const SOUND_TAGS = new Set(Object.values(VOICE_SOUNDS));
+const SOUND_MARK = /[（(]\s*([^（）()\s]{1,16}?)(?:…+|\.{2,})?\s*[）)]/g;
+const soundTag = (word: string): string | undefined =>
+  Object.hasOwn(VOICE_SOUNDS, word) ? VOICE_SOUNDS[word] : SOUND_TAGS.has(word.toLowerCase()) ? word.toLowerCase() : undefined;
+
+/** A voice message as the Owner reads it: its sound marks removed. */
+export const unvoiced = (text: string): string =>
+  text.replace(SOUND_MARK, (mark, word: string) => soundTag(word) === undefined ? mark : "").replace(/[ \t]{2,}/g, " ").replace(/ ?\n ?/g, "\n").trim();
+/** A voice message as it is sent to be spoken: its sound marks in the provider's tags, (laughs). */
+export const voiced = (text: string): string =>
+  text.replace(SOUND_MARK, (mark, word: string) => { const tag = soundTag(word); return tag === undefined ? mark : `(${tag})`; });
 
 /** Only for a Companion with a voice: when to say a message aloud, and how to mark it. */
 const voiceRules = (turn: ChatClaim, texts: PromptTexts): string[] => !turn.companion.settings.voice ? [] : promptLines(texts, "CHAT_VOICE");

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import { handleChatRequest } from "../src/chat/http.ts";
 import { PostgresChatAdapter } from "../src/chat/postgres.ts";
-import { agentMessages, replyPrompt, splitVoice } from "../src/chat/prompt.ts";
+import { VOICE_SOUNDS, agentMessages, replyPrompt, splitVoice, unvoiced, voiced } from "../src/chat/prompt.ts";
 import { ChatReplies, devChatModel, type ChatModel, type ReplyTrace } from "../src/chat/replies.ts";
 import {
   devSpeaker, MiniMaxSpeaker, MiniMaxTranscriber, SpeechError, VoiceCatalog, Voices, type Clip, type Emotion, type Speaker, type VoiceFile,
@@ -110,6 +110,10 @@ it("asks MiniMax for speech and reads its answer", async () => {
   assert.equal(init.signal, signal);
   await speaker.speak("你好", file.voices[0]!, null, signal);
   assert.equal(JSON.parse(requests[1]![1].body as string).voice_setting.emotion, undefined, "no tone: the provider picks one");
+  await speaker.speak(voiced("（轻笑）你又来啦"), file.voices[0]!, "disgusted", signal);
+  const tagged = JSON.parse(requests[2]![1].body as string);
+  assert.equal(tagged.text, "(chuckle)你又来啦", "sounds go to the provider as its own tags");
+  assert.equal(tagged.voice_setting.emotion, "disgusted");
 
   const noUsage = { ...ok, extra_info: { audio_length: 5 } };
   assert.equal((await new MiniMaxSpeaker(file.provider, "k", answer(200, noUsage)).speak("a", file.voices[0]!, null, signal)).characters, 0);
@@ -161,9 +165,36 @@ it("reads voice marks and tells the model about them only when the Companion has
   assert.deepEqual(splitVoice("[语音：难过]唉"), { text: "唉", voice: "sad" });
   assert.deepEqual(splitVoice("[语音:跳舞]嗯"), { text: "嗯", voice: null }, "an unknown tone is no tone");
   assert.deepEqual(splitVoice("我说[语音]"), { text: "我说[语音]", voice: false });
+  assert.deepEqual(splitVoice("[语音:厌恶]咦"), { text: "咦", voice: "disgusted" });
   assert.match(replyPrompt(turn("warm")).system, /\[语音:开心\]/);
   assert.doesNotMatch(replyPrompt(turn(null)).system, /语音/);
   assert.match(agentMessages(turn("warm"))[0]!.content, /\[语音\]/);
+});
+
+it("turns sound marks into the provider's tags and keeps them out of what the Owner reads", () => {
+  assert.equal(voiced("（笑）好呀(叹气)行吧（ 嗯… ）真的(嗯...)"), "(laughs)好呀(sighs)行吧(emm)真的(emm)");
+  assert.equal(unvoiced("（笑）好呀(叹气)行吧（ 嗯… ）真的"), "好呀行吧真的");
+  assert.equal(unvoiced("ok (laughs) fine （开发环境）"), "ok fine （开发环境）", "a tag in English is a sound too; other words stay");
+  assert.equal(voiced("我（小光）在 (Laughs)"), "我（小光）在 (laughs)");
+  assert.equal(unvoiced("（叹气）（呼气）"), "");
+  for (const [word, tag] of Object.entries(VOICE_SOUNDS)) assert.equal(voiced(`（${word}）`), `(${tag})`);
+});
+
+it("says the sounds of a voice message and shows it without them", async () => {
+  const { speaker, said } = recordingSpeaker(t => t.includes("坏"));
+  const run = async (...lines: string[]) => {
+    const { port, finished } = replyPort(turn("warm"));
+    await new ChatReplies(says(...lines), undefined, new Voices(catalog, speaker)).drain(chatId, port);
+    return finished[0]!;
+  };
+  assert.deepEqual(await run("[语音]（轻笑）你又来啦", "（笑）这是文字", "[语音]（叹气）"),
+    ["SENT", ["你又来啦", "（笑）这是文字"], [clip("(chuckle)你又来啦"), null]], "marks only in voice messages; only marks is nothing");
+  assert.deepEqual(said.at(-1), ["(chuckle)你又来啦", "warm", null]);
+  assert.deepEqual(await run("[语音]（叹气）坏了"), ["SENT", ["坏了"], undefined], "a clip that failed: clean text");
+  assert.deepEqual(await run("[语音]（笑）手机 13800138000"), ["SENT", ["手机 [REDACTED_PII]"], undefined], "what the scan changed: clean text");
+  const thirteen = Array.from({ length: 13 }, (_, idx) => `[语音]（笑）第${idx + 1}条`);
+  const [, bodies] = await run(...thirteen);
+  assert.deepEqual(bodies!.slice(-2), ["第11条", "第12条\n第13条"], "joined messages are read without marks");
 });
 
 it("says the marked messages in the Companion's voice and keeps the rest as text", async () => {
