@@ -1,5 +1,5 @@
 import { ElasticSwitch } from "../components/ElasticSwitch";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { setStringAsync } from "expo-clipboard";
 import { AppState, Text, View } from "react-native";
 import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
@@ -8,6 +8,7 @@ import { DewdropLoader } from "../components/DewdropLoader";
 import { TopGlassToast } from "../components/TopGlassToast";
 import { GlassConfirmSheet } from "../components/GlassConfirmSheet";
 import { canClaimAndReply, getLocalAgentStatus, localAgentCommand, localAgentErrorMessage } from "./local-agent";
+import { agentScopesChanged, companionModeLabel, isCurrentAgentDraft, localBinding, setupExit, type AgentPermissionDraft, type CompanionMode } from "../onboarding/companion-setup";
 import { GlassSettingsGroup } from "../components/GlassSettingsGroup";
 import { SPACING } from "../theme/layoutTokens";
 import type { AgentKey, AgentScope, ChatClient } from "./client";
@@ -32,7 +33,7 @@ const STATUS_LABELS = {
   offline: "本地 Agent 已离线，请检查连接器",
 } as const;
 
-export function AgentKeySettings({ companionId, list, create, revoke, rotate, update, onComplete }: {
+export function AgentKeySettings({ companionId, list, create, revoke, rotate, update, onComplete, companionName, baseMode, exitRequest, onBack, onChanged }: {
   companionId: string;
   list: NonNullable<ChatClient["listAgentKeys"]>;
   create: NonNullable<ChatClient["createAgentKey"]>;
@@ -40,13 +41,18 @@ export function AgentKeySettings({ companionId, list, create, revoke, rotate, up
   rotate: NonNullable<ChatClient["rotateAgentKey"]>;
   update: NonNullable<ChatClient["updateAgentKey"]>;
   onComplete?: () => Promise<void>;
+  companionName?: string;
+  baseMode?: CompanionMode["base"];
+  exitRequest?: RefObject<(() => void) | null>;
+  onBack?: () => void;
+  onChanged?: () => void;
 }) {
   const s = useCommunityStyles();
   const [items, setItems] = useState<AgentKey[]>();
   const [agentType, setAgentType] = useState<"openclaw" | "custom">("openclaw");
-  const [scopes, setScopes] = useState<AgentScope[]>([]);
+  const [draft, setDraft] = useState<AgentPermissionDraft>();
   const [token, setToken] = useState("");
-  const [confirm, setConfirm] = useState<"disconnect" | "rotate">();
+  const [confirm, setConfirm] = useState<"disconnect" | "rotate" | "apply" | "exit">();
   const [notice, setNotice] = useState("");
   const [now, setNow] = useState(Date.now);
   const [busy, setBusy] = useState(false);
@@ -54,8 +60,10 @@ export function AgentKeySettings({ companionId, list, create, revoke, rotate, up
   const pending = useRef(false);
   const secretSession = useRef(0);
   const refreshRevision = useRef(0);
-  const binding = items?.find(item => item.scopes.includes("LOCAL_BINDING") && !item.revoked);
-  const enabled = binding?.scopes ?? scopes;
+  const binding = localBinding(items ?? [], companionId);
+  const enabled = draft?.scopes ?? binding?.scopes ?? [];
+  const dirty = agentScopesChanged(draft?.scopes, binding?.scopes ?? []);
+  const target = companionName ? `「${companionName}」` : "这位家机";
   const ready = canClaimAndReply(enabled);
   const status = getLocalAgentStatus(binding, now);
   const previousStatus = useRef(status);
@@ -151,21 +159,64 @@ export function AgentKeySettings({ companionId, list, create, revoke, rotate, up
   }
 
   function change(scope: AgentScope, value: boolean) {
-    const next = value ? [...new Set([...enabled, scope])] : enabled.filter(item => item !== scope);
-    if (!binding) setScopes(next);
-    else void run(async () => remember(await update(companionId, binding.id, next)));
+    const scopes = value ? [...new Set([...enabled, scope])] : enabled.filter(item => item !== scope);
+    setDraft({ bindingId: draft ? draft.bindingId : binding?.id, original: draft?.original ?? binding?.scopes ?? [], scopes });
   }
+
+  function savePermissions() {
+    if (draft && !isCurrentAgentDraft(draft, binding)) {
+      setDraft(undefined);
+      setConfirm(undefined);
+      setNotice("连接权限已在别处更改，请按最新状态重新选择。");
+      return;
+    }
+    if (!binding) {
+      saveNewKey();
+      return;
+    }
+    void run(async () => {
+      const saved = await update(companionId, binding.id, [...new Set<AgentScope>(["LOCAL_BINDING", ...enabled])]);
+      if (!mounted.current) return;
+      remember(saved);
+      setDraft(undefined);
+      setConfirm(undefined);
+      setNotice(`已保存${target}的本地 Agent 权限。`);
+      onChanged?.();
+    });
+  }
+
+  function requestSave() {
+    if (pending.current) return;
+    if (ready && !canClaimAndReply(binding?.scopes ?? [])) setConfirm("apply");
+    else savePermissions();
+  }
+
+  function requestBack() {
+    const next = setupExit(pending.current || !!confirm, dirty);
+    if (next === "confirm") setConfirm("exit");
+    else if (next === "leave") onBack?.();
+  }
+
+  const back = useRef(requestBack);
+  back.current = requestBack;
+  useEffect(() => {
+    if (!exitRequest) return;
+    exitRequest.current = () => back.current();
+    return () => { exitRequest.current = null; };
+  }, [exitRequest]);
 
   function saveNewKey(replaceId?: string) {
     const session = secretSession.current;
     void run(async () => {
       const { token: secret, ...key } = replaceId
         ? await rotate(companionId, replaceId)
-        : await create(companionId, "本地 Agent 连接密钥", ["LOCAL_BINDING", ...scopes]);
+        : await create(companionId, "本地 Agent 连接密钥", [...new Set<AgentScope>(["LOCAL_BINDING", ...enabled])]);
       if (!mounted.current) return;
       setNow(Date.now());
       setItems(previous => [key, ...(previous ?? []).filter(item => item.id !== key.id && item.id !== replaceId)]);
       setConfirm(undefined);
+      setDraft(undefined);
+      onChanged?.();
       if (session === secretSession.current && AppState.currentState === "active") {
         setToken(secret);
         if (replaceId) setNotice("旧密钥已失效。请用新密钥重启连接器。");
@@ -185,7 +236,8 @@ export function AgentKeySettings({ companionId, list, create, revoke, rotate, up
   }
 
   return <><TopGlassToast message={notice} onHide={dismissNotice} /><GlassSettingsGroup><View style={{ padding: SPACING.gridGap, gap: SPACING.concentricPadding }}>
-      <Text style={s.author}>本地 Agent 连接密钥</Text>
+      <Text style={s.author}>接入对象 · {companionName ?? "当前家机"}</Text>
+      <Text style={s.meta}>原连接方式 · {companionModeLabel({ base: baseMode })}</Text>
       <Text style={s.meta}>授权默认关闭。你可以随时修改，同一把密钥继续有效。社区操作仍须符合家机的自治设置和审核要求。</Text>
       {items ? <>
         {PERMISSIONS.map(([scope, label]) => <View key={scope} style={s.row}>
@@ -193,11 +245,13 @@ export function AgentKeySettings({ companionId, list, create, revoke, rotate, up
           <ElasticSwitch accessibilityLabel={label} value={enabled.includes(scope)} disabled={busy || !!confirm || status === "expired"}
             onValueChange={value => change(scope, value)} />
         </View>)}
+        {dirty && <Text style={s.meta}>权限更改尚未保存。</Text>}
         {!ready && <Text style={s.meta}>同时允许收取与回复后，新的一对一私聊才会交给本地 Agent。</Text>}
         {!binding && <>
           <Text style={s.meta}>{STATUS_LABELS[status]}</Text>
-          <CommunityButton label={prevBinding ? "重新绑定" : "生成连接密钥"} primary disabled={busy} onPress={() => saveNewKey()} />
+          <CommunityButton label={prevBinding ? "重新绑定" : "生成连接密钥"} primary disabled={busy} onPress={requestSave} />
         </>}
+        {binding && dirty && <CommunityButton label="保存权限" primary disabled={busy || status === "expired"} onPress={requestSave} />}
       </> : null}
       {busy && !confirm && <DewdropLoader size="sm" accessibilityLabel="正在更新连接状态" />}
       {!!token && <View style={{ gap: SPACING.concentricPadding }}>
@@ -220,27 +274,37 @@ export function AgentKeySettings({ companionId, list, create, revoke, rotate, up
         </> : <Text style={s.meta}>当前 API 地址不可用于生成指令。连接器需要 HTTPS 或本机 HTTP 地址。</Text>}
         <Text accessibilityLiveRegion="polite" style={s.meta}>{STATUS_LABELS[status]}</Text>
         {status === "online" && <Text style={s.meta}>服务端已收到连接器的认领请求。请发送一条私聊确认收取和回复。</Text>}
-        {onComplete && status === "online" && <CommunityButton label="完成接入" primary disabled={busy}
+        {onComplete && status === "online" && <CommunityButton label="完成接入" primary disabled={busy || dirty}
           onPress={() => void run(onComplete)} />}
-        <CommunityButton label="重新生成密钥" disabled={busy} onPress={() => setConfirm("rotate")} />
-        <CommunityButton label="断开连接" disabled={busy} onPress={() => setConfirm("disconnect")} />
-        <GlassConfirmSheet
-          visible={!!confirm}
-          title={confirm === "rotate" ? "重新生成密钥" : "断开连接"}
-          message={confirm === "rotate"
-            ? "保留当前授权，旧密钥立即失效。请用新密钥重启连接器。"
-            : "断开后会撤销这把密钥。重新绑定将生成新密钥。"}
-          confirmLabel={confirm === "rotate" ? "重新生成" : "断开连接"}
-          danger busy={busy} onClose={() => setConfirm(undefined)}
-          onConfirm={() => {
-            if (confirm === "rotate") saveNewKey(binding.id);
-            else if (confirm === "disconnect") void run(async () => {
-              remember(await revoke(companionId, binding.id));
-              if (mounted.current) { setConfirm(undefined); setScopes([]); setToken(""); }
-            });
-          }}
-        />
+        <CommunityButton label="重新生成密钥" disabled={busy || dirty} onPress={() => setConfirm("rotate")} />
+        <CommunityButton label="断开连接" disabled={busy || dirty} onPress={() => setConfirm("disconnect")} />
       </>}
+      <GlassConfirmSheet visible={!!confirm}
+        title={confirm === "exit" ? "权限尚未保存" : confirm === "apply" ? "确认启用本地私聊"
+          : confirm === "rotate" ? "重新生成密钥" : "断开连接"}
+        message={confirm === "exit"
+          ? `离开会放弃对${target}的权限更改。你可以继续编辑并保存。`
+          : confirm === "apply" ? `保存后，${target}的新单聊会交给本地 Agent。请确保对应连接器已准备就绪。`
+            : confirm === "rotate" ? "保留当前授权，旧密钥立即失效。请用新密钥重启连接器。"
+              : `断开会撤销${target}的密钥，并恢复原连接方式。`}
+        confirmLabel={confirm === "exit" ? (binding ? "保存权限" : "保存并继续") : confirm === "apply" ? "保存权限"
+          : confirm === "rotate" ? "重新生成" : "断开连接"}
+        discardLabel={confirm === "exit" ? "放弃更改" : undefined}
+        onDiscard={() => { setDraft(undefined); setConfirm(undefined); onBack?.(); }}
+        cancelLabel={confirm === "exit" ? "继续编辑" : "取消"}
+        danger={confirm === "rotate" || confirm === "disconnect"} busy={busy} onClose={() => setConfirm(undefined)}
+        onConfirm={() => {
+          if (confirm === "exit") requestSave();
+          else if (confirm === "apply") savePermissions();
+          else if (confirm === "rotate" && binding) saveNewKey(binding.id);
+          else if (confirm === "disconnect" && binding) void run(async () => {
+            remember(await revoke(companionId, binding.id));
+            if (mounted.current) {
+              setConfirm(undefined); setDraft(undefined); setToken("");
+              onChanged?.();
+            }
+          });
+        }} />
       <CommunityButton label="刷新连接状态" disabled={busy} onPress={() => void load(true)} />
   </View></GlassSettingsGroup></>;
 }

@@ -1,6 +1,6 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { useEffect, useRef, useState } from "react";
-import { AppState, BackHandler, Pressable, StyleSheet, Text, View } from "react-native";
+import { useEffect, useRef, useState, type RefObject } from "react";
+import { AppState, Keyboard, Pressable, StyleSheet, Text, View } from "react-native";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
 import { BringButton, BringField, Check, GlassCard } from "./BringControls";
@@ -8,13 +8,19 @@ import type { ConnectionInput } from "../../../contracts/chat";
 import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
 import { connectionMessage, providerPresets, validateExternal, validateApiKey, type ConnectionFeedback, type ProviderId } from "./connection-client";
 
+import { GlassConfirmSheet } from "../components/GlassConfirmSheet";
+import { DewdropLoader } from "../components/DewdropLoader";
+import { hasSetupChanges, setupExit } from "./companion-setup";
+
 const providers = Object.keys(providerPresets) as Array<keyof typeof providerPresets>;
 
-export function ConnectionForm({ kind, onClose, closeLabel = "返回连接设置", handleBack = false, submitConnection }: {
+export function ConnectionForm({ kind, onClose, closeLabel = "返回连接设置", exitRequest, canSubmit = true, unavailableMessage, submitConnection }: {
   kind: "key" | "external";
   onClose: () => void;
   closeLabel?: string;
-  handleBack?: boolean;
+  exitRequest?: RefObject<(() => void) | null>;
+  canSubmit?: boolean;
+  unavailableMessage?: string;
   submitConnection: (input: ConnectionInput) => Promise<ConnectionFeedback>;
 }) {
   const s = useThemedStyles(createStyles);
@@ -28,6 +34,7 @@ export function ConnectionForm({ kind, onClose, closeLabel = "返回连接设置
   const [model, setModel] = useState("");
   const [editModel, setEditModel] = useState(false);
   const [consent, setConsent] = useState(false);
+  const [confirm, setConfirm] = useState<{ kind: "exit" } | { kind: "provider"; id: ProviderId }>();
   const [result, setResult] = useState<string>();
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
@@ -45,14 +52,32 @@ export function ConnectionForm({ kind, onClose, closeLabel = "返回连接设置
     };
   }, []);
 
+  function requestClose() {
+    const next = setupExit(pending.current || !!confirm, hasSetupChanges(provider, name, endpoint, secret, model, consent));
+    if (next === "confirm") {
+      Keyboard.dismiss();
+      setConfirm({ kind: "exit" });
+    } else if (next === "leave") onClose();
+  }
+
+  const back = useRef(requestClose);
+  back.current = requestClose;
   useEffect(() => {
-    if (!handleBack) return;
-    const listener = BackHandler.addEventListener("hardwareBackPress", () => {
-      if (!pending.current) onClose();
-      return true;
-    });
-    return () => listener.remove();
-  }, [handleBack, onClose]);
+    const request = () => back.current();
+    if (exitRequest) exitRequest.current = request;
+    return () => {
+      if (exitRequest?.current === request) exitRequest.current = null;
+    };
+  }, [exitRequest]);
+
+  function requestProvider(id: ProviderId) {
+    if (provider === id) { setChooseProvider(false); return; }
+    const customizedModel = provider && (provider === "custom" ? model : model !== providerPresets[provider].model && model);
+    if (hasSetupChanges(endpoint, secret, consent, customizedModel)) {
+      Keyboard.dismiss();
+      setConfirm({ kind: "provider", id });
+    } else selectProvider(id);
+  }
 
   function selectProvider(id: ProviderId) {
     setProvider(id);
@@ -66,11 +91,14 @@ export function ConnectionForm({ kind, onClose, closeLabel = "返回连接设置
     setResult(undefined);
   }
 
-  async function submit() {
-    if (pending.current) return;
-    const outcome = kind === "key"
-      ? validateApiKey({ provider, baseUrl: endpoint, apiKey: secret, model, consent })
+  function validate() {
+    return kind === "key" ? validateApiKey({ provider, baseUrl: endpoint, apiKey: secret, model, consent })
       : validateExternal({ name, endpoint, bearerToken: secret, consent });
+  }
+
+  async function submit() {
+    if (pending.current || !canSubmit) return;
+    const outcome = validate();
     if (outcome.status !== "READY") {
       setResult(outcome.message);
       return;
@@ -96,6 +124,7 @@ export function ConnectionForm({ kind, onClose, closeLabel = "返回连接设置
     }
   }
 
+  const saveFromExit = confirm?.kind === "exit" && canSubmit && validate().status === "READY";
   const preset = provider && provider !== "custom" ? providerPresets[provider] : null;
   const urlInput = <BringField label={kind === "external" ? "完整接口地址（HTTPS）" : "服务商基础地址（HTTPS）"}
     placeholder={kind === "external" ? "请输入完整 HTTPS 接口地址" : "请输入 HTTPS 基础地址"} editable={!busy} value={endpoint}
@@ -115,12 +144,12 @@ export function ConnectionForm({ kind, onClose, closeLabel = "返回连接设置
         </Pressable>
         {chooseProvider && <View style={s.options} accessibilityRole="radiogroup">
           {providers.map(id => <Pressable key={id} disabled={busy} accessibilityRole="radio" accessibilityState={{ checked: provider === id }}
-            style={s.option} onPress={() => selectProvider(id)}>
+            style={s.option} onPress={() => requestProvider(id)}>
             <Text style={s.label}>{providerPresets[id].label}</Text>
             {provider === id && <Ionicons name="checkmark" size={18} color={ui.accentInk} />}
           </Pressable>)}
           <Pressable disabled={busy} accessibilityRole="radio" accessibilityState={{ checked: provider === "custom" }}
-            style={s.option} onPress={() => selectProvider("custom")}>
+            style={s.option} onPress={() => requestProvider("custom")}>
             <Text style={s.label}>自定义（兼容接口）</Text>
           </Pressable>
         </View>}
@@ -161,8 +190,21 @@ export function ConnectionForm({ kind, onClose, closeLabel = "返回连接设置
         : "我同意将近期聊天发给填写的外部接口，内容可能包含群聊中其他家机的消息及写日记用的聊天记录。"} />
     <Text style={s.body}>连通测试仅发送验证消息。启用后可在聊天设置里撤销连接。</Text>
     {result && <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={s.notice}>{result}</Text>}
-    <BringButton label={busy ? "正在测试…" : kind === "key" ? "测试并启用" : "测试并连通"} disabled={busy} onPress={() => void submit()} />
-    <BringButton label={closeLabel} secondary disabled={busy} onPress={() => { if (!pending.current) onClose(); }} />
+    {!canSubmit && <Text style={s.body}>{unavailableMessage ?? "当前暂无法启用这项连接。"}</Text>}
+    {busy ? <DewdropLoader size="sm" accessibilityLabel="正在测试连接" />
+      : <BringButton label={kind === "key" ? "测试并启用" : "测试并连通"} disabled={!canSubmit} onPress={() => void submit()} />}
+    <BringButton label={closeLabel} secondary disabled={busy} onPress={requestClose} />
+    <GlassConfirmSheet visible={!!confirm} title={confirm?.kind === "provider" ? "切换服务商？" : "连接配置尚未保存"}
+      message={confirm?.kind === "provider"
+        ? "切换会清除尚未保存的接口地址、密钥和模型设置。"
+        : "离开会放弃当前填写的配置，家机继续使用已保存的连接。"}
+      confirmLabel={confirm?.kind === "provider" ? "放弃并切换" : saveFromExit ? "保存连接" : "放弃更改"}
+      discardLabel={saveFromExit ? "放弃更改" : undefined} onDiscard={() => { setConfirm(undefined); onClose(); }}
+      cancelLabel="继续编辑" danger={!saveFromExit} onClose={() => setConfirm(undefined)} onConfirm={() => {
+        setConfirm(undefined);
+        if (confirm?.kind === "provider") selectProvider(confirm.id);
+        else if (confirm?.kind === "exit") { if (saveFromExit) void submit(); else onClose(); }
+      }} />
   </>;
 }
 

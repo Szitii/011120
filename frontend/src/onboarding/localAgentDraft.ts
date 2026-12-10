@@ -1,6 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
-type LocalAgentDraft = { companionId: string } | { name: string; importKey: string; approvalKey: string };
+export type LocalAgentDraft = { companionId: string } | { name: string; importKey: string; approvalKey: string };
 
 export function localAgentDraftKey(ownerId: string) {
   return `companion:local-agent-draft:v1:${ownerId}`;

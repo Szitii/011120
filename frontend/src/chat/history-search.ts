@@ -1,6 +1,5 @@
 import type { ChatMessage } from "../../../contracts/chat.ts";
-import { decodeChatContent, isFavoriteSticker } from "./chat-content.ts";
-import { formatCommunityShare, parseCommunityShare } from "../community/share-message.ts";
+import { displayChatContent, HIDDEN_CHAT_TOOL_CONTENT, isFavoriteSticker } from "./chat-content.ts";
 
 export type HistoryFilter =
   | { type: "all" }
@@ -20,13 +19,11 @@ export const historyKeyword = (value: string) => normalize(value.trim());
 
 export function historySummary(message: ChatMessage): string {
   if (isFavoriteSticker(message)) return "收藏表情";
-  const { text } = decodeChatContent(message.body);
-  const forwarded = parseCommunityShare(text);
-  if (forwarded) return formatCommunityShare(forwarded.share, forwarded.note).replace(/\s+/g, " ");
+  const { text, toolOnly } = displayChatContent(message.body);
   if (text && !(message.images?.length && text === "[图片]")) return text.replace(/\s+/g, " ");
   if (message.images?.length) return "图片";
   if (message.audio) return "语音消息";
-  return "消息";
+  return toolOnly ? HIDDEN_CHAT_TOOL_CONTENT : "消息";
 }
 
 export function historyMatches(message: ChatMessage, keyword: string, filter: HistoryFilter): boolean {
@@ -36,7 +33,7 @@ export function historyMatches(message: ChatMessage, keyword: string, filter: Hi
     if (!(time >= filter.start && time < filter.end)) return false;
   }
   if (filter.type === "media" && !message.images?.length) return false;
-  if (filter.type === "forwarded" && !parseCommunityShare(message.body)) return false;
+  if (filter.type === "forwarded" && !displayChatContent(message.body).forwarded) return false;
   return !keyword || normalize(historySummary(message)).includes(keyword);
 }
 

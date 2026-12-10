@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { BackHandler, Keyboard, StyleSheet, Text, View } from "react-native";
 import type { ChatModelList, ChatSettings, CompanionConnection, ReplyRule, VoiceList } from "../../../contracts/chat";
 import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
+import { companionModeLabel, type CompanionMode } from "../onboarding/companion-setup";
 import { AgentKeySettings } from "./AgentKeySettings";
 import { CompanionSecretSettings } from "./CompanionSecretSettings";
 import { BadgeWallSettings } from "../community/BadgeWall";
@@ -63,6 +64,7 @@ type SettingsPage = keyof typeof PAGES;
 export function ChatSettingsScreen({
   client, companionId, companions = [], connectionKind, connectionsEnabled, groupSendEnabled, companionReachEnabled,
   featureLoadNotice, retryFeatures, onAvailabilityChanged, onBack, chatId, ownerId, onDeleteCompanion,
+  companionName, companionMode, onConnectionUpdated,
   onConversationDeleted, onOpenSkillHall, onOpenHistory, focusPersona = false, focusConnection,
 }: {
   client: ChatClient;
@@ -77,6 +79,9 @@ export function ChatSettingsScreen({
   featureLoadNotice?: string;
   retryFeatures?: () => void;
   onAvailabilityChanged: () => void;
+  companionName?: string;
+  companionMode?: CompanionMode;
+  onConnectionUpdated?: () => void;
   onBack?: () => void;
   onDeleteCompanion?: () => Promise<void>;
   onConversationDeleted?: () => void;
@@ -232,11 +237,13 @@ export function ChatSettingsScreen({
     if (commit && rules.every(rule => !replyRuleError(rule))) void save({ replyRules: rules });
   }
 
+  const formExit = useRef<(() => void) | null>(null);
   const exitRef = useRef(false);
   async function handleBack() {
     if (pending.current || themePending.current || preferences.busy || deletingRef.current || exitRef.current) return;
     exitRef.current = true;
     try {
+      if ((connectionMode || page === "agent") && formExit.current) { formExit.current(); return; }
       if (connectionMode) {
         Keyboard.dismiss();
         setConnectionMode(undefined);
@@ -291,8 +298,7 @@ export function ChatSettingsScreen({
   const open = (next: SettingsPage) => () => setPage(next);
   const skillCounts = skillSummary(skills.data);
   const validRules = rulesDraft?.every(rule => !replyRuleError(rule)) ?? false;
-  const connectionLabel = connection?.kind === "PLATFORM" ? "平台托管" : connection?.kind === "BYOK" ? "自带 Key"
-    : connection?.kind === "EXTERNAL" ? "自建家机" : undefined;
+  const connectionLabel = companionModeLabel({ ...companionMode, base: connection?.kind ?? companionMode?.base });
   const pendingView = notice
     ? <GlassEmptyState compact icon="cloud-offline-outline" title={notice} actionLabel="重新加载" onAction={() => setReload(value => value + 1)} />
     : <DewdropLoader size="sm" label="正在读取聊天设置" />;
@@ -357,7 +363,7 @@ export function ChatSettingsScreen({
         return companionId && client.saveConnection && <ConnectionSettings client={client} companionId={companionId} companions={companions}
           mode={connectionMode} onModeChange={setConnectionMode} enabled={connectionsEnabled}
           featureLoadNotice={featureLoadNotice} retryFeatures={retryFeatures} onAvailabilityChanged={onAvailabilityChanged}
-          onConnectionChange={setConnection} />;
+          companionName={companionName} exitRequest={formExit} onConnectionChange={setConnection} onSaved={onConnectionUpdated} />;
       case "rules":
         return rulesDraft && <ReplyRulesSettings rules={rulesDraft} disabled={saving} onChange={updateRules} />;
       case "secret":
@@ -366,13 +372,15 @@ export function ChatSettingsScreen({
         return companionId && client.listAgentKeys && client.createAgentKey && client.revokeAgentKey
           && client.rotateAgentKey && client.updateAgentKey && <AgentKeySettings
             companionId={companionId} list={client.listAgentKeys} create={client.createAgentKey} revoke={client.revokeAgentKey}
-            rotate={client.rotateAgentKey} update={client.updateAgentKey} />;
+            rotate={client.rotateAgentKey} update={client.updateAgentKey}
+            companionName={companionName} baseMode={connection?.kind ?? companionMode?.base}
+            exitRequest={formExit} onChanged={onConnectionUpdated} onBack={() => setPage("advanced")} />;
       case "advanced": {
         const usableModels = (models?.items ?? []).filter(item => item.available);
         return <>
           <Group title="模型与连接">
             {companionId && client.saveConnection && <SettingsRow label={PAGES.connection} detail={connectionLabel}
-              subtitle="用平台提供的服务，或接入自己的家机" onPress={open("connection")} />}
+              subtitle={companionMode?.local ? "原连接用于其余对话场景" : "选择平台托管、自带 API 或外部 HTTPS"} onPress={open("connection")} />}
             {form ? <SettingsRow label="聊天模型 · 使用平台默认" subtitle="由平台为日常聊天选择模型"
               disabled={saving} selected={form.model === null} onPress={() => void save({ model: null })} /> : pendingView}
             {form && usableModels.map(item => <SettingsRow key={item.id} label={item.name} subtitle={TIER[item.tier]} disabled={saving}
@@ -438,7 +446,7 @@ export function ChatSettingsScreen({
     }
   }
 
-  const title = connectionMode === "key" ? "自带 API Key" : connectionMode === "external" ? "连接自建家机" : page ? PAGES[page] : "聊天设置";
+  const title = connectionMode === "key" ? "自带 API Key" : connectionMode === "external" ? "连接外部 HTTPS 服务" : page ? PAGES[page] : "聊天设置";
   let headerAction: ReactNode;
   if (page === "memory" && client.addMemory && memory.data) headerAction = <GlassHeaderAction label="新增长期记忆" icon="add"
     disabled={memory.data.items.length >= MEMORY_LIMIT} onPress={() => setEdit("memory")} />;

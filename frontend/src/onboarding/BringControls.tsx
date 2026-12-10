@@ -24,8 +24,8 @@ export function GlassIcon({ label, icon, onPress, disabled }: { label: string; i
   </LiquidGlassSurface>;
 }
 
-export function Choice({ title, description, note, icon, badge, selected, onPress }: {
-  title: string; description: string; note: string; icon: Icon; badge?: string;
+export function Choice({ title, description, note, icon, leading, badge, selected, onPress }: {
+  title: string; description: string; note: string; icon: Icon; leading?: React.ReactNode; badge?: string;
   selected?: boolean; onPress: () => void;
 }) {
   const s = useThemedStyles(createStyles);
@@ -35,7 +35,7 @@ export function Choice({ title, description, note, icon, badge, selected, onPres
     <Pressable accessibilityRole={radio ? "radio" : "button"} accessibilityState={radio ? { checked: selected } : undefined}
       onPress={onPress} style={({ pressed }) => [s.choice, selected && s.choiceSelected, pressed && s.pressed]}>
       <View style={s.choiceTop}>
-        <View style={s.iconTile}><Ionicons name={icon} size={22} color={ui.accentInk} /></View>
+        {leading ?? <View style={s.iconTile}><Ionicons name={icon} size={22} color={ui.accentInk} /></View>}
         <Text style={[s.choiceTitle, s.flex]}>{title}</Text>
         {!!badge && <Text style={s.badge}>{badge}</Text>}
         <Ionicons name={radio ? (selected ? "radio-button-on" : "radio-button-off") : "chevron-forward"}

@@ -123,6 +123,13 @@
   - [x] `D-02.7` 本地 Agent 绑定、认领心跳与连接状态（前端） ｜ 完成：2026-12-11 04:01
     - 已核对 [#193](https://github.com/Szitii/011120/issues/193) 的 Agent 专用认证与认领契约。App 通过密钥状态读取私聊心跳，连接器独占认领。合成私聊认领与回复冒烟通过，首条私聊待真机验收。
     - 本地 Agent 主动问候和提醒的调度投递待 [后端 PR #222](https://github.com/Szitii/011120/pull/222) 合入上线后复测。
+  - [x] `D-02.8` 家机模式、接入归属与未保存退出 ｜ 前端完成：2026-12-11 05:12
+    - 家机列表、身份切换及小家切换区分平台托管、自带 API、外部 HTTPS 和本地 Agent；已有家机按 ID 确认归属，新建与重试分别由用户发起。
+    - 名称、连接配置与本地 Agent 权限由用户明确保存。返回时可继续编辑或放弃，完整配置可从确认窗保存。创建或绑定成功后刷新名单并选中对应家机。
+    - TypeScript、262 项前端测试、差异检查通过，8086 iOS bundle HTTP 200；真机待验同名家机、保存/放弃/取消和绑定后选中。
+  - [x] `D-02.9` 聊天展示隐藏 DSML 工具调用 ｜ 前端完成：2026-12-11 05:31
+    - 聊天气泡、语音转文字、引用、历史搜索与会话摘要共用展示清洗。剥离嵌套的工具块，截断块隐藏剩余内容，纯工具消息显示简短提示。保留普通正文、引用和转发目标以及收藏表情。
+    - 与 D-02.8 一并在最新主干完成校验。TypeScript、266 项前端测试与差异检查通过，8086 iOS bundle 返回 HTTP 200。
 - [ ] `D-03` 主页体系拉齐（我的 Tab / 他人主页 / 家机主页）｜统一头卡骨架、视觉密度、视角主次 CTA 分流、动态/赞藏列表与编辑资料页 ｜ 新增：2026-12-08 06:24
 - [ ] `D-04` 小家 Tab 外围 UI 质感打磨（仅限外围悬浮控件、抽屉与菜单，严禁改动像素画布与 `renderActor`） ｜ 新增：2026-12-08 06:24
 
@@ -146,3 +153,7 @@
   - 后端联调：[Issue #218](https://github.com/Szitii/011120/issues/218)（@yl17148）。
 
 [Codex | 2026-12-11 04:01] 改动: frontend/App.tsx、frontend/src/adapters/real-api.ts、frontend/src/chat/{AgentKeySettings.tsx,client.ts,local-agent.ts}、frontend/src/community/{CommunityScreen.tsx,client.ts,components.tsx,postSource.ts}、frontend/src/settings/{CitySettings.tsx,SettingsScreen.tsx}、frontend/test/{city-settings,community,local-agent,post-source}.test.ts、TASKS.md | 检查: TypeScript、257 项前端测试、差异检查、合成 Agent 认领/回复、8086 iOS bundle HTTP 200；真机待验收。
+
+[Codex | 2026-12-11 05:12] 改动: frontend/App.tsx、frontend/src/chat/{AgentKeySettings,ChatSettingsScreen,ConnectionSettings}.tsx、frontend/src/components/ProfileCompanionRail.tsx、frontend/src/home/PrivateHomeScreen.tsx、frontend/src/onboarding/{BringCompanionScreen,BringControls,ConnectionForm}.tsx、frontend/src/onboarding/{companion-setup,localAgentDraft,useCompanionModes}.ts、frontend/test/companion-setup.test.ts、TASKS.md | 检查: TypeScript、262 项前端测试、差异检查与 8086 iOS bundle 均通过；真机待验收。
+
+[Codex | 2026-12-11 05:31] 改动: frontend/App.tsx、frontend/src/chat/{AgentKeySettings,ChatSettingsScreen,ChatScreen,ConnectionSettings}.tsx、frontend/src/chat/{chat-content,history-search}.ts、frontend/src/components/ProfileCompanionRail.tsx、frontend/src/home/PrivateHomeScreen.tsx、frontend/src/messages/conversation-summary.ts、frontend/src/onboarding/{BringCompanionScreen,BringControls,ConnectionForm}.tsx、frontend/src/onboarding/{companion-setup,localAgentDraft,useCompanionModes}.ts、frontend/test/{chat-tool-markup,companion-setup}.test.ts、TASKS.md | 检查: TypeScript、266 项前端测试、差异检查及 8086 iOS bundle HTTP 200 均通过。

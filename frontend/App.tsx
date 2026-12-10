@@ -1,3 +1,4 @@
+import { SubPageHeader } from "./src/components/SubPageHeader";
 import type { BeginNoticeRead, NoticeReadSource } from "./src/messages/notice-read";
 import { AgentKeySettings } from "./src/chat/AgentKeySettings";
 import type { HomeChange } from "../contracts/chat";
@@ -13,7 +14,9 @@ import type { Badges, PlatformFeatures } from "../contracts/chat";
 import { useAppIsActive } from "./src/state/useAppIsActive";
 import { ConnectionBanner } from "./src/state/ConnectionBanner";
 import { ConnectionForm } from "./src/onboarding/ConnectionForm";
-import { clearLocalAgentDraft } from "./src/onboarding/localAgentDraft";
+import { companionModeLabel, resolveOwnedCompanion, updateSavedCompanion, type CompanionModes } from "./src/onboarding/companion-setup";
+import { useCompanionModes } from "./src/onboarding/useCompanionModes";
+import { clearLocalAgentDraft, readLocalAgentDraft } from "./src/onboarding/localAgentDraft";
 import { BringCompanionScreen } from "./src/onboarding/BringCompanionScreen";
 import { useThemedStyles } from "./src/theme/SkinProvider";
 import type { UiPalette } from "./src/theme/skinTokens";
@@ -307,6 +310,10 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
   }, [draftSaved]);
   const invalidateCommunity = useCallback(() => setCommunityRevision(value => value + 1), []);
   const [companionDeleteRevision, setCompanionDeleteRevision] = useState(0);
+  const localAgentBack = useRef<(() => void) | null>(null);
+  const bringConnectionBack = useRef<(() => void) | null>(null);
+  const [setupNotice, setSetupNotice] = useState("");
+  const clearSetupNotice = useCallback(() => setSetupNotice(""), []);
   const [createdHome, setCreatedHome] = useState<OwnerCompanionSummary>();
   const [selectedHomeCompanionId, setSelectedHomeCompanionId] = useState<string>();
   const ownerCompanionsRequest = useRef(0);
@@ -414,6 +421,16 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
     setHomeSwitcherOpen(false);
   }, [homeVisible, homeScope?.ownerId, homeScope?.companionId]);
   const appActive = useAppIsActive();
+  const rosterForSetup = useMemo(() => {
+    const items = ownerCompanions.kind === "success" ? ownerCompanions.value.items : [];
+    return createdHome && !resolveOwnedCompanion(items, createdHome.companionId) ? [...items, createdHome] : items;
+  }, [createdHome, ownerCompanions]);
+  const { modes: companionModes, refreshModes } = useCompanionModes(client.api.chat, ownerId,
+    rosterForSetup.map(item => item.companionId).join(","), appActive && (switcherOpen || homeSwitcherOpen || route.type === "bring-companion"
+      || route.type === "local-agent" || route.type === "chat-settings" || (route.type === "root" && route.tab === "my")));
+  const localAgentTarget = route.type === "local-agent" ? resolveOwnedCompanion(rosterForSetup, route.companionId) : undefined;
+  const connectionTarget = route.type === "bring-connection" ? resolveOwnedCompanion(rosterForSetup, route.companionId) : undefined;
+
   const authenticatedOwner = identityValue?.viewer.ownerId;
   const avatarMedia = client.api.community;
   const avatarStorage = avatarMedia?.uploadPostMedia && avatarMedia.deletePostMedia
@@ -1033,9 +1050,11 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
   }
 
   useEffect(() => {
-    if (route.type === "root" || route.type === "compose-post" || route.type === "bring-companion" || route.type === "bring-connection" || route.type === "chat-settings") return;
+    if (route.type === "root" || route.type === "compose-post" || route.type === "bring-companion" || route.type === "chat-settings") return;
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
-      goBack();
+      if (route.type === "local-agent" && localAgentBack.current) localAgentBack.current();
+      else if (route.type === "bring-connection" && bringConnectionBack.current) bringConnectionBack.current();
+      else goBack();
       return true;
     });
     return () => subscription.remove();
@@ -1141,7 +1160,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
           companionName: chat.title ?? chat.members.map(member => member.displayName).join("、"),
           fromTab: current.rootTab,
         }))} />}
-      <TopGlassToast message={publishToast || undefined} topOffset={60} onHide={() => setPublishToast("")} />
+      <TopGlassToast message={publishToast || setupNotice || undefined} topOffset={60} onHide={publishToast ? () => setPublishToast("") : clearSetupNotice} />
 
       {!isMoment && !(route.type === "community-target" && (route.target.type === "detail" || route.target.type === "likers"))
         && route.type !== "chat" && route.type !== "chat-settings" && route.type !== "chat-history" && route.type !== "compose-post" && route.type !== "community-search" && route.type !== "bring-companion" && route.type !== "bring-connection" && route.type !== "diary" && route.type !== "album" && route.type !== "important-days" && route.type !== "skill-hall" && (
@@ -1206,7 +1225,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
           isSampleCompanion={isSampleCompanion}
           avatar={worldVisible ? composeAvatar : activeAvatar}
           identityLoading={identity.kind === "loading"}
-          onBack={goBack}
+          onBack={route.type === "local-agent" ? () => localAgentBack.current ? localAgentBack.current() : goBack() : goBack}
           onIdentity={() => setSwitcherOpen(true)}
           onOpenAppearance={() => setNav(current => pushRoute(current, { type: "settings" }))}
           onOpenSettings={() => setNav(current => pushRoute(current, { type: "settings" }))}
@@ -1297,6 +1316,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
           companions={availableCompanions}
           onSelectCompanion={selectHomeCompanion}
           switcherOpen={homeSwitcherOpen}
+          companionModes={companionModes}
           onCloseSwitcher={() => setHomeSwitcherOpen(false)}
           onOpenChat={canUseChat && homeCompanion ? () => openFromTab("home", {
             type: "chat", companionId: homeCompanion.companionId, companionName: homeCompanion.displayName, fromTab: "home",
@@ -1466,6 +1486,8 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
           companionReachEnabled={features?.companionReach === true}
           focusPersona={route.focusPersona} focusConnection={route.focusConnection} featureLoadNotice={featureLoadNotice} retryFeatures={retryFeatures}
           onAvailabilityChanged={refreshFeatures} onBack={goBack}
+          companionName={resolveOwnedCompanion(rosterForSetup, route.companionId)?.displayName}
+          companionMode={route.companionId ? companionModes[route.companionId] : undefined} onConnectionUpdated={refreshModes}
           onOpenHistory={route.chatId ? () => setNav(current => current.stack.at(-1) === route
             ? pushRoute(current, { type: "chat-history", chatId: route.chatId!, companionId: route.companionId })
             : current) : undefined}
@@ -1575,7 +1597,8 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
           identity={identity}
           isSampleCompanion={isSampleCompanion}
           companionName={companionDisplayName}
-          companions={ownerCompanions}
+          companions={rosterForSetup.length ? { kind: "success", value: { items: rosterForSetup } } : ownerCompanions}
+          companionModes={companionModes}
           homeCompanionId={homeCompanion?.companionId}
           visible={route.type === "root" && route.tab === "my"}
           onOpenCompanionHome={item => {
@@ -1596,7 +1619,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
           onOpenPostDetail={id => openCommunity({ type: "detail", id })}
           onRefresh={() => {
             refreshBadges();
-            if (authenticatedOwner) void loadOwnerCompanions(true);
+            if (authenticatedOwner) { void loadOwnerCompanions(true); refreshModes(); }
           }}
           communityRevision={communityRevision}
           onEditHumanProfile={identityValue?.activeSubject.kind === "OWNER" && client.api.community
@@ -1661,20 +1684,25 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
       {route.type === "local-agent" && ownerId && client.api.chat?.listAgentKeys
         && client.api.chat.createAgentKey && client.api.chat.revokeAgentKey && client.api.chat.rotateAgentKey && client.api.chat.updateAgentKey && (
           <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: CHROME.screenInset, gap: 14 }}>
-            <SecondaryHeading title="连接已有 Agent" />
-            <AgentKeySettings key={JSON.stringify([ownerId, route.companionId])} companionId={route.companionId}
+            <SecondaryHeading title="本地 Agent 接入" />
+            {localAgentTarget ? <AgentKeySettings key={JSON.stringify([ownerId, route.companionId])} companionId={route.companionId}
+              companionName={localAgentTarget.displayName} baseMode={companionModes[route.companionId]?.base}
+              exitRequest={localAgentBack} onBack={goBack} onChanged={refreshModes}
               list={client.api.chat.listAgentKeys} create={client.api.chat.createAgentKey} revoke={client.api.chat.revokeAgentKey} rotate={client.api.chat.rotateAgentKey} update={client.api.chat.updateAgentKey}
               onComplete={async () => {
                 const roster = await loadOwnerCompanions(true);
-                if (!roster?.items.some(item => item.companionId === route.companionId)) {
-                  throw new Error("暂时无法找到这位家机，请刷新后重试。");
+                if (roster && !resolveOwnedCompanion(roster.items, route.companionId)) {
+                  throw new Error("This Companion is no longer available.");
                 }
-                if (homeSelectionKey) await AsyncStorage.setItem(homeSelectionKey, route.companionId);
-                await clearLocalAgentDraft(ownerId);
-                homeSelectionTouched.current = true;
-                setSelectedHomeCompanionId(route.companionId);
+                const draft = await readLocalAgentDraft(ownerId).catch(() => undefined);
+                if (draft && "companionId" in draft && draft.companionId === route.companionId) {
+                  await clearLocalAgentDraft(ownerId).catch(() => undefined);
+                }
+                selectHomeCompanion(route.companionId);
+                refreshModes();
+                setSetupNotice(`已接入「${localAgentTarget.displayName}」`);
                 setNav(current => current.stack.at(-1) === route ? selectTab(current, "home") : current);
-              }} />
+              }} /> : <Centered title="这位家机已不在当前账号的列表中。" />}
           </ScrollView>
       )}
 
@@ -1685,19 +1713,35 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
           api={client.api}
           existingCompanionId={route.companionId}
           ownerId={ownerId}
-          companionCount={availableCompanions.length}
-          companions={availableCompanions}
+          companionCount={rosterForSetup.length}
+          companions={rosterForSetup}
+          currentCompanionId={homeCompanion?.companionId}
+          rosterReady={ownerCompanions.kind === "success" || ownerCompanions.kind === "empty"}
+          reloadRoster={() => void loadOwnerCompanions()}
+          modes={companionModes}
           onConnectAgent={ownerId && client.api.chat?.listAgentKeys && client.api.chat.createAgentKey && client.api.chat.revokeAgentKey && client.api.chat.rotateAgentKey && client.api.chat.updateAgentKey
-            ? companionId => setNav(current => pushRoute(current, { type: "local-agent", companionId }))
+            ? companionId => {
+              if (resolveOwnedCompanion(rosterForSetup, companionId)) setNav(current => pushRoute(current, { type: "local-agent", companionId }));
+            }
             : undefined}
           canConfigureConnection={connectionsEnabled && Boolean(client.api.chat?.saveConnection)}
           onCreated={(created, approvedFields, connectionKind) => {
-            setCreatedHome({
+            const entry: OwnerCompanionSummary = {
               companionId: created.companionId, displayName: created.displayName, identityId: created.id,
               identityVersion: created.version, approvedFields, status: "ACTIVE", socialReady: false,
-            });
+            };
+            setCreatedHome(entry);
+            setOwnerCompanions(previous => ({
+              kind: "success", value: { items: updateSavedCompanion(previous.kind === "success" ? previous.value.items : [], entry) },
+            }));
+            homeSelectionTouched.current = true;
+            setSelectedHomeCompanionId(created.companionId);
+            if (homeSelectionKey) void AsyncStorage.setItem(homeSelectionKey, created.companionId).catch(() => undefined);
+            setSetupNotice(route.companionId ? `已更新「${created.displayName}」`
+              : connectionKind === "local-agent" ? `已保存「${created.displayName}」，可继续接入` : `已保存「${created.displayName}」`);
             invalidateCompanionViews();
-            void loadOwnerCompanions();
+            void loadOwnerCompanions(true);
+            refreshModes();
             setNav(current => {
               const home = selectTab(current, "home");
               if (connectionKind === "local-agent") return pushRoute(home, { type: "local-agent", companionId: created.companionId });
@@ -1709,21 +1753,25 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
         />
       )}
 
-      {route.type === "bring-connection" && (!canUseChat
-        ? <Centered title={viewer?.kind === "OWNER" ? "当前无法打开家机连接设置。" : "请切回用户身份后管理家机连接。"} />
-        : !connectionsEnabled || !client.api.chat?.saveConnection
-          ? retryFeatures && featureLoadNotice
-            ? <ErrorState title={featureLoadNotice} retry onRetry={retryFeatures} />
-            : <Centered title={featureLoadNotice ?? "连接自己的模型暂未开放。"} />
-          : <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-          <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: CHROME.screenInset, gap: 14 }}>
-            <SecondaryHeading title={route.kind === "key" ? "自带 API Key" : "连接自建家机"} />
-            <ConnectionForm kind={route.kind} onClose={goBack} handleBack closeLabel="稍后设置，先去小家" submitConnection={async input => {
-              const result = await client.api.chat!.saveConnection!(route.companionId, input);
-              if (result.result === "CONNECTED") setNav(current => current.stack.at(-1) === route ? popRoute(current) : current);
-              return result;
-            }} />
-          </ScrollView>
+      {route.type === "bring-connection" && (
+        <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+          <SubPageHeader title={route.kind === "key" ? "自带 API Key" : "外部 HTTPS 服务"}
+            onBack={() => bringConnectionBack.current ? bringConnectionBack.current() : goBack()} />
+          {canUseChat && client.api.chat?.saveConnection && connectionTarget
+            ? <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: CHROME.screenInset, gap: 14 }}>
+              <Text style={styles.tinyMuted}>配置对象 · {connectionTarget.displayName}</Text>
+              <ConnectionForm kind={route.kind} exitRequest={bringConnectionBack} onClose={goBack} closeLabel="返回小家"
+                canSubmit={connectionsEnabled} unavailableMessage={featureLoadNotice} submitConnection={async input => {
+                  const result = await client.api.chat!.saveConnection!(route.companionId, input);
+                  if (result.result === "CONNECTED") {
+                    refreshModes();
+                    void loadOwnerCompanions(true);
+                    setSetupNotice(`已保存「${connectionTarget.displayName}」的连接`);
+                    setNav(current => current.stack.at(-1) === route ? popRoute(current) : current);
+                  }
+                  return result;
+                }} />
+            </ScrollView> : <Centered title="当前无法为这位家机配置连接。" />}
         </KeyboardAvoidingView>
       )}
 
@@ -1776,10 +1824,11 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
         identity={identity}
         ownerNickname={ownerNickname}
         ownerAvatar={ownerAvatar}
-        companions={ownerCompanions}
+        companions={rosterForSetup.length ? { kind: "success", value: { items: rosterForSetup } } : ownerCompanions}
         pending={identitySwitchPending}
         error={identitySwitchError}
-        onRetryCompanions={() => void loadOwnerCompanions(true)}
+        modes={companionModes}
+        onRetryCompanions={() => { void loadOwnerCompanions(true); refreshModes(); }}
         onClose={() => { setSwitcherOpen(false); setIdentitySwitchError(undefined); }}
         onOwner={() => void switchIdentity({ kind: "OWNER" })}
         onCompanion={(item) => void switchCompanionFromUi(item)}
@@ -2244,6 +2293,7 @@ function MyScreen({
   companions,
   selfProfile,
   homeCompanionId,
+  companionModes,
   visible,
   onOpenCompanionHome,
   onAddCompanion,
@@ -2266,6 +2316,7 @@ function MyScreen({
   companions: LoadState<OwnerCompanionCollection>;
   selfProfile: LoadState<CompanionProfile>;
   homeCompanionId?: string;
+  companionModes: CompanionModes;
   visible: boolean;
   onOpenCompanionHome: (item: OwnerCompanionSummary) => void;
   onAddCompanion: () => void;
@@ -2402,7 +2453,7 @@ function MyScreen({
           <View style={styles.postSectionHeader}>
             <Text style={[styles.privateHomeSectionTitle, { color: ink }]}>我的家机 ({companions.kind === "success" ? companions.value.items.length : 0})</Text>
           </View>
-          <ProfileCompanionRail visible={visible} items={ownedItems} currentId={homeCompanionId} onAdd={onAddCompanion}
+          <ProfileCompanionRail visible={visible} items={ownedItems} modes={companionModes} currentId={homeCompanionId} onAdd={onAddCompanion}
             onProfile={onOpenCompanionProfile} onChat={onOpenCompanionChat} onHome={onOpenCompanionHome} />
         </View>
       )}
@@ -2547,6 +2598,7 @@ function IdentitySwitcher({
   ownerNickname,
   ownerAvatar,
   companions,
+  modes,
   pending,
   error,
   onRetryCompanions,
@@ -2559,6 +2611,7 @@ function IdentitySwitcher({
   ownerNickname?: string;
   ownerAvatar?: string | null;
   companions: LoadState<OwnerCompanionCollection>;
+  modes: CompanionModes;
   pending: boolean;
   error?: string;
   onRetryCompanions: () => void;
@@ -2624,6 +2677,7 @@ function IdentitySwitcher({
                 <StableAvatar entityId={item.companionId} name={item.displayName} role="companion" uri={item.avatar} size={42} />
                 <View style={styles.switchAccountText}>
                   <Text style={styles.switchAccountName}>{item.displayName}</Text>
+                  <Text style={styles.accountHandle}>{companionModeLabel(modes[item.companionId])}</Text>
                   {!item.socialReady && (
                     <Text style={styles.accountHandle}>尚未公开到社区</Text>
                   )}

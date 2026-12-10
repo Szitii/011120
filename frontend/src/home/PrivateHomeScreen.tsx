@@ -17,6 +17,7 @@ import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { PearlInteractiveRoom, type RoomBookFrame } from "../components/PearlInteractiveRoom";
 import { PressableScale } from "../components/PressableScale";
 import { StableAvatar } from "../components/StableAvatar";
+import { companionModeLabel, type CompanionModes } from "../onboarding/companion-setup";
 import type { OwnerCompanionSummary } from "../contracts";
 import { animateWithMotion, useReducedMotion } from "../theme/motionTokens";
 import { hapticImpactLight } from "../utils/haptics";
@@ -89,6 +90,7 @@ export function PrivateHomeScreen({
   companions = [],
   onSelectCompanion,
   switcherOpen,
+  companionModes,
   onCloseSwitcher,
   onOpenChat,
   isActive,
@@ -107,6 +109,7 @@ export function PrivateHomeScreen({
   companions?: OwnerCompanionSummary[];
   onSelectCompanion?: (companionId: string) => void;
   switcherOpen: boolean;
+  companionModes: CompanionModes;
   onCloseSwitcher: () => void;
   onOpenChat?: () => void;
   isActive: boolean;
@@ -281,7 +284,7 @@ export function PrivateHomeScreen({
               <Pressable
                 key={item.companionId}
                 accessibilityRole="button"
-                accessibilityLabel={item.displayName}
+                accessibilityLabel={`${item.displayName}，${companionModeLabel(companionModes[item.companionId])}`}
                 aria-pressed={active}
                 onPress={() => {
                   onSelectCompanion?.(item.companionId);
@@ -290,7 +293,10 @@ export function PrivateHomeScreen({
                 style={[styles.sheetItem, active && styles.sheetItemActive]}
               >
                 <StableAvatar entityId={item.companionId} name={item.displayName} role="companion" uri={item.avatar} size={34} />
-                <Text style={[styles.sheetName, active && styles.sheetNameActive]}>{item.displayName}</Text>
+                <View style={styles.sheetIdentity}>
+                  <Text style={[styles.sheetName, active && styles.sheetNameActive]}>{item.displayName}</Text>
+                  <Text style={styles.sheetMode}>{companionModeLabel(companionModes[item.companionId])}</Text>
+                </View>
                 {active && <Ionicons name="checkmark-circle" size={20} color={ui.accent} />}
               </Pressable>
             );
@@ -364,6 +370,8 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     borderWidth: 1,
     borderColor: ui.accent,
   },
-  sheetName: { flex: 1, fontSize: 15, fontWeight: "600", color: ui.ink },
+  sheetIdentity: { flex: 1 },
+  sheetMode: { color: ui.muted, fontSize: 12 },
+  sheetName: { fontSize: 15, fontWeight: "600", color: ui.ink },
   sheetNameActive: { color: ui.accentInk },
 });

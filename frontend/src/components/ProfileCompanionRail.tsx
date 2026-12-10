@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ComponentRef } from "react";
 import { Animated, Platform, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
+import { companionModeLabel, type CompanionModes } from "../onboarding/companion-setup";
 import type { OwnerCompanionSummary } from "../contracts";
 import { CHROME, RADIUS } from "../theme/layoutTokens";
 import { animateWithMotion, useReducedMotion } from "../theme/motionTokens";
@@ -15,8 +16,9 @@ import { hapticImpactLight } from "../utils/haptics";
 const CARD = 148;
 const STEP = CARD + CHROME.gridGap;
 
-export function ProfileCompanionRail({ items, currentId, visible, onAdd, onProfile, onChat, onHome }: {
+export function ProfileCompanionRail({ items, modes, currentId, visible, onAdd, onProfile, onChat, onHome }: {
   items: readonly OwnerCompanionSummary[];
+  modes: CompanionModes;
   currentId?: string;
   visible: boolean;
   onAdd: () => void;
@@ -28,6 +30,11 @@ export function ProfileCompanionRail({ items, currentId, visible, onAdd, onProfi
   const viewport = useWindowDimensions();
   const reduced = useReducedMotion();
   const scroll = useRef(new Animated.Value(0)).current;
+  const rail = useRef<ComponentRef<typeof Animated.ScrollView>>(null);
+  const activeIndex = items.findIndex(item => item.companionId === currentId);
+  useEffect(() => {
+    if (visible && activeIndex >= 0) rail.current?.scrollTo({ x: activeIndex * STEP, animated: !reduced });
+  }, [activeIndex, reduced, visible]);
   const [width, setWidth] = useState(0);
   const [centered, setCentered] = useState(0);
   const [menuAnchor, setMenu] = useState<{ id: string; x?: number; y?: number }>();
@@ -60,7 +67,7 @@ export function ProfileCompanionRail({ items, currentId, visible, onAdd, onProfi
   }
 
   return <>
-    <Animated.ScrollView horizontal showsHorizontalScrollIndicator={false}
+    <Animated.ScrollView ref={rail} horizontal showsHorizontalScrollIndicator={false}
       onLayout={event => setWidth(event.nativeEvent.layout.width)}
       contentContainerStyle={[styles.row, { paddingHorizontal: CHROME.screenInset }]} scrollEventThrottle={16}
       onScroll={Animated.event([{ nativeEvent: { contentOffset: { x: scroll } } }], {
@@ -80,7 +87,7 @@ export function ProfileCompanionRail({ items, currentId, visible, onAdd, onProfi
           <LiquidGlassSurface glass blur={false} borderRadius={RADIUS.cardOuter} style={StyleSheet.absoluteFill} />
           <SpecularSweep triggerKey={Math.min(centered, items.length)} active={centered === index} borderRadius={RADIUS.cardOuter} />
           <PressableScale variant="card" haptic="selection" accessibilityRole="button"
-            accessibilityLabel={`打开 ${item.displayName} 的主页`} accessibilityHint="长按打开快捷菜单" accessibilityActions={[{ name: "options", label: "打开快捷菜单" }]}
+            accessibilityLabel={`打开 ${item.displayName} 的主页，${companionModeLabel(modes[item.companionId])}`} accessibilityHint="长按打开快捷菜单" accessibilityActions={[{ name: "options", label: "打开快捷菜单" }]}
             onAccessibilityAction={event => { if (event.nativeEvent.actionName === "options") setMenu({ id: item.companionId }); }}
             onPress={() => onProfile(item)} onLongPress={event => {
               hapticImpactLight();
@@ -89,6 +96,7 @@ export function ProfileCompanionRail({ items, currentId, visible, onAdd, onProfi
             style={styles.transparent} contentStyle={styles.identity}>
             <StableAvatar entityId={item.companionId} name={item.displayName} role="companion" uri={item.avatar} size={38} />
             <Text numberOfLines={1} style={[styles.name, { color: ui.ink }]}>{item.displayName}</Text>
+            <Text numberOfLines={1} style={[styles.statusText, { color: ui.muted }]}>{companionModeLabel(modes[item.companionId])}</Text>
             <View style={styles.status}>
               {active && <StatusDroplet />}
               <Text numberOfLines={1} style={[styles.statusText, { color: ui.muted }]}>{active ? "正在小家" : "可切换到小家"}</Text>

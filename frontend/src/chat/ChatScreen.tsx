@@ -1,6 +1,6 @@
 import type { FavoriteDeliveryStatus } from "./favorite-delivery";
 import { CommunityShareCard, type ResolveSharedImage } from "./CommunityShareCard";
-import { formatCommunityShare, parseCommunityShare, type CommunityShare } from "../community/share-message";
+import type { CommunityShare } from "../community/share-message";
 import * as ImagePicker from "expo-image-picker";
 import { Image as ExpoImage } from "expo-image";
 import { preparePostImage, randomUuidLower, readMediaBytes } from "../community/imagePrep";
@@ -64,7 +64,7 @@ import { ChatBubbleMotionRow } from "./ChatBubbleMotionRow";
 import { AttachmentBloomMenu } from "./AttachmentBloomMenu";
 import type { FavoriteEmoji } from "./favorite-emoji-index";
 import { saveChatImageFavorite } from "./favorite-emoji-store";
-import { decodeChatContent, encodeChatReply, FAVORITE_STICKER_BODY, isFavoriteSticker, MAX_CHAT_BODY, type ChatReply } from "./chat-content";
+import { displayChatContent, encodeChatReply, FAVORITE_STICKER_BODY, HIDDEN_CHAT_TOOL_CONTENT, isFavoriteSticker, MAX_CHAT_BODY, type ChatReply } from "./chat-content";
 import { floatingDateDuringScroll } from "./chat-viewport";
 import { useChatKeyboard } from "./useChatKeyboard";
 import { ChatEmojiPanel } from "./ChatEmojiPanel";
@@ -1446,12 +1446,12 @@ export function ChatScreen({
             const stickerPath = favoritePath(item);
             const localSticker = stickerPath && (favoriteDelivery?.send.image.input.path === stickerPath
               ? favoriteDelivery.send.image : confirmedStickerPreviews.current.get(stickerPath));
-            const content = decodeChatContent(item.body);
+            const content = displayChatContent(item.body);
             const forwarded = item.status === "SENT" && !item.audio && !item.images?.length
-              ? parseCommunityShare(content.text) : undefined;
+              ? content.forwarded : undefined;
             const imageOnly = !!item.images?.length && (!content.text || content.text === "[图片]" || sticker);
             const readableBody = sticker ? "收藏表情" : imageOnly ? "图片"
-              : forwarded ? formatCommunityShare(forwarded.share, forwarded.note) : content.text || (item.audio ? "语音消息" : "");
+              : content.text || (item.audio ? "语音消息" : "");
             const quotePayload: QuoteInput | undefined = chat && !delivery && readableBody && item.status === "SENT"
               ? { chatId: chat.id, messageId: item.id, speaker: senderName, text: readableBody, sentAt: item.sentAt }
               : undefined;
@@ -1487,7 +1487,7 @@ export function ChatScreen({
                   ...(onSaveQuote ? [{ name: "save-quote", label: "保存到小家相册" }] : []),
                 ]
               : reportAction;
-            const voiceA11yActions = item.body
+            const voiceA11yActions = content.text
               ? [
                   ...reportAction,
                   { name: "transcript", label: expandedVoiceIds[item.id] ? "收起文字" : "转文字" },
@@ -1626,14 +1626,14 @@ export function ChatScreen({
                             <Pressable
                               accessibilityRole="button"
                               accessibilityLabel={voiceLabel}
-                              disabled={voiceBusy || (!canReport && !item.body && (!client.messageAudio || voiceStatus === "expired"))}
+                              disabled={voiceBusy || (!canReport && !content.text && (!client.messageAudio || voiceStatus === "expired"))}
                               onPress={() => {
                                 if (client.messageAudio && chat && voiceStatus !== "expired") {
                                   hapticImpactLight();
                                   void toggle(item.id, () => client.messageAudio!(chat.id, item.id));
                                 }
                               }}
-                              onLongPress={item.body || canReport ? () => {
+                              onLongPress={content.text || canReport ? () => {
                                 setQuoteResult("");
                                 setVoiceMenuMsg(item);
                                 setReportMenuId(canReport ? item.id : undefined);
@@ -1641,7 +1641,7 @@ export function ChatScreen({
                               accessibilityActions={voiceA11yActions}
                               onAccessibilityAction={event => {
                                 if (canReport && event.nativeEvent.actionName === "report") { beginReport(item.id); return; }
-                                if (!item.body) return;
+                                if (!content.text) return;
                                 switch (event.nativeEvent.actionName) {
                                   case "transcript":
                                     setExpandedVoiceIds(prev => ({ ...prev, [item.id]: !prev[item.id] }));
@@ -1678,7 +1678,7 @@ export function ChatScreen({
                             </Pressable>
                             {voiceStatus === "expired" && <Text style={styles.voiceMeta}>语音已过期</Text>}
                             {voiceStatus === "error" && <Text accessibilityRole="alert" style={styles.voiceMeta}>播放失败，可重试</Text>}
-                            {expandedVoiceIds[item.id] && !!item.body && (
+                            {expandedVoiceIds[item.id] && !!content.text && (
                               <Text style={[styles.voiceTranscript, isMine && { color: theme.mineText }]}>
                                 {content.text}
                               </Text>
@@ -1711,7 +1711,7 @@ export function ChatScreen({
                               <CommunityShareCard share={forwarded.share} note={forwarded.note} resolveImage={resolveSharedImage} />
                             ) : (
                               <Text style={[styles.msgText, isMine && !isPureEmoji && { color: theme.mineText }, isPureEmoji && styles.emojiOnlyText]}>
-                                {content.text || "（消息暂不可显示）"}
+                                {content.text || (content.toolOnly ? HIDDEN_CHAT_TOOL_CONTENT : "（消息暂不可显示）")}
                               </Text>
                             )}
                           </Pressable>
@@ -1806,7 +1806,8 @@ export function ChatScreen({
           else if (voiceMenuMsg && chat && voiceMenuMsg.body) {
             const speaker = voiceMenuMsg.companionId === null ? ownerName
               : chat.members.find(member => member.companionId === voiceMenuMsg.companionId)?.displayName ?? title;
-            const body = decodeChatContent(voiceMenuMsg.body).text;
+            const body = displayChatContent(voiceMenuMsg.body).text;
+            if (!body) return;
             startReply({ chatId: chat.id, messageId: voiceMenuMsg.id, speaker, text: body, sentAt: voiceMenuMsg.sentAt }, true);
           }
         }}
@@ -1817,7 +1818,8 @@ export function ChatScreen({
           setReportMenuId(undefined);
         }}
         onSaveVoiceQuote={onSaveQuote && chat ? (m) => {
-          if (!m.body) return;
+          const transcript = displayChatContent(m.body).text;
+          if (!transcript) return;
           const speaker = m.companionId === null
             ? ownerName
             : chat.members.find(member => member.companionId === m.companionId)?.displayName ?? title;
@@ -1825,7 +1827,7 @@ export function ChatScreen({
             chatId: chat.id,
             messageId: m.id,
             speaker,
-            text: m.body,
+            text: transcript,
             sentAt: m.sentAt,
           });
         } : undefined}
@@ -2599,7 +2601,8 @@ function ChatDepthFocusMenu({
 
   const bubbleScale = reducedMotion ? 1 : anim.interpolate({ inputRange: [0, 1], outputRange: [0.97, 1.03] });
   const menuScale = reducedMotion ? 1 : anim.interpolate({ inputRange: [0, 1], outputRange: [0.92, 1] });
-  const previewText = quote?.text ?? voiceMenuMsg?.body ?? "";
+  const voiceText = displayChatContent(voiceMenuMsg?.body).text;
+  const previewText = quote?.text ?? voiceText;
   const silverRim = skin.isDark ? "rgba(255,255,255,0.22)" : "rgba(255,255,255,0.88)";
 
   return (
@@ -2668,7 +2671,7 @@ function ChatDepthFocusMenu({
               )}
               {!quote && voiceMenuMsg && (
                 <>
-                  {!!voiceMenuMsg.body && (
+                  {!!voiceText && (
                     <FocusMenuAction
                       icon="document-text-outline"
                       label={expandedVoiceIds[voiceMenuMsg.id] ? "收起文字" : "转文字"}
@@ -2676,13 +2679,13 @@ function ChatDepthFocusMenu({
                       onPress={() => onToggleVoiceText(voiceMenuMsg.id)}
                     />
                   )}
-                  {!!voiceMenuMsg.body && (
-                    <FocusMenuAction icon="copy-outline" label="复制文字" color={ui.ink} onPress={() => onCopy(voiceMenuMsg.body!)} />
+                  {!!voiceText && (
+                    <FocusMenuAction icon="copy-outline" label="复制文字" color={ui.ink} onPress={() => onCopy(voiceText)} />
                   )}
-                  {!!voiceMenuMsg.body && voiceMenuMsg.status === "SENT" && !groupReadOnly && !voiceBusy && (
+                  {!!voiceText && voiceMenuMsg.status === "SENT" && !groupReadOnly && !voiceBusy && (
                     <FocusMenuAction icon="return-up-back-outline" label="引用回复" color={ui.ink} onPress={onQuoteToInput} />
                   )}
-                  {onSaveVoiceQuote && voiceMenuMsg.body && voiceMenuMsg.status === "SENT" && (
+                  {onSaveVoiceQuote && voiceText && voiceMenuMsg.status === "SENT" && (
                     <FocusMenuAction icon="bookmark-outline" label="保存到小家相册" color={ui.accentInk} disabled={quoteSaving} onPress={() => onSaveVoiceQuote(voiceMenuMsg)} />
                   )}
                 </>

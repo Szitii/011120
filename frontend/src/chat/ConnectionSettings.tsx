@@ -1,5 +1,5 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import type { CompanionConnection } from "../../../contracts/chat";
 import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
@@ -36,6 +36,9 @@ export function ConnectionSettings({
   retryFeatures,
   onAvailabilityChanged,
   onConnectionChange,
+  exitRequest,
+  companionName,
+  onSaved,
 }: {
   client: ChatClient;
   companionId: string;
@@ -47,6 +50,9 @@ export function ConnectionSettings({
   retryFeatures?: () => void;
   onAvailabilityChanged: () => void;
   onConnectionChange?: (connection?: CompanionConnection) => void;
+  exitRequest?: RefObject<(() => void) | null>;
+  companionName?: string;
+  onSaved?: () => void;
 }) {
   const { ui } = useSkin();
   const s = useThemedStyles(createStyles);
@@ -110,6 +116,7 @@ export function ConnectionSettings({
         onConnChangeRef.current?.(value);
         setConfirm(false);
         setNotice("已恢复平台托管。");
+        onSaved?.();
       }
     } catch (error) {
       if (mounted.current) { setConfirm(false); setNotice(safeClientMessage(error).title); }
@@ -118,10 +125,6 @@ export function ConnectionSettings({
       if (mounted.current) setRevoking(false);
     }
   }
-
-  useEffect(() => {
-    if (!enabled && mode) onModeChange(undefined);
-  }, [enabled, mode, onModeChange]);
 
   if (!client.saveConnection) return null;
   const save = client.saveConnection;
@@ -132,7 +135,7 @@ export function ConnectionSettings({
       : connection?.kind === "BYOK"
         ? "自带 API Key"
         : connection?.kind === "EXTERNAL"
-          ? "自建家机"
+          ? "外部 HTTPS"
           : connection?.kind === "PLATFORM" ? "平台托管" : "未读取到连接方式";
 
   async function submitCopy() {
@@ -153,6 +156,7 @@ export function ConnectionSettings({
         setCopyOpen(false);
         setCopyConsent(false);
         setNotice("已沿用连接并保存。");
+        onSaved?.();
       } else {
         setCopyNotice(connectionMessage(result, selected.connection.kind === "EXTERNAL" ? "external" : "key"));
       }
@@ -167,15 +171,17 @@ export function ConnectionSettings({
   }
 
   return <>
+      {companionName && <Text style={{ color: ui.muted }}>配置对象 · {companionName}</Text>}
       {!mode && (loading ? <DewdropLoader size="sm" accessibilityLabel="正在读取连接方式" />
         : <GlassSettingsGroup><GlassSettingsRow label="当前连接" detail={`${kindLabel}${connection?.keyHint ? ` · ••••${connection.keyHint}` : ""}`} /></GlassSettingsGroup>)}
       {!!notice && <Text accessibilityRole="alert" style={s.notice}>{notice}</Text>}
 
-      {enabled && mode ? (
+      {mode ? (
         <View style={s.bodyWrap}>
           <ConnectionForm
             key={mode}
             kind={mode}
+            exitRequest={exitRequest} canSubmit={enabled} unavailableMessage={featureLoadNotice}
             onClose={() => onModeChange(undefined)}
             submitConnection={async input => {
               request.current++;
@@ -185,6 +191,11 @@ export function ConnectionSettings({
                 if (mounted.current) {
                   setConnection(result.connection);
                   onConnChangeRef.current?.(result.connection);
+                  if (result.result === "CONNECTED") {
+                    onModeChange(undefined);
+                    setNotice("已连接并保存。");
+                    onSaved?.();
+                  }
                 }
                 return result;
               } catch (error) {
@@ -199,7 +210,7 @@ export function ConnectionSettings({
           {enabled ? (
             <GlassSettingsGroup>
               <GlassSettingsRow label="配置自带 API Key" disabled={revoking || copyBusy} onPress={() => onModeChange("key")} />
-              <GlassSettingsRow label="配置自建家机" disabled={revoking || copyBusy} onPress={() => onModeChange("external")} />
+              <GlassSettingsRow label="配置外部 HTTPS 服务" disabled={revoking || copyBusy} onPress={() => onModeChange("external")} />
               {reusable.length > 0 && (
                 <>
                   <Pressable

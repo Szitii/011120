@@ -1,6 +1,8 @@
 import type { ChatMessage } from "../../../contracts/chat.ts";
+import { formatCommunityShare, parseCommunityShare } from "../community/share-message.ts";
 
 export const MAX_CHAT_BODY = 2000;
+export const HIDDEN_CHAT_TOOL_CONTENT = "工具调用内容已隐藏";
 export const FAVORITE_STICKER_BODY = "[011120 收藏表情 v1]";
 const REPLY_MARKER = "\n\n[011120 引用 v1] ";
 const MESSAGE_ID = /^[a-zA-Z0-9_-]{1,128}$/;
@@ -60,6 +62,47 @@ export function decodeChatContent(body?: string | null): ChatContent {
     if (excerpt) return { text: firstBody < 0 ? "" : lines.slice(firstBody).join("\n"), reply: { speaker: "", excerpt } };
   }
   return { text: original };
+}
+
+// Match the DSML namespace only. The attribute portion consumes quoted > characters as text.
+export function stripChatToolMarkup(text: string): string {
+  const tags = /<\s*(\/?)\s*[|｜]+\s*DSML\s*[|｜]+\s*([\w:-]*)(?:(?:"[^"]*"|'[^']*'|[^<>"'])*>)?/gi;
+  const open: string[] = [];
+  let offset = 0;
+  let cleaned = "";
+  for (const match of text.matchAll(tags)) {
+    const [tag, closing, name] = match;
+    if (open.length === 0) cleaned += text.slice(offset, match.index);
+    offset = match.index + tag.length;
+    const kind = name.toLowerCase();
+    if (closing) {
+      const parent = open.lastIndexOf(kind);
+      if (parent >= 0) open.length = parent;
+    } else if (!tag.endsWith("/>")) {
+      open.push(kind);
+    }
+  }
+  if (offset === 0) return text;
+  // If a call is truncated, its unfinished payload stays hidden.
+  return (cleaned + (open.length ? "" : text.slice(offset))).trim();
+}
+
+export function displayChatContent(body?: string | null) {
+  const { text: raw, reply } = decodeChatContent(body);
+  const encoded = parseCommunityShare(raw);
+  // Validate the original envelope before cleaning its display fields.
+  const forwarded = encoded ? {
+    share: { ...encoded.share, author: stripChatToolMarkup(encoded.share.author) || "用户", excerpt: stripChatToolMarkup(encoded.share.excerpt) },
+    note: stripChatToolMarkup(encoded.note),
+  } : undefined;
+  const text = forwarded ? formatCommunityShare(forwarded.share, forwarded.note) : stripChatToolMarkup(raw);
+  const excerpt = reply && stripChatToolMarkup(reply.excerpt);
+  return {
+    text, forwarded, toolOnly: !text && raw !== text,
+    reply: reply && (excerpt || reply.messageId) ? {
+      ...reply, speaker: stripChatToolMarkup(reply.speaker), excerpt: excerpt || "消息",
+    } : undefined,
+  };
 }
 
 export function isFavoriteSticker(message: Pick<ChatMessage, "body" | "images">) {
