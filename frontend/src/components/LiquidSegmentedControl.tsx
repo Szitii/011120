@@ -19,7 +19,7 @@ type Segment<Key extends string> = {
 const INDICATOR_INSET = 3;
 
 export function LiquidSegmentedControl<Key extends string>({
-  items, selected, onSelect, renderContent, style, tabStyle, gap = 4, disabled = false, subtleRim = false,
+  items, selected, onSelect, renderContent, style, tabStyle, gap = 4, disabled = false, subtleRim = false, prominent = false,
 }: {
   items: readonly Segment<Key>[];
   selected: Key;
@@ -30,6 +30,7 @@ export function LiquidSegmentedControl<Key extends string>({
   gap?: number;
   disabled?: boolean;
   subtleRim?: boolean;
+  prominent?: boolean;
 }) {
   const { skin, ui } = useSkin();
   const [width, setWidth] = useState(0);
@@ -52,7 +53,7 @@ export function LiquidSegmentedControl<Key extends string>({
       {selectedIndex >= 0 && cellWidth > 2 * INDICATOR_INSET && (
         <Animated.View pointerEvents="none" style={[styles.indicator, {
           width: cellWidth - 2 * INDICATOR_INSET,
-          backgroundColor: skin.glass.activePillFill,
+          backgroundColor: prominent ? ui.accent : skin.glass.activePillFill,
           boxShadow: `0px 2px 8px -2px ${shadow}`,
           transform: [{ translateX }, { scaleX }, { scaleY }],
         }]}>
@@ -62,7 +63,7 @@ export function LiquidSegmentedControl<Key extends string>({
       )}
       {items.map(item => {
         const active = item.key === selected;
-        const color = active ? ui.accentInk : ui.secondaryIcon;
+        const color = active ? (prominent ? ui.onAccent : ui.accentInk) : prominent ? ui.ink : ui.secondaryIcon;
         return (
           <PressableScale key={item.key} accessibilityRole="tab"
             accessibilityLabel={item.accessibilityLabel ?? item.label} accessibilityHint={item.accessibilityHint}

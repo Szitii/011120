@@ -1,99 +1,79 @@
 import { useEffect, useRef, useState } from "react";
-import { Pressable, Text, View } from "react-native";
-import Ionicons from "@expo/vector-icons/Ionicons";
+import { Keyboard, Text, View } from "react-native";
 import { safeClientMessage } from "../adapters/real-api";
-import { CommunityButton as Button, useCommunityStyles } from "../community/components";
+import { CommunityButton } from "../community/components";
+import { DewdropLoader } from "../components/DewdropLoader";
+import { GlassConfirmSheet } from "../components/GlassConfirmSheet";
+import { GlassEmptyState } from "../components/GlassEmptyState";
 import { WellTextInput } from "../components/NeumorphicWell";
-import { BottomSheet } from "../components/BottomSheet";
-import { RADIUS } from "../theme/layoutTokens";
+import { SPACING } from "../theme/layoutTokens";
 import { useSkin } from "../theme/SkinProvider";
 import type { ChatClient } from "./client";
 
 export function CompanionSecretSettings({ client, id }: { client: ChatClient; id: string }) {
-  const s = useCommunityStyles();
   const { ui } = useSkin();
-  const [open, setOpen] = useState(false);
-  const [loaded, setLoaded] = useState(false);
-  const [stored, setStored] = useState(false);
+  const [stored, setStored] = useState<boolean>();
   const [phrase, setPhrase] = useState("");
   const [meaning, setMeaning] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [confirm, setConfirm] = useState(false);
   const [attempt, retry] = useState(0);
   const pending = useRef(false);
+  const active = useRef(false);
 
   useEffect(() => {
-    if (!open || !client.companionSecret) return;
+    active.current = true;
     let current = true;
     setError("");
-    void client.companionSecret(id).then(value => {
+    void client.companionSecret?.(id).then(value => {
       if (!current) return;
       setStored(value.phrase !== null);
       setPhrase(value.phrase ?? "");
       setMeaning(value.meaning ?? "");
-      setLoaded(true);
     }).catch(problem => { if (current) setError(safeClientMessage(problem).title); });
-    return () => { current = false; };
-  }, [attempt, client, id, open]);
-
-  function close() {
-    setOpen(false);
-    setLoaded(false);
-    setStored(false);
-    setError("");
-    setPhrase("");
-    setMeaning("");
-  }
+    return () => { current = false; active.current = false; };
+  }, [attempt, client, id]);
 
   async function save(clear: boolean) {
-    if (!loaded || pending.current || !client.saveCompanionSecret) return;
+    if (stored === undefined || pending.current || !client.saveCompanionSecret) return;
     pending.current = true;
     setBusy(true);
     setError("");
     try {
-      await client.saveCompanionSecret(id, clear ? { phrase: null } : { phrase: phrase.trim(), meaning: meaning.trim() || null });
-      close();
-    } catch (problem) { setError(safeClientMessage(problem).title); }
-    finally { pending.current = false; setBusy(false); }
+      const value = await client.saveCompanionSecret(id, clear ? { phrase: null } : { phrase: phrase.trim(), meaning: meaning.trim() || null });
+      if (!active.current) return;
+      setStored(value.phrase !== null);
+      setPhrase(value.phrase ?? "");
+      setMeaning(value.meaning ?? "");
+      setConfirm(false);
+      Keyboard.dismiss();
+    } catch (problem) {
+      if (active.current) { setConfirm(false); setError(safeClientMessage(problem).title); }
+    } finally {
+      pending.current = false;
+      if (active.current) setBusy(false);
+    }
   }
 
+  if (stored === undefined) return error
+    ? <GlassEmptyState icon="lock-closed-outline" title={error} actionLabel="重试" onAction={() => retry(value => value + 1)} compact />
+    : <DewdropLoader size="sm" accessibilityLabel="正在读取暗号" />;
+
+  const input = { color: ui.ink, minHeight: 44, paddingHorizontal: SPACING.gridGap };
   return <>
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel="私密暗号"
-      onPress={() => setOpen(true)}
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        justifyContent: "space-between",
-        borderRadius: RADIUS.cardOuter,
-        backgroundColor: ui.white,
-        paddingHorizontal: 16,
-        paddingVertical: 14,
-        minHeight: 52,
-      }}
-    >
-      <View style={{ flex: 1, gap: 3 }}>
-          <Text style={{ fontSize: 15.5, fontWeight: "700", color: ui.ink }}>私密暗号</Text>
-          <Text numberOfLines={1} style={{ fontSize: 12, color: ui.muted }}>设置你和家机之间的暗号</Text>
-        </View>
-      <Ionicons name="chevron-forward" size={17} color={ui.secondaryIcon} />
-    </Pressable>
-    <BottomSheet visible={open} title="私密暗号" avoidKeyboard onClose={() => { if (!pending.current) close(); }}
-      actions={loaded && <>
-        <Button label="保存暗号" primary disabled={busy || !phrase.trim()} onPress={() => void save(false)} />
-        {stored && <Button label="移除暗号" disabled={busy} onPress={() => void save(true)} />}
-      </>}>
-      <View style={s.card}>
-        <Text style={s.meta}>暗号只用于和这台家机的一对一私聊。请勿使用真实密码或密钥。</Text>
-        {!!error && <Text accessibilityRole="alert" style={s.error}>{error}</Text>}
-        {loaded ? <>
-          <WellTextInput accessibilityLabel="暗号" placeholder="暗号" placeholderTextColor={ui.placeholder}
-            secureTextEntry style={s.input} maxLength={40} editable={!busy} value={phrase} onChangeText={setPhrase} />
-          <WellTextInput accessibilityLabel="暗号含义" placeholder="含义（选填）" placeholderTextColor={ui.placeholder}
-            style={s.input} maxLength={200} editable={!busy} value={meaning} onChangeText={setMeaning} />
-        </> : error ? <Button label="重试" onPress={() => retry(value => value + 1)} /> : <Text style={s.meta}>正在读取暗号…</Text>}
-      </View>
-    </BottomSheet>
+    <Text style={{ color: ui.muted }}>暗号只用于和这台家机的一对一私聊。请勿使用真实密码或密钥。</Text>
+    <WellTextInput accessibilityLabel="暗号" placeholder="暗号" placeholderTextColor={ui.placeholder}
+      secureTextEntry style={input} maxLength={40} editable={!busy} value={phrase} onChangeText={setPhrase} />
+    <WellTextInput accessibilityLabel="暗号含义" placeholder="含义（选填）" placeholderTextColor={ui.placeholder}
+      style={input} maxLength={200} editable={!busy} value={meaning} onChangeText={setMeaning} />
+    {!!error && <Text accessibilityRole="alert" style={{ color: ui.danger }}>{error}</Text>}
+    <View style={{ gap: SPACING.concentricPadding }}>
+      <CommunityButton label="保存暗号" primary disabled={busy || !phrase.trim()} onPress={() => void save(false)} />
+      {stored && <CommunityButton label="移除暗号" disabled={busy} onPress={() => { Keyboard.dismiss(); setConfirm(true); }} />}
+    </View>
+    {busy && !confirm && <DewdropLoader size="sm" />}
+    <GlassConfirmSheet visible={confirm} title="移除暗号？" message="移除后，家机将无法通过这个暗号识别你。"
+      danger confirmLabel="移除" busy={busy} onClose={() => setConfirm(false)} onConfirm={() => void save(true)} />
   </>;
 }

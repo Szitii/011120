@@ -3,7 +3,7 @@ import { AgentKeySettings } from "./src/chat/AgentKeySettings";
 import type { HomeChange } from "../contracts/chat";
 import { HomeWeekDetail } from "./src/home/HomeRecap";
 import { ImportantDaysScreen } from "./src/home/ImportantDaysScreen";
-import { MemorySettings } from "./src/chat/MemorySettings";
+import { HomeMemorySettings } from "./src/chat/MemorySettings";
 import { CommunityTransition } from "./src/community/CommunityTransition";
 import { CovenantSheet } from "./src/community/CovenantSheet";
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -1531,9 +1531,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
       {route.type === "important-days" && homeScope?.companionId === route.companionId && client.api.chat?.companionDays &&
         <ImportantDaysScreen key={JSON.stringify(homeScope)} client={client.api.chat} scope={homeScope} onBack={goBack} />}
       {route.type === "home-memories" && homeScope?.companionId === route.companionId && client.api.chat?.listMemories &&
-        <ScrollView style={styles.secondaryPage} contentContainerStyle={styles.lifePage}>
-          <MemorySettings key={JSON.stringify(homeScope)} client={client.api.chat} companionId={homeScope.companionId} />
-        </ScrollView>}
+        <HomeMemorySettings key={JSON.stringify(homeScope)} client={client.api.chat} companionId={homeScope.companionId} />}
 
       {route.type === "diary" && diaryClient && (
         <DiaryScreen key={`${viewerKey}:${route.companionId}`} client={diaryClient}
@@ -1664,7 +1662,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
         && client.api.chat.createAgentKey && client.api.chat.revokeAgentKey && client.api.chat.rotateAgentKey && client.api.chat.updateAgentKey && (
           <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ padding: CHROME.screenInset, gap: 14 }}>
             <SecondaryHeading title="连接已有 Agent" />
-            <AgentKeySettings key={JSON.stringify([ownerId, route.companionId])} initiallyExpanded companionId={route.companionId}
+            <AgentKeySettings key={JSON.stringify([ownerId, route.companionId])} companionId={route.companionId}
               list={client.api.chat.listAgentKeys} create={client.api.chat.createAgentKey} revoke={client.api.chat.revokeAgentKey} rotate={client.api.chat.rotateAgentKey} update={client.api.chat.updateAgentKey}
               onComplete={async () => {
                 const roster = await loadOwnerCompanions(true);

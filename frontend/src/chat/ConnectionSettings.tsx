@@ -3,12 +3,14 @@ import { useEffect, useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import type { CompanionConnection } from "../../../contracts/chat";
 import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
+import { DewdropLoader } from "../components/DewdropLoader";
+import { GlassConfirmSheet } from "../components/GlassConfirmSheet";
+import { GlassSettingsGroup, GlassSettingsRow } from "../components/GlassSettingsGroup";
 import { CommunityButton } from "../community/components";
 import type { OwnerCompanionSummary } from "../contracts";
 import { Check } from "../onboarding/BringControls";
 import { connectionMessage, providerPresets, type ProviderId } from "../onboarding/connection-client";
 import { ConnectionForm } from "../onboarding/ConnectionForm";
-import { RADIUS } from "../theme/layoutTokens";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
 import type { ChatClient } from "./client";
@@ -28,7 +30,6 @@ export function ConnectionSettings({
   companionId,
   companions = [],
   mode,
-  initiallyExpanded = false,
   onModeChange,
   enabled,
   featureLoadNotice,
@@ -40,7 +41,6 @@ export function ConnectionSettings({
   companionId: string;
   companions?: OwnerCompanionSummary[];
   mode?: "key" | "external";
-  initiallyExpanded?: boolean;
   onModeChange: (next?: "key" | "external") => void;
   enabled: boolean;
   featureLoadNotice?: string;
@@ -50,7 +50,6 @@ export function ConnectionSettings({
 }) {
   const { ui } = useSkin();
   const s = useThemedStyles(createStyles);
-  const [expanded, setExpanded] = useState(initiallyExpanded || Boolean(mode));
   const [copyOpen, setCopyOpen] = useState(false);
   const [copyTargetId, setCopyTargetId] = useState<string>();
   const [copyConsent, setCopyConsent] = useState(false);
@@ -69,119 +68,34 @@ export function ConnectionSettings({
   const onConnChangeRef = useRef(onConnectionChange);
   onConnChangeRef.current = onConnectionChange;
 
-  useEffect(() => {
-    if (mode) {
-      setExpanded(true);
-      setCopyOpen(false);
-    }
-  }, [mode]);
+  useEffect(() => { if (mode) setCopyOpen(false); }, [mode]);
 
   useEffect(() => {
     mounted.current = true;
+    let active = true;
     const version = ++request.current;
-    const current = () => mounted.current && version === request.current;
-    setConnection(undefined);
-    onConnChangeRef.current?.(undefined);
-    setNotice("");
-    setLoadError(false);
-    setCopyOpen(false);
-    setCopyTargetId(undefined);
-    setCopyConsent(false);
-    setCopyNotice("");
-    setReusable([]);
-    if (!client.getConnection) {
-      setLoading(false);
-      async function submitCopy() {
-    if (pending.current || copyBusy || !copyTargetId || !copyConsent) return;
-    const selected = reusable.find(item => item.companion.companionId === copyTargetId);
-    if (!selected) return;
-    pending.current = true;
-    setCopyBusy(true);
-    setCopyNotice("");
-    setNotice("");
-    request.current++;
-    try {
-      const result = await save(companionId, { copyFrom: copyTargetId, consent: true });
-      if (!mounted.current) return;
-      if (result.result === "CONNECTED") {
-        setConnection(result.connection);
-        onConnChangeRef.current?.(result.connection);
-        setCopyOpen(false);
-        setCopyConsent(false);
-        setNotice("已沿用连接并保存。");
-      } else {
-        setCopyNotice(connectionMessage(result, selected.connection.kind === "EXTERNAL" ? "external" : "key"));
-      }
-    } catch (error) {
-      if (!mounted.current) return;
-      if (error instanceof ApiProblemError && error.status === 501) onAvailabilityChanged();
-      setCopyNotice(safeClientMessage(error).title);
-    } finally {
-      pending.current = false;
-      if (mounted.current) setCopyBusy(false);
-    }
-  }
-
-  return () => { mounted.current = false; };
-    }
     const getConn = client.getConnection;
-    setLoading(true);
-    void getConn(companionId).then(value => {
-      if (!current()) return;
-      setConnection(value);
-      onConnChangeRef.current?.(value);
-      setLoadError(false);
-    }).catch(error => {
-      if (!current()) return;
-      setLoadError(true);
-      setNotice(safeClientMessage(error).title);
-    }).finally(() => {
-      if (current()) setLoading(false);
-    });
-
-    const others = companions.filter(item => item.companionId !== companionId);
-    if (others.length > 0) {
-      void Promise.allSettled(
-        others.map(async item => ({ companion: item, connection: await getConn(item.companionId) })),
-      ).then(results => {
-        if (!current()) return;
-        const connected = results
-          .filter((r): r is PromiseFulfilledResult<ReusableSource> => r.status === "fulfilled" && r.value.connection.kind !== "PLATFORM");
-        setReusable(connected.map(r => r.value));
+    if (getConn) {
+      setLoading(true);
+      void getConn(companionId).then(value => {
+        if (!active || version !== request.current) return;
+        setConnection(value);
+        onConnChangeRef.current?.(value);
+        setLoadError(false);
+      }).catch(error => {
+        if (!active || version !== request.current) return;
+        setLoadError(true);
+        setNotice(safeClientMessage(error).title);
+      }).finally(() => {
+        if (active) setLoading(false);
       });
+      void Promise.allSettled(companions.filter(item => item.companionId !== companionId)
+        .map(async item => ({ companion: item, connection: await getConn(item.companionId) })))
+        .then(results => {
+          if (active) setReusable(results.flatMap(result => result.status === "fulfilled" && result.value.connection.kind !== "PLATFORM" ? [result.value] : []));
+        });
     }
-    async function submitCopy() {
-    if (pending.current || copyBusy || !copyTargetId || !copyConsent) return;
-    const selected = reusable.find(item => item.companion.companionId === copyTargetId);
-    if (!selected) return;
-    pending.current = true;
-    setCopyBusy(true);
-    setCopyNotice("");
-    setNotice("");
-    request.current++;
-    try {
-      const result = await save(companionId, { copyFrom: copyTargetId, consent: true });
-      if (!mounted.current) return;
-      if (result.result === "CONNECTED") {
-        setConnection(result.connection);
-        onConnChangeRef.current?.(result.connection);
-        setCopyOpen(false);
-        setCopyConsent(false);
-        setNotice("已沿用连接并保存。");
-      } else {
-        setCopyNotice(connectionMessage(result, selected.connection.kind === "EXTERNAL" ? "external" : "key"));
-      }
-    } catch (error) {
-      if (!mounted.current) return;
-      if (error instanceof ApiProblemError && error.status === 501) onAvailabilityChanged();
-      setCopyNotice(safeClientMessage(error).title);
-    } finally {
-      pending.current = false;
-      if (mounted.current) setCopyBusy(false);
-    }
-  }
-
-  return () => { mounted.current = false; };
+    return () => { active = false; mounted.current = false; };
   }, [client, companionId, companions]);
 
   async function revoke() {
@@ -198,7 +112,7 @@ export function ConnectionSettings({
         setNotice("已恢复平台托管。");
       }
     } catch (error) {
-      if (mounted.current) setNotice(safeClientMessage(error).title);
+      if (mounted.current) { setConfirm(false); setNotice(safeClientMessage(error).title); }
     } finally {
       pending.current = false;
       if (mounted.current) setRevoking(false);
@@ -252,28 +166,9 @@ export function ConnectionSettings({
     }
   }
 
-  return (
-    <View style={s.card}>
-      <Pressable
-        accessibilityRole="button"
-        style={s.rowHeader}
-        onPress={() => {
-          if (mode) onModeChange(undefined);
-          else setExpanded(prev => !prev);
-        }}
-      >
-        <View style={{ flex: 1, gap: 3 }}>
-          <Text style={s.title}>家机连接方式</Text>
-          <Text numberOfLines={1} style={s.subtitle}>用平台提供的服务，或接入自己的家机</Text>
-        </View>
-        <View style={s.headerRight}>
-          <Text style={s.valueText}>
-            {kindLabel}{connection?.keyHint ? ` · ••••${connection.keyHint}` : ""}
-          </Text>
-          <Ionicons name={expanded || mode ? "chevron-up" : "chevron-forward"} size={16} color={ui.muted} />
-        </View>
-      </Pressable>
-
+  return <>
+      {!mode && (loading ? <DewdropLoader size="sm" accessibilityLabel="正在读取连接方式" />
+        : <GlassSettingsGroup><GlassSettingsRow label="当前连接" detail={`${kindLabel}${connection?.keyHint ? ` · ••••${connection.keyHint}` : ""}`} /></GlassSettingsGroup>)}
       {!!notice && <Text accessibilityRole="alert" style={s.notice}>{notice}</Text>}
 
       {enabled && mode ? (
@@ -299,18 +194,12 @@ export function ConnectionSettings({
             }}
           />
         </View>
-      ) : expanded ? (
+      ) : (
         <View style={s.bodyWrap}>
           {enabled ? (
-            <View style={s.optionList}>
-              <Pressable style={s.optionRow} disabled={revoking || copyBusy} onPress={() => onModeChange("key")}>
-                <Text style={s.optionLabel}>配置自带 API Key</Text>
-                <Ionicons name="chevron-forward" size={16} color={ui.muted} />
-              </Pressable>
-              <Pressable style={s.optionRow} disabled={revoking || copyBusy} onPress={() => onModeChange("external")}>
-                <Text style={s.optionLabel}>配置自建家机</Text>
-                <Ionicons name="chevron-forward" size={16} color={ui.muted} />
-              </Pressable>
+            <GlassSettingsGroup>
+              <GlassSettingsRow label="配置自带 API Key" disabled={revoking || copyBusy} onPress={() => onModeChange("key")} />
+              <GlassSettingsRow label="配置自建家机" disabled={revoking || copyBusy} onPress={() => onModeChange("external")} />
               {reusable.length > 0 && (
                 <>
                   <Pressable
@@ -323,7 +212,7 @@ export function ConnectionSettings({
                     }}
                   >
                     <Text style={s.optionLabel}>和另一个家机用同一个连接</Text>
-                    <Ionicons name={copyOpen ? "chevron-up" : "chevron-forward"} size={16} color={ui.muted} />
+                    <Ionicons name="chevron-forward" size={16} color={ui.muted} />
                   </Pressable>
                   {copyOpen && (
                     <View style={s.copyPanel}>
@@ -362,58 +251,31 @@ export function ConnectionSettings({
                   )}
                 </>
               )}
-            </View>
+            </GlassSettingsGroup>
           ) : <>
             <Text style={s.mutedText}>{featureLoadNotice ?? "连接自己的模型暂未开放。"}</Text>
             {retryFeatures && <CommunityButton label="重试读取功能状态" onPress={retryFeatures} />}
           </>}
 
-          {connection && connection.kind !== "PLATFORM" && (
-            <View style={s.revokeRow}>
-              <CommunityButton
-                label={confirm ? "确认撤销连接" : "恢复平台托管"}
-                disabled={revoking}
-                onPress={() => (confirm ? void revoke() : setConfirm(true))}
-              />
-              {confirm && <CommunityButton label="取消" disabled={revoking} onPress={() => setConfirm(false)} />}
-            </View>
-          )}
-
+          {connection && connection.kind !== "PLATFORM" &&
+            <CommunityButton label="恢复平台托管" disabled={revoking} onPress={() => setConfirm(true)} />}
         </View>
-      ) : null}
-    </View>
-  );
+      )}
+      <GlassConfirmSheet visible={confirm} title="恢复平台托管？" message="当前配置的外部连接将从这位家机移除。"
+        danger confirmLabel="恢复平台托管" busy={revoking} onClose={() => setConfirm(false)} onConfirm={() => void revoke()} />
+    </>;
+
 }
 
 const createStyles = (ui: UiPalette) => StyleSheet.create({
-  card: {
-    borderRadius: RADIUS.cardOuter,
-    backgroundColor: ui.white,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    gap: 10,
-  },
-  rowHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 10,
-  },
-  subtitle: { fontSize: 12, color: ui.muted },
-  title: { fontSize: 15.5, fontWeight: "700", color: ui.ink },
-  headerRight: { flexDirection: "row", alignItems: "center", gap: 4 },
-  valueText: { fontSize: 13.5, color: ui.muted },
   notice: { fontSize: 13, color: ui.accentInk },
-  bodyWrap: { gap: 10, paddingTop: 6, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: ui.line },
-  optionList: { gap: 8 },
+  bodyWrap: { gap: 10 },
   optionRow: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     paddingHorizontal: 14,
     paddingVertical: 12,
-    borderRadius: 14,
-    backgroundColor: ui.background[0],
   },
   optionLabel: { fontSize: 14, fontWeight: "600", color: ui.ink },
   mutedText: { fontSize: 13, color: ui.muted },
@@ -430,13 +292,8 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 10,
     borderRadius: 12,
-    backgroundColor: ui.white,
-    borderWidth: 1,
-    borderColor: ui.line,
   },
   copyItemSelected: {
-    borderColor: ui.accent,
     backgroundColor: ui.accentWash,
   },
-  revokeRow: { flexDirection: "row", gap: 8, flexWrap: "wrap" },
 });
