@@ -50,7 +50,7 @@ it("puts every block into the prompt it belongs to, built in or reworded", () =>
   const own: PromptTexts = { CHAT_STYLE: "- 说话慢一点。", CHAT_VOICE: "- 想发语音就写 [语音]。", CHAT_ACTION: "- 想抱就写 [动作:抱抱]。",
     CHAT_TIME: "- 看看几点了。", DIARY_STYLE: "- 写短一点。", POST_STYLE: "- 写一句话。", MEMORY_WHAT: "- 只记生日。",
     CHAT_REMIND: "- 要提醒就写 [提醒:2026-01-01 08:00 事情]。", CHAT_REACH: "- 想到什么就说一句。", CHAT_WEB: "- 不知道就去搜。",
-    CHAT_MOOD: "- 心情变了就写 [心情:开心 原因]。" };
+    CHAT_MOOD: "- 心情变了就写 [心情:开心 原因]。", CHAT_TAIL: "（别像客服。）" };
   const prompts: [key: keyof PromptTexts, built: string, reworded: string][] = [
     ["CHAT_STYLE", replyPrompt(turn).system, replyPrompt(turn, [], own).system],
     ["CHAT_VOICE", replyPrompt(turn).system, replyPrompt(turn, [], own).system],
@@ -61,6 +61,8 @@ it("puts every block into the prompt it belongs to, built in or reworded", () =>
     ["CHAT_REACH", replyPrompt(greeting).system, replyPrompt(greeting, [], own).system],
     ["CHAT_MOOD", replyPrompt({ ...turn, canFeel: true }).system, replyPrompt({ ...turn, canFeel: true }, [], own).system],
     ["CHAT_WEB", replyPrompt(turn, [], {}, undefined, { web: true }).system, replyPrompt(turn, [], own, undefined, { web: true }).system],
+    ["CHAT_TAIL", replyPrompt(turn).user, replyPrompt(turn, [], own).user],
+    ["CHAT_TAIL", replyPrompt(greeting).user, replyPrompt(greeting, [], own).user],
     ["CHAT_VOICE", agentMessages(turn)[0]!.content, agentMessages(turn, own)[0]!.content],
     ["CHAT_ACTION", agentMessages(turn)[0]!.content, agentMessages(turn, own)[0]!.content],
     ["DIARY_STYLE", diaryPrompt(diary).system, diaryPrompt(diary, [], own).system],

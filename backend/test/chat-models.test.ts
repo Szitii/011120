@@ -83,8 +83,21 @@ it("loads and checks the catalog, and picks a usable model", () => {
     [{ ...file, models: [{ ...file.models[0]!, enabled: "yes" }] }, /needs enabled/],
     [{ ...file, defaultModel: "ghost" }, /defaultModel/],
     [{ ...file, decisionModel: "ghost" }, /decisionModel/],
+    // Sampling: only reply and other, only the settings the provider takes, each in its range.
+    [{ ...file, models: [{ ...file.models[2]!, sampling: [] }] }, /sampling that is not an object/],
+    [{ ...file, models: [{ ...file.models[2]!, sampling: { diary: { temperature: 1 } } }] }, /sampling for diary/],
+    [{ ...file, models: [{ ...file.models[2]!, sampling: { reply: 1.3 } }] }, /sampling.reply that is not an object/],
+    [{ ...file, models: [{ ...file.models[2]!, sampling: { reply: { temprature: 1 } } }] }, /sampling.reply.temprature, which its provider does not take/],
+    [{ ...file, models: [{ ...file.models[2]!, sampling: { reply: { temperature: 2.5 } } }] }, /sampling.reply.temperature outside 0 to 2/],
+    [{ ...file, models: [{ ...file.models[2]!, sampling: { other: { temperature: "1" } } }] }, /sampling.other.temperature outside/],
+    [{ ...file, models: [{ ...file.models[2]!, sampling: { reply: { top_p: 0 } } }] }, /sampling.reply.top_p outside 0 to 1/],
+    [{ ...file, models: [{ ...file.models[2]!, sampling: { reply: { frequency_penalty: -3 } } }] }, /frequency_penalty outside -2 to 2/],
+    [{ ...file, models: [{ ...file.models[0]!, sampling: { reply: { temperature: 1.3 } } }] }, /temperature outside 0 to 1/],
+    [{ ...file, models: [{ ...file.models[0]!, sampling: { reply: { top_p: 0.9 } } }] }, /top_p, which its provider does not take/],
   ];
   for (const [bad, message] of broken) assert.throws(() => new ChatCatalog(bad as CatalogFile, keys), message);
+  assert.doesNotThrow(() => new ChatCatalog({ ...file, models: [...file.models.slice(0, 2), { ...file.models[2]!,
+    sampling: { reply: { temperature: 2, top_p: 1, frequency_penalty: -2, presence_penalty: 2 }, other: {} } }] }, keys));
 });
 
 it("loads the shipped catalog and a file named by CHAT_MODELS_FILE", () => {
@@ -94,6 +107,8 @@ it("loads the shipped catalog and a file named by CHAT_MODELS_FILE", () => {
   const deepseek = ChatCatalog.load({ DEEPSEEK_API_KEY: "k" });
   assert.deepEqual([deepseek.pick(null)?.id, deepseek.decisionModel()?.id], ["deepseek-flash", "deepseek-flash"], "the platform runs on DeepSeek");
   assert.ok(deepseek.models.every(m => m.options?.thinking === "disabled"), "chat replies do not think");
+  assert.ok(deepseek.models.every(m => m.sampling?.reply?.temperature === 1.3 && m.sampling.other === undefined),
+    "DeepSeek's temperature for conversation when the Companion speaks, its default for everything else");
   assert.deepEqual(deepseek.models.filter(m => m.options?.webTools !== undefined).map(m => m.id), ["deepseek-flash"], "the model DeepSeek's web tools work with");
   assert.throws(() => new ChatCatalog({ ...file, models: [{ ...file.models[0]!, options: { webTools: "deepseek" } }] }, keys), /webTools its provider cannot serve/);
   const dir = mkdtempSync(path.join(tmpdir(), "chat-models-"));
@@ -110,7 +125,15 @@ it("builds prompts with the persona, the setting and a masked, bounded transcrip
   assert.doesNotMatch(system, /边界|unknown/);
   assert.match(user, /群聊里，群里有主人和阿默。你在群聊里的活跃度是「适中/);
   assert.match(user, /【阿默】早\n【主人】大家好\n {2}\[REDACTED_CREDENTIAL\]/);
-  assert.match(user, /现在轮到你（小光）说话。$/);
+  // The last lines: who it is with the persona's 说话风格, then the reminder of how to talk.
+  assert.match(user, /现在轮到你（小光）说话。\n\n（记住：你是「小光」，说话风格：语气：轻松。）\n（像微信聊天一样回：[^\n]*不要变成客服或助手的腔调[^\n]*）$/);
+  const styled = (identity: unknown) => replyPrompt(turn({ companion: { ...turn().companion, identity } })).user.split("\n").at(-2);
+  assert.equal(styled(null), "（记住：你是「小光」。）");
+  assert.equal(styled({ body: "我叫小光。", speakingStyle: "旧的风格" }), "（记住：你是「小光」。）", "a persona as one text has no separate style");
+  assert.equal(styled({ speakingStyle: `短句\n${"慢".repeat(100)}` }), `（记住：你是「小光」，说话风格：短句 ${"慢".repeat(57)}。）`, "one line, 60 characters");
+  assert.match(replyPrompt(turn(), [], { CHAT_TAIL: "（别像客服。）" }).user, /（记住：你是「小光」，说话风格：语气：轻松。）\n（别像客服。）$/);
+  assert.doesNotMatch(decisionPrompt(turn({ optional: true })).user, /记住：/, "the judge is not told");
+  assert.doesNotMatch(JSON.stringify(agentMessages(turn())), /记住：|像微信聊天一样回/, "nor is the Owner's own agent");
   assert.match(replyPrompt(turn({ optional: true })).user, new RegExp(`只输出 \\${PASS.slice(0, -1)}`));
   assert.match(replyPrompt(turn({ direct: true, history: [] })).user, /一对一私聊。[\s\S]*（还没有消息）/);
   assert.match(replyPrompt(turn({ members: [{ companionId: me, displayName: "小光" }] })).user, /群里有主人。/);
@@ -290,13 +313,13 @@ it("tells the model how to set reminders, and what a turn that answers nobody is
   const first = replyPrompt(greeting, [], {}, now);
   assert.match(first.system, /- 主动找主人时像朋友那样自然[^]*- 主动找主人时不催主人回复，不问主人为什么不理你/);
   assert.doesNotMatch(first.system, /\[提醒:/, "it sets no reminder when nobody asked");
-  assert.match(first.user, /最后一条消息是 12 小时前的。[^]*主人有一阵没来聊天了[^]*没什么想说的就只输出 \[不说话\]；要发就直接写你要说的话。$/);
+  assert.match(first.user, /最后一条消息是 12 小时前的。[^]*主人有一阵没来聊天了[^]*没什么想说的就只输出 \[不说话\]；要发就直接写你要说的话。\n\n（记住：/);
   assert.doesNotMatch(first.user, /还没到时间的提醒/);
   assert.doesNotMatch(asked.system, /主动找主人/, "an ordinary reply is not told about writing first");
 
   const reminder: ChatClaim = { ...greeting, replyTo: "REMINDER", reach: { kind: "REMINDER", note: "交报告", dueAt: "2026-11-26T03:00:00Z" } };
   assert.match(replyPrompt(reminder, [], {}, now).user,
-    /主人之前让你在 11月26日 周四 11:00 提醒 TA：「交报告」。现在到时间了。用你自己的口吻提醒主人，1 到 2 条消息，不要只输出 \[不说话\]。$/);
+    /主人之前让你在 11月26日 周四 11:00 提醒 TA：「交报告」。现在到时间了。用你自己的口吻提醒主人，1 到 2 条消息，不要只输出 \[不说话\]。\n\n（记住：/);
   assert.match(replyPrompt(reminder, [], {}, new Date("2026-11-26T05:00:00Z")).user, /现在到时间了（已经晚了 2 小时，可以先说声抱歉）。/);
   assert.doesNotMatch(replyPrompt(reminder, [], {}, now).system, /主动找主人/);
 
@@ -381,7 +404,7 @@ it("tells the model about home-room actions and lets it stay quiet", () => {
   assert.match(decide.system, /主人刚在小家里对它做了个小动作/);
   assert.match(decide.user, /（在小家里摸了摸你的头）[\s\S]*「小光」要回一句话吗？$/);
   // Later turns that must answer still see the action in the transcript.
-  assert.match(replyPrompt({ ...acted, optional: false }).user, /（在小家里摸了摸你的头）\n\n现在轮到你（小光）说话。$/);
+  assert.match(replyPrompt({ ...acted, optional: false }).user, /（在小家里摸了摸你的头）\n\n现在轮到你（小光）说话。\n\n（记住：/);
 });
 
 it("reads the model's answer: lines, name prefixes, passes and decisions", () => {
@@ -471,6 +494,24 @@ it("calls Claude through the SDK and OpenAI-style providers over HTTP", async ()
   reply = Response.json({ choices: [{ message: { content: "好" }, finish_reason: "stop" }] });
   await call({ ...catalog.models[2]!, options: { thinking: "disabled" } }, request);
   assert.deepEqual(JSON.parse(fetched.at(-1)![1].body as string).thinking, { type: "disabled" });
+  // Sampling by what the call is for: the reply's when the Companion speaks, the other's (or the provider's defaults) for the rest.
+  const lively = { ...catalog.models[2]!, sampling: { reply: { temperature: 1.3, frequency_penalty: 0.3 }, other: { temperature: 1 } } };
+  const sentBody = () => JSON.parse(fetched.at(-1)![1].body as string) as Record<string, unknown>;
+  const answered = () => { reply = Response.json({ choices: [{ message: { content: "好" }, finish_reason: "stop" }] }); };
+  answered();
+  await call(lively, { ...request, purpose: "reply" });
+  assert.deepEqual([sentBody().temperature, sentBody().frequency_penalty, sentBody().top_p], [1.3, 0.3, undefined]);
+  answered();
+  await call(lively, request);
+  assert.deepEqual([sentBody().temperature, sentBody().frequency_penalty], [1, undefined], "no purpose is other");
+  answered();
+  await call({ ...lively, sampling: { reply: { temperature: 1.3 } } }, { ...request, purpose: "other" });
+  assert.ok(!("temperature" in sentBody()), "nothing set for other: the provider's defaults");
+  const warm = { ...catalog.models[1]!, sampling: { reply: { temperature: 0.8 } } };
+  await call(warm, { ...request, purpose: "reply" });
+  await call(warm, request);
+  const [warmReply, , warmOther] = sent.slice(-4) as Record<string, unknown>[];
+  assert.deepEqual([warmReply!.temperature, "temperature" in warmOther!], [0.8, false], "Claude is sent a temperature only when one is set");
   await assert.rejects(createModelCaller(new ChatCatalog(file, {}))(catalog.models[0]!, request), /no API key/);
 
   // The web: DeepSeek's own search tool, only when the request asks and the model has it.
@@ -584,10 +625,10 @@ function bookingPort(decisions: ReservationDecision[] = []) {
 
 it("speaks through a platform model: books, calls, settles, and asks the cheap model first when optional", async () => {
   const catalog = new ChatCatalog(file, keys);
-  const calls: string[] = []; const systems: string[] = [];
+  const calls: string[] = []; const systems: string[] = []; const purposes: (string | undefined)[] = [];
   const answers: Record<string, string> = { "claude-small": "否", "claude-big": "好呀\n走吧" };
   const call: CallModel = async (model, request) => {
-    calls.push(model.model); systems.push(request.system);
+    calls.push(model.model); systems.push(request.system); purposes.push(request.purpose);
     return { text: answers[model.model]!, inputTokens: request.user.length, outputTokens: 4, refused: false, cutOff: false };
   };
   const platform = new PlatformChatModel(catalog, call);
@@ -608,6 +649,7 @@ it("speaks through a platform model: books, calls, settles, and asks the cheap m
   answers["claude-small"] = "是";
   assert.deepEqual(await platform.reply(turn({ optional: true }), { port, signal }), { messages: ["好呀", "走吧"] });
   assert.deepEqual(reserved.slice(-2).map(r => [r.purpose, r.outputTokens]), [["DECIDE", 100], ["REPLY", 2000]]);
+  assert.deepEqual(purposes.slice(-2), [undefined, "reply"], "the judge samples as anything else does; the reply as the Companion speaking");
   calls.length = 0;
   answers["claude-small"] = "否";
   assert.deepEqual(await platform.reply(turn({ direct: true, optional: true, replyTo: "SELF", reach: { kind: "GREETING" } }), { port, signal }), { messages: ["好呀", "走吧"] });

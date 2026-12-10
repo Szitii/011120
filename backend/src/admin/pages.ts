@@ -1371,14 +1371,15 @@ function promptViews(zone: string, now: Date, texts: PromptTexts): PromptView[] 
   return [
     { title: "聊天回复", when: "主人发来消息、家机要回复的时候。平台的模型和主人自带 Key 的模型都用这一份。" +
       "记忆多到放不下(约 3000 字)时,更早的记忆里和眼下聊的事有关的几条,会另外附在聊天记录前面。",
-      blocks: ["CHAT_STYLE", "CHAT_VOICE", "CHAT_ACTION", "CHAT_REMIND", "CHAT_MOOD", "CHAT_WEB", "CHAT_TIME"], ...replyPrompt(turn, memories, texts, now, { web: true }) },
-    { title: "主动找主人", blocks: ["CHAT_STYLE", "CHAT_VOICE", "CHAT_ACTION", "CHAT_MOOD", "CHAT_REACH", "CHAT_TIME"],
+      blocks: ["CHAT_STYLE", "CHAT_VOICE", "CHAT_ACTION", "CHAT_REMIND", "CHAT_MOOD", "CHAT_WEB", "CHAT_TIME", "CHAT_TAIL"],
+      ...replyPrompt(turn, memories, texts, now, { web: true }) },
+    { title: "主动找主人", blocks: ["CHAT_STYLE", "CHAT_VOICE", "CHAT_ACTION", "CHAT_MOOD", "CHAT_REACH", "CHAT_TIME", "CHAT_TAIL"],
       when: "主人给这位家机打开了“主动找你”,并且有一阵没来聊天的时候(偶尔:8 小时以上,一天最多 1 次;经常:3 小时以上,一天最多 2 次)。" +
         "主人当地 23 点以后不找,早上从 8 点到 10 点之间的某一刻才开始(每个家机每天不一样,免得大家同时开口);" +
         "上一次主动说的话(或者发的提醒)主人还没回,就不再找;主人超过 7 天没来也不再找。家机可以决定不说。" +
         "这里只改“主动找主人时说什么”这一段,其余几段和“聊天回复”是同一份,在上面改。",
       ...replyPrompt(greeting, memories, texts, now) },
-    { title: "到点提醒", blocks: ["CHAT_STYLE", "CHAT_VOICE", "CHAT_ACTION", "CHAT_MOOD", "CHAT_TIME"],
+    { title: "到点提醒", blocks: ["CHAT_STYLE", "CHAT_VOICE", "CHAT_ACTION", "CHAT_MOOD", "CHAT_TIME", "CHAT_TAIL"],
       when: "主人在私聊里让家机到某个时间提醒自己(家机当时照“什么时候设提醒”那一段写下了提醒),到了时间。这几段和“聊天回复”是同一份,在上面改。" +
         "模型用不了的时候(没额度、被关掉、出错),服务器会用一句固定的话把提醒发出去。",
       ...replyPrompt(reminder, memories, texts, now) },
@@ -1445,7 +1446,9 @@ ${promptViews(zone, now, texts).map(view => panel(view.title, html`<p class="mut
 ${cutPrompt(view.system, view.blocks, texts).map(part => typeof part === "string"
     ? html`<details class="fixed"><summary>固定的部分(${part.length} 字)</summary><pre class="fixed">${part}</pre></details>`
     : promptBox(zone, part, saved[part.key], first(part.key)))}
-${view.user === null ? "" : html`<details class="edit"><summary>和这段说明一起发给模型的材料(示例)</summary><pre class="fixed">${view.user}</pre></details>`}`))}`,
+${view.user === null ? "" : cutPrompt(view.user, view.blocks, texts).map(part => typeof part === "string"
+    ? html`<details class="edit"><summary>和这段说明一起发给模型的材料(示例)</summary><pre class="fixed">${part}</pre></details>`
+    : promptBox(zone, part, saved[part.key], first(part.key)))}`))}`,
   done);
 }
 
