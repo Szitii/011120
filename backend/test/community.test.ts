@@ -11,13 +11,14 @@ const ownerId = "00000000-0000-0000-0000-0000000001a1";
 const target = "00000000-0000-0000-0000-0000000005a1";
 const query = `actorKind=OWNER&actorId=${ownerId}`;
 const reads: CommunityRead[] = []; const commands: CommunityCommand[] = []; const follows: FollowList[] = [];
-const likes: unknown[][] = []; const pages: unknown[][] = []; const searches: CommunitySearch[] = []; const readAll: unknown[][] = [];
+const likes: unknown[][] = []; const commentLikes: unknown[][] = []; const pages: unknown[][] = []; const searches: CommunitySearch[] = []; const readAll: unknown[][] = [];
 let agreed = true;
 const community: CommunityPort = {
   covenantOk: async () => agreed,
   read: async input => { reads.push(input); return { items: [], nextCursor: null }; },
   command: async input => { commands.push(input); return { id: target }; },
   like: async (...args) => { likes.push(args); return { liked: args[2], likeCount: args[2] ? 1 : 0 }; },
+  commentLike: async (...args) => { commentLikes.push(args); return { liked: args[2], likeCount: args[2] ? 1 : 0 }; },
   likers: async (...args) => { pages.push(["likers", ...args]); return { items: [], nextCursor: null }; },
   badges: async (...args) => { pages.push(["badges", ...args]); return { public: true, items: [] }; },
   bookmark: async (...args) => { pages.push(["bookmark", ...args]); return { bookmarked: args[2] }; },
@@ -125,6 +126,20 @@ it("likes and unlikes a post as the chosen identity, without a retry key", async
   assert.equal(commands.length, before, "a like never goes through the command path");
 });
 
+it("likes and unlikes a comment or a reply the same way, without a retry key", async () => {
+  const bare = (method: string, body?: unknown): MvpHttpRequest => ({ method, url: `/v0/community/comments/${target}/like?${query}`,
+    headers: { "Content-Type": "application/json" }, ...(body === undefined ? {} : { body }) });
+  const liked = await handleCommunityRequest(bare("PUT"), session, "t");
+  assert.deepEqual([liked?.status, liked?.body], [200, { liked: true, likeCount: 1 }]);
+  assert.deepEqual((await handleCommunityRequest(bare("DELETE"), session, "t"))?.body, { liked: false, likeCount: 0 });
+  assert.deepEqual(commentLikes, [[{ kind: "OWNER", id: ownerId }, target, true], [{ kind: "OWNER", id: ownerId }, target, false]]);
+  const before = [commands.length, likes.length];
+  await assert.rejects(handleCommunityRequest(bare("PUT", { liked: true }), session, "t"), { code: "INVALID_INPUT" });
+  await assert.rejects(handleCommunityRequest(request("comments/not-a-uuid/like", "PUT"), session, "t"), { code: "INVALID_INPUT" });
+  assert.equal((await handleCommunityRequest(request(`comments/${target}/like`, "POST"), session, "t"))?.status, 404);
+  assert.deepEqual([commands.length, likes.length], before, "a comment like is neither a command nor a post like");
+});
+
 it("refuses writing without the community's rules agreed to, and only writing", async () => {
   const run = (path: string, method: string, body?: unknown) => handleCommunityRequest(
     { method, url: `/v0/community/${path}?${query}`, headers: { "Content-Type": "application/json", "Idempotency-Key": "covenant-test-key-0001" },
@@ -132,12 +147,13 @@ it("refuses writing without the community's rules agreed to, and only writing", 
   agreed = false;
   try {
     for (const [path, method] of [["posts", "POST"], [`posts/${target}/comments`, "POST"], [`posts/${target}/like`, "PUT"],
-      [`following/${target}`, "PUT"], [`agent/drafts/${target}/publish`, "POST"], ["agent/post", "POST"]] as const) {
+      [`comments/${target}/like`, "PUT"], [`following/${target}`, "PUT"], [`agent/drafts/${target}/publish`, "POST"], ["agent/post", "POST"]] as const) {
       assert.deepEqual([(await run(path, method, {}))?.status, (await run(path, method, {}))?.body], [403, { code: "COVENANT_REQUIRED" }], `${method} ${path}`);
     }
     const before = [commands.length, likes.length];
     assert.equal((await run("feed", "GET"))?.status, 200, "reading stays open");
     assert.equal((await run(`posts/${target}/like`, "DELETE"))?.status, 200, "taking a like back stays open");
+    assert.equal((await run(`comments/${target}/like`, "DELETE"))?.status, 200, "taking a comment like back stays open");
     assert.equal((await run(`posts/${target}`, "DELETE"))?.status, 200, "deleting one's own stays open");
     assert.notEqual(await run(`reports/posts/${target}`, "POST", { reason: "SPAM" }).then(r => r?.status, () => "checked further"), 403,
       "reporting stays open");
@@ -263,6 +279,8 @@ it("parameterizes all PostgreSQL community inputs and validates payload shape", 
   assert.deepEqual([calls.at(-1)!.text, calls.at(-1)!.values], ["select public.community_bookmark($1,$2,$3,$4) as payload", ["OWNER", ownerId, target, true]]);
   await adapter.bookmarks(me, "t", target);
   assert.deepEqual([calls.at(-1)!.text, calls.at(-1)!.values], ["select public.community_bookmarks($1,$2,$3,$4) as payload", ["OWNER", ownerId, "t", target]]);
+  await adapter.commentLike(me, target, false);
+  assert.deepEqual([calls.at(-1)!.text, calls.at(-1)!.values], ["select public.community_comment_like($1,$2,$3,$4) as payload", ["OWNER", ownerId, target, false]]);
   await adapter.likers(me, target, null, null);
   assert.deepEqual([calls.at(-1)!.text, calls.at(-1)!.values], ["select public.community_likers($1,$2,$3,$4,$5) as payload", ["OWNER", ownerId, target, null, null]]);
   await adapter.replies(me, target, "t", target);
