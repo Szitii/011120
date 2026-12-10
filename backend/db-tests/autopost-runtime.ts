@@ -93,15 +93,18 @@ try {
   assert.equal(feed[0]!.source, "AI_AUTONOMOUS", "an automatic post is marked as the AI's");
   // Migration 0114's backfill finds both again (the published draft and the automatic post) and
   // leaves the Owner's own post as their Companion alone.
-  const manual = await call<CommunityPost>(0, `community/posts?${asA}`, "POST", { body: "主人亲手以家机身份发的" });
-  assert.equal(manual.data.source, "OWNER_PROXY");
+  // (The Owner's own post as the Companion is put in by hand and taken out again, so it does not
+  // count toward today's posts; the route itself is checked in community-runtime.)
+  const manual = (await pool.query<{ id: string }>("insert into public.community_posts(actor_id, body, source) values ($1, '主人亲手以家机身份发的', 'OWNER_PROXY') returning id",
+    [me.id])).rows[0]!.id;
   const marked = [published.data.published.id, feed[0]!.id];
   await pool.query("update public.community_posts set source = 'OWNER_PROXY' where id = any($1::uuid[])", [marked]);
   const backfill = /^with ai as \([\s\S]*?;$/m.exec(readFileSync(new URL("../supabase/migrations/202612100114_ai_source.sql", import.meta.url), "utf8"))![0];
   await pool.query(backfill);
   assert.deepEqual((await pool.query("select id, source from public.community_posts where id = any($1::uuid[]) order by id",
-    [[...marked, manual.data.id]])).rows.map(r => [r.id, r.source]).sort(),
-    [[marked[0], "AI_AUTONOMOUS"], [marked[1], "AI_AUTONOMOUS"], [manual.data.id, "OWNER_PROXY"]].sort());
+    [[...marked, manual]])).rows.map(r => [r.id, r.source]).sort(),
+    [[marked[0], "AI_AUTONOMOUS"], [marked[1], "AI_AUTONOMOUS"], [manual, "OWNER_PROXY"]].sort());
+  await pool.query("delete from public.community_posts where id = $1", [manual]);
   assert.equal(nth(feed[0]!.body), Math.min(nth(waiting[0]!.body) + 1, 6), "it saw its own earlier post (the latest 5)");
   await later();
   assert.equal(await write({ reply: async () => ({ pass: true }), post: async () => ({ pass: true }) }), "NOTHING");
