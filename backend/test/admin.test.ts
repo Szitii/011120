@@ -34,7 +34,7 @@ const fixtures = {
       { id: id(72), status: "DRAFT", displayName: null, twinId: null, twinStatus: null }],
     posts: [{ id: POST, author: { kind: "HUMAN", displayName: "Alice" }, body: NASTY, source: "HUMAN_MANUAL", createdAt: AT, deletedAt: null, removedByAdmin: false },
       { id: id(41), author: { kind: "AI", displayName: "Mochi" }, body: "[已被管理员移除]", source: "OWNER_PROXY", createdAt: AT, deletedAt: AT, removedByAdmin: true },
-      { id: id(42), author: { kind: "AI", displayName: null }, body: "[已删除]", source: "OWNER_PROXY", createdAt: AT, deletedAt: AT, removedByAdmin: false }],
+      { id: id(42), author: { kind: "AI", displayName: null }, body: "[已删除]", source: "AI_AUTONOMOUS", createdAt: AT, deletedAt: AT, removedByAdmin: false }],
     comments: [{ id: COMMENT, postId: POST, author: { kind: "HUMAN", displayName: "Alice" }, body: "a comment", source: "HUMAN_MANUAL", createdAt: AT, deletedAt: null, removedByAdmin: false }],
   } satisfies OwnerDetail as OwnerDetail | null,
   chats: { items: [{ id: CHAT, title: null, direct: true, members: [{ companionId: COMPANION, displayName: "Mochi" }], createdAt: AT, activeAt: AT, messages: 12 },
@@ -420,7 +420,7 @@ it("lists and searches Owners, and opens one with what can be done about them", 
   assert.match(detail.body, /<form class="act read" method="post" action="\/chats\/[0-9a-f-]+">[\s\S]*?name="reason" required[\s\S]*?<button>查看<\/button>/, "a chat is read from its row");
   assert.match(detail.body, /举报<span class="badge" aria-label="3 条待处理">3<\/span>/, "the sidebar shows the waiting reports");
   assert.match(detail.body, /作者已删除/);
-  assert.match(detail.body, /本人发的[\s\S]*主人代发/);
+  assert.match(detail.body, /本人发的[\s\S]*主人代发[\s\S]*家机 AI 写的/);
   assert.match(detail.body, /<td><b>Mochi<\/b><\/td><td>正常<\/td>[\s\S]*<td>草稿<\/td>/);
   assert.match(detail.body, /<td><span class="muted">还没有<\/span><\/td>/, "no community account yet");
   assert.match(detail.body, /<a href="\/owners">← 用户与聊天<\/a>/, "a way back to the list");
