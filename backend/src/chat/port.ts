@@ -281,6 +281,12 @@ export interface ChatPort {
   readFeedback(feedbackId: string): Promise<unknown>;
   /** A page of the Owner's conversation with the team, newest first ({ items, unread, nextCursor }). */
   support(beforeAt: string | null, beforeId: string | null): Promise<unknown>;
+  /**
+   * 危机关怀 (crisis.ts): the Owner's message showed thoughts of suicide or self-harm. Recorded for the
+   * team once per message; for HIGH, `notice` goes to the Owner's conversation with the team unless
+   * one went in the last 24 hours. Left out by test stand-ins.
+   */
+  crisisNote?(chatId: string, messageId: string, level: string, category: string, notice: string): Promise<unknown>;
   /** The Owner writes to the team; the same key answers the first send. */
   sendSupport(body: string, appVersion: string | null, platform: string | null, keyHash: string): Promise<unknown>;
   /** The Owner has read everything shown. */

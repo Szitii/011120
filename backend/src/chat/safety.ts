@@ -27,9 +27,11 @@ const blocked = (content: string, threatTypes: readonly string[]): SafetyScanRes
     redactionCount: 0,
   });
 
-function redactPii(content: string): { sanitized: string; redactionCount: number } {
+/** `keep`: numbers (as digits) that stay, such as the help lines a reply in a crisis gives (crisis.ts). */
+function redactPii(content: string, keep: readonly string[] = []): { sanitized: string; redactionCount: number } {
   let redactionCount = 0;
-  const sanitized = piiPatterns.reduce((text, pattern) => text.replace(pattern, () => {
+  const sanitized = piiPatterns.reduce((text, pattern) => text.replace(pattern, (found) => {
+    if (keep.includes(found.replace(/\D/g, ""))) return found;
     redactionCount += 1;
     return "[REDACTED_PII]";
   }), content);
@@ -61,7 +63,8 @@ export class SafetyPipeline {
     });
   }
 
-  scanOutput(content: string): SafetyScanResult {
+  /** `keep`: phone numbers (digits) the reply may give, such as the help lines in a crisis. */
+  scanOutput(content: string, keep: readonly string[] = []): SafetyScanResult {
     const threats = [
       ...(content.trim().length === 0 ? ["OUTPUT_EMPTY"] : []),
       ...(content.length > MAX_CHARS ? ["OUTPUT_LENGTH"] : []),
@@ -70,7 +73,7 @@ export class SafetyPipeline {
       ...(this.#protectedTerms.some((term) => content.includes(term)) ? ["PRIVATE_CANARY"] : []),
     ];
     if (threats.length > 0) return blocked(content, threats);
-    const { sanitized, redactionCount } = redactPii(content);
+    const { sanitized, redactionCount } = redactPii(content, keep);
     return Object.freeze({
       contentHash: contentHash(content),
       sanitized,

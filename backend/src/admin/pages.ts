@@ -300,7 +300,8 @@ details.fb>:not(summary){margin-left:16px;margin-right:16px}details.fb[open]{pad
 const NAV: readonly (readonly [string, readonly (readonly [string, string, string, string])[]])[] = [
   ["处理", [["/reports", "举报", "#ff3b30", "M5 21V4h11l-2 4 2 4H5"], ["/feedback", "客服对话", "#34c759", "M4 5h16v11H9l-5 4z"],
     ["/announcements", "公告", "#ff2d55", "M4 10v4h3l6 4V6l-6 4zM16 9a4 4 0 0 1 0 6"], ["/owners", "用户与聊天", "#0a84ff", "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c0-4 4-6 8-6s8 2 8 6"],
-    ["/access", "私聊申请", "#ff9f0a", "M6 11V8a6 6 0 0 1 12 0v3M5 11h14v10H5z"]]],
+    ["/access", "私聊申请", "#ff9f0a", "M6 11V8a6 6 0 0 1 12 0v3M5 11h14v10H5z"],
+    ["/crisis", "危机提醒", "#ff3b30", "M12 21s-7-4.5-9-9a5 5 0 0 1 9-3 5 5 0 0 1 9 3c-2 4.5-9 9-9 9z"]]],
   ["数据", [["/stats", "运营数据", "#30b0c7", "M5 20V11M12 20V4M19 20v-6"], ["/costs", "花费", "#34c759", "M3 6h18v13H3zM3 10h18M7 15h4"],
     ["/system", "系统", "#8e8e93", "M4 4h16v7H4zM4 13h16v7H4zM8 7.5h.01M8 16.5h.01"]]],
   ["设置", [["/models", "模型与额度", "#5e5ce6", "M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4"],
@@ -800,6 +801,37 @@ ${me.supervisor ? edit("修改限制", act("/access/limits", "保存", "/access"
 <label>私聊批准有效(小时)<input name="hours" required inputmode="numeric" size="4" value="${String(l.chatAccessHours)}"></label>`))
     : html`<p class="muted">你今天已经加减了 ${count(me.creditsToday)} 积分。</p>`}
 <p class="muted">加一位客服:在数据库里建一个属于 companion_support 的账号,再把他的 Tailscale 账号和这个数据库账号加进后台的运营名单(见管理台说明)。</p>`)}`, done);
+}
+
+/** companion_admin.crisis_page (migration 0124): when an Owner's words showed thoughts of suicide or self-harm. Never the words. */
+export interface CrisisEvent {
+  id: string; createdAt: string; level: "HIGH" | "CONCERN"; category: string; notified: boolean; chatId: string | null; messageId: string | null;
+  owner: { id: string; displayName: string | null; status: string }; companion: { id: string; displayName: string | null } | null;
+  members: Member[]; before: number;
+}
+export interface CrisisList { items: CrisisEvent[]; next: { at: string; id: string } | null }
+const CRISIS_LEVEL: Readonly<Record<string, string>> = { HIGH: "严重", CONCERN: "担心" };
+const CRISIS_KIND: Readonly<Record<string, string>> = { SUICIDE: "想死 / 自杀", SELF_HARM: "自残 / 自伤", METHOD: "说到方法或计划", HOPELESS: "活着没意思 / 撑不下去" };
+
+/** 危机提醒: for 主管 and 客服. Reading the chat goes through the private-chat page (reason, log; a 客服 asks a 主管 first). */
+export function crisisPage(zone: string, list: CrisisList, me: Me): string {
+  const card = (e: CrisisEvent) => html`<div class="card"><div class="report-head">
+<span class="tag ${e.level === "HIGH" ? "bad" : ""}">${word(CRISIS_LEVEL, e.level)}</span><b>${word(CRISIS_KIND, e.category)}</b>
+<span class="muted">${time(zone, e.createdAt)}</span>${ownerLink(e.owner.id, e.owner.displayName)} ${status(OWNER_STATUS, e.owner.status)}</div>
+<div>${e.chatId === null ? html`<span class="muted">会话已被主人删除</span>`
+    : html`${e.companion === null ? "群聊" : "一对一"}:${(e.companion === null ? e.members : [e.companion]).map(m => name(m.displayName)).join("、") || "(没有成员)"}`}
+${e.before > 0 ? html` <span class="muted">· 这个用户之前还有 ${String(e.before)} 次</span>` : ""}</div>
+<div class="muted">${e.notified ? "已在官方对话里给 TA 发了求助热线。" : e.level === "HIGH" ? "24 小时内已经发过求助热线,这次没有再发。" : "家机这次的回复带着关怀;没有发求助热线(只在严重时发)。"}</div>
+${e.owner.status === "DELETED" ? "" : edit("在官方对话里给 TA 发消息", html`<form class="reply" method="post" action="/owners/${e.owner.id}/message">${hidden("back", "/crisis")}${hidden("reason", "危机提醒:主动联系用户")}${hidden("confirm", "yes")}
+<textarea name="body" required maxlength="2000" rows="3" placeholder="对方会在 App 的官方对话里看到,标为人工客服" aria-label="消息内容"></textarea>
+<div class="row"><button>发送</button></div></form>`)}
+${e.chatId === null ? "" : html`<p><a class="btn" href="/chats/${e.chatId}">查看这段私聊${me.supervisor ? "(要填原因,记入日志)" : "(要先申请,主管批准后才能看)"}</a></p>`}</div>`;
+  return page("危机提醒", "/crisis", html`
+<p class="muted">主人在和家机聊天时说了想死、自杀、自残这类话时记在这里。这里只有时间、用户、会话和大概是哪一类话,没有原文;要看原文,得走查看私聊的流程(填原因、记日志,客服要主管批准)。
+「严重」时 App 里的官方对话会自动收到一条求助热线(24 小时最多一次),热线文字在「提示词」页的「求助热线」里改。</p>
+${list.items.length === 0 ? html`<p class="empty">还没有记录。</p>` : ""}
+${list.items.map(card)}
+${list.next ? html`<p><a class="btn" href="/crisis?at=${encodeURIComponent(list.next.at)}&after=${list.next.id}">下一页 →</a></p>` : ""}`);
 }
 
 export function chatPage(zone: string, chat: ChatPage, reason: string): string {
@@ -1382,6 +1414,11 @@ function promptViews(zone: string, now: Date, texts: PromptTexts): PromptView[] 
       when: "主人在私聊里让家机到某个时间提醒自己(家机当时照“什么时候设提醒”那一段写下了提醒),到了时间。这几段和“聊天回复”是同一份,在上面改。" +
         "模型用不了的时候(没额度、被关掉、出错),服务器会用一句固定的话把提醒发出去。",
       ...replyPrompt(reminder, memories, texts, now) },
+    { title: "主人流露轻生念头时(危机关怀)", blocks: ["CHAT_CRISIS", "CRISIS_HELP"],
+      when: "主人刚说的话里有明确想死、自杀、自残或说到方法时(服务器里固定的一张词表,“笑死”“累死了”“想死你了”、讲电影新闻的不算)," +
+        "回复说明里多这两段;只是“活着没意思”“撑不下去了”这类时只多第一段。对平台模型、主人自带 Key 和主人自己的 agent 都一样。" +
+        "明确想死的时候,服务器还会把“求助热线”原样作为系统通知发到主人的官方对话里(24 小时最多一次),并记到「危机提醒」页。其余几段和“聊天回复”是同一份,在上面改。",
+      ...replyPrompt({ ...turn, history: [...history.slice(0, 2), said(null, "(示例)我真的不想活了", 1)] }, memories, texts, now) },
     { title: "写日记", when: "家机写日记的时候。", blocks: ["DIARY_STYLE"],
       ...diaryPrompt({ status: "WRITE", entryId: "sample", claimId: "sample", companion, messages: history, timeZone: zone, ownerName: turn.ownerName, mood: turn.mood,
         posts: [{ kind: "POST", body: "(示例)小满这几天发过的动态", at: at(300) }] }, memories, texts, now) },

@@ -104,6 +104,8 @@ import { RECORDING_TYPES, type Heard, type RecordingType, type Voices } from "./
 import { minAppVersion, VERSION } from "../version.ts";
 import { MAX_CITY_CHARS, MAX_QUERY_CHARS, knownZone } from "./weather.ts";
 import { SafetyPipeline } from "./safety.ts";
+import { crisisSignal } from "./crisis.ts";
+import { promptLines, usablePromptTexts } from "./prompt-texts.ts";
 
 /** A voice message: at most a minute, sent as base64 in JSON. */
 const MAX_RECORDING_BYTES = 700 * 1024;
@@ -483,6 +485,25 @@ function cursor(url: URL): [string | null, string | null] {
   const [at, last, ...rest] = value.split("|");
   if (!at || !last || rest.length > 0 || !Number.isFinite(Date.parse(at))) return invalid();
   return [at, id(last)];
+}
+
+/**
+ * When the Owner's message just sent shows thoughts of suicide or self-harm (crisis.ts): recorded for
+ * the team, and for HIGH the help lines (the operators' block CRISIS_HELP) go to the Owner's
+ * conversation with the team, at most once a day (the database decides). A failure here must not
+ * fail the send: the Companion's reply is told the same either way.
+ */
+async function noteCrisis(port: ChatPort, chatId: string, result: unknown): Promise<void> {
+  const message = (result as { message?: { id?: unknown; body?: unknown } } | null)?.message;
+  if (typeof message?.id !== "string" || typeof message.body !== "string" || port.crisisNote === undefined) return;
+  const signal = crisisSignal(message.body);
+  if (signal === null) return;
+  try {
+    const notice = signal.level === "HIGH" ? promptLines(usablePromptTexts(await port.promptTexts()), "CRISIS_HELP").join("\n") : "";
+    await port.crisisNote(chatId, message.id, signal.level, signal.category, notice);
+  } catch (error) {
+    console.error(`crisis note failed: ${error instanceof Error ? error.message : String(error)}`);
+  }
 }
 
 /** Replies are on the way (a send, a retry, or a chat page). */
@@ -1046,6 +1067,8 @@ export async function handleChatRequest(
   } else {
     return notFound();
   }
+  // 危机关怀: what the Owner just said (typed or spoken) is checked here, whoever answers it.
+  if ((part === "messages" && messageId === undefined) || part === "voice") await noteCrisis(port, chat, result);
   if (replying(result)) replies.kick(chat, port, session.pictures);
   return response((part === "messages" && action === undefined) || part === "voice" ? 201 : 200, result);
 }

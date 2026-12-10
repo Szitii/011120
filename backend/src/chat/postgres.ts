@@ -136,6 +136,10 @@ export class PostgresChatAdapter implements ChatPort {
     return this.#object("select public.support_page($1,$2) as payload", [beforeAt, beforeId]);
   }
 
+  crisisNote(chatId: string, messageId: string, level: string, category: string, notice: string): Promise<unknown> {
+    return this.#object("select public.chat_crisis_note($1,$2,$3,$4,$5) as payload", [chatId, messageId, level, category, notice]);
+  }
+
   sendSupport(body: string, appVersion: string | null, platform: string | null, keyHash: string): Promise<unknown> {
     return this.#object("select public.support_send($1,$2,$3,$4) as payload", [body, appVersion, platform, keyHash]);
   }

@@ -1114,7 +1114,7 @@ select public.test_assert(
 select public.test_assert(
   (select array_agg(distinct p.proname order by p.proname) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
     where n.nspname = 'companion_admin' and has_function_privilege('companion_support', p.oid, 'EXECUTE'))
-    = array['announcements', 'chat_access_list', 'chat_access_request', 'chat_read', 'chat_report_page', 'chat_report_resolve', 'chats', 'content_remove', 'content_restore', 'dm_report_page', 'dm_report_resolve', 'dm_report_window',
+    = array['announcements', 'chat_access_list', 'chat_access_request', 'chat_read', 'chat_report_page', 'chat_report_resolve', 'chats', 'content_remove', 'content_restore', 'crisis_page', 'dm_report_page', 'dm_report_resolve', 'dm_report_window',
       'feedback', 'feedback_close',
       'feedback_page', 'feedback_reply', 'owner_detail', 'owner_suspend', 'owners', 'pending', 'report_image_open', 'report_image_set',
       'report_page', 'report_resolve', 'reports', 'support_message', 'twin_suspend', 'wallet_adjust', 'whoami']::name[]
@@ -1237,6 +1237,19 @@ select public.test_assert(
   and has_function_privilege('companion_api', 'public.agent_auto_finish(uuid,uuid,text,boolean)'::regprocedure, 'EXECUTE')
   and has_function_privilege('companion_api', 'public.agent_key_create(uuid,text,text,integer,text[])'::regprocedure, 'EXECUTE'),
   'a Companion''s own posts are started, booked and ended only by the API server'
+);
+select public.test_assert(
+  has_function_privilege('companion_api', 'public.chat_crisis_note(uuid,uuid,text,text,text)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('authenticated', 'public.chat_crisis_note(uuid,uuid,text,text,text)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('anon', 'public.chat_crisis_note(uuid,uuid,text,text,text)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_admin', 'companion_admin.crisis_page(timestamptz,uuid)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_support', 'companion_admin.crisis_page(timestamptz,uuid)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('authenticated', 'companion_admin.crisis_page(timestamptz,uuid)'::regprocedure, 'EXECUTE')
+  and not exists(select 1 from (values ('anon'), ('authenticated'), ('companion_api'), ('companion_admin')) r(role)
+    where has_table_privilege(r.role, 'companion_private.crisis_events', 'SELECT'))
+  and (select relrowsecurity and relforcerowsecurity from pg_class where oid = 'companion_private.crisis_events'::regclass)
+  and not exists(select 1 from pg_attribute where attrelid = 'companion_private.crisis_events'::regclass and attname in ('body', 'text', 'words')),
+  'crisis events are written by the API server alone, listed for 主管 and 客服, and keep no words of the Owner'
 );
 
 drop function public.test_assert(boolean, text);

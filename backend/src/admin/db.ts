@@ -15,7 +15,8 @@ export type AdminFunction = "chat_report_page" | "chat_report_resolve" | "dm_rep
   | "report_image_open" | "report_image_set"
   | "support_message" | "announcements" | "announcement_publish" | "announcement_withdraw"
   | "covenant" | "covenant_publish"
-  | "badges" | "badge_set" | "badge_grant";
+  | "badges" | "badge_set" | "badge_grant"
+  | "crisis_page";
 
 export interface AdminDb {
   /** Calls one console function and returns its JSON (undefined for the ones that return nothing). */

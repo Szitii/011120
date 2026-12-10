@@ -22,6 +22,8 @@ import { applyRules } from "./reply-rules.ts";
 import { maskCredentials } from "../companion-import/policy.ts";
 import type { CompanionAction } from "../../../contracts/companion-actions.ts";
 import { SafetyPipeline } from "./safety.ts";
+import { helpNumbers, turnCrisis } from "./crisis.ts";
+import { promptLines, usablePromptTexts } from "./prompt-texts.ts";
 import type { ConnectionFailure, DiaryWriteResult } from "../../../contracts/chat.ts";
 import type {
   ChatClaim, ChatOutcome, ChatPort, DiaryJob, MemoryJob, MemoryNote, MemoryStart, MoodChange, Picture, PostJob, PostOutcome, PostStart, ReachStart, ReminderChange,
@@ -651,7 +653,10 @@ export class ChatReplies {
       const messages = mergeReplyMessages(parts, MAX_MESSAGES);
       // Nothing to say (and nothing done) or an over-long message is the model misbehaving, not a safety problem: it may be retried.
       if ((messages.length === 0 && action === undefined) || messages.some(text => text.length > MAX_CHARS)) return ["ERROR", null];
-      const scans = messages.map(text => this.#safety.scanOutput(text));
+      // In a crisis it was given the help lines to pass on: those numbers are not masked as private.
+      const keep = turnCrisis(turn)?.level === "HIGH"
+        ? helpNumbers(promptLines(usablePromptTexts(await port.promptTexts().catch(() => ({}))), "CRISIS_HELP").join("\n")) : [];
+      const scans = messages.map(text => this.#safety.scanOutput(text, keep));
       if (scans.some(scan => scan.decision === "BLOCK")) return ["BLOCKED", null];
       const safe = scans.map(scan => scan.sanitized.trim());
       // Redaction markers can make a message longer than the database accepts.
