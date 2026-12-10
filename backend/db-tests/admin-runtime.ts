@@ -265,7 +265,8 @@ try {
   await assert.rejects(admin(two, "content_restore", "POST", second, "too late"), code("P0001"));
 
   const detail = await admin(one, "owner_detail", target.owner);
-  assert.deepEqual(detail.owner, { id: target.owner, email: target.email, displayName: "Target", status: "ACTIVE", createdAt: detail.owner.createdAt });
+  assert.deepEqual(detail.owner, { id: target.owner, email: target.email, displayName: "Target", status: "ACTIVE", createdAt: detail.owner.createdAt,
+    birthDate: null, minor: false });
   assert.deepEqual(detail.companions, []);
   assert.deepEqual(detail.posts.map((p: Json) => [p.id, p.body, p.deletedAt === null, p.removedByAdmin]).sort(),
     [[first, "Admin fixture post one", true, false], [second, "[已删除]", false, false]].sort());

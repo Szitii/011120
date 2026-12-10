@@ -1754,7 +1754,11 @@ paths:
         longest leaves. Only `messages` is used so far: one notification per turn of a Companion in
         a one-to-one chat (an answer, a message of its own, a reminder), not sent when the Owner
         has read the message by then. Its `data` is {kind: REPLY | GREETING | REMINDER, chatId,
-        companionId, messageId}. Nothing is sent while GET /features says push is false.
+        companionId, messageId}. A private message (私信, while userDms is on) also notifies its
+        recipient: the sender's name and 给你发了一条私信 (a request - 想和你私信), never the words; at
+        most one per conversation while the recipient has unread messages there; `data` is
+        {kind: DM | DM_REQUEST, conversationId, messageId}. Nothing is sent while GET /features says
+        push is false.
       x-capability-status: implemented
       requestBody:
         required: true
@@ -2351,6 +2355,59 @@ paths:
         '400': *problem
         '401': *problem
         '403': *problem
+  /owner/birth-date:
+    get:
+      operationId: getOwnerBirthDate
+      summary: The Owner's birth date, and whether they are a minor (未成年人保护 in 私信)
+      description: |
+        minor - under 18 by today's date in Asia/Shanghai. An unknown birth date counts as an adult
+        for now (invite-only beta); the App should ask for it at sign-up. A minor may write private
+        messages only with people who follow them back (403 DM_MINOR_PROTECTED otherwise).
+      x-capability-status: implemented
+      responses:
+        '200':
+          description: The birth date, or null
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OwnerBirthDate'}
+        '401': *problem
+        '403': *problem
+    put:
+      operationId: saveOwnerBirthDate
+      summary: Set the birth date, once
+      description: |
+        From 1900-01-01 to today (Asia/Shanghai); anything else is 400. Once set, the same date again
+        changes nothing (200) and another one is 409 {code: BIRTH_DATE_SET}: only the operators
+        (a 主管 in the console) correct or clear it.
+      x-capability-status: implemented
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [birthDate]
+              properties:
+                birthDate: {type: string, format: date, description: 'YYYY-MM-DD'}
+      responses:
+        '200':
+          description: The birth date now
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OwnerBirthDate'}
+        '400': *problem
+        '401': *problem
+        '403': *problem
+        '409':
+          description: '{code: BIRTH_DATE_SET} - another date was set before'
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code]
+                properties:
+                  code: {const: BIRTH_DATE_SET}
   /cities:
     get:
       operationId: searchCities
@@ -3142,6 +3199,12 @@ components:
         latitude: {type: number, minimum: -90, maximum: 90}
         longitude: {type: number, minimum: -180, maximum: 180}
         timeZone: {type: string, maxLength: 64, description: 'IANA name, like Asia/Shanghai'}
+    OwnerBirthDate:
+      type: object
+      required: [birthDate, minor]
+      properties:
+        birthDate: {type: [string, 'null'], format: date, description: 'YYYY-MM-DD; null - not set'}
+        minor: {type: boolean, description: Under 18 today (Asia/Shanghai); false when the birth date is unknown.}
     OwnerCityView:
       type: object
       required: [city, updatedAt]

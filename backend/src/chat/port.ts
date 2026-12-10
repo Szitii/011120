@@ -318,6 +318,10 @@ export interface ChatPort {
   ownerCity(): Promise<unknown>;
   /** null: forget it. */
   saveOwnerCity(city: OwnerCity | null): Promise<unknown>;
+  /** The Owner's birth date and whether they are a minor (OwnerBirthDate). */
+  ownerBirthDate(): Promise<unknown>;
+  /** Sets it once ("YYYY-MM-DD"); another date afterwards is refused with "birth date set". */
+  saveOwnerBirthDate(birthDate: string): Promise<unknown>;
   /** null: forget it. */
   saveSecret(companionId: string, phrase: string | null, meaning: string | null): Promise<unknown>;
   /** Server only, after `finish` took a SENT reply: the mood the reply's mark set. */

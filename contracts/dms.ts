@@ -21,7 +21,17 @@
  * their identities), a closed or suspended account, or writing to oneself or to a Companion:
  * 403 DM_UNAVAILABLE. No read receipts: the other person never learns what was read.
  *
- * Errors: 400 INVALID_REQUEST; 403 DMS_OFF, DM_UNAVAILABLE, ACCOUNT_SUSPENDED; 404 (not one of the
+ * Minors (GET /v0/owner/birth-date, OwnerBirthDate in chat.ts): if either of the two is under 18
+ * (Asia/Shanghai), only people who follow each other both ways write to each other: no request to
+ * or from a minor, a request already waiting can no longer be accepted or answered (403
+ * DM_MINOR_PROTECTED; it also leaves box=requests and the badge), and once a follow goes neither
+ * writes (canSend false). An unknown birth date counts as an adult.
+ *
+ * Push (while GET /v0/features says push and userDms): the recipient's phones are told "<sender's
+ * name>: 给你发了一条私信" (a request: "想和你私信"), never the words, at most once per conversation
+ * while they have unread messages there. data: DmPushData in chat.ts.
+ *
+ * Errors: 400 INVALID_REQUEST; 403 DMS_OFF, DM_UNAVAILABLE, DM_MINOR_PROTECTED, ACCOUNT_SUSPENDED; 404 (not one of the
  * person's conversations, or a message not in it), 404 SHARE_UNAVAILABLE; 409 DM_REQUEST_PENDING,
  * REQUEST_CONFLICT (an Idempotency-Key used for another message), INVALID_STATE (accepting or
  * declining what is not a request to the person); 422 DM_CONTENT_BLOCKED (the safety scan refused
@@ -43,7 +53,7 @@ export interface DmMessage {
   senderId: string;
   /** The signed-in person sent it. */
   mine: boolean;
-  /** null: only a share. Telephone numbers and e-mail addresses read "[REDACTED_PII]". */
+  /** null: only a share. Sent as written (telephone numbers and e-mail addresses are not masked). */
   body: string | null;
   /** The shared post or comment as a card, as the reader sees it now (as ChatShare in chats); null: none. */
   share: ChatShare | null;
@@ -57,7 +67,7 @@ export interface DmConversation {
   state: "OPEN" | "REQUEST" | "DECLINED";
   /** The signed-in person sent the request (state REQUEST). */
   requestedByMe: boolean;
-  /** The signed-in person can write now; false: hide the input (a request waiting, a block, a closed account). */
+  /** The signed-in person can write now; false: hide the input (a request waiting, a block, a closed account, a minor without a mutual follow). */
   canSend: boolean;
   /** Messages of the other person after the signed-in person's read position. */
   unread: number;

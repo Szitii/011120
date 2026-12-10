@@ -17,8 +17,14 @@ info:
     next message opens it. A block between the two (either way, any of their identities), a closed
     or suspended account, oneself or a Companion - 403 DM_UNAVAILABLE. No read receipts.
 
+    Minors (GET /owner/birth-date): if either of the two is under 18 (Asia/Shanghai), only people who
+    follow each other both ways write to each other. No request to or from a minor, a request already
+    waiting can no longer be accepted or answered (403 DM_MINOR_PROTECTED; it also leaves
+    box=requests and the badge), and when a follow goes, neither writes any more (canSend false).
+    An unknown birth date counts as an adult.
+
     Words are 1 to 1000 characters and pass the community safety scan: a password or key is
-    refused (422 DM_CONTENT_BLOCKED), telephone numbers and e-mail addresses are masked. Limits per
+    refused (422 DM_CONTENT_BLOCKED); telephone numbers and e-mail addresses are sent as written. Limits per
     sender - 60 messages an hour, 20 new conversations a day (429 DM_LIMIT).
 servers:
 - url: /v0
@@ -53,7 +59,7 @@ paths:
               schema: {type: object}
         '401': *problem
         '403': &code
-          description: '{code} - DMS_OFF, DM_UNAVAILABLE, DM_REQUEST_PENDING, DM_CONTENT_BLOCKED, DM_LIMIT, REPORT_LIMIT, SHARE_UNAVAILABLE; or a problem response'
+          description: '{code} - DMS_OFF, DM_UNAVAILABLE, DM_MINOR_PROTECTED, DM_REQUEST_PENDING, DM_CONTENT_BLOCKED, DM_LIMIT, REPORT_LIMIT, SHARE_UNAVAILABLE; or a problem response'
           content:
             application/json:
               schema:

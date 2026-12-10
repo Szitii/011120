@@ -206,6 +206,8 @@ paths:
     $ref: ./chat.yaml#/paths/~1owner~1avatar
   /owner/city:
     $ref: ./chat.yaml#/paths/~1owner~1city
+  /owner/birth-date:
+    $ref: ./chat.yaml#/paths/~1owner~1birth-date
   /cities:
     $ref: ./chat.yaml#/paths/~1cities
   /dms:

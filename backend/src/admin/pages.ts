@@ -35,7 +35,7 @@ export interface Content {
   createdAt: string; deletedAt: string | null; removedByAdmin: boolean;
 }
 export interface OwnerDetail {
-  owner: { id: string; email: string | null; displayName: string | null; status: string; createdAt: string };
+  owner: { id: string; email: string | null; displayName: string | null; status: string; createdAt: string; birthDate?: string | null; minor?: boolean };
   companions: { id: string; status: string; displayName: string | null; twinId: string | null; twinStatus: string | null }[];
   posts: Content[]; comments: Content[];
 }
@@ -136,7 +136,7 @@ const TARGETS: Readonly<Record<string, string>> = {
 const ACTIONS: Readonly<Record<string, string>> = {
   REMOVE_POST: "移除帖子", REMOVE_COMMENT: "移除评论", RESTORE_POST: "恢复帖子", RESTORE_COMMENT: "恢复评论",
   SUSPEND_TWIN: "停用家机", RESTORE_TWIN: "恢复家机", SUSPEND_OWNER: "封禁主人", RESTORE_OWNER: "解封主人",
-  RESOLVE_REPORT: "处理举报", RESOLVE_CHAT_REPORT: "处理聊天举报", RESOLVE_DM_REPORT: "处理私信举报", READ_DM_WINDOW: "查看被举报私信的前后", MODEL_SWITCH: "模型开关", CHAT_QUOTA: "每日额度", READ_CHAT: "查看私聊",
+  SET_BIRTH_DATE: "修改生日", RESOLVE_REPORT: "处理举报", RESOLVE_CHAT_REPORT: "处理聊天举报", RESOLVE_DM_REPORT: "处理私信举报", READ_DM_WINDOW: "查看被举报私信的前后", MODEL_SWITCH: "模型开关", CHAT_QUOTA: "每日额度", READ_CHAT: "查看私聊",
   FIXED_COST: "固定月费", VOICE_PRICES: "语音单价", PROMPT_SET: "修改提示词",
   FEEDBACK_REPLY: "回复反馈", FEEDBACK_CLOSE: "关闭反馈", FEEDBACK_REOPEN: "重新打开反馈",
   SUPPORT_MESSAGE: "主动给用户发消息", ANNOUNCE: "发布公告", ANNOUNCE_WITHDRAW: "撤回公告",
@@ -714,10 +714,13 @@ export function ownerPage(zone: string, detail: OwnerDetail, chats: ChatList, lo
   const o = detail.owner, back = `/owners/${o.id}`, suspended = o.status === "SUSPENDED";
   return page(o.email ?? name(o.displayName), "/owners", html`<p><a href="/owners">← 用户与聊天</a></p>
 <div class="card"><div class="facts"><div>名字<b>${name(o.displayName)}</b></div><div>注册<b>${time(zone, o.createdAt)}</b></div>
-<div>状态<b>${status(OWNER_STATUS, o.status)}</b></div><div>家机<b>${detail.companions.length} 个</b></div></div>
+<div>状态<b>${status(OWNER_STATUS, o.status)}</b></div><div>家机<b>${detail.companions.length} 个</b></div>
+<div>生日<b>${o.birthDate ?? "没填"}${o.minor ? html` <span class="tag bad">未成年</span>` : ""}</b></div></div>
 <div class="muted">主人编号:${o.id}</div>
 ${o.status === "DELETED" ? "" : html`${edit("加减积分", html`${act("/models/credit", "调整积分", back, html`${hidden("owner", o.id)}${hidden("request", randomUUID())}
 <label>积分(可以是负数)<input name="credits" type="number" required></label>`)}<p class="muted">调整的是赠送积分;负数最多扣到 0。积分钱包关着时不起作用。</p>`)}
+${new Safe("<!--boss-->")}${edit("改生日", html`${act(`/owners/${o.id}/birth-date`, "保存生日", back, html`<label>生日<input name="birthDate" type="date" min="1900-01-01" value="${o.birthDate ?? ""}"></label>`)}
+<p class="muted">只有主管能改。留空再保存 = 清除,主人可以在 App 里重新填。未成年人(按北京时间不满 18 岁)只能和互相关注的人私信。</p>`)}${new Safe("<!--/boss-->")}
 ${edit("给 TA 发消息", html`<form class="reply" method="post" action="/owners/${o.id}/message">${hidden("back", back)}${hidden("reason", "主动给用户发消息")}${hidden("confirm", "yes")}
 <textarea name="body" required maxlength="2000" rows="3" placeholder="对方会在 App 的官方对话里看到,标为人工客服" aria-label="消息内容"></textarea>
 <div class="row"><button>发送</button></div></form>`)}
@@ -753,7 +756,8 @@ export interface ChatAccess {
 /** The pages and forms only a 主管 may use; a 客服 is answered 403 (the database refuses them too). */
 export function supervisorOnly(method: string, path: string): boolean {
   if (method === "GET") return /^\/(models|costs|stats|system|prompts|kit|covenant|badges|log)(\/|$)/.test(path);
-  return path !== "/models/credit" && /^\/(models|costs|prompts|kit|covenant|badges|announcements|access\/limits|access\/[^/]+\/(approve|reject))(\/|$)/.test(path);
+  return path !== "/models/credit" && (/^\/owners\/[^/]+\/birth-date$/.test(path)
+    || /^\/(models|costs|prompts|kit|covenant|badges|announcements|access\/limits|access\/[^/]+\/(approve|reject))(\/|$)/.test(path));
 }
 /** For a 客服: the sidebar without what only a 主管 may open. */
 export const forRole = (page: string, supervisor: boolean) => supervisor ? page : page.replace(/<!--boss-->[^]*?<!--\/boss-->/g, "");

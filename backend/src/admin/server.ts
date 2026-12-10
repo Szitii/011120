@@ -61,6 +61,7 @@ const ROUTES = {
   image: new RegExp(`^/reports/(${UUID})/images/([1-9])$`),
   imageSet: new RegExp(`^/reports/(${UUID})/images/([1-9])/(remove|restore)$`),
   ownerStatus: new RegExp(`^/owners/(${UUID})/(suspend|restore)$`),
+  ownerBirthDate: new RegExp(`^/owners/(${UUID})/birth-date$`),
   twinStatus: new RegExp(`^/twins/(${UUID})/(suspend|restore)$`),
   content: new RegExp(`^/content/(post|comment)/(${UUID})/(remove|restore)$`),
   feedback: new RegExp(`^/feedback/(${UUID})/(reply|close|reopen)$`),
@@ -286,6 +287,10 @@ export function createAdminServer(options: AdminServerOptions): Server {
       await db.call("report_image_set", m[1], Number(m[2]), m[3] === "restore", reason);
     } else if ((m = ROUTES.ownerStatus.exec(path))) {
       await db.call("owner_suspend", m[1], m[2] === "suspend", reason);
+    } else if ((m = ROUTES.ownerBirthDate.exec(path))) {
+      const date = (form.birthDate ?? "").trim();
+      if (!(date === "" || /^\d{4}-\d{2}-\d{2}$/.test(date))) throw new AdminRefusal("生日按 YYYY-MM-DD 填,或者留空(清除)。");
+      await db.call("owner_birth_date_set", m[1], date === "" ? null : date, reason);
     } else if ((m = ROUTES.twinStatus.exec(path))) {
       await db.call("twin_suspend", m[1], m[2] === "suspend", reason);
     } else if ((m = ROUTES.feedback.exec(path))) {
