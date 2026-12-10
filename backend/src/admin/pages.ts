@@ -1361,13 +1361,14 @@ function promptViews(zone: string, now: Date, texts: PromptTexts): PromptView[] 
   const turn: ChatClaim = { chatId: "sample", replyId: "sample", claimId: "sample", replyTo: "OWNER", optional: false, direct: true, canAct: true,
     companion, members: [{ companionId: "sample", displayName: "小满" }], history, timeZone: zone, ownerName: "(示例)称呼",
     canRemind: true, reminders: [{ id: "sample", dueAt: at(-600), note: "(示例)家机答应过的提醒" }],
-    canFeel: true, mood: { mood: "开心", strength: 3, cause: "(示例)家机记下的原因", since: at(180) } };
+    canFeel: true, mood: { mood: "开心", strength: 3, cause: "(示例)家机记下的原因", since: at(180) },
+    ownerPosts: [{ postId: "sample", postedAt: at(20 * 60), body: "(示例)主人昨天在社区发的动态", images: 1, likes: 3, comments: 1 }] };
   // The same chat a day later, with nobody to answer: the Companion writes first, or delivers a reminder.
   const quiet = history.slice(0, 2);
   const greeting: ChatClaim = { ...turn, replyTo: "SELF", optional: true, history: quiet, canRemind: false, reminders: [], reach: { kind: "GREETING" } };
   const reminder: ChatClaim = { ...greeting, replyTo: "REMINDER", reach: { kind: "REMINDER", note: "(示例)主人让它提醒的事", dueAt: at(0) } };
   const memories = [{ body: "(示例)主人记下的、或自动记忆记下的一件事", createdAt: at(40 * 24 * 60) }];
-  const group = { ...turn, direct: false, optional: true, canAct: false, members: [...turn.members, { companionId: "other", displayName: "(示例)另一位家机" }] };
+  const group = { ...turn, direct: false, optional: true, canAct: false, ownerPosts: [], members: [...turn.members, { companionId: "other", displayName: "(示例)另一位家机" }] };
   return [
     { title: "聊天回复", when: "主人发来消息、家机要回复的时候。平台的模型和主人自带 Key 的模型都用这一份。" +
       "记忆多到放不下(约 3000 字)时,更早的记忆里和眼下聊的事有关的几条,会另外附在聊天记录前面。",
