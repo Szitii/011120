@@ -9,7 +9,7 @@
  *   PUT    /v0/chats/{id}/read                         { messageId }  the Owner has read up to here
  *   GET    /v0/badges                                  every unread count for the tab badges
  *   GET|PUT /v0/companions/{id}/anniversary            the day the Owner and the Companion count from
- *   POST   /v0/chats/{id}/messages                     { body?, mentions?, images? }  send (1 to 4 uploaded pictures; then the words may be left out)
+ *   POST   /v0/chats/{id}/messages                     { body?, mentions?, images?, share? }  send (1 to 4 uploaded pictures, or a community post/comment; then the words may be left out)
  *   POST   /v0/chats/{id}/messages/{messageId}/retry   try a failed reply again
  *   POST   /v0/chats/{id}/voice                        { audio, mime, durationMs }  the Owner's voice message
  *   GET    /v0/chats/{id}/messages/{messageId}/audio   a voice message's audio (supports Range)
@@ -81,7 +81,7 @@ import { sha256 } from "../companion-import/canonical.ts";
 import { MAX_WORLD_BODY_LENGTH, MAX_WORLD_KEY_LENGTH, MAX_WORLD_KEYS, hasActiveContent, hasCredential, hasPii, hasPromptInjection } from "../companion-import/policy.ts";
 import { PostgresPersistenceError } from "../persistence/postgres/types.ts";
 import type { AuthenticatedOwnerSession, MvpHttpRequest, MvpHttpResponse } from "../http/types.ts";
-import type { ChatImageInput, ChatModelList, ChatSettings, CityList, DiarySettings, OwnerCity, PlatformFeatures, VoiceList } from "../../../contracts/chat.ts";
+import type { ChatImageInput, ChatModelList, ChatShareInput, ChatSettings, CityList, DiarySettings, OwnerCity, PlatformFeatures, VoiceList } from "../../../contracts/chat.ts";
 import type { CompanionAction } from "../../../contracts/companion-actions.ts";
 import type { ChatCatalog } from "./models.ts";
 import { checkConnection, type Connections } from "../connections/model.ts";
@@ -189,6 +189,16 @@ function sentPictures(value: unknown): ChatImageInput[] {
     if (typeof path !== "string" || !CHAT_PICTURE.test(path) || !pixels(width) || !pixels(height)) return invalid();
     return { path, ...(width === undefined ? {} : { width: width as number }), ...(height === undefined ? {} : { height: height as number }) };
   });
+}
+
+/** 站内分享: { kind: "POST" | "COMMENT", postId, commentId? (a COMMENT's only) }, or nothing. */
+function sentShare(value: unknown): ChatShareInput | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).some(key => !["kind", "postId", "commentId"].includes(key))) return invalid();
+  const { kind, postId, commentId } = value as { kind?: unknown; postId?: unknown; commentId?: unknown };
+  if (kind === "POST" && (commentId === undefined || commentId === null)) return { kind, postId: id(postId) };
+  if (kind === "COMMENT") return { kind, postId: id(postId), commentId: id(commentId) };
+  return invalid();
 }
 
 /** Why a shared skill is reported: the same reasons as a community report. */
@@ -835,16 +845,23 @@ export async function handleChatRequest(
   } else if (part === "read" && path.length === 4 && method === "PUT") {
     return response(200, await port.markRead(chat, id(body(request, ["messageId"]).messageId)));
   } else if (part === "messages" && messageId === undefined && method === "POST") {
-    const input = body(request, ["body", "mentions", "images"]);
+    const input = body(request, ["body", "mentions", "images", "share"]);
     const mentions = input.mentions === undefined ? [] : ids(input.mentions, 0);
     const images = sentPictures(input.images);
-    // Pictures can go without words (the database then writes "[图片]" for the body).
-    const wordless = images.length > 0 && (input.body === undefined || (typeof input.body === "string" && input.body.trim() === ""));
+    const share = sentShare(input.share);
+    // Pictures and a share can go without words (the database then writes "[图片]" or "[分享]" for the body).
+    const wordless = (images.length > 0 || share !== undefined)
+      && (input.body === undefined || (typeof input.body === "string" && input.body.trim() === ""));
     try {
-      result = await port.send(chat, wordless ? "" : text(input.body, 2000), mentions, retryKey(request, session.ownerId), images);
+      const words = wordless ? "" : text(input.body, 2000);
+      const key = retryKey(request, session.ownerId);
+      result = share === undefined ? await port.send(chat, words, mentions, key, images) : await port.send(chat, words, mentions, key, images, share);
     } catch (error) {
       if (error instanceof PostgresPersistenceError && error.code === "INVALID_STATE" && error.message === "image limit reached") {
         return response(429, { code: "IMAGE_LIMIT" });
+      }
+      if (error instanceof PostgresPersistenceError && error.code === "NOT_FOUND" && error.message === "shared item not found") {
+        return response(404, { code: "SHARE_UNAVAILABLE" });
       }
       throw error;
     }

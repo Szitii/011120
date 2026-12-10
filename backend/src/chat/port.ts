@@ -1,4 +1,4 @@
-import type { ChatActivity, ChatImageInput, ChatSettings, CompanionMood, ConnectionFailure, DiaryEntry, DiarySettings, MoodWord, OwnerCity } from "../../../contracts/chat.ts";
+import type { ChatActivity, ChatImageInput, ChatSettings, ChatShareInput, CompanionMood, ConnectionFailure, DiaryEntry, DiarySettings, MoodWord, OwnerCity } from "../../../contracts/chat.ts";
 import type { CompanionAction } from "../../../contracts/companion-actions.ts";
 import type { Connection } from "../connections/model.ts";
 import type { Clip } from "./voices.ts";
@@ -30,7 +30,14 @@ export interface ChatClaim {
     toolRequest?: { server: string; tool: string; status: "PENDING" | "EXPIRED" | "RUNNING" | "DONE" | "FAILED" | "DECLINED"; result: string | null;
       /** When the Owner answered; null or left out while it waits. */
       decidedAt?: string | null } | null;
+    /** A community post or comment shared with it, as the Companion's own community identity sees it; null or left out: none. */
+    share?: HistoryShare | null;
   }[];
+  /**
+   * Posts it may share with this reply ([分享:n]), newest first: only while the operators' switch
+   * COMPANION_SHARE is on and it answers its Owner (or writes first) one-to-one. Left out or []: none.
+   */
+  sharable?: SharablePost[];
   /** The Companion may use the tools its Owner connected in this turn (the operators' switch, a one-to-one chat, answering the Owner). */
   canUseTools?: boolean;
   /** The Owner's time zone (an IANA name); left out by an older database: Asia/Shanghai. */
@@ -91,6 +98,22 @@ export interface ReminderChange { set?: { at: string; note: string }; cancel?: s
  * it as picture number n.
  */
 export interface HistoryImage { path: string; description: string | null; tries: number; attached?: number }
+
+/**
+ * A shared post or comment as the Companion is told about it. Not available (deleted, or its own
+ * community identity cannot see it): nothing else. `body` is up to 1000 characters; for a comment,
+ * `post` is the post it is under (its body up to 500).
+ */
+export interface HistoryShare {
+  kind: "POST" | "COMMENT";
+  available: boolean;
+  author?: string;
+  body?: string;
+  post?: { author: string; body: string } | null;
+}
+
+/** A post the Companion saw (by an identity it follows) and may share: who wrote it and up to 200 characters of it. */
+export interface SharablePost { postId: string; author: string; body: string }
 
 /** A picture's bytes, as a model request carries them. */
 export interface Picture { mime: "image/jpeg" | "image/png" | "image/webp"; base64: string }
@@ -204,8 +227,8 @@ export interface ChatPort {
   open(companionIds: string[], title: string | null, keyHash: string): Promise<unknown>;
   list(): Promise<unknown>;
   read(chatId: string, beforeAt: string | null, beforeId: string | null): Promise<unknown>;
-  /** `images`: pictures the Owner uploaded, to go with the message (then `body` may be empty). */
-  send(chatId: string, body: string, mentions: string[], keyHash: string, images?: readonly ChatImageInput[]): Promise<unknown>;
+  /** `images`: pictures the Owner uploaded, to go with the message; `share`: a community post or comment (with either, `body` may be empty). */
+  send(chatId: string, body: string, mentions: string[], keyHash: string, images?: readonly ChatImageInput[], share?: ChatShareInput): Promise<unknown>;
   /** Server only: what the picture-reading model made of a chat picture, or null when it could not be read this time. */
   imageSeen(path: string, description: string | null): Promise<unknown>;
   retry(chatId: string, messageId: string): Promise<unknown>;
@@ -350,6 +373,8 @@ export interface ChatPort {
    */
   finish(replyId: string, claimId: string, outcome: ChatOutcome, bodies: string[] | null, clips?: readonly (Clip | null)[],
     action?: CompanionAction, reminders?: ReminderChange, activities?: readonly ChatActivity[]): Promise<boolean>;
+  /** Server only, after finish: the reply shares this post (on its first message); { saved: false } when it may not. */
+  shareReply?(replyId: string, postId: string): Promise<unknown>;
   /** Server only, during a turn: updates the verified in-flight activities shown while replying. */
   saveActivity?(replyId: string, claimId: string, activities: readonly ChatActivity[]): Promise<unknown>;
   /** Server only: a reply that just failed did so because the Owner's own key or agent gave no usable answer, and why. */

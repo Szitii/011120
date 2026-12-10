@@ -16,7 +16,7 @@
  * asked for that, and to deliver a reminder it promised. The scheduler asks every minute and the
  * database decides; such a turn is written like any other.
  */
-import { ACTION_TEXT, MAX_NOTES, MAX_REPLY_MESSAGES, answersAction, localStamp, mergeReplyMessages, moodTone, splitAction, splitMood, splitReminders, splitVoice } from "./prompt.ts";
+import { ACTION_TEXT, MAX_NOTES, MAX_REPLY_MESSAGES, answersAction, localStamp, mergeReplyMessages, moodTone, splitAction, splitMood, splitReminders, splitShare, splitVoice } from "./prompt.ts";
 import { pictureActivity, sanitizeActivities, type ChatActivity } from "./activities.ts";
 import { applyRules } from "./reply-rules.ts";
 import { maskCredentials } from "../companion-import/policy.ts";
@@ -112,6 +112,8 @@ export interface ReplyTrace {
   builtin?: number;
   /** The mood the reply's mark set (the word only: its cause comes from the chat). Left out when it set none. */
   mood?: string;
+  /** The reply shared a community post with the Owner. Left out when it shared none. */
+  shared?: true;
 }
 
 /**
@@ -248,7 +250,7 @@ export const devChatModel: ChatModel = {
 };
 
 type Answered = [outcome: ChatOutcome, bodies: string[] | null, clips?: (Clip | null)[] | undefined, action?: CompanionAction | undefined,
-  reminders?: ReminderChange | undefined, mood?: MoodChange | undefined, activities?: ChatActivity[] | undefined];
+  reminders?: ReminderChange | undefined, mood?: MoodChange | undefined, activities?: ChatActivity[] | undefined, share?: string | undefined];
 
 /** What a reminder says when the model has no words of its own for it: the reminder is delivered all the same. */
 const plainReminder = (note: string): string => `提醒你：${note}`;
@@ -325,7 +327,7 @@ export class ChatReplies {
       const silent = turn.companion.settings.voice ? null : claim.companion.settings.voice ? "VOICE_UNAVAILABLE" : "NO_VOICE";
       const looking = Date.now();
       const shown = await this.#look(turn, port, this.#fetchers.get(chatId) ?? pictures, trace);
-      const [outcome, bodies, clips, action, reminders, mood, activities] = await this.#answer(turn, port, trace, silent, shown, Date.now() - looking);
+      const [outcome, bodies, clips, action, reminders, mood, activities, share] = await this.#answer(turn, port, trace, silent, shown, Date.now() - looking);
       // A Companion was free to ignore a home-room action, so a failed answer to one just stays quiet.
       // Nobody waits for a message it writes on its own: whatever went wrong with one, nothing is shown.
       const final = (outcome === "ERROR" && answersAction(turn)) || (outcome !== "SENT" && turn.reach) ? "PASSED" : outcome;
@@ -337,6 +339,11 @@ export class ChatReplies {
         if (trace.stored && final === "SENT" && mood !== undefined) {
           const saved = await port.saveMood(turn.replyId, mood).then(answer => (answer as { saved?: unknown }).saved === true, () => false);
           if (saved) trace.mood = mood.mood;
+        }
+        // The post it shared, on the reply's first message. Without it the reply simply shares nothing.
+        if (trace.stored && final === "SENT" && share !== undefined && port.shareReply) {
+          const saved = await port.shareReply(turn.replyId, share).then(answer => (answer as { saved?: unknown }).saved === true, () => false);
+          if (saved) trace.shared = true;
         }
         // The failed reply says it was the Owner's own key or agent, and why. Without the note it is a plain failure.
         if (trace.stored && final === "ERROR" && trace.connection !== undefined) {
@@ -616,7 +623,9 @@ export class ChatReplies {
       const action = turn.canAct && acted.action !== null ? acted.action : undefined;
       // The same for reminders: set and cancelled only while it answers the Owner where it may, and
       // a note the safety scan would stop or change is not kept as a reminder.
-      const reminded = splitReminders(acted.messages, turn.reminders);
+      // A post it shares, from those it was shown; the mark goes either way.
+      const shared = splitShare(acted.messages, turn.sharable);
+      const reminded = splitReminders(shared.messages, turn.reminders);
       const cancel = turn.canRemind ? reminded.cancel : [];
       const set = turn.canRemind && reminded.set !== undefined && this.#safety.scanOutput(reminded.set.note).decision === "ALLOW" ? reminded.set : undefined;
       const reminders: ReminderChange | undefined = set === undefined && cancel.length === 0 ? undefined
@@ -654,7 +663,7 @@ export class ChatReplies {
       const clips = await this.#speak(turn, port, safe, marked.map(part => part.voice || (feels ? moodTone(turn.mood) : null)), results, trace);
       trace.voice = results.map(result => result ?? "VOICE_UNAVAILABLE");
       const activities = sanitizeActivities(recorded);
-      return ["SENT", safe, clips, action, reminders, mood, activities.length > 0 ? activities : undefined];
+      return ["SENT", safe, clips, action, reminders, mood, activities.length > 0 ? activities : undefined, shared.postId ?? undefined];
     } catch (error) {
       // The Owner's own key or agent: why it failed, or that it did not answer within the turn's time.
       if (error instanceof ConnectionFailed) trace.connection = error.reason;

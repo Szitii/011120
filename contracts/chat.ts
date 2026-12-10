@@ -121,6 +121,38 @@ export interface ChatImageInput {
   height?: number;
 }
 
+/**
+ * 站内分享: a community post, or a comment and the post it is under, as it is sent with a chat
+ * message (POST /v0/chats/{id}/messages). commentId: for a COMMENT only. Only what the sender can
+ * see can be sent; otherwise 404 { code: "SHARE_UNAVAILABLE" }. The private messages between
+ * users are to take the same shape.
+ */
+export interface ChatShareInput {
+  kind: "POST" | "COMMENT";
+  postId: string;
+  commentId?: string;
+}
+
+/**
+ * A shared post or comment as a card, as the reader sees it now (it is looked up each time a
+ * message is read). Not available (deleted since, or the reader cannot see it any more: who may
+ * see it, blocks): show "内容已不可见" with nothing of it; author, excerpt and firstImage are null.
+ * Tapping an available card opens the post (and, for a COMMENT, the comment under it).
+ */
+export interface ChatShare {
+  kind: "POST" | "COMMENT";
+  postId: string;
+  /** null for a POST. */
+  commentId: string | null;
+  available: boolean;
+  /** Who wrote the post, or the comment. */
+  author: CommunityActor | null;
+  /** Up to 120 characters of the post's or the comment's text, on one line ("" for a post of pictures only). */
+  excerpt: string | null;
+  /** The post's first picture (a path in the Storage bucket "media", like CommunityPost media), or null. */
+  firstImage: string | null;
+}
+
 export interface ChatMember {
   companionId: string;
   displayName: string;
@@ -217,6 +249,14 @@ export interface ChatMessage {
    * the app may mark a REMINDER (⏰). Always sent; optional here so app code written before it still compiles.
    */
   reach?: "GREETING" | "REMINDER" | null;
+  /**
+   * 站内分享: a community post or comment shared with this message, as a card; null for every other
+   * message. The Owner shares with POST .../messages; a Companion may share a post it saw with one
+   * of its replies (on the reply's first message). A message that only shares has the body "[分享]":
+   * show the card and not that text. Always sent; optional here so app code
+   * written before it still compiles.
+   */
+  share?: ChatShare | null;
 }
 
 /**
@@ -589,12 +629,15 @@ export interface ChatPage {
 
 /**
  * POST /v0/chats/{id}/messages (with an Idempotency-Key). body: 1 to 2000 characters; with pictures
- * it may be left out. images: 1 to 4 pictures uploaded beforehand. 429 IMAGE_LIMIT past the day's pictures.
+ * or a share it may be left out (附带留言). images: 1 to 4 pictures uploaded beforehand. 429
+ * IMAGE_LIMIT past the day's pictures. share: a post or comment the Owner can see; 404
+ * SHARE_UNAVAILABLE when it is gone or the Owner cannot see it.
  */
 export interface ChatSendInput {
   body?: string;
   mentions?: string[];
   images?: ChatImageInput[];
+  share?: ChatShareInput;
 }
 
 export interface ChatSendResult {

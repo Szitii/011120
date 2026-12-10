@@ -1,5 +1,5 @@
 import { PostgresPersistenceError, persistenceError, type SqlExecutor } from "../persistence/postgres/types.ts";
-import type { ChatActivity, ChatImageInput, ChatSettings, ConnectionFailure, DiaryEntry, DiarySettings, OwnerCity } from "../../../contracts/chat.ts";
+import type { ChatActivity, ChatImageInput, ChatSettings, ChatShareInput, ConnectionFailure, DiaryEntry, DiarySettings, OwnerCity } from "../../../contracts/chat.ts";
 import type { CompanionAction } from "../../../contracts/companion-actions.ts";
 import type { Connection } from "../connections/model.ts";
 import type {
@@ -25,9 +25,12 @@ export class PostgresChatAdapter implements ChatPort {
     return this.#object("select public.chat_read($1,$2,$3) as payload", [chatId, beforeAt, beforeId]);
   }
 
-  send(chatId: string, body: string, mentions: string[], keyHash: string, images?: readonly ChatImageInput[]): Promise<unknown> {
-    return this.#object("select public.chat_send($1,$2,$3::uuid[],$4,$5::jsonb) as payload",
-      [chatId, body, mentions, keyHash, images === undefined || images.length === 0 ? null : JSON.stringify(images)]);
+  send(chatId: string, body: string, mentions: string[], keyHash: string, images?: readonly ChatImageInput[], share?: ChatShareInput): Promise<unknown> {
+    const pictures = images === undefined || images.length === 0 ? null : JSON.stringify(images);
+    return share === undefined
+      ? this.#object("select public.chat_send($1,$2,$3::uuid[],$4,$5::jsonb) as payload", [chatId, body, mentions, keyHash, pictures])
+      : this.#object("select public.chat_send($1,$2,$3::uuid[],$4,$5::jsonb,$6::jsonb) as payload",
+        [chatId, body, mentions, keyHash, pictures, JSON.stringify(share)]);
   }
 
   imageSeen(path: string, description: string | null): Promise<unknown> {
@@ -348,6 +351,10 @@ export class PostgresChatAdapter implements ChatPort {
     if (activities?.length) args.push(JSON.stringify(activities));
     const payload = await this.#object(sql, args);
     return (payload as { accepted?: unknown }).accepted === true;
+  }
+
+  shareReply(replyId: string, postId: string): Promise<unknown> {
+    return this.#object("select public.chat_share_set($1,$2) as payload", [replyId, postId]);
   }
 
   saveActivity(replyId: string, claimId: string, activities: readonly ChatActivity[]): Promise<unknown> {
