@@ -32,6 +32,7 @@ import { clearAppCache, formatCacheBytes, readPlaybackCacheBytes } from "./cache
 
 import { CommunityButton, POST_VISIBILITY_LABELS } from "../community/components";
 import { POST_VISIBILITIES, type CommunityPrivacy, type useCommunityPrivacy } from "../community/privacy-preferences";
+import { CitySettings } from "./CitySettings";
 import { needsAppUpdate } from "./version";
 
 export function SettingsScreen({
@@ -42,6 +43,7 @@ export function SettingsScreen({
   avatar,
   isCompanion,
   walletClient,
+  companionWeather,
   serverVersion,
   minAppVersion,
   onSwitchIdentity,
@@ -65,6 +67,7 @@ export function SettingsScreen({
   avatar?: string | null;
   isCompanion: boolean;
   walletClient?: ChatClient;
+  companionWeather?: boolean;
   serverVersion?: string;
   minAppVersion?: string;
   onSwitchIdentity: () => void;
@@ -79,6 +82,7 @@ export function SettingsScreen({
 }) {
   const { skin, ui, textSize, setTextSize } = useSkin();
   const reducedMotion = useReducedMotion();
+  const [cityOpen, setCityOpen] = useState(false);
   const [splashPreview, setSplashPreview] = useState(false);
   const [signOutSheetOpen, setSignOutSheetOpen] = useState(false);
   const [skinSheetOpen, setSkinSheetOpen] = useState(false);
@@ -223,6 +227,11 @@ export function SettingsScreen({
   const appVersion = isPreview ? Constants.expoConfig?.version ?? appConfig.expo.version : nativeVersion?.version;
   const versionFallback = nativeVersion === undefined ? "正在读取…" : "暂不可用";
   const buildVersion = isPreview ? "当前环境无原生构建号" : nativeVersion?.build ?? versionFallback;
+
+  const cityApi = !isCompanion && walletClient?.ownerCity && walletClient.saveOwnerCity && walletClient.searchCities
+    ? { load: walletClient.ownerCity, save: walletClient.saveOwnerCity, search: walletClient.searchCities, features: walletClient.features }
+    : undefined;
+  const canOpenCity = cityApi && companionWeather === true;
 
   const canUpdatePassword = Boolean(account?.updatePassword);
 
@@ -375,8 +384,10 @@ export function SettingsScreen({
 
         {walletClient?.wallet ? <WalletBalance client={walletClient} /> : null}
 
-        {(communityPrivacy || onBlocks || onOpenFeedback) && (
+        {(communityPrivacy || onBlocks || onOpenFeedback || canOpenCity) && (
           <View style={styles.card}>
+            {canOpenCity && <SettingRow icon="location-outline" label="所在城市" onPress={() => setCityOpen(true)}
+              last={!communityPrivacy && !onBlocks && !onOpenFeedback} />}
             {communityPrivacy && <SettingRow icon="lock-closed-outline" label="隐私设置"
               onPress={() => setPrivacyOpen(true)} last={!onBlocks && !onOpenFeedback} />}
             {onBlocks && <SettingRow icon="shield-checkmark-outline" label="屏蔽管理" onPress={onBlocks} last={!onOpenFeedback} />}
@@ -558,6 +569,7 @@ export function SettingsScreen({
 
         <Text style={styles.footnote}>外观设置只在这台设备生效。</Text>
       </ScrollView>
+      {cityOpen && cityApi && <CitySettings {...cityApi} enabled={companionWeather} onClose={() => setCityOpen(false)} />}
       <ProgressiveBlurEdge edge="top" height={28} visible style={{ position: "absolute", top: 0, left: 0, right: 0 }} />
 
       <Animated.View

@@ -19,7 +19,8 @@ import type {
   PersonaWithExamplesInput,
   CompanionSkills, OwnSkill, OwnSkillInput, WorldEntry, WorldEntryInput, WorldEntryList,
   SharedSkillPage, SharedSkillInput, SharedSkillSubmission, SharedSkillMine, SharedSkillReportInput,
-  PlatformFeatures, BadgeWall,
+  PlatformFeatures, BadgeWall, CityList, OwnerCity, OwnerCityView,
+  OwnerCityInput,
   ReminderList,
   VoiceList,
   Wallet,
@@ -65,6 +66,9 @@ export interface ChatClient {
   sendVoice?(chatId: string, input: ChatVoiceInput, key: string): Promise<ChatSendResult>;
   wallet?(): Promise<Wallet>;
   features?(): Promise<PlatformFeatures>;
+  ownerCity?(): Promise<OwnerCityView>;
+  saveOwnerCity?(city: OwnerCity | null): Promise<OwnerCityView>;
+  searchCities?(query: string): Promise<CityList>;
   companionBadges?(id: string): Promise<BadgeWall>;
   showCompanionBadges?(id: string, visible: boolean): Promise<BadgeWall>;
   badges?(): Promise<Badges>;
@@ -152,6 +156,12 @@ export function makeIdempotencyKey(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 }
 
+export function ownerCityInput(city: OwnerCity | null): OwnerCityInput {
+  if (city === null) return { city: null };
+  const { name, latitude, longitude, timeZone } = city;
+  return { city: { name, latitude, longitude, timeZone } };
+}
+
 export function createChatClient(send: SendFn, getAudio?: (path: string) => Promise<AudioClip>, imageStorage?: ChatImageStorage): ChatClient {
   // This cache belongs to the authenticated client instance and never touches disk.
   const history = new Map<string, ChatMessage[]>();
@@ -180,9 +190,13 @@ export function createChatClient(send: SendFn, getAudio?: (path: string) => Prom
         groupChatSend: response?.groupChatSend === true,
         connections: response?.connections === true,
         ...(typeof response?.companionMood === "boolean" ? { companionMood: response.companionMood } : {}),
+        ...(typeof response?.companionWeather === "boolean" ? { companionWeather: response.companionWeather } : {}),
         ...(typeof response?.companionReach === "boolean" ? { companionReach: response.companionReach } : {}),
       };
     },
+    ownerCity: () => send("GET", "/v0/owner/city"),
+    saveOwnerCity: city => send("PUT", "/v0/owner/city", ownerCityInput(city)),
+    searchCities: q => send("GET", `/v0/cities?${new URLSearchParams({ q })}`),
     wallet: () => send("GET", "/v0/wallet"),
     companionBadges: id => send("GET", `${companion(id)}/badges`),
     showCompanionBadges: (id, visible) => send("PUT", `${companion(id)}/badges`, { public: visible }),

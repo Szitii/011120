@@ -5,6 +5,9 @@ import { AppState, Text, View } from "react-native";
 import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
 import { CommunityButton, useCommunityStyles } from "../community/components";
 import { DewdropLoader } from "../components/DewdropLoader";
+import { TopGlassToast } from "../components/TopGlassToast";
+import { GlassConfirmSheet } from "../components/GlassConfirmSheet";
+import { canClaimAndReply, getLocalAgentStatus, localAgentCommand, localAgentErrorMessage } from "./local-agent";
 import { GlassSettingsGroup } from "../components/GlassSettingsGroup";
 import { SPACING } from "../theme/layoutTokens";
 import type { AgentKey, AgentScope, ChatClient } from "./client";
@@ -19,6 +22,15 @@ const PERMISSIONS = [
   ["COMMUNITY_LIKE", "点赞"],
   ["COMMUNITY_FOLLOW", "关注"],
 ] as const satisfies readonly (readonly [AgentScope, string])[];
+
+const STATUS_LABELS = {
+  unbound: "未连接",
+  expired: "连接密钥已到期",
+  "missing-permissions": "未开启完整私聊权限",
+  waiting: "等待连接器认领私聊",
+  online: "本地 Agent 在线",
+  offline: "本地 Agent 已离线，请检查连接器",
+} as const;
 
 export function AgentKeySettings({ companionId, list, create, revoke, rotate, update, onComplete }: {
   companionId: string;
@@ -36,6 +48,7 @@ export function AgentKeySettings({ companionId, list, create, revoke, rotate, up
   const [token, setToken] = useState("");
   const [confirm, setConfirm] = useState<"disconnect" | "rotate">();
   const [notice, setNotice] = useState("");
+  const [now, setNow] = useState(Date.now);
   const [busy, setBusy] = useState(false);
   const mounted = useRef(false);
   const pending = useRef(false);
@@ -43,12 +56,12 @@ export function AgentKeySettings({ companionId, list, create, revoke, rotate, up
   const refreshRevision = useRef(0);
   const binding = items?.find(item => item.scopes.includes("LOCAL_BINDING") && !item.revoked);
   const enabled = binding?.scopes ?? scopes;
-  const ready = enabled.includes("CHAT_RECEIVE") && enabled.includes("CHAT_REPLY");
-  const online = Boolean(binding?.active && ready && binding.lastChatReadyAt
-    && Date.now() - Date.parse(binding.lastChatReadyAt) < 100_000);
+  const ready = canClaimAndReply(enabled);
+  const status = getLocalAgentStatus(binding, now);
+  const previousStatus = useRef(status);
   const prevBinding = items?.some(item => item.scopes.includes("LOCAL_BINDING"));
-  const apiUrl = process.env.EXPO_PUBLIC_API_BASE_URL;
-  const command = apiUrl ? `node connectors/openclaw/connect.mjs ${JSON.stringify(apiUrl)} ${agentType === "openclaw" ? "main" : "--command ./agent-reply"}` : undefined;
+  const dismissNotice = useCallback(() => setNotice(""), []);
+  const command = localAgentCommand(process.env.EXPO_PUBLIC_API_BASE_URL, agentType);
 
   const run = useCallback(async (operation: () => Promise<void>) => {
     if (pending.current) return;
@@ -59,9 +72,11 @@ export function AgentKeySettings({ companionId, list, create, revoke, rotate, up
     try {
       await operation();
     } catch (error) {
-      if (mounted.current) setNotice(error instanceof ApiProblemError && error.status === 409
-        ? "暂时无法变更连接。请等当前私聊回复完成，或确认没有其他有效绑定。"
-        : safeClientMessage(error).title);
+      if (mounted.current) {
+        setConfirm(undefined);
+        const mapped = error instanceof ApiProblemError && localAgentErrorMessage(error.status, error.code);
+        setNotice(mapped || safeClientMessage(error).title);
+      }
     } finally {
       pending.current = false;
       if (mounted.current) setBusy(false);
@@ -71,6 +86,7 @@ export function AgentKeySettings({ companionId, list, create, revoke, rotate, up
   const load = useCallback((manual = false) => run(async () => {
     const result = await list(companionId);
     if (mounted.current) {
+      setNow(Date.now());
       setItems(result.items);
       if (manual) setNotice("已刷新连接状态。");
     }
@@ -80,7 +96,11 @@ export function AgentKeySettings({ companionId, list, create, revoke, rotate, up
     mounted.current = true;
     void load();
     const subscription = AppState.addEventListener("change", state => {
-      if (state === "active") return;
+      if (state === "active") {
+        setNow(Date.now());
+        void load();
+        return;
+      }
       secretSession.current++;
       setToken("");
     });
@@ -91,18 +111,30 @@ export function AgentKeySettings({ companionId, list, create, revoke, rotate, up
     };
   }, [load]);
 
-  const canPoll = !!binding?.active;
+  useEffect(() => {
+    if (previousStatus.current === "online" && status === "offline" && AppState.currentState === "active") {
+      setNotice("未收到新的连接心跳，请检查本地连接器。");
+    }
+    previousStatus.current = status;
+  }, [status]);
+
+  const canPoll = status === "waiting" || status === "online" || status === "offline";
   useEffect(() => {
     if (!canPoll) return;
     let stopped = false;
     let inFlight = false;
     const timer = setInterval(async () => {
-      if (stopped || inFlight || pending.current || AppState.currentState === "background") return;
+      if (stopped || AppState.currentState !== "active") return;
+      setNow(Date.now());
+      if (inFlight || pending.current) return;
       inFlight = true;
       const revision = refreshRevision.current;
       try {
         const result = await list(companionId);
-        if (!stopped && revision === refreshRevision.current) setItems(result.items);
+        if (!stopped && revision === refreshRevision.current) {
+          setNow(Date.now());
+          setItems(result.items);
+        }
       } catch {
         // Keep the last status during transient polling failures. Manual refresh surfaces errors.
       } finally {
@@ -113,7 +145,9 @@ export function AgentKeySettings({ companionId, list, create, revoke, rotate, up
   }, [canPoll, companionId, list]);
 
   function remember(key: AgentKey) {
-    if (mounted.current) setItems(previous => [key, ...(previous ?? []).filter(item => item.id !== key.id)]);
+    if (!mounted.current) return;
+    setNow(Date.now());
+    setItems(previous => [key, ...(previous ?? []).filter(item => item.id !== key.id)]);
   }
 
   function change(scope: AgentScope, value: boolean) {
@@ -129,11 +163,15 @@ export function AgentKeySettings({ companionId, list, create, revoke, rotate, up
         ? await rotate(companionId, replaceId)
         : await create(companionId, "本地 Agent 连接密钥", ["LOCAL_BINDING", ...scopes]);
       if (!mounted.current) return;
+      setNow(Date.now());
       setItems(previous => [key, ...(previous ?? []).filter(item => item.id !== key.id && item.id !== replaceId)]);
       setConfirm(undefined);
-      if (session === secretSession.current) setToken(secret);
-      else setNotice("新密钥已生成。密钥只显示一次，你可以在当前页重新生成。");
-      if (replaceId && session === secretSession.current) setNotice("旧密钥已失效。请用新密钥重启连接器。");
+      if (session === secretSession.current && AppState.currentState === "active") {
+        setToken(secret);
+        if (replaceId) setNotice("旧密钥已失效。请用新密钥重启连接器。");
+      } else {
+        setNotice("新密钥只显示一次，你可以在当前页重新生成。");
+      }
     });
   }
 
@@ -146,22 +184,22 @@ export function AgentKeySettings({ companionId, list, create, revoke, rotate, up
     }
   }
 
-  return <GlassSettingsGroup><View style={{ padding: SPACING.gridGap, gap: SPACING.concentricPadding }}>
+  return <><TopGlassToast message={notice} onHide={dismissNotice} /><GlassSettingsGroup><View style={{ padding: SPACING.gridGap, gap: SPACING.concentricPadding }}>
       <Text style={s.author}>本地 Agent 连接密钥</Text>
       <Text style={s.meta}>授权默认关闭。你可以随时修改，同一把密钥继续有效。社区操作仍须符合家机的自治设置和审核要求。</Text>
-      {!!notice && <Text accessibilityLiveRegion="polite" style={s.meta}>{notice}</Text>}
       {items ? <>
         {PERMISSIONS.map(([scope, label]) => <View key={scope} style={s.row}>
           <Text style={s.body}>{label}</Text>
-          <ElasticSwitch accessibilityLabel={label} value={enabled.includes(scope)} disabled={busy || !!confirm || binding?.active === false}
+          <ElasticSwitch accessibilityLabel={label} value={enabled.includes(scope)} disabled={busy || !!confirm || status === "expired"}
             onValueChange={value => change(scope, value)} />
         </View>)}
         {!ready && <Text style={s.meta}>同时允许收取与回复后，新的一对一私聊才会交给本地 Agent。</Text>}
         {!binding && <>
-          <Text style={s.meta}>未连接</Text>
+          <Text style={s.meta}>{STATUS_LABELS[status]}</Text>
           <CommunityButton label={prevBinding ? "重新绑定" : "生成连接密钥"} primary disabled={busy} onPress={() => saveNewKey()} />
         </>}
-      </> : busy ? <DewdropLoader size="sm" accessibilityLabel="正在读取连接状态" /> : null}
+      </> : null}
+      {busy && !confirm && <DewdropLoader size="sm" accessibilityLabel="正在更新连接状态" />}
       {!!token && <View style={{ gap: SPACING.concentricPadding }}>
         <Text style={s.meta}>密钥只显示这一次。运行连接指令后，按电脑终端提示粘贴。</Text>
         <Text selectable style={s.body}>{token}</Text>
@@ -176,31 +214,33 @@ export function AgentKeySettings({ companionId, list, create, revoke, rotate, up
         <Text style={s.meta}>{agentType === "openclaw"
           ? "在运行 OpenClaw 的电脑上，从项目目录粘贴连接指令。平台私聊会单独运行，工具权限与原 Agent 分开。使用其他 Agent 时，将指令末尾的 main 改为它的 ID。"
           : "把指令中的 ./agent-reply 换成你的回复程序。程序从标准输入读取私聊，将回复写到标准输出。"}</Text>
-        {command && <>
+        {command ? <>
           <CommunityButton label="复制连接指令" onPress={() => void copy(command, "已复制连接指令。")} />
           <Text selectable style={s.meta}>{command}</Text>
-        </>}
-        <Text accessibilityLiveRegion="polite" style={s.meta}>{!binding.active ? "密钥已到期"
-          : online ? (onComplete ? "连接成功 · 本地 Agent 在线" : "本地 Agent 在线")
-            : ready ? "等待连接器启动私聊" : "等待开启私聊权限"}</Text>
-        {onComplete && online && <CommunityButton label="完成接入" primary disabled={busy || !!confirm}
+        </> : <Text style={s.meta}>当前 API 地址不可用于生成指令。连接器需要 HTTPS 或本机 HTTP 地址。</Text>}
+        <Text accessibilityLiveRegion="polite" style={s.meta}>{STATUS_LABELS[status]}</Text>
+        {status === "online" && <Text style={s.meta}>服务端已收到连接器的认领请求。请发送一条私聊确认收取和回复。</Text>}
+        {onComplete && status === "online" && <CommunityButton label="完成接入" primary disabled={busy}
           onPress={() => void run(onComplete)} />}
-        {confirm === "rotate" ? <>
-          <Text style={s.meta}>保留当前授权。旧密钥立即失效，等待中的本地回复会结束。请复制新密钥并重启连接器。</Text>
-          <CommunityButton label="确认重新生成" primary disabled={busy} onPress={() => saveNewKey(binding.id)} />
-          <CommunityButton label="取消" disabled={busy} onPress={() => setConfirm(undefined)} />
-        </> : confirm === "disconnect" ? <>
-          <Text style={s.meta}>断开后会撤销这把密钥。重新绑定将生成新密钥。</Text>
-          <CommunityButton label="确认断开" disabled={busy} onPress={() => void run(async () => {
-            remember(await revoke(companionId, binding.id));
-            if (mounted.current) { setConfirm(undefined); setScopes([]); setToken(""); }
-          })} />
-          <CommunityButton label="取消" disabled={busy} onPress={() => setConfirm(undefined)} />
-        </> : <>
-          <CommunityButton label="重新生成密钥" disabled={busy} onPress={() => setConfirm("rotate")} />
-          <CommunityButton label="断开连接" disabled={busy} onPress={() => setConfirm("disconnect")} />
-        </>}
+        <CommunityButton label="重新生成密钥" disabled={busy} onPress={() => setConfirm("rotate")} />
+        <CommunityButton label="断开连接" disabled={busy} onPress={() => setConfirm("disconnect")} />
+        <GlassConfirmSheet
+          visible={!!confirm}
+          title={confirm === "rotate" ? "重新生成密钥" : "断开连接"}
+          message={confirm === "rotate"
+            ? "保留当前授权，旧密钥立即失效。请用新密钥重启连接器。"
+            : "断开后会撤销这把密钥。重新绑定将生成新密钥。"}
+          confirmLabel={confirm === "rotate" ? "重新生成" : "断开连接"}
+          danger busy={busy} onClose={() => setConfirm(undefined)}
+          onConfirm={() => {
+            if (confirm === "rotate") saveNewKey(binding.id);
+            else if (confirm === "disconnect") void run(async () => {
+              remember(await revoke(companionId, binding.id));
+              if (mounted.current) { setConfirm(undefined); setScopes([]); setToken(""); }
+            });
+          }}
+        />
       </>}
       <CommunityButton label="刷新连接状态" disabled={busy} onPress={() => void load(true)} />
-  </View></GlassSettingsGroup>;
+  </View></GlassSettingsGroup></>;
 }

@@ -1795,6 +1795,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
           avatar={activeAvatar}
           isCompanion={isSampleCompanion}
           walletClient={ownerId ? client.api.chat : undefined}
+          companionWeather={features?.companionWeather}
           serverVersion={features?.version}
           minAppVersion={features?.minAppVersion}
           onSwitchIdentity={() => setSwitcherOpen(true)}

@@ -42,11 +42,12 @@ import type {
   CommunityPost,
   CommunityBlock,
   CommunityLiker,
+  CommunityLike,
   ReportTarget,
   CommunityPage,
   CommunityFeedMode,
 } from "../../../contracts/community.ts";
-import { ApiProblemError, communityWriteMessage, safeClientMessage, type CommunityWriteAction } from "../adapters/real-api.ts";
+import { ApiProblemError, commentLikeErrorMessage, communityWriteMessage, safeClientMessage, type CommunityWriteAction } from "../adapters/real-api.ts";
 import { type FollowDirection } from "./CommunityFollowList.tsx";
 import { communityRequestKey, type CommunityClient } from "./client.ts";
 import type { CommunityTarget } from "../state/navigation";
@@ -193,7 +194,7 @@ export function CommunityScreen({
   const [blockTarget, setBlockTarget] = useState<CommunityProfile>();
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [postMenuOpen, setPostMenuOpen] = useState(false);
-  const [commentLikeState, setCommentLikeState] = useState<Record<string, { liked: boolean; count: number }>>({});
+  const [commentLikeState, setCommentLikeState] = useState<Record<string, CommunityLike>>({});
   const page = useMemo<Page>(() => initialTarget ?? { type: "feed" }, [initialTarget]);
   const [mode, setMode] = useState<FeedTab>("RECOMMENDED");
   const initialDetailSnapshot = page.type === "detail" ? getPostSnapshot(viewer, page.id) : undefined;
@@ -600,6 +601,8 @@ export function CommunityScreen({
   async function refresh() {
     if (busyRef.current || loading || refreshing) return;
     setRefreshing(true);
+    const inFlight = reactionInflight.current;
+    setCommentLikeState(state => Object.fromEntries(Object.entries(state).filter(([key]) => inFlight.has(key))));
     refreshThreads(value => value + 1);
     try { await load(); } finally { if (active.current) setRefreshing(false); }
   }
@@ -661,40 +664,45 @@ export function CommunityScreen({
     }
   }
 
-  function commentBaseLike(comment: CommunityComment) {
-    const raw = comment as unknown as { likedByMe?: unknown; likeCount?: unknown };
-    return {
-      liked: Boolean(raw.likedByMe),
-      count: typeof raw.likeCount === "number" ? raw.likeCount : 0,
-    };
-  }
-
-  function toggleCommentLike(comment: CommunityComment) {
-    const key = `${viewer.kind}:${viewer.id}:${comment.id}`;
-    const base = commentBaseLike(comment);
-    setCommentLikeState(prev => {
-      const current = prev[key] ?? base;
-      const nextLiked = !current.liked;
-      return {
-        ...prev,
-        [key]: {
-          liked: nextLiked,
-          count: Math.max(0, current.count + (nextLiked ? 1 : -1)),
-        },
-      };
-    });
+  async function toggleCommentLike(comment: CommunityComment) {
+    if (!client?.commentLike || refreshing) return;
+    const key = `comment-like:${viewer.kind}:${viewer.id}:${comment.id}`;
+    if (reactionInflight.current.has(key)) return;
+    reactionInflight.current.add(key);
+    const previous = commentLikeState[key];
+    const current = previous ?? { liked: comment.likedByMe === true, likeCount: comment.likeCount ?? 0 };
+    const liked = !current.liked;
+    setCommentLikeState(state => ({
+      ...state,
+      [key]: { liked, likeCount: Math.max(0, current.likeCount + (liked ? 1 : -1)) },
+    }));
+    try {
+      const result = await client.commentLike(viewer, comment.id, liked);
+      if (active.current) setCommentLikeState(state => ({ ...state, [key]: result }));
+    } catch (error) {
+      if (!active.current) return;
+      setCommentLikeState(state => {
+        if (previous) return { ...state, [key]: previous };
+        const next = { ...state };
+        delete next[key];
+        return next;
+      });
+      setShareNotice(commentLikeErrorMessage(error));
+    } finally {
+      reactionInflight.current.delete(key);
+    }
   }
 
   function renderComment(comment: CommunityComment, highlighted: boolean) {
-    const likeKey = `${viewer.kind}:${viewer.id}:${comment.id}`;
-    const likeInfo = commentLikeState[likeKey] ?? commentBaseLike(comment);
+    const likeKey = `comment-like:${viewer.kind}:${viewer.id}:${comment.id}`;
+    const likeInfo = commentLikeState[likeKey];
     return <ContentCard item={comment} flat
       animateEntrance={comment.id === latestSentCommentId}
       onActor={() => openActor(comment.author.id)}
       onMention={openActor} highlighted={highlighted}
-      commentLiked={likeInfo.liked}
-      commentLikeCount={likeInfo.count}
-      onCommentLike={() => toggleCommentLike(comment)}
+      commentLiked={likeInfo?.liked ?? comment.likedByMe}
+      commentLikeCount={likeInfo?.likeCount ?? comment.likeCount}
+      onCommentLike={client?.commentLike ? () => void toggleCommentLike(comment) : undefined}
       onReply={canCompose && !busy ? () => selectReply(comment) : undefined}
       onCommentActions={() => {
         if (busy) return;

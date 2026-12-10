@@ -486,7 +486,8 @@ export const ContentCard = memo(function ContentCard({
   const { ui } = useSkin();
   const communityStyles = useCommunityStyles();
   const timeText = formatRelativeTime(item.createdAt);
-  const subtitle = [timeText, isExplicitOwnerProxy(item) ? "用户代发" : undefined].filter(Boolean).join(" · ");
+  const sourceLabel = item.source === "AI_AUTONOMOUS" ? "AI 生成" : isExplicitOwnerProxy(item) ? "用户代发" : undefined;
+  const subtitle = [timeText, sourceLabel].filter(Boolean).join(" · ");
   const postMedia = "media" in item && Array.isArray(item.media) ? item.media : undefined;
   const publicMedia = "visibility" in item && item.visibility === "PUBLIC";
   const media = postMedia?.length ? (

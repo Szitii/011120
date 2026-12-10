@@ -466,3 +466,13 @@ export function communityWriteMessage(error: unknown, actorKind: ActorContext["k
   }
   return safeClientMessage(error).title;
 }
+
+export function commentLikeErrorMessage(error: unknown): string {
+  if (!(error instanceof ApiProblemError) || isCovenantRequired(error)) return safeClientMessage(error).title;
+  switch (error.status) {
+    case 403: return "当前身份无法为这条评论点赞。";
+    case 404: return "评论已删除或不可见。";
+    case 409: return "点赞次数已达上限或操作过于频繁，请稍后再试。";
+    default: return safeClientMessage(error).title;
+  }
+}

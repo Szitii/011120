@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { isExplicitOwnerProxy } from "../src/community/postSource.ts";
 
-test("postSource: hides 用户代发 when explicit proxy flags are absent, even if source is OWNER_PROXY", () => {
+test("postSource: falls back to no badge when legacy source flags are absent", () => {
   assert.equal(
     isExplicitOwnerProxy({ author: { kind: "AI" } }),
     false,
@@ -34,4 +34,11 @@ test("postSource: shows 用户代发 only when explicitly flagged by payload", (
     isExplicitOwnerProxy({ author: { kind: "HUMAN" }, createdBy: "OWNER" }),
     false,
   );
+});
+
+
+test("postSource: formal source wins over legacy flags", () => {
+  assert.equal(isExplicitOwnerProxy({ source: "OWNER_PROXY", isProxy: false }), true);
+  assert.equal(isExplicitOwnerProxy({ source: "AI_AUTONOMOUS", postedByOwner: true }), false);
+  assert.equal(isExplicitOwnerProxy({ source: "HUMAN_MANUAL", createdBy: "OWNER_PROXY" }), false);
 });

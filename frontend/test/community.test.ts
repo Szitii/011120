@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { RealApiAdapter, ApiProblemError, communityWriteMessage } from "../src/adapters/real-api.ts";
+import { RealApiAdapter, ApiProblemError, commentLikeErrorMessage, communityWriteMessage } from "../src/adapters/real-api.ts";
 import { CommunityRequestScope } from "../src/community/request-scope.ts";
 import { communityRequestKey, createCommunityClient } from "../src/community/client.ts";
 
@@ -283,4 +283,29 @@ it("opens the covenant for guarded writes and accepts only the displayed version
     await api.community.publish(actor, "保留的草稿", key);
     assert.equal(prompted, 1);
   } finally { globalThis.fetch = original; }
+});
+
+it("uses the same bodyless reaction endpoint for top-level comments and replies", async () => {
+  const calls: unknown[][] = [];
+  const client = createCommunityClient(async <T>(...args: unknown[]) => {
+    calls.push(args);
+    return { liked: args[0] === "PUT", likeCount: args[0] === "PUT" ? 5 : 4 } as T;
+  });
+  const viewer = { kind: "OWNER" as const, id: "viewer" };
+  assert.deepEqual(await client.commentLike!(viewer, "comment", true), { liked: true, likeCount: 5 });
+  assert.deepEqual(await client.commentLike!(viewer, "reply/id", false), { liked: false, likeCount: 4 });
+  assert.deepEqual(calls, [
+    ["PUT", "/v0/community/comments/comment/like?actorKind=OWNER&actorId=viewer"],
+    ["DELETE", "/v0/community/comments/reply%2Fid/like?actorKind=OWNER&actorId=viewer"],
+  ]);
+  const malformed = createCommunityClient(async <T>() => ({ liked: true, likeCount: -1 }) as T);
+  await assert.rejects(malformed.commentLike!(viewer, "comment", true), /Invalid community response/);
+});
+
+it("maps covenant, forbidden, hidden comments and like limits separately", () => {
+  const problem = (status: number, code: string) => new ApiProblemError(status, code, "COMMUNITY", "DO_NOT_RETRY", "trace");
+  assert.match(commentLikeErrorMessage(problem(403, "COVENANT_REQUIRED")), /社区约定/);
+  assert.match(commentLikeErrorMessage(problem(403, "FORBIDDEN")), /当前身份/);
+  assert.match(commentLikeErrorMessage(problem(404, "NOT_FOUND")), /已删除或不可见/);
+  assert.match(commentLikeErrorMessage(problem(409, "INVALID_STATE")), /次数已达上限/);
 });

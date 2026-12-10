@@ -7,6 +7,7 @@ import type {
   CommunityBookmark,
   CommunityBookmarkedPost,
   CommunityLiker,
+  CommunityLike,
   CommunityFollow,
   CommunityPage,
   CommunityPost,
@@ -112,6 +113,13 @@ export function createCommunityClient(request: Requester, media?: CommunityMedia
     replies: (v, commentId, cursor) => request("GET", path(v, `comments/${encodeURIComponent(commentId)}/replies`, { cursor })),
     comment: (v, postId, body, key, options) => request("POST", path(v, `posts/${encodeURIComponent(postId)}/comments`), { body, ...options }, key),
     like: (v, postId, liked) => request(liked ? "PUT" : "DELETE", path(v, `posts/${encodeURIComponent(postId)}/like`)),
+    commentLike: async (v, commentId, liked) => {
+      const result = await request<CommunityLike>(liked ? "PUT" : "DELETE", path(v, `comments/${encodeURIComponent(commentId)}/like`));
+      if (typeof result?.liked !== "boolean" || !Number.isSafeInteger(result.likeCount) || result.likeCount < 0) {
+        throw new InvalidCommunityPayloadError();
+      }
+      return result;
+    },
     bookmark: async (v, postId, bookmarked) => {
       const result = await request<CommunityBookmark>(bookmarked ? "PUT" : "DELETE",
         path(v, `posts/${encodeURIComponent(postId)}/bookmark`));
