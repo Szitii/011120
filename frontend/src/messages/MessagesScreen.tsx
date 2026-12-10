@@ -1,3 +1,6 @@
+import { GlobalChatSearch } from "./GlobalChatSearch";
+import type { HistorySelection } from "../chat/history-search";
+import type { BeginNoticeRead } from "./notice-read";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Animated, Keyboard, PanResponder, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
@@ -32,24 +35,8 @@ import { hapticImpactLight } from "../utils/haptics";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
 
-export function filterAndSortChats(
-  chats: readonly Chat[],
-  query: string,
-  prefs: ChatPreferenceMap,
-): Chat[] {
-  const normalized = query.trim().toLowerCase();
-  const filtered = normalized === ""
-    ? [...chats]
-    : chats.filter(chat => {
-        const title = (chat.title ?? "").toLowerCase();
-        if (title.includes(normalized)) return true;
-        return chat.members.some(member => member.displayName.toLowerCase().includes(normalized));
-      });
-  return filtered.sort((a, b) => {
-    const aPinned = prefs[a.id]?.pinned === true ? 1 : 0;
-    const bPinned = prefs[b.id]?.pinned === true ? 1 : 0;
-    return bPinned - aPinned;
-  });
+function sortPinnedChats(chats: readonly Chat[], prefs: ChatPreferenceMap): Chat[] {
+  return [...chats].sort((a, b) => Number(prefs[b.id]?.pinned === true) - Number(prefs[a.id]?.pinned === true));
 }
 
 function formatShortTime(iso?: string | null): string {
@@ -109,7 +96,7 @@ export function MessagesHeaderActions({ onSearch, onStart, searching }: {
 export function MessagesScreen({
   api, viewer, chatClient, ownerId, draftStore, inbox, unread, companions, visible, onChat, onStartChat,
   onOpenCompanionProfile, onCreateGroup, onCommunityTarget, onLife, onRead, supportUnread = 0, onOpenSupport,
-  headerMode, onCloseHeaderMode, onPreferences,
+  headerMode, onCloseHeaderMode, onPreferences, onOptimisticRead,
 }: {
   api: ClientApi;
   viewer: ActorContext;
@@ -120,12 +107,13 @@ export function MessagesScreen({
   unread: { chats: number; community: number; owner: number };
   companions: OwnerCompanionSummary[];
   visible: boolean;
-  onChat: (chat: Chat) => void;
+  onChat: (chat: Chat, selection?: HistorySelection) => void;
   onStartChat: (companion: OwnerCompanionSummary) => void;
   onOpenCompanionProfile?: (companionId: string, chatId?: string) => void;
   onCommunityTarget: (target: CommunityTarget) => void;
-  onLife: (item: LifeEventInboxItem) => void;
+  onLife: (item: LifeEventInboxItem, grouped?: boolean) => void;
   onRead: () => void;
+  onOptimisticRead: BeginNoticeRead;
   onCreateGroup?: () => void;
   supportUnread?: number;
   onOpenSupport?: () => void;
@@ -140,6 +128,7 @@ export function MessagesScreen({
   const [query, setQuery] = useState("");
   const active = useAppIsActive() && visible;
   const searching = headerMode === "search";
+  const searchChats = section === "chats" && searching && Boolean(query.trim());
   useEffect(() => {
     if (!searching || !visible) setQuery("");
   }, [searching, visible]);
@@ -169,7 +158,7 @@ export function MessagesScreen({
           <NeumorphicWell borderRadius={RADIUS.chip} style={StyleSheet.absoluteFill} />
           <Ionicons name="search-outline" size={17} color={ui.secondaryIcon} />
           <TextInput autoFocus accessibilityLabel={section === "chats" ? "搜索会话" : "搜索通知"}
-            placeholder={section === "chats" ? "搜索会话标题或成员" : "搜索通知"}
+            placeholder={section === "chats" ? "搜索会话、成员或聊天记录" : "搜索通知"}
             placeholderTextColor={ui.placeholder} value={query} onChangeText={setQuery}
             returnKeyType="search" autoCapitalize="none" autoCorrect={false} style={styles.searchInput} />
           {!!query && <Pressable accessibilityRole="button" accessibilityLabel="清空搜索" onPress={() => setQuery("")} hitSlop={8}>
@@ -179,16 +168,18 @@ export function MessagesScreen({
       )}
       <View style={styles.listViewport}>
         {chatClient && (
-          <View style={[styles.listViewport, section !== "chats" && styles.hiddenPane]}>
+          <View style={[styles.listViewport, (section !== "chats" || searchChats) && styles.hiddenPane]}>
             <ConversationList client={chatClient} ownerId={ownerId} draftStore={draftStore}
-              active={active && section === "chats"} onChat={onChat} onOpenSupport={onOpenSupport}
+              active={active && section === "chats" && !searchChats} onChat={onChat} onOpenSupport={onOpenSupport}
               supportUnread={supportUnread} onOpenCompanionProfile={onOpenCompanionProfile}
-              inbox={inbox} searchQuery={query} onPreferences={onPreferences} onRead={onRead} />
+              inbox={inbox} onPreferences={onPreferences} onRead={onRead} />
           </View>
         )}
+        {searchChats && chatClient && <GlobalChatSearch chats={inbox.items} error={inbox.error} onRefresh={() => void inbox.refresh(true)}
+          client={chatClient} query={query} onChat={onChat} onOpenSupport={onOpenSupport} />}
         <View style={[styles.listViewport, section !== "notices" && styles.hiddenPane]}>
           <UnifiedNotices api={api} viewer={viewer} active={active && section === "notices"} query={query}
-            companions={companions} onCommunity={onCommunityTarget} onLife={onLife} onRead={onRead} />
+            companions={companions} onCommunity={onCommunityTarget} onLife={onLife} onRead={onRead} onOptimisticRead={onOptimisticRead} />
         </View>
         <ProgressiveBlurEdge edge="top" height={22} />
       </View>
@@ -203,7 +194,7 @@ export function MessagesScreen({
 type OpenSwipeRow = { id: string; close: () => void };
 
 function ConversationList({ client, ownerId, draftStore, active, onChat, onOpenCompanionProfile, onOpenSupport, supportUnread,
-  inbox, searchQuery, onPreferences, onRead }: {
+  inbox, onPreferences, onRead }: {
   client: ChatClient;
   ownerId?: string;
   draftStore?: ChatDraftStore;
@@ -213,7 +204,6 @@ function ConversationList({ client, ownerId, draftStore, active, onChat, onOpenC
   onOpenSupport?: () => void;
   supportUnread: number;
   inbox: ConversationInbox;
-  searchQuery: string;
   onPreferences: (prefs: ChatPreferenceMap) => void;
   onRead: () => void;
 }) {
@@ -249,7 +239,6 @@ function ConversationList({ client, ownerId, draftStore, active, onChat, onOpenC
   }, []);
 
   useEffect(() => { if (!active) closeSwipe(); }, [active, closeSwipe]);
-  useEffect(() => { closeSwipe(); }, [closeSwipe, searchQuery]);
   useEffect(() => { onPreferences(prefs); }, [onPreferences, prefs]);
 
   async function confirmDelete() {
@@ -291,13 +280,11 @@ function ConversationList({ client, ownerId, draftStore, active, onChat, onOpenC
   }, [active, support, supportUnread, refreshing]);
 
   const visibleChats = useMemo(
-    () => (items ? filterAndSortChats(items, searchQuery, prefs) : undefined),
-    [items, searchQuery, prefs],
+    () => (items ? sortPinnedChats(items, prefs) : undefined),
+    [items, prefs],
   );
-  const trimmedQuery = searchQuery.trim();
-  const officialVisible = onOpenSupport && (!trimmedQuery || "官方 人工客服 意见反馈".includes(trimmedQuery));
   const rows: (Chat | null)[] = [...(visibleChats ?? [])];
-  if (officialVisible) {
+  if (onOpenSupport) {
     const officialIndex = officialConversationIndex(visibleChats ?? [], supportLatest, id => prefs[id]?.pinned === true);
     rows.splice(officialIndex, 0, null);
   }
@@ -461,11 +448,7 @@ function ConversationList({ client, ownerId, draftStore, active, onChat, onOpenC
           </View>
         )}
 
-        {items && rows.length === 0 && trimmedQuery !== "" && (
-          <GlassEmptyState icon="search-outline" title="未找到匹配的会话。" compact />
-        )}
-
-        {items?.length === 0 && rows.length === 0 && trimmedQuery === "" && (
+        {items?.length === 0 && rows.length === 0 && (
           <GlassEmptyState
             icon="chatbubbles-outline"
             title="还没有会话"

@@ -1,29 +1,57 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ScrollView, Text, View } from "react-native";
+import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { DewdropLoader } from "../components/DewdropLoader";
+import type { Chat } from "../../../contracts/chat.ts";
 import type { AgentDraft, CommunityPost } from "../../../contracts/community.ts";
 import { ApiProblemError, safeClientMessage } from "../adapters/real-api.ts";
 import type { AgentViewer, CommunityClient } from "./client.ts";
+import { BottomSheet } from "../components/BottomSheet";
+import { GlassConfirmSheet } from "../components/GlassConfirmSheet";
+import { GlassEmptyState } from "../components/GlassEmptyState";
+import { StableAvatar } from "../components/StableAvatar";
+import { TopGlassToast } from "../components/TopGlassToast";
+import { relativeMessageTime } from "../messages/message-refinements";
+import type { ActiveIdentityContext, OwnerCompanionSummary } from "../contracts.ts";
+import { SPACING } from "../theme/layoutTokens";
+import { useSkin } from "../theme/SkinProvider";
 import { SubPageHeader } from "../components/SubPageHeader";
 import { CommunityButton as Button, useCommunityStyles } from "./components.tsx";
+import { indexDraftAuthors, resolveDraftAuthor } from "./draft-author.ts";
 import { CommunityRequestScope } from "./request-scope.ts";
 
-export function AgentDraftsScreen({ client, viewer, draftId, onChanged }: { client: CommunityClient; viewer: AgentViewer; draftId?: string; onChanged?: () => void }) {
+export function AgentDraftsScreen({ client, viewer, draftId, publisherId, companions, chats, subject, onChanged }: {
+  client: CommunityClient;
+  viewer: AgentViewer;
+  draftId?: string;
+  publisherId?: string;
+  companions: readonly OwnerCompanionSummary[];
+  chats?: readonly Chat[];
+  subject?: ActiveIdentityContext["activeSubject"];
+  onChanged?: () => void;
+}) {
   const s = useCommunityStyles();
+  const { ui } = useSkin();
+  const authors = useMemo(() => indexDraftAuthors(companions, chats, subject), [companions, chats, subject]);
+  const [editing, setEditing] = useState<AgentDraft>();
+  const [editorText, setEditorText] = useState("");
+  const [edits, setEdits] = useState<Record<string, string>>({});
+  const [publishedCopies, setPublishedCopies] = useState<ReadonlySet<string>>(() => new Set());
+  const [discarding, setDiscarding] = useState<AgentDraft>();
   const [items, setItems] = useState<AgentDraft[]>();
-  const [previews, setPreviews] = useState<Record<string, CommunityPost | null | "error">>({});
+  const [previews, setPreviews] = useState<Record<string, CommunityPost | null>>({});
   const [loading, setLoading] = useState(true);
   const [actingOn, setActingOn] = useState<string>();
   const [message, setMessage] = useState("");
-  const [loadError, setLoadError] = useState("");
+  const hideToast = useCallback(() => setMessage(""), []);
+  const reading = useRef(false);
   const pending = useRef(false);
   const active = useRef(false);
   const scope = useMemo(() => new CommunityRequestScope(), []);
 
   const load = useCallback(async () => {
     const current = scope.begin();
+    reading.current = true;
     setLoading(true);
-    setLoadError("");
     try {
       const { items: next } = await client.agentDrafts(viewer);
       if (!current()) return;
@@ -31,15 +59,18 @@ export function AgentDraftsScreen({ client, viewer, draftId, onChanged }: { clie
       setPreviews({});
       const ids = new Set(next.flatMap(draft => draft.kind === "COMMENT" && draft.postId ? [draft.postId] : []));
       for (const id of ids) {
-        void client.detail(viewer, id).then(detail => detail.post, (error: unknown) => error instanceof ApiProblemError && error.status === 404 ? null : "error" as const).then(post => {
+        void client.detail(viewer, id).then(detail => detail.post, () => null).then(post => {
           if (current()) setPreviews(previous => ({ ...previous, [id]: post }));
         });
       }
       return next;
     } catch (error) {
-      if (current()) setLoadError(safeClientMessage(error).title);
+      if (current()) setMessage(safeClientMessage(error).title);
     } finally {
-      if (current()) setLoading(false);
+      if (current()) {
+        reading.current = false;
+        setLoading(false);
+      }
     }
   }, [client, scope, viewer.kind, viewer.id]);
 
@@ -50,21 +81,49 @@ export function AgentDraftsScreen({ client, viewer, draftId, onChanged }: { clie
   }, [scope, load]);
 
   async function decide(draft: AgentDraft, publish: boolean) {
-    if (loading || pending.current) return;
+    if (reading.current || pending.current) return;
     pending.current = true;
     setActingOn(draft.id);
     setMessage("");
+    let copyPublished = publishedCopies.has(draft.id);
     try {
-      if (publish) await client.publishAgentDraft(viewer, draft.id);
-      else await client.discardAgentDraft(viewer, draft.id);
+      const edited = edits[draft.id];
+      if (copyPublished || !publish) {
+        await client.discardAgentDraft(viewer, draft.id);
+      } else if (edited !== undefined && publisherId) {
+        const publisher = { kind: "OWNER" as const, id: publisherId };
+        const key = `edited-agent-draft-${draft.id}`;
+        if (draft.kind === "COMMENT" && draft.postId) {
+          await client.comment(publisher, draft.postId, edited, key);
+        } else if (draft.kind === "POST") {
+          await client.publish(publisher, edited, key);
+        } else {
+          setMessage("找不到评论所在的动态，草稿已保留。");
+          return;
+        }
+        copyPublished = true;
+        if (active.current) {
+          setPublishedCopies(current => new Set(current).add(draft.id));
+          onChanged?.();
+        }
+        await client.discardAgentDraft(viewer, draft.id);
+      } else {
+        await client.publishAgentDraft(viewer, draft.id);
+      }
       if (!active.current) return;
       onChanged?.();
       setItems(current => current?.filter(item => item.id !== draft.id));
-      setMessage(publish ? "草稿已发布。" : "草稿已丢弃。");
-      await load();
+      setMessage(publish || copyPublished ? "草稿已发布" : "草稿已丢弃");
     } catch (error) {
       if (!active.current) return;
-      if (error instanceof ApiProblemError && error.status === 404) {
+      if (copyPublished) {
+        if (error instanceof ApiProblemError && error.status === 404) {
+          setItems(current => current?.filter(item => item.id !== draft.id));
+          setMessage("草稿已发布");
+        } else {
+          setMessage("编辑版已发布，原稿清理失败，请重试清理。");
+        }
+      } else if (error instanceof ApiProblemError && error.status === 404) {
         const latest = await load();
         if (!active.current) return;
         setMessage(!latest ? "暂时无法确认草稿状态，请刷新后再试。"
@@ -84,28 +143,89 @@ export function AgentDraftsScreen({ client, viewer, draftId, onChanged }: { clie
     }
   }
 
-  return <ScrollView style={s.page} contentContainerStyle={s.content}>
-    <SubPageHeader title="草稿箱" />
-    {loading && <DewdropLoader size="sm" accessibilityLabel="正在加载草稿" />}
-    {message !== "" && <Text accessibilityRole="alert" style={s.body}>{message}</Text>}
-    {loadError !== "" && <Text accessibilityRole="alert" style={s.error}>{loadError}</Text>}
-    {!loading && items?.length === 0 && <Text style={s.meta}>暂无待处理草稿。</Text>}
-    <Button glass label="刷新草稿" disabled={loading || actingOn !== undefined} onPress={() => { setMessage(""); void load(); }} />
-    {items?.slice().sort((a, b) => Number(b.id === draftId) - Number(a.id === draftId)).map(draft => {
-      const post = draft.postId ? previews[draft.postId] : null;
-      return <View key={draft.id} style={s.card}>
-        {draft.id === draftId && <Text style={s.author}>来自通知</Text>}
-        <Text style={s.meta}>{draft.kind === "POST" ? "发帖草稿" : "评论草稿"} · {new Date(draft.createdAt).toLocaleString()}</Text>
-        {draft.kind === "COMMENT" && (post === "error" ? <Text style={s.meta}>原帖暂时加载不出来，可下次刷新重试。</Text> : post
-          ? <Text style={s.meta} numberOfLines={3}>原帖 · {post.author.displayName}　{post.body}</Text>
-          : <Text style={s.meta}>{post === null ? "原帖不可用" : "正在加载原帖…"}</Text>)}
-        <Text selectable style={s.body}>{draft.body}</Text>
-        {actingOn === draft.id && <Text style={s.meta}>正在处理…</Text>}
-        <View style={s.row}>
-          <Button label="发布草稿" disabled={loading || actingOn !== undefined} onPress={() => void decide(draft, true)} />
-          <Button label="丢弃草稿" disabled={loading || actingOn !== undefined} onPress={() => void decide(draft, false)} />
-        </View>
-      </View>;
-    })}
-  </ScrollView>;
+  const refresh = () => { if (!reading.current && !pending.current) void load(); };
+  const busy = loading || actingOn !== undefined;
+
+  return <View style={{ flex: 1 }}>
+    <ScrollView style={s.page} contentContainerStyle={s.content} alwaysBounceVertical keyboardShouldPersistTaps="handled"
+      refreshControl={<RefreshControl refreshing={loading && items !== undefined} onRefresh={refresh}
+        tintColor="transparent" colors={["transparent"]} progressBackgroundColor="transparent" />}>
+      <SubPageHeader title="草稿箱" />
+      {busy && <DewdropLoader size="sm" accessibilityLabel={loading ? "正在加载草稿" : "正在处理草稿"} />}
+      {!busy && !items && <GlassEmptyState icon="cloud-offline-outline" title="暂时无法读取草稿" actionLabel="重试" onAction={refresh} compact />}
+      {!busy && items?.length === 0 && <GlassEmptyState icon="document-text-outline" title="暂无待审核草稿" compact />}
+      {items?.slice().sort((a, b) => Number(b.id === draftId) - Number(a.id === draftId)).map(draft => {
+        const post = draft.postId ? previews[draft.postId] : null;
+        const edited = edits[draft.id];
+        const cleanup = publishedCopies.has(draft.id);
+        const edit = () => { setEditorText(edited ?? draft.body); setEditing(draft); };
+        return <View key={draft.id} style={s.card}>
+          <DraftAuthorLine author={resolveDraftAuthor(draft, authors, viewer.id)} draftId={draft.id}
+            time={relativeMessageTime(draft.createdAt)} />
+          {draft.kind === "COMMENT" && post && (
+            <Text style={s.meta} numberOfLines={1}>原帖 · {post.author.displayName}　{post.body}</Text>
+          )}
+          <Pressable accessibilityRole="button" accessibilityHint="打开草稿编辑" onPress={edit}
+            disabled={busy || cleanup || !publisherId}>
+            <Text style={s.body}>{edited ?? draft.body}</Text>
+          </Pressable>
+          <View style={s.row}>
+            <Button primary label={cleanup ? "重试清理原稿" : edited === undefined ? "发布" : "以用户身份发布"}
+              disabled={busy} onPress={() => void decide(draft, true)} />
+            {!cleanup && <Pressable accessibilityRole="button" disabled={busy} onPress={() => setDiscarding(draft)}
+              style={[s.button, busy && { opacity: 0.45 }]}>
+              <Text style={[s.buttonText, { color: ui.danger }]}>丢弃</Text>
+            </Pressable>}
+          </View>
+        </View>;
+      })}
+    </ScrollView>
+    <BottomSheet visible={!!editing} title="编辑草稿" glass avoidKeyboard onClose={() => setEditing(undefined)}
+      actions={<Button primary label="完成编辑" disabled={!editorText.trim()} onPress={() => {
+        if (!editing) return;
+        const text = editorText.trim();
+        setEdits(current => {
+          const next = { ...current };
+          if (text === editing.body) delete next[editing.id];
+          else next[editing.id] = text;
+          return next;
+        });
+        setEditing(undefined);
+      }} />}>
+      {editing && <DraftAuthorLine author={resolveDraftAuthor(editing, authors, viewer.id)} draftId={editing.id} />}
+      <TextInput accessibilityLabel="草稿正文" multiline value={editorText} onChangeText={setEditorText}
+        maxLength={editing?.kind === "COMMENT" ? 2000 : 4000} style={s.body} />
+    </BottomSheet>
+    <GlassConfirmSheet visible={!!discarding} title="丢弃草稿？" message="丢弃后无法恢复这条草稿。"
+      danger confirmLabel="丢弃" onClose={() => setDiscarding(undefined)} onConfirm={() => {
+        if (!discarding) return;
+        setDiscarding(undefined);
+        void decide(discarding, false);
+      }} />
+    <TopGlassToast message={message || undefined} onHide={hideToast} />
+  </View>;
 }
+
+const DRAFT_AVATAR_SIZE = 22;
+
+function DraftAuthorLine({ author, draftId, time }: {
+  author: ReturnType<typeof resolveDraftAuthor>;
+  draftId: string;
+  time?: string;
+}) {
+  const s = useCommunityStyles();
+  return <View style={authorStyles.row}>
+    <View style={authorStyles.identity}>
+      <StableAvatar size={DRAFT_AVATAR_SIZE} entityId={author.entityId ?? `draft:${draftId}`}
+        name={author.name} role="companion" uri={author.avatar} />
+      <Text numberOfLines={1} style={s.author}>{author.name}</Text>
+    </View>
+    {!!time && <Text numberOfLines={1} style={[s.meta, authorStyles.time]}>{time}</Text>}
+  </View>;
+}
+
+const authorStyles = StyleSheet.create({
+  row: { flexDirection: "row", alignItems: "center", gap: SPACING.concentricPadding },
+  identity: { flex: 1, flexDirection: "row", alignItems: "center", gap: SPACING.concentricPadding },
+  time: { flexShrink: 0, textAlign: "right" },
+});

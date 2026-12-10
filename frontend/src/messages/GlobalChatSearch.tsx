@@ -1,0 +1,90 @@
+import { useMemo, type ComponentProps } from "react";
+import { FlatList, Pressable, StyleSheet, Text } from "react-native";
+import type { Chat, ChatMessage } from "../../../contracts/chat";
+import type { ChatClient } from "../chat/client";
+import { highlightHistory, type HistorySelection } from "../chat/history-search";
+import { GlassEmptyState } from "../components/GlassEmptyState";
+import { DewdropLoader } from "../components/DewdropLoader";
+import { CHROME } from "../theme/layoutTokens";
+import { useThemedStyles } from "../theme/SkinProvider";
+import type { UiPalette } from "../theme/skinTokens";
+import { searchConversations, searchSnippet } from "./global-search";
+import { relativeMessageTime } from "./message-refinements";
+
+const NO_HISTORY: ReadonlyMap<string, readonly ChatMessage[]> = new Map();
+type Row =
+  | { key: string; heading: string }
+  | { key: string; official: true }
+  | { key: string; chat: Chat; title: string; summary?: string; selection?: HistorySelection; time?: string };
+
+export function GlobalChatSearch({ chats, error, onRefresh, client, query, onChat, onOpenSupport }: {
+  chats?: readonly Chat[];
+  error?: string;
+  onRefresh: () => void;
+  client: ChatClient;
+  query: string;
+  onChat: (chat: Chat, selection?: HistorySelection) => void;
+  onOpenSupport?: () => void;
+}) {
+  const styles = useThemedStyles(createStyles);
+  const { rows, keyword } = useMemo(() => {
+    const results = searchConversations(chats ?? [], client.localHistory?.() ?? NO_HISTORY, query);
+    const rows: Row[] = [];
+    const showSupport = Boolean(onOpenSupport && results.keyword && "官方 人工客服 意见反馈".includes(results.keyword));
+    if (results.conversations.length || showSupport) {
+      rows.push({ key: "contacts", heading: "联系人/会话" });
+      if (showSupport) rows.push({ key: "official", official: true });
+      for (const { chat, title, matchedMember } of results.conversations) {
+        rows.push({ key: `chat:${chat.id}`, chat, title, summary: matchedMember });
+      }
+    }
+    if (results.records.length) {
+      rows.push({ key: "history", heading: "聊天记录" });
+      for (const { chat, message, summary } of results.records) {
+        rows.push({
+          key: `message:${chat.id}:${message.id}`, chat,
+          title: chat.title || chat.members.map(member => member.displayName).join("、") || "会话",
+          summary, time: relativeMessageTime(message.sentAt),
+          selection: { id: message.id, target: message, items: [], nextCursor: null },
+        });
+      }
+    }
+    return { rows, keyword: results.keyword };
+  }, [chats, client, onOpenSupport, query]);
+
+  function highlighted(parts: ReturnType<typeof highlightHistory>, style: ComponentProps<typeof Text>["style"]) {
+    return <Text numberOfLines={1} style={style}>{parts.map((part, index) => (
+      <Text key={index} style={part.matched ? styles.match : undefined}>{part.text}</Text>
+    ))}</Text>;
+  }
+
+  if (!chats && rows.length === 0 && error) {
+    return <GlassEmptyState icon="cloud-offline-outline" title={error} actionLabel="重试" onAction={onRefresh} compact />;
+  }
+  if (!chats && rows.length === 0) return <DewdropLoader size="sm" accessibilityLabel="正在读取会话" />;
+  return <FlatList data={rows} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}
+    ListEmptyComponent={<GlassEmptyState icon="search-outline" title="未找到匹配的会话或聊天记录" compact />}
+    renderItem={({ item }) => "heading" in item ? (
+      <Text accessibilityRole="header" style={styles.heading}>{item.heading}</Text>
+    ) : "official" in item ? (
+      <Pressable accessibilityRole="button" style={styles.row} onPress={onOpenSupport}>
+        {highlighted(highlightHistory("官方人工客服", keyword), styles.title)}
+        {highlighted(highlightHistory("意见反馈", keyword), styles.secondary)}
+      </Pressable>
+    ) : (
+      <Pressable accessibilityRole="button" style={styles.row} onPress={() => onChat(item.chat, item.selection)}>
+        {highlighted(highlightHistory(item.title, keyword), styles.title)}
+        {!!item.summary && highlighted(searchSnippet(item.summary, keyword), styles.secondary)}
+        {!!item.time && <Text style={styles.secondary}>{item.time}</Text>}
+      </Pressable>
+    )} />;
+}
+
+const createStyles = (ui: UiPalette) => StyleSheet.create({
+  content: { paddingTop: 8, paddingBottom: CHROME.scrollBottomClearance },
+  heading: { color: ui.muted, fontSize: 12, fontWeight: "600", paddingHorizontal: CHROME.screenInset, paddingTop: 12 },
+  row: { paddingHorizontal: CHROME.screenInset, paddingVertical: 12, gap: 4, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: ui.line },
+  title: { fontSize: 15, fontWeight: "600", color: ui.ink },
+  secondary: { color: ui.muted, fontSize: 12 },
+  match: { color: ui.accentInk, backgroundColor: ui.topicWash, fontWeight: "700" },
+});

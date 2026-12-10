@@ -1,3 +1,4 @@
+import type { FavoriteDeliveryStatus } from "./favorite-delivery";
 import { CommunityShareCard, type ResolveSharedImage } from "./CommunityShareCard";
 import { formatCommunityShare, parseCommunityShare, type CommunityShare } from "../community/share-message";
 import * as ImagePicker from "expo-image-picker";
@@ -99,7 +100,7 @@ function mergeLatestMessages(existing: ChatMessage[], incoming: ChatMessage[]): 
 }
 
 type FavoriteSend = { image: ChatImageDraft; key: string; sentAt: string };
-type FavoriteDelivery = { send: FavoriteSend; status: "sending" | "failed" };
+type FavoriteDelivery = { send: FavoriteSend; status: FavoriteDeliveryStatus };
 const favoritePath = (message: ChatMessage) => isFavoriteSticker(message) ? message.images?.[0]?.path : undefined;
 const timelineKey = (message: ChatMessage) => favoritePath(message) ?? message.id;
 const INPUT_RADIUS = 21;
@@ -231,7 +232,7 @@ export function ChatScreen({
     if (!messages.some(message => favoritePath(message) === retry.image.input.path)) return;
     confirmedStickerPreviews.current.set(retry.image.input.path, retry.image);
     favoriteRetryRef.current = undefined;
-    setFavoriteDelivery(undefined);
+    setFavoriteDelivery({ send: retry, status: "sent" });
   }, [favoriteDelivery, messages]);
 
   const renderedMessages = useRef(visibleMessages);
@@ -538,10 +539,11 @@ export function ChatScreen({
       // Walk older pages on entry until the unread boundary is known. A poll after a
       // long pause can also span more than one page; bridge it to our newest cached row.
       const cursors = new Set<string>();
-      const bridgeHead = selection?.items[0];
+      const bridgeHead = selection?.target ?? selection?.items[0];
       while (cursor && !cursors.has(cursor) && (silent
         ? previousHead && items.length > 0 && compareChatMessages(items[items.length - 1], previousHead) < 0
         : bridgeHead ? items.length > 0 && compareChatMessages(items[items.length - 1], bridgeHead) < 0
+          && (!selection?.target || !items.some(item => item.id === selection.id))
           : page.chat.unreadCount && !firstUnread)) {
         cursors.add(cursor);
         const older = await client.getChat(targetChatId, cursor);
@@ -563,6 +565,8 @@ export function ChatScreen({
             waitingForUnread.current = selection.id;
             jump.current = { id: selection.id, attempts: 0, kind: "search" };
             setHighlightedMessage(selection.id);
+          } else {
+            setToast("这条消息暂不可查看。");
           }
         } else if (firstUnread) {
           waitingForUnread.current = firstUnread;
@@ -830,6 +834,10 @@ export function ChatScreen({
     return true;
   }
 
+  const finishFavoriteDelivery = useCallback((path: string) => {
+    setFavoriteDelivery(current => current?.status === "sent" && current.send.image.input.path === path ? undefined : current);
+  }, []);
+
   function cancelFavoriteRetry() {
     const retry = favoriteRetryRef.current;
     if (!retry || sendingRef.current) return;
@@ -893,7 +901,7 @@ export function ChatScreen({
       }
       if (favorite) {
         confirmedStickerPreviews.current.set(favorite.image.input.path, favorite.image);
-        setFavoriteDelivery(undefined);
+        setFavoriteDelivery({ send: favorite, status: "sent" });
       } else {
         selected.forEach(photo => photo.revokePreview?.());
         pendingSendRef.current = null;
@@ -1426,7 +1434,10 @@ export function ChatScreen({
             const voiceLabel = voiceStatus === "loading" ? "取消加载"
               : voiceStatus === "playing" ? "停止播放" : voiceStatus === "expired" ? "语音已过期" : "播放语音";
             const sticker = isFavoriteSticker(item);
-            const delivery = favoriteDelivery?.send.key === item.id ? favoriteDelivery : undefined;
+            const delivery = favoriteDelivery && (favoriteDelivery.send.key === item.id
+              || (favoriteDelivery.status !== "failed" && favoriteDelivery.send.image.input.path === favoritePath(item)))
+              ? favoriteDelivery : undefined;
+            const unconfirmed = delivery && delivery.status !== "sent";
             const stickerPath = favoritePath(item);
             const localSticker = stickerPath && (favoriteDelivery?.send.image.input.path === stickerPath
               ? favoriteDelivery.send.image : confirmedStickerPreviews.current.get(stickerPath));
@@ -1591,20 +1602,20 @@ export function ChatScreen({
                         </Pressable>}
                         {item.images?.map(image => (
                           <ChatHistoryImage key={image.path} image={image} storage={client.imageStorage}
-                            sticker={sticker} pending={delivery?.status === "sending"} previewUri={localSticker ? localSticker.previewUri : undefined}
-                            onOpen={delivery ? undefined : setLightboxUri}
-                            onLongPress={delivery ? undefined : triggerBubbleMenu(() => {
+                            sticker={sticker} delivery={delivery?.status}
+                            onRetry={delivery?.status === "failed" && !sending && !voiceBusy && !pickingPhotos && !imageRetry
+                              ? () => void handleSend(delivery.send) : undefined}
+                            onCancelRetry={delivery?.status === "failed" && !sending ? cancelFavoriteRetry : undefined}
+                            onDeliveryShown={delivery?.status === "sent" ? finishFavoriteDelivery : undefined}
+                            previewUri={localSticker ? localSticker.previewUri : undefined}
+                            onOpen={unconfirmed ? undefined : setLightboxUri}
+                            onLongPress={unconfirmed ? undefined : triggerBubbleMenu(() => {
                               setQuoteResult("");
                               setMenuImage(image);
                               setQuote(quotePayload);
                               setReportMenuId(canReport ? item.id : undefined);
                             })} />
                         ))}
-                        {delivery?.status === "failed" && <View style={styles.failedSticker}>
-                          <CommunityButton label="重试" disabled={sending || voiceBusy || pickingPhotos || imageRetry}
-                            onPress={() => void handleSend(delivery.send)} />
-                          <CommunityButton label="取消" disabled={sending} onPress={cancelFavoriteRetry} />
-                        </View>}
                         {audioLength > 0 ? (
                           <View style={{ gap: 6 }}>
                             <Pressable
@@ -2454,7 +2465,6 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     borderRadius: INPUT_RADIUS, borderColor: ui.highlight, opacity: 0.48,
   },
   inputSheenFocused: { backgroundColor: ui.accentWash, opacity: 0.78 },
-  failedSticker: { flexDirection: "row", gap: 6, marginTop: 4 },
   replyStrip: { flexDirection: "row", alignItems: "center", minHeight: 38, gap: 8, paddingLeft: 12, paddingRight: 5 },
   replyStripText: { flex: 1, minWidth: 0, color: ui.muted, fontSize: 12 },
   replyRemove: { width: 32, height: 32, alignItems: "center", justifyContent: "center" },

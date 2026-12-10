@@ -10,6 +10,7 @@ export type HistoryFilter =
 
 export interface HistorySelection {
   id: string;
+  target?: ChatMessage;
   items: ChatMessage[];
   nextCursor: string | null;
 }

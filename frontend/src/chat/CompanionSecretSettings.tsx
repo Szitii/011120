@@ -73,7 +73,10 @@ export function CompanionSecretSettings({ client, id }: { client: ChatClient; id
         minHeight: 52,
       }}
     >
-      <Text style={{ fontSize: 15.5, fontWeight: "700", color: ui.ink }}>私密暗号</Text>
+      <View style={{ flex: 1, gap: 3 }}>
+          <Text style={{ fontSize: 15.5, fontWeight: "700", color: ui.ink }}>私密暗号</Text>
+          <Text numberOfLines={1} style={{ fontSize: 12, color: ui.muted }}>设置你和家机之间的暗号</Text>
+        </View>
       <Ionicons name="chevron-forward" size={17} color={ui.secondaryIcon} />
     </Pressable>
     <BottomSheet visible={open} title="私密暗号" avoidKeyboard onClose={() => { if (!pending.current) close(); }}

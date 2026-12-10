@@ -1,24 +1,49 @@
-import { useEffect, useState } from "react";
-import { Platform, Pressable, Text, View } from "react-native";
+import { useEffect, useRef, useState } from "react";
+import { Animated, Platform, Pressable, Text, View } from "react-native";
 import { DewdropLoader } from "../components/DewdropLoader";
 import { Image } from "expo-image";
 import type { ChatImage } from "../../../contracts/chat";
 import { useSkin } from "../theme/SkinProvider";
 import { RADIUS } from "../theme/layoutTokens";
+import { useReducedMotion, REDUCED_MOTION_FADE_MS } from "../theme/motionTokens";
+import { favoriteDeliveryIndicator, type FavoriteDeliveryStatus } from "./favorite-delivery";
 import type { ChatImageStorage } from "./chat-images";
 
 const STICKER_SIZE = 132;
+const DELIVERY_SLOT = 20;
+const PENDING_IMAGE_OPACITY = 0.55;
 
-export function ChatHistoryImage({ image, storage, onOpen, onLongPress, previewUri, sticker, pending }: {
+export function ChatHistoryImage({ image, storage, onOpen, onLongPress, previewUri, sticker, delivery, onRetry, onCancelRetry, onDeliveryShown }: {
   image: ChatImage;
   storage?: ChatImageStorage;
   onOpen?: (uri: string) => void;
   onLongPress?: () => void;
   previewUri?: string;
   sticker?: boolean;
-  pending?: boolean;
+  delivery?: FavoriteDeliveryStatus;
+  onRetry?: () => void;
+  onCancelRetry?: () => void;
+  onDeliveryShown?: (path: string) => void;
 }) {
   const { ui } = useSkin();
+  const reducedMotion = useReducedMotion();
+  const indicator = favoriteDeliveryIndicator(delivery);
+  const loaderOpacity = useRef(new Animated.Value(1)).current;
+  useEffect(() => {
+    if (delivery !== "sent" || !onDeliveryShown) {
+      loaderOpacity.setValue(1);
+      return;
+    }
+    if (reducedMotion) {
+      onDeliveryShown(image.path);
+      return;
+    }
+    const fade = Animated.timing(loaderOpacity, {
+      toValue: 0, duration: REDUCED_MOTION_FADE_MS, useNativeDriver: Platform.OS !== "web",
+    });
+    fade.start(({ finished }) => { if (finished) onDeliveryShown(image.path); });
+    return () => fade.stop();
+  }, [delivery, image.path, loaderOpacity, onDeliveryShown, reducedMotion]);
   const [uri, setUri] = useState<string>();
   const [failed, setFailed] = useState(false);
   const [attempt, retry] = useState(0);
@@ -59,18 +84,32 @@ export function ChatHistoryImage({ image, storage, onOpen, onLongPress, previewU
       style={{ width: sticker ? STICKER_SIZE : 168, maxWidth: "100%", aspectRatio: sticker ? 1 : aspectRatio,
         borderRadius: sticker ? 0 : RADIUS.bubbleTail }} />
   ) : undefined;
-  return <View style={{ gap: 4, opacity: pending ? 0.55 : 1 }} accessibilityState={{ busy: pending }}>
-    {source && picture ? (
-      onOpen || onLongPress ? <Pressable accessibilityRole="button" accessibilityLabel="查看大图"
-        accessibilityActions={onLongPress ? [{ name: "menu", label: "图片操作" }] : undefined}
-        onAccessibilityAction={event => { if (event.nativeEvent.actionName === "menu") onLongPress?.(); }}
-        onPress={() => onOpen?.(source)} onLongPress={onLongPress}>{picture}</Pressable> : picture
-    ) : !storage ? <Text style={{ color: ui.ink }}>无法读取这张私聊图片</Text>
-      : failed ? <Pressable accessibilityRole="button" style={{ minHeight: 44, justifyContent: "center" }}
-          onPress={() => retry(value => value + 1)} onLongPress={onLongPress}>
-          <Text style={{ color: ui.accentInk }}>图片加载失败，点此重试</Text>
-        </Pressable>
-        : <DewdropLoader size="sm" accessibilityLabel="正在加载聊天图片" />}
-    {image.seen === false && <Text style={{ color: ui.ink }}>TA 看不到这张图</Text>}
+  return <View style={{ flexDirection: "row", alignItems: "center" }}>
+    {indicator.loader && <Animated.View style={{ opacity: delivery === "sent" ? loaderOpacity : 1 }}
+      accessibilityElementsHidden={delivery === "sent"} importantForAccessibility={delivery === "sent" ? "no-hide-descendants" : "auto"}>
+      <DewdropLoader size="sm" accessibilityLabel="正在发送收藏表情" />
+    </Animated.View>}
+    {indicator.retry && <Pressable accessibilityRole="button" accessibilityLabel="重新发送收藏表情"
+      accessibilityHint="长按取消发送" accessibilityActions={[{ name: "cancel", label: "取消发送" }]}
+      onAccessibilityAction={event => { if (event.nativeEvent.actionName === "cancel") onCancelRetry?.(); }}
+      onLongPress={onCancelRetry} onPress={onRetry} disabled={!onRetry}
+      style={{ width: DELIVERY_SLOT, minHeight: 44, alignItems: "center", justifyContent: "center" }} hitSlop={8}>
+      <Text style={{ color: ui.danger, fontSize: 17, fontWeight: "700" }}>!</Text>
+    </Pressable>}
+    <View style={{ flexShrink: 1, gap: 4, opacity: indicator.fadedImage ? PENDING_IMAGE_OPACITY : 1 }}
+      accessibilityState={{ busy: indicator.fadedImage }}>
+      {source && picture ? (
+        onOpen || onLongPress ? <Pressable accessibilityRole="button" accessibilityLabel="查看大图"
+          accessibilityActions={onLongPress ? [{ name: "menu", label: "图片操作" }] : undefined}
+          onAccessibilityAction={event => { if (event.nativeEvent.actionName === "menu") onLongPress?.(); }}
+          onPress={() => onOpen?.(source)} onLongPress={onLongPress}>{picture}</Pressable> : picture
+      ) : !storage ? <Text style={{ color: ui.ink }}>无法读取这张私聊图片</Text>
+        : failed ? <Pressable accessibilityRole="button" style={{ minHeight: 44, justifyContent: "center" }}
+            onPress={() => retry(value => value + 1)} onLongPress={onLongPress}>
+            <Text style={{ color: ui.accentInk }}>图片加载失败，点此重试</Text>
+          </Pressable>
+          : <DewdropLoader size="sm" accessibilityLabel="正在加载聊天图片" />}
+      {image.seen === false && <Text style={{ color: ui.ink }}>TA 看不到这张图</Text>}
+    </View>
   </View>;
 }
