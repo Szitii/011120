@@ -30,6 +30,7 @@ import type { Pictures } from "./pictures.ts";
 import { ProviderError } from "./providers.ts";
 import type { Toolbox } from "../tools/box.ts";
 import { SpeechError, type Clip, type Emotion, type Voices } from "./voices.ts";
+import type { Weather } from "./weather.ts";
 
 /**
  * What a model made of a turn: 1 to 3 short messages, like texting (more are joined into the
@@ -263,6 +264,7 @@ export class ChatReplies {
   readonly #lookTimeoutMs: number;
   readonly #toolboxes: Toolboxes | undefined;
   readonly #voices: Voices | undefined;
+  readonly #weather: Weather | undefined;
   readonly #speechTimeoutMs: number;
   readonly #trace: (trace: ReplyTrace | MemoryTrace) => void;
   readonly #safety = new SafetyPipeline();
@@ -273,11 +275,12 @@ export class ChatReplies {
   /**
    * Without a model, turns that must answer end as FAILED / UNAVAILABLE ("coming soon"); optional ones stay quiet.
    * Without `voices` (or a speaker in it), every reply is text. `trace` gets one record per turn,
-   * and one per attempt at noting memories down.
+   * and one per attempt at noting memories down. Without `weather`, Companions are not told the weather.
    */
   constructor(model?: ChatModel, timeoutMs = MODEL_TIMEOUT_MS, voices?: Voices, speechTimeoutMs = SPEECH_TIMEOUT_MS,
-    trace: (trace: ReplyTrace | MemoryTrace) => void = () => undefined, lookTimeoutMs = LOOK_TIMEOUT_MS, toolboxes?: Toolboxes) {
+    trace: (trace: ReplyTrace | MemoryTrace) => void = () => undefined, lookTimeoutMs = LOOK_TIMEOUT_MS, toolboxes?: Toolboxes, weather?: Weather) {
     this.#model = model;
+    this.#weather = weather;
     this.#toolboxes = toolboxes;
     this.#lookTimeoutMs = lookTimeoutMs;
     this.#timeoutMs = timeoutMs;
@@ -288,6 +291,9 @@ export class ChatReplies {
 
   /** The voices an Owner can pick, if this server has a voice catalog. */
   get voices(): Voices | undefined { return this.#voices; }
+
+  /** Where the city picker searches and the weather comes from, if this server asks for it. */
+  get weather(): Weather | undefined { return this.#weather; }
 
   /** Starts writing the chat's queued turns unless this server is already doing so. Never throws. */
   kick(chatId: string, port: ChatPort, pictures?: Pictures): void {
@@ -308,7 +314,10 @@ export class ChatReplies {
     let written = 0;
     let remember: string | undefined;
     for (let claim = await port.claim(chatId); claim !== null; claim = await port.claim(chatId)) {
-      const turn = speakable(claim, this.#voices);
+      // The weather in the Owner's city (only sent while the switch is on): asked at most once in 45 minutes, 2 seconds at most.
+      const weather = claim.city && this.#weather ? await this.#weather.now(claim.city) : null;
+      const spoken = speakable(claim, this.#voices);
+      const turn = weather === null ? spoken : { ...spoken, weather };
       const trace: ReplyTrace = {
         event: "chat_reply", chatId: turn.chatId, replyId: turn.replyId, companionId: turn.companion.companionId, replyTo: turn.replyTo,
         channel: "PLATFORM", outcome: "ERROR", modelMs: 0, speechMs: 0, voice: [], stored: false, web: "OFF",

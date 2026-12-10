@@ -287,6 +287,8 @@ export interface PlatformFeatures {
   companionMood?: boolean;
   /** 社区约定 required (section 49): posting, commenting, liking, following answer 403 COVENANT_REQUIRED until the version in force is agreed to. */
   covenantRequired?: boolean;
+  /** 所在城市和天气 (issue #210). Off: GET /v0/cities answers 503 and Companions are not told the weather; hide the city setting. */
+  companionWeather?: boolean;
   /** The server's product version, like "0.2.0" (the same as /healthz). Show it in settings next to the App version. */
   version?: string;
   /** Sent only when the operators set one: an App older than this should ask the Owner to update. Nothing is refused. */
@@ -373,6 +375,29 @@ export interface CompanionSecret {
   updatedAt: string | null;
 }
 export interface CompanionSecretInput { phrase: string | null; meaning?: string | null }
+
+/**
+ * 所在城市 (issue #210): GET|PUT /v0/owner/city. The Owner picks a city from GET /v0/cities?q=; the
+ * Companion is then told the weather there now with each reply (one line, while the operators'
+ * switch COMPANION_WEATHER is on). Only these four fields are kept. PUT { city: null } forgets it.
+ */
+export interface OwnerCity {
+  /** As shown and told to the Companion, like "上海" (1 to 40 characters). */
+  name: string;
+  latitude: number;
+  longitude: number;
+  /** IANA name, like "Asia/Shanghai". */
+  timeZone: string;
+}
+export interface OwnerCityView { city: OwnerCity | null; updatedAt: string | null }
+export interface OwnerCityInput { city: OwnerCity | null }
+/** GET /v0/cities?q=上海: at most 5 places by that name, best first. PUT one's name, latitude, longitude and timeZone as the OwnerCity. */
+export interface CityCandidate extends OwnerCity {
+  /** The province or state, like "浙江"; null when the service gave none. */
+  admin1: string | null;
+  country: string | null;
+}
+export interface CityList { items: CityCandidate[] }
 
 /**
  * 徽章墙: GET /v0/companions/{id}/badges (the Owner's view; badges just reached are recorded then),
@@ -1096,6 +1121,8 @@ export interface AccountExport {
   community: ExportedCommunity[];
   feedback: Feedback[];
   wallet: Wallet & { entries: ExportedWalletEntry[]; entriesOmitted: number };
+  /** The city the Owner set (所在城市); null: none. */
+  ownerCity?: OwnerCity | null;
 }
 
 export interface ExportedCompanion {

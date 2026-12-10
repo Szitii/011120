@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { createMobileDevHttpServer } from "../src/dev/mobile-http-server.ts";
 import { createPgPool } from "../src/persistence/postgres/index.ts";
-import type { Anniversary, BadgeWall, Badges, Chat, ChatPage, CompanionDay, CompanionDays, CompanionSecret, HomeChanges, HomeWeek } from "../../contracts/chat.ts";
+import type { Anniversary, BadgeWall, Badges, Chat, ChatPage, CompanionDay, CompanionDays, CompanionSecret, HomeChanges, HomeWeek, OwnerCityView } from "../../contracts/chat.ts";
 import type { CommunityBadges, CommunityFollow, CommunityNotification, CommunityPage, CommunityProfile } from "../../contracts/community.ts";
 import type { LifeEventInboxItemView } from "../src/http/types.ts";
 
@@ -317,6 +317,36 @@ try {
   const human = (await call<CommunityBadges>(1, `community/profile/${other}/badges?actorKind=OWNER&actorId=${B.owner}`)).data;
   assert.deepEqual(human, { public: true, items: [] }, "a person has no wall");
   passed("badges: reached ones recorded when read and kept; progress for the rest; others see earned ones unless hidden");
+
+  // ---- 所在城市 (migration 0115) ----
+  const shanghai = { name: "上海", latitude: 31.22222, longitude: 121.45806, timeZone: "Asia/Shanghai" };
+  assert.deepEqual((await call<OwnerCityView>(0, "owner/city")).data, { city: null, updatedAt: null });
+  const picked = (await call<OwnerCityView>(0, "owner/city", "PUT", { city: shanghai })).data;
+  assert.deepEqual(picked.city, shanghai);
+  assert.ok(picked.updatedAt);
+  assert.deepEqual((await call<OwnerCityView>(1, "owner/city")).data.city, null, "each Owner their own");
+  assert.equal((await call(0, "owner/city", "PUT", { city: { ...shanghai, timeZone: "Etc/Nowhere" } })).status, 400);
+  assert.equal((await call(0, "cities?q=上海")).status, 503, "the switch is off (and the dev host never asks Open-Meteo)");
+  assert.equal(((await call<{ companionWeather: boolean }>(0, "features")).data).companionWeather, false);
+  // The reply hears of it only while the switch is on.
+  assert.equal((await context()).city, null);
+  await pool.query("update companion_private.feature_switches set enabled = true where key = 'COMPANION_WEATHER'");
+  assert.deepEqual((await context()).city, shanghai);
+  assert.equal((await pool.query("select public.platform_features()->'companionWeather' as on")).rows[0]!.on, true);
+  await pool.query("update companion_private.feature_switches set enabled = false where key = 'COMPANION_WEATHER'");
+  assert.deepEqual((await call<{ ownerCity: unknown }>(0, "export")).data.ownerCity, shanghai, "in the export");
+  // Closing the account forgets it (tried and undone, so the other suites keep the Owner).
+  const closing = await pool.connect();
+  try {
+    await closing.query("begin");
+    await closing.query("update public.owners set status = 'DELETED' where id = $1", [A.owner]);
+    assert.equal((await closing.query("select count(*)::int n from companion_private.owner_cities where owner_id = $1", [A.owner])).rows[0]!.n, 0);
+  } finally {
+    await closing.query("rollback");
+    closing.release();
+  }
+  assert.deepEqual((await call<OwnerCityView>(0, "owner/city", "PUT", { city: null })).data, { city: null, updatedAt: null });
+  passed("city: the Owner's own, checked, told to the reply only while the switch is on, exported, forgotten on close");
 } finally {
   await Promise.all(servers.map(server => new Promise(resolve => server.close(resolve))));
   await pool.end();

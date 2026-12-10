@@ -290,6 +290,13 @@ function nowLine(now: Date, lastSent: string | undefined, clock: Clock): string 
   return `现在是 ${year}年${text}。${waited >= PAUSE_MS ? `最后一条消息是 ${pause(waited)}前的。` : ""}`;
 }
 
+/** "主人所在城市（上海）现在：小雨，8°C", when the Owner set a city and its weather could be had now. */
+function weatherLines(turn: ChatClaim): string[] {
+  const city = Array.from(oneLine(turn.city?.name ?? "").replace(/[「」【】（）()]/g, "")).slice(0, 40).join("");
+  const weather = oneLine(turn.weather ?? "");
+  return city.length > 0 && weather.length > 0 ? [`主人所在城市（${city}）现在：${weather}`] : [];
+}
+
 /** What the Companion calls the Owner, or null: one line, at most 20 characters, no brackets of ours. */
 function ownerName(name: string | null | undefined): string | null {
   const clean = Array.from(oneLine(name ?? "").replace(/[「」【】]/g, "")).slice(0, 20).join("");
@@ -627,6 +634,7 @@ export function replyPrompt(turn: ChatClaim, memories: readonly Remembered[] = [
   const user = [
     setting(turn),
     nowLine(now, turn.history.at(-1)?.sentAt, clock),
+    ...weatherLines(turn),
     ...moodLine(turn.mood, turn.canFeel === true, now),
     ...daysLines(turn, clock, now),
     ...secretLines(turn),
@@ -659,6 +667,7 @@ export function agentMessages(turn: ChatClaim, texts: PromptTexts = {}, now = ne
   const rules = [
     `你在 011120 的小家里，以「${name}」的身份和主人聊天。${setting(turn)}`,
     `${nowLine(now, history.at(-1)?.sentAt, clock)}别人的消息开头方括号里的是那条消息的时间。`,
+    ...weatherLines(turn),
     ...(owner ? [`主人希望你叫 TA「${owner}」。`] : []),
     "像用微信聊天：短句、口语；一次 1 到 12 条消息，每条单独一行，开头不要加名字。",
     ...voiceRules(turn, texts),

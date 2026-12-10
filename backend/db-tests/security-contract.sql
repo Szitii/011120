@@ -1050,6 +1050,16 @@ select public.test_assert(
   'badges are earned by the database alone; a supervisor edits the list and gives hand-made ones'
 );
 select public.test_assert(
+  has_function_privilege('authenticated', 'public.owner_city_get()'::regprocedure, 'EXECUTE')
+  and has_function_privilege('authenticated', 'public.owner_city_set(text,double precision,double precision,text)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('anon', 'public.owner_city_set(text,double precision,double precision,text)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('authenticated', 'companion_private.owner_city_json(uuid)'::regprocedure, 'EXECUTE')
+  and not has_table_privilege('authenticated', 'companion_private.owner_cities', 'SELECT')
+  and (select relrowsecurity and relforcerowsecurity from pg_class where oid = 'companion_private.owner_cities'::regclass)
+  and not (select enabled from companion_private.feature_switches where key = 'COMPANION_WEATHER'),
+  'the Owner''s city is read and set by the Owner alone; the weather switch starts off'
+);
+select public.test_assert(
   (select array_agg(distinct p.proname order by p.proname) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
     where n.nspname = 'companion_admin' and has_function_privilege('companion_support', p.oid, 'EXECUTE'))
     = array['announcements', 'chat_access_list', 'chat_access_request', 'chat_read', 'chat_report_page', 'chat_report_resolve', 'chats', 'content_remove', 'content_restore', 'feedback', 'feedback_close',
