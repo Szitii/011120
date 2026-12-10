@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import { after, it } from "node:test";
 import type pg from "pg";
 import { AdminRefusal, PgAdminDb, explain, type AdminDb, type AdminFunction } from "../src/admin/db.ts";
-import type { Activity, FeedbackQueue, ChatList, ChatPage, Costs, LogPage, SystemInfo, Models, OwnerDetail, OwnerList, Report, ReportQueue, Spend } from "../src/admin/pages.ts";
+import type { Activity, FeedbackQueue, ChatList, ChatPage, Costs, LogPage, SystemInfo, Retention, Models, OwnerDetail, OwnerList, Report, ReportQueue, Spend } from "../src/admin/pages.ts";
 import type { FlyAccess } from "../src/admin/fly.ts";
 import { createAdminServer } from "../src/admin/server.ts";
 import type { SavedKeys } from "../src/admin/vendors.ts";
@@ -931,6 +931,33 @@ it("shows how much the App is used, and the database and the servers", async () 
   const past = await (await start({ activity: { ...activity, month: "2026-10", days: [unused("2026-10-01")] } })).send("/stats?month=2026-10");
   assert.ok(!past.body.includes("今天聊天的人") && past.body.includes("这个月还没有任何使用"));
 
+  const none = { eligible: 0, kept: 0 }, spread = (median: number | null, p90: number | null, total: number) => ({ median, p90, total });
+  const retention: Retention = { today: "2026-11-23", active7: 9, active30: 14,
+    days: [{ day: "2026-11-22", active: 3 }, { day: "2026-11-23", active: 5 }],
+    cohorts: [{ week: "2026-11-23", owners: 2, d1: none, d7: none, d30: none },
+      { week: "2026-11-16", owners: 4, d1: { eligible: 4, kept: 3 }, d7: { eligible: 1, kept: 0 }, d30: none }],
+    perDay: { ownerDays: 40, ownerMessages: spread(6, 30, 400), companionMessages: spread(8, 41, 512), companionVoice: spread(0, 3, 20),
+      ownerVoice: spread(0, 1, 5), proactive: spread(0, 1, 12) },
+    reach: { sent: 20, settled: 16, replied: 4 },
+    churn: { items: [{ id: OWNER, displayName: NASTY, status: "SUSPENDED", lastActive: "2026-11-15", messages: 1234 }], more: true } };
+  const kept = await start({ retention });
+  const ret = await kept.send("/retention");
+  assert.deepEqual(kept.calls, [["retention"]]);
+  assert.match(ret.body, /<a href="\/retention" class="on"[^>]*><svg[^>]*><path[^>]*\/><\/svg>留存<\/a>/);
+  assert.match(ret.body, /<tr><td>今天活跃的主人<\/td><td class="num"><b>5<\/b>/);
+  assert.match(ret.body, /<tr><td>24 小时内主人有回应<\/td><td class="num"><b>25%<\/b><\/td><td class="muted">已满 24 小时的 16 条里有 4 条<\/td>/);
+  assert.match(ret.body, /<tr><td>2026-11-23<\/td><td class="num">2<\/td><td class="num muted">—<\/td><td class="num muted">—<\/td><td class="num muted">—<\/td><\/tr>/, "not reached yet: a dash");
+  assert.match(ret.body, /<tr><td>2026-11-16<\/td><td class="num">4<\/td><td class="num">75% <span class="muted">3\/4<\/span><\/td><td class="num">0% <span class="muted">0\/1<\/span><\/td><td class="num muted">—<\/td>/);
+  assert.match(ret.body, /<tr><td>主人发的消息<\/td><td class="num">6<\/td><td class="num">30<\/td><td class="num">400<\/td><\/tr>/);
+  assert.match(ret.body, /<tr><td>流失预警<\/td><td class="num"><b>1\+<\/b>/);
+  assert.match(ret.body, new RegExp(`<a href="/owners/${OWNER}">&lt;script&gt;`), "the name is escaped and links to the Owner");
+  assert.match(ret.body, /<span class="tag bad">已封禁<\/span><\/td>\s*<td>2026-11-15<\/td><td class="num">1,234<\/td>/);
+  assert.match(ret.body, /超过 100 人/);
+  const quietDays = await (await start({ retention: { ...retention, perDay: { ...retention.perDay, ownerDays: 0, ownerMessages: spread(null, null, 0) },
+    reach: { sent: 0, settled: 0, replied: 0 }, churn: { items: [], more: false } } })).send("/retention");
+  assert.match(quietDays.body, /<tr><td>主人发的消息<\/td><td class="num">—<\/td><td class="num">—<\/td><td class="num">0<\/td>/);
+  assert.match(quietDays.body, /上周来过的人这 7 天都来过/);
+
   const system: SystemInfo = { databaseBytes: 400 * 1024 * 1024, connections: 12, maxConnections: 60, startedAt: AT, version: "17.4",
     tables: [{ name: "companion_private.chat_messages", bytes: 1024 * 1024, rows: 5000 }, { name: "public.owners", bytes: 8192, rows: null }] };
   const without = await (await start({ system })).send("/system");
@@ -1186,7 +1213,7 @@ it("keeps a 客服 to their pages, lets them ask to read a chat, and lets a 主�
   assert.equal(reports.status, 200);
   assert.ok(!reports.body.includes('href="/models"') && !reports.body.includes('href="/costs"') && !reports.body.includes('href="/log"'), "no 主管 pages in the sidebar");
   assert.match(reports.body, /href="\/access"/);
-  for (const path of ["/models", "/costs", "/stats", "/system", "/prompts", "/kit", "/log"]) {
+  for (const path of ["/models", "/costs", "/stats", "/retention", "/system", "/prompts", "/kit", "/log"]) {
     const refused = await amy.send(path);
     assert.deepEqual([refused.status, /只有主管能用/.test(refused.body)], [403, true], path);
   }

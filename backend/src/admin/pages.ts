@@ -301,7 +301,8 @@ const NAV: readonly (readonly [string, readonly (readonly [string, string, strin
   ["处理", [["/reports", "举报", "#ff3b30", "M5 21V4h11l-2 4 2 4H5"], ["/feedback", "客服对话", "#34c759", "M4 5h16v11H9l-5 4z"],
     ["/announcements", "公告", "#ff2d55", "M4 10v4h3l6 4V6l-6 4zM16 9a4 4 0 0 1 0 6"], ["/owners", "用户与聊天", "#0a84ff", "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c0-4 4-6 8-6s8 2 8 6"],
     ["/access", "私聊申请", "#ff9f0a", "M6 11V8a6 6 0 0 1 12 0v3M5 11h14v10H5z"]]],
-  ["数据", [["/stats", "运营数据", "#30b0c7", "M5 20V11M12 20V4M19 20v-6"], ["/costs", "花费", "#34c759", "M3 6h18v13H3zM3 10h18M7 15h4"],
+  ["数据", [["/stats", "运营数据", "#30b0c7", "M5 20V11M12 20V4M19 20v-6"], ["/retention", "留存", "#5856d6", "M4 12a8 8 0 1 0 2.3-5.7M4 4v4h4"],
+    ["/costs", "花费", "#34c759", "M3 6h18v13H3zM3 10h18M7 15h4"],
     ["/system", "系统", "#8e8e93", "M4 4h16v7H4zM4 13h16v7H4zM8 7.5h.01M8 16.5h.01"]]],
   ["设置", [["/models", "模型与额度", "#5e5ce6", "M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4"],
     ["/prompts", "提示词", "#ff9500", "M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 17h6"],
@@ -755,7 +756,7 @@ export interface ChatAccess {
 }
 /** The pages and forms only a 主管 may use; a 客服 is answered 403 (the database refuses them too). */
 export function supervisorOnly(method: string, path: string): boolean {
-  if (method === "GET") return /^\/(models|costs|stats|system|prompts|kit|covenant|badges|log)(\/|$)/.test(path);
+  if (method === "GET") return /^\/(models|costs|stats|retention|system|prompts|kit|covenant|badges|log)(\/|$)/.test(path);
   return path !== "/models/credit" && (/^\/owners\/[^/]+\/birth-date$/.test(path)
     || /^\/(models|costs|prompts|kit|covenant|badges|announcements|access\/limits|access\/[^/]+\/(approve|reject))(\/|$)/.test(path));
 }
@@ -1287,6 +1288,55 @@ ${[...days].reverse().map(d => html`<tr><td>${d.day}</td><td class="num">${count
 <td class="num">${count(d.creditsSpent)}</td></tr>`)}</table></div></details>`)}`}
 <p class="muted">按 UTC 日期,只有数量,不含内容。主人和家机是现在的数,不含已删除;“聊天的人”= 那天至少发过一条消息的主人;“社区活动的人”= 那天自己或自己的家机发帖、评论、点赞或关注过的主人,一人只算一次,和聊天的人分开算;删掉的帖子和评论也算(发生过);积分消耗 = 钱包开着时模型调用扣的积分。“现在”的数是此刻的,不随月份变。</p>`,
   false, bar(tools));
+}
+
+// ---------- 留存 ----------
+
+/** Owners of a signup week who reached day N (eligible) and were active that day (kept). */
+export interface Kept { eligible: number; kept: number }
+/** A median, 90th percentile and sum over active Owner-days; null medians when no one was active. */
+export interface Spread { median: number | null; p90: number | null; total: number }
+/** companion_admin.retention (migration 0125). Days are Asia/Shanghai days. */
+export interface Retention {
+  today: string; active7: number; active30: number;
+  days: { day: string; active: number }[];
+  cohorts: { week: string; owners: number; d1: Kept; d7: Kept; d30: Kept }[];
+  perDay: { ownerDays: number; ownerMessages: Spread; companionMessages: Spread; companionVoice: Spread; ownerVoice: Spread; proactive: Spread };
+  reach: { sent: number; settled: number; replied: number };
+  churn: { items: { id: string; displayName: string | null; status: string; lastActive: string; messages: number }[]; more: boolean };
+}
+
+export function retentionPage(r: Retention): string {
+  const today = r.days.at(-1)?.active ?? 0;
+  const kpi = (label: string, value: string, note = "") => html`<tr><td>${label}</td><td class="num"><b>${value}</b></td><td class="muted">${note}</td></tr>`;
+  const kept = (k: Kept) => k.eligible === 0 ? html`<td class="num muted">—</td>`
+    : html`<td class="num">${percent(k.kept, k.eligible)} <span class="muted">${k.kept}/${k.eligible}</span></td>`;
+  const n = (v: number | null) => v === null ? "—" : count(v);
+  const spread = (label: string, s: Spread) => html`<tr><td>${label}</td><td class="num">${n(s.median)}</td><td class="num">${n(s.p90)}</td><td class="num">${count(s.total)}</td></tr>`;
+  const p = r.perDay;
+  return page("留存", "/retention", html`
+<section class="panel"><div class="kv2"><table class="kv">
+${kpi("今天活跃的主人", count(today), "今天还没过完")}${kpi("最近 7 天活跃", count(r.active7))}${kpi("最近 30 天活跃", count(r.active30))}
+</table><table class="kv">
+${kpi("家机主动发的消息(30 天)", count(r.reach.sent))}
+${kpi("24 小时内主人有回应", percent(r.reach.replied, r.reach.settled), `已满 24 小时的 ${count(r.reach.settled)} 条里有 ${count(r.reach.replied)} 条`)}
+${kpi("流失预警", count(r.churn.items.length) + (r.churn.more ? "+" : ""), "上周来过、这 7 天没来")}
+</table></div></section>
+${panel("每天活跃的主人(最近 30 天)", lineChart(r.days.map(d => d.day), [{ name: "活跃的主人", color: SLOTS[0]!, values: r.days.map(d => d.active) }], count, d => d.slice(5), true))}
+${panel("按注册周的留存", html`<div class="scroll"><table><tr><th>注册的那周(周一起)</th><th class="num">注册人数</th><th class="num">第 1 天</th><th class="num">第 7 天</th><th class="num">第 30 天</th></tr>
+${r.cohorts.map(c => html`<tr><td>${c.week}</td><td class="num">${count(c.owners)}</td>${kept(c.d1)}${kept(c.d7)}${kept(c.d30)}</tr>`)}</table></div>
+<p class="muted">第 N 天 = 注册当天之后的第 N 天那一天有活跃;只算那一天已经过完的人(后面的数字是 回来的/已到第 N 天的),还没人到的是“—”。</p>`)}
+${panel(html`每个活跃的主人每天 <span class="muted">最近 30 天,共 ${count(p.ownerDays)} 个“人·天”</span>`, html`<div class="scroll"><table>
+<tr><th></th><th class="num">中位数</th><th class="num">90% 的人不超过</th><th class="num">合计</th></tr>
+${spread("主人发的消息", p.ownerMessages)}${spread("家机发的消息", p.companionMessages)}${spread("家机的语音", p.companionVoice)}
+${spread("主人的录音", p.ownerVoice)}${spread("家机主动发的消息", p.proactive)}</table></div>
+<p class="muted">只算主人活跃的那些天;合计也只含这些天(家机主动找了、主人那天没来的不在这里,在上面“家机主动发的消息”里)。消息按气泡算,不含小家动作;语音是每次请语音服务合成或识别一次算一条。</p>`)}
+${panel("流失预警", r.churn.items.length === 0 ? html`<p class="muted">没有:上周来过的人这 7 天都来过。</p>` : html`<div class="scroll"><table>
+<tr><th>主人</th><th>编号</th><th>状态</th><th>最后活跃</th><th class="num">一共发过的消息</th></tr>
+${r.churn.items.map(o => html`<tr><td>${ownerLink(o.id, o.displayName)}</td><td class="muted">${o.id.slice(0, 8)}</td><td>${status(OWNER_STATUS, o.status)}</td>
+<td>${o.lastActive}</td><td class="num">${count(o.messages)}</td></tr>`)}</table></div>
+${r.churn.more ? html`<p class="muted">超过 100 人,只显示发消息最多的 100 个。</p>` : ""}`)}
+<p class="muted">按北京时间的日期,只有数量,不含内容。“活跃”= 那天主人自己在聊天里发过消息(撤回的也算)或做过小家动作,或者用自己的真人身份在社区发帖、评论、点赞、关注、发私信;只打开 App 不算,家机自己发帖不算。注册时间按账号创建的时间。没有测试账号的标记,所有主人都算在内。数据截至 ${r.today}。</p>`);
 }
 
 // ---------- 系统 ----------
