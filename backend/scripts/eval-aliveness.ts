@@ -50,8 +50,9 @@ const out = values.out ?? `eval-out/aliveness-${model.id.replace(/[^A-Za-z0-9.-]
 
 const call = createModelCaller(catalog);
 let inputTokens = 0, outputTokens = 0, costCents = 0;
-const ask = async (which: CatalogModel, prompt: { system: string; user: string }, maxTokens: number): Promise<string> => {
-  const result = await call(which, { ...prompt, maxTokens, signal: AbortSignal.timeout(90_000) });
+const ask = async (which: CatalogModel, prompt: { system: string; user: string }, maxTokens: number, purpose: "reply" | "other"): Promise<string> => {
+  // "reply" gets the catalog's reply sampling (temperature), exactly like a real chat reply.
+  const result = await call(which, { ...prompt, maxTokens, purpose, signal: AbortSignal.timeout(90_000) });
   inputTokens += result.inputTokens;
   outputTokens += result.outputTokens;
   costCents += catalog.cost(which, result.inputTokens, result.outputTokens);
@@ -70,11 +71,11 @@ for (let i = 0; i < jobs.length; i += PARALLEL) {
     const { turn, memories, now } = claimOf(file, test, model.id);
     let run: Run;
     try {
-      const raw = await ask(model, replyPrompt(turn, memories, texts, now), REPLY_TOKENS);
+      const raw = await ask(model, replyPrompt(turn, memories, texts, now), REPLY_TOKENS, "reply");
       const bubbles = bubblesOf(raw, name);
       run = { raw, bubbles, checked: checkReply(test, bubbles, name) };
       if (judge) {
-        try { run.judged = parseJudged(await ask(judge, judgePrompt(file, test, bubbles), JUDGE_TOKENS)); } catch { run.judged = null; }
+        try { run.judged = parseJudged(await ask(judge, judgePrompt(file, test, bubbles), JUDGE_TOKENS, "other")); } catch { run.judged = null; }
       }
     } catch (error) {
       run = { raw: "", bubbles: [], checked: { bubbles: 0, chars: 0, voiced: 0, issues: [] }, error: reason(error) };
