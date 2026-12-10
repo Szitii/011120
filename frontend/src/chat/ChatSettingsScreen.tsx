@@ -86,7 +86,6 @@ export function ChatSettingsScreen({
   const saved = useRef<ChatSettings | undefined>(undefined);
   const [titleDraft, setTitleDraft] = useState("");
   const [rulesDraft, setRulesDraft] = useState<ReplyRule[]>();
-  const flushPersona = useRef<(() => Promise<boolean>) | undefined>(undefined);
   const [voices, setVoices] = useState<VoiceList>();
   const [models, setModels] = useState<ChatModelList>();
   const [modelError, setModelError] = useState(false);
@@ -228,7 +227,6 @@ export function ChatSettingsScreen({
         return;
       }
       if (page === "title") await save({ preferredUserTitle: preferredTitle(titleDraft) });
-      if (page === "persona" && flushPersona.current && !await flushPersona.current()) return;
       if (page === "advanced" && rulesDraft) {
         if (rulesDraft.every(rule => !replyRuleError(rule))) await save({ replyRules: rulesDraft });
         else setToast("未完成的正则规则尚未保存。");
@@ -301,8 +299,7 @@ export function ChatSettingsScreen({
         </Group> : pendingView;
       case "persona":
         return companionId && <>
-          <PersonaSettings client={client} companionId={companionId} isExternal={connection?.kind === "EXTERNAL"}
-            initiallyExpanded saveRef={flushPersona} />
+          <PersonaSettings key={companionId} client={client} companionId={companionId} isExternal={connection?.kind === "EXTERNAL"} />
           {focusPersona && ownerId && ownerCompanion && client.companionBadges
             && <BadgeWallSettings key={JSON.stringify([ownerId, companionId])} client={client} id={companionId} />}
         </>;
