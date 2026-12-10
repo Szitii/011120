@@ -442,7 +442,7 @@ export function SettingsScreen({
                 <SettingRow icon="person-add-outline" label="添加陪伴成员" onPress={onBringCompanion} last={!onAgentSettings} />
               )}
               {onAgentSettings && (
-                <SettingRow icon="sparkles-outline" label="互动与活动设置" onPress={onAgentSettings} last />
+                <SettingRow icon="options-outline" label="互动与活动设置" onPress={onAgentSettings} last />
               )}
             </View>
           </View>

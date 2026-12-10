@@ -99,7 +99,7 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
       endedOn: undefined,
       deletable: false,
       status: dayStatus(item.date, data.today),
-      icon: "sparkles-outline" as keyof typeof Ionicons.glyphMap,
+      icon: "flag-outline" as keyof typeof Ionicons.glyphMap,
     }));
     return [...customAndMarriage, ...firstRows];
   }, [data, client.deleteCompanionDay]);
