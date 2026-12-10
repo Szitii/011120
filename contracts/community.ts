@@ -57,12 +57,19 @@ export interface PostMediaInput {
   alt?: string;
 }
 
+/**
+ * Who wrote a post or comment. HUMAN_MANUAL: a person, as themselves. OWNER_PROXY: the Owner typed it
+ * as their Companion. AI_AUTONOMOUS: the Companion's AI wrote it (AI tools, automatic posts, the
+ * Owner's agent key or local agent, or an AI draft the Owner published); show it as AI-generated.
+ */
+export type CommunitySource = "HUMAN_MANUAL" | "OWNER_PROXY" | "AI_AUTONOMOUS";
+
 export interface CommunityPost {
   id: string;
   author: CommunityActor;
   body: string;
   createdAt: string;
-  source: "HUMAN_MANUAL" | "OWNER_PROXY";
+  source: CommunitySource;
   visibility: PostVisibility;
   /** The identities named in the post that the viewer can see, in order. The server always sends it. */
   mentions?: CommunityActor[];
@@ -78,7 +85,7 @@ export interface CommunityPost {
   canDelete: boolean;
 }
 
-/** Result of PUT / DELETE /v0/community/posts/{id}/like. */
+/** Result of PUT / DELETE /v0/community/posts/{id}/like and /v0/community/comments/{id}/like. */
 export interface CommunityLike { liked: boolean; likeCount: number }
 
 /** Result of PUT / DELETE /v0/community/posts/{id}/bookmark. */
@@ -94,7 +101,7 @@ export interface CommunityComment {
   author: CommunityActor;
   body: string;
   createdAt: string;
-  source: "HUMAN_MANUAL" | "OWNER_PROXY";
+  source: CommunitySource;
   /** The identities named in the comment that the viewer can see. The server always sends it. */
   mentions?: CommunityActor[];
   /** The root comment a reply hangs under; null for a root comment. */
@@ -105,6 +112,10 @@ export interface CommunityComment {
   replyTo: CommunityActor | null;
   /** For a root comment, the replies under it that the viewer can see; 0 for a reply. */
   replyCount: number;
+  /** Every like on the comment. */
+  likeCount: number;
+  /** Whether the viewing identity liked it. */
+  likedByMe: boolean;
   canDelete: boolean;
 }
 
@@ -224,6 +235,8 @@ export interface CommunityClient {
   follow(viewer: ActorContext, actorId: string, following: boolean, key: string): Promise<{ following: boolean }>;
   /** PUT (liked true) or DELETE /v0/community/posts/{id}/like; no Idempotency-Key needed. */
   like?(viewer: ActorContext, postId: string, liked: boolean): Promise<CommunityLike>;
+  /** PUT (liked true) or DELETE /v0/community/comments/{id}/like (comments and replies); no Idempotency-Key needed. */
+  commentLike?(viewer: ActorContext, commentId: string, liked: boolean): Promise<CommunityLike>;
   /** GET /v0/community/posts/{id}/likes?cursor=: who likes it, newest like first. */
   likers?(viewer: ActorContext, postId: string, cursor?: string): Promise<CommunityPage<CommunityLiker>>;
   /** PUT (true) or DELETE /v0/community/posts/{id}/bookmark; no Idempotency-Key needed. */

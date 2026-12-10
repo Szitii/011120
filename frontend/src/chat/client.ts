@@ -115,6 +115,7 @@ export interface ChatClient {
   deleteOwnSkill?(id: string, skillId: string): Promise<{ deleted: true }>;
   listChats(): Promise<{ items: Chat[] }>;
   openChat(companionIds: string[], title?: string, key?: string): Promise<Chat>;
+  localHistory?(): ReadonlyMap<string, readonly ChatMessage[]>;
   getChat(chatId: string, cursor?: string): Promise<ChatPage>;
   deleteChat(chatId: string): Promise<{ deleted: true }>;
   imageStorage?: ChatImageStorage;
@@ -152,6 +153,10 @@ export function makeIdempotencyKey(prefix: string): string {
 }
 
 export function createChatClient(send: SendFn, getAudio?: (path: string) => Promise<AudioClip>, imageStorage?: ChatImageStorage): ChatClient {
+  // This cache belongs to the authenticated client instance and never touches disk.
+  const history = new Map<string, ChatMessage[]>();
+  const cachedConversations = 32;
+  const cachedMessages = 500;
   const companion = (id: string) => `/v0/companions/${encodeURIComponent(id)}`;
   return {
     deleteCompanion: id => send("DELETE", companion(id)),
@@ -247,12 +252,27 @@ export function createChatClient(send: SendFn, getAudio?: (path: string) => Prom
         key ?? makeIdempotencyKey("chat-open"),
       );
     },
-    getChat(chatId: string, cursor?: string) {
+    localHistory: () => history,
+    async getChat(chatId: string, cursor?: string) {
       const q = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
-      return send("GET", `/v0/chats/${encodeURIComponent(chatId)}${q}`);
+      const page = await send<ChatPage>("GET", `/v0/chats/${encodeURIComponent(chatId)}${q}`);
+      const previous = history.get(chatId) ?? [];
+      const merged = new Map(page.items.map(message => [message.id, message]));
+      for (const message of previous) {
+        if (!merged.has(message.id)) merged.set(message.id, message);
+      }
+      history.delete(chatId);
+      history.set(chatId, [...merged.values()].slice(0, cachedMessages));
+      if (history.size > cachedConversations) {
+        const oldest = history.keys().next().value;
+        if (oldest !== undefined) history.delete(oldest);
+      }
+      return page;
     },
-    deleteChat(chatId: string) {
-      return send("DELETE", `/v0/chats/${encodeURIComponent(chatId)}`);
+    async deleteChat(chatId: string) {
+      const result = await send<Awaited<ReturnType<ChatClient["deleteChat"]>>>("DELETE", `/v0/chats/${encodeURIComponent(chatId)}`);
+      history.delete(chatId);
+      return result;
     },
     imageStorage,
     reportChat: (chatId, { messageIds, reason, details }, key) => send("POST",

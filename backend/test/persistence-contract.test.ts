@@ -199,6 +199,22 @@ describe("Foundation persistence and API contracts", () => {
     assert.match(openapi, /required: \[kind, id, presentation\]/);
   });
 
+  it("marks what the AI writes AI_AUTONOMOUS and only that", () => {
+    const ai = readFileSync(new URL("../supabase/migrations/202612100114_ai_source.sql", import.meta.url), "utf8");
+    for (const table of ["community_posts", "community_comments"]) {
+      assert.match(ai, new RegExp(`add constraint ${table}_source_check\\s+check \\(source in \\('HUMAN_MANUAL', 'OWNER_PROXY', 'AI_AUTONOMOUS'\\)\\)`));
+    }
+    // Both ways the AI reaches the writer mark the row; the Owner's own routes are not touched.
+    assert.match(ai, /function companion_private\.agent_command_mode[\s\S]*community_mark_ai\(s\.actor_id, p_action,\s+companion_private\.community_write/);
+    assert.match(ai, /function public\.agent_decide_draft[\s\S]*community_mark_ai\(s\.actor_id,[\s\S]*companion_private\.community_write/);
+    assert.doesNotMatch(ai, /function (public\.community_command|companion_private\.community_write|public\.community_publish)\(/);
+    assert.match(ai, /revoke all on function companion_private\.community_mark_ai\(uuid, text, jsonb\) from public, anon, authenticated/);
+    assert.match(ai, /insert into companion_private\.schema_migrations\(name\) values \('202612100114_ai_source'\);\s+commit;\s*$/);
+    const contract = readFileSync(new URL("../../contracts/community.ts", import.meta.url), "utf8");
+    assert.match(contract, /export type CommunitySource = "HUMAN_MANUAL" \| "OWNER_PROXY" \| "AI_AUTONOMOUS";/);
+    assert.match(readFileSync(new URL("../../contracts/openapi/community.yaml", import.meta.url), "utf8"), /- OWNER_PROXY\n\s+- AI_AUTONOMOUS/);
+  });
+
   it("versions the six-surface MVP API and declares capability and error shapes", () => {
     assert.match(openapi, /version: 0\.7\.1/);
     assert.match(openapi, /operationId: listWorldItems/);

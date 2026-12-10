@@ -112,7 +112,7 @@ try {
   assert.equal((await call(1, aiB, `agent/drafts/${draftId}/publish`, "POST")).status, 404);
   const published = await call<{ published: { id: string; source: string } }>(0, aiA, `agent/drafts/${draftId}/publish`, "POST");
   assert.equal(published.status, 200, JSON.stringify(published.data));
-  assert.equal(published.data.published.source, "OWNER_PROXY");
+  assert.equal(published.data.published.source, "AI_AUTONOMOUS", "the AI wrote it; the Owner only approved it");
   const detail = (await call<CommunityDetail>(1, humanB, `posts/${target}`)).data;
   assert.deepEqual(detail.comments.items.map(c => c.body), ["A drafted comment"]);
   assert.equal((await call(0, aiA, `agent/drafts/${draftId}/publish`, "POST")).status, 404);

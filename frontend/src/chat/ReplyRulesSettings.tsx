@@ -44,7 +44,10 @@ export function ReplyRulesSettings({ rules, disabled, onChange }: {
     <View style={styles.card}>
       <Pressable accessibilityRole="button" accessibilityState={{ expanded }} style={styles.heading}
         onPress={() => setExpanded(!expanded)}>
-        <Text style={styles.label}>正则替换</Text>
+        <View style={{ flex: 1, gap: 3 }}>
+          <Text style={styles.label}>正则替换</Text>
+          <Text numberOfLines={1} style={styles.subtitle}>按规则替换或删掉回复里的文字</Text>
+        </View>
         <Text style={styles.meta}>{expanded ? "收起" : "高级设置"}</Text>
       </Pressable>
       {expanded && <>
@@ -94,6 +97,7 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   heading: { minHeight: 44, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   rule: { gap: 8, borderTopWidth: StyleSheet.hairlineWidth, borderColor: ui.line, paddingTop: 6 },
   label: { fontSize: 15, color: ui.ink, fontWeight: "600" },
+  subtitle: { fontSize: 12, color: ui.muted },
   meta: { fontSize: 13, color: ui.muted },
   input: { color: ui.ink, borderRadius: RADIUS.cardInner, backgroundColor: "transparent", minHeight: 44, padding: 10 },
   error: { color: ui.danger, fontSize: 13 },

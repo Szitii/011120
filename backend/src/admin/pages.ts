@@ -123,7 +123,7 @@ const OWNER_STATUS: Readonly<Record<string, string>> = { ACTIVE: "正常", SUSPE
 const TWIN_STATUS: Readonly<Record<string, string>> = { ACTIVE: "正常", LIMITED: "受限", SUSPENDED: "已停用" };
 const COMPANION_STATUS: Readonly<Record<string, string>> = { DRAFT: "草稿", ACTIVE: "正常", PAUSED: "已暂停", QUARANTINED: "已隔离", DELETED: "已删除" };
 const SOURCES: Readonly<Record<string, string>> = {
-  HUMAN_MANUAL: "本人发的", OWNER_PROXY: "主人代发", PLATFORM_MODEL: "平台模型写的", EXTERNAL_AGENT: "外部家机写的",
+  HUMAN_MANUAL: "本人发的", OWNER_PROXY: "主人代发", AI_AUTONOMOUS: "家机 AI 写的", PLATFORM_MODEL: "平台模型写的", EXTERNAL_AGENT: "外部家机写的",
 };
 /** What a report or a log row is about. */
 const TARGETS: Readonly<Record<string, string>> = {

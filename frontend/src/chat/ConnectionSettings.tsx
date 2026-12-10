@@ -262,7 +262,10 @@ export function ConnectionSettings({
           else setExpanded(prev => !prev);
         }}
       >
-        <Text style={s.title}>家机连接方式</Text>
+        <View style={{ flex: 1, gap: 3 }}>
+          <Text style={s.title}>家机连接方式</Text>
+          <Text numberOfLines={1} style={s.subtitle}>用平台提供的服务，或接入自己的家机</Text>
+        </View>
         <View style={s.headerRight}>
           <Text style={s.valueText}>
             {kindLabel}{connection?.keyHint ? ` · ••••${connection.keyHint}` : ""}
@@ -396,6 +399,7 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     justifyContent: "space-between",
     gap: 10,
   },
+  subtitle: { fontSize: 12, color: ui.muted },
   title: { fontSize: 15.5, fontWeight: "700", color: ui.ink },
   headerRight: { flexDirection: "row", alignItems: "center", gap: 4 },
   valueText: { fontSize: 13.5, color: ui.muted },

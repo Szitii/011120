@@ -573,7 +573,7 @@ export function SkillHallScreen({
             })}
             {!companions.length && (
               <GlassEmptyState
-                icon="sparkles-outline"
+                icon="person-add-outline"
                 title="还没有家机"
                 subtitle="创建家机后即可为 TA 启用技能"
               />

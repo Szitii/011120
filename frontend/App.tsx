@@ -1,3 +1,4 @@
+import type { BeginNoticeRead, NoticeReadSource } from "./src/messages/notice-read";
 import { AgentKeySettings } from "./src/chat/AgentKeySettings";
 import type { HomeChange } from "../contracts/chat";
 import { HomeWeekDetail } from "./src/home/HomeRecap";
@@ -506,10 +507,36 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
     refreshBadges();
     void inbox.refresh();
   }, [inbox.refresh, refreshBadges]);
+  const [pendingNoticeReads, setPendingNoticeReads] = useState<{
+    scope: object; counts: Record<NoticeReadSource, number>;
+  }>();
   const refreshNoticeBadges = useMemo(() => {
-    const scope = { active: false };
-    return { scope, refresh: () => { if (scope.active) refreshBadges(); } };
-  }, [authenticatedOwner, viewerKey, client.api, refreshBadges]);
+    const scope = { active: false, counts: { community: 0, ownerInbox: 0 } };
+    const refresh = () => { if (scope.active) refreshBadges(); };
+    const begin: BeginNoticeRead = source => {
+      if (!scope.active) return () => {};
+      badgeRequests.invalidate();
+      scope.counts[source]++;
+      setPendingNoticeReads({ scope, counts: { ...scope.counts } });
+      return success => {
+        if (!scope.active) return;
+        scope.counts[source]--;
+        if (success) {
+          setBadgeState(previous => {
+            if (previous?.key !== viewerKey) return previous;
+            const data = previous.data;
+            return { key: viewerKey, data: source === "ownerInbox"
+              ? { ...data, ownerInbox: Math.max(0, (data.ownerInbox ?? 0) - 1) }
+              : { ...data, community: (data.community ?? []).map(row => row?.actorId === identityId
+                ? { ...row, unread: Math.max(0, row.unread - 1) } : row) } };
+          });
+        }
+        setPendingNoticeReads({ scope, counts: { ...scope.counts } });
+        if (!scope.counts.community && !scope.counts.ownerInbox) refresh();
+      };
+    };
+    return { scope, refresh, begin };
+  }, [authenticatedOwner, viewerKey, identityId, client.api, refreshBadges, badgeRequests]);
   useLayoutEffect(() => {
     refreshNoticeBadges.scope.active = true;
     return () => { refreshNoticeBadges.scope.active = false; };
@@ -519,7 +546,8 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
     if (!appActive || !subject || !badges) return;
     let polling = false;
     async function loadBadges() {
-      if (!badges || polling) return;
+      if (!badges || polling || refreshNoticeBadges.scope.counts.community
+        || refreshNoticeBadges.scope.counts.ownerInbox) return;
       polling = true;
       const isCurrent = badgeRequests.begin();
       try {
@@ -534,13 +562,15 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
       clearInterval(timer);
       badgeRequests.invalidate();
     };
-  }, [appActive, viewerKey, nav.rootTab, badgeRevision, client.api, badgeRequests]);
+  }, [appActive, viewerKey, nav.rootTab, badgeRevision, client.api, badgeRequests, refreshNoticeBadges]);
   const badgeData = badgeState?.key === viewerKey ? badgeState.data : undefined;
-  const communityUnread = Array.isArray(badgeData?.community)
+  const pendingNotices = pendingNoticeReads?.scope === refreshNoticeBadges.scope ? pendingNoticeReads.counts : undefined;
+  const communityTotal = Array.isArray(badgeData?.community)
     ? badgeData.community.find(row => row?.actorId === identityId)?.unread ?? 0
     : 0;
+  const communityUnread = Math.max(0, communityTotal - (pendingNotices?.community ?? 0));
   const chatsUnread = ownerId ? (chatCount ?? badgeData?.chats ?? 0) : 0;
-  const ownerInboxUnread = ownerId ? (badgeData?.ownerInbox ?? 0) : 0;
+  const ownerInboxUnread = ownerId ? Math.max(0, (badgeData?.ownerInbox ?? 0) - (pendingNotices?.ownerInbox ?? 0)) : 0;
   const supportClient = supportsSupport(client.api.chat) ? client.api.chat : undefined;
   const feedbackUnread = ownerId ? (badgeData?.support ?? 0) : 0;
   const unread = communityUnread + chatsUnread + ownerInboxUnread + feedbackUnread;
@@ -1301,10 +1331,10 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
             onOpenSupport={ownerId && supportClient ? () => openFromTab("messages", { type: "feedback" }) : undefined}
             companions={ownerCompanions.kind === "success" ? ownerCompanions.value.items : []}
             visible={messagesVisible}
-            onChat={chat => openFromTab("messages", {
+            onChat={(chat, historySelection) => openFromTab("messages", {
               type: "chat", chatId: chat.id, companionId: chat.direct ? chat.members[0]?.companionId : undefined,
               companionName: chat.title ?? chat.members.map(member => member.displayName).join("、"),
-              fromTab: "messages",
+              fromTab: "messages", historySelection,
             })}
             onStartChat={companion => openFromTab("messages", {
               type: "chat", companionId: companion.companionId, companionName: companion.displayName, fromTab: "messages",
@@ -1317,8 +1347,9 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
             onCloseHeaderMode={closeMessagesHeader}
             onPreferences={receiveChatPreferences}
             onRead={refreshNoticeBadges.refresh}
-            onLife={item => item.kind === "AGENT_DRAFT" || item.linkedObject?.type === "AGENT_DRAFT"
-              ? openFromTab("messages", { type: "agent-drafts", companionId: item.companionId, draftId: item.linkedObject?.id })
+            onOptimisticRead={refreshNoticeBadges.begin}
+            onLife={(item, grouped) => item.kind === "AGENT_DRAFT" || item.linkedObject?.type === "AGENT_DRAFT"
+              ? openFromTab("messages", { type: "agent-drafts", companionId: item.companionId, draftId: grouped ? undefined : item.linkedObject?.id })
               : openFromTab("messages", { type: "life-archive" })}
           />
           </TabDepthTransition>
@@ -1586,7 +1617,8 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
       {route.type === "agent-drafts" && (agentViewer || (ownerId && route.companionId)) && client.api.community && (
         <AgentDraftsScreen key={route.companionId ?? agentViewer?.id} client={client.api.community}
           viewer={route.companionId ? { kind: "COMPANION", id: route.companionId } : agentViewer!}
-          draftId={route.draftId} onChanged={refreshBadges} />
+          draftId={route.draftId} publisherId={authenticatedOwner} companions={availableCompanions}
+          chats={inbox.items} subject={subject} onChanged={() => { refreshBadges(); invalidateCommunity(); }} />
       )}
 
       {editingOwnerProfile && identityValue?.activeSubject.kind === "OWNER" && client.api.community && (

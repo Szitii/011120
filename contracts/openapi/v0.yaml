@@ -32,6 +32,8 @@ paths:
     $ref: ./community.yaml#/paths/~1community~1posts~1{postId}~1likes
   /community/comments/{commentId}/replies:
     $ref: ./community.yaml#/paths/~1community~1comments~1{commentId}~1replies
+  /community/comments/{commentId}/like:
+    $ref: ./community.yaml#/paths/~1community~1comments~1{commentId}~1like
   /community/comments/{commentId}:
     $ref: ./community.yaml#/paths/~1community~1comments~1{commentId}
   /community/posts/{postId}/comments:

@@ -939,6 +939,18 @@ select public.test_assert(
 );
 select public.test_assert(
   not exists(select 1 from (values ('anon'), ('authenticated'), ('companion_api'), ('companion_admin')) r(role)
+    where has_table_privilege(r.role, 'public.community_comment_likes', 'SELECT') or has_table_privilege(r.role, 'public.community_comment_likes', 'INSERT')
+      or has_table_privilege(r.role, 'public.community_comment_likes', 'UPDATE') or has_table_privilege(r.role, 'public.community_comment_likes', 'DELETE'))
+  and (select relrowsecurity and relforcerowsecurity from pg_class where oid = 'public.community_comment_likes'::regclass)
+  and has_function_privilege('companion_api', 'public.community_comment_like(text,uuid,uuid,boolean)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('authenticated', 'public.community_comment_like(text,uuid,uuid,boolean)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('anon', 'public.community_comment_like(text,uuid,uuid,boolean)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('authenticated', 'companion_private.companion_comment_likes_forget()'::regprocedure, 'EXECUTE')
+  and exists(select 1 from pg_trigger where tgrelid = 'public.companions'::regclass and tgname = 'companions_comment_likes_forget'),
+  'comment likes are reachable only through community_comment_like, called by the API server'
+);
+select public.test_assert(
+  not exists(select 1 from (values ('anon'), ('authenticated'), ('companion_api'), ('companion_admin')) r(role)
     where has_table_privilege(r.role, 'public.community_bookmarks', 'SELECT') or has_table_privilege(r.role, 'public.community_bookmarks', 'INSERT')
       or has_table_privilege(r.role, 'public.community_bookmarks', 'UPDATE') or has_table_privilege(r.role, 'public.community_bookmarks', 'DELETE'))
   and (select relrowsecurity and relforcerowsecurity from pg_class where oid = 'public.community_bookmarks'::regclass)

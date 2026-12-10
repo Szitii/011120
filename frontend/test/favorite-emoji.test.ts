@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  decodeFavoriteEmoji, encodeFavoriteEmoji, favoriteEmojiPath, favoriteEmojiStorageKey, removeFavoriteEmojiFromIndex,
+  decodeFavoriteEmoji, encodeFavoriteEmoji, favoriteEmojiFingerprint, favoriteEmojiPath, favoriteEmojiStorageKey,
+  hasFavoriteFingerprint, moveFavoritesToFront, removeFavoriteEmojiFromIndex,
   upsertFavoriteEmoji, type FavoriteEmoji,
 } from "../src/chat/favorite-emoji-index.ts";
 
@@ -37,7 +38,30 @@ test("adding a favorite keeps newest order and deletion leaves the other entries
   const updated = { ...second, width: 400 };
   const next = upsertFavoriteEmoji(existing, updated);
   assert.deepEqual(next, [updated, first]);
-  assert.deepEqual(removeFavoriteEmojiFromIndex(next, second.id), [first]);
-  assert.deepEqual(removeFavoriteEmojiFromIndex(next, "unknown"), next);
+  assert.deepEqual(removeFavoriteEmojiFromIndex(next, new Set([second.id])), [first]);
+  assert.deepEqual(removeFavoriteEmojiFromIndex(next, new Set(["unknown"])), next);
   assert.deepEqual(existing, [first, second]);
+});
+
+test("content fingerprints ignore file metadata and distinguish equal-length byte changes", () => {
+  const bytes = Uint8Array.of(0xff, 0xd8, 0x12, 0x34, 0xff, 0xd9);
+  const fingerprint = favoriteEmojiFingerprint(bytes);
+  assert.equal(favoriteEmojiFingerprint(bytes.slice()), fingerprint);
+  assert.notEqual(favoriteEmojiFingerprint(Uint8Array.of(0xff, 0xd8, 0x12, 0x35, 0xff, 0xd9)), fingerprint);
+  assert.notEqual(favoriteEmojiFingerprint(bytes.slice(0, -1)), fingerprint);
+  assert.equal(hasFavoriteFingerprint([first, second], fingerprint), false);
+  const indexed = decodeFavoriteEmoji(encodeFavoriteEmoji([{ ...first, fingerprint }, second]));
+  assert.equal(hasFavoriteFingerprint(indexed, fingerprint), true);
+  assert.deepEqual(decodeFavoriteEmoji(encodeFavoriteEmoji([{ ...first, fingerprint: "invalid" }])), [first]);
+});
+
+test("batch delete and move-to-front preserve relative order and ignore unknown IDs", () => {
+  const third: FavoriteEmoji = { id: "275d3670-5d08-4cc1-b703-70e7f410aa03", ext: "webp" };
+  const fourth: FavoriteEmoji = { id: "275d3670-5d08-4cc1-b703-70e7f410aa04", ext: "png" };
+  const original = Object.freeze([first, second, third, fourth]);
+  const selected = new Set([fourth.id, second.id, "unknown"]);
+  assert.deepEqual(moveFavoritesToFront(original, selected), [second, fourth, first, third]);
+  assert.deepEqual(removeFavoriteEmojiFromIndex(original, selected), [first, third]);
+  assert.deepEqual(moveFavoritesToFront(original, new Set()), original);
+  assert.deepEqual(removeFavoriteEmojiFromIndex(original, new Set(original.map(item => item.id))), []);
 });

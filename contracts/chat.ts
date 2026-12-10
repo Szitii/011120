@@ -1177,6 +1177,7 @@ export interface ExportedCommunity {
   comments: Pick<CommunityComment, "id" | "postId" | "body" | "createdAt" | "source">[];
   following: (CommunityActor & { since: string })[];
   likedPostIds: string[];
+  likedCommentIds: string[];
 }
 
 export interface ExportedWalletEntry {

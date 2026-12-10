@@ -114,12 +114,18 @@ returns jsonb language sql stable security definer set search_path='' as $$
     'city', case when companion_private.feature_on('COMPANION_WEATHER') then companion_private.owner_city_json(p_owner) end)
 $$;
 
--- As in 0103, plus the Owner's city.
+-- As in 0113 (0103 plus comment likes in the community part), plus the Owner's city.
 create or replace function public.account_export()
 returns jsonb language plpgsql security definer set search_path='' as $$
 declare e jsonb := public.account_export_base(); o uuid := companion_private.chat_owner();
 begin
   if e is null then return null; end if; -- too many exports this hour
+  e := jsonb_set(e, '{community}', coalesce((select jsonb_agg(x || jsonb_build_object(
+      'comments', coalesce((select jsonb_agg(m - '{likeCount,likedByMe}'::text[] order by j)
+        from jsonb_array_elements(x->'comments') with ordinality b(m, j)), '[]'),
+      'likedCommentIds', coalesce((select jsonb_agg(l.comment_id order by l.created_at, l.comment_id)
+        from public.community_comment_likes l where l.actor_id = (x->'profile'->>'id')::uuid), '[]')) order by i)
+    from jsonb_array_elements(e->'community') with ordinality a(x, i)), '[]'));
   return jsonb_set(e, '{companions}', coalesce((select jsonb_agg(x || jsonb_build_object(
       'days', coalesce((select jsonb_agg(companion_private.day_json(d) order by d.day, d.created_at)
         from companion_private.companion_days d where d.companion_id = (x->>'id')::uuid), '[]'),

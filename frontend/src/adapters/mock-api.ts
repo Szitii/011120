@@ -67,6 +67,7 @@ export class MockApiAdapter implements ClientApi {
       replying: false,
       activeAt: new Date().toISOString(),
     }),
+    localHistory: () => new Map([["chat-preview-1", this.mockChatMessages]]),
     getChat: async () => ({
       chat: {
         id: "chat-preview-1",

@@ -56,6 +56,8 @@ export interface CommunityPort {
   command(input: CommunityCommand): Promise<unknown>;
   /** Like a post or take the like back; { liked, likeCount }. */
   like(actor: ActorContext, postId: string, liked: boolean): Promise<unknown>;
+  /** Like a comment or a reply, or take the like back; { liked, likeCount }. */
+  commentLike(actor: ActorContext, commentId: string, liked: boolean): Promise<unknown>;
   /** Who likes a post, newest like first; a page of identities with likedAt. */
   likers(actor: ActorContext, postId: string, beforeAt: string | null, beforeId: string | null): Promise<unknown>;
   /** The signed-in Owner may write: the covenant switch is off, or they agreed to the version in force. */

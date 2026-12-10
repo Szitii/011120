@@ -389,7 +389,7 @@ export function ChatSettingsScreen({
               {companionReachEnabled && <SettingsRow label={PAGES.proactive} icon="notifications-outline"
                 detail={FREQUENCY.find(([value]) => value === (form?.proactive ?? "OFF"))?.[1]} onPress={open("proactive")} />}
               <SettingsRow label={PAGES.memory} icon="albums-outline" onPress={open("memory")} />
-              {worldSupported && <SettingsRow label={PAGES.world} icon="book-outline" onPress={open("world")} />}
+              {worldSupported && <SettingsRow label={PAGES.world} subtitle="为家机留一份随时可查的背景资料" icon="book-outline" onPress={open("world")} />}
               {skillsSupported && <SettingsRow label={PAGES.skills} icon="grid-outline" onPress={open("skills")} />}
               {client.listReminders && client.cancelReminder && <SettingsRow label={PAGES.reminders} icon="time-outline" onPress={open("reminders")} />}
             </Group>
@@ -397,7 +397,7 @@ export function ChatSettingsScreen({
               <SettingsRow label={PAGES.voice} detail={form ? voiceName : undefined} icon="volume-medium-outline" onPress={open("voice")} />
             </Group>}
             <Group title="高级与开发者选项">
-              <SettingsRow label="高级设置" icon="options-outline" onPress={open("advanced")} />
+              <SettingsRow label="高级与开发者选项" icon="options-outline" onPress={open("advanced")} />
             </Group>
           </>}
           {(onConversationDeleted || onDeleteCompanion) && <Group title="危险区">
@@ -434,10 +434,11 @@ function Group({ title, children }: PropsWithChildren<{ title?: string }>) {
   </View>;
 }
 
-function SettingsRow({ label, icon, detail, onPress, danger, children }: {
+function SettingsRow({ label, icon, detail, subtitle, onPress, danger, children }: {
   label: string;
   icon: React.ComponentProps<typeof Ionicons>["name"];
   detail?: string;
+  subtitle?: string;
   onPress?: () => void;
   danger?: boolean;
   children?: ReactNode;
@@ -446,7 +447,10 @@ function SettingsRow({ label, icon, detail, onPress, danger, children }: {
   const { ui } = useSkin();
   const copy = <>
     <Ionicons size={18} name={icon} color={danger ? ui.danger : ui.secondaryIcon} />
-    <Text style={[s.rowLabel, danger && s.danger]}>{label}</Text>
+    <View style={s.rowCopy}>
+      <Text style={[s.rowLabel, danger && s.danger]}>{label}</Text>
+      {!!subtitle && <Text numberOfLines={1} style={s.rowSubtitle}>{subtitle}</Text>}
+    </View>
     {!!detail && <Text numberOfLines={1} style={s.detail}>{detail}</Text>}
     {onPress && <Ionicons size={15} name="chevron-forward" color={ui.secondaryIcon} />}
     {children}
@@ -478,7 +482,9 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   groupContents: { paddingHorizontal: 10, paddingVertical: 3 },
   row: { flexDirection: "row", alignItems: "center", minHeight: 44, gap: 8,
     borderBottomWidth: StyleSheet.hairlineWidth, borderColor: ui.line },
-  rowLabel: { flex: 1, fontSize: 14, fontWeight: "600", color: ui.ink },
+  rowCopy: { flex: 1, gap: 3 },
+  rowSubtitle: { fontSize: 12, color: ui.muted },
+  rowLabel: { fontSize: 14, fontWeight: "600", color: ui.ink },
   detail: { maxWidth: "40%", color: ui.muted, fontSize: 12 },
   danger: { color: ui.danger },
   meta: { color: ui.muted, fontSize: 13, lineHeight: 18, paddingVertical: 8 },

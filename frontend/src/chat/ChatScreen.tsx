@@ -1,3 +1,4 @@
+import type { FavoriteDeliveryStatus } from "./favorite-delivery";
 import { CommunityShareCard, type ResolveSharedImage } from "./CommunityShareCard";
 import { formatCommunityShare, parseCommunityShare, type CommunityShare } from "../community/share-message";
 import * as ImagePicker from "expo-image-picker";
@@ -17,7 +18,6 @@ import {
   Easing,
   FlatList,
   Keyboard,
-  KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
@@ -37,7 +37,8 @@ import { MOTION_SPRING, motionTokens, REDUCED_MOTION_FADE_MS, useReducedMotion }
 import { hapticImpactLight, hapticImpactMedium } from "../utils/haptics";
 import { opticalCapsulePadding } from "../components/OpticalCapsule";
 import Ionicons from "@expo/vector-icons/Ionicons";
-import type { Chat, ChatActivity, ChatMessage, ChatSendResult, ChatVoiceInput, Wallet } from "../../../contracts/chat";
+import type { Chat, ChatImage, ChatMessage, ChatSendResult, ChatVoiceInput, Wallet } from "../../../contracts/chat";
+import { chatActivityFeedback } from "./chat-activity";
 import { chatReminderLabel } from "./reminders";
 import { connectionFailureMessage } from "./connection-failure";
 import { formatChatAction } from "./actions";
@@ -50,7 +51,7 @@ import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { MediaLightbox } from "../components/MediaLightbox";
 import { StableAvatar } from "../components/StableAvatar";
 import { PressableScale } from "../components/PressableScale";
-import { ProgressiveBlurEdge } from "../components/ProgressiveBlurEdge";
+import { TopGlassToast } from "../components/TopGlassToast";
 import { CHROME, RADIUS, SOFT_SURFACE_SHADOW } from "../theme/layoutTokens";
 import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
 import type { QuoteInput } from "../album/store";
@@ -60,6 +61,10 @@ import { VoiceWaveLine } from "./VoiceWaveLine";
 import { ChatBubbleMotionRow } from "./ChatBubbleMotionRow";
 import { AttachmentBloomMenu } from "./AttachmentBloomMenu";
 import type { FavoriteEmoji } from "./favorite-emoji-index";
+import { saveChatImageFavorite } from "./favorite-emoji-store";
+import { decodeChatContent, encodeChatReply, FAVORITE_STICKER_BODY, isFavoriteSticker, MAX_CHAT_BODY, type ChatReply } from "./chat-content";
+import { floatingDateDuringScroll } from "./chat-viewport";
+import { useChatKeyboard } from "./useChatKeyboard";
 import { ChatEmojiPanel } from "./ChatEmojiPanel";
 import { insertChatEmoji, type ComposerSelection } from "./emoji";
 import { quotaMessage } from "../wallet/wallet";
@@ -78,9 +83,8 @@ const replyFailureMessages = {
   ERROR: "这条回复没发出来，可以重试",
 };
 
-const MAX_MESSAGE_LENGTH = 2000;
+const MAX_MESSAGE_LENGTH = MAX_CHAT_BODY;
 const RETURN_TO_LATEST_SCROLL_DISTANCE = 360;
-const KEYBOARD_ANCHOR_THRESHOLD = 120;
 const LATEST_SCROLL_DISTANCE = 24;
 const REPLY_POLL_MS = 1_500;
 const IDLE_CHAT_POLL_MS = 10_000;
@@ -89,39 +93,18 @@ const KEEP_VISIBLE_MESSAGE = { minIndexForVisible: 0, autoscrollToTopThreshold: 
 const messageAnchorId = (id: string) => `chat-message-anchor-${id}`;
 type ViewableMessages = NonNullable<React.ComponentProps<typeof FlatList<ChatMessage>>["onViewableItemsChanged"]>;
 
-export function formatQuotedReplyPrefix(sourceText: string): string {
-  const normalized = sourceText.replace(/\r\n?/g, "\n").trim();
-  if (!normalized) return "";
-  const quotedLines = normalized.split("\n").map(line => `> ${line}`).join("\n");
-  return `${quotedLines}\n`;
-}
-
-export function insertQuotedTextIntoDraft(
-  currentDraft: string,
-  sourceText: string,
-  maxLength = MAX_MESSAGE_LENGTH,
-): { nextDraft: string; truncated: boolean } {
-  const prefix = formatQuotedReplyPrefix(sourceText);
-  if (!prefix) return { nextDraft: currentDraft, truncated: false };
-  const suffix = currentDraft.replace(/^\n+/, "");
-  const availableForPrefix = maxLength - suffix.length;
-  if (availableForPrefix <= 4) {
-    return { nextDraft: currentDraft, truncated: true };
-  }
-  if (prefix.length <= availableForPrefix) {
-    return { nextDraft: `${prefix}${suffix}`, truncated: false };
-  }
-  const clippedBody = prefix.slice(0, availableForPrefix - 2).replace(/[\uD800-\uDBFF]$/, "").replace(/\n$/, "");
-  return { nextDraft: `${clippedBody}…\n${suffix}`, truncated: true };
-}
-
 function mergeLatestMessages(existing: ChatMessage[], incoming: ChatMessage[]): ChatMessage[] {
   const byId = new Map(existing.map(message => [message.id, message]));
   for (const message of incoming) byId.set(message.id, message);
   return [...byId.values()].sort(compareChatMessages);
 }
 
-type FavoriteSend = { image: ChatImageDraft; key: string };
+type FavoriteSend = { image: ChatImageDraft; key: string; sentAt: string };
+type FavoriteDelivery = { send: FavoriteSend; status: FavoriteDeliveryStatus };
+const favoritePath = (message: ChatMessage) => isFavoriteSticker(message) ? message.images?.[0]?.path : undefined;
+const timelineKey = (message: ChatMessage) => favoritePath(message) ?? message.id;
+const INPUT_RADIUS = 21;
+const INPUT_MAX_HEIGHT = 112;
 const CHAT_HEADER_HEIGHT = 54;
 const CHAT_HEADER_BUTTON = 38;
 const CHAT_HEADER_FADE = 32;
@@ -189,19 +172,23 @@ export function ChatScreen({
   const sendBtnScale = useRef(new Animated.Value(0)).current;
   const plusRotateAnim = useRef(new Animated.Value(0)).current;
   const { playback, toggle, stop: stopPlayback } = useVoicePlayback();
-  const [floatingDate, setFloatingDate] = useState("");
+  const [floatingDate, setFloatingDate] = useState<string>();
+  const dateUntil = useRef(0);
+  const scrollMotion = useRef<"idle" | "drag" | "momentum">("idle");
   const floatingDateOpacity = useRef(new Animated.Value(0)).current;
   const floatingDateTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const topVisibleSentAtRef = useRef<string | undefined>(undefined);
   const avatarTilt = useRef(new Animated.Value(0)).current;
   const avatarRipple = useRef(new Animated.Value(0)).current;
-  const dotAnim = useRef(new Animated.Value(0)).current;
   const appActive = useAppIsActive();
   const wasActive = useRef(appActive);
   const [chat, setChat] = useState<Chat | null>(null);
   const isGroup = chat?.direct === false;
   const groupReadOnly = isGroup && !groupSendEnabled;
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [favoriteDelivery, setFavoriteDelivery] = useState<FavoriteDelivery>();
+  const favoriteRetryRef = useRef<FavoriteSend | undefined>(undefined);
+  const confirmedStickerPreviews = useRef(new Map<string, ChatImageDraft>());
   const latestFetched = useRef<ChatMessage | undefined>(undefined);
   const [unreadDivider, setUnreadDivider] = useState<string>();
   const [newMessageCount, setNewMessageCount] = useState(0);
@@ -223,11 +210,31 @@ export function ChatScreen({
   const [highlightedMessage, setHighlightedMessage] = useState<string>();
   const jump = useRef<{ id: string; attempts: number; kind: "search" | "unread" } | undefined>(undefined);
   const jumpTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const visibleMessages = useMemo(() => messages.filter((item, index) => {
-    if (!item.action || item.companionId !== null) return true;
-    const newer = messages[index - 1];
-    return !(newer?.action && newer.companionId === null);
-  }), [messages]);
+  const visibleMessages = useMemo(() => {
+    const visible = messages.filter((item, index) => {
+      if (!item.action || item.companionId !== null) return true;
+      const newer = messages[index - 1];
+      return !(newer?.action && newer.companionId === null);
+    });
+    const send = favoriteDelivery?.send;
+    if (!send || messages.some(message => favoritePath(message) === send.image.input.path)) return visible;
+    const { path, width, height } = send.image.input;
+    const pending: ChatMessage = {
+      id: send.key, companionId: null, sentAt: send.sentAt, body: FAVORITE_STICKER_BODY,
+      mentions: [], status: "SENT", failure: null, retryable: false,
+      images: [{ path, width: width ?? null, height: height ?? null, seen: null }],
+    };
+    return [pending, ...visible];
+  }, [favoriteDelivery, messages]);
+  useEffect(() => {
+    if (favoriteDelivery?.status !== "failed") return;
+    const retry = favoriteDelivery.send;
+    if (!messages.some(message => favoritePath(message) === retry.image.input.path)) return;
+    confirmedStickerPreviews.current.set(retry.image.input.path, retry.image);
+    favoriteRetryRef.current = undefined;
+    setFavoriteDelivery({ send: retry, status: "sent" });
+  }, [favoriteDelivery, messages]);
+
   const renderedMessages = useRef(visibleMessages);
   renderedMessages.current = visibleMessages;
   const scrollToMessage = useCallback(() => {
@@ -255,18 +262,6 @@ export function ChatScreen({
     clearTimeout(floatingDateTimer.current);
   }, []);
 
-  useEffect(() => {
-    const showEvent = Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
-    const sub = Keyboard.addListener(showEvent, () => {
-      if (latestOffset.current <= KEYBOARD_ANCHOR_THRESHOLD) {
-        requestAnimationFrame(() => {
-          messageList.current?.scrollToOffset({ offset: 0, animated: !reducedMotion });
-        });
-      }
-    });
-    return () => sub.remove();
-  }, [reducedMotion]);
-
   const triggerCompanionPresence = useCallback(() => {
     if (reducedMotion) return;
     const native = Platform.OS !== "web";
@@ -283,23 +278,6 @@ export function ChatScreen({
       Animated.timing(avatarRipple, { toValue: 1, duration: 460, useNativeDriver: native }),
     ]).start();
   }, [avatarRipple, avatarTilt, reducedMotion]);
-
-  const isReplying = Boolean(chat?.replying);
-  useEffect(() => {
-    if (!isReplying || reducedMotion) {
-      dotAnim.setValue(0);
-      return;
-    }
-    const native = Platform.OS !== "web";
-    const loop = Animated.loop(
-      Animated.timing(dotAnim, { toValue: 1, duration: 960, useNativeDriver: native }),
-    );
-    loop.start();
-    return () => {
-      loop.stop();
-      dotAnim.setValue(0);
-    };
-  }, [dotAnim, isReplying, reducedMotion]);
 
   const onViewableMessages = useCallback<ViewableMessages>(({ viewableItems }) => {
     const visible = viewableItems.filter(row => row.isViewable);
@@ -336,7 +314,6 @@ export function ChatScreen({
   const [voiceMode, setVoiceMode] = useState(false);
   const [voiceBusy, setVoiceBusy] = useState(false);
   const [tray, setTray] = useState<"none" | "emoji" | "attachments">("none");
-  const [keyboardVisible, setKeyboardVisible] = useState(false);
   const [themePref, setThemePref] = useState<ChatThemePreference>({ bubbleSkin: "auto", background: "auto" });
   const [attachNotice, setAttachNotice] = useState("");
 
@@ -380,7 +357,6 @@ export function ChatScreen({
   const [mentions, setMentions] = useState<string[]>(() => draftStore.read(initialDraftKey).mentions);
   const [mentionOpen, setMentionOpen] = useState(false);
   const [expandedVoiceIds, setExpandedVoiceIds] = useState<Record<string, boolean>>({});
-  const [expandedActivities, setExpandedActivities] = useState<Record<string, boolean>>({});
   const [voiceMenuMsg, setVoiceMenuMsg] = useState<ChatMessage>();
   const [reportMenuId, setReportMenuId] = useState<string>();
   const [reportSelection, setReportSelection] = useState<string[]>();
@@ -388,15 +364,37 @@ export function ChatScreen({
   const [reportNotice, setReportNotice] = useState("");
   const selectingReport = reportSelection !== undefined;
   const [quote, setQuote] = useState<QuoteInput>();
+  const [reply, setReply] = useState<ChatReply>();
+  const [menuImage, setMenuImage] = useState<ChatImage>();
+  const [toast, setToast] = useState("");
+  const clearToast = useCallback(() => setToast(""), []);
+  const savingImage = useRef<AbortController | undefined>(undefined);
   const [quoteSaving, setQuoteSaving] = useState(false);
   const [quoteResult, setQuoteResult] = useState("");
   const [inputFocusedState, setInputFocusedState] = useState(false);
+  const [inputHeight, setInputHeight] = useState(44);
   const quotePending = useRef(false);
   const quoteFocusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const quoteFocusOnDismiss = useRef<(() => void) | undefined>(undefined);
   const inputRef = useRef<React.ComponentRef<typeof TextInput> | null>(null);
+  const screenRef = useRef<React.ComponentRef<typeof View>>(null);
+  const anchorKeyboard = useCallback(() => messageList.current?.scrollToOffset({ offset: 0, animated: false }), []);
+  const keyboard = useChatKeyboard(screenRef, inputRef, latestOffset, jump, anchorKeyboard, reducedMotion);
   const inputFocused = useRef(false);
   const draftSelection = useRef<ComposerSelection | undefined>(undefined);
   const [emojiCaret, setEmojiCaret] = useState<ComposerSelection>();
+  useEffect(() => {
+    if (appActive) return;
+    clearTimeout(floatingDateTimer.current);
+    if (quoteFocusTimerRef.current) clearTimeout(quoteFocusTimerRef.current);
+    quoteFocusTimerRef.current = null;
+    quoteFocusOnDismiss.current = undefined;
+    dateUntil.current = 0;
+    scrollMotion.current = "idle";
+    floatingDateOpacity.setValue(0);
+    setFloatingDate(undefined);
+  }, [appActive, floatingDateOpacity]);
+
   const focusAfterPanel = useRef(false);
 
   useEffect(() => {
@@ -410,20 +408,6 @@ export function ChatScreen({
     const frame = requestAnimationFrame(() => setEmojiCaret(current => current === emojiCaret ? undefined : current));
     return () => cancelAnimationFrame(frame);
   }, [emojiCaret, tray, voiceMode]);
-
-  useEffect(() => {
-    if (Platform.OS === "web") return;
-    const shown = Keyboard.addListener("keyboardDidShow", () => setKeyboardVisible(true));
-    const hidden = Keyboard.addListener("keyboardDidHide", () => setKeyboardVisible(false));
-    return () => { shown.remove(); hidden.remove(); };
-  }, []);
-
-  useEffect(() => {
-    if (tray !== "attachments" || !keyboardVisible) return;
-    // Some Android window modes omit keyboardDidHide after the input has blurred.
-    const fallback = setTimeout(() => setKeyboardVisible(false), 450);
-    return () => clearTimeout(fallback);
-  }, [tray, keyboardVisible]);
 
   useEffect(() => {
     if (tray === "none") return;
@@ -456,8 +440,6 @@ export function ChatScreen({
   const [pickingPhotos, setPickingPhotos] = useState(false);
   const pickingPhotosRef = useRef(false);
   const [imageRetry, setImageRetry] = useState(false);
-  const [favoriteRetry, setFavoriteRetry] = useState<FavoriteSend>();
-  const favoriteRetryRef = useRef<FavoriteSend | undefined>(undefined);
   const pendingSendRef = useRef<{ text: string; key: string } | null>(null);
   const draftKeyRef = useRef<string | undefined>(initialDraftKey);
   const draftRef = useRef(draft);
@@ -557,10 +539,11 @@ export function ChatScreen({
       // Walk older pages on entry until the unread boundary is known. A poll after a
       // long pause can also span more than one page; bridge it to our newest cached row.
       const cursors = new Set<string>();
-      const bridgeHead = selection?.items[0];
+      const bridgeHead = selection?.target ?? selection?.items[0];
       while (cursor && !cursors.has(cursor) && (silent
         ? previousHead && items.length > 0 && compareChatMessages(items[items.length - 1], previousHead) < 0
         : bridgeHead ? items.length > 0 && compareChatMessages(items[items.length - 1], bridgeHead) < 0
+          && (!selection?.target || !items.some(item => item.id === selection.id))
           : page.chat.unreadCount && !firstUnread)) {
         cursors.add(cursor);
         const older = await client.getChat(targetChatId, cursor);
@@ -582,6 +565,8 @@ export function ChatScreen({
             waitingForUnread.current = selection.id;
             jump.current = { id: selection.id, attempts: 0, kind: "search" };
             setHighlightedMessage(selection.id);
+          } else {
+            setToast("这条消息暂不可查看。");
           }
         } else if (firstUnread) {
           waitingForUnread.current = firstUnread;
@@ -637,10 +622,12 @@ export function ChatScreen({
       setReportSelection(undefined);
       setReportFormOpen(false);
       setReportMenuId(undefined);
+      setMenuImage(undefined);
       setReportNotice("");
       setPhotos([]);
       setImageRetry(false);
-      setFavoriteRetry(undefined);
+      setFavoriteDelivery(undefined);
+      setReply(undefined);
       setAttachNotice("");
       pendingSendRef.current = null;
       latestFetched.current = undefined;
@@ -699,6 +686,10 @@ export function ChatScreen({
       const abandoned = photoDraft.current;
       photoDraft.current = [];
       if (!sendingRef.current) void discardChatImages(client.imageStorage, abandoned);
+      savingImage.current?.abort();
+      savingImage.current = undefined;
+      for (const image of confirmedStickerPreviews.current.values()) image.revokePreview?.();
+      confirmedStickerPreviews.current.clear();
       if (favoriteRetryRef.current) {
         void discardChatImages(client.imageStorage, [favoriteRetryRef.current.image]);
         favoriteRetryRef.current = undefined;
@@ -834,7 +825,7 @@ export function ChatScreen({
     const contentType = chatImageMime(path);
     if (!contentType) return false;
     void handleSend({
-      key: makeIdempotencyKey("chat-msg"),
+      key: makeIdempotencyKey("chat-msg"), sentAt: new Date().toISOString(),
       image: {
         input: { path, width: item.width, height: item.height },
         previewUri: source.uri, revokePreview: source.release, contentType,
@@ -843,20 +834,31 @@ export function ChatScreen({
     return true;
   }
 
+  const finishFavoriteDelivery = useCallback((path: string) => {
+    setFavoriteDelivery(current => current?.status === "sent" && current.send.image.input.path === path ? undefined : current);
+  }, []);
+
   function cancelFavoriteRetry() {
     const retry = favoriteRetryRef.current;
     if (!retry || sendingRef.current) return;
     favoriteRetryRef.current = undefined;
-    setFavoriteRetry(undefined);
+    setFavoriteDelivery(undefined);
     setAttachNotice("");
     void discardChatImages(client.imageStorage, [retry.image]);
   }
 
   async function handleSend(favorite?: FavoriteSend) {
-    const text = favorite ? "" : draft.trim();
+    const plainText = draftRef.current.trim();
+    const activeReply = favorite ? undefined : reply;
     const targetId = chatIdRef.current;
     const draftImages = photoDraft.current;
     const selected = favorite ? [favorite.image] : draftImages;
+    if (!favorite && !plainText && !selected.length) return;
+    const text = favorite ? FAVORITE_STICKER_BODY : activeReply ? encodeChatReply(plainText, activeReply) : plainText;
+    if (text === undefined) {
+      setToast("回复太长，请缩短文字或移除引用。");
+      return;
+    }
     const storage = client.imageStorage;
     if (groupReadOnly || voiceBusy || (!text && !selected.length) || (selected.length && !storage)
         || Array.from(text).length > MAX_MESSAGE_LENGTH || !targetId || sendingRef.current || pickingPhotosRef.current) return;
@@ -867,11 +869,12 @@ export function ChatScreen({
     setAttachNotice("");
     if (favorite) {
       favoriteRetryRef.current = undefined;
-      setFavoriteRetry(undefined);
+      setFavoriteDelivery({ send: favorite, status: "sending" });
+      if (latestOffset.current > LATEST_SCROLL_DISTANCE) anchorKeyboard();
     } else {
       draftSelection.current = undefined;
       setEmojiCaret(undefined);
-      if (!selected.length) updateDraft("");
+      if (!selected.length && !activeReply) updateDraft("");
       setTray("none");
     }
     const recipients = !favorite && chat?.direct === false ? mentions : [];
@@ -892,10 +895,20 @@ export function ChatScreen({
       sendingMessage = true;
       const res = await client.sendMessage(targetId, text, recipients, key, images);
       confirmed = true;
-      selected.forEach(photo => photo.revokePreview?.());
-      if (!current()) return;
-      if (!favorite) {
+      if (!current()) {
+        selected.forEach(photo => photo.revokePreview?.());
+        return;
+      }
+      if (favorite) {
+        confirmedStickerPreviews.current.set(favorite.image.input.path, favorite.image);
+        setFavoriteDelivery({ send: favorite, status: "sent" });
+      } else {
+        selected.forEach(photo => photo.revokePreview?.());
         pendingSendRef.current = null;
+        if (activeReply) {
+          setReply(undefined);
+          if (!selected.length && draftRef.current.trim() === plainText) updateDraft("");
+        }
         if (selected.length) {
           photoDraft.current = [];
           setPhotos([]);
@@ -910,12 +923,12 @@ export function ChatScreen({
       if (!current()) return;
       if (favorite) {
         favoriteRetryRef.current = favorite;
-        setFavoriteRetry(favorite);
+        setFavoriteDelivery({ send: favorite, status: "failed" });
         const atLimit = error instanceof ApiProblemError && error.code === "IMAGE_LIMIT";
-        setAttachNotice(atLimit ? "今天发送图片已达上限（30 张，按 UTC 日期计算）。"
+        setToast(atLimit ? "今天发送图片已达上限（30 张，按 UTC 日期计算）。"
           : sendingMessage ? writeError(error) : "收藏表情上传失败，请检查网络后重试。");
       } else if (!selected.length) {
-        if (!draftRef.current) updateDraft(text);
+        if (!draftRef.current) updateDraft(plainText);
         setError(writeError(error));
       } else if (!sendingMessage) {
         setAttachNotice("图片上传失败，请检查网络或存储权限后重试。");
@@ -980,25 +993,51 @@ export function ChatScreen({
     }
   }
 
-  async function handleLoadOlder() {
+  function jumpToMessage(id: string) {
+    clearTimeout(jumpTimer.current);
+    waitingForUnread.current = viewedIds.has(id) ? undefined : id;
+    jump.current = { id, attempts: 0, kind: "search" };
+    setHighlightedMessage(id);
+    requestAnimationFrame(scrollToMessage);
+  }
+
+  async function handleLoadOlder(quotedId?: string) {
     const targetId = chatIdRef.current;
-    if (!targetId || !nextCursor || loadingOlderRef.current) return;
+    if (quotedId && renderedMessages.current.some(message => message.id === quotedId)) {
+      jumpToMessage(quotedId);
+      return;
+    }
+    if (!targetId || !nextCursor || loadingOlderRef.current) {
+      if (quotedId) setToast(loadingOlderRef.current ? "正在读取更早消息，请稍后再试。" : "这条原消息暂不可查看。");
+      return;
+    }
     const session = sessionRef.current;
     loadingOlderRef.current = true;
     setOlderError("");
     setLoadingOlder(true);
     try {
-      const older = await client.getChat(targetId, nextCursor);
-      if (session !== sessionRef.current) return;
-      setMessages((prev) => {
-        const seen = new Set(prev.map((m) => m.id));
-        return [...prev, ...older.items.filter((m) => !seen.has(m.id))];
-      });
-      const cursor = older.nextCursor === nextCursor ? null : older.nextCursor;
-      setNextCursor(cursor);
-      if (cursor === null) cursorExhaustedRef.current = true;
+      let cursor: string | null = nextCursor;
+      const seen = new Set<string>();
+      while (cursor && !seen.has(cursor)) {
+        seen.add(cursor);
+        const older = await client.getChat(targetId, cursor);
+        if (session !== sessionRef.current) return;
+        setMessages(previous => mergeLatestMessages(older.items, previous));
+        cursor = older.nextCursor && !seen.has(older.nextCursor) ? older.nextCursor : null;
+        setNextCursor(cursor);
+        if (cursor === null) cursorExhaustedRef.current = true;
+        if (!quotedId) return;
+        if (older.items.some(message => message.id === quotedId)) {
+          jumpToMessage(quotedId);
+          return;
+        }
+      }
+      if (quotedId) setToast("这条原消息暂不可查看。");
     } catch (error) {
-      if (session === sessionRef.current) setOlderError(safeClientMessage(error).title);
+      if (session === sessionRef.current) {
+        if (quotedId) setToast(safeClientMessage(error).title);
+        else setOlderError(safeClientMessage(error).title);
+      }
     } finally {
       if (session === sessionRef.current) {
         loadingOlderRef.current = false;
@@ -1032,6 +1071,7 @@ export function ChatScreen({
       setQuote(undefined);
       setVoiceMenuMsg(undefined);
       setReportMenuId(undefined);
+      setMenuImage(undefined);
       setQuoteResult("已保存到小家相册。");
     } catch {
       if (session === sessionRef.current) setQuoteResult("这句话没保存成功，请再试一次。");
@@ -1041,31 +1081,42 @@ export function ChatScreen({
     }
   }
 
-  function quoteMessageToInput(sourceText: string) {
-    if (groupReadOnly || voiceBusy || imageRetry || (photoDraft.current.length && sendingRef.current)) return;
-    const { nextDraft, truncated } = insertQuotedTextIntoDraft(draftRef.current, sourceText, MAX_MESSAGE_LENGTH);
-    if (nextDraft === draftRef.current && truncated) {
-      setQuote(undefined);
-      setVoiceMenuMsg(undefined);
-      setReportMenuId(undefined);
-      setQuoteResult("输入框字数已满，请先删减后再引用。");
-      return;
-    }
+  function startReply(target: QuoteInput, fromMenu = false) {
+    if (groupReadOnly || voiceBusy || imageRetry || sendingRef.current) return;
     setQuote(undefined);
     setVoiceMenuMsg(undefined);
     setReportMenuId(undefined);
+    setMenuImage(undefined);
     setAttachNotice("");
     setTray("none");
     setVoiceMode(false);
-    draftSelection.current = undefined;
-    setEmojiCaret(undefined);
-    updateDraft(nextDraft);
-    setQuoteResult(truncated ? "引用内容较长，已截断插入输入框。" : "");
+    setReply({ messageId: target.messageId, speaker: target.speaker, excerpt: target.text });
     if (quoteFocusTimerRef.current) clearTimeout(quoteFocusTimerRef.current);
-    quoteFocusTimerRef.current = setTimeout(() => {
-      quoteFocusTimerRef.current = null;
-      inputRef.current?.focus();
-    }, 80);
+    if (Platform.OS === "ios" && fromMenu) {
+      quoteFocusOnDismiss.current = () => inputRef.current?.focus();
+    } else {
+      quoteFocusTimerRef.current = setTimeout(() => {
+        quoteFocusTimerRef.current = null;
+        if (appActive) inputRef.current?.focus();
+      }, 80);
+    }
+  }
+
+  async function addImageToFavorites(image: ChatImage) {
+    if (!client.imageStorage || savingImage.current) return;
+    const controller = new AbortController();
+    savingImage.current = controller;
+    setMenuImage(undefined);
+    setQuote(undefined);
+    setReportMenuId(undefined);
+    try {
+      const result = await saveChatImageFavorite(ownerId, image, client.imageStorage, controller.signal);
+      if (!controller.signal.aborted) setToast(result === "duplicate" ? "已添加过该表情" : "已添加到收藏表情");
+    } catch {
+      if (!controller.signal.aborted) setToast("这张图片暂时无法收藏，请重试。");
+    } finally {
+      if (savingImage.current === controller) savingImage.current = undefined;
+    }
   }
 
   function insertEmoji(emoji: string): boolean {
@@ -1084,12 +1135,8 @@ export function ChatScreen({
 
   const theme = resolveChatThemeStyles(themePref, ui, skin.isDark);
   const title = chat?.title ?? (chat?.members.map(member => member.displayName).join("、") || companionName);
-  const nameFor = (id: string) => chat?.members.find(member => member.companionId === id)?.displayName ?? companionName;
   const speakingIds = chat?.recording ?? [];
-  const speakingNames = speakingIds.map(nameFor).join("、");
-  const typingNames = (chat?.typing ?? []).filter(id => !speakingIds.includes(id)).map(nameFor).join("、");
-  const replyStatus = [speakingNames && `${speakingNames} 正在说话…`, typingNames && `${typingNames} 正在输入…`]
-    .filter(Boolean).join("  ");
+  const hasPresence = speakingIds.length > 0 || !!chat?.typing.length;
   const showVoiceComposer = !photos.length && voiceMode && voiceInput && !!chat && mentions.length === 0;
   const canAddPhoto = !voiceBusy && !sending && !pickingPhotos && !!chat && !imageRetry && photos.length < MAX_CHAT_IMAGES;
   const hasDraft = Boolean(draft.trim() || photos.length) && !showVoiceComposer;
@@ -1119,51 +1166,11 @@ export function ChatScreen({
   ] as const;
   const directMember = chat?.direct ? chat.members[0] : undefined;
   const profileId = chat ? directMember?.companionId : companionId;
-  const liveActivities = chat?.replying && chat.activities?.length ? chat.activities : [];
-  const waitingLabel = speakingNames ? `${speakingNames} 正在说话…` : typingNames ? `${typingNames} 正在输入…` : `等待 ${title} 回复…`;
-
-  function activityCollapsedLabel(items: readonly ChatActivity[]): string {
-    const labels = [...new Set(items.map(entry => entry.label))];
-    if (labels.length <= 2) return labels.join(" · ");
-    return `${labels.slice(0, 2).join(" · ")} 等 ${items.length} 项`;
-  }
-
-  function renderActivityStrip(keyId: string, items: readonly ChatActivity[], live = false) {
-    if (items.length === 0) return null;
-    const expanded = expandedActivities[keyId] === true;
-    const summaryText = activityCollapsedLabel(items);
-    return (
-      <View style={styles.activityWrap}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityState={{ expanded }}
-          accessibilityLabel={`家机活动：${summaryText}`}
-          onPress={() => setExpandedActivities(prev => ({ ...prev, [keyId]: !prev[keyId] }))}
-          style={({ pressed }) => [styles.activityPill, pressed && { opacity: 0.72 }]}
-        >
-          <Ionicons name="sparkles-outline" size={11} color={ui.secondaryIcon} />
-          <Text style={styles.activityLabel} numberOfLines={1}>
-            {live ? `${summaryText}…` : summaryText}
-          </Text>
-          <Ionicons name={expanded ? "chevron-up" : "chevron-down"} size={12} color={ui.secondaryIcon} />
-        </Pressable>
-        {expanded && (
-          <View style={styles.activityDetail}>
-            {items.map((entry, idx) => (
-              <Text key={`${entry.kind}-${idx}`} style={styles.activityDetailText}>
-                · {entry.summary}
-              </Text>
-            ))}
-          </View>
-        )}
-      </View>
-    );
-  }
-
   function beginReport(id: string) {
     setQuote(undefined);
     setVoiceMenuMsg(undefined);
     setReportMenuId(undefined);
+    setMenuImage(undefined);
     setReportNotice("");
     setTray("none");
     setMentionOpen(false);
@@ -1172,7 +1179,7 @@ export function ChatScreen({
   }
 
   function selectionControl(item: ChatMessage) {
-    if (!selectingReport || item.status !== "SENT") return null;
+    if (!selectingReport || item.status !== "SENT" || favoriteDelivery?.send.key === item.id) return null;
     const checked = reportSelection?.includes(item.id) === true;
     const atLimit = (reportSelection?.length ?? 0) >= MAX_CHAT_REPORT_MESSAGES;
     return <Pressable accessibilityRole="checkbox" accessibilityLabel={checked ? "取消选中此消息" : "选中此消息"}
@@ -1190,28 +1197,24 @@ export function ChatScreen({
   const headerOpacity = skin.isDark ? 0.94 : 0.92;
 
   return (
-    <KeyboardAvoidingView
-      style={styles.root}
-      behavior={Platform.OS === "ios" ? "padding" : undefined}
-      keyboardVerticalOffset={Platform.OS === "ios" ? 10 : 0}
-    >
+    <View ref={screenRef} collapsable={false} onLayout={keyboard.measure} style={styles.root}>
+    <View style={[styles.root, keyboard.overlap > 0 && { paddingBottom: keyboard.overlap }]}>
       <AmbientBackdrop colors={theme.background} />
       <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.orbLayer]}>
         <ExpoImage source={{ uri: theme.orbs[0] }} cachePolicy="memory" contentFit="contain" style={styles.orbTopLeft} />
         <ExpoImage source={{ uri: theme.orbs[1] }} cachePolicy="memory" contentFit="contain" style={styles.orbMidRight} />
         <ExpoImage source={{ uri: theme.orbs[2] }} cachePolicy="memory" contentFit="contain" style={styles.orbBottomLeft} />
       </View>
-      <View pointerEvents="none" style={styles.topHeaderBackdrop}>
-        {Platform.OS !== "web" ? (
-          <BlurView intensity={skin.isDark ? 32 : 44} tint={skin.isDark ? "dark" : "light"} style={StyleSheet.absoluteFill} />
-        ) : null}
+      <View pointerEvents="none" style={[styles.headerFeather, { top: -keyboard.top, height: keyboard.top + CHAT_HEADER_HEIGHT + CHAT_HEADER_FADE }]}>
+        {Platform.OS === "ios" && (
+          <BlurView intensity={14} tint={glassTint} style={[styles.headerSoftBlur, { height: keyboard.top + CHAT_HEADER_HEIGHT * 0.45 }]} />
+        )}
         <LinearGradient
-          colors={[theme.background[0], theme.background[0]]}
-          style={[StyleSheet.absoluteFill, { opacity: headerOpacity }]}
+          colors={[theme.background[0], withAlpha(theme.background[0], headerOpacity), withAlpha(theme.background[0], 0)]}
+          locations={[0, (keyboard.top + CHAT_HEADER_HEIGHT * 0.55) / (keyboard.top + CHAT_HEADER_HEIGHT + CHAT_HEADER_FADE), 1]}
+          style={StyleSheet.absoluteFill}
         />
       </View>
-      <ProgressiveBlurEdge edge="top" height={CHAT_HEADER_FADE} opaqueTop={14} topOpacity={headerOpacity}
-        baseColor={theme.background[0]} style={styles.topBlurEdge} />
 
       <View style={styles.header}>
         <Pressable
@@ -1255,7 +1258,7 @@ export function ChatScreen({
             <View style={styles.titleCopy}>
               <HeaderTitleSwap
                 title={title}
-                replying={Boolean(chat?.replying || speakingIds.length > 0)}
+                replying={hasPresence}
                 statusText={speakingIds.length > 0 ? "对方正在说话..." : "对方正在输入..."}
                 reducedMotion={reducedMotion}
                 titleStyle={styles.titleText}
@@ -1304,30 +1307,34 @@ export function ChatScreen({
           maintainVisibleContentPosition={KEEP_VISIBLE_MESSAGE}
           viewabilityConfig={CHAT_VIEWABILITY}
           onViewableItemsChanged={onViewableMessages}
+          onScrollBeginDrag={() => { scrollMotion.current = "drag"; }}
+          onScrollEndDrag={() => { if (scrollMotion.current === "drag") scrollMotion.current = "idle"; }}
+          onMomentumScrollBegin={() => { scrollMotion.current = "momentum"; }}
+          onMomentumScrollEnd={() => { scrollMotion.current = "idle"; }}
           onScroll={event => {
             const offset = Math.abs(event.nativeEvent.contentOffset.y);
+            const previous = latestOffset.current;
             latestOffset.current = offset;
             setShowReturnToLatest(offset > RETURN_TO_LATEST_SCROLL_DISTANCE);
             if (offset <= LATEST_SCROLL_DISTANCE && !waitingForUnread.current) setNewMessageCount(0);
-            if (offset > 48 && topVisibleSentAtRef.current) {
-              const label = formatFloatingDate(topVisibleSentAtRef.current);
-              if (label) {
-                setFloatingDate(label);
-                if (reducedMotion) {
-                  floatingDateOpacity.setValue(1);
-                } else {
-                  Animated.timing(floatingDateOpacity, { toValue: 1, duration: 140, useNativeDriver: Platform.OS !== "web" }).start();
-                }
-                clearTimeout(floatingDateTimer.current);
-                floatingDateTimer.current = setTimeout(() => {
-                  if (reducedMotion) {
-                    floatingDateOpacity.setValue(0);
-                  } else {
-                    Animated.timing(floatingDateOpacity, { toValue: 0, duration: 240, useNativeDriver: Platform.OS !== "web" }).start();
-                  }
-                }, 1200);
-              }
+            if (!appActive || (Platform.OS !== "web" && scrollMotion.current === "idle")) return;
+            const now = Date.now();
+            const nextDate = floatingDateDuringScroll(previous, offset, topVisibleSentAtRef.current, now);
+            if (!nextDate) return;
+            if (now >= dateUntil.current) {
+              floatingDateOpacity.stopAnimation();
+              if (reducedMotion) floatingDateOpacity.setValue(1);
+              else Animated.timing(floatingDateOpacity, { toValue: 1, duration: 130, useNativeDriver: Platform.OS !== "web" }).start();
             }
+            dateUntil.current = nextDate.expiresAt;
+            setFloatingDate(nextDate.label);
+            clearTimeout(floatingDateTimer.current);
+            floatingDateTimer.current = setTimeout(() => {
+              const hide = () => { if (dateUntil.current === nextDate.expiresAt) setFloatingDate(undefined); };
+              if (reducedMotion) { floatingDateOpacity.setValue(0); hide(); }
+              else Animated.timing(floatingDateOpacity, { toValue: 0, duration: 180, useNativeDriver: Platform.OS !== "web" })
+                .start(({ finished }) => { if (finished) hide(); });
+            }, nextDate.expiresAt - now);
           }}
           scrollEventThrottle={100}
           onScrollToIndexFailed={({ index, averageItemLength }) => {
@@ -1348,7 +1355,7 @@ export function ChatScreen({
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
           inverted
-          keyExtractor={(item) => item.id}
+          keyExtractor={timelineKey}
           contentContainerStyle={styles.listContent}
           onEndReached={() => { if (!olderError) void handleLoadOlder(); }}
           onEndReachedThreshold={0.2}
@@ -1358,13 +1365,6 @@ export function ChatScreen({
               title={groupReadOnly ? "还没有群聊消息。" : `和小家里的 ${title} 说第一句话吧。`}
               compact
             />
-          }
-          ListHeaderComponent={
-            chat?.replying && liveActivities.length > 0 ? (
-              <View style={styles.liveActivityRow}>
-                {renderActivityStrip(`live:${chat.id}`, liveActivities, true)}
-              </View>
-            ) : undefined
           }
           ListFooterComponent={
             olderError ? <View style={styles.historyError}>
@@ -1422,6 +1422,7 @@ export function ChatScreen({
             const groupedWithPrev = sameMessageGroup(item, prevMsg) && !time && unreadDivider !== item.id;
             const groupedWithNext = sameMessageGroup(nextMsg, item) && !chatTimeDivider(nextMsg?.sentAt, item.sentAt) && unreadDivider !== nextMsg?.id;
             const isMine = item.companionId === null;
+            const activityFeedback = isMine ? undefined : chatActivityFeedback(item.activities);
             const reminderLabel = !isMine && chat?.direct ? chatReminderLabel(item) : undefined;
             const sender = chat?.members.find(member => member.companionId === item.companionId);
             const senderName = isMine ? ownerName : sender?.displayName ?? title;
@@ -1432,13 +1433,24 @@ export function ChatScreen({
             const audioLength = item.audio ? Math.max(1, Math.ceil(item.audio.durationMs / 1000)) : 0;
             const voiceLabel = voiceStatus === "loading" ? "取消加载"
               : voiceStatus === "playing" ? "停止播放" : voiceStatus === "expired" ? "语音已过期" : "播放语音";
+            const sticker = isFavoriteSticker(item);
+            const delivery = favoriteDelivery && (favoriteDelivery.send.key === item.id
+              || (favoriteDelivery.status !== "failed" && favoriteDelivery.send.image.input.path === favoritePath(item)))
+              ? favoriteDelivery : undefined;
+            const unconfirmed = delivery && delivery.status !== "sent";
+            const stickerPath = favoritePath(item);
+            const localSticker = stickerPath && (favoriteDelivery?.send.image.input.path === stickerPath
+              ? favoriteDelivery.send.image : confirmedStickerPreviews.current.get(stickerPath));
+            const content = decodeChatContent(item.body);
             const forwarded = item.status === "SENT" && !item.audio && !item.images?.length
-              ? parseCommunityShare(item.body) : undefined;
-            const readableBody = forwarded ? formatCommunityShare(forwarded.share, forwarded.note) : item.body;
-            const quotePayload: QuoteInput | undefined = chat && readableBody && item.status === "SENT"
+              ? parseCommunityShare(content.text) : undefined;
+            const imageOnly = !!item.images?.length && (!content.text || content.text === "[图片]" || sticker);
+            const readableBody = sticker ? "收藏表情" : imageOnly ? "图片"
+              : forwarded ? formatCommunityShare(forwarded.share, forwarded.note) : content.text || (item.audio ? "语音消息" : "");
+            const quotePayload: QuoteInput | undefined = chat && !delivery && readableBody && item.status === "SENT"
               ? { chatId: chat.id, messageId: item.id, speaker: senderName, text: readableBody, sentAt: item.sentAt }
               : undefined;
-            const canQuoteToInput = Boolean(item.body && item.status === "SENT" && !groupReadOnly && !voiceBusy);
+            const canQuoteToInput = Boolean(quotePayload && !groupReadOnly && !voiceBusy);
             const triggerBubbleMenu = (fn: () => void) => () => {
               hapticImpactMedium();
               setLongPressPulse(prev => ({ id: item.id, seq: (prev?.seq ?? 0) + 1 }));
@@ -1458,6 +1470,7 @@ export function ChatScreen({
             const openMessageMenu = quotePayload || canReport ? triggerBubbleMenu(() => {
               setQuoteResult("");
               setQuote(quotePayload);
+              setMenuImage(undefined);
               setReportMenuId(canReport ? item.id : undefined);
             }) : undefined;
             const reportAction = canReport ? [{ name: "report", label: "举报" }] : [];
@@ -1465,7 +1478,7 @@ export function ChatScreen({
               ? [
                   ...reportAction,
                   { name: "copy", label: "复制文字" },
-                  ...(canQuoteToInput ? [{ name: "quote-reply", label: "引用到输入框" }] : []),
+                  ...(canQuoteToInput ? [{ name: "quote-reply", label: "引用回复" }] : []),
                   ...(onSaveQuote ? [{ name: "save-quote", label: "保存到小家相册" }] : []),
                 ]
               : reportAction;
@@ -1474,7 +1487,7 @@ export function ChatScreen({
                   ...reportAction,
                   { name: "transcript", label: expandedVoiceIds[item.id] ? "收起文字" : "转文字" },
                   { name: "copy", label: "复制文字" },
-                  ...(canQuoteToInput ? [{ name: "quote-reply", label: "引用到输入框" }] : []),
+                  ...(canQuoteToInput ? [{ name: "quote-reply", label: "引用回复" }] : []),
                   ...(onSaveQuote && quotePayload ? [{ name: "save-quote", label: "保存到小家相册" }] : []),
                 ]
               : reportAction;
@@ -1492,7 +1505,7 @@ export function ChatScreen({
                 floatIn={isRecentMessage}
                 pulseKey={longPressPulse?.id === item.id ? longPressPulse.seq : 0}
                 heartKey={heartPulse?.id === item.id ? heartPulse.seq : 0}
-                onSwipeQuote={canQuoteToInput && !selectingReport && readableBody ? () => quoteMessageToInput(readableBody) : undefined}
+                onSwipeQuote={canQuoteToInput && !selectingReport && quotePayload ? () => startReply(quotePayload) : undefined}
               >
               <View pointerEvents={selectingReport ? "none" : "auto"} accessibilityElementsHidden={selectingReport}
                 importantForAccessibility={selectingReport ? "no-hide-descendants" : "auto"}
@@ -1508,25 +1521,26 @@ export function ChatScreen({
                   {!isMine && !chat?.direct && !groupedWithPrev ? (
                     <Text style={styles.senderLabel}>{senderName}</Text>
                   ) : null}
-                  {!isMine && item.activities?.length ? renderActivityStrip(item.id, item.activities) : null}
+                  {activityFeedback && <Text style={styles.activityLabel}>{activityFeedback}</Text>}
                   {(() => {
                     const isPureEmoji = item.status !== "BLOCKED"
                       && item.status !== "FAILED"
                       && !item.images?.length
                       && audioLength <= 0
-                      && isPureEmojiMessage(item.body);
+                      && !content.reply && isPureEmojiMessage(content.text);
+                    const borderless = isPureEmoji || sticker;
                     return (
                   <View
                     style={[
                       styles.bubble,
-                      isPureEmoji
+                      borderless
                         ? styles.emojiOnlyBubble
                         : isMine
                           ? { backgroundColor: theme.mineBg, borderColor: theme.mineBorder, ...bubbleRadii }
                           : { backgroundColor: theme.otherBg, borderColor: theme.otherBorder, ...bubbleRadii },
                     ]}
                   >
-                    {!isPureEmoji && (
+                    {!borderless && (
                       <>
                         {Platform.OS !== "android" && (
                           <BlurView
@@ -1577,13 +1591,30 @@ export function ChatScreen({
                       </View>
                     ) : (
                       <>
+                        {content.reply && <Pressable
+                          disabled={!content.reply.messageId}
+                          accessibilityRole={content.reply.messageId ? "button" : undefined}
+                          accessibilityLabel="定位引用的原消息"
+                          onPress={() => { if (content.reply?.messageId) void handleLoadOlder(content.reply.messageId); }}
+                          style={styles.replyCard}>
+                          <Text numberOfLines={2} style={styles.replyCardText}>{content.reply.speaker
+                            ? `${content.reply.speaker}：${content.reply.excerpt}` : content.reply.excerpt}</Text>
+                        </Pressable>}
                         {item.images?.map(image => (
-                          <Pressable key={image.path} onLongPress={canReport ? () => setReportMenuId(item.id) : undefined}
-                            accessibilityActions={reportAction} onAccessibilityAction={event => {
-                              if (event.nativeEvent.actionName === "report") beginReport(item.id);
-                            }}>
-                            <ChatHistoryImage image={image} storage={client.imageStorage} onOpen={setLightboxUri} />
-                          </Pressable>
+                          <ChatHistoryImage key={image.path} image={image} storage={client.imageStorage}
+                            sticker={sticker} delivery={delivery?.status}
+                            onRetry={delivery?.status === "failed" && !sending && !voiceBusy && !pickingPhotos && !imageRetry
+                              ? () => void handleSend(delivery.send) : undefined}
+                            onCancelRetry={delivery?.status === "failed" && !sending ? cancelFavoriteRetry : undefined}
+                            onDeliveryShown={delivery?.status === "sent" ? finishFavoriteDelivery : undefined}
+                            previewUri={localSticker ? localSticker.previewUri : undefined}
+                            onOpen={unconfirmed ? undefined : setLightboxUri}
+                            onLongPress={unconfirmed ? undefined : triggerBubbleMenu(() => {
+                              setQuoteResult("");
+                              setMenuImage(image);
+                              setQuote(quotePayload);
+                              setReportMenuId(canReport ? item.id : undefined);
+                            })} />
                         ))}
                         {audioLength > 0 ? (
                           <View style={{ gap: 6 }}>
@@ -1611,10 +1642,10 @@ export function ChatScreen({
                                     setExpandedVoiceIds(prev => ({ ...prev, [item.id]: !prev[item.id] }));
                                     break;
                                   case "copy":
-                                    void copyMessage(item.body);
+                                    void copyMessage(content.text);
                                     break;
                                   case "quote-reply":
-                                    quoteMessageToInput(item.body);
+                                    if (quotePayload) startReply(quotePayload);
                                     break;
                                   case "save-quote":
                                     if (quotePayload) void saveQuoteEntry(quotePayload);
@@ -1644,12 +1675,12 @@ export function ChatScreen({
                             {voiceStatus === "error" && <Text accessibilityRole="alert" style={styles.voiceMeta}>播放失败，可重试</Text>}
                             {expandedVoiceIds[item.id] && !!item.body && (
                               <Text style={[styles.voiceTranscript, isMine && { color: theme.mineText }]}>
-                                {item.body}
+                                {content.text}
                               </Text>
                             )}
                           </View>
                         ) : (
-                          item.images?.length && item.body === "[图片]" ? null : <Pressable
+                          imageOnly || (content.reply && !content.text) ? null : <Pressable
                             onPress={forwarded && onOpenCommunityShare
                               ? () => onOpenCommunityShare(forwarded.share) : handleBubbleTap}
                             accessibilityRole={forwarded && onOpenCommunityShare ? "button" : undefined}
@@ -1663,7 +1694,7 @@ export function ChatScreen({
                                   void copyMessage(quotePayload.text);
                                   break;
                                 case "quote-reply":
-                                  quoteMessageToInput(quotePayload.text);
+                                  startReply(quotePayload);
                                   break;
                                 case "save-quote":
                                   void saveQuoteEntry(quotePayload);
@@ -1675,7 +1706,7 @@ export function ChatScreen({
                               <CommunityShareCard share={forwarded.share} note={forwarded.note} resolveImage={resolveSharedImage} />
                             ) : (
                               <Text style={[styles.msgText, isMine && !isPureEmoji && { color: theme.mineText }, isPureEmoji && styles.emojiOnlyText]}>
-                                {item.body ?? "（消息暂不可显示）"}
+                                {content.text || "（消息暂不可显示）"}
                               </Text>
                             )}
                           </Pressable>
@@ -1707,7 +1738,7 @@ export function ChatScreen({
             );
           }}
         />
-        {floatingDate !== "" && (
+        {floatingDate && appActive && (
           <Animated.View pointerEvents="none" style={[styles.floatingDateWrap, { opacity: floatingDateOpacity }]}>
             <LiquidGlassSurface glass tint={glassTint} variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
             <Text style={[styles.floatingDateText, { color: ui.ink }]}>{floatingDate}</Text>
@@ -1733,7 +1764,9 @@ export function ChatScreen({
       )}
 
       <ChatDepthFocusMenu
-        visible={!!quote || !!voiceMenuMsg || !!reportMenuId}
+        visible={!!quote || !!voiceMenuMsg || !!reportMenuId || !!menuImage}
+        image={menuImage}
+        onFavoriteImage={client.imageStorage ? addImageToFavorites : undefined}
         quote={quote}
         voiceMenuMsg={voiceMenuMsg}
         reportMenuId={reportMenuId}
@@ -1749,14 +1782,29 @@ export function ChatScreen({
           setQuote(undefined);
           setVoiceMenuMsg(undefined);
           setReportMenuId(undefined);
+          setMenuImage(undefined);
         }}
         onCopy={(text) => {
           setQuote(undefined);
           setVoiceMenuMsg(undefined);
           setReportMenuId(undefined);
+          setMenuImage(undefined);
           void copyMessage(text);
         }}
-        onQuoteToInput={(text) => quoteMessageToInput(text)}
+        onDismiss={() => {
+          const focus = quoteFocusOnDismiss.current;
+          quoteFocusOnDismiss.current = undefined;
+          if (appActive) focus?.();
+        }}
+        onQuoteToInput={() => {
+          if (quote) startReply(quote, true);
+          else if (voiceMenuMsg && chat && voiceMenuMsg.body) {
+            const speaker = voiceMenuMsg.companionId === null ? ownerName
+              : chat.members.find(member => member.companionId === voiceMenuMsg.companionId)?.displayName ?? title;
+            const body = decodeChatContent(voiceMenuMsg.body).text;
+            startReply({ chatId: chat.id, messageId: voiceMenuMsg.id, speaker, text: body, sentAt: voiceMenuMsg.sentAt }, true);
+          }
+        }}
         onSaveQuote={onSaveQuote ? (q) => void saveQuoteEntry(q) : undefined}
         onToggleVoiceText={(id) => {
           setExpandedVoiceIds(prev => ({ ...prev, [id]: !prev[id] }));
@@ -1821,14 +1869,7 @@ export function ChatScreen({
       ) : (
         <View style={styles.composerWrap}>
           {!!attachNotice && <Text accessibilityLiveRegion="polite" style={styles.attachNotice}>{attachNotice}</Text>}
-          {tray === "emoji" && sending && <DewdropLoader size="sm" label="正在发送收藏表情" />}
-          {favoriteRetry && (
-            <View style={styles.favoriteRetryRow}>
-              <CommunityButton label="重试发送表情" disabled={sending || voiceBusy || pickingPhotos || imageRetry}
-                onPress={() => void handleSend(favoriteRetry)} />
-              <CommunityButton label="取消发送" disabled={sending} onPress={cancelFavoriteRetry} />
-            </View>
-          )}
+          {reply && <ComposerReplyStrip reply={reply} reducedMotion={reducedMotion} disabled={sending || imageRetry} onRemove={() => setReply(undefined)} />}
           {photos.length > 0 && (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled"
               style={styles.photoStrip} contentContainerStyle={styles.photoDraft}>
@@ -1883,7 +1924,6 @@ export function ChatScreen({
                   setVoiceMode(false);
                   setMentionOpen(false);
                   if (!attachmentsOpen) {
-                    setKeyboardVisible(Platform.OS !== "web" && Keyboard.isVisible());
                     Keyboard.dismiss();
                   }
                   setTray(attachmentsOpen ? "none" : "attachments");
@@ -1905,7 +1945,7 @@ export function ChatScreen({
               </View>
             ) : (
               <View style={styles.inputPill}>
-                <LiquidGlassSurface glass tint={glassTint} variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
+                <LiquidGlassSurface glass tint={glassTint} variant="capsule" borderRadius={INPUT_RADIUS} style={StyleSheet.absoluteFill} />
                 <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.inputSheen, inputFocusedState && styles.inputSheenFocused]} />
                 {chat?.direct === false && !imageRetry && (
                   <Pressable
@@ -1946,11 +1986,13 @@ export function ChatScreen({
                   selection={emojiCaret}
                   placeholder="发消息…"
                   placeholderTextColor={ui.muted}
-                  style={[styles.input, !draft.includes("\n") && styles.inputSingleLine]}
+                  style={[styles.input, { height: Math.min(INPUT_MAX_HEIGHT, Math.max(44, inputHeight)) }]}
+                  onContentSizeChange={event => setInputHeight(Math.ceil(event.nativeEvent.contentSize.height))}
+                  scrollEnabled={inputHeight > INPUT_MAX_HEIGHT}
+                  submitBehavior="newline"
                   multiline
                   editable={!!chat && !voiceBusy && !(photos.length > 0 && (sending || imageRetry))}
-                  returnKeyType="send"
-                  onSubmitEditing={() => void handleSend()}
+                  returnKeyType="default"
                 />
               </View>
             )}
@@ -2019,9 +2061,9 @@ export function ChatScreen({
           </View>
 
           {tray === "emoji" && !imageRetry && <ChatEmojiPanel key={ownerId} ownerId={ownerId} onInsert={insertEmoji}
-            onSendFavorite={sendFavorite}
-            sendingDisabled={!client.imageStorage || pickingPhotos || voiceBusy || sending || !!favoriteRetry} />}
-          {attachmentsOpen && !keyboardVisible && (
+            onSendFavorite={sendFavorite} onFavoriteToast={setToast}
+            sendingDisabled={!client.imageStorage || pickingPhotos || voiceBusy || sending || favoriteDelivery?.status === "failed"} />}
+          {attachmentsOpen && !keyboard.visible && (
             <AttachmentBloomMenu
               items={[
                 ...photoActions.map(action => ({
@@ -2042,7 +2084,7 @@ export function ChatScreen({
               footnote={photos.length >= MAX_CHAT_IMAGES ? `每条消息最多添加 ${MAX_CHAT_IMAGES} 张图片。` : undefined}
             />
           )}
-          {((attachmentsOpen && !keyboardVisible) || photos.length > 0 || pickingPhotos) && <Text style={styles.attachmentHint}
+          {((attachmentsOpen && !keyboard.visible) || photos.length > 0 || pickingPhotos) && <Text style={styles.attachmentHint}
             accessibilityLiveRegion={pickingPhotos || sending ? "polite" : "none"}>
             {pickingPhotos ? "正在处理图片…" : sending ? "正在上传或发送图片…"
               : "图片由平台模型服务商处理。"}
@@ -2050,6 +2092,7 @@ export function ChatScreen({
 
         </View>
       ))}
+      <TopGlassToast message={toast || undefined} onHide={clearToast} />
       <MediaLightbox
         visible={Boolean(lightboxUri)}
         items={lightboxUri ? [{
@@ -2058,14 +2101,16 @@ export function ChatScreen({
         }] : []}
         onClose={() => setLightboxUri(undefined)}
       />
-    </KeyboardAvoidingView>
+    </View>
+    </View>
   );
 }
 
-function formatFloatingDate(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "";
-  return `${date.getFullYear()}年${date.getMonth() + 1}月${date.getDate()}日`;
+function withAlpha(color: string, alpha: number): string {
+  const hex = /^#([a-f0-9]{6})$/i.exec(color)?.[1];
+  if (!hex) return alpha === 0 ? "transparent" : color;
+  const value = Number.parseInt(hex, 16);
+  return `rgba(${value >> 16},${(value >> 8) & 255},${value & 255},${alpha})`;
 }
 
 const BRACKETED_OWNER_ACTIONS: Record<string, { action: string; label: string }> = {
@@ -2201,8 +2246,8 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   orbMidRight: { position: "absolute", top: "24%", right: -120, width: 420, height: 420 },
   orbBottomLeft: { position: "absolute", bottom: -100, left: -80, width: 360, height: 360 },
   timeline: { flex: 1, position: "relative" },
-  topHeaderBackdrop: { position: "absolute", top: 0, left: 0, right: 0, height: CHAT_HEADER_HEIGHT, zIndex: 10, overflow: "hidden" },
-  topBlurEdge: { position: "absolute", top: CHAT_HEADER_HEIGHT, left: 0, right: 0, zIndex: 11 },
+  headerFeather: { position: "absolute", left: 0, right: 0, zIndex: 10 },
+  headerSoftBlur: { position: "absolute", top: 0, left: 0, right: 0 },
   dividerRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -2223,7 +2268,7 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   },
   floatingDateWrap: {
     position: "absolute",
-    top: 66,
+    top: CHAT_HEADER_HEIGHT + 6,
     alignSelf: "center",
     borderRadius: RADIUS.pill,
     paddingHorizontal: 12,
@@ -2276,7 +2321,7 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     bottom: 10,
     left: 0,
     right: 0,
-    paddingHorizontal: CHROME.screenInset + CHAT_HEADER_BUTTON + 10,
+    paddingHorizontal: CHROME.screenInset + CHAT_HEADER_BUTTON + 4,
     alignItems: "center",
     justifyContent: "center",
     zIndex: 1,
@@ -2334,29 +2379,7 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   bubbleWrap: { maxWidth: "74%" },
   bubbleWrapMine: { alignItems: "flex-end" },
   senderLabel: { fontSize: 11, color: ui.muted, marginBottom: 3, marginLeft: 4 },
-  activityWrap: { marginBottom: 5, alignSelf: "flex-start", maxWidth: "100%" },
-  activityPill: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: RADIUS.pill,
-    backgroundColor: ui.accentWash,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: ui.line,
-  },
-  activityLabel: { fontSize: 11.5, color: ui.muted, flexShrink: 1 },
-  activityDetail: {
-    marginTop: 4,
-    marginLeft: 6,
-    paddingLeft: 8,
-    borderLeftWidth: StyleSheet.hairlineWidth,
-    borderLeftColor: ui.line,
-    gap: 2,
-  },
-  activityDetailText: { fontSize: 11.5, lineHeight: 17, color: ui.muted },
-  liveActivityRow: { paddingTop: 4, paddingLeft: 40 },
+  activityLabel: { color: ui.muted, fontSize: 11, marginBottom: 3 },
   bubble: {
     paddingHorizontal: 13,
     paddingVertical: 8.5,
@@ -2433,35 +2456,37 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     flex: 1, minWidth: 0, minHeight: 44,
     flexDirection: "row", alignItems: "center",
     paddingHorizontal: 14, gap: 6,
-    borderRadius: RADIUS.pill,
+    borderRadius: INPUT_RADIUS,
     backgroundColor: "transparent",
     position: "relative",
   },
   inputSheen: {
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderRadius: RADIUS.pill, borderColor: ui.highlight, opacity: 0.48,
+    borderRadius: INPUT_RADIUS, borderColor: ui.highlight, opacity: 0.48,
   },
   inputSheenFocused: { backgroundColor: ui.accentWash, opacity: 0.78 },
-  favoriteRetryRow: { flexDirection: "row", justifyContent: "center", gap: 8 },
+  replyStrip: { flexDirection: "row", alignItems: "center", minHeight: 38, gap: 8, paddingLeft: 12, paddingRight: 5 },
+  replyStripText: { flex: 1, minWidth: 0, color: ui.muted, fontSize: 12 },
+  replyRemove: { width: 32, height: 32, alignItems: "center", justifyContent: "center" },
+  replyCard: { borderLeftWidth: 2, borderLeftColor: ui.line, backgroundColor: ui.accentWash,
+    paddingHorizontal: 7, paddingVertical: 4, marginBottom: 5, borderRadius: RADIUS.bubbleTail },
+  replyCardText: { color: ui.muted, fontSize: 12, lineHeight: 16 },
   mentionBtn: {
     zIndex: 2,
   },
   input: {
     flex: 1,
-    minHeight: 42,
-    maxHeight: 100,
+    minHeight: 44,
+    maxHeight: INPUT_MAX_HEIGHT,
     fontSize: 14.5,
     lineHeight: 20,
     color: ui.ink,
     paddingTop: 11,
     paddingBottom: 11,
-    textAlignVertical: "center",
+    textAlignVertical: "top",
     includeFontPadding: false,
     backgroundColor: "transparent",
     zIndex: 2,
-  },
-  inputSingleLine: {
-    height: 42,
   },
   sendBtnWrap: {
     width: 44,
@@ -2480,8 +2505,33 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
 
 });
 
+function ComposerReplyStrip({ reply, reducedMotion, disabled, onRemove }: {
+  reply: ChatReply; reducedMotion: boolean; disabled: boolean; onRemove: () => void;
+}) {
+  const { ui } = useSkin();
+  const styles = useThemedStyles(createStyles);
+  const progress = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    const animation = Animated.timing(progress, { toValue: 1, duration: reducedMotion ? REDUCED_MOTION_FADE_MS : 180,
+      isInteraction: false, useNativeDriver: Platform.OS !== "web" });
+    animation.start();
+    return () => animation.stop();
+  }, [progress, reducedMotion]);
+  return <Animated.View style={[styles.replyStrip, {
+    opacity: progress, transform: [{ translateY: reducedMotion ? 0 : progress.interpolate({ inputRange: [0, 1], outputRange: [6, 0] }) }],
+  }]}>
+    <LiquidGlassSurface glass variant="capsule" borderRadius={INPUT_RADIUS} style={StyleSheet.absoluteFill} />
+    <Text numberOfLines={1} style={styles.replyStripText}>回复 {reply.speaker}：{reply.excerpt.replace(/\s+/g, " ")}</Text>
+    <Pressable accessibilityRole="button" accessibilityLabel="移除引用" style={styles.replyRemove} disabled={disabled} onPress={onRemove}>
+      <Ionicons name="close" size={17} color={ui.secondaryIcon} />
+    </Pressable>
+  </Animated.View>;
+}
+
 function ChatDepthFocusMenu({
   visible,
+  image,
+  onFavoriteImage,
   quote,
   voiceMenuMsg,
   reportMenuId,
@@ -2493,6 +2543,7 @@ function ChatDepthFocusMenu({
   glassTint,
   reducedMotion,
   onClose,
+  onDismiss,
   onCopy,
   onQuoteToInput,
   onSaveQuote,
@@ -2501,6 +2552,8 @@ function ChatDepthFocusMenu({
   onReport,
 }: {
   visible: boolean;
+  image?: ChatImage;
+  onFavoriteImage?: (image: ChatImage) => void;
   quote?: QuoteInput;
   voiceMenuMsg?: ChatMessage;
   reportMenuId?: string;
@@ -2512,8 +2565,9 @@ function ChatDepthFocusMenu({
   glassTint: "light" | "dark";
   reducedMotion: boolean;
   onClose: () => void;
+  onDismiss: () => void;
   onCopy: (text: string) => void;
-  onQuoteToInput: (text: string) => void;
+  onQuoteToInput: () => void;
   onSaveQuote?: (q: QuoteInput) => void;
   onToggleVoiceText: (id: string) => void;
   onSaveVoiceQuote?: (m: ChatMessage) => void;
@@ -2537,15 +2591,13 @@ function ChatDepthFocusMenu({
     }).start();
   }, [anim, reducedMotion, visible]);
 
-  if (!visible) return null;
-
   const bubbleScale = reducedMotion ? 1 : anim.interpolate({ inputRange: [0, 1], outputRange: [0.97, 1.03] });
   const menuScale = reducedMotion ? 1 : anim.interpolate({ inputRange: [0, 1], outputRange: [0.92, 1] });
   const previewText = quote?.text ?? voiceMenuMsg?.body ?? "";
   const silverRim = skin.isDark ? "rgba(255,255,255,0.22)" : "rgba(255,255,255,0.88)";
 
   return (
-    <Modal visible={visible} transparent animationType="fade" statusBarTranslucent onRequestClose={onClose}>
+    <Modal visible={visible} transparent animationType="fade" statusBarTranslucent onRequestClose={onClose} onDismiss={onDismiss}>
       <View style={focusStyles.root}>
         {Platform.OS !== "web" ? (
           <BlurView intensity={skin.isDark ? 36 : 42} tint={skin.isDark ? "dark" : "light"} style={StyleSheet.absoluteFill} />
@@ -2595,11 +2647,13 @@ function ChatDepthFocusMenu({
           >
             <LiquidGlassSurface glass tint={glassTint} variant="popover" borderRadius={RADIUS.cardOuter} style={StyleSheet.absoluteFill} />
             <View style={focusStyles.actionList}>
+              {image && onFavoriteImage && <FocusMenuAction icon="happy-outline" label="添加到表情"
+                color={ui.accentInk} onPress={() => onFavoriteImage(image)} />}
               {quote && (
                 <>
                   <FocusMenuAction icon="copy-outline" label="复制文字" color={ui.ink} onPress={() => onCopy(quote.text)} />
                   {!groupReadOnly && !voiceBusy && (
-                    <FocusMenuAction icon="return-up-back-outline" label="引用到输入框" color={ui.ink} onPress={() => onQuoteToInput(quote.text)} />
+                    <FocusMenuAction icon="return-up-back-outline" label="引用回复" color={ui.ink} onPress={onQuoteToInput} />
                   )}
                   {onSaveQuote && (
                     <FocusMenuAction icon="bookmark-outline" label="保存到小家相册" color={ui.accentInk} disabled={quoteSaving} onPress={() => onSaveQuote(quote)} />
@@ -2620,7 +2674,7 @@ function ChatDepthFocusMenu({
                     <FocusMenuAction icon="copy-outline" label="复制文字" color={ui.ink} onPress={() => onCopy(voiceMenuMsg.body!)} />
                   )}
                   {!!voiceMenuMsg.body && voiceMenuMsg.status === "SENT" && !groupReadOnly && !voiceBusy && (
-                    <FocusMenuAction icon="return-up-back-outline" label="引用到输入框" color={ui.ink} onPress={() => onQuoteToInput(voiceMenuMsg.body!)} />
+                    <FocusMenuAction icon="return-up-back-outline" label="引用回复" color={ui.ink} onPress={onQuoteToInput} />
                   )}
                   {onSaveVoiceQuote && voiceMenuMsg.body && voiceMenuMsg.status === "SENT" && (
                     <FocusMenuAction icon="bookmark-outline" label="保存到小家相册" color={ui.accentInk} disabled={quoteSaving} onPress={() => onSaveVoiceQuote(voiceMenuMsg)} />
@@ -2729,7 +2783,12 @@ function HeaderTitleSwap({
   const typingY = reducedMotion ? 0 : progress.interpolate({ inputRange: [0, 1], outputRange: [4, 0] });
 
   return (
-    <View style={[headerSwapStyles.box, replying && headerSwapStyles.boxReplying]}>
+    <View style={headerSwapStyles.box}>
+      <Text accessible={false} importantForAccessibility="no" style={[titleStyle, headerSwapStyles.titleMeasure]} numberOfLines={1}>{title}</Text>
+      <View accessible={false} importantForAccessibility="no-hide-descendants" style={headerSwapStyles.statusMeasure}>
+        <View style={headerSwapStyles.loaderMeasure} />
+        <Text numberOfLines={1} style={headerSwapStyles.typingLabel}>{displayStatus}</Text>
+      </View>
       <Animated.View
         pointerEvents={replying ? "none" : "auto"}
         style={[
@@ -2748,7 +2807,7 @@ function HeaderTitleSwap({
         ]}
       >
         <DewdropLoader size="sm" />
-        <Text style={[headerSwapStyles.typingLabel, { color: typingColor }]} numberOfLines={1}>
+        <Text style={[headerSwapStyles.typingLabel, { color: typingColor }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
           {displayStatus}
         </Text>
       </Animated.View>
@@ -2758,11 +2817,14 @@ function HeaderTitleSwap({
 
 const headerSwapStyles = StyleSheet.create({
   box: { height: 24, justifyContent: "center", alignItems: "center", flexShrink: 1 },
-  boxReplying: { minWidth: 122 },
-  titleFlow: { alignItems: "center", justifyContent: "center" },
+
+  titleMeasure: { position: "relative", height: 0, opacity: 0 },
+  titleFlow: { position: "absolute", left: 0, right: 0, alignItems: "center", justifyContent: "center" },
+  statusMeasure: { flexDirection: "row", alignItems: "center", gap: 4, opacity: 0 },
+  loaderMeasure: { width: 22 },
   layer: { position: "absolute", left: 0, right: 0, alignItems: "center", justifyContent: "center" },
-  typingLayer: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 5 },
-  typingLabel: { fontSize: 13.5, fontWeight: "600", flexShrink: 0 },
+  typingLayer: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4 },
+  typingLabel: { fontSize: 13.5, fontWeight: "600", flexShrink: 1 },
 });
 
 function ReturnToLatestPill({
