@@ -46,6 +46,7 @@ function fakePort(turns: ChatClaim[] = [], replying = false) {
     send: async (...args) => { calls.push(["send", ...args]); return { message: {}, typing: [], replying }; },
     act: async (...args) => { calls.push(["act", ...args]); return { chatId, message: {}, typing: [], replying }; },
     retry: async (...args) => { calls.push(["retry", ...args]); return { typing: [], replying }; },
+    recall: async (...args) => { calls.push(["recall", ...args]); return { message: { status: "RECALLED" }, droppedImages: [], typing: [], replying }; },
     remove: async (...args) => { calls.push(["remove", ...args]); return { deleted: true }; },
     deleteCompanion: async (...args) => { calls.push(["deleteCompanion", ...args]); return { deleted: true }; },
     saveAvatar: async (...args) => { calls.push(["saveAvatar", ...args]); return { avatar: args[1] }; },

@@ -201,7 +201,13 @@ export interface ChatMessage {
   action?: CompanionAction | null;
   /** Companions the Owner @mentioned. */
   mentions: string[];
-  status: "SENT" | "FAILED" | "BLOCKED";
+  /**
+   * RECALLED: the Owner took this message of theirs back (POST .../recall). body and audio are null,
+   * images [], share null, mentions []: nothing of what it said is kept. Show 「你撤回了一条消息」 in
+   * its place (the app may offer 重新编辑 with the words it kept itself). Older apps that do not know
+   * the value should show it like that too.
+   */
+  status: "SENT" | "FAILED" | "BLOCKED" | "RECALLED";
   /**
    * FAILED only. UNAVAILABLE: no model can answer yet ("coming soon"). DISABLED: the platform switched
    * its models off for now. QUOTA: today's free replies are used up. ERROR: something went wrong.
@@ -648,6 +654,18 @@ export interface ChatSendInput {
 }
 
 export interface ChatSendResult {
+  message: ChatMessage;
+  typing: string[];
+  replying: boolean;
+}
+
+/**
+ * POST /v0/chats/{chatId}/messages/{messageId}/recall: the Owner's message as it is now (status
+ * RECALLED, nothing of what it said), and whether replies are still on the way. Only the Owner's
+ * own messages (not an action) within 24 hours of sending: otherwise 409 { code: "NOT_RECALLABLE" };
+ * a Companion's message or someone else's: 404. Recalling a recalled message answers the same.
+ */
+export interface ChatRecallResult {
   message: ChatMessage;
   typing: string[];
   replying: boolean;
@@ -1219,6 +1237,8 @@ export interface ExportedMessage {
   images: string[];
   /** The Companion wrote first (GREETING) or delivered a reminder (REMINDER); else null. */
   reach: "GREETING" | "REMINDER" | null;
+  /** The Owner recalled it: body is null, voice false, images []. */
+  recalled: boolean;
 }
 
 export interface ExportedCommunity {

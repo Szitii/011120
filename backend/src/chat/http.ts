@@ -11,6 +11,7 @@
  *   GET|PUT /v0/companions/{id}/anniversary            the day the Owner and the Companion count from
  *   POST   /v0/chats/{id}/messages                     { body?, mentions?, images?, share? }  send (1 to 4 uploaded pictures, or a community post/comment; then the words may be left out)
  *   POST   /v0/chats/{id}/messages/{messageId}/retry   try a failed reply again
+ *   POST   /v0/chats/{id}/messages/{messageId}/recall  take back one of the Owner's own messages (within 24 hours)
  *   POST   /v0/chats/{id}/voice                        { audio, mime, durationMs }  the Owner's voice message
  *   GET    /v0/chats/{id}/messages/{messageId}/audio   a voice message's audio (supports Range)
  *   GET|PUT /v0/companions/{id}/chat-settings          how a Companion takes part, its model and its voice
@@ -976,6 +977,20 @@ export async function handleChatRequest(
     result = await port.toolRequestFinish(requestId, outcome.ok, outcome.text);
   } else if (part === "messages" && action === "retry" && path.length === 6 && method === "POST") {
     result = await port.retry(chat, id(messageId));
+  } else if (part === "messages" && action === "recall" && path.length === 6 && method === "POST") {
+    let recalled: { droppedImages?: string[] };
+    try {
+      recalled = await port.recall(chat, id(messageId)) as { droppedImages?: string[] };
+    } catch (error) {
+      if (error instanceof PostgresPersistenceError && error.code === "INVALID_STATE" && error.message === "message cannot be recalled") {
+        return response(409, { code: "NOT_RECALLABLE" });
+      }
+      throw error;
+    }
+    const { droppedImages = [], ...rest } = recalled;
+    // The files go too. One that stays (Storage did not answer) is on no message: the app may delete it.
+    if (droppedImages.length > 0) await session.dropPictures?.(droppedImages).catch(() => undefined);
+    return response(200, rest);
   } else if (part === "voice" && path.length === 4 && method === "POST") {
     const said = recording(request);
     const key = retryKey(request, session.ownerId);

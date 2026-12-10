@@ -41,6 +41,10 @@ export class PostgresChatAdapter implements ChatPort {
     return this.#object("select public.chat_retry($1,$2) as payload", [chatId, messageId]);
   }
 
+  recall(chatId: string, messageId: string): Promise<unknown> {
+    return this.#object("select public.chat_recall($1,$2) as payload", [chatId, messageId]);
+  }
+
   act(companionId: string, action: CompanionAction, keyHash: string): Promise<unknown> {
     return this.#object("select public.chat_act($1,$2,$3) as payload", [companionId, action, keyHash]);
   }
