@@ -16,7 +16,7 @@ import { hapticImpactLight } from "../utils/haptics";
  * - 可选行动玻璃胶囊按钮（支持 retrying 状态切换为迷你 DewdropLoader）
  */
 export function GlassEmptyState({
-  icon = "sparkles-outline",
+  icon = "water-outline",
   title,
   subtitle,
   actionLabel,
@@ -42,13 +42,12 @@ export function GlassEmptyState({
 }) {
   const { skin, ui } = useSkin();
   const silverRim = skin.isDark ? "rgba(255,255,255,0.20)" : "rgba(255,255,255,0.86)";
-  const badgeIcon = icon === "sparkles-outline" ? "water-outline" : icon;
 
   return (
     <View style={[styles.wrap, compact && styles.wrapCompact, style]}>
       <View style={[styles.badge, { borderColor: silverRim }]}>
         <LiquidGlassSurface glass variant="capsule" borderRadius={24} style={StyleSheet.absoluteFill} />
-        <Ionicons name={badgeIcon} size={21} color={ui.accentInk} />
+        <Ionicons name={icon} size={21} color={ui.accentInk} />
       </View>
 
       <Text style={[styles.title, { color: ui.ink }]}>{title}</Text>
