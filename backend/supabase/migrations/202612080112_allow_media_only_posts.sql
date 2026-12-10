@@ -112,4 +112,6 @@ begin
   return companion_private.community_comment_json(v_id, a.id);
 end $$;
 
+insert into companion_private.schema_migrations(name) values ('202612080112_allow_media_only_posts');
+
 commit;
