@@ -18,10 +18,10 @@ function memorySourceLabel(source: string): string {
   return source || "长期记忆";
 }
 
-export function MemorySettings({ client, companionId }: { client: ChatClient; companionId: string }) {
+export function MemorySettings({ client, companionId, initiallyExpanded = false }: { client: ChatClient; companionId: string; initiallyExpanded?: boolean }) {
   const { ui } = useSkin();
   const s = useThemedStyles(createStyles);
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(initiallyExpanded);
   const [items, setItems] = useState<CompanionMemory[]>();
   const [body, setBody] = useState("");
   const [notice, setNotice] = useState("");
@@ -55,6 +55,8 @@ export function MemorySettings({ client, companionId }: { client: ChatClient; co
     const result = await client.listMemories?.(companionId);
     if (mounted.current && result) setItems(result.items);
   });
+
+  useEffect(() => { if (initiallyExpanded) void load(); }, [initiallyExpanded, client, companionId]);
 
   const bodyLen = Array.from(body.trim()).length;
 

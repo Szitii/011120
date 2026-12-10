@@ -11,12 +11,12 @@ import type { UiPalette } from "../theme/skinTokens";
 import type { ChatClient } from "./client";
 import { formatReminderTime } from "./reminders";
 
-export function ReminderSettings({ client, companionId }: { client: ChatClient; companionId: string }) {
+export function ReminderSettings({ client, companionId, initiallyExpanded = false }: { client: ChatClient; companionId: string; initiallyExpanded?: boolean }) {
   const { ui } = useSkin();
   const reducedMotion = useReducedMotion();
   const styles = useThemedStyles(createStyles);
   const bellSwing = useRef(new Animated.Value(0)).current;
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(initiallyExpanded);
   const [items, setItems] = useState<ChatReminder[]>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -27,7 +27,6 @@ export function ReminderSettings({ client, companionId }: { client: ChatClient; 
   useEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
 
   const { listReminders, cancelReminder } = client;
-  if (!listReminders || !cancelReminder) return null;
 
   async function run(work: () => Promise<void>) {
     if (pending.current) return;
@@ -46,9 +45,11 @@ export function ReminderSettings({ client, companionId }: { client: ChatClient; 
   }
 
   const load = () => run(async () => {
-    const next = await listReminders(companionId);
+    const next = await listReminders!(companionId);
     if (active.current) setItems(next.items);
   });
+
+  useEffect(() => { if (initiallyExpanded && listReminders && cancelReminder) void load(); }, [initiallyExpanded, client, companionId]);
 
   function cancel(id: string) {
     void run(async () => {
@@ -70,6 +71,8 @@ export function ReminderSettings({ client, companionId }: { client: ChatClient; 
       setConfirmId(undefined);
     });
   }
+
+  if (!listReminders || !cancelReminder) return null;
 
   return (
     <View style={styles.card}>

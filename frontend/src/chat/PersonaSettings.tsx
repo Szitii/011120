@@ -1,7 +1,8 @@
 import { WellTextInput } from "../components/NeumorphicWell";
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
+import { TopGlassToast } from "../components/TopGlassToast";
 import { DewdropLoader } from "../components/DewdropLoader";
 import type { CompanionPersona, PersonaWithExamplesInput } from "../../../contracts/chat";
 import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
@@ -53,11 +54,13 @@ export function PersonaSettings({
   companionId,
   isExternal = false,
   initiallyExpanded = false,
+  saveRef,
 }: {
   client: ChatClient;
   companionId: string;
   isExternal?: boolean;
   initiallyExpanded?: boolean;
+  saveRef?: RefObject<(() => Promise<boolean>) | undefined>;
 }) {
   const { ui } = useSkin();
   const s = useThemedStyles(createStyles);
@@ -67,6 +70,9 @@ export function PersonaSettings({
   const [draft, setDraft] = useState<Record<PersonaField, string>>();
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
+  const [toast, setToast] = useState("");
+  const saving = useRef<Promise<boolean> | undefined>(undefined);
+  const clearToast = useCallback(() => setToast(""), []);
   const [fieldError, setFieldError] = useState<{ field: PersonaField; message: string }>();
   const mounted = useRef(true);
   const pending = useRef(false);
@@ -131,41 +137,50 @@ export function PersonaSettings({
   }
   const hasChanges = Object.keys(changedPatch).length > 0;
 
-  const save = async () => {
-    if (!saved || !draft || !hasChanges || hasOverLimit || pending.current) return;
-    pending.current = true;
-    const version = ++reqId.current;
-    setBusy(true);
-    setNotice("");
-    setFieldError(undefined);
-    try {
-      const updated = await savePersona(companionId, { version: saved.version, ...changedPatch });
-      if (!mounted.current || version !== reqId.current) return;
-      applyLoaded(updated);
-      setNotice("已保存，下一条回复起生效。");
-    } catch (error) {
-      if (!mounted.current || version !== reqId.current) return;
-      if (error instanceof ApiProblemError && error.status === 422 && error.code === "PERSONA_REFUSED") {
-        const refusedField = ALL_FIELDS.find(f => f === error.field) ?? "identitySummary";
-        setFieldError({ field: refusedField, message: personaRefusalMessage(error.reason) });
-        if (EXTRA_FIELDS.some(([f]) => f === refusedField)) setShowMore(true);
-      } else if (error instanceof ApiProblemError && error.status === 409) {
-        try {
-          const latest = await getPersona(companionId);
-          if (!mounted.current || version !== reqId.current) return;
-          applyLoaded(latest);
-          setNotice("人设已在别处更新（或编辑过于频繁），已重新读取，请核对后再保存。");
-        } catch {
-          setNotice("人设已在别处更新，请重新读取。");
+  const save = (): Promise<boolean> => {
+    if (saving.current) return saving.current;
+    if (!saved || !draft || !hasChanges || !savePersona || !getPersona) return Promise.resolve(true);
+    if (hasOverLimit) return Promise.resolve(false);
+    const work = (async () => {
+      pending.current = true;
+      const version = ++reqId.current;
+      setBusy(true);
+      setNotice("");
+      setFieldError(undefined);
+      try {
+        const updated = await savePersona(companionId, { version: saved.version, ...changedPatch });
+        if (!mounted.current || version !== reqId.current) return false;
+        applyLoaded(updated);
+        return true;
+      } catch (error) {
+        if (!mounted.current || version !== reqId.current) return false;
+        if (error instanceof ApiProblemError && error.status === 422 && error.code === "PERSONA_REFUSED") {
+          const refusedField = ALL_FIELDS.find(f => f === error.field) ?? "identitySummary";
+          setFieldError({ field: refusedField, message: personaRefusalMessage(error.reason) });
+          if (EXTRA_FIELDS.some(([f]) => f === refusedField)) setShowMore(true);
+        } else if (error instanceof ApiProblemError && error.status === 409) {
+          try {
+            const latest = await getPersona(companionId);
+            if (!mounted.current || version !== reqId.current) return false;
+            applyLoaded(latest);
+            setToast("人设已在别处更新，已重新读取。");
+          } catch {
+            setToast("暂时无法读取最新人设，请重试。");
+          }
+        } else {
+          setToast(`保存失败。${safeClientMessage(error).title}`);
         }
-      } else {
-        setNotice(`保存失败。${safeClientMessage(error).title}`);
+        return false;
+      } finally {
+        pending.current = false;
+        if (mounted.current && version === reqId.current) setBusy(false);
       }
-    } finally {
-      pending.current = false;
-      if (mounted.current && version === reqId.current) setBusy(false);
-    }
+    })();
+    saving.current = work;
+    void work.then(() => { if (saving.current === work) saving.current = undefined; });
+    return work;
   };
+  if (saveRef) saveRef.current = save;
 
   const renderField = ([key, label, placeholder]: readonly [PersonaField, string, string]) => {
     if (!draft) return null;
@@ -191,6 +206,7 @@ export function PersonaSettings({
             if (fieldError?.field === key) setFieldError(undefined);
             setNotice("");
           }}
+          onBlur={() => { if (!fieldError) void save(); }}
           style={[s.input, isErr && s.inputError]}
         />
         {fieldError?.field === key && <Text accessibilityRole="alert" style={s.errorText}>{fieldError.message}</Text>}
@@ -244,22 +260,13 @@ export function PersonaSettings({
                 <Ionicons name={showMore ? "chevron-up" : "chevron-down"} size={15} color={ui.accentInk} />
               </Pressable>
               {showMore && EXTRA_FIELDS.map(renderField)}
-              <Pressable
-                accessibilityRole="button"
-                disabled={busy || !hasChanges || hasOverLimit}
-                onPress={() => void save()}
-                style={({ pressed }) => [
-                  s.saveBtn,
-                  (busy || !hasChanges || hasOverLimit) && { opacity: 0.5 },
-                  pressed && hasChanges && !busy && { opacity: 0.85 },
-                ]}
-              >
-                <Text style={s.saveBtnText}>{busy ? "保存中…" : "保存人设"}</Text>
-              </Pressable>
+              {busy && <DewdropLoader size="sm" label="正在保存人设" />}
+              {toast && hasChanges && !busy && <CommunityButton label="重试保存人设" onPress={() => void save()} />}
             </>
           )}
         </View>
       )}
+      <TopGlassToast message={toast || undefined} onHide={clearToast} />
     </View>
   );
 }
@@ -299,12 +306,5 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   errorText: { fontSize: 12.5, color: ui.danger },
   moreToggle: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, paddingVertical: 6 },
   moreToggleText: { fontSize: 13, fontWeight: "600", color: ui.accentInk },
-  saveBtn: {
-    height: 44,
-    borderRadius: RADIUS.pill,
-    backgroundColor: ui.accent,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  saveBtnText: { fontSize: 14.5, fontWeight: "700", color: ui.onAccent },
+
 });

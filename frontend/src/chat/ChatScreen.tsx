@@ -32,7 +32,6 @@ import { BlurView } from "expo-blur";
 import { LinearGradient } from "expo-linear-gradient";
 import { AmbientBackdrop } from "../components/AmbientBackdrop";
 import { DewdropLoader } from "../components/DewdropLoader";
-import { BottomSheet } from "../components/BottomSheet";
 import { GlassEmptyState } from "../components/GlassEmptyState";
 import { MOTION_SPRING, motionTokens, REDUCED_MOTION_FADE_MS, useReducedMotion } from "../theme/motionTokens";
 import { hapticImpactLight, hapticImpactMedium } from "../utils/haptics";
@@ -44,7 +43,7 @@ import { connectionFailureMessage } from "./connection-failure";
 import { formatChatAction } from "./actions";
 import { chatTimeDivider } from "./message-time";
 import { compareChatMessages, firstUnreadMessageId, incomingChatMessages, visibleUnreadMessageId } from "./unread";
-import { ChatHistorySearch } from "./ChatHistorySearch";
+import type { HistorySelection } from "./history-search";
 import { makeIdempotencyKey, type ChatClient } from "./client";
 import { chatDraftKey, type ChatDraftStore } from "./draftStore";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
@@ -130,6 +129,8 @@ const CHAT_HEADER_FADE = 32;
 export function ChatScreen({
   client,
   initialChatId,
+  initialHistorySelection,
+  onHistoryApplied,
   companionId,
   companionName,
   ownerName,
@@ -153,6 +154,8 @@ export function ChatScreen({
   client: ChatClient;
   draftStore: ChatDraftStore;
   initialChatId?: string;
+  initialHistorySelection?: HistorySelection;
+  onHistoryApplied?: () => void;
   companionId?: string;
   companionName: string;
   ownerName: string;
@@ -214,9 +217,9 @@ export function ChatScreen({
   const [olderError, setOlderError] = useState("");
   const [showReturnToLatest, setShowReturnToLatest] = useState(false);
   const messageList = useRef<FlatList<ChatMessage>>(null);
-  const [historySearchOpen, setHistorySearchOpen] = useState(false);
-  const [moreOpen, setMoreOpen] = useState(false);
-  const afterMoreDismiss = useRef<"search" | "settings" | undefined>(undefined);
+  const historySelectionRef = useRef(initialHistorySelection);
+  const onHistoryAppliedRef = useRef(onHistoryApplied);
+  onHistoryAppliedRef.current = onHistoryApplied;
   const [highlightedMessage, setHighlightedMessage] = useState<string>();
   const jump = useRef<{ id: string; attempts: number; kind: "search" | "unread" } | undefined>(undefined);
   const jumpTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -239,13 +242,13 @@ export function ChatScreen({
   const jumpId = jump.current?.id;
   const jumpIndex = jumpId ? visibleMessages.findIndex(message => message.id === jumpId) : -1;
   useEffect(() => {
-    if (loading || historySearchOpen || !jump.current || jumpIndex < 0) return;
+    if (loading || !jump.current || jumpIndex < 0) return;
     const target = jump.current;
     const frame = requestAnimationFrame(() => {
       if (jump.current === target) scrollToMessage();
     });
     return () => cancelAnimationFrame(frame);
-  }, [loading, historySearchOpen, jumpId, jumpIndex, scrollToMessage]);
+  }, [loading, jumpId, jumpIndex, scrollToMessage]);
 
   useEffect(() => () => {
     clearTimeout(jumpTimer.current);
@@ -512,7 +515,7 @@ export function ChatScreen({
   const lastRead = useRef<string | undefined>(undefined);
   const messageToRead = chat && visibleUnreadMessageId(messages, chat, viewedIds);
   useEffect(() => {
-    if (!client.markRead || !appActive || loading || historySearchOpen || waitingForUnread.current
+    if (!client.markRead || !appActive || loading || waitingForUnread.current
       || !chat || chatIdRef.current !== chat.id || !messageToRead) return;
     const chatId = chat.id;
     const key = `${chatId}:${messageToRead}`;
@@ -531,9 +534,9 @@ export function ChatScreen({
       // The next successful refresh can retry the same visible read position.
       if (session === sessionRef.current) sendingRead.current = undefined;
     });
-  }, [client, appActive, loading, historySearchOpen, chat, messageToRead, onRead]);
+  }, [client, appActive, loading, chat, messageToRead, onRead]);
 
-  const loadLatest = useCallback(async (targetChatId: string, silent = false) => {
+  const loadLatest = useCallback(async (targetChatId: string, silent = false, selection?: HistorySelection) => {
     if (silent && pollInFlightRef.current) return;
     const reqVersion = silent ? reqVersionRef.current : ++reqVersionRef.current;
     const current = () => chatIdRef.current === targetChatId && reqVersion === reqVersionRef.current;
@@ -554,9 +557,11 @@ export function ChatScreen({
       // Walk older pages on entry until the unread boundary is known. A poll after a
       // long pause can also span more than one page; bridge it to our newest cached row.
       const cursors = new Set<string>();
+      const bridgeHead = selection?.items[0];
       while (cursor && !cursors.has(cursor) && (silent
         ? previousHead && items.length > 0 && compareChatMessages(items[items.length - 1], previousHead) < 0
-        : page.chat.unreadCount && !firstUnread)) {
+        : bridgeHead ? items.length > 0 && compareChatMessages(items[items.length - 1], bridgeHead) < 0
+          : page.chat.unreadCount && !firstUnread)) {
         cursors.add(cursor);
         const older = await client.getChat(targetChatId, cursor);
         if (!current()) return;
@@ -567,7 +572,18 @@ export function ChatScreen({
       if (cursor && cursors.has(cursor)) cursor = null;
 
       if (!silent) {
-        if (firstUnread) {
+        if (selection) {
+          const selectedTail = selection.items.at(-1);
+          const fetchedTail = items.at(-1);
+          if (selectedTail && (!fetchedTail || compareChatMessages(selectedTail, fetchedTail) >= 0)) cursor = selection.nextCursor;
+          items = mergeLatestMessages(selection.items, items);
+          firstUnread = firstUnreadMessageId(items, page.chat);
+          if (items.some(item => item.id === selection.id)) {
+            waitingForUnread.current = selection.id;
+            jump.current = { id: selection.id, attempts: 0, kind: "search" };
+            setHighlightedMessage(selection.id);
+          }
+        } else if (firstUnread) {
           waitingForUnread.current = firstUnread;
           jump.current = { id: firstUnread, attempts: 0, kind: "unread" };
         }
@@ -596,6 +612,7 @@ export function ChatScreen({
       setChat(page.chat);
       setMessages(previous => silent ? mergeLatestMessages(previous, items) : items);
       if (!silent) setError(null);
+      return true;
     } catch (e) {
       if (!silent && current()) setError(safeClientMessage(e).title);
     } finally {
@@ -659,8 +676,13 @@ export function ChatScreen({
         }
         chatIdRef.current = targetId;
         adoptDraftKey(targetId);
-        await loadLatest(targetId, false);
-        if (active && autoFocus) {
+        const selection = historySelectionRef.current;
+        const loaded = await loadLatest(targetId, false, selection);
+        if (active && loaded && selection) {
+          historySelectionRef.current = undefined;
+          onHistoryAppliedRef.current?.();
+        }
+        if (active && autoFocus && !selection) {
           focusTimer = setTimeout(() => inputRef.current?.focus(), 220);
         }
       } catch (e) {
@@ -985,19 +1007,6 @@ export function ChatScreen({
     }
   }
 
-  function openHistoryMessage(id: string, history: ChatMessage[]) {
-    clearTimeout(jumpTimer.current);
-    waitingForUnread.current = undefined;
-    jump.current = { id, attempts: 0, kind: "search" };
-    setMessages(previous => {
-      const combined = new Map(history.map(message => [message.id, message]));
-      for (const message of previous) combined.set(message.id, message);
-      return [...combined.values()].sort(compareChatMessages);
-    });
-    setHighlightedMessage(id);
-    setHistorySearchOpen(false);
-  }
-
   async function copyMessage(text: string) {
     const session = sessionRef.current;
     let copied = false;
@@ -1178,25 +1187,6 @@ export function ChatScreen({
     </Pressable>;
   }
 
-  function openMoreAction(action: "search" | "settings") {
-    if (!chat) return;
-    if (action === "settings") {
-      onOpenSettings(chat.id, directMember?.companionId);
-      return;
-    }
-    clearTimeout(jumpTimer.current);
-    jump.current = undefined;
-    setHistorySearchOpen(true);
-  }
-
-  function chooseMoreAction(action: "search" | "settings") {
-    Keyboard.dismiss();
-    setTray("none");
-    setMoreOpen(false);
-    if (Platform.OS === "ios") afterMoreDismiss.current = action;
-    else openMoreAction(action);
-  }
-
   const headerOpacity = skin.isDark ? 0.94 : 0.92;
 
   return (
@@ -1278,11 +1268,10 @@ export function ChatScreen({
         {chat ? (
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="聊天更多选项"
-            accessibilityState={{ expanded: moreOpen }}
+            accessibilityLabel="聊天设置"
             style={({ pressed }) => [styles.backCircle, { zIndex: 2 }, pressed && { opacity: 0.78 }]}
             disabled={sending || voiceBusy || loading}
-            onPress={() => { Keyboard.dismiss(); setMoreOpen(true); }}
+            onPress={() => { Keyboard.dismiss(); onOpenSettings(chat.id, directMember?.companionId); }}
           >
             <LiquidGlassSurface glass tint={glassTint} borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
             <Ionicons name="ellipsis-horizontal" size={19} color={ui.ink} />
@@ -1741,29 +1730,6 @@ export function ChatScreen({
           }}
         />
         </View>
-      )}
-
-      <BottomSheet visible={moreOpen} title="更多选项" onClose={() => setMoreOpen(false)} onDismiss={() => {
-        const action = afterMoreDismiss.current;
-        afterMoreDismiss.current = undefined;
-        if (action) openMoreAction(action);
-      }}>
-        {([
-          { action: "search", label: "查找聊天记录", icon: "search-outline" },
-          { action: "settings", label: "聊天设置", icon: "settings-outline" },
-        ] as const).map(({ action, label, icon }) => (
-          <Pressable key={action} accessibilityRole="button" style={({ pressed }) => [styles.moreRow, pressed && styles.morePressed]}
-            onPress={() => chooseMoreAction(action)}>
-            <Ionicons name={icon} size={19} color={ui.accentInk} />
-            <Text style={styles.moreLabel}>{label}</Text>
-            <Ionicons name="chevron-forward" size={16} color={ui.secondaryIcon} />
-          </Pressable>
-        ))}
-      </BottomSheet>
-
-      {historySearchOpen && chat && (
-        <ChatHistorySearch key={chat.id} client={client} chatId={chat.id}
-          onClose={() => setHistorySearchOpen(false)} onSelect={openHistoryMessage} />
       )}
 
       <ChatDepthFocusMenu
@@ -2303,10 +2269,6 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     justifyContent: "center",
   },
   headerSpacer: { width: CHAT_HEADER_BUTTON },
-  moreRow: { minHeight: 48, flexDirection: "row", alignItems: "center", paddingHorizontal: 8, gap: 10,
-    borderBottomWidth: StyleSheet.hairlineWidth, borderColor: ui.line },
-  moreLabel: { flex: 1, fontSize: 15, fontWeight: "600", color: ui.ink },
-  morePressed: { opacity: 0.68 },
   highlightedMessage: { backgroundColor: ui.accentWash, borderRadius: RADIUS.bubble },
   titleCenterOverlay: {
     position: "absolute",

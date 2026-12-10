@@ -214,9 +214,5 @@ export async function loadChatTheme(ownerId: string, chatId: string): Promise<Ch
 }
 
 export async function saveChatTheme(ownerId: string, chatId: string, pref: ChatThemePreference): Promise<void> {
-  try {
-    await AsyncStorage.setItem(storageKey(ownerId, chatId), JSON.stringify(pref));
-  } catch {
-    // ignore storage errors
-  }
+  await AsyncStorage.setItem(storageKey(ownerId, chatId), JSON.stringify(pref));
 }
