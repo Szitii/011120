@@ -157,7 +157,7 @@ it("has the picture-reading model describe a picture, and hands the pictures the
   const { port, reserved } = bookingPort();
 
   assert.deepEqual(await platform.see(job, { port, signal }), { description: "一只橘猫趴在窗台上 晒太阳" });
-  assert.deepEqual([requests[0]![0], requests[0]![1].images, requests[0]![1].maxTokens], ["other-vision", [job.picture], 400]);
+  assert.deepEqual([requests[0]![0], requests[0]![1].images, requests[0]![1].maxTokens, requests[0]![1].purpose], ["other-vision", [job.picture], 400, undefined]);
   assert.match(requests[0]![1].user, /发图的人同时说了：「我家的猫」/);
   const { inputTokens, ...booked } = reserved[0]!;
   assert.deepEqual(booked, { replyId: "reply", claimId: "claim", purpose: "REPLY", traceId: "reply", provider: "other", model: "other-vision",

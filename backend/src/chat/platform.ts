@@ -36,6 +36,12 @@ const PICTURE_TOKENS = 1_024;
 /** How often the model may ask for tool calls before it has to answer, and how many calls one of its answers may ask for. */
 const TOOL_ROUNDS = 4;
 const CALLS_PER_ROUND = 4;
+/**
+ * The calls in which the Companion speaks to the Owner (a chat reply, writing first, a reminder) take
+ * the model's reply sampling (CatalogModel.sampling). So do the rounds of a reply with tools: any of
+ * them may be the answer the Owner reads.
+ */
+const SPEAKS = { purpose: "reply" } as const;
 
 type Failed = { failed: "DISABLED" | "QUOTA" };
 /** Books one call in the ledger, for a chat turn or a diary entry. */
@@ -142,13 +148,13 @@ export class PlatformChatModel implements ChatModel {
           .catch((error: unknown) => {
             if (!(error instanceof ProviderError && error.status === 400)) throw error;
             return this.#run(port, book("REPLY", "plain"), m, replyPrompt(read, memories, texts, undefined, { world, skills }), REPLY_TOKENS, signal,
-              MAX_INPUT_TOKENS, undefined, sees(m) ? pictures.map(picture => picture.picture) : undefined);
+              MAX_INPUT_TOKENS, undefined, sees(m) ? pictures.map(picture => picture.picture) : undefined, SPEAKS);
           });
       }
       return this.#run(port, book("REPLY"), m,
         replyPrompt(read, memories, texts, undefined, { web: browses(m), world, skills }), REPLY_TOKENS, signal, MAX_INPUT_TOKENS,
         browses(m) ? replyPrompt(read, memories, texts, undefined, { world, skills }) : undefined,
-        sees(m) ? pictures.map(picture => picture.picture) : undefined);
+        sees(m) ? pictures.map(picture => picture.picture) : undefined, SPEAKS);
     });
     if ("failed" in result) return result;
     if (result.web !== undefined) searched?.(result.web, result.inputTokens);
@@ -208,7 +214,7 @@ export class PlatformChatModel implements ChatModel {
     for (let round = 0; ; round += 1) {
       const answerNow = round >= TOOL_ROUNDS;
       const result = await this.#run(port, book(round), model, prompt, REPLY_TOKENS, signal, MAX_INPUT_TOKENS, undefined, images,
-        { tools: box.specs, exchange, answerNow });
+        { tools: box.specs, exchange, answerNow, ...SPEAKS });
       if ("failed" in result || result.refused || answerNow || !result.toolCalls?.length) return result;
       const calls = result.toolCalls.slice(0, CALLS_PER_ROUND);
       const results: string[] = [];
@@ -245,17 +251,18 @@ export class PlatformChatModel implements ChatModel {
    * real usage, also when that is more: the day's budget then shrinks by what was really used, a
    * wallet is charged no more than was held for it, and the trace carries the number (`webTokens`).
    *
-   * `images`: pictures that go with the user text, for a model that takes them. `functions`: the
-   * tools declared for this answer and what was called so far (see #withTools).
+   * `images`: pictures that go with the user text, for a model that takes them. `more`: the tools
+   * declared for this answer and what was called so far (see #withTools), and what the call is for
+   * (SPEAKS: the Companion speaking to the Owner; left out: anything else).
    */
   async #run(port: ChatPort, book: Book, model: CatalogModel, prompt: { system: string; user: string }, maxTokens: number,
     signal: AbortSignal, maxInput = MAX_INPUT_TOKENS, plain?: { system: string; user: string },
-    images?: readonly Picture[], functions?: Pick<ModelRequest, "tools" | "exchange" | "answerNow">): Promise<ModelResult | Failed> {
+    images?: readonly Picture[], more?: Pick<ModelRequest, "tools" | "exchange" | "answerNow" | "purpose">): Promise<ModelResult | Failed> {
     // About one token per character for Chinese, fewer for other text: a safe upper estimate. A picture counts as the
     // most it can be billed; the tools and what they returned so far count as the text they are sent as.
     const inputTokens = plain ? maxInput
       : Math.min(maxInput, prompt.system.length + prompt.user.length + PICTURE_TOKENS * (images?.length ?? 0)
-        + (functions === undefined ? 0 : JSON.stringify([functions.tools, functions.exchange]).length));
+        + (more?.tools === undefined ? 0 : JSON.stringify([more.tools, more.exchange]).length));
     const costMinor = Math.ceil(this.#catalog.cost(model, inputTokens, maxTokens));
     const booked = await book({
       provider: model.provider, model: model.model, pricingVersion: PRICING_VERSION, inputTokens, outputTokens: maxTokens, costMinor,
@@ -265,7 +272,7 @@ export class PlatformChatModel implements ChatModel {
     let result: ModelResult;
     try {
       result = await this.#call(model, { ...prompt, maxTokens, signal, ...(plain ? { web: { without: plain } } : {}),
-        ...(images?.length ? { images } : {}), ...functions });
+        ...(images?.length ? { images } : {}), ...more });
     } catch (error) {
       await port.settle(booked.transactionId, inputTokens, maxTokens, costMinor, false);
       throw error;

@@ -725,6 +725,22 @@ function setting(turn: ChatClaim): string {
     `你在群聊里的活跃度是「${ACTIVITY[turn.companion.settings.groupActivity] ?? ACTIVITY.NORMAL}」。`;
 }
 
+/** How much of the persona's 说话风格 the last lines repeat, in characters. */
+export const TAIL_STYLE_CHARS = 60;
+
+/**
+ * The very last lines before the model answers: who it is (with the persona's 说话风格, for a persona
+ * that still has the field) and the operators' reminder of how to talk (CHAT_TAIL). In a long chat
+ * the rules at the top are far away and the model drifts into an assistant's voice; this is what it
+ * reads last. A persona saved as one text (body) is told only as that text (see persona()), so it
+ * has no separate style here, and only the name is told.
+ */
+function tailLines(turn: ChatClaim, texts: PromptTexts): string[] {
+  const document = turn.companion.identity && typeof turn.companion.identity === "object" ? turn.companion.identity as Record<string, unknown> : {};
+  const style = typeof document.body === "string" ? "" : Array.from(describe(document.speakingStyle)).slice(0, TAIL_STYLE_CHARS).join("");
+  return ["", `（记住：你是「${turn.companion.displayName}」${style ? `，说话风格：${style}` : ""}。）`, ...promptLines(texts, "CHAT_TAIL")];
+}
+
 /**
  * `more.web`: the model that will write this reply can search the web, and may (see platform.ts).
  * `more.world`: the Companion's world book; the entries the conversation touches are told.
@@ -785,6 +801,7 @@ export function replyPrompt(turn: ChatClaim, memories: readonly Remembered[] = [
     // The turn the Owner's yes started: the call has just come back, and that is what there is to say.
     ...(resultJustIn(turn.history)
       ? ["（你请主人确认的操作刚刚有了结果，见上面聊天记录里那一条。现在把结果告诉主人：成功了就说清楚接下来要主人做什么，有支付链接就原样发给主人；没成功就照实说；写着“结果不确定”的，请主人先去对方那里确认，或者用查询类的工具查一下，不要重新办一次。）"] : []),
+    ...tailLines(turn, texts),
   ].join("\n");
   return { system, user };
 }

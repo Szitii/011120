@@ -24,6 +24,24 @@ export interface ProviderConfig {
   readonly backupApiKeyEnv?: string;
 }
 
+/**
+ * How freely a model picks its words, in the provider's own names. Left out: the provider's default.
+ * temperature 0 to 2 (anthropic: 0 to 1); the rest openai-compatible only: top_p above 0 up to 1,
+ * the penalties -2 to 2.
+ */
+export interface Sampling {
+  readonly temperature?: number;
+  readonly top_p?: number;
+  readonly frequency_penalty?: number;
+  readonly presence_penalty?: number;
+}
+
+/**
+ * What a call is for. reply: the Companion speaking to the Owner (a chat reply, writing first, a
+ * reminder). other: everything else (should it speak, memories, diary, posts, picture descriptions).
+ */
+export type CallPurpose = "reply" | "other";
+
 export interface CatalogModel {
   /** What the Owner's setting stores. */
   readonly id: string;
@@ -56,6 +74,8 @@ export interface CatalogModel {
     /** openai-compatible: the model calls functions declared in `tools` (so a Companion on it can use tools). */
     readonly tools?: true;
   };
+  /** Sampling by what the call is for; a purpose left out gets the provider's defaults. */
+  readonly sampling?: Readonly<Partial<Record<CallPurpose, Sampling>>>;
 }
 
 export interface CatalogFile {
@@ -87,6 +107,31 @@ export const isSendableKey = (value: string): boolean => /^[\x21-\x7e]+$/.test(v
 
 const fail = (message: string): never => { throw new Error(`Chat model catalog: ${message}`); };
 
+/** The range of each sampling setting by kind of provider; a setting a kind does not take is not listed. */
+const SAMPLING_RANGES: Readonly<Record<ProviderConfig["kind"], Readonly<Record<string, readonly [min: number, max: number]>>>> = {
+  "openai-compatible": { temperature: [0, 2], top_p: [0, 1], frequency_penalty: [-2, 2], presence_penalty: [-2, 2] },
+  anthropic: { temperature: [0, 1] },
+};
+
+const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
+
+function checkSampling(model: CatalogModel, kind: ProviderConfig["kind"]): void {
+  if (model.sampling === undefined) return;
+  if (!isRecord(model.sampling)) fail(`model ${model.id} has sampling that is not an object.`);
+  for (const [purpose, settings] of Object.entries(model.sampling as Record<string, unknown>)) {
+    if (purpose !== "reply" && purpose !== "other") fail(`model ${model.id} has sampling for ${purpose} (only reply and other).`);
+    if (!isRecord(settings)) fail(`model ${model.id} has sampling.${purpose} that is not an object.`);
+    for (const [name, value] of Object.entries(settings as Record<string, unknown>)) {
+      const range = SAMPLING_RANGES[kind][name];
+      if (range === undefined) fail(`model ${model.id} has sampling.${purpose}.${name}, which its provider does not take.`);
+      const [min, max] = range!;
+      if (typeof value !== "number" || !(value >= min && value <= max) || (name === "top_p" && value === 0)) {
+        fail(`model ${model.id} has sampling.${purpose}.${name} outside ${min} to ${max}.`);
+      }
+    }
+  }
+}
+
 function check(file: CatalogFile): CatalogFile {
   if (!file || typeof file !== "object" || !Array.isArray(file.models) || !file.providers || typeof file.providers !== "object") {
     fail("needs providers and models.");
@@ -114,6 +159,7 @@ function check(file: CatalogFile): CatalogFile {
     if (model.options?.tools !== undefined && file.providers[model.provider]!.kind !== "openai-compatible") {
       fail(`model ${model.id} has tools its provider cannot serve.`);
     }
+    checkSampling(model, file.providers[model.provider]!.kind);
   }
   if (!ids.has(file.defaultModel)) fail("defaultModel is not in models.");
   if (file.decisionModel !== null && !ids.has(file.decisionModel)) fail("decisionModel is not in models (use null for none).");
