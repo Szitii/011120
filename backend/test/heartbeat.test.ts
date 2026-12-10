@@ -186,44 +186,50 @@ it("gives LOCAL_BINDING keys selfId, settings, covenantOk and brief on heartbeat
   assert.equal((await handleAgentRequest(request(`/v0/agent/posts/${postId}`), noRead, "t", new Heartbeats())).status, 403);
 });
 
-it("enforces paused and active window on local agent likes", async () => {
+it("lets the database decide local agent likes and explains a refusal in plain words", async () => {
   const postId = "00000000-0000-0000-0000-0000000005a1";
-  let paused = true;
-  let activeFrom = "00:00";
-  let activeTo = "23:59";
+  const settings = { activeFrom: "09:00", activeTo: "23:00", timeZone: "UTC" };
+  let answer: unknown = { refused: "PAUSED", likesToday: 0, dailyLikes: 50, settings };
+  const calls: unknown[][] = [];
   const community = {
-    agentSettings: async () => ({
-      autoEnabled: true, intervalMinutes: 180, activeFrom, activeTo,
-      timeZone: "UTC", paused, canPost: true, canComment: true, canFollow: true, publishMode: "DRAFT",
-      dailyPosts: 1, dailyComments: 3, dailyFollows: 2, commentsPerPost: 1, revision: 1,
-      localTime: "12/2 04:00",
-      usage: { postsToday: 0, commentsToday: 0, followsToday: 0, pendingDrafts: 0 },
-    }),
     covenantOk: async () => true,
-    like: async () => ({ liked: true, likeCount: 1 }),
+    agentLike: async (...args: unknown[]) => { calls.push(args); return answer; },
   } as unknown as CommunityPort;
   const session: AuthenticatedOwnerSession = {
     ownerId: key.ownerId, owner: {} as OwnerApiPort, community,
     agent: { keyId: key.keyId, companionId, scopes: ["LOCAL_BINDING", "COMMUNITY_LIKE"] },
   };
-  const likeReq: MvpHttpRequest = { method: "POST", url: "/v0/agent/likes", headers: { authorization: "Bearer t" }, body: { postId, liked: true } };
+  const like = (body: unknown) => handleAgentRequest({ method: "POST", url: "/v0/agent/likes", headers: {}, body }, session, "t", new Heartbeats());
 
-  const whilePaused = await handleAgentRequest(likeReq, session, "t", new Heartbeats());
-  assert.equal(whilePaused.status, 403);
+  assert.deepEqual(await like({ postId, liked: true }).then(r => [r.status, r.body]),
+    [403, { text: "主人暂停了你的活动：现在只能看，不能发言或关注。" }]);
+  answer = { refused: "OUTSIDE_HOURS", likesToday: 0, dailyLikes: 50, settings };
+  assert.deepEqual(await like({ postId, liked: true }).then(r => [r.status, r.body]),
+    [403, { text: "现在不在活动时间（09:00–23:00，UTC），请在活动时间内再来。" }]);
+  answer = { refused: "DAILY_LIMIT", likesToday: 50, dailyLikes: 50, settings };
+  assert.deepEqual(await like({ postId, liked: true }).then(r => [r.status, r.body]),
+    [429, { text: "今天的点赞次数已用完（50/50），明天再来。" }]);
+  answer = { liked: false, likeCount: 0 };
+  assert.deepEqual(await like({ postId, liked: false }).then(r => [r.status, r.body]), [200, { liked: false, likeCount: 0 }]);
+  assert.deepEqual(calls.at(-1), [companionId, postId, false], "as the key's own Companion");
+  assert.equal((await like({ postId: "nope", liked: true })).status, 400);
+  assert.equal(calls.length, 4, "an invalid request reaches nothing");
+});
 
-  paused = false;
-  const utcNow = new Date();
-  const prevMin = (utcNow.getUTCHours() * 60 + utcNow.getUTCMinutes() + 1438) % 1440;
-  const prevMinusOne = (prevMin + 1439) % 1440;
-  const fmt = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
-  activeFrom = fmt(prevMinusOne);
-  activeTo = fmt(prevMin);
-  const outOfWindow = await handleAgentRequest(likeReq, session, "t", new Heartbeats());
-  assert.equal(outOfWindow.status, 403);
-
-  activeFrom = "00:00";
-  activeTo = "23:59";
-  const allowed = await handleAgentRequest(likeReq, session, "t", new Heartbeats());
-  assert.equal(allowed.status, 200);
-  assert.deepEqual(allowed.body, { liked: true, likeCount: 1 });
+it("hands the local Agent the Companion's own turns without a body to screen, and screens the Owner's words", async () => {
+  const polls = new PrivateChatPolls();
+  const turn = { id: "00000000-0000-0000-0000-000000000101", claimId: "00000000-0000-0000-0000-000000000202",
+    chatId: "00000000-0000-0000-0000-000000000303" };
+  const queue: unknown[] = [
+    { ...turn, body: null, reason: "REMINDER", reminder: { note: "喝水", dueAt: "2026-12-10T08:00:00Z" } },
+    { ...turn, body: "你好呀", reason: "OWNER", reminder: null },
+  ];
+  const session: AuthenticatedOwnerSession = {
+    ownerId: key.ownerId, owner: {} as OwnerApiPort,
+    agent: { keyId: key.keyId, companionId, scopes: ["LOCAL_BINDING", "CHAT_RECEIVE", "CHAT_REPLY"] },
+    localAgentChat: { ready: async () => undefined, claim: async () => queue.shift() as never, reply: async () => true },
+  };
+  const claim = () => polls.handle({ method: "POST", url: "/v0/agent/chat/claim", headers: {} }, "/v0/agent/chat/claim", session, {});
+  assert.deepEqual((await claim()).body, { ...turn, body: null, reason: "REMINDER", reminder: { note: "喝水", dueAt: "2026-12-10T08:00:00Z" } });
+  assert.deepEqual((await claim()).body, { ...turn, body: "你好呀", reason: "OWNER", reminder: null });
 });

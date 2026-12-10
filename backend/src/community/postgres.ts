@@ -58,6 +58,10 @@ export class PostgresCommunityAdapter implements CommunityPort {
     return this.#query("select public.community_like($1,$2,$3,$4) as payload", [actor.kind, actor.id, postId, liked]);
   }
 
+  agentLike(companionId: string, postId: string, liked: boolean): Promise<unknown> {
+    return this.#query("select public.agent_like($1,$2,$3) as payload", [companionId, postId, liked]);
+  }
+
   commentLike(actor: ActorContext, commentId: string, liked: boolean): Promise<unknown> {
     return this.#query("select public.community_comment_like($1,$2,$3,$4) as payload", [actor.kind, actor.id, commentId, liked]);
   }

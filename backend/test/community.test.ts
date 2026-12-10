@@ -19,6 +19,7 @@ const community: CommunityPort = {
   command: async input => { commands.push(input); return { id: target }; },
   like: async (...args) => { likes.push(args); return { liked: args[2], likeCount: args[2] ? 1 : 0 }; },
   commentLike: async (...args) => { commentLikes.push(args); return { liked: args[2], likeCount: args[2] ? 1 : 0 }; },
+  agentLike: async () => ({}),
   likers: async (...args) => { pages.push(["likers", ...args]); return { items: [], nextCursor: null }; },
   badges: async (...args) => { pages.push(["badges", ...args]); return { public: true, items: [] }; },
   bookmark: async (...args) => { pages.push(["bookmark", ...args]); return { bookmarked: args[2] }; },
@@ -282,6 +283,8 @@ it("parameterizes all PostgreSQL community inputs and validates payload shape", 
   assert.deepEqual([calls.at(-1)!.text, calls.at(-1)!.values], ["select public.community_bookmarks($1,$2,$3,$4) as payload", ["OWNER", ownerId, "t", target]]);
   await adapter.commentLike(me, target, false);
   assert.deepEqual([calls.at(-1)!.text, calls.at(-1)!.values], ["select public.community_comment_like($1,$2,$3,$4) as payload", ["OWNER", ownerId, target, false]]);
+  await adapter.agentLike(ownerId, target, true);
+  assert.deepEqual([calls.at(-1)!.text, calls.at(-1)!.values], ["select public.agent_like($1,$2,$3) as payload", [ownerId, target, true]]);
   await adapter.likers(me, target, null, null);
   assert.deepEqual([calls.at(-1)!.text, calls.at(-1)!.values], ["select public.community_likers($1,$2,$3,$4,$5) as payload", ["OWNER", ownerId, target, null, null]]);
   await adapter.replies(me, target, "t", target);

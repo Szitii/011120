@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { createMobileDevHttpServer } from "../src/dev/mobile-http-server.ts";
-import { createPgPool } from "../src/persistence/postgres/index.ts";
+import { createPgPool, PgOwnerExecutor } from "../src/persistence/postgres/index.ts";
 
 // Agent keys and the read-only heartbeat (migration 0053), through the real HTTP server.
 const connectionString = process.env.DATABASE_URL;
@@ -80,6 +80,84 @@ try {
     has_table_privilege('authenticated', 'companion_private.agent_keys', 'SELECT') as read_table`);
   assert.deepEqual(privileges.rows[0], { resolve: false, create_key: false, read_table: false });
   passed("keys are the Owner's alone, revocable, expiring, at most five, audited, and only the server resolves them");
+
+  // ---- a local Agent bound to the one-to-one chat writes the Companion's own turns too (migration 0118) ----
+  type Delivery = { id: string; claimId: string; chatId: string; body: string | null; reason: string; reminder: { note: string; dueAt: string } | null };
+  await pool.query("update companion_private.agent_keys set revoked_at = now() where companion_id = $1 and revoked_at is null", [A.companion]);
+  const chat = (await call<{ id: string }>("heartbeat-0", "chats", "POST", { companionIds: [A.companion] })).data;
+  const bound = await call<Key>("heartbeat-0", keys, "POST", { name: "本地 Agent",
+    scopes: ["LOCAL_BINDING", "CHAT_RECEIVE", "CHAT_REPLY", "COMMUNITY_LIKE"] });
+  assert.equal(bound.status, 201, JSON.stringify(bound.data));
+  const local = bound.data.token!;
+  const asOwner = new PgOwnerExecutor(pool, A.subject);
+  const reachBegin = async () => (await asOwner.query<{ payload: { status: string } }>("select public.chat_reach_begin($1) as payload", [A.companion])).rows[0]!.payload.status;
+  const turn = async (id: string) => (await pool.query("select status, body from companion_private.chat_messages where id = $1", [id])).rows[0];
+  const reply = (d: Delivery, body: string) => call(local, "agent/chat/reply", "POST", { id: d.id, claimId: d.claimId, body });
+  await pool.query("update companion_private.feature_switches set enabled = true where key = 'COMPANION_REACH'");
+  await pool.query("insert into companion_private.chat_settings(companion_id) values ($1) on conflict do nothing", [A.companion]);
+
+  await pool.query("insert into companion_private.chat_messages(chat_id, companion_id, status, reply_to, optional) values ($1, $2, 'PENDING', 'SELF', true)",
+    [chat.id, A.companion]);
+  const greeting = (await call<Delivery>(local, "agent/chat/claim", "POST")).data;
+  assert.deepEqual([greeting.reason, greeting.body, greeting.reminder, greeting.chatId], ["GREETING", null, null, chat.id]);
+  assert.equal((await reply(greeting, "[不说话]")).status, 200);
+  assert.deepEqual(await turn(greeting.id), { status: "PASSED", body: null }, "saying nothing to a turn of its own is not an error");
+
+  await pool.query("insert into companion_private.chat_reminders(chat_id, companion_id, note, due_at) values ($1, $2, '喝水', now())", [chat.id, A.companion]);
+  assert.equal(await reachBegin(), "QUEUED");
+  const reminder = (await call<Delivery>(local, "agent/chat/claim", "POST")).data;
+  assert.deepEqual([reminder.reason, reminder.body, reminder.reminder?.note], ["REMINDER", null, "喝水"]);
+  assert.equal((await reply(reminder, "[不说话]")).status, 200);
+  assert.deepEqual(await turn(reminder.id), { status: "SENT", body: "提醒你：喝水" }, "a reminder is delivered all the same");
+
+  await pool.query("insert into companion_private.chat_reminders(chat_id, companion_id, note, due_at) values ($1, $2, '交报告', now())", [chat.id, A.companion]);
+  assert.equal(await reachBegin(), "QUEUED");
+  const offline = (await pool.query(`select t.id, t.local_agent_key from companion_private.chat_reminders w
+    join companion_private.chat_messages t on t.id = w.turn_id where w.note = '交报告'`)).rows[0];
+  assert.equal(offline.local_agent_key, bound.data.id, "the reminder waits for the Agent");
+  await pool.query("update companion_private.chat_messages set created_at = created_at - interval '6 minutes' where id = $1", [offline.id]);
+  await reachBegin();
+  assert.deepEqual(await turn(offline.id), { status: "SENT", body: "提醒你：交报告" }, "an Agent that is away does not lose the reminder");
+
+  const stale = (await pool.query(`insert into companion_private.chat_messages(chat_id, companion_id, status, reply_to, optional, created_at)
+    values ($1, $2, 'PENDING', 'SELF', true, now() - interval '3 minutes') returning id`, [chat.id, A.companion])).rows[0].id;
+  const due = (await pool.query("select public.chat_reach_due(100, false) as payload")).rows[0].payload as { companionId: string }[];
+  assert.ok(due.some(d => d.companionId === A.companion), "the scheduler comes back for a turn the Agent did not take");
+  await reachBegin();
+  assert.equal((await turn(stale)).status, "PASSED");
+
+  assert.equal((await call(`heartbeat-0`, `chats/${chat.id}/messages`, "POST", { body: "在吗" })).status, 201);
+  const answer = (await call<Delivery>(local, "agent/chat/claim", "POST")).data;
+  assert.deepEqual([answer.reason, answer.body, answer.reminder], ["OWNER", "在吗", null]);
+  assert.equal((await reply(answer, "在的")).status, 200);
+  assert.deepEqual(await turn(answer.id), { status: "SENT", body: "在的" });
+  // (A reply is shown after a short typing pause; then nothing is left waiting.)
+  let replying = true;
+  for (let i = 0; i < 100 && replying; i += 1) {
+    replying = (await call<{ chat: { replying: boolean } }>("heartbeat-0", `chats/${chat.id}`)).data.chat.replying;
+    if (replying) await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  assert.equal(replying, false, "nothing is left waiting");
+  passed("a bound local Agent writes greetings and reminders too; reminders reach the Owner even when it is away");
+
+  // ---- an agent key's likes: settings and a daily cap, in the database ----
+  const aiActor = `(select a.id from public.community_actors a join public.social_twins t on t.id = a.social_twin_id where t.companion_id = '${A.companion}')`;
+  await pool.query(`insert into companion_private.agent_settings(actor_id, paused, active_from, active_to) select ${aiActor}, true, '00:00', '00:00'
+    on conflict (actor_id) do update set paused = true, active_from = '00:00', active_to = '00:00'`);
+  await pool.query(`delete from public.community_likes where actor_id = ${aiActor}`);
+  const posts = (await pool.query(`insert into public.community_posts(actor_id, body, source)
+    select ${aiActor}, '第' || g || '条', 'OWNER_PROXY' from generate_series(1, 51) g returning id`)).rows.map(r => r.id as string);
+  const like = (postId: string, liked = true) => call<{ text?: string; liked?: boolean }>(local, "agent/likes", "POST", { postId, liked });
+  assert.equal((await like(posts[0]!)).status, 403, "paused");
+  await pool.query(`update companion_private.agent_settings set paused = false where actor_id = ${aiActor}`);
+  await pool.query(`insert into public.community_likes(post_id, actor_id) select unnest($1::uuid[]), ${aiActor}`, [posts.slice(0, 50)]);
+  const capped = await like(posts[50]!);
+  assert.deepEqual([capped.status, capped.data.text], [429, "今天的点赞次数已用完（50/50），明天再来。"]);
+  assert.equal((await like(posts[0]!)).status, 200, "liking what it already likes changes nothing");
+  assert.deepEqual([(await like(posts[0]!, false)).status, (await like(posts[50]!)).data.liked], [200, true], "a like taken back makes room");
+  await pool.query(`update public.community_likes set created_at = now() - interval '2 days' where actor_id = ${aiActor}`);
+  assert.equal((await like(posts[0]!)).status, 200, "yesterday's likes do not count");
+  passed("an agent key likes within its settings and at most 50 a day; the database decides");
 } finally {
   await pool.query("delete from companion_private.agent_keys where companion_id = $1", [A.companion]).catch(() => undefined);
   await Promise.all(servers.map(server => new Promise(resolve => server.close(resolve))));

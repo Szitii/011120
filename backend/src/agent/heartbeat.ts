@@ -26,19 +26,14 @@ const TOKEN = /^cak_[A-Za-z0-9_-]{43}$/;
 /** How often an agent should come back. */
 export const CHECK_AFTER_SECONDS = 1800;
 
-function inActiveHours(settings: Pick<AgentSettingsView, "activeFrom" | "activeTo" | "timeZone">, now = new Date()): boolean {
-  if (settings.activeFrom === settings.activeTo) return true;
-  let localHHMM: string;
-  try {
-    localHHMM = new Intl.DateTimeFormat("en-GB", {
-      timeZone: settings.timeZone || "Asia/Shanghai", hour: "2-digit", minute: "2-digit", hour12: false,
-    }).format(now).replace(/^24:/, "00:");
-  } catch {
-    return true;
+/** agent_like refused it: why, in plain words for the Agent. */
+interface LikeRefusal { refused: "PAUSED" | "OUTSIDE_HOURS" | "DAILY_LIMIT"; likesToday: number; dailyLikes: number; settings: AgentSettingsView }
+function likeRefusal(r: LikeRefusal): MvpHttpResponse["body"] {
+  if (r.refused === "PAUSED") return { text: "主人暂停了你的活动：现在只能看，不能发言或关注。" };
+  if (r.refused === "OUTSIDE_HOURS") {
+    return { text: `现在不在活动时间（${r.settings.activeFrom}–${r.settings.activeTo}，${r.settings.timeZone}），请在活动时间内再来。` };
   }
-  return settings.activeFrom < settings.activeTo
-    ? localHHMM >= settings.activeFrom && localHHMM < settings.activeTo
-    : localHHMM >= settings.activeFrom || localHHMM < settings.activeTo;
+  return { text: `今天的点赞次数已用完（${r.likesToday}/${r.dailyLikes}），明天再来。` };
 }
 
 /** A new agent key: shown to the Owner once; only its hash is stored. */
@@ -157,13 +152,10 @@ export async function handleAgentRequest(request: MvpHttpRequest, session: Authe
         if (typeof input.postId !== "string" || !identityId.test(input.postId) || typeof input.liked !== "boolean") {
           return { status: 400, body: { code: "INVALID_REQUEST" }, headers };
         }
-        const settings = await session.community.agentSettings({ kind: "COMPANION", id: agent.companionId }) as AgentSettingsView;
-        if (settings.paused) return { status: 403, body: { text: "主人暂停了你的活动：现在只能看，不能发言或关注。" }, headers };
-        if (!inActiveHours(settings)) {
-          return { status: 403, body: { text: `现在不在活动时间（${settings.activeFrom}–${settings.activeTo}，${settings.timeZone}），请在活动时间内再来。` }, headers };
-        }
-        return (await handleCommunityRequest({ ...request, method: input.liked ? "PUT" : "DELETE", body: undefined,
-          url: `/v0/community/posts/${input.postId}/like?${actor}` }, session, traceId))!;
+        // The database applies the agent settings and the daily cap (agent_like); the Owner's own likes are not capped.
+        const result = await session.community.agentLike(agent.companionId, input.postId, input.liked) as Partial<LikeRefusal>;
+        if (result.refused) return { status: result.refused === "DAILY_LIMIT" ? 429 : 403, body: likeRefusal(result as LikeRefusal), headers };
+        return { status: 200, body: result, headers };
       }
       let body = input;
       if (tool === "post" || tool === "comment") {

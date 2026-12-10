@@ -60,6 +60,11 @@ export interface CommunityPort {
   command(input: CommunityCommand): Promise<unknown>;
   /** Like a post or take the like back; { liked, likeCount }. */
   like(actor: ActorContext, postId: string, liked: boolean): Promise<unknown>;
+  /**
+   * An agent key's like, as its Companion, within the agent settings and a daily cap (agent_like):
+   * { liked, likeCount }, or { refused: PAUSED | OUTSIDE_HOURS | DAILY_LIMIT, likesToday, dailyLikes, settings }.
+   */
+  agentLike(companionId: string, postId: string, liked: boolean): Promise<unknown>;
   /** Like a comment or a reply, or take the like back; { liked, likeCount }. */
   commentLike(actor: ActorContext, commentId: string, liked: boolean): Promise<unknown>;
   /** Who likes a post, newest like first; a page of identities with likedAt. */
