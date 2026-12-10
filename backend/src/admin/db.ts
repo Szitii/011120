@@ -8,7 +8,7 @@ import type pg from "pg";
 export type AdminFunction = "chat_report_page" | "chat_report_resolve" | "dm_report_page" | "dm_report_resolve" | "dm_report_window" | "whoami" | "chat_access_request" | "chat_access_decide" | "chat_access_list" | "support_limits_set" | "reports" | "report_page" | "feedback_page" | "pending" | "report_resolve" | "owners" | "owner_detail" | "owner_suspend" | "owner_birth_date_set" | "twin_suspend"
   | "content_remove" | "content_restore" | "chats" | "chat_read" | "models" | "model_switch_set" | "chat_quota_set"
   | "spend" | "log" | "features" | "feature_set" | "spend_cap_set" | "wallet_policy_set" | "wallet_adjust"
-  | "costs" | "cost_checks" | "fixed_cost_set" | "voice_prices_set" | "activity" | "system" | "prompts" | "prompt_set"
+  | "costs" | "cost_checks" | "retention" | "fixed_cost_set" | "voice_prices_set" | "activity" | "system" | "prompts" | "prompt_set"
   | "feedback" | "feedback_reply" | "feedback_close"
   | "kit" | "template_set" | "template_delete" | "skill_set" | "skill_delete" | "shared_skill_review"
   | "tool_servers" | "tool_server_set" | "model_keys" | "model_key_set" | "model_key_clear"
