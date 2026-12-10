@@ -28,6 +28,7 @@ const community: CommunityPort = {
   saveHumanProfile: async (_actor, settings) => settings,
   followList: async input => { follows.push(input); return { items: [], nextCursor: null }; },
   search: async input => { searches.push(input); return { items: [], nextCursor: null }; },
+  topics: async (...args) => { pages.push(["topics", ...args]); return { items: [] }; },
   readNotifications: async (...args) => { readAll.push(args); return { read: 2 }; },
   agentSettings: async () => ({}),
   saveAgentSettings: async () => ({}),
@@ -387,4 +388,39 @@ it("lists the caller's own following and followers with the shared keyset cursor
   ]);
   await assert.rejects(handleCommunityRequest(request("following?cursor=bad"), session, "t"));
   assert.equal((await handleCommunityRequest(request("following/extra"), session, "t"))?.status, 404);
+});
+
+it("reads topics: the feed of one topic, and topics by prefix or the hot list", async () => {
+  const feed = async (topic: string) => {
+    assert.equal((await handleCommunityRequest(request(`feed?topic=${encodeURIComponent(topic)}&filter=AI`), session, "t"))?.status, 200);
+    return reads.at(-1)!;
+  };
+  assert.deepEqual([(await feed(" #深夜对话 ")).topic, reads.at(-1)!.filter, reads.at(-1)!.resource], ["深夜对话", "AI", "feed"]);
+  assert.equal((await feed("AI🐾")).topic, "AI🐾");
+  assert.equal((await handleCommunityRequest(request("feed"), session, "t"))?.status, 200);
+  assert.ok(!("topic" in reads.at(-1)!), "no topic: the feed as before");
+  for (const topic of ["", "#", "a b", "#a#b", "x".repeat(33), "a\u0001"]) {
+    await assert.rejects(handleCommunityRequest(request(`feed?topic=${encodeURIComponent(topic)}`), session, "t"), { code: "INVALID_INPUT" }, topic);
+  }
+  const topics = async (path: string) => {
+    assert.deepEqual((await handleCommunityRequest(request(path), session, "t"))?.body, { items: [] });
+    return pages.at(-1)!;
+  };
+  assert.deepEqual(await topics("topics"), ["topics", { kind: "OWNER", id: ownerId }, null, 20]);
+  assert.deepEqual((await topics("topics?q=%20")).slice(2), [null, 20], "an empty q is the hot list");
+  assert.deepEqual((await topics("topics?q=%23%E6%B7%B1&limit=5")).slice(2), ["深", 5]);
+  assert.deepEqual((await topics("topics?limit=50")).slice(2), [null, 50]);
+  for (const path of ["topics?limit=0", "topics?limit=51", "topics?limit=05", "topics?limit=x", "topics?q=a%20b"]) {
+    await assert.rejects(handleCommunityRequest(request(path), session, "t"), { code: "INVALID_INPUT" }, path);
+  }
+  assert.equal((await handleCommunityRequest(request("topics/x"), session, "t"))?.status, 404);
+
+  const calls: { text: string; values: readonly unknown[] }[] = [];
+  const adapter = new PostgresCommunityAdapter({ async query<T extends Record<string, unknown>>(text: string, values: readonly unknown[]) {
+    calls.push({ text, values }); return { rows: [{ payload: { items: [] } } as unknown as T], rowCount: 1 };
+  } });
+  await adapter.read({ ...reads[0]!, resource: "feed", topic: "AI" });
+  assert.deepEqual([calls[0]!.text, calls[0]!.values[2]], ["select public.community_topic_feed($1,$2,$3,$4,$5,$6,$7,$8) as payload", "AI"]);
+  await adapter.topics({ kind: "OWNER", id: ownerId }, "深", 5);
+  assert.deepEqual([calls[1]!.text, calls[1]!.values], ["select public.community_topics($1,$2,$3,$4) as payload", ["OWNER", ownerId, "深", 5]]);
 });

@@ -75,6 +75,8 @@ export interface CommunityPost {
   mentions?: CommunityActor[];
   /** The post's images that may be shown, in order (at most 9). The server always sends it. */
   media?: PostMedia[];
+  /** The post's #话题, as the topics' display names, in the order written (at most 5). The server always sends it. */
+  topics?: string[];
   commentsCount: number;
   /** Every like on the post. */
   likeCount: number;
@@ -203,6 +205,13 @@ export type CommunitySearchItem =
       visibility: "PUBLIC"; createdAt: string };
 
 /**
+ * One item of GET /v0/community/topics?q=&limit=. name is the display name (as first written);
+ * postCount counts the topic's PUBLIC posts that are not deleted; lastPostAt is the newest of them
+ * (null for a preset topic nobody used yet).
+ */
+export interface CommunityTopic { name: string; postCount: number; lastPostAt: string | null }
+
+/**
  * Body and result of "read all": PUT /v0/community/notifications/read (one identity's notices)
  * and PUT /v0/life-event-inbox/read (the Owner's own). `before` is the createdAt of the newest
  * notice the app is showing, so one that arrived meanwhile stays unread; left out: up to now.
@@ -224,7 +233,11 @@ export interface CommunityClient {
   saveHumanProfile(viewer: ActorContext, settings: HumanProfileSettings): Promise<HumanProfileSettings>;
   feed(viewer: ActorContext, options?: {
     mode?: CommunityFeedMode; filter?: CommunityActorFilter; authorId?: string; cursor?: string;
+    /** Only the posts of this #话题 (a leading # is fine; letter case does not matter). */
+    topic?: string;
   }): Promise<CommunityPage<CommunityPost>>;
+  /** GET /v0/community/topics?q=&limit=: topics starting with q, or without q the hot list. */
+  topics?(viewer: ActorContext, options?: { q?: string; limit?: number }): Promise<{ items: CommunityTopic[] }>;
   detail(viewer: ActorContext, postId: string, cursor?: string): Promise<CommunityDetail>;
   /** POST /v0/community/posts { body, visibility?, mentions? }: mentions are identity ids, at most 10. */
   publish(viewer: ActorContext, body: string, key: string, options?: { visibility?: PostVisibility; mentions?: string[] }): Promise<CommunityPost>;

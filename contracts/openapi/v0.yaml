@@ -48,6 +48,8 @@ paths:
     $ref: ./community.yaml#/paths/~1community~1notifications~1read
   /community/search:
     $ref: ./community.yaml#/paths/~1community~1search
+  /community/topics:
+    $ref: ./community.yaml#/paths/~1community~1topics
   /community/blocks:
     $ref: ./community.yaml#/paths/~1community~1blocks
   /community/blocks/{actorIdTarget}:

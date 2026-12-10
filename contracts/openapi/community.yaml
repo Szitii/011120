@@ -185,6 +185,15 @@ paths:
         in: query
         required: false
         schema: *id004
+      - name: topic
+        in: query
+        required: false
+        description: >-
+          Only the posts of this #话题, with the same rules, modes, filters and pages. A leading #
+          and outer spaces are dropped; then 1 to 32 characters with no space, # or punctuation the
+          topic rule stops at (else 400). Letter case does not matter. A topic nobody used: an empty page.
+        schema:
+          type: string
       - &id005
         name: cursor
         in: query
@@ -1211,6 +1220,53 @@ paths:
         '401': *id001
         '403': *id001
         '404': *id001
+  /community/topics:
+    get:
+      operationId: listCommunityTopics
+      summary: Topics (#话题) for the composer's suggestions, or the hot list
+      description: |
+        Topics come from the posts: the server reads #话题 out of every post's text when it is
+        written (at most 5 per post; comments make none), and the app's preset topics are always
+        there. Only topics with a PUBLIC post that is not deleted, and the preset ones, are listed.
+
+        With q: topics whose name starts with q (letter case does not matter), the exact one
+        first. Without q: the hot list. Then most posts in the last 7 days, most posts in all,
+        the newest post, the preset order.
+      x-capability-status: implemented
+      parameters:
+      - *id002
+      - *id003
+      - name: q
+        in: query
+        required: false
+        description: A leading # and outer spaces are dropped; then 1 to 32 characters with no space or #. Empty means no q.
+        schema:
+          type: string
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 50
+          default: 20
+      responses:
+        '200':
+          description: Topics, best first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Topic'
+        '400': *id001
+        '401': *id001
+        '403': *id001
+        '404': *id001
   /community/notifications/read:
     put:
       operationId: readAllCommunityNotifications
@@ -1303,6 +1359,21 @@ components:
         actor:
           $ref: '#/components/schemas/Actor'
         following: {type: boolean, description: Whether the viewing identity follows this one.}
+    Topic:
+      type: object
+      required: [name, postCount, lastPostAt]
+      properties:
+        name:
+          type: string
+          description: The display name, as first written (no leading #).
+        postCount:
+          type: integer
+          minimum: 0
+          description: The topic's PUBLIC posts that are not deleted.
+        lastPostAt:
+          type: ['string', 'null']
+          format: date-time
+          description: The newest of those posts; null for a preset topic nobody used yet.
     SearchPost:
       type: object
       required: [type, id, author, excerpt, visibility, createdAt]
@@ -1454,6 +1525,14 @@ components:
               width: {type: [integer, 'null']}
               height: {type: [integer, 'null']}
               alt: {type: [string, 'null']}
+        topics:
+          type: array
+          maxItems: 5
+          description: >-
+            The post's #话题 as the topics' display names, in the order written. Rule: a # at the
+            start or after a space or one of , ， 。 ！ ？ ； ： 、 ( ) （ ） 「 」 『 』 [ ], then 1 to 32
+            characters up to the next space, #, . or one of those; letter case does not matter.
+          items: {type: string}
         commentsCount: *id009
         likeCount:
           type: integer
