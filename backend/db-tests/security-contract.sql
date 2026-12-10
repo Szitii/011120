@@ -1086,7 +1086,8 @@ select public.test_assert(
 select public.test_assert(
   (select array_agg(distinct p.proname order by p.proname) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
     where n.nspname = 'companion_admin' and has_function_privilege('companion_support', p.oid, 'EXECUTE'))
-    = array['announcements', 'chat_access_list', 'chat_access_request', 'chat_read', 'chat_report_page', 'chat_report_resolve', 'chats', 'content_remove', 'content_restore', 'feedback', 'feedback_close',
+    = array['announcements', 'chat_access_list', 'chat_access_request', 'chat_read', 'chat_report_page', 'chat_report_resolve', 'chats', 'content_remove', 'content_restore', 'dm_report_page', 'dm_report_resolve', 'dm_report_window',
+      'feedback', 'feedback_close',
       'feedback_page', 'feedback_reply', 'owner_detail', 'owner_suspend', 'owners', 'pending', 'report_image_open', 'report_image_set',
       'report_page', 'report_resolve', 'reports', 'support_message', 'twin_suspend', 'wallet_adjust', 'whoami']::name[]
   and has_function_privilege('companion_support', 'companion_admin.report_page(text,timestamptz,uuid,uuid)'::regprocedure, 'EXECUTE')
@@ -1109,6 +1110,34 @@ select public.test_assert(
   and not exists(select 1 from (values ('anon'), ('authenticated'), ('companion_api'), ('companion_admin'), ('companion_support')) r(role)
     where has_table_privilege(r.role, 'companion_private.chat_reports', 'SELECT')),
   'chat reports are written only through chat_report and read only through the console'
+);
+select public.test_assert(
+  not exists(select 1 from (values ('public.dm_start(uuid,text,jsonb,text)'), ('public.dm_send(uuid,text,jsonb,text)'),
+      ('public.dm_list(text,timestamptz,uuid)'), ('public.dm_messages(uuid,timestamptz,uuid)'), ('public.dm_read(uuid,uuid)'),
+      ('public.dm_answer(uuid,boolean)'), ('public.dm_report(uuid,text,text)')) f(name)
+    where not has_function_privilege('authenticated', f.name::regprocedure, 'EXECUTE')
+      or has_function_privilege('anon', f.name::regprocedure, 'EXECUTE'))
+  and not exists(select 1 from (values ('companion_private.dm_me()'), ('companion_private.dm_blocked(uuid,uuid)'),
+      ('companion_private.dm_mutual(uuid,uuid)'), ('companion_private.dm_reachable(uuid)'),
+      ('companion_private.dm_can_send(companion_private.dm_conversations,uuid)'), ('companion_private.dm_person_json(uuid)'),
+      ('companion_private.dm_message_json(companion_private.dm_messages,uuid)'), ('companion_private.dm_state(companion_private.dm_conversations,uuid)'),
+      ('companion_private.dm_conversation_json(companion_private.dm_conversations,uuid)'), ('companion_private.dm_mine(uuid,uuid)'),
+      ('companion_private.dm_write(uuid,uuid,text,jsonb,text)'), ('companion_private.dm_badges(uuid)'), ('companion_private.dm_export(uuid)'),
+      ('companion_private.dm_report_person(uuid)'), ('companion_private.dm_report_json(companion_private.dm_reports)'),
+      ('companion_admin.dm_report_page(text,timestamptz,uuid,uuid)'), ('companion_admin.dm_report_window(uuid,text)'),
+      ('companion_admin.dm_report_resolve(uuid,text,text)')) f(name)
+    cross join (values ('anon'), ('authenticated'), ('companion_api')) r(role)
+    where has_function_privilege(r.role, f.name::regprocedure, 'EXECUTE'))
+  and not exists(select 1 from (values ('companion_private.dm_conversations'), ('companion_private.dm_members'),
+      ('companion_private.dm_messages'), ('companion_private.dm_reports')) t(name)
+    cross join (values ('anon'), ('authenticated'), ('companion_api'), ('companion_admin'), ('companion_support')) r(role)
+    where has_table_privilege(r.role, t.name, 'SELECT') or has_table_privilege(r.role, t.name, 'INSERT')
+      or has_table_privilege(r.role, t.name, 'UPDATE') or has_table_privilege(r.role, t.name, 'DELETE'))
+  and (select bool_and(relrowsecurity and relforcerowsecurity) from pg_class where oid in ('companion_private.dm_conversations'::regclass,
+    'companion_private.dm_members'::regclass, 'companion_private.dm_messages'::regclass, 'companion_private.dm_reports'::regclass))
+  and has_function_privilege('companion_support', 'companion_admin.dm_report_window(uuid,text)'::regprocedure, 'EXECUTE')
+  and not (select enabled from companion_private.feature_switches where key = 'USER_DMS'),
+  'private messages are reached only through the dm functions as the signed-in person, and by operators only through the report pages; the switch starts off'
 );
 select public.test_assert(
   has_function_privilege('authenticated', 'public.push_device_save(text,text,text,boolean,boolean,boolean)'::regprocedure, 'EXECUTE')

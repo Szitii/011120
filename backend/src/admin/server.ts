@@ -26,7 +26,7 @@ import { ledgerSheets } from "./ledger.ts";
 import { workbook } from "./xlsx.ts";
 import { withPending, announcementsPage, type Announcement, covenantPage, type Covenant, badgesPage, type BadgeRow, BADGE_METRICS, feedbackPage, type FeedbackQueue, chatGatePage, chatPage, costSettingsPage, costsPage, costsYearPage, errorPage, statsPage, systemPage, type Activity, type SystemInfo, logPage, modelsPage, ownerPage, ownersPage, promptsPage, reportsPage, switchTargets, RESOLUTIONS, FEATURES,
   type CatalogEntry, type ChatList, type Costs, type ChatPage, type LogPage, type Models, type OwnerDetail, type OwnerList, type ReportQueue, type SavedPrompts,
-  type Feature, type CostChecks, type Me, type ChatAccess, type ChatReportQueue, chatReportsPage, accessPage, supervisorOnly, forRole, kitPage, type Kit, type ToolServerRow } from "./pages.ts";
+  type Feature, type CostChecks, type Me, type ChatAccess, type ChatReportQueue, chatReportsPage, type DmReportQueue, dmReportsPage, type DmWindow, dmWindowPage, accessPage, supervisorOnly, forRole, kitPage, type Kit, type ToolServerRow } from "./pages.ts";
 import { checkUrl } from "../connections/guard.ts";
 import type { Reviewer } from "./reviewer.ts";
 
@@ -68,6 +68,7 @@ const ROUTES = {
   withdraw: new RegExp(`^/announcements/(${UUID})/withdraw$`),
   chatRequest: new RegExp(`^/chats/(${UUID})/request$`),
   chatReport: new RegExp(`^/chat-reports/(${UUID})/resolve$`),
+  dmReport: new RegExp(`^/dm-reports/(${UUID})/(resolve|window)$`),
   access: new RegExp(`^/access/(${UUID})/(approve|reject)$`),
   uuid: new RegExp(`^${UUID}$`),
 };
@@ -156,13 +157,17 @@ export function createAdminServer(options: AdminServerOptions): Server {
       const one = ROUTES.uuid.test(query.get("id") ?? "") ? query.get("id")! : null;
       const at = query.get("at"), after = query.get("after");
       const cursor = at !== null && !Number.isNaN(Date.parse(at)) && ROUTES.uuid.test(after ?? "") ? [at, after] : [null, null];
+      const counts = db.call<{ reports: number; chatReports?: number; dmReports?: number }>("pending");
       if (query.get("kind") === "chat") {
-        const [chats, counts] = await Promise.all([db.call<ChatReportQueue>("chat_report_page", state, ...cursor, one),
-          db.call<{ reports: number; chatReports?: number }>("pending")]);
-        return chatReportsPage(zone, chats, state, done, counts.reports - (counts.chatReports ?? 0), one);
+        const [chats, c] = await Promise.all([db.call<ChatReportQueue>("chat_report_page", state, ...cursor, one), counts]);
+        return chatReportsPage(zone, chats, state, done, c.reports - (c.chatReports ?? 0) - (c.dmReports ?? 0), one, c.dmReports ?? 0);
       }
-      const [queue, counts] = await Promise.all([db.call<ReportQueue>("report_page", state, ...cursor, one), db.call<{ chatReports?: number }>("pending")]);
-      return reportsPage(zone, queue, state, done, options.reviewer !== undefined, one, counts.chatReports ?? 0);
+      if (query.get("kind") === "dm") {
+        const [dms, c] = await Promise.all([db.call<DmReportQueue>("dm_report_page", state, ...cursor, one), counts]);
+        return dmReportsPage(zone, dms, state, done, c.reports - (c.chatReports ?? 0) - (c.dmReports ?? 0), c.chatReports ?? 0, one);
+      }
+      const [queue, c] = await Promise.all([db.call<ReportQueue>("report_page", state, ...cursor, one), counts]);
+      return reportsPage(zone, queue, state, done, options.reviewer !== undefined, one, c.chatReports ?? 0, c.dmReports ?? 0);
     }
     if ((m = ROUTES.image.exec(path))) {
       // Opens this one image to the reviewer sign-in for 10 minutes, then fetches it as the reviewer.
@@ -257,10 +262,14 @@ export function createAdminServer(options: AdminServerOptions): Server {
       // Reading a private chat changes nothing, so no tick; the database logs each page read.
       return chatPage(zone, await db.call<ChatPage>("chat_read", m[1], reason, form.at || null, form.id || null), reason);
     }
+    if ((m = ROUTES.dmReport.exec(path)) && m[2] === "window") {
+      // Like reading a chat: nothing changes, so no tick; the database logs the read with its reason.
+      return dmWindowPage(zone, await db.call<DmWindow>("dm_report_window", m[1], reason), reason);
+    }
     if (form.confirm !== "yes") throw new AdminRefusal("请勾选“确认”再提交。");
-    if ((m = ROUTES.chatReport.exec(path))) {
+    if ((m = ROUTES.chatReport.exec(path) ?? ROUTES.dmReport.exec(path))) {
       if (form.resolution !== "NONE" && form.resolution !== "HANDLED") throw new AdminRefusal("请选择怎么处理。");
-      await db.call("chat_report_resolve", m[1], form.resolution, reason);
+      await db.call(path.startsWith("/dm-") ? "dm_report_resolve" : "chat_report_resolve", m[1], form.resolution, reason);
     } else if ((m = ROUTES.chatRequest.exec(path))) {
       await db.call("chat_access_request", m[1], reason);
     } else if ((m = ROUTES.access.exec(path))) {

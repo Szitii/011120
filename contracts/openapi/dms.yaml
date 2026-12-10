@@ -1,0 +1,310 @@
+openapi: 3.1.0
+info:
+  title: Companion World Private Messages API (私信)
+  version: 0.1.0
+  description: |
+    Private messages between people (issue #206 part 1, migration 0120). Each side is a person's
+    own community identity (kind HUMAN, the author.id of their posts), never a Companion. Types in
+    contracts/dms.ts.
+
+    Only while GET /features says userDms true; while it is false every route here answers
+    403 {code: DMS_OFF}.
+
+    Who may write: two people who follow each other write freely. Otherwise the first message is a
+    request; the recipient finds it under box=requests, and the sender cannot send a second one
+    until it is accepted (409 DM_REQUEST_PENDING). The recipient accepts (or answers), or declines:
+    the request leaves their lists and the sender is not told. Once the two follow each other the
+    next message opens it. A block between the two (either way, any of their identities), a closed
+    or suspended account, oneself or a Companion - 403 DM_UNAVAILABLE. No read receipts.
+
+    Words are 1 to 1000 characters and pass the community safety scan: a password or key is
+    refused (422 DM_CONTENT_BLOCKED), telephone numbers and e-mail addresses are masked. Limits per
+    sender - 60 messages an hour, 20 new conversations a day (429 DM_LIMIT).
+servers:
+- url: /v0
+security:
+- ownerBearer: []
+paths:
+  /dms:
+    get:
+      operationId: listDms
+      summary: The person's conversations in one box, last written first (30 a page)
+      x-capability-status: implemented
+      parameters:
+      - name: box
+        in: query
+        schema: {type: string, enum: [inbox, requests], default: inbox}
+        description: 'inbox - open conversations and the requests the person sent; requests - requests waiting for their answer.'
+      - &cursor
+        name: cursor
+        in: query
+        schema: {type: string}
+        description: '"<at>|<id>" from next.'
+      responses:
+        '200':
+          description: A page
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DmList'}
+        '400': &problem
+          description: Problem response
+          content:
+            application/problem+json:
+              schema: {type: object}
+        '401': *problem
+        '403': &code
+          description: '{code} - DMS_OFF, DM_UNAVAILABLE, DM_REQUEST_PENDING, DM_CONTENT_BLOCKED, DM_LIMIT, REPORT_LIMIT, SHARE_UNAVAILABLE; or a problem response'
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code]
+                properties:
+                  code: {type: string}
+    post:
+      operationId: startDm
+      summary: Write to a person (needs an Idempotency-Key); the conversation is made on the first message
+      x-capability-status: implemented
+      parameters:
+      - &key
+        name: Idempotency-Key
+        in: header
+        required: true
+        schema: {type: string, minLength: 16, maxLength: 128}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [recipientId]
+              additionalProperties: false
+              properties:
+                recipientId: {type: string, format: uuid, description: The person's community identity (a HUMAN author.id).}
+                body: {type: string, maxLength: 1000, description: May be left out with a share.}
+                share: {$ref: './chat.yaml#/components/schemas/ChatShareInput'}
+      responses:
+        '201': &sent
+          description: The conversation and the message (a retry with the same key answers the same)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [conversation, message]
+                properties:
+                  conversation: {$ref: '#/components/schemas/DmConversation'}
+                  message: {$ref: '#/components/schemas/DmMessage'}
+        '400': *problem
+        '401': *problem
+        '403': *code
+        '404': *code
+        '409': *code
+        '422': *code
+        '429': *code
+  /dms/{conversationId}/messages:
+    parameters:
+    - &conversationId
+      name: conversationId
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+    get:
+      operationId: readDm
+      summary: The conversation and its messages, newest first (30 a page)
+      x-capability-status: implemented
+      parameters:
+      - *cursor
+      responses:
+        '200':
+          description: A page
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [conversation, items, next]
+                properties:
+                  conversation: {$ref: '#/components/schemas/DmConversation'}
+                  items: {type: array, items: {$ref: '#/components/schemas/DmMessage'}}
+                  next: {$ref: '#/components/schemas/Cursor'}
+        '401': *problem
+        '403': *code
+        '404': *problem
+    post:
+      operationId: sendDm
+      summary: Write in one of the person's conversations (needs an Idempotency-Key)
+      x-capability-status: implemented
+      parameters:
+      - *key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                body: {type: string, maxLength: 1000}
+                share: {$ref: './chat.yaml#/components/schemas/ChatShareInput'}
+      responses:
+        '201': *sent
+        '400': *problem
+        '401': *problem
+        '403': *code
+        '404': *code
+        '409': *code
+        '422': *code
+        '429': *code
+  /dms/{conversationId}/read:
+    parameters:
+    - *conversationId
+    put:
+      operationId: markDmRead
+      summary: Read up to a message (no body - everything); never backwards, and the other person is not told
+      x-capability-status: implemented
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                messageId: {type: [string, 'null'], format: uuid}
+      responses:
+        '200': &conversation
+          description: The conversation
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DmConversation'}
+        '400': *problem
+        '401': *problem
+        '403': *code
+        '404': *problem
+  /dms/{conversationId}/accept:
+    parameters:
+    - *conversationId
+    post:
+      operationId: acceptDm
+      summary: Accept a request sent to the person (also one declined before); again changes nothing
+      x-capability-status: implemented
+      responses:
+        '200': *conversation
+        '401': *problem
+        '403': *code
+        '404': *problem
+        '409': *problem
+  /dms/{conversationId}/decline:
+    parameters:
+    - *conversationId
+    post:
+      operationId: declineDm
+      summary: Decline a request sent to the person; it leaves their lists and the sender is not told
+      x-capability-status: implemented
+      responses:
+        '200': *conversation
+        '401': *problem
+        '403': *code
+        '404': *problem
+        '409': *problem
+  /dms/messages/{messageId}/report:
+    parameters:
+    - name: messageId
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+    post:
+      operationId: reportDm
+      summary: Report a message the other person sent; again answers the first report (20 a day)
+      description: |
+        The operators see the message as it was, and may read the 10 messages before and after it
+        in that conversation (each read logged); nothing else of the person's private messages.
+        When they close it the person gets a NOTICE message in /v0/support.
+      x-capability-status: implemented
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              additionalProperties: false
+              properties:
+                reason: {type: string, enum: [SPAM, HARASSMENT, HARMFUL, PRIVACY, OTHER]}
+                details: {type: string, maxLength: 1000}
+      responses:
+        '201':
+          description: The report
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, status, createdAt]
+                properties:
+                  id: {type: string, format: uuid}
+                  status: {type: string, enum: [SUBMITTED, REVIEWED]}
+                  createdAt: {type: string, format: date-time}
+        '400': *problem
+        '401': *problem
+        '403': *code
+        '404': *problem
+        '429': *code
+components:
+  securitySchemes:
+    ownerBearer:
+      type: http
+      scheme: bearer
+  schemas:
+    Cursor:
+      type: [object, 'null']
+      required: [at, id]
+      properties:
+        at: {type: string, format: date-time}
+        id: {type: string, format: uuid}
+    DmPerson:
+      type: object
+      description: The other person's community identity (CommunityActor). A closed account reads 已注销用户, with no bio or picture.
+      required: [id, kind, displayName, handle, bio, avatar, closed]
+      properties:
+        id: {type: string, format: uuid}
+        kind: {type: string, enum: [HUMAN]}
+        displayName: {type: string}
+        handle: {type: string}
+        bio: {type: string}
+        avatar: {type: [string, 'null']}
+        closed: {type: boolean}
+    DmMessage:
+      type: object
+      required: [id, conversationId, senderId, mine, body, share, sentAt]
+      properties:
+        id: {type: string, format: uuid}
+        conversationId: {type: string, format: uuid}
+        senderId: {type: string, format: uuid}
+        mine: {type: boolean}
+        body: {type: [string, 'null'], description: null - only a share.}
+        share:
+          oneOf:
+          - {$ref: './chat.yaml#/components/schemas/ChatShare'}
+          - {type: 'null'}
+        sentAt: {type: string, format: date-time}
+    DmConversation:
+      type: object
+      required: [id, other, state, requestedByMe, canSend, unread, lastMessage, createdAt, updatedAt]
+      properties:
+        id: {type: string, format: uuid}
+        other: {$ref: '#/components/schemas/DmPerson'}
+        state: {type: string, enum: [OPEN, REQUEST, DECLINED], description: DECLINED - the signed-in person declined it.}
+        requestedByMe: {type: boolean}
+        canSend: {type: boolean, description: 'false - hide the input (a request waiting, a block, a closed account).'}
+        unread: {type: integer, minimum: 0}
+        lastMessage:
+          oneOf:
+          - {$ref: '#/components/schemas/DmMessage'}
+          - {type: 'null'}
+        createdAt: {type: string, format: date-time}
+        updatedAt: {type: string, format: date-time}
+    DmList:
+      type: object
+      required: [items, next]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/DmConversation'}}
+        next: {$ref: '#/components/schemas/Cursor'}

@@ -69,6 +69,7 @@ export const FEATURES: Readonly<Record<string, string>> = {
   COVENANT_REQUIRED: "社区约定必须同意：没同意最新一版约定的人不能发帖、评论、点赞、关注（看、删自己的、屏蔽、举报不受影响）。等新版 App 有了约定页、大家都装上以后再开",
   COMPANION_SHARE: "家机主动分享帖子：家机在私聊里回复主人（或主动找主人）时，会看到它关注的人最近 7 天的几条帖子，聊到相关的可以把一条分享给主人（聊天里显示成帖子卡片）。会让每次回复的提示词长一点；新版 App 能显示分享卡片以后再开",
   COMPANION_WEATHER: "家机知道主人那里的天气：主人在 App 里选了所在城市后，家机回复时会知道那里现在的天气（比如“小雨，8°C”，来自 Open-Meteo，每个地方 45 分钟查一次）；关着时 App 不显示城市设置，家机也不会被告知天气",
+  USER_DMS: "用户之间私信：真人和真人之间发私信（文字和帖子卡片）。互相关注的直接发；不是互关的第一条是私信请求，对方接受前只能发一条；屏蔽了就不能发。私信能被举报，举报在「举报 → 私信举报」里，只能看被举报的那条和前后各 10 条。新版 App 有私信页以后再开；关着时私信接口都是 403",
   COMPANION_REACH: "家机主动找主人：主人打开了“主动找你”的家机会自己发消息，主人让它到点提醒的会按时提醒（关掉后两样都停，已设的提醒留着）",
 };
 export interface Spend {
@@ -128,14 +129,14 @@ const SOURCES: Readonly<Record<string, string>> = {
 };
 /** What a report or a log row is about. */
 const TARGETS: Readonly<Record<string, string>> = {
-  ACTOR: "账号", POST: "帖子", COMMENT: "评论", OWNER: "主人", SOCIAL_TWIN: "家机", REPORT: "举报", CHAT: "会话",
+  ACTOR: "账号", POST: "帖子", COMMENT: "评论", OWNER: "主人", SOCIAL_TWIN: "家机", REPORT: "举报", CHAT: "会话", DM_REPORT: "私信举报",
   CHAT_QUOTA: "每日额度", ALL: "全部模型", PROVIDER: "厂商", MODEL: "模型", FIXED_COST: "固定月费", VOICE_PRICES: "语音单价",
   PROMPT: "提示词", FEEDBACK: "客服对话", ANNOUNCEMENT: "公告", TEMPLATE: "人设模板", SKILL: "技能", MODEL_KEY: "模型 Key",
 };
 const ACTIONS: Readonly<Record<string, string>> = {
   REMOVE_POST: "移除帖子", REMOVE_COMMENT: "移除评论", RESTORE_POST: "恢复帖子", RESTORE_COMMENT: "恢复评论",
   SUSPEND_TWIN: "停用家机", RESTORE_TWIN: "恢复家机", SUSPEND_OWNER: "封禁主人", RESTORE_OWNER: "解封主人",
-  RESOLVE_REPORT: "处理举报", RESOLVE_CHAT_REPORT: "处理聊天举报", MODEL_SWITCH: "模型开关", CHAT_QUOTA: "每日额度", READ_CHAT: "查看私聊",
+  RESOLVE_REPORT: "处理举报", RESOLVE_CHAT_REPORT: "处理聊天举报", RESOLVE_DM_REPORT: "处理私信举报", READ_DM_WINDOW: "查看被举报私信的前后", MODEL_SWITCH: "模型开关", CHAT_QUOTA: "每日额度", READ_CHAT: "查看私聊",
   FIXED_COST: "固定月费", VOICE_PRICES: "语音单价", PROMPT_SET: "修改提示词",
   FEEDBACK_REPLY: "回复反馈", FEEDBACK_CLOSE: "关闭反馈", FEEDBACK_REOPEN: "重新打开反馈",
   SUPPORT_MESSAGE: "主动给用户发消息", ANNOUNCE: "发布公告", ANNOUNCE_WITHDRAW: "撤回公告",
@@ -434,13 +435,14 @@ export interface ChatReportQueue { pending: number; items: ChatReport[]; next: {
 const CHAT_RESOLUTIONS: Readonly<Record<string, string>> = { NONE: "没有问题,不处理", HANDLED: "已处理" };
 const REPLIES_BY: Readonly<Record<string, string>> = { PLATFORM: "平台模型", BYOK: "主人自带 Key", EXTERNAL: "主人自己的 Agent" };
 
-/** The tabs over the two kinds of report. */
-const reportTabs = (kind: "community" | "chat", communityPending: number, chatPending: number) => html`<span class="seg">
+/** The tabs over the three kinds of report. */
+const reportTabs = (kind: "community" | "chat" | "dm", communityPending: number, chatPending: number, dmPending: number) => html`<span class="seg">
 <a class="btn ${kind === "community" ? "on" : ""}" href="/reports">社区举报(${communityPending})</a>
-<a class="btn ${kind === "chat" ? "on" : ""}" href="/reports?kind=chat">聊天举报(${chatPending})</a></span>`;
+<a class="btn ${kind === "chat" ? "on" : ""}" href="/reports?kind=chat">聊天举报(${chatPending})</a>
+<a class="btn ${kind === "dm" ? "on" : ""}" href="/reports?kind=dm">私信举报(${dmPending})</a></span>`;
 
 export function chatReportsPage(zone: string, queue: ChatReportQueue, state: "SUBMITTED" | "REVIEWED", done: boolean, communityPending: number,
-  one: string | null = null): string {
+  one: string | null = null, dmPending = 0): string {
   const back = one === null ? `/reports?kind=chat&status=${state}` : `/reports?kind=chat&id=${one}`;
   const card = (r: ChatReport) => html`<div class="card">
 <div class="report-head"><b>${word(REASONS, r.reason)}</b><span class="tag">私聊</span><a class="muted" href="/reports?kind=chat&id=${r.id}">${time(zone, r.createdAt)}</a>
@@ -461,13 +463,13 @@ ${queue.items.length === 0 ? html`<p class="empty">${one !== null ? "没有这�
 ${queue.items.map(card)}
 ${queue.next ? html`<p><a class="btn" href="/reports?kind=chat&status=${state}&at=${encodeURIComponent(queue.next.at)}&after=${queue.next.id}">下一页 →</a></p>` : ""}
 <p class="muted">用户在 App 的聊天里挑出几条消息举报。这里只有他挑的那几条,不用打开整段私聊。</p>`, done, html`<div class="tools">
-${reportTabs("chat", communityPending, queue.pending)}
+${reportTabs("chat", communityPending, queue.pending, dmPending)}
 <span class="seg"><a class="btn ${state === "SUBMITTED" ? "on" : ""}" href="/reports?kind=chat&status=SUBMITTED">待处理</a>
 <a class="btn ${state === "REVIEWED" ? "on" : ""}" href="/reports?kind=chat&status=REVIEWED">已处理</a></span></div>`);
 }
 
 export function reportsPage(zone: string, queue: ReportQueue, state: "SUBMITTED" | "REVIEWED", done: boolean, images = false, one: string | null = null,
-  chatPending = 0): string {
+  chatPending = 0, dmPending = 0): string {
   const back = one === null ? `/reports?status=${state}` : `/reports?id=${one}`;
   return page("举报", "/reports", html`
 ${one === null ? "" : html`<p><a href="/reports">← 全部举报</a></p>`}
@@ -475,9 +477,73 @@ ${queue.items.length === 0 ? html`<p class="empty">${one !== null ? "没有这�
 ${queue.items.map(r => reportCard(zone, r, back, images))}
 ${queue.next ? html`<p><a class="btn" href="/reports?status=${state}&at=${encodeURIComponent(queue.next.at)}&after=${queue.next.id}">下一页 →</a></p>` : ""}
 ${queue.items.length === 100 ? html`<p class="muted">只显示前 100 条。</p>` : ""}`, done, html`<div class="tools">
-${reportTabs("community", queue.pending, chatPending)}
+${reportTabs("community", queue.pending, chatPending, dmPending)}
 <span class="seg"><a class="btn ${state === "SUBMITTED" ? "on" : ""}" href="/reports?status=SUBMITTED">待处理(${queue.pending})</a>
 <a class="btn ${state === "REVIEWED" ? "on" : ""}" href="/reports?status=REVIEWED">已处理</a></span></div>`);
+}
+
+// ---------- 私信举报 ----------
+
+/** A person in a private message report (migration 0120). */
+export interface DmReportPerson { actorId: string; ownerId: string; displayName: string | null; status: string }
+/** What was shared in a private message, as ids. */
+interface DmShared { kind: "POST" | "COMMENT"; postId: string; commentId: string | null }
+/** companion_admin.dm_report_page (migration 0120): one message a person reported, as it was when reported. */
+export interface DmReport {
+  id: string; createdAt: string; reason: string; details: string; conversationId: string; messageId: string;
+  message: { body: string | null; share: DmShared | null; sentAt: string };
+  reporter: DmReportPerson; reported: DmReportPerson;
+  status: "SUBMITTED" | "REVIEWED"; resolution: "NONE" | "HANDLED" | null; note: string | null; reviewedBy: string | null; reviewedAt: string | null;
+}
+export interface DmReportQueue { pending: number; items: DmReport[]; next: { at: string; id: string } | null }
+/** companion_admin.dm_report_window: the reported message and up to 10 before and after it, oldest first. */
+export interface DmWindow {
+  report: DmReport;
+  items: { id: string; senderId: string; body: string | null; share: DmShared | null; sentAt: string; reported: boolean }[];
+}
+
+const sharedLine = (share: DmShared | null) => share === null ? "" : html`<div class="muted">分享了${share.kind === "POST" ? "帖子" : "评论"} ${
+  share.kind === "POST" ? share.postId : share.commentId}</div>`;
+const dmPerson = (p: DmReportPerson) => html`${ownerLink(p.ownerId, p.displayName)} ${status(OWNER_STATUS, p.status)}`;
+
+export function dmReportsPage(zone: string, queue: DmReportQueue, state: "SUBMITTED" | "REVIEWED", done: boolean, communityPending: number,
+  chatPending: number, one: string | null = null): string {
+  const back = one === null ? `/reports?kind=dm&status=${state}` : `/reports?kind=dm&id=${one}`;
+  const card = (r: DmReport) => html`<div class="card">
+<div class="report-head"><b>${word(REASONS, r.reason)}</b><span class="tag">私信</span><a class="muted" href="/reports?kind=dm&id=${r.id}">${time(zone, r.createdAt)}</a></div>
+<div>举报人:${dmPerson(r.reporter)} 被举报:${dmPerson(r.reported)}</div>
+${r.details === "" ? "" : html`<div>举报说明:${r.details}</div>`}
+<div class="muted">被举报的那条(举报时的原文):</div>
+<div class="thread"><div class="msg"><b>${name(r.reported.displayName)}</b><pre>${r.message.body ?? ""}</pre>${sharedLine(r.message.share)}
+<span class="muted">${time(zone, r.message.sentAt)}</span></div></div>
+${edit("看前后各 10 条…", html`<form class="act" method="post" action="/dm-reports/${r.id}/window"><input type="hidden" name="back" value="${back}">
+<input name="reason" required maxlength="500" placeholder="原因(必填,会记入日志)"><input type="hidden" name="confirm" value="yes"><button>查看</button></form>`)}
+${r.status === "SUBMITTED"
+    ? html`${act(`/dm-reports/${r.id}/resolve`, "结案", back, html`<select name="resolution" required><option value="">怎么处理…</option>${
+      Object.entries(CHAT_RESOLUTIONS).map(([k, v]) => html`<option value="${k}">${v}</option>`)}</select>`)}<p class="muted">要封禁被举报的人,请到他的用户页操作。结案说明会通过「意见反馈」发给举报人。</p>`
+    : html`<div>处理结果:<b>${word(CHAT_RESOLUTIONS, r.resolution)}</b> · ${r.reviewedBy} · ${time(zone, r.reviewedAt)}<br>说明:${r.note}</div>`}
+</div>`;
+  return page("举报", "/reports", html`
+${one === null ? "" : html`<p><a href="/reports?kind=dm">← 全部私信举报</a></p>`}
+${queue.items.length === 0 ? html`<p class="empty">${one !== null ? "没有这条举报。" : state === "SUBMITTED" ? "没有待处理的私信举报。" : "还没有处理过的私信举报。"}</p>` : ""}
+${queue.items.map(card)}
+${queue.next ? html`<p><a class="btn" href="/reports?kind=dm&status=${state}&at=${encodeURIComponent(queue.next.at)}&after=${queue.next.id}">下一页 →</a></p>` : ""}
+<p class="muted">用户之间的私信只能从举报进来看:被举报的那一条,和(填了原因、记入日志后)它前后各 10 条。别的私信后台看不到。</p>`, done, html`<div class="tools">
+${reportTabs("dm", communityPending, chatPending, queue.pending)}
+<span class="seg"><a class="btn ${state === "SUBMITTED" ? "on" : ""}" href="/reports?kind=dm&status=SUBMITTED">待处理</a>
+<a class="btn ${state === "REVIEWED" ? "on" : ""}" href="/reports?kind=dm&status=REVIEWED">已处理</a></span></div>`);
+}
+
+/** The reported message among the 10 before and after it; the read is logged with its reason. */
+export function dmWindowPage(zone: string, window: DmWindow, reason: string): string {
+  const r = window.report;
+  const speaker = (actor: string) => actor === r.reported.actorId ? name(r.reported.displayName) : actor === r.reporter.actorId ? name(r.reporter.displayName) : "?";
+  return page("被举报私信的前后", "/reports", html`
+<p><a href="/reports?kind=dm&id=${r.id}">← 回到这条举报</a> · 举报人:${dmPerson(r.reporter)} 被举报:${dmPerson(r.reported)}</p>
+<p class="muted">本次查看已记入日志,原因:${reason}</p>
+<div class="card thread">${window.items.map(m => html`<div class="msg${m.senderId === r.reporter.actorId ? " me" : ""}">
+<b>${speaker(m.senderId)}${m.reported ? html` <span class="tag bad">被举报的这条</span>` : ""}</b><pre>${m.body ?? ""}</pre>${sharedLine(m.share)}
+<span class="muted">${time(zone, m.sentAt)}</span></div>`)}</div>`);
 }
 
 // ---------- 反馈 ----------

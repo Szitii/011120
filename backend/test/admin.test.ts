@@ -1232,3 +1232,41 @@ it("shows chat reports with only the messages the Owner picked, and closes one w
   const one = await (await start({ chat_report_page: { pending: 0, items: [], next: null } })).send(`/reports?kind=chat&id=${id(301)}`);
   assert.match(one.body, /没有这条举报/);
 });
+
+it("shows a reported private message, opens the 10 before and after it only with a logged reason, and closes the report", async () => {
+  const person = (n: number, displayName: string) => ({ actorId: id(n), ownerId: id(n + 1), displayName, status: "ACTIVE" });
+  const dmReport = { id: id(401), createdAt: AT, reason: "HARASSMENT", details: NASTY, conversationId: id(402), messageId: id(403),
+    message: { body: NASTY, share: { kind: "COMMENT" as const, postId: POST, commentId: COMMENT }, sentAt: AT },
+    reporter: person(410, "Alice"), reported: person(420, "Mallory"), status: "SUBMITTED" as const, resolution: null, note: null,
+    reviewedBy: null, reviewedAt: null };
+  const { send, calls } = await start({ dm_report_page: { pending: 1, items: [dmReport], next: { at: AT, id: id(401) } },
+    pending: { reports: 6, feedback: 0, chatReports: 2, dmReports: 1 },
+    dm_report_window: { report: dmReport, items: [
+      { id: id(404), senderId: id(410), body: "你好", share: null, sentAt: AT, reported: false },
+      { id: id(403), senderId: id(420), body: NASTY, share: { kind: "POST", postId: POST, commentId: null }, sentAt: AT, reported: true },
+      { id: id(405), senderId: id(499), body: null, share: null, sentAt: AT, reported: false }] } });
+  const tab = await send("/reports?kind=dm");
+  assert.deepEqual(calls, [["dm_report_page", "SUBMITTED", null, null, null]]);
+  assert.match(tab.body, /社区举报\(3\)/); assert.match(tab.body, /聊天举报\(2\)/); assert.match(tab.body, /私信举报\(1\)/);
+  assert.match(tab.body, /分享了评论/); assert.match(tab.body, /看前后各 10 条/); assert.match(tab.body, /下一页/);
+  assert.ok(!tab.body.includes("<script>alert"));
+  assert.match((await send("/reports")).body, /私信举报\(1\)/);
+  assert.match((await send("/reports?kind=dm&status=REVIEWED")).body, /私信举报/);
+  calls.length = 0;
+  const window = await send(`/dm-reports/${id(401)}/window`, { form: { reason: " 看上下文 ", back: "/reports?kind=dm" } });
+  assert.equal(window.status, 200);
+  assert.match(window.body, /被举报的这条/); assert.match(window.body, /本次查看已记入日志,原因:看上下文/); assert.match(window.body, /分享了帖子/);
+  assert.equal((await send(`/dm-reports/${id(401)}/window`, { form: { reason: " " } })).status, 409, "no reason, no read");
+  assert.equal((await send(`/dm-reports/${id(401)}/resolve`, { form: change({ resolution: "NONE", back: "/reports?kind=dm" }) })).status, 303);
+  assert.equal((await send(`/dm-reports/${id(401)}/resolve`, { form: change({ resolution: "BANNED" }) })).status, 409);
+  assert.deepEqual(calls, [["dm_report_window", id(401), "看上下文"], ["dm_report_resolve", id(401), "NONE", "because"]]);
+  const done = await (await start({ dm_report_page: { pending: 0, items: [{ ...dmReport, status: "REVIEWED", resolution: "HANDLED", note: "已封禁",
+    reviewedBy: "admin_alice", reviewedAt: AT, message: { body: null, share: null, sentAt: AT } }], next: null } })).send(`/reports?kind=dm&id=${id(401)}`);
+  assert.match(done.body, /处理结果:<b>已处理<\/b>/); assert.match(done.body, /全部私信举报/);
+  const none = await (await start({ dm_report_page: { pending: 0, items: [], next: null } })).send("/reports?kind=dm");
+  assert.match(none.body, /没有待处理的私信举报/);
+  const noneDone = await (await start({ dm_report_page: { pending: 0, items: [], next: null } })).send("/reports?kind=dm&status=REVIEWED");
+  assert.match(noneDone.body, /还没有处理过的私信举报/);
+  const noneOne = await (await start({ dm_report_page: { pending: 0, items: [], next: null } })).send(`/reports?kind=dm&id=${id(401)}`);
+  assert.match(noneOne.body, /没有这条举报/);
+});
