@@ -251,6 +251,20 @@ export interface ChatPort {
   sendFeedback(body: string, appVersion: string | null, platform: string | null, keyHash: string): Promise<unknown>;
   /** Reports 1 to 20 messages of one of the Owner's chats ({ id, status, createdAt }); the same key answers the first. */
   reportChat(chatId: string, messageIds: readonly string[], reason: string, details: string, keyHash: string): Promise<unknown>;
+  /** 私信 (contracts/dms.ts, migration 0120): a page of the signed-in person's conversations in one box. */
+  dmList(box: "INBOX" | "REQUESTS", beforeAt: string | null, beforeId: string | null): Promise<unknown>;
+  /** Writes to a person (their community identity); { conversation, message }. */
+  dmStart(recipientId: string, body: string | null, share: ChatShareInput | null, keyHash: string): Promise<unknown>;
+  /** Writes in one of the person's conversations; { conversation, message }. */
+  dmSend(conversationId: string, body: string | null, share: ChatShareInput | null, keyHash: string): Promise<unknown>;
+  /** The conversation and a page of its messages, newest first. */
+  dmMessages(conversationId: string, beforeAt: string | null, beforeId: string | null): Promise<unknown>;
+  /** Read up to that message (null: everything); the conversation. */
+  dmRead(conversationId: string, messageId: string | null): Promise<unknown>;
+  /** Accepts or declines a request; the conversation. */
+  dmAnswer(conversationId: string, accept: boolean): Promise<unknown>;
+  /** Reports a message the other person sent ({ id, status, createdAt }). */
+  dmReport(messageId: string, reason: string, details: string): Promise<unknown>;
   /** Registers the Owner's phone for notifications, or updates it; a preference that is null keeps its value. */
   savePushDevice(installationId: string, platform: string, token: string,
     preferences: { messages: boolean | null; communityInteractions: boolean | null; companionActivity: boolean | null }): Promise<unknown>;

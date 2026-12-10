@@ -73,6 +73,8 @@
  *   GET|PUT /v0/owner/city                            { city }  the Owner's city (所在城市), for the weather; null forgets it
  *   GET    /v0/cities?q=                              up to 5 places by that name, for picking the city (weather.ts)
  *   DELETE /v0/account                                 close the account (needs a sign-in from the last 10 minutes)
+ *   GET|POST /v0/dms, GET|POST /v0/dms/{id}/messages, PUT .../read, POST .../accept|decline, POST /v0/dms/messages/{id}/report
+ *                                                      私信 between people (contracts/dms.ts); 403 DMS_OFF while the switch is off
  *
  * POST /v0/chats, POST .../messages, POST .../voice, POST .../actions, POST /v0/feedback(...), POST /v0/support/messages and POST .../days need an Idempotency-Key. After a send, a retry, or a read
  * while replies are on the way, the replies are written in the background (see replies.ts).
@@ -99,6 +101,7 @@ import type { ChatReplies } from "./replies.ts";
 import { RECORDING_TYPES, type Heard, type RecordingType, type Voices } from "./voices.ts";
 import { minAppVersion, VERSION } from "../version.ts";
 import { MAX_CITY_CHARS, MAX_QUERY_CHARS, knownZone } from "./weather.ts";
+import { SafetyPipeline } from "./safety.ts";
 
 /** A voice message: at most a minute, sent as base64 in JSON. */
 const MAX_RECORDING_BYTES = 700 * 1024;
@@ -372,6 +375,75 @@ function diarySettings(request: MvpHttpRequest): DiarySettings {
  * The models the platform offers: enabled in the catalog with a key configured. One the operators
  * switched off for now stays listed as not available, so a Companion that chose it still shows it.
  */
+/** 私信 words: 1 to 1000 characters, through the same safety scan as the community text Companions write. */
+const DM_CHARS = 1000;
+const dmSafety = new SafetyPipeline();
+/** What the database says no with, and how the app is told (the rest is answered as everywhere). */
+const DM_REFUSALS: readonly (readonly [string, number, string])[] = [
+  ["user dms off", 403, "DMS_OFF"], ["dm unavailable", 403, "DM_UNAVAILABLE"], ["dm request pending", 409, "DM_REQUEST_PENDING"],
+  ["dm message limit reached", 429, "DM_LIMIT"], ["dm new conversation limit reached", 429, "DM_LIMIT"],
+  ["too many dm reports today", 429, "REPORT_LIMIT"], ["shared item not found", 404, "SHARE_UNAVAILABLE"],
+];
+
+/**
+ * /v0/dms...: 私信 between people (contracts/dms.ts). Off (the operators' switch USER_DMS): every
+ * route answers 403 DMS_OFF, whatever it is asked.
+ */
+async function dmRoute(request: MvpHttpRequest, session: AuthenticatedOwnerSession, port: ChatPort, url: URL, path: string[],
+  response: (status: number, payload: unknown) => MvpHttpResponse): Promise<MvpHttpResponse> {
+  if ((await port.features() as { userDms?: unknown }).userDms !== true) return response(403, { code: "DMS_OFF" });
+  const method = request.method.toUpperCase();
+  const [, , first, part, last] = path;
+  /** The words and the share of a message: either may be left out, not both. */
+  const message = (input: Record<string, unknown>): [string | null, ChatShareInput | null] | MvpHttpResponse => {
+    const share = sentShare(input.share) ?? null;
+    if (share !== null && (input.body === undefined || (typeof input.body === "string" && input.body.trim() === ""))) return [null, share];
+    const scan = dmSafety.scanOutput(text(input.body, DM_CHARS));
+    return scan.decision === "BLOCK" ? response(422, { code: "DM_CONTENT_BLOCKED" }) : [scan.sanitized, share];
+  };
+  try {
+    if (path.length === 2 && method === "GET") {
+      const box = url.searchParams.get("box") ?? "inbox";
+      if (box !== "inbox" && box !== "requests") return invalid();
+      return response(200, await port.dmList(box === "inbox" ? "INBOX" : "REQUESTS", ...cursor(url)));
+    }
+    if (path.length === 2 && method === "POST") {
+      const input = body(request, ["recipientId", "body", "share"]);
+      const recipient = id(input.recipientId);
+      const sent = message(input);
+      if (!Array.isArray(sent)) return sent;
+      return response(201, await port.dmStart(recipient, sent[0], sent[1], retryKey(request, session.ownerId)));
+    }
+    if (path.length === 5 && first === "messages" && last === "report" && method === "POST") {
+      const input = body(request, ["reason", "details"]);
+      const reason = typeof input.reason === "string" && REPORT_REASONS.includes(input.reason) ? input.reason : invalid();
+      const details = input.details === undefined || input.details === "" ? "" : text(input.details, 1000);
+      return response(201, await port.dmReport(id(path[3]), reason, details));
+    }
+    if (path.length !== 4) return notFound();
+    const conversation = id(first);
+    if (part === "messages" && method === "GET") return response(200, await port.dmMessages(conversation, ...cursor(url)));
+    if (part === "messages" && method === "POST") {
+      const sent = message(body(request, ["body", "share"]));
+      if (!Array.isArray(sent)) return sent;
+      return response(201, await port.dmSend(conversation, sent[0], sent[1], retryKey(request, session.ownerId)));
+    }
+    if (part === "read" && method === "PUT") {
+      const { messageId } = request.body === undefined ? {} : body(request, ["messageId"]);
+      return response(200, await port.dmRead(conversation, messageId === undefined || messageId === null ? null : id(messageId)));
+    }
+    if ((part === "accept" || part === "decline") && method === "POST") {
+      if (request.body !== undefined) return invalid();
+      return response(200, await port.dmAnswer(conversation, part === "accept"));
+    }
+    return notFound();
+  } catch (error) {
+    const known = error instanceof PostgresPersistenceError ? DM_REFUSALS.find(([words]) => words === error.message) : undefined;
+    if (known) return response(known[1], { code: known[2] });
+    throw error;
+  }
+}
+
 async function models(port: ChatPort, catalog: ChatCatalog | undefined): Promise<ChatModelList> {
   const offered = catalog?.models.filter(m => catalog.usable(m)) ?? [];
   if (catalog === undefined || offered.length === 0) return { items: [], defaultModel: null };
@@ -439,12 +511,13 @@ export async function handleChatRequest(
   const voicesRoute = path[1] === "voices" && (path.length === 2 || (path.length === 4 && path[3] === "sample"));
   const agentKeysRoute = path[1] === "companions" && path[3] === "agent-keys" && (path.length === 4 || path.length === 5);
   const deleteCompanionRoute = path[1] === "companions" && path.length === 3 && request.method.toUpperCase() === "DELETE";
+  const dmsRoute = path[1] === "dms";
   const cityRoute = (path[1] === "owner" && path[2] === "city" && path.length === 3) || (path[1] === "cities" && path.length === 2);
   const avatarRoute = (path[1] === "owner" && path[2] === "avatar" && path.length === 3)
     || (path[1] === "companions" && path[3] === "avatar" && path.length === 4);
   const chatRoute = path[1] === "chats" || [deleteCompanionRoute, avatarRoute, settingsRoute, modelsRoute, actionsRoute, diaryRoute, diarySettingsRoute, anniversaryRoute, moodRoute, homeChangesRoute, weekRoute, daysRoute, badgeWallRoute,
     badgesRoute, featuresRoute, walletRoute, feedbackRoute, supportRoute, covenantRoute, memoriesRoute, remindersRoute, worldRoute, templatesRoute, skillsRoute, sharedSkillsRoute, toolsRoute, exportRoute, accountRoute,
-    pushRoute, personaRoute, connectionRoute, voicesRoute, agentKeysRoute, cityRoute].includes(true);
+    pushRoute, personaRoute, connectionRoute, voicesRoute, agentKeysRoute, cityRoute, dmsRoute].includes(true);
   if (path[0] !== "v0" || !chatRoute) return undefined;
   const port = session.chat;
   const response = (status: number, payload: unknown): MvpHttpResponse => ({
@@ -453,6 +526,7 @@ export async function handleChatRequest(
   if (!port) return response(501, { code: "CHAT_UNAVAILABLE" });
   const method = request.method.toUpperCase();
 
+  if (dmsRoute) return dmRoute(request, session, port, url, path, response);
   if (deleteCompanionRoute) return response(200, await port.deleteCompanion(id(path[2])));
   if (avatarRoute) {
     if (method !== "PUT") return notFound();

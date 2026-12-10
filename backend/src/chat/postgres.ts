@@ -78,6 +78,34 @@ export class PostgresChatAdapter implements ChatPort {
     return this.#object("select public.chat_report($1,$2::uuid[],$3,$4,$5) as payload", [chatId, messageIds, reason, details, keyHash]);
   }
 
+  dmList(box: "INBOX" | "REQUESTS", beforeAt: string | null, beforeId: string | null): Promise<unknown> {
+    return this.#object("select public.dm_list($1,$2,$3) as payload", [box, beforeAt, beforeId]);
+  }
+
+  dmStart(recipientId: string, body: string | null, share: ChatShareInput | null, keyHash: string): Promise<unknown> {
+    return this.#object("select public.dm_start($1,$2,$3::jsonb,$4) as payload", [recipientId, body, share === null ? null : JSON.stringify(share), keyHash]);
+  }
+
+  dmSend(conversationId: string, body: string | null, share: ChatShareInput | null, keyHash: string): Promise<unknown> {
+    return this.#object("select public.dm_send($1,$2,$3::jsonb,$4) as payload", [conversationId, body, share === null ? null : JSON.stringify(share), keyHash]);
+  }
+
+  dmMessages(conversationId: string, beforeAt: string | null, beforeId: string | null): Promise<unknown> {
+    return this.#object("select public.dm_messages($1,$2,$3) as payload", [conversationId, beforeAt, beforeId]);
+  }
+
+  dmRead(conversationId: string, messageId: string | null): Promise<unknown> {
+    return this.#object("select public.dm_read($1,$2) as payload", [conversationId, messageId]);
+  }
+
+  dmAnswer(conversationId: string, accept: boolean): Promise<unknown> {
+    return this.#object("select public.dm_answer($1,$2) as payload", [conversationId, accept]);
+  }
+
+  dmReport(messageId: string, reason: string, details: string): Promise<unknown> {
+    return this.#object("select public.dm_report($1,$2,$3) as payload", [messageId, reason, details]);
+  }
+
   savePushDevice(installationId: string, platform: string, token: string,
     preferences: { messages: boolean | null; communityInteractions: boolean | null; companionActivity: boolean | null }): Promise<unknown> {
     return this.#object("select public.push_device_save($1,$2,$3,$4,$5,$6) as payload",

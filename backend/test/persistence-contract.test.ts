@@ -78,7 +78,8 @@ describe("Foundation persistence and API contracts", () => {
     }
     assert.doesNotMatch(openapi, /^  \/feed:/m);
     assert.ok(openapi.includes("/community/feed:"));
-    assert.ok(!openapi.includes("/dm"));
+    // Private messages are between people only (issue #206, migration 0120), behind their own switch, in dms.yaml.
+    assert.ok(openapi.includes("/dms:") && openapi.includes("./dms.yaml#/paths/~1dms"));
     // Encounter was removed (run 2026-11-23, the rest 2026-11-27), and so were compute receipts.
     for (const gone of ["/encounters", "/encounter-invitations", "/compute-receipts"]) assert.ok(!openapi.includes(gone), gone);
     assert.match(openapi, /privateMemoryIncluded: \{ const: false \}/);

@@ -4,6 +4,7 @@
  */
 import type { CompanionAction } from "./companion-actions.ts";
 import type { CommunityActor, CommunityComment, CommunityPost } from "./community.ts";
+import type { ExportedDmConversation } from "./dms.ts";
 
 /**
  * Why the Owner's own key (自带 Key) or agent gave no usable answer to a reply.
@@ -329,6 +330,8 @@ export interface PlatformFeatures {
   covenantRequired?: boolean;
   /** 所在城市和天气 (issue #210). Off: GET /v0/cities answers 503 and Companions are not told the weather; hide the city setting. */
   companionWeather?: boolean;
+  /** 私信 between people (contracts/dms.ts). Off: every /v0/dms route answers 403 DMS_OFF; hide the entry. */
+  userDms?: boolean;
   /** The server's product version, like "0.2.0" (the same as /healthz). Show it in settings next to the App version. */
   version?: string;
   /** Sent only when the operators set one: an App older than this should ask the Owner to update. Nothing is refused. */
@@ -492,6 +495,10 @@ export interface Badges {
   feedback: number;
   /** Unread messages in GET /v0/support. Always sent; optional here so app code written before it still compiles. */
   support?: number;
+  /** 私信: unread messages in the inbox (GET /v0/dms?box=inbox); 0 while the switch is off. */
+  dms?: number;
+  /** 私信: requests waiting for an answer (GET /v0/dms?box=requests); 0 while the switch is off. */
+  dmRequests?: number;
 }
 
 /**
@@ -1166,6 +1173,8 @@ export interface AccountExport {
   wallet: Wallet & { entries: ExportedWalletEntry[]; entriesOmitted: number };
   /** The city the Owner set (所在城市); null: none. */
   ownerCity?: OwnerCity | null;
+  /** 私信: every conversation of the Owner's own identity, with what was sent and received. */
+  directMessages?: ExportedDmConversation[];
 }
 
 export interface ExportedCompanion {

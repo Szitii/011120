@@ -204,6 +204,18 @@ paths:
     $ref: ./chat.yaml#/paths/~1owner~1city
   /cities:
     $ref: ./chat.yaml#/paths/~1cities
+  /dms:
+    $ref: ./dms.yaml#/paths/~1dms
+  /dms/{conversationId}/messages:
+    $ref: ./dms.yaml#/paths/~1dms~1{conversationId}~1messages
+  /dms/{conversationId}/read:
+    $ref: ./dms.yaml#/paths/~1dms~1{conversationId}~1read
+  /dms/{conversationId}/accept:
+    $ref: ./dms.yaml#/paths/~1dms~1{conversationId}~1accept
+  /dms/{conversationId}/decline:
+    $ref: ./dms.yaml#/paths/~1dms~1{conversationId}~1decline
+  /dms/messages/{messageId}/report:
+    $ref: ./dms.yaml#/paths/~1dms~1messages~1{messageId}~1report
   /companion-imports:
     post:
       x-capability-status: implemented
