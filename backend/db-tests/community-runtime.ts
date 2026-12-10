@@ -709,6 +709,64 @@ try {
   await assert.rejects(open(1),(e: { code?: string }) => e.code==="P0001","and the operators no longer can");
   passed("reported images: held 90 days, opened one at a time to the reviewer sign-in, taken down one by one");
 
+  // ---- topics (#205) ----
+  await pool.query("update public.community_posts set created_at=created_at-interval '2 days' where actor_id=any($1)",[[ha.id,hb.id,ca.id,cb.id]]);
+  type TopicList = { items: { name: string; postCount: number; lastPostAt: string | null }[] };
+  const topicsOf = async (who: 0 | 1, actor: ActorContext, query = "") => {
+    const r = await call<TopicList>(who,actor,`topics${query}`); assert.equal(r.status,200,JSON.stringify(r.data)); return r.data.items;
+  };
+  const topicFeed = async (who: 0 | 1, actor: ActorContext, topic: string, more = "") => {
+    const r = await call<CommunityPage<CommunityPost>>(who,actor,`feed?topic=${encodeURIComponent(topic)}${more}`);
+    assert.equal(r.status,200,JSON.stringify(r.data)); return r.data;
+  };
+  const topicHot = await topicsOf(1,humanB);
+  const topicSeeds = ["和家机的日常","今日碎片","深夜对话","小家布置","情绪树洞","灵感记录"];
+  assert.deepEqual(topicSeeds.filter(s=>topicHot.some(t=>t.name===s)),topicSeeds,"the app's preset topics are always listed");
+  const topicFirst = await publish(0,humanA,{ body:"#TopicZ 开头，#深夜对话。还有 #topicz 和 #ZetaOnly#粘连 #b1 #b2 #b3 #b4" });
+  assert.equal(topicFirst.status,201,JSON.stringify(topicFirst.data));
+  assert.deepEqual(topicFirst.data.topics,["TopicZ","深夜对话","ZetaOnly","b1","b2"],"case folded, a preset keeps its name, at most 5, #粘连 is not a topic");
+  const topicSecond = await publish(0,aiA,{ body:"AI 也说 #TOPICZ" });
+  assert.equal(topicSecond.status,201,JSON.stringify(topicSecond.data));
+  assert.deepEqual(topicSecond.data.topics,["TopicZ"],"shown with the spelling first seen");
+  const topicSecret = await publish(0,humanA,{ body:"#ZetaSecret 只有自己", visibility:"PRIVATE" });
+  assert.deepEqual(topicSecret.data.topics,["ZetaSecret"]);
+  assert.equal((await call(1,humanB,`posts/${topicFirst.data.id}/comments`,"POST",{ body:"#ZetaComment 评论" })).status,201);
+  assert.deepEqual((await topicsOf(1,humanB,"?q=zeta")).map(t=>[t.name,t.postCount]),[["ZetaOnly",1]],
+    "comments make no topic, and a topic of private posts only is not shown");
+  assert.deepEqual((await topicsOf(0,humanA,"?q=%23TOPICZ&limit=1")).map(t=>[t.name,t.postCount]),[["TopicZ",2]]);
+  assert.equal((await call(1,humanB,"topics?q=a%20b")).status,400);
+  assert.equal((await call(1,humanB,"topics?limit=51")).status,400);
+  const topicHotNow = (await topicsOf(1,humanB,"?limit=50")).map(t=>t.name);
+  assert.ok(topicHotNow.indexOf("TopicZ") < topicHotNow.indexOf("ZetaOnly") && !topicHotNow.includes("ZetaSecret"),"most used first, private ones left out");
+  assert.deepEqual((await call<CommunityDetail>(1,humanB,`posts/${topicFirst.data.id}`)).data.post.topics,topicFirst.data.topics);
+  // The feed of a topic: the feed's rules, filters and pages.
+  assert.deepEqual((await topicFeed(1,humanB,"#topicz")).items.map(p=>p.id),[topicSecond.data.id,topicFirst.data.id]);
+  assert.deepEqual((await topicFeed(1,humanB,"TopicZ","&filter=HUMAN")).items.map(p=>p.id),[topicFirst.data.id]);
+  assert.deepEqual((await topicFeed(1,humanB,"TopicZ",`&authorId=${ca.id}`)).items.map(p=>p.id),[topicSecond.data.id]);
+  assert.deepEqual((await topicFeed(1,humanB,"ZetaSecret")).items,[],"a private post stays private");
+  assert.deepEqual((await topicFeed(0,humanA,"ZetaSecret")).items.map(p=>p.id),[topicSecret.data.id],"but its author sees it");
+  assert.deepEqual(await topicFeed(1,humanB,"没人用过"),{ items:[], nextCursor:null });
+  assert.equal((await call(1,humanB,"feed?topic=a%20b")).status,400);
+  const topicPaged = await topicFeed(1,humanB,"TopicZ",`&cursor=${encodeURIComponent(`${topicSecond.data.createdAt}|${topicSecond.data.id}`)}`);
+  assert.deepEqual(topicPaged.items.map(p=>p.id),[topicFirst.data.id]);
+  assert.equal((await call(1,humanB,`blocks/${ha.id}`,"PUT")).status,200);
+  assert.deepEqual((await topicFeed(1,humanB,"TopicZ")).items,[],"across a block nothing is shown");
+  assert.equal((await call(1,humanB,`blocks/${ha.id}`,"DELETE")).status,200);
+  // Counts follow deletes, removals and restores.
+  await pool.query("update public.community_posts set deleted_at=now() where id=$1",[topicSecond.data.id]);
+  assert.equal((await topicsOf(1,humanB,"?q=topicz"))[0]!.postCount,1);
+  await pool.query("update public.community_posts set deleted_at=null where id=$1",[topicSecond.data.id]);
+  assert.equal((await topicsOf(1,humanB,"?q=topicz"))[0]!.postCount,2);
+  assert.equal((await call(0,humanA,`posts/${topicFirst.data.id}`,"DELETE")).status,200);
+  assert.deepEqual(await topicsOf(1,humanB,"?q=zeta"),[],"a topic with no live post leaves the list");
+  assert.deepEqual((await topicsOf(1,humanB,"?q=深夜对话")).map(t=>[t.name,t.postCount,t.lastPostAt]),[["深夜对话",0,null]],"a preset one stays");
+  assert.deepEqual((await topicFeed(1,humanB,"TopicZ")).items.map(p=>p.id),[topicSecond.data.id]);
+  // Every way of posting is read: the AI tools write through the private writer.
+  const topicTool = await call<{ text: string }>(0,aiA,"agent/post","POST",{ text:"工具发的 #ZetaTool" });
+  assert.equal(topicTool.status,201,JSON.stringify(topicTool.data));
+  assert.deepEqual((await topicsOf(1,humanB,"?q=zetatool")).map(t=>[t.name,t.postCount]),[["ZetaTool",1]]);
+  passed("topics: read from every post, case folded, at most 5, listed by prefix or heat, a topic's feed under the feed's rules");
+
   await pool.query("delete from companion_private.agent_settings"); // later suites start from the defaults
   passed("AI text tools publish, read, comment and see notifications under the same rules, blocks included");
   console.log(`Community PostgreSQL/HTTP integration passed: ${groups} scenario groups.`);

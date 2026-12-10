@@ -950,6 +950,24 @@ select public.test_assert(
   'comment likes are reachable only through community_comment_like, called by the API server'
 );
 select public.test_assert(
+  not exists(select 1 from (values ('anon'), ('authenticated'), ('companion_api'), ('companion_admin')) r(role),
+      (values ('public.community_topics'), ('public.community_post_topics')) t(name)
+    where has_table_privilege(r.role, t.name, 'SELECT') or has_table_privilege(r.role, t.name, 'INSERT')
+      or has_table_privilege(r.role, t.name, 'UPDATE') or has_table_privilege(r.role, t.name, 'DELETE'))
+  and (select bool_and(relrowsecurity and relforcerowsecurity) from pg_class
+    where oid in ('public.community_topics'::regclass, 'public.community_post_topics'::regclass))
+  and has_function_privilege('authenticated', 'public.community_topics(text,uuid,text,integer)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('anon', 'public.community_topics(text,uuid,text,integer)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('authenticated', 'public.community_topic_feed(text,uuid,text,uuid,text,text,timestamptz,uuid)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('anon', 'public.community_topic_feed(text,uuid,text,uuid,text,text,timestamptz,uuid)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('authenticated', 'companion_private.community_post_topics_set(uuid,text)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('authenticated', 'companion_private.community_post_topics_sync()'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('authenticated', 'companion_private.community_topic_key(text)'::regprocedure, 'EXECUTE')
+  and exists(select 1 from pg_trigger where tgrelid = 'public.community_posts'::regclass and tgname = 'community_posts_topics')
+  and (select count(*) from public.community_topics where seed_position is not null) = 6,
+  'topics are written only by the post trigger and read only through community_topics and community_topic_feed'
+);
+select public.test_assert(
   not exists(select 1 from (values ('anon'), ('authenticated'), ('companion_api'), ('companion_admin')) r(role)
     where has_table_privilege(r.role, 'public.community_bookmarks', 'SELECT') or has_table_privilege(r.role, 'public.community_bookmarks', 'INSERT')
       or has_table_privilege(r.role, 'public.community_bookmarks', 'UPDATE') or has_table_privilege(r.role, 'public.community_bookmarks', 'DELETE'))

@@ -8,6 +8,8 @@ export interface CommunityRead {
   filter: "ALL" | "HUMAN" | "AI";
   beforeAt: string | null;
   beforeId: string | null;
+  /** feed only: the posts of this topic (as the caller wrote it; the database matches it ignoring case). */
+  topic?: string;
 }
 
 export interface CommunityCommand {
@@ -51,6 +53,8 @@ export interface CommunityPort {
   followList(input: FollowList): Promise<unknown>;
   /** A page of { type: "ACTOR" | "POST", ... }; the cursor pages the posts. */
   search(input: CommunitySearch): Promise<unknown>;
+  /** Topics that start with `query` (null: the hot list); { items: [{ name, postCount, lastPostAt }] }. */
+  topics(actor: ActorContext, query: string | null, limit: number): Promise<unknown>;
   /** Marks this identity's notices up to `before` (null: up to now) as read; { read }. */
   readNotifications(actor: ActorContext, before: string | null): Promise<unknown>;
   command(input: CommunityCommand): Promise<unknown>;

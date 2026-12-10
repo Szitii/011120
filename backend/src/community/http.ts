@@ -73,6 +73,23 @@ function search(url: URL, actor: CommunitySearch["actor"]): CommunitySearch {
   return { actor, query, category, beforeAt, beforeId };
 }
 
+/**
+ * A topic named in ?topic= or ?q=: a leading # and outer spaces dropped, then 1 to 32 characters
+ * with no space, # or control character (the database checks the rest of the topic rule).
+ */
+function topicOf(value: string): string {
+  const topic = value.trim().replace(/^#+/, "").trim();
+  const length = Array.from(topic).length;
+  return length >= 1 && length <= 32 && !/[\s#\p{Cc}]/u.test(topic) ? topic : invalid();
+}
+
+/** GET topics?q=&limit=: limit 1 to 50, 20 when left out. */
+function topicsLimit(url: URL): number {
+  const limit = url.searchParams.get("limit");
+  if (limit === null) return 20;
+  return /^[1-9][0-9]?$/.test(limit) && Number(limit) <= 50 ? Number(limit) : invalid();
+}
+
 /** The caller's Idempotency-Key, scoped to the Owner so two accounts never share replay storage. */
 function retryKey(request: MvpHttpRequest, ownerId: string): string {
   const key = header(request, "idempotency-key");
@@ -188,6 +205,10 @@ export async function handleCommunityRequest(
     }));
   }
   if (method === "GET" && route[0] === "search" && route.length === 1) return response(200, await port.search(search(url, actor)));
+  if (method === "GET" && route[0] === "topics" && route.length === 1) {
+    const q = url.searchParams.get("q");
+    return response(200, await port.topics(actor, q === null || q.trim() === "" ? null : topicOf(q), topicsLimit(url)));
+  }
   if (method === "PUT" && route[0] === "notifications" && route[1] === "read" && route.length === 2) {
     return response(200, await port.readNotifications(actor, readBefore(request)));
   }
@@ -215,7 +236,9 @@ export async function handleCommunityRequest(
     if (mode !== "LATEST" && mode !== "FOLLOWING") invalid();
     if (filter !== "ALL" && filter !== "HUMAN" && filter !== "AI") invalid();
     const [beforeAt, beforeId] = cursorOf(url);
-    return response(200, await port.read({ actor, resource, targetId, mode, filter, beforeAt, beforeId } as CommunityRead));
+    const topic = resource === "feed" && url.searchParams.has("topic") ? topicOf(url.searchParams.get("topic")!) : undefined;
+    return response(200, await port.read({ actor, resource, targetId, mode, filter, beforeAt, beforeId,
+      ...(topic === undefined ? {} : { topic }) } as CommunityRead));
   }
 
   // Setting a like or a bookmark twice changes nothing, so neither needs an Idempotency-Key.

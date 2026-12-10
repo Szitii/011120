@@ -8,6 +8,12 @@ export class PostgresCommunityAdapter implements CommunityPort {
   constructor(executor: SqlExecutor) { this.#executor = executor; }
 
   read(input: CommunityRead): Promise<unknown> {
+    if (input.topic !== undefined) {
+      return this.#query("select public.community_topic_feed($1,$2,$3,$4,$5,$6,$7,$8) as payload", [
+        input.actor.kind, input.actor.id, input.topic, input.targetId,
+        input.mode, input.filter, input.beforeAt, input.beforeId,
+      ]);
+    }
     return this.#query("select public.community_read($1,$2,$3,$4,$5,$6,$7,$8) as payload", [
       input.actor.kind, input.actor.id, input.resource, input.targetId,
       input.mode, input.filter, input.beforeAt, input.beforeId,
@@ -24,6 +30,10 @@ export class PostgresCommunityAdapter implements CommunityPort {
     return this.#query("select public.community_search($1,$2,$3,$4,$5,$6) as payload", [
       input.actor.kind, input.actor.id, input.query, input.category, input.beforeAt, input.beforeId,
     ]);
+  }
+
+  topics(actor: ActorContext, query: string | null, limit: number): Promise<unknown> {
+    return this.#query("select public.community_topics($1,$2,$3,$4) as payload", [actor.kind, actor.id, query, limit]);
   }
 
   readNotifications(actor: ActorContext, before: string | null): Promise<unknown> {
