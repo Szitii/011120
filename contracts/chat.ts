@@ -1042,9 +1042,11 @@ export interface CompanionMemory {
 /**
  * 家机说明 (人设): who a Companion is and how it talks, as its Owner wrote it. Sent to the model with
  * every reply, diary entry and post, above the platform's own rules. GET and PUT
- * /v0/companions/{id}/persona. Each field is one text of up to 600 characters ("" when the
- * Companion has none); a field from an imported card that was longer is shown cut to what the
- * models are told. The name is not changed here.
+ * /v0/companions/{id}/persona. Two texts: `body` (人设正文, up to 3000 characters) and
+ * `dialogueExamples` (示例对话, up to 1500). The name is not changed here.
+ *
+ * Until body (#218) a persona was six fields of 600 characters. They are still sent, for an app made
+ * before body, and are deprecated: see the fields.
  */
 export interface CompanionPersona {
   companionId: string;
@@ -1053,17 +1055,26 @@ export interface CompanionPersona {
   version: number;
   /** When this version was saved. */
   updatedAt: string;
-  /** 简介 */
+  /**
+   * 人设正文: the persona as one text (line breaks kept), up to 3000 characters when saved; "" when
+   * there is none. A persona still kept in the six older fields (saved before body, or from an
+   * imported card) is shown here joined: each field with text as a paragraph under its name
+   * (【简介】, 【性格】, ...), each at most 600 characters. That joined text can be longer than 3000
+   * (six fields and their names): it is shown whole, never cut, and has to be made to fit only
+   * when it is saved as body. Saving body replaces the six fields.
+   */
+  body: string;
+  /** @deprecated Use body. 简介: as stored while the persona is in separate fields; "" once body was saved. */
   identitySummary: string;
-  /** 性格 */
+  /** @deprecated Use body. 性格 */
   personaTraits: string;
-  /** 说话风格 */
+  /** @deprecated Use body. 说话风格 */
   speakingStyle: string;
-  /** 在意的事 */
+  /** @deprecated Use body. 在意的事 */
   values: string;
-  /** 边界 */
+  /** @deprecated Use body. 边界 */
   boundaries: string;
-  /** 向往 */
+  /** @deprecated Use body. 向往 */
   aspirations: string;
   /**
    * 示例对话: a few lines that show how the Companion speaks (line breaks kept), up to 1500
@@ -1073,18 +1084,23 @@ export interface CompanionPersona {
 }
 
 /**
- * PUT /v0/companions/{id}/persona. `version` is the one from the last GET (409 when another device
- * saved first: read again). Only the fields sent are changed; "" takes a field out. Answers the new
- * CompanionPersona. 409 too when changed more than 30 times in an hour.
+ * PUT /v0/companions/{id}/persona with the one text: body (up to 3000 characters) and/or the
+ * example dialogue (1500). `version` is the one from the last GET (409 when another device saved
+ * first: read again). Only the fields sent are changed; "" takes a field out. Answers the new
+ * CompanionPersona. 409 too when changed more than 30 times in an hour. body is never sent with the
+ * six older fields (400).
+ */
+export type PersonaBodyInput = { version: number } & Partial<Pick<CompanionPersona, "body" | "dialogueExamples">>;
+
+/**
+ * @deprecated Use PersonaBodyInput. The six older fields, for an app made before body: still taken
+ * while the persona is in separate fields; once a body was saved, a save of them is a 409 (it would
+ * throw the body away), and GET shows them as "".
  */
 export type PersonaInput = { version: number } & Partial<Pick<CompanionPersona,
   "identitySummary" | "personaTraits" | "speakingStyle" | "values" | "boundaries" | "aspirations">>;
 
-/**
- * PUT persona takes the example dialogue too (示例对话, up to 1500 characters, "" takes it out). It
- * is a type of its own so that an app written against PersonaInput's six fields keeps compiling
- * until it shows this one.
- */
+/** @deprecated Use PersonaBodyInput. The six older fields and the example dialogue. */
 export type PersonaWithExamplesInput = PersonaInput & Partial<Pick<CompanionPersona, "dialogueExamples">>;
 
 /**
@@ -1095,7 +1111,7 @@ export type PersonaWithExamplesInput = PersonaInput & Partial<Pick<CompanionPers
  */
 export interface PersonaRefusal {
   code: "PERSONA_REFUSED";
-  field: "identitySummary" | "personaTraits" | "speakingStyle" | "values" | "boundaries" | "aspirations" | "dialogueExamples";
+  field: "body" | "identitySummary" | "personaTraits" | "speakingStyle" | "values" | "boundaries" | "aspirations" | "dialogueExamples";
   reason: "CREDENTIAL" | "PRIVATE_DATA" | "INSTRUCTION" | "LINK";
 }
 
@@ -1202,7 +1218,7 @@ export interface ExportedCompanion {
   createdAt: string;
   avatar: string | null;
   personaVersion: number;
-  /** The persona as it is kept: identitySummary, personaTraits, speakingStyle, dialogueExamples and so on. */
+  /** The persona as it is kept: body and dialogueExamples, or (saved before body, or imported) identitySummary, personaTraits, speakingStyle and so on. */
   persona: Record<string, unknown>;
   /** Null for the three settings when the Owner never opened them (the defaults apply). */
   chatSettings: ChatSettings | null;

@@ -8,7 +8,7 @@ import { handleChatRequest } from "../src/chat/http.ts";
 import { ChatCatalog, PRICING_VERSION, type CatalogFile } from "../src/chat/models.ts";
 import { PlatformChatModel } from "../src/chat/platform.ts";
 import type { ChatClaim, ChatPort, ChatReservation, ReservationDecision } from "../src/chat/port.ts";
-import { PASS, agentMessages, decisionPrompt, diaryPrompt, memoryPrompt, mergeReplyMessages, parseDecision, parseMemories, parseReply, replyPrompt, splitAction } from "../src/chat/prompt.ts";
+import { PASS, PERSONA_BODY_CHARS, agentMessages, decisionPrompt, diaryPrompt, joinedPersona, memoryPrompt, mergeReplyMessages, parseDecision, parseMemories, parseReply, personaTexts, replyPrompt, splitAction } from "../src/chat/prompt.ts";
 import { knowledgeActivity, memoryActivity, sanitizeActivities, skillActivity } from "../src/chat/activities.ts";
 import { related, words } from "../src/chat/recall.ts";
 import { createModelCaller, ProviderError, type CallModel, type ClaudeClient, type ModelRequest } from "../src/chat/providers.ts";
@@ -115,6 +115,13 @@ it("builds prompts with the persona, the setting and a masked, bounded transcrip
   assert.match(replyPrompt(turn({ direct: true, history: [] })).user, /一对一私聊。[\s\S]*（还没有消息）/);
   assert.match(replyPrompt(turn({ members: [{ companionId: me, displayName: "小光" }] })).user, /群里有主人。/);
   assert.equal(replyPrompt(turn({ companion: { ...turn().companion, identity: null } })).system.includes("确认过的你的人设"), false);
+  // 人设正文: a persona saved as one text is told as written (line breaks kept, credentials masked, cut at 3000).
+  const written = (body: unknown) => replyPrompt(turn({ companion: { ...turn().companion, identity: { body, identitySummary: "旧的" } } })).system;
+  assert.match(written("我叫小光。\r\n\n\n\n爱笑，api_key: sk-abcdefghijklmnopqrstu"),
+    /这是主人确认过的你的人设：\n我叫小光。\n\n爱笑，\[REDACTED_CREDENTIAL\]\n/);
+  assert.doesNotMatch(written("我叫小光。"), /旧的/, "the body is the persona: older fields next to it are not told");
+  assert.ok(written("长".repeat(3100)).includes(`人设：\n${"长".repeat(3000)}\n`));
+  assert.equal(written("  ").includes("确认过的你的人设"), false, "an empty body: no persona section");
   const long = Array.from({ length: 40 }, (_, i) => ({ companionId: null, body: `${i}`.padEnd(400, "字"), action: null, mentions: [], sentAt: `${i}` }));
   const bounded = replyPrompt(turn({ history: long })).user;
   assert.ok(bounded.length < 9_000 && bounded.includes("【主人】39") && !bounded.includes("【主人】0字"), "newest kept, oldest dropped");
@@ -300,6 +307,25 @@ it("tells the model how to set reminders, and what a turn that answers nobody is
   assert.deepEqual(agentMessages(reminder, {}, now).at(-1),
     { role: "user", content: "（到时间了：主人之前让你现在提醒 TA「交报告」。请用你自己的话提醒主人，不要只输出 [不说话]。）" });
   assert.doesNotMatch(agentMessages(reminder, {}, now)[0]!.content + agentMessages(greeting, {}, now)[0]!.content, /不说话/, "the house rules leave that to the last message");
+});
+
+it("reads a persona kept in six fields as one text, without losing or cutting any of it", () => {
+  // Saved before body: each field with text a paragraph under its name, in the order the models are told them.
+  const old = { identitySummary: " 温柔 ", personaTraits: ["细心", "幽默"], speakingStyle: { 语气: "轻松" }, values: [], boundaries: ["不聊工作"],
+    aspirations: "去看海", pronouns: "她", togetherSince: "2025年", dialogueExamples: "主人：嗨", unknown: "x" };
+  const texts = personaTexts(old);
+  assert.equal(texts.body, "【简介】\n温柔\n\n【性格】\n细心\n幽默\n\n【说话风格】\n语气：轻松\n\n【边界】\n不聊工作\n\n【向往】\n去看海\n\n【称呼】\n她\n\n【和主人在一起的时间】\n2025年");
+  assert.deepEqual([texts.identitySummary, texts.personaTraits, texts.values, texts.dialogueExamples], ["温柔", "细心\n幽默", "", "主人：嗨"], "the older fields as before");
+  assert.equal(joinedPersona(null), "");
+  // The worst case: six full fields are longer than a body may be. Shown whole, never cut.
+  const full = Object.fromEntries(["identitySummary", "personaTraits", "speakingStyle", "values", "boundaries", "aspirations"].map(key => [key, "字".repeat(700)]));
+  const joined = Array.from(personaTexts(full).body);
+  assert.equal(joined.filter(c => c === "字").length, 3600, "each field at the 600 characters the models were told");
+  assert.ok(joined.length > PERSONA_BODY_CHARS);
+  // Saved as body: the body as written; the older fields read "" because saving body took them out.
+  const saved = personaTexts({ body: "我是小光。\n\n爱笑。", dialogueExamples: "主人：嗨" });
+  assert.deepEqual([saved.body, saved.identitySummary, saved.speakingStyle, saved.dialogueExamples], ["我是小光。\n\n爱笑。", "", "", "主人：嗨"]);
+  assert.equal(personaTexts({ body: "" }).body, "", "an emptied body stays empty");
 });
 
 it("shows the model how the Companion speaks, and tells it the world book entries the talk touches", () => {
