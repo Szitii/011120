@@ -1,11 +1,11 @@
 import { WellTextInput } from "../components/NeumorphicWell";
 import { ElasticSwitch } from "../components/ElasticSwitch";
-import { useRef, useState } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { useRef } from "react";
+import { StyleSheet, Text, View } from "react-native";
 import type { ReplyRule } from "../../../contracts/chat";
 import { CommunityButton } from "../community/components";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
-import { RADIUS } from "../theme/layoutTokens";
+import { GlassSettingsGroup } from "../components/GlassSettingsGroup";
 import type { UiPalette } from "../theme/skinTokens";
 
 const limit = 10;
@@ -27,7 +27,6 @@ export function ReplyRulesSettings({ rules, disabled, onChange }: {
 }) {
   const styles = useThemedStyles(createStyles);
   const { ui } = useSkin();
-  const [expanded, setExpanded] = useState(false);
   const serial = useRef(0);
   const keys = useRef<number[]>([]);
   if (keys.current.length !== rules.length) keys.current = rules.map(() => ++serial.current);
@@ -41,17 +40,8 @@ export function ReplyRulesSettings({ rules, disabled, onChange }: {
   }
 
   return (
-    <View style={styles.card}>
-      <Pressable accessibilityRole="button" accessibilityState={{ expanded }} style={styles.heading}
-        onPress={() => setExpanded(!expanded)}>
-        <View style={{ flex: 1, gap: 3 }}>
-          <Text style={styles.label}>正则替换</Text>
-          <Text numberOfLines={1} style={styles.subtitle}>按规则替换或删掉回复里的文字</Text>
-        </View>
-        <Text style={styles.meta}>{expanded ? "收起" : "高级设置"}</Text>
-      </Pressable>
-      {expanded && <>
-        <Text style={styles.meta}>规则按顺序处理家机的聊天回复。替换内容留空会移除匹配文字。编辑完成后自动保存。</Text>
+    <GlassSettingsGroup>
+        <Text style={[styles.meta, styles.help]}>规则按顺序处理家机的聊天回复。替换内容留空会移除匹配文字。</Text>
         {rules.map((rule, index) => {
           const error = replyRuleError(rule);
           const update = (patch: Partial<ReplyRule>, commit = false) =>
@@ -64,13 +54,13 @@ export function ReplyRulesSettings({ rules, disabled, onChange }: {
             </View>
             <WellTextInput accessibilityLabel={`规则 ${index + 1} 表达式`} placeholder="表达式" placeholderTextColor={ui.muted}
               style={styles.input} editable={!disabled} autoCorrect={false} autoCapitalize="none" value={rule.pattern}
-              onChangeText={pattern => update({ pattern })} onBlur={() => onChange(rules, true)} />
+              onChangeText={pattern => update({ pattern })} />
             <WellTextInput accessibilityLabel={`规则 ${index + 1} 标记`} placeholder="标记，例如 g" placeholderTextColor={ui.muted}
               style={styles.input} editable={!disabled} autoCorrect={false} autoCapitalize="none" value={rule.flags ?? "g"}
-              onChangeText={flags => update({ flags })} onBlur={() => onChange(rules, true)} />
+              onChangeText={flags => update({ flags })} />
             <WellTextInput accessibilityLabel={`规则 ${index + 1} 替换内容`} placeholder="替换内容" placeholderTextColor={ui.muted}
               style={styles.input} editable={!disabled} autoCorrect={false} autoCapitalize="none" value={rule.replacement ?? ""}
-              onChangeText={replacement => update({ replacement })} onBlur={() => onChange(rules, true)} />
+              onChangeText={replacement => update({ replacement })} />
             {!!error && <Text style={styles.error}>{error}</Text>}
             <View style={styles.actions}>
               <CommunityButton label="上移" disabled={disabled || index === 0} onPress={() => move(index, -1)} />
@@ -87,19 +77,17 @@ export function ReplyRulesSettings({ rules, disabled, onChange }: {
             keys.current.push(++serial.current);
             onChange([...rules, { pattern: "", flags: "g", replacement: "", enabled: true }], false);
           }} />
-      </>}
-    </View>
+    </GlassSettingsGroup>
   );
 }
 
 const createStyles = (ui: UiPalette) => StyleSheet.create({
-  card: { padding: 16, gap: 10, borderRadius: RADIUS.cardOuter, backgroundColor: ui.white },
   heading: { minHeight: 44, flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  rule: { gap: 8, borderTopWidth: StyleSheet.hairlineWidth, borderColor: ui.line, paddingTop: 6 },
+  rule: { gap: 8, padding: 12 },
   label: { fontSize: 15, color: ui.ink, fontWeight: "600" },
-  subtitle: { fontSize: 12, color: ui.muted },
+  help: { padding: 12 },
   meta: { fontSize: 13, color: ui.muted },
-  input: { color: ui.ink, borderRadius: RADIUS.cardInner, backgroundColor: "transparent", minHeight: 44, padding: 10 },
+  input: { color: ui.ink, minHeight: 44, padding: 10 },
   error: { color: ui.danger, fontSize: 13 },
   actions: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
 });

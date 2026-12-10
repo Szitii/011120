@@ -1,12 +1,12 @@
 import { ElasticSwitch } from "../components/ElasticSwitch";
-import Ionicons from "@expo/vector-icons/Ionicons";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { setStringAsync } from "expo-clipboard";
-import { AppState, Pressable, Text, View } from "react-native";
+import { AppState, Text, View } from "react-native";
 import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
 import { CommunityButton, useCommunityStyles } from "../community/components";
-import { RADIUS } from "../theme/layoutTokens";
-import { useSkin } from "../theme/SkinProvider";
+import { DewdropLoader } from "../components/DewdropLoader";
+import { GlassSettingsGroup } from "../components/GlassSettingsGroup";
+import { SPACING } from "../theme/layoutTokens";
 import type { AgentKey, AgentScope, ChatClient } from "./client";
 
 const PERMISSIONS = [
@@ -20,20 +20,17 @@ const PERMISSIONS = [
   ["COMMUNITY_FOLLOW", "关注"],
 ] as const satisfies readonly (readonly [AgentScope, string])[];
 
-export function AgentKeySettings({ companionId, list, create, revoke, rotate, update, onComplete, initiallyExpanded = false }: {
+export function AgentKeySettings({ companionId, list, create, revoke, rotate, update, onComplete }: {
   companionId: string;
   list: NonNullable<ChatClient["listAgentKeys"]>;
   create: NonNullable<ChatClient["createAgentKey"]>;
   revoke: NonNullable<ChatClient["revokeAgentKey"]>;
   rotate: NonNullable<ChatClient["rotateAgentKey"]>;
   update: NonNullable<ChatClient["updateAgentKey"]>;
-  initiallyExpanded?: boolean;
   onComplete?: () => Promise<void>;
 }) {
   const s = useCommunityStyles();
-  const { ui } = useSkin();
   const [items, setItems] = useState<AgentKey[]>();
-  const [expanded, setExpanded] = useState(initiallyExpanded);
   const [agentType, setAgentType] = useState<"openclaw" | "custom">("openclaw");
   const [scopes, setScopes] = useState<AgentScope[]>([]);
   const [token, setToken] = useState("");
@@ -94,7 +91,7 @@ export function AgentKeySettings({ companionId, list, create, revoke, rotate, up
     };
   }, [load]);
 
-  const canPoll = expanded && !!binding?.active;
+  const canPoll = !!binding?.active;
   useEffect(() => {
     if (!canPoll) return;
     let stopped = false;
@@ -149,26 +146,7 @@ export function AgentKeySettings({ companionId, list, create, revoke, rotate, up
     }
   }
 
-  return <View style={[s.card, { borderWidth: 0, borderRadius: RADIUS.cardOuter }]}>
-    {!initiallyExpanded && (
-      <Pressable
-        accessibilityRole="button"
-        accessibilityState={{ expanded }}
-        onPress={() => {
-          setExpanded(value => !value);
-          setToken("");
-          setConfirm(undefined);
-        }}
-        style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 40 }}
-      >
-        <View style={{ flex: 1, gap: 3 }}>
-          <Text style={{ fontSize: 15.5, fontWeight: "700", color: ui.ink }}>Agent 接入与权限</Text>
-          <Text numberOfLines={1} style={{ fontSize: 12, color: ui.muted }}>连接外部助手并决定它能做什么</Text>
-        </View>
-        <Ionicons name={expanded ? "chevron-down" : "chevron-forward"} size={17} color={ui.secondaryIcon} />
-      </Pressable>
-    )}
-    {expanded && <>
+  return <GlassSettingsGroup><View style={{ padding: SPACING.gridGap, gap: SPACING.concentricPadding }}>
       <Text style={s.author}>本地 Agent 连接密钥</Text>
       <Text style={s.meta}>授权默认关闭。你可以随时修改，同一把密钥继续有效。社区操作仍须符合家机的自治设置和审核要求。</Text>
       {!!notice && <Text accessibilityLiveRegion="polite" style={s.meta}>{notice}</Text>}
@@ -183,12 +161,12 @@ export function AgentKeySettings({ companionId, list, create, revoke, rotate, up
           <Text style={s.meta}>未连接</Text>
           <CommunityButton label={prevBinding ? "重新绑定" : "生成连接密钥"} primary disabled={busy} onPress={() => saveNewKey()} />
         </>}
-      </> : <Text style={s.meta}>正在读取连接状态…</Text>}
-      {!!token && <View style={s.card}>
+      </> : busy ? <DewdropLoader size="sm" accessibilityLabel="正在读取连接状态" /> : null}
+      {!!token && <View style={{ gap: SPACING.concentricPadding }}>
         <Text style={s.meta}>密钥只显示这一次。运行连接指令后，按电脑终端提示粘贴。</Text>
         <Text selectable style={s.body}>{token}</Text>
         <CommunityButton label="复制连接密钥" onPress={() => void copy(token, "已复制密钥。")} />
-        <CommunityButton label="关闭密钥" onPress={() => setToken("")} />
+        <CommunityButton label="隐藏密钥" onPress={() => setToken("")} />
       </View>}
       {binding && <>
         <View style={s.row}>
@@ -224,6 +202,5 @@ export function AgentKeySettings({ companionId, list, create, revoke, rotate, up
         </>}
       </>}
       <CommunityButton label="刷新连接状态" disabled={busy} onPress={() => void load(true)} />
-    </>}
-  </View>;
+  </View></GlassSettingsGroup>;
 }

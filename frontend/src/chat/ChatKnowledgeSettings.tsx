@@ -1,225 +1,195 @@
-import { WellTextInput } from "../components/NeumorphicWell";
-import { ElasticSwitch } from "../components/ElasticSwitch";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
-import type { CompanionSkills, OwnSkill, WorldEntry } from "../../../contracts/chat";
+import type { CompanionSkills, OwnSkill, WorldEntry, WorldEntryList } from "../../../contracts/chat";
 import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
 import { CommunityButton } from "../community/components";
-import { useSkin, useThemedStyles } from "../theme/SkinProvider";
-import { RADIUS } from "../theme/layoutTokens";
-import type { UiPalette } from "../theme/skinTokens";
+import { DewdropLoader } from "../components/DewdropLoader";
+import { ElasticSwitch } from "../components/ElasticSwitch";
+import { GlassConfirmSheet } from "../components/GlassConfirmSheet";
+import { GlassEmptyState } from "../components/GlassEmptyState";
+import { GlassSettingsGroup, GlassSettingsRow } from "../components/GlassSettingsGroup";
+import { TopGlassToast } from "../components/TopGlassToast";
+import { WellTextInput } from "../components/NeumorphicWell";
+import { RADIUS, SPACING } from "../theme/layoutTokens";
+import { useSkin } from "../theme/SkinProvider";
 import type { ChatClient } from "./client";
+import { skillSummary, WORLD_TEXT_LIMIT, worldEntryInput } from "./settings-details";
+import { SettingsEditPage } from "./SettingsEditPage";
+import type { SettingsResource } from "./useSettingsResource";
 
-type Entry = { id: string; label: string; body: string; enabled: boolean };
-type Draft = Omit<Entry, "id"> & { id?: string };
-type Catalog = { entries: Entry[]; skills?: CompanionSkills };
-const emptyDraft: Draft = { label: "", body: "", enabled: true };
+type Common = {
+  client: ChatClient; companionId: string;
+  world: SettingsResource<WorldEntryList>; skills: SettingsResource<CompanionSkills>;
+};
 
-function worldEntry(entry: WorldEntry): Entry {
-  return { id: entry.id, label: entry.keys.join("\n"), body: entry.body, enabled: entry.enabled };
-}
-function ownSkill(skill: OwnSkill): Entry {
-  return { id: skill.id, label: skill.title, body: skill.body, enabled: skill.enabled };
-}
-const splitKeys = (text: string) => [...new Set(text.split(/\r?\n/).map(key => key.trim()).filter(Boolean))];
-const length = (text: string) => Array.from(text).length;
+export type KnowledgeEdit =
+  | { kind: "world"; entry?: WorldEntry }
+  | { kind: "skills"; entry?: OwnSkill };
 
-export function ChatKnowledgeSettings({ client, companionId, kind, onOpenSkillHall, initiallyExpanded = false }: {
-  client: ChatClient;
-  companionId: string;
-  kind: "world" | "skills";
-  onOpenSkillHall?: (skillId?: string) => void;
-  initiallyExpanded?: boolean;
+const replace = <T extends { id: string }>(items: T[], saved: T) =>
+  items.some(item => item.id === saved.id) ? items.map(item => item.id === saved.id ? saved : item) : [...items, saved];
+
+export function ChatKnowledgeSettings({ client, companionId, world, skills, kind, onEdit, onOpenSkillHall }: Common & {
+  kind: KnowledgeEdit["kind"]; onEdit: (edit: KnowledgeEdit) => void; onOpenSkillHall?: (id: string) => void;
 }) {
-  const styles = useThemedStyles(createStyles);
   const { ui } = useSkin();
-  const world = kind === "world";
-  const title = world ? "世界书" : "技能";
-  const supported = world
-    ? Boolean(client.listWorldEntries && client.saveWorldEntry && client.deleteWorldEntry)
-    : Boolean(client.listSkills && client.toggleOfficialSkill && client.saveOwnSkill && client.deleteOwnSkill);
-  const [expanded, setExpanded] = useState(initiallyExpanded);
-  const [catalog, setCatalog] = useState<Catalog>();
-  const [draft, setDraft] = useState<Draft>();
-  const [confirmation, setConfirmation] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
-  const [refusal, setRefusal] = useState<{ field: "label" | "body"; text: string }>();
-  const active = useRef(false);
+  const [confirm, setConfirm] = useState<KnowledgeEdit>();
   const pending = useRef(false);
-  useEffect(() => { active.current = true; return () => { active.current = false; }; }, []);
+  const isWorld = kind === "world";
+  const resource = isWorld ? world : skills;
 
-  async function run(work: () => Promise<void>) {
+  async function run(operation: () => Promise<void>) {
     if (pending.current) return;
     pending.current = true;
     setBusy(true);
-    setNotice("");
-    setRefusal(undefined);
-    try {
-      await work();
-    } catch (error) {
-      if (!active.current) return;
-      if (error instanceof ApiProblemError && error.status === 422 && ["WORLD_ENTRY_REFUSED", "SKILL_REFUSED"].includes(error.code)) {
-        const reasons: Record<string, string> = {
-          CREDENTIAL: "检测到疑似密码或密钥，请移除后重试。",
-          PRIVATE_DATA: "检测到邮箱或电话等私密信息，请移除后重试。",
-          INSTRUCTION: "这段内容无法作为设定保存，请换个说法。",
-          LINK: "请移除链接后重试。",
-        };
-        setRefusal({ field: error.field === "body" ? "body" : "label", text: reasons[error.reason ?? ""] ?? "此处内容未通过检查。" });
-      } else {
-        setNotice(error instanceof ApiProblemError && error.status === 409
-          ? (world ? "世界书最多 100 条。" : "最多开启 5 个技能，自定义技能最多 10 个。") : safeClientMessage(error).title);
+    try { await operation(); }
+    catch (error) { setNotice(safeClientMessage(error).title); }
+    finally { pending.current = false; setBusy(false); }
+  }
+
+  function deleteEntry() {
+    const id = confirm?.entry?.id;
+    if (!id) return;
+    void run(async () => {
+      if (confirm.kind === "world" && client.deleteWorldEntry) {
+        await client.deleteWorldEntry(companionId, id);
+        world.setData(current => current && { ...current, items: current.items.filter(entry => entry.id !== id) });
+      } else if (client.deleteOwnSkill) {
+        await client.deleteOwnSkill(companionId, id);
+        skills.setData(current => current && { ...current, own: current.own.filter(entry => entry.id !== id) });
       }
-    } finally {
-      pending.current = false;
-      if (active.current) setBusy(false);
-    }
+    }).finally(() => setConfirm(undefined));
   }
 
-  const applySkills = (skills: CompanionSkills) => {
-    if (active.current) setCatalog({ entries: skills.own.map(ownSkill), skills });
-  };
-  const load = () => run(async () => {
-    if (world) {
-      const result = await client.listWorldEntries!(companionId);
-      if (active.current) setCatalog({ entries: result.items.map(worldEntry) });
-    } else applySkills(await client.listSkills!(companionId));
-  });
+  if (!resource.data) return resource.error
+    ? <GlassEmptyState icon="cloud-offline-outline" title={resource.error} actionLabel="重试" onAction={resource.retry} compact />
+    : <DewdropLoader size="sm" accessibilityLabel={isWorld ? "正在读取世界书" : "正在读取技能"} />;
 
-  useEffect(() => { if (initiallyExpanded && supported) void load(); }, [initiallyExpanded, client, companionId]);
+  const worldItems = world.data?.items ?? [];
+  const catalog = skills.data;
+  if (isWorld && !worldItems.length) return <GlassEmptyState icon="book-outline" title="世界书还是空的"
+    subtitle="记下共同朋友、宠物或专属梗，聊到关键词时 TA 会自动想起来" style={styles.empty} />;
+  const tally = skillSummary(catalog);
+  const text = { color: ui.ink };
+  const muted = { color: ui.muted, lineHeight: 19 };
 
-  function updateEntry(saved: Entry) {
-    setCatalog(current => {
-      if (!current) return current;
-      const present = current.entries.some(entry => entry.id === saved.id);
-      return { ...current, entries: present
-        ? current.entries.map(entry => entry.id === saved.id ? saved : entry)
-        : [...current.entries, saved] };
-    });
-  }
-
-  const keys = draft && world ? splitKeys(draft.label) : [];
-  const validLabel = draft && (world
-    ? keys.length >= 1 && keys.length <= 8 && keys.every(key => length(key) <= 40 && !/[\r\n]/.test(key))
-    : length(draft.label.trim()) >= 1 && length(draft.label.trim()) <= 20 && !/[\r\n]/.test(draft.label));
-  const bodyLimit = world ? 1000 : 600;
-  const validDraft = !!(draft && validLabel && draft.body.trim() && length(draft.body.trim()) <= bodyLimit);
-  const maxItems = world ? 100 : 10;
-  const enabled = (catalog?.entries.filter(entry => entry.enabled).length ?? 0)
-    + (catalog?.skills?.official.filter(skill => skill.enabled).length ?? 0)
-    + (catalog?.skills?.shared?.length ?? 0);
-
-  function save() {
-    if (!draft || !validDraft) return;
-    const { id, label, body, enabled } = draft;
-    void run(async () => {
-      const saved = world
-        ? worldEntry(await client.saveWorldEntry!(companionId, { keys, body: body.trim(), enabled }, id))
-        : ownSkill(await client.saveOwnSkill!(companionId, { title: label.trim(), body: body.trim(), enabled }, id));
-      if (active.current) { updateEntry(saved); setDraft(undefined); }
-    });
-  }
-
-  function remove(id: string) {
-    void run(async () => {
-      if (world) await client.deleteWorldEntry!(companionId, id);
-      else await client.deleteOwnSkill!(companionId, id);
-      if (!active.current) return;
-      setCatalog(current => current && { ...current, entries: current.entries.filter(entry => entry.id !== id) });
-      setConfirmation(undefined);
-      if (draft?.id === id) setDraft(undefined);
-    });
-  }
-
-  if (!supported) return null;
-  return (
-    <View style={styles.card}>
-      <Pressable accessibilityRole="button" accessibilityState={{ expanded }} disabled={busy}
-        onPress={() => { setExpanded(!expanded); if (!expanded) void load(); }} style={styles.heading}>
-        <Text style={styles.title}>{title}</Text>
-        <Text style={styles.meta}>{expanded ? "收起" : "管理"}</Text>
-      </Pressable>
-      {expanded && <>
-        {!world && onOpenSkillHall && <CommunityButton label="技能广场" disabled={busy} onPress={() => onOpenSkillHall()} />}
-        {notice !== "" && <Text accessibilityRole="alert" style={styles.error}>{notice}</Text>}
-        {busy && <Text accessibilityLiveRegion="polite" style={styles.meta}>正在处理…</Text>}
-        {!busy && (!catalog || notice) && <CommunityButton label="重新读取" onPress={() => void load()} />}
-        {catalog?.skills && <>
-          <Text style={styles.meta}>已开启 {enabled} / {catalog.skills.maxEnabled}</Text>
-          {catalog.skills.official.map(skill => (
-            <View key={skill.id} style={styles.entry}>
-              <View style={styles.heading}>
-                <Text style={styles.title}>{skill.title}</Text>
-                <ElasticSwitch value={skill.enabled} disabled={busy} accessibilityLabel={skill.title}
-                  onValueChange={value => void run(async () => applySkills(await client.toggleOfficialSkill!(companionId, skill.id, value)))} />
-              </View>
-              {!!skill.summary && <Text style={styles.meta}>{skill.summary}</Text>}
-            </View>
-          ))}
-          {!!catalog.skills.shared?.length && <Text style={styles.title}>已开启的广场技能</Text>}
-          {catalog.skills.shared?.map(skill => (
-            <View key={skill.id} style={[styles.entry, styles.heading]}>
-              <Text style={styles.title}>{skill.title}</Text>
-              <CommunityButton label="停用" disabled={busy}
-                onPress={() => void run(async () => applySkills(await client.toggleOfficialSkill!(companionId, skill.id, false)))} />
-            </View>
-          ))}
-          <Text style={styles.title}>我写的技能</Text>
-        </>}
-        {catalog?.entries.map(entry => (
-          <View key={entry.id} style={styles.entry}>
-            <Text style={styles.title}>{entry.label}</Text>
-            <Text style={styles.meta} numberOfLines={3}>{entry.body}</Text>
-            <Text style={styles.meta}>{entry.enabled ? "已开启" : "已关闭"}</Text>
-            <View style={styles.actions}>
-              {!world && onOpenSkillHall && <CommunityButton label="投稿到广场" disabled={busy}
-                onPress={() => onOpenSkillHall(entry.id)} />}
-              <CommunityButton label="编辑" disabled={busy} onPress={() => {
-                setConfirmation(undefined); setRefusal(undefined); setDraft(entry);
-              }} />
-              {confirmation === entry.id ? <>
-                <CommunityButton label="确认删除" disabled={busy} onPress={() => remove(entry.id)} />
-                <CommunityButton label="取消删除" disabled={busy} onPress={() => setConfirmation(undefined)} />
-              </> : <CommunityButton label="删除" disabled={busy} onPress={() => setConfirmation(entry.id)} />}
-            </View>
+  return <View style={styles.stack}>
+    {isWorld ? worldItems.map(entry => (
+      <GlassSettingsGroup key={entry.id}>
+        <View style={styles.entry}>
+          <Pressable accessibilityRole="button" accessibilityLabel={`编辑世界书：${entry.keys.join("、")}`}
+            disabled={busy} onPress={() => onEdit({ kind: "world", entry })} style={styles.copy}>
+            <View style={styles.chips}>{entry.keys.map((key, index) =>
+              <Text key={`${index}:${key}`} numberOfLines={1} style={[styles.chip, { color: ui.accentInk, backgroundColor: ui.accentWash }]}>{key}</Text>)}</View>
+            <Text style={muted} numberOfLines={2}>{entry.body}</Text>
+          </Pressable>
+          <View style={styles.row}>
+            <ElasticSwitch value={entry.enabled} disabled={busy || !client.saveWorldEntry} accessibilityLabel={`启用条目：${entry.keys.join("、")}`}
+              onValueChange={enabled => void run(async () => {
+                const saved = await client.saveWorldEntry!(companionId, { keys: entry.keys, body: entry.body, enabled }, entry.id);
+                world.setData(current => current && { ...current, items: replace(current.items, saved) });
+              })} />
+            <CommunityButton label="删除" disabled={busy} onPress={() => setConfirm({ kind: "world", entry })} />
           </View>
-        ))}
-        {catalog && !draft && (
-          <CommunityButton label={world ? "新增世界书条目" : "新增自定义技能"} disabled={busy || catalog.entries.length >= maxItems}
-            onPress={() => { setConfirmation(undefined); setRefusal(undefined); setDraft({ ...emptyDraft }); }} />
-        )}
-        {draft && <View style={styles.entry}>
-          <Text style={styles.meta}>{world ? "每行一个触发词（1–8 个）" : "名称最多 20 字"}</Text>
-          <WellTextInput accessibilityLabel={world ? "触发词" : "技能名称"} style={styles.input}
-            value={draft.label} multiline={world} editable={!busy} onChangeText={label => { setDraft({ ...draft, label }); setRefusal(undefined); }} />
-          {refusal?.field === "label" && <Text accessibilityRole="alert" style={styles.error}>{refusal.text}</Text>}
-          <Text style={styles.meta}>正文（最多 {bodyLimit} 字）</Text>
-          <WellTextInput accessibilityLabel={world ? "世界书正文" : "技能正文"} style={[styles.input, styles.multiline]} multiline
-            value={draft.body} editable={!busy} onChangeText={body => { setDraft({ ...draft, body }); setRefusal(undefined); }} />
-          {refusal?.field === "body" && <Text accessibilityRole="alert" style={styles.error}>{refusal.text}</Text>}
-          <View style={styles.heading}><Text style={styles.meta}>启用</Text>
-            <ElasticSwitch accessibilityLabel={world ? "启用世界书条目" : "启用自定义技能"} value={draft.enabled} disabled={busy}
-              onValueChange={enabled => setDraft({ ...draft, enabled })} />
-          </View>
-          <View style={styles.actions}>
-            <CommunityButton label="保存" primary disabled={!validDraft || busy} onPress={save} />
-            <CommunityButton label="取消编辑" disabled={busy} onPress={() => { setDraft(undefined); setRefusal(undefined); }} />
-          </View>
-        </View>}
-      </>}
-    </View>
-  );
+        </View>
+      </GlassSettingsGroup>
+    )) : catalog && <>
+      <GlassSettingsGroup title={tally ? `已开启 ${tally.enabled} / ${tally.total}` : undefined}>
+        {[
+          ...catalog.official.map(skill => <GlassSettingsRow key={skill.id} label={skill.title} subtitle={skill.summary}>
+            <ElasticSwitch value={skill.enabled} disabled={busy} accessibilityLabel={skill.title}
+              onValueChange={enabled => void run(async () => skills.setData(await client.toggleOfficialSkill!(companionId, skill.id, enabled)))} />
+          </GlassSettingsRow>),
+          ...(catalog.shared ?? []).map(skill => <GlassSettingsRow key={`shared:${skill.id}`} label={skill.title} subtitle="技能广场">
+            <CommunityButton label="停用" disabled={busy} onPress={() => void run(async () =>
+              skills.setData(await client.toggleOfficialSkill!(companionId, skill.id, false)))} />
+          </GlassSettingsRow>),
+          ...catalog.own.map(entry => <View key={`own:${entry.id}`} style={styles.entry}>
+            <Pressable accessibilityRole="button" disabled={busy} onPress={() => onEdit({ kind: "skills", entry })} style={styles.copy}>
+              <Text style={text}>{entry.title}</Text>
+              <Text numberOfLines={2} style={muted}>{entry.body}</Text>
+            </Pressable>
+            <View style={styles.row}>
+              <ElasticSwitch value={entry.enabled} disabled={busy} accessibilityLabel={entry.title}
+                onValueChange={enabled => void run(async () => {
+                  const saved = await client.saveOwnSkill!(companionId, { title: entry.title, body: entry.body, enabled }, entry.id);
+                  skills.setData(current => current && { ...current, own: replace(current.own, saved) });
+                })} />
+              {onOpenSkillHall && <CommunityButton label="投稿" onPress={() => onOpenSkillHall(entry.id)} disabled={busy} />}
+              <CommunityButton label="删除" disabled={busy} onPress={() => setConfirm({ kind: "skills", entry })} />
+            </View>
+          </View>),
+        ]}
+      </GlassSettingsGroup>
+      <CommunityButton label="新增自定义技能" disabled={busy || catalog.own.length >= 10} onPress={() => onEdit({ kind: "skills" })} />
+    </>}
+    {busy && !confirm && <DewdropLoader size="sm" />}
+    <GlassConfirmSheet visible={!!confirm} title={isWorld ? "删除这条世界书？" : "删除这项自定义技能？"}
+      message="删除后无法恢复。" danger busy={busy} confirmLabel="删除" onClose={() => setConfirm(undefined)} onConfirm={deleteEntry} />
+    <TopGlassToast message={notice || undefined} onHide={() => setNotice("")} />
+  </View>;
 }
 
-const createStyles = (ui: UiPalette) => StyleSheet.create({
-  card: { padding: 16, gap: 10, borderRadius: RADIUS.cardOuter, backgroundColor: ui.white },
-  heading: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", minHeight: 44, gap: 8 },
-  title: { fontSize: 15, color: ui.ink, fontWeight: "600", flexShrink: 1 },
-  meta: { fontSize: 13, color: ui.muted },
-  error: { color: ui.danger, fontSize: 13 },
-  entry: { borderTopWidth: StyleSheet.hairlineWidth, borderColor: ui.line, paddingVertical: 8, gap: 8 },
-  actions: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  input: { padding: 10, minHeight: 44, color: ui.ink, backgroundColor: "transparent", borderRadius: RADIUS.cardInner },
-  multiline: { minHeight: 80, textAlignVertical: "top" },
+export function KnowledgeEditor({ client, companionId, world, skills, edit, onClose }: Common & {
+  edit: KnowledgeEdit; onClose: () => void;
+}) {
+  const { ui } = useSkin();
+  const isWorld = edit.kind === "world";
+  const [label, setLabel] = useState(edit.kind === "world" ? edit.entry?.keys.join("\n") ?? "" : edit.entry?.title ?? "");
+  const [body, setBody] = useState(edit.entry?.body ?? "");
+  const [enabled, setEnabled] = useState(edit.entry?.enabled ?? true);
+  const bodyCount = Array.from(body.trim()).length;
+  const max = isWorld ? WORLD_TEXT_LIMIT : 600;
+  const input = isWorld ? worldEntryInput(label, body, enabled) : undefined;
+  const ownTitle = label.trim();
+  const valid = isWorld ? !!input : ownTitle.length > 0 && Array.from(ownTitle).length <= 20 && !/[\r\n]/.test(ownTitle)
+    && bodyCount > 0 && bodyCount <= max;
+  async function save() {
+    if (input && client.saveWorldEntry) {
+      const entry = await client.saveWorldEntry(companionId, input, edit.entry?.id);
+      world.setData(current => ({ items: replace(current?.items ?? [], entry) }));
+    } else if (edit.kind === "skills" && client.saveOwnSkill) {
+      const entry = await client.saveOwnSkill(companionId, { title: ownTitle, body: body.trim(), enabled }, edit.entry?.id);
+      skills.setData(current => current && { ...current, own: replace(current.own, entry) });
+    }
+  }
+  return <SettingsEditPage title={`${edit.entry ? "编辑" : "新增"}${isWorld ? "世界书条目" : "自定义技能"}`}
+    onClose={onClose} onSave={valid ? save : undefined}
+    errorMessage={error => {
+      if (error instanceof ApiProblemError && error.status === 422) {
+        const field = error.field === "body" ? "正文" : isWorld ? "触发词" : "技能名称";
+        const reasons: Record<string, string> = { CREDENTIAL: "看起来含有密码或密钥", PRIVATE_DATA: "看起来含有邮箱或电话",
+          INSTRUCTION: "含有不能作为设定保存的指令", LINK: "含有链接" };
+        return `${field}${reasons[error.reason ?? ""] ?? "未通过检查"}，请修改后重试。`;
+      }
+      return safeClientMessage(error).title;
+    }}>
+    {busy => <>
+      <Text style={{ color: ui.muted }}>{isWorld ? "每行一个触发词，最多 8 个，每个最多 40 字" : "技能名称，最多 20 字"}</Text>
+      <WellTextInput accessibilityLabel={isWorld ? "触发词" : "技能名称"} value={label} onChangeText={setLabel}
+        editable={!busy} multiline={isWorld} scrollEnabled={isWorld} style={[styles.input, isWorld && styles.triggerInput, { color: ui.ink }]} />
+      <Text style={{ color: ui.muted }}>正文</Text>
+      <WellTextInput accessibilityLabel={isWorld ? "世界书正文" : "技能正文"} value={body} onChangeText={setBody}
+        editable={!busy} multiline scrollEnabled style={[styles.input, styles.body, { color: ui.ink }]} />
+      <Text style={{ color: bodyCount > max ? ui.danger : ui.muted, alignSelf: "flex-end" }}>{bodyCount} / {max}</Text>
+      <GlassSettingsGroup><GlassSettingsRow label="启用">
+        <ElasticSwitch accessibilityLabel="启用条目" value={enabled} onValueChange={setEnabled} disabled={busy} />
+      </GlassSettingsRow></GlassSettingsGroup>
+    </>}
+  </SettingsEditPage>;
+}
+
+const styles = StyleSheet.create({
+  stack: { gap: SPACING.gridGap },
+  empty: { flexGrow: 1 },
+  entry: { padding: SPACING.gridGap, gap: SPACING.concentricPadding },
+  copy: { gap: 4, paddingVertical: SPACING.concentricPadding },
+  row: { flexDirection: "row", alignItems: "center", gap: SPACING.gridGap },
+  chips: { flexDirection: "row", flexWrap: "wrap", gap: SPACING.concentricPadding },
+  chip: { maxWidth: "100%", borderRadius: RADIUS.pill, paddingVertical: 3, paddingHorizontal: SPACING.concentricPadding, fontSize: 12 },
+  input: { minHeight: 44, padding: SPACING.gridGap, fontSize: 15, textAlignVertical: "top" },
+  triggerInput: { height: 88 },
+  body: { height: 152, lineHeight: 22 },
 });

@@ -1,7 +1,7 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { useCallback, useEffect, useRef, useState, type ComponentRef } from "react";
+import { useRef, useState, type ComponentRef } from "react";
 import {
-  Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, SafeAreaView,
+  Keyboard, Modal, Platform, Pressable, SafeAreaView,
   ScrollView, StyleSheet, Text, TextInput, View,
 } from "react-native";
 import type { CompanionPersona, PersonaWithExamplesInput } from "../../../contracts/chat";
@@ -9,6 +9,7 @@ import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
 import { CommunityButton } from "../community/components";
 import { DewdropLoader } from "../components/DewdropLoader";
 import { GlassConfirmSheet } from "../components/GlassConfirmSheet";
+import { KeyboardSafeFormView } from "../components/KeyboardSafeFormView";
 import { GlassEmptyState } from "../components/GlassEmptyState";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { PressableScale } from "../components/PressableScale";
@@ -17,6 +18,7 @@ import { useReducedMotion } from "../theme/motionTokens";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
 import type { ChatClient } from "./client";
+import type { SettingsResource } from "./useSettingsResource";
 
 type PersonaField = keyof Omit<PersonaWithExamplesInput, "version">;
 type Field = readonly [key: PersonaField, label: string, placeholder: string];
@@ -46,47 +48,25 @@ function personaRefusalMessage(reason?: string): string {
   }
 }
 
-export function PersonaSettings({ client, companionId, isExternal = false }: {
+export function PersonaSettings({ client, companionId, resource, isExternal = false }: {
   client: ChatClient;
   companionId: string;
+  resource: SettingsResource<CompanionPersona>;
   isExternal?: boolean;
 }) {
   const { ui } = useSkin();
   const s = useThemedStyles(createStyles);
-  const [persona, setPersona] = useState<CompanionPersona>();
   const [field, setField] = useState<Field>();
-  const [loadError, setLoadError] = useState("");
-  const generation = useRef(0);
-  const getPersona = client.getPersona;
-  const savePersona = client.savePersona;
-
-  const load = useCallback(async () => {
-    if (!getPersona) return;
-    const request = ++generation.current;
-    setLoadError("");
-    try {
-      const loaded = await getPersona(companionId);
-      if (request === generation.current) setPersona(loaded);
-    } catch (error) {
-      if (request === generation.current) setLoadError(safeClientMessage(error).title);
-    }
-  }, [companionId, getPersona]);
-
-  useEffect(() => {
-    setPersona(undefined);
-    setField(undefined);
-    void load();
-    return () => { generation.current++; };
-  }, [load]);
+  const { data: persona, setData: setPersona } = resource;
+  const { getPersona, savePersona } = client;
 
   if (!getPersona || !savePersona) return null;
 
   async function saveField(key: PersonaField, value: string): Promise<string | undefined> {
     if (!persona || !savePersona || !getPersona) return "暂时无法保存，请重试。";
-    const request = generation.current;
     try {
       const updated = await savePersona(companionId, { version: persona.version, [key]: value });
-      if (request === generation.current) setPersona(updated);
+      setPersona(updated);
     } catch (error) {
       if (error instanceof ApiProblemError && error.status === 422 && error.code === "PERSONA_REFUSED") {
         return personaRefusalMessage(error.reason);
@@ -94,7 +74,7 @@ export function PersonaSettings({ client, companionId, isExternal = false }: {
       if (error instanceof ApiProblemError && error.status === 409) {
         try {
           const latest = await getPersona(companionId);
-          if (request === generation.current) setPersona(latest);
+          setPersona(latest);
           if (latest.version !== persona.version) return "已读取最新人设。此处的编辑仍保留，确认后可再次保存。";
         } catch {
           return "暂时无法读取最新人设，请重试。";
@@ -105,8 +85,8 @@ export function PersonaSettings({ client, companionId, isExternal = false }: {
   }
 
   if (!persona) {
-    return loadError
-      ? <GlassEmptyState icon="cloud-offline-outline" title={loadError} actionLabel="重试" onAction={() => void load()} compact />
+    return resource.error
+      ? <GlassEmptyState icon="cloud-offline-outline" title={resource.error} actionLabel="重试" onAction={resource.retry} compact />
       : <DewdropLoader size="sm" accessibilityLabel="正在读取家机说明" />;
   }
 
@@ -201,7 +181,7 @@ function PersonaFieldEditor({ field: [key, label, placeholder], initialValue, on
           : <CommunityButton label="完成" primary disabled={overLimit} onPress={() => void finish()} />}
       </View>
 
-      <KeyboardAvoidingView style={s.editorBody} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+      <KeyboardSafeFormView fixedContent><View style={s.editorBody}>
         <TextInput ref={input} accessibilityLabel={label} multiline textAlignVertical="top" scrollEnabled
           editable={!saving} value={draft} placeholder={placeholder} placeholderTextColor={ui.muted}
           onChangeText={value => { setDraft(value); if (error) setError(""); }}
@@ -217,7 +197,7 @@ function PersonaFieldEditor({ field: [key, label, placeholder], initialValue, on
             <PersonaCounter label={label} count={count} limit={limit} />
           </Pressable>
         </ScrollView>
-      </KeyboardAvoidingView>
+      </View></KeyboardSafeFormView>
       <GlassConfirmSheet visible={confirmDiscard} title="丢弃本次编辑？" message="本次修改尚未保存。"
         danger confirmLabel="丢弃" cancelLabel="继续编辑"
         onClose={() => setConfirmDiscard(false)} onConfirm={() => {

@@ -1,218 +1,116 @@
-import { WellTextInput } from "../components/NeumorphicWell";
-import Ionicons from "@expo/vector-icons/Ionicons";
-import { useEffect, useRef, useState } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
-import type { CompanionMemory } from "../../../contracts/chat";
+import { useRef, useState } from "react";
+import { StyleSheet, Text, View } from "react-native";
+import type { MemoryList } from "../../../contracts/chat";
 import { safeClientMessage } from "../adapters/real-api";
 import { CommunityButton } from "../community/components";
+import { DewdropLoader } from "../components/DewdropLoader";
+import { GlassConfirmSheet } from "../components/GlassConfirmSheet";
+import { KeyboardSafeFormView } from "../components/KeyboardSafeFormView";
+import { GlassEmptyState } from "../components/GlassEmptyState";
+import { GlassHeaderAction, GlassSettingsGroup } from "../components/GlassSettingsGroup";
+import { TopGlassToast } from "../components/TopGlassToast";
+import { WellTextInput } from "../components/NeumorphicWell";
 import { useCommandKeys } from "../state/useCommandKeys";
-import { RADIUS } from "../theme/layoutTokens";
-import { useSkin, useThemedStyles } from "../theme/SkinProvider";
-import type { UiPalette } from "../theme/skinTokens";
+import { CHROME, SPACING } from "../theme/layoutTokens";
+import { useSkin } from "../theme/SkinProvider";
 import type { ChatClient } from "./client";
+import { MEMORY_LIMIT, MEMORY_TEXT_LIMIT, memoryInput } from "./settings-details";
+import { SettingsEditPage } from "./SettingsEditPage";
+import { useSettingsResource, type SettingsResource } from "./useSettingsResource";
+import { SubPageHeader } from "../components/SubPageHeader";
 
-function memorySourceLabel(source: string): string {
-  if (source === "IMPORT") return "从角色卡导入";
-  if (source === "OWNER") return "手动添加";
-  if (source === "AUTO") return "TA 自己记的";
-  return source || "长期记忆";
-}
+const SOURCE_LABELS = { IMPORT: "从角色卡导入", OWNER: "手动添加", AUTO: "TA 自己记的" };
 
-export function MemorySettings({ client, companionId, initiallyExpanded = false }: { client: ChatClient; companionId: string; initiallyExpanded?: boolean }) {
+export function MemorySettings({ client, companionId, resource }: {
+  client: ChatClient; companionId: string; resource: SettingsResource<MemoryList>;
+}) {
   const { ui } = useSkin();
-  const s = useThemedStyles(createStyles);
-  const [expanded, setExpanded] = useState(initiallyExpanded);
-  const [items, setItems] = useState<CompanionMemory[]>();
-  const [body, setBody] = useState("");
-  const [notice, setNotice] = useState("");
-  const [busy, setBusy] = useState(false);
   const [confirmId, setConfirmId] = useState<string>();
-  const mounted = useRef(true);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
   const pending = useRef(false);
-  const keys = useCommandKeys();
+  const items = resource.data?.items;
 
-  useEffect(() => {
-    mounted.current = true;
-    return () => { mounted.current = false; };
-  }, [client, companionId]);
-
-  async function run(operation: () => Promise<void>) {
-    if (pending.current) return;
+  async function remove() {
+    const id = confirmId;
+    if (!id || !client.deleteMemory || pending.current) return;
     pending.current = true;
     setBusy(true);
-    setNotice("");
     try {
-      await operation();
+      await client.deleteMemory(companionId, id);
+      resource.setData(current => current && { items: current.items.filter(item => item.id !== id) });
+      setConfirmId(undefined);
     } catch (error) {
-      if (mounted.current) setNotice(safeClientMessage(error).title);
+      setConfirmId(undefined);
+      setNotice(safeClientMessage(error).title);
     } finally {
       pending.current = false;
-      if (mounted.current) setBusy(false);
+      setBusy(false);
     }
   }
 
-  const load = () => run(async () => {
-    const result = await client.listMemories?.(companionId);
-    if (mounted.current && result) setItems(result.items);
-  });
-
-  useEffect(() => { if (initiallyExpanded) void load(); }, [initiallyExpanded, client, companionId]);
-
-  const bodyLen = Array.from(body.trim()).length;
-
-  function add() {
-    const value = body.trim();
-    if (!client.addMemory || !items || !value || bodyLen > 500 || items.length >= 200) return;
-    const addMemory = client.addMemory;
-    void run(async () => {
-      const item = await addMemory(companionId, value, keys.forRequest("memory", value));
-      if (!mounted.current) return;
-      keys.complete("memory");
-      setItems(previous => [item, ...(previous ?? []).filter(memory => memory.id !== item.id)]);
-      setBody("");
-    });
-  }
-
-  function remove(id: string) {
-    if (!client.deleteMemory) return;
-    const deleteMemory = client.deleteMemory;
-    void run(async () => {
-      await deleteMemory(companionId, id);
-      if (!mounted.current) return;
-      setItems(previous => previous?.filter(item => item.id !== id));
-      setConfirmId(undefined);
-    });
-  }
-
-  return (
-    <View style={s.card}>
-      <Pressable
-        accessibilityRole="button"
-        style={s.rowHeader}
-        disabled={busy}
-        onPress={() => {
-          const next = !expanded;
-          setExpanded(next);
-          if (next) { setConfirmId(undefined); void load(); }
-        }}
-      >
-        <View style={s.headerLeft}>
-          <Text style={s.title}>长期记忆</Text>
-          <Text style={s.subtitle}>记忆会用于家机回复或日记。单条最多 500 字，请避开密码与私密资料</Text>
+  if (!items) return resource.error
+    ? <GlassEmptyState icon="cloud-offline-outline" title={resource.error} actionLabel="重试" onAction={resource.retry} compact />
+    : <DewdropLoader size="sm" accessibilityLabel="正在读取记忆" />;
+  if (!items.length) return <GlassEmptyState icon="albums-outline" title="还没有长期记忆"
+    subtitle="点右上角的加号，记下一件想让 TA 记住的事。" style={styles.empty} />;
+  return <>
+    <GlassSettingsGroup title="长期记忆">
+      {items.map(item => <View key={item.id} style={styles.entry}>
+        <Text selectable style={{ color: ui.ink, lineHeight: 20 }}>{item.body}</Text>
+        <View style={styles.footer}>
+          <Text style={{ color: ui.muted, flexShrink: 1 }}>{SOURCE_LABELS[item.source] ?? "长期记忆"}</Text>
+          {client.deleteMemory && <CommunityButton label="删除" disabled={busy} onPress={() => setConfirmId(item.id)} />}
         </View>
-        <View style={s.headerRight}>
-          <Text style={s.countText}>
-            {items ? `已存 ${items.length} / 200 条` : "管理"}
-          </Text>
-          <Ionicons name={expanded ? "chevron-up" : "chevron-forward"} size={16} color={ui.muted} />
-        </View>
-      </Pressable>
-
-      {expanded && (
-        <View style={s.bodyWrap}>
-          {!!notice && <Text accessibilityRole="alert" style={s.error}>{notice}</Text>}
-          {busy && !items && <Text accessibilityLiveRegion="polite" style={s.subtitle}>正在读取记忆…</Text>}
-          {!busy && (!items || notice) && <CommunityButton label="重新读取记忆" onPress={() => void load()} />}
-          {items && (
-            <>
-              <View style={s.inputBox}>
-                <WellTextInput
-                  accessibilityLabel="新记忆"
-                  placeholder="写下一条值得 TA 记住的回忆…"
-                  placeholderTextColor={ui.muted}
-                  multiline
-                  style={s.input}
-                  value={body}
-                  onChangeText={setBody}
-                  editable={!busy}
-                />
-                <Text style={[s.charCount, bodyLen > 500 && s.error]}>
-                  {bodyLen} / 500 字
-                </Text>
-              </View>
-              <CommunityButton
-                primary
-                label="添加记忆"
-                disabled={busy || !body.trim() || bodyLen > 500 || items.length >= 200}
-                onPress={add}
-              />
-              {items.map(item => (
-                <View key={item.id} style={s.itemCard}>
-                  <Text selectable style={s.itemBody}>{item.body}</Text>
-                  <View style={s.itemFooter}>
-                    <Text style={s.itemMeta}>{memorySourceLabel(item.source)}</Text>
-                    <View style={s.itemActions}>
-                      {confirmId === item.id && (
-                        <Pressable onPress={() => setConfirmId(undefined)} disabled={busy}>
-                          <Text style={s.cancelText}>取消</Text>
-                        </Pressable>
-                      )}
-                      <Pressable
-                        disabled={busy}
-                        onPress={() => {
-                          if (confirmId === item.id) remove(item.id);
-                          else setConfirmId(item.id);
-                        }}
-                      >
-                        <Text style={s.deleteText}>{confirmId === item.id ? "确认删除" : "删除"}</Text>
-                      </Pressable>
-                    </View>
-                  </View>
-                </View>
-              ))}
-            </>
-          )}
-        </View>
-      )}
-    </View>
-  );
+      </View>)}
+    </GlassSettingsGroup>
+    <GlassConfirmSheet visible={!!confirmId} title="删除这条记忆？" message="删除后，家机无法再从长期记忆中读取这条内容。"
+      danger busy={busy} confirmLabel="删除" onClose={() => setConfirmId(undefined)} onConfirm={() => void remove()} />
+    <TopGlassToast message={notice || undefined} onHide={() => setNotice("")} />
+  </>;
 }
 
-const createStyles = (ui: UiPalette) => StyleSheet.create({
-  card: {
-    borderRadius: RADIUS.cardOuter,
-    backgroundColor: ui.white,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    gap: 12,
-  },
-  rowHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 10,
-  },
-  headerLeft: { flex: 1, gap: 2 },
-  title: { fontSize: 15.5, fontWeight: "700", color: ui.ink },
-  subtitle: { fontSize: 12, color: ui.muted },
-  headerRight: { flexDirection: "row", alignItems: "center", gap: 4 },
-  countText: { fontSize: 13, color: ui.muted, fontWeight: "500" },
-  bodyWrap: { gap: 10, paddingTop: 6, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: ui.line },
-  inputBox: {
-    borderRadius: RADIUS.cardInner,
-    backgroundColor: ui.background[0],
-    padding: 12,
-    gap: 6,
-  },
-  input: {
-    minHeight: 76,
-    padding: 8,
-    fontSize: 14,
-    color: ui.ink,
-    textAlignVertical: "top",
-  },
-  charCount: { fontSize: 11.5, color: ui.muted, textAlign: "right" },
-  error: { fontSize: 12.5, color: ui.danger },
-  itemCard: {
-    borderRadius: 14,
-    backgroundColor: ui.background[0],
-    padding: 12,
-    gap: 6,
-  },
-  itemBody: { fontSize: 13.5, lineHeight: 20, color: ui.ink },
-  itemFooter: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  itemMeta: { fontSize: 11.5, color: ui.muted },
-  itemActions: { flexDirection: "row", alignItems: "center", gap: 12 },
-  cancelText: { fontSize: 12, color: ui.muted },
-  deleteText: { fontSize: 12, color: ui.danger, fontWeight: "600" },
+export function HomeMemorySettings({ client, companionId }: { client: ChatClient; companionId: string }) {
+  const resource = useSettingsResource(companionId, client.listMemories);
+  const [edit, setEdit] = useState(false);
+  return <>
+    <KeyboardSafeFormView contentContainerStyle={styles.homeContent}
+      header={<SubPageHeader title="长期记忆" right={resource.data && client.addMemory && <GlassHeaderAction label="新增长期记忆" icon="add"
+        disabled={resource.data.items.length >= MEMORY_LIMIT} onPress={() => setEdit(true)} />} />}>
+      <MemorySettings client={client} companionId={companionId} resource={resource} />
+    </KeyboardSafeFormView>
+    {edit && <MemoryEditor client={client} companionId={companionId} resource={resource} onClose={() => setEdit(false)} />}
+  </>;
+}
+
+export function MemoryEditor({ client, companionId, resource, onClose }: {
+  client: ChatClient; companionId: string; resource: SettingsResource<MemoryList>; onClose: () => void;
+}) {
+  const { ui } = useSkin();
+  const [draft, setDraft] = useState("");
+  const keys = useCommandKeys();
+  const count = Array.from(draft.trim()).length;
+  const value = memoryInput(draft, resource.data?.items.length ?? 0);
+  const addMemory = client.addMemory;
+  return <SettingsEditPage title="新增长期记忆" onClose={onClose} onSave={value && addMemory ? async () => {
+    const item = await addMemory(companionId, value, keys.forRequest("memory", value));
+    keys.complete("memory");
+    resource.setData(current => ({ items: [item, ...(current?.items ?? []).filter(previous => previous.id !== item.id)] }));
+  } : undefined}>
+    {busy => <>
+      <Text style={{ color: ui.muted }}>写下一件想让 TA 记住的事。</Text>
+      <WellTextInput accessibilityLabel="记忆正文" placeholder="例如，我们第一次见面的地方" placeholderTextColor={ui.placeholder}
+        value={draft} onChangeText={setDraft} editable={!busy} multiline scrollEnabled
+        style={[styles.input, { color: ui.ink }]} />
+      <Text style={{ alignSelf: "flex-end", color: count > MEMORY_TEXT_LIMIT ? ui.danger : ui.muted }}>{count} / {MEMORY_TEXT_LIMIT}</Text>
+    </>}
+  </SettingsEditPage>;
+}
+
+const styles = StyleSheet.create({
+  empty: { flexGrow: 1 },
+  entry: { padding: SPACING.gridGap, gap: SPACING.concentricPadding },
+  footer: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  homeContent: { paddingHorizontal: CHROME.screenInset, paddingBottom: SPACING.sectionGap },
+  input: { height: 152, padding: SPACING.gridGap, textAlignVertical: "top", fontSize: 15, lineHeight: 22 },
 });

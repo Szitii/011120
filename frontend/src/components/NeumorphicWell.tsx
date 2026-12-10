@@ -3,6 +3,7 @@ import { StyleSheet, TextInput, View, type StyleProp, type TextInputProps, type 
 import { LinearGradient } from "expo-linear-gradient";
 import { RADIUS } from "../theme/layoutTokens";
 import { GLASS_MATERIAL } from "../theme/skinTokens";
+import { useKeyboardSafeFormFocus } from "./KeyboardSafeFormView";
 import { useSkin } from "../theme/SkinProvider";
 
 const INNER_SHADOW_HEIGHT = 5;
@@ -30,10 +31,11 @@ export function NeumorphicWell({ children, style, borderRadius = RADIUS.control 
 export const WellTextInput = forwardRef<ComponentRef<typeof TextInput>, TextInputProps & {
   containerStyle?: StyleProp<ViewStyle>;
   borderRadius?: number;
-}>(function WellTextInput({ containerStyle, borderRadius, style, ...props }, ref) {
+}>(function WellTextInput({ containerStyle, borderRadius, style, onFocus, ...props }, ref) {
+  const reveal = useKeyboardSafeFormFocus();
   return (
     <NeumorphicWell style={containerStyle} borderRadius={borderRadius}>
-      <TextInput ref={ref} {...props} style={[style, styles.input]} />
+      <TextInput ref={ref} {...props} onFocus={event => { onFocus?.(event); reveal?.(); }} style={[style, styles.input]} />
     </NeumorphicWell>
   );
 });
