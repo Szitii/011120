@@ -130,6 +130,8 @@
   - [x] `D-02.9` 聊天展示隐藏 DSML 工具调用 ｜ 前端完成：2026-12-11 05:31
     - 聊天气泡、语音转文字、引用、历史搜索与会话摘要共用展示清洗。剥离嵌套的工具块，截断块隐藏剩余内容，纯工具消息显示简短提示。保留普通正文、引用和转发目标以及收藏表情。
     - 与 D-02.8 一并在最新主干完成校验。TypeScript、266 项前端测试与差异检查通过，8086 iOS bundle 返回 HTTP 200。
+    - 2026-12-11 05:37：补齐「耳」、混排竖线与空格、全半角斜杠闭合的 DSML 变体。聊天、摘要和搜索共用清洗，引用目标与表情渲染保持兼容。TypeScript、268 项前端测试和差异检查通过，8086 iOS bundle 返回 HTTP 200。 待真机验收。
+    - 2026-12-11 05:39：收尾复核通过。真机 Reload 后待复测嵌套及截断变形标签的隐藏、摘要和搜索排除工具参数、正常正文及引用定位和收藏表情。
 - [ ] `D-03` 主页体系拉齐（我的 Tab / 他人主页 / 家机主页）｜统一头卡骨架、视觉密度、视角主次 CTA 分流、动态/赞藏列表与编辑资料页 ｜ 新增：2026-12-08 06:24
 - [ ] `D-04` 小家 Tab 外围 UI 质感打磨（仅限外围悬浮控件、抽屉与菜单，严禁改动像素画布与 `renderActor`） ｜ 新增：2026-12-08 06:24
 
@@ -157,3 +159,7 @@
 [Codex | 2026-12-11 05:12] 改动: frontend/App.tsx、frontend/src/chat/{AgentKeySettings,ChatSettingsScreen,ConnectionSettings}.tsx、frontend/src/components/ProfileCompanionRail.tsx、frontend/src/home/PrivateHomeScreen.tsx、frontend/src/onboarding/{BringCompanionScreen,BringControls,ConnectionForm}.tsx、frontend/src/onboarding/{companion-setup,localAgentDraft,useCompanionModes}.ts、frontend/test/companion-setup.test.ts、TASKS.md | 检查: TypeScript、262 项前端测试、差异检查与 8086 iOS bundle 均通过；真机待验收。
 
 [Codex | 2026-12-11 05:31] 改动: frontend/App.tsx、frontend/src/chat/{AgentKeySettings,ChatSettingsScreen,ChatScreen,ConnectionSettings}.tsx、frontend/src/chat/{chat-content,history-search}.ts、frontend/src/components/ProfileCompanionRail.tsx、frontend/src/home/PrivateHomeScreen.tsx、frontend/src/messages/conversation-summary.ts、frontend/src/onboarding/{BringCompanionScreen,BringControls,ConnectionForm}.tsx、frontend/src/onboarding/{companion-setup,localAgentDraft,useCompanionModes}.ts、frontend/test/{chat-tool-markup,companion-setup}.test.ts、TASKS.md | 检查: TypeScript、266 项前端测试、差异检查及 8086 iOS bundle HTTP 200 均通过。
+
+[Codex | 2026-12-11 05:37] 改动: frontend/src/chat/chat-content.ts、frontend/test/chat-tool-markup.test.ts、TASKS.md | 检查: TypeScript、268 项前端测试、差异检查及 8086 iOS bundle HTTP 200 均通过。
+
+[Codex | 2026-12-11 05:39] 改动: TASKS.md、frontend/src/chat/chat-content.ts、frontend/test/chat-tool-markup.test.ts | 检查: TypeScript、268 项前端测试、差异检查及 8086 iOS bundle HTTP 200 均通过；真机待验收。

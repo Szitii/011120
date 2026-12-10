@@ -8,6 +8,35 @@ import { encodeCommunityShare } from "../src/community/share-message.ts";
 
 const payload = '<|｜DSML｜|calls><｜DSML｜invoke name="fixture>a"><|DSML|parameter name="input">隐藏参数</|DSML|parameter></｜DSML｜invoke></|｜DSML｜|calls>';
 
+const distortedPayload = '<|耳DSML|耳calls><|耳DSML|耳invoke name="fixture>a">'
+  + '<|耳DSML|耳parameter name="input">隐藏变形参数</| | DSML | | parameter>'
+  + '</ | | DSML | | invoke></｜DSML｜calls>';
+
+test("mixed DSML delimiters remove complete tool blocks and preserve the surrounding text", () => {
+  assert.equal(stripChatToolMarkup(`先说${distortedPayload}再说 😺`), "先说再说 😺");
+  assert.equal(stripChatToolMarkup('前面<| 耳 DSML ｜ 耳 invoke name="x > y" / >后面'), "前面后面");
+  assert.equal(stripChatToolMarkup('前面<耳DSML耳calls>参数<／耳DSML耳calls>后面'), "前面后面");
+  assert.equal(stripChatToolMarkup('前面</| | DSML | | parameter>后面'), "前面后面");
+  assert.equal(stripChatToolMarkup('保留这句<|耳DSML|耳parameter name="x">未完成参数'), "保留这句");
+  const ordinary = "  耳朵 | DSML |，<DSML>示例</DSML>，<parameter>正文</parameter> 😊  ";
+  assert.equal(stripChatToolMarkup(ordinary), ordinary);
+});
+
+test("distorted DSML shares the same cleaned display across summaries, history and quotes", () => {
+  const message: ChatMessage = {
+    id: "distorted-tool", body: distortedPayload, status: "SENT", companionId: "test-companion",
+    sentAt: "2026-12-11T00:00:00Z", mentions: [], failure: null, retryable: false,
+  };
+  assert.equal(displayChatContent(message.body).toolOnly, true);
+  assert.equal(conversationSummary(message), HIDDEN_CHAT_TOOL_CONTENT);
+  assert.equal(historyMatches(message, "隐藏变形参数", { type: "all" }), false);
+  assert.equal(historyMatches({ ...message, body: `早餐${distortedPayload}` }, "早餐", { type: "all" }), true);
+  const reply = encodeChatReply("知道了 😊", { messageId: message.id, speaker: "小雨", excerpt: `引用${distortedPayload}` });
+  assert.ok(reply);
+  assert.equal(displayChatContent(reply).text, "知道了 😊");
+  assert.deepEqual(displayChatContent(reply).reply, { messageId: message.id, speaker: "小雨", excerpt: "引用" });
+});
+
 test("DSML cleanup hides nested tool payloads while preserving normal text around blocks", () => {
   assert.equal(stripChatToolMarkup(`第一行${payload}\n第二行 <b>普通标签</b> 😺`), "第一行\n第二行 <b>普通标签</b> 😺");
   assert.equal(stripChatToolMarkup('1 > 0\n<invoke>普通文本</invoke>'), '1 > 0\n<invoke>普通文本</invoke>');

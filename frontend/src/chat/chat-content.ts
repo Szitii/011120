@@ -64,9 +64,10 @@ export function decodeChatContent(body?: string | null): ChatContent {
   return { text: original };
 }
 
-// Match the DSML namespace only. The attribute portion consumes quoted > characters as text.
+// Require separators around DSML. Model output can interleave spaces and substitute 耳 for a bar.
+// Quoted attribute values can contain > without ending the tag.
 export function stripChatToolMarkup(text: string): string {
-  const tags = /<\s*(\/?)\s*[|｜]+\s*DSML\s*[|｜]+\s*([\w:-]*)(?:(?:"[^"]*"|'[^']*'|[^<>"'])*>)?/gi;
+  const tags = /<\s*([/／]?)\s*[|｜耳][|｜耳\s]*DSML\s*[|｜耳][|｜耳\s]*([\w:-]*)(?:(?:"[^"]*"|'[^']*'|[^<>"'])*>)?/gi;
   const open: string[] = [];
   let offset = 0;
   let cleaned = "";
@@ -78,7 +79,7 @@ export function stripChatToolMarkup(text: string): string {
     if (closing) {
       const parent = open.lastIndexOf(kind);
       if (parent >= 0) open.length = parent;
-    } else if (!tag.endsWith("/>")) {
+    } else if (!/[\/／]\s*>$/.test(tag)) {
       open.push(kind);
     }
   }
