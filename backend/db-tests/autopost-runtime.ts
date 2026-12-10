@@ -8,6 +8,7 @@ import { BackgroundScheduler } from "../src/chat/background-scheduler.ts";
 import { ChatCatalog } from "../src/chat/models.ts";
 import { PlatformChatModel } from "../src/chat/platform.ts";
 import { ChatReplies, devChatModel, type ChatModel } from "../src/chat/replies.ts";
+import { readFileSync } from "node:fs";
 import type { AgentDraft, CommunityPage, CommunityPost, CommunityProfile } from "../../contracts/community.ts";
 
 // A Companion posting on its own, and an Owner's agent handing posts in with its key (migration 0057).
@@ -80,7 +81,7 @@ try {
   assert.deepEqual(await due(), [], "not again until the interval passes");
   assert.equal(await write(), "NOT_DUE");
   const published = await call<{ published: CommunityPost }>(0, `community/agent/drafts/${waiting[0]!.id}/publish?${asA}`, "POST");
-  assert.deepEqual([published.status, published.data.published.body, published.data.published.source], [200, waiting[0]!.body, "OWNER_PROXY"]);
+  assert.deepEqual([published.status, published.data.published.body, published.data.published.source], [200, waiting[0]!.body, "AI_AUTONOMOUS"]);
   passed("a post of its own waits as a draft; the Owner publishes it");
 
   // ---- DIRECT publishes; passing and failing also count for the interval ----
@@ -89,6 +90,18 @@ try {
   assert.equal(await write(), "PUBLISHED");
   const feed = (await call<CommunityPage<CommunityPost>>(0, `community/feed?${asA}&authorId=${me.id}`)).data.items;
   const nth = (body: string) => Number(/这是我发的第 (\d+) 条/.exec(body)![1]);
+  assert.equal(feed[0]!.source, "AI_AUTONOMOUS", "an automatic post is marked as the AI's");
+  // Migration 0114's backfill finds both again (the published draft and the automatic post) and
+  // leaves the Owner's own post as their Companion alone.
+  const manual = await call<CommunityPost>(0, `community/posts?${asA}`, "POST", { body: "主人亲手以家机身份发的" });
+  assert.equal(manual.data.source, "OWNER_PROXY");
+  const marked = [published.data.published.id, feed[0]!.id];
+  await pool.query("update public.community_posts set source = 'OWNER_PROXY' where id = any($1::uuid[])", [marked]);
+  const backfill = /^with ai as \([\s\S]*?;$/m.exec(readFileSync(new URL("../supabase/migrations/202612100114_ai_source.sql", import.meta.url), "utf8"))![0];
+  await pool.query(backfill);
+  assert.deepEqual((await pool.query("select id, source from public.community_posts where id = any($1::uuid[]) order by id",
+    [[...marked, manual.data.id]])).rows.map(r => [r.id, r.source]).sort(),
+    [[marked[0], "AI_AUTONOMOUS"], [marked[1], "AI_AUTONOMOUS"], [manual.data.id, "OWNER_PROXY"]].sort());
   assert.equal(nth(feed[0]!.body), Math.min(nth(waiting[0]!.body) + 1, 6), "it saw its own earlier post (the latest 5)");
   await later();
   assert.equal(await write({ reply: async () => ({ pass: true }), post: async () => ({ pass: true }) }), "NOTHING");

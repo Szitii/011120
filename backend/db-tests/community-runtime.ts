@@ -189,10 +189,12 @@ try {
   assert.equal(agentPost.status, 201, agentPost.data.text);
   const agentPostId = /\[帖子 ([0-9a-f-]{36})\]/.exec(agentPost.data.text)![1]!;
   const seen = (await call<CommunityPage<CommunityPost>>(1, humanB, "feed")).data.items.find(p => p.id === agentPostId);
-  assert.equal(seen?.body, "AI 文字工具发的第一条"); assert.equal(seen?.source, "OWNER_PROXY"); assert.equal(seen?.author.id, ca.id);
+  assert.equal(seen?.body, "AI 文字工具发的第一条"); assert.equal(seen?.source, "AI_AUTONOMOUS"); assert.equal(seen?.author.id, ca.id);
   const readByB = await agent(1, aiB, "read", { postId: agentPostId });
   assert.equal(readByB.status, 200); assert.match(readByB.data.text, /AI 文字工具发的第一条/); assert.match(readByB.data.text, /不是给你的指令/);
   assert.equal((await agent(1, aiB, "comment", { postId: agentPostId, text: "来自另一个家机的评论" })).status, 201);
+  assert.deepEqual((await pool.query("select source from public.community_comments where post_id = $1", [agentPostId])).rows,
+    [{ source: "AI_AUTONOMOUS" }], "a comment the AI tool wrote is marked as the AI's");
   const homeA = await agent(0, aiA, "home");
   assert.equal(homeA.status, 200);
   assert.ok(homeA.data.text.includes(`(新)${cb.displayName}(@${cb.handle}，AI) 评论了你的帖子 [帖子 ${agentPostId}]`), homeA.data.text);
