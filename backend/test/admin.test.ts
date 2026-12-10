@@ -1095,7 +1095,7 @@ it("shows what the models are told, and rewords a block only when the wording ca
   const page = await send("/prompts");
   assert.deepEqual(calls, [["prompts"]]);
   assert.match(page.body, /<a href="\/prompts" class="on"[^>]*><svg[^>]*><path[^>]*\/><\/svg>提示词<\/a>/);
-  assert.match(page.body, /现在有 0 \/ 12 段改过/);
+  assert.match(page.body, /现在有 0 \/ 14 段改过/);
   // Each prompt whole: the fixed lines, and every block in its place with a form.
   for (const title of ["聊天回复", "主动找主人", "到点提醒", "写日记", "发社区动态", "自动记忆", "主人自己接的 agent(自建家机)", "群聊里要不要开口"]) {
     assert.ok(page.body.includes(`<h2>${title}</h2>`), title);
@@ -1109,7 +1109,7 @@ it("shows what the models are told, and rewords a block only when the wording ca
   assert.match(page.body, /必须保留「\[语音\]」。/);
   assert.match(page.body, /<pre class="fixed">- 写到主人时用「\(示例\)称呼」这个称呼。\n- 语气真诚温和/);
   assert.match(page.body, /现在是 2026年11月23日 周一 12:00。/, "the material is written for now, on the console's clock");
-  assert.equal(page.body.split('action="/prompts/set"').length - 1, 12, "one form per block, none to go back to wording that was never changed");
+  assert.equal(page.body.split('action="/prompts/set"').length - 1, 14, "one form per block, none to go back to wording that was never changed");
   assert.match(page.body, /<b>可以改:什么时候联网查<\/b><span class="tag">内置文字<\/span>\s*<pre>- 你可以联网搜索。/);
   assert.equal(page.body.split('<b>可以改:什么时候发语音</b>').length - 1, 4,
     "the voice rules are shown again where it writes first, where it reminds, and where an Owner's own agent gets them");
@@ -1122,7 +1122,7 @@ it("shows what the models are told, and rewords a block only when the wording ca
   const saved = { CHAT_TIME: { body: `- 看看几点了。${NASTY}`, updatedAt: AT }, CHAT_VOICE: { body: "- 多发语音。", updatedAt: AT }, OLD_KEY: { body: "x", updatedAt: AT } };
   const edited = (await (await start({ prompts: saved })).send("/prompts?ok=1")).body;
   assert.match(edited, /操作已完成/);
-  assert.match(edited, /现在有 2 \/ 12 段改过/);
+  assert.match(edited, /现在有 2 \/ 14 段改过/);
   assert.match(edited, /<b>可以改:怎么看待时间<\/b><span class="tag">已修改 · 2026\/11\/23 08:00:00<\/span>\s*<pre>- 看看几点了。&lt;script&gt;/);
   assert.ok(!edited.includes("<script>alert"));
   assert.match(edited, /<div class="own off"><b>可以改:什么时候发语音<\/b><span class="tag bad">改过的文字用不了,现在用的是内置文字<\/span>\s*<pre>- 你也可以发语音/);
@@ -1285,4 +1285,31 @@ it("shows a reported private message, opens the 10 before and after it only with
   assert.match(noneDone.body, /还没有处理过的私信举报/);
   const noneOne = await (await start({ dm_report_page: { pending: 0, items: [], next: null } })).send(`/reports?kind=dm&id=${id(401)}`);
   assert.match(noneOne.body, /没有这条举报/);
+});
+
+it("lists crisis events for 主管 and 客服 without the Owner's words, and reads the chat only through the logged way", async () => {
+  const event = (n: number, level: "HIGH" | "CONCERN", notified: boolean, companion: { id: string; displayName: string } | null) => ({
+    id: id(n), createdAt: AT, level, category: level === "HIGH" ? "SUICIDE" : "HOPELESS", notified, chatId: CHAT, messageId: id(n + 1),
+    owner: { id: OWNER, displayName: NASTY, status: "ACTIVE" }, companion, members: [{ companionId: COMPANION, displayName: "Mochi" }], before: n % 2 });
+  const list = { items: [event(401, "HIGH", true, { id: COMPANION, displayName: "Mochi" }), event(402, "HIGH", false, null),
+    event(403, "CONCERN", false, null), { ...event(405, "CONCERN", false, null), chatId: null, owner: { id: OWNER, displayName: "Bob", status: "DELETED" } }],
+    next: { at: AT, id: id(404) } };
+  const boss = await start({ crisis_page: list });
+  const page = await boss.send("/crisis");
+  assert.equal(page.status, 200);
+  assert.deepEqual(boss.calls.filter(c => c[0] === "crisis_page"), [["crisis_page", null, null]]);
+  assert.match(page.body, /危机提醒/); assert.match(page.body, /严重/); assert.match(page.body, /担心/);
+  assert.match(page.body, /已在官方对话里给 TA 发了求助热线/); assert.match(page.body, /24 小时内已经发过求助热线/);
+  assert.match(page.body, /一对一:Mochi/); assert.match(page.body, /群聊:Mochi/); assert.match(page.body, /会话已被主人删除/);
+  assert.match(page.body, new RegExp(`href="/chats/${CHAT}"`)); assert.match(page.body, /要填原因,记入日志/);
+  assert.match(page.body, new RegExp(`action="/owners/${OWNER}/message"`));
+  assert.ok(!page.body.includes("<script>alert"));
+  await boss.send(`/crisis?at=${encodeURIComponent(AT)}&after=${id(404)}`);
+  assert.deepEqual(boss.calls.filter(c => c[0] === "crisis_page").at(-1), ["crisis_page", AT, id(404)]);
+  const limits = { creditsPerAction: 500, creditsPerDay: 2000, chatAccessHours: 24, updatedAt: AT };
+  const amy = await start({ whoami: { login: "support_amy", supervisor: false, creditsToday: 0, limits }, crisis_page: { items: [event(401, "HIGH", true, null)], next: null } });
+  const theirs = await amy.send("/crisis");
+  assert.equal(theirs.status, 200, "a 客服 sees it too");
+  assert.match(theirs.body, /要先申请,主管批准后才能看/); assert.match(theirs.body, /href="\/crisis"/);
+  assert.match((await (await start({ crisis_page: { items: [], next: null } })).send("/crisis")).body, /还没有记录/);
 });

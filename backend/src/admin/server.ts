@@ -26,7 +26,7 @@ import { ledgerSheets } from "./ledger.ts";
 import { workbook } from "./xlsx.ts";
 import { withPending, announcementsPage, type Announcement, covenantPage, type Covenant, badgesPage, type BadgeRow, BADGE_METRICS, feedbackPage, type FeedbackQueue, chatGatePage, chatPage, costSettingsPage, costsPage, costsYearPage, errorPage, statsPage, systemPage, type Activity, type SystemInfo, logPage, modelsPage, ownerPage, ownersPage, promptsPage, reportsPage, switchTargets, RESOLUTIONS, FEATURES,
   type CatalogEntry, type ChatList, type Costs, type ChatPage, type LogPage, type Models, type OwnerDetail, type OwnerList, type ReportQueue, type SavedPrompts,
-  type Feature, type CostChecks, type Me, type ChatAccess, type ChatReportQueue, chatReportsPage, type DmReportQueue, dmReportsPage, type DmWindow, dmWindowPage, accessPage, supervisorOnly, forRole, kitPage, type Kit, type ToolServerRow } from "./pages.ts";
+  type Feature, type CostChecks, type Me, type ChatAccess, type ChatReportQueue, chatReportsPage, type DmReportQueue, dmReportsPage, type DmWindow, dmWindowPage, accessPage, supervisorOnly, forRole, kitPage, type Kit, type ToolServerRow, crisisPage, type CrisisList } from "./pages.ts";
 import { checkUrl } from "../connections/guard.ts";
 import type { Reviewer } from "./reviewer.ts";
 
@@ -206,6 +206,11 @@ export function createAdminServer(options: AdminServerOptions): Server {
     }
     if ((m = ROUTES.chat.exec(path))) {
       return chatGatePage(zone, m[1]!, me, me.supervisor ? [] : (await db.call<{ items: ChatAccess[] }>("chat_access_list")).items);
+    }
+    if (path === "/crisis") {
+      const at = query.get("at"), after = query.get("after");
+      const cursor = at !== null && !Number.isNaN(Date.parse(at)) && ROUTES.uuid.test(after ?? "") ? [at, after] : [null, null];
+      return crisisPage(zone, await db.call<CrisisList>("crisis_page", ...cursor), me);
     }
     if (path === "/access") return accessPage(zone, me, (await db.call<{ items: ChatAccess[] }>("chat_access_list")).items, done);
     if (path === "/models") {
