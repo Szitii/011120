@@ -4,7 +4,14 @@ import { MAX_REPLY_MESSAGES, hasInternalModelLeak, mergeReplyMessages, parseRepl
 import { SafetyPipeline } from "../chat/safety.ts";
 import type { AuthenticatedOwnerSession, MvpHttpRequest, MvpHttpResponse } from "../http/types.ts";
 
-export interface LocalChatDelivery { id: string; claimId: string; chatId: string; body: string }
+/**
+ * One turn for the local Agent. reason OWNER: answer the Owner's message in body. GREETING: it may write
+ * first (optional). REMINDER: remind the Owner of reminder.note. body is null for the last two.
+ */
+export interface LocalChatDelivery {
+  id: string; claimId: string; chatId: string; body: string | null;
+  reason: "OWNER" | "GREETING" | "REMINDER"; reminder: { note: string; dueAt: string } | null;
+}
 export interface LocalAgentChat {
   ready(): Promise<void>;
   claim(): Promise<LocalChatDelivery | null>;
@@ -35,6 +42,8 @@ export class PrivateChatPolls {
         const deadline = Date.now() + 20_000;
         do {
           const delivery = await port.claim();
+          // A turn of its own carries no words of the Owner's to screen (a reminder's note passed the scan when it was set).
+          if (delivery?.body === null) return response(200, delivery);
           if (delivery) {
             const scan = safety.scanInput(delivery.body);
             // Unsafe input is not sent to the external Agent or to any of its tools.
@@ -50,7 +59,7 @@ export class PrivateChatPolls {
       }
     }
     if (path === "/v0/agent/chat/reply" && method === "POST" && port && agent.scopes.includes("CHAT_REPLY")) {
-      const { id, claimId, body } = (request.body ?? {}) as Partial<LocalChatDelivery>;
+      const { id, claimId, body } = (request.body ?? {}) as { id?: unknown; claimId?: unknown; body?: unknown };
       if (typeof id !== "string" || !uuid.test(id) || typeof claimId !== "string" || !uuid.test(claimId)
         || typeof body !== "string" || !body.trim() || body.length > MAX_RAW_REPLY_CHARS) return response(400, { code: "INVALID_REQUEST" });
       const clean = body.trim();
