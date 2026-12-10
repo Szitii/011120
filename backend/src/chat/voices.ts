@@ -12,7 +12,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 /** The tones a voice message can take; the speech provider's own names. */
-export const EMOTIONS = ["happy", "sad", "angry", "surprised", "calm", "fearful"] as const;
+export const EMOTIONS = ["happy", "sad", "angry", "surprised", "calm", "fearful", "disgusted"] as const;
 export type Emotion = typeof EMOTIONS[number];
 
 export interface VoiceEntry {

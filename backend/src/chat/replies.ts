@@ -16,7 +16,7 @@
  * asked for that, and to deliver a reminder it promised. The scheduler asks every minute and the
  * database decides; such a turn is written like any other.
  */
-import { ACTION_TEXT, MAX_NOTES, MAX_REPLY_MESSAGES, answersAction, localStamp, mergeReplyMessages, moodTone, splitAction, splitMood, splitReminders, splitShare, splitVoice } from "./prompt.ts";
+import { ACTION_TEXT, MAX_NOTES, MAX_REPLY_MESSAGES, answersAction, localStamp, mergeReplyMessages, moodTone, splitAction, splitMood, splitReminders, splitShare, splitVoice, unvoiced, voiced } from "./prompt.ts";
 import { pictureActivity, sanitizeActivities, type ChatActivity } from "./activities.ts";
 import { applyRules } from "./reply-rules.ts";
 import { maskCredentials } from "../companion-import/policy.ts";
@@ -636,13 +636,18 @@ export class ChatReplies {
       const felt = splitMood(reminded.messages);
       const mood = !feels || felt.mood === null ? undefined
         : felt.mood.cause === null || this.#safety.scanOutput(felt.mood.cause).decision === "ALLOW" ? felt.mood : { ...felt.mood, cause: null };
-      const spoken = felt.messages.map(message => splitVoice(message.trim())).filter(part => part.text.length > 0);
+      // A voice message keeps its sound marks （笑） through the rules and the safety scan; the Owner
+      // reads it without them (`shown`), and the voice makes the sounds. One that is only marks is nothing.
+      const shown = (part: { text: string; voice: false | Emotion | null }) => part.voice === false ? part.text : unvoiced(part.text);
+      const spoken = felt.messages.map(message => splitVoice(message.trim())).filter(part => shown(part).length > 0);
       // The Owner's own rules over what it says (正则替换). Rules that would leave nothing of the reply are not followed.
       const rules = turn.companion.settings.replyRules;
       const after = applyRules(spoken.map(part => part.text), rules);
-      const ruled = spoken.map((part, i) => ({ ...part, text: after[i]!.trim() })).filter(part => part.text.length > 0);
+      const ruled = spoken.map((part, i) => ({ ...part, text: after[i]!.trim() })).filter(part => shown(part).length > 0);
       const marked = ruled.length > 0 ? ruled : spoken;
-      const parts = marked.map(part => part.text);
+      // Messages joined into the last one are text: joined as the Owner reads them.
+      const merged = (i: number) => marked.length > MAX_MESSAGES && i >= MAX_MESSAGES - 1;
+      const parts = marked.map((part, i) => merged(i) ? shown(part) : part.text);
       const messages = mergeReplyMessages(parts, MAX_MESSAGES);
       // Nothing to say (and nothing done) or an over-long message is the model misbehaving, not a safety problem: it may be retried.
       if ((messages.length === 0 && action === undefined) || messages.some(text => text.length > MAX_CHARS)) return ["ERROR", null];
@@ -651,6 +656,8 @@ export class ChatReplies {
       const safe = scans.map(scan => scan.sanitized.trim());
       // Redaction markers can make a message longer than the database accepts.
       if (safe.some(text => text.length > MAX_CHARS)) return ["ERROR", null];
+      // What the Owner reads: a voice message without its sound marks, whether it is said or ends up as text.
+      const bodies = safe.map((text, i) => merged(i) || marked[i]!.voice === false ? text : unvoiced(text));
       // Why each message is text, or null when it is to be said. When more than three came, the third
       // holds the rest joined together: that one is text. So is a message the scan changed (a redacted
       // phone number, say): it is not read out with its markers.
@@ -658,12 +665,12 @@ export class ChatReplies {
         ?? (parts.length > MAX_MESSAGES && i === MAX_MESSAGES - 1 ? "MERGED"
           : marked[i]!.voice === false ? "NO_MARK"
           : text !== messages[i]!.trim() ? "REDACTED"
-          : Array.from(text).length > MAX_VOICE_CHARS ? "TOO_LONG" : null));
-      // A voice message without a tone of its own takes the Companion's mood.
-      const clips = await this.#speak(turn, port, safe, marked.map(part => part.voice || (feels ? moodTone(turn.mood) : null)), results, trace);
+          : Array.from(bodies[i]!).length > MAX_VOICE_CHARS ? "TOO_LONG" : null));
+      // A voice message without a tone of its own takes the Companion's mood. It is said with its sounds.
+      const clips = await this.#speak(turn, port, safe.map(voiced), marked.map(part => part.voice || (feels ? moodTone(turn.mood) : null)), results, trace);
       trace.voice = results.map(result => result ?? "VOICE_UNAVAILABLE");
       const activities = sanitizeActivities(recorded);
-      return ["SENT", safe, clips, action, reminders, mood, activities.length > 0 ? activities : undefined, shared.postId ?? undefined];
+      return ["SENT", bodies, clips, action, reminders, mood, activities.length > 0 ? activities : undefined, shared.postId ?? undefined];
     } catch (error) {
       // The Owner's own key or agent: why it failed, or that it did not answer within the turn's time.
       if (error instanceof ConnectionFailed) trace.connection = error.reason;

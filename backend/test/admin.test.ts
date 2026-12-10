@@ -1113,7 +1113,7 @@ it("shows what the models are told, and rewords a block only when the wording ca
   assert.ok(!edited.includes("<script>alert"));
   assert.match(edited, /<div class="own off"><b>可以改:什么时候发语音<\/b><span class="tag bad">改过的文字用不了,现在用的是内置文字<\/span>\s*<pre>- 你也可以发语音/);
   assert.match(edited, /<p class="err">内容里必须保留 \[语音\]/);
-  assert.match(edited, /<textarea name="body" required maxlength="1000" rows="6">- 多发语音。<\/textarea>/, "the saved wording is there to be fixed");
+  assert.match(edited, /<textarea name="body" required maxlength="1000" rows="9">- 多发语音。<\/textarea>/, "the saved wording is there to be fixed");
   assert.equal(edited.split('name="restore" value="yes"').length - 1, 2);
   assert.match(edited, /<p class="muted">内置文字是:<\/p><pre>- 聊天记录里「—— ——」中间的是时间/);
 

@@ -444,6 +444,7 @@ EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY=sb_publishable_BwpM5vrwUel9OuEo-SkU-Q_mK2ie
 ### 12.2 显示语音消息
 
 - 消息有 `audio: {durationMs}` 就是语音消息（家机的和主人自己的都一样）：显示语音气泡（时长按秒显示，点一下播放）。`body` 是这条语音的文字内容，可以做"转文字"。`audio` 为 null 就是普通文字消息。
+- 家机的语音里可能有笑声、叹气这类声音（2026-12-11 起），只在音频里；`body` 里没有这些声音的标记，前端不用处理。
 - 播放：`GET /v0/chats/{chatId}/messages/{messageId}/audio`，**要带 `Authorization` 头**。支持 `Range`（返回 206）。expo-audio 的音源可以带请求头；如果播放器带不上头，就先用 expo-file-system 带着头下载到缓存目录，再播本地文件。线上是 `audio/mpeg`，开发环境是 `audio/wav`。
 - 语音气泡上要标"AI 语音"之类的字样：《人工智能生成合成内容标识办法》要求 AI 生成的声音有明显标识。
 - `Chat.recording`：正在录语音的家机（它们也在 `typing` 里）。对这些家机显示"正在说话…"，代替"正在输入…"。
