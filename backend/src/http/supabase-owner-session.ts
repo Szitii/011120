@@ -4,7 +4,7 @@ import { PostgresCommunityAdapter } from "../community/postgres.ts";
 import { PostgresOwnerAdapter } from "../persistence/postgres/adapter.ts";
 import { PgOwnerExecutor } from "../persistence/postgres/client.ts";
 import { ApiAuthenticationError, OwnerSessionError, type AuthenticatedOwnerSession, type OwnerSessionResolver } from "./types.ts";
-import { storagePictures } from "../chat/pictures.ts";
+import { storageDropPictures, storagePictures } from "../chat/pictures.ts";
 
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
@@ -72,6 +72,7 @@ export class SupabaseOwnerSessionResolver implements OwnerSessionResolver {
       community: new PostgresCommunityAdapter(executor),
       chat: new PostgresChatAdapter(executor),
       pictures: storagePictures(this.#project, this.#publishableKey, bearerToken),
+      dropPictures: storageDropPictures(this.#project, this.#publishableKey, bearerToken),
     };
   }
 

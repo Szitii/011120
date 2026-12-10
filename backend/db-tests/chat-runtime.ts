@@ -1437,6 +1437,106 @@ try {
     await pool.query("delete from public.community_posts where body like '分享测试：%'");
   }
 
+  // ---- 撤回消息: the Owner recalls one of their own messages (0121) ----
+  {
+    const chat = direct.data.id;
+    await settle(chat);
+    type Message = ChatPage["items"][number];
+    const recall = (id: string, who: 0 | 1 = 0, chatId = chat) => call<{ message: Message; replying: boolean; code?: string }>(who, `chats/${chatId}/messages/${id}/recall`, "POST");
+    const row = async (id: string) => (await pool.query<{ status: string; body: string | null; mentions: string[]; images: number; audio: number }>(
+      `select m.status, m.body, m.mentions, (select count(*)::int from companion_private.chat_images i where i.message_id = m.id) as images,
+        (select count(*)::int from companion_private.chat_audio a where a.message_id = m.id) as audio
+       from companion_private.chat_messages m where m.id = $1`, [id])).rows[0]!;
+    const turnsOf = async (created: string) => (await pool.query<{ status: string }>(
+      "select status from companion_private.chat_messages where chat_id = $1 and reply_to = 'OWNER' and created_at = $2", [chat, created])).rows.map(r => r.status);
+    const createdAt = async (id: string) => (await pool.query<{ t: string }>("select created_at::text as t from companion_private.chat_messages where id = $1", [id])).rows[0]!.t;
+
+    // As the Owner, under the real rules on storage.objects (as in the pictures test above).
+    const asOwner = async (sql: string, values: unknown[]) => {
+      const c = await pool.connect();
+      try {
+        await c.query("begin"); await c.query("set local role authenticated");
+        await c.query("select set_config('request.jwt.claim.sub',$1,true)", [A.subject]);
+        const result = await c.query(sql, values);
+        await c.query("commit");
+        return result.rowCount;
+      } catch (error) { await c.query("rollback"); throw error; } finally { c.release(); }
+    };
+
+    // Words and a picture; the reply to it is not written yet (sent through the port: nothing starts replying).
+    const pic = `chat/${randomUUID()}.jpg`;
+    await asOwner("insert into storage.objects(bucket_id, name, owner_id) values ('media', $1, $2)", [pic, A.subject]);
+    const secret = (await portA.send(chat, "撤回测试：不该说的话", [A.companion], keyHash(), [{ path: pic }]) as { message: Message }).message;
+    assert.deepEqual(await turnsOf(await createdAt(secret.id)), ["PENDING"]);
+    const done = await recall(secret.id.toUpperCase());
+    assert.equal(done.status, 200, JSON.stringify(done.data));
+    assert.deepEqual([done.data.message.id, done.data.message.status, done.data.message.body, done.data.message.images, done.data.message.share,
+      done.data.message.audio, done.data.message.mentions, done.data.replying], [secret.id, "RECALLED", null, [], null, null, [], false]);
+    assert.ok(!JSON.stringify(done.data).includes("不该说的话") && !("droppedImages" in done.data), "nothing of it comes back");
+    assert.deepEqual(await row(secret.id), { status: "RECALLED", body: null, mentions: [], images: 0, audio: 0 }, "gone from the database, not only from view");
+    assert.deepEqual(await turnsOf(await createdAt(secret.id)), ["PASSED"], "the reply not written yet is let go");
+    assert.equal(await asOwner("delete from storage.objects where bucket_id = 'media' and name = $1", [pic]), 1,
+      "the picture is on no message: its file may be deleted (the API server does, with the Owner's sign-in)");
+    const again = await recall(secret.id);
+    assert.deepEqual([again.status, again.data.message.status], [200, "RECALLED"], "recalling again answers the same");
+    const page = await settle(chat);
+    assert.deepEqual([page.items[0]!.id, page.items[0]!.status, page.items[0]!.body], [secret.id, "RECALLED", null], "it keeps its place on the page");
+    assert.deepEqual([page.chat.lastMessage?.id, page.chat.lastMessage?.status], [secret.id, "RECALLED"], "and in the chat list");
+    assert.equal((await call(0, `chats/${chat}/read`, "PUT", { messageId: secret.id })).status, 200, "it can be read up to");
+    passed("recall: the Owner's message goes for good (words, pictures), shows as RECALLED, and the reply not yet written is let go");
+
+    // Not someone else's, not a Companion's, not an action, not after 24 hours.
+    const answer = page.items.find(m => m.companionId === A.companion)!;
+    assert.equal((await recall(answer.id)).status, 404, "a Companion's message");
+    const mine = (await call<ChatSendResult>(0, `chats/${chat}/messages`, "POST", { body: "撤回测试：别人撤不了" })).data.message;
+    assert.equal((await recall(mine.id, 1)).status, 404, "another Owner");
+    assert.equal((await recall(randomUUID())).status, 404);
+    assert.equal((await call(0, `chats/${chat}/messages/nope/recall`, "POST")).status, 400);
+    await settle(chat);
+    await pool.query("update companion_private.chat_messages set shown_at = now() - interval '25 hours' where id = $1", [mine.id]);
+    const late = await recall(mine.id);
+    assert.deepEqual([late.status, late.data.code], [409, "NOT_RECALLABLE"], "older than 24 hours");
+    await pool.query("update companion_private.chat_messages set shown_at = now() - interval '23 hours' where id = $1", [mine.id]);
+    assert.equal((await recall(mine.id)).status, 200, "within 24 hours");
+    const tapped = await call<CompanionActionResult>(0, `companions/${A.companion}/actions`, "POST", { action: "WAVE" });
+    await settle(chat);
+    assert.equal(tapped.status, 201, JSON.stringify(tapped.data));
+    assert.equal((await recall(tapped.data.message.id)).status, 409, "an action is not recalled");
+    passed("recall: only the Owner's own messages, words not actions, within 24 hours");
+
+    // The Companion: the recalled message is a line saying so, nothing of what it said; a reply under way is refused.
+    const said = (await portA.send(chat, "撤回测试：说错了", [], keyHash()) as { message: Message }).message;
+    const writing = (await portA.claim(chat))!;
+    assert.equal(writing.history.at(-1)?.body, "撤回测试：说错了");
+    assert.equal((await recall(said.id)).status, 200);
+    assert.equal(await portA.finish(writing.replyId, writing.claimId, "SENT", ["我看到你说错了"]), false, "the reply being written is refused");
+    await portA.send(chat, "撤回测试：没事", [], keyHash());
+    const next = (await portA.claim(chat))!;
+    // (A reply written before the recall stays, and the dev model's replies quote what they answer: only the Owner's lines are checked.)
+    const text = JSON.stringify(next.history.filter(h => h.companionId === null));
+    assert.ok(!text.includes("不该说的话") && !text.includes("说错了") && !text.includes("别人撤不了") && !JSON.stringify(next).includes(pic));
+    const recalledLines = next.history.filter(h => h.body === "（主人撤回了一条消息）");
+    assert.ok(recalledLines.length >= 2 && recalledLines.every(h => h.companionId === null && h.action === null && !h.voice && !h.images && !h.share));
+    assert.equal(next.history.at(-1)?.body, "撤回测试：没事");
+    assert.equal(await portA.finish(next.replyId, next.claimId, "SENT", ["好"]), true);
+    await settle(chat);
+    passed("recall: the Companion reads （主人撤回了一条消息） in its place, and a reply being written to it is dropped");
+
+    // A voice message loses its recording; the export lists it as recalled without words.
+    const spoken = (await portA.sendVoice(chat, "撤回测试：语音", { mime: "audio/mp4", durationMs: 900, bytes: Buffer.from("fake m4a") }, keyHash()) as { message: Message }).message;
+    assert.equal((await row(spoken.id)).audio, 1);
+    assert.equal((await recall(spoken.id)).status, 200);
+    assert.deepEqual(await row(spoken.id), { status: "RECALLED", body: null, mentions: [], images: 0, audio: 0 });
+    assert.equal((await fetch(`${bases[0]}/v0/chats/${chat}/messages/${spoken.id}/audio`, { headers: { Authorization: "Bearer chat-0" } })).status, 404);
+    await settle(chat);
+    const exported = (await pool.query<{ e: { messages: { id: string; body: string | null; recalled: boolean; voice: boolean; images: string[] }[] } }>(
+      "select companion_private.export_messages($1, null) as e", [chat])).rows[0]!.e.messages;
+    assert.deepEqual(exported.filter(m => [secret.id, spoken.id].includes(m.id)).map(m => [m.body, m.recalled, m.voice, m.images]),
+      [[null, true, false, []], [null, true, false, []]]);
+    assert.ok(exported.some(m => !m.recalled && m.body === "撤回测试：没事"), "the others as before");
+    passed("recall: a voice message loses its recording, and the export shows recalled messages without words");
+  }
+
   // Leave the shared development database as other suites expect it.
   await pool.query("delete from companion_private.diary_entries where companion_id in ($1, $2)", [A.companion, second]);
   await pool.query("delete from companion_private.diary_settings");

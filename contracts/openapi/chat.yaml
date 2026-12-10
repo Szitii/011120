@@ -1163,6 +1163,42 @@ paths:
         '403': *problem
         '404': *problem
         '409': *problem
+  /chats/{chatId}/messages/{messageId}/recall:
+    parameters:
+    - *chatId
+    - name: messageId
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+    post:
+      operationId: recallChatMessage
+      summary: 撤回 - take back one of the Owner's own messages, within 24 hours
+      description: |
+        Words, pictures, a share or a voice message of the Owner's own (not a home-room action), up to
+        24 hours after it was sent. What it said is deleted for good (the words, the pictures and
+        their files, the recording); the message keeps its place with status RECALLED and is never
+        sent back with its words, so an app that offers 重新编辑 keeps the words itself. The
+        Companion is told only 「（主人撤回了一条消息）」 in its place; a reply to it not written yet is
+        dropped. No body, no Idempotency-Key: recalling a recalled message answers the same.
+      x-capability-status: implemented
+      responses:
+        '200':
+          description: The message as it is now
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message, typing, replying]
+                properties:
+                  message: {$ref: '#/components/schemas/ChatMessage'}
+                  typing: {$ref: '#/components/schemas/Typing'}
+                  replying: {$ref: '#/components/schemas/Replying'}
+        '400': *problem
+        '401': *problem
+        '403': *problem
+        '404': *problem
+        '409':
+          description: NOT_RECALLABLE - older than 24 hours, or an action
   /chats/{chatId}/messages/{messageId}/audio:
     parameters:
     - *chatId
@@ -2902,7 +2938,12 @@ components:
             did it; otherwise that Companion did it to the Owner, by its own choice while replying in a
             one-to-one chat (at most one per reply).
         mentions: {type: array, items: {type: string, format: uuid}}
-        status: {type: string, enum: [SENT, FAILED, BLOCKED]}
+        status:
+          type: string
+          enum: [SENT, FAILED, BLOCKED, RECALLED]
+          description: |
+            RECALLED - the Owner took this message back (POST .../recall): body and audio null, images
+            [], share null, mentions []. Show 「你撤回了一条消息」 in its place.
         failure:
           type: [string, 'null']
           enum: [UNAVAILABLE, DISABLED, QUOTA, ERROR, null]

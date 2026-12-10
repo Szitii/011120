@@ -1084,6 +1084,13 @@ select public.test_assert(
   'a share is resolved inside the chat functions only; only the API server puts a Companion''s share on its reply; the switch starts off'
 );
 select public.test_assert(
+  has_function_privilege('authenticated', 'public.chat_recall(uuid,uuid)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('anon', 'public.chat_recall(uuid,uuid)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('public', 'public.chat_recall(uuid,uuid)'::regprocedure, 'EXECUTE')
+  and (select prosecdef and proconfig @> array['search_path=""'] from pg_proc where oid = 'public.chat_recall(uuid,uuid)'::regprocedure),
+  'the Owner recalls their own messages through chat_recall alone'
+);
+select public.test_assert(
   (select array_agg(distinct p.proname order by p.proname) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
     where n.nspname = 'companion_admin' and has_function_privilege('companion_support', p.oid, 'EXECUTE'))
     = array['announcements', 'chat_access_list', 'chat_access_request', 'chat_read', 'chat_report_page', 'chat_report_resolve', 'chats', 'content_remove', 'content_restore', 'feedback', 'feedback_close',

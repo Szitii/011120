@@ -15,6 +15,13 @@ import type { Picture } from "./port.ts";
  */
 export type Pictures = (path: string) => Promise<Picture | null>;
 
+/**
+ * Deletes chat pictures that are on no message any more (a recalled message's), with the Owner's
+ * own sign-in, under the Storage rule of 0086 (one's own chat pictures, on no message). Rejects
+ * when Storage did not take the request; a file that is already gone is no failure.
+ */
+export type DropPictures = (paths: readonly string[]) => Promise<void>;
+
 const PATH = /^chat\/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}[.](jpg|png|webp)$/;
 /** The bucket takes files of 1 MB. */
 const MAX_BYTES = 1_048_576;
@@ -45,5 +52,19 @@ export function storagePictures(project: URL, publishableKey: string, bearerToke
     const bytes = new Uint8Array(await response.arrayBuffer());
     const mime = bytes.length > MAX_BYTES ? null : pictureType(bytes);
     return mime === null ? null : { mime, base64: Buffer.from(bytes).toString("base64") };
+  };
+}
+
+/** Deletes the Owner's chat pictures from the project's Storage (the bulk delete the app's Storage client uses). */
+export function storageDropPictures(project: URL, publishableKey: string, bearerToken: string, send: typeof fetch = fetch): DropPictures {
+  return async paths => {
+    const names = paths.filter(path => PATH.test(path));
+    if (names.length === 0) return;
+    const response = await send(new URL("/storage/v1/object/media", project), {
+      method: "DELETE",
+      headers: { apikey: publishableKey, authorization: `Bearer ${bearerToken}`, "content-type": "application/json" },
+      body: JSON.stringify({ prefixes: names }), signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    if (!response.ok) throw new Error(`Storage answered ${response.status}.`);
   };
 }

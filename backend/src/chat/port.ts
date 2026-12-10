@@ -232,6 +232,11 @@ export interface ChatPort {
   /** Server only: what the picture-reading model made of a chat picture, or null when it could not be read this time. */
   imageSeen(path: string, description: string | null): Promise<unknown>;
   retry(chatId: string, messageId: string): Promise<unknown>;
+  /**
+   * Recalls one of the Owner's own messages (within 24 hours): { message, droppedImages, typing,
+   * replying }; droppedImages: the paths of its pictures, now on no message, for the server to delete.
+   */
+  recall(chatId: string, messageId: string): Promise<unknown>;
   /** A home-room action, recorded in the one-to-one chat with the Companion. */
   act(companionId: string, action: CompanionAction, keyHash: string): Promise<unknown>;
   remove(chatId: string): Promise<unknown>;
