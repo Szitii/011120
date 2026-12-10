@@ -38,6 +38,12 @@ export interface ChatClaim {
    * COMPANION_SHARE is on and it answers its Owner (or writes first) one-to-one. Left out or []: none.
    */
   sharable?: SharablePost[];
+  /**
+   * The Owner's own community posts of the last 7 days that the Companion's community identity can
+   * see, newest first (at most 3), leaving out ones it commented on or that were shared in this chat:
+   * only when it answers its Owner, writes first or delivers a reminder one-to-one. Left out or []: none.
+   */
+  ownerPosts?: OwnerPost[];
   /** The Companion may use the tools its Owner connected in this turn (the operators' switch, a one-to-one chat, answering the Owner). */
   canUseTools?: boolean;
   /** The Owner's time zone (an IANA name); left out by an older database: Asia/Shanghai. */
@@ -114,6 +120,9 @@ export interface HistoryShare {
 
 /** A post the Companion saw (by an identity it follows) and may share: who wrote it and up to 200 characters of it. */
 export interface SharablePost { postId: string; author: string; body: string }
+
+/** One of the Owner's recent posts: up to 200 characters of it, how many pictures it shows, likes and comments it can see. */
+export interface OwnerPost { postId: string; postedAt: string; body: string; images: number; likes: number; comments: number }
 
 /** A picture's bytes, as a model request carries them. */
 export interface Picture { mime: "image/jpeg" | "image/png" | "image/webp"; base64: string }

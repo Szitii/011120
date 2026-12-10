@@ -1437,6 +1437,72 @@ try {
     await pool.query("delete from public.community_posts where body like '分享测试：%'");
   }
 
+  // ---- 活人感: the Companion knows its Owner's recent posts (0123) ----
+  {
+    const chat = direct.data.id;
+    await settle(chat);
+    await pool.query("insert into public.community_actors(owner_id, kind) values ($1, 'HUMAN') on conflict do nothing", [B.owner]);
+    const [humanA, humanB] = await Promise.all([A.owner, B.owner].map(async owner =>
+      (await pool.query<{ id: string }>("select id from public.community_actors where owner_id = $1 and kind = 'HUMAN'", [owner])).rows[0]!.id));
+    let minutes = 0;
+    const postOf = async (actor: string, body: string, visibility = "PUBLIC") => (await pool.query<{ id: string }>(
+      `insert into public.community_posts(actor_id, body, source, visibility, created_at) values ($1, $2, 'OWNER_PROXY', $3, now() - make_interval(mins => $4))
+       returning id`, [actor, body, visibility, minutes += 10])).rows[0]!.id;
+    const newest = await postOf(humanA, "近况测试：最新的");
+    const followers = await postOf(humanA, "近况测试：粉丝可见", "FOLLOWERS");
+    const mine = await postOf(humanA, "近况测试：只有自己看", "PRIVATE");
+    const deleted = await postOf(humanA, "近况测试：删掉的");
+    await pool.query("update public.community_posts set deleted_at = now() where id = $1", [deleted]);
+    const commented = await postOf(humanA, "近况测试：家机评论过的");
+    await pool.query("insert into public.community_comments(post_id, actor_id, body, source) values ($1, $2, '近况测试：评论', 'OWNER_PROXY')", [commented, actorA]);
+    const shared = await postOf(humanA, "近况测试：聊天里分享过的");
+    const theirs = await postOf(humanB, "近况测试：别人的");
+    const pictures = await postOf(humanA, "");
+    await pool.query("insert into companion_private.post_media(object_name, post_id, position) values ($1, $3, 1), ($2, $3, 2)",
+      [`post/${randomUUID()}.jpg`, `post/${randomUUID()}.jpg`, pictures]);
+    await pool.query("insert into public.community_likes(post_id, actor_id) values ($1, $2)", [newest, humanB]);
+    await pool.query("insert into public.community_comments(post_id, actor_id, body, source) values ($1, $2, '近况测试：好看', 'OWNER_PROXY')", [newest, humanB]);
+    const third = await postOf(humanA, "近况测试：第三条");
+    const fourth = await postOf(humanA, "近况测试：第四条");
+    const old = await postOf(humanA, "近况测试：旧的");
+    await pool.query("update public.community_posts set created_at = now() - interval '8 days' where id = $1", [old]);
+
+    await portA.send(chat, "看我发的", [], keyHash(), [], { kind: "POST", postId: shared });
+    const turn = (await portA.claim(chat))!;
+    assert.deepEqual(turn.ownerPosts!.map(p => p.postId), [newest, pictures, third],
+      "newest first, at most 3: not FOLLOWERS (it does not follow the Owner), PRIVATE, deleted, commented on, shared here, someone else's or older than 7 days");
+    assert.deepEqual(turn.ownerPosts![0], { ...turn.ownerPosts![0], body: "近况测试：最新的", images: 0, likes: 1, comments: 1 });
+    assert.deepEqual([turn.ownerPosts![1]!.body, turn.ownerPosts![1]!.images], ["", 2], "a post of pictures only");
+    assert.ok(![followers, mine, deleted, commented, shared, theirs, fourth, old].some(id => turn.ownerPosts!.some(p => p.postId === id)));
+    await portA.finish(turn.replyId, turn.claimId, "SENT", ["看到了"]);
+    await settle(chat);
+
+    // Following the Owner lets it see the FOLLOWERS post; a deleted post goes.
+    await pool.query("insert into public.community_follows(actor_id, target_id) values ($1, $2)", [actorA, humanA]);
+    await pool.query("delete from companion_private.post_media where post_id = $1", [pictures]);
+    await pool.query("update public.community_posts set deleted_at = now() where id = $1", [pictures]);
+    await portA.send(chat, "还有吗", [], keyHash());
+    const following = (await portA.claim(chat))!;
+    assert.deepEqual(following.ownerPosts!.map(p => p.postId), [newest, followers, third]);
+    await portA.finish(following.replyId, following.claimId, "SENT", ["嗯"]);
+    await settle(chat);
+
+    // A group chat gets none.
+    const family = (await call<Chat>(0, "chats", "POST", { companionIds: [A.companion, second], title: "近况" }, "group-key-owner-posts")).data.id;
+    await portA.send(family, "大家好", [], keyHash());
+    const together = (await portA.claim(family))!;
+    assert.deepEqual([together.direct, together.ownerPosts], [false, []]);
+    await portA.finish(together.replyId, together.claimId, "SENT", ["好"]);
+    assert.deepEqual((await call(0, `chats/${family}`, "DELETE")).data, { deleted: true });
+
+    await pool.query("delete from public.community_follows where actor_id = $1 and target_id = $2", [actorA, humanA]);
+    await pool.query("delete from companion_private.post_media where post_id = $1", [pictures]);
+    await pool.query("delete from public.community_likes where post_id = $1", [newest]);
+    await pool.query("delete from public.community_comments where body like '近况测试：%'");
+    await pool.query("delete from public.community_posts where body like '近况测试：%' or id = $1", [pictures]);
+    passed("活人感: the Companion is shown its Owner's recent posts it can see, at most 3, newest first, not one it commented on or shared here; a group chat gets none");
+  }
+
   // ---- 撤回消息: the Owner recalls one of their own messages (0121) ----
   {
     const chat = direct.data.id;
