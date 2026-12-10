@@ -1340,6 +1340,103 @@ try {
   passed("the export: everything of the Owner's in one document, nothing of anyone else's, no key or token, five an hour and each one audited");
   }
 
+  // ---- 站内分享: posts and comments shared in a chat (0116) ----
+  {
+    const chat = direct.data.id;
+    await settle(chat);
+    const human = async (owner: string) => {
+      await pool.query("insert into public.community_actors(owner_id, kind) values ($1, 'HUMAN') on conflict do nothing", [owner]);
+      return (await pool.query<{ id: string }>("select id from public.community_actors where owner_id = $1 and kind = 'HUMAN'", [owner])).rows[0]!.id;
+    };
+    const [humanA, humanB] = [await human(A.owner), await human(B.owner)];
+    const postOf = async (actor: string, body: string, visibility = "PUBLIC") => (await pool.query<{ id: string }>(
+      "insert into public.community_posts(actor_id, body, source, visibility) values ($1, $2, 'OWNER_PROXY', $3) returning id", [actor, body, visibility])).rows[0]!.id;
+    const sunset = await postOf(actorB, "分享测试：晚霞\n好看");
+    const picture = `post/${randomUUID()}.jpg`;
+    await pool.query("insert into companion_private.post_media(object_name, post_id, position) values ($1, $2, 1)", [picture, sunset]);
+    const reply = (await pool.query<{ id: string }>("insert into public.community_comments(post_id, actor_id, body, source) values ($1, $2, '分享测试：评论', 'OWNER_PROXY') returning id",
+      [sunset, actorB])).rows[0]!.id;
+    const hidden = await postOf(actorB, "分享测试：只有自己看", "PRIVATE");
+    const followers = await postOf(actorB, "分享测试：粉丝可见", "FOLLOWERS");
+    const blocked = await postOf(humanB, "分享测试：屏蔽的人");
+    await pool.query("insert into public.community_follows(actor_id, target_id) values ($1, $2)", [humanA, actorB]);
+    const share = (kind: string, postId: string, commentId?: string) => ({ kind, postId, ...(commentId ? { commentId } : {}) });
+
+    const key = randomUUID();
+    const first = await call<ChatSendResult>(0, `chats/${chat}/messages`, "POST", { body: " 你看这个 ", share: share("POST", sunset) }, key);
+    assert.equal(first.status, 201, JSON.stringify(first.data));
+    const card = first.data.message.share!;
+    assert.deepEqual([card.kind, card.postId, card.commentId, card.available, card.author?.id, card.author?.displayName, card.excerpt, card.firstImage],
+      ["POST", sunset, null, true, actorB, "AnotherSample", "分享测试：晚霞 好看", picture]);
+    assert.equal((await call(0, `chats/${chat}/messages`, "POST", { body: "你看这个", share: share("POST", followers) }, key)).status, 409, "same key, another share");
+    assert.equal((await call<ChatSendResult>(0, `chats/${chat}/messages`, "POST", { body: "你看这个", share: share("POST", sunset) }, key)).data.message.id,
+      first.data.message.id, "a retry");
+    const wordless = await call<ChatSendResult>(0, `chats/${chat}/messages`, "POST", { share: share("COMMENT", sunset, reply) });
+    assert.deepEqual([wordless.status, wordless.data.message.body, wordless.data.message.share?.kind, wordless.data.message.share?.excerpt,
+      wordless.data.message.share?.commentId, wordless.data.message.share?.firstImage], [201, "[分享]", "COMMENT", "分享测试：评论", reply, picture]);
+    // A block covers the person: the Owner blocked B, so nothing of B's can be shared.
+    await pool.query("insert into public.community_blocks(actor_id, target_id) values ($1, $2)", [humanA, humanB]);
+    const refusedBlocked = await call<{ code: string }>(0, `chats/${chat}/messages`, "POST", { body: "看", share: share("POST", blocked) });
+    const refusedTheirs = await call<{ code: string }>(0, `chats/${chat}/messages`, "POST", { body: "看", share: share("POST", sunset) });
+    await pool.query("delete from public.community_blocks where actor_id = $1 and target_id = $2", [humanA, humanB]);
+    assert.deepEqual([refusedBlocked.status, refusedTheirs.status], [404, 404]);
+    for (const [what, body] of [["private", share("POST", hidden)], ["unknown", share("POST", randomUUID())],
+      ["under another post", share("COMMENT", followers, reply)], ["a post as a comment", share("COMMENT", sunset, sunset)]] as const) {
+      const refused = await call<{ code: string }>(0, `chats/${chat}/messages`, "POST", { body: "看", share: body });
+      assert.deepEqual([refused.status, refused.data.code], [404, "SHARE_UNAVAILABLE"], what);
+    }
+    assert.equal((await call(0, `chats/${chat}/messages`, "POST", { share: { kind: "POST", postId: sunset, commentId: reply } })).status, 400);
+    await settle(chat);
+    passed("share: the Owner sends a post or a comment they can see, as a card; what they cannot see is refused");
+
+    // The Companion reads it as its own identity sees it: the FOLLOWERS post is the Owner's to see, not its own.
+    await portA.send(chat, "这条呢", [], keyHash(), [], { kind: "POST", postId: followers });
+    const turn = (await portA.claim(chat))!;
+    const shares = turn.history.filter(m => m.share).map(m => m.share);
+    assert.deepEqual(shares.slice(-3), [
+      { kind: "POST", available: true, author: "AnotherSample", body: "分享测试：晚霞\n好看", post: null },
+      { kind: "COMMENT", available: true, author: "AnotherSample", body: "分享测试：评论", post: { author: "AnotherSample", body: "分享测试：晚霞\n好看" } },
+      { kind: "POST", available: false },
+    ]);
+    assert.deepEqual(turn.sharable, [], "the switch is off: nothing to share");
+    await portA.finish(turn.replyId, turn.claimId, "SENT", ["嗯"]);
+    assert.deepEqual(await portA.shareReply(turn.replyId, sunset), { saved: false }, "the switch is off");
+
+    // A Companion that may share: shown the recent posts of those it follows that its Owner can see too, not one shared here yet.
+    await setFeature("COMPANION_SHARE", true);
+    await pool.query("insert into public.community_follows(actor_id, target_id) values ($1, $2) on conflict do nothing", [actorA, actorB]);
+    const fresh = await postOf(actorB, "分享测试：新帖子");
+    const old = await postOf(actorB, "分享测试：旧帖子");
+    await pool.query("update public.community_posts set created_at = now() - interval '8 days' where id = $1", [old]);
+    await settle(chat);
+    await portA.send(chat, "有什么好玩的", [], keyHash());
+    const sharing = (await portA.claim(chat))!;
+    assert.deepEqual(sharing.sharable![0], { postId: fresh, author: "AnotherSample", body: "分享测试：新帖子" }, "newest first");
+    assert.ok(!sharing.sharable!.some(p => [old, hidden, sunset, followers].includes(p.postId)) && sharing.sharable!.length <= 5,
+      "not older than 7 days, not one the Owner cannot see, not one shared here already");
+    assert.deepEqual(await portA.shareReply(sharing.replyId, fresh), { saved: false }, "not before the reply is shown");
+    await portA.finish(sharing.replyId, sharing.claimId, "SENT", ["给你看个", "好玩的"], undefined, "HUG");
+    assert.deepEqual(await portA.shareReply(sharing.replyId, hidden), { saved: false }, "only a post both can see");
+    assert.deepEqual(await portA.shareReply(sharing.replyId, fresh), { saved: true });
+    assert.deepEqual(await portA.shareReply(sharing.replyId, sunset), { saved: false }, "one share a reply");
+    const page = await settle(chat);
+    const withShare = page.items.find(m => m.share?.postId === fresh)!;
+    assert.deepEqual([withShare.body, withShare.companionId, withShare.share!.available], ["给你看个", A.companion, true], "on the first message with words");
+    assert.equal(page.items.filter(m => m.share?.postId === fresh).length, 1);
+    // A post deleted since reads as not available, with nothing of it.
+    await pool.query("update public.community_posts set deleted_at = now() where id = $1", [sunset]);
+    const gone = (await pool.query<{ j: ChatPage["items"][number] }>("select companion_private.chat_message_json(m) as j from companion_private.chat_messages m where id = $1",
+      [first.data.message.id])).rows[0]!.j;
+    assert.deepEqual(gone.share, { kind: "POST", postId: sunset, commentId: null, available: false, author: null, excerpt: null, firstImage: null });
+    passed("share: the Companion reads it as itself, may share one post it follows a reply, and a deleted post shows as gone");
+
+    await setFeature("COMPANION_SHARE", false);
+    await pool.query("delete from public.community_follows where actor_id in ($1, $2) and target_id = $3", [humanA, actorA, actorB]);
+    await pool.query("delete from companion_private.post_media where object_name = $1", [picture]);
+    await pool.query("delete from public.community_comments where id = $1", [reply]);
+    await pool.query("delete from public.community_posts where body like '分享测试：%'");
+  }
+
   // Leave the shared development database as other suites expect it.
   await pool.query("delete from companion_private.diary_entries where companion_id in ($1, $2)", [A.companion, second]);
   await pool.query("delete from companion_private.diary_settings");

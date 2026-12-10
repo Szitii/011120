@@ -689,10 +689,10 @@ select public.test_assert(
   not has_function_privilege('authenticated', 'public.chat_claim(uuid)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('authenticated', 'public.chat_finish(uuid,uuid,text,text[],jsonb,text,jsonb,jsonb)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('authenticated', 'public.chat_activity_set(uuid,uuid,jsonb)'::regprocedure, 'EXECUTE')
-  and not has_function_privilege('anon', 'public.chat_send(uuid,text,uuid[],text,jsonb)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('anon', 'public.chat_send(uuid,text,uuid[],text,jsonb,jsonb)'::regprocedure, 'EXECUTE')
   and has_function_privilege('companion_api', 'public.chat_finish(uuid,uuid,text,text[],jsonb,text,jsonb,jsonb)'::regprocedure, 'EXECUTE')
   and has_function_privilege('companion_api', 'public.chat_activity_set(uuid,uuid,jsonb)'::regprocedure, 'EXECUTE')
-  and has_function_privilege('authenticated', 'public.chat_send(uuid,text,uuid[],text,jsonb)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('authenticated', 'public.chat_send(uuid,text,uuid[],text,jsonb,jsonb)'::regprocedure, 'EXECUTE')
   and has_function_privilege('authenticated', 'public.chat_act(uuid,text,text)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('anon', 'public.chat_act(uuid,text,text)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('authenticated', 'public.chat_voice_left()'::regprocedure, 'EXECUTE')
@@ -1070,6 +1070,18 @@ select public.test_assert(
   and (select relrowsecurity and relforcerowsecurity from pg_class where oid = 'companion_private.owner_cities'::regclass)
   and not (select enabled from companion_private.feature_switches where key = 'COMPANION_WEATHER'),
   'the Owner''s city is read and set by the Owner alone; the weather switch starts off'
+);
+select public.test_assert(
+  has_function_privilege('companion_api', 'public.chat_share_set(uuid,uuid)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('authenticated', 'public.chat_share_set(uuid,uuid)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('anon', 'public.chat_share_set(uuid,uuid)'::regprocedure, 'EXECUTE')
+  and not exists(select 1 from (values ('companion_private.share_available(text,uuid,uuid,uuid)'), ('companion_private.share_json(text,uuid,uuid,uuid)'),
+      ('companion_private.share_input(jsonb,uuid)'), ('companion_private.share_prompt_json(text,uuid,uuid,uuid)'),
+      ('companion_private.owner_human_actor(uuid)')) f(name)
+    cross join (values ('anon'), ('authenticated'), ('companion_api')) r(role)
+    where has_function_privilege(r.role, f.name::regprocedure, 'EXECUTE'))
+  and not (select enabled from companion_private.feature_switches where key = 'COMPANION_SHARE'),
+  'a share is resolved inside the chat functions only; only the API server puts a Companion''s share on its reply; the switch starts off'
 );
 select public.test_assert(
   (select array_agg(distinct p.proname order by p.proname) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
