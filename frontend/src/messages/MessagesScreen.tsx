@@ -1,4 +1,3 @@
-import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Animated, Keyboard, PanResponder, Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
@@ -21,6 +20,7 @@ import { TopGlassToast } from "../components/TopGlassToast";
 import { StartChatSheet } from "./StartChatSheet";
 import { UnifiedNotices } from "./UnifiedNotices";
 import { conversationSummary } from "./conversation-summary";
+import { useChatPreferences, type ChatLocalPreference, type ChatPreferenceMap } from "./chat-preferences";
 import type { useConversationInbox } from "./useConversationInbox";
 import { GlassEmptyState } from "../components/GlassEmptyState";
 import type { ClientApi, LifeEventInboxItem, OwnerCompanionSummary } from "../contracts";
@@ -31,57 +31,6 @@ import { useReducedMotion } from "../theme/motionTokens";
 import { hapticImpactLight } from "../utils/haptics";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
-
-export interface ChatLocalPreference {
-  pinned?: boolean;
-  muted?: boolean;
-}
-
-export type ChatPreferenceMap = Record<string, ChatLocalPreference>;
-
-const EMPTY_CHAT_PREFERENCES: ChatPreferenceMap = {};
-// Drain pending writes before reading preferences for the next screen instance.
-let chatPreferenceWrites = Promise.resolve();
-
-export function chatPrefsStorageKey(ownerId: string): string {
-  return `companion:chat-prefs:v1:${ownerId}`;
-}
-
-export function parseChatPreferences(raw: string | null): ChatPreferenceMap {
-  if (!raw) return {};
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-    const record = (
-      "items" in parsed && parsed.items && typeof parsed.items === "object" && !Array.isArray(parsed.items)
-        ? parsed.items
-        : parsed
-    ) as Record<string, unknown>;
-    const next: ChatPreferenceMap = {};
-    for (const [chatId, value] of Object.entries(record)) {
-      if (!value || typeof value !== "object" || Array.isArray(value)) continue;
-      const entry = value as Record<string, unknown>;
-      const pinned = entry.pinned === true;
-      const muted = entry.muted === true;
-      if (pinned || muted) {
-        next[chatId] = { pinned, muted };
-      }
-    }
-    return next;
-  } catch {
-    return {};
-  }
-}
-
-export function serializeChatPreferences(prefs: ChatPreferenceMap): string {
-  const cleaned: ChatPreferenceMap = {};
-  for (const [chatId, pref] of Object.entries(prefs)) {
-    if (pref.pinned || pref.muted) {
-      cleaned[chatId] = { pinned: Boolean(pref.pinned), muted: Boolean(pref.muted) };
-    }
-  }
-  return JSON.stringify({ schemaVersion: 1, items: cleaned });
-}
 
 export function filterAndSortChats(
   chats: readonly Chat[],
@@ -274,7 +223,7 @@ function ConversationList({ client, ownerId, draftStore, active, onChat, onOpenC
   const { items, error, refreshing, refresh, forget } = inbox;
   const [supportLatest, setSupportLatest] = useState<SupportMessage>();
   const support = onOpenSupport ? client.support : undefined;
-  const [prefs, setPrefs] = useState<ChatPreferenceMap>(EMPTY_CHAT_PREFERENCES);
+  const { prefs, ready: prefsReady, failed: prefsReadFailed, busy: prefsBusy, retry: retryPrefs, update: writePrefs } = useChatPreferences(ownerId);
   const [menuChat, setMenuChat] = useState<Chat | null>(null);
   const [deleteChat, setDeleteChat] = useState<Chat | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -282,13 +231,6 @@ function ConversationList({ client, ownerId, draftStore, active, onChat, onOpenC
   const [toast, setToast] = useState("");
   const swipeRow = useRef<OpenSwipeRow | undefined>(undefined);
   const [, bumpDraftRevision] = useState(0);
-  const prefsRef = useRef<ChatPreferenceMap | undefined>(undefined);
-  const [prefsReady, setPrefsReady] = useState(false);
-  const [prefsReadFailed, setPrefsReadFailed] = useState(false);
-  const [prefsSaveFailed, setPrefsSaveFailed] = useState(false);
-  const [prefsRetry, setPrefsRetry] = useState(0);
-  const prefsKey = ownerId ? chatPrefsStorageKey(ownerId) : undefined;
-
   const closeSwipe = useCallback((except?: string) => {
     const open = swipeRow.current;
     if (open && open.id !== except) {
@@ -330,54 +272,15 @@ function ConversationList({ client, ownerId, draftStore, active, onChat, onOpenC
   }
 
   useEffect(() => {
-    prefsRef.current = undefined;
-    setPrefs(EMPTY_CHAT_PREFERENCES);
-    setPrefsReady(false);
-    setPrefsReadFailed(false);
-    setPrefsSaveFailed(false);
-    if (!prefsKey) return;
-    let current = true;
-    void chatPreferenceWrites.then(() => AsyncStorage.getItem(prefsKey)).then(raw => {
-      if (!current) return;
-      const loaded = parseChatPreferences(raw);
-      prefsRef.current = loaded;
-      setPrefs(loaded);
-      setPrefsReady(true);
-    }).catch(() => { if (current) setPrefsReadFailed(true); });
-    return () => { current = false; };
-  }, [prefsKey, prefsRetry]);
-
-  useEffect(() => {
     if (!active || !draftStore?.subscribe) return;
     return draftStore.subscribe(() => {
       bumpDraftRevision(value => value + 1);
     });
   }, [active, draftStore]);
 
-  const saveChatPrefs = useCallback((next: ChatPreferenceMap) => {
-    if (!prefsKey) return;
-    setPrefsSaveFailed(false);
-    const serialized = serializeChatPreferences(next);
-    const isEmpty = Object.keys(next).length === 0;
-    chatPreferenceWrites = chatPreferenceWrites
-      .then(() => isEmpty ? AsyncStorage.removeItem(prefsKey) : AsyncStorage.setItem(prefsKey, serialized))
-      .catch(() => { if (prefsRef.current === next) setPrefsSaveFailed(true); });
-  }, [prefsKey]);
-
-  const updateChatPref = useCallback((chatId: string, patch: Partial<ChatLocalPreference>) => {
-    const current = prefsRef.current;
-    if (!current) return;
-
-    const prev = current[chatId];
-    const pinned = patch.pinned ?? prev?.pinned ?? false;
-    const muted = patch.muted ?? prev?.muted ?? false;
-    const next: ChatPreferenceMap = { ...current };
-    if (pinned || muted) next[chatId] = { pinned, muted };
-    else delete next[chatId];
-    prefsRef.current = next;
-    setPrefs(next);
-    saveChatPrefs(next);
-  }, [saveChatPrefs]);
+  function updateChatPref(id: string, patch: ChatLocalPreference) {
+    void writePrefs(id, patch).catch(() => setToast("会话设置未保存，请重试。"));
+  }
 
   useEffect(() => {
     if (!active || !support) return;
@@ -415,10 +318,6 @@ function ConversationList({ client, ownerId, draftStore, active, onChat, onOpenC
       >
         {error && !items && <GlassEmptyState icon="cloud-offline-outline" title={error} actionLabel="重试"
           onAction={() => void refresh(true)} compact />}
-        {prefsSaveFailed && <View>
-          <Text accessibilityRole="alert" style={styles.errorText}>会话偏好暂未保存。</Text>
-          <Button label="重试保存" onPress={() => { if (prefsRef.current) saveChatPrefs(prefsRef.current); }} />
-        </View>}
         {!items && !error && <DewdropLoader size="sm" label="正在读取会话" />}
 
         {rows.length > 0 && (
@@ -478,6 +377,7 @@ function ConversationList({ client, ownerId, draftStore, active, onChat, onOpenC
                   isPinned={isPinned}
                   isMuted={isMuted}
                   glassTint={glassTint}
+                  preferencesDisabled={!prefsReady || prefsBusy}
                   onTogglePin={() => updateChatPref(chat.id, { pinned: !isPinned })}
                   onToggleMute={() => updateChatPref(chat.id, { muted: !isMuted })}
                   id={chat.id}
@@ -582,13 +482,14 @@ function ConversationList({ client, ownerId, draftStore, active, onChat, onOpenC
       >
         {menuChat && !prefsReady && (
           prefsReadFailed
-            ? <Button label="重新加载会话偏好" onPress={() => setPrefsRetry(value => value + 1)} />
-            : <Text style={styles.menuFootnote}>{prefsKey ? "正在读取会话偏好…" : "当前账号无法保存会话偏好。"}</Text>
+            ? <Button label="重新加载会话偏好" onPress={retryPrefs} />
+            : <Text style={styles.menuFootnote}>{ownerId ? "正在读取会话偏好…" : "当前账号无法保存会话偏好。"}</Text>
         )}
         {menuChat && prefsReady && (
           <View style={styles.menuList}>
             <Pressable
               accessibilityRole="button"
+              disabled={prefsBusy}
               accessibilityLabel={menuPref?.pinned ? "取消置顶" : "置顶会话"}
               onPress={() => {
                 updateChatPref(menuChat.id, { pinned: !menuPref?.pinned });
@@ -601,6 +502,7 @@ function ConversationList({ client, ownerId, draftStore, active, onChat, onOpenC
             </Pressable>
             <Pressable
               accessibilityRole="button"
+              disabled={prefsBusy}
               accessibilityLabel={menuPref?.muted ? "取消免打扰" : "设为免打扰"}
               onPress={() => {
                 updateChatPref(menuChat.id, { muted: !menuPref?.muted });
@@ -631,13 +533,14 @@ function ConversationList({ client, ownerId, draftStore, active, onChat, onOpenC
 const SWIPE_WIDTH = 174;
 const BACK_EDGE_WIDTH = 24;
 
-function ConversationSwipeRow({ id, children, isPinned, isMuted, glassTint, onTogglePin, onToggleMute, onDelete,
+function ConversationSwipeRow({ id, children, isPinned, isMuted, glassTint, preferencesDisabled, onTogglePin, onToggleMute, onDelete,
   ownSwipe, releaseSwipe, closeOther }: {
   id: string;
   children: ReactNode;
   isPinned: boolean;
   isMuted: boolean;
   glassTint: "light" | "dark";
+  preferencesDisabled: boolean;
   onTogglePin: () => void;
   onToggleMute: () => void;
   onDelete: () => void;
@@ -699,8 +602,8 @@ function ConversationSwipeRow({ id, children, isPinned, isMuted, glassTint, onTo
   const actionsOpacity = translateX.interpolate({ inputRange: [-SWIPE_WIDTH, -16, 0], outputRange: [1, 0.35, 0], extrapolate: "clamp" });
   const actionsOffset = useMemo(() => Animated.add(translateX, SWIPE_WIDTH), [translateX]);
   const actions = [
-    { label: isPinned ? "取消置顶" : "置顶", icon: isPinned ? "pin" : "pin-outline", onPress: onTogglePin },
-    { label: isMuted ? "取消免打扰" : "免打扰", icon: isMuted ? "notifications-outline" : "notifications-off-outline", onPress: onToggleMute },
+    { label: isPinned ? "取消置顶" : "置顶", icon: isPinned ? "pin" : "pin-outline", onPress: onTogglePin, disabled: preferencesDisabled },
+    { label: isMuted ? "取消免打扰" : "免打扰", icon: isMuted ? "notifications-outline" : "notifications-off-outline", onPress: onToggleMute, disabled: preferencesDisabled },
     { label: "删除", icon: "trash-outline", onPress: onDelete, danger: true },
   ] as const;
   return (
@@ -710,6 +613,7 @@ function ConversationSwipeRow({ id, children, isPinned, isMuted, glassTint, onTo
         style={[styles.swipeActions, { opacity: actionsOpacity, transform: [{ translateX: actionsOffset }] }]}>
         {actions.map(action => (
           <PressableScale key={action.icon} haptic="selection" accessibilityRole="button" accessibilityLabel={action.label}
+            disabled={"disabled" in action && action.disabled}
             onPress={() => { snap(false); action.onPress(); }} style={styles.swipeOrbWrap} contentStyle={styles.swipeOrbInner}>
             <LiquidGlassSurface glass tint={glassTint} variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
             <Ionicons name={action.icon} size={16} color={"danger" in action ? ui.danger : ui.accentInk} />

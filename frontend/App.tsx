@@ -80,6 +80,7 @@ import {
 import {
   initialNavigationState,
   popRoute,
+  openHistoryResult,
   pushRoute,
   saveScroll,
   scrollKey,
@@ -114,7 +115,8 @@ import { hapticImpactMedium } from "./src/utils/haptics";
 import { ModalDepthProvider, SpatialDepthStage } from "./src/state/modalDepth";
 import { PressableScale } from "./src/components/PressableScale";
 import { HomeCompanionControl, PrivateHomeScreen } from "./src/home/PrivateHomeScreen";
-import { MessagesHeaderActions, MessagesScreen, type ChatPreferenceMap } from "./src/messages/MessagesScreen";
+import { MessagesHeaderActions, MessagesScreen } from "./src/messages/MessagesScreen";
+import type { ChatPreferenceMap } from "./src/messages/chat-preferences";
 import { NewMessageBanner } from "./src/messages/NewMessageBanner";
 import { chatUnreadTotal, isCurrentConversation } from "./src/messages/conversation-summary";
 import { useConversationInbox } from "./src/messages/useConversationInbox";
@@ -122,6 +124,7 @@ import { AlbumScreen } from "./src/album/AlbumScreen";
 import { addAlbumQuote } from "./src/album/store";
 import { DiaryScreen } from "./src/diary/DiaryScreen";
 import { ChatScreen } from "./src/chat/ChatScreen";
+import { ChatHistorySearch } from "./src/chat/ChatHistorySearch";
 import { LegalScreen } from "./src/settings/LegalScreen";
 import { useCommunityPrivacy, type CommunityPrivacy } from "./src/community/privacy-preferences";
 import { SettingsScreen } from "./src/settings/SettingsScreen";
@@ -818,7 +821,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
       identityMistAnim.setValue(1);
     }
 
-    if (target.kind !== "OWNER" && (route.type === "chat" || route.type === "chat-settings" || route.type === "diary" || route.type === "album")) {
+    if (target.kind !== "OWNER" && (route.type === "chat" || route.type === "chat-settings" || route.type === "chat-history" || route.type === "diary" || route.type === "album")) {
       setNav((current) => selectTab(current, current.rootTab));
     }
     setIdentitySwitchPending(true);
@@ -1111,7 +1114,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
       <TopGlassToast message={publishToast || undefined} topOffset={60} onHide={() => setPublishToast("")} />
 
       {!isMoment && !(route.type === "community-target" && (route.target.type === "detail" || route.target.type === "likers"))
-        && route.type !== "chat" && route.type !== "chat-settings" && route.type !== "compose-post" && route.type !== "community-search" && route.type !== "bring-companion" && route.type !== "bring-connection" && route.type !== "diary" && route.type !== "album" && route.type !== "important-days" && route.type !== "skill-hall" && (
+        && route.type !== "chat" && route.type !== "chat-settings" && route.type !== "chat-history" && route.type !== "compose-post" && route.type !== "community-search" && route.type !== "bring-companion" && route.type !== "bring-connection" && route.type !== "diary" && route.type !== "album" && route.type !== "important-days" && route.type !== "skill-hall" && (
         <AppHeader
           routeIsRoot={route.type === "root"}
           rootTab={nav.rootTab}
@@ -1432,6 +1435,9 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
           companionReachEnabled={features?.companionReach === true}
           focusPersona={route.focusPersona} focusConnection={route.focusConnection} featureLoadNotice={featureLoadNotice} retryFeatures={retryFeatures}
           onAvailabilityChanged={refreshFeatures} onBack={goBack}
+          onOpenHistory={route.chatId ? () => setNav(current => current.stack.at(-1) === route
+            ? pushRoute(current, { type: "chat-history", chatId: route.chatId!, companionId: route.companionId })
+            : current) : undefined}
           onOpenSkillHall={skillHallClient && route.companionId ? skillId =>
             setNav(current => pushRoute(current, { type: "skill-hall", companionId: route.companionId, skillId })) : undefined}
           onConversationDeleted={route.chatId ? () => {
@@ -1446,12 +1452,26 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
             ? () => deleteOwnedCompanion(route.companionId!) : undefined} />
       )}
 
+      {route.type === "chat-history" && canUseChat && client.api.chat && ownerId && (
+        <CommunityTransition reducedMotion={reducedMotion}>
+          <ChatHistorySearch key={route.chatId} client={client.api.chat} chatId={route.chatId}
+            ownerId={ownerId} ownerAvatar={ownerAvatar} ownerName={identityLabel(identityValue, ownerNickname)}
+            onBack={goBack} onSelect={selection => setNav(current => openHistoryResult(current, route, selection))} />
+        </CommunityTransition>
+      )}
+
       {route.type === "chat" && canUseChat && client.api.chat && (
         <ChatScreen
           key={JSON.stringify([viewerKey, route.chatId, route.companionId])}
           client={client.api.chat}
           draftStore={chatDrafts}
           initialChatId={route.chatId}
+          initialHistorySelection={route.historySelection}
+          onHistoryApplied={route.historySelection ? () => setNav(current => {
+            if (current.stack.at(-1) !== route) return current;
+            const { historySelection: _selection, ...rest } = route;
+            return { ...current, stack: [...current.stack.slice(0, -1), rest] };
+          }) : undefined}
           companionId={route.companionId}
           companionName={route.companionName ?? companionDisplayName}
           ownerName={identityLabel(identityValue, ownerNickname)}

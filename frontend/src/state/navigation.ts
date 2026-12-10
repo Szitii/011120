@@ -1,4 +1,5 @@
 import type { HomeWeek } from "../../../contracts/chat.ts";
+import type { HistorySelection } from "../chat/history-search.ts";
 import type { CommunitySearchCategory } from "../../../contracts/community.ts";
 
 export const ROOT_TABS = ["world", "home", "messages", "my"] as const;
@@ -14,13 +15,14 @@ export type LegalDocKind = "terms" | "privacy";
 
 export type Route =
   | { type: "root"; tab: RootTab }
-  | { type: "chat"; chatId?: string; companionId?: string; companionName?: string; autoFocus?: boolean; fromTab?: RootTab }
+  | { type: "chat"; chatId?: string; companionId?: string; companionName?: string; autoFocus?: boolean; fromTab?: RootTab; historySelection?: HistorySelection }
   | { type: "community-target"; target: CommunityTarget }
   | { type: "community-search"; initialQuery?: string; initialCategory?: CommunitySearchCategory }
   | { type: "skill-hall"; companionId?: string; skillId?: string }
   | { type: "compose-post" }
   | { type: "create-group" }
   | { type: "chat-settings"; companionId?: string; chatId?: string; connectionKind?: "key" | "external"; focusPersona?: boolean; focusConnection?: boolean }
+  | { type: "chat-history"; chatId: string; companionId?: string }
   | { type: "community-follows"; direction: "following" | "followers" }
   | { type: "album"; companionId: string }
   | { type: "diary"; companionId: string; companionName: string; entryId?: string }
@@ -71,6 +73,22 @@ export function pushRoute(state: NavigationState, route: Route): NavigationState
 export function popRoute(state: NavigationState): NavigationState {
   if (state.stack.length <= 1) return state;
   return { ...state, stack: state.stack.slice(0, -1) };
+}
+
+export function openHistoryResult(state: NavigationState, search: Extract<Route, { type: "chat-history" }>,
+  historySelection: HistorySelection): NavigationState {
+  if (state.stack.at(-1) !== search) return state;
+  const stack = state.stack.slice(0, -1);
+  const settings = stack.at(-1);
+  if (settings?.type === "chat-settings" && settings.chatId === search.chatId) stack.pop();
+  const previous = stack.at(-1);
+  if (previous?.type === "chat" && (previous.chatId === search.chatId
+    || (!previous.chatId && search.companionId !== undefined && previous.companionId === search.companionId))) {
+    stack[stack.length - 1] = { ...previous, chatId: search.chatId, autoFocus: false, historySelection };
+  } else {
+    stack.push({ type: "chat", chatId: search.chatId, companionId: search.companionId, fromTab: state.rootTab, historySelection });
+  }
+  return { ...state, stack };
 }
 
 export function selectTab(state: NavigationState, tab: RootTab): NavigationState {

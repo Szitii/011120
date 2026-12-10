@@ -24,11 +24,12 @@ function ownSkill(skill: OwnSkill): Entry {
 const splitKeys = (text: string) => [...new Set(text.split(/\r?\n/).map(key => key.trim()).filter(Boolean))];
 const length = (text: string) => Array.from(text).length;
 
-export function ChatKnowledgeSettings({ client, companionId, kind, onOpenSkillHall }: {
+export function ChatKnowledgeSettings({ client, companionId, kind, onOpenSkillHall, initiallyExpanded = false }: {
   client: ChatClient;
   companionId: string;
   kind: "world" | "skills";
   onOpenSkillHall?: (skillId?: string) => void;
+  initiallyExpanded?: boolean;
 }) {
   const styles = useThemedStyles(createStyles);
   const { ui } = useSkin();
@@ -37,7 +38,7 @@ export function ChatKnowledgeSettings({ client, companionId, kind, onOpenSkillHa
   const supported = world
     ? Boolean(client.listWorldEntries && client.saveWorldEntry && client.deleteWorldEntry)
     : Boolean(client.listSkills && client.toggleOfficialSkill && client.saveOwnSkill && client.deleteOwnSkill);
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(initiallyExpanded);
   const [catalog, setCatalog] = useState<Catalog>();
   const [draft, setDraft] = useState<Draft>();
   const [confirmation, setConfirmation] = useState<string>();
@@ -85,6 +86,8 @@ export function ChatKnowledgeSettings({ client, companionId, kind, onOpenSkillHa
       if (active.current) setCatalog({ entries: result.items.map(worldEntry) });
     } else applySkills(await client.listSkills!(companionId));
   });
+
+  useEffect(() => { if (initiallyExpanded && supported) void load(); }, [initiallyExpanded, client, companionId]);
 
   function updateEntry(saved: Entry) {
     setCatalog(current => {

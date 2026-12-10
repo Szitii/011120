@@ -1,206 +1,278 @@
-import { LiquidSegmentedControl } from "../components/LiquidSegmentedControl";
-import { WellTextInput } from "../components/NeumorphicWell";
-import { useEffect, useRef, useState } from "react";
-import { Keyboard, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
-import type { ChatMessage } from "../../../contracts/chat";
+import Ionicons from "@expo/vector-icons/Ionicons";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { FlatList, Keyboard, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import type { Chat, ChatMessage } from "../../../contracts/chat";
 import { safeClientMessage } from "../adapters/real-api";
 import { CommunityButton } from "../community/components";
-import { BottomSheet } from "../components/BottomSheet";
+import { DewdropLoader } from "../components/DewdropLoader";
+import { GlassEmptyState } from "../components/GlassEmptyState";
+import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
+import { PressableScale } from "../components/PressableScale";
+import { StableAvatar } from "../components/StableAvatar";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
-import { RADIUS } from "../theme/layoutTokens";
+import { CHROME, RADIUS } from "../theme/layoutTokens";
 import type { UiPalette } from "../theme/skinTokens";
 import type { ChatClient } from "./client";
+import { highlightHistory, historyKeyword, historyMatches, historySummary, type HistoryFilter, type HistorySelection } from "./history-search";
 import { chatTimeDivider } from "./message-time";
 
-type Query = { keyword: string } | { start: number; end: number };
 const PAGES_PER_SEARCH = 5;
+const SEARCH_DELAY_MS = 180;
 const WEEKDAYS = ["日", "一", "二", "三", "四", "五", "六"];
+const ALL: HistoryFilter = { type: "all" };
+const FILTERS = [
+  { key: "date", label: "按日期", icon: "calendar-outline" },
+  { key: "media", label: "图片与视频", icon: "images-outline" },
+  { key: "forwarded", label: "转发的动态", icon: "paper-plane-outline" },
+] as const;
 
-function normalized(text: string) {
-  return text.normalize("NFKC").toLocaleLowerCase();
-}
-
-const HISTORY_TABS = [{ key: "keyword", label: "关键词" }, { key: "date", label: "按日期" }] as const;
-
-export function ChatHistorySearch({ client, chatId, onClose, onSelect }: {
+export function ChatHistorySearch({ client, chatId, ownerId, ownerName, ownerAvatar, onBack, onSelect }: {
   client: ChatClient;
   chatId: string;
-  onClose: () => void;
-  onSelect: (id: string, history: ChatMessage[]) => void;
+  ownerId: string;
+  ownerName: string;
+  ownerAvatar?: string | null;
+  onBack: () => void;
+  onSelect: (selection: HistorySelection) => void;
 }) {
   const { ui } = useSkin();
   const styles = useThemedStyles(createStyles);
-  const { height } = useWindowDimensions();
-  const [mode, setMode] = useState<"keyword" | "date">("keyword");
   const [input, setInput] = useState("");
+  const [filter, setFilter] = useState<HistoryFilter>(ALL);
+  const [calendarOpen, setCalendarOpen] = useState(false);
   const [month, setMonth] = useState(() => { const now = new Date(); return new Date(now.getFullYear(), now.getMonth(), 1); });
-  const [query, setQuery] = useState<Query>();
-  const [matches, setMatches] = useState<ChatMessage[]>([]);
-  const [more, setMore] = useState(false);
+  const [items, setItems] = useState<ChatMessage[]>([]);
+  const [chat, setChat] = useState<Chat>();
   const [loading, setLoading] = useState(false);
+  const [more, setMore] = useState(true);
   const [error, setError] = useState("");
-  const request = useRef(0);
-  const pending = useRef(false);
   const history = useRef(new Map<string, ChatMessage>());
   const seenCursors = useRef(new Set<string>());
   const cursor = useRef<string | null | undefined>(undefined);
-  useEffect(() => () => { request.current++; }, []);
+  const version = useRef(0);
+  const pending = useRef(false);
+  const active = useRef(false);
+  const lastAutoQuery = useRef<{ term: string; scope: HistoryFilter } | undefined>(undefined);
+  const keyword = historyKeyword(input);
+  const searching = !!keyword || filter.type !== "all";
+  const matches = useMemo(() => searching ? items.filter(item => historyMatches(item, keyword, filter)) : [], [items, keyword, filter, searching]);
+  const oldest = items.at(-1);
+  const crossedDay = filter.type === "date" && oldest !== undefined && Date.parse(oldest.sentAt) < filter.start;
+  const canContinue = more && !crossedDay;
 
-  function clearSearch() {
-    request.current++;
-    pending.current = false;
-    history.current.clear();
-    seenCursors.current.clear();
-    cursor.current = undefined;
-    setQuery(undefined);
-    setMatches([]);
-    setMore(false);
-    setLoading(false);
-    setError("");
-  }
+  useEffect(() => {
+    active.current = true;
+    return () => { active.current = false; version.current++; pending.current = false; };
+  }, []);
 
-  async function search(next: Query, restart: boolean) {
-    if (restart) {
-      clearSearch();
-      setQuery(next);
-      Keyboard.dismiss();
-    }
-    if (pending.current || cursor.current === null) return;
+  const scan = useCallback(async (term: string, scope: HistoryFilter) => {
+    if (pending.current || cursor.current === null || !active.current) return;
     pending.current = true;
-    const version = ++request.current;
+    const request = ++version.current;
     setLoading(true);
     setError("");
     try {
-      for (let pageIndex = 0; pageIndex < PAGES_PER_SEARCH; pageIndex++) {
-        const currentCursor = cursor.current;
-        const page = await client.getChat(chatId, currentCursor ?? undefined);
-        if (version !== request.current) return;
-        if (currentCursor) seenCursors.current.add(currentCursor);
-        const found: ChatMessage[] = [];
-        for (const message of page.items) {
-          if (history.current.has(message.id)) continue;
-          history.current.set(message.id, message);
-          if (message.status !== "SENT" || message.action) continue;
-          const time = Date.parse(message.sentAt);
-          const matched = "keyword" in next
-            ? Boolean(message.body && normalized(message.body).includes(next.keyword))
-            : time >= next.start && time < next.end;
-          if (matched) found.push(message);
-        }
-        if (found.length) setMatches(previous => [...previous, ...found]);
-        const crossedDay = "start" in next && page.items.some(message => Date.parse(message.sentAt) < next.start);
-        const nextCursor = page.nextCursor;
-        cursor.current = crossedDay || (nextCursor && seenCursors.current.has(nextCursor)) ? null : nextCursor;
+      for (let index = 0; index < PAGES_PER_SEARCH; index++) {
+        const token = cursor.current;
+        const page = await client.getChat(chatId, token ?? undefined);
+        if (request !== version.current) return;
+        if (token) seenCursors.current.add(token);
+        cursor.current = page.nextCursor && !seenCursors.current.has(page.nextCursor) ? page.nextCursor : null;
         setMore(cursor.current !== null);
-        if (cursor.current === null || found.length) break;
+        setChat(page.chat);
+        const added = page.items.filter(item => !history.current.has(item.id));
+        for (const item of added) history.current.set(item.id, item);
+        if (added.length) setItems([...history.current.values()]);
+        if (cursor.current === null || added.some(item => historyMatches(item, term, scope))
+          || (scope.type === "date" && page.items.some(item => Date.parse(item.sentAt) < scope.start))) break;
       }
-    } catch (err) {
-      if (version === request.current) setError(safeClientMessage(err).title);
+    } catch (failure) {
+      if (request === version.current) setError(safeClientMessage(failure).title);
     } finally {
-      if (version === request.current) {
+      if (request === version.current) {
         pending.current = false;
         setLoading(false);
       }
     }
+  }, [chatId, client]);
+
+  useEffect(() => {
+    if (!searching) {
+      lastAutoQuery.current = undefined;
+      return;
+    }
+    if (loading || (lastAutoQuery.current?.term === keyword && lastAutoQuery.current.scope === filter)) return;
+    const timer = setTimeout(() => {
+      if (pending.current) return;
+      lastAutoQuery.current = { term: keyword, scope: filter };
+      const local = [...history.current.values()];
+      if (!local.some(item => historyMatches(item, keyword, filter))
+        && !(filter.type === "date" && local.some(item => Date.parse(item.sentAt) < filter.start))) void scan(keyword, filter);
+    }, SEARCH_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [filter, keyword, loading, scan, searching]);
+
+  function chooseFilter(key: typeof FILTERS[number]["key"]) {
+    Keyboard.dismiss();
+    setError("");
+    if (key === "date") {
+      setFilter(ALL);
+      setCalendarOpen(value => !value);
+    } else {
+      setCalendarOpen(false);
+      setFilter(filter.type === key ? ALL : { type: key });
+    }
   }
 
   function chooseDay(day: number) {
-    const start = new Date(month.getFullYear(), month.getMonth(), day);
-    const end = new Date(month.getFullYear(), month.getMonth(), day + 1);
-    void search({ start: start.getTime(), end: end.getTime() }, true);
+    const year = month.getFullYear();
+    const monthIndex = month.getMonth();
+    setFilter({ type: "date", start: +new Date(year, monthIndex, day), end: +new Date(year, monthIndex, day + 1) });
+    setCalendarOpen(false);
   }
 
-  const year = month.getFullYear();
-  const calendarMonth = month.getMonth();
-  const today = new Date();
-  const monthIsCurrent = today.getFullYear() === year && today.getMonth() === calendarMonth;
-  const days = new Date(year, calendarMonth + 1, 0).getDate();
-  const firstColumn = month.getDay();
-  const submitKeyword = () => {
-    if (input.trim()) void search({ keyword: normalized(input.trim()) }, true);
-  };
+  function showCalendar() {
+    const year = month.getFullYear();
+    const monthIndex = month.getMonth();
+    const today = new Date();
+    const currentMonth = year === today.getFullYear() && monthIndex === today.getMonth();
+    return <View style={styles.calendarPanel}>
+      <View style={styles.monthBar}>
+        <CommunityButton label="‹" accessibilityLabel="上个月" onPress={() => setMonth(new Date(year, monthIndex - 1, 1))} />
+        <Text style={styles.title}>{year} 年 {monthIndex + 1} 月</Text>
+        <CommunityButton label="›" accessibilityLabel="下个月" disabled={currentMonth} onPress={() => setMonth(new Date(year, monthIndex + 1, 1))} />
+      </View>
+      <View style={styles.calendar}>
+        {WEEKDAYS.map(day => <Text key={day} style={[styles.day, styles.weekday]}>{day}</Text>)}
+        {Array.from({ length: month.getDay() }, (_, index) => <View key={`blank-${index}`} style={styles.day} />)}
+        {Array.from({ length: new Date(year, monthIndex + 1, 0).getDate() }, (_, index) => {
+          const day = index + 1;
+          const disabled = currentMonth && day > today.getDate();
+          return <Pressable key={day} style={styles.day} disabled={disabled} accessibilityRole="button"
+            accessibilityLabel={`${year}年${monthIndex + 1}月${day}日`} onPress={() => chooseDay(day)}>
+            <Text style={[styles.title, disabled && styles.disabledDay]}>{day}</Text>
+          </Pressable>;
+        })}
+      </View>
+    </View>;
+  }
 
-  return (
-    <BottomSheet visible title="查找聊天记录" avoidKeyboard onClose={onClose}>
-      <ScrollView style={{ maxHeight: height * 0.68 }} contentContainerStyle={styles.body}
-        keyboardShouldPersistTaps="handled">
-        <LiquidSegmentedControl items={HISTORY_TABS} selected={mode} onSelect={key => {
-          if (key === mode) return;
-          if (key === "date") Keyboard.dismiss();
-          setMode(key);
-          clearSearch();
-        }} />
-        {mode === "keyword" ? (
-          <View style={styles.row}>
-            <WellTextInput accessibilityLabel="聊天记录关键词" placeholder="搜索关键词" placeholderTextColor={ui.placeholder}
-              containerStyle={styles.inputWrap} style={styles.input} value={input} onChangeText={setInput} returnKeyType="search"
-              maxLength={200} onSubmitEditing={submitKeyword} />
-            <CommunityButton label="搜索" primary disabled={!input.trim() || loading} onPress={submitKeyword} />
-          </View>
-        ) : (
-          <View>
-            <View style={[styles.row, styles.monthHeader]}>
-              <CommunityButton label="‹" accessibilityLabel="上个月"
-                onPress={() => setMonth(new Date(year, calendarMonth - 1, 1))} />
-              <Text style={styles.resultText}>{year} 年 {calendarMonth + 1} 月</Text>
-              <CommunityButton label="›" accessibilityLabel="下个月" disabled={monthIsCurrent}
-                onPress={() => setMonth(new Date(year, calendarMonth + 1, 1))} />
-            </View>
-            <View style={styles.calendar}>
-              {WEEKDAYS.map(day => <Text key={day} style={[styles.day, styles.weekday]}>{day}</Text>)}
-              {Array.from({ length: firstColumn }, (_, index) => <View key={`blank-${index}`} style={styles.day} />)}
-              {Array.from({ length: days }, (_, index) => {
-                const day = index + 1;
-                const selected = query && "start" in query &&
-                  query.start === new Date(year, calendarMonth, day).getTime();
-                const disabled = monthIsCurrent && day > today.getDate();
-                return (
-                  <Pressable key={day} style={[styles.day, selected && styles.selectedDay]} disabled={disabled}
-                    accessibilityRole="button" accessibilityLabel={`${year}年${calendarMonth + 1}月${day}日`}
-                    accessibilityState={{ selected, disabled }} onPress={() => chooseDay(day)}>
-                    <Text style={[styles.resultText, disabled && styles.disabledDay]}>{day}</Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-          </View>
-        )}
-        {matches.length > 0 && (
-          <View>
-            {matches.map(message => (
-              <Pressable key={message.id} accessibilityRole="button" style={styles.result}
-                onPress={() => { Keyboard.dismiss(); onSelect(message.id, [...history.current.values()]); }}>
-                <Text style={styles.meta}>{chatTimeDivider(message.sentAt)}</Text>
-                <Text numberOfLines={2} style={styles.resultText}>{message.body ?? "语音消息"}</Text>
-              </Pressable>
-            ))}
-          </View>
-        )}
-        {loading && <Text accessibilityLiveRegion="polite" style={styles.meta}>正在查找聊天记录…</Text>}
-        {error !== "" && <Text accessibilityRole="alert" style={styles.meta}>{error}</Text>}
-        {!loading && query && !error && matches.length === 0 && (
-          <Text style={styles.meta}>{more ? "这几页没有找到匹配的消息。" : "没有找到匹配的消息。"}</Text>
-        )}
-        {!loading && query && (more || error !== "") && (
-          <CommunityButton label={error ? "重试查找" : "继续查找更早记录"} onPress={() => void search(query, false)} />
-        )}
-      </ScrollView>
-    </BottomSheet>
-  );
+  function renderResult({ item }: { item: ChatMessage }) {
+    const own = item.companionId === null;
+    const member = chat?.members.find(candidate => candidate.companionId === item.companionId);
+    const name = own ? ownerName : member?.displayName ?? "家机";
+    const summary = historySummary(item);
+    const parts = highlightHistory(summary, keyword);
+    const head = parts[0];
+    if (parts.length > 1 && !head.matched && Array.from(head.text).length > 28) {
+      head.text = `…${Array.from(head.text).slice(-28).join("")}`;
+    }
+    return <Pressable accessibilityRole="button" style={({ pressed }) => [styles.result, pressed && styles.pressed]}
+      onPress={() => {
+        Keyboard.dismiss();
+        onSelect({ id: item.id, items: [...history.current.values()], nextCursor: cursor.current ?? null });
+      }}>
+      <StableAvatar entityId={own ? ownerId : item.companionId ?? name} name={name} role={own ? "owner" : "companion"}
+        uri={own ? ownerAvatar : member?.avatar} size={38} />
+      <View style={styles.resultBody}>
+        <View style={styles.resultTitle}>
+          <Text numberOfLines={1} style={[styles.title, styles.name]}>{name}</Text>
+          <Text numberOfLines={1} style={styles.meta}>{chatTimeDivider(item.sentAt)}</Text>
+        </View>
+        <Text numberOfLines={2} style={styles.summary}>{parts.map((part, index) =>
+          <Text key={index} style={part.matched ? styles.highlight : undefined}>{part.text}</Text>)}</Text>
+      </View>
+    </Pressable>;
+  }
+
+  return <View style={styles.root}>
+    <View style={styles.header}>
+      <PressableScale accessibilityRole="button" accessibilityLabel="返回聊天设置" haptic="selection"
+        onPress={() => { Keyboard.dismiss(); onBack(); }} style={styles.back} contentStyle={styles.backInner}>
+        <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
+        <Ionicons name="chevron-back" size={20} color={ui.ink} />
+      </PressableScale>
+      <View style={styles.searchCapsule}>
+        <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
+        <Ionicons name="search-outline" size={17} color={ui.muted} />
+        <TextInput autoFocus autoCapitalize="none" autoCorrect={false} returnKeyType="search" maxLength={200}
+          accessibilityLabel="搜索聊天记录" placeholder="搜索聊天记录" placeholderTextColor={ui.placeholder}
+          value={input} onChangeText={value => { setInput(value); setError(""); }} style={styles.input}
+          onSubmitEditing={() => { if (searching && !matches.length && canContinue) void scan(keyword, filter); }} />
+        {!!input && <Pressable accessibilityRole="button" accessibilityLabel="清除搜索词" hitSlop={8} style={styles.clear}
+          onPress={() => { setInput(""); setError(""); }}>
+          <Ionicons name="close" size={14} color={ui.muted} />
+        </Pressable>}
+      </View>
+    </View>
+    <FlatList
+      data={matches}
+      keyExtractor={item => item.id}
+      keyboardShouldPersistTaps="handled"
+      keyboardDismissMode="on-drag"
+      renderItem={renderResult}
+      contentContainerStyle={styles.content}
+      ListHeaderComponent={!keyword || filter.type !== "all" || calendarOpen ? <View style={styles.filters}>
+        {!keyword || calendarOpen ? <View style={styles.chips}>
+          {FILTERS.map(({ key, label, icon }) => {
+            const selected = filter.type === key || (key === "date" && calendarOpen);
+            return <Pressable key={key} accessibilityRole="button" accessibilityState={{ selected }} onPress={() => chooseFilter(key)}
+              style={[styles.chip, selected && styles.chipSelected]}>
+              <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
+              <Ionicons name={icon} size={15} color={ui.secondaryIcon} />
+              <Text style={styles.chipLabel}>{label}</Text>
+            </Pressable>;
+          })}
+        </View> : null}
+        {calendarOpen && showCalendar()}
+        {filter.type === "date" && <CommunityButton label={`${new Date(filter.start).toLocaleDateString("zh-CN")} · 清除筛选`}
+          selected onPress={() => setFilter(ALL)} />}
+        {keyword && filter.type !== "all" && filter.type !== "date" && <CommunityButton
+          label={`${FILTERS.find(item => item.key === filter.type)?.label} · 清除筛选`} selected onPress={() => setFilter(ALL)} />}
+      </View> : undefined}
+      ListEmptyComponent={searching && !loading && !error
+        ? <GlassEmptyState icon="search-outline" title={canContinue ? "当前已读取的记录里没有匹配项" : "未找到匹配的聊天记录"} compact />
+        : undefined}
+      ListFooterComponent={searching ? <View style={styles.footer}>
+        {loading ? <DewdropLoader size="sm" label="正在查找聊天记录" />
+          : error ? <GlassEmptyState icon="cloud-offline-outline" title={error} actionLabel="重试"
+              onAction={() => void scan(keyword, filter)} compact />
+            : canContinue ? <CommunityButton label="继续查找更早记录" onPress={() => void scan(keyword, filter)} /> : null}
+      </View> : undefined}
+    />
+  </View>;
 }
 
 const createStyles = (ui: UiPalette) => StyleSheet.create({
-  body: { gap: 10 },
-  row: { flexDirection: "row", gap: 8, alignItems: "center" },
-  inputWrap: { flex: 1, minWidth: 0 },
-  input: { minHeight: 44, paddingHorizontal: 12, color: ui.ink },
-  monthHeader: { justifyContent: "space-between" },
+  root: { flex: 1 },
+  header: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: CHROME.screenInset, paddingVertical: 8 },
+  back: { width: 42, height: 42, borderRadius: RADIUS.pill },
+  backInner: { flex: 1, justifyContent: "center", alignItems: "center" },
+  searchCapsule: { flex: 1, minWidth: 0, minHeight: 42, flexDirection: "row", alignItems: "center", gap: 7,
+    paddingHorizontal: 12, borderRadius: RADIUS.pill },
+  input: { flex: 1, minWidth: 0, minHeight: 42, fontSize: 15, color: ui.ink },
+  clear: { width: 22, height: 22, borderRadius: RADIUS.pill, backgroundColor: ui.accentWash, alignItems: "center", justifyContent: "center" },
+  content: { paddingHorizontal: CHROME.screenInset, paddingBottom: 20 },
+  filters: { paddingVertical: 10, gap: 10, alignItems: "flex-start" },
+  chips: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  chip: { minHeight: 36, flexDirection: "row", alignItems: "center", gap: 5, paddingHorizontal: 10, borderRadius: RADIUS.pill },
+  chipSelected: { backgroundColor: ui.accentWash },
+  chipLabel: { fontSize: 13, color: ui.ink },
+  calendarPanel: { width: "100%", gap: 8, padding: 10, backgroundColor: ui.background[0], borderRadius: RADIUS.cardInner },
+  monthBar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   calendar: { flexDirection: "row", flexWrap: "wrap" },
-  day: { width: "14%", minHeight: 38, alignItems: "center", justifyContent: "center", borderRadius: RADIUS.pill },
-  selectedDay: { backgroundColor: ui.accentWash },
-  disabledDay: { opacity: 0.45 },
+  day: { width: "14.285%", minHeight: 36, alignItems: "center", justifyContent: "center" },
   weekday: { color: ui.muted, textAlign: "center", textAlignVertical: "center", paddingTop: 8 },
-  result: { gap: 4, minHeight: 44, paddingVertical: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: ui.line },
-  resultText: { color: ui.ink, fontSize: 14 },
-  meta: { color: ui.muted, fontSize: 12 },
+  disabledDay: { opacity: 0.4 },
+  result: { flexDirection: "row", alignItems: "center", gap: 10, minHeight: 58, paddingVertical: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth, borderColor: ui.line },
+  resultBody: { flex: 1, minWidth: 0, gap: 4 },
+  resultTitle: { flexDirection: "row", alignItems: "center", gap: 8 },
+  title: { color: ui.ink, fontSize: 14, fontWeight: "600" },
+  name: { flex: 1 },
+  meta: { color: ui.muted, fontSize: 11 },
+  summary: { color: ui.ink, fontSize: 13.5, lineHeight: 19 },
+  highlight: { color: ui.topicInk, backgroundColor: ui.topicWash, fontWeight: "700" },
+  pressed: { opacity: 0.68 },
+  footer: { alignItems: "center", paddingVertical: 12 },
 });
