@@ -29,3 +29,6 @@ export async function readLoadedNotices<T extends Notice>(
 }
 
 export { communityNoticeLabel, communityNoticeTarget } from "./community-notice.ts";
+
+export type NoticeReadSource = "community" | "ownerInbox";
+export type BeginNoticeRead = (source: NoticeReadSource) => (success: boolean) => void;

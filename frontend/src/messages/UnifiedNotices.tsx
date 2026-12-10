@@ -11,32 +11,38 @@ import { TopGlassToast } from "../components/TopGlassToast";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import { CHROME, RADIUS } from "../theme/layoutTokens";
 import type { UiPalette } from "../theme/skinTokens";
-import { communityNoticeLabel, communityNoticeTarget, readLoadedNotices } from "./notice-read";
+import Ionicons from "@expo/vector-icons/Ionicons";
+import { groupReviewNotices, noticeSummary, relativeMessageTime } from "./message-refinements";
+import { communityNoticeLabel, communityNoticeTarget, readLoadedNotices, type BeginNoticeRead, type NoticeReadSource } from "./notice-read";
 
 type Notice = {
   id: string;
   name: string;
   description: string;
+  summary?: string;
+  reviewSender?: string;
+  source: NoticeReadSource;
   avatarId: string;
   avatar?: string | null;
   role: "companion" | "owner";
   createdAt: string;
   readAt?: string | null;
-  open: () => void;
+  open: (grouped?: boolean) => void;
   acknowledge: () => Promise<void>;
 };
 
 type Page = { items: Notice[]; next?: PageLoader };
 type PageLoader = () => Promise<Page>;
 
-export function UnifiedNotices({ api, viewer, active, query, companions, onCommunity, onLife, onRead }: {
+export function UnifiedNotices({ api, viewer, active, query, companions, onCommunity, onLife, onRead, onOptimisticRead }: {
   api: ClientApi;
   viewer: ActorContext;
   active: boolean;
   query: string;
   companions: OwnerCompanionSummary[];
   onCommunity: (target: CommunityTarget) => void;
-  onLife: (item: LifeEventInboxItem) => void;
+  onLife: (item: LifeEventInboxItem, grouped?: boolean) => void;
+  onOptimisticRead: BeginNoticeRead;
   onRead: () => void;
 }) {
   const { ui } = useSkin();
@@ -50,6 +56,7 @@ export function UnifiedNotices({ api, viewer, active, query, companions, onCommu
   const pending = useRef(false);
   const mounted = useRef(false);
   const marking = useRef(new Set<string>());
+  const [optimistic, setOptimistic] = useState<ReadonlySet<string>>(() => new Set());
   const confirmedReads = useRef(new Set<string>());
   const callbacks = useRef({ onCommunity, onLife, companions, onRead });
   callbacks.current = { onCommunity, onLife, companions, onRead };
@@ -70,7 +77,7 @@ export function UnifiedNotices({ api, viewer, active, query, companions, onCommu
       const page = await community!.notifications(identity, cursor);
       return {
         items: page.items.map(note => ({
-          id: `community:${note.id}`, name: note.actor.displayName, description: communityNoticeLabel(note),
+          id: `community:${note.id}`, name: note.actor.displayName, description: communityNoticeLabel(note), summary: noticeSummary(note), source: "community",
           avatarId: note.actor.id, avatar: note.actor.avatar, role: note.actor.kind === "AI" ? "companion" : "owner",
           createdAt: note.createdAt, readAt: note.readAt,
           open: () => callbacks.current.onCommunity(communityNoticeTarget(note)),
@@ -86,10 +93,11 @@ export function UnifiedNotices({ api, viewer, active, query, companions, onCommu
           const companion = callbacks.current.companions.find(row => row.companionId === item.companionId);
           const name = companion?.displayName || "小家";
           return {
-            id: `life:${item.id}`, name, description: item.title,
+            id: `life:${item.id}`, name, description: item.title, summary: noticeSummary(item), source: "ownerInbox",
+            reviewSender: item.kind === "AGENT_DRAFT" || item.linkedObject?.type === "AGENT_DRAFT" ? item.companionId : undefined,
             avatarId: item.companionId, avatar: companion?.avatar, role: "companion",
             createdAt: item.createdAt, readAt: item.readAt,
-            open: () => callbacks.current.onLife(item),
+            open: grouped => callbacks.current.onLife(item, grouped),
             acknowledge: async () => { await api.acknowledgeLifeEvent(item.id); },
           };
         }),
@@ -140,19 +148,21 @@ export function UnifiedNotices({ api, viewer, active, query, companions, onCommu
     setItems(previous => previous?.map(row => row.id === item.id ? item : row));
   };
 
-  function open(item: Notice) {
-    if (!item.readAt && !marking.current.has(item.id) && !confirmedReads.current.has(item.id)) {
+  function open(group: Notice[]) {
+    for (const item of group) {
+      if (item.readAt || marking.current.has(item.id) || confirmedReads.current.has(item.id)) continue;
       marking.current.add(item.id);
+      const settle = onOptimisticRead(item.source);
       void item.acknowledge().then(() => {
-        if (mounted.current) {
-          applyRead({ ...item, readAt: new Date().toISOString() });
-          callbacks.current.onRead();
-        }
-      }).catch(() => {
-        if (mounted.current) setToast("暂时无法标为已读，请重试。");
-      }).finally(() => marking.current.delete(item.id));
+        if (mounted.current) applyRead({ ...item, readAt: new Date().toISOString() });
+        settle(true);
+      }, () => settle(false)).finally(() => {
+        marking.current.delete(item.id);
+        if (mounted.current) setOptimistic(new Set(marking.current));
+      });
     }
-    item.open();
+    setOptimistic(new Set(marking.current));
+    group[0].open(group.length > 1);
   }
 
   async function markAllRead() {
@@ -191,14 +201,15 @@ export function UnifiedNotices({ api, viewer, active, query, companions, onCommu
   }
 
   const search = query.trim().toLowerCase();
-  const shown = items?.filter(item => `${item.name} ${item.description}`.toLowerCase().includes(search));
+  const shown = items && groupReviewNotices(items).filter(group => group.some(item =>
+    `${item.name} ${item.description} ${item.summary ?? ""}`.toLowerCase().includes(search)));
   return (
     <View style={styles.viewport}>
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled"
         refreshControl={<RefreshControl refreshing={refreshing} tintColor={ui.accent} onRefresh={() => void load(firstPages(), true, true)} />}>
         {items && (items.length > 0 || nextPages.length > 0) && (
           <View style={styles.toolbar}>
-            <Pressable accessibilityRole="button" disabled={busy || (!items.some(item => !item.readAt) && nextPages.length === 0)}
+            <Pressable accessibilityRole="button" disabled={busy || (!items.some(item => !item.readAt && !optimistic.has(item.id)) && nextPages.length === 0)}
               onPress={() => void markAllRead()} hitSlop={6}
               style={({ pressed }) => pressed && styles.pressed}>
               <Text style={[styles.action, busy && styles.secondary]}>全部已读</Text>
@@ -210,18 +221,32 @@ export function UnifiedNotices({ api, viewer, active, query, companions, onCommu
           actionLabel="重试" onAction={() => void load(firstPages(), true)} compact />}
         {!failure && shown?.length === 0 && <GlassEmptyState icon={search ? "search-outline" : "notifications-outline"}
           title={search ? "未找到匹配的通知" : "暂时没有通知"} compact />}
-        {shown?.map(item => (
-          <Pressable key={item.id} accessibilityRole="button" disabled={busy} onPress={() => open(item)}
-            accessibilityLabel={`${item.name}，${item.description}${item.readAt ? "" : "，未读"}`}
-            style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
-            <StableAvatar entityId={item.avatarId} name={item.name} role={item.role} uri={item.avatar} size={42} />
-            <View style={styles.copy}>
-              <Text numberOfLines={1} style={styles.name}>{item.name}</Text>
-              <Text numberOfLines={2} style={styles.secondary}>{item.description}</Text>
-            </View>
-            {!item.readAt && <View style={styles.dot} />}
-          </Pressable>
-        ))}
+        {shown?.map(group => {
+          const item = group[0];
+          const grouped = group.length > 1;
+          const unread = group.some(note => !note.readAt && !optimistic.has(note.id));
+          const description = grouped ? `有 ${group.length} 条动态等你审核` : item.description;
+          const time = relativeMessageTime(item.createdAt);
+          return (
+            <Pressable key={item.id} accessibilityRole="button" disabled={busy} onPress={() => open(group)}
+              accessibilityLabel={`${item.name}，${description}${unread ? "，未读" : ""}`}
+              style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
+              <StableAvatar entityId={item.avatarId} name={item.name} role={item.role} uri={item.avatar} size={42} />
+              <View style={styles.copy}>
+                <View style={styles.rowHeading}>
+                  <Text numberOfLines={1} style={styles.name}>{item.name}</Text>
+                  {!!time && <Text style={styles.time}>{time}</Text>}
+                </View>
+                <Text numberOfLines={1} style={styles.secondary}>{description}</Text>
+                {!grouped && item.summary && item.summary !== description && (
+                  <Text numberOfLines={1} style={styles.secondary}>{item.summary}</Text>
+                )}
+              </View>
+              {unread && <View style={styles.dot} />}
+              {grouped && <Ionicons name="chevron-forward" size={15} color={ui.secondaryIcon} />}
+            </Pressable>
+          );
+        })}
         {nextPages.length > 0 && !failure && (
           busy ? <DewdropLoader size="sm" /> : <Pressable accessibilityRole="button" style={styles.more} onPress={() => void load(nextPages)}>
             <Text style={styles.action}>加载更多</Text>
@@ -242,7 +267,9 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth, borderColor: ui.line, minHeight: 60 },
   pressed: { opacity: 0.65 },
   copy: { flex: 1, gap: 3 },
-  name: { color: ui.ink, fontSize: 15, fontWeight: "700" },
+  rowHeading: { flexDirection: "row", alignItems: "center", gap: 8 },
+  time: { color: ui.muted, fontSize: 12 },
+  name: { flex: 1, color: ui.ink, fontSize: 15, fontWeight: "700" },
   secondary: { color: ui.muted, fontSize: 13 },
   dot: { width: 7, height: 7, borderRadius: RADIUS.pill, backgroundColor: ui.danger },
   more: { padding: 16, alignItems: "center" },

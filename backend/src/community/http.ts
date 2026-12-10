@@ -171,7 +171,7 @@ export async function handleCommunityRequest(
   const route = url.pathname.slice("/v0/community/".length).split("/");
   const method = request.method.toUpperCase();
   // 社区约定 (switch COVENANT_REQUIRED): writing needs the rules in force agreed to; reading, deleting, blocking and reporting do not.
-  const writes = (method === "POST" && route[0] === "posts") || (method === "PUT" && route[0] === "posts" && route[2] === "like")
+  const writes = (method === "POST" && route[0] === "posts") || (method === "PUT" && (route[0] === "posts" || route[0] === "comments") && route[2] === "like")
     || (method === "PUT" && route[0] === "following") || (method === "POST" && route[0] === "agent"
       && ((route[1] === "drafts" && route[3] === "publish") || (WRITE_TOOLS as readonly string[]).includes(route[1] ?? "")));
   // The Owner's own agent (an agent key) only hands in drafts; the Owner's publishing them is what is checked.
@@ -223,6 +223,10 @@ export async function handleCommunityRequest(
     if (request.body !== undefined) invalid();
     const postId = id(route[1]!), on = method === "PUT";
     return response(200, await (route[2] === "like" ? port.like(actor, postId, on) : port.bookmark(actor, postId, on)));
+  }
+  if ((method === "PUT" || method === "DELETE") && route[0] === "comments" && route[2] === "like" && route.length === 3) {
+    if (request.body !== undefined) invalid();
+    return response(200, await port.commentLike(actor, id(route[1]!), method === "PUT"));
   }
 
   let action: CommunityCommand["action"] | undefined;

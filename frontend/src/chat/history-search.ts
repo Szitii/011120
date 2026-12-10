@@ -1,4 +1,5 @@
 import type { ChatMessage } from "../../../contracts/chat.ts";
+import { decodeChatContent, isFavoriteSticker } from "./chat-content.ts";
 import { formatCommunityShare, parseCommunityShare } from "../community/share-message.ts";
 
 export type HistoryFilter =
@@ -9,6 +10,7 @@ export type HistoryFilter =
 
 export interface HistorySelection {
   id: string;
+  target?: ChatMessage;
   items: ChatMessage[];
   nextCursor: string | null;
 }
@@ -17,9 +19,11 @@ const normalize = (value: string) => value.normalize("NFKC").toLowerCase();
 export const historyKeyword = (value: string) => normalize(value.trim());
 
 export function historySummary(message: ChatMessage): string {
-  const forwarded = parseCommunityShare(message.body);
+  if (isFavoriteSticker(message)) return "收藏表情";
+  const { text } = decodeChatContent(message.body);
+  const forwarded = parseCommunityShare(text);
   if (forwarded) return formatCommunityShare(forwarded.share, forwarded.note).replace(/\s+/g, " ");
-  if (message.body && !(message.images?.length && message.body === "[图片]")) return message.body.replace(/\s+/g, " ");
+  if (text && !(message.images?.length && text === "[图片]")) return text.replace(/\s+/g, " ");
   if (message.images?.length) return "图片";
   if (message.audio) return "语音消息";
   return "消息";

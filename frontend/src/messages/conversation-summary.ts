@@ -1,4 +1,5 @@
 import type { Chat, ChatMessage } from "../../../contracts/chat.ts";
+import { decodeChatContent, isFavoriteSticker } from "../chat/chat-content.ts";
 import { parseCommunityShare } from "../community/share-message.ts";
 import { formatChatAction } from "../chat/actions.ts";
 import { compareChatMessages } from "../chat/unread.ts";
@@ -7,7 +8,9 @@ export function conversationSummary(message: ChatMessage | null): string {
   if (!message) return "轻点开始聊聊";
   if (message.action) return formatChatAction(message.action, message.companionId);
   if (message.status !== "SENT") return "消息未送达";
-  const shared = parseCommunityShare(message.body);
+  if (isFavoriteSticker(message)) return "收藏表情";
+  const { text } = decodeChatContent(message.body);
+  const shared = parseCommunityShare(text);
   if (shared) {
     const { share, note } = shared;
     const label = share.kind === "comment" ? "评论" : "动态";
@@ -15,8 +18,8 @@ export function conversationSummary(message: ChatMessage | null): string {
     return `转发了 ${share.author} 的${label}${detail ? ` · ${detail}` : ""}`;
   }
   if (message.audio) return "语音消息";
-  if (message.images?.length && (!message.body || message.body === "[图片]")) return "图片";
-  return message.body?.replace(/\s+/g, " ").trim() || "轻点开始聊聊";
+  if (message.images?.length && (!text || text === "[图片]")) return "图片";
+  return text.replace(/\s+/g, " ").trim() || "轻点开始聊聊";
 }
 
 export function chatUnreadTotal(chats: readonly Chat[]): number | undefined {

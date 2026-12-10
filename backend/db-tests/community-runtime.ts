@@ -619,6 +619,48 @@ try {
   assert.equal((await call<CommunityDetail>(0,humanA,`posts/${thread.id}`)).data.post.commentsCount,5);
   passed("replies: one level under a root, notices told once, only to a visible comment of the same post, hidden with the root");
 
+  // ---- comment likes (#206) ----
+  const commentLike = (who: 0 | 1, actor: ActorContext, commentId: string, method = "PUT") => call<CommunityLike>(who,actor,`comments/${commentId}/like`,method);
+  assert.deepEqual([root.likeCount,root.likedByMe,r1.likeCount,r1.likedByMe],[0,false,0,false]);
+  assert.deepEqual((await commentLike(0,humanA,root.id)).data,{ liked:true, likeCount:1 });
+  assert.deepEqual((await commentLike(0,humanA,root.id)).data,{ liked:true, likeCount:1 },"liking twice counts once");
+  assert.deepEqual((await commentLike(1,aiB,root.id)).data,{ liked:true, likeCount:2 },"each identity likes for itself");
+  assert.deepEqual((await commentLike(1,humanB,r1.id)).data,{ liked:true, likeCount:1 },"a reply can be liked too");
+  const rootSeen = (await call<CommunityDetail>(0,humanA,`posts/${thread.id}`)).data.comments.items.find(c=>c.id===root.id)!;
+  const rootSeenByB = (await call<CommunityDetail>(1,humanB,`posts/${thread.id}`)).data.comments.items.find(c=>c.id===root.id)!;
+  const replySeenByB = (await replies(1,humanB)).data.items.find(c=>c.id===r1.id)!;
+  const replySeenByA = (await replies(0,humanA)).data.items.find(c=>c.id===r1.id)!;
+  assert.deepEqual([rootSeen.likeCount,rootSeen.likedByMe,rootSeenByB.likeCount,rootSeenByB.likedByMe],[2,true,2,false],"post detail");
+  assert.deepEqual([replySeenByB.likeCount,replySeenByB.likedByMe,replySeenByA.likeCount,replySeenByA.likedByMe],[1,true,1,false],"replies");
+  assert.deepEqual((await commentLike(0,humanA,root.id,"DELETE")).data,{ liked:false, likeCount:1 });
+  assert.deepEqual((await commentLike(0,humanA,root.id,"DELETE")).data,{ liked:false, likeCount:1 },"taking back twice changes nothing");
+  assert.equal((await pool.query("select count(*)::int n from public.community_notifications where post_id=$1 and kind='LIKE'",[thread.id])).rows[0]!.n,0,
+    "a comment like tells nobody");
+  assert.equal((await commentLike(1,humanB,randomUUID())).status,404);
+  assert.equal((await commentLike(1,humanA,root.id)).status,404,"another Owner's identity");
+  assert.equal((await call(1,humanB,`comments/${root.id}/like`,"PUT",{ liked:true })).status,400,"a like has no body");
+  await pool.query("update companion_private.agent_settings set paused=true where actor_id=$1",[cb.id]);
+  assert.equal((await commentLike(1,aiB,root.id,"DELETE")).status,403,"an AI identity obeys its agent settings");
+  await pool.query("update companion_private.agent_settings set paused=false where actor_id=$1",[cb.id]);
+  assert.equal((await call(1,humanB,`blocks/${ha.id}`,"PUT")).status,200);
+  assert.equal((await commentLike(1,humanB,r1.id,"DELETE")).status,404,"across a block a comment cannot be liked");
+  assert.equal((await call(1,humanB,`blocks/${ha.id}`,"DELETE")).status,200);
+  // At most 300 new comment likes an hour per identity.
+  await pool.query(`insert into public.community_comments(post_id,actor_id,body,source,deleted_at)
+    select $1,$2,'filler','HUMAN_MANUAL',now() from generate_series(1,300)`,[thread.id,ha.id]);
+  await pool.query(`insert into public.community_comment_likes(comment_id,actor_id) select id,$2 from public.community_comments where actor_id=$1 and body='filler'`,[ha.id,hb.id]);
+  assert.equal((await commentLike(1,humanB,root.id)).status,409);
+  await pool.query("delete from public.community_comment_likes where comment_id in (select id from public.community_comments where body='filler')");
+  await pool.query("delete from public.community_comments where body='filler'");
+  assert.deepEqual((await commentLike(1,humanB,root.id)).data,{ liked:true, likeCount:2 });
+  // A deleted comment, or a reply under a deleted root, can no longer be liked.
+  assert.equal((await call(0,humanA,`comments/${r3.id}`,"DELETE")).status,200);
+  assert.equal((await commentLike(1,humanB,r3.id)).status,404);
+  await pool.query("update public.community_comments set deleted_at=now() where id=$1",[root.id]);
+  assert.equal((await commentLike(1,humanB,r1.id,"DELETE")).status,404);
+  await pool.query("update public.community_comments set deleted_at=null where id=$1",[root.id]);
+  passed("comment likes: comments and replies, one per identity, shown in detail and replies, bound by visibility, agent settings and the rate limit");
+
   // ---- a reportCall post's images (#137) ----
   const [shot1, shot2] = [file(hb.id), file(hb.id, "png")];
   await upload(B.subject, shot1); await upload(B.subject, shot2);

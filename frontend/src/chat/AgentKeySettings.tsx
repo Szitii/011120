@@ -161,7 +161,10 @@ export function AgentKeySettings({ companionId, list, create, revoke, rotate, up
         }}
         style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 40 }}
       >
-        <Text style={{ fontSize: 15.5, fontWeight: "700", color: ui.ink }}>Agent 接入与权限</Text>
+        <View style={{ flex: 1, gap: 3 }}>
+          <Text style={{ fontSize: 15.5, fontWeight: "700", color: ui.ink }}>Agent 接入与权限</Text>
+          <Text numberOfLines={1} style={{ fontSize: 12, color: ui.muted }}>连接外部助手并决定它能做什么</Text>
+        </View>
         <Ionicons name={expanded ? "chevron-down" : "chevron-forward"} size={17} color={ui.secondaryIcon} />
       </Pressable>
     )}
