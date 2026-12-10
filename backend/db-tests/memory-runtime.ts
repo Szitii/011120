@@ -117,6 +117,50 @@ try {
   }
   passed("the Owner reads and rewrites a persona: a new version each time, scanned first, the name and other Owners' Companions untouched");
 
+  // ---- 人设正文 (0119): one text instead of six fields; a persona saved before it is read joined ----
+  // A Companion whose persona was saved in six fields, the way persona_save kept them before 0119.
+  const [oldOne, oldIdentity] = [randomUUID(), randomUUID()];
+  const sixFields = { displayName: "Old", identitySummary: "简".repeat(600), personaTraits: ["性".repeat(600)], speakingStyle: "说".repeat(600),
+    values: ["在".repeat(600)], boundaries: ["边".repeat(600)], aspirations: ["向".repeat(600)], dialogueExamples: "主人：嗨\nOld：嗨", pronouns: "她" };
+  await pool.query("insert into public.companions (id, owner_id, status, origin_type) values ($1, $2, 'ACTIVE', 'IMPORTED_CARD')", [oldOne, A.owner]);
+  await pool.query(`insert into public.companion_identities (id, owner_id, companion_id, version, display_name, identity_document,
+      source_manifest, content_hash, created_by, approved_by_owner_at) values ($1, $2, $3, 1, 'Old', $4, '{"fixture":"persona"}', repeat('e', 64), 'OWNER', now())`,
+    [oldIdentity, A.owner, oldOne, JSON.stringify(sixFields)]);
+  await pool.query("update public.companions set current_identity_version_id = $1 where id = $2", [oldIdentity, oldOne]);
+  const oldPath = `companions/${oldOne}/persona`;
+  const joined = (await call<CompanionPersona>(0, oldPath)).data;
+  const paragraphs = joined.body.split("\n\n");
+  assert.deepEqual(paragraphs.map(p => p.split("\n")[0]), ["【简介】", "【性格】", "【说话风格】", "【在意的事】", "【边界】", "【向往】", "【称呼】"],
+    "each field a paragraph under its name, in the order the models are told them");
+  assert.deepEqual(paragraphs.map(p => Array.from(p.split("\n")[1]!).length), [600, 600, 600, 600, 600, 600, 1], "nothing cut");
+  assert.ok(Array.from(joined.body).length > 3000, "six full fields are longer than a body may be, and are shown whole");
+  assert.deepEqual([joined.version, joined.identitySummary, joined.personaTraits, joined.dialogueExamples], [1, "简".repeat(600), "性".repeat(600), "主人：嗨\nOld：嗨"],
+    "an app from before body reads the six fields as before");
+  // That app still saves them one at a time, and body follows.
+  const oldShape = (await call<CompanionPersona>(0, oldPath, "PUT", { version: 1, values: "猫" })).data;
+  assert.deepEqual([oldShape.version, oldShape.values], [2, "猫"]);
+  assert.match(oldShape.body, /\n\n【在意的事】\n猫\n\n【边界】/);
+  // A body longer than 3000 is refused, not cut: the Owner shortens it.
+  assert.equal((await call(0, oldPath, "PUT", { version: 2, body: joined.body })).status, 400);
+  assert.equal((await call(0, oldPath, "PUT", { version: 2, body: "x", values: "y" })).status, 400, "body and the older fields are not sent together");
+  const one = `我是 Old。\n\n${"写".repeat(2990)}`;
+  const saved = await call<CompanionPersona>(0, oldPath, "PUT", { version: 2, body: ` ${one}\n` });
+  assert.deepEqual([saved.status, saved.data.version, saved.data.body, saved.data.identitySummary, saved.data.values, saved.data.dialogueExamples],
+    [200, 3, one, "", "", "主人：嗨\nOld：嗨"]);
+  const docs = await pool.query(`select i.version, i.identity_document d, i.source_manifest m from public.companion_identities i
+    where i.companion_id = $1 order by i.version`, [oldOne]);
+  assert.deepEqual(docs.rows.at(-1)!.d, { displayName: "Old", body: one, dialogueExamples: "主人：嗨\nOld：嗨" }, "the body replaces the six fields");
+  assert.deepEqual(docs.rows.at(-1)!.m.fields, ["body"]);
+  assert.deepEqual(docs.rows[0]!.d, sixFields, "earlier versions keep the six fields");
+  // From now on the older fields are a conflict: saving one would throw the body away.
+  assert.equal((await call(0, oldPath, "PUT", { version: 3, values: "猫" })).status, 409);
+  const examples = (await call<CompanionPersona>(0, oldPath, "PUT", { version: 3, dialogueExamples: "主人：早" })).data;
+  assert.deepEqual([examples.version, examples.body, examples.dialogueExamples], [4, one, "主人：早"], "the example dialogue is saved on its own as before");
+  const emptied = (await call<CompanionPersona>(0, oldPath, "PUT", { version: 4, body: "" })).data;
+  assert.deepEqual([emptied.version, emptied.body], [5, ""]);
+  assert.equal((await call(0, oldPath, "PUT", { version: 5, values: "猫" })).status, 200, "an emptied body is no body: the older fields work again");
+  passed("人设正文: a persona in six fields is read as one text, never cut; saving body replaces them, and the older app keeps working until then");
+
   // ---- 示例对话 and 世界书: from a card, and by hand ----
   const rich = { spec: "chara_card_v2", data: { name: "Lore", description: "Knows the town.",
     mes_example: "<START>\n{{user}}: 回来了\n{{char}}: 你可算回来了",

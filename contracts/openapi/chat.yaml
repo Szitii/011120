@@ -1572,8 +1572,10 @@ paths:
       summary: Who the Companion is and how it talks, as its Owner wrote it
       description: |
         The persona is sent to the model with every reply, diary entry and post, above the
-        platform's own rules. Each field is one text ("" when the Companion has none), no longer
-        than the 600 characters the models are told.
+        platform's own rules. Two texts: body (人设正文) and dialogueExamples (示例对话). A persona
+        still kept in the six older fields is shown in body joined, each field a paragraph under
+        its name; that text can be longer than 3000 characters and is never cut. The six older
+        fields are deprecated: still sent for an app made before body, "" once a body was saved.
       x-capability-status: implemented
       responses:
         '200':
@@ -1592,6 +1594,11 @@ paths:
         Every change is a new version; `version` must be the current one (409 otherwise: read
         again). 409 too after 30 changes in an hour. The texts are scanned like an imported card:
         422 names the field and why, and nothing is saved.
+
+        Send body (up to 3000 characters) and/or dialogueExamples. Saving body replaces the six
+        older fields. The six older fields (deprecated, for an app made before body) are taken
+        only while the persona is still in separate fields: once a body was saved they are a 409.
+        body sent with any of them is a 400.
       x-capability-status: implemented
       requestBody:
         required: true
@@ -1604,12 +1611,13 @@ paths:
               minProperties: 2
               properties:
                 version: {type: integer, minimum: 1}
-                identitySummary: {type: string, maxLength: 600}
-                personaTraits: {type: string, maxLength: 600}
-                speakingStyle: {type: string, maxLength: 600}
-                values: {type: string, maxLength: 600}
-                boundaries: {type: string, maxLength: 600}
-                aspirations: {type: string, maxLength: 600}
+                body: {type: string, maxLength: 3000, description: 人设正文}
+                identitySummary: {type: string, maxLength: 600, deprecated: true}
+                personaTraits: {type: string, maxLength: 600, deprecated: true}
+                speakingStyle: {type: string, maxLength: 600, deprecated: true}
+                values: {type: string, maxLength: 600, deprecated: true}
+                boundaries: {type: string, maxLength: 600, deprecated: true}
+                aspirations: {type: string, maxLength: 600, deprecated: true}
                 dialogueExamples: {type: string, maxLength: 1500}
       responses:
         '200':
@@ -3123,18 +3131,25 @@ components:
         createdAt: {type: string, format: date-time}
     CompanionPersona:
       type: object
-      required: [companionId, displayName, version, updatedAt, identitySummary, personaTraits, speakingStyle, values, boundaries, aspirations, dialogueExamples]
+      required: [companionId, displayName, version, updatedAt, body, identitySummary, personaTraits, speakingStyle, values, boundaries, aspirations, dialogueExamples]
       properties:
         companionId: {type: string, format: uuid}
         displayName: {type: string}
         version: {type: integer, description: Goes up by one with every change; send it back on PUT}
         updatedAt: {type: string, format: date-time}
-        identitySummary: {type: string, description: 简介}
-        personaTraits: {type: string, description: 性格}
-        speakingStyle: {type: string, description: 说话风格}
-        values: {type: string, description: 在意的事}
-        boundaries: {type: string, description: 边界}
-        aspirations: {type: string, description: 向往}
+        body:
+          type: string
+          description: |
+            人设正文 - the persona as one text (line breaks kept), up to 3000 characters when saved; ""
+            when there is none. A persona still in the six older fields is shown joined: each field
+            with text as a paragraph under its name (【简介】...), each at most 600 characters. That
+            can be longer than 3000; it is shown whole and has to fit only when saved as body.
+        identitySummary: {type: string, deprecated: true, description: '简介 - use body; "" once body was saved'}
+        personaTraits: {type: string, deprecated: true, description: '性格 - use body'}
+        speakingStyle: {type: string, deprecated: true, description: '说话风格 - use body'}
+        values: {type: string, deprecated: true, description: '在意的事 - use body'}
+        boundaries: {type: string, deprecated: true, description: '边界 - use body'}
+        aspirations: {type: string, deprecated: true, description: '向往 - use body'}
         dialogueExamples:
           type: string
           description: |
@@ -3145,7 +3160,7 @@ components:
       required: [code, field, reason]
       properties:
         code: {type: string, enum: [PERSONA_REFUSED]}
-        field: {type: string, enum: [identitySummary, personaTraits, speakingStyle, values, boundaries, aspirations, dialogueExamples]}
+        field: {type: string, enum: [body, identitySummary, personaTraits, speakingStyle, values, boundaries, aspirations, dialogueExamples]}
         reason:
           type: string
           enum: [CREDENTIAL, PRIVATE_DATA, INSTRUCTION, LINK]

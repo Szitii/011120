@@ -92,7 +92,7 @@ import type {
 } from "../../../contracts/chat.ts";
 import type { Tools } from "../tools/box.ts";
 import { McpError } from "../tools/mcp.ts";
-import { PERSONA_KEYS, SKILL_CHARS, personaLimit, personaTexts, skillLine, type PersonaKey } from "./prompt.ts";
+import { OLD_PERSONA_KEYS, PERSONA_KEYS, SKILL_CHARS, personaLimit, personaTexts, skillLine, type PersonaKey } from "./prompt.ts";
 import { checkRules } from "./reply-rules.ts";
 import { AGENT_SCOPES, type AgentScope, type ChatPort } from "./port.ts";
 import type { ChatReplies } from "./replies.ts";
@@ -146,7 +146,11 @@ function personaRefusal(text: string): PersonaRefusal["reason"] | null {
     : hasPii(text) ? "PRIVATE_DATA" : null;
 }
 
-/** PUT persona: the version the Owner was looking at, and at least one field (a text of up to 600 characters, 1500 for the example dialogue; "" takes it out). */
+/**
+ * PUT persona: the version the Owner was looking at, and at least one field ("" takes it out): body
+ * (up to 3000 characters), the example dialogue (1500), or, from an app made before body, any of the
+ * six older fields (600 each). body and the older fields are not sent together.
+ */
 function personaInput(request: MvpHttpRequest): { version: number; fields: Partial<Record<PersonaKey, string>> } {
   const input = body(request, ["version", ...PERSONA_KEYS]);
   const fields: Partial<Record<PersonaKey, string>> = {};
@@ -156,7 +160,8 @@ function personaInput(request: MvpHttpRequest): { version: number; fields: Parti
     if (typeof value !== "string" || Array.from(value.trim()).length > personaLimit(key)) return invalid();
     fields[key] = value.trim();
   }
-  if (!Number.isSafeInteger(input.version) || (input.version as number) < 1 || Object.keys(fields).length === 0) return invalid();
+  if (!Number.isSafeInteger(input.version) || (input.version as number) < 1 || Object.keys(fields).length === 0
+    || (fields.body !== undefined && OLD_PERSONA_KEYS.some(key => fields[key] !== undefined))) return invalid();
   return { version: input.version as number, fields };
 }
 

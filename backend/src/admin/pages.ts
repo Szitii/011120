@@ -1281,7 +1281,7 @@ function promptViews(zone: string, now: Date, texts: PromptTexts): PromptView[] 
   const at = (minutesAgo: number) => new Date(now.getTime() - minutesAgo * 60_000).toISOString();
   const companion: ChatClaim["companion"] = {
     companionId: "sample", displayName: "小满",
-    identity: { identitySummary: "(示例)主人写的简介", personaTraits: "(示例)主人写的性格", speakingStyle: "(示例)主人写的说话风格" },
+    identity: { body: "(示例)主人写的人设：TA 是谁、性格、说话风格、在意的事……" },
     settings: { groupActivity: "NORMAL", companionInteraction: "NORMAL", model: null, voice: "sample", revision: 1 },
   };
   const said = (companionId: string | null, body: string, minutesAgo: number) =>

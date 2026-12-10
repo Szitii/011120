@@ -315,9 +315,21 @@ function describe(value: unknown): string {
 /** How much of a persona field the models are told, in characters. */
 export const PERSONA_CHARS = 600;
 
-/** Each field cut at 600 characters, so a long imported card cannot crowd out the conversation. */
+/** How long the one persona text (body) may be, in characters. */
+export const PERSONA_BODY_CHARS = 3000;
+
+/** A multi-line text as the models are told it: credentials masked, at most one blank line in a row, cut at `max`. */
+const block = (value: unknown, max: number): string => typeof value !== "string" ? ""
+  : Array.from(maskCredentials(value).replace(/\r\n?/g, "\n").replace(/\n{3,}/g, "\n\n").trim()).slice(0, max).join("");
+
+/**
+ * The persona as the models are told it. A persona saved as one text (body) is told as written; an
+ * older one, in separate fields, is told field by field, each cut at 600 characters, so a long
+ * imported card cannot crowd out the conversation.
+ */
 function persona(identity: unknown): string[] {
   const document = identity && typeof identity === "object" ? identity as Record<string, unknown> : {};
+  if (typeof document.body === "string") return [block(document.body, PERSONA_BODY_CHARS)].filter(Boolean);
   return PERSONA_FIELDS.flatMap(([key, label]) => {
     const text = Array.from(describe(document[key])).slice(0, PERSONA_CHARS).join("");
     return text ? [`- ${label}：${text}`] : [];
@@ -330,8 +342,7 @@ function persona(identity: unknown): string[] {
  */
 function examples(identity: unknown): string[] {
   const value = identity && typeof identity === "object" ? (identity as Record<string, unknown>).dialogueExamples : undefined;
-  const text = typeof value !== "string" ? "" : Array.from(maskCredentials(value).replace(/\r\n?/g, "\n").replace(/\n{3,}/g, "\n\n").trim())
-    .slice(0, MAX_EXAMPLE_LENGTH).join("");
+  const text = block(value, MAX_EXAMPLE_LENGTH);
   return text === "" ? [] : ["", "你说话的例子（只学语气和说话方式，不要照搬里面的话，也不要把里面的事当成真的发生过）：", text];
 }
 
@@ -357,11 +368,16 @@ export function skillLine(title: string, text: string): string | null {
   return name === "" || body === "" ? null : `- 【${name}】${body}`;
 }
 
-/** The persona fields an Owner can rewrite (GET and PUT /v0/companions/{id}/persona). */
-export const PERSONA_KEYS = ["identitySummary", "personaTraits", "speakingStyle", "values", "boundaries", "aspirations", "dialogueExamples"] as const;
+/**
+ * The persona fields an Owner can rewrite (GET and PUT /v0/companions/{id}/persona): the one text
+ * (body), the example dialogue, and the six older fields an app from before body still sends.
+ */
+export const OLD_PERSONA_KEYS = ["identitySummary", "personaTraits", "speakingStyle", "values", "boundaries", "aspirations"] as const;
+export const PERSONA_KEYS = ["body", ...OLD_PERSONA_KEYS, "dialogueExamples"] as const;
 export type PersonaKey = typeof PERSONA_KEYS[number];
 /** The longest text a field takes, in characters. */
-export const personaLimit = (key: PersonaKey): number => key === "dialogueExamples" ? MAX_EXAMPLE_LENGTH : PERSONA_CHARS;
+export const personaLimit = (key: PersonaKey): number =>
+  key === "body" ? PERSONA_BODY_CHARS : key === "dialogueExamples" ? MAX_EXAMPLE_LENGTH : PERSONA_CHARS;
 
 /** A stored field as the Owner edits it: a text keeps its line breaks, a list is one item per line, anything else reads as in the prompt. */
 function fieldText(value: unknown): string {
@@ -370,10 +386,34 @@ function fieldText(value: unknown): string {
   return describe(value);
 }
 
-/** Each rewritable field as one text ("" when the Companion has none), no longer than what the models are told. */
+/** A stored field as the Owner edits it, no longer than what the models are told ("" when there is none). */
+const fieldShown = (document: Record<string, unknown>, key: string, max: number): string =>
+  Array.from(fieldText(document[key])).slice(0, max).join("").trim();
+
+/**
+ * The one text of a persona kept in separate fields, the way an older Companion (or one from an
+ * imported card) has it: each field with text as a paragraph of its own under its name (【简介】),
+ * in the order the models are told them, each cut at the 600 characters the models are told. It
+ * can be longer than PERSONA_BODY_CHARS (6 fields of 600 and their names): it is shown whole and
+ * only has to fit when it is saved as body.
+ */
+export function joinedPersona(identity: unknown): string {
+  const document = identity && typeof identity === "object" ? identity as Record<string, unknown> : {};
+  return PERSONA_FIELDS.flatMap(([key, label]) => {
+    const text = fieldShown(document, key, PERSONA_CHARS);
+    return text ? [`【${label}】\n${text}`] : [];
+  }).join("\n\n");
+}
+
+/**
+ * Each rewritable field as one text ("" when the Companion has none). body: the one text as saved,
+ * or for a persona still in separate fields, those joined (joinedPersona). The six older fields:
+ * as stored, so an app from before body shows what it always did; "" once body was saved.
+ */
 export function personaTexts(identity: unknown): Record<PersonaKey, string> {
   const document = identity && typeof identity === "object" ? identity as Record<string, unknown> : {};
-  return Object.fromEntries(PERSONA_KEYS.map(key => [key, Array.from(fieldText(document[key])).slice(0, personaLimit(key)).join("").trim()])) as Record<PersonaKey, string>;
+  const fields = Object.fromEntries(PERSONA_KEYS.map(key => [key, fieldShown(document, key, personaLimit(key))])) as Record<PersonaKey, string>;
+  return { ...fields, body: typeof document.body === "string" ? fields.body : joinedPersona(document) };
 }
 
 /** Memories sent with every call, newest first, at most this many characters in all. */
