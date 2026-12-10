@@ -55,7 +55,7 @@ it("lists the boxes, writes to a person and in a conversation, reads, answers an
   assert.deepEqual([started.status, started.body], [201, { ok: "dmStart" }]);
   await call("POST", "dms", { recipientId: person, share: { kind: "POST", postId: post } });
   await call("POST", "dms", { recipientId: person, body: " ", share: { kind: "POST", postId: post } });
-  await call("POST", "dms", { recipientId: person, body: "我的电话 13800138000", share: null });
+  await call("POST", "dms", { recipientId: person, body: "我的电话 13800138000，邮箱 me@example.com", share: null });
   assert.equal((await call("POST", `dms/${conversation}/messages`, { body: "在吗" })).status, 201);
   assert.equal((await call("GET", `dms/${conversation}/messages`)).status, 200);
   await call("PUT", `dms/${conversation}/read`);
@@ -68,12 +68,12 @@ it("lists the boxes, writes to a person and in a conversation, reads, answers an
   assert.deepEqual(calls, [
     ["dmList", "INBOX", null, null], ["dmList", "REQUESTS", "2026-12-10T10:00:00.123456Z", conversation],
     ["dmStart", person, "你好呀", null], ["dmStart", person, null, { kind: "POST", postId: post }],
-    ["dmStart", person, null, { kind: "POST", postId: post }], ["dmStart", person, "我的电话 [REDACTED_PII]", null],
+    ["dmStart", person, null, { kind: "POST", postId: post }], ["dmStart", person, "我的电话 13800138000，邮箱 me@example.com", null],
     ["dmSend", conversation, "在吗", null], ["dmMessages", conversation, null, null],
     ["dmRead", conversation, null], ["dmRead", conversation, message], ["dmRead", conversation, null],
     ["dmAnswer", conversation, true], ["dmAnswer", conversation, false],
     ["dmReport", message, "HARASSMENT", "一直骚扰"], ["dmReport", message, "SPAM", ""],
-  ], "words are trimmed and scanned (a telephone number is masked); a share may go alone");
+  ], "words are trimmed and scanned (telephone numbers and e-mail addresses go as written); a share may go alone");
 });
 
 it("refuses what is malformed or unsafe before the database, and names the database's refusals", async () => {
@@ -102,7 +102,7 @@ it("refuses what is malformed or unsafe before the database, and names the datab
   for (const [words, answer] of [["user dms off", "403 DMS_OFF"], ["dm unavailable", "403 DM_UNAVAILABLE"],
     ["dm request pending", "409 DM_REQUEST_PENDING"], ["dm message limit reached", "429 DM_LIMIT"],
     ["dm new conversation limit reached", "429 DM_LIMIT"], ["too many dm reports today", "429 REPORT_LIMIT"],
-    ["shared item not found", "404 SHARE_UNAVAILABLE"]] as const) {
+    ["shared item not found", "404 SHARE_UNAVAILABLE"], ["dm minor protected", "403 DM_MINOR_PROTECTED"]] as const) {
     state.refuse = new PostgresPersistenceError("INVALID_STATE", words);
     assert.equal(await refused("POST", "dms", { recipientId: person, body: "hi" }), answer, words);
   }
@@ -111,6 +111,42 @@ it("refuses what is malformed or unsafe before the database, and names the datab
   state.refuse = new Error("down");
   await assert.rejects(handleChatRequest({ method: "GET", url: "/v0/dms", headers: {} }, { ownerId: owner, owner: {} as OwnerApiPort,
     chat: { features: async () => ({ userDms: true }), dmList: async () => { throw new Error("down"); } } as unknown as ChatPort }, "t", replies), /down/);
+});
+
+it("routes the Owner's birth date: a real day, set once (409 BIRTH_DATE_SET), whatever the 私信 switch says", async () => {
+  const calls: unknown[][] = [];
+  const state: { refuse?: Error } = {};
+  const port = {
+    features: async () => ({ userDms: false }),
+    ownerBirthDate: async () => { calls.push(["ownerBirthDate"]); return { birthDate: null, minor: false }; },
+    saveOwnerBirthDate: async (date: string) => {
+      if (state.refuse) throw state.refuse;
+      calls.push(["saveOwnerBirthDate", date]);
+      return { birthDate: date, minor: false };
+    },
+  } as unknown as ChatPort;
+  const session: AuthenticatedOwnerSession = { ownerId: owner, owner: {} as OwnerApiPort, chat: port };
+  const call = (method: string, body?: unknown) => handleChatRequest({ method, url: "/v0/owner/birth-date", headers: { "Content-Type": "application/json" },
+    ...(body === undefined ? {} : { body }) } as MvpHttpRequest, session, "trace", replies) as Promise<MvpHttpResponse>;
+  const refused = (method: string, body?: unknown) => call(method, body).then(r => `${r.status} ${(r.body as { code?: string }).code}`, (e: PostgresPersistenceError) => e.code);
+  assert.deepEqual((await call("GET")).body, { birthDate: null, minor: false });
+  assert.deepEqual([(await call("PUT", { birthDate: "2010-02-28" })).status], [200]);
+  assert.deepEqual([(await call("PUT", { birthDate: "2008-02-29" })).status], [200], "a leap day");
+  for (const bad of [{}, { birthDate: null }, { birthDate: 20100228 }, { birthDate: "2010-2-28" }, { birthDate: "2010-02-30" }, { birthDate: "2009-02-29" },
+    { birthDate: "2010-13-01" }, { birthDate: "2010-02-28T00:00:00Z" }, { birthDate: "2010-02-28", extra: 1 }]) {
+    assert.equal(await refused("PUT", bad), "INVALID_INPUT", JSON.stringify(bad));
+  }
+  assert.equal(await refused("DELETE"), "NOT_FOUND");
+  state.refuse = new PostgresPersistenceError("INVALID_STATE", "birth date set");
+  assert.equal(await refused("PUT", { birthDate: "2000-01-01" }), "409 BIRTH_DATE_SET");
+  state.refuse = new PostgresPersistenceError("INVALID_INPUT", "invalid birth date");
+  assert.equal(await refused("PUT", { birthDate: "1899-12-31" }), "INVALID_INPUT", "the range is the database's");
+  assert.deepEqual(calls, [["ownerBirthDate"], ["saveOwnerBirthDate", "2010-02-28"], ["saveOwnerBirthDate", "2008-02-29"]]);
+  const seen: [string, unknown[]][] = [];
+  const adapter = new PostgresChatAdapter({ query: (async (text: string, values: unknown[]) => { seen.push([text, values]); return { rows: [{ payload: {} }] }; }) as SqlExecutor["query"] });
+  await adapter.ownerBirthDate();
+  await adapter.saveOwnerBirthDate("2010-02-28");
+  assert.deepEqual(seen, [["select public.owner_birth_date_get() as payload", []], ["select public.owner_birth_date_set($1::date) as payload", ["2010-02-28"]]]);
 });
 
 it("calls the database functions of migration 0120", async () => {

@@ -414,7 +414,7 @@ it("lists and searches Owners, and opens one with what can be done about them", 
   assert.deepEqual(calls, [["owner_detail", OWNER], ["chats", OWNER], ["log", null, OWNER]]);
   assert.ok(!detail.body.includes("<script>alert"));
   const actions = [...detail.body.matchAll(/<form class="act" method="post" action="([^"]+)">/g)].map(m => m[1]);
-  assert.deepEqual(actions, ["/models/credit", `/owners/${OWNER}/suspend`, `/twins/${TWIN}/suspend`, `/twins/${id(21)}/restore`,
+  assert.deepEqual(actions, ["/models/credit", `/owners/${OWNER}/birth-date`, `/owners/${OWNER}/suspend`, `/twins/${TWIN}/suspend`, `/twins/${id(21)}/restore`,
     `/content/post/${POST}/remove`, `/content/post/${id(41)}/restore`, `/content/comment/${COMMENT}/remove`]);
   assert.match(detail.body, /<input type="hidden" name="owner" value="00000000-0000-0000-0000-000000000001">/, "credits for this Owner, no id to type");
   assert.match(detail.body, /<form class="act read" method="post" action="\/chats\/[0-9a-f-]+">[\s\S]*?name="reason" required[\s\S]*?<button>查看<\/button>/, "a chat is read from its row");
@@ -428,7 +428,18 @@ it("lists and searches Owners, and opens one with what can be done about them", 
   assert.match(detail.body, /<tr><td>群聊 <span class="muted">/);
   assert.match(detail.body, new RegExp(`<a href="/log\\?owner=${OWNER}&before=8">更早的记录</a>`));
   assert.match(detail.body, /操作已完成/);
-  assert.ok((detail.body.match(new RegExp(`name="back" value="/owners/${OWNER}"`, "g")) ?? []).length === 8, "six changes, the credits and a message");
+  assert.ok((detail.body.match(new RegExp(`name="back" value="/owners/${OWNER}"`, "g")) ?? []).length === 9, "six changes, the credits, the birth date and a message");
+  assert.match(detail.body, /生日<b>没填<\/b>/);
+  const minor = await start({ owner_detail: { ...fixtures.owner_detail!, owner: { ...fixtures.owner_detail!.owner, birthDate: "2012-05-01", minor: true } } });
+  const minorPage = (await minor.send(`/owners/${OWNER}`)).body;
+  assert.match(minorPage, /生日<b>2012-05-01 <span class="tag bad">未成年<\/span><\/b>/);
+  assert.match(minorPage, /name="birthDate" type="date" min="1900-01-01" value="2012-05-01"/);
+  calls.length = 0;
+  for (const [birthDate, expected] of [["2012-05-02", "2012-05-02"], [" ", null]] as const) {
+    const saved = await send(`/owners/${OWNER}/birth-date`, { form: change({ back: `/owners/${OWNER}`, birthDate }) });
+    assert.deepEqual([saved.status, calls.at(-1)], [303, ["owner_birth_date_set", OWNER, expected, "because"]]);
+  }
+  assert.equal((await send(`/owners/${OWNER}/birth-date`, { form: change({ birthDate: "2012/05/02" }) })).status, 409);
 
   const gone = await start({ owner_detail: null });
   assert.equal((await gone.send(`/owners/${OWNER}`)).status, 404);
@@ -1182,8 +1193,10 @@ it("keeps a 客服 to their pages, lets them ask to read a chat, and lets a 主�
   amy.calls.length = 0;
   assert.equal((await amy.send("/models/switch", { form: change({ target: "ALL:*", enabled: "off" }) })).status, 403);
   assert.equal((await amy.send(`/access/${id(201)}/approve`, { form: change() })).status, 403);
+  assert.equal((await amy.send(`/owners/${OWNER}/birth-date`, { form: change({ birthDate: "2000-01-01" }) })).status, 403, "only a 主管 corrects a birth date");
   assert.equal((await amy.send("/access/limits", { form: change({ perAction: "1", perDay: "1", hours: "1" }) })).status, 403);
   assert.deepEqual(amy.calls.filter(c => c[0] !== "whoami"), [], "nothing reaches the database");
+  assert.ok(!(await amy.send(`/owners/${OWNER}`)).body.includes("/birth-date"), "nor sees the form");
   assert.equal((await amy.send("/models/credit", { form: change({ owner: OWNER, credits: "50", request: REPORT }) })).status, 303, "credits within limits stay open");
   // A chat: ask first; then wait; then read.
   const ask = await amy.send(`/chats/${CHAT}`);

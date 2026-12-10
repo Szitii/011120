@@ -209,6 +209,14 @@ export class PostgresChatAdapter implements ChatPort {
       city === null ? [null, null, null, null] : [city.name, city.latitude, city.longitude, city.timeZone]);
   }
 
+  ownerBirthDate(): Promise<unknown> {
+    return this.#object("select public.owner_birth_date_get() as payload", []);
+  }
+
+  saveOwnerBirthDate(birthDate: string): Promise<unknown> {
+    return this.#object("select public.owner_birth_date_set($1::date) as payload", [birthDate]);
+  }
+
   secret(companionId: string): Promise<unknown> {
     return this.#object("select public.secret_get($1) as payload", [companionId]);
   }

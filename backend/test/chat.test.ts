@@ -89,6 +89,8 @@ function fakePort(turns: ChatClaim[] = [], replying = false) {
     saveSecret: async (...args) => { calls.push(["saveSecret", ...args]); return { phrase: args[1] }; },
     ownerCity: async () => { calls.push(["ownerCity"]); return { city: null, updatedAt: null }; },
     saveOwnerCity: async (...args) => { calls.push(["saveOwnerCity", ...args]); return { city: args[0], updatedAt: null }; },
+    ownerBirthDate: async () => { calls.push(["ownerBirthDate"]); return { birthDate: null, minor: false }; },
+    saveOwnerBirthDate: async (...args) => { calls.push(["saveOwnerBirthDate", ...args]); return { birthDate: args[0], minor: false }; },
     saveMood: async (...args) => { calls.push(["saveMood", ...args]); return { saved: true }; },
     saveAnniversary: async (...args) => { calls.push(["saveAnniversary", ...args]); return {}; },
     settings: async (...args) => { calls.push(["settings", ...args]); return {}; },

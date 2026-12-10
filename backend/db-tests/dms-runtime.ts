@@ -138,7 +138,7 @@ try {
   // ---- words are scanned, shares are cards as each reader sees them ----
   const blocked = await call(0, `dms/${ab.id}/messages`, "POST", { body: "my password: hunter22" });
   assert.deepEqual([blocked.status, blocked.data.code], [422, "DM_CONTENT_BLOCKED"]);
-  assert.equal((await call<DmSendResult>(0, `dms/${ab.id}/messages`, "POST", { body: "加我 13800138000" })).data.message.body, "加我 [REDACTED_PII]");
+  assert.equal((await call<DmSendResult>(0, `dms/${ab.id}/messages`, "POST", { body: "加我 13800138000" })).data.message.body, "加我 13800138000", "not masked (0122)");
   assert.equal((await call(0, `dms/${ab.id}/messages`, "POST", { body: "长".repeat(1001) })).status, 400);
   const postOf = async (actor: string, body: string, visibility: string) => (await pool.query<{ id: string }>(
     "insert into public.community_posts(actor_id, body, source, visibility) values ($1, $2, 'HUMAN_MANUAL', $3) returning id", [actor, body, visibility])).rows[0]!.id;
@@ -155,7 +155,7 @@ try {
     [["我自己的", false, null], [null, true, "私信测试：公开的帖子"]], "each reads the card as they see it now");
   const unseen = await call(0, `dms/${ab.id}/messages`, "POST", { body: "看", share: { kind: "POST", postId: hidden } });
   assert.deepEqual([unseen.status, unseen.data.code], [404, "SHARE_UNAVAILABLE"]);
-  passed("the safety scan refuses or masks; a share is checked as the sender sees it and read as each reader sees it");
+  passed("the safety scan refuses; a share is checked as the sender sees it and read as each reader sees it");
 
   // ---- blocks stop both ways ----
   await pool.query("insert into public.community_blocks(actor_id, target_id) values ($1, $2)", [b, a]);

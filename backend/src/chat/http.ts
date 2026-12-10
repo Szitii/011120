@@ -72,6 +72,7 @@
  *   DELETE /v0/companions/{id}                         delete the Companion and what was private to it
  *   PUT    /v0/owner/avatar, /v0/companions/{id}/avatar { avatar }  a built-in avatar ("preset:<id>"), an uploaded one ("upload:<file>") or null
  *   GET|PUT /v0/owner/city                            { city }  the Owner's city (所在城市), for the weather; null forgets it
+ *   GET|PUT /v0/owner/birth-date                      { birthDate }  the Owner's birth date, set once (未成年人保护 in 私信)
  *   GET    /v0/cities?q=                              up to 5 places by that name, for picking the city (weather.ts)
  *   DELETE /v0/account                                 close the account (needs a sign-in from the last 10 minutes)
  *   GET|POST /v0/dms, GET|POST /v0/dms/{id}/messages, PUT .../read, POST .../accept|decline, POST /v0/dms/messages/{id}/report
@@ -337,6 +338,14 @@ const FRESH_SIGN_IN_MS = 10 * 60 * 1000;
  * PUT /v0/owner/city: one of the picker's places, or null. The name is told to the Companion, so it
  * gets the same scan as the phrase; the database checks the ranges again.
  */
+/** PUT /v0/owner/birth-date: { birthDate: "YYYY-MM-DD" }, a real day (the database checks the range). */
+function birthDate(request: MvpHttpRequest): string {
+  const { birthDate: value } = body(request, ["birthDate"]);
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return invalid();
+  const day = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(day.getTime()) && day.toISOString().slice(0, 10) === value ? value : invalid();
+}
+
 function ownerCity(request: MvpHttpRequest): OwnerCity | null {
   const { city } = body(request, ["city"]);
   if (city === null) return null;
@@ -381,7 +390,11 @@ function diarySettings(request: MvpHttpRequest): DiarySettings {
  * The models the platform offers: enabled in the catalog with a key configured. One the operators
  * switched off for now stays listed as not available, so a Companion that chose it still shows it.
  */
-/** 私信 words: 1 to 1000 characters, through the same safety scan as the community text Companions write. */
+/**
+ * 私信 words: 1 to 1000 characters, through the same safety scan as the community text Companions
+ * write, except that telephone numbers and e-mail addresses are sent as written (the product
+ * owner's decision: people may swap contacts in private).
+ */
 const DM_CHARS = 1000;
 const dmSafety = new SafetyPipeline();
 /** What the database says no with, and how the app is told (the rest is answered as everywhere). */
@@ -389,6 +402,7 @@ const DM_REFUSALS: readonly (readonly [string, number, string])[] = [
   ["user dms off", 403, "DMS_OFF"], ["dm unavailable", 403, "DM_UNAVAILABLE"], ["dm request pending", 409, "DM_REQUEST_PENDING"],
   ["dm message limit reached", 429, "DM_LIMIT"], ["dm new conversation limit reached", 429, "DM_LIMIT"],
   ["too many dm reports today", 429, "REPORT_LIMIT"], ["shared item not found", 404, "SHARE_UNAVAILABLE"],
+  ["dm minor protected", 403, "DM_MINOR_PROTECTED"],
 ];
 
 /**
@@ -404,8 +418,9 @@ async function dmRoute(request: MvpHttpRequest, session: AuthenticatedOwnerSessi
   const message = (input: Record<string, unknown>): [string | null, ChatShareInput | null] | MvpHttpResponse => {
     const share = sentShare(input.share) ?? null;
     if (share !== null && (input.body === undefined || (typeof input.body === "string" && input.body.trim() === ""))) return [null, share];
-    const scan = dmSafety.scanOutput(text(input.body, DM_CHARS));
-    return scan.decision === "BLOCK" ? response(422, { code: "DM_CONTENT_BLOCKED" }) : [scan.sanitized, share];
+    const words = text(input.body, DM_CHARS);
+    // Only a refusal counts: the masked copy (telephone numbers, e-mail addresses) is not what is sent.
+    return dmSafety.scanOutput(words).decision === "BLOCK" ? response(422, { code: "DM_CONTENT_BLOCKED" }) : [words, share];
   };
   try {
     if (path.length === 2 && method === "GET") {
@@ -519,11 +534,12 @@ export async function handleChatRequest(
   const deleteCompanionRoute = path[1] === "companions" && path.length === 3 && request.method.toUpperCase() === "DELETE";
   const dmsRoute = path[1] === "dms";
   const cityRoute = (path[1] === "owner" && path[2] === "city" && path.length === 3) || (path[1] === "cities" && path.length === 2);
+  const birthDateRoute = path[1] === "owner" && path[2] === "birth-date" && path.length === 3;
   const avatarRoute = (path[1] === "owner" && path[2] === "avatar" && path.length === 3)
     || (path[1] === "companions" && path[3] === "avatar" && path.length === 4);
   const chatRoute = path[1] === "chats" || [deleteCompanionRoute, avatarRoute, settingsRoute, modelsRoute, actionsRoute, diaryRoute, diarySettingsRoute, anniversaryRoute, moodRoute, homeChangesRoute, weekRoute, daysRoute, badgeWallRoute,
     badgesRoute, featuresRoute, walletRoute, feedbackRoute, supportRoute, covenantRoute, memoriesRoute, remindersRoute, worldRoute, templatesRoute, skillsRoute, sharedSkillsRoute, toolsRoute, exportRoute, accountRoute,
-    pushRoute, personaRoute, connectionRoute, voicesRoute, agentKeysRoute, cityRoute, dmsRoute].includes(true);
+    pushRoute, personaRoute, connectionRoute, voicesRoute, agentKeysRoute, cityRoute, birthDateRoute, dmsRoute].includes(true);
   if (path[0] !== "v0" || !chatRoute) return undefined;
   const port = session.chat;
   const response = (status: number, payload: unknown): MvpHttpResponse => ({
@@ -533,6 +549,17 @@ export async function handleChatRequest(
   const method = request.method.toUpperCase();
 
   if (dmsRoute) return dmRoute(request, session, port, url, path, response);
+  if (birthDateRoute) {
+    if (method === "GET") return response(200, await port.ownerBirthDate());
+    if (method !== "PUT") return notFound();
+    const date = birthDate(request);
+    try {
+      return response(200, await port.saveOwnerBirthDate(date));
+    } catch (error) {
+      if (error instanceof PostgresPersistenceError && error.message === "birth date set") return response(409, { code: "BIRTH_DATE_SET" });
+      throw error;
+    }
+  }
   if (deleteCompanionRoute) return response(200, await port.deleteCompanion(id(path[2])));
   if (avatarRoute) {
     if (method !== "PUT") return notFound();
