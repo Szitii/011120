@@ -200,6 +200,10 @@ paths:
     $ref: ./chat.yaml#/paths/~1companions~1{companionId}~1avatar
   /owner/avatar:
     $ref: ./chat.yaml#/paths/~1owner~1avatar
+  /owner/city:
+    $ref: ./chat.yaml#/paths/~1owner~1city
+  /cities:
+    $ref: ./chat.yaml#/paths/~1cities
   /companion-imports:
     post:
       x-capability-status: implemented

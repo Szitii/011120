@@ -1,5 +1,5 @@
 import { PostgresPersistenceError, persistenceError, type SqlExecutor } from "../persistence/postgres/types.ts";
-import type { ChatActivity, ChatImageInput, ChatSettings, ConnectionFailure, DiaryEntry, DiarySettings } from "../../../contracts/chat.ts";
+import type { ChatActivity, ChatImageInput, ChatSettings, ConnectionFailure, DiaryEntry, DiarySettings, OwnerCity } from "../../../contracts/chat.ts";
 import type { CompanionAction } from "../../../contracts/companion-actions.ts";
 import type { Connection } from "../connections/model.ts";
 import type {
@@ -163,6 +163,15 @@ export class PostgresChatAdapter implements ChatPort {
 
   showBadgeWall(companionId: string, shown: boolean): Promise<unknown> {
     return this.#object("select public.badges_show($1,$2) as payload", [companionId, shown]);
+  }
+
+  ownerCity(): Promise<unknown> {
+    return this.#object("select public.owner_city_get() as payload", []);
+  }
+
+  saveOwnerCity(city: OwnerCity | null): Promise<unknown> {
+    return this.#object("select public.owner_city_set($1,$2,$3,$4) as payload",
+      city === null ? [null, null, null, null] : [city.name, city.latitude, city.longitude, city.timeZone]);
   }
 
   secret(companionId: string): Promise<unknown> {

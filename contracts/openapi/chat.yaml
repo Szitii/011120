@@ -528,6 +528,7 @@ paths:
                   push: {type: boolean, description: 'System notifications. Off: nothing is sent, so the app need not ask for permission or register the phone.'}
                   companionMood: {type: boolean, description: 'Companions have a mood (家机的心情). Off: GET .../mood says null.'}
                   covenantRequired: {type: boolean, description: 'Writing in the community needs the covenant in force agreed to (403 COVENANT_REQUIRED).'}
+                  companionWeather: {type: boolean, description: 'The Owner city and its weather (所在城市). Off: GET /cities answers 503 and Companions are not told the weather; hide the city setting.'}
                   version: {type: string, description: 'The server product version, like 0.2.0 (the same as /healthz).'}
                   minAppVersion: {type: string, description: 'Only when the operators set one: an older App should ask the Owner to update. Nothing is refused.'}
         '401': *problem
@@ -2255,6 +2256,77 @@ paths:
         '401': *problem
         '403': *problem
         '404': *problem
+  /owner/city:
+    get:
+      operationId: getOwnerCity
+      summary: The Owner's city (所在城市), for the weather the Companion is told
+      x-capability-status: implemented
+      responses:
+        '200':
+          description: The city, or null
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OwnerCityView'}
+        '401': *problem
+        '403': *problem
+    put:
+      operationId: saveOwnerCity
+      summary: Set the city (one of GET /cities's places); city null forgets it
+      description: |
+        Only these four fields are kept. While the operators' switch COMPANION_WEATHER is on
+        (GET /features companionWeather), each reply of the Owner's Companions is told one line like
+        "主人所在城市（上海）现在：小雨，8°C". The name is scanned like other texts told to the model.
+      x-capability-status: implemented
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [city]
+              properties:
+                city:
+                  oneOf:
+                  - {$ref: '#/components/schemas/OwnerCity'}
+                  - {type: 'null'}
+      responses:
+        '200':
+          description: The city now
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OwnerCityView'}
+        '400': *problem
+        '401': *problem
+        '403': *problem
+  /cities:
+    get:
+      operationId: searchCities
+      summary: Up to 5 places by that name, for picking the Owner's city (Open-Meteo)
+      description: 503 WEATHER_UNAVAILABLE while the switch COMPANION_WEATHER is off or when Open-Meteo did not answer in time.
+      x-capability-status: implemented
+      parameters:
+      - name: q
+        in: query
+        required: true
+        schema: {type: string, minLength: 1, maxLength: 40}
+      responses:
+        '200':
+          description: The places, best first (maybe none)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    maxItems: 5
+                    items: {$ref: '#/components/schemas/CityCandidate'}
+        '400': *problem
+        '401': *problem
+        '403': *problem
+        '503': *problem
   /owner/avatar:
     put:
       operationId: setOwnerAvatar
@@ -2942,6 +3014,34 @@ components:
         date: {type: string, format: date}
         endedOn: {type: [string, 'null'], format: date}
         createdAt: {type: string, format: date-time}
+    OwnerCity:
+      type: object
+      additionalProperties: false
+      required: [name, latitude, longitude, timeZone]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 40}
+        latitude: {type: number, minimum: -90, maximum: 90}
+        longitude: {type: number, minimum: -180, maximum: 180}
+        timeZone: {type: string, maxLength: 64, description: 'IANA name, like Asia/Shanghai'}
+    OwnerCityView:
+      type: object
+      required: [city, updatedAt]
+      properties:
+        city:
+          oneOf:
+          - {$ref: '#/components/schemas/OwnerCity'}
+          - {type: 'null'}
+        updatedAt: {type: [string, 'null'], format: date-time}
+    CityCandidate:
+      type: object
+      required: [name, admin1, country, latitude, longitude, timeZone]
+      properties:
+        name: {type: string}
+        admin1: {type: [string, 'null'], description: 'The province or state, like 浙江'}
+        country: {type: [string, 'null']}
+        latitude: {type: number}
+        longitude: {type: number}
+        timeZone: {type: string}
     CompanionSecret:
       type: object
       required: [phrase, meaning, updatedAt]

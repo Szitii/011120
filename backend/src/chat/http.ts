@@ -70,6 +70,8 @@
  *                                                      (PUT { copyFrom } takes over another of the Owner's Companions' connection)
  *   DELETE /v0/companions/{id}                         delete the Companion and what was private to it
  *   PUT    /v0/owner/avatar, /v0/companions/{id}/avatar { avatar }  a built-in avatar ("preset:<id>"), an uploaded one ("upload:<file>") or null
+ *   GET|PUT /v0/owner/city                            { city }  the Owner's city (所在城市), for the weather; null forgets it
+ *   GET    /v0/cities?q=                              up to 5 places by that name, for picking the city (weather.ts)
  *   DELETE /v0/account                                 close the account (needs a sign-in from the last 10 minutes)
  *
  * POST /v0/chats, POST .../messages, POST .../voice, POST .../actions, POST /v0/feedback(...), POST /v0/support/messages and POST .../days need an Idempotency-Key. After a send, a retry, or a read
@@ -79,7 +81,7 @@ import { sha256 } from "../companion-import/canonical.ts";
 import { MAX_WORLD_BODY_LENGTH, MAX_WORLD_KEY_LENGTH, MAX_WORLD_KEYS, hasActiveContent, hasCredential, hasPii, hasPromptInjection } from "../companion-import/policy.ts";
 import { PostgresPersistenceError } from "../persistence/postgres/types.ts";
 import type { AuthenticatedOwnerSession, MvpHttpRequest, MvpHttpResponse } from "../http/types.ts";
-import type { ChatImageInput, ChatModelList, ChatSettings, DiarySettings, PlatformFeatures, VoiceList } from "../../../contracts/chat.ts";
+import type { ChatImageInput, ChatModelList, ChatSettings, CityList, DiarySettings, OwnerCity, PlatformFeatures, VoiceList } from "../../../contracts/chat.ts";
 import type { CompanionAction } from "../../../contracts/companion-actions.ts";
 import type { ChatCatalog } from "./models.ts";
 import { checkConnection, type Connections } from "../connections/model.ts";
@@ -96,6 +98,7 @@ import { AGENT_SCOPES, type AgentScope, type ChatPort } from "./port.ts";
 import type { ChatReplies } from "./replies.ts";
 import { RECORDING_TYPES, type Heard, type RecordingType, type Voices } from "./voices.ts";
 import { minAppVersion, VERSION } from "../version.ts";
+import { MAX_CITY_CHARS, MAX_QUERY_CHARS, knownZone } from "./weather.ts";
 
 /** A voice message: at most a minute, sent as base64 in JSON. */
 const MAX_RECORDING_BYTES = 700 * 1024;
@@ -311,6 +314,22 @@ const AVATAR = /^(?:preset:[a-z0-9][a-z0-9_-]{0,39}|upload:[0-9a-f]{8}(?:-[0-9a-
 /** Closing the account asks for a sign-in this recent: long enough to type a password and confirm. */
 const FRESH_SIGN_IN_MS = 10 * 60 * 1000;
 
+/**
+ * PUT /v0/owner/city: one of the picker's places, or null. The name is told to the Companion, so it
+ * gets the same scan as the phrase; the database checks the ranges again.
+ */
+function ownerCity(request: MvpHttpRequest): OwnerCity | null {
+  const { city } = body(request, ["city"]);
+  if (city === null) return null;
+  if (!city || typeof city !== "object" || Array.isArray(city)) return invalid();
+  const { name, latitude, longitude, timeZone, ...rest } = city as Record<string, unknown>;
+  const named = line(name, MAX_CITY_CHARS);
+  const degrees = (value: unknown, limit: number) => typeof value === "number" && Number.isFinite(value) && Math.abs(value) <= limit;
+  if (Object.keys(rest).length > 0 || hasCredential(named) || hasPromptInjection(named) || !degrees(latitude, 90) || !degrees(longitude, 180)
+    || typeof timeZone !== "string" || timeZone.length < 1 || timeZone.length > 64 || !knownZone(timeZone)) return invalid();
+  return { name: named, latitude: latitude as number, longitude: longitude as number, timeZone };
+}
+
 /** startDate "YYYY-MM-DD" or null; the database checks the day exists, the range and the time zone. */
 function anniversary(request: MvpHttpRequest): [string | null, string, number] {
   const { startDate, timeZone, revision } = body(request, ["startDate", "timeZone", "revision"]);
@@ -410,11 +429,12 @@ export async function handleChatRequest(
   const voicesRoute = path[1] === "voices" && (path.length === 2 || (path.length === 4 && path[3] === "sample"));
   const agentKeysRoute = path[1] === "companions" && path[3] === "agent-keys" && (path.length === 4 || path.length === 5);
   const deleteCompanionRoute = path[1] === "companions" && path.length === 3 && request.method.toUpperCase() === "DELETE";
+  const cityRoute = (path[1] === "owner" && path[2] === "city" && path.length === 3) || (path[1] === "cities" && path.length === 2);
   const avatarRoute = (path[1] === "owner" && path[2] === "avatar" && path.length === 3)
     || (path[1] === "companions" && path[3] === "avatar" && path.length === 4);
   const chatRoute = path[1] === "chats" || [deleteCompanionRoute, avatarRoute, settingsRoute, modelsRoute, actionsRoute, diaryRoute, diarySettingsRoute, anniversaryRoute, moodRoute, homeChangesRoute, weekRoute, daysRoute, badgeWallRoute,
     badgesRoute, featuresRoute, walletRoute, feedbackRoute, supportRoute, covenantRoute, memoriesRoute, remindersRoute, worldRoute, templatesRoute, skillsRoute, sharedSkillsRoute, toolsRoute, exportRoute, accountRoute,
-    pushRoute, personaRoute, connectionRoute, voicesRoute, agentKeysRoute].includes(true);
+    pushRoute, personaRoute, connectionRoute, voicesRoute, agentKeysRoute, cityRoute].includes(true);
   if (path[0] !== "v0" || !chatRoute) return undefined;
   const port = session.chat;
   const response = (status: number, payload: unknown): MvpHttpResponse => ({
@@ -429,6 +449,20 @@ export async function handleChatRequest(
     const { avatar } = body(request, ["avatar"]);
     if (!(avatar === null || (typeof avatar === "string" && AVATAR.test(avatar)))) return invalid();
     return response(200, await port.saveAvatar(path[1] === "owner" ? null : id(path[2]), avatar));
+  }
+  if (cityRoute) {
+    if (path[1] === "owner") {
+      if (method === "GET") return response(200, await port.ownerCity());
+      return method === "PUT" ? response(200, await port.saveOwnerCity(ownerCity(request))) : notFound();
+    }
+    if (method !== "GET") return notFound();
+    const query = text(url.searchParams.get("q") ?? "", MAX_QUERY_CHARS);
+    const weather = replies.weather;
+    if (weather === undefined || (await port.features() as { companionWeather?: unknown }).companionWeather !== true) {
+      return response(503, { code: "WEATHER_UNAVAILABLE" });
+    }
+    const items = await weather.search(query).catch(() => undefined);
+    return items === undefined ? response(503, { code: "WEATHER_UNAVAILABLE" }) : response(200, { items } satisfies CityList);
   }
   if (pushRoute) {
     // Answers as the app's push code expects them (PR #103): 204 with nothing in it, or 400 saying which part was wrong.
@@ -485,6 +519,7 @@ export async function handleChatRequest(
     const oldest = minAppVersion();
     return response(200, { ...switches, voiceInput: switches.voiceInput === true && replies.voices?.listening === true,
       companionTools: switches.companionTools === true && tools !== undefined,
+      companionWeather: switches.companionWeather === true && replies.weather !== undefined,
       connections: connections !== undefined, version: VERSION, ...(oldest === undefined ? {} : { minAppVersion: oldest }) } satisfies PlatformFeatures);
   }
   if (voicesRoute) {

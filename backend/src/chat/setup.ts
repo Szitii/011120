@@ -3,6 +3,7 @@
  * models answer. Without one, the dev host answers with its fixed fake reply and the Supabase host
  * answers nothing (replies end as UNAVAILABLE: "coming soon"). Tests build their own instead.
  * Voice messages need MINIMAX_API_KEY (see voices.ts); without it the dev host speaks silence.
+ * Only the Supabase host asks Open-Meteo for the weather (weather.ts); the dev host never goes out for it.
  */
 import { KeyBox } from "./key-box.ts";
 import { ChatCatalog } from "./models.ts";
@@ -10,6 +11,7 @@ import { PlatformChatModel } from "./platform.ts";
 import { createModelCaller } from "./providers.ts";
 import { ChatReplies, devChatModel, type ChatModel } from "./replies.ts";
 import { Voices } from "./voices.ts";
+import { Weather } from "./weather.ts";
 import { ConnectedChatModel, Connections } from "../connections/model.ts";
 import { SecretBox } from "../connections/secret-box.ts";
 import { createPostRaw } from "../connections/guard.ts";
@@ -38,7 +40,8 @@ export function chatFromEnvironment(mode: "stage1-mobile-dev" | "supabase-auth",
   const toolboxes = tools === undefined ? undefined : (turn: ChatClaim, port: ChatPort, onActivity?: Parameters<typeof openToolbox>[4]) =>
     openToolbox(port, tools.box, { replyId: turn.replyId, claimId: turn.claimId, companionId: turn.companion.companionId }, (url, token) => tools.session(url, token), onActivity);
   const replies = (model: ChatModel | undefined) =>
-    new ChatReplies(model, undefined, voices, undefined, trace => console.log(JSON.stringify(trace)), undefined, toolboxes);
+    new ChatReplies(model, undefined, voices, undefined, trace => console.log(JSON.stringify(trace)), undefined, toolboxes,
+      mode === "supabase-auth" ? new Weather() : undefined);
   if (box === undefined || tools === undefined) return { catalog, replies: replies(fallback), background, keys };
   return { catalog, replies: replies(new ConnectedChatModel(fallback, box)), connections: new Connections(box), tools, background, keys };
 }

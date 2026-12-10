@@ -1,4 +1,4 @@
-import type { ChatActivity, ChatImageInput, ChatSettings, CompanionMood, ConnectionFailure, DiaryEntry, DiarySettings, MoodWord } from "../../../contracts/chat.ts";
+import type { ChatActivity, ChatImageInput, ChatSettings, CompanionMood, ConnectionFailure, DiaryEntry, DiarySettings, MoodWord, OwnerCity } from "../../../contracts/chat.ts";
 import type { CompanionAction } from "../../../contracts/companion-actions.ts";
 import type { Connection } from "../connections/model.ts";
 import type { Clip } from "./voices.ts";
@@ -55,6 +55,10 @@ export interface ChatClaim {
   days?: ClaimDays | null;
   /** The phrase only the two of them share; told in a one-to-one chat only. Null or left out: none. */
   secret?: { phrase: string; meaning: string | null } | null;
+  /** The Owner's city (所在城市), sent only while the operators' switch COMPANION_WEATHER is on. Null or left out: none. */
+  city?: OwnerCity | null;
+  /** Server only, set before the prompt is written: the weather in `city` now, like "小雨，8°C". */
+  weather?: string | null;
 }
 
 /** 在一起, the running marriage, the last divorce (when not married again), and the Owner's own days. */
@@ -268,6 +272,10 @@ export interface ChatPort {
   badgeWall(companionId: string): Promise<unknown>;
   /** Shows the wall to others or hides it. */
   showBadgeWall(companionId: string, shown: boolean): Promise<unknown>;
+  /** The Owner's city (OwnerCityView). */
+  ownerCity(): Promise<unknown>;
+  /** null: forget it. */
+  saveOwnerCity(city: OwnerCity | null): Promise<unknown>;
   /** null: forget it. */
   saveSecret(companionId: string, phrase: string | null, meaning: string | null): Promise<unknown>;
   /** Server only, after `finish` took a SENT reply: the mood the reply's mark set. */
