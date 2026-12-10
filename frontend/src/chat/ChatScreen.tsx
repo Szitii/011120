@@ -25,7 +25,9 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
+  type TextStyle,
 } from "react-native";
 import { setStringAsync } from "expo-clipboard";
 import { BlurView } from "expo-blur";
@@ -103,8 +105,11 @@ type FavoriteSend = { image: ChatImageDraft; key: string; sentAt: string };
 type FavoriteDelivery = { send: FavoriteSend; status: FavoriteDeliveryStatus };
 const favoritePath = (message: ChatMessage) => isFavoriteSticker(message) ? message.images?.[0]?.path : undefined;
 const timelineKey = (message: ChatMessage) => favoritePath(message) ?? message.id;
-const INPUT_RADIUS = 21;
-const INPUT_MAX_HEIGHT = 112;
+const INPUT_RADIUS = 19;
+const INPUT_MIN_HEIGHT = 40;
+const INPUT_MAX_HEIGHT = 108;
+const CHAT_BUBBLE_WIDTH_FRACTION = 0.72;
+const webInputSizing = Platform.OS === "web" ? { fieldSizing: "content" } as TextStyle : undefined;
 const CHAT_HEADER_HEIGHT = 54;
 const CHAT_HEADER_BUTTON = 38;
 const CHAT_HEADER_FADE = 32;
@@ -159,6 +164,7 @@ export function ChatScreen({
   resolveSharedImage?: ResolveSharedImage;
 }) {
   const { skin, ui } = useSkin();
+  const maxBubbleWidth = useWindowDimensions().width * CHAT_BUBBLE_WIDTH_FRACTION;
   const glassTint = skin.isDark ? "dark" : "light";
   const reducedMotion = useReducedMotion();
   const styles = useThemedStyles(createStyles);
@@ -372,7 +378,6 @@ export function ChatScreen({
   const [quoteSaving, setQuoteSaving] = useState(false);
   const [quoteResult, setQuoteResult] = useState("");
   const [inputFocusedState, setInputFocusedState] = useState(false);
-  const [inputHeight, setInputHeight] = useState(44);
   const quotePending = useRef(false);
   const quoteFocusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const quoteFocusOnDismiss = useRef<(() => void) | undefined>(undefined);
@@ -1517,7 +1522,7 @@ export function ChatScreen({
                 ]}>
                 <ChatAvatar name={senderName} owner={isMine} avatar={isMine ? ownerAvatar : sender?.avatar} size={32}
                   onPress={() => onOpenProfile(item.companionId, chat?.direct ? chat.id : undefined)} />
-                <View style={[styles.bubbleWrap, isMine && styles.bubbleWrapMine]}>
+                <View style={[styles.bubbleWrap, { maxWidth: maxBubbleWidth }, isMine && styles.bubbleWrapMine]}>
                   {!isMine && !chat?.direct && !groupedWithPrev ? (
                     <Text style={styles.senderLabel}>{senderName}</Text>
                   ) : null}
@@ -1986,9 +1991,9 @@ export function ChatScreen({
                   selection={emojiCaret}
                   placeholder="发消息…"
                   placeholderTextColor={ui.muted}
-                  style={[styles.input, { height: Math.min(INPUT_MAX_HEIGHT, Math.max(44, inputHeight)) }]}
-                  onContentSizeChange={event => setInputHeight(Math.ceil(event.nativeEvent.contentSize.height))}
-                  scrollEnabled={inputHeight > INPUT_MAX_HEIGHT}
+                  style={[styles.input, webInputSizing]}
+                  numberOfLines={Platform.OS === "web" ? 1 : undefined}
+                  scrollEnabled
                   submitBehavior="newline"
                   multiline
                   editable={!!chat && !voiceBusy && !(photos.length > 0 && (sending || imageRetry))}
@@ -2376,13 +2381,13 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   reportSelect: { alignItems: "flex-start", justifyContent: "center", zIndex: 1 },
   reportSelectMine: { alignItems: "flex-end" },
   reportButtons: { flexDirection: "row", gap: 8, justifyContent: "space-between" },
-  bubbleWrap: { maxWidth: "74%" },
+  bubbleWrap: { flexShrink: 1, minWidth: 0 },
   bubbleWrapMine: { alignItems: "flex-end" },
   senderLabel: { fontSize: 11, color: ui.muted, marginBottom: 3, marginLeft: 4 },
   activityLabel: { color: ui.muted, fontSize: 11, marginBottom: 3 },
   bubble: {
-    paddingHorizontal: 13,
-    paddingVertical: 8.5,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
     borderRadius: 20,
     borderWidth: 1,
     overflow: "hidden",
@@ -2411,7 +2416,7 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     right: 8,
     height: 1,
   },
-  msgText: { fontSize: 14.5, lineHeight: 21, color: ui.ink },
+  msgText: { fontSize: 14.5, lineHeight: 23, color: ui.ink },
   failedWrap: { flexDirection: "row", alignItems: "center", gap: 8 },
   connectionFailureWrap: { alignItems: "flex-start", gap: 8 },
   failedText: { fontSize: 13, color: ui.danger },
@@ -2453,8 +2458,8 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   },
   composerButtonActive: { backgroundColor: ui.accentWash },
   inputPill: {
-    flex: 1, minWidth: 0, minHeight: 44,
-    flexDirection: "row", alignItems: "center",
+    flex: 1, minWidth: 0, minHeight: INPUT_MIN_HEIGHT,
+    flexDirection: "row", alignItems: "flex-end",
     paddingHorizontal: 14, gap: 6,
     borderRadius: INPUT_RADIUS,
     backgroundColor: "transparent",
@@ -2472,17 +2477,18 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     paddingHorizontal: 7, paddingVertical: 4, marginBottom: 5, borderRadius: RADIUS.bubbleTail },
   replyCardText: { color: ui.muted, fontSize: 12, lineHeight: 16 },
   mentionBtn: {
+    minHeight: INPUT_MIN_HEIGHT,
+    justifyContent: "center",
     zIndex: 2,
   },
   input: {
     flex: 1,
-    minHeight: 44,
+    minHeight: INPUT_MIN_HEIGHT,
     maxHeight: INPUT_MAX_HEIGHT,
     fontSize: 14.5,
-    lineHeight: 20,
+    lineHeight: 21,
     color: ui.ink,
-    paddingTop: 11,
-    paddingBottom: 11,
+    paddingVertical: 9,
     textAlignVertical: "top",
     includeFontPadding: false,
     backgroundColor: "transparent",

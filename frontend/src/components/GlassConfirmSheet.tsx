@@ -24,6 +24,7 @@ export function GlassConfirmSheet({
   onConfirm,
   onDiscard,
   onClose,
+  onDismiss,
 }: {
   visible: boolean;
   title: string;
@@ -36,6 +37,7 @@ export function GlassConfirmSheet({
   onConfirm: () => void;
   onDiscard?: () => void;
   onClose: () => void;
+  onDismiss?: () => void;
 }) {
   const { skin, ui } = useSkin();
   const silverRim = skin.isDark ? "rgba(255,255,255,0.20)" : "rgba(255,255,255,0.86)";
@@ -47,6 +49,7 @@ export function GlassConfirmSheet({
     <BottomSheet
       glass
       visible={visible}
+      onDismiss={onDismiss}
       title={title}
       onClose={() => {
         if (!busy) onClose();
