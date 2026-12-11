@@ -96,6 +96,11 @@ try {
   await pool.query("update companion_private.feature_switches set enabled = true where key = 'COMPANION_REACH'");
   await pool.query("insert into companion_private.chat_settings(companion_id) values ($1) on conflict do nothing", [A.companion]);
 
+  const sentBubbleCount = async () => (await pool.query(
+    "select count(*)::int n from companion_private.chat_messages where chat_id = $1 and companion_id = $2 and status = 'SENT'",
+    [chat.id, A.companion],
+  )).rows[0]?.n;
+  const sentBefore = await sentBubbleCount();
   const unsafe = '<|耳DSML｜function_calls><|耳DSML｜invoke name="exec">\n'
     + '<|耳DSML｜parameter name="cmd">ls -la /Users/fixture</|耳DSML｜parameter></|耳DSML｜invoke></|耳DSML｜function_calls>';
   assert.equal((await call("heartbeat-0", `chats/${chat.id}/messages`, "POST", { body: "你好" })).status, 201);
@@ -114,7 +119,7 @@ try {
   assert.equal((await call<null>(local, "agent/chat/claim", "POST")).data, null);
   const failed = await pool.query("select status, body, attempts, failure from companion_private.chat_messages where id = $1", [pendingId]);
   assert.deepEqual(failed.rows[0], { status: "FAILED", body: null, attempts: 3, failure: "ERROR" });
-  assert.equal((await pool.query("select count(*)::int n from companion_private.chat_messages where chat_id = $1 and companion_id = $2 and status = 'SENT'", [chat.id, A.companion])).rows[0]?.n, 0);
+  assert.equal(await sentBubbleCount(), sentBefore);
   passed("unsafe local output never creates a bubble and fails after three expired leases");
 
   await pool.query("insert into companion_private.chat_messages(chat_id, companion_id, status, reply_to, optional) values ($1, $2, 'PENDING', 'SELF', true)",
