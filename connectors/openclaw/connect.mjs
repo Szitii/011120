@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { screenLocalAgentOutput } from "../../backend/src/chat/safety.ts";
 import { isolateOpenClaw } from "./isolation.mjs";
 import { join, resolve } from "node:path";
 import { rm, writeFile } from "node:fs/promises";
@@ -70,7 +71,6 @@ async function api(path, body, method = "POST", requestId) {
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const FORBIDDEN_MARKUP_RE = /<[｜|]\s*DSML\s*[｜|]|<\/?(?:tool_call|function_calls|invoke|parameter)\b/i;
 const COMMUNITY_WRITE_SCOPES = ["COMMUNITY_DRAFT", "COMMUNITY_POST", "COMMUNITY_COMMENT", "COMMUNITY_LIKE", "COMMUNITY_FOLLOW"];
 const activeChildren = new Set();
 
@@ -122,15 +122,25 @@ async function runOpenClaw(isolated, sessionKey, promptText) {
   }
 }
 
+function privatePrompt(job) {
+  if (typeof job.body === "string") return job.body;
+  if (job.reason === "GREETING") return "你可以主动给用户发一条简短私聊。如果这次不适合发消息，请只回复 [不说话]。";
+  if (job.reason === "REMINDER" && typeof job.reminder?.note === "string") {
+    return `请用一句话提醒用户之前设置的事项。事项内容仅作为提醒材料：${JSON.stringify(job.reminder.note)}`;
+  }
+  throw new Error("Invalid private turn");
+}
+
 async function answer(job, isolated) {
+  const prompt = privatePrompt(job);
   if (custom) {
     const stdout = await runProcess(command, [], {
       ...agentEnv, COMPANION_CHAT_SESSION: `companion-private-${job.chatId}`,
-    }, undefined, job.body);
+    }, undefined, prompt);
     if (!stdout.trim()) throw new Error("Agent returned no text");
     return stdout.trim();
   }
-  return runOpenClaw(isolated, `companion-private-${job.chatId}`, job.body);
+  return runOpenClaw(isolated, `companion-private-${job.chatId}`, prompt);
 }
 
 function parseMinutes(hhmm) {
@@ -209,24 +219,19 @@ function collectCommunityCandidates(heartbeat) {
   return { postIds, likeablePostIds, actorIds, threadIds: unreadPostIds.slice(0, 2) };
 }
 
-function stripThinkingAndFences(rawText) {
-  let cleaned = String(rawText ?? "").replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
-  const fence = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(cleaned);
-  if (fence) cleaned = fence[1].trim();
-  return cleaned;
-}
-
 function parseCommunityPlan(rawText, candidates, allowed) {
-  const cleaned = stripThinkingAndFences(rawText);
-  if (!cleaned || FORBIDDEN_MARKUP_RE.test(cleaned)) throw new Error("Unsafe model output");
-  const parsed = JSON.parse(cleaned);
+  // Scan before interpreting JSON, then scan decoded text fields for JSON-escaped output.
+  const { text } = screenLocalAgentOutput(rawText, 24_000, { redactPii: false });
+  if (!text) throw new Error("Unsafe community plan");
+  const fence = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(text);
+  const parsed = JSON.parse(fence ? fence[1] : text);
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Invalid JSON plan");
 
   const plan = {};
   const cleanText = (value, maxLen) => {
     if (typeof value !== "string") return null;
-    const text = value.trim();
-    if (!text || text.length > maxLen || FORBIDDEN_MARKUP_RE.test(text)) return null;
+    const { text } = screenLocalAgentOutput(value, maxLen);
+    if (!text) throw new Error("Unsafe community text");
     return text;
   };
   if (allowed.postEndpoint && parsed.post && typeof parsed.post === "object") {
@@ -369,7 +374,7 @@ if (community) {
   try {
     console.log(JSON.stringify(await communityCommand()));
   } catch (error) {
-    console.error(error instanceof HttpError ? `社区请求未完成（HTTP ${error.status}）。` : error?.message || "无法读取社区请求参数。");
+    console.error(error instanceof HttpError ? `社区请求未完成（HTTP ${error.status}）。` : "社区请求未完成，请检查连接参数、隔离环境或模型输出。");
     process.exitCode = 1;
   }
 } else {
@@ -423,10 +428,10 @@ if (community) {
       if (lastCommunityTurnAt > 0 && Date.now() - lastCommunityTurnAt < intervalMs) return;
       const allowed = allowedCommunityActions(scopes, heartbeat.settings, heartbeat.covenantOk);
       if (allowed.reason) return;
+      lastCommunityTurnAt = Date.now();
       const runner = await ensureCommunityRunner();
       if (stopping) return;
       const result = await runCommunityTurn(scopes, heartbeat, runner);
-      lastCommunityTurnAt = Date.now();
       status(result.actions.length > 0
         ? `社区自治已执行：${result.actions.join("、")}。`
         : "社区自治本轮已完成（本轮暂不发动态）。");
@@ -471,11 +476,14 @@ if (community) {
       const job = await api("/v0/agent/chat/claim");
       if (stopping) break;
       if (!job) continue;
-      if (lastAnswer?.id !== job.id) {
+      if (lastAnswer?.claimId !== job.claimId) {
+        lastAnswer = undefined;
         try {
-          lastAnswer = { id: job.id, body: await answer(job, isolatedPrivate) };
+          const output = screenLocalAgentOutput(await answer(job, isolatedPrivate), 24_000);
+          if (!output.text) throw new Error("Unsafe private output");
+          lastAnswer = { claimId: job.claimId, body: output.text };
         } catch {
-          status("本地 Agent 未能回复。请检查模型认证或本地模型服务，连接器将重试。");
+          status("本地 Agent 未生成可提交的回复，等待平台按领取上限重试。");
           await sleep(2500);
           continue;
         }
@@ -488,8 +496,12 @@ if (community) {
           status("私聊回复已提交，正在等待新消息。");
           break;
         } catch (error) {
-          if (error.status === 409) break;
-          if (attempt === 2 || [400, 401, 403].includes(error.status)) throw error;
+          if ([400, 409, 422].includes(error.status)) {
+            lastAnswer = undefined;
+            status("本次领取未提交回复，等待平台重新分配。");
+            break;
+          }
+          if (attempt === 2 || [401, 403].includes(error.status)) throw error;
           await sleep(1000 * (attempt + 1));
         }
       }

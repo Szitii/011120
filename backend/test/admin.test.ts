@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import { after, it } from "node:test";
 import type pg from "pg";
 import { AdminRefusal, PgAdminDb, explain, type AdminDb, type AdminFunction } from "../src/admin/db.ts";
-import type { Activity, FeedbackQueue, ChatList, ChatPage, Costs, LogPage, SystemInfo, Models, OwnerDetail, OwnerList, Report, ReportQueue, Spend } from "../src/admin/pages.ts";
+import type { Activity, FeedbackQueue, ChatList, ChatPage, Costs, LogPage, SystemInfo, Retention, Models, OwnerDetail, OwnerList, Report, ReportQueue, Spend } from "../src/admin/pages.ts";
 import type { FlyAccess } from "../src/admin/fly.ts";
 import { createAdminServer } from "../src/admin/server.ts";
 import type { SavedKeys } from "../src/admin/vendors.ts";
@@ -414,7 +414,7 @@ it("lists and searches Owners, and opens one with what can be done about them", 
   assert.deepEqual(calls, [["owner_detail", OWNER], ["chats", OWNER], ["log", null, OWNER]]);
   assert.ok(!detail.body.includes("<script>alert"));
   const actions = [...detail.body.matchAll(/<form class="act" method="post" action="([^"]+)">/g)].map(m => m[1]);
-  assert.deepEqual(actions, ["/models/credit", `/owners/${OWNER}/suspend`, `/twins/${TWIN}/suspend`, `/twins/${id(21)}/restore`,
+  assert.deepEqual(actions, ["/models/credit", `/owners/${OWNER}/birth-date`, `/owners/${OWNER}/suspend`, `/twins/${TWIN}/suspend`, `/twins/${id(21)}/restore`,
     `/content/post/${POST}/remove`, `/content/post/${id(41)}/restore`, `/content/comment/${COMMENT}/remove`]);
   assert.match(detail.body, /<input type="hidden" name="owner" value="00000000-0000-0000-0000-000000000001">/, "credits for this Owner, no id to type");
   assert.match(detail.body, /<form class="act read" method="post" action="\/chats\/[0-9a-f-]+">[\s\S]*?name="reason" required[\s\S]*?<button>查看<\/button>/, "a chat is read from its row");
@@ -428,7 +428,18 @@ it("lists and searches Owners, and opens one with what can be done about them", 
   assert.match(detail.body, /<tr><td>群聊 <span class="muted">/);
   assert.match(detail.body, new RegExp(`<a href="/log\\?owner=${OWNER}&before=8">更早的记录</a>`));
   assert.match(detail.body, /操作已完成/);
-  assert.ok((detail.body.match(new RegExp(`name="back" value="/owners/${OWNER}"`, "g")) ?? []).length === 8, "six changes, the credits and a message");
+  assert.ok((detail.body.match(new RegExp(`name="back" value="/owners/${OWNER}"`, "g")) ?? []).length === 9, "six changes, the credits, the birth date and a message");
+  assert.match(detail.body, /生日<b>没填<\/b>/);
+  const minor = await start({ owner_detail: { ...fixtures.owner_detail!, owner: { ...fixtures.owner_detail!.owner, birthDate: "2012-05-01", minor: true } } });
+  const minorPage = (await minor.send(`/owners/${OWNER}`)).body;
+  assert.match(minorPage, /生日<b>2012-05-01 <span class="tag bad">未成年<\/span><\/b>/);
+  assert.match(minorPage, /name="birthDate" type="date" min="1900-01-01" value="2012-05-01"/);
+  calls.length = 0;
+  for (const [birthDate, expected] of [["2012-05-02", "2012-05-02"], [" ", null]] as const) {
+    const saved = await send(`/owners/${OWNER}/birth-date`, { form: change({ back: `/owners/${OWNER}`, birthDate }) });
+    assert.deepEqual([saved.status, calls.at(-1)], [303, ["owner_birth_date_set", OWNER, expected, "because"]]);
+  }
+  assert.equal((await send(`/owners/${OWNER}/birth-date`, { form: change({ birthDate: "2012/05/02" }) })).status, 409);
 
   const gone = await start({ owner_detail: null });
   assert.equal((await gone.send(`/owners/${OWNER}`)).status, 404);
@@ -920,6 +931,33 @@ it("shows how much the App is used, and the database and the servers", async () 
   const past = await (await start({ activity: { ...activity, month: "2026-10", days: [unused("2026-10-01")] } })).send("/stats?month=2026-10");
   assert.ok(!past.body.includes("今天聊天的人") && past.body.includes("这个月还没有任何使用"));
 
+  const none = { eligible: 0, kept: 0 }, spread = (median: number | null, p90: number | null, total: number) => ({ median, p90, total });
+  const retention: Retention = { today: "2026-11-23", active7: 9, active30: 14,
+    days: [{ day: "2026-11-22", active: 3 }, { day: "2026-11-23", active: 5 }],
+    cohorts: [{ week: "2026-11-23", owners: 2, d1: none, d7: none, d30: none },
+      { week: "2026-11-16", owners: 4, d1: { eligible: 4, kept: 3 }, d7: { eligible: 1, kept: 0 }, d30: none }],
+    perDay: { ownerDays: 40, ownerMessages: spread(6, 30, 400), companionMessages: spread(8, 41, 512), companionVoice: spread(0, 3, 20),
+      ownerVoice: spread(0, 1, 5), proactive: spread(0, 1, 12) },
+    reach: { sent: 20, settled: 16, replied: 4 },
+    churn: { items: [{ id: OWNER, displayName: NASTY, status: "SUSPENDED", lastActive: "2026-11-15", messages: 1234 }], more: true } };
+  const kept = await start({ retention });
+  const ret = await kept.send("/retention");
+  assert.deepEqual(kept.calls, [["retention"]]);
+  assert.match(ret.body, /<a href="\/retention" class="on"[^>]*><svg[^>]*><path[^>]*\/><\/svg>留存<\/a>/);
+  assert.match(ret.body, /<tr><td>今天活跃的主人<\/td><td class="num"><b>5<\/b>/);
+  assert.match(ret.body, /<tr><td>24 小时内主人有回应<\/td><td class="num"><b>25%<\/b><\/td><td class="muted">已满 24 小时的 16 条里有 4 条<\/td>/);
+  assert.match(ret.body, /<tr><td>2026-11-23<\/td><td class="num">2<\/td><td class="num muted">—<\/td><td class="num muted">—<\/td><td class="num muted">—<\/td><\/tr>/, "not reached yet: a dash");
+  assert.match(ret.body, /<tr><td>2026-11-16<\/td><td class="num">4<\/td><td class="num">75% <span class="muted">3\/4<\/span><\/td><td class="num">0% <span class="muted">0\/1<\/span><\/td><td class="num muted">—<\/td>/);
+  assert.match(ret.body, /<tr><td>主人发的消息<\/td><td class="num">6<\/td><td class="num">30<\/td><td class="num">400<\/td><\/tr>/);
+  assert.match(ret.body, /<tr><td>流失预警<\/td><td class="num"><b>1\+<\/b>/);
+  assert.match(ret.body, new RegExp(`<a href="/owners/${OWNER}">&lt;script&gt;`), "the name is escaped and links to the Owner");
+  assert.match(ret.body, /<span class="tag bad">已封禁<\/span><\/td>\s*<td>2026-11-15<\/td><td class="num">1,234<\/td>/);
+  assert.match(ret.body, /超过 100 人/);
+  const quietDays = await (await start({ retention: { ...retention, perDay: { ...retention.perDay, ownerDays: 0, ownerMessages: spread(null, null, 0) },
+    reach: { sent: 0, settled: 0, replied: 0 }, churn: { items: [], more: false } } })).send("/retention");
+  assert.match(quietDays.body, /<tr><td>主人发的消息<\/td><td class="num">—<\/td><td class="num">—<\/td><td class="num">0<\/td>/);
+  assert.match(quietDays.body, /上周来过的人这 7 天都来过/);
+
   const system: SystemInfo = { databaseBytes: 400 * 1024 * 1024, connections: 12, maxConnections: 60, startedAt: AT, version: "17.4",
     tables: [{ name: "companion_private.chat_messages", bytes: 1024 * 1024, rows: 5000 }, { name: "public.owners", bytes: 8192, rows: null }] };
   const without = await (await start({ system })).send("/system");
@@ -1084,7 +1122,7 @@ it("shows what the models are told, and rewords a block only when the wording ca
   const page = await send("/prompts");
   assert.deepEqual(calls, [["prompts"]]);
   assert.match(page.body, /<a href="\/prompts" class="on"[^>]*><svg[^>]*><path[^>]*\/><\/svg>提示词<\/a>/);
-  assert.match(page.body, /现在有 0 \/ 11 段改过/);
+  assert.match(page.body, /现在有 0 \/ 14 段改过/);
   // Each prompt whole: the fixed lines, and every block in its place with a form.
   for (const title of ["聊天回复", "主动找主人", "到点提醒", "写日记", "发社区动态", "自动记忆", "主人自己接的 agent(自建家机)", "群聊里要不要开口"]) {
     assert.ok(page.body.includes(`<h2>${title}</h2>`), title);
@@ -1098,22 +1136,25 @@ it("shows what the models are told, and rewords a block only when the wording ca
   assert.match(page.body, /必须保留「\[语音\]」。/);
   assert.match(page.body, /<pre class="fixed">- 写到主人时用「\(示例\)称呼」这个称呼。\n- 语气真诚温和/);
   assert.match(page.body, /现在是 2026年11月23日 周一 12:00。/, "the material is written for now, on the console's clock");
-  assert.equal(page.body.split('action="/prompts/set"').length - 1, 11, "one form per block, none to go back to wording that was never changed");
+  assert.equal(page.body.split('action="/prompts/set"').length - 1, 14, "one form per block, none to go back to wording that was never changed");
   assert.match(page.body, /<b>可以改:什么时候联网查<\/b><span class="tag">内置文字<\/span>\s*<pre>- 你可以联网搜索。/);
   assert.equal(page.body.split('<b>可以改:什么时候发语音</b>').length - 1, 4,
     "the voice rules are shown again where it writes first, where it reminds, and where an Owner's own agent gets them");
   assert.match(page.body, /<textarea name="body" required maxlength="1000" rows="4">- 聊天记录里「—— ——」中间的是时间/);
+  // The last reminder sits after the material, where the model reads it last.
+  assert.match(page.body, /（记住：你是「小满」。）<\/pre><\/details>\s*<div class="own "><b>可以改:最后再提醒一句<\/b><span class="tag">内置文字<\/span>\s*<pre>（像微信聊天一样回/);
+  assert.equal(page.body.split("<b>可以改:最后再提醒一句</b>").length - 1, 3, "in the reply, where it writes first, and where it reminds");
 
   // A reworded block reads as reworded everywhere; one that lost its mark is shown as not in use.
   const saved = { CHAT_TIME: { body: `- 看看几点了。${NASTY}`, updatedAt: AT }, CHAT_VOICE: { body: "- 多发语音。", updatedAt: AT }, OLD_KEY: { body: "x", updatedAt: AT } };
   const edited = (await (await start({ prompts: saved })).send("/prompts?ok=1")).body;
   assert.match(edited, /操作已完成/);
-  assert.match(edited, /现在有 2 \/ 11 段改过/);
+  assert.match(edited, /现在有 2 \/ 14 段改过/);
   assert.match(edited, /<b>可以改:怎么看待时间<\/b><span class="tag">已修改 · 2026\/11\/23 08:00:00<\/span>\s*<pre>- 看看几点了。&lt;script&gt;/);
   assert.ok(!edited.includes("<script>alert"));
   assert.match(edited, /<div class="own off"><b>可以改:什么时候发语音<\/b><span class="tag bad">改过的文字用不了,现在用的是内置文字<\/span>\s*<pre>- 你也可以发语音/);
   assert.match(edited, /<p class="err">内容里必须保留 \[语音\]/);
-  assert.match(edited, /<textarea name="body" required maxlength="1000" rows="6">- 多发语音。<\/textarea>/, "the saved wording is there to be fixed");
+  assert.match(edited, /<textarea name="body" required maxlength="1000" rows="9">- 多发语音。<\/textarea>/, "the saved wording is there to be fixed");
   assert.equal(edited.split('name="restore" value="yes"').length - 1, 2);
   assert.match(edited, /<p class="muted">内置文字是:<\/p><pre>- 聊天记录里「—— ——」中间的是时间/);
 
@@ -1175,15 +1216,17 @@ it("keeps a 客服 to their pages, lets them ask to read a chat, and lets a 主�
   assert.equal(reports.status, 200);
   assert.ok(!reports.body.includes('href="/models"') && !reports.body.includes('href="/costs"') && !reports.body.includes('href="/log"'), "no 主管 pages in the sidebar");
   assert.match(reports.body, /href="\/access"/);
-  for (const path of ["/models", "/costs", "/stats", "/system", "/prompts", "/kit", "/log"]) {
+  for (const path of ["/models", "/costs", "/stats", "/retention", "/system", "/prompts", "/kit", "/log"]) {
     const refused = await amy.send(path);
     assert.deepEqual([refused.status, /只有主管能用/.test(refused.body)], [403, true], path);
   }
   amy.calls.length = 0;
   assert.equal((await amy.send("/models/switch", { form: change({ target: "ALL:*", enabled: "off" }) })).status, 403);
   assert.equal((await amy.send(`/access/${id(201)}/approve`, { form: change() })).status, 403);
+  assert.equal((await amy.send(`/owners/${OWNER}/birth-date`, { form: change({ birthDate: "2000-01-01" }) })).status, 403, "only a 主管 corrects a birth date");
   assert.equal((await amy.send("/access/limits", { form: change({ perAction: "1", perDay: "1", hours: "1" }) })).status, 403);
   assert.deepEqual(amy.calls.filter(c => c[0] !== "whoami"), [], "nothing reaches the database");
+  assert.ok(!(await amy.send(`/owners/${OWNER}`)).body.includes("/birth-date"), "nor sees the form");
   assert.equal((await amy.send("/models/credit", { form: change({ owner: OWNER, credits: "50", request: REPORT }) })).status, 303, "credits within limits stay open");
   // A chat: ask first; then wait; then read.
   const ask = await amy.send(`/chats/${CHAT}`);
@@ -1269,4 +1312,31 @@ it("shows a reported private message, opens the 10 before and after it only with
   assert.match(noneDone.body, /还没有处理过的私信举报/);
   const noneOne = await (await start({ dm_report_page: { pending: 0, items: [], next: null } })).send(`/reports?kind=dm&id=${id(401)}`);
   assert.match(noneOne.body, /没有这条举报/);
+});
+
+it("lists crisis events for 主管 and 客服 without the Owner's words, and reads the chat only through the logged way", async () => {
+  const event = (n: number, level: "HIGH" | "CONCERN", notified: boolean, companion: { id: string; displayName: string } | null) => ({
+    id: id(n), createdAt: AT, level, category: level === "HIGH" ? "SUICIDE" : "HOPELESS", notified, chatId: CHAT, messageId: id(n + 1),
+    owner: { id: OWNER, displayName: NASTY, status: "ACTIVE" }, companion, members: [{ companionId: COMPANION, displayName: "Mochi" }], before: n % 2 });
+  const list = { items: [event(401, "HIGH", true, { id: COMPANION, displayName: "Mochi" }), event(402, "HIGH", false, null),
+    event(403, "CONCERN", false, null), { ...event(405, "CONCERN", false, null), chatId: null, owner: { id: OWNER, displayName: "Bob", status: "DELETED" } }],
+    next: { at: AT, id: id(404) } };
+  const boss = await start({ crisis_page: list });
+  const page = await boss.send("/crisis");
+  assert.equal(page.status, 200);
+  assert.deepEqual(boss.calls.filter(c => c[0] === "crisis_page"), [["crisis_page", null, null]]);
+  assert.match(page.body, /危机提醒/); assert.match(page.body, /严重/); assert.match(page.body, /担心/);
+  assert.match(page.body, /已在官方对话里给 TA 发了求助热线/); assert.match(page.body, /24 小时内已经发过求助热线/);
+  assert.match(page.body, /一对一:Mochi/); assert.match(page.body, /群聊:Mochi/); assert.match(page.body, /会话已被主人删除/);
+  assert.match(page.body, new RegExp(`href="/chats/${CHAT}"`)); assert.match(page.body, /要填原因,记入日志/);
+  assert.match(page.body, new RegExp(`action="/owners/${OWNER}/message"`));
+  assert.ok(!page.body.includes("<script>alert"));
+  await boss.send(`/crisis?at=${encodeURIComponent(AT)}&after=${id(404)}`);
+  assert.deepEqual(boss.calls.filter(c => c[0] === "crisis_page").at(-1), ["crisis_page", AT, id(404)]);
+  const limits = { creditsPerAction: 500, creditsPerDay: 2000, chatAccessHours: 24, updatedAt: AT };
+  const amy = await start({ whoami: { login: "support_amy", supervisor: false, creditsToday: 0, limits }, crisis_page: { items: [event(401, "HIGH", true, null)], next: null } });
+  const theirs = await amy.send("/crisis");
+  assert.equal(theirs.status, 200, "a 客服 sees it too");
+  assert.match(theirs.body, /要先申请,主管批准后才能看/); assert.match(theirs.body, /href="\/crisis"/);
+  assert.match((await (await start({ crisis_page: { items: [], next: null } })).send("/crisis")).body, /还没有记录/);
 });

@@ -5,17 +5,18 @@
  */
 import type pg from "pg";
 
-export type AdminFunction = "chat_report_page" | "chat_report_resolve" | "dm_report_page" | "dm_report_resolve" | "dm_report_window" | "whoami" | "chat_access_request" | "chat_access_decide" | "chat_access_list" | "support_limits_set" | "reports" | "report_page" | "feedback_page" | "pending" | "report_resolve" | "owners" | "owner_detail" | "owner_suspend" | "twin_suspend"
+export type AdminFunction = "chat_report_page" | "chat_report_resolve" | "dm_report_page" | "dm_report_resolve" | "dm_report_window" | "whoami" | "chat_access_request" | "chat_access_decide" | "chat_access_list" | "support_limits_set" | "reports" | "report_page" | "feedback_page" | "pending" | "report_resolve" | "owners" | "owner_detail" | "owner_suspend" | "owner_birth_date_set" | "twin_suspend"
   | "content_remove" | "content_restore" | "chats" | "chat_read" | "models" | "model_switch_set" | "chat_quota_set"
   | "spend" | "log" | "features" | "feature_set" | "spend_cap_set" | "wallet_policy_set" | "wallet_adjust"
-  | "costs" | "cost_checks" | "fixed_cost_set" | "voice_prices_set" | "activity" | "system" | "prompts" | "prompt_set"
+  | "costs" | "cost_checks" | "retention" | "fixed_cost_set" | "voice_prices_set" | "activity" | "system" | "prompts" | "prompt_set"
   | "feedback" | "feedback_reply" | "feedback_close"
   | "kit" | "template_set" | "template_delete" | "skill_set" | "skill_delete" | "shared_skill_review"
   | "tool_servers" | "tool_server_set" | "model_keys" | "model_key_set" | "model_key_clear"
   | "report_image_open" | "report_image_set"
   | "support_message" | "announcements" | "announcement_publish" | "announcement_withdraw"
   | "covenant" | "covenant_publish"
-  | "badges" | "badge_set" | "badge_grant";
+  | "badges" | "badge_set" | "badge_grant"
+  | "crisis_page";
 
 export interface AdminDb {
   /** Calls one console function and returns its JSON (undefined for the ones that return nothing). */
@@ -39,6 +40,7 @@ const KNOWN: readonly (readonly [RegExp, string])[] = [
   [/^social twin not found$/, "没有找到这个家机的社区账号。"],
   [/^owner not found$/, "没有找到这个主人。"],
   [/^owner is deleted$/, "这个主人账号已经删除。"],
+  [/^invalid birth date$/, "生日要是 1900-01-01 到今天之间的日期。"],
   [/^chat not found$/, "没有找到这个会话,可能主人已经删除了。"],
   [/^unknown feature$/, "没有这个功能开关。"],
   [/^fixed cost not found$/, "没有这个固定月费项目。"],

@@ -136,6 +136,10 @@ export class PostgresChatAdapter implements ChatPort {
     return this.#object("select public.support_page($1,$2) as payload", [beforeAt, beforeId]);
   }
 
+  crisisNote(chatId: string, messageId: string, level: string, category: string, notice: string): Promise<unknown> {
+    return this.#object("select public.chat_crisis_note($1,$2,$3,$4,$5) as payload", [chatId, messageId, level, category, notice]);
+  }
+
   sendSupport(body: string, appVersion: string | null, platform: string | null, keyHash: string): Promise<unknown> {
     return this.#object("select public.support_send($1,$2,$3,$4) as payload", [body, appVersion, platform, keyHash]);
   }
@@ -207,6 +211,14 @@ export class PostgresChatAdapter implements ChatPort {
   saveOwnerCity(city: OwnerCity | null): Promise<unknown> {
     return this.#object("select public.owner_city_set($1,$2,$3,$4) as payload",
       city === null ? [null, null, null, null] : [city.name, city.latitude, city.longitude, city.timeZone]);
+  }
+
+  ownerBirthDate(): Promise<unknown> {
+    return this.#object("select public.owner_birth_date_get() as payload", []);
+  }
+
+  saveOwnerBirthDate(birthDate: string): Promise<unknown> {
+    return this.#object("select public.owner_birth_date_set($1::date) as payload", [birthDate]);
   }
 
   secret(companionId: string): Promise<unknown> {

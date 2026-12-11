@@ -1,6 +1,6 @@
 import { contentHash } from "../companion-import/canonical.ts";
 import { hasCredential } from "../companion-import/policy.ts";
-import { hasInternalModelLeak } from "./prompt.ts";
+import { hasInternalModelLeak, hasLocalFilePath, hasLocalToolPayload, stripModelInternalMarkup } from "./internal-output.ts";
 
 export interface SafetyScanResult {
   readonly contentHash: string;
@@ -27,9 +27,11 @@ const blocked = (content: string, threatTypes: readonly string[]): SafetyScanRes
     redactionCount: 0,
   });
 
-function redactPii(content: string): { sanitized: string; redactionCount: number } {
+/** `keep`: numbers (as digits) that stay, such as the help lines a reply in a crisis gives (crisis.ts). */
+function redactPii(content: string, keep: readonly string[] = []): { sanitized: string; redactionCount: number } {
   let redactionCount = 0;
-  const sanitized = piiPatterns.reduce((text, pattern) => text.replace(pattern, () => {
+  const sanitized = piiPatterns.reduce((text, pattern) => text.replace(pattern, (found) => {
+    if (keep.includes(found.replace(/\D/g, ""))) return found;
     redactionCount += 1;
     return "[REDACTED_PII]";
   }), content);
@@ -61,16 +63,18 @@ export class SafetyPipeline {
     });
   }
 
-  scanOutput(content: string): SafetyScanResult {
+  /** `keep`: phone numbers (digits) the reply may give, such as the help lines in a crisis. */
+  scanOutput(content: string, keep: readonly string[] = [],
+    { maxChars = MAX_CHARS, redact = true }: { maxChars?: number; redact?: boolean } = {}): SafetyScanResult {
     const threats = [
       ...(content.trim().length === 0 ? ["OUTPUT_EMPTY"] : []),
-      ...(content.length > MAX_CHARS ? ["OUTPUT_LENGTH"] : []),
+      ...(content.length > maxChars ? ["OUTPUT_LENGTH"] : []),
       ...(hasCredential(content) ? ["CREDENTIAL"] : []),
       ...(hasInternalModelLeak(content) ? ["INTERNAL_LEAK"] : []),
       ...(this.#protectedTerms.some((term) => content.includes(term)) ? ["PRIVATE_CANARY"] : []),
     ];
     if (threats.length > 0) return blocked(content, threats);
-    const { sanitized, redactionCount } = redactPii(content);
+    const { sanitized, redactionCount } = redact ? redactPii(content, keep) : { sanitized: content, redactionCount: 0 };
     return Object.freeze({
       contentHash: contentHash(content),
       sanitized,
@@ -79,4 +83,21 @@ export class SafetyPipeline {
       redactionCount,
     });
   }
+}
+
+const localAgentSafety = new SafetyPipeline();
+
+/** Screen the full local Agent turn before transport or bubble segmentation. */
+export function screenLocalAgentOutput(raw: string, maxChars: number, options: { redactPii?: boolean } = {}): { text: string; blocked: boolean } {
+  const { text, stripped, malformed } = stripModelInternalMarkup(raw);
+  const prose = text.replace(/^\s*(?:```|~~~)[\w-]*\s*$/gm, "");
+  if (malformed || hasLocalToolPayload(text) || hasLocalFilePath(text)
+      || (stripped && !/[\p{L}\p{N}\p{Extended_Pictographic}]/u.test(prose))) {
+    return { text: "", blocked: false };
+  }
+  const scan = localAgentSafety.scanOutput(text, [], { maxChars, redact: options.redactPii !== false });
+  return {
+    text: scan.sanitized.trim(),
+    blocked: scan.threatTypes.includes("CREDENTIAL"),
+  };
 }

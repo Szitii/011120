@@ -265,7 +265,8 @@ try {
   await assert.rejects(admin(two, "content_restore", "POST", second, "too late"), code("P0001"));
 
   const detail = await admin(one, "owner_detail", target.owner);
-  assert.deepEqual(detail.owner, { id: target.owner, email: target.email, displayName: "Target", status: "ACTIVE", createdAt: detail.owner.createdAt });
+  assert.deepEqual(detail.owner, { id: target.owner, email: target.email, displayName: "Target", status: "ACTIVE", createdAt: detail.owner.createdAt,
+    birthDate: null, minor: false });
   assert.deepEqual(detail.companions, []);
   assert.deepEqual(detail.posts.map((p: Json) => [p.id, p.body, p.deletedAt === null, p.removedByAdmin]).sort(),
     [[first, "Admin fixture post one", true, false], [second, "[已删除]", false, false]].sort());
@@ -552,11 +553,11 @@ try {
   const server = new PostgresChatAdapter(viewer);
   assert.deepEqual(await server.promptTexts(), {});
   assert.deepEqual(await admin(one, "prompts"), {});
-  assert.ok((await web("/prompts")).body.includes("现在有 0 / 11 段改过"));
+  assert.ok((await web("/prompts")).body.includes("现在有 0 / 14 段改过"));
   assert.equal((await web("/prompts/set", why("Console wording", { key: "CHAT_VOICE", body: "- 没有标记。" }))).status, 409, "a wording without its mark is not saved");
   assert.equal((await web("/prompts/set", why("Console wording", { key: "CHAT_TIME", body: "- 留意现在几点。\r\n" }))).status, 303);
   assert.deepEqual(await server.promptTexts(), { CHAT_TIME: "- 留意现在几点。" }, "the API server reads it from the next call on");
-  assert.ok((await web("/prompts")).body.includes("现在有 1 / 11 段改过"));
+  assert.ok((await web("/prompts")).body.includes("现在有 1 / 14 段改过"));
   await admin(two, "prompt_set", "CHAT_TIME", "- 第二版。", "Second wording");
   assert.equal((await admin(one, "prompts")).CHAT_TIME.body, "- 第二版。");
   await assert.rejects(admin(two, "prompt_set", "CHAT_TIME", "- x", " "), code("22023"));

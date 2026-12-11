@@ -38,6 +38,12 @@ export interface ChatClaim {
    * COMPANION_SHARE is on and it answers its Owner (or writes first) one-to-one. Left out or []: none.
    */
   sharable?: SharablePost[];
+  /**
+   * The Owner's own community posts of the last 7 days that the Companion's community identity can
+   * see, newest first (at most 3), leaving out ones it commented on or that were shared in this chat:
+   * only when it answers its Owner, writes first or delivers a reminder one-to-one. Left out or []: none.
+   */
+  ownerPosts?: OwnerPost[];
   /** The Companion may use the tools its Owner connected in this turn (the operators' switch, a one-to-one chat, answering the Owner). */
   canUseTools?: boolean;
   /** The Owner's time zone (an IANA name); left out by an older database: Asia/Shanghai. */
@@ -114,6 +120,9 @@ export interface HistoryShare {
 
 /** A post the Companion saw (by an identity it follows) and may share: who wrote it and up to 200 characters of it. */
 export interface SharablePost { postId: string; author: string; body: string }
+
+/** One of the Owner's recent posts: up to 200 characters of it, how many pictures it shows, likes and comments it can see. */
+export interface OwnerPost { postId: string; postedAt: string; body: string; images: number; likes: number; comments: number }
 
 /** A picture's bytes, as a model request carries them. */
 export interface Picture { mime: "image/jpeg" | "image/png" | "image/webp"; base64: string }
@@ -281,6 +290,12 @@ export interface ChatPort {
   readFeedback(feedbackId: string): Promise<unknown>;
   /** A page of the Owner's conversation with the team, newest first ({ items, unread, nextCursor }). */
   support(beforeAt: string | null, beforeId: string | null): Promise<unknown>;
+  /**
+   * 危机关怀 (crisis.ts): the Owner's message showed thoughts of suicide or self-harm. Recorded for the
+   * team once per message; for HIGH, `notice` goes to the Owner's conversation with the team unless
+   * one went in the last 24 hours. Left out by test stand-ins.
+   */
+  crisisNote?(chatId: string, messageId: string, level: string, category: string, notice: string): Promise<unknown>;
   /** The Owner writes to the team; the same key answers the first send. */
   sendSupport(body: string, appVersion: string | null, platform: string | null, keyHash: string): Promise<unknown>;
   /** The Owner has read everything shown. */
@@ -318,6 +333,10 @@ export interface ChatPort {
   ownerCity(): Promise<unknown>;
   /** null: forget it. */
   saveOwnerCity(city: OwnerCity | null): Promise<unknown>;
+  /** The Owner's birth date and whether they are a minor (OwnerBirthDate). */
+  ownerBirthDate(): Promise<unknown>;
+  /** Sets it once ("YYYY-MM-DD"); another date afterwards is refused with "birth date set". */
+  saveOwnerBirthDate(birthDate: string): Promise<unknown>;
   /** null: forget it. */
   saveSecret(companionId: string, phrase: string | null, meaning: string | null): Promise<unknown>;
   /** Server only, after `finish` took a SENT reply: the mood the reply's mark set. */

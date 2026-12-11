@@ -4,7 +4,7 @@
  * other providers (OpenAI, DeepSeek, Qwen, Kimi, GLM, OpenRouter) accept.
  */
 import Anthropic from "@anthropic-ai/sdk";
-import type { CatalogModel, ChatCatalog } from "./models.ts";
+import type { CallPurpose, CatalogModel, ChatCatalog, Sampling } from "./models.ts";
 import type { Picture } from "./port.ts";
 import type { ToolSpec } from "../tools/box.ts";
 
@@ -30,7 +30,12 @@ export interface ModelRequest {
   readonly tools?: readonly ToolSpec[];
   readonly exchange?: readonly ToolRound[];
   readonly answerNow?: boolean;
+  /** What the call is for, which picks the model's sampling (CatalogModel.sampling); left out: other. */
+  readonly purpose?: CallPurpose;
 }
+
+/** The catalog's sampling for this call, as request fields; {} when none is set (the provider's defaults). */
+const samplingOf = (model: CatalogModel, request: ModelRequest): Sampling => model.sampling?.[request.purpose ?? "other"] ?? {};
 
 /** One call the model asked for: `arguments` is the JSON text it wrote. */
 export interface ToolCall { readonly id: string; readonly name: string; readonly arguments: string }
@@ -76,6 +81,7 @@ const count = (value: unknown): number => (typeof value === "number" && Number.i
 
 async function callClaude(client: ClaudeClient, model: CatalogModel, request: ModelRequest): Promise<ModelResult> {
   const options = model.options ?? {};
+  const { temperature } = samplingOf(model, request);
   const message = await client.beta.messages.create({
     model: model.model,
     max_tokens: request.maxTokens,
@@ -84,6 +90,8 @@ async function callClaude(client: ClaudeClient, model: CatalogModel, request: Mo
     messages: [{ role: "user", content: request.images?.length ? [{ type: "text" as const, text: request.user },
       ...request.images.map(image => ({ type: "image" as const, source: { type: "base64" as const, media_type: image.mime, data: image.base64 } }))]
       : request.user }],
+    // Only a temperature (the catalog takes nothing else for Claude), and only when one is set.
+    ...(temperature === undefined ? {} : { temperature }),
     ...(options.effort ? { output_config: { effort: options.effort } } : {}),
     ...(options.thinking === "disabled" ? { thinking: { type: "disabled" } } : {}),
     ...(options.fallbacks ? { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" } : {}),
@@ -130,6 +138,7 @@ async function callOpenAiCompatible(fetcher: typeof fetch, baseUrl: string, apiK
       [model.options?.maxTokensParam ?? "max_tokens"]: request.maxTokens,
       // DeepSeek thinks by default; a chat reply does not need it (slower, and the thinking is paid output).
       ...(model.options?.thinking === "disabled" ? { thinking: { type: "disabled" } } : {}),
+      ...samplingOf(model, request),
       ...(tools ? { tools: DEEPSEEK_WEB_TOOLS } : {}),
       ...(functions === undefined ? {} : { tools: functions.map(tool => ({ type: "function", function: tool })),
         ...(request.answerNow ? { tool_choice: "none" } : {}) }),

@@ -439,6 +439,14 @@ export interface OwnerCity {
   timeZone: string;
 }
 export interface OwnerCityView { city: OwnerCity | null; updatedAt: string | null }
+/**
+ * GET /v0/owner/birth-date; PUT { birthDate: "YYYY-MM-DD" } sets it once (from 1900-01-01 to
+ * today; another date afterwards is 409 { code: "BIRTH_DATE_SET" }, only the operators correct it).
+ * minor: under 18 today in Asia/Shanghai; false while the birth date is unknown. A minor writes
+ * private messages only with people who follow them back (contracts/dms.ts).
+ */
+export interface OwnerBirthDate { birthDate: string | null; minor: boolean }
+export interface OwnerBirthDateInput { birthDate: string }
 export interface OwnerCityInput { city: OwnerCity | null }
 /** GET /v0/cities?q=上海: at most 5 places by that name, best first. PUT one's name, latitude, longitude and timeZone as the OwnerCity. */
 export interface CityCandidate extends OwnerCity {
@@ -613,6 +621,12 @@ export interface PushDeviceInput {
  * (it answered), GREETING (it wrote on its own) or REMINDER; expect more kinds later.
  */
 export interface PushData { kind: "REPLY" | "GREETING" | "REMINDER"; chatId: string; companionId: string; messageId: string }
+/**
+ * A private message (私信, contracts/dms.ts): DM in a conversation, DM_REQUEST for a request.
+ * Title: the sender's name; body: "给你发了一条私信" or "想和你私信" (never the words).
+ * Open GET /v0/dms/{conversationId}/messages when it is tapped.
+ */
+export interface DmPushData { kind: "DM" | "DM_REQUEST"; conversationId: string; messageId: string }
 
 export interface FeedbackInput {
   body: string;
@@ -1207,6 +1221,8 @@ export interface AccountExport {
   wallet: Wallet & { entries: ExportedWalletEntry[]; entriesOmitted: number };
   /** The city the Owner set (所在城市); null: none. */
   ownerCity?: OwnerCity | null;
+  /** The Owner's birth date ("YYYY-MM-DD"); null: not set. */
+  birthDate?: string | null;
   /** 私信: every conversation of the Owner's own identity, with what was sent and received. */
   directMessages?: ExportedDmConversation[];
 }

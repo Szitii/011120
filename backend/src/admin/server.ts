@@ -24,9 +24,9 @@ import { hasActiveContent, hasCredential } from "../companion-import/policy.ts";
 import { SKILL_CHARS, skillLine } from "../chat/prompt.ts";
 import { ledgerSheets } from "./ledger.ts";
 import { workbook } from "./xlsx.ts";
-import { withPending, announcementsPage, type Announcement, covenantPage, type Covenant, badgesPage, type BadgeRow, BADGE_METRICS, feedbackPage, type FeedbackQueue, chatGatePage, chatPage, costSettingsPage, costsPage, costsYearPage, errorPage, statsPage, systemPage, type Activity, type SystemInfo, logPage, modelsPage, ownerPage, ownersPage, promptsPage, reportsPage, switchTargets, RESOLUTIONS, FEATURES,
+import { withPending, announcementsPage, type Announcement, covenantPage, type Covenant, badgesPage, type BadgeRow, BADGE_METRICS, feedbackPage, type FeedbackQueue, chatGatePage, chatPage, costSettingsPage, costsPage, costsYearPage, errorPage, statsPage, retentionPage, type Retention, systemPage, type Activity, type SystemInfo, logPage, modelsPage, ownerPage, ownersPage, promptsPage, reportsPage, switchTargets, RESOLUTIONS, FEATURES,
   type CatalogEntry, type ChatList, type Costs, type ChatPage, type LogPage, type Models, type OwnerDetail, type OwnerList, type ReportQueue, type SavedPrompts,
-  type Feature, type CostChecks, type Me, type ChatAccess, type ChatReportQueue, chatReportsPage, type DmReportQueue, dmReportsPage, type DmWindow, dmWindowPage, accessPage, supervisorOnly, forRole, kitPage, type Kit, type ToolServerRow } from "./pages.ts";
+  type Feature, type CostChecks, type Me, type ChatAccess, type ChatReportQueue, chatReportsPage, type DmReportQueue, dmReportsPage, type DmWindow, dmWindowPage, accessPage, supervisorOnly, forRole, kitPage, type Kit, type ToolServerRow, crisisPage, type CrisisList } from "./pages.ts";
 import { checkUrl } from "../connections/guard.ts";
 import type { Reviewer } from "./reviewer.ts";
 
@@ -61,6 +61,7 @@ const ROUTES = {
   image: new RegExp(`^/reports/(${UUID})/images/([1-9])$`),
   imageSet: new RegExp(`^/reports/(${UUID})/images/([1-9])/(remove|restore)$`),
   ownerStatus: new RegExp(`^/owners/(${UUID})/(suspend|restore)$`),
+  ownerBirthDate: new RegExp(`^/owners/(${UUID})/birth-date$`),
   twinStatus: new RegExp(`^/twins/(${UUID})/(suspend|restore)$`),
   content: new RegExp(`^/content/(post|comment)/(${UUID})/(remove|restore)$`),
   feedback: new RegExp(`^/feedback/(${UUID})/(reply|close|reopen)$`),
@@ -206,6 +207,11 @@ export function createAdminServer(options: AdminServerOptions): Server {
     if ((m = ROUTES.chat.exec(path))) {
       return chatGatePage(zone, m[1]!, me, me.supervisor ? [] : (await db.call<{ items: ChatAccess[] }>("chat_access_list")).items);
     }
+    if (path === "/crisis") {
+      const at = query.get("at"), after = query.get("after");
+      const cursor = at !== null && !Number.isNaN(Date.parse(at)) && ROUTES.uuid.test(after ?? "") ? [at, after] : [null, null];
+      return crisisPage(zone, await db.call<CrisisList>("crisis_page", ...cursor), me);
+    }
     if (path === "/access") return accessPage(zone, me, (await db.call<{ items: ChatAccess[] }>("chat_access_list")).items, done);
     if (path === "/models") {
       const [models, features, saved] = await Promise.all([db.call<Models>("models"), db.call<Feature[]>("features"), savedKeys(db)]);
@@ -228,6 +234,7 @@ export function createAdminServer(options: AdminServerOptions): Server {
       const month = monthOf(query.get("month"));
       return statsPage(now(), await db.call<Activity>("activity", month));
     }
+    if (path === "/retention") return retentionPage(await db.call<Retention>("retention"));
     if (path === "/system") {
       const [system, machines] = await Promise.all([db.call<SystemInfo>("system"), hosts(options.fly ?? null)]);
       return systemPage(zone, system, machines);
@@ -286,6 +293,10 @@ export function createAdminServer(options: AdminServerOptions): Server {
       await db.call("report_image_set", m[1], Number(m[2]), m[3] === "restore", reason);
     } else if ((m = ROUTES.ownerStatus.exec(path))) {
       await db.call("owner_suspend", m[1], m[2] === "suspend", reason);
+    } else if ((m = ROUTES.ownerBirthDate.exec(path))) {
+      const date = (form.birthDate ?? "").trim();
+      if (!(date === "" || /^\d{4}-\d{2}-\d{2}$/.test(date))) throw new AdminRefusal("生日按 YYYY-MM-DD 填,或者留空(清除)。");
+      await db.call("owner_birth_date_set", m[1], date === "" ? null : date, reason);
     } else if ((m = ROUTES.twinStatus.exec(path))) {
       await db.call("twin_suspend", m[1], m[2] === "suspend", reason);
     } else if ((m = ROUTES.feedback.exec(path))) {
