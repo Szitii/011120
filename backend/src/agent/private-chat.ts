@@ -1,7 +1,7 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { sha256 } from "../companion-import/canonical.ts";
-import { MAX_REPLY_MESSAGES, hasInternalModelLeak, mergeReplyMessages, parseReply } from "../chat/prompt.ts";
-import { SafetyPipeline } from "../chat/safety.ts";
+import { MAX_REPLY_MESSAGES, mergeReplyMessages, parseReply } from "../chat/prompt.ts";
+import { SafetyPipeline, screenLocalAgentOutput } from "../chat/safety.ts";
 import type { AuthenticatedOwnerSession, MvpHttpRequest, MvpHttpResponse } from "../http/types.ts";
 
 /**
@@ -64,22 +64,13 @@ export class PrivateChatPolls {
         || typeof body !== "string" || !body.trim() || body.length > MAX_RAW_REPLY_CHARS) return response(400, { code: "INVALID_REQUEST" });
       const clean = body.trim();
       const hash = sha256(JSON.stringify([claimId, clean]));
-      const parsed = parseReply(clean);
-      // Pure DSML, thinking chains, or abnormal tool calls must never be wrapped as a successful SENT reply.
-      if ("pass" in parsed) {
-        const accepted = await port.reply(id, claimId, hash, [], false);
-        return accepted ? response(200, { accepted: true }) : response(409, { code: "CHAT_CLAIM_STALE" });
-      }
-      const messages = mergeReplyMessages(parsed.messages);
-      if (messages.length === 0 || messages.some(text => text.length > MAX_BUBBLE_CHARS)) return response(400, { code: "INVALID_REQUEST" });
-      if (messages.some(text => hasInternalModelLeak(text))) {
-        const accepted = await port.reply(id, claimId, hash, [], false);
-        return accepted ? response(200, { accepted: true }) : response(409, { code: "CHAT_CLAIM_STALE" });
-      }
-      const scans = messages.map(text => safety.scanOutput(text));
-      const safe = scans.map(scan => scan.sanitized.trim());
-      const blocked = scans.some(scan => scan.decision === "BLOCK") || safe.some(text => text.length === 0 || text.length > MAX_BUBBLE_CHARS);
-      const accepted = await port.reply(id, claimId, hash, blocked ? [] : safe, blocked);
+      const output = screenLocalAgentOutput(clean, MAX_RAW_REPLY_CHARS);
+      // Leave unsafe turns unsubmitted. The existing lease expires and caps generation at three claims.
+      if (!output.text && !output.blocked) return response(422, { code: "CHAT_OUTPUT_UNSAFE" });
+      const parsed = parseReply(output.text);
+      const messages = "pass" in parsed ? [] : mergeReplyMessages(parsed.messages);
+      if (messages.some(text => text.length > MAX_BUBBLE_CHARS)) return response(400, { code: "INVALID_REQUEST" });
+      const accepted = await port.reply(id, claimId, hash, messages, output.blocked);
       return accepted ? response(200, { accepted: true }) : response(409, { code: "CHAT_CLAIM_STALE" });
     }
     return response(403, { code: "AGENT_KEY_SCOPE" });

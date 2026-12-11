@@ -20,6 +20,9 @@ import { promptLines, type PromptTexts } from "./prompt-texts.ts";
 import { related } from "./recall.ts";
 import type { Emotion } from "./voices.ts";
 
+import { stripModelInternalMarkup } from "./internal-output.ts";
+export { hasInternalModelLeak, stripModelInternalMarkup } from "./internal-output.ts";
+
 export const PASS = "[不说话]";
 
 /** How a message the Companion says aloud is marked: [语音] or [语音:开心] at the start of its line. */
@@ -961,30 +964,6 @@ function shouldJoinBubble(prevKind: BubbleKind, prevText: string, nextKind: Bubb
 export function mergeReplyMessages(parts: readonly string[], max = MAX_REPLY_MESSAGES): string[] {
   return parts.length <= max ? [...parts]
     : [...parts.slice(0, max - 1), parts.slice(max - 1).join("\n")];
-}
-
-const DSML_BLOCK = /<[｜|]\s*DSML\s*[｜|][^>]*>[\s\S]*?(?:<\/[｜|]\s*DSML\s*[｜|][^>]*>|$)/gi;
-const DSML_TAG = /<\/?[｜|]\s*DSML\s*[｜|][^>]*>/gi;
-const TOOL_XML_BLOCK = /<(?:function_calls|antml:function_calls|minimax:tool_call|tool_call|tool_response|invoke|parameter)\b[^>]*>[\s\S]*?(?:<\/(?:function_calls|antml:function_calls|minimax:tool_call|tool_call|tool_response|invoke|parameter)>|$)/gi;
-const THINK_XML_BLOCK = /<(?:think|thinking|thought)\b[^>]*>[\s\S]*?(?:<\/(?:think|thinking|thought)>|$)/gi;
-const STRAY_INTERNAL_CLOSE = /<\/(?:[｜|]\s*DSML\s*[｜|][^>]*|function_calls|antml:function_calls|minimax:tool_call|tool_call|tool_response|invoke|parameter|think|thinking|thought)\s*>/gi;
-const INTERNAL_LEAK_HINT = /<[｜|]\s*DSML\s*[｜|]|<\/?(?:function_calls|antml:function_calls|minimax:tool_call|tool_call|tool_response|invoke|parameter|think|thinking|thought)(?:\b[^>]*)?>/i;
-
-/** Strip leaked DSML, XML tool-call markup, and raw thinking blocks from model output. */
-export function stripModelInternalMarkup(text: string): { text: string; stripped: boolean } {
-  const cleaned = text
-    .replace(DSML_BLOCK, "")
-    .replace(DSML_TAG, "")
-    .replace(TOOL_XML_BLOCK, "")
-    .replace(THINK_XML_BLOCK, "")
-    .replace(STRAY_INTERNAL_CLOSE, "")
-    .trim();
-  return { text: cleaned, stripped: cleaned !== text.trim() };
-}
-
-/** Whether text still contains raw DSML, internal tool-call markup, or thinking tags. */
-export function hasInternalModelLeak(text: string): boolean {
-  return INTERNAL_LEAK_HINT.test(text);
 }
 
 /** Exact counts of memories and world-book entries injected into `replyPrompt` for this turn. */
