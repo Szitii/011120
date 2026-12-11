@@ -1,3 +1,6 @@
+import type { ActorContext } from "../../../contracts/community";
+import type { CommunityClient } from "./client";
+import { useTopicSuggestions } from "./useTopicSuggestions";
 import { useEffect, useMemo, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
@@ -5,10 +8,12 @@ import { BottomSheet } from "../components/BottomSheet";
 import { RADIUS } from "../theme/layoutTokens";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
-import { mergeTopicCandidates, normalizeTopicName, SEED_TOPICS } from "./topics";
+import { mergeTopicCandidates, SEED_TOPICS, topicQuery } from "./topics";
 
 export function TopicPicker({
   visible,
+  viewer,
+  readTopics,
   initialQuery = "",
   recentTopics,
   feedTopics,
@@ -16,6 +21,8 @@ export function TopicPicker({
   onClose,
 }: {
   visible: boolean;
+  viewer: ActorContext;
+  readTopics: CommunityClient["topics"];
   initialQuery?: string;
   recentTopics: readonly string[];
   feedTopics: readonly string[];
@@ -30,16 +37,17 @@ export function TopicPicker({
     if (visible) setFilterInput(initialQuery);
   }, [visible, initialQuery]);
 
-  const normalizedQuery = normalizeTopicName(filterInput);
+  const normalizedQuery = topicQuery(filterInput) ?? "";
+  const suggestions = useTopicSuggestions(readTopics, viewer, filterInput, visible);
   const candidates = useMemo(
     () =>
       mergeTopicCandidates({
-        recent: recentTopics,
+        recent: [...suggestions, ...recentTopics],
         feedTopics,
         seeds: SEED_TOPICS,
         query: normalizedQuery,
       }),
-    [recentTopics, feedTopics, normalizedQuery],
+    [suggestions, recentTopics, feedTopics, normalizedQuery],
   );
 
   const hasExactMatch =

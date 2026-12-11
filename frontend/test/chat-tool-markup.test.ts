@@ -74,7 +74,8 @@ test("forwards retain their target and sticker markers retain their original ren
     kind: "comment", postId: "synthetic-post", commentId: "synthetic-comment", author: "小雨", excerpt: `正文${payload}`,
   }, `留言${payload}`);
   const forward = displayChatContent(shareBody);
-  assert.equal(forward.forwarded?.share.commentId, "synthetic-comment");
+  assert.ok(forward.forwarded?.available);
+  assert.equal(forward.forwarded.share.commentId, "synthetic-comment");
   assert.equal(forward.forwarded?.share.excerpt, "正文");
   assert.equal(forward.forwarded?.note, "留言");
   assert.doesNotMatch(forward.text, /DSML|隐藏参数/);

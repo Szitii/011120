@@ -1,4 +1,4 @@
-import { mergeChatMessages, projectChatHead, projectChatMessage } from "./chat-recall.ts";
+import { mergeChatMessages, projectChatMessage } from "./chat-recall.ts";
 import type { ChatImageStorage } from "./chat-images.ts";
 import type {
   AvatarChoice, HomeChanges, HomeWeek, CompanionMoodResult, CompanionDays, CompanionDay, CompanionDayInput, MarriageInput, CompanionSecret, CompanionSecretInput,
@@ -11,6 +11,8 @@ import type {
   ChatPage,
   ChatRecallResult,
   ChatSendResult,
+  ChatShareInput,
+  ChatShare,
   ChatReportInput,
   ChatReportResult,
   ChatSettings,
@@ -125,6 +127,7 @@ export interface ChatClient {
   getChat(chatId: string, cursor?: string): Promise<ChatPage>;
   recallMessage?(chatId: string, messageId: string): Promise<ChatRecallResult>;
   isMessageRecalled?(messageId: string): boolean;
+  isShareUnavailable?(messageId: string): boolean;
   deleteChat(chatId: string): Promise<{ deleted: true }>;
   imageStorage?: ChatImageStorage;
   reportChat?(chatId: string, input: ChatReportInput, key: string): Promise<ChatReportResult>;
@@ -134,6 +137,7 @@ export interface ChatClient {
     mentions?: string[],
     idempotencyKey?: string,
     images?: ChatImageInput[],
+    share?: ChatShareInput,
   ): Promise<ChatSendResult>;
   retryMessage(chatId: string, messageId: string): Promise<ChatRetryResult>;
   getChatSettings(companionId: string): Promise<ChatSettings>;
@@ -179,8 +183,30 @@ export function createChatClient(send: SendFn, getAudio?: (path: string) => Prom
     return true;
   };
   const isRecalled = (id: string) => recalled.has(id);
+  // A late history response must not revive a card after a newer read hid it.
+  let readSequence = 0;
+  const shareReads = new Map<string, { sequence: number; hidden?: ChatShare }>();
+  const isShareUnavailable = (id: string) => shareReads.get(id)?.hidden !== undefined;
+  function noteShare(message: ChatMessage | null, sequence: number) {
+    if (!message?.share) return false;
+    const previous = shareReads.get(message.id);
+    if (previous && (sequence < previous.sequence
+      || (sequence === previous.sequence && previous.hidden && message.share.available))) return false;
+    if (message.share.available === false) {
+      const hidden = { ...message.share, author: null, excerpt: null, firstImage: null };
+      shareReads.set(message.id, { sequence, hidden });
+      return true;
+    }
+    if (!previous) return false;
+    shareReads.set(message.id, { sequence });
+    return previous.hidden !== undefined;
+  }
+  function projectRead(message: ChatMessage): ChatMessage {
+    const hidden = shareReads.get(message.id)?.hidden;
+    return projectChatMessage(hidden ? { ...message, share: hidden } : message, isRecalled, isShareUnavailable);
+  }
   function cachePage(chatId: string, items: readonly ChatMessage[]) {
-    const merged = mergeChatMessages(history.get(chatId) ?? [], items, isRecalled);
+    const merged = mergeChatMessages(history.get(chatId) ?? [], items, isRecalled, isShareUnavailable);
     const incoming = new Set(items.map(message => message.id));
     const preferred = merged.filter(message => incoming.has(message.id));
     const retained = merged.filter(message => !incoming.has(message.id));
@@ -280,11 +306,17 @@ export function createChatClient(send: SendFn, getAudio?: (path: string) => Prom
       : send("POST", `${companion(id)}/own-skills`, input),
     deleteOwnSkill: (id, skillId) => send("DELETE", `${companion(id)}/own-skills/${encodeURIComponent(skillId)}`),
     async listChats() {
+      const sequence = ++readSequence;
       const { items } = await send<{ items: Chat[] }>("GET", "/v0/chats");
-      for (const chat of items) {
-        if (rememberRecall(chat.lastMessage) && history.has(chat.id)) cachePage(chat.id, []);
-      }
-      return { items: items.map(chat => projectChatHead(chat, isRecalled)) };
+      return { items: items.map(chat => {
+        const head = chat.lastMessage;
+        if (!head) return chat;
+        const recalledHead = rememberRecall(head);
+        const changedShare = noteShare(head, sequence);
+        const message = projectRead(head);
+        if ((recalledHead || changedShare) && history.has(chat.id)) cachePage(chat.id, [message]);
+        return message === head ? chat : { ...chat, lastMessage: message };
+      }) };
     },
     openChat(companionIds: string[], title?: string, key?: string) {
       return send(
@@ -296,14 +328,22 @@ export function createChatClient(send: SendFn, getAudio?: (path: string) => Prom
     },
     localHistory: () => history,
     isMessageRecalled: isRecalled,
+    isShareUnavailable,
     async getChat(chatId: string, cursor?: string) {
+      const sequence = ++readSequence;
       const q = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
       const page = await send<ChatPage>("GET", `/v0/chats/${encodeURIComponent(chatId)}${q}`);
-      rememberRecall(page.chat.lastMessage);
-      for (const message of page.items) rememberRecall(message);
-      cachePage(chatId, page.items);
-      return { ...page, chat: projectChatHead(page.chat, isRecalled),
-        items: page.items.map(message => projectChatMessage(message, isRecalled)) };
+      const head = page.chat.lastMessage;
+      rememberRecall(head);
+      noteShare(head, sequence);
+      for (const message of page.items) {
+        rememberRecall(message);
+        noteShare(message, sequence);
+      }
+      const items = page.items.map(projectRead);
+      const lastMessage = head && projectRead(head);
+      cachePage(chatId, lastMessage && !items.some(item => item.id === lastMessage.id) ? [...items, lastMessage] : items);
+      return { ...page, chat: { ...page.chat, lastMessage }, items };
     },
     async recallMessage(chatId, id) {
       const result = await send<ChatRecallResult>("POST",
@@ -322,14 +362,18 @@ export function createChatClient(send: SendFn, getAudio?: (path: string) => Prom
     imageStorage,
     reportChat: (chatId, { messageIds, reason, details }, key) => send("POST",
       `/v0/chats/${encodeURIComponent(chatId)}/reports`, { messageIds, reason, ...(details ? { details } : {}) }, key),
-    sendMessage(chatId, body, mentions, idempotencyKey, images) {
-      return send(
+    async sendMessage(chatId, body, mentions, idempotencyKey, images, share) {
+      const sequence = ++readSequence;
+      const result = await send<ChatSendResult>(
         "POST",
         `/v0/chats/${encodeURIComponent(chatId)}/messages`,
-        { ...(body || !images?.length ? { body } : {}), ...(mentions?.length ? { mentions } : {}),
-          ...(images?.length ? { images } : {}) },
+        { ...(body || (!images?.length && !share) ? { body } : {}), ...(mentions?.length ? { mentions } : {}),
+          ...(images?.length ? { images } : {}), ...(share ? { share } : {}) },
         idempotencyKey ?? makeIdempotencyKey("chat-msg"),
       );
+      if (!result.message?.share) return result;
+      noteShare(result.message, sequence);
+      return { ...result, message: projectRead(result.message) };
     },
     retryMessage(chatId: string, messageId: string) {
       return send(

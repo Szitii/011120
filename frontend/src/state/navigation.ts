@@ -6,6 +6,7 @@ export const ROOT_TABS = ["world", "home", "messages", "my"] as const;
 export type RootTab = typeof ROOT_TABS[number];
 
 export type CommunityTarget =
+  | { type: "topic"; topic: string }
   | { type: "detail"; id: string; commentId?: string; parentCommentId?: string }
   | { type: "profile"; id?: string; companionId?: never; chatId?: never }
   | { type: "profile"; companionId: string; chatId?: string; id?: never }

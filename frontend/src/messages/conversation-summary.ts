@@ -9,7 +9,8 @@ export function conversationSummary(message: ChatMessage | null): string {
   if (message.action) return formatChatAction(message.action, message.companionId);
   if (message.status !== "SENT") return "消息未送达";
   if (isFavoriteSticker(message)) return "收藏表情";
-  const { text, toolOnly, forwarded: shared } = displayChatContent(message.body);
+  const { text, toolOnly, forwarded: shared } = displayChatContent(message.body, message.share);
+  if (shared?.available === false) return text;
   if (shared) {
     const { share, note } = shared;
     const label = share.kind === "comment" ? "评论" : "动态";

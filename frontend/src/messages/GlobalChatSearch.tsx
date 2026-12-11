@@ -28,7 +28,7 @@ export function GlobalChatSearch({ chats, error, onRefresh, client, query, onCha
 }) {
   const styles = useThemedStyles(createStyles);
   const { rows, keyword } = useMemo(() => {
-    const results = searchConversations(chats ?? [], client.localHistory?.() ?? NO_HISTORY, query, client.isMessageRecalled);
+    const results = searchConversations(chats ?? [], client.localHistory?.() ?? NO_HISTORY, query, client.isMessageRecalled, client.isShareUnavailable);
     const rows: Row[] = [];
     const showSupport = Boolean(onOpenSupport && results.keyword && "官方 人工客服 意见反馈".includes(results.keyword));
     if (results.conversations.length || showSupport) {

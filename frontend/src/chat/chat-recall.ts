@@ -1,5 +1,5 @@
 import type { Chat, ChatMessage, ChatRecallResult } from "../../../contracts/chat.ts";
-import { decodeChatContent, displayChatContent, encodeChatReply, isFavoriteSticker, type ChatReply } from "./chat-content.ts";
+import { decodeChatContent, displayChatContent, encodeChatReply, isFavoriteSticker, unavailableShareReply, type ChatReply } from "./chat-content.ts";
 import { compareChatMessages } from "./unread.ts";
 
 const RECALL_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -26,7 +26,7 @@ export function recalledReply(reply: ChatReply | undefined, isRecalled: IsRecall
     : reply;
 }
 
-export function projectChatMessage(message: ChatMessage, isRecalled: IsRecalled): ChatMessage {
+export function projectChatMessage(message: ChatMessage, isRecalled: IsRecalled, isShareUnavailable = unknownRecall): ChatMessage {
   if (message.status === "RECALLED" || isRecalled(message.id)) {
     return {
       ...message, status: "RECALLED", body: null, audio: null, images: [], share: null,
@@ -34,9 +34,12 @@ export function projectChatMessage(message: ChatMessage, isRecalled: IsRecalled)
       failure: null, connectionFailure: null, retryable: false,
     };
   }
+  if (message.share && (message.share.available === false || isShareUnavailable(message.id))) {
+    return { ...message, body: null, share: { ...message.share, available: false, author: null, excerpt: null, firstImage: null } };
+  }
   if (!message.body?.includes("\n")) return message;
   const { text, reply } = decodeChatContent(message.body);
-  const safeReply = recalledReply(reply, isRecalled);
+  const safeReply = recalledReply(unavailableShareReply(reply, isShareUnavailable), isRecalled);
   if (safeReply && safeReply !== reply) {
     return { ...message, body: encodeChatReply(text, safeReply) ?? text };
   }
@@ -45,6 +48,7 @@ export function projectChatMessage(message: ChatMessage, isRecalled: IsRecalled)
 
 export function mergeChatMessages(
   existing: readonly ChatMessage[], incoming: readonly ChatMessage[], known: IsRecalled = unknownRecall,
+  hiddenShare: IsRecalled = unknownRecall,
 ): ChatMessage[] {
   const messages = new Map<string, ChatMessage>();
   const recalled = new Set<string>();
@@ -54,7 +58,8 @@ export function mergeChatMessages(
       messages.set(message.id, message);
     }
   }
-  return Array.from(messages.values(), message => projectChatMessage(message, id => recalled.has(id) || known(id)))
+  return Array.from(messages.values(), message => projectChatMessage(message, id => recalled.has(id) || known(id),
+    id => messages.get(id)?.share?.available === false || hiddenShare(id)))
     .sort(compareChatMessages);
 }
 

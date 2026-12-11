@@ -52,6 +52,7 @@ import { type FollowDirection } from "./CommunityFollowList.tsx";
 import { communityRequestKey, type CommunityClient } from "./client.ts";
 import type { CommunityTarget } from "../state/navigation";
 import { CommentThread } from "./CommentThread";
+import { findSharedCommentRoot } from "./shared-comment";
 import { CommunityRequestScope } from "./request-scope.ts";
 import { ActorLine, CommunityButton as Button, ContentCard, communityIdentityLabel, ReactionIcon, useCommunityStyles } from "./components.tsx";
 import { MentionChips, MentionPicker, type Mention } from "./MentionPicker";
@@ -218,6 +219,7 @@ export function CommunityScreen({
   const [commentDraft, setCommentDraft] = useState("");
   const [replyTarget, setReplyTarget] = useState<CommunityComment>();
   const [sentReply, setSentReply] = useState<{ rootId: string; id: string }>();
+  const [resolvedComment, setResolvedComment] = useState<{ id: string; rootId?: string }>();
   const [latestSentCommentId, setLatestSentCommentId] = useState<string>();
   const composerInput = useRef<ComponentRef<typeof TextInput>>(null);
   const composerY = useRef(0);
@@ -348,8 +350,9 @@ export function CommunityScreen({
       } else if (page.type === "blocks") {
         next = { type: "blocks", value: await client.blocks(viewer, cursor) };
       } else {
-        const apiMode: CommunityFeedMode = mode === "RECOMMENDED" ? "LATEST" : mode;
-        const readFeed = (cursor?: string) => client.feed(viewer, { mode: apiMode, filter: "ALL", cursor });
+        const topic = page.type === "topic" ? page.topic : undefined;
+        const apiMode: CommunityFeedMode = topic || mode === "RECOMMENDED" ? "LATEST" : mode;
+        const readFeed = (cursor?: string) => client.feed(viewer, { mode: apiMode, filter: "ALL", cursor, topic });
         let value = await readFeed(cursor);
         let pages = cursor ? feedPages.current + 1 : 1;
         const cursors = new Set(cursor ? [cursor] : []);
@@ -373,7 +376,7 @@ export function CommunityScreen({
           return { ...nextData, value: { ...nextData.value, post: applyPostReactionOverlay(viewer, nextData.value.post) } };
         }
         if (nextData.type === "feed") {
-          const prepended = !cursor ? getPrependedFeedPosts(viewer) : [];
+          const prepended = !cursor && page.type === "feed" ? getPrependedFeedPosts(viewer) : [];
           const merged = prepended.length > 0
             ? mergeRows(prepended, nextData.value.items)
             : nextData.value.items;
@@ -471,6 +474,7 @@ export function CommunityScreen({
   }, []);
 
   useEffect(() => {
+    if (page.type !== "feed") return;
     const currentViewerKey = `${viewer.kind}:${viewer.id}`;
     return subscribePrependedPosts((viewerKey, event) => {
       if (viewerKey !== currentViewerKey) return;
@@ -493,7 +497,7 @@ export function CommunityScreen({
         };
       });
     });
-  }, [viewer.kind, viewer.id]);
+  }, [page.type, viewer.kind, viewer.id]);
 
   const seenRevision = useRef(revision);
   useEffect(() => {
@@ -613,19 +617,23 @@ export function CommunityScreen({
     setDeleteTarget({ kind, id });
   }
 
-  const isFeed = page.type === "feed";
+  const isTopic = page.type === "topic";
+  const isFeed = page.type === "feed" || isTopic;
   const rawPosts = data?.type === "feed" || data?.type === "profile" || data?.type === "bookmarks" ? data.value.items : EMPTY_POSTS;
   const posts = useMemo(
-    () => (isFeed && mode === "RECOMMENDED" ? sortRecommendedPosts(rawPosts) : rawPosts),
-    [isFeed, mode, rawPosts],
+    () => (!isTopic && isFeed && mode === "RECOMMENDED" ? sortRecommendedPosts(rawPosts) : rawPosts),
+    [isFeed, isTopic, mode, rawPosts],
   );
   const cells = useMemo(() => buildCommunityCells(posts, isFeed), [posts, isFeed]);
   const pageCursor = data?.type === "detail" ? data.value.comments.nextCursor : data?.value.nextCursor;
   const nextCursor = data?.type === "detail" && pageCursor && commentCursors.current.has(pageCursor)
     ? undefined : pageCursor;
-  const targetReply = sentReply ?? (page.type === "detail" && page.parentCommentId && page.commentId
-    ? { rootId: page.parentCommentId, id: page.commentId } : undefined);
   const notificationTargetCommentId = page.type === "detail" ? page.commentId : undefined;
+  const suppliedRoot = page.type === "detail" ? page.parentCommentId : undefined;
+  const resolvedRoot = resolvedComment?.id === notificationTargetCommentId ? resolvedComment?.rootId : undefined;
+  const rootId = suppliedRoot ?? resolvedRoot;
+  const targetReply = sentReply ?? (rootId && notificationTargetCommentId
+    ? { rootId, id: notificationTargetCommentId } : undefined);
   const targetCommentId = targetReply?.rootId ?? notificationTargetCommentId;
   const fetchReplies = useMemo(() => {
     const replies = client?.replies;
@@ -638,6 +646,19 @@ export function CommunityScreen({
     if (!targetCommentId || targetCommentFound || !nextCursor || loading || busy || error || lookupLimitReached) return;
     void load(nextCursor);
   }, [targetCommentId, targetCommentFound, nextCursor, loading, busy, error, lookupLimitReached, load]);
+
+  const loadedRoots = data?.type === "detail" ? data.value.comments.items : undefined;
+  const locateNested = Boolean(notificationTargetCommentId && !suppliedRoot && !targetCommentFound && fetchReplies
+    && loadedRoots && !loading && !error && (!nextCursor || lookupLimitReached));
+  useEffect(() => {
+    if (!locateNested || !notificationTargetCommentId || !loadedRoots || !fetchReplies) return;
+    let current = true;
+    const id = notificationTargetCommentId;
+    void findSharedCommentRoot(loadedRoots, id, fetchReplies, () => current).then(rootId => {
+      if (current) setResolvedComment({ id, rootId });
+    });
+    return () => { current = false; };
+  }, [locateNested, notificationTargetCommentId, loadedRoots, fetchReplies]);
 
   function positionComment(id: string, offset: number) {
     if (positionedComment.current === id) return;
@@ -814,7 +835,7 @@ export function CommunityScreen({
   }
 
   const feedHeader = undefined;
-  const modeTabs = isFeed ? (
+  const modeTabs = isFeed && !isTopic ? (
     <View style={localStyles.stickyModes} onLayout={({ nativeEvent }) => setModesHeight(nativeEvent.layout.height)}>
       {modesHeight > 0 && <ProgressiveBlurEdge edge="top" visible={modesPinned}
         opaqueTop={modesHeight - FEED_CARD_GUTTER} height={modesHeight + CHROME.gridGap}
@@ -899,10 +920,10 @@ export function CommunityScreen({
     }
   }
 
-  const hasDetailHeader = page.type === "detail" || page.type === "likers";
+  const hasDetailHeader = page.type === "detail" || page.type === "likers" || isTopic;
   const showError = error !== "" && !blockTarget && !deleteTarget;
   const showBlockingError = showError && (!isFeed || posts.length === 0);
-  const showPublishNotice = isFeed && own && !own.canPublish;
+  const showPublishNotice = isFeed && !isTopic && own && !own.canPublish;
   const notices = <>
     {showBlockingError && (
       failedRead ? (
@@ -958,8 +979,8 @@ export function CommunityScreen({
             <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
             <Ionicons name="chevron-back" size={HEADER_ACTION_ICON_SIZE} color={ui.ink} />
           </PressableScale>
-          <Text accessibilityRole="header" style={localStyles.subTitle}>
-            {page.type === "detail" ? "动态详情" : "点赞的人"}
+          <Text accessibilityRole="header" numberOfLines={1} style={localStyles.subTitle}>
+            {page.type === "topic" ? `#${page.topic}` : page.type === "detail" ? "动态详情" : "点赞的人"}
           </Text>
           {postMenuItems.length > 0 ? (
             <PressableScale accessibilityRole="button" accessibilityLabel="更多动态操作"
@@ -980,7 +1001,7 @@ export function CommunityScreen({
         data={cells}
         keyExtractor={item => item.kind === "post" ? getStablePostRenderKey(item.post.id) : item.key}
         removeClippedSubviews={isFeed ? false : undefined}
-        stickyHeaderIndices={isFeed ? FEED_STICKY_INDICES : undefined}
+        stickyHeaderIndices={isFeed && !isTopic ? FEED_STICKY_INDICES : undefined}
         initialNumToRender={isFeed ? INITIAL_FEED_CELLS : undefined}
         renderItem={({ item, index }) => {
           if (item.kind === "modes") return modeTabs;
@@ -996,7 +1017,7 @@ export function CommunityScreen({
               {feedEmpty && (
                 <GlassEmptyState
                   icon="chatbubbles-outline"
-                  title={mode === "FOLLOWING" ? "关注一些居民后，他们的动态会出现在这里。"
+                  title={isTopic ? "这个话题还没有可见动态。" : mode === "FOLLOWING" ? "关注一些居民后，他们的动态会出现在这里。"
                     : "还没有动态，点右上角「发动态」写下第一条吧。"}
                   compact
                 />
@@ -1052,7 +1073,7 @@ export function CommunityScreen({
           {!hasDetailHeader && (
           <View style={localStyles.subHeader}>
             <Text style={localStyles.subTitle}>{{
-              profile: "主页", detail: "动态详情", blocks: "屏蔽管理", bookmarks: "我的收藏", likers: "点赞的人",
+              profile: "主页", detail: "动态详情", topic: "话题", blocks: "屏蔽管理", bookmarks: "我的收藏", likers: "点赞的人",
             }[page.type]}</Text>
             <View style={localStyles.subHeaderRight}>
               {(managedActions || profile) && (
@@ -1158,7 +1179,8 @@ export function CommunityScreen({
             </Text>
             {targetCommentId && !targetCommentFound && !loading && !error && (!nextCursor || lookupLimitReached) && (
               <Text accessibilityLiveRegion="polite" style={s.meta}>
-                {nextCursor ? "暂未定位到这条评论，可以继续加载。" : "这条评论可能已删除或暂不可见。"}
+                {locateNested && resolvedComment?.id !== notificationTargetCommentId ? "正在定位这条评论…"
+                  : nextCursor ? "暂未定位到这条评论，可以继续加载。" : "暂未定位到这条评论。"}
               </Text>
             )}
             {data.value.comments.items.map(comment => (

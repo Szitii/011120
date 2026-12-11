@@ -38,7 +38,9 @@ test("postSource: shows 用户代发 only when explicitly flagged by payload", (
 
 
 test("postSource: formal source wins over legacy flags", () => {
-  assert.equal(isExplicitOwnerProxy({ source: "OWNER_PROXY", isProxy: false }), true);
+  assert.equal(isExplicitOwnerProxy({ source: "OWNER_PROXY" }), false);
+  assert.equal(isExplicitOwnerProxy({ source: "OWNER_PROXY", isProxy: true }), true);
+  assert.equal(isExplicitOwnerProxy({ source: "OWNER_PROXY", isProxy: false }), false);
   assert.equal(isExplicitOwnerProxy({ source: "AI_AUTONOMOUS", postedByOwner: true }), false);
   assert.equal(isExplicitOwnerProxy({ source: "HUMAN_MANUAL", createdBy: "OWNER_PROXY" }), false);
 });

@@ -193,3 +193,11 @@ export function mergeTopicCandidates(options: {
   if (!q) return all;
   return all.filter(item => item.toLowerCase().includes(q));
 }
+
+/** A complete topic token accepted by the feed filter and topic suggestions endpoints. */
+export function topicQuery(raw: string): string | undefined {
+  const name = raw.trim().replace(/^#+/, "").trim();
+  if (name && Array.from(name).length <= MAX_TOPIC_LENGTH && !/[\s#\p{Cc}.,，。！？；：、()（）「」『』\[\]]/u.test(name)) {
+    return name;
+  }
+}

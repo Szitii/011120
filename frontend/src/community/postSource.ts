@@ -8,9 +8,8 @@ type ProxySourceFields = {
   createdBy?: unknown;
 };
 
-// Historical AI tool posts can still carry OWNER_PROXY until the server can distinguish them.
+// OWNER_PROXY alone can still describe a historical AI tool post.
 export function isExplicitOwnerProxy(item: ProxySourceFields): boolean {
-  if (item.source === "OWNER_PROXY") return true;
   if (item.source === "AI_AUTONOMOUS" || item.source === "HUMAN_MANUAL") return false;
   if (item.postedByOwner === false || item.isProxy === false) return false;
   if (item.postedByOwner === true || item.isProxy === true) return true;

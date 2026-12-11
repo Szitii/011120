@@ -30,6 +30,7 @@ import {
   searchResultTarget,
 } from "./search";
 import { SEED_TOPICS } from "./topic-text";
+import { useTopicSuggestions } from "./useTopicSuggestions";
 
 const TOUCH_TARGET = 44;
 const SEARCH_TABS = SEARCH_CATEGORIES.map(({ id, label }) => ({ key: id, label }));
@@ -47,6 +48,7 @@ export function CommunitySearchScreen({
   ownerId,
   viewer,
   search,
+  readTopics,
   revision,
   visible = true,
   initialQuery,
@@ -57,6 +59,7 @@ export function CommunitySearchScreen({
   ownerId: string;
   viewer: ActorContext;
   search: CommunityClient["search"];
+  readTopics: CommunityClient["topics"];
   revision: number;
   visible?: boolean;
   initialQuery?: string;
@@ -80,6 +83,7 @@ export function CommunitySearchScreen({
   const request = useRef<AbortController | undefined>(undefined);
   const query = searchQuery(input);
   const hasInput = input.trim().length > 0;
+  const hotTopics = useTopicSuggestions(readTopics, viewer, "", visible && !hasInput);
   const key = JSON.stringify([viewer.kind, viewer.id, query, category, revision]);
   const invalidQuery = !query && input.replace(/^\s*@*/, "").trim() !== "";
   const visibleResult = results?.key === key ? results : undefined;
@@ -318,12 +322,12 @@ export function CommunitySearchScreen({
               <Text style={ls.sectionTitle}>推荐话题</Text>
             </View>
             <View style={ls.pillWrap}>
-              {SEED_TOPICS.map(topic => (
+              {(hotTopics.length ? hotTopics : SEED_TOPICS).map(topic => (
                 <Pressable
                   key={topic}
                   accessibilityRole="button"
                   accessibilityLabel={`探索话题 ${topic}`}
-                  onPress={() => pickSuggestion(`#${topic}`, "POST")}
+                  onPress={() => { Keyboard.dismiss(); onNavigate({ type: "topic", topic }); }}
                   style={({ pressed }) => [ls.topicPill, pressed && { opacity: 0.72 }]}
                 >
                   <Text style={ls.topicPillText} numberOfLines={1}>#{topic}</Text>

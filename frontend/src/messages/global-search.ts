@@ -8,6 +8,7 @@ export function searchConversations(
   history: ReadonlyMap<string, readonly ChatMessage[]>,
   query: string,
   isRecalled?: (messageId: string) => boolean,
+  hiddenShare?: (messageId: string) => boolean,
 ) {
   const keyword = historyKeyword(query);
   const conversations: { chat: Chat; title: string; matchedMember?: string }[] = [];
@@ -21,7 +22,7 @@ export function searchConversations(
     else if (matchedMember) conversations.push({ chat, title, matchedMember });
 
     const candidates = mergeChatMessages(history.get(chat.id) ?? [], chat.lastMessage ? [chat.lastMessage] : [],
-      isRecalled);
+      isRecalled, hiddenShare);
     for (const message of candidates) {
       if (historyMatches(message, keyword, { type: "all" })) records.push({ chat, message, summary: historySummary(message) });
     }

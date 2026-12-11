@@ -525,7 +525,8 @@ export const ContentCard = memo(function ContentCard({
     <Text selectable={!onDetail && !onCommentActions} style={bodyTextStyle}>
       {replyPrefix}
       {bodySegments.map((segment, index) => {
-        if (segment.kind === "topic" && onTopicPress) {
+        if (segment.kind === "topic" && onTopicPress
+          && (!("topics" in item) || item.topics === undefined || item.topics.some(topic => topic.toLowerCase() === segment.value.toLowerCase()))) {
           return (
             <Text
               key={`${index}-${segment.value}`}

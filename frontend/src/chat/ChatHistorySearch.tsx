@@ -84,7 +84,7 @@ export function ChatHistorySearch({ client, chatId, ownerId, ownerName, ownerAva
         setMore(cursor.current !== null);
         setChat(page.chat);
         const known = new Set(history.current.map(item => item.id));
-        const merged = mergeChatMessages(history.current, page.items, client.isMessageRecalled);
+        const merged = mergeChatMessages(history.current, page.items, client.isMessageRecalled, client.isShareUnavailable);
         history.current = merged;
         setItems(merged);
         if (cursor.current === null || merged.some(item => !known.has(item.id) && historyMatches(item, term, scope))

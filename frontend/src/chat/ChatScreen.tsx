@@ -1,7 +1,7 @@
 import { applyChatRecall, canRecallMessage, mergeChatMessages, projectChatHead, recallEditingText, recalledReply, recallErrorMessage } from "./chat-recall";
 import type { FavoriteDeliveryStatus } from "./favorite-delivery";
 import { CommunityShareCard, type ResolveSharedImage } from "./CommunityShareCard";
-import type { CommunityShare } from "../community/share-message";
+import { SHARE_UNAVAILABLE, type CommunityShareTarget } from "../community/share-message";
 import * as ImagePicker from "expo-image-picker";
 import { Image as ExpoImage } from "expo-image";
 import { preparePostImage, randomUuidLower, readMediaBytes } from "../community/imagePrep";
@@ -65,7 +65,7 @@ import { ChatBubbleMotionRow } from "./ChatBubbleMotionRow";
 import { AttachmentBloomMenu } from "./AttachmentBloomMenu";
 import type { FavoriteEmoji } from "./favorite-emoji-index";
 import { saveChatImageFavorite } from "./favorite-emoji-store";
-import { displayChatContent, encodeChatReply, FAVORITE_STICKER_BODY, HIDDEN_CHAT_TOOL_CONTENT, isFavoriteSticker, MAX_CHAT_BODY, type ChatReply } from "./chat-content";
+import { displayChatContent, encodeChatReply, FAVORITE_STICKER_BODY, HIDDEN_CHAT_TOOL_CONTENT, isFavoriteSticker, MAX_CHAT_BODY, unavailableShareReply, type ChatReply } from "./chat-content";
 import { floatingDateDuringScroll } from "./chat-viewport";
 import { useChatKeyboard } from "./useChatKeyboard";
 import { ChatEmojiPanel } from "./ChatEmojiPanel";
@@ -158,7 +158,7 @@ export function ChatScreen({
   onMessageRecalled?: (chatId: string, message: ChatMessage) => void;
   onOpenSettings: (chatId: string, companionId?: string, focusConnection?: boolean) => void;
   onOpenProfile: (companionId: string | null, chatId?: string) => void;
-  onOpenCommunityShare?: (share: CommunityShare) => void;
+  onOpenCommunityShare?: (share: CommunityShareTarget) => void;
   resolveSharedImage?: ResolveSharedImage;
 }) {
   const { skin, ui } = useSkin();
@@ -193,6 +193,8 @@ export function ChatScreen({
   const recalledIds = useMemo(() => new Set(messages.filter(item => item.status === "RECALLED").map(item => item.id)), [messages]);
   const isRecalled = useCallback((id: string) => recalledIds.has(id)
     || !!client.isMessageRecalled?.(id), [client, recalledIds]);
+  const unavailableShares = useMemo(() => new Set(messages.filter(item => item.share?.available === false).map(item => item.id)), [messages]);
+  const isUnavailableShare = (id: string) => unavailableShares.has(id) || !!client.isShareUnavailable?.(id);
   const lightboxUri = lightboxPhoto && !isRecalled(lightboxPhoto.messageId) ? lightboxPhoto.uri : undefined;
   useEffect(() => {
     if (playback?.id && isRecalled(playback.id)) stopPlayback();
@@ -370,7 +372,9 @@ export function ChatScreen({
   const [expandedVoiceIds, setExpandedVoiceIds] = useState<Record<string, boolean>>({});
   const [focusedMessage, setFocusedMessage] = useState<MessageFocus>();
   const activeFocus = focusedMessage && !isRecalled(focusedMessage.messageId) ? focusedMessage : undefined;
-  const { quote, voice: voiceMenuMsg, image: menuImage } = activeFocus ?? {};
+  const { quote: focusedQuote, voice: voiceMenuMsg, image: menuImage } = activeFocus ?? {};
+  const quote = focusedQuote && isUnavailableShare(focusedQuote.messageId)
+    ? { ...focusedQuote, text: SHARE_UNAVAILABLE } : focusedQuote;
   const reportMenuId = activeFocus?.reportable ? activeFocus.messageId : undefined;
   const focusTarget = activeFocus && messages.find(item => item.id === activeFocus.messageId);
   const [reportSelection, setReportSelection] = useState<string[]>();
@@ -380,7 +384,7 @@ export function ChatScreen({
   const [reply, setReply] = useState<ChatReply>();
   const recallPending = useRef<{ session: number } | undefined>(undefined);
   const [recallDraft, setRecallDraft] = useState<{ id: string; text: string }>();
-  const visibleReply = recalledReply(reply, isRecalled);
+  const visibleReply = recalledReply(unavailableShareReply(reply, isUnavailableShare), isRecalled);
   const [toast, setToast] = useState("");
   const clearToast = useCallback(() => setToast(""), []);
   const savingImage = useRef<AbortController | undefined>(undefined);
@@ -573,7 +577,7 @@ export function ChatScreen({
           const selectedTail = selection.items.at(-1);
           const fetchedTail = items.at(-1);
           if (selectedTail && (!fetchedTail || compareChatMessages(selectedTail, fetchedTail) >= 0)) cursor = selection.nextCursor;
-          items = mergeChatMessages(selection.items, items, client.isMessageRecalled);
+          items = mergeChatMessages(selection.items, items, client.isMessageRecalled, client.isShareUnavailable);
           firstUnread = firstUnreadMessageId(items, page.chat);
           if (items.some(item => item.id === selection.id)) {
             waitingForUnread.current = selection.id;
@@ -610,7 +614,7 @@ export function ChatScreen({
       latestFetched.current = page.items[0];
       setChat(projectChatHead(page.chat, id => !!client.isMessageRecalled?.(id)));
       setMessages(previous => mergeChatMessages(silent ? previous : [], items,
-        client.isMessageRecalled));
+        client.isMessageRecalled, client.isShareUnavailable));
       if (!silent) setError(null);
       return true;
     } catch (e) {
@@ -965,7 +969,7 @@ export function ChatScreen({
 
   function acceptSent(result: ChatSendResult, targetId: string) {
     reqVersionRef.current++;
-    setMessages(previous => mergeChatMessages(previous, [result.message], client.isMessageRecalled));
+    setMessages(previous => mergeChatMessages(previous, [result.message], client.isMessageRecalled, client.isShareUnavailable));
     setChat(previous => previous ? { ...previous, typing: result.typing, replying: result.replying } : previous);
     setError(null);
     if (result.replying) void loadLatest(targetId, true);
@@ -990,7 +994,7 @@ export function ChatScreen({
       reqVersionRef.current++;
       if (latestFetched.current?.id === item.id) latestFetched.current = result.message;
       setReply(current => recalledReply(current, id => id === item.id));
-      setMessages(previous => mergeChatMessages(previous, [result.message], client.isMessageRecalled));
+      setMessages(previous => mergeChatMessages(previous, [result.message], client.isMessageRecalled, client.isShareUnavailable));
       setChat(previous => previous ? applyChatRecall(previous, result) : previous);
       if (editingText) setRecallDraft({ id: item.id, text: editingText });
       const sticker = favoritePath(item);
@@ -1087,7 +1091,7 @@ export function ChatScreen({
         seen.add(cursor);
         const older = await client.getChat(targetId, cursor);
         if (session !== sessionRef.current) return;
-        setMessages(previous => mergeChatMessages(older.items, previous, client.isMessageRecalled));
+        setMessages(previous => mergeChatMessages(previous, older.items, client.isMessageRecalled, client.isShareUnavailable));
         cursor = older.nextCursor && !seen.has(older.nextCursor) ? older.nextCursor : null;
         setNextCursor(cursor);
         if (cursor === null) cursorExhaustedRef.current = true;
@@ -1511,11 +1515,10 @@ export function ChatScreen({
             const stickerPath = favoritePath(item);
             const localSticker = stickerPath && (favoriteDelivery?.send.image.input.path === stickerPath
               ? favoriteDelivery.send.image : confirmedStickerPreviews.current.get(stickerPath));
-            const display = displayChatContent(item.body);
-            const content = { ...display, reply: recalledReply(display.reply, isRecalled) };
+            const display = displayChatContent(item.body, item.share);
+            const content = { ...display, reply: recalledReply(unavailableShareReply(display.reply, isUnavailableShare), isRecalled) };
             const recallable = canRecall && !unconfirmed;
-            const forwarded = item.status === "SENT" && !item.audio && !item.images?.length
-              ? content.forwarded : undefined;
+            const forwarded = item.status === "SENT" ? content.forwarded : undefined;
             const imageOnly = !!item.images?.length && (!content.text || content.text === "[图片]" || sticker);
             const readableBody = sticker ? "收藏表情" : imageOnly ? "图片"
               : content.text || (item.audio ? "语音消息" : "");
@@ -1670,6 +1673,16 @@ export function ChatScreen({
                           <Text numberOfLines={2} style={styles.replyCardText}>{content.reply.speaker
                             ? `${content.reply.speaker}：${content.reply.excerpt}` : content.reply.excerpt}</Text>
                         </Pressable>}
+                        {forwarded && (
+                          <Pressable accessibilityRole="button"
+                            onPress={() => {
+                              if (forwarded.available) onOpenCommunityShare?.(forwarded.share);
+                              else setToast(SHARE_UNAVAILABLE);
+                            }}
+                            onLongPress={openMessageMenu}>
+                            <CommunityShareCard share={forwarded} resolveImage={resolveSharedImage} />
+                          </Pressable>
+                        )}
                         {item.images?.map(image => (
                           <ChatHistoryImage key={image.path} image={image} storage={client.imageStorage}
                             sticker={sticker} delivery={delivery?.status}
@@ -1747,10 +1760,8 @@ export function ChatScreen({
                             )}
                           </View>
                         ) : (
-                          imageOnly || (content.reply && !content.text) ? null : <Pressable
-                            onPress={forwarded && onOpenCommunityShare
-                              ? () => onOpenCommunityShare(forwarded.share) : handleBubbleTap}
-                            accessibilityRole={forwarded && onOpenCommunityShare ? "button" : undefined}
+                          forwarded || imageOnly || (content.reply && !content.text) ? null : <Pressable
+                            onPress={handleBubbleTap}
                             onLongPress={openMessageMenu}
                             accessibilityActions={textA11yActions}
                             onAccessibilityAction={event => {
@@ -1769,13 +1780,9 @@ export function ChatScreen({
                               }
                             }}
                           >
-                            {forwarded ? (
-                              <CommunityShareCard share={forwarded.share} note={forwarded.note} resolveImage={resolveSharedImage} />
-                            ) : (
-                              <Text style={[styles.msgText, isMine && !isPureEmoji && { color: theme.mineText }, isPureEmoji && styles.emojiOnlyText]}>
-                                {content.text || (content.toolOnly ? HIDDEN_CHAT_TOOL_CONTENT : "（消息暂不可显示）")}
-                              </Text>
-                            )}
+                            <Text style={[styles.msgText, isMine && !isPureEmoji && { color: theme.mineText }, isPureEmoji && styles.emojiOnlyText]}>
+                              {content.text || (content.toolOnly ? HIDDEN_CHAT_TOOL_CONTENT : "（消息暂不可显示）")}
+                            </Text>
                           </Pressable>
                         )}
                       </>
@@ -1866,7 +1873,7 @@ export function ChatScreen({
           else if (voiceMenuMsg && chat && voiceMenuMsg.body) {
             const speaker = voiceMenuMsg.companionId === null ? ownerName
               : chat.members.find(member => member.companionId === voiceMenuMsg.companionId)?.displayName ?? title;
-            const body = displayChatContent(voiceMenuMsg.body).text;
+            const body = displayChatContent(voiceMenuMsg.body, voiceMenuMsg.share).text;
             if (!body) return;
             startReply({ chatId: chat.id, messageId: voiceMenuMsg.id, speaker, text: body, sentAt: voiceMenuMsg.sentAt }, true);
           }
@@ -1877,7 +1884,7 @@ export function ChatScreen({
           setFocusedMessage(undefined);
         }}
         onSaveVoiceQuote={onSaveQuote && chat ? (m) => {
-          const transcript = displayChatContent(m.body).text;
+          const transcript = displayChatContent(m.body, m.share).text;
           if (!transcript) return;
           const speaker = m.companionId === null
             ? ownerName
@@ -2665,7 +2672,7 @@ function ChatDepthFocusMenu({
 
   const bubbleScale = reducedMotion ? 1 : anim.interpolate({ inputRange: [0, 1], outputRange: [0.97, 1.03] });
   const menuScale = reducedMotion ? 1 : anim.interpolate({ inputRange: [0, 1], outputRange: [0.92, 1] });
-  const voiceText = displayChatContent(voiceMenuMsg?.body).text;
+  const voiceText = displayChatContent(voiceMenuMsg?.body, voiceMenuMsg?.share).text;
   const previewText = quote?.text ?? voiceText;
   const silverRim = skin.isDark ? "rgba(255,255,255,0.22)" : "rgba(255,255,255,0.88)";
 

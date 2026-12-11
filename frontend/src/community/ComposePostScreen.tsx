@@ -1003,7 +1003,7 @@ export function ComposePostScreen({
 
       {draft && (
         <TopicPicker
-          visible={Boolean(topicPicker)}
+          visible={Boolean(topicPicker)} viewer={viewer} readTopics={client.topics}
           initialQuery={activeTopicQuery(draft.text, topicPicker?.trigger)}
           recentTopics={recentTopics}
           feedTopics={getCachedViewerPosts(viewer).flatMap(post => extractTopics(post.body))}

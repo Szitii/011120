@@ -1,8 +1,13 @@
-export type CommunityShare = {
+import type { ChatSendInput, ChatShare, ChatShareInput } from "../../../contracts/chat.ts";
+
+export type CommunityShareTarget = {
   kind: "post" | "comment";
   postId: string;
   commentId?: string;
   parentCommentId?: string;
+};
+
+export type CommunityShare = CommunityShareTarget & {
   author: string;
   excerpt: string;
   imagePath?: string;
@@ -66,4 +71,34 @@ export function parseCommunityShare(body?: string | null): { share: CommunitySha
   } catch {
     return;
   }
+}
+
+
+export const SHARE_UNAVAILABLE = "内容已不可见";
+const SHARE_ONLY_BODY = "[分享]";
+
+export function structuredShareInput(target: CommunityShareTarget, note: string): ChatSendInput & { share: ChatShareInput } {
+  const body = note.trim();
+  const share: ChatShareInput = target.kind === "post"
+    ? { kind: "POST", postId: target.postId }
+    : { kind: "COMMENT", postId: target.postId, commentId: target.commentId };
+  return { share, ...(body ? { body } : {}) };
+}
+
+export type ShareDisplay = { available: false } | { available: true; share: CommunityShare; note: string };
+
+export function decodeStructuredShare(card: ChatShare, body: string): ShareDisplay {
+  if (card.available !== true || (card.kind === "COMMENT" && !card.commentId)) return { available: false };
+  return {
+    available: true,
+    share: {
+      kind: card.kind === "POST" ? "post" : "comment",
+      postId: card.postId,
+      ...(card.kind === "COMMENT" && card.commentId ? { commentId: card.commentId } : {}),
+      author: card.author?.displayName || "用户",
+      excerpt: card.excerpt ?? "",
+      ...(card.firstImage && mediaPattern.test(card.firstImage) ? { imagePath: card.firstImage } : {}),
+    },
+    note: body.trim() === SHARE_ONLY_BODY ? "" : body,
+  };
 }

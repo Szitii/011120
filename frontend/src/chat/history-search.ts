@@ -20,7 +20,7 @@ export const historyKeyword = (value: string) => normalize(value.trim());
 export function historySummary(message: ChatMessage): string {
   if (message.status === "RECALLED") return "撤回了一条消息";
   if (isFavoriteSticker(message)) return "收藏表情";
-  const { text, toolOnly } = displayChatContent(message.body);
+  const { text, toolOnly } = displayChatContent(message.body, message.share);
   if (text && !(message.images?.length && text === "[图片]")) return text.replace(/\s+/g, " ");
   if (message.images?.length) return "图片";
   if (message.audio) return "语音消息";
@@ -34,7 +34,7 @@ export function historyMatches(message: ChatMessage, keyword: string, filter: Hi
     if (!(time >= filter.start && time < filter.end)) return false;
   }
   if (filter.type === "media" && !message.images?.length) return false;
-  if (filter.type === "forwarded" && !displayChatContent(message.body).forwarded) return false;
+  if (filter.type === "forwarded" && !displayChatContent(message.body, message.share).forwarded) return false;
   return !keyword || normalize(historySummary(message)).includes(keyword);
 }
 

@@ -14,7 +14,8 @@ import { useReducedMotion } from "../theme/motionTokens";
 import { RADIUS, SPACING } from "../theme/layoutTokens";
 import { communityRequestKey } from "./client";
 import { CommunityButton } from "./components";
-import { encodeCommunityShare, formatCommunityShare, SHARE_NOTE_LIMIT, type CommunityShare } from "./share-message";
+import { ApiProblemError } from "../adapters/real-api";
+import { structuredShareInput, formatCommunityShare, SHARE_NOTE_LIMIT, type CommunityShare } from "./share-message";
 
 type Recipient = { key: string; name: string; avatar?: string | null; chatId?: string; companionId?: string };
 
@@ -60,7 +61,7 @@ export function CommunityShareSheet({ target, permalink, client, owned, groupSen
   const [error, setError] = useState("");
   const inFlight = useRef(false);
   const active = useRef(true);
-  const retry = useRef<{ body: string; recipient: string; key: string; openKey: string; chatId?: string } | undefined>(undefined);
+  const retry = useRef<{ fingerprint: string; recipient: string; key: string; openKey: string; chatId?: string } | undefined>(undefined);
   useEffect(() => {
     active.current = true;
     if (client) {
@@ -82,10 +83,11 @@ export function CommunityShareSheet({ target, permalink, client, owned, groupSen
     inFlight.current = true;
     setBusy(true);
     setError("");
-    const body = encodeCommunityShare(target, note);
+    const input = structuredShareInput(target, note);
+    const fingerprint = JSON.stringify(input);
     const recipient = selected.key;
-    if (retry.current?.body !== body || retry.current.recipient !== recipient) {
-      retry.current = { body, recipient, key: communityRequestKey(), openKey: communityRequestKey() };
+    if (retry.current?.fingerprint !== fingerprint || retry.current.recipient !== recipient) {
+      retry.current = { fingerprint, recipient, key: communityRequestKey(), openKey: communityRequestKey() };
     }
     const attempt = retry.current;
     try {
@@ -93,7 +95,7 @@ export function CommunityShareSheet({ target, permalink, client, owned, groupSen
         ? (await client.openChat([selected.companionId], undefined, attempt.openKey)).id : undefined);
       if (!chatId) throw new Error();
       attempt.chatId = chatId;
-      const result = await client.sendMessage(chatId, body, undefined, attempt.key);
+      const result = await client.sendMessage(chatId, input.body ?? "", undefined, attempt.key, undefined, input.share);
       if (result.message.status !== "SENT") {
         retry.current = undefined;
         if (active.current) setError("这条转发未能发送。");
@@ -102,8 +104,9 @@ export function CommunityShareSheet({ target, permalink, client, owned, groupSen
       if (!active.current) return;
       onNotice(`已转发给 ${selected.name}`);
       onClose();
-    } catch {
-      if (active.current) setError("转发未完成，请重试。");
+    } catch (failure) {
+      if (active.current) setError(failure instanceof ApiProblemError && failure.status === 404 && failure.code === "SHARE_UNAVAILABLE"
+        ? "原内容已不可见，转发未发送。" : "转发未完成，请重试。");
     } finally {
       inFlight.current = false;
       if (active.current) setBusy(false);

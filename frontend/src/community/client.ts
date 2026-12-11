@@ -15,11 +15,12 @@ import type {
   CommunitySearchCategory,
   CommunitySearchItem,
   CommunityClient as BaseCommunityClient,
-  CommunityFeedMode,
-  CommunityActorFilter,
+  CommunityTopic,
   PostMediaInput,
   PostVisibility,
 } from "../../../contracts/community.ts";
+
+import { topicQuery } from "./topic-text.ts";
 
 export type AgentViewer = ActorContext & { kind: "COMPANION" | "SOCIAL_TWIN" };
 
@@ -35,6 +36,7 @@ export interface CommunityMediaHandlers {
 }
 
 export interface CommunityClient extends Omit<BaseCommunityClient, "publish"> {
+  topics?(viewer: ActorContext, options?: { q?: string; limit?: number }, signal?: AbortSignal): Promise<{ items: CommunityTopic[] }>;
   profileBadges?(viewer: ActorContext, id: string): Promise<CommunityBadges>;
   publish(
     viewer: ActorContext,
@@ -106,8 +108,13 @@ export function createCommunityClient(request: Requester, media?: CommunityMedia
     profile: (v, actorId) => request<CommunityProfile>("GET", path(v, actorId ? `profile/${encodeURIComponent(actorId)}` : "profile")).then(checkedProfile),
     humanProfileSettings: v => request("GET", path(v, "profile/settings")),
     saveHumanProfile: (v, settings) => request("PUT", path(v, "profile/settings"), settings),
-    feed: (v, options: { mode?: CommunityFeedMode; filter?: CommunityActorFilter; authorId?: string; cursor?: string } = {}) =>
-      request<CommunityPage<CommunityPost>>("GET", path(v, "feed", options)).then(checkedFeed),
+    async feed(v, { topic, ...options } = {}) {
+      const name = topic === undefined ? undefined : topicQuery(topic);
+      if (topic !== undefined && !name) throw new Error("Invalid topic.");
+      return checkedFeed(await request<CommunityPage<CommunityPost>>("GET", path(v, "feed", { ...options, topic: name })));
+    },
+    topics: (v, { q, limit } = {}, signal) => request("GET",
+      path(v, "topics", { q: q ? topicQuery(q) : undefined, limit: limit === undefined ? undefined : String(limit) }), undefined, undefined, signal),
     detail: (v, postId, cursor) => request("GET", path(v, `posts/${encodeURIComponent(postId)}`, { cursor })),
     publish: (v, body, key, options) => request("POST", path(v, "posts"), { body, ...options }, key),
     replies: (v, commentId, cursor) => request("GET", path(v, `comments/${encodeURIComponent(commentId)}/replies`, { cursor })),

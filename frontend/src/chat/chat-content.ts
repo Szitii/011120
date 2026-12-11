@@ -1,5 +1,5 @@
-import type { ChatMessage } from "../../../contracts/chat.ts";
-import { formatCommunityShare, parseCommunityShare } from "../community/share-message.ts";
+import type { ChatMessage, ChatShare } from "../../../contracts/chat.ts";
+import { decodeStructuredShare, formatCommunityShare, parseCommunityShare, SHARE_UNAVAILABLE, type ShareDisplay } from "../community/share-message.ts";
 
 export const MAX_CHAT_BODY = 2000;
 export const HIDDEN_CHAT_TOOL_CONTENT = "工具调用内容已隐藏";
@@ -88,15 +88,24 @@ export function stripChatToolMarkup(text: string): string {
   return (cleaned + (open.length ? "" : text.slice(offset))).trim();
 }
 
-export function displayChatContent(body?: string | null) {
+export function unavailableShareReply(reply: ChatReply | undefined, isUnavailable: (id: string) => boolean): ChatReply | undefined {
+  return reply?.messageId && isUnavailable(reply.messageId)
+    ? { ...reply, speaker: "", excerpt: SHARE_UNAVAILABLE } : reply;
+}
+
+export function displayChatContent(body?: string | null, card?: ChatShare | null) {
   const { text: raw, reply } = decodeChatContent(body);
-  const encoded = parseCommunityShare(raw);
-  // Validate the original envelope before cleaning its display fields.
-  const forwarded = encoded ? {
-    share: { ...encoded.share, author: stripChatToolMarkup(encoded.share.author) || "用户", excerpt: stripChatToolMarkup(encoded.share.excerpt) },
-    note: stripChatToolMarkup(encoded.note),
-  } : undefined;
-  const text = forwarded ? formatCommunityShare(forwarded.share, forwarded.note) : stripChatToolMarkup(raw);
+  const legacy = parseCommunityShare(raw);
+  // Structured visibility takes precedence over any stale text envelope.
+  const decoded: ShareDisplay | undefined = card ? decodeStructuredShare(card, legacy?.note ?? raw)
+    : legacy && { available: true, ...legacy };
+  const forwarded: ShareDisplay | undefined = decoded?.available ? {
+    available: true,
+    share: { ...decoded.share, author: stripChatToolMarkup(decoded.share.author) || "用户", excerpt: stripChatToolMarkup(decoded.share.excerpt) },
+    note: stripChatToolMarkup(decoded.note),
+  } : decoded;
+  const text = !forwarded ? stripChatToolMarkup(raw) : forwarded.available
+    ? formatCommunityShare(forwarded.share, forwarded.note) : SHARE_UNAVAILABLE;
   const excerpt = reply && stripChatToolMarkup(reply.excerpt);
   return {
     text, forwarded, toolOnly: !text && raw !== text,

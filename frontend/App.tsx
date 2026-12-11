@@ -343,7 +343,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
     const community = client.api.community;
     if (!community?.postMediaSource || !viewerKind || !viewerId) return;
     const detail = await community.detail({ kind: viewerKind, id: viewerId }, postId);
-    if (detail.post.visibility === "PUBLIC" && detail.post.media?.some(media => media.kind === "IMAGE" && media.path === path)) {
+    if (detail.post.media?.some(media => media.kind === "IMAGE" && media.path === path)) {
       return community.postMediaSource(path);
     }
   }, [client.api.community, viewerKind, viewerId]);
@@ -1070,11 +1070,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
 
   function openTopicSearch(topic: string) {
     if (!authenticatedOwner || isMockMode) return;
-    setNav(current => pushRoute(current, {
-      type: "community-search",
-      initialQuery: `#${topic}`,
-      initialCategory: "POST",
-    }));
+    openCommunity({ type: "topic", topic });
   }
 
   function openFollows(direction: FollowDirection) {
@@ -1166,7 +1162,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
         }))} />}
       <TopGlassToast message={publishToast || setupNotice || undefined} topOffset={60} onHide={publishToast ? () => setPublishToast("") : clearSetupNotice} />
 
-      {!isMoment && !(route.type === "community-target" && (route.target.type === "detail" || route.target.type === "likers"))
+      {!isMoment && !(route.type === "community-target" && (route.target.type === "detail" || route.target.type === "likers" || route.target.type === "topic"))
         && route.type !== "chat" && route.type !== "chat-settings" && route.type !== "chat-history" && route.type !== "compose-post" && route.type !== "community-search" && route.type !== "bring-companion" && route.type !== "bring-connection" && route.type !== "diary" && route.type !== "album" && route.type !== "important-days" && route.type !== "skill-hall" && route.type !== "edit-human-profile" && (
         <AppHeader
           routeIsRoot={route.type === "root"}
@@ -1386,7 +1382,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
           importantForAccessibility={communitySearchVisible ? "auto" : "no-hide-descendants"}
           style={communitySearchVisible ? styles.rootContent : styles.inactiveRoot}>
           <CommunitySearchScreen key={JSON.stringify([authenticatedOwner, viewerKey])} ownerId={authenticatedOwner}
-            viewer={viewer} search={client.api.community.search} revision={communityRevision}
+            viewer={viewer} search={client.api.community.search} readTopics={client.api.community.topics} revision={communityRevision}
             visible={communitySearchVisible}
             initialQuery={activeCommunitySearchRoute?.initialQuery}
             initialCategory={activeCommunitySearchRoute?.initialCategory}
