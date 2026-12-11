@@ -30,6 +30,7 @@ import { motionTokens, useReducedMotion } from "../theme/motionTokens";
 import { hapticImpactLight, hapticImpactMedium, hapticSelection } from "../utils/haptics";
 import type { AccountBinding, AccountView, SelfServiceResult } from "./account-session";
 import type { AuthenticatedClientConfig } from "./config";
+import { BirthDateField } from "./BirthDateField";
 import { createSupabaseAccount } from "./supabase";
 
 const BUTTON_HEIGHT = 48;
@@ -593,7 +594,7 @@ type FocusedField = "email" | "password" | "confirm" | null;
 function AccountScreen({ state, onSignIn, onRegister, onRecover, onRetrySignOut, onRetryRestore }: {
   state: Exclude<AccountView, { kind: "signed-in" }>;
   onSignIn: (email: string, password: string) => void;
-  onRegister: (email: string, password: string) => Promise<SelfServiceResult>;
+  onRegister: (email: string, password: string, birthDate: string) => Promise<SelfServiceResult>;
   onRecover: (email: string) => Promise<SelfServiceResult>;
   onRetrySignOut: () => void;
   onRetryRestore: () => void;
@@ -606,6 +607,7 @@ function AccountScreen({ state, onSignIn, onRegister, onRecover, onRetrySignOut,
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmation, setConfirmation] = useState("");
+  const [birthDate, setBirthDate] = useState("");
   const [focusedField, setFocusedField] = useState<FocusedField>(null);
   const [result, setResult] = useState<SelfServiceResult>();
   const [sending, setSending] = useState(false);
@@ -777,6 +779,7 @@ function AccountScreen({ state, onSignIn, onRegister, onRecover, onRetrySignOut,
     setFocusedField(null);
     setPassword("");
     setConfirmation("");
+    setBirthDate("");
     setResult(undefined);
     setPage(next);
   }, []);
@@ -813,11 +816,12 @@ function AccountScreen({ state, onSignIn, onRegister, onRecover, onRetrySignOut,
     setResult(undefined);
     Keyboard.dismiss();
     try {
-      const response = await (register ? onRegister(email, password) : onRecover(email));
+      const response = await (register ? onRegister(email, password, birthDate) : onRecover(email));
       setResult(response);
       if (response.ok) {
         setPassword("");
         setConfirmation("");
+        setBirthDate("");
       }
     } finally {
       pending.current = false;
@@ -924,6 +928,8 @@ function AccountScreen({ state, onSignIn, onRegister, onRecover, onRetrySignOut,
                           onSubmit={() => void submit()}
                         />
                       )}
+                      {register && <BirthDateField value={birthDate} editable={editable}
+                        onChange={value => { setBirthDate(value); setResult(undefined); }} />}
                     </View>
                   )}
 

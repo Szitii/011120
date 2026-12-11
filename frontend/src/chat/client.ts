@@ -25,6 +25,7 @@ import type {
   SharedSkillPage, SharedSkillInput, SharedSkillSubmission, SharedSkillMine, SharedSkillReportInput,
   PlatformFeatures, BadgeWall, CityList, OwnerCity, OwnerCityView,
   OwnerCityInput,
+  OwnerBirthDate, PushDeviceInput,
   ReminderList,
   VoiceList,
   Wallet,
@@ -59,6 +60,10 @@ export interface AgentKey {
 }
 
 export interface ChatClient {
+  ownerBirthDate?(): Promise<OwnerBirthDate>;
+  saveOwnerBirthDate?(birthDate: string): Promise<OwnerBirthDate>;
+  savePushDevice?(installationId: string, input: PushDeviceInput): Promise<void>;
+
   listAgentKeys?(id: string): Promise<{ items: AgentKey[] }>;
   createAgentKey?(id: string, name: string, scopes?: AgentScope[]): Promise<AgentKey & { token: string }>;
   updateAgentKey?(id: string, keyId: string, scopes: AgentScope[]): Promise<AgentKey>;
@@ -231,6 +236,9 @@ export function createChatClient(send: SendFn, getAudio?: (path: string) => Prom
     messageAudio: getAudio ? (id, messageId) =>
       getAudio(`/v0/chats/${encodeURIComponent(id)}/messages/${encodeURIComponent(messageId)}/audio`) : undefined,
     sendVoice: (chatId, input, key) => send("POST", `/v0/chats/${encodeURIComponent(chatId)}/voice`, input, key),
+    ownerBirthDate: () => send("GET", "/v0/owner/birth-date"),
+    saveOwnerBirthDate: birthDate => send("PUT", "/v0/owner/birth-date", { birthDate }),
+    savePushDevice: (id, input) => send("PUT", `/v0/push-devices/${encodeURIComponent(id)}`, input),
     async features() {
       const response = await send<Partial<PlatformFeatures> | null>("GET", "/v0/features");
       return {
@@ -239,6 +247,8 @@ export function createChatClient(send: SendFn, getAudio?: (path: string) => Prom
         groupChatCreate: response?.groupChatCreate === true,
         groupChatSend: response?.groupChatSend === true,
         connections: response?.connections === true,
+        ...(typeof response?.push === "boolean" ? { push: response.push } : {}),
+        ...(typeof response?.userDms === "boolean" ? { userDms: response.userDms } : {}),
         ...(typeof response?.companionMood === "boolean" ? { companionMood: response.companionMood } : {}),
         ...(typeof response?.companionWeather === "boolean" ? { companionWeather: response.companionWeather } : {}),
         ...(typeof response?.companionReach === "boolean" ? { companionReach: response.companionReach } : {}),

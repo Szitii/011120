@@ -104,6 +104,7 @@ export interface ClientApi {
   readonly community?: import("./community/client.ts").CommunityClient;
   readonly diary?: import("./diary/client.ts").DiaryClient;
   readonly chat?: import("./chat/client.ts").ChatClient;
+  readonly dms?: import("./dms/client.ts").DmClient;
   identityContext(input?: { kind: IdentityKind; id: string }): Promise<ActiveIdentityContext>;
   exportAccount?(): Promise<string>;
   ownerCompanions(): Promise<OwnerCompanionCollection>;

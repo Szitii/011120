@@ -1,0 +1,37 @@
+import type { DmConversation } from "../../../contracts/dms.ts";
+import type { ActorContext, CommunityActor } from "../../../contracts/community.ts";
+
+export function dmEnabled(userDms: boolean | undefined, viewerKind: ActorContext["kind"] | undefined) {
+  return userDms === true && viewerKind === "OWNER";
+}
+
+export function dmRecipientAllowed(userDms: boolean, person: Pick<CommunityActor, "id" | "kind">, selfId?: string) {
+  return userDms && person.kind === "HUMAN" && person.id !== selfId;
+}
+
+export function dmPermission(enabled: boolean, conversation?: DmConversation) {
+  if (!enabled) return { canWrite: false, canRespond: false, reason: "私信暂未开放。" };
+  if (!conversation) return { canWrite: true, canRespond: false, reason: undefined };
+  if (conversation.other.closed) return { canWrite: false, canRespond: false, reason: "当前无法向这位用户发送私信。" };
+  if (conversation.state === "REQUEST" && conversation.requestedByMe && !conversation.canSend) {
+    return { canWrite: false, canRespond: false, reason: "等待对方接受私信请求。" };
+  }
+  const canRespond = conversation.canSend && conversation.state === "REQUEST" && !conversation.requestedByMe;
+  return { canWrite: conversation.canSend, canRespond, reason: conversation.canSend ? undefined : "当前无法向这位用户发送私信。" };
+}
+
+export function dmErrorMessage(code?: string): string {
+  switch (code) {
+    case "DMS_OFF": return "私信暂未开放。";
+    case "DM_UNAVAILABLE": return "当前无法向这位用户发送私信。";
+    case "DM_MINOR_PROTECTED": return "根据年龄保护规则，仅互关用户可以私信。";
+    case "DM_REQUEST_PENDING": return "请等对方接受私信请求后再发送。";
+    case "DM_CONTENT_BLOCKED": return "消息含有不可发送的内容，请修改后重试。";
+    case "DM_LIMIT": return "发送太频繁了，请稍后再试。";
+    case "SHARE_UNAVAILABLE": return "这条社区内容已不可见，未发送。";
+    case "ACCOUNT_SUSPENDED": return "当前账号暂不可使用私信。";
+    case "REQUEST_CONFLICT": return "这次发送已变更，请重试。";
+    case "INVALID_STATE": return "私信请求状态已变化，请刷新后重试。";
+    default: return "私信暂时无法完成，请稍后重试。";
+  }
+}

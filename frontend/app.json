@@ -15,6 +15,7 @@
     },
     "plugins": [
       "expo-status-bar",
+      "expo-notifications",
       "expo-secure-store",
       "expo-image",
       "expo-asset",

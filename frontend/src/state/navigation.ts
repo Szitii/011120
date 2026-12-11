@@ -1,3 +1,5 @@
+import type { CommunityShareTarget } from "../community/share-message.ts";
+import type { CommunityActor } from "../../../contracts/community.ts";
 import type { HomeWeek } from "../../../contracts/chat.ts";
 import type { HistorySelection } from "../chat/history-search.ts";
 import type { CommunitySearchCategory } from "../../../contracts/community.ts";
@@ -17,6 +19,9 @@ export type LegalDocKind = "terms" | "privacy";
 export type Route =
   | { type: "root"; tab: RootTab }
   | { type: "chat"; chatId?: string; companionId?: string; companionName?: string; autoFocus?: boolean; fromTab?: RootTab; historySelection?: HistorySelection }
+  | { type: "dm-inbox"; share?: CommunityShareTarget }
+  | { type: "dm-thread"; share?: CommunityShareTarget; messageId?: string }
+    & ({ conversationId: string; recipient?: never } | { conversationId?: never; recipient: CommunityActor })
   | { type: "community-target"; target: CommunityTarget }
   | { type: "community-search"; initialQuery?: string; initialCategory?: CommunitySearchCategory }
   | { type: "skill-hall"; companionId?: string; skillId?: string }

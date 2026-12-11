@@ -1,0 +1,89 @@
+import { useEffect, useRef, useState } from "react";
+import type { DevicePushToken } from "expo-notifications";
+import { Platform } from "react-native";
+import type { ChatClient } from "../chat/client";
+import { withRequestDeadline } from "../state/request-deadline";
+import { installationId, pushProjectId, registerPushInstallation } from "./device";
+
+export type PushStatus = "pending" | "off" | "unsupported" | "denied" | "on";
+
+export function usePushRegistration(client: ChatClient | undefined, enabled: boolean | undefined, active: boolean) {
+  const projectId = pushProjectId();
+  const [status, setStatus] = useState<PushStatus>("pending");
+  const prompted = useRef(false);
+  useEffect(() => {
+    if (!active || !projectId || enabled !== true || !client?.savePushDevice) return;
+    const save = client.savePushDevice;
+    const platform = Platform.OS === "android" ? "android" : "ios";
+    let current = true;
+    let refreshing = false;
+    let queuedToken: DevicePushToken | undefined;
+    let subscription: { remove(): void } | undefined;
+    void import("expo-notifications").then(async notifications => {
+      const register = async (devicePushToken?: DevicePushToken) => {
+        if (!current) return;
+        if (refreshing) { queuedToken = devicePushToken; return; }
+        refreshing = true;
+        try {
+          if (platform === "android") await notifications.setNotificationChannelAsync("default", {
+            name: "消息通知", importance: notifications.AndroidImportance.DEFAULT,
+          });
+          let permissions = await notifications.getPermissionsAsync();
+          if (!permissions.granted && permissions.canAskAgain && !prompted.current && current) {
+            prompted.current = true;
+            permissions = await notifications.requestPermissionsAsync();
+          }
+          if (!current) return;
+          if (!permissions.granted) { setStatus("denied"); return; }
+          const [id, result] = await Promise.all([
+            installationId(), withRequestDeadline(() => notifications.getExpoPushTokenAsync({ projectId, devicePushToken })),
+          ]);
+          if (!current) return;
+          await registerPushInstallation((id, input) => current ? save(id, input) : Promise.resolve(), id, {
+            platform, token: result.data,
+          });
+          if (current) setStatus("on");
+        } catch {
+          if (current) setStatus("pending");
+        } finally {
+          refreshing = false;
+          const next = queuedToken;
+          queuedToken = undefined;
+          if (next) void register(next);
+        }
+      };
+      if (!current) return;
+      subscription = notifications.addPushTokenListener(token => { void register(token); });
+      await register();
+    }).catch(() => undefined);
+    return () => { current = false; subscription?.remove(); };
+  }, [active, client, enabled, projectId]);
+  if (enabled === false) return "off";
+  if (!projectId || !client?.savePushDevice) return "unsupported";
+  return status;
+}
+
+export function usePushResponses(ready: boolean, onResponse: (data: unknown) => void) {
+  const callback = useRef(onResponse);
+  callback.current = onResponse;
+  useEffect(() => {
+    if (!ready || !pushProjectId()) return;
+    let current = true;
+    let subscription: { remove(): void } | undefined;
+    const seen = new Set<string>();
+    void import("expo-notifications").then(notifications => {
+      if (!current) return;
+      const handle = (response: ReturnType<typeof notifications.getLastNotificationResponse>) => {
+        if (!response || response.actionIdentifier !== notifications.DEFAULT_ACTION_IDENTIFIER) return;
+        const request = response.notification.request;
+        if (seen.has(request.identifier)) return;
+        seen.add(request.identifier);
+        notifications.clearLastNotificationResponse();
+        callback.current(request.content.data);
+      };
+      subscription = notifications.addNotificationResponseReceivedListener(handle);
+      handle(notifications.getLastNotificationResponse());
+    }).catch(() => undefined);
+    return () => { current = false; subscription?.remove(); };
+  }, [ready]);
+}

@@ -1,3 +1,4 @@
+import type { CommunityActor } from "../../../contracts/community";
 import { useThemedStyles } from "../theme/SkinProvider";
 import { ScreenSkeleton } from "../theme/ScreenSkeleton";
 import type { UiPalette } from "../theme/skinTokens";
@@ -70,7 +71,7 @@ import { opticalCapsulePadding } from "../components/OpticalCapsule";
 import type { GlassPopoverItem } from "../components/GlassPopover";
 import { GlassConfirmSheet } from "../components/GlassConfirmSheet";
 import { CommunityShareSheet } from "./CommunityShareSheet";
-import type { CommunityShare } from "./share-message";
+import type { CommunityShare, CommunityShareTarget } from "./share-message";
 import type { ChatClient } from "../chat/client";
 import { PressableScale } from "../components/PressableScale";
 import { useSkin } from "../theme/SkinProvider";
@@ -149,6 +150,8 @@ export function CommunityScreen({
   ownedCompanions,
   listChats,
   shareChatClient,
+  onMessagePerson,
+  onShareToPerson,
   groupSendEnabled = false,
   getManagedActions,
   onEditHumanProfile,
@@ -177,6 +180,8 @@ export function CommunityScreen({
   ownedCompanions?: OwnerCompanionSummary[];
   listChats?: () => Promise<{ items: Chat[] }>;
   shareChatClient?: ChatClient;
+  onMessagePerson?: (person: CommunityActor) => void;
+  onShareToPerson?: (share: CommunityShareTarget) => void;
   groupSendEnabled?: boolean;
   getManagedActions?: (companion: OwnerCompanionSummary) => ManagedProfileActions;
   onEditHumanProfile?: () => void;
@@ -744,6 +749,8 @@ export function CommunityScreen({
   const profileSubtitle = communityIdentityLabel(profile?.kind ?? (managed || legacyProfile ? "AI" : undefined));
   const legacyBio = legacyProfile?.publicProfile.bio;
 
+  const messageAction = onMessagePerson && profile?.kind === "HUMAN" && !profile.isSelf
+    ? { label: "发私信", onPress: () => onMessagePerson(profile) } : undefined;
   const homeAction = managedActions && { label: "去小家", onPress: managedActions.onHome };
   let primaryProfileAction: ProfileAction | undefined;
   if (managedActions?.onChat) {
@@ -1112,7 +1119,7 @@ export function CommunityScreen({
               handle={profileHandle}
               subtitle={profileSubtitle}
               primaryAction={primaryProfileAction}
-              secondaryAction={managedActions?.onChat ? homeAction : undefined}
+              secondaryAction={managedActions?.onChat ? homeAction : messageAction}
               bio={profile?.bio ?? (typeof legacyBio === "string" ? legacyBio : undefined)}
               stats={profile ?? (managed && managed.socialReady !== true ? EMPTY_PROFILE_STATS : undefined)}
               onFollowList={profile?.isSelf && !managedActions && !busy ? onFollowList : undefined}
@@ -1315,7 +1322,7 @@ export function CommunityScreen({
 
       {shareTarget && (
         <CommunityShareSheet target={shareTarget} permalink={buildPostShareUrl(shareTarget.postId)}
-          client={shareChatClient} owned={ownedCompanions ?? EMPTY_OWNED_COMPANIONS}
+          client={shareChatClient} onShareToPerson={onShareToPerson} owned={ownedCompanions ?? EMPTY_OWNED_COMPANIONS}
           groupSendEnabled={groupSendEnabled} onClose={() => setShareTarget(undefined)} onNotice={setShareNotice} />
       )}
 

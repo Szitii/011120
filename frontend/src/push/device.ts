@@ -1,0 +1,51 @@
+import { Platform } from "react-native";
+import * as SecureStore from "expo-secure-store";
+import Constants from "expo-constants";
+import type { PushDeviceInput } from "../../../contracts/chat";
+import { withRequestDeadline } from "../state/request-deadline";
+
+const INSTALLATION_KEY = "companion-push-installation-v1";
+const DEVICE_WRITE_TIMEOUT_MS = 3_000;
+const idOptions = { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY };
+let pendingInstallation: Promise<string> | undefined;
+let pendingWrite: Promise<unknown> = Promise.resolve();
+
+function sequenceWrite<T>(write: () => Promise<T>): Promise<T> {
+  const result = pendingWrite.then(write, write);
+  pendingWrite = result.catch(() => undefined);
+  return result;
+}
+
+export function pushProjectId(): string | undefined {
+  if ((Platform.OS !== "ios" && Platform.OS !== "android") || Constants.executionEnvironment === "storeClient") return;
+  const id = Constants.expoConfig?.extra?.eas?.projectId ?? Constants.easConfig?.projectId;
+  return typeof id === "string" && id ? id : undefined;
+}
+
+export function installationId(): Promise<string> {
+  pendingInstallation ??= SecureStore.getItemAsync(INSTALLATION_KEY, idOptions).then(async existing => {
+    if (existing) return existing;
+    const id = `installation-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+    await SecureStore.setItemAsync(INSTALLATION_KEY, id, idOptions);
+    return id;
+  }).catch(error => { pendingInstallation = undefined; throw error; });
+  return pendingInstallation;
+}
+
+export function registerPushInstallation(save: (id: string, input: PushDeviceInput) => Promise<void>, id: string, input: PushDeviceInput) {
+  return sequenceWrite(() => save(id, input));
+}
+
+export async function unregisterPushInstallation(baseUrl: string, accessToken: string): Promise<void> {
+  if (Platform.OS !== "ios" && Platform.OS !== "android") return;
+  const id = await SecureStore.getItemAsync(INSTALLATION_KEY, idOptions);
+  if (!id) return;
+  await withRequestDeadline(
+    signal => sequenceWrite(async () => {
+      if (signal.aborted) return;
+      await fetch(`${baseUrl.replace(/\/$/, "")}/v0/push-devices/${encodeURIComponent(id)}`, {
+        method: "DELETE", signal, headers: { Authorization: `Bearer ${accessToken}` },
+      });
+    }), DEVICE_WRITE_TIMEOUT_MS,
+  );
+}

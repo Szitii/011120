@@ -1,3 +1,4 @@
+import type { PushStatus } from "../push/usePush";
 import { PressableScale } from "../components/PressableScale";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { WellTextInput } from "../components/NeumorphicWell";
@@ -44,6 +45,8 @@ export function SettingsScreen({
   isCompanion,
   walletClient,
   companionWeather,
+  pushStatus,
+  onBirthday,
   serverVersion,
   minAppVersion,
   onSwitchIdentity,
@@ -68,6 +71,8 @@ export function SettingsScreen({
   isCompanion: boolean;
   walletClient?: ChatClient;
   companionWeather?: boolean;
+  pushStatus?: PushStatus;
+  onBirthday?: () => void;
   serverVersion?: string;
   minAppVersion?: string;
   onSwitchIdentity: () => void;
@@ -399,6 +404,17 @@ export function SettingsScreen({
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>账号与安全</Text>
           <View style={styles.card}>
+            {onBirthday && <SettingRow icon="calendar-outline" label="生日" onPress={onBirthday} />}
+            {pushStatus && <View style={styles.row}>
+              <View style={styles.rowLeft}>
+                <Ionicons name="notifications-outline" size={18} color={ui.accentInk} />
+                <Text style={styles.rowLabel}>系统通知</Text>
+              </View>
+              <Text style={styles.rowValue}>{{
+                off: "平台暂未开启", on: "此设备已登记", denied: "系统权限未开启",
+                unsupported: "当前安装包不可用", pending: "等待设备登记",
+              }[pushStatus]}</Text>
+            </View>}
             <View style={styles.row}>
               <View style={styles.rowLeft}>
                 <Ionicons name="mail-outline" size={18} color={ui.accentInk} />

@@ -6,6 +6,7 @@ import { withRequestDeadline } from "../state/request-deadline.ts";
 import { AccountSession } from "./account-session.ts";
 import { requestAccountDeletion } from "./account-deletion.ts";
 import type { AuthenticatedClientConfig } from "./config.ts";
+import { unregisterPushInstallation } from "../push/device";
 import { clearAppCache } from "../settings/cache-management.ts";
 
 const secureOptions = { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY };
@@ -44,6 +45,12 @@ export function createSupabaseAccount(config: AuthenticatedClientConfig) {
     autoRefreshToken: false,
     skipAutoInitialize: true,
   });
+  const birthKey = (userId: string) => `${storageKey}-pending-birth.${userId}`;
+  const stageBirthDate = async (userId: string, date: string) => {
+    const key = birthKey(userId);
+    if (web) window.sessionStorage.setItem(key, date);
+    else await secureStorage.setItem(key, date);
+  };
   const session = new AccountSession({
     onAuthStateChange: listener => auth.onAuthStateChange(listener),
     getSession: () => auth.getSession(),
@@ -52,10 +59,19 @@ export function createSupabaseAccount(config: AuthenticatedClientConfig) {
     reauthenticate: credentials => emailAuth().signInWithPassword(credentials),
     closeAccount: (accessToken, signal) => requestAccountDeletion(config.baseUrl, accessToken, signal),
     clearAccountCache: () => clearAppCache(),
-    signUp: async credentials => {
+    signUp: async ({ birthDate, ...credentials }) => {
       const { data: { user }, error } = await emailAuth().signUp(credentials);
+      if (!error && birthDate && user && user.identities?.length !== 0) {
+        await stageBirthDate(user.id, birthDate).catch(() => undefined);
+      }
       return { data: { user }, error };
     },
+    pendingBirthDate: async userId => web ? window.sessionStorage.getItem(birthKey(userId)) : secureStorage.getItem(birthKey(userId)),
+    clearPendingBirthDate: async userId => {
+      if (web) window.sessionStorage.removeItem(birthKey(userId));
+      else await secureStorage.removeItem(birthKey(userId));
+    },
+    beforeSignOut: accessToken => unregisterPushInstallation(config.baseUrl, accessToken),
     resetPasswordForEmail: email => emailAuth().resetPasswordForEmail(email),
     updateUser: async (attributes, accessToken, signal) => {
       // AuthClient.updateUser reads mutable session storage again and saves the
@@ -109,7 +125,7 @@ export function createSupabaseAccount(config: AuthenticatedClientConfig) {
   return {
     session,
     observe,
-    signUp: (email: string, password: string) => session.signUp(email, password),
+    signUp: (email: string, password: string, birthDate: string) => session.signUp(email, password, birthDate),
     resetPasswordForEmail: (email: string) => session.resetPasswordForEmail(email),
     updatePassword: (password: string) => session.updatePassword(password),
   };

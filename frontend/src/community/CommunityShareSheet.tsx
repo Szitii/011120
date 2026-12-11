@@ -15,7 +15,7 @@ import { RADIUS, SPACING } from "../theme/layoutTokens";
 import { communityRequestKey } from "./client";
 import { CommunityButton } from "./components";
 import { ApiProblemError } from "../adapters/real-api";
-import { structuredShareInput, formatCommunityShare, SHARE_NOTE_LIMIT, type CommunityShare } from "./share-message";
+import { structuredShareInput, formatCommunityShare, SHARE_NOTE_LIMIT, type CommunityShare, type CommunityShareTarget } from "./share-message";
 
 type Recipient = { key: string; name: string; avatar?: string | null; chatId?: string; companionId?: string };
 
@@ -42,12 +42,13 @@ function recipients(owned: readonly OwnerCompanionSummary[], chats: readonly Cha
   };
 }
 
-export function CommunityShareSheet({ target, permalink, client, owned, groupSendEnabled, onClose, onNotice }: {
+export function CommunityShareSheet({ target, permalink, client, owned, groupSendEnabled, onShareToPerson, onClose, onNotice }: {
   target: CommunityShare;
   permalink?: string;
   client?: ChatClient;
   owned: readonly OwnerCompanionSummary[];
   groupSendEnabled: boolean;
+  onShareToPerson?: (share: CommunityShareTarget) => void;
   onClose: () => void;
   onNotice: (message: string) => void;
 }) {
@@ -188,6 +189,11 @@ export function CommunityShareSheet({ target, permalink, client, owned, groupSen
   return (
     <BottomSheet visible glass avoidKeyboard title="分享" onClose={() => { if (!inFlight.current) onClose(); }}>
       <View style={styles.content}>
+        {onShareToPerson && <CommunityButton label="转发到真人私信" disabled={busy} onPress={() => {
+          const { kind, postId, commentId, parentCommentId } = target;
+          onClose();
+          onShareToPerson({ kind, postId, commentId, parentCommentId });
+        }} />}
         {client && renderRecipients("我的家机", own)}
         {client && renderRecipients("最近聊过的人", recent)}
         {loading && <DewdropLoader size="sm" accessibilityLabel="正在读取会话" />}

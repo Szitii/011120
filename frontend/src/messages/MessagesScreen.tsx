@@ -68,9 +68,10 @@ function unreadLabel(label: string, count: number) {
 
 type ConversationInbox = ReturnType<typeof useConversationInbox>;
 
-export function MessagesHeaderActions({ onSearch, onStart, searching }: {
+export function MessagesHeaderActions({ onSearch, onStart, onPrivateMessages, searching }: {
   onSearch: () => void;
   onStart?: () => void;
+  onPrivateMessages?: () => void;
   searching: boolean;
 }) {
   const { ui } = useSkin();
@@ -82,6 +83,13 @@ export function MessagesHeaderActions({ onSearch, onStart, searching }: {
         <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
         <Ionicons name={searching ? "close" : "search-outline"} size={19} color={ui.ink} />
       </PressableScale>
+      {onPrivateMessages && (
+        <PressableScale variant="capsule" haptic="selection" accessibilityRole="button" accessibilityLabel="真人私信"
+          onPress={onPrivateMessages} style={styles.composeBtnWrap} contentStyle={styles.composeBtnInner}>
+          <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
+          <Ionicons name="mail-outline" size={19} color={ui.ink} />
+        </PressableScale>
+      )}
       {onStart && (
         <PressableScale variant="capsule" haptic="selection" accessibilityRole="button" accessibilityLabel="发起聊天"
           onPress={onStart} style={styles.composeBtnWrap} contentStyle={styles.composeBtnInner}>

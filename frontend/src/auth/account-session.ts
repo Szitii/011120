@@ -1,3 +1,4 @@
+import { ADULTS_ONLY, checkBirthDate, INVALID_BIRTH_DATE } from "./birth-date.ts";
 import { RequestTimeoutError, withRequestDeadline } from "../state/request-deadline.ts";
 import type { AccountDeletion } from "./account-deletion.ts";
 
@@ -21,12 +22,15 @@ export interface AuthDriver {
   getSession(): Promise<SessionResult>;
   refreshSession(): Promise<SessionResult>;
   signInWithPassword(credentials: { email: string; password: string }): Promise<SessionResult>;
-  signUp?(credentials: { email: string; password: string }): Promise<SignUpResult>;
+  signUp?(credentials: { email: string; password: string; birthDate?: string }): Promise<SignUpResult>;
   resetPasswordForEmail?(email: string): Promise<{ data: unknown; error: unknown }>;
   updateUser?(attributes: { password: string }, accessToken: string, signal: AbortSignal): Promise<UpdateUserResult>;
   reauthenticate?(credentials: { email: string; password: string }): Promise<SessionResult>;
   closeAccount?(accessToken: string, signal: AbortSignal): Promise<AccountDeletion>;
   clearAccountCache?(): Promise<unknown>;
+  pendingBirthDate?(userId: string): Promise<string | null>;
+  clearPendingBirthDate?(userId: string): Promise<void>;
+  beforeSignOut?(accessToken: string): Promise<void>;
   signOut(options: { scope: "local" }): Promise<{ error: unknown }>;
 }
 
@@ -38,6 +42,8 @@ export type AccountBinding = {
   readonly generation: number;
   readonly email?: string;
   readonly tokens: SessionTokenSource;
+  readonly pendingBirthDate?: () => Promise<string | null>;
+  readonly clearPendingBirthDate?: () => Promise<void>;
   readonly updatePassword: (password: string) => Promise<SelfServiceResult>;
   readonly closeAccount?: (password: string) => Promise<SelfServiceResult>;
 };
@@ -219,7 +225,7 @@ export class AccountSession {
     }
   }
 
-  async signUp(email: string, password: string): Promise<SelfServiceResult> {
+  async signUp(email: string, password: string, birthDate?: string): Promise<SelfServiceResult> {
     if (this.#view.kind !== "signed-out" || this.#selfServicePending) {
       return { ok: false, message: "当前状态无法注册，请稍后再试。" };
     }
@@ -230,13 +236,17 @@ export class AccountSession {
     if (password.length < 6) {
       return { ok: false, message: "密码至少需要 6 位字符。" };
     }
+    if (birthDate !== undefined || this.#auth.pendingBirthDate) {
+      const age = checkBirthDate(birthDate ?? "");
+      if (age !== "adult") return { ok: false, message: age === "minor" ? ADULTS_ONLY : INVALID_BIRTH_DATE };
+    }
     if (!this.#auth.signUp) {
       return { ok: false, message: "当前环境暂不支持自助注册。" };
     }
 
     this.#selfServicePending = true;
     try {
-      const { data, error } = await this.#auth.signUp({ email: normalizedEmail, password });
+      const { data, error } = await this.#auth.signUp({ email: normalizedEmail, password, ...(birthDate === undefined ? {} : { birthDate }) });
       if (error) throw error;
       return data.user
         ? { ok: true, message: SIGN_UP_NOTICE }
@@ -283,9 +293,13 @@ export class AccountSession {
 
   async #signOut(message?: string, clearCache = false) {
     if (this.#view.kind !== "signed-in" && this.#view.kind !== "logout-error") return;
-    this.#binding?.abort.abort();
+    const binding = this.#binding;
+    binding?.abort.abort();
     this.#binding = undefined;
     this.#set({ kind: "signing-out" });
+    if (binding && this.#auth.beforeSignOut) {
+      await this.#auth.beforeSignOut(binding.accessToken).catch(() => undefined);
+    }
     const clearAccountCache = this.#auth.clearAccountCache;
     if (clearCache && clearAccountCache) {
       await withRequestDeadline(() => clearAccountCache()).catch(() => undefined);
@@ -477,6 +491,8 @@ export class AccountSession {
       generation: ++this.#generation,
       email,
       tokens,
+      pendingBirthDate: this.#auth.pendingBirthDate ? () => this.#auth.pendingBirthDate!(binding.userId) : undefined,
+      clearPendingBirthDate: this.#auth.clearPendingBirthDate ? () => this.#auth.clearPendingBirthDate!(binding.userId) : undefined,
       updatePassword: password => this.#updatePasswordForBinding(binding, password),
       closeAccount: email && this.#auth.reauthenticate && this.#auth.closeAccount
         ? password => this.#closeAccountForBinding(binding, email, password)

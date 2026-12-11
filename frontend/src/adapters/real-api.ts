@@ -1,3 +1,4 @@
+import { createDmClient, type DmClient } from "../dms/client.ts";
 import type { Covenant } from "../../../contracts/chat.ts";
 import { chatImageMime, MAX_CHAT_IMAGE_BYTES } from "../chat/chat-images.ts";
 import type { ActorContext } from "../../../contracts/community.ts";
@@ -79,9 +80,12 @@ export class RealApiAdapter implements ClientApi {
   readonly community: CommunityClient;
   readonly chat: ChatClient;
   readonly diary: DiaryClient;
+  readonly dms: DmClient;
 
   constructor(config: RealApiConfig) {
     this.config = config;
+    this.dms = createDmClient((method, path, body, key) => method === "GET"
+      ? this.get(path) : this.send(method, path, body, key ? { "Idempotency-Key": key } : {}));
     this.diary = createDiaryClient((method, path, body) => method === "GET"
       ? this.get(path) : this.send(method, path, body));
     const media = this.config.supabaseUrl && this.config.publishableKey ? {
