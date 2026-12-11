@@ -1,7 +1,12 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { useLayoutEffect, useMemo, useState } from "react";
-import { Keyboard, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { BackHandler, Keyboard, Pressable, StyleSheet, Text, View } from "react-native";
 import { DewdropLoader } from "../components/DewdropLoader";
+import { GlassEmptyState } from "../components/GlassEmptyState";
+import { GlassHeaderAction, GlassSettingsGroup } from "../components/GlassSettingsGroup";
+import { KeyboardSafeFormView } from "../components/KeyboardSafeFormView";
+import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
+import { SubPageHeader } from "../components/SubPageHeader";
 import type { ActorContext, CommunityClient, HumanProfileSettings } from "../../../contracts/community.ts";
 import { ApiProblemError, safeClientMessage } from "../adapters/real-api.ts";
 import { WellTextInput } from "../components/NeumorphicWell";
@@ -11,10 +16,11 @@ import { CHROME, RADIUS } from "../theme/layoutTokens";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
 
-export function HumanProfileEditor({ client, viewer, avatar, onChangeAvatar, onClose }: {
+export function HumanProfileEditor({ client, viewer, avatar, visible, onChangeAvatar, onClose }: {
   client: CommunityClient;
   viewer: ActorContext;
   avatar?: string | null;
+  visible: boolean;
   onChangeAvatar?: () => void;
   onClose: (saved: boolean) => void;
 }) {
@@ -66,6 +72,21 @@ export function HumanProfileEditor({ client, viewer, avatar, onChangeAvatar, onC
     return () => { scope.active = false; scope.version++; };
   }, [scope]);
 
+  const close = useCallback(() => {
+    if (saving) return;
+    Keyboard.dismiss();
+    onClose(false);
+  }, [saving, onClose]);
+
+  useEffect(() => {
+    if (!visible) return;
+    const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+      close();
+      return true;
+    });
+    return () => subscription.remove();
+  }, [close, visible]);
+
   const name = displayName.trim();
   const description = bio.trim();
   const nameLength = Array.from(name).length;
@@ -83,7 +104,10 @@ export function HumanProfileEditor({ client, viewer, avatar, onChangeAvatar, onC
     setError("");
     try {
       await client.saveHumanProfile(viewer, { displayName: name, bio: description, revision: settings.revision });
-      if (scope.active && scope.version === version) onClose(true);
+      if (scope.active && scope.version === version) {
+        Keyboard.dismiss();
+        onClose(true);
+      }
     } catch (err) {
       if (!scope.active || scope.version !== version) return;
       if (err instanceof ApiProblemError && err.status === 409) {
@@ -103,8 +127,10 @@ export function HumanProfileEditor({ client, viewer, avatar, onChangeAvatar, onC
   }
 
   return (
-    <ScrollView style={s.page} keyboardShouldPersistTaps="handled" contentContainerStyle={s.content}>
-      <Text accessibilityRole="header" style={s.screenTitle}>编辑资料</Text>
+    <KeyboardSafeFormView contentContainerStyle={s.content} header={<SubPageHeader title="编辑资料"
+      onBack={close}
+      right={saving ? <DewdropLoader size="sm" accessibilityLabel="正在保存资料" />
+        : <GlassHeaderAction label="保存" onPress={() => void save()} disabled={!canSave} />} />}>
 
       <Pressable
         accessibilityRole={onChangeAvatar ? "button" : undefined}
@@ -114,9 +140,10 @@ export function HumanProfileEditor({ client, viewer, avatar, onChangeAvatar, onC
         style={({ pressed }) => [s.avatarBlock, pressed && { opacity: 0.85 }]}
       >
         <View style={s.avatarRing}>
-          <StableAvatar entityId={displayName || "owner-editor"} name={displayName || "我"} role="owner" uri={avatar} size={88} />
+          <StableAvatar entityId={ownerId} name={displayName || "我"} role="owner" uri={avatar} size={88} />
           {onChangeAvatar && <View style={s.cameraBadge}>
-            <Ionicons name="image-outline" size={16} color={ui.onAccent} />
+            <LiquidGlassSurface glass blur={false} borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
+            <Ionicons name="image-outline" size={16} color={ui.accentInk} />
           </View>}
         </View>
         {onChangeAvatar && <Text style={s.avatarHint}>更换预设头像</Text>}
@@ -125,7 +152,7 @@ export function HumanProfileEditor({ client, viewer, avatar, onChangeAvatar, onC
       {loading && <DewdropLoader size="sm" accessibilityLabel="正在加载资料" style={{ marginVertical: 16 }} />}
 
       {settings && (
-        <View style={s.card}>
+        <GlassSettingsGroup><View style={s.fields}>
           <View style={s.fieldHeader}>
             <Text style={s.label}>社区昵称</Text>
             <Text style={nameLength > 80 ? s.errorText : s.counter}>{nameLength} / 80</Text>
@@ -156,46 +183,23 @@ export function HumanProfileEditor({ client, viewer, avatar, onChangeAvatar, onC
             placeholder="写一句介绍自己，对社区成员公开"
             placeholderTextColor={ui.muted}
           />
-        </View>
+        </View></GlassSettingsGroup>
       )}
 
-      {error !== "" && <Text accessibilityRole="alert" style={s.errorText}>{error}</Text>}
-
-      {settings && (
-        <Pressable
-          accessibilityRole="button"
-          disabled={!canSave}
-          onPress={() => void save()}
-          style={({ pressed }) => [
-            s.saveBtn,
-            !canSave && s.saveBtnDisabled,
-            pressed && canSave && { opacity: 0.86 },
-          ]}
-        >
-          <Text style={s.saveBtnText}>{saving ? "正在保存…" : "保存资料"}</Text>
-        </Pressable>
-      )}
-
+      {settings && error !== "" && <Text accessibilityRole="alert" style={s.errorText}>{error}</Text>}
       {conflict && <CommunityButton label="载入最新资料" disabled={loading} onPress={() => void load()} />}
-      {!settings && !loading && <CommunityButton label="重新加载" onPress={() => void load()} />}
-    </ScrollView>
+      {!settings && !loading && <GlassEmptyState icon="person-outline" title={error || "暂时无法读取资料"}
+        actionLabel="重新加载" onAction={() => void load()} compact />}
+    </KeyboardSafeFormView>
   );
 }
 
 const createStyles = (ui: UiPalette) => StyleSheet.create({
-  page: { flex: 1 },
   content: {
     paddingHorizontal: CHROME.screenInset,
     paddingTop: 8,
     paddingBottom: CHROME.scrollBottomClearance + 24,
     gap: 16,
-  },
-  screenTitle: {
-    fontSize: 18,
-    fontWeight: "700",
-    color: ui.ink,
-    textAlign: "center",
-    marginBottom: 4,
   },
   avatarBlock: {
     alignItems: "center",
@@ -206,9 +210,6 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     position: "relative",
     padding: 4,
     borderRadius: 999,
-    backgroundColor: ui.white,
-    borderWidth: 1,
-    borderColor: ui.line,
   },
   cameraBadge: {
     position: "absolute",
@@ -217,21 +218,11 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     width: 30,
     height: 30,
     borderRadius: 15,
-    backgroundColor: ui.accent,
-    borderWidth: 2,
-    borderColor: ui.white,
     alignItems: "center",
     justifyContent: "center",
   },
   avatarHint: { fontSize: 12.5, color: ui.muted },
-  card: {
-    borderRadius: 24,
-    borderWidth: 1,
-    borderColor: ui.line,
-    backgroundColor: ui.white,
-    padding: 18,
-    gap: 10,
-  },
+  fields: { padding: CHROME.screenInset, gap: CHROME.gridGap },
   fieldHeader: {
     flexDirection: "row",
     alignItems: "center",
@@ -255,16 +246,4 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     textAlignVertical: "top",
   },
   errorText: { fontSize: 12.5, color: ui.danger },
-  saveBtn: {
-    height: 50,
-    borderRadius: RADIUS.pill,
-    backgroundColor: ui.accent,
-    alignItems: "center",
-    justifyContent: "center",
-    marginTop: 4,
-  },
-  saveBtnDisabled: {
-    backgroundColor: ui.accentWash,
-  },
-  saveBtnText: { fontSize: 15.5, fontWeight: "700", color: ui.onAccent },
 });

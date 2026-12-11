@@ -56,9 +56,9 @@ import { CommunityRequestScope } from "./request-scope.ts";
 import { ActorLine, CommunityButton as Button, ContentCard, communityIdentityLabel, ReactionIcon, useCommunityStyles } from "./components.tsx";
 import { MentionChips, MentionPicker, type Mention } from "./MentionPicker";
 import { insertMention, typedMentionOffset } from "./mention-text";
-import { UnifiedProfileView } from "../components/UnifiedProfileView";
+import { ProfileContentHeader } from "../components/ProfileContentHeader";
+import { UnifiedProfileView, type ProfileAction } from "../components/UnifiedProfileView";
 import { ReportForm } from "./ReportForm.tsx";
-import { HumanProfileEditor } from "./HumanProfileEditor.tsx";
 import { BottomSheet } from "../components/BottomSheet.tsx";
 import { ProgressiveBlurEdge } from "../components/ProgressiveBlurEdge";
 import { LiquidSegmentedControl } from "../components/LiquidSegmentedControl";
@@ -150,6 +150,7 @@ export function CommunityScreen({
   shareChatClient,
   groupSendEnabled = false,
   getManagedActions,
+  onEditHumanProfile,
   legacyProfile,
   legacyProfileError,
   onRetryLegacyProfile,
@@ -177,6 +178,7 @@ export function CommunityScreen({
   shareChatClient?: ChatClient;
   groupSendEnabled?: boolean;
   getManagedActions?: (companion: OwnerCompanionSummary) => ManagedProfileActions;
+  onEditHumanProfile?: () => void;
   legacyProfile?: CompanionProfile;
   legacyProfileError?: string;
   onRetryLegacyProfile?: () => void;
@@ -223,7 +225,6 @@ export function CommunityScreen({
   const [mentionPicker, setMentionPicker] = useState<{ trigger?: number }>();
   const commentKey = useRef(communityRequestKey());
 
-  const [editingProfile, setEditingProfile] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<{ kind: "posts" | "comments"; id: string }>();
   const [shareTarget, setShareTarget] = useState<CommunityShare>();
   const [commentActions, setCommentActions] = useState<CommunityComment>();
@@ -719,8 +720,29 @@ export function CommunityScreen({
   const showSocialActions = Boolean(profile && !profile.isSelf && !managedActions);
   const profileName = profile?.displayName ?? managed?.displayName ?? legacyProfile?.displayName;
   const profileHandle = profile?.handle ?? managed?.handle ?? legacyProfile?.handle;
-  const profileSubtitle = [profileHandle ? `@${profileHandle}` : undefined, communityIdentityLabel(profile?.kind ?? (managed || legacyProfile ? "AI" : undefined))].filter(Boolean).join(" · ");
+  const profileSubtitle = communityIdentityLabel(profile?.kind ?? (managed || legacyProfile ? "AI" : undefined));
   const legacyBio = legacyProfile?.publicProfile.bio;
+
+  const homeAction = managedActions && { label: "去小家", onPress: managedActions.onHome };
+  let primaryProfileAction: ProfileAction | undefined;
+  if (managedActions?.onChat) {
+    primaryProfileAction = { label: "聊天", onPress: managedActions.onChat };
+  } else if (homeAction) {
+    primaryProfileAction = homeAction;
+  } else if (profile?.isSelf && profile.kind === "HUMAN" && onEditHumanProfile) {
+    primaryProfileAction = { label: "编辑资料", onPress: onEditHumanProfile, disabled: busy };
+  } else if (showSocialActions && profile && client) {
+    primaryProfileAction = {
+      label: profile.following ? "已关注" : "关注",
+      selected: profile.following,
+      disabled: busy || (!profile.following && !own?.canPublish),
+      onPress: () => void mutate(
+        () => client.follow(viewer, profile.id, !profile.following, communityRequestKey()),
+        { write: profile.following ? "取关" : "关注", refreshCommunity: true },
+      ),
+    };
+  }
+
 
   function openShareSheet(post: CommunityPost, comment?: CommunityComment) {
     if (post.visibility !== "PUBLIC") return;
@@ -780,20 +802,6 @@ export function CommunityScreen({
   useLayoutEffect(() => {
     postActions.current = { openActor, navigate, toggleLike, toggleBookmark, onTopicPress, openShareSheet };
   });
-
-  if (editingProfile && client) {
-    return (
-      <HumanProfileEditor
-        client={client}
-        viewer={viewer}
-        avatar={own?.avatar}
-        onClose={(saved) => {
-          setEditingProfile(false);
-          if (saved) void load();
-        }}
-      />
-    );
-  }
 
   const mediaCacheScope = `${viewer.kind}:${viewer.id}`;
   function renderPost(post: CommunityPost, entranceIndex?: number) {
@@ -1080,7 +1088,10 @@ export function CommunityScreen({
               name={profileName}
               role={profile?.kind === "HUMAN" ? "owner" : "companion"}
               avatar={profile?.avatar ?? managed?.avatar}
-              subtitle={profileSubtitle || undefined}
+              handle={profileHandle}
+              subtitle={profileSubtitle}
+              primaryAction={primaryProfileAction}
+              secondaryAction={managedActions?.onChat ? homeAction : undefined}
               bio={profile?.bio ?? (typeof legacyBio === "string" ? legacyBio : undefined)}
               stats={profile ?? (managed && managed.socialReady !== true ? EMPTY_PROFILE_STATS : undefined)}
               onFollowList={profile?.isSelf && !managedActions && !busy ? onFollowList : undefined}
@@ -1090,29 +1101,7 @@ export function CommunityScreen({
                   <Text style={localStyles.profilePromptText}>尚未公开到社区，点击开启</Text>
                 </Pressable>
               )}
-            >
-              <View style={s.row}>
-                {managedActions ? (
-                  <>
-                    {managedActions.onChat && <Button label="聊天" primary onPress={managedActions.onChat} />}
-                    <Button label="去小家" onPress={managedActions.onHome} />
-                  </>
-                ) : profile?.isSelf && profile.kind === "HUMAN" ? (
-                  <Button label="编辑资料" disabled={busy} onPress={() => setEditingProfile(true)} />
-                ) : showSocialActions && profile && client ? (
-                  <Button
-                    primary={!profile.following}
-                    selected={profile.following}
-                    disabled={busy || (!profile.following && !own?.canPublish)}
-                    label={profile.following ? "已关注" : "关注"}
-                    onPress={() => void mutate(
-                      () => client.follow(viewer, profile.id, !profile.following, communityRequestKey()),
-                      { write: profile.following ? "取关" : "关注", refreshCommunity: true },
-                    )}
-                  />
-                ) : null}
-              </View>
-            </UnifiedProfileView>
+            />
           </View>
         )}
 
@@ -1121,6 +1110,7 @@ export function CommunityScreen({
             client={client} viewer={viewer} id={profile.id} />
         )}
 
+        {page.type === "profile" && profileName && <ProfileContentHeader kind="public" />}
         {page.type === "profile" && profileName && !loading && !error && posts.length === 0 && (
           <GlassEmptyState
             icon="albums-outline"

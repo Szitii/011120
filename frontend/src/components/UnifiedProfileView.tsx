@@ -13,11 +13,19 @@ import { BottomSheet } from "./BottomSheet";
 import { parseProfileArchive } from "./profile-archive";
 import { CHROME, RADIUS } from "../theme/layoutTokens";
 import { motionTokens } from "../theme/motionTokens";
+import { CommunityButton } from "../community/components";
 import { StableAvatar } from "./StableAvatar";
+
+export interface ProfileAction {
+  label: string;
+  onPress: () => void;
+  disabled?: boolean;
+  selected?: boolean;
+}
 
 type Stats = Pick<CommunityProfile, "postsCount" | "followersCount" | "followingCount">;
 
-export function UnifiedProfileView({ name, role, avatar, bio, subtitle, handle, interactive, afterBio, stats, onFollowList, scrollY, children }: {
+export function UnifiedProfileView({ name, role, avatar, bio, subtitle, handle, interactive, afterBio, stats, onFollowList, scrollY, primaryAction, secondaryAction }: {
   name: string;
   role: "owner" | "companion";
   avatar?: string | null;
@@ -29,7 +37,8 @@ export function UnifiedProfileView({ name, role, avatar, bio, subtitle, handle, 
   stats?: Stats;
   onFollowList?: (direction: "followers" | "following") => void;
   scrollY?: Animated.Value;
-  children?: ReactNode;
+  primaryAction?: ProfileAction;
+  secondaryAction?: ProfileAction;
 }) {
   const { ui } = useSkin();
   const s = useThemedStyles(createStyles);
@@ -98,7 +107,12 @@ export function UnifiedProfileView({ name, role, avatar, bio, subtitle, handle, 
         <Stat count={stats.followersCount} label="粉丝" onPress={onFollowList && (() => onFollowList("followers"))} />
         <Stat count={stats.followingCount} label="关注" onPress={onFollowList && (() => onFollowList("following"))} />
       </View>}
-      {children}
+      {(primaryAction || secondaryAction) && (
+        <View style={s.actions}>
+          {primaryAction && <CommunityButton {...primaryAction} primary={!primaryAction.selected} />}
+          {secondaryAction && <CommunityButton {...secondaryAction} glass />}
+        </View>
+      )}
       {archive.sections.length > 0 && (
         <>
           <Pressable accessibilityRole="button" accessibilityLabel="记忆档案，查看完整设定"
@@ -165,6 +179,7 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   notice: { position: "absolute", top: 4, right: 4, zIndex: 3, paddingHorizontal: 12, paddingVertical: 6 },
   meta: { fontSize: 12.5, textAlign: "center", color: ui.muted },
   bio: { fontSize: 14, lineHeight: 21, textAlign: "center", color: ui.ink, paddingHorizontal: 12 },
+  actions: { flexDirection: "row", flexWrap: "wrap", justifyContent: "center", alignItems: "center", gap: CHROME.gridGap },
   stats: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 24, marginVertical: 6 },
   stat: { minWidth: 52, minHeight: 44, alignItems: "center", justifyContent: "center", backgroundColor: "transparent" },
   statInner: { alignItems: "center", justifyContent: "center", gap: 2 },

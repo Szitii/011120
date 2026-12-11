@@ -97,7 +97,7 @@ import {
 import { SkinProvider, useSkin } from "./src/theme/SkinProvider";
 import { CHROME, RADIUS, SOFT_SURFACE_SHADOW } from "./src/theme/layoutTokens";
 import { AmbientBackdrop } from "./src/components/AmbientBackdrop";
-import { LiquidSegmentedControl } from "./src/components/LiquidSegmentedControl";
+import { ProfileContentHeader, type ProfileContentTab } from "./src/components/ProfileContentHeader";
 import { LiquidGlassSurface } from "./src/components/LiquidGlassSurface";
 import { ProgressiveBlurEdge } from "./src/components/ProgressiveBlurEdge";
 import { BottomSheet } from "./src/components/BottomSheet";
@@ -410,7 +410,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
     setCommunityAuthor({ viewerKey, profile });
   }, [viewerKey]);
   const feedAuthor = communityAuthor?.viewerKey === viewerKey ? communityAuthor.profile : undefined;
-  const [myContentSelection, setMyContentSelection] = useState<{ viewerKey: string; tab: MyContentTab }>();
+  const [myContentSelection, setMyContentSelection] = useState<{ viewerKey: string; tab: ProfileContentTab }>();
   const myContentTab = myContentSelection?.viewerKey === viewerKey ? myContentSelection.tab : "posts";
   const archiveHome = route.type === "life-archive" ? route.home : undefined;
   const lifeKey = route.type === "life-archive" && (!archiveHome || archiveHome.companionId === homeScope?.companionId)
@@ -988,6 +988,10 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
     openCommunity({ type: "profile", companionId, ...(chatId ? { chatId } : {}) });
   }
 
+  function openHumanProfileEditor() {
+    setNav(current => pushRoute(current, { type: "edit-human-profile" }));
+  }
+
   function companionProfileActions(item: OwnerCompanionSummary): ManagedProfileActions {
     const companionId = item.companionId;
     const chatId = profileTarget?.companionId === companionId ? profileTarget.chatId : undefined;
@@ -1050,7 +1054,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
   }
 
   useEffect(() => {
-    if (route.type === "root" || route.type === "compose-post" || route.type === "bring-companion" || route.type === "chat-settings") return;
+    if (route.type === "root" || route.type === "compose-post" || route.type === "bring-companion" || route.type === "chat-settings" || (route.type === "edit-human-profile" && ownerId && client.api.community)) return;
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
       if (route.type === "local-agent" && localAgentBack.current) localAgentBack.current();
       else if (route.type === "bring-connection" && bringConnectionBack.current) bringConnectionBack.current();
@@ -1163,7 +1167,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
       <TopGlassToast message={publishToast || setupNotice || undefined} topOffset={60} onHide={publishToast ? () => setPublishToast("") : clearSetupNotice} />
 
       {!isMoment && !(route.type === "community-target" && (route.target.type === "detail" || route.target.type === "likers"))
-        && route.type !== "chat" && route.type !== "chat-settings" && route.type !== "chat-history" && route.type !== "compose-post" && route.type !== "community-search" && route.type !== "bring-companion" && route.type !== "bring-connection" && route.type !== "diary" && route.type !== "album" && route.type !== "important-days" && route.type !== "skill-hall" && (
+        && route.type !== "chat" && route.type !== "chat-settings" && route.type !== "chat-history" && route.type !== "compose-post" && route.type !== "community-search" && route.type !== "bring-companion" && route.type !== "bring-connection" && route.type !== "diary" && route.type !== "album" && route.type !== "important-days" && route.type !== "skill-hall" && route.type !== "edit-human-profile" && (
         <AppHeader
           routeIsRoot={route.type === "root"}
           rootTab={nav.rootTab}
@@ -1420,6 +1424,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
             listChats={client.api.chat?.listChats}
             shareChatClient={canUseChat ? client.api.chat : undefined} groupSendEnabled={groupSendEnabled}
             getManagedActions={ownerId ? companionProfileActions : undefined}
+            onEditHumanProfile={ownerId && client.api.community ? openHumanProfileEditor : undefined}
             legacyProfile={profileTarget?.companionId && profile.kind === "success" ? profile.value : undefined}
             legacyProfileError={profileTarget?.companionId && profile.kind === "error" ? profile.title : undefined}
             onRetryLegacyProfile={profileId && profile.kind === "error" && profile.retry ? () => void loadProfile(profileId) : undefined}
@@ -1622,8 +1627,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
             if (authenticatedOwner) { void loadOwnerCompanions(true); refreshModes(); }
           }}
           communityRevision={communityRevision}
-          onEditHumanProfile={identityValue?.activeSubject.kind === "OWNER" && client.api.community
-            ? () => setNav(current => pushRoute(current, { type: "edit-human-profile" })) : undefined}
+          onEditHumanProfile={ownerId && client.api.community ? openHumanProfileEditor : undefined}
         />
         </TabDepthTransition>
         </View>
@@ -1647,7 +1651,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
           pointerEvents={route.type === "edit-human-profile" ? "auto" : "none"}
           aria-hidden={route.type !== "edit-human-profile"} accessibilityElementsHidden={route.type !== "edit-human-profile"}
           importantForAccessibility={route.type === "edit-human-profile" ? "auto" : "no-hide-descendants"}>
-          <HumanProfileEditor key={identityId} client={client.api.community}
+          <HumanProfileEditor key={identityId} client={client.api.community} visible={route.type === "edit-human-profile"}
             avatar={ownerAvatar} viewer={{ kind: "OWNER", id: identityId }}
             onChangeAvatar={client.api.chat?.saveAvatar ? () =>
               setNav(current => pushRoute(current, { type: "avatar-settings" })) : undefined}
@@ -2279,11 +2283,6 @@ function LifeScreen({
   );
 }
 
-const MY_CONTENT_TABS = [
-  { key: "posts", label: "动态" }, { key: "bookmarks", label: "收藏" }, { key: "likes", label: "赞过" },
-] as const;
-type MyContentTab = typeof MY_CONTENT_TABS[number]["key"];
-
 function MyScreen({
   identity,
   avatar,
@@ -2324,8 +2323,8 @@ function MyScreen({
   onOpenCompanionChat?: (item: OwnerCompanionSummary) => void;
   onFollowList: (direction: FollowDirection) => void;
   communityRevision: number;
-  contentTab: MyContentTab;
-  onContentTab: (tab: MyContentTab) => void;
+  contentTab: ProfileContentTab;
+  onContentTab: (tab: ProfileContentTab) => void;
   communityPrivacy?: CommunityPrivacy;
   onOpenPostDetail: (postId: string) => void;
   onRefresh: () => void;
@@ -2432,21 +2431,8 @@ function MyScreen({
         <UnifiedProfileView name={displayName} role={isSampleCompanion ? "companion" : "owner"}
           avatar={avatar === undefined ? ownProfile?.avatar : avatar} bio={bio}
           interactive handle={ownProfile?.handle ?? (isSampleCompanion && selfProfile.kind === "success" ? selfProfile.value.handle : undefined)}
-          subtitle={isSampleCompanion ? "AI 家机" : undefined}
-          stats={ownProfile} onFollowList={onFollowList} scrollY={scrollY}>
-        {onEditHumanProfile && (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="编辑资料"
-            onPress={onEditHumanProfile}
-            style={({ pressed }) => [styles.editProfilePill, pressed && { transform: [{ scale: 0.95 }] }]}
-          >
-            <LiquidGlassSurface glass style={StyleSheet.absoluteFill} />
-            <Ionicons name="create-outline" size={14} color={ui.accentInk} />
-            <Text style={styles.editProfilePillText}>编辑资料</Text>
-          </Pressable>
-        )}
-      </UnifiedProfileView>
+          stats={ownProfile} onFollowList={onFollowList} scrollY={scrollY}
+          primaryAction={onEditHumanProfile ? { label: "编辑资料", onPress: onEditHumanProfile } : undefined} />
 
       {!isSampleCompanion && (companions.kind === "success" || companions.kind === "empty") && (
         <View style={{ gap: 8 }}>
@@ -2460,7 +2446,7 @@ function MyScreen({
 
       {community && actorKind && actorId && (
         <View style={styles.myContents}>
-          <LiquidSegmentedControl items={MY_CONTENT_TABS} selected={contentTab} onSelect={onContentTab} />
+          <ProfileContentHeader kind="personal" selected={contentTab} onSelect={onContentTab} />
           {contentTab === "posts" && communityError !== "" && (
             <View>
               <Text accessibilityRole="alert" style={[styles.heroBio, { color: muted }]}>{communityError}</Text>
@@ -2506,7 +2492,7 @@ function MyCommunityContent({ client, actorKind, actorId, authorId, tab, revisio
   actorKind: ActorContext["kind"];
   actorId: string;
   authorId?: string;
-  tab: MyContentTab;
+  tab: ProfileContentTab;
   revision: number;
   refreshTick: number;
   onOpenPost: (postId: string) => void;
@@ -2581,7 +2567,7 @@ function MyCommunityContent({ client, actorKind, actorId, authorId, tab, revisio
           </Pressable></ProfilePostEntrance>
         );
       })}
-      {!loading && !failed && page?.items.length === 0 && <Text style={styles.myContentNote}>{empty}</Text>}
+      {!loading && !failed && page?.items.length === 0 && <GlassEmptyState icon="albums-outline" title={empty} compact />}
       {loading && <DewdropLoader size="sm" accessibilityLabel="正在加载个人内容" />}
       {failed && <>
         <Text accessibilityRole="alert" style={styles.myContentNote}>{failed.message}</Text>
@@ -2944,22 +2930,4 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     marginTop: 4,
     textAlign: "center",
   },
-  editProfilePill: {
-    marginTop: 14,
-    height: 36,
-    paddingHorizontal: 16,
-    borderRadius: 999,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 5,
-  },
-  editProfilePillText: {
-    fontSize: 12.5,
-    fontWeight: "600",
-    color: ui.accentInk,
-  },
-
-
-
 });
