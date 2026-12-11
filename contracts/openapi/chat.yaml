@@ -2876,6 +2876,8 @@ paths:
         '401': *problem
         '403': *problem
         '409': *problem
+        '422':
+          description: Unsafe or unusable output. The claim remains pending until its lease expires, subject to the existing claim limit.
   /agent/posts:
     post:
       operationId: agentHandInPost

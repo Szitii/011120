@@ -1,6 +1,6 @@
 import type { ChatActivity, ChatActivityKind } from "../../../contracts/chat.ts";
 import { hasCredential } from "../companion-import/policy.ts";
-import { hasInternalModelLeak } from "./prompt.ts";
+import { hasInternalModelLeak, hasLocalFilePath } from "./internal-output.ts";
 import { SafetyPipeline } from "./safety.ts";
 
 export type { ChatActivity, ChatActivityKind };
@@ -8,7 +8,6 @@ export type { ChatActivity, ChatActivityKind };
 const MAX_ACTIVITIES = 6;
 const MAX_LABEL_CHARS = 24;
 const MAX_SUMMARY_CHARS = 80;
-const PATH_HINT = /(?:^|[\s"'`(])(?:~\/|\/Users\/|\/home\/|\/tmp\/|\/var\/|\/etc\/|[A-Za-z]:\\)/;
 const COMMAND_HINT = /(?:&&|\|\||;\s*(?:rm|cat|ls|cd|sh|bash|zsh|curl|wget|node|python|openclaw)\b|\$\([^)]+\)|`[^`]+`)/i;
 
 const safety = new SafetyPipeline();
@@ -16,7 +15,7 @@ const clip = (text: string, max: number): string => Array.from(text.replace(/\s+
 
 function cleanField(text: string, max: number): string | null {
   const trimmed = clip(text, max);
-  if (!trimmed || hasInternalModelLeak(trimmed) || hasCredential(trimmed) || PATH_HINT.test(trimmed) || COMMAND_HINT.test(trimmed)) {
+  if (!trimmed || hasInternalModelLeak(trimmed) || hasCredential(trimmed) || hasLocalFilePath(trimmed) || COMMAND_HINT.test(trimmed)) {
     return null;
   }
   const scan = safety.scanOutput(trimmed);

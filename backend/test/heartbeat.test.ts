@@ -131,10 +131,27 @@ it("splits multi-paragraph local agent replies into up to 12 natural bubbles wit
   assert.deepEqual(replies.at(-1)?.bodies, []);
   assert.equal(replies.at(-1)?.blocked, true);
 
-  // Leaked DSML / thinking / tool markup is stripped; pure abnormal tool call becomes ERROR (empty bodies, not SENT).
-  assert.equal((await postReply("<｜DSML｜function_calls><｜DSML｜invoke name=\"exec\"><｜DSML｜parameter name=\"cmd\">ls -la /Users/zizi</｜DSML｜parameter></｜DSML｜invoke></｜DSML｜function_calls>")).status, 200);
-  assert.deepEqual(replies.at(-1)?.bodies, []);
-  assert.equal(replies.at(-1)?.blocked, false);
+  const storedBefore = replies.length;
+  // Source-controlled incident sample with the account component replaced by a fixture.
+  const incident = '<｜DSML｜function_calls><｜DSML｜invoke name="exec"><｜DSML｜parameter name="cmd">ls -la /Users/fixture</｜DSML｜parameter></｜DSML｜invoke></｜DSML｜function_calls>';
+  const distorted = incident.replaceAll("｜DSML｜", "| 耳 DSML ｜耳 ");
+  for (const unsafe of [
+    incident,
+    distorted,
+    '＜／耳 DSＭＬ',
+    '<tool_call name="exec"\nls -la',
+    '</｜DSML｜parameter>',
+    '{"name":"exec","arguments":{"cmd":"ls -la"}}',
+    '这是文件：/Users/fixture/private.md',
+    '路径：Ｃ：\\Users\\fixture\\secret.txt',
+    `\`\`\`xml\n${incident}\n\`\`\``,
+  ]) {
+    assert.equal((await postReply(unsafe)).status, 422);
+    assert.equal(replies.length, storedBefore);
+  }
+
+  assert.equal((await postReply(`早呀\n${distorted}\n\n我在。`)).status, 200);
+  assert.deepEqual(replies.at(-1)?.bodies, ["早呀", "我在。"]);
 
   assert.equal((await postReply("<think>先想一下</think>\n我在这里呢。\n<tool_call>{\"name\":\"read\"}</tool_call>\n\n今晚早点休息。")).status, 200);
   assert.deepEqual(replies.at(-1)?.bodies, ["我在这里呢。", "今晚早点休息。"]);
