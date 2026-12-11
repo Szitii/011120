@@ -1,11 +1,13 @@
 import type { Chat, ChatMessage } from "../../../contracts/chat.ts";
 import { highlightHistory, historyKeyword, historyMatches, historySummary } from "../chat/history-search.ts";
+import { mergeChatMessages } from "../chat/chat-recall.ts";
 import { compareChatMessages } from "../chat/unread.ts";
 
 export function searchConversations(
   chats: readonly Chat[],
   history: ReadonlyMap<string, readonly ChatMessage[]>,
   query: string,
+  isRecalled?: (messageId: string) => boolean,
 ) {
   const keyword = historyKeyword(query);
   const conversations: { chat: Chat; title: string; matchedMember?: string }[] = [];
@@ -18,9 +20,9 @@ export function searchConversations(
     if (matches(title)) conversations.push({ chat, title });
     else if (matchedMember) conversations.push({ chat, title, matchedMember });
 
-    const candidates = new Map((history.get(chat.id) ?? []).map(message => [message.id, message]));
-    if (chat.lastMessage) candidates.set(chat.lastMessage.id, chat.lastMessage);
-    for (const message of candidates.values()) {
+    const candidates = mergeChatMessages(history.get(chat.id) ?? [], chat.lastMessage ? [chat.lastMessage] : [],
+      isRecalled);
+    for (const message of candidates) {
       if (historyMatches(message, keyword, { type: "all" })) records.push({ chat, message, summary: historySummary(message) });
     }
   }

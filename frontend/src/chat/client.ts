@@ -1,3 +1,4 @@
+import { mergeChatMessages, projectChatHead, projectChatMessage } from "./chat-recall.ts";
 import type { ChatImageStorage } from "./chat-images.ts";
 import type {
   AvatarChoice, HomeChanges, HomeWeek, CompanionMoodResult, CompanionDays, CompanionDay, CompanionDayInput, MarriageInput, CompanionSecret, CompanionSecretInput,
@@ -8,6 +9,7 @@ import type {
   ChatImageInput,
   ChatModelList,
   ChatPage,
+  ChatRecallResult,
   ChatSendResult,
   ChatReportInput,
   ChatReportResult,
@@ -16,7 +18,7 @@ import type {
   Feedback,
   FeedbackInput,
   SupportInput, SupportMessage, SupportPage,
-  PersonaWithExamplesInput,
+  PersonaBodyInput,
   CompanionSkills, OwnSkill, OwnSkillInput, WorldEntry, WorldEntryInput, WorldEntryList,
   SharedSkillPage, SharedSkillInput, SharedSkillSubmission, SharedSkillMine, SharedSkillReportInput,
   PlatformFeatures, BadgeWall, CityList, OwnerCity, OwnerCityView,
@@ -104,7 +106,7 @@ export interface ChatClient {
   saveConnection?(id: string, input: ConnectionInput | ConnectionCopyInput): Promise<ConnectionSaveResult>;
   removeConnection?(id: string): Promise<CompanionConnection>;
   getPersona?(id: string): Promise<CompanionPersona>;
-  savePersona?(id: string, input: PersonaWithExamplesInput): Promise<CompanionPersona>;
+  savePersona?(id: string, input: PersonaBodyInput): Promise<CompanionPersona>;
   listWorldEntries?(id: string): Promise<WorldEntryList>;
   saveWorldEntry?(id: string, input: WorldEntryInput, entryId?: string): Promise<WorldEntry>;
   deleteWorldEntry?(id: string, entryId: string): Promise<{ deleted: true }>;
@@ -121,6 +123,8 @@ export interface ChatClient {
   openChat(companionIds: string[], title?: string, key?: string): Promise<Chat>;
   localHistory?(): ReadonlyMap<string, readonly ChatMessage[]>;
   getChat(chatId: string, cursor?: string): Promise<ChatPage>;
+  recallMessage?(chatId: string, messageId: string): Promise<ChatRecallResult>;
+  isMessageRecalled?(messageId: string): boolean;
   deleteChat(chatId: string): Promise<{ deleted: true }>;
   imageStorage?: ChatImageStorage;
   reportChat?(chatId: string, input: ChatReportInput, key: string): Promise<ChatReportResult>;
@@ -167,6 +171,26 @@ export function createChatClient(send: SendFn, getAudio?: (path: string) => Prom
   const history = new Map<string, ChatMessage[]>();
   const cachedConversations = 32;
   const cachedMessages = 500;
+  // Retain IDs for the session even if their searchable pages are evicted.
+  const recalled = new Set<string>();
+  const rememberRecall = (message: ChatMessage | null) => {
+    if (message?.status !== "RECALLED" || recalled.has(message.id)) return false;
+    recalled.add(message.id);
+    return true;
+  };
+  const isRecalled = (id: string) => recalled.has(id);
+  function cachePage(chatId: string, items: readonly ChatMessage[]) {
+    const merged = mergeChatMessages(history.get(chatId) ?? [], items, isRecalled);
+    const incoming = new Set(items.map(message => message.id));
+    const preferred = merged.filter(message => incoming.has(message.id));
+    const retained = merged.filter(message => !incoming.has(message.id));
+    history.delete(chatId);
+    history.set(chatId, [...preferred, ...retained].slice(0, cachedMessages));
+    if (history.size > cachedConversations) {
+      const oldest = history.keys().next().value;
+      if (oldest !== undefined) history.delete(oldest);
+    }
+  }
   const companion = (id: string) => `/v0/companions/${encodeURIComponent(id)}`;
   return {
     deleteCompanion: id => send("DELETE", companion(id)),
@@ -255,8 +279,12 @@ export function createChatClient(send: SendFn, getAudio?: (path: string) => Prom
       ? send("PUT", `${companion(id)}/own-skills/${encodeURIComponent(skillId)}`, input)
       : send("POST", `${companion(id)}/own-skills`, input),
     deleteOwnSkill: (id, skillId) => send("DELETE", `${companion(id)}/own-skills/${encodeURIComponent(skillId)}`),
-    listChats() {
-      return send("GET", "/v0/chats");
+    async listChats() {
+      const { items } = await send<{ items: Chat[] }>("GET", "/v0/chats");
+      for (const chat of items) {
+        if (rememberRecall(chat.lastMessage) && history.has(chat.id)) cachePage(chat.id, []);
+      }
+      return { items: items.map(chat => projectChatHead(chat, isRecalled)) };
     },
     openChat(companionIds: string[], title?: string, key?: string) {
       return send(
@@ -267,21 +295,24 @@ export function createChatClient(send: SendFn, getAudio?: (path: string) => Prom
       );
     },
     localHistory: () => history,
+    isMessageRecalled: isRecalled,
     async getChat(chatId: string, cursor?: string) {
       const q = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
       const page = await send<ChatPage>("GET", `/v0/chats/${encodeURIComponent(chatId)}${q}`);
-      const previous = history.get(chatId) ?? [];
-      const merged = new Map(page.items.map(message => [message.id, message]));
-      for (const message of previous) {
-        if (!merged.has(message.id)) merged.set(message.id, message);
-      }
-      history.delete(chatId);
-      history.set(chatId, [...merged.values()].slice(0, cachedMessages));
-      if (history.size > cachedConversations) {
-        const oldest = history.keys().next().value;
-        if (oldest !== undefined) history.delete(oldest);
-      }
-      return page;
+      rememberRecall(page.chat.lastMessage);
+      for (const message of page.items) rememberRecall(message);
+      cachePage(chatId, page.items);
+      return { ...page, chat: projectChatHead(page.chat, isRecalled),
+        items: page.items.map(message => projectChatMessage(message, isRecalled)) };
+    },
+    async recallMessage(chatId, id) {
+      const result = await send<ChatRecallResult>("POST",
+        `/v0/chats/${encodeURIComponent(chatId)}/messages/${encodeURIComponent(id)}/recall`);
+      if (result.message?.id !== id || result.message.status !== "RECALLED") throw new Error("Invalid recall response");
+      rememberRecall(result.message);
+      const message = projectChatMessage(result.message, isRecalled);
+      cachePage(chatId, [message]);
+      return { ...result, message };
     },
     async deleteChat(chatId: string) {
       const result = await send<Awaited<ReturnType<ChatClient["deleteChat"]>>>("DELETE", `/v0/chats/${encodeURIComponent(chatId)}`);

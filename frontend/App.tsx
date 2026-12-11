@@ -1547,6 +1547,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
             openCommunity({ type: "detail", id: postId, commentId, parentCommentId })}
           resolveSharedImage={resolveSharedImage}
           onRead={refreshChatBadges}
+          onMessageRecalled={inbox.applyRecall}
           groupSendEnabled={groupSendEnabled} featureLoadNotice={featureLoadNotice} retryFeatures={retryFeatures}
           onAvailabilityChanged={refreshFeatures}
           onBackToHome={goBack}

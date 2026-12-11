@@ -1,3 +1,4 @@
+import { applyChatRecall, canRecallMessage, mergeChatMessages, projectChatHead, recallEditingText, recalledReply, recallErrorMessage } from "./chat-recall";
 import type { FavoriteDeliveryStatus } from "./favorite-delivery";
 import { CommunityShareCard, type ResolveSharedImage } from "./CommunityShareCard";
 import type { CommunityShare } from "../community/share-message";
@@ -39,7 +40,7 @@ import { MOTION_SPRING, motionTokens, REDUCED_MOTION_FADE_MS, useReducedMotion }
 import { hapticImpactLight, hapticImpactMedium } from "../utils/haptics";
 import { opticalCapsulePadding } from "../components/OpticalCapsule";
 import Ionicons from "@expo/vector-icons/Ionicons";
-import type { Chat, ChatImage, ChatMessage, ChatSendResult, ChatVoiceInput, Wallet } from "../../../contracts/chat";
+import type { Chat, ChatImage, ChatMessage, ChatRecallResult, ChatSendResult, ChatVoiceInput, Wallet } from "../../../contracts/chat";
 import { chatActivityFeedback } from "./chat-activity";
 import { chatReminderLabel } from "./reminders";
 import { connectionFailureMessage } from "./connection-failure";
@@ -54,7 +55,7 @@ import { MediaLightbox } from "../components/MediaLightbox";
 import { StableAvatar } from "../components/StableAvatar";
 import { PressableScale } from "../components/PressableScale";
 import { TopGlassToast } from "../components/TopGlassToast";
-import { CHROME, RADIUS, SOFT_SURFACE_SHADOW } from "../theme/layoutTokens";
+import { CHROME, RADIUS, SOFT_SURFACE_SHADOW, SPACING } from "../theme/layoutTokens";
 import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
 import type { QuoteInput } from "../album/store";
 import { CommunityButton } from "../community/components";
@@ -95,12 +96,7 @@ const KEEP_VISIBLE_MESSAGE = { minIndexForVisible: 0, autoscrollToTopThreshold: 
 const messageAnchorId = (id: string) => `chat-message-anchor-${id}`;
 type ViewableMessages = NonNullable<React.ComponentProps<typeof FlatList<ChatMessage>>["onViewableItemsChanged"]>;
 
-function mergeLatestMessages(existing: ChatMessage[], incoming: ChatMessage[]): ChatMessage[] {
-  const byId = new Map(existing.map(message => [message.id, message]));
-  for (const message of incoming) byId.set(message.id, message);
-  return [...byId.values()].sort(compareChatMessages);
-}
-
+type MessageFocus = { messageId: string; reportable: boolean; quote?: QuoteInput; voice?: ChatMessage; image?: ChatImage };
 type FavoriteSend = { image: ChatImageDraft; key: string; sentAt: string };
 type FavoriteDelivery = { send: FavoriteSend; status: FavoriteDeliveryStatus };
 const favoritePath = (message: ChatMessage) => isFavoriteSticker(message) ? message.images?.[0]?.path : undefined;
@@ -133,6 +129,7 @@ export function ChatScreen({
   onOpenCommunityShare,
   resolveSharedImage,
   onRead,
+  onMessageRecalled,
   groupSendEnabled,
   featureLoadNotice,
   retryFeatures,
@@ -158,6 +155,7 @@ export function ChatScreen({
   retryFeatures?: () => void;
   onAvailabilityChanged: () => void;
   onRead?: () => void;
+  onMessageRecalled?: (chatId: string, message: ChatMessage) => void;
   onOpenSettings: (chatId: string, companionId?: string, focusConnection?: boolean) => void;
   onOpenProfile: (companionId: string | null, chatId?: string) => void;
   onOpenCommunityShare?: (share: CommunityShare) => void;
@@ -168,7 +166,7 @@ export function ChatScreen({
   const glassTint = skin.isDark ? "dark" : "light";
   const reducedMotion = useReducedMotion();
   const styles = useThemedStyles(createStyles);
-  const [lightboxUri, setLightboxUri] = useState<string | undefined>(undefined);
+  const [lightboxPhoto, setLightboxPhoto] = useState<{ messageId: string; uri: string }>();
   const [longPressPulse, setLongPressPulse] = useState<{ id: string; seq: number }>();
   const [heartPulse, setHeartPulse] = useState<{ id: string; seq: number }>();
   const [likedIds, setLikedIds] = useState<Record<string, boolean>>({});
@@ -192,6 +190,13 @@ export function ChatScreen({
   const isGroup = chat?.direct === false;
   const groupReadOnly = isGroup && !groupSendEnabled;
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const recalledIds = useMemo(() => new Set(messages.filter(item => item.status === "RECALLED").map(item => item.id)), [messages]);
+  const isRecalled = useCallback((id: string) => recalledIds.has(id)
+    || !!client.isMessageRecalled?.(id), [client, recalledIds]);
+  const lightboxUri = lightboxPhoto && !isRecalled(lightboxPhoto.messageId) ? lightboxPhoto.uri : undefined;
+  useEffect(() => {
+    if (playback?.id && isRecalled(playback.id)) stopPlayback();
+  }, [isRecalled, playback?.id, stopPlayback]);
   const [favoriteDelivery, setFavoriteDelivery] = useState<FavoriteDelivery>();
   const favoriteRetryRef = useRef<FavoriteSend | undefined>(undefined);
   const confirmedStickerPreviews = useRef(new Map<string, ChatImageDraft>());
@@ -363,15 +368,19 @@ export function ChatScreen({
   const [mentions, setMentions] = useState<string[]>(() => draftStore.read(initialDraftKey).mentions);
   const [mentionOpen, setMentionOpen] = useState(false);
   const [expandedVoiceIds, setExpandedVoiceIds] = useState<Record<string, boolean>>({});
-  const [voiceMenuMsg, setVoiceMenuMsg] = useState<ChatMessage>();
-  const [reportMenuId, setReportMenuId] = useState<string>();
+  const [focusedMessage, setFocusedMessage] = useState<MessageFocus>();
+  const activeFocus = focusedMessage && !isRecalled(focusedMessage.messageId) ? focusedMessage : undefined;
+  const { quote, voice: voiceMenuMsg, image: menuImage } = activeFocus ?? {};
+  const reportMenuId = activeFocus?.reportable ? activeFocus.messageId : undefined;
+  const focusTarget = activeFocus && messages.find(item => item.id === activeFocus.messageId);
   const [reportSelection, setReportSelection] = useState<string[]>();
   const [reportFormOpen, setReportFormOpen] = useState(false);
   const [reportNotice, setReportNotice] = useState("");
   const selectingReport = reportSelection !== undefined;
-  const [quote, setQuote] = useState<QuoteInput>();
   const [reply, setReply] = useState<ChatReply>();
-  const [menuImage, setMenuImage] = useState<ChatImage>();
+  const recallPending = useRef<{ session: number } | undefined>(undefined);
+  const [recallDraft, setRecallDraft] = useState<{ id: string; text: string }>();
+  const visibleReply = recalledReply(reply, isRecalled);
   const [toast, setToast] = useState("");
   const clearToast = useCallback(() => setToast(""), []);
   const savingImage = useRef<AbortController | undefined>(undefined);
@@ -553,7 +562,7 @@ export function ChatScreen({
         cursors.add(cursor);
         const older = await client.getChat(targetChatId, cursor);
         if (!current()) return;
-        items = mergeLatestMessages(items, older.items);
+        items = mergeChatMessages(items, older.items);
         cursor = older.nextCursor;
         if (!silent) firstUnread = firstUnreadMessageId(items, page.chat);
       }
@@ -564,7 +573,7 @@ export function ChatScreen({
           const selectedTail = selection.items.at(-1);
           const fetchedTail = items.at(-1);
           if (selectedTail && (!fetchedTail || compareChatMessages(selectedTail, fetchedTail) >= 0)) cursor = selection.nextCursor;
-          items = mergeLatestMessages(selection.items, items);
+          items = mergeChatMessages(selection.items, items, client.isMessageRecalled);
           firstUnread = firstUnreadMessageId(items, page.chat);
           if (items.some(item => item.id === selection.id)) {
             waitingForUnread.current = selection.id;
@@ -599,8 +608,9 @@ export function ChatScreen({
         if (!cursorExhaustedRef.current) setNextCursor(previous => previous ?? cursor);
       }
       latestFetched.current = page.items[0];
-      setChat(page.chat);
-      setMessages(previous => silent ? mergeLatestMessages(previous, items) : items);
+      setChat(projectChatHead(page.chat, id => !!client.isMessageRecalled?.(id)));
+      setMessages(previous => mergeChatMessages(silent ? previous : [], items,
+        client.isMessageRecalled));
       if (!silent) setError(null);
       return true;
     } catch (e) {
@@ -626,13 +636,14 @@ export function ChatScreen({
       setMessages([]);
       setReportSelection(undefined);
       setReportFormOpen(false);
-      setReportMenuId(undefined);
-      setMenuImage(undefined);
+      setFocusedMessage(undefined);
       setReportNotice("");
       setPhotos([]);
       setImageRetry(false);
       setFavoriteDelivery(undefined);
       setReply(undefined);
+      setRecallDraft(undefined);
+      setLightboxPhoto(undefined);
       setAttachNotice("");
       pendingSendRef.current = null;
       latestFetched.current = undefined;
@@ -854,7 +865,7 @@ export function ChatScreen({
 
   async function handleSend(favorite?: FavoriteSend) {
     const plainText = draftRef.current.trim();
-    const activeReply = favorite ? undefined : reply;
+    const activeReply = favorite ? undefined : visibleReply;
     const targetId = chatIdRef.current;
     const draftImages = photoDraft.current;
     const selected = favorite ? [favorite.image] : draftImages;
@@ -954,10 +965,59 @@ export function ChatScreen({
 
   function acceptSent(result: ChatSendResult, targetId: string) {
     reqVersionRef.current++;
-    setMessages(previous => [result.message, ...previous.filter(message => message.id !== result.message.id)]);
+    setMessages(previous => mergeChatMessages(previous, [result.message], client.isMessageRecalled));
     setChat(previous => previous ? { ...previous, typing: result.typing, replying: result.replying } : previous);
     setError(null);
     if (result.replying) void loadLatest(targetId, true);
+  }
+
+  async function recallMessage(item: ChatMessage) {
+    const targetId = chatIdRef.current;
+    const session = sessionRef.current;
+    if (!targetId || !client.recallMessage || recallPending.current?.session === session) return;
+    if (!canRecallMessage(item, Date.now()) || isRecalled(item.id)) {
+      setToast(recallErrorMessage(409, "NOT_RECALLABLE"));
+      return;
+    }
+    const request = { session };
+    recallPending.current = request;
+    const editingText = recallEditingText(item);
+    setToast("正在撤回…");
+    try {
+      const result: ChatRecallResult = await client.recallMessage(targetId, item.id);
+      onMessageRecalled?.(targetId, result.message);
+      if (session !== sessionRef.current) return;
+      reqVersionRef.current++;
+      if (latestFetched.current?.id === item.id) latestFetched.current = result.message;
+      setReply(current => recalledReply(current, id => id === item.id));
+      setMessages(previous => mergeChatMessages(previous, [result.message], client.isMessageRecalled));
+      setChat(previous => previous ? applyChatRecall(previous, result) : previous);
+      if (editingText) setRecallDraft({ id: item.id, text: editingText });
+      const sticker = favoritePath(item);
+      if (sticker) {
+        confirmedStickerPreviews.current.get(sticker)?.revokePreview?.();
+        confirmedStickerPreviews.current.delete(sticker);
+        setFavoriteDelivery(current => current?.send.image.input.path === sticker ? undefined : current);
+      }
+      setToast("");
+    } catch (error) {
+      if (session === sessionRef.current) setToast(error instanceof ApiProblemError
+        ? recallErrorMessage(error.status, error.code) : recallErrorMessage());
+    } finally {
+      if (recallPending.current === request) recallPending.current = undefined;
+    }
+  }
+
+  function reeditRecalledMessage() {
+    if (!recallDraft || groupReadOnly || sendingRef.current || imageRetry || voiceBusy) return;
+    const text = draftRef.current ? `${draftRef.current}\n${recallDraft.text}` : recallDraft.text;
+    updateDraft(text);
+    setRecallDraft(undefined);
+    if (tray !== "none" || voiceMode) {
+      focusAfterPanel.current = true;
+      setTray("none");
+      setVoiceMode(false);
+    } else inputRef.current?.focus();
   }
 
   async function sendVoice(input: ChatVoiceInput, key: string) {
@@ -1027,7 +1087,7 @@ export function ChatScreen({
         seen.add(cursor);
         const older = await client.getChat(targetId, cursor);
         if (session !== sessionRef.current) return;
-        setMessages(previous => mergeLatestMessages(older.items, previous));
+        setMessages(previous => mergeChatMessages(older.items, previous, client.isMessageRecalled));
         cursor = older.nextCursor && !seen.has(older.nextCursor) ? older.nextCursor : null;
         setNextCursor(cursor);
         if (cursor === null) cursorExhaustedRef.current = true;
@@ -1073,10 +1133,7 @@ export function ChatScreen({
     try {
       await onSaveQuote(target);
       if (session !== sessionRef.current) return;
-      setQuote(undefined);
-      setVoiceMenuMsg(undefined);
-      setReportMenuId(undefined);
-      setMenuImage(undefined);
+      setFocusedMessage(undefined);
       setQuoteResult("已保存到小家相册。");
     } catch {
       if (session === sessionRef.current) setQuoteResult("这句话没保存成功，请再试一次。");
@@ -1088,10 +1145,7 @@ export function ChatScreen({
 
   function startReply(target: QuoteInput, fromMenu = false) {
     if (groupReadOnly || voiceBusy || imageRetry || sendingRef.current) return;
-    setQuote(undefined);
-    setVoiceMenuMsg(undefined);
-    setReportMenuId(undefined);
-    setMenuImage(undefined);
+    setFocusedMessage(undefined);
     setAttachNotice("");
     setTray("none");
     setVoiceMode(false);
@@ -1111,9 +1165,7 @@ export function ChatScreen({
     if (!client.imageStorage || savingImage.current) return;
     const controller = new AbortController();
     savingImage.current = controller;
-    setMenuImage(undefined);
-    setQuote(undefined);
-    setReportMenuId(undefined);
+    setFocusedMessage(undefined);
     try {
       const result = await saveChatImageFavorite(ownerId, image, client.imageStorage, controller.signal);
       if (!controller.signal.aborted) setToast(result === "duplicate" ? "已添加过该表情" : "已添加到收藏表情");
@@ -1172,10 +1224,7 @@ export function ChatScreen({
   const directMember = chat?.direct ? chat.members[0] : undefined;
   const profileId = chat ? directMember?.companionId : companionId;
   function beginReport(id: string) {
-    setQuote(undefined);
-    setVoiceMenuMsg(undefined);
-    setReportMenuId(undefined);
-    setMenuImage(undefined);
+    setFocusedMessage(undefined);
     setReportNotice("");
     setTray("none");
     setMentionOpen(false);
@@ -1394,7 +1443,21 @@ export function ChatScreen({
                 </View>
               )}
             </>;
+            if (item.status === "RECALLED") return (
+              <View nativeID={messageAnchorId(item.id)} style={highlightedMessage === item.id ? styles.highlightedMessage : undefined}>
+                {labels}
+                <View style={styles.recallRow}>
+                  <Text style={styles.recallText}>{item.companionId === null ? "你撤回了一条消息" : "对方撤回了一条消息"}</Text>
+                  {recallDraft?.id === item.id && !groupReadOnly &&
+                    <Pressable accessibilityRole="button" onPress={reeditRecalledMessage} disabled={sending || imageRetry || voiceBusy}
+                      hitSlop={SPACING.concentricPadding}>
+                      <Text style={styles.reeditText}>重新编辑</Text>
+                    </Pressable>}
+                </View>
+              </View>
+            );
             const canReport = Boolean(chat && client.reportChat && item.status === "SENT");
+            const canRecall = Boolean(chat && client.recallMessage && canRecallMessage(item, Date.now()));
             const selected = reportSelection?.includes(item.id) === true;
             const echoed = !item.images?.length && !item.audio ? normalizeBracketedOwnerAction(item.body) : undefined;
             const echoedAction = echoed?.label;
@@ -1410,7 +1473,9 @@ export function ChatScreen({
             if (isDuplicateEchoedAction) return labels ? <View nativeID={messageAnchorId(item.id)}>{labels}</View> : null;
             if (item.action || echoedAction) return <View nativeID={messageAnchorId(item.id)}>{labels}
               <View style={selected ? styles.highlightedMessage : undefined}>
-                <Pressable disabled={!canReport || selectingReport} onLongPress={() => setReportMenuId(item.id)}
+                <Pressable disabled={(!canReport && !canRecall) || selectingReport} onLongPress={() => {
+                  setFocusedMessage({ messageId: item.id, reportable: canReport });
+                }}
                   accessibilityActions={canReport && !selectingReport ? [{ name: "report", label: "举报" }] : undefined}
                   onAccessibilityAction={event => { if (event.nativeEvent.actionName === "report") beginReport(item.id); }}>
                   <View style={styles.dividerRow}>
@@ -1446,7 +1511,9 @@ export function ChatScreen({
             const stickerPath = favoritePath(item);
             const localSticker = stickerPath && (favoriteDelivery?.send.image.input.path === stickerPath
               ? favoriteDelivery.send.image : confirmedStickerPreviews.current.get(stickerPath));
-            const content = displayChatContent(item.body);
+            const display = displayChatContent(item.body);
+            const content = { ...display, reply: recalledReply(display.reply, isRecalled) };
+            const recallable = canRecall && !unconfirmed;
             const forwarded = item.status === "SENT" && !item.audio && !item.images?.length
               ? content.forwarded : undefined;
             const imageOnly = !!item.images?.length && (!content.text || content.text === "[图片]" || sticker);
@@ -1472,11 +1539,9 @@ export function ChatScreen({
                 lastTapRef.current = { id: item.id, time: now };
               }
             };
-            const openMessageMenu = quotePayload || canReport ? triggerBubbleMenu(() => {
+            const openMessageMenu = quotePayload || canReport || recallable ? triggerBubbleMenu(() => {
               setQuoteResult("");
-              setQuote(quotePayload);
-              setMenuImage(undefined);
-              setReportMenuId(canReport ? item.id : undefined);
+              setFocusedMessage({ messageId: item.id, quote: quotePayload, reportable: canReport });
             }) : undefined;
             const reportAction = canReport ? [{ name: "report", label: "举报" }] : [];
             const textA11yActions = quotePayload
@@ -1613,12 +1678,10 @@ export function ChatScreen({
                             onCancelRetry={delivery?.status === "failed" && !sending ? cancelFavoriteRetry : undefined}
                             onDeliveryShown={delivery?.status === "sent" ? finishFavoriteDelivery : undefined}
                             previewUri={localSticker ? localSticker.previewUri : undefined}
-                            onOpen={unconfirmed ? undefined : setLightboxUri}
+                            onOpen={unconfirmed ? undefined : uri => setLightboxPhoto({ messageId: item.id, uri })}
                             onLongPress={unconfirmed ? undefined : triggerBubbleMenu(() => {
                               setQuoteResult("");
-                              setMenuImage(image);
-                              setQuote(quotePayload);
-                              setReportMenuId(canReport ? item.id : undefined);
+                              setFocusedMessage({ messageId: item.id, image, quote: quotePayload, reportable: canReport });
                             })} />
                         ))}
                         {audioLength > 0 ? (
@@ -1633,10 +1696,9 @@ export function ChatScreen({
                                   void toggle(item.id, () => client.messageAudio!(chat.id, item.id));
                                 }
                               }}
-                              onLongPress={content.text || canReport ? () => {
+                              onLongPress={content.text || canReport || recallable ? () => {
                                 setQuoteResult("");
-                                setVoiceMenuMsg(item);
-                                setReportMenuId(canReport ? item.id : undefined);
+                                setFocusedMessage({ messageId: item.id, voice: item, reportable: canReport });
                               } : undefined}
                               accessibilityActions={voiceA11yActions}
                               onAccessibilityAction={event => {
@@ -1769,7 +1831,11 @@ export function ChatScreen({
       )}
 
       <ChatDepthFocusMenu
-        visible={!!quote || !!voiceMenuMsg || !!reportMenuId || !!menuImage}
+        visible={Boolean(activeFocus)}
+        onRecall={focusTarget && client.recallMessage && canRecallMessage(focusTarget, Date.now()) ? () => {
+          setFocusedMessage(undefined);
+          void recallMessage(focusTarget);
+        } : undefined}
         image={menuImage}
         onFavoriteImage={client.imageStorage ? addImageToFavorites : undefined}
         quote={quote}
@@ -1784,16 +1850,10 @@ export function ChatScreen({
         reducedMotion={reducedMotion}
         onClose={() => {
           if (quoteSaving) return;
-          setQuote(undefined);
-          setVoiceMenuMsg(undefined);
-          setReportMenuId(undefined);
-          setMenuImage(undefined);
+          setFocusedMessage(undefined);
         }}
         onCopy={(text) => {
-          setQuote(undefined);
-          setVoiceMenuMsg(undefined);
-          setReportMenuId(undefined);
-          setMenuImage(undefined);
+          setFocusedMessage(undefined);
           void copyMessage(text);
         }}
         onDismiss={() => {
@@ -1814,8 +1874,7 @@ export function ChatScreen({
         onSaveQuote={onSaveQuote ? (q) => void saveQuoteEntry(q) : undefined}
         onToggleVoiceText={(id) => {
           setExpandedVoiceIds(prev => ({ ...prev, [id]: !prev[id] }));
-          setVoiceMenuMsg(undefined);
-          setReportMenuId(undefined);
+          setFocusedMessage(undefined);
         }}
         onSaveVoiceQuote={onSaveQuote && chat ? (m) => {
           const transcript = displayChatContent(m.body).text;
@@ -1876,7 +1935,7 @@ export function ChatScreen({
       ) : (
         <View style={styles.composerWrap}>
           {!!attachNotice && <Text accessibilityLiveRegion="polite" style={styles.attachNotice}>{attachNotice}</Text>}
-          {reply && <ComposerReplyStrip reply={reply} reducedMotion={reducedMotion} disabled={sending || imageRetry} onRemove={() => setReply(undefined)} />}
+          {visibleReply && <ComposerReplyStrip reply={visibleReply} reducedMotion={reducedMotion} disabled={sending || imageRetry} onRemove={() => setReply(undefined)} />}
           {photos.length > 0 && (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled"
               style={styles.photoStrip} contentContainerStyle={styles.photoDraft}>
@@ -2106,7 +2165,7 @@ export function ChatScreen({
           key: lightboxUri,
           render: () => <ExpoImage source={{ uri: lightboxUri }} contentFit="contain" style={{ width: "100%", height: "100%" }} />,
         }] : []}
-        onClose={() => setLightboxUri(undefined)}
+        onClose={() => setLightboxPhoto(undefined)}
       />
     </View>
     </View>
@@ -2139,7 +2198,7 @@ function normalizeBracketedOwnerAction(body?: string | null): { action: string; 
 }
 
 function sameMessageGroup(a?: ChatMessage, b?: ChatMessage): boolean {
-  if (!a || !b || a.action || b.action) return false;
+  if (!a || !b || a.action || b.action || a.status === "RECALLED" || b.status === "RECALLED") return false;
   if (a.companionId !== b.companionId) return false;
   if (normalizeBracketedOwnerAction(a.body) || normalizeBracketedOwnerAction(b.body)) return false;
   const ta = Date.parse(a.sentAt);
@@ -2358,6 +2417,9 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   errorText: { fontSize: 12.5, color: ui.danger },
   mutedText: { fontSize: 13.5, color: ui.muted },
   listContent: { paddingHorizontal: CHROME.screenInset, paddingTop: 26, paddingBottom: 88, gap: 0 },
+  recallRow: { paddingVertical: SPACING.concentricPadding, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: SPACING.concentricPadding },
+  recallText: { color: ui.muted, fontSize: 12 },
+  reeditText: { color: ui.accentInk, fontSize: 12 },
   actionEvent: { textAlign: "center", color: ui.muted, fontSize: 11, letterSpacing: 0.6 },
   msgRow: { flexDirection: "row", alignItems: "flex-start", gap: 8, marginBottom: 12 },
   msgRowGrouped: { marginBottom: 5 },
@@ -2529,7 +2591,7 @@ function ComposerReplyStrip({ reply, reducedMotion, disabled, onRemove }: {
     opacity: progress, transform: [{ translateY: reducedMotion ? 0 : progress.interpolate({ inputRange: [0, 1], outputRange: [6, 0] }) }],
   }]}>
     <LiquidGlassSurface glass variant="capsule" borderRadius={INPUT_RADIUS} style={StyleSheet.absoluteFill} />
-    <Text numberOfLines={1} style={styles.replyStripText}>回复 {reply.speaker}：{reply.excerpt.replace(/\s+/g, " ")}</Text>
+    <Text numberOfLines={1} style={styles.replyStripText}>{reply.speaker ? `回复 ${reply.speaker}：` : ""}{reply.excerpt.replace(/\s+/g, " ")}</Text>
     <Pressable accessibilityRole="button" accessibilityLabel="移除引用" style={styles.replyRemove} disabled={disabled} onPress={onRemove}>
       <Ionicons name="close" size={17} color={ui.secondaryIcon} />
     </Pressable>
@@ -2558,6 +2620,7 @@ function ChatDepthFocusMenu({
   onToggleVoiceText,
   onSaveVoiceQuote,
   onReport,
+  onRecall,
 }: {
   visible: boolean;
   image?: ChatImage;
@@ -2580,6 +2643,7 @@ function ChatDepthFocusMenu({
   onToggleVoiceText: (id: string) => void;
   onSaveVoiceQuote?: (m: ChatMessage) => void;
   onReport: (id: string) => void;
+  onRecall?: () => void;
 }) {
   const { skin, ui } = useSkin();
   const anim = useRef(new Animated.Value(0)).current;
@@ -2606,7 +2670,7 @@ function ChatDepthFocusMenu({
   const silverRim = skin.isDark ? "rgba(255,255,255,0.22)" : "rgba(255,255,255,0.88)";
 
   return (
-    <Modal visible={visible} transparent animationType="fade" statusBarTranslucent onRequestClose={onClose} onDismiss={onDismiss}>
+    <Modal visible={visible} transparent animationType={reducedMotion ? "none" : "fade"} statusBarTranslucent onRequestClose={onClose} onDismiss={onDismiss}>
       <View style={focusStyles.root}>
         {Platform.OS !== "web" ? (
           <BlurView intensity={skin.isDark ? 36 : 42} tint={skin.isDark ? "dark" : "light"} style={StyleSheet.absoluteFill} />
@@ -2690,6 +2754,7 @@ function ChatDepthFocusMenu({
                   )}
                 </>
               )}
+              {onRecall && <FocusMenuAction icon="arrow-undo-outline" label="撤回" color={ui.ink} disabled={quoteSaving} onPress={onRecall} />}
               {reportMenuId && (
                 <FocusMenuAction icon="flag-outline" label="举报" color={ui.danger} disabled={quoteSaving} onPress={() => onReport(reportMenuId)} />
               )}

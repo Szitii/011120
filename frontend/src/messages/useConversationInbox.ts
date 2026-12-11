@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { Chat } from "../../../contracts/chat";
+import type { Chat, ChatMessage } from "../../../contracts/chat";
 import type { ChatClient } from "../chat/client";
 import { safeClientMessage } from "../adapters/real-api";
+import { projectChatHead } from "../chat/chat-recall";
 import { incomingConversation, isCurrentConversation } from "./conversation-summary";
 
 const POLL_INTERVAL_MS = 4000;
@@ -97,6 +98,22 @@ export function useConversationInbox(
     setIncoming(event => event?.chat.id === id ? undefined : event);
     void load();
   }, [client, owner, load]);
+  const applyRecall = useCallback((chatId: string, message: ChatMessage) => {
+    const previous = latest.current;
+    if (!previous || previous.owner !== owner || previous.client !== client
+      || context.current.owner !== owner || context.current.client !== client) return;
+    request.current++;
+    loading.current = undefined;
+    setRefreshing(false);
+    const items = previous.items?.map(chat => chat.id === chatId
+      ? projectChatHead(chat, id => id === message.id) : chat);
+    const next = { ...previous, items, signature: undefined };
+    latest.current = next;
+    setSnapshot(next);
+    setIncoming(event => event?.chat.lastMessage?.id === message.id ? undefined : event);
+    void load();
+  }, [client, owner, load]);
+
   const clearIncoming = useCallback((messageId?: string) => {
     setIncoming(event => messageId && event?.chat.lastMessage?.id !== messageId ? event : undefined);
   }, []);
@@ -108,6 +125,7 @@ export function useConversationInbox(
     refreshing: active && refreshing,
     refresh: load,
     forget,
+    applyRecall,
     incoming: active && incoming?.owner === owner && incoming?.client === client ? incoming?.chat : undefined,
     clearIncoming,
   };

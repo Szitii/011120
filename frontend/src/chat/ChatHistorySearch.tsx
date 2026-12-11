@@ -1,3 +1,4 @@
+import { mergeChatMessages } from "./chat-recall";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FlatList, Keyboard, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
@@ -46,7 +47,7 @@ export function ChatHistorySearch({ client, chatId, ownerId, ownerName, ownerAva
   const [loading, setLoading] = useState(false);
   const [more, setMore] = useState(true);
   const [error, setError] = useState("");
-  const history = useRef(new Map<string, ChatMessage>());
+  const history = useRef<ChatMessage[]>([]);
   const seenCursors = useRef(new Set<string>());
   const cursor = useRef<string | null | undefined>(undefined);
   const version = useRef(0);
@@ -55,7 +56,9 @@ export function ChatHistorySearch({ client, chatId, ownerId, ownerName, ownerAva
   const lastAutoQuery = useRef<{ term: string; scope: HistoryFilter } | undefined>(undefined);
   const keyword = historyKeyword(input);
   const searching = !!keyword || filter.type !== "all";
-  const matches = useMemo(() => searching ? items.filter(item => historyMatches(item, keyword, filter)) : [], [items, keyword, filter, searching]);
+  const matches = useMemo(() => searching ? items.filter(item =>
+    !client.isMessageRecalled?.(item.id) && historyMatches(item, keyword, filter)) : [],
+  [client, filter, items, keyword, searching]);
   const oldest = items.at(-1);
   const crossedDay = filter.type === "date" && oldest !== undefined && Date.parse(oldest.sentAt) < filter.start;
   const canContinue = more && !crossedDay;
@@ -80,10 +83,11 @@ export function ChatHistorySearch({ client, chatId, ownerId, ownerName, ownerAva
         cursor.current = page.nextCursor && !seenCursors.current.has(page.nextCursor) ? page.nextCursor : null;
         setMore(cursor.current !== null);
         setChat(page.chat);
-        const added = page.items.filter(item => !history.current.has(item.id));
-        for (const item of added) history.current.set(item.id, item);
-        if (added.length) setItems([...history.current.values()]);
-        if (cursor.current === null || added.some(item => historyMatches(item, term, scope))
+        const known = new Set(history.current.map(item => item.id));
+        const merged = mergeChatMessages(history.current, page.items, client.isMessageRecalled);
+        history.current = merged;
+        setItems(merged);
+        if (cursor.current === null || merged.some(item => !known.has(item.id) && historyMatches(item, term, scope))
           || (scope.type === "date" && page.items.some(item => Date.parse(item.sentAt) < scope.start))) break;
       }
     } catch (failure) {
@@ -105,7 +109,7 @@ export function ChatHistorySearch({ client, chatId, ownerId, ownerName, ownerAva
     const timer = setTimeout(() => {
       if (pending.current) return;
       lastAutoQuery.current = { term: keyword, scope: filter };
-      const local = [...history.current.values()];
+      const local = history.current;
       if (!local.some(item => historyMatches(item, keyword, filter))
         && !(filter.type === "date" && local.some(item => Date.parse(item.sentAt) < filter.start))) void scan(keyword, filter);
     }, SEARCH_DELAY_MS);
@@ -170,7 +174,7 @@ export function ChatHistorySearch({ client, chatId, ownerId, ownerName, ownerAva
     return <Pressable accessibilityRole="button" style={({ pressed }) => [styles.result, pressed && styles.pressed]}
       onPress={() => {
         Keyboard.dismiss();
-        onSelect({ id: item.id, items: [...history.current.values()], nextCursor: cursor.current ?? null });
+        onSelect({ id: item.id, items: history.current, nextCursor: cursor.current ?? null });
       }}>
       <StableAvatar entityId={own ? ownerId : item.companionId ?? name} name={name} role={own ? "owner" : "companion"}
         uri={own ? ownerAvatar : member?.avatar} size={38} />

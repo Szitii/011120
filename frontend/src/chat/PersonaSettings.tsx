@@ -4,38 +4,32 @@ import {
   Keyboard, Modal, Platform, Pressable, SafeAreaView,
   ScrollView, StyleSheet, Text, TextInput, View,
 } from "react-native";
-import type { CompanionPersona, PersonaWithExamplesInput } from "../../../contracts/chat";
-import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
+import type { CompanionPersona } from "../../../contracts/chat";
+import { ApiProblemError } from "../adapters/real-api";
 import { CommunityButton } from "../community/components";
 import { DewdropLoader } from "../components/DewdropLoader";
 import { GlassConfirmSheet } from "../components/GlassConfirmSheet";
 import { KeyboardSafeFormView } from "../components/KeyboardSafeFormView";
 import { GlassEmptyState } from "../components/GlassEmptyState";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
+import { TopGlassToast } from "../components/TopGlassToast";
 import { PressableScale } from "../components/PressableScale";
 import { CHROME, RADIUS, SPACING } from "../theme/layoutTokens";
 import { useReducedMotion } from "../theme/motionTokens";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
 import type { ChatClient } from "./client";
+import { personaConflict, personaCount, personaLimit, personaPatch, readPersonaText, type PersonaField } from "./persona-content";
 import type { SettingsResource } from "./useSettingsResource";
 
-type PersonaField = keyof Omit<PersonaWithExamplesInput, "version">;
+type SaveFailure = { message: string; version?: number };
 type Field = readonly [key: PersonaField, label: string, placeholder: string];
 
 const FIELDS: readonly Field[] = [
-  ["identitySummary", "简介", "TA 是谁、和你的基本背景…"],
-  ["personaTraits", "性格", "性格特点、小习惯…"],
-  ["speakingStyle", "说话风格", "语气、用词偏好…"],
-  ["values", "在意的事", "看重的原则或珍视的事物…"],
-  ["boundaries", "边界", "不希望 TA 说或做的事…"],
-  ["aspirations", "向往", "TA 的心愿或期待…"],
+  ["body", "人设正文", "写下 TA 的个性、说话风格和你们的相处方式…"],
   ["dialogueExamples", "示例对话", "写几句你说的话和 TA 可能的回应…"],
 ];
 
-// Match the PUT contract: Unicode code points after trimming outer whitespace.
-const personaCount = (text: string) => Array.from(text.trim()).length;
-const fieldLimit = (field: PersonaField) => field === "dialogueExamples" ? 1500 : 600;
 const PERSONA_WARNING_FRACTION = 0.9;
 
 function personaRefusalMessage(reason?: string): string {
@@ -62,25 +56,32 @@ export function PersonaSettings({ client, companionId, resource, isExternal = fa
 
   if (!getPersona || !savePersona) return null;
 
-  async function saveField(key: PersonaField, value: string): Promise<string | undefined> {
-    if (!persona || !savePersona || !getPersona) return "暂时无法保存，请重试。";
+  async function saveField(key: PersonaField, value: string, version: number): Promise<SaveFailure | undefined> {
+    if (!savePersona || !getPersona) return { message: "暂时无法保存，请重试。" };
+    const patch = personaPatch(key, value, version);
+    if (!patch) return { message: "超出字数上限，缩短后可保存。" };
     try {
-      const updated = await savePersona(companionId, { version: persona.version, [key]: value });
+      const updated = await savePersona(companionId, patch);
       setPersona(updated);
     } catch (error) {
       if (error instanceof ApiProblemError && error.status === 422 && error.code === "PERSONA_REFUSED") {
-        return personaRefusalMessage(error.reason);
+        return { message: personaRefusalMessage(error.reason) };
       }
       if (error instanceof ApiProblemError && error.status === 409) {
         try {
           const latest = await getPersona(companionId);
           setPersona(latest);
-          if (latest.version !== persona.version) return "已读取最新人设。此处的编辑仍保留，确认后可再次保存。";
+          const conflict = personaConflict(latest, key, value, version);
+          if (conflict.kind === "saved") return;
+          if (conflict.kind === "new-version") return {
+            version: conflict.version, message: "已读取最新版本，你的编辑还在。再次点「完成」会用此处内容更新这一项。",
+          };
+          return { message: "暂时保存太频繁，你的编辑还在，请稍后重试。" };
         } catch {
-          return "暂时无法读取最新人设，请重试。";
+          return { message: "暂时无法读取最新人设，你的编辑还在，请重试。" };
         }
       }
-      return safeClientMessage(error).title;
+      return { message: "暂时保存不了，你的编辑还在，请重试。" };
     }
   }
 
@@ -90,32 +91,34 @@ export function PersonaSettings({ client, companionId, resource, isExternal = fa
       : <DewdropLoader size="sm" accessibilityLabel="正在读取家机说明" />;
   }
 
+  const text = readPersonaText(persona);
   return <View style={s.previews}>
     {isExternal && <Text style={s.previewMuted}>此处人设仅在使用平台模型写日记和发动态时参考。</Text>}
     {FIELDS.map(item => {
       const [key, label] = item;
-      const value = persona[key] ?? "";
+      const value = text[key];
       const hasText = value.trim().length > 0;
       return <Pressable key={key} accessibilityRole="button" accessibilityHint={`编辑${label}`}
         onPress={() => setField(item)} style={({ pressed }) => [s.previewCard, pressed && s.pressed]}>
         <LiquidGlassSurface glass blur={false} variant="capsule" borderRadius={RADIUS.cardInner} style={StyleSheet.absoluteFill} />
         <View style={s.previewHeader}>
           <Text accessibilityRole="header" style={s.previewTitle}>{label}</Text>
-          <PersonaCounter label={label} count={personaCount(value)} limit={fieldLimit(key)} />
+          <PersonaCounter label={label} count={personaCount(value)} limit={personaLimit(key)} />
           <Ionicons name="chevron-forward" size={15} color={ui.secondaryIcon} />
         </View>
         <Text numberOfLines={3} style={hasText ? s.previewText : s.previewMuted}>{hasText ? value : "尚未填写"}</Text>
       </Pressable>;
     })}
-    {field && <PersonaFieldEditor key={field[0]} field={field} initialValue={persona[field[0]] ?? ""}
-      onClose={() => setField(undefined)} onSave={value => saveField(field[0], value)} />}
+    {field && <PersonaFieldEditor key={field[0]} field={field} initialValue={text[field[0]]} initialVersion={persona.version}
+      onClose={() => setField(undefined)} onSave={(value, version) => saveField(field[0], value, version)} />}
   </View>;
 }
 
-function PersonaFieldEditor({ field: [key, label, placeholder], initialValue, onSave, onClose }: {
+function PersonaFieldEditor({ field: [key, label, placeholder], initialValue, initialVersion, onSave, onClose }: {
   field: Field;
   initialValue: string;
-  onSave: (value: string) => Promise<string | undefined>;
+  initialVersion: number;
+  onSave: (value: string, version: number) => Promise<SaveFailure | undefined>;
   onClose: () => void;
 }) {
   const { skin, ui } = useSkin();
@@ -123,15 +126,18 @@ function PersonaFieldEditor({ field: [key, label, placeholder], initialValue, on
   const reducedMotion = useReducedMotion();
   const input = useRef<ComponentRef<typeof TextInput>>(null);
   const original = useRef(initialValue);
+  const version = useRef(initialVersion);
   const pending = useRef(false);
   const discardOnDismiss = useRef(false);
   const [draft, setDraft] = useState(initialValue);
   const [saving, setSaving] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [error, setError] = useState("");
+  const [toast, setToast] = useState("");
   const count = personaCount(draft);
-  const limit = fieldLimit(key);
+  const limit = personaLimit(key);
   const overLimit = count > limit;
+  const hasChanges = draft.trim() !== original.current.trim();
 
   function close() {
     Keyboard.dismiss();
@@ -140,7 +146,7 @@ function PersonaFieldEditor({ field: [key, label, placeholder], initialValue, on
 
   function back() {
     if (pending.current) return;
-    if (draft.trim() === original.current.trim()) close();
+    if (!hasChanges) close();
     else {
       Keyboard.dismiss();
       setConfirmDiscard(true);
@@ -148,20 +154,21 @@ function PersonaFieldEditor({ field: [key, label, placeholder], initialValue, on
   }
 
   async function finish() {
-    if (pending.current || overLimit) return;
+    if (pending.current) return;
+    if (!hasChanges) { close(); return; }
+    if (overLimit) return;
     Keyboard.dismiss();
-    if (draft.trim() === original.current.trim()) {
-      onClose();
-      return;
-    }
     pending.current = true;
     setSaving(true);
     setError("");
-    const failure = await onSave(draft);
+    setToast("");
+    const failure = await onSave(draft, version.current);
     pending.current = false;
     if (failure) {
       setSaving(false);
-      setError(failure);
+      if (failure.version !== undefined) version.current = failure.version;
+      setError(failure.message);
+      setToast(failure.version === undefined ? failure.message : "已读取最新版本，编辑内容已保留。");
     } else onClose();
   }
 
@@ -178,7 +185,7 @@ function PersonaFieldEditor({ field: [key, label, placeholder], initialValue, on
           <Text accessibilityRole="header" numberOfLines={1} style={s.editorTitle}>{label}</Text>
         </View>
         {saving ? <DewdropLoader size="sm" accessibilityLabel="正在保存人设" />
-          : <CommunityButton label="完成" primary disabled={overLimit} onPress={() => void finish()} />}
+          : <CommunityButton label="完成" primary disabled={overLimit && hasChanges} onPress={() => void finish()} />}
       </View>
 
       <KeyboardSafeFormView fixedContent><View style={s.editorBody}>
@@ -198,6 +205,7 @@ function PersonaFieldEditor({ field: [key, label, placeholder], initialValue, on
           </Pressable>
         </ScrollView>
       </View></KeyboardSafeFormView>
+      <TopGlassToast message={toast || undefined} topOffset={60} />
       <GlassConfirmSheet visible={confirmDiscard} title="丢弃本次编辑？" message="本次修改尚未保存。"
         danger confirmLabel="丢弃" cancelLabel="继续编辑"
         onClose={() => setConfirmDiscard(false)} onConfirm={() => {

@@ -1,4 +1,5 @@
 import type { CompanionPersona, CompanionSkills, VoiceInfo, WorldEntryInput } from "../../../contracts/chat.ts";
+import { readPersonaText } from "./persona-content.ts";
 
 export const FREQUENCY_OPTIONS = [
   { key: "OFF", label: "关" },
@@ -19,9 +20,8 @@ export function memorySummary(frequency: SettingsFrequency, count?: number): str
   return [frequencyLabel(frequency), countSummary(count)].filter(Boolean).join(" · ");
 }
 
-const personaFields = ["identitySummary", "personaTraits", "speakingStyle", "values", "boundaries", "aspirations", "dialogueExamples"] as const;
-export function personaSummary(persona?: Pick<CompanionPersona, typeof personaFields[number]>): string | undefined {
-  if (persona) return `已填 ${personaFields.filter(field => persona[field]?.trim()).length} 项`;
+export function personaSummary(persona?: Partial<CompanionPersona>): string | undefined {
+  if (persona) return `已填 ${Object.values(readPersonaText(persona)).filter(text => text.trim()).length} 项`;
 }
 
 export function skillSummary(skills?: CompanionSkills) {

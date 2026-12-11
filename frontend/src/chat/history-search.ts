@@ -18,6 +18,7 @@ const normalize = (value: string) => value.normalize("NFKC").toLowerCase();
 export const historyKeyword = (value: string) => normalize(value.trim());
 
 export function historySummary(message: ChatMessage): string {
+  if (message.status === "RECALLED") return "撤回了一条消息";
   if (isFavoriteSticker(message)) return "收藏表情";
   const { text, toolOnly } = displayChatContent(message.body);
   if (text && !(message.images?.length && text === "[图片]")) return text.replace(/\s+/g, " ");

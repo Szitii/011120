@@ -115,11 +115,11 @@ test("persona read/write and connection copy use the companion routes", async ()
     return {} as T;
   });
   await client.getPersona!("companion/a");
-  await client.savePersona!("companion/a", { version: 3, speakingStyle: "短句" });
+  await client.savePersona!("companion/a", { version: 3, body: "短句" });
   await client.saveConnection!("companion/b", { copyFrom: "companion/a", consent: true });
   assert.deepEqual(calls, [
     ["GET", "/v0/companions/companion%2Fa/persona"],
-    ["PUT", "/v0/companions/companion%2Fa/persona", { version: 3, speakingStyle: "短句" }],
+    ["PUT", "/v0/companions/companion%2Fa/persona", { version: 3, body: "短句" }],
     ["PUT", "/v0/companions/companion%2Fb/connection", { copyFrom: "companion/a", consent: true }],
   ]);
 });

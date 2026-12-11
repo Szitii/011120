@@ -1,0 +1,81 @@
+import type { Chat, ChatMessage, ChatRecallResult } from "../../../contracts/chat.ts";
+import { decodeChatContent, displayChatContent, encodeChatReply, isFavoriteSticker, type ChatReply } from "./chat-content.ts";
+import { compareChatMessages } from "./unread.ts";
+
+const RECALL_WINDOW_MS = 24 * 60 * 60 * 1000;
+const RECALLED_QUOTE = "原消息已撤回";
+type IsRecalled = (id: string) => boolean;
+const unknownRecall: IsRecalled = () => false;
+
+export function canRecallMessage(message: ChatMessage, now: number): boolean {
+  const age = now - Date.parse(message.sentAt);
+  return message.status === "SENT" && message.companionId === null && !message.action
+    && age >= 0 && age < RECALL_WINDOW_MS;
+}
+
+export function recallEditingText(message: ChatMessage): string | undefined {
+  if (message.status !== "SENT" || message.companionId !== null || message.audio || message.images?.length
+    || message.share || message.action || isFavoriteSticker(message)) return;
+  const { text, forwarded } = displayChatContent(message.body);
+  if (!forwarded && text.trim()) return text;
+}
+
+export function recalledReply(reply: ChatReply | undefined, isRecalled: IsRecalled): ChatReply | undefined {
+  return reply?.messageId && isRecalled(reply.messageId)
+    ? { ...reply, speaker: "", excerpt: RECALLED_QUOTE }
+    : reply;
+}
+
+export function projectChatMessage(message: ChatMessage, isRecalled: IsRecalled): ChatMessage {
+  if (message.status === "RECALLED" || isRecalled(message.id)) {
+    return {
+      ...message, status: "RECALLED", body: null, audio: null, images: [], share: null,
+      mentions: [], action: null, reminder: null, toolRequest: null, activities: [], reach: null,
+      failure: null, connectionFailure: null, retryable: false,
+    };
+  }
+  if (!message.body?.includes("\n")) return message;
+  const { text, reply } = decodeChatContent(message.body);
+  const safeReply = recalledReply(reply, isRecalled);
+  if (safeReply && safeReply !== reply) {
+    return { ...message, body: encodeChatReply(text, safeReply) ?? text };
+  }
+  return message;
+}
+
+export function mergeChatMessages(
+  existing: readonly ChatMessage[], incoming: readonly ChatMessage[], known: IsRecalled = unknownRecall,
+): ChatMessage[] {
+  const messages = new Map<string, ChatMessage>();
+  const recalled = new Set<string>();
+  for (const batch of [existing, incoming]) {
+    for (const message of batch) {
+      if (message.status === "RECALLED") recalled.add(message.id);
+      messages.set(message.id, message);
+    }
+  }
+  return Array.from(messages.values(), message => projectChatMessage(message, id => recalled.has(id) || known(id)))
+    .sort(compareChatMessages);
+}
+
+export function projectChatHead(chat: Chat, isRecalled: IsRecalled): Chat {
+  if (!chat.lastMessage) return chat;
+  const head = projectChatMessage(chat.lastMessage, isRecalled);
+  return head === chat.lastMessage ? chat : { ...chat, lastMessage: head };
+}
+
+export function applyChatRecall(chat: Chat, { message, typing, replying }: ChatRecallResult): Chat {
+  return {
+    ...projectChatHead(chat, id => id === message.id),
+    typing, replying,
+    recording: chat.recording?.filter(id => typing.includes(id)),
+    activities: replying ? chat.activities : [],
+  };
+}
+
+export function recallErrorMessage(status?: number, code?: string): string {
+  if (status === 409 && code === "NOT_RECALLABLE") return "这条消息已超过撤回时限，或当前无法撤回。";
+  if (status === 404) return "找不到这条可撤回的消息。";
+  if (status === 401 || status === 403) return "当前没有撤回权限，请检查登录状态。";
+  return "暂时无法撤回，请稍后重试。";
+}
