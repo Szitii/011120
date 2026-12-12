@@ -1,3 +1,4 @@
+import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
@@ -222,7 +223,10 @@ export function PublicBadgeWall({ client, viewer, id }: { client: CommunityClien
     void client.profileBadges?.(actor, id).then(value => { if (current) setWall(value); }).catch(() => {});
     return () => { current = false; };
   }, [client, viewer.kind, viewer.id, id]);
-  return wall?.public && wall.items.length > 0 ? <BadgeItems items={wall.items} compact /> : null;
+  return wall?.public && wall.items.length > 0 ? <LiquidGlassSurface glass borderRadius={RADIUS.cardInner}
+    style={{ marginHorizontal: CHROME.screenInset, padding: CHROME.gridGap }}>
+    <BadgeItems items={wall.items} compact embedded />
+  </LiquidGlassSurface> : null;
 }
 
 export function BadgeWallSettings({ client, id }: { client: ChatClient; id: string }) {

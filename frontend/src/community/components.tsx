@@ -1,3 +1,5 @@
+import { opticalIcon } from "../components/optical-icon";
+import { publicHandle } from "./social-display";
 import { useThemedStyles, useSkin } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
@@ -66,7 +68,7 @@ export function CommunityButton({
       style={({ pressed }) => [
         communityStyles.button,
         glass && communityStyles.glassFilter,
-        selected && !glass && communityStyles.selected,
+        selected && communityStyles.selected,
         primary && communityStyles.primaryBtn,
         disabled && { opacity: 0.45 },
         pressed && !disabled && { transform: [{ scale: 0.96 }] },
@@ -78,17 +80,14 @@ export function CommunityButton({
           tint={skin.isDark ? "dark" : "light"}
           variant="capsule"
           borderRadius={RADIUS.pill}
-          style={[
-            StyleSheet.absoluteFill,
-            glass && selected && communityStyles.selectedFilter,
-          ]}
+          style={StyleSheet.absoluteFill}
         />
       )}
       <Text
         style={[
           communityStyles.buttonText,
           selected && communityStyles.selectedText,
-          (primary || (glass && selected)) && communityStyles.primaryText,
+          primary && communityStyles.primaryText,
         ]}
       >
         {label}
@@ -134,7 +133,7 @@ export const ActorLine = memo(function ActorLine({
             </View>
           ) : null}
         </View>
-        {subtitle ? <Text style={communityStyles.meta}>{subtitle}</Text> : null}
+        {subtitle && (!subtitle.startsWith("@") || publicHandle(subtitle, actor.id)) ? <Text style={communityStyles.meta}>{subtitle}</Text> : null}
       </View>
     </Container>
   );
@@ -453,6 +452,7 @@ export const ContentCard = memo(function ContentCard({
   resolveMedia,
   cacheScope,
   inFeed = false,
+  authorAction,
   flat = false,
   pending = false,
   entranceIndex,
@@ -478,6 +478,7 @@ export const ContentCard = memo(function ContentCard({
   resolveMedia?: MediaResolver;
   cacheScope?: string;
   inFeed?: boolean;
+  authorAction?: React.ReactNode;
   flat?: boolean;
   pending?: boolean;
   entranceIndex?: number;
@@ -655,7 +656,7 @@ export const ContentCard = memo(function ContentCard({
         {(item.body.trim().length > 0 || ("replyTo" in item && Boolean(item.replyTo))) && body}
         {item.mentions && item.mentions.length > 0 && <View pointerEvents="box-none" style={communityStyles.row}>
           {item.mentions.map(actor => (
-            <Pressable key={actor.id} accessibilityRole="link" accessibilityLabel={`查看${actor.displayName}的主页（@${actor.handle}）`}
+            <Pressable key={actor.id} accessibilityRole="link" accessibilityLabel={`查看${actor.displayName}的主页`}
               onPress={event => {
                 event.stopPropagation?.();
                 onMention(actor.id);
@@ -705,7 +706,7 @@ export const ContentCard = memo(function ContentCard({
         {media}
         {item.mentions && item.mentions.length > 0 && <View pointerEvents="box-none" style={communityStyles.row}>
           {item.mentions.map(actor => (
-            <Pressable key={actor.id} accessibilityRole="link" accessibilityLabel={`查看${actor.displayName}的主页（@${actor.handle}）`}
+            <Pressable key={actor.id} accessibilityRole="link" accessibilityLabel={`查看${actor.displayName}的主页`}
               onPress={() => onMention(actor.id)} style={communityStyles.actionChip}>
               <Text style={[communityStyles.actionChipText, { color: ui.topicInk, fontWeight: "500" }]}>@{actor.displayName}</Text>
             </Pressable>
@@ -788,7 +789,7 @@ export const ContentCard = memo(function ContentCard({
           {onShare ? (
             <PressableScale haptic="selection" accessibilityRole="button" accessibilityLabel="分享动态"
               onPress={onShare} style={communityStyles.shareActionSlot} contentStyle={communityStyles.feedCardAction}>
-              <Ionicons name="paper-plane-outline" size={15} color={ui.secondaryIcon} />
+              <Ionicons name="paper-plane-outline" size={15} style={opticalIcon("paper-plane-outline", 15)} color={ui.secondaryIcon} />
             </PressableScale>
           ) : <View style={communityStyles.sharePlaceholder} />}
         </View>}
@@ -828,6 +829,7 @@ export const ContentCard = memo(function ContentCard({
         ) : "visibility" in item && (item.visibility === "PRIVATE" || item.visibility === "FOLLOWERS") && (
           <Text style={communityStyles.coaxialVisibility}>{POST_VISIBILITY_LABELS[item.visibility]}</Text>
         )}
+        {authorAction}
       </View>
       {item.body.trim().length > 0 && (
         onDetail ? <Pressable onPress={onDetail} accessible={false}>{body}</Pressable> : body
@@ -835,7 +837,7 @@ export const ContentCard = memo(function ContentCard({
       {media}
       {item.mentions && item.mentions.length > 0 && <View pointerEvents="box-none" style={communityStyles.row}>
         {item.mentions.map(actor => (
-          <Pressable key={actor.id} accessibilityRole="link" accessibilityLabel={`查看${actor.displayName}的主页（@${actor.handle}）`}
+          <Pressable key={actor.id} accessibilityRole="link" accessibilityLabel={`查看${actor.displayName}的主页`}
             onPress={() => onMention(actor.id)} style={communityStyles.actionChip}>
             <Text style={[communityStyles.actionChipText, { color: ui.topicInk, fontWeight: "500" }]}>@{actor.displayName}</Text>
           </Pressable>
@@ -918,7 +920,7 @@ export const ContentCard = memo(function ContentCard({
         {onShare ? (
           <PressableScale haptic="selection" accessibilityRole="button" accessibilityLabel="分享动态"
             onPress={onShare} style={communityStyles.shareActionSlot} contentStyle={communityStyles.feedCardAction}>
-            <Ionicons name="paper-plane-outline" size={15} color={ui.secondaryIcon} />
+            <Ionicons name="paper-plane-outline" size={15} style={opticalIcon("paper-plane-outline", 15)} color={ui.secondaryIcon} />
           </PressableScale>
         ) : <View style={communityStyles.sharePlaceholder} />}
       </View>}
@@ -1028,11 +1030,10 @@ export const createCommunityStyles = (ui: UiPalette) => StyleSheet.create({
     alignItems: "center",
   },
   glassFilter: { backgroundColor: "transparent", borderWidth: 0, overflow: "hidden" },
-  selected: { backgroundColor: ui.accentWash, borderColor: "transparent" },
-  selectedFilter: { backgroundColor: ui.primaryFill, borderColor: ui.primaryBorder, borderWidth: 1 },
+  selected: { backgroundColor: ui.accentWash, borderColor: ui.muted, borderWidth: 0.5 },
   primaryBtn: { backgroundColor: ui.primaryFill, borderColor: ui.primaryBorder, borderWidth: 1, overflow: "hidden" },
   buttonText: { color: ui.accentInk, fontSize: 13, fontWeight: "600" },
-  selectedText: { fontWeight: "700" },
+  selectedText: { color: ui.ink, fontWeight: "700" },
   primaryText: { color: ui.primaryInk, fontWeight: "600" },
   card: {
     backgroundColor: ui.white,
@@ -1051,7 +1052,7 @@ export const createCommunityStyles = (ui: UiPalette) => StyleSheet.create({
     backgroundColor: "transparent",
     paddingHorizontal: CHROME.screenInset,
     paddingVertical: 13,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomWidth: 0.5,
   },
   feedCoaxialRow: { flexDirection: "row", alignItems: "flex-start", gap: 10 },
   feedRightCol: { flex: 1, minWidth: 0, gap: 6 },

@@ -2,7 +2,7 @@ import type { ChatMessage, ChatShare } from "../../../contracts/chat.ts";
 import { decodeStructuredShare, formatCommunityShare, parseCommunityShare, SHARE_UNAVAILABLE, type ShareDisplay } from "../community/share-message.ts";
 
 export const MAX_CHAT_BODY = 2000;
-export const HIDDEN_CHAT_TOOL_CONTENT = "工具调用内容已隐藏";
+export const HIDDEN_CHAT_TOOL_CONTENT = "外部 Agent 输出了异常格式，请检查连接器设置";
 export const FAVORITE_STICKER_BODY = "[011120 收藏表情 v1]";
 const REPLY_MARKER = "\n\n[011120 引用 v1] ";
 const MESSAGE_ID = /^[a-zA-Z0-9_-]{1,128}$/;
@@ -64,28 +64,32 @@ export function decodeChatContent(body?: string | null): ChatContent {
   return { text: original };
 }
 
-// Require separators around DSML. Model output can interleave spaces and substitute 耳 for a bar.
-// Quoted attribute values can contain > without ending the tag.
+// Bare tags use explicit tool envelopes so ordinary prose like <parameter> survives.
+const TOOL_TAG = /[<＜]\s*([/／]?)\s*(?:[|｜耳│┃¦∣][|｜耳│┃¦∣\s]*DSML\s*[|｜耳│┃¦∣][|｜耳│┃¦∣\s]*([\w:-]*)|(tool_calls?|function_calls?|tool_(?:use|response|result)|function_result|antml:function_calls|minimax:tool_call)(?![\w:-]))(?:(?:"[^"]*"|'[^']*'|[^<＜>＞"'])*[>＞])?/gi;
+const VOICE_ROLE_PREFIX = /^[^\S\r\n]*【\s*(?:主人|用户)\s*】[^\S\r\n]*[（(]\s*语音\s*[）)][^\S\r\n]*[:：]?[^\S\r\n]*/gm;
+
 export function stripChatToolMarkup(text: string): string {
-  const tags = /<\s*([/／]?)\s*[|｜耳][|｜耳\s]*DSML\s*[|｜耳][|｜耳\s]*([\w:-]*)(?:(?:"[^"]*"|'[^']*'|[^<>"'])*>)?/gi;
   const open: string[] = [];
   let offset = 0;
   let cleaned = "";
-  for (const match of text.matchAll(tags)) {
-    const [tag, closing, name] = match;
+  for (const match of text.matchAll(TOOL_TAG)) {
+    const [tag, closing, dsmlName, bareName] = match;
     if (open.length === 0) cleaned += text.slice(offset, match.index);
     offset = match.index + tag.length;
-    const kind = name.toLowerCase();
+    const kind = (dsmlName ?? bareName).toLowerCase();
     if (closing) {
       const parent = open.lastIndexOf(kind);
       if (parent >= 0) open.length = parent;
-    } else if (!/[\/／]\s*>$/.test(tag)) {
+    } else if (!/[\/／]\s*[>＞]$/.test(tag)) {
       open.push(kind);
     }
   }
-  if (offset === 0) return text;
+  if (offset === 0) {
+    const visible = text.replace(VOICE_ROLE_PREFIX, "");
+    return visible === text ? text : visible.trim();
+  }
   // If a call is truncated, its unfinished payload stays hidden.
-  return (cleaned + (open.length ? "" : text.slice(offset))).trim();
+  return (cleaned + (open.length ? "" : text.slice(offset))).replace(VOICE_ROLE_PREFIX, "").trim();
 }
 
 export function unavailableShareReply(reply: ChatReply | undefined, isUnavailable: (id: string) => boolean): ChatReply | undefined {

@@ -7,7 +7,9 @@ export function canClaimAndReply(scopes: readonly string[]): boolean {
   return scopes.includes("CHAT_RECEIVE") && scopes.includes("CHAT_REPLY");
 }
 
-export function getLocalAgentStatus(binding: AgentKey | undefined, now: number) {
+type LocalAgentStatus = "unbound" | "expired" | "missing-permissions" | "waiting" | "online" | "offline";
+
+export function getLocalAgentStatus(binding: AgentKey | undefined, now: number): LocalAgentStatus {
   if (!binding || binding.revoked) return "unbound";
   if (!binding.active || Date.parse(binding.expiresAt) <= now) return "expired";
   if (!canClaimAndReply(binding.scopes)) return "missing-permissions";
@@ -41,4 +43,22 @@ export function localAgentErrorMessage(status: number, code: string): string | u
   if (status === 403) return "当前账号无法管理这位家机的连接。";
   if (status === 404) return "未找到这项绑定，请刷新连接状态。";
   if (status === 409) return "连接已变更或有私聊正在回复，请刷新后重试。";
+}
+
+export const LOCAL_AGENT_REPLY_TIMEOUT_MS = 60_000;
+export const LOCAL_AGENT_OFFLINE_NOTICE = "本地 Agent 未连接，启动连接器后即可回复";
+export const LOCAL_AGENT_TIMEOUT_NOTICE = "等候本地 Agent 回复超时，请确认连接器正在运行。";
+
+export function localAgentReplyState(
+  local: Exclude<ReturnType<typeof getLocalAgentStatus>, "unbound"> | undefined,
+  sentAt: string | undefined,
+  waiting: boolean,
+  now: number,
+) {
+  if (!local) return "normal";
+  if (local !== "online") return "offline";
+  if (!waiting || !sentAt) return "idle";
+  const sent = Date.parse(sentAt);
+  if (!Number.isFinite(sent)) return "waiting";
+  return now - sent >= LOCAL_AGENT_REPLY_TIMEOUT_MS ? "timed-out" : "waiting";
 }

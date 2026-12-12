@@ -1,12 +1,18 @@
 import type { DmConversation } from "../../../contracts/dms.ts";
 import type { ActorContext, CommunityActor } from "../../../contracts/community.ts";
 
-export function dmEnabled(userDms: boolean | undefined, viewerKind: ActorContext["kind"] | undefined) {
-  return userDms === true && viewerKind === "OWNER";
+export function dmEnabled(userDms: boolean | undefined, viewerKind: ActorContext["kind"] | undefined, mock = false) {
+  return (userDms ?? mock) === true && viewerKind === "OWNER";
 }
 
-export function dmRecipientAllowed(userDms: boolean, person: Pick<CommunityActor, "id" | "kind">, selfId?: string) {
-  return userDms && person.kind === "HUMAN" && person.id !== selfId;
+type Recipient = Pick<CommunityActor, "id" | "kind"> & { isSelf?: boolean };
+
+export function isOtherHuman(person: Recipient, selfId?: string) {
+  return !person.isSelf && person.kind === "HUMAN" && person.id !== selfId;
+}
+
+export function dmRecipientAllowed(userDms: boolean, person: Recipient, selfId?: string) {
+  return userDms && isOtherHuman(person, selfId);
 }
 
 export function dmPermission(enabled: boolean, conversation?: DmConversation) {

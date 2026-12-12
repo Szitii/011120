@@ -71,7 +71,7 @@ export function nextSearchCursor(next: string | null, requested: string[]): stri
 }
 
 export function searchResultTarget(result: CommunitySearchItem): CommunityTarget {
-  return result.type === "ACTOR" ? { type: "profile", id: result.actor.id } : { type: "detail", id: result.id };
+  return result.type === "ACTOR" ? { type: "profile", id: result.actor.id, snapshot: result.actor } : { type: "detail", id: result.id };
 }
 
 export async function searchMentionActors(

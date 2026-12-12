@@ -1,3 +1,4 @@
+import { publicHandle } from "../community/social-display";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Animated, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
@@ -13,21 +14,17 @@ import { BottomSheet } from "./BottomSheet";
 import { parseProfileArchive } from "./profile-archive";
 import { CHROME, RADIUS } from "../theme/layoutTokens";
 import { motionTokens } from "../theme/motionTokens";
-import { CommunityButton } from "../community/components";
+import { ActionCapsule, type CapsuleAction } from "../community/FollowCapsule";
 import { StableAvatar } from "./StableAvatar";
 
-export interface ProfileAction {
-  label: string;
-  onPress: () => void;
-  disabled?: boolean;
-  selected?: boolean;
-}
+export type ProfileAction = CapsuleAction;
 
 type Stats = Pick<CommunityProfile, "postsCount" | "followersCount" | "followingCount">;
 
-export function UnifiedProfileView({ name, role, avatar, bio, subtitle, handle, interactive, afterBio, stats, onFollowList, scrollY, primaryAction, secondaryAction }: {
+export function UnifiedProfileView({ name, entityId, role, avatar, bio, subtitle, handle: rawHandle, interactive, afterBio, stats, onFollowList, scrollY, primaryAction, secondaryAction }: {
   name: string;
   role: "owner" | "companion";
+  entityId?: string;
   avatar?: string | null;
   bio?: string;
   subtitle?: string;
@@ -50,7 +47,8 @@ export function UnifiedProfileView({ name, role, avatar, bio, subtitle, handle, 
   const [copyNotice, setCopyNotice] = useState("");
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
-  const avatarNode = <StableAvatar entityId={handle || name} name={name} role={role} uri={avatar} size={78} />;
+  const handle = publicHandle(rawHandle, entityId);
+  const avatarNode = <StableAvatar entityId={entityId || handle || name} name={name} role={role} uri={avatar} size={78} />;
   const avatarScrollStyle = scrollY && !reducedMotion
     ? {
         opacity: scrollY.interpolate({ inputRange: [0, 72], outputRange: [1, 0], extrapolate: "clamp" }),
@@ -109,8 +107,8 @@ export function UnifiedProfileView({ name, role, avatar, bio, subtitle, handle, 
       </View>}
       {(primaryAction || secondaryAction) && (
         <View style={s.actions}>
-          {primaryAction && <CommunityButton {...primaryAction} primary={!primaryAction.selected} />}
-          {secondaryAction && <CommunityButton {...secondaryAction} glass />}
+          {primaryAction && <View style={s.actionSlot}><ActionCapsule {...primaryAction} large /></View>}
+          {secondaryAction && <View style={s.actionSlot}><ActionCapsule {...secondaryAction} selected large /></View>}
         </View>
       )}
       {archive.sections.length > 0 && (
@@ -179,7 +177,8 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   notice: { position: "absolute", top: 4, right: 4, zIndex: 3, paddingHorizontal: 12, paddingVertical: 6 },
   meta: { fontSize: 12.5, textAlign: "center", color: ui.muted },
   bio: { fontSize: 14, lineHeight: 21, textAlign: "center", color: ui.ink, paddingHorizontal: 12 },
-  actions: { flexDirection: "row", flexWrap: "wrap", justifyContent: "center", alignItems: "center", gap: CHROME.gridGap },
+  actionSlot: { flex: 1, minWidth: 0, maxWidth: 168 },
+  actions: { alignSelf: "stretch", flexDirection: "row", justifyContent: "center", alignItems: "center", gap: 10 },
   stats: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 24, marginVertical: 6 },
   stat: { minWidth: 52, minHeight: 44, alignItems: "center", justifyContent: "center", backgroundColor: "transparent" },
   statInner: { alignItems: "center", justifyContent: "center", gap: 2 },

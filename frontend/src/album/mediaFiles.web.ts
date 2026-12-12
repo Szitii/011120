@@ -43,6 +43,10 @@ export async function removeMedia(path: string): Promise<void> {
   await mediaRequest("readwrite", store => store.delete(path));
 }
 
+export async function exportImageToLibrary(_getFileUri: () => string | undefined): Promise<ExportMediaResult> {
+  return { status: "unsupported" };
+}
+
 export async function exportMedia(path: string, options: ExportMediaOptions): Promise<ExportMediaResult> {
   if (typeof document === "undefined" || !document.body) {
     return { status: "unsupported" };

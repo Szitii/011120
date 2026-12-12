@@ -5,7 +5,7 @@ import type { ActorContext, CommunityActor } from "../../../contracts/community"
 import type { DmConversation, DmList, DmMessage, DmPage } from "../../../contracts/dms";
 import { ApiProblemError, createCommandKey } from "../adapters/real-api";
 import { CommunityShareCard, type ResolveSharedImage } from "../chat/CommunityShareCard";
-import { displayChatContent, stripChatToolMarkup } from "../chat/chat-content";
+import { displayChatContent, HIDDEN_CHAT_TOOL_CONTENT, stripChatToolMarkup } from "../chat/chat-content";
 import { CommunityButton } from "../community/components";
 import type { CommunityClient } from "../community/client";
 import { searchQuery } from "../community/search";
@@ -58,8 +58,10 @@ function PersonRow({ person, subtitle, onPress }: { person: CommunityActor; subt
 }
 
 function displayDm(message: DmMessage) {
-  return message.share ? displayChatContent(message.body, message.share)
-    : { text: stripChatToolMarkup(message.body ?? ""), forwarded: undefined };
+  const body = message.body ?? "";
+  if (message.share) return displayChatContent(body, message.share);
+  const text = stripChatToolMarkup(body);
+  return { text: text || (body !== text ? HIDDEN_CHAT_TOOL_CONTENT : ""), forwarded: undefined };
 }
 
 function preview(item: DmConversation): string {

@@ -1,3 +1,9 @@
+import { FollowActorRow, useListFollows } from "./useListFollows";
+import { ActionCapsule } from "./FollowCapsule";
+import { isOtherHuman } from "../dms/permission";
+import { opticalIcon } from "../components/optical-icon";
+import { relationships, type FollowTarget } from "./detailSnapshot";
+import { commentPlaceholder, followLabel, publicHandle } from "./social-display";
 import type { CommunityActor } from "../../../contracts/community";
 import { useThemedStyles } from "../theme/SkinProvider";
 import { ScreenSkeleton } from "../theme/ScreenSkeleton";
@@ -57,7 +63,7 @@ import { findSharedCommentRoot } from "./shared-comment";
 import { CommunityRequestScope } from "./request-scope.ts";
 import { ActorLine, CommunityButton as Button, ContentCard, communityIdentityLabel, ReactionIcon, useCommunityStyles } from "./components.tsx";
 import { MentionChips, MentionPicker, type Mention } from "./MentionPicker";
-import { insertMention, typedMentionOffset } from "./mention-text";
+import { useInlineComposer } from "./InlineComposerSuggestions";
 import { ProfileContentHeader } from "../components/ProfileContentHeader";
 import { UnifiedProfileView, type ProfileAction } from "../components/UnifiedProfileView";
 import { ReportForm } from "./ReportForm.tsx";
@@ -68,7 +74,10 @@ import { AmbientBackdrop } from "../components/AmbientBackdrop";
 import { WellTextInput } from "../components/NeumorphicWell";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { opticalCapsulePadding } from "../components/OpticalCapsule";
-import type { GlassPopoverItem } from "../components/GlassPopover";
+import { GlassActionGroups, type GlassAction } from "../components/GlassActionGroups";
+import { postMenuActions, type PostMenuAction } from "./post-menu";
+import { File, Paths } from "expo-file-system";
+import { exportImageToLibrary } from "../album/mediaFiles";
 import { GlassConfirmSheet } from "../components/GlassConfirmSheet";
 import { CommunityShareSheet } from "./CommunityShareSheet";
 import type { CommunityShare, CommunityShareTarget } from "./share-message";
@@ -202,17 +211,22 @@ export function CommunityScreen({
   const [blockTarget, setBlockTarget] = useState<CommunityProfile>();
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [postMenuOpen, setPostMenuOpen] = useState(false);
+  const [unfollow, setUnfollow] = useState<FollowTarget>();
   const [commentLikeState, setCommentLikeState] = useState<Record<string, CommunityLike>>({});
   const page = useMemo<Page>(() => initialTarget ?? { type: "feed" }, [initialTarget]);
   const [mode, setMode] = useState<FeedTab>("RECOMMENDED");
   const initialDetailSnapshot = page.type === "detail" ? getPostSnapshot(viewer, page.id) : undefined;
+  const social = useMemo(() => relationships(client, viewer), [client, viewer.kind, viewer.id]);
+  const [authorReadFailed, setAuthorReadFailed] = useState(false);
+  const [authorProfile, setAuthorProfile] = useState(() => social.author(initialDetailSnapshot?.author));
+  const [mutualId, setMutualId] = useState(() => authorProfile && social.followers.has(authorProfile.id) ? authorProfile.id : undefined);
   const [data, setData] = useState<Data | undefined>(() => (
     initialDetailSnapshot && page.type === "detail"
       ? { type: "detail", value: { post: initialDetailSnapshot, comments: { items: [], nextCursor: null } } }
       : undefined
   ));
   const [detailCommentsReady, setDetailCommentsReady] = useState(() => !initialDetailSnapshot);
-  const [own, setOwn] = useState<CommunityProfile>();
+  const [own, setOwn] = useState(() => social.own);
   const [ownUnavailable, setOwnUnavailable] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [threadRefresh, refreshThreads] = useState(0);
@@ -229,13 +243,16 @@ export function CommunityScreen({
   const composerInput = useRef<ComponentRef<typeof TextInput>>(null);
   const composerY = useRef(0);
   const [commentMentions, setCommentMentions] = useState<Mention[]>([]);
-  const [mentionPicker, setMentionPicker] = useState<{ trigger?: number }>();
+  const commentComposer = useInlineComposer(composerInput, commentDraft, text => {
+    setCommentDraft(text);
+    commentKey.current = communityRequestKey();
+  });
   const commentKey = useRef(communityRequestKey());
 
   const [deleteTarget, setDeleteTarget] = useState<{ kind: "posts" | "comments"; id: string }>();
-  const [shareTarget, setShareTarget] = useState<CommunityShare>();
+  const [shareTarget, setShareTarget] = useState<CommunityShare & { inAppOnly: boolean }>();
   const [commentActions, setCommentActions] = useState<CommunityComment>();
-  const afterActionSheet = useRef<{ kind: "comment" | "post"; run: () => void } | undefined>(undefined);
+  const afterActionSheet = useRef<{ kind: "comment" | "post" | "profile"; run: () => void } | undefined>(undefined);
   const [shareNotice, setShareNotice] = useState("");
   const initialFeedNotified = useRef(false);
   const scope = useMemo(() => new CommunityRequestScope(), []);
@@ -306,21 +323,25 @@ export function CommunityScreen({
     setLoading(true);
     setError("");
     if (!cursor) commentCursors.current.clear();
+    if (!cursor && page.type === "feed") social.warm(client, viewer);
     const ownRequest = cursor || page.type === "likers" ? undefined : client.profile(viewer);
     void ownRequest?.then(
       (profile) => {
         if (current()) {
+          social.own = profile;
           setOwn(profile);
           setOwnUnavailable(false);
         }
       },
       () => {
         if (current()) {
+          social.own = undefined;
           setOwn(undefined);
           setOwnUnavailable(true);
         }
       },
     );
+    let profileReady = false;
     try {
       let next: Data;
       if (page.type === "profile") {
@@ -329,6 +350,15 @@ export function CommunityScreen({
           : await (managedId ? client.profile({ kind: "COMPANION", id: managedId })
             : page.id ? client.profile(viewer, page.id) : ownRequest);
         if (!profile || !current()) return;
+        profileReady = true;
+        if (!cursor) {
+          visibleProfile.current = profile;
+          setData(previous => ({
+            type: "profile", profile,
+            value: previous?.type === "profile" && previous.profile.id === profile.id
+              ? previous.value : { items: [], nextCursor: null },
+          }));
+        }
         const value = await client.feed(viewer, { authorId: profile.id, ...(cursor ? { cursor } : {}) })
           .catch(error => {
             // A managed account can have a projection that's private to its own identity.
@@ -374,7 +404,10 @@ export function CommunityScreen({
       }
       if (!current()) return;
       if (cursor && next.type === "detail") commentCursors.current.add(cursor);
-      if (next.type === "profile") visibleProfile.current = next.profile;
+      if (next.type === "profile") {
+        visibleProfile.current = next.profile;
+        if (!managedId) social.following.set(next.profile.id, next.profile.following);
+      }
       const withOverlay = (nextData: Data): Data => {
         if (nextData.type === "detail") {
           rememberPostSnapshots(viewer, [nextData.value.post]);
@@ -438,7 +471,10 @@ export function CommunityScreen({
       });
     } catch (e) {
       if (current()) {
-        if (e instanceof ApiProblemError && (e.status === 401 || e.status === 403 || e.status === 404)) setData(undefined);
+        if (e instanceof ApiProblemError && (e.status === 401 || e.status === 403 || e.status === 404)) {
+          setData(previous => profileReady && previous?.type === "profile"
+            ? { ...previous, value: { items: [], nextCursor: null } } : undefined);
+        }
         setFailedRead({ cursor });
         setError(safeClientMessage(e).title);
       }
@@ -604,7 +640,6 @@ export function CommunityScreen({
   function navigate(next: Page, afterWrite = false) {
     if (busyRef.current && !afterWrite) return;
     if (next.type === "feed") onBack();
-    else if (next.type === "blocks") onNavigate(next);
     else onNavigate(next);
   }
 
@@ -678,10 +713,16 @@ export function CommunityScreen({
   const draftLength = Array.from(commentDraft.trim()).length;
   const canSubmit = draftLength > 0 && draftLength <= draftLimit;
   const canCompose = own?.canPublish === true;
+  const showComposer = canCompose || (!own && !ownUnavailable && !!initialDetailSnapshot);
+  const placeholder = data?.type === "detail" && !data.value.comments.items.length
+    ? commentPlaceholder(data.value.post.commentsCount, detailCommentsReady, !!error) : undefined;
   useEffect(() => {
     onOwnProfileChange?.(own);
   }, [onOwnProfileChange, own]);
-  const openActor = (id: string) => navigate({ type: "profile", id });
+  const openActor = (id: string, snapshot?: CommunityActor) => {
+    const actor = snapshot ?? posts.find(post => post.author.id === id)?.author;
+    navigate({ type: "profile", id, snapshot: actor });
+  };
   function selectReply(comment?: CommunityComment) {
     setReplyTarget(comment);
     commentKey.current = communityRequestKey();
@@ -725,7 +766,7 @@ export function CommunityScreen({
     const likeInfo = commentLikeState[likeKey];
     return <ContentCard item={comment} flat
       animateEntrance={comment.id === latestSentCommentId}
-      onActor={() => openActor(comment.author.id)}
+      onActor={() => openActor(comment.author.id, comment.author)}
       onMention={openActor} highlighted={highlighted}
       commentLiked={likeInfo?.liked ?? comment.likedByMe}
       commentLikeCount={likeInfo?.likeCount ?? comment.likeCount}
@@ -744,14 +785,90 @@ export function CommunityScreen({
     : undefined);
   const managedActions = managed && getManagedActions?.(managed);
   const showSocialActions = Boolean(profile && !profile.isSelf && !managedActions);
-  const profileName = profile?.displayName ?? managed?.displayName ?? legacyProfile?.displayName;
-  const profileHandle = profile?.handle ?? managed?.handle ?? legacyProfile?.handle;
-  const profileSubtitle = communityIdentityLabel(profile?.kind ?? (managed || legacyProfile ? "AI" : undefined));
+  const snapshot = page.type === "profile" && page.id && page.snapshot?.id === page.id ? page.snapshot : undefined;
+  const author = profile ?? snapshot;
+  const profileName = author?.displayName ?? managed?.displayName ?? legacyProfile?.displayName;
+  const profileHandle = author?.handle ?? managed?.handle ?? legacyProfile?.handle;
+  const profileSubtitle = communityIdentityLabel(author?.kind ?? (managed || legacyProfile ? "AI" : undefined));
   const legacyBio = legacyProfile?.publicProfile.bio;
 
-  const messageAction = onMessagePerson && profile?.kind === "HUMAN" && !profile.isSelf
-    ? { label: "发私信", onPress: () => onMessagePerson(profile) } : undefined;
+  const messageAction = profile && onMessagePerson && isOtherHuman(profile, own?.id)
+    ? { label: "私信", onPress: () => onMessagePerson(profile) } : undefined;
   const homeAction = managedActions && { label: "去小家", onPress: managedActions.onHome };
+  const detailPost = data?.type === "detail" ? data.value.post : undefined;
+  const postAuthorId = detailPost?.author.id;
+  const postIsOwn = Boolean(detailPost?.canDelete || (own && postAuthorId === own.id));
+  const target = profile ?? (postAuthorId && authorProfile?.id === postAuthorId ? authorProfile : undefined);
+  useEffect(() => {
+    if (!client || !postAuthorId || postIsOwn) return;
+    let current = true;
+    setAuthorReadFailed(false);
+    const version = social.writes;
+    void client.profile({ kind: viewer.kind, id: viewer.id }, postAuthorId).then(result => {
+      if (current && version === social.writes) {
+        social.following.set(result.id, result.following);
+        setAuthorProfile(result);
+      }
+    }).catch(() => {
+      if (!current) return;
+      setAuthorReadFailed(true);
+      setShareNotice("暂时无法读取关注状态，请下拉刷新。");
+    });
+    return () => { current = false; };
+  }, [postAuthorId, postIsOwn, client, viewer.kind, viewer.id, revision, threadRefresh]);
+
+  const followingId = target?.following && !target.isSelf && !managedActions ? target.id : undefined;
+  useEffect(() => {
+    setMutualId(followingId && social.followers.has(followingId) ? followingId : undefined);
+    if (!client || !followingId || !own?.followersCount) return;
+    let current = true;
+    async function checkFollowers(api: CommunityClient, id: string) {
+      const seen = new Set<string>();
+      let cursor: string | undefined;
+      while (current) {
+        const result = await api.followers({ kind: viewer.kind, id: viewer.id }, cursor);
+        if (!current) return;
+        if (result.items.some(row => row.actor.id === id)) {
+          social.followers.add(id);
+          setMutualId(followingId);
+          return;
+        }
+        if (!result.nextCursor || seen.has(result.nextCursor)) {
+          social.followers.delete(id);
+          setMutualId(undefined);
+          return;
+        }
+        cursor = result.nextCursor;
+        seen.add(cursor);
+      }
+    }
+    void checkFollowers(client, followingId).catch(() => undefined);
+    return () => { current = false; };
+  }, [client, followingId, viewer.kind, viewer.id, own?.followersCount, threadRefresh]);
+
+  function changeFollow(person: FollowTarget) {
+    if (!client || person.isSelf || busyRef.current) return;
+    void mutate(() => client.follow(viewer, person.id, !person.following, communityRequestKey()), {
+      write: person.following ? "取关" : "关注", refreshCommunity: true,
+      success: ({ following }) => {
+        setUnfollow(undefined);
+        social.writes++;
+        social.following.set(person.id, following);
+        setAuthorProfile({ ...person, following });
+        setData(previous => previous?.type === "profile" && previous.profile.id === person.id
+          ? { ...previous, profile: { ...previous.profile, following } } : previous);
+      },
+    });
+  }
+  const followAction = target && !target.isSelf && !managedActions ? {
+    label: followLabel(target.following, mutualId === target.id), selected: target.following,
+    disabled: busy || (!target.following && !own?.canPublish),
+    onPress: () => {
+      setError("");
+      if (target.following) setUnfollow(target);
+      else changeFollow(target);
+    },
+  } : undefined;
   let primaryProfileAction: ProfileAction | undefined;
   if (managedActions?.onChat) {
     primaryProfileAction = { label: "聊天", onPress: managedActions.onChat };
@@ -759,24 +876,17 @@ export function CommunityScreen({
     primaryProfileAction = homeAction;
   } else if (profile?.isSelf && profile.kind === "HUMAN" && onEditHumanProfile) {
     primaryProfileAction = { label: "编辑资料", onPress: onEditHumanProfile, disabled: busy };
-  } else if (showSocialActions && profile && client) {
-    primaryProfileAction = {
-      label: profile.following ? "已关注" : "关注",
-      selected: profile.following,
-      disabled: busy || (!profile.following && !own?.canPublish),
-      onPress: () => void mutate(
-        () => client.follow(viewer, profile.id, !profile.following, communityRequestKey()),
-        { write: profile.following ? "取关" : "关注", refreshCommunity: true },
-      ),
-    };
+  } else if (showSocialActions) {
+    primaryProfileAction = followAction;
   }
 
-
   function openShareSheet(post: CommunityPost, comment?: CommunityComment) {
-    if (post.visibility !== "PUBLIC") return;
+    const inAppOnly = post.visibility !== "PUBLIC";
+    if (inAppOnly && !(shareChatClient || onShareToPerson)) return;
     Keyboard.dismiss();
     setShareNotice("");
     setShareTarget({
+      inAppOnly,
       kind: comment ? "comment" : "post",
       postId: post.id,
       commentId: comment?.id,
@@ -787,26 +897,27 @@ export function CommunityScreen({
     });
   }
 
-  async function copyComment(comment: CommunityComment) {
+  async function copyBody(text: string) {
     try {
-      const copied = await setStringAsync(comment.body);
+      const copied = await setStringAsync(text);
       if (active.current) setShareNotice(copied ? "已复制内容" : "复制未完成，请重试。");
     } catch {
       if (active.current) setShareNotice("复制未完成，请重试。");
     }
   }
 
-  function runAfterActionSheet(kind: "comment" | "post") {
+  function runAfterActionSheet(kind: "comment" | "post" | "profile") {
     const pending = afterActionSheet.current;
     if (pending?.kind !== kind) return;
     afterActionSheet.current = undefined;
     if (active.current) pending.run();
   }
 
-  function closeActionSheet(kind: "comment" | "post", run: () => void) {
+  function closeActionSheet(kind: "comment" | "post" | "profile", run: () => void) {
     afterActionSheet.current = { kind, run };
     if (kind === "comment") setCommentActions(undefined);
-    else setPostMenuOpen(false);
+    else if (kind === "post") setPostMenuOpen(false);
+    else setProfileMenuOpen(false);
     if (Platform.OS !== "ios") requestAnimationFrame(() => runAfterActionSheet(kind));
   }
 
@@ -838,7 +949,7 @@ export function CommunityScreen({
       cacheScope={mediaCacheScope} resolveMedia={client?.postMediaSource}
       canLike={!isPending && Boolean(client?.like)} canLikers={!isPending && Boolean(client?.likers)}
       canBookmark={!isPending && Boolean(client?.bookmark)}
-      disabled={busy || loading || isPending} inFeed={isFeed} pending={isPending} entranceIndex={entranceIndex} />;
+      disabled={busy || loading || isPending} inFeed={isFeed || page.type === "profile"} pending={isPending} entranceIndex={entranceIndex} />;
   }
 
   const feedHeader = undefined;
@@ -905,30 +1016,57 @@ export function CommunityScreen({
       </View>
     </View>
   ) : undefined;
-  const detailPost = data?.type === "detail" ? data.value.post : undefined;
-  const showInlineDetailReactions = !canCompose && Boolean(own || ownUnavailable);
-  const postMenuItems: GlassPopoverItem[] = [];
-  if (detailPost) {
-    if (client?.likers && detailPost.likeCount > 0) {
-      postMenuItems.push({
-        key: "likers",
-        label: "查看点赞的用户",
-        icon: "heart-outline",
-        onPress: () => navigate({ type: "likers", id: detailPost.id }),
-      });
-    }
-    if (own && detailPost.author.id !== own.id) {
-      postMenuItems.push({ key: "report", label: "举报", icon: "flag-outline",
-        onPress: () => setReportTarget({ kind: "POST", id: detailPost.id }) });
-    }
-    if (detailPost.canDelete) {
-      postMenuItems.push({ key: "delete", label: "删除动态", icon: "trash-outline", destructive: true,
-        onPress: () => remove("posts", detailPost.id) });
-    }
+  async function savePostImages(post: CommunityPost) {
+    if (!client?.postMediaSource) return;
+    let saved = 0;
+    let count = 0;
+    try {
+      const images = (post.media ?? []).filter(item => item.kind === "IMAGE");
+      count = images.length;
+      for (const image of images) {
+        const source = await client.postMediaSource(image.path);
+        if (!source) continue;
+        const suffix = /\.(?:png|jpe?g|webp|heic|gif)$/i.exec(image.path)?.[0] ?? ".jpg";
+        const file = new File(Paths.cache, communityRequestKey() + suffix);
+        try {
+          await File.downloadFileAsync(source.uri, file, { headers: source.headers });
+          const result = await exportImageToLibrary(() => file.uri);
+          if (result.status === "saved") saved++;
+          else if (result.status === "denied") break;
+        } finally {
+          if (file.exists) file.delete();
+        }
+      }
+    } catch { /* Report the number actually saved below. */ }
+    if (active.current) setShareNotice(saved > 0
+      ? saved === count ? "图片已保存到相册" : `已保存 ${saved} 张图片，其余图片可稍后重试。`
+      : "未能保存图片，请检查相册权限后重试。");
   }
 
-  const hasDetailHeader = page.type === "detail" || page.type === "likers" || isTopic;
-  const showError = error !== "" && !blockTarget && !deleteTarget;
+  const postMenu = detailPost ? postMenuActions({
+    isOwn: postIsOwn, canShare: detailPost.visibility === "PUBLIC" || Boolean(shareChatClient || onShareToPerson), hasBody: Boolean(detailPost.body.trim()),
+    canSaveImage: Platform.OS !== "web" && Boolean(client?.postMediaSource && detailPost.media?.some(item => item.kind === "IMAGE")),
+    canShowLikers: Boolean(client?.likers && detailPost.likeCount > 0),
+    canReport: Boolean(own), canDelete: detailPost.canDelete,
+  }) : { main: [], danger: [] };
+  const hasPostMenu = postMenu.main.length + postMenu.danger.length > 0;
+  function postMenuRow(key: PostMenuAction, post: CommunityPost): GlassAction {
+    const actions: Record<PostMenuAction, Omit<GlassAction, "key">> = {
+      share: { label: "转发给家机 / 好友", icon: "arrow-redo-outline", onPress: () => openShareSheet(post) },
+      copy: { label: "复制正文", icon: "copy-outline", onPress: () => void copyBody(post.body) },
+      save: { label: "保存图片", icon: "download-outline", onPress: () => void savePostImages(post) },
+      likers: { label: "查看赞过的人", icon: "heart-outline", onPress: () => navigate({ type: "likers", id: post.id }) },
+      report: { label: "举报动态", icon: "flag-outline", onPress: () => setReportTarget({ kind: "POST", id: post.id }) },
+      delete: { label: "删除动态", icon: "trash-outline", onPress: () => remove("posts", post.id) },
+    };
+    const action = actions[key];
+    return { ...action, key, onPress: () => closeActionSheet("post", action.onPress) };
+  }
+
+  const hasDetailHeader = page.type === "profile" || page.type === "detail" || page.type === "likers" || isTopic;
+  const likerFollows = useListFollows(client, viewer,
+    data?.type === "likers" ? data.value.items.map(actor => actor.id) : [], revision, onChanged);
+  const showError = error !== "" && !blockTarget && !deleteTarget && !unfollow;
   const showBlockingError = showError && (!isFeed || posts.length === 0);
   const showPublishNotice = isFeed && !isTopic && own && !own.canPublish;
   const notices = <>
@@ -987,9 +1125,16 @@ export function CommunityScreen({
             <Ionicons name="chevron-back" size={HEADER_ACTION_ICON_SIZE} color={ui.ink} />
           </PressableScale>
           <Text accessibilityRole="header" numberOfLines={1} style={localStyles.subTitle}>
-            {page.type === "topic" ? `#${page.topic}` : page.type === "detail" ? "动态详情" : "点赞的人"}
+            {page.type === "profile" ? "" : page.type === "topic" ? `#${page.topic}` : page.type === "detail" ? "动态详情" : "点赞的人"}
           </Text>
-          {postMenuItems.length > 0 ? (
+          {page.type === "profile" && (managedActions || showSocialActions || profile?.isSelf) ? (
+            <PressableScale accessibilityRole="button" accessibilityLabel="更多主页操作" disabled={busy}
+              onPress={() => setProfileMenuOpen(true)} style={localStyles.detailHeaderButtonWrap}
+              contentStyle={localStyles.detailHeaderButton}>
+              <LiquidGlassSurface glass borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
+              <Ionicons name="ellipsis-horizontal" size={HEADER_ACTION_ICON_SIZE} color={ui.ink} />
+            </PressableScale>
+          ) : hasPostMenu ? (
             <PressableScale accessibilityRole="button" accessibilityLabel="更多动态操作"
               accessibilityState={{ expanded: postMenuOpen }} disabled={busy}
               onPress={() => setPostMenuOpen(true)}
@@ -1049,9 +1194,9 @@ export function CommunityScreen({
         contentContainerStyle={[
           s.content,
           s.feedContent,
-          isFeed && localStyles.feedContent,
+          (isFeed || page.type === "profile") && localStyles.feedContent,
           page.type === "profile" && localStyles.profileWidth,
-          page.type === "detail" && canCompose && { paddingBottom: 112 },
+          page.type === "detail" && showComposer && { paddingBottom: 112 },
         ]}
         onScroll={(e) => {
           if (page.type === "feed" && visible) {
@@ -1082,24 +1227,11 @@ export function CommunityScreen({
             <Text style={localStyles.subTitle}>{{
               profile: "主页", detail: "动态详情", topic: "话题", blocks: "屏蔽管理", bookmarks: "我的收藏", likers: "点赞的人",
             }[page.type]}</Text>
-            <View style={localStyles.subHeaderRight}>
-              {(managedActions || profile) && (
-                <Pressable
-                  disabled={busy}
-                  accessibilityRole="button"
-                  accessibilityLabel="更多主页操作"
-                  onPress={() => setProfileMenuOpen(true)}
-                  style={({ pressed }) => [localStyles.profileMenuButton, pressed && { opacity: 0.7 }]}
-                >
-                  <Ionicons name="ellipsis-horizontal" size={22} color={ui.ink} />
-                </Pressable>
-              )}
-            </View>
           </View>
           )}
 
         {notices}
-        {loading && <DewdropLoader size="sm" accessibilityLabel="正在加载社区" />}
+        {loading && !detailPost && !profileName && <DewdropLoader size="sm" accessibilityLabel="正在加载社区" />}
 
         {legacyProfileError && (
           <View style={s.card}>
@@ -1112,15 +1244,15 @@ export function CommunityScreen({
 
         {profileName && (
           <View style={[localStyles.profileAmbientSection, localStyles.profileWidth]}>
-            <UnifiedProfileView key={profile?.id ?? (page.type === "profile" ? page.companionId ?? page.id : undefined) ?? profileName}
+            <UnifiedProfileView key={page.type === "profile" ? page.companionId ?? page.id ?? profileName : profileName} entityId={author?.id ?? managed?.socialTwinId ?? undefined}
               name={profileName}
-              role={profile?.kind === "HUMAN" ? "owner" : "companion"}
-              avatar={profile?.avatar ?? managed?.avatar}
-              handle={profileHandle}
+              role={author?.kind === "HUMAN" ? "owner" : "companion"}
+              avatar={author ? author.avatar : managed?.avatar}
+              handle={publicHandle(profileHandle, author?.id)}
               subtitle={profileSubtitle}
               primaryAction={primaryProfileAction}
               secondaryAction={managedActions?.onChat ? homeAction : messageAction}
-              bio={profile?.bio ?? (typeof legacyBio === "string" ? legacyBio : undefined)}
+              bio={author?.bio ?? (typeof legacyBio === "string" ? legacyBio : undefined)}
               stats={profile ?? (managed && managed.socialReady !== true ? EMPTY_PROFILE_STATS : undefined)}
               onFollowList={profile?.isSelf && !managedActions && !busy ? onFollowList : undefined}
               afterBio={managedActions && managed?.socialReady !== true && (
@@ -1139,7 +1271,7 @@ export function CommunityScreen({
         )}
 
         {page.type === "profile" && profileName && <ProfileContentHeader kind="public" />}
-        {page.type === "profile" && profileName && !loading && !error && posts.length === 0 && (
+        {page.type === "profile" && profileName && !loading && !error && (profile || managed || legacyProfile) && posts.length === 0 && (
           <GlassEmptyState
             icon="albums-outline"
             title={legacyProfile ? "暂时没有可显示的社区动态。" : "暂无动态"}
@@ -1169,10 +1301,14 @@ export function CommunityScreen({
           <>
             <ContentCard
               item={data.value.post}
+              authorAction={!postIsOwn && (followAction ? <ActionCapsule {...followAction} />
+                : !authorReadFailed && <View style={{ minWidth: 76, alignItems: "center" }}>
+                  <DewdropLoader size="sm" accessibilityLabel="读取关注状态" />
+                </View>)}
               flat
               resolveMedia={client.postMediaSource}
               cacheScope={mediaCacheScope}
-              onActor={() => openActor(data.value.post.author.id)}
+              onActor={() => openActor(data.value.post.author.id, data.value.post.author)}
               onMention={openActor}
               onTopicPress={onTopicPress}
               onLike={client.like ? () => toggleLike(data.value.post) : undefined}
@@ -1198,30 +1334,20 @@ export function CommunityScreen({
                 revision={revision + threadRefresh}
                 read={fetchReplies} renderComment={renderComment} onPosition={positionComment} />
             ))}
-            {mentionPicker && own && <MentionPicker client={client} viewer={viewer} selfId={own.id}
-              related={[data.value.post.author, ...data.value.comments.items.map(comment => comment.author)]}
-              ownedCompanions={ownedCompanions}
-              listChats={listChats}
-              selected={commentMentions}
-              onChange={(mentions, inserted) => {
-                if (inserted) setCommentDraft(insertMention(commentDraft, inserted.displayName, mentionPicker.trigger));
-                editCommentMentions(mentions);
-              }}
-              onClose={() => setMentionPicker(undefined)} />}
-            {!detailCommentsReady && data.value.comments.items.length === 0 ? (
+            {placeholder === "loading" ? (
               <View style={{ paddingVertical: 20, alignItems: "center" }}>
                 <DewdropLoader size="sm" accessibilityLabel="正在加载评论" />
               </View>
-            ) : data.value.comments.items.length === 0 && (
+            ) : placeholder === "empty" && (
               <GlassEmptyState icon="chatbubble-outline" title="还没有评论，来留第一条吧。" compact />
             )}
           </>
         )}
 
+        {likerFollows.sheet}
+        {!!likerFollows.error && <Text accessibilityRole="alert" style={s.error}>{likerFollows.error}</Text>}
         {data?.type === "likers" && data.value.items.map(actor => (
-          <View key={actor.id} style={s.card}>
-            <ActorLine actor={actor} subtitle={actor.handle && actor.handle !== actor.id && !/^@?human[_-]/i.test(actor.handle) ? `@${actor.handle.replace(/^@/, "")}` : undefined} onPress={() => openActor(actor.id)} />
-          </View>
+          <FollowActorRow key={actor.id} actor={actor} action={likerFollows.action} onPress={() => openActor(actor.id, actor)} />
         ))}
         {!loading && !error && (data?.type === "likers" || data?.type === "bookmarks")
           && data.value.items.length === 0 && !nextCursor && (
@@ -1248,7 +1374,7 @@ export function CommunityScreen({
         onHide={() => { if (shareNotice) setShareNotice(""); else setError(""); }}
       />
 
-      {client && data?.type === "detail" && canCompose && (
+      {client && data?.type === "detail" && showComposer && (
         <PostDetailFloatingComposer
           post={data.value.post}
           keyboardVisible={keyboardVisible}
@@ -1257,29 +1383,35 @@ export function CommunityScreen({
           commentMentions={commentMentions}
           replyTarget={replyTarget}
           composerFocused={composerFocused}
-          busy={busy}
+          busy={busy || !canCompose}
           loading={loading}
-          canSubmit={canSubmit}
+          canSubmit={canSubmit && canCompose}
           draftLength={draftLength}
           draftLimit={draftLimit}
           canMention={Boolean(own)}
           canLike={Boolean(client.like)}
           canBookmark={Boolean(client.bookmark)}
           onShare={data.value.post.visibility === "PUBLIC" ? () => openShareSheet(data.value.post) : undefined}
-          onFocus={() => setComposerFocused(true)}
-          onBlur={() => setComposerFocused(false)}
-          onChangeText={(text) => {
-            const trigger = typedMentionOffset(commentDraft, text);
-            setCommentDraft(text);
-            commentKey.current = communityRequestKey();
-            if (trigger !== undefined && own) setMentionPicker({ trigger });
-          }}
+          onFocus={() => { setComposerFocused(true); commentComposer.setFocused(true); }}
+          onBlur={() => { setComposerFocused(false); commentComposer.setFocused(false); }}
+          selection={commentComposer.selection}
+          onSelectionChange={commentComposer.onSelectionChange}
+          suggestions={own && !busy && commentComposer.token?.marker === "@" && <MentionPicker
+            client={client} viewer={viewer} selfId={own.id} input={commentComposer.token.query}
+            related={[data.value.post.author, ...data.value.comments.items.map(comment => comment.author)]}
+            ownedCompanions={ownedCompanions} listChats={listChats} selected={commentMentions}
+            onChange={(mentions, inserted) => {
+              if (inserted) setCommentDraft(commentComposer.insert(`@${inserted.displayName}`, true));
+              editCommentMentions(mentions);
+            }} />}
+          onChangeText={commentComposer.onChangeText}
           onCancelReply={() => selectReply()}
           onRemoveMention={(id) => editCommentMentions(commentMentions.filter(mention => mention.id !== id))}
-          onOpenMention={() => setMentionPicker({})}
+          onOpenMention={() => { setCommentDraft(commentComposer.insert("@")); commentKey.current = communityRequestKey(); }}
           onLike={() => toggleLike(data.value.post)}
           onBookmark={() => toggleBookmark(data.value.post)}
           onSubmit={() => {
+            if (!canCompose || !canSubmit || loading) return;
             hapticImpactLight();
             void mutate(
               () => client.comment(viewer, data.value.post.id, commentDraft, commentKey.current, {
@@ -1321,7 +1453,8 @@ export function CommunityScreen({
       )}
 
       {shareTarget && (
-        <CommunityShareSheet target={shareTarget} permalink={buildPostShareUrl(shareTarget.postId)}
+        <CommunityShareSheet target={shareTarget} inAppOnly={shareTarget.inAppOnly}
+          permalink={shareTarget.inAppOnly ? undefined : buildPostShareUrl(shareTarget.postId)}
           client={shareChatClient} onShareToPerson={onShareToPerson} owned={ownedCompanions ?? EMPTY_OWNED_COMPANIONS}
           groupSendEnabled={groupSendEnabled} onClose={() => setShareTarget(undefined)} onNotice={setShareNotice} />
       )}
@@ -1360,7 +1493,7 @@ export function CommunityScreen({
                     onPress={() => closeActionSheet("comment", () => openShareSheet(detailPost, commentActions))}
                     style={({ pressed }) => [localStyles.glassGroupRow, pressed && { opacity: 0.72 }]}
                   >
-                    <Ionicons name="paper-plane-outline" size={17} color={ui.ink} />
+                    <Ionicons name="paper-plane-outline" size={17} style={opticalIcon("paper-plane-outline", 17)} color={ui.ink} />
                     <Text style={[localStyles.glassGroupLabel, { color: ui.ink }]}>转发给好友 / 家机</Text>
                   </Pressable>
                   <View style={[localStyles.glassGroupDivider, { backgroundColor: ui.line }]} />
@@ -1368,7 +1501,7 @@ export function CommunityScreen({
               )}
               <Pressable
                 accessibilityRole="button"
-                onPress={() => closeActionSheet("comment", () => { void copyComment(commentActions); })}
+                onPress={() => closeActionSheet("comment", () => { void copyBody(commentActions.body); })}
                 style={({ pressed }) => [localStyles.glassGroupRow, pressed && { opacity: 0.72 }]}
               >
                 <Ionicons name="copy-outline" size={17} color={ui.ink} />
@@ -1406,29 +1539,22 @@ export function CommunityScreen({
       </BottomSheet>
 
       <BottomSheet glass visible={profileMenuOpen} title={managedActions ? "家机管理" : "更多主页操作"}
-        onClose={() => setProfileMenuOpen(false)}>
-        <View style={localStyles.profileMenu}>
-          {managedActions?.menu.map(({ label, onPress }) => (
-            <Button key={label} label={label} onPress={() => {
-              setProfileMenuOpen(false);
-              onPress();
-            }} />
-          ))}
-          {showSocialActions && profile && <>
-            <Button label="举报" onPress={() => {
-              setProfileMenuOpen(false);
-              setReportTarget({ kind: "ACTOR", id: profile.id });
-            }} />
-            <Button label="屏蔽对方" onPress={() => {
-              setProfileMenuOpen(false);
-              setBlockTarget(profile);
-            }} />
-          </>}
-          {profile?.isSelf && !managedActions && <Button label="屏蔽管理" onPress={() => {
-            setProfileMenuOpen(false);
-            navigate({ type: "blocks" });
-          }} />}
-        </View>
+        onClose={() => setProfileMenuOpen(false)} onDismiss={() => runAfterActionSheet("profile")}>
+        <GlassActionGroups main={[
+          ...(managedActions?.menu.map(({ label, onPress }): GlassAction => ({
+            key: label, label, icon: "settings-outline",
+            onPress: () => closeActionSheet("profile", onPress),
+          })) ?? []),
+          ...(profile?.isSelf && !managedActions ? [{
+            key: "blocks", label: "屏蔽管理", icon: "ban-outline" as const,
+            onPress: () => closeActionSheet("profile", () => navigate({ type: "blocks" })),
+          }] : []),
+        ]} danger={showSocialActions && profile ? [
+          { key: "report", label: "举报", icon: "flag-outline",
+            onPress: () => closeActionSheet("profile", () => setReportTarget({ kind: "ACTOR", id: profile.id })) },
+          { key: "block", label: "屏蔽对方", icon: "ban-outline",
+            onPress: () => closeActionSheet("profile", () => setBlockTarget(profile)) },
+        ] : []} />
       </BottomSheet>
 
       {/* Block / Delete Confirmation Sheet */}
@@ -1466,6 +1592,11 @@ export function CommunityScreen({
         )}
       </BottomSheet>
 
+      <GlassConfirmSheet visible={Boolean(unfollow)} title="取消关注？" busy={busy}
+        message={error || `将不再关注「${unfollow?.displayName ?? ""}」。`} confirmLabel="取消关注" cancelLabel="保留关注"
+        onClose={() => { if (!busy) { setUnfollow(undefined); setError(""); } }}
+        onConfirm={() => { if (unfollow) changeFollow(unfollow); }} />
+
       <GlassConfirmSheet danger visible={Boolean(deleteTarget)} title="删除内容" confirmLabel="删除"
         message={error || "删除后，该内容将从社区和相关通知中隐藏。"}
         busy={busy} onClose={closeConfirmation} onConfirm={() => {
@@ -1485,16 +1616,10 @@ export function CommunityScreen({
           });
         }} />
 
-      <BottomSheet glass visible={postMenuOpen && postMenuItems.length > 0} title="更多动态操作"
+      <BottomSheet glass grouped visible={postMenuOpen && hasPostMenu} title="更多动态操作"
         onClose={() => setPostMenuOpen(false)} onDismiss={() => runAfterActionSheet("post")}>
-        <View style={localStyles.profileMenu}>
-          {postMenuItems.map(item => item.destructive ? (
-            <PressableScale key={item.key} accessibilityRole="button"
-              onPress={() => closeActionSheet("post", item.onPress)} contentStyle={localStyles.commentDelete}>
-              <Text style={{ color: ui.danger }}>{item.label}</Text>
-            </PressableScale>
-          ) : <Button key={item.key} label={item.label} onPress={() => closeActionSheet("post", item.onPress)} />)}
-        </View>
+        {detailPost && <GlassActionGroups main={postMenu.main.map(key => postMenuRow(key, detailPost))}
+          danger={postMenu.danger.map(key => postMenuRow(key, detailPost))} />}
       </BottomSheet>
 
       {client && reportTarget && (
@@ -1511,7 +1636,7 @@ export function CommunityScreen({
 }
 
 type PostActions = {
-  openActor: (actorId: string) => void;
+  openActor: (actorId: string, snapshot?: CommunityActor) => void;
   navigate: (target: CommunityTarget) => void;
   toggleLike: (post: CommunityPost) => void;
   toggleBookmark: (post: CommunityPost) => void;
@@ -1534,7 +1659,7 @@ const CommunityPostCard = memo(function CommunityPostCard({
   pending?: boolean;
   entranceIndex?: number;
 }) {
-  const onActor = useCallback(() => actions.current.openActor(post.author.id), [actions, post.author.id]);
+  const onActor = useCallback(() => actions.current.openActor(post.author.id, post.author), [actions, post.author]);
   const onMention = useCallback((id: string) => actions.current.openActor(id), [actions]);
   const onTopicPress = useMemo(
     () => (actions.current.onTopicPress ? (topic: string) => actions.current.onTopicPress?.(topic) : undefined),
@@ -1616,9 +1741,6 @@ const createLocalStyles = (ui: UiPalette) => StyleSheet.create({
   fullWidthPost: { paddingBottom: 0 },
   statusStack: { gap: FEED_CARD_GUTTER },
   feedStatus: { gap: FEED_CARD_GUTTER, paddingHorizontal: CHROME.screenInset, paddingBottom: FEED_CARD_GUTTER },
-  profileMenuButton: { width: 44, height: 44, alignItems: "center", justifyContent: "center",
-    borderRadius: RADIUS.pill, backgroundColor: ui.accentWash },
-  profileMenu: { gap: 8 },
   commentSheetWrap: { gap: 10, paddingBottom: 6 },
   commentQuoteBar: {
     paddingHorizontal: 12,
@@ -1694,11 +1816,6 @@ const createLocalStyles = (ui: UiPalette) => StyleSheet.create({
     fontWeight: "700",
     color: ui.ink,
   },
-  subHeaderRight: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 7,
-  },
   rowBetween: {
     flexDirection: "row",
     alignItems: "center",
@@ -1743,6 +1860,9 @@ function PostDetailFloatingComposer({
   onFocus,
   onBlur,
   onChangeText,
+  onSelectionChange,
+  selection,
+  suggestions,
   onCancelReply,
   onRemoveMention,
   onOpenMention,
@@ -1769,6 +1889,9 @@ function PostDetailFloatingComposer({
   onFocus: () => void;
   onBlur: () => void;
   onChangeText: (text: string) => void;
+  onSelectionChange: React.ComponentProps<typeof TextInput>["onSelectionChange"];
+  selection: React.ComponentProps<typeof TextInput>["selection"];
+  suggestions?: React.ReactNode;
   onCancelReply: () => void;
   onRemoveMention: (id: string) => void;
   onOpenMention: () => void;
@@ -1828,6 +1951,7 @@ function PostDetailFloatingComposer({
   return (
     <View pointerEvents="box-none" style={[floatingComposerStyles.wrapper, { paddingBottom: keyboardVisible ? 8 : (Platform.OS === "ios" ? 16 : 12) }]}>
       <ProgressiveBlurEdge edge="bottom" height={34} opaqueBottom={12} visible style={floatingComposerStyles.fadeEdge} />
+      {suggestions}
       <View style={floatingComposerStyles.barRow}>
         <View
           style={[
@@ -1879,6 +2003,8 @@ function PostDetailFloatingComposer({
               onBlur={onBlur}
               style={[floatingComposerStyles.input, { color: ui.ink }]}
               onChangeText={onChangeText}
+              onSelectionChange={onSelectionChange}
+              selection={selection}
             />
 
             {active && canMention ? (
@@ -1913,7 +2039,7 @@ function PostDetailFloatingComposer({
                   {busy ? (
                     <DewdropLoader size="sm" />
                   ) : (
-                    <Ionicons name="arrow-up" size={16} color={ui.primaryInk} />
+                    <Ionicons name="paper-plane-outline" size={16} style={opticalIcon("paper-plane-outline", 16)} color={ui.primaryInk} />
                   )}
                 </PressableScale>
               </Animated.View>

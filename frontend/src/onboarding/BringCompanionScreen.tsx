@@ -1,17 +1,16 @@
+import { BottomSheet } from "../components/BottomSheet";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as DocumentPicker from "expo-document-picker";
 import type { PersonaTemplate } from "../../../contracts/chat";
 import { File } from "expo-file-system";
 import { useEffect, useRef, useState } from "react";
 import {
-  AppState, BackHandler, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable,
-  ScrollView, StyleSheet, Text, View,
+  AppState, BackHandler, Keyboard, KeyboardAvoidingView, Platform, Pressable,
+  ScrollView, Text, View,
 } from "react-native";
 import { ApiProblemError, createCommandKey, safeClientMessage } from "../adapters/real-api";
-import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { StableAvatar } from "../components/StableAvatar";
 import { GlassConfirmSheet } from "../components/GlassConfirmSheet";
-import { useReducedMotion } from "../theme/motionTokens";
 import { companionModeLabel, hasSetupChanges, resolveOwnedCompanion, setupExit, type CompanionModes } from "./companion-setup";
 import { DewdropLoader } from "../components/DewdropLoader";
 import type { ClientApi, CompanionIdentity, ImportReview, OwnerCompanionSummary } from "../contracts";
@@ -43,7 +42,7 @@ const options = [
 const COMPANION_LIMIT = 10;
 const COMPANION_LIMIT_MESSAGE = `每个账号最多可接入 ${COMPANION_LIMIT} 位家机。移除一位后可继续添加。`;
 
-export function BringCompanionScreen({ api, existingCompanionId, ownerId, companionCount, companions, currentCompanionId, rosterReady, reloadRoster, modes, canConfigureConnection, onCreated, onConnectAgent, onBack }: {
+export function BringCompanionScreen({ api, existingCompanionId, ownerId, companionCount, companions, currentCompanionId, rosterReady, reloadRoster, modes, canConfigureConnection, connectionPending, onCreated, onConnectAgent, onBack }: {
   api: ClientApi;
   existingCompanionId?: string;
   ownerId?: string;
@@ -55,12 +54,12 @@ export function BringCompanionScreen({ api, existingCompanionId, ownerId, compan
   reloadRoster: () => void;
   onConnectAgent?: (companionId: string) => void;
   canConfigureConnection: boolean;
+  connectionPending?: boolean;
   onCreated: (identity: CompanionIdentity, approvedFields: string[], connectionKind?: "key" | "local-agent") => void;
   onBack: () => void;
 }) {
   const s = useThemedStyles(createStyles);
   const { ui } = useSkin();
-  const reducedMotion = useReducedMotion();
   const [agentDraft, setAgentDraft] = useState<LocalAgentDraft>();
   const [confirm, setConfirm] = useState<{ kind: "exit" } | { kind: "bind"; companionId: string }>();
   const bindTarget = confirm?.kind === "bind" ? resolveOwnedCompanion(companions, confirm.companionId) : undefined;
@@ -453,10 +452,14 @@ export function BringCompanionScreen({ api, existingCompanionId, ownerId, compan
         <Text style={s.body}>{subtitle}</Text>
       </Pressable>
 
+      {step === "entry" && !existingCompanionId && onConnectAgent && (
+        <Choice icon="terminal-outline" title="接入本地 Agent" description="由 OpenClaw 或自建 Agent 的本地连接器领取私聊"
+          note="可选择已有家机或新建家机" onPress={openAgentChoices} />
+      )}
+
       {(step === "entry" || step === "agent-choice") && !rosterReady && !existingCompanionId &&
         <BringButton label="刷新已有家机名单" secondary disabled={busy} onPress={reloadRoster} />}
       {step === "entry" && atLimit && <Text accessibilityRole="alert" style={s.alert}>{COMPANION_LIMIT_MESSAGE}</Text>}
-      {step === "entry" && (existingCompanionId || canCreate) && savedImportId && <BringButton label="继续上次审核" secondary disabled={busy} onPress={resumeReview} />}
       {step === "entry" && !existingCompanionId && canCreate && api.listPersonaTemplates && (
         <Choice icon="people-outline" title="挑一个模板" description="选一个平台人设作为起点" note="可改名"
           onPress={() => {
@@ -492,24 +495,23 @@ export function BringCompanionScreen({ api, existingCompanionId, ownerId, compan
           }} />
         </GlassCard>}
       </>}
-      {step === "entry" && (existingCompanionId || canCreate) && options.filter(option => option.id !== "external" || (!existingCompanionId && canConfigureConnection)).map(option => (
+      {step === "entry" && (existingCompanionId || canCreate) && options.filter(option => option.id !== "external").map(option => (
         <Choice key={option.id} icon={option.icon} title={existingCompanionId && option.id === "manual" ? "手动填写" : option.title}
           description={option.description} note={option.tags} onPress={() => {
             setMessage("");
-            if (option.id === "external") {
-              setStep("external");
-              return;
-            }
             setConnectionKind(undefined);
             setMethod(option.id === "card" ? "card" : "manual");
             setStep("details");
           }} />
       ))}
 
-      {step === "entry" && !existingCompanionId && onConnectAgent && (
-        <Choice icon="terminal-outline" title="接入本地 Agent" description="由 OpenClaw 或自建 Agent 的本地连接器领取私聊"
-          note="可选择已有家机或新建家机" onPress={openAgentChoices} />
-      )}
+      {step === "entry" && !existingCompanionId && canCreate && (canConfigureConnection || connectionPending) && options
+        .filter(option => option.id === "external").map(option => (
+          <Choice key={option.id} icon={option.icon} title={option.title} description={option.description} note={option.tags}
+            pending={!canConfigureConnection} onPress={() => { setMessage(""); setStep("external"); }} />
+        ))}
+
+      {step === "entry" && (existingCompanionId || canCreate) && savedImportId && <BringButton label="继续上次审核" secondary disabled={busy} onPress={resumeReview} />}
 
       {step === "agent-choice" && <>
         {agentDraft && "name" in agentDraft && <BringButton label={`继续创建「${agentDraft.name}」`} secondary disabled={busy} onPress={resumeAgentCreation} />}
@@ -626,30 +628,20 @@ export function BringCompanionScreen({ api, existingCompanionId, ownerId, compan
       {step === "entry" && !existingCompanionId && <Text style={s.hint}>常规家机可使用平台托管或自带 API。接入本地 Agent 时会单独确认私聊归属。</Text>}
     </ScrollView>
 
-    <Modal visible={help} transparent animationType={reducedMotion ? "none" : "fade"} onRequestClose={() => setHelp(false)}>
-      <View style={s.modal}>
-        <Pressable accessibilityLabel="关闭帮助" style={StyleSheet.absoluteFill} onPress={() => setHelp(false)} />
-        <LiquidGlassSurface glass borderRadius={30} style={s.sheet}>
-          <View style={s.sheetTitle}>
-            <Text accessibilityRole="header" style={s.sheetHeading}>我该选哪一种？</Text>
-            <GlassIcon label="关闭" icon="close" onPress={() => setHelp(false)} />
+    <BottomSheet visible={help} title="我该选哪一种？" onClose={() => setHelp(false)}>
+      <ScrollView contentContainerStyle={s.helpContent}>
+        {onConnectAgent && <View style={s.helpItem}>
+          <Text accessibilityRole="header" style={s.helpTitle}>本地 Agent 接入</Text>
+          <Text style={s.helpBody}>适合已经使用 OpenClaw 或其他自建 Agent 的用户。平台身份用于接收私聊。</Text>
+        </View>}
+        {options.filter(option => option.id !== "external" || (!existingCompanionId && canConfigureConnection)).map(option => (
+          <View key={option.id} style={s.helpItem}>
+            <Text accessibilityRole="header" style={s.helpTitle}>{option.title}</Text>
+            <Text style={s.helpBody}>{option.help}</Text>
           </View>
-          <ScrollView contentContainerStyle={s.helpContent}>
-            {onConnectAgent && <View style={s.helpItem}>
-              <Text style={s.label}>本地 Agent 接入</Text>
-              <Text style={s.body}>适合已经使用 OpenClaw 或其他自建 Agent 的用户。平台身份只用于接收私聊。</Text>
-            </View>}
-            {options.filter(option => option.id !== "external" || (!existingCompanionId && canConfigureConnection)).map(option => (
-              <View key={option.id} style={s.helpItem}>
-                <Text style={s.label}>{option.title}</Text>
-                <Text style={s.body}>{option.help}</Text>
-              </View>
-            ))}
-          </ScrollView>
-          <BringButton label="我知道了" onPress={() => setHelp(false)} />
-        </LiquidGlassSurface>
-      </View>
-    </Modal>
+        ))}
+      </ScrollView>
+    </BottomSheet>
     <GlassConfirmSheet visible={!!confirm} title={confirm?.kind === "bind" ? "确认接入对象" : "有未保存的更改"}
       message={confirm?.kind === "bind"
         ? bindTarget ? `将为「${bindTarget.displayName}」打开本地 Agent 配置。保存完整私聊权限后，新私聊会由该连接器接收。` : "这位家机已不在列表中，请返回重新选择。"

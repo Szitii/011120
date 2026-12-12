@@ -103,6 +103,11 @@ export async function removeMedia(path: string): Promise<void> {
 }
 
 export async function exportMedia(path: string, _options: ExportMediaOptions): Promise<ExportMediaResult> {
+  const file = new File(directory, path);
+  return exportImageToLibrary(() => file.exists ? file.uri : undefined);
+}
+
+export async function exportImageToLibrary(getFileUri: () => string | undefined): Promise<ExportMediaResult> {
   if (Platform.OS !== "ios" && Platform.OS !== "android") {
     return { status: "unsupported" };
   }
@@ -115,10 +120,7 @@ export async function exportMedia(path: string, _options: ExportMediaOptions): P
   if (requirePermission && !permissions) return { status: "unavailable" };
   return saveNativeMediaToLibrary({
     requirePermission,
-    getFileUri: () => {
-      const file = new File(directory, path);
-      return file.exists ? file.uri : undefined;
-    },
+    getFileUri,
     getPermission: async () => {
       if (!permissions) throw new Error("Media library permission API unavailable");
       return permissions.getPermissionsAsync(true, Platform.OS === "android" ? [] : undefined);

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { AgentKey } from "../src/chat/client.ts";
-import { AGENT_HEARTBEAT_MAX_AGE, canClaimAndReply, getLocalAgentStatus, localAgentCommand, localAgentErrorMessage } from "../src/chat/local-agent.ts";
+import { AGENT_HEARTBEAT_MAX_AGE, LOCAL_AGENT_REPLY_TIMEOUT_MS, localAgentReplyState, canClaimAndReply, getLocalAgentStatus, localAgentCommand, localAgentErrorMessage } from "../src/chat/local-agent.ts";
 
 const now = Date.parse("2026-12-11T00:00:00Z");
 const time = (offset: number) => new Date(now + offset).toISOString();
@@ -48,4 +48,17 @@ test("local Agent claim requires both chat permissions and maps known conflicts"
   assert.match(localAgentErrorMessage(401, "UNAUTHORIZED") ?? "", /失效/);
   assert.match(localAgentErrorMessage(409, "INVALID_STATE") ?? "", /刷新/);
   assert.equal(localAgentErrorMessage(503, "UNAVAILABLE"), undefined);
+});
+
+test("local Agent waiting is suppressed while disconnected and ends at the local timeout", () => {
+  const sent = "2026-12-12T11:40:00Z";
+  const now = Date.parse(sent);
+  assert.equal(localAgentReplyState(undefined, sent, true, now), "normal");
+  for (const state of ["waiting", "offline", "missing-permissions", "expired"] as const) {
+    assert.equal(localAgentReplyState(state, sent, true, now), "offline");
+  }
+  assert.equal(localAgentReplyState("online", sent, true, now + LOCAL_AGENT_REPLY_TIMEOUT_MS - 1), "waiting");
+  assert.equal(localAgentReplyState("online", sent, true, now + LOCAL_AGENT_REPLY_TIMEOUT_MS), "timed-out");
+  assert.equal(localAgentReplyState("online", sent, false, now + LOCAL_AGENT_REPLY_TIMEOUT_MS), "idle");
+  assert.equal(localAgentReplyState("online", undefined, true, now), "idle");
 });

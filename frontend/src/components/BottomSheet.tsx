@@ -15,6 +15,7 @@ export function BottomSheet({
   title,
   badge,
   glass = true,
+  grouped = false,
   avoidKeyboard = false,
   onClose,
   onDismiss,
@@ -25,6 +26,7 @@ export function BottomSheet({
   title?: string;
   badge?: string;
   glass?: boolean;
+  grouped?: boolean;
   avoidKeyboard?: boolean;
   onClose: () => void;
   onDismiss?: () => void;
@@ -108,6 +110,7 @@ export function BottomSheet({
     <Modal visible={visible} transparent animationType={reducedMotion ? "fade" : "none"}
       onRequestClose={onClose} onDismiss={onDismiss}>
       <SafeAreaView style={[styles.safe, { backgroundColor: ui.scrim }]}>
+        <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: ui.scrim, opacity: 0.38 }]} />
         <Backdrop
           behavior={Backdrop === KeyboardAvoidingView ? "padding" : undefined}
           style={[styles.backdrop, avoidKeyboard && keyboardInset > 0 ? { paddingBottom: keyboardInset } : undefined]}
@@ -118,7 +121,7 @@ export function BottomSheet({
             style={[
               styles.panel,
               {
-                backgroundColor: glass ? "transparent" : ui.background[0],
+                backgroundColor: grouped ? ui.background[2] : ui.background[0],
                 borderColor: skin.colors.border,
                 borderTopWidth: glass ? 0 : StyleSheet.hairlineWidth,
                 opacity: slideProgress,
@@ -129,7 +132,7 @@ export function BottomSheet({
             {glass ? (
               <LiquidGlassSurface
                 glass
-                variant="sheet"
+                variant={grouped ? "chrome" : "sheet"}
                 borderRadius={RADIUS.cardOuter}
                 style={StyleSheet.absoluteFill}
               />

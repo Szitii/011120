@@ -1,6 +1,7 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
 import React from "react";
 import { Pressable, StyleSheet, Text, View, type TextInputProps } from "react-native";
+import { DewdropLoader } from "../components/DewdropLoader";
 import { WellTextInput } from "../components/NeumorphicWell";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
@@ -24,16 +25,18 @@ export function GlassIcon({ label, icon, onPress, disabled }: { label: string; i
   </LiquidGlassSurface>;
 }
 
-export function Choice({ title, description, note, icon, leading, badge, selected, onPress }: {
+export function Choice({ title, description, note, icon, leading, badge, selected, pending, onPress }: {
   title: string; description: string; note: string; icon: Icon; leading?: React.ReactNode; badge?: string;
-  selected?: boolean; onPress: () => void;
+  selected?: boolean; pending?: boolean; onPress: () => void;
 }) {
   const s = useThemedStyles(createStyles);
   const { ui } = useSkin();
   const radio = selected !== undefined;
   return <LiquidGlassSurface glass borderRadius={24}>
-    <Pressable accessibilityRole={radio ? "radio" : "button"} accessibilityState={radio ? { checked: selected } : undefined}
-      onPress={onPress} style={({ pressed }) => [s.choice, selected && s.choiceSelected, pressed && s.pressed]}>
+    <Pressable accessibilityRole={radio ? "radio" : "button"}
+      accessibilityState={{ checked: selected }} disabled={pending} accessible={!pending} accessibilityElementsHidden={pending}
+      importantForAccessibility={pending ? "no-hide-descendants" : "auto"}
+      onPress={onPress} style={({ pressed }) => [s.choice, selected && s.choiceSelected, pressed && s.pressed, pending && s.pendingChoice]}>
       <View style={s.choiceTop}>
         {leading ?? <View style={s.iconTile}><Ionicons name={icon} size={22} color={ui.accentInk} /></View>}
         <Text style={[s.choiceTitle, s.flex]}>{title}</Text>
@@ -44,6 +47,9 @@ export function Choice({ title, description, note, icon, leading, badge, selecte
       <Text style={s.body}>{description}</Text>
       <Text style={s.note}>{note}</Text>
     </Pressable>
+    {pending && <View pointerEvents="none" style={[StyleSheet.absoluteFill, s.pendingSlot]}>
+      <DewdropLoader size="sm" accessibilityLabel="正在确认外部连接是否可用" />
+    </View>}
   </LiquidGlassSurface>;
 }
 
@@ -94,6 +100,8 @@ export function createStyles(ui: UiPalette) {
     segment: { flex: 1, borderRadius: 4, height: 4, backgroundColor: ui.line },
     segmentCurrent: { backgroundColor: ui.accent },
     choice: { borderWidth: 1, borderColor: ui.highlight, borderRadius: 24, padding: 16, gap: 8 },
+    pendingChoice: { opacity: 0 },
+    pendingSlot: { alignItems: "center", justifyContent: "center" },
     choiceSelected: { borderColor: ui.accent, backgroundColor: ui.accentWash },
     choiceTop: { flexDirection: "row", alignItems: "center", gap: 10 },
     choiceTitle: { color: ui.ink, fontSize: 17, fontWeight: "700" },
@@ -115,11 +123,9 @@ export function createStyles(ui: UiPalette) {
     pressed: { opacity: 0.72 },
     check: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 44 },
     alert: { color: ui.accentInk, backgroundColor: ui.accentWash, borderRadius: 14, padding: 12, fontSize: 14, lineHeight: 21 },
-    modal: { flex: 1, backgroundColor: "rgba(36,35,34,0.28)", justifyContent: "flex-end" },
-    sheet: { maxHeight: "70%", padding: 20, paddingBottom: 34, gap: 12, backgroundColor: ui.background[0] },
-    sheetTitle: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-    sheetHeading: { color: ui.ink, fontSize: 22, fontWeight: "700" },
-    helpContent: { gap: 12 },
-    helpItem: { gap: 4 },
+    helpContent: { gap: 16, paddingBottom: 8 },
+    helpItem: { gap: 5 },
+    helpTitle: { color: ui.ink, fontSize: 16, fontWeight: "700" },
+    helpBody: { color: ui.ink, fontSize: 14, lineHeight: 22 },
   });
 }

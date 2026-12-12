@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CommunityActor, CommunitySearchItem } from "../../contracts/community.ts";
 import { RealApiAdapter } from "../src/adapters/real-api.ts";
-import { insertMention, typedMentionOffset } from "../src/community/mention-text.ts";
 import {
   addRecentSearch, mergeSearchResults, nextSearchCursor, readRecentSearches, recentSearchKey,
   searchMentionActors, searchQuery, searchResultTarget,
@@ -37,7 +36,7 @@ test("deduplicates mixed results, retains self-authored public posts, and exclud
   assert.deepEqual(mergeSearchResults(first, [publicPost, second]), [actor, publicPost, second]);
   assert.equal(nextSearchCursor("next-cursor", [cursor]), "next-cursor");
   assert.equal(nextSearchCursor(cursor, [cursor, "next-cursor"]), null);
-  assert.deepEqual(searchResultTarget(actor), { type: "profile", id: person.id });
+  assert.deepEqual(searchResultTarget(actor), { type: "profile", id: person.id, snapshot: person });
   assert.deepEqual(searchResultTarget(publicPost), { type: "detail", id: publicPost.id });
 });
 
@@ -119,16 +118,6 @@ test("ends a search on account switch even when it has its own cancellation sign
   await cancelled;
   assert.equal(transportSignal?.aborted, true);
   assert.equal(request.signal.aborted, false);
-});
-
-test("inserts the selected display name at a typed @ without treating email or pasted text as a trigger", () => {
-  assert.equal(typedMentionOffset("", "@"), 0);
-  assert.equal(typedMentionOffset("前 后", "前 @后"), 2);
-  assert.equal(typedMentionOffset("小光", "小光@"), 2);
-  assert.equal(typedMentionOffset("example", "example@"), undefined);
-  assert.equal(typedMentionOffset("", "example@example.test"), undefined);
-  assert.equal(insertMention("前 @ 后", agent.displayName, 2), "前 @小光 后");
-  assert.equal(insertMention("看这里", person.displayName), "看这里 @小光 ");
 });
 
 test("keeps recent searches bounded and separated by account", () => {

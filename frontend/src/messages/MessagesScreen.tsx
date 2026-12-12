@@ -1,3 +1,4 @@
+import { GlassActionGroups } from "../components/GlassActionGroups";
 import { GlobalChatSearch } from "./GlobalChatSearch";
 import type { HistorySelection } from "../chat/history-search";
 import type { BeginNoticeRead } from "./notice-read";
@@ -68,10 +69,11 @@ function unreadLabel(label: string, count: number) {
 
 type ConversationInbox = ReturnType<typeof useConversationInbox>;
 
-export function MessagesHeaderActions({ onSearch, onStart, onPrivateMessages, searching }: {
+export function MessagesHeaderActions({ onSearch, onStart, onPrivateMessages, reservePrivateMessages, searching }: {
   onSearch: () => void;
   onStart?: () => void;
   onPrivateMessages?: () => void;
+  reservePrivateMessages?: boolean;
   searching: boolean;
 }) {
   const { ui } = useSkin();
@@ -83,13 +85,13 @@ export function MessagesHeaderActions({ onSearch, onStart, onPrivateMessages, se
         <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
         <Ionicons name={searching ? "close" : "search-outline"} size={19} color={ui.ink} />
       </PressableScale>
-      {onPrivateMessages && (
+      {onPrivateMessages ? (
         <PressableScale variant="capsule" haptic="selection" accessibilityRole="button" accessibilityLabel="真人私信"
           onPress={onPrivateMessages} style={styles.composeBtnWrap} contentStyle={styles.composeBtnInner}>
           <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
           <Ionicons name="mail-outline" size={19} color={ui.ink} />
         </PressableScale>
-      )}
+      ) : reservePrivateMessages ? <View pointerEvents="none" style={styles.composeSlot} /> : null}
       {onStart && (
         <PressableScale variant="capsule" haptic="selection" accessibilityRole="button" accessibilityLabel="发起聊天"
           onPress={onStart} style={styles.composeBtnWrap} contentStyle={styles.composeBtnInner}>
@@ -478,36 +480,19 @@ function ConversationList({ client, ownerId, draftStore, active, onChat, onOpenC
         )}
         {menuChat && prefsReady && (
           <View style={styles.menuList}>
-            <Pressable
-              accessibilityRole="button"
-              disabled={prefsBusy}
-              accessibilityLabel={menuPref?.pinned ? "取消置顶" : "置顶会话"}
-              onPress={() => {
-                updateChatPref(menuChat.id, { pinned: !menuPref?.pinned });
-                setMenuChat(null);
-              }}
-              style={({ pressed }) => [styles.menuRow, pressed && styles.chatMainPressed]}
-            >
-              <Ionicons name="pin-outline" size={18} color={ui.accentInk} />
-              <Text style={styles.menuLabel}>{menuPref?.pinned ? "取消置顶" : "置顶会话"}</Text>
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              disabled={prefsBusy}
-              accessibilityLabel={menuPref?.muted ? "取消免打扰" : "设为免打扰"}
-              onPress={() => {
-                updateChatPref(menuChat.id, { muted: !menuPref?.muted });
-                setMenuChat(null);
-              }}
-              style={({ pressed }) => [styles.menuRow, pressed && styles.chatMainPressed]}
-            >
-              <Ionicons
-                name={menuPref?.muted ? "notifications-outline" : "notifications-off-outline"}
-                size={18}
-                color={ui.accentInk}
-              />
-              <Text style={styles.menuLabel}>{menuPref?.muted ? "取消免打扰" : "设为免打扰"}</Text>
-            </Pressable>
+            <GlassActionGroups main={[
+              { key: "pin", label: menuPref?.pinned ? "取消置顶" : "置顶会话", icon: "pin-outline",
+                disabled: prefsBusy, onPress: () => {
+                  updateChatPref(menuChat.id, { pinned: !menuPref?.pinned });
+                  setMenuChat(null);
+                } },
+              { key: "mute", label: menuPref?.muted ? "取消免打扰" : "设为免打扰",
+                icon: menuPref?.muted ? "notifications-off-outline" : "notifications-outline",
+                disabled: prefsBusy, onPress: () => {
+                  updateChatPref(menuChat.id, { muted: !menuPref?.muted });
+                  setMenuChat(null);
+                } },
+            ]} />
             <Text style={styles.menuFootnote}>设置仅保存在当前设备。免打扰会收起新消息横幅并淡化未读提示。</Text>
           </View>
         )}
@@ -650,6 +635,7 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     fontSize: 14,
     color: ui.ink,
   },
+  composeSlot: { width: 40, height: 40 },
   composeBtnWrap: {
     width: 40,
     height: 40,
@@ -771,18 +757,6 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   unreadCount: { fontSize: 10.5, fontWeight: "700", color: ui.onAccent },
   unreadCountMuted: { color: ui.muted },
   menuList: { gap: 8 },
-  menuRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    borderRadius: 16,
-    backgroundColor: ui.white,
-    borderWidth: 1,
-    borderColor: ui.line,
-  },
-  menuLabel: { fontSize: 15, fontWeight: "600", color: ui.ink },
   menuFootnote: { fontSize: 12, color: ui.muted, textAlign: "center", paddingTop: 2 },
   errorText: { fontSize: 13, color: ui.danger, textAlign: "center" },
 });

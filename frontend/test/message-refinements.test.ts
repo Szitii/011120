@@ -80,3 +80,8 @@ test("favorite delivery maps sending, failed, retrying and confirmed to mutually
   assert.deepEqual(favoriteDeliveryIndicator("sent"), { loader: true, fadedImage: false, retry: false });
   assert.deepEqual(favoriteDeliveryIndicator(), { loader: false, fadedImage: false, retry: false });
 });
+
+test("notification previews hide tool data and role markers", () => {
+  assert.equal(noticeSummary({ body: "【用户】(语音) 你好＜│DSML│calls＞内部参数＜/│DSML│calls＞" }), "你好");
+  assert.equal(noticeSummary({ summary: "<tool_calls>内部参数</tool_calls>" }), "外部 Agent 输出了异常格式，请检查连接器设置");
+});

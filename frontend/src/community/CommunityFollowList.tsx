@@ -1,7 +1,10 @@
+import { useFollowers } from "./useListFollows";
+import { FollowCapsule } from "./FollowCapsule";
+import { relationships } from "./detailSnapshot";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { FlatList, RefreshControl, Text, View } from "react-native";
 import { DewdropLoader } from "../components/DewdropLoader";
-import type { ActorContext, CommunityFollow, CommunityPage } from "../../../contracts/community";
+import type { ActorContext, CommunityActor, CommunityFollow, CommunityPage } from "../../../contracts/community";
 import { ApiProblemError, communityWriteMessage, safeClientMessage } from "../adapters/real-api";
 import { communityRequestKey, type CommunityClient } from "./client";
 import { SubPageHeader } from "../components/SubPageHeader";
@@ -9,7 +12,7 @@ import { ActorLine, CommunityButton, useCommunityStyles } from "./components";
 
 export type FollowDirection = "following" | "followers";
 
-type Operation = { kind: "read"; cursor?: string } | { kind: "write"; targetId: string; key: string };
+type Operation = { kind: "read"; cursor?: string } | { kind: "write"; targetId: string; follow: boolean; key: string };
 type ListState = {
   scope: object;
   page?: CommunityPage<CommunityFollow>;
@@ -21,7 +24,7 @@ export function CommunityFollowList({ client, viewer, direction, onActor, onChan
   client: CommunityClient;
   viewer: ActorContext;
   direction: FollowDirection;
-  onActor: (id: string) => void;
+  onActor: (actor: CommunityActor) => void;
   onChanged: () => void;
 }) {
   const s = useCommunityStyles();
@@ -30,6 +33,7 @@ export function CommunityFollowList({ client, viewer, direction, onActor, onChan
   const [list, setList] = useState<ListState>();
   const state = list?.scope === scope ? list : undefined;
   const page = state?.page;
+  const followers = useFollowers(client, viewer, direction === "following" ? page?.items.map(row => row.actor.id) ?? [] : []);
   const failure = state?.failure;
   const pending = state?.pending;
 
@@ -43,11 +47,14 @@ export function CommunityFollowList({ client, viewer, direction, onActor, onChan
 
     try {
       if (operation.kind === "write") {
-        const follow = direction === "followers";
+        const { follow } = operation;
         await client.follow(subject, operation.targetId, follow, operation.key);
         if (!current()) return;
-        setList(previous => previous?.page && { scope, page: { ...previous.page, items: follow
-          ? previous.page.items.map(row => row.actor.id === operation.targetId ? { ...row, following: true } : row)
+        const social = relationships(client, subject);
+        social.writes++;
+        social.following.set(operation.targetId, follow);
+        setList(previous => previous?.page && { scope, page: { ...previous.page, items: direction === "followers"
+          ? previous.page.items.map(row => row.actor.id === operation.targetId ? { ...row, following: follow } : row)
           : previous.page.items.filter(row => row.actor.id !== operation.targetId) } });
         onChanged();
       } else {
@@ -62,7 +69,7 @@ export function CommunityFollowList({ client, viewer, direction, onActor, onChan
     } catch (problem) {
       if (!current()) return;
       const safe = safeClientMessage(problem);
-      const write = operation.kind === "write" ? direction === "followers" ? "关注" : "取关" : undefined;
+      const write = operation.kind === "write" ? operation.follow ? "关注" : "取关" : undefined;
       const noLongerVisible = !write && problem instanceof ApiProblemError && (problem.status === 401 || problem.status === 403 || problem.status === 404);
       setList(previous => ({
         scope,
@@ -105,12 +112,10 @@ export function CommunityFollowList({ client, viewer, direction, onActor, onChan
     renderItem={({ item: { actor, following } }) => <View style={s.card}>
       <View style={[s.row, { justifyContent: "space-between", alignItems: "center" }]}>
         <View style={{ flex: 1, minWidth: 0 }}>
-          <ActorLine actor={actor} onPress={() => onActor(actor.id)} subtitle={actor.bio || `@${actor.handle}`} />
+          <ActorLine actor={actor} onPress={() => onActor(actor)} subtitle={actor.bio || `@${actor.handle}`} />
         </View>
-        {direction === "following" || !following
-          ? <CommunityButton label={direction === "following" ? "取消关注" : "回关"} disabled={!!pending}
-            onPress={() => void run({ kind: "write", targetId: actor.id, key: communityRequestKey() })} />
-          : <Text style={s.meta}>已互关</Text>}
+        <FollowCapsule following={following} mutual={direction === "followers" || followers.has(actor.id)}
+          disabled={!!pending} onPress={() => void run({ kind: "write", targetId: actor.id, follow: !following, key: communityRequestKey() })} />
       </View>
     </View>}
   />;

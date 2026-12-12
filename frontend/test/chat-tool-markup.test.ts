@@ -83,3 +83,21 @@ test("forwards retain their target and sticker markers retain their original ren
   assert.equal(displayChatContent(sticker.body).text, FAVORITE_STICKER_BODY);
   assert.equal(isFavoriteSticker(sticker), true);
 });
+
+test("wide DSML brackets and bare tool envelopes hide nested and truncated payloads", () => {
+  const wide = '＜│DSML│calls＞＜┃DSML∣invoke name="x＞y"＞合成参数＜／¦DSML│invoke＞＜/│DSML│calls＞';
+  const bare = '<tool_calls><tool_call><parameter>合成正文</parameter></tool_call></tool_calls>';
+  assert.equal(stripChatToolMarkup(`前${wide}${bare}后 😊`), "前后 😊");
+  assert.equal(stripChatToolMarkup("保留<tool_calls>不完整参数"), "保留");
+  assert.equal(displayChatContent(bare).toolOnly, true);
+  assert.equal(stripChatToolMarkup("＜│DSML│invoke /＞正文"), "正文");
+});
+
+test("role voice prefixes are removed at line starts, including inside quoted transcripts", () => {
+  const mixed = "【主人】(语音)：早安 😺\n  【用户】（语音） 晚安\n例如【用户】(语音)是一个标记。";
+  const expected = "早安 😺\n晚安\n例如【用户】(语音)是一个标记。";
+  assert.equal(displayChatContent(mixed).text, expected);
+  assert.equal(stripChatToolMarkup("【用户】早安"), "【用户】早安");
+  assert.equal(displayChatContent("> 【主人】（语音） 收到了\n好").reply?.excerpt, "收到了");
+  assert.equal(displayChatContent("【用户】（语音） ：").toolOnly, true);
+});

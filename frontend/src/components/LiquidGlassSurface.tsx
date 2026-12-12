@@ -53,6 +53,7 @@ const WEB_ISOLATE_STYLE = Platform.OS === "web" ? ({ isolation: "isolate" } as u
 
 export function LiquidGlassSurface({
   glass = false,
+  silverRim = false,
   variant = "capsule",
   blur = true,
   tint,
@@ -61,6 +62,7 @@ export function LiquidGlassSurface({
   children,
 }: {
   glass?: boolean;
+  silverRim?: boolean;
   variant?: GlassVariant;
   blur?: boolean;
   tint?: "light" | "dark";
@@ -115,6 +117,8 @@ export function LiquidGlassSurface({
             borderLeftColor: borderTopLeft,
             borderRightColor: borderBottomRight,
             borderBottomColor: borderBottomRight,
+            ...(silverRim && { borderWidth: 0.5, borderTopColor: ui.highlight, borderLeftColor: ui.highlight,
+              borderRightColor: ui.highlight, borderBottomColor: ui.highlight }),
           }]} />
         </View>
       )}

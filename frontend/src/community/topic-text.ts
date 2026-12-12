@@ -137,41 +137,6 @@ export function extractTopics(text: string): string[] {
   return result;
 }
 
-export function typedTopicOffset(previous: string, next: string): number | undefined {
-  if (next.length !== previous.length + 1) return;
-  let offset = 0;
-  while (offset < previous.length && previous[offset] === next[offset]) offset++;
-  if (
-    next[offset] === "#"
-    && (offset === 0 || /[\s,，。！？；：、()（）「」『』\[\]]/u.test(next[offset - 1]))
-    && previous.slice(offset) === next.slice(offset + 1)
-  ) {
-    return offset;
-  }
-}
-
-export function activeTopicQuery(text: string, trigger?: number): string {
-  if (trigger === undefined || text[trigger] !== "#") return "";
-  const after = text.slice(trigger + 1);
-  const stop = after.search(/[\s#\r\n]/);
-  const token = stop === -1 ? after : after.slice(0, stop);
-  return normalizeTopicName(token);
-}
-
-export function insertTopic(text: string, topicName: string, trigger?: number): string {
-  const topic = normalizeTopicName(topicName);
-  if (!topic) return text;
-  if (trigger !== undefined && text[trigger] === "#") {
-    const after = text.slice(trigger + 1);
-    const stop = after.search(/[\s#\r\n]/);
-    const tail = stop === -1 ? "" : after.slice(stop);
-    const needsSpace = tail === "" || !/^\s/u.test(tail);
-    return `${text.slice(0, trigger)}#${topic}${needsSpace ? " " : ""}${tail}`;
-  }
-  const spacer = text && !/\s$/u.test(text) ? " " : "";
-  return `${text}${spacer}#${topic} `;
-}
-
 export function mergeTopicCandidates(options: {
   recent: readonly string[];
   feedTopics: readonly string[];
@@ -200,4 +165,12 @@ export function topicQuery(raw: string): string | undefined {
   if (name && Array.from(name).length <= MAX_TOPIC_LENGTH && !/[\s#\p{Cc}.,，。！？；：、()（）「」『』\[\]]/u.test(name)) {
     return name;
   }
+}
+
+
+export function topicSuggestionInput(raw: string) {
+  const compact = raw.replace(/[ \u00a0\u2006\u202f']/gu, "");
+  const query = topicQuery(compact) ?? "";
+  const canCreate = raw === query && /[\p{L}\p{N}]/u.test(query);
+  return { query, canCreate };
 }

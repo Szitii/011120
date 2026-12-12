@@ -1,6 +1,7 @@
 import { memo, useContext, useLayoutEffect, useMemo, useState } from "react";
-import { Image, StyleSheet, View, type ImageSourcePropType } from "react-native";
-import { Image as ExpoImage } from "expo-image";
+import { Image, PixelRatio, StyleSheet, View, type ImageSourcePropType } from "react-native";
+import { Image as ExpoImage, type ImageRef } from "expo-image";
+import { avatarSource } from "./avatar-source";
 import { avatarObjectPath } from "./avatar-upload";
 import {
   AvatarReadContext,
@@ -41,6 +42,7 @@ export const StableAvatar = memo(function StableAvatar({
   role,
   uri,
   previewUri,
+  neutralFrame = false,
   size,
 }: {
   entityId?: string;
@@ -48,12 +50,13 @@ export const StableAvatar = memo(function StableAvatar({
   role: AvatarRole;
   uri?: string | null;
   previewUri?: string;
+  neutralFrame?: boolean;
   size: number;
 }) {
   const styles = useThemedStyles(createStyles);
   const storage = useContext(AvatarReadContext);
 
-  const entityKey = entityId ? `${role}:${entityId}` : `${role}:name:${name}`;
+  const entityKey = `${storage?.scope ?? ""}:${role}:${entityId ?? "name:" + name}`;
   const radius = Math.round(size * 0.34);
   const frame = useMemo(() => ({ width: size, height: size, borderRadius: radius }), [radius, size]);
 
@@ -61,54 +64,43 @@ export const StableAvatar = memo(function StableAvatar({
   const storagePath = avatarObjectPath(uri);
   const storageCacheKey = storagePath && storage ? `${storage.scope}:${storagePath}` : undefined;
 
-  const [resolvedStorageUri, setResolvedStorageUri] = useState<string | undefined>(() => {
-    if (storageCacheKey) {
-      const hit = resolvedAvatarCache.get(storageCacheKey);
-      if (hit) {
-        validAvatarUriCache.set(entityKey, hit);
-        return hit;
-      }
-    }
-    return undefined;
+  const [resolved, setResolved] = useState(() => {
+    const hit = storageCacheKey && resolvedAvatarCache.get(storageCacheKey);
+    return hit && storageCacheKey ? { key: storageCacheKey, uri: hit } : undefined;
   });
 
   useLayoutEffect(() => {
-    if (!storageCacheKey || !storagePath || !storage) return;
+    if (!storageCacheKey || !storagePath || !storage || resolved?.key === storageCacheKey) return;
     const hit = resolvedAvatarCache.get(storageCacheKey);
     if (hit) {
-      validAvatarUriCache.set(entityKey, hit);
-      setResolvedStorageUri(hit);
+      setResolved({ key: storageCacheKey, uri: hit });
       return;
     }
     let mounted = true;
-    void loadCachedAvatar(storageCacheKey, storagePath, storage.read).then((resolved) => {
-      if (!mounted || !resolved) return;
-      validAvatarUriCache.set(entityKey, resolved);
-      setResolvedStorageUri(resolved);
+    void loadCachedAvatar(storageCacheKey, storagePath, storage.read).then(uri => {
+      if (mounted && uri) setResolved({ key: storageCacheKey, uri });
     });
-    return () => {
-      mounted = false;
-    };
-  }, [entityKey, storage, storageCacheKey, storagePath]);
+    return () => { mounted = false; };
+  }, [resolved?.key, storage, storageCacheKey, storagePath]);
 
-  const directUri = isUsableDirectUri(uri) ? uri.trim() : undefined;
-  if (previewUri) {
-    validAvatarUriCache.set(entityKey, previewUri);
-  } else if (directUri) {
-    validAvatarUriCache.set(entityKey, directUri);
-  } else if (resolvedStorageUri) {
-    validAvatarUriCache.set(entityKey, resolvedStorageUri);
-  }
-
-  const effectiveUri = previewUri ?? directUri ?? resolvedStorageUri ?? validAvatarUriCache.get(entityKey);
+  const effectiveUri = avatarSource({
+    preview: previewUri, direct: isUsableDirectUri(uri) ? uri.trim() : undefined,
+    preset: !!preset, storageKey: storageCacheKey, resolved, cached: validAvatarUriCache.get(entityKey),
+  });
+  useLayoutEffect(() => {
+    if (effectiveUri) validAvatarUriCache.set(entityKey, effectiveUri);
+    else if (preset || storageCacheKey) validAvatarUriCache.delete(entityKey);
+  }, [entityKey, effectiveUri, preset, storageCacheKey]);
   const fallbackSource: ImageSourcePropType = preset?.image ?? pixelAvatars[role];
 
   return (
     <View
       accessibilityLabel={name}
-      style={[styles.frame, frame, role === "companion" && styles.companion]}
+      style={[styles.frame, frame, !neutralFrame && role === "companion" && styles.companion]}
     >
-      {effectiveUri ? (
+      {neutralFrame ? (
+        <ShareAvatarImage uri={effectiveUri} fallback={fallbackSource} size={size} />
+      ) : effectiveUri ? (
         <StableExpoImage
           entityKey={entityKey}
           uri={effectiveUri}
@@ -125,6 +117,30 @@ export const StableAvatar = memo(function StableAvatar({
     </View>
   );
 });
+
+// A remounted sheet needs a decoded image on the first render, not just a cached URL.
+const decoded = new Map<string | number, ImageRef>();
+const warming = new Set<string | number>();
+const MAX_SHARE_IMAGES = 64;
+
+function ShareAvatarImage({ uri, fallback, size }: {
+  uri?: string; fallback: ImageSourcePropType; size: number;
+}) {
+  const source = uri ?? (typeof fallback === "number" ? fallback : undefined);
+  const hit = source !== undefined ? decoded.get(source) : undefined;
+  useLayoutEffect(() => {
+    if (source === undefined || hit || warming.has(source)) return;
+    warming.add(source);
+    const pixels = PixelRatio.getPixelSizeForLayoutSize(size);
+    void ExpoImage.loadAsync(source, { maxWidth: pixels, maxHeight: pixels }).then(image => {
+      decoded.set(source, image);
+      if (decoded.size > MAX_SHARE_IMAGES) decoded.delete(decoded.keys().next().value!);
+    }).catch(() => undefined).finally(() => warming.delete(source));
+  }, [source, size, hit]);
+  return <ExpoImage style={StyleSheet.absoluteFill} source={hit ?? source}
+    placeholder={hit ? undefined : fallback as number} placeholderContentFit="cover" contentFit="cover"
+    cachePolicy="memory-disk" priority="high" transition={0} />;
+}
 
 const StableExpoImage = memo(function StableExpoImage({
   entityKey,

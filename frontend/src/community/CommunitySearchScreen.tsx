@@ -1,3 +1,4 @@
+import { FollowActorRow, useListFollows } from "./useListFollows";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentRef } from "react";
@@ -47,8 +48,8 @@ type Results = {
 export function CommunitySearchScreen({
   ownerId,
   viewer,
-  search,
-  readTopics,
+  client,
+  onChanged,
   revision,
   visible = true,
   initialQuery,
@@ -58,8 +59,8 @@ export function CommunitySearchScreen({
 }: {
   ownerId: string;
   viewer: ActorContext;
-  search: CommunityClient["search"];
-  readTopics: CommunityClient["topics"];
+  client: CommunityClient;
+  onChanged: () => void;
   revision: number;
   visible?: boolean;
   initialQuery?: string;
@@ -67,6 +68,7 @@ export function CommunitySearchScreen({
   onBack?: () => void;
   onNavigate: (target: CommunityTarget) => void;
 }) {
+  const { search, topics: readTopics } = client;
   const s = useCommunityStyles();
   const { ui } = useSkin();
   const ls = useThemedStyles(createLocalStyles);
@@ -84,7 +86,7 @@ export function CommunitySearchScreen({
   const query = searchQuery(input);
   const hasInput = input.trim().length > 0;
   const hotTopics = useTopicSuggestions(readTopics, viewer, "", visible && !hasInput);
-  const key = JSON.stringify([viewer.kind, viewer.id, query, category, revision]);
+  const key = JSON.stringify([viewer.kind, viewer.id, query, category]);
   const invalidQuery = !query && input.replace(/^\s*@*/, "").trim() !== "";
   const visibleResult = results?.key === key ? results : undefined;
   const historyKey = recentSearchKey(ownerId);
@@ -191,14 +193,14 @@ export function CommunitySearchScreen({
   }, [search, query, viewerKind, viewerId, category, key]);
 
   useLayoutEffect(() => {
-    if (!query) return;
+    if (!visible || !query) return;
     const timer = setTimeout(() => void run(), SEARCH_DEBOUNCE_MS);
     return () => {
       clearTimeout(timer);
       request.current?.abort();
       request.current = undefined;
     };
-  }, [search, query, run]);
+  }, [search, query, run, visible]);
 
   function changeInput(value: string, nextCategory?: CommunitySearchCategory) {
     if (searchQuery(value) !== query) setResults(undefined);
@@ -226,8 +228,21 @@ export function CommunitySearchScreen({
     onNavigate(searchResultTarget(result));
   }
 
+  const known = new Map<string, boolean>();
+  if (visible) {
+    for (const item of visibleResult?.items ?? []) {
+      if (item.type === "ACTOR") known.set(item.actor.id, item.following);
+    }
+  }
+  const follows = useListFollows(client, viewer, [...known.keys()], revision, (id, following) => {
+    setResults(previous => previous && { ...previous, items: previous.items.map(item =>
+      item.type === "ACTOR" && item.actor.id === id ? { ...item, following } : item) });
+    onChanged();
+  }, known);
   return (
     <View style={s.page}>
+      {follows.sheet}
+      {!!follows.error && <Text style={s.error} accessibilityRole="alert">{follows.error}</Text>}
       {/* Single-line SafeArea Header: [<] + [Search Glass Capsule] */}
       <View style={ls.headerRow}>
         {onBack && (
@@ -286,6 +301,26 @@ export function CommunitySearchScreen({
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
         >
+          <View style={ls.sectionGroup}>
+            <View style={ls.sectionHeader}>
+              <Text style={ls.sectionTitle}>推荐话题</Text>
+            </View>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled"
+              contentContainerStyle={ls.hotTopics}>
+              {(hotTopics.length ? hotTopics : SEED_TOPICS).map(topic => (
+                <Pressable
+                  key={topic}
+                  accessibilityRole="button"
+                  accessibilityLabel={`探索话题 ${topic}`}
+                  onPress={() => { Keyboard.dismiss(); onNavigate({ type: "topic", topic }); }}
+                  style={({ pressed }) => [ls.topicPill, pressed && { opacity: 0.72 }]}
+                >
+                  <Text style={ls.topicPillText} numberOfLines={1}>#{topic}</Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+          </View>
+
           {!!recent?.length && (
             <View style={ls.sectionGroup}>
               <View style={ls.sectionHeader}>
@@ -317,25 +352,6 @@ export function CommunitySearchScreen({
             </View>
           )}
 
-          <View style={ls.sectionGroup}>
-            <View style={ls.sectionHeader}>
-              <Text style={ls.sectionTitle}>推荐话题</Text>
-            </View>
-            <View style={ls.pillWrap}>
-              {(hotTopics.length ? hotTopics : SEED_TOPICS).map(topic => (
-                <Pressable
-                  key={topic}
-                  accessibilityRole="button"
-                  accessibilityLabel={`探索话题 ${topic}`}
-                  onPress={() => { Keyboard.dismiss(); onNavigate({ type: "topic", topic }); }}
-                  style={({ pressed }) => [ls.topicPill, pressed && { opacity: 0.72 }]}
-                >
-                  <Text style={ls.topicPillText} numberOfLines={1}>#{topic}</Text>
-                </Pressable>
-              ))}
-            </View>
-          </View>
-
           {historyError !== "" && (
             <View style={s.card}>
               <Text accessibilityRole="alert" style={s.error}>{historyError}</Text>
@@ -364,21 +380,13 @@ export function CommunitySearchScreen({
               />
             </View>
           }
-          renderItem={({ item }) => (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={item.type === "ACTOR" ? `查看${item.actor.displayName}的主页` : `查看动态，${item.excerpt}`}
-              style={s.card}
-              onPress={() => openResult(item)}
-            >
-              {item.type === "ACTOR" ? (
-                <ActorLine actor={item.actor} subtitle={`@${item.actor.handle}`} />
-              ) : (
-                <>
-                  <ActorLine actor={item.author} subtitle={`@${item.author.handle}`} />
-                  <Text style={s.body} numberOfLines={3}>{item.excerpt}</Text>
-                </>
-              )}
+          renderItem={({ item }) => item.type === "ACTOR" ? (
+            <FollowActorRow actor={item.actor} action={follows.action} onPress={() => openResult(item)} />
+          ) : (
+            <Pressable accessibilityRole="button" accessibilityLabel={`查看动态，${item.excerpt}`}
+              style={s.card} onPress={() => openResult(item)}>
+              <ActorLine actor={item.author} subtitle={`@${item.author.handle}`} />
+              <Text style={s.body} numberOfLines={3}>{item.excerpt}</Text>
             </Pressable>
           )}
           ListEmptyComponent={
@@ -514,6 +522,7 @@ const createLocalStyles = (ui: UiPalette) =>
       fontSize: 13.5,
       color: ui.ink,
     },
+    hotTopics: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 36 },
     topicPill: {
       paddingHorizontal: 12,
       paddingVertical: 7,

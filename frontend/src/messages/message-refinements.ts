@@ -1,3 +1,5 @@
+import { HIDDEN_CHAT_TOOL_CONTENT, stripChatToolMarkup } from "../chat/chat-content.ts";
+
 const sameDay = (a: Date, b: Date) => a.getFullYear() === b.getFullYear()
   && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
 
@@ -31,6 +33,8 @@ export function groupReviewNotices<T extends { reviewSender?: string; readAt?: s
 export function noticeSummary(item: object): string | undefined {
   for (const key of ["summary", "body"] as const) {
     const value = (item as Partial<Record<typeof key, unknown>>)[key];
-    if (typeof value === "string" && value.trim()) return value.trim().replace(/\s+/g, " ");
+    if (typeof value !== "string" || !value.trim()) continue;
+    const text = stripChatToolMarkup(value).trim().replace(/\s+/g, " ");
+    return text || HIDDEN_CHAT_TOOL_CONTENT;
   }
 }

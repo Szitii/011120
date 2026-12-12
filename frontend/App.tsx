@@ -1,6 +1,7 @@
 import { BirthDateSheet } from "./src/auth/BirthDateSheet";
 import { useBirthDate } from "./src/auth/useBirthDate";
 import { DmInbox, DmThread } from "./src/dms/DmScreens";
+import { createSocialPreview } from "./src/adapters/social-preview";
 import { dmEnabled } from "./src/dms/permission";
 import { openPushDestination, pushDestination } from "./src/push/destination";
 import { usePushRegistration, usePushResponses } from "./src/push/usePush";
@@ -507,8 +508,10 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
   const featureLoadNotice = !client.api.chat?.features || features ? undefined
     : featureError ? `无法确认功能状态。${featureError.title}` : "正在确认功能状态…";
   const retryFeatures = featureError?.retry ? refreshFeatures : undefined;
-  const dms = client.api.dms;
-  const dmsEnabled = Boolean(dms && account && dmEnabled(features?.userDms, viewer?.kind) && !identitySwitchPending);
+  const preview = useMemo(() => isMockMode ? createSocialPreview() : undefined, [isMockMode]);
+  const dms = client.api.dms ?? preview?.dms;
+  const targetCommunity = client.api.community ?? (profileTarget?.companionId ? undefined : preview?.community);
+  const dmsEnabled = Boolean(dms && dmEnabled(features?.userDms, viewer?.kind, isMockMode) && !identitySwitchPending);
   const pushStatus = usePushRegistration(account ? client.api.chat : undefined, features?.push, appActive);
   const [pendingPush, setPendingPush] = useState<unknown>();
   const requestedPushOwner = useRef(false);
@@ -1201,7 +1204,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
         }))} />}
       <TopGlassToast message={publishToast || setupNotice || undefined} topOffset={60} onHide={publishToast ? () => setPublishToast("") : clearSetupNotice} />
 
-      {!isMoment && !(route.type === "community-target" && (route.target.type === "detail" || route.target.type === "likers" || route.target.type === "topic"))
+      {!isMoment && !(route.type === "community-target" && (route.target.type === "detail" || route.target.type === "profile" || route.target.type === "likers" || route.target.type === "topic"))
         && route.type !== "chat" && route.type !== "dm-inbox" && route.type !== "dm-thread" && route.type !== "chat-settings" && route.type !== "chat-history" && route.type !== "compose-post" && route.type !== "community-search" && route.type !== "bring-companion" && route.type !== "bring-connection" && route.type !== "diary" && route.type !== "album" && route.type !== "important-days" && route.type !== "skill-hall" && route.type !== "edit-human-profile" && (
         <AppHeader
           routeIsRoot={route.type === "root"}
@@ -1211,6 +1214,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
             onProfile={() => openProfile(homeCompanion.companionId)}
             onSwitch={availableCompanions.length > 1 ? () => setHomeSwitcherOpen(true) : undefined} /> : undefined}
           messagesAccessory={messagesVisible ? <MessagesHeaderActions
+            reservePrivateMessages={Boolean(dms && viewer?.kind === "OWNER")}
             onPrivateMessages={dmsEnabled ? () => openFromTab("messages", { type: "dm-inbox" }) : undefined}
             searching={messagesHeaderMode === "search"}
             onSearch={() => {
@@ -1313,6 +1317,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
         </View>
       )}
       {worldVisible && !client.api.community && <WorldScreen
+        onPreviewFriend={preview && dmsEnabled ? () => openCommunity({ type: "profile", id: preview.friend.id, snapshot: preview.friend }) : undefined}
         state={world} isMockMode={isMockMode} scrollRef={worldScrollRef}
         onScroll={y => setNav(current => saveScroll(current, identityId, "world", y))}
         onOpenActor={openProfile} onOpenEncounter={openEncounter} onRetry={() => void loadWorld()} />}
@@ -1424,7 +1429,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
           importantForAccessibility={communitySearchVisible ? "auto" : "no-hide-descendants"}
           style={communitySearchVisible ? styles.rootContent : styles.inactiveRoot}>
           <CommunitySearchScreen key={JSON.stringify([authenticatedOwner, viewerKey])} ownerId={authenticatedOwner}
-            viewer={viewer} search={client.api.community.search} readTopics={client.api.community.topics} revision={communityRevision}
+            viewer={viewer} client={client.api.community} onChanged={invalidateCommunity} revision={communityRevision}
             visible={communitySearchVisible}
             initialQuery={activeCommunitySearchRoute?.initialQuery}
             initialCategory={activeCommunitySearchRoute?.initialCategory}
@@ -1449,13 +1454,13 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
         </View>
       )}
 
-      {route.type === "community-target" && viewer && (client.api.community || profileTarget?.companionId) && (
+      {route.type === "community-target" && viewer && (targetCommunity || profileTarget?.companionId) && (
         <CommunityTransition
           key={JSON.stringify([viewerKey, route.target])}
           reducedMotion={reducedMotion}
           variant={route.target.type === "detail" ? "detail" : "tab"}
         >
-          <CommunityScreen client={client.api.community}
+          <CommunityScreen client={targetCommunity}
             viewer={viewer} initialTarget={route.target} onNavigate={openCommunity} onFollowList={openFollows}
             onTopicPress={authenticatedOwner && !isMockMode ? openTopicSearch : undefined}
             ownedCompanion={managedCompanion} ownedCompanions={ownerId ? availableCompanions : undefined}
@@ -1504,7 +1509,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
 
       {route.type === "community-follows" && viewer && client.api.community && (
         <CommunityFollowList client={client.api.community} viewer={viewer} direction={route.direction}
-          onActor={id => openCommunity({ type: "profile", id })}
+          onActor={actor => openCommunity({ type: "profile", id: actor.id, snapshot: actor })}
           onChanged={invalidateCommunity} />
       )}
 
@@ -1559,7 +1564,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
       )}
 
       {route.type === "dm-inbox" && dms && viewer && (
-        <DmInbox client={dms} community={client.api.community} viewer={viewer} enabled={dmsEnabled} share={route.share}
+        <DmInbox client={dms} community={targetCommunity} viewer={viewer} enabled={dmsEnabled} share={route.share}
           onBack={goBack} onBirthday={!birth.value?.birthDate ? openBirthday : undefined}
           onThread={conversationId => setNav(current => pushRoute(current, { type: "dm-thread", conversationId, share: route.share }))}
           onPerson={recipient => setNav(current => pushRoute(current, { type: "dm-thread", recipient, share: route.share }))} />
@@ -1586,6 +1591,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
             return { ...current, stack: [...current.stack.slice(0, -1), rest] };
           }) : undefined}
           companionId={route.companionId}
+          companionModes={companionModes}
           companionName={route.companionName ?? companionDisplayName}
           ownerName={identityLabel(identityValue, ownerNickname)}
           ownerAvatar={ownerAvatar}
@@ -1785,6 +1791,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
             }
             : undefined}
           canConfigureConnection={connectionsEnabled && Boolean(client.api.chat?.saveConnection)}
+          connectionPending={Boolean(client.api.chat?.features && client.api.chat.saveConnection && !currentFeatureResult)}
           onCreated={(created, approvedFields, connectionKind) => {
             const entry: OwnerCompanionSummary = {
               companionId: created.companionId, displayName: created.displayName, identityId: created.id,
@@ -2000,6 +2007,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
 
 function WorldScreen({
   state,
+  onPreviewFriend,
   isMockMode = false,
   scrollRef,
   onScroll,
@@ -2008,6 +2016,7 @@ function WorldScreen({
   onRetry,
 }: {
   state: LoadState<WorldCollection>;
+  onPreviewFriend?: () => void;
   isMockMode?: boolean;
   scrollRef: React.RefObject<React.ComponentRef<typeof ScrollView> | null>;
   onScroll: (y: number) => void;
@@ -2037,6 +2046,7 @@ function WorldScreen({
     >
       <View style={styles.feedHeading}>
         <Text style={styles.feedTitle}>{isMockMode ? "社区动态 · 演示数据" : "社区动态"}</Text>
+        {onPreviewFriend && <CommunityButton label="互关好友" onPress={onPreviewFriend} glass />}
       </View>
 
       {items.length === 0 && (

@@ -1,3 +1,4 @@
+import { opticalIcon } from "../components/optical-icon";
 import { mergeChatMessages } from "./chat-recall";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -223,7 +224,7 @@ export function ChatHistorySearch({ client, chatId, ownerId, ownerName, ownerAva
             return <Pressable key={key} accessibilityRole="button" accessibilityState={{ selected }} onPress={() => chooseFilter(key)}
               style={[styles.chip, selected && styles.chipSelected]}>
               <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
-              <Ionicons name={icon} size={15} color={ui.secondaryIcon} />
+              <Ionicons name={icon} size={15} style={icon === "paper-plane-outline" ? opticalIcon(icon, 15) : undefined} color={ui.secondaryIcon} />
               <Text style={styles.chipLabel}>{label}</Text>
             </Pressable>;
           })}

@@ -1,3 +1,4 @@
+import { GlassActionGroups } from "../components/GlassActionGroups";
 import { useEffect, useRef, useState } from "react";
 import { LayoutAnimation, Platform, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, UIManager, View } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
@@ -19,32 +20,35 @@ import { structuredShareInput, formatCommunityShare, SHARE_NOTE_LIMIT, type Comm
 
 type Recipient = { key: string; name: string; avatar?: string | null; chatId?: string; companionId?: string };
 
-function recipients(owned: readonly OwnerCompanionSummary[], chats: readonly Chat[], groupSendEnabled: boolean) {
+type ShareChat = Pick<Chat, "id" | "title" | "direct" | "members" | "activeAt">;
+const recentByClient = new WeakMap<ChatClient, ShareChat[]>();
+
+function recipients(owned: readonly OwnerCompanionSummary[], chats: readonly ShareChat[], groupSendEnabled: boolean) {
   const ownedIds = new Set(owned.map(item => item.companionId));
-  const ordered = [...chats].sort((a, b) => Date.parse(b.lastMessage?.sentAt ?? b.activeAt) - Date.parse(a.lastMessage?.sentAt ?? a.activeAt));
-  const direct = new Map<string, string>();
+  const direct = new Map<string, ShareChat>();
   const recent: Recipient[] = [];
-  for (const chat of ordered) {
+  for (const chat of chats) {
     const peer = chat.members[0];
     if (!chat.direct) {
       if (groupSendEnabled) recent.push({ key: `chat:${chat.id}`, name: chat.title || "群聊", avatar: peer?.avatar, chatId: chat.id });
     } else if (peer && !direct.has(peer.companionId)) {
-      direct.set(peer.companionId, chat.id);
+      direct.set(peer.companionId, chat);
       if (!ownedIds.has(peer.companionId)) {
         recent.push({ key: peer.companionId, name: peer.displayName, avatar: peer.avatar, chatId: chat.id });
       }
     }
   }
   return {
-    own: owned.map(item => ({ key: item.companionId, name: item.displayName, avatar: item.avatar,
-      chatId: direct.get(item.companionId), companionId: item.companionId })),
+    own: owned.map(item => ({ key: item.companionId, name: item.displayName, avatar: item.avatar ?? direct.get(item.companionId)?.members[0]?.avatar,
+      chatId: direct.get(item.companionId)?.id, companionId: item.companionId })),
     recent,
   };
 }
 
-export function CommunityShareSheet({ target, permalink, client, owned, groupSendEnabled, onShareToPerson, onClose, onNotice }: {
+export function CommunityShareSheet({ target, permalink, inAppOnly, client, owned, groupSendEnabled, onShareToPerson, onClose, onNotice }: {
   target: CommunityShare;
   permalink?: string;
+  inAppOnly?: boolean;
   client?: ChatClient;
   owned: readonly OwnerCompanionSummary[];
   groupSendEnabled: boolean;
@@ -54,8 +58,8 @@ export function CommunityShareSheet({ target, permalink, client, owned, groupSen
 }) {
   const { ui } = useSkin();
   const reducedMotion = useReducedMotion();
-  const [chats, setChats] = useState<Chat[]>([]);
-  const [loading, setLoading] = useState(Boolean(client));
+  const [chats, setChats] = useState(() => client && recentByClient.get(client));
+  const [loading, setLoading] = useState(Boolean(client && !chats));
   const [selected, setSelected] = useState<Recipient>();
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
@@ -67,7 +71,12 @@ export function CommunityShareSheet({ target, permalink, client, owned, groupSen
     active.current = true;
     if (client) {
       void client.listChats().then(value => {
-        if (active.current) setChats(value.items);
+        if (!active.current) return;
+        const next = value.items.map(({ id, title, direct, members, lastMessage, activeAt }) =>
+          ({ id, title, direct, members: members.slice(0, 1), activeAt: lastMessage?.sentAt ?? activeAt }))
+          .sort((a, b) => Date.parse(b.activeAt) - Date.parse(a.activeAt));
+        recentByClient.set(client, next);
+        setChats(next);
       }).catch(() => {
         if (active.current) setError("暂时无法读取最近会话。");
       }).finally(() => {
@@ -76,7 +85,7 @@ export function CommunityShareSheet({ target, permalink, client, owned, groupSen
     }
     return () => { active.current = false; };
   }, [client]);
-  const { own, recent } = recipients(owned, chats, groupSendEnabled);
+  const { own, recent } = recipients(owned, chats ?? [], groupSendEnabled);
   const content = [formatCommunityShare(target), permalink].filter(Boolean).join("\n");
 
   async function send() {
@@ -135,7 +144,7 @@ export function CommunityShareSheet({ target, permalink, client, owned, groupSen
       if (active.current) onClose();
     } catch (problem) {
       if (active.current && (!(problem instanceof Error) || problem.name !== "AbortError")) {
-        setError("无法打开系统分享，请重试。");
+        setError("无法打开更多分享，请重试。");
       }
     }
   }
@@ -154,6 +163,7 @@ export function CommunityShareSheet({ target, permalink, client, owned, groupSen
   function renderRecipients(title: string, items: Recipient[]) {
     if (!items.length) return null;
     return <View style={styles.group}>
+      <LiquidGlassSurface glass borderRadius={RADIUS.cardInner} style={StyleSheet.absoluteFill} />
       <Text style={{ color: ui.muted, fontSize: 12.5, fontWeight: "500" }}>{title}</Text>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled">
         <View style={styles.row}>
@@ -168,7 +178,7 @@ export function CommunityShareSheet({ target, permalink, client, owned, groupSen
                   styles.avatarRing,
                   { borderColor: isSelected ? ui.topicInk : "transparent" },
                 ]}>
-                  <StableAvatar entityId={item.key} name={item.name} uri={item.avatar} role="companion" size={44} />
+                  <StableAvatar neutralFrame entityId={item.key} name={item.name} uri={item.avatar} role="companion" size={44} />
                   {isSelected && (
                     <View style={[styles.checkBadge, { backgroundColor: ui.topicInk, borderColor: ui.white }]}>
                       <Ionicons name="checkmark" size={10} color={ui.onDark} />
@@ -187,9 +197,9 @@ export function CommunityShareSheet({ target, permalink, client, owned, groupSen
   }
 
   return (
-    <BottomSheet visible glass avoidKeyboard title="分享" onClose={() => { if (!inFlight.current) onClose(); }}>
+    <BottomSheet visible glass grouped avoidKeyboard title="分享" onClose={() => { if (!inFlight.current) onClose(); }}>
       <View style={styles.content}>
-        {onShareToPerson && <CommunityButton label="转发到真人私信" disabled={busy} onPress={() => {
+        {onShareToPerson && <CommunityButton glass label="转发到真人私信" disabled={busy} onPress={() => {
           const { kind, postId, commentId, parentCommentId } = target;
           onClose();
           onShareToPerson({ kind, postId, commentId, parentCommentId });
@@ -205,35 +215,10 @@ export function CommunityShareSheet({ target, permalink, client, owned, groupSen
           {busy ? <DewdropLoader size="sm" accessibilityLabel="正在转发" /> : <CommunityButton primary label="发送" onPress={() => void send()} />}
         </View>}
         {error !== "" && <Text accessibilityRole="alert" style={{ color: ui.danger, fontSize: 12.5 }}>{error}</Text>}
-        <View style={[styles.divider, { backgroundColor: ui.line }]} />
-        <View style={styles.quickActionsRow}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="复制内容"
-            disabled={busy}
-            onPress={() => void copy()}
-            style={({ pressed }) => [styles.quickActionItem, pressed && { opacity: 0.72 }]}
-          >
-            <View style={[styles.quickActionCircle, { borderColor: ui.line }]}>
-              <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
-              <Ionicons name="copy-outline" size={20} color={ui.ink} />
-            </View>
-            <Text style={[styles.quickActionLabel, { color: ui.muted }]}>复制内容</Text>
-          </Pressable>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="系统分享"
-            disabled={busy}
-            onPress={() => void systemShare()}
-            style={({ pressed }) => [styles.quickActionItem, pressed && { opacity: 0.72 }]}
-          >
-            <View style={[styles.quickActionCircle, { borderColor: ui.line }]}>
-              <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
-              <Ionicons name="share-outline" size={20} color={ui.ink} />
-            </View>
-            <Text style={[styles.quickActionLabel, { color: ui.muted }]}>系统分享</Text>
-          </Pressable>
-        </View>
+        {!inAppOnly && <GlassActionGroups main={[
+          { key: "copy", label: "复制内容", icon: "copy-outline", disabled: busy, onPress: () => void copy() },
+          { key: "share", label: "更多分享", icon: "share-outline", disabled: busy, onPress: () => void systemShare() },
+        ]} />}
       </View>
     </BottomSheet>
   );
@@ -241,7 +226,7 @@ export function CommunityShareSheet({ target, permalink, client, owned, groupSen
 
 const styles = StyleSheet.create({
   content: { gap: SPACING.sectionGap, paddingBottom: 8 },
-  group: { gap: SPACING.concentricPadding },
+  group: { padding: SPACING.concentricPadding, gap: SPACING.concentricPadding },
   row: { flexDirection: "row", alignItems: "center", gap: 12 },
   person: {
     width: 64,
@@ -272,17 +257,4 @@ const styles = StyleSheet.create({
   personName: { fontSize: 12, fontWeight: "500" },
   note: { flex: 1, minWidth: 0, minHeight: 42, borderWidth: StyleSheet.hairlineWidth,
     borderRadius: RADIUS.pill, paddingHorizontal: 14 },
-  divider: { height: StyleSheet.hairlineWidth, width: "100%" },
-  quickActionsRow: { flexDirection: "row", alignItems: "center", gap: 24, paddingTop: 2 },
-  quickActionItem: { alignItems: "center", gap: 6 },
-  quickActionCircle: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    borderWidth: StyleSheet.hairlineWidth,
-    overflow: "hidden",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  quickActionLabel: { fontSize: 11.5, fontWeight: "500" },
 });

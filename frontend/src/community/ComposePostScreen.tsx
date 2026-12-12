@@ -40,16 +40,13 @@ import {
   readMediaBytes,
 } from "./imagePrep";
 import { MAX_MENTIONS, MentionChips, MentionPicker, type Mention } from "./MentionPicker";
-import { insertMention, typedMentionOffset } from "./mention-text";
+import { useInlineComposer } from "./InlineComposerSuggestions";
 import { getCachedViewerPosts } from "./postReactionStore";
 import { TopicPicker } from "./TopicPicker";
 import {
-  activeTopicQuery,
   extractTopics,
-  insertTopic,
   loadRecentTopics,
   recordRecentTopics,
-  typedTopicOffset,
 } from "./topics";
 
 const MAX_PHOTOS = 9;
@@ -325,8 +322,6 @@ export function ComposePostScreen({
   const busy = isPublishing || isExiting;
   const [closing, setClosing] = useState(false);
   const [exitError, setExitError] = useState("");
-  const [mentionPicker, setMentionPicker] = useState<{ trigger?: number }>();
-  const [topicPicker, setTopicPicker] = useState<{ trigger?: number }>();
   const [recentTopics, setRecentTopics] = useState<string[]>([]);
   const [visibilityOpen, setVisibilityOpen] = useState(false);
   const [error, setError] = useState("");
@@ -335,6 +330,7 @@ export function ComposePostScreen({
   const alive = useRef(false);
   const writes = useRef(Promise.resolve());
   const textInputRef = useRef<ComponentRef<typeof TextInput>>(null);
+  const composer = useInlineComposer(textInputRef, draft?.text ?? "", text => edit({ text }));
   const didAutoFocus = useRef(false);
   const didRestoreDraft = useRef(false);
   const keyboardAvoidRef = useRef<ComponentRef<typeof View>>(null);
@@ -876,13 +872,11 @@ export function ComposePostScreen({
                     scrollEnabled={false}
                     editable={!busy && !closing}
                     value={draft.text}
-                    onChangeText={text => {
-                      const mentionTrigger = typedMentionOffset(draft.text, text);
-                      const topicTrigger = typedTopicOffset(draft.text, text);
-                      edit({ text });
-                      if (mentionTrigger !== undefined && author) setMentionPicker({ trigger: mentionTrigger });
-                      else if (topicTrigger !== undefined) setTopicPicker({ trigger: topicTrigger });
-                    }}
+                    onChangeText={composer.onChangeText}
+                    onSelectionChange={composer.onSelectionChange}
+                    selection={composer.selection}
+                    onFocus={() => composer.setFocused(true)}
+                    onBlur={() => composer.setFocused(false)}
                     placeholder="分享今天的小事和心情…"
                     placeholderTextColor={ui.placeholder}
                     style={s.textInput}
@@ -913,37 +907,33 @@ export function ComposePostScreen({
                 </>}
                 {draft && <MentionChips mentions={draft.mentions} disabled={busy || closing}
                   onRemove={id => edit({ mentions: draft.mentions.filter(mention => mention.id !== id) })} />}
-                {draft && extractTopics(draft.text).length > 0 && (
-                  <View style={s.topicChipRow}>
-                    {extractTopics(draft.text).map(topic => (
-                      <View key={topic} style={s.topicPreviewChip}>
-                        <Text style={s.topicPreviewText} numberOfLines={1}>#{topic}</Text>
-                      </View>
-                    ))}
-                  </View>
-                )}
+
               </View>
             </View>
 
+            {!!draft && <Text style={length > 4000 ? s.errorText : s.counter}>{length} / 4000</Text>}
             {!!error && <Text accessibilityRole="alert" style={s.errorText}>{error}</Text>}
           </ScrollView>
 
           <View style={[s.dock, { paddingBottom: keyboardVisible ? 8 : (Platform.OS === "ios" ? 16 : 12) }]}>
             <LiquidGlassSurface glass variant="chrome" borderRadius={RADIUS.cardOuter} style={StyleSheet.absoluteFill} />
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`可见范围：${POST_VISIBILITY_LABELS[draft?.visibility ?? defaultVisibility]}`}
-              disabled={busy || closing || !draft}
-              onPress={() => { Keyboard.dismiss(); setVisibilityOpen(true); }}
-              style={s.visibilityDockRow}
-            >
-              <Ionicons name="globe-outline" size={14} color={ui.accentInk} />
-              <Text style={s.visibilityText} numberOfLines={1}>
-                {POST_VISIBILITY_LABELS[draft?.visibility ?? defaultVisibility]}
-              </Text>
-              <Ionicons name="chevron-down" size={13} color={ui.accentInk} />
-            </Pressable>
-            <View style={s.dockDivider} />
+            {draft && !busy && !closing && composer.token?.marker === "#" && <TopicPicker
+              viewer={viewer} readTopics={client.topics} query={composer.token.query}
+              recentTopics={recentTopics}
+              feedTopics={getCachedViewerPosts(viewer).flatMap(post => extractTopics(post.body))}
+              onSelect={topic => {
+                edit({ text: composer.insert(`#${topic}`, true) });
+                void recordRecentTopics(ownerId, [topic]).then(updated => {
+                  if (alive.current) setRecentTopics(updated);
+                });
+              }} />}
+            {draft && author && !busy && !closing && composer.token?.marker === "@" && <MentionPicker
+              client={client} viewer={viewer} selfId={author.id} input={composer.token.query}
+              ownedCompanions={ownedCompanions} listChats={listChats} selected={draft.mentions}
+              onChange={(mentions, inserted) => edit({
+                mentions, ...(inserted && { text: composer.insert(`@${inserted.displayName}`, true) }),
+              })} />}
+
             <View style={s.toolbar}>
               <View style={s.toolbarLeft}>
                 {client.uploadPostMedia && <>
@@ -966,57 +956,38 @@ export function ComposePostScreen({
                   <Ionicons name="camera-outline" size={22} color={ui.accentInk} />
                 </Pressable>
                 </>}
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="添加话题"
-                  disabled={busy || closing || !draft}
-                  onPress={() => setTopicPicker({})}
-                  style={s.toolBtn}
-                >
+                <Pressable accessibilityRole="button" accessibilityLabel="添加话题"
+                  disabled={busy || closing || !draft} onPress={() => edit({ text: composer.insert("#") })}
+                  style={s.toolBtn}>
                   <Text style={s.toolGlyph}>#</Text>
                 </Pressable>
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel="提及"
                   disabled={busy || closing || !draft || !author}
-                  onPress={() => setMentionPicker({})}
+                  onPress={() => edit({ text: composer.insert("@") })}
                   style={s.toolBtn}
                 >
                   <Text style={s.toolGlyph}>@</Text>
                 </Pressable>
               </View>
-              <Text style={length > 4000 ? s.errorText : s.counter}>{length} / 4000</Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`可见范围：${POST_VISIBILITY_LABELS[draft?.visibility ?? defaultVisibility]}`}
+                disabled={busy || closing || !draft}
+                onPress={() => { Keyboard.dismiss(); setVisibilityOpen(true); }}
+                style={s.visibilityDockRow}
+              >
+                <Ionicons name="globe-outline" size={14} color={ui.accentInk} />
+                <Text style={s.visibilityText} numberOfLines={1}>
+                  {POST_VISIBILITY_LABELS[draft?.visibility ?? defaultVisibility]}
+                </Text>
+                <Ionicons name="chevron-down" size={13} color={ui.accentInk} />
+              </Pressable>
             </View>
           </View>
         </KeyboardAvoidingView>
       </View>
-
-      {mentionPicker && author && draft && <MentionPicker client={client} viewer={viewer} selfId={author.id}
-        ownedCompanions={ownedCompanions}
-        listChats={listChats}
-        selected={draft.mentions}
-        onChange={(mentions, inserted) => edit({
-          mentions,
-          ...(inserted && { text: insertMention(draft.text, inserted.displayName, mentionPicker.trigger) }),
-        })}
-        onClose={() => setMentionPicker(undefined)} />}
-
-      {draft && (
-        <TopicPicker
-          visible={Boolean(topicPicker)} viewer={viewer} readTopics={client.topics}
-          initialQuery={activeTopicQuery(draft.text, topicPicker?.trigger)}
-          recentTopics={recentTopics}
-          feedTopics={getCachedViewerPosts(viewer).flatMap(post => extractTopics(post.body))}
-          onSelect={topic => {
-            edit({ text: insertTopic(draft.text, topic, topicPicker?.trigger) });
-            setTopicPicker(undefined);
-            void recordRecentTopics(ownerId, [topic]).then(updated => {
-              if (alive.current) setRecentTopics(updated);
-            });
-          }}
-          onClose={() => setTopicPicker(undefined)}
-        />
-      )}
 
       <BottomSheet visible={visibilityOpen} title="谁可以看这条动态？" onClose={() => setVisibilityOpen(false)}>
         <View style={s.sheetActions}>
@@ -1214,19 +1185,6 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     flexWrap: "wrap",
     gap: 8,
   },
-  topicPreviewChip: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: RADIUS.pill,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: ui.line,
-    backgroundColor: ui.topicWash,
-  },
-  topicPreviewText: {
-    fontSize: 12.5,
-    fontWeight: "500",
-    color: ui.topicInk,
-  },
   dock: {
     marginHorizontal: CHROME.screenInset,
     marginBottom: 4,
@@ -1237,17 +1195,12 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   visibilityDockRow: {
     flexDirection: "row",
     alignItems: "center",
-    alignSelf: "flex-start",
+    flexShrink: 1,
     gap: 5,
     paddingHorizontal: CHROME.gridGap + 2,
     paddingVertical: 9,
   },
-  visibilityText: { fontSize: 12.5, fontWeight: "600", color: ui.accentInk },
-  dockDivider: {
-    height: StyleSheet.hairlineWidth,
-    backgroundColor: ui.line,
-    marginHorizontal: CHROME.gridGap,
-  },
+  visibilityText: { flexShrink: 1, fontSize: 12.5, fontWeight: "600", color: ui.accentInk },
   toolbar: {
     flexDirection: "row",
     alignItems: "center",
@@ -1255,10 +1208,10 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     paddingHorizontal: CHROME.gridGap,
     paddingTop: 8,
   },
-  toolbarLeft: { flexDirection: "row", alignItems: "center", gap: 18 },
+  toolbarLeft: { flexDirection: "row", alignItems: "center", gap: 8 },
   toolBtn: { padding: 4 },
   toolGlyph: { fontSize: 19, fontWeight: "600", color: ui.accentInk },
-  counter: { fontSize: 12.5, color: ui.muted },
+  counter: { alignSelf: "flex-end", fontSize: 12.5, color: ui.muted },
   sheetActions: { gap: 10 },
   sheetHint: { fontSize: 13, color: ui.muted, marginBottom: 4 },
   draftListScroll: { maxHeight: 360 },

@@ -93,7 +93,7 @@ export function UnifiedNotices({ api, viewer, active, query, companions, onCommu
           const companion = callbacks.current.companions.find(row => row.companionId === item.companionId);
           const name = companion?.displayName || "小家";
           return {
-            id: `life:${item.id}`, name, description: item.title, summary: noticeSummary(item), source: "ownerInbox",
+            id: `life:${item.id}`, name, description: noticeSummary({ summary: item.title }) ?? "小家通知", summary: noticeSummary(item), source: "ownerInbox",
             reviewSender: item.kind === "AGENT_DRAFT" || item.linkedObject?.type === "AGENT_DRAFT" ? item.companionId : undefined,
             avatarId: item.companionId, avatar: companion?.avatar, role: "companion",
             createdAt: item.createdAt, readAt: item.readAt,

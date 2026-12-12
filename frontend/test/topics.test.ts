@@ -2,13 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   SEED_TOPICS,
-  activeTopicQuery,
   extractTopics,
-  insertTopic,
   mergeTopicCandidates,
   splitBodySegments,
   splitTopicSegments,
-  typedTopicOffset,
 } from "../src/community/topic-text.ts";
 
 test("topics: parses inline #topics with Chinese and ASCII and preserves plain text", () => {
@@ -22,15 +19,6 @@ test("topics: parses inline #topics with Chinese and ASCII and preserves plain t
     { kind: "topic", value: "小家布置", raw: "#小家布置" },
   ]);
   assert.deepEqual(extractTopics("今天 #今日碎片 很开心 #今日碎片 #深夜对话"), ["今日碎片", "深夜对话"]);
-});
-
-test("topics: detects # trigger and inserts topic cleanly", () => {
-  assert.equal(typedTopicOffset("hello ", "hello #"), 6);
-  assert.equal(typedTopicOffset("", "#"), 0);
-  assert.equal(typedTopicOffset("foo", "foo#"), undefined);
-  assert.equal(activeTopicQuery("hello #今日", 6), "今日");
-  assert.equal(insertTopic("hello #今", "今日碎片", 6), "hello #今日碎片 ");
-  assert.equal(insertTopic("hello", "深夜对话"), "hello #深夜对话 ");
 });
 
 test("topics: merges recent, feed, and seed topics with case-insensitive deduplication", () => {

@@ -1,3 +1,6 @@
+import { opticalIcon } from "../components/optical-icon";
+import { localBinding, type CompanionModes } from "../onboarding/companion-setup";
+import { getLocalAgentStatus, LOCAL_AGENT_OFFLINE_NOTICE, LOCAL_AGENT_REPLY_TIMEOUT_MS, LOCAL_AGENT_TIMEOUT_NOTICE, localAgentReplyState } from "./local-agent";
 import { applyChatRecall, canRecallMessage, mergeChatMessages, projectChatHead, recallEditingText, recalledReply, recallErrorMessage } from "./chat-recall";
 import type { FavoriteDeliveryStatus } from "./favorite-delivery";
 import { CommunityShareCard, type ResolveSharedImage } from "./CommunityShareCard";
@@ -115,7 +118,7 @@ export function ChatScreen({
   initialChatId,
   initialHistorySelection,
   onHistoryApplied,
-  companionId,
+  companionId, companionModes,
   companionName,
   ownerName,
   ownerAvatar,
@@ -142,6 +145,7 @@ export function ChatScreen({
   initialHistorySelection?: HistorySelection;
   onHistoryApplied?: () => void;
   companionId?: string;
+  companionModes?: CompanionModes;
   companionName: string;
   ownerName: string;
   ownerAvatar?: string | null;
@@ -967,7 +971,65 @@ export function ChatScreen({
     }
   }
 
+  const localCompanionId = chat ? (chat.direct ? chat.members[0]?.companionId : undefined) : companionId;
+  const baseLocalStatus = localCompanionId ? companionModes?.[localCompanionId]?.local : undefined;
+  const [bindingSnapshot, setBindingSnapshot] = useState<{ id: string; status: typeof baseLocalStatus }>();
+  useEffect(() => {
+    if (appActive === false || !localCompanionId || !client.listAgentKeys) return;
+    let active = true;
+    let next: ReturnType<typeof setTimeout> | undefined;
+    async function check(id: string) {
+      let local = baseLocalStatus;
+      try {
+        const keys = await client.listAgentKeys!(id);
+        const status = getLocalAgentStatus(localBinding(keys.items, id), Date.now());
+        if (!active) return;
+        local = status === "unbound" ? undefined : status;
+        setBindingSnapshot({ id, status: local });
+      } catch { /* Keep the last known state during a transient network failure. */ }
+      if (active && local) next = setTimeout(() => void check(id), 15_000);
+    }
+    void check(localCompanionId);
+    return () => { active = false; clearTimeout(next); };
+  }, [appActive, client, localCompanionId, baseLocalStatus]);
+  const localStatus = bindingSnapshot?.id === localCompanionId && bindingSnapshot
+    ? bindingSnapshot.status : baseLocalStatus;
+  const [sentTurn, setSentTurn] = useState<{ chatId: string; id: string }>();
+  const [timedOutId, setTimedOutId] = useState<string>();
+  const notifiedTurn = useRef<string | undefined>(undefined);
+  const lastMessage = messages.find(item => !item.action);
+  const pendingUser = lastMessage?.companionId === null && lastMessage.status === "SENT" ? lastMessage : undefined;
+  const pendingTurnId = pendingUser?.id;
+  const pendingSentAt = pendingUser?.sentAt;
+  const isRecentSend = Boolean(pendingTurnId && chat?.id === sentTurn?.chatId && sentTurn?.id === pendingTurnId);
+  const waitingForAgent = Boolean(chat?.replying || isRecentSend);
+  const localReplyState = localAgentReplyState(localStatus, pendingSentAt, waitingForAgent, Date.now());
+  useEffect(() => {
+    if (!pendingTurnId || !pendingSentAt || appActive === false) return;
+    if (localReplyState === "offline" && isRecentSend && notifiedTurn.current !== pendingTurnId) {
+      notifiedTurn.current = pendingTurnId;
+      setToast(LOCAL_AGENT_OFFLINE_NOTICE);
+      return;
+    }
+    if (localReplyState !== "waiting" && localReplyState !== "timed-out") return;
+    const sent = Date.parse(pendingSentAt);
+    if (!Number.isFinite(sent)) return;
+    const timer = setTimeout(() => {
+      setTimedOutId(pendingTurnId);
+      if (isRecentSend && notifiedTurn.current !== pendingTurnId) {
+        notifiedTurn.current = pendingTurnId;
+        setToast(LOCAL_AGENT_TIMEOUT_NOTICE);
+      }
+    }, Math.max(0, sent + LOCAL_AGENT_REPLY_TIMEOUT_MS - Date.now()));
+    return () => clearTimeout(timer);
+  }, [pendingTurnId, pendingSentAt, localReplyState, isRecentSend, appActive]);
+
   function acceptSent(result: ChatSendResult, targetId: string) {
+    setSentTurn({ chatId: targetId, id: result.message.id });
+    if (result.message.status === "SENT" && localReplyState === "offline") {
+      notifiedTurn.current = result.message.id;
+      setToast(LOCAL_AGENT_OFFLINE_NOTICE);
+    }
     reqVersionRef.current++;
     setMessages(previous => mergeChatMessages(previous, [result.message], client.isMessageRecalled, client.isShareUnavailable));
     setChat(previous => previous ? { ...previous, typing: result.typing, replying: result.replying } : previous);
@@ -1197,7 +1259,9 @@ export function ChatScreen({
   const theme = resolveChatThemeStyles(themePref, ui, skin.isDark);
   const title = chat?.title ?? (chat?.members.map(member => member.displayName).join("、") || companionName);
   const speakingIds = chat?.recording ?? [];
-  const hasPresence = speakingIds.length > 0 || !!chat?.typing.length;
+  const suppressLocalPresence = localReplyState === "offline" || localReplyState === "timed-out"
+    || Boolean(localStatus && pendingTurnId && timedOutId === pendingTurnId);
+  const hasPresence = !suppressLocalPresence && (speakingIds.length > 0 || !!chat?.typing.length);
   const showVoiceComposer = !photos.length && voiceMode && voiceInput && !!chat && mentions.length === 0;
   const canAddPhoto = !voiceBusy && !sending && !pickingPhotos && !!chat && !imageRetry && photos.length < MAX_CHAT_IMAGES;
   const hasDraft = Boolean(draft.trim() || photos.length) && !showVoiceComposer;
@@ -1517,6 +1581,17 @@ export function ChatScreen({
               ? favoriteDelivery.send.image : confirmedStickerPreviews.current.get(stickerPath));
             const display = displayChatContent(item.body, item.share);
             const content = { ...display, reply: recalledReply(unavailableShareReply(display.reply, isUnavailableShare), isRecalled) };
+            if (content.toolOnly && !item.audio && !item.images?.length && !content.reply && item.status === "SENT") return (
+              <View nativeID={messageAnchorId(item.id)} style={highlightedMessage === item.id ? styles.highlightedMessage : undefined}>
+                {labels}
+                <Pressable style={styles.recallRow}
+                  onLongPress={canReport ? () => setFocusedMessage({ messageId: item.id, reportable: true }) : undefined}
+                  accessibilityActions={canReport ? [{ name: "report", label: "举报" }] : undefined}
+                  onAccessibilityAction={event => { if (canReport && event.nativeEvent.actionName === "report") beginReport(item.id); }}>
+                  <Text style={styles.recallText}>{HIDDEN_CHAT_TOOL_CONTENT}</Text>
+                </Pressable>
+              </View>
+            );
             const recallable = canRecall && !unconfirmed;
             const forwarded = item.status === "SENT" ? content.forwarded : undefined;
             const imageOnly = !!item.images?.length && (!content.text || content.text === "[图片]" || sticker);
@@ -2125,7 +2200,7 @@ export function ChatScreen({
                         { scale: sendPlaneAnim.interpolate({ inputRange: [0, 1], outputRange: [1, 0.88] }) },
                       ],
                     }}>
-                      <Ionicons name="paper-plane-outline" size={16} color={ui.onAccent} />
+                      <Ionicons name="paper-plane-outline" size={16} style={opticalIcon("paper-plane-outline", 16)} color={ui.onAccent} />
                     </Animated.View>
                   )}
                 </PressableScale>
@@ -2287,6 +2362,7 @@ function VoiceTriggerCircle({
       )}
       <Ionicons
         name={status === "playing" ? "pause" : "play"}
+        style={status !== "playing" ? opticalIcon("play", 13) : undefined}
         size={13}
         color={iconColor}
       />

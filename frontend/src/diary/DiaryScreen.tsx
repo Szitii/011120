@@ -1,3 +1,4 @@
+import { GlassActionGroups } from "../components/GlassActionGroups";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef } from "react";
 import { DewdropLoader } from "../components/DewdropLoader";
 import { GlassEmptyState } from "../components/GlassEmptyState";
@@ -1356,55 +1357,34 @@ ${entry.body}`;
         onClose={() => { setMenuOpen(false); setConfirmId(undefined); }}
       >
         <View style={ds.sheetSection}>
-          {entry && (
-            <View style={ds.sheetActions}>
-              <CommunityButton label="复制日记" accessibilityLabel="复制这篇日记" onPress={() => { void shareEntry(entry, true); setMenuOpen(false); }} />
-              {canShare && (
-                <CommunityButton label="分享日记" accessibilityLabel="分享这篇日记" onPress={() => { void shareEntry(entry, false); setMenuOpen(false); }} />
-              )}
-              <CommunityButton
-                label={refreshing ? "正在刷新…" : "刷新日记"}
-                disabled={loading || loadingOlder || refreshing}
-                onPress={() => { refreshDiary(); setMenuOpen(false); }}
-              />
-              {confirmId === entry.id ? (
-                <View style={ds.confirmBox}>
-                  <Text style={ds.confirmText}>删除后无法恢复。</Text>
-                  <View style={ds.confirmRow}>
-                    <CommunityButton label="确认删除" disabled={deleting} onPress={() => void remove(entry.id)} />
-                    <CommunityButton label="取消" disabled={deleting} onPress={() => setConfirmId(undefined)} />
-                  </View>
-                </View>
-              ) : (
-                <CommunityButton label="删除这篇日记" disabled={deleting} onPress={() => setConfirmId(entry.id)} />
-              )}
+          <GlassActionGroups main={[
+            ...(entry ? [{ key: "copy", label: "复制日记", icon: "copy-outline" as const,
+              onPress: () => { void shareEntry(entry, true); setMenuOpen(false); } }] : []),
+            ...(entry && canShare ? [{ key: "share", label: "分享日记", icon: "share-outline" as const,
+              onPress: () => { void shareEntry(entry, false); setMenuOpen(false); } }] : []),
+            { key: "refresh", label: refreshing ? "正在刷新…" : "刷新日记", icon: "refresh-outline",
+              disabled: loading || loadingOlder || refreshing, onPress: () => { refreshDiary(); setMenuOpen(false); } },
+            { key: "write", label: "检查能否写日记", icon: "create-outline", disabled: writing, onPress: () => {
+              if (writing || announceWrite.current) return;
+              announceWrite.current = true;
+              hapticImpactLight();
+              write.current = undefined;
+              setGenerating(true);
+              setNotice("");
+              setMenuOpen(false);
+              requestWrite(value => value + 1);
+            } },
+            { key: "settings", label: settingsOpen ? "收起日记设置" : "日记设置", icon: "settings-outline",
+              onPress: () => setSettingsOpen(open => !open) },
+          ]} danger={entry && confirmId !== entry.id ? [{ key: "delete", label: "删除这篇日记", icon: "trash-outline",
+            disabled: deleting, onPress: () => setConfirmId(entry.id) }] : []} />
+          {entry && confirmId === entry.id && <View style={ds.confirmBox}>
+            <Text style={ds.confirmText}>删除后无法恢复。</Text>
+            <View style={ds.confirmRow}>
+              <CommunityButton label="确认删除" disabled={deleting} onPress={() => void remove(entry.id)} />
+              <CommunityButton label="取消" disabled={deleting} onPress={() => setConfirmId(undefined)} />
             </View>
-          )}
-          {!entry && (
-            <View style={ds.sheetActions}>
-              <CommunityButton
-                label={refreshing ? "正在刷新…" : "刷新日记"}
-                disabled={loading || loadingOlder || refreshing}
-                onPress={() => { refreshDiary(); setMenuOpen(false); }}
-              />
-            </View>
-          )}
-          <View style={ds.sheetDivider} />
-          <CommunityButton label="检查能否写日记" disabled={writing} onPress={() => {
-            if (writing || announceWrite.current) return;
-            announceWrite.current = true;
-            hapticImpactLight();
-            write.current = undefined;
-            setGenerating(true);
-            setNotice("");
-            setMenuOpen(false);
-            requestWrite(value => value + 1);
-          }} />
-          <CommunityButton
-            label={settingsOpen ? "收起日记设置" : "日记设置"}
-            selected={settingsOpen}
-            onPress={() => setSettingsOpen(open => !open)}
-          />
+          </View>}
           {settingsOpen && <DiaryFrequency client={client} companionId={companionId} />}
         </View>
       </BottomSheet>
@@ -1709,14 +1689,6 @@ const createStyles = (ui: UiPalette, dark: boolean) => {
       },
       sheetSection: {
         gap: 12,
-      },
-      sheetActions: {
-        gap: 8,
-      },
-      sheetDivider: {
-        height: StyleSheet.hairlineWidth,
-        backgroundColor: ui.line,
-        marginVertical: 2,
       },
       confirmBox: {
         gap: 8,
