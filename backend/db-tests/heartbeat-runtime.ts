@@ -122,6 +122,22 @@ try {
   assert.equal(await sentBubbleCount(), sentBefore);
   passed("unsafe local output never creates a bubble and fails after three expired leases");
 
+  // ---- a slow answer is taken while the turn is still this agent's (migration 0129) ----
+  assert.equal((await call("heartbeat-0", `chats/${chat.id}/messages`, "POST", { body: "慢慢想" })).status, 201);
+  const slow = (await call<Delivery>(local, "agent/chat/claim", "POST")).data;
+  await pool.query("update companion_private.chat_messages set claimed_at = now() - interval '3 minutes' where id = $1", [slow.id]);
+  assert.equal((await reply(slow, "想好了")).status, 200, "more than two minutes, and nobody else took the turn");
+  assert.deepEqual(await turn(slow.id), { status: "SENT", body: "想好了" });
+  // Handed out again in the meantime: the first claim is over, the second one answers.
+  assert.equal((await call("heartbeat-0", `chats/${chat.id}/messages`, "POST", { body: "再想一个" })).status, 201);
+  const earlier = (await call<Delivery>(local, "agent/chat/claim", "POST")).data;
+  await pool.query("update companion_private.chat_messages set claimed_at = now() - interval '3 minutes' where id = $1", [earlier.id]);
+  const later = (await call<Delivery>(local, "agent/chat/claim", "POST")).data;
+  assert.deepEqual([later.id === earlier.id, later.claimId === earlier.claimId], [true, false]);
+  assert.deepEqual([(await reply(earlier, "晚了")).status, (await reply(later, "这个")).status], [409, 200]);
+  assert.deepEqual(await turn(earlier.id), { status: "SENT", body: "这个" });
+  passed("a local agent's slow answer is taken until the turn is handed out again");
+
   await pool.query("insert into companion_private.chat_messages(chat_id, companion_id, status, reply_to, optional) values ($1, $2, 'PENDING', 'SELF', true)",
     [chat.id, A.companion]);
   const greeting = (await call<Delivery>(local, "agent/chat/claim", "POST")).data;
@@ -152,9 +168,21 @@ try {
   await reachBegin();
   assert.equal((await turn(stale)).status, "PASSED");
 
+  // (What was sent so far is shown after a short typing pause: wait it out.)
+  for (let i = 0; i < 400 && (await call<{ chat: { replying: boolean } }>("heartbeat-0", `chats/${chat.id}`)).data.chat.replying; i += 1) {
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
   assert.equal((await call(`heartbeat-0`, `chats/${chat.id}/messages`, "POST", { body: "在吗" })).status, 201);
+  // The message waits for the Agent however long it is away, but nobody is "typing" until the Agent has taken it.
+  await pool.query("update companion_private.chat_messages set typing_at = now() - interval '1 second' where chat_id = $1 and status = 'PENDING'", [chat.id]);
+  const progress = async () => {
+    const c = (await call<{ chat: { typing: string[]; replying: boolean } }>("heartbeat-0", `chats/${chat.id}`)).data.chat;
+    return [c.typing, c.replying];
+  };
+  assert.deepEqual(await progress(), [[], true], "waiting for an Agent that has not taken the turn");
   const answer = (await call<Delivery>(local, "agent/chat/claim", "POST")).data;
   assert.deepEqual([answer.reason, answer.body, answer.reminder], ["OWNER", "在吗", null]);
+  assert.deepEqual(await progress(), [[A.companion], true], "typing once the Agent has it");
   assert.equal((await reply(answer, "在的")).status, 200);
   assert.deepEqual(await turn(answer.id), { status: "SENT", body: "在的" });
   // (A reply is shown after a short typing pause; then nothing is left waiting.)
@@ -165,6 +193,31 @@ try {
   }
   assert.equal(replying, false, "nothing is left waiting");
   passed("a bound local Agent writes greetings and reminders too; reminders reach the Owner even when it is away");
+
+  // ---- a binding that has run out is no binding (migration 0129) ----
+  const claimForPlatform = async () => (await asOwner.query<{ payload: unknown }>("select public.chat_claim($1) as payload", [chat.id])).rows[0]!.payload;
+  assert.equal((await call("heartbeat-0", `chats/${chat.id}/messages`, "POST", { body: "还在吗" })).status, 201);
+  const waiting = (await pool.query("select id, local_agent_key from companion_private.chat_messages where chat_id = $1 and status = 'PENDING'", [chat.id])).rows;
+  assert.deepEqual(waiting.map(row => row.local_agent_key), [bound.data.id], "the turn waits for the bound Agent");
+  assert.equal(await claimForPlatform(), null, "a live binding: the platform stands back");
+  await pool.query("update companion_private.agent_keys set created_at = now() - interval '31 days', expires_at = now() - interval '1 minute' where id = $1", [bound.data.id]);
+  assert.equal((await call(local, "agent/chat/claim", "POST")).status, 401, "the Agent's key has run out");
+  assert.equal(await claimForPlatform(), null);
+  assert.deepEqual((await pool.query("select status, failure from companion_private.chat_messages where id = $1", [waiting[0]!.id])).rows[0],
+    { status: "FAILED", failure: "UNAVAILABLE" }, "the turn that waited for it is ended, as when a key is revoked");
+  // From then on the platform answers (before, the chat stayed 'typing' for ever).
+  const sentAfterExpiry = await sentBubbleCount();
+  assert.equal((await call("heartbeat-0", `chats/${chat.id}/messages`, "POST", { body: "现在呢" })).status, 201);
+  let answered = false;
+  for (let i = 0; i < 100 && !answered; i += 1) {
+    answered = await sentBubbleCount() > sentAfterExpiry;
+    if (!answered) await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  assert.equal(answered, true, "the platform writes the reply");
+  assert.equal((await pool.query("select count(*)::int n from companion_private.chat_messages where chat_id = $1 and local_agent_key is not null and created_at > now() - interval '5 seconds' and status = 'PENDING'", [chat.id])).rows[0]!.n, 0);
+  assert.equal((await pool.query("select companion_private.chat_binding($1, $2) as k", [A.owner, A.companion])).rows[0]!.k, null);
+  await pool.query("update companion_private.agent_keys set created_at = now(), expires_at = now() + interval '30 days' where id = $1", [bound.data.id]);
+  passed("an expired binding takes no turns: the waiting one is ended and the platform answers again");
 
   // ---- an agent key's likes: settings and a daily cap, in the database ----
   const aiActor = `(select a.id from public.community_actors a join public.social_twins t on t.id = a.social_twin_id where t.companion_id = '${A.companion}')`;

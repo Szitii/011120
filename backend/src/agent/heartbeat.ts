@@ -171,7 +171,18 @@ export async function handleAgentRequest(request: MvpHttpRequest, session: Authe
     // The same "post" tool the Companion's own AI uses: it checks the text and the Idempotency-Key,
     // applies the agent settings, and answers { text } in plain words.
     const tool = `/v0/community/agent/post?actorKind=COMPANION&actorId=${agent.companionId}`;
-    return (await handleCommunityRequest({ ...request, url: tool }, session, traceId))!;
+    // Its text gets the scan every other AI's post gets; and where the Owner lets it publish at once
+    // (publishMode DIRECT), the Owner must have agreed to the community's rules, as for their own posts.
+    // (A request without words is refused by the tool itself, as before.)
+    const input = (request.body ?? {}) as Record<string, unknown>;
+    if (typeof input.text !== "string" || !input.text.trim()) return (await handleCommunityRequest({ ...request, url: tool }, session, traceId))!;
+    const scan = communitySafety.scanOutput(input.text);
+    if (scan.decision === "BLOCK") return { status: 422, body: { code: "COMMUNITY_CONTENT_BLOCKED" }, headers };
+    const settings = await session.community.agentSettings({ kind: "COMPANION", id: agent.companionId }) as { publishMode?: unknown };
+    if (settings.publishMode === "DIRECT" && !await session.community.covenantOk()) {
+      return { status: 403, body: { code: "COVENANT_REQUIRED" }, headers };
+    }
+    return (await handleCommunityRequest({ ...request, body: { ...input, text: scan.sanitized }, url: tool }, session, traceId))!;
   }
   if (path !== "/v0/agent/heartbeat" || method !== "GET" || !agent.scopes.includes("COMMUNITY_READ")
     || session.community === undefined) {

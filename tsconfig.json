@@ -17,5 +17,6 @@
     "types": ["node"],
     "verbatimModuleSyntax": true
   },
-  "include": ["backend/src/**/*.ts", "backend/test/**/*.ts", "contracts/**/*.ts"]
+  "include": ["backend/src/**/*.ts", "backend/test/**/*.ts", "backend/db-tests/**/*.ts", "backend/eval/**/*.ts", "backend/scripts/**/*.ts", "contracts/**/*.ts"],
+  "exclude": ["backend/scripts/smoke-local-agent-chat.ts"]
 }

@@ -12,6 +12,8 @@ export interface MvpHttpRequest {
   readonly url: string;
   readonly headers?: Readonly<Record<string, string | undefined>>;
   readonly body?: unknown;
+  /** Aborted when the caller hung up before it was answered: a request that waits (a long poll) stops waiting. */
+  readonly gone?: AbortSignal;
 }
 
 export interface MvpHttpResponse {
@@ -268,6 +270,13 @@ export interface AuthenticatedOwnerSession {
    * appeal) and read this; everything else answers 403 ACCOUNT_SUSPENDED.
    */
   readonly standing?: { readonly status: "SUSPENDED"; readonly since: string; readonly reason: string | null };
+  /**
+   * Set while the operators' switch ADULTS_ONLY is on (migration 0131) and the Owner has given no
+   * birth date (BIRTH_DATE_REQUIRED) or is under 18 by the one on file (UNDERAGE): the session may
+   * only read and set the birth date, write to the team, export their data and close the account;
+   * everything else answers 403 with this code.
+   */
+  readonly ageGate?: "BIRTH_DATE_REQUIRED" | "UNDERAGE";
   readonly localAgentChat?: LocalAgentChat;
   /** Agent keys are restricted to the operations in agent/heartbeat.ts. */
   readonly agent?: { readonly keyId: string; readonly companionId: string; readonly scopes: readonly string[] };

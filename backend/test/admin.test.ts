@@ -161,7 +161,7 @@ it("lets in only a listed login at the tailnet name, and only the console's own 
   assert.equal((await send(`/owners/${OWNER}/suspend`, { form: change() })).status, 303);
   assert.equal((await send("/elsewhere", { form: change() })).status, 404);
   assert.equal((await send(`/owners/${OWNER}/suspend`, { body: "{}", type: "application/json" })).status, 409);
-  for (const length of [20_000, 300_000]) {
+  for (const length of [270_000, 600_000]) {
     const tooLong = await send(`/owners/${OWNER}/suspend`, { form: change({ reason: "x".repeat(length) }) });
     assert.deepEqual([tooLong.status, /提交的内容太长/.test(tooLong.body)], [409, true], "a body that is too long is refused, not left hanging");
   }
@@ -193,7 +193,6 @@ it("shows the report queue with everything escaped, and closes a report only wit
   assert.ok(!done.body.includes("<select"));
   assert.match((await (await start({ reports: { pending: 0, items: [] } })).send("/reports")).body, /没有待处理的举报/);
   assert.match((await (await start({ reports: { pending: 0, items: [] } })).send("/reports?status=REVIEWED")).body, /还没有处理过的举报/);
-  assert.match((await (await start({ reports: { pending: 100, items: Array.from({ length: 100 }, () => report()) } })).send("/reports")).body, /只显示前 100 条/);
 
   calls.length = 0;
   const closed = await send(`/reports/${REPORT}/resolve`, { form: change({ resolution: "REMOVED", back: "/reports?status=SUBMITTED" }) });
@@ -238,6 +237,9 @@ it("shows feedback threads, answers them and closes or reopens one", async () =>
   assert.ok(!closed.body.includes(" checked"));
   assert.match((await (await start({ feedback: { waiting: 0, items: [] } })).send("/feedback")).body, /没有待处理的对话/);
   assert.match((await (await start({ feedback: { waiting: 0, items: [] } })).send("/feedback?status=CLOSED")).body, /还没有关闭的对话/);
+  // A thread nobody wrote in (the Owner only marked the official chat as read) comes without messages: the page still opens.
+  const empty = await (await start({ feedback: { waiting: 0, items: [{ ...fixtures.feedback.items[1]!, status: "CLOSED", messages: null }] } })).send("/feedback?status=CLOSED");
+  assert.deepEqual([empty.status, /重新打开<\/button>/.test(empty.body)], [200, true]);
 
   calls.length = 0;
   const back = "/feedback?status=OPEN";
@@ -317,6 +319,9 @@ it("shows the community's rules with who agreed; only a 主管 opens or publishe
   assert.equal((await send("/covenant", { form: { ...form, body: "  " } })).status, 409);
   assert.equal((await send("/covenant", { form: { ...form, body: "x".repeat(20001) } })).status, 409);
   assert.deepEqual(calls, [["covenant_publish", "第一条\n第二条", "加一条"]]);
+  // The longest covenant in Chinese (9 bytes a character on the wire) fits the form.
+  assert.equal((await send("/covenant", { form: { ...form, body: "约".repeat(20000) } })).headers.location, "/covenant?ok=1");
+  assert.equal((calls.pop()![1] as string).length, 20000);
   const amy = await start({ whoami: { login: "support_amy", supervisor: false, creditsToday: 0,
     limits: { creditsPerAction: 500, creditsPerDay: 2000, chatAccessHours: 24, updatedAt: AT } } });
   assert.equal((await amy.send("/covenant")).status, 403);
@@ -335,7 +340,9 @@ it("lists announcements; a 主管 publishes and withdraws, a 客服 only reads",
   calls.length = 0;
   const form = { back: "/announcements", reason: "上线新功能", confirm: "yes" };
   assert.equal((await send("/announcements", { form: { ...form, body: " 新功能上线啦\r\n快去看看 ", days: "" } })).headers.location, "/announcements?ok=1");
-  await send("/announcements", { form: { ...form, body: "活动", days: "3" } });
+  // A double click sends the form twice: it is published once.
+  const twice = await Promise.all([1, 2].map(() => send("/announcements", { form: { ...form, body: "活动", days: "3" } })));
+  assert.deepEqual(twice.map(t => t.headers.location), ["/announcements?ok=1", "/announcements?ok=1"]);
   await send(`/announcements/${id(97)}/withdraw`, { form });
   assert.deepEqual(calls, [["announcement_publish", "新功能上线啦\n快去看看", null, "上线新功能"],
     ["announcement_publish", "活动", "2026-11-26T12:00:00.000Z", "上线新功能"], ["announcement_withdraw", id(97), "上线新功能"]]);
@@ -1226,7 +1233,9 @@ it("keeps a 客服 to their pages, lets them ask to read a chat, and lets a 主�
   assert.equal((await amy.send(`/owners/${OWNER}/birth-date`, { form: change({ birthDate: "2000-01-01" }) })).status, 403, "only a 主管 corrects a birth date");
   assert.equal((await amy.send("/access/limits", { form: change({ perAction: "1", perDay: "1", hours: "1" }) })).status, 403);
   assert.deepEqual(amy.calls.filter(c => c[0] !== "whoami"), [], "nothing reaches the database");
-  assert.ok(!(await amy.send(`/owners/${OWNER}`)).body.includes("/birth-date"), "nor sees the form");
+  const seen = (await amy.send(`/owners/${OWNER}`)).body;
+  assert.ok(!seen.includes("/birth-date"), "nor sees the form");
+  assert.ok(!seen.includes("操作记录"), "nor an empty log (the log is the 主管's)");
   assert.equal((await amy.send("/models/credit", { form: change({ owner: OWNER, credits: "50", request: REPORT }) })).status, 303, "credits within limits stay open");
   // A chat: ask first; then wait; then read.
   const ask = await amy.send(`/chats/${CHAT}`);

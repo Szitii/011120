@@ -130,6 +130,19 @@ const ids = (value: unknown, min: number): string[] =>
   Array.isArray(value) && value.length >= min && value.length <= 8 ? value.map(id) : invalid();
 
 /** A JSON object body with only the allowed keys. */
+/**
+ * The pictures of what was just deleted (a recalled message, a chat, a Companion's chats): the database
+ * names them in `droppedImages` and they are deleted from Storage here, with the Owner's own sign-in.
+ * The rest of the answer is the app's. A file that stays (Storage did not answer) hangs on no message:
+ * the app may delete it.
+ */
+async function dropped(session: AuthenticatedOwnerSession, answer: unknown): Promise<unknown> {
+  const { droppedImages, ...rest } = (answer ?? {}) as { droppedImages?: unknown };
+  const paths = Array.isArray(droppedImages) ? droppedImages.filter((path): path is string => typeof path === "string") : [];
+  if (paths.length > 0) await session.dropPictures?.(paths).catch(() => undefined);
+  return rest;
+}
+
 function body(request: MvpHttpRequest, allowed: readonly string[]): Record<string, unknown> {
   const value = request.body;
   if (header(request, "content-type")?.split(";")[0]?.trim().toLowerCase() !== "application/json"
@@ -579,10 +592,12 @@ export async function handleChatRequest(
       return response(200, await port.saveOwnerBirthDate(date));
     } catch (error) {
       if (error instanceof PostgresPersistenceError && error.message === "birth date set") return response(409, { code: "BIRTH_DATE_SET" });
+      // Adults only (the operators' switch): a date that makes the Owner under 18 is refused and not kept.
+      if (error instanceof PostgresPersistenceError && error.message === "underage") return response(403, { code: "UNDERAGE" });
       throw error;
     }
   }
-  if (deleteCompanionRoute) return response(200, await port.deleteCompanion(id(path[2])));
+  if (deleteCompanionRoute) return response(200, await dropped(session, await port.deleteCompanion(id(path[2]))));
   if (avatarRoute) {
     if (method !== "PUT") return notFound();
     const { avatar } = body(request, ["avatar"]);
@@ -671,7 +686,7 @@ export async function handleChatRequest(
     const clip = await replies.voices!.sample(voice, c => { made = c.characters; }).catch(() => {
       throw new PostgresPersistenceError("DATABASE_UNAVAILABLE", "The voice sample could not be made.");
     });
-    if (made !== undefined) await port.voiceUsed("SPEAK", made).catch(() => undefined);
+    if (made !== undefined) await port.voiceUsed("SPEAK", made, true).catch(() => undefined);
     return audio(request, clip, traceId);
   }
   if (badgesRoute) return method === "GET" ? response(200, await port.badges()) : notFound();
@@ -759,7 +774,9 @@ export async function handleChatRequest(
     // Either a new connection, or the one another Companion of this Owner already has ({ copyFrom, consent }).
     const copyFrom = (request.body as { copyFrom?: unknown } | undefined)?.copyFrom;
     const input = copyFrom === undefined ? connectionInput(request) : body(request, ["copyFrom", "consent"]);
-    if (copyFrom !== undefined && (input.consent !== true || id(copyFrom) === companionId)) return invalid();
+    // Lower case, like every id the routes pass on: the key is sealed to the Companion's id letter for letter.
+    const from = copyFrom === undefined ? undefined : id(copyFrom);
+    if (from !== undefined && (input.consent !== true || from === companionId)) return invalid();
     if (connections === undefined) return response(501, { code: "CONNECTIONS_UNAVAILABLE" });
     const current = await port.connectionView(companionId) as CompanionConnection; // 404 unless it is the Owner's
     let checked: ReturnType<typeof checkConnection>;
@@ -768,9 +785,9 @@ export async function handleChatRequest(
     } else {
       // 404 unless the other Companion is the Owner's too. Its key is opened here and sealed again
       // for this Companion below: it never leaves the server and the Owner does not type it twice.
-      const source = await port.connection(copyFrom as string);
+      const source = await port.connection(from!);
       if (source === null) throw new PostgresPersistenceError("INVALID_STATE", "The other Companion has no connection of its own.");
-      checked = { ...source, secret: connections.box.open(source.secret, copyFrom as string) };
+      checked = { ...source, secret: connections.box.open(source.secret, from!) };
     }
     if (checked === "INVALID_INPUT" || checked === "INVALID_URL") return invalid();
     if (checked === "BLOCKED_ADDRESS") return response(200, { result: "BLOCKED_ADDRESS", connection: current } satisfies ConnectionSaveResult);
@@ -970,7 +987,7 @@ export async function handleChatRequest(
     const [beforeAt, beforeId] = cursor(url);
     result = await port.read(chat, beforeAt, beforeId);
   } else if (part === undefined && method === "DELETE") {
-    return response(200, await port.remove(chat));
+    return response(200, await dropped(session, await port.remove(chat)));
   } else if (part === "read" && path.length === 4 && method === "PUT") {
     return response(200, await port.markRead(chat, id(body(request, ["messageId"]).messageId)));
   } else if (part === "messages" && messageId === undefined && method === "POST") {
@@ -1032,37 +1049,38 @@ export async function handleChatRequest(
   } else if (part === "messages" && action === "retry" && path.length === 6 && method === "POST") {
     result = await port.retry(chat, id(messageId));
   } else if (part === "messages" && action === "recall" && path.length === 6 && method === "POST") {
-    let recalled: { droppedImages?: string[] };
+    let recalled: unknown;
     try {
-      recalled = await port.recall(chat, id(messageId)) as { droppedImages?: string[] };
+      recalled = await port.recall(chat, id(messageId));
     } catch (error) {
       if (error instanceof PostgresPersistenceError && error.code === "INVALID_STATE" && error.message === "message cannot be recalled") {
         return response(409, { code: "NOT_RECALLABLE" });
       }
       throw error;
     }
-    const { droppedImages = [], ...rest } = recalled;
-    // The files go too. One that stays (Storage did not answer) is on no message: the app may delete it.
-    if (droppedImages.length > 0) await session.dropPictures?.(droppedImages).catch(() => undefined);
-    return response(200, rest);
+    return response(200, await dropped(session, recalled));
   } else if (part === "voice" && path.length === 4 && method === "POST") {
     const said = recording(request);
     const key = retryKey(request, session.ownerId);
     const voices = replies.voices;
     if (voices === undefined || !await hears(voices, port)) return response(503, { code: "VOICE_UNAVAILABLE" });
-    // Checked before paying for recognition; the database checks again when it stores the message.
-    if ((await port.voiceLeft()).owner <= 0) return response(429, { code: "VOICE_LIMIT" });
-    let heard: Heard;
-    try {
-      heard = await voices.transcribe(said.bytes, said.mime, AbortSignal.timeout(RECOGNITION_TIMEOUT_MS));
-    } catch {
-      return response(503, { code: "VOICE_UNAVAILABLE" });
+    // The app asking again (it missed the answer) gets the message it sent: nothing is recognised or counted twice.
+    result = await port.voiceSent(chat, key);
+    if (result === null) {
+      // Checked before paying for recognition. Today's recordings are the ones recognised today, kept or not.
+      if ((await port.voiceLeft()).owner <= 0) return response(429, { code: "VOICE_LIMIT" });
+      let heard: Heard;
+      try {
+        heard = await voices.transcribe(said.bytes, said.mime, AbortSignal.timeout(RECOGNITION_TIMEOUT_MS));
+      } catch {
+        return response(503, { code: "VOICE_UNAVAILABLE" });
+      }
+      // Recognition is billed by length, understood or not: booked for the cost page and the day's limit.
+      await port.voiceUsed("HEAR", heard.durationMs > 0 ? heard.durationMs : said.durationMs).catch(() => undefined);
+      const words = Array.from(heard.text.replace(/\s+/g, " ").trim()).slice(0, 2000).join("");
+      if (words.length === 0) return response(422, { code: "VOICE_NOT_UNDERSTOOD" });
+      result = await port.sendVoice(chat, words, said, key);
     }
-    // Recognition is billed by length, understood or not: booked for the cost page.
-    await port.voiceUsed("HEAR", heard.durationMs > 0 ? heard.durationMs : said.durationMs).catch(() => undefined);
-    const words = Array.from(heard.text.replace(/\s+/g, " ").trim()).slice(0, 2000).join("");
-    if (words.length === 0) return response(422, { code: "VOICE_NOT_UNDERSTOOD" });
-    result = await port.sendVoice(chat, words, said, key);
   } else if (part === "messages" && action === "audio" && path.length === 6 && method === "GET") {
     return audio(request, await port.audio(chat, id(messageId)), traceId);
   } else {

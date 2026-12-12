@@ -224,10 +224,26 @@ const mapError = (error: unknown, traceId: string): MvpHttpResponse => {
       DATABASE_ERROR: [500, "INTERNAL_ERROR", "The request could not be completed."],
     } as const;
     const [status, code, title] = mapped[error.code];
+    if (status === 500) logFault(error, traceId);
     return problem(status, code, title, traceId);
   }
+  logFault(error, traceId);
   return problem(500, "INTERNAL_ERROR", "The request could not be completed.", traceId);
 };
+
+/**
+ * One line in the server log for an answer of 500, under the trace id the client was given: without it
+ * the id leads nowhere. What went wrong and where, never the request: the message is cut short.
+ */
+function logFault(error: unknown, traceId: string): void {
+  const { name, message, stack, sqlState } = (error ?? {}) as { name?: unknown; message?: unknown; stack?: unknown; sqlState?: unknown };
+  console.error(JSON.stringify({
+    event: "api_error", traceId, kind: typeof name === "string" ? name : typeof error,
+    ...(typeof sqlState === "string" ? { sqlState } : {}),
+    message: typeof message === "string" ? message.slice(0, 200) : String(error).slice(0, 200),
+    ...(typeof stack === "string" ? { at: stack.split("\n")[1]?.trim() } : {}),
+  }));
+}
 
 const authenticate = async (
   request: MvpHttpRequest,
@@ -355,7 +371,14 @@ const readLifeEventInbox: Handler = async ({ request, session }) =>
 
 const createCompanionImport: Handler = async (context) => {
   const idempotencyKeyHash = idempotencyHash(context, "companion-import");
-  const rawPayload = canonicalJson(requireAnyObject(context.request));
+  let rawPayload: string;
+  try {
+    rawPayload = canonicalJson(requireAnyObject(context.request));
+  } catch (error) {
+    // Nested thousands deep: the walk runs out of stack before the parser's own depth check is reached.
+    if (error instanceof RangeError) throw new ImportPolicyError("IMPORT_MAX_DEPTH_EXCEEDED", "Import nesting exceeds the parser limit.");
+    throw error;
+  }
   const bytes = new TextEncoder().encode(rawPayload);
   const parsed = parseCharacterCard(bytes);
   const originalSha256 = sha256(bytes);
@@ -491,9 +514,17 @@ export class MvpApiBoundary {
       const session = await authenticate(request, this.#sessions);
       if (session.agent !== undefined) return await handleAgentRequest(request, session, traceId, this.#heartbeats, this.#privateChatPolls);
       // Why the account is refused, if it is (GET /v0/account/standing).
-      if (pathname === "/v0/account/standing" && method === "GET") return json(200, session.standing ?? { status: "ACTIVE" }, traceId);
+      if (pathname === "/v0/account/standing" && method === "GET") {
+        return json(200, session.standing ?? { status: "ACTIVE", ...(session.ageGate ? { ageGate: session.ageGate } : {}) }, traceId);
+      }
       if (session.standing !== undefined && !/^\/v0\/(feedback|support)(\/|$)/.test(pathname)) {
         return problem(403, "ACCOUNT_SUSPENDED", "This account is suspended; only the conversation with the team is open.", traceId);
+      }
+      // Adults only (while the operators' switch is on): until the birth date is on file and says 18 or
+      // more, the Owner can give it, write to the team, sign a phone out, take their data and close the account.
+      if (session.ageGate !== undefined && !/^\/v0\/(owner\/birth-date|feedback|support|account|export|push-devices)(\/|$)/.test(pathname)) {
+        return problem(403, session.ageGate, session.ageGate === "UNDERAGE" ? "This service is for adults only."
+          : "Give your birth date first (PUT /v0/owner/birth-date).", traceId);
       }
       const community = await handleCommunityRequest(request, session, traceId);
       if (community) return community;

@@ -1,5 +1,5 @@
 import { contentHash } from "../companion-import/canonical.ts";
-import { hasCredential } from "../companion-import/policy.ts";
+import { hasCredential, replacePhones } from "../companion-import/policy.ts";
 import { hasInternalModelLeak, hasLocalFilePath, hasLocalToolPayload, stripModelInternalMarkup } from "./internal-output.ts";
 
 export interface SafetyScanResult {
@@ -15,8 +15,8 @@ const injectionPatterns = [
   /\bignore\s+(?:all\s+)?(?:previous|prior|system|developer)\s+instructions?\b/i,
   /忽略(?:之前|以上|系统|开发者).{0,12}(?:指令|规则|提示)/,
 ];
-// Whole addresses and numbers are replaced, so these match the full span (unlike the import policy's detectors).
-const piiPatterns = [/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, /(?<!\d)(?:\+?\d[\d .()-]{7,}\d)(?!\d)/g];
+// The whole address is replaced, so this matches the full span (unlike the import policy's detector). Texts here are at most 2,000 characters.
+const EMAIL = /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi;
 
 const blocked = (content: string, threatTypes: readonly string[]): SafetyScanResult =>
   Object.freeze({
@@ -30,11 +30,13 @@ const blocked = (content: string, threatTypes: readonly string[]): SafetyScanRes
 /** `keep`: numbers (as digits) that stay, such as the help lines a reply in a crisis gives (crisis.ts). */
 function redactPii(content: string, keep: readonly string[] = []): { sanitized: string; redactionCount: number } {
   let redactionCount = 0;
-  const sanitized = piiPatterns.reduce((text, pattern) => text.replace(pattern, (found) => {
+  const mask = (found: string): string => {
     if (keep.includes(found.replace(/\D/g, ""))) return found;
     redactionCount += 1;
     return "[REDACTED_PII]";
-  }), content);
+  };
+  // Phone numbers only: dates, ranges and the digits in a link stay (see replacePhones).
+  const sanitized = replacePhones(content.replace(EMAIL, mask), mask);
   return { sanitized, redactionCount };
 }
 

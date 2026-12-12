@@ -139,6 +139,8 @@ it("routes the Owner's birth date: a real day, set once (409 BIRTH_DATE_SET), wh
   assert.equal(await refused("DELETE"), "NOT_FOUND");
   state.refuse = new PostgresPersistenceError("INVALID_STATE", "birth date set");
   assert.equal(await refused("PUT", { birthDate: "2000-01-01" }), "409 BIRTH_DATE_SET");
+  state.refuse = new PostgresPersistenceError("INVALID_STATE", "underage");
+  assert.equal(await refused("PUT", { birthDate: "2015-01-01" }), "403 UNDERAGE", "adults only: the database refuses, nothing is kept");
   state.refuse = new PostgresPersistenceError("INVALID_INPUT", "invalid birth date");
   assert.equal(await refused("PUT", { birthDate: "1899-12-31" }), "INVALID_INPUT", "the range is the database's");
   assert.deepEqual(calls, [["ownerBirthDate"], ["saveOwnerBirthDate", "2010-02-28"], ["saveOwnerBirthDate", "2008-02-29"]]);

@@ -324,7 +324,7 @@ it("lists voices, plays samples and serves voice messages with ranges", async ()
   assert.equal(sample.headers["content-type"], "audio/mpeg");
   assert.equal(new TextDecoder().decode(sample.body as Uint8Array), "你好呀");
   await call(get("voices/warm/sample"));
-  assert.deepEqual(booked, [["SPEAK", 2]], "a sample made is paid for and booked once; a kept one is free");
+  assert.deepEqual(booked, [["SPEAK", 2, true]], "a sample made is paid for and booked once, as a sample; a kept one is free");
   await assert.rejects(call(get("voices/ghost/sample")), { code: "NOT_FOUND" });
   await assert.rejects(call(get("voices/warm/sample"), new ChatReplies(undefined, undefined, new Voices(catalog))), { code: "NOT_FOUND" });
   await assert.rejects(call(get("voices", {}, "POST")), { code: "NOT_FOUND" });
@@ -380,7 +380,13 @@ it("stores clips with the reply and reads audio back through the database", asyn
   rows = [{ payload: null }];
   await adapter.voiceUsed("HEAR", 2300.4);
   await adapter.voiceUsed("SPEAK", -3);
-  assert.deepEqual(seen.slice(-2).map(([, values]) => values), [["HEAR", 2300], ["SPEAK", 0]], "the function returns nothing, and that is fine");
+  assert.deepEqual(seen.slice(-2).map(([, values]) => values), [["HEAR", 2300, false], ["SPEAK", 0, false]], "the function returns nothing, and that is fine");
+  await adapter.voiceUsed("SPEAK", 12, true);
+  assert.deepEqual(seen.at(-1), ["select public.voice_usage_add($1,$2,$3) as payload", ["SPEAK", 12, true]], "a voice's sample is marked as one");
+  assert.equal(await adapter.voiceSent(chatId, "k"), null, "nothing sent with this key yet");
+  assert.deepEqual(seen.at(-1), ["select public.chat_voice_sent($1,$2) as payload", [chatId, "k"]]);
+  rows = [{ payload: { message: { id: "m" } } }];
+  assert.deepEqual(await adapter.voiceSent(chatId, "k"), { message: { id: "m" } });
   rows = [{ payload: {} }];
   assert.deepEqual(await adapter.voiceLeft(), { companion: 0, owner: 0 });
   rows = [{ payload: { message: { id: "m" } } }];
@@ -440,9 +446,11 @@ it("takes the Owner's voice message: recognise, store, then reply", async () => 
   const used: unknown[][] = [];
   let ownerLeft = 5;
   let switchedOn = true;
+  let sentBefore: unknown = null;
   const port = {
     features: async () => ({ voiceInput: switchedOn }),
     voiceLeft: async () => ({ companion: 0, owner: ownerLeft }),
+    voiceSent: async () => sentBefore,
     voiceUsed: async (...args: unknown[]) => { used.push(args); if (used.length === 3) throw new Error("db down"); },
     sendVoice: async (...args: unknown[]) => { calls.push(args); return { message: { id: "m" }, typing: [], replying: true }; },
   } as unknown as ChatPort;
@@ -496,4 +504,10 @@ it("takes the Owner's voice message: recognise, store, then reply", async () => 
   ownerLeft = 0;
   assert.deepEqual([(await post(ok))!.status, (await post(ok))!.body], [429, { code: "VOICE_LIMIT" }]);
   assert.equal(calls.length, 2, "nothing stored without a recognised message");
+  // The app asks again with the same key (it missed the answer): the stored message, also with nothing left today.
+  sentBefore = { message: { id: "m" }, typing: [], replying: true };
+  used.length = 0; kicked.length = 0;
+  const again = (await post(ok))!;
+  assert.deepEqual([again.status, (again.body as { message: { id: string } }).message.id, used, calls.length, kicked],
+    [201, "m", [], 2, [chatId]], "not recognised, booked or stored a second time; the reply still starts");
 });

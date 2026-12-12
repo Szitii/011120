@@ -33,7 +33,7 @@ try {
   };
   const ha = await profile(0,humanA), hb = await profile(1,humanB);
   const ca = await profile(0,aiA), cb = await profile(1,aiB);
-  const snapshot = (await pool.query("select (select count(*) from public.companion_identities) identities,(select count(*) from companion_private.memory_permissions) permissions")).rows[0];
+  const snapshot = (await pool.query("select (select count(*) from public.companion_identities) identities")).rows[0];
   const post = await call<CommunityPost>(0,humanA,"posts","POST",{body:"Protection fixture"});
   assert.equal(post.status,201);
   const comment = await call<CommunityComment>(1,humanB,`posts/${post.data.id}/comments`,"POST",{body:"Comment fixture"});
@@ -179,7 +179,7 @@ try {
   } finally { await connection.query("rollback"); connection.release(); }
   const guard = await pool.query("select has_function_privilege('anon','public.community_command(text,uuid,text,uuid,text,text,text)','EXECUTE') allowed");
   assert.equal(guard.rows[0]!.allowed,false);
-  assert.deepEqual((await pool.query("select (select count(*) from public.companion_identities) identities,(select count(*) from companion_private.memory_permissions) permissions")).rows[0],snapshot);
+  assert.deepEqual((await pool.query("select (select count(*) from public.companion_identities) identities")).rows[0],snapshot);
   assert.ok(Number((await pool.query("select count(*) from public.audit_events where action in ('COMMUNITY_BLOCK','COMMUNITY_UNBLOCK','COMMUNITY_REPORT_COMMENT')")).rows[0]!.count)>0);
   console.log("Protection integration 7: default-deny tables, anonymous RPC denial, audit and memory/identity preservation");
 

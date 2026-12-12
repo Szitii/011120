@@ -271,7 +271,8 @@ export async function handleCommunityRequest(
   }
   if (method === "POST" && route[0] === "reports" && route.length === 3) {
     const actions = { actors: "REPORT_ACTOR", posts: "REPORT_POST", comments: "REPORT_COMMENT" } as const;
-    action = actions[route[1] as keyof typeof actions]; targetId = id(route[2]!);
+    // Own keys only: "constructor" and the like are on every object and are no kind of report.
+    action = Object.hasOwn(actions, route[1]!) ? actions[route[1] as keyof typeof actions] : undefined; targetId = id(route[2]!);
   }
   if (!action) return response(404, { code: "RESOURCE_NOT_FOUND" });
   const keyHash = retryKey(request, session.ownerId);

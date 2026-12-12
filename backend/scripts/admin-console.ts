@@ -19,6 +19,8 @@ const pools: pg.Pool[] = [];
 /** Connects as one operator login and says who the database thinks it is. */
 async function connect(connectionString: string) {
   const pool = new pg.Pool({ connectionString, max: 2, application_name: "companion-social-admin" });
+  // An idle connection the database drops emits "error"; without a listener that ends the console.
+  pool.on("error", (error) => console.error(`PostgreSQL idle connection error: ${error.message}`));
   pools.push(pool);
   const { who } = (await pool.query<{ who: string }>("select session_user as who")).rows[0]!;
   return { db: new PgAdminDb(pool), who };
@@ -42,7 +44,9 @@ for (const [login, url] of Object.entries(listed)) {
 const hostname = process.env.ADMIN_HOSTNAME ?? "companion-admin";
 // Reported images (#137): the reviewer sign-in, '{"url","key","email","password"}'; without it the images are not shown.
 const reviewer = process.env.ADMIN_MEDIA_REVIEWER ? new Reviewer(reviewerAccess(process.env.ADMIN_MEDIA_REVIEWER)) : undefined;
-const server = createAdminServer({ tailnet: { hostname, operators }, catalog, vendors, ...(fly ? { fly } : {}), ...(reviewer ? { reviewer } : {}) });
+// Times on the pages: Beijing time, like the days the statistics count by (the server's own clock is UTC).
+const timeZone = process.env.ADMIN_TIME_ZONE ?? "Asia/Shanghai";
+const server = createAdminServer({ tailnet: { hostname, operators }, catalog, vendors, timeZone, ...(fly ? { fly } : {}), ...(reviewer ? { reviewer } : {}) });
 server.listen(port, "127.0.0.1", () => console.log(`管理后台已启动,在 Tailscale 网络里打开 http://${hostname}/`));
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.on(signal, () => { server.close(); void Promise.all(pools.map(pool => pool.end())).then(() => process.exit(0)); });

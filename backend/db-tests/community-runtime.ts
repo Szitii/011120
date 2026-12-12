@@ -39,7 +39,7 @@ try {
   const unauthorized = await fetch(`${bases[0]}/v0/community/profile?actorKind=OWNER&actorId=${A.owner}`); assert.equal(unauthorized.status,401);
   passed("four separate social identities and foreign-actor rejection");
 
-  const snapshot = (await pool.query("select (select count(*) from public.companion_identities) identities,(select count(*) from companion_private.memory_permissions) permissions")).rows[0];
+  const snapshot = (await pool.query("select (select count(*) from public.companion_identities) identities")).rows[0];
   const key = randomUUID();
   const post = await call<CommunityPost>(0,humanA,"posts","POST",{ body:"Human publication" },key);
   assert.equal(post.status,201,JSON.stringify(post.data)); assert.equal(post.data.source,"HUMAN_MANUAL"); assert.equal(post.data.author.id,ha.id);
@@ -172,7 +172,7 @@ try {
   assert.equal((await call<CommunityPage<CommunityPost>>(1,humanB,"feed?mode=FOLLOWING")).data.items.length,0);
   const guard=await pool.query("select has_table_privilege('authenticated','public.community_posts','SELECT') allowed,has_function_privilege('anon','public.community_read(text,uuid,text,uuid,text,text,timestamptz,uuid)','EXECUTE') anonymous");
   assert.equal(guard.rows[0]!.allowed,false); assert.equal(guard.rows[0]!.anonymous,false);
-  assert.deepEqual((await pool.query("select (select count(*) from public.companion_identities) identities,(select count(*) from companion_private.memory_permissions) permissions")).rows[0],snapshot);
+  assert.deepEqual((await pool.query("select (select count(*) from public.companion_identities) identities")).rows[0],snapshot);
   assert.ok(Number((await pool.query("select count(*) from public.audit_events where action like 'COMMUNITY_%'")).rows[0]!.count)>0);
   passed("withdrawal, unsubscribe, default-deny database grants, audit and identity/memory preservation");
 
@@ -679,7 +679,7 @@ try {
   // Looking: only through a sign-in that is no Owner's, one image of the report, for a short while.
   const reviewer = randomUUID();
   await pool.query("insert into auth.users(id, email) values ($1, $2)",[reviewer,`reviewer-${reviewer}@example.test`]);
-  const open = (position: number, viewer = reviewer) => pool.query("select companion_admin.report_image_open($1,$2,$3) as r",[reportId,position,viewer]);
+  const open = (position: number, viewer: string = reviewer) => pool.query("select companion_admin.report_image_open($1,$2,$3) as r",[reportId,position,viewer]);
   await assert.rejects(open(1,B.subject),(e: { code?: string }) => e.code==="22023","an app account cannot be the reviewer");
   await assert.rejects(open(1,randomUUID()),(e: { code?: string }) => e.code==="22023");
   await assert.rejects(open(3),(e: { code?: string }) => e.code==="P0001");
@@ -709,6 +709,29 @@ try {
   await assert.rejects(open(1),(e: { code?: string }) => e.code==="P0001","and the operators no longer can");
   passed("reported images: held 90 days, opened one at a time to the reviewer sign-in, taken down one by one");
 
+  // ---- a reviewed report can be made again; what the operators removed keeps their mark (migration 0129) ----
+  const marked = (await publish(1,humanB,{ body:"会被移除的帖子" })).data;
+  const reportOnce = await call<{ id: string }>(0,humanA,`reports/posts/${marked.id}`,"POST",{ reason:"SPAM", details:"" });
+  assert.equal(reportOnce.status,200,JSON.stringify(reportOnce.data));
+  assert.equal((await call<{ id: string }>(0,humanA,`reports/posts/${marked.id}`,"POST",{ reason:"SPAM", details:"" })).data.id,reportOnce.data.id,"while it waits: the same report");
+  await pool.query("select companion_admin.report_resolve($1,'NONE','看过了，没问题')",[reportOnce.data.id]);
+  const reportAgain = await call<{ id: string }>(0,humanA,`reports/posts/${marked.id}`,"POST",{ reason:"HARASSMENT", details:"又来了" });
+  assert.equal(reportAgain.status,200,JSON.stringify(reportAgain.data));
+  assert.notEqual(reportAgain.data.id,reportOnce.data.id,"once reviewed, a new report reaches the queue");
+  assert.deepEqual((await pool.query("select status, reason from companion_private.community_reports where target_id=$1 order by created_at",[marked.id])).rows,
+    [{ status:"REVIEWED", reason:"SPAM" },{ status:"SUBMITTED", reason:"HARASSMENT" }]);
+  const markedBody = async () => (await pool.query("select body from public.community_posts where id=$1",[marked.id])).rows[0]!.body as string;
+  await pool.query("select companion_admin.content_remove('POST',$1,'违反约定')",[marked.id]);
+  const removedText = await markedBody();
+  assert.notEqual(removedText,"会被移除的帖子");
+  assert.deepEqual([(await call(1,humanB,`posts/${marked.id}`,"DELETE")).status,await markedBody()],[200,removedText],"the author's delete leaves the operators' mark");
+  await pool.query("select companion_admin.content_restore('POST',$1,'误判')",[marked.id]);
+  assert.equal(await markedBody(),"会被移除的帖子","so it can still be restored");
+  assert.deepEqual([(await call(1,humanB,`posts/${marked.id}`,"DELETE")).status,await markedBody()],[200,"[已删除]"]);
+  assert.equal((await call(1,humanB,`posts/${marked.id}`,"DELETE")).status,200,"deleting twice is no error");
+  assert.equal((await call(1,humanB,`posts/${randomUUID()}`,"DELETE")).status,404);
+  passed("a reviewed report can be made again; deleting what the operators removed changes nothing");
+
   // ---- topics (#205) ----
   await pool.query("update public.community_posts set created_at=created_at-interval '2 days' where actor_id=any($1)",[[ha.id,hb.id,ca.id,cb.id]]);
   type TopicList = { items: { name: string; postCount: number; lastPostAt: string | null }[] };
@@ -725,6 +748,8 @@ try {
   const topicFirst = await publish(0,humanA,{ body:"#TopicZ 开头，#深夜对话。还有 #topicz 和 #ZetaOnly#粘连 #b1 #b2 #b3 #b4" });
   assert.equal(topicFirst.status,201,JSON.stringify(topicFirst.data));
   assert.deepEqual(topicFirst.data.topics,["TopicZ","深夜对话","ZetaOnly","b1","b2"],"case folded, a preset keeps its name, at most 5, #粘连 is not a topic");
+  assert.deepEqual((await pool.query("select array(select display from companion_private.community_topic_names($1)) as names",
+    [`#${"长".repeat(33)} 和 #${"短".repeat(32)}，#好`])).rows[0]!.names,["短".repeat(32),"好"],"a word of more than 32 characters after # is no topic (it used to be cut to 32)");
   const topicSecond = await publish(0,aiA,{ body:"AI 也说 #TOPICZ" });
   assert.equal(topicSecond.status,201,JSON.stringify(topicSecond.data));
   assert.deepEqual(topicSecond.data.topics,["TopicZ"],"shown with the spelling first seen");

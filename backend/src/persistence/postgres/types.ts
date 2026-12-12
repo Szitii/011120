@@ -23,6 +23,8 @@ const SQLSTATES: Readonly<Record<string, PersistenceErrorCode>> = {
   P0001: "NOT_FOUND", "23505": "CONFLICT", "42501": "FORBIDDEN", "55000": "INVALID_STATE",
   "22023": "INVALID_INPUT", "22P02": "INVALID_INPUT", "22007": "INVALID_INPUT", "22008": "INVALID_INPUT",
   "23502": "INVALID_INPUT", "23514": "INVALID_INPUT",
+  // Text PostgreSQL cannot store (a NUL character, in plain text or in JSON) and a number too big for its column.
+  "22021": "INVALID_INPUT", "22P05": "INVALID_INPUT", "22003": "INVALID_INPUT",
 };
 
 /**

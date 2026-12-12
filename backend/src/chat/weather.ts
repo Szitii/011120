@@ -72,23 +72,41 @@ export class Weather {
     return response.json();
   }
 
-  /** Up to 5 places by that name. Rejects when the service could not be asked. */
+  /** The well-formed places Open-Meteo lists under exactly this name, with how many people live there (0: not said). */
+  async #places(name: string): Promise<(CityCandidate & { population: number })[]> {
+    const url = new URL(SEARCH_URL);
+    for (const [k, v] of Object.entries({ name, count: "5", language: "zh", format: "json" })) url.searchParams.set(k, v);
+    const body = await this.#json(url) as { results?: unknown };
+    return (Array.isArray(body.results) ? body.results : []).flatMap((raw: unknown) => {
+      const r = (raw ?? {}) as Record<string, unknown>;
+      const named = words(r.name, MAX_CITY_CHARS);
+      if (named === null || !finite(r.latitude, 90) || !finite(r.longitude, 180)
+        || typeof r.timezone !== "string" || !knownZone(r.timezone)) return [];
+      return [{ name: named, admin1: words(r.admin1, 60), admin2: words(r.admin2, 60), country: words(r.country, 60),
+        latitude: r.latitude, longitude: r.longitude, timeZone: r.timezone, population: finite(r.population, 1e11) ? r.population : 0 }];
+    });
+  }
+
+  /**
+   * Up to 5 places by that name, the biggest first. Rejects when the service could not be asked.
+   *
+   * Open-Meteo matches a short name letter for letter, and lists some Chinese cities with 市 and some
+   * without: 绍兴 alone finds only a village in Sichuan (the city is 绍兴市), 上海市 finds no Shanghai. So
+   * a Chinese name is asked both ways and the answers are put together.
+   */
   async search(query: string): Promise<CityCandidate[]> {
     const name = query.trim();
     const key = name.toLowerCase();
     const kept = this.#searches.get(key);
     if (kept !== undefined && kept.until > this.#now()) return kept.value;
-    const url = new URL(SEARCH_URL);
-    for (const [k, v] of Object.entries({ name, count: "5", language: "zh", format: "json" })) url.searchParams.set(k, v);
-    const body = await this.#json(url) as { results?: unknown };
-    const items = (Array.isArray(body.results) ? body.results : []).flatMap((raw: unknown) => {
-      const r = (raw ?? {}) as Record<string, unknown>;
-      const named = words(r.name, MAX_CITY_CHARS);
-      if (named === null || !finite(r.latitude, 90) || !finite(r.longitude, 180)
-        || typeof r.timezone !== "string" || !knownZone(r.timezone)) return [];
-      return [{ name: named, admin1: words(r.admin1, 60), country: words(r.country, 60),
-        latitude: r.latitude, longitude: r.longitude, timeZone: r.timezone }];
-    }).slice(0, 5);
+    const other = !/^\p{Script=Han}{2,}$/u.test(name) ? null : name.endsWith("市") ? (name.length > 2 ? name.slice(0, -1) : null) : `${name}市`;
+    // The other spelling is a bonus: when only that question fails, the answer to what was typed stands.
+    const [typed, more] = await Promise.all([this.#places(name), other === null ? [] : this.#places(other).catch(() => [])]);
+    const seen = new Set<string>();
+    const items = [...typed, ...more]
+      .filter(place => { const at = `${place.latitude.toFixed(3)},${place.longitude.toFixed(3)}`; return !seen.has(at) && seen.add(at); })
+      .sort((a, b) => b.population - a.population).slice(0, 5)
+      .map(({ population: _population, ...place }) => place);
     keep(this.#searches, key, items, this.#now() + SEARCH_MS);
     return items;
   }

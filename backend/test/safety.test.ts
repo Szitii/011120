@@ -34,6 +34,11 @@ describe("deterministic safety boundary", () => {
     assert.equal(new SafetyPipeline().scanOutput("A safe bounded reply").decision, "ALLOW");
     assert.equal(new SafetyPipeline().scanInput("call +1 415 555 0100").sanitized, "call [REDACTED_PII]");
     assert.equal(new SafetyPipeline().scanOutput("call +1 415 555 0100").sanitized, "call [REDACTED_PII]");
+    // Dates (the prompt gives the Companion its own), ranges and the digits in a link are not phone numbers.
+    for (const text of ["我们是2026-01-05在一起的", "明天2026-12-13 08:00见", "1990-2000年", "付款链接 https://pay.example.com/o/1234567890"]) {
+      assert.deepEqual([new SafetyPipeline().scanOutput(text).decision, new SafetyPipeline().scanOutput(text).sanitized], ["ALLOW", text]);
+    }
+    assert.equal(new SafetyPipeline().scanOutput("2026-01-05 打 13800138000").sanitized, "2026-01-05 打 [REDACTED_PII]");
     for (const leak of [
       "<｜DSML｜function_calls><｜DSML｜invoke name=\"read\"></｜DSML｜invoke></｜DSML｜function_calls>",
       "<think>internal reasoning</think>你好",

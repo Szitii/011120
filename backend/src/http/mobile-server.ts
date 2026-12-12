@@ -43,7 +43,8 @@ const collectBody = async (request: IncomingMessage): Promise<unknown> => {
   }
 };
 
-const toBoundaryRequest = async (request: IncomingMessage): Promise<MvpHttpRequest> => ({
+const toBoundaryRequest = async (request: IncomingMessage, gone: AbortSignal): Promise<MvpHttpRequest> => ({
+  gone,
   method: request.method ?? "GET",
   url: request.url ?? "/",
   headers: Object.fromEntries(
@@ -106,8 +107,10 @@ export const createMobileHttpServer = (
       writeJson(response, 200, { ok: true, mode, version: VERSION });
       return;
     }
+    const gone = new AbortController();
+    response.once("close", () => { if (!response.writableEnded) gone.abort(); });
     try {
-      const result = await api.handle(await toBoundaryRequest(request));
+      const result = await api.handle(await toBoundaryRequest(request, gone.signal));
       writeJson(response, result.status, result.body, result.headers);
     } catch (error) {
       writeTransportProblem(response, error);

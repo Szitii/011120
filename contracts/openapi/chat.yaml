@@ -1809,6 +1809,11 @@ paths:
         A suspended Owner gets 403 ACCOUNT_SUSPENDED on every other route except /v0/support (and the
         old /v0/feedback), where they can read the notice that says why and answer it to appeal. This route tells the app
         which: {status: ACTIVE}, or {status: SUSPENDED, since, reason}.
+
+        Adults only (the operators' switch ADULTS_ONLY, off unless they turn it on): an active Owner
+        with no birth date on file, or under 18 by it, gets ageGate here and 403 with that code
+        (BIRTH_DATE_REQUIRED or UNDERAGE) on every route except /v0/owner/birth-date, this one,
+        /v0/support, /v0/feedback, /v0/export, DELETE /v0/account and /v0/push-devices.
       x-capability-status: implemented
       responses:
         '200':
@@ -1822,6 +1827,7 @@ paths:
                   status: {type: string, enum: [ACTIVE, SUSPENDED]}
                   since: {type: string, format: date-time}
                   reason: {type: ['string', 'null']}
+                  ageGate: {type: string, enum: [BIRTH_DATE_REQUIRED, UNDERAGE], description: Only while adults-only refuses this Owner.}
   /account:
     delete:
       operationId: closeAccount
@@ -2378,7 +2384,8 @@ paths:
       description: |
         From 1900-01-01 to today (Asia/Shanghai); anything else is 400. Once set, the same date again
         changes nothing (200) and another one is 409 {code: BIRTH_DATE_SET}: only the operators
-        (a 主管 in the console) correct or clear it.
+        (a 主管 in the console) correct or clear it. While the operators' switch ADULTS_ONLY is on, a
+        date that makes the Owner under 18 (Asia/Shanghai) is 403 {code: UNDERAGE} and is not kept.
       x-capability-status: implemented
       requestBody:
         required: true
@@ -3222,6 +3229,7 @@ components:
       properties:
         name: {type: string}
         admin1: {type: [string, 'null'], description: 'The province or state, like 浙江'}
+        admin2: {type: [string, 'null'], description: 'The prefecture or county, like 资阳市: tells places of one name in one province apart'}
         country: {type: [string, 'null']}
         latitude: {type: number}
         longitude: {type: number}

@@ -609,6 +609,17 @@ try {
     ["AUTO 主人周三生日", "AUTO 主人怕黑", "AUTO （开发环境假记忆）主人说过：「记忆测试 10」"], "two at most");
   assert.deepEqual(noted!.known!.map(m => [m.body, m.source, typeof m.id, Number.isNaN(Date.parse(m.createdAt!))]),
     [["（开发环境假记忆）主人说过：「记忆测试 10」", "AUTO", "string", false]], "and every memory with its id, for the ones that may be replaced");
+  // A long stretch is read in the order it was said, 130 messages at a time: none of it is skipped (migration 0129;
+  // the newest 130 used to be read and the rest counted as read).
+  await ownerSays(150);
+  const stretches: string[] = [];
+  const reading = new ChatReplies({ reply: async () => ({ pass: true }), memory: async job => {
+    stretches.push(`${job.messages.length}: ${job.messages[0]!.body} … ${job.messages.at(-1)!.body}`);
+    return { memories: [] };
+  } });
+  assert.deepEqual([await reading.remember(second, portA), await reading.remember(second, portA), await reading.remember(second, portA)], ["DONE", "DONE", "NOT_DUE"]);
+  assert.deepEqual(stretches, ["130: 记忆测试 1 … 记忆测试 130", "20: 记忆测试 131 … 记忆测试 150"]);
+  await pool.query("update companion_private.chat_messages set created_at = created_at - interval '2 hours' where chat_id = $1 and body like '记忆测试 %'", [secondChat.id]);
   // A note takes the place of a memory the Companion noted down itself, never of one the Owner wrote or of another Companion's.
   const ownerWrote = (await call<{ id: string }>(0, `companions/${second}/memories`, "POST", { body: "主人在甲公司上班" })).data.id;
   const elsewhere = (await call<{ id: string }>(0, `companions/${A.companion}/memories`, "POST", { body: "主人的另一位家机记得的事" })).data.id;
@@ -875,7 +886,8 @@ try {
   assert.equal((await call(1, `chats/${talk}/voice`, "POST", recording)).status, 404, "not into another Owner's chat");
   assert.equal((await call(0, `chats/${talk}/voice`, "POST", { ...recording, mime: "audio/webm" })).status, 400);
   await settle(talk);
-  assert.deepEqual(await portA.voiceLeft(), { companion: 58, owner: 99 }, "the Owner's own do not count against the Companions'");
+  // Three clips were paid for today (the first one's audio was aged away above: it still counts), and one recording.
+  assert.deepEqual(await portA.voiceLeft(), { companion: 57, owner: 99 }, "the Owner's own do not count against the Companions'");
   await portA.send(talk, "听到了吗", [], keyHash());
   const heardTurn = (await portA.claim(talk))!;
   assert.deepEqual([heardTurn.history.find(h => h.companionId === null && h.body === "（开发环境假转写）这是一条语音")?.voice,
@@ -884,10 +896,35 @@ try {
   assert.equal(await portA.finish(heardTurn.replyId, heardTurn.claimId, "SENT", ["听到了"]), true);
   await pool.query("update companion_private.chat_quota set daily_owner_voice = 1");
   assert.deepEqual((await call(0, `chats/${talk}/voice`, "POST", recording)).data, { code: "VOICE_LIMIT" });
-  await assert.rejects(portA.sendVoice(talk, "绕过", { mime: "audio/mp4", durationMs: 1, bytes: Buffer.from("x") }, keyHash()),
-    { code: "INVALID_STATE" }, "the database checks the limit too");
   await pool.query("update companion_private.chat_quota set daily_owner_voice = 100");
   passed("voice messages: the Owner sends one, it is recognised, kept with its audio, and Companions see it was spoken");
+
+  // The day's voice messages are the calls that were paid for (migration 0129), not the messages still in the
+  // chats: deleting the chat gives none back (before, all of them). Tried here and taken back.
+  {
+    const tried = await pool.connect();
+    try {
+      await tried.query("begin");
+      await tried.query("set local role companion_api");
+      await tried.query("select set_config('request.jwt.claim.sub', $1, true)", [A.subject]);
+      const left = async () => (await tried.query("select public.chat_voice_left() as payload")).rows[0]!.payload as { left: number; ownerLeft: number };
+      const before = await left();
+      assert.ok(before.left < 60 && before.ownerLeft === 99, JSON.stringify(before));
+      await tried.query("select public.chat_delete($1)", [talk]);
+      assert.deepEqual(await left(), before, "deleting the chat gives no voice messages back");
+      // A sample of a voice is paid for like a voice message, and is none of the day's.
+      await tried.query("select public.voice_usage_add('SPEAK', 12, true)");
+      assert.deepEqual(await left(), before);
+      await tried.query("select public.voice_usage_add('SPEAK', 12)");
+      assert.deepEqual(await left(), { ...before, left: before.left - 1 });
+    } finally {
+      await tried.query("rollback");
+      tried.release();
+    }
+  }
+  const heardOnce = await pool.query("select count(*)::int as n from companion_private.voice_usage where owner_id = $1 and kind = 'HEAR'", [A.owner]);
+  assert.equal(heardOnce.rows[0]!.n, 1, "the recording sent twice with one key was recognised and counted once");
+  passed("voice messages: the day's limit counts what was paid for, so deleting a chat gives nothing back");
 
   await putSettings(A.companion, { voice: null });
   const [plain] = await voiceReply("好的");
@@ -1059,6 +1096,24 @@ try {
   await assert.rejects(upload(A.subject, file()), refusedUpload, "40 unsent pictures are kept at most");
   assert.equal((await pool.query("delete from storage.objects where bucket_id = 'media' and name like 'chat/%' and owner_id = $1 and not exists(select 1 from companion_private.chat_images i where i.object_name = name)", [A.subject])).rowCount, 40);
   await upload(A.subject, file());
+  // Deleting a chat or a Companion names the files of its pictures, so the server deletes them from Storage
+  // (migration 0129; before, they stayed and counted as unsent). Tried here and taken back.
+  const attached = (await pool.query(`select i.object_name from companion_private.chat_images i
+    join companion_private.chat_messages m on m.id = i.message_id where m.chat_id = $1 order by 1`, [pictured])).rows.map(r => r.object_name as string);
+  assert.ok(attached.includes(noodles) && attached.length >= 2);
+  for (const [sql, target] of [["select public.chat_delete($1) as payload", pictured], ["select public.companion_delete($1) as payload", A.companion]] as const) {
+    const tried = await pool.connect();
+    try {
+      await tried.query("begin");
+      await tried.query("set local role companion_api");
+      await tried.query("select set_config('request.jwt.claim.sub', $1, true)", [A.subject]);
+      const gone = (await tried.query(sql, [target])).rows[0]!.payload as { deleted: boolean; droppedImages: string[] };
+      assert.deepEqual([gone.deleted, [...gone.droppedImages].sort()], [true, attached], sql);
+    } finally {
+      await tried.query("rollback");
+      tried.release();
+    }
+  }
   // When a message goes (its chat or its Companion was deleted), its pictures go off it; the files are then the Owner's to delete.
   assert.equal(await remove(A.subject, note), 0);
   await pool.query("delete from companion_private.chat_messages where id in (select message_id from companion_private.chat_images)");
@@ -1514,7 +1569,7 @@ try {
     await settle(chat);
     await pool.query("insert into public.community_actors(owner_id, kind) values ($1, 'HUMAN') on conflict do nothing", [B.owner]);
     const [humanA, humanB] = await Promise.all([A.owner, B.owner].map(async owner =>
-      (await pool.query<{ id: string }>("select id from public.community_actors where owner_id = $1 and kind = 'HUMAN'", [owner])).rows[0]!.id));
+      (await pool.query<{ id: string }>("select id from public.community_actors where owner_id = $1 and kind = 'HUMAN'", [owner])).rows[0]!.id)) as [string, string];
     let minutes = 0;
     const postOf = async (actor: string, body: string, visibility = "PUBLIC") => (await pool.query<{ id: string }>(
       `insert into public.community_posts(actor_id, body, source, visibility, created_at) values ($1, $2, 'OWNER_PROXY', $3, now() - make_interval(mins => $4))

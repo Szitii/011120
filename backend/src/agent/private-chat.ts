@@ -41,6 +41,8 @@ export class PrivateChatPolls {
         if (agent.scopes.includes("CHAT_REPLY")) await port.ready();
         const deadline = Date.now() + 20_000;
         do {
+          // An agent that hung up gets nothing more: a turn claimed for it would be lost for two minutes.
+          if (request.gone?.aborted) break;
           const delivery = await port.claim();
           // A turn of its own carries no words of the Owner's to screen (a reminder's note passed the scan when it was set).
           if (delivery?.body === null) return response(200, delivery);

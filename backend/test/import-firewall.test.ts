@@ -219,10 +219,23 @@ describe("character card parser hardening", () => {
     for (const text of ["-@example.com", "call me @home", "a@b", "a@b.c"]) {
       assert.equal(hasPii(text), false, text);
     }
-    const started = process.hrtime.bigint();
-    assert.equal(hasPii("a.".repeat(16_000)), false);
-    const elapsedMs = Number(process.hrtime.bigint() - started) / 1e6;
-    assert.ok(elapsedMs < 250, `a crafted 32 KB string must not stall the scan (took ${elapsedMs} ms)`);
+    for (const crafted of ["a.".repeat(16_000), "_".repeat(32_000), ".".repeat(32_000), "-@".repeat(16_000)]) {
+      const started = process.hrtime.bigint();
+      assert.equal(hasPii(crafted), false);
+      const elapsedMs = Number(process.hrtime.bigint() - started) / 1e6;
+      assert.ok(elapsedMs < 250, `a crafted 32 KB string must not stall the scan (took ${elapsedMs} ms)`);
+    }
+  });
+
+  it("takes phone numbers for private data, not dates, ranges and amounts", () => {
+    for (const text of ["打 13800138000", "010-12345678", "+852 6123 4567", "(415) 555-0100 x", "身份证 110101199003078515",
+      "2026-01-05 13800138000", "看 https://example.com/a 再打13800138000"]) {
+      assert.equal(hasPii(text), true, text);
+    }
+    for (const text of ["生日：2001-05-12", "身高 175 - 180", "1995-2003 年", "3.14159265", "明天 2026-12-13 08:00 见", "2026/1/5",
+      "https://pay.example.com/o/1234567890", "6655 4433"]) {
+      assert.equal(hasPii(text), false, text);
+    }
   });
 
   it("keeps finding previews well-formed when the cut falls inside an emoji", () => {

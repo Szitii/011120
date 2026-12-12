@@ -269,7 +269,8 @@ export function parseCharacterCard(payload: Uint8Array): ParseResult {
         // A trigger word is one line of plain text, as when the Owner types one: control characters in it are spaces.
         const words = Array.isArray(item.keys)
           ? item.keys.flatMap((key) => (typeof key === "string" ? [key.replace(/[\p{Cc}\u2028\u2029\s]+/gu, " ").trim()] : [])) : [];
-        const keys = words.filter((word, at) => word !== "" && words.findIndex((other) => other.toLowerCase() === word.toLowerCase()) === at);
+        const seen = new Set<string>();
+        const keys = words.filter((word) => word !== "" && !seen.has(word.toLowerCase()) && seen.add(word.toLowerCase()));
         const text = typeof item.content === "string" ? item.content.trim() : "";
         if (keys.length === 0 || text === "" || item.enabled === false) {
           scanStrings([item.keys, item.content], path, "EXCLUDED");

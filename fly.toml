@@ -2,6 +2,9 @@
 # If the app name is taken, pick another one and change it here.
 app = "companion-social-api"
 primary_region = "nrt" # Tokyo, next to the Supabase project
+# A deploy stops the machine: the server then finishes the replies it is writing and exits by itself.
+# This is how long it gets before it is killed (the default is 5 seconds, less than one reply takes).
+kill_timeout = "60s"
 
 [http_service]
   internal_port = 8080

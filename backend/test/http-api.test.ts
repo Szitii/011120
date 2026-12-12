@@ -463,4 +463,27 @@ describe("server-only MVP HTTP/API boundary", () => {
     const active = await api.handle(request("GET", "/v0/account/standing", undefined, { authorization: "Bearer other" }));
     assert.deepEqual([active.status, active.body], [200, { status: "ACTIVE" }]);
   });
+
+  it("adults only: without a birth date, or under 18, an Owner can give it, write to the team and close the account, and nothing else", async () => {
+    const owner = new OwnerPort();
+    const used: string[] = [];
+    const chat = { ownerBirthDate: async () => { used.push("birth"); return { birthDate: null, minor: false }; },
+      support: async () => { used.push("support"); return { items: [], unread: 0, nextCursor: null }; } };
+    const api = new MvpApiBoundary({
+      sessions: { resolve: async (token) => ({ ownerId, owner, chat: chat as never,
+        ...(token === "owner-token" ? { ageGate: "BIRTH_DATE_REQUIRED" as const } : token === "young" ? { ageGate: "UNDERAGE" as const } : {}) }) },
+      id: () => fixedId,
+    });
+    const as = (token: string, path: string) => api.handle(request("GET", path, undefined, { authorization: `Bearer ${token}` }))
+      .then(r => [r.status, (r.body as { code?: string }).code]);
+    assert.deepEqual(await as("owner-token", "/v0/identity-context"), [403, "BIRTH_DATE_REQUIRED"]);
+    assert.deepEqual(await as("owner-token", "/v0/chats"), [403, "BIRTH_DATE_REQUIRED"]);
+    assert.deepEqual(await as("owner-token", "/v0/community/feed?actorKind=OWNER&actorId=" + ownerId), [403, "BIRTH_DATE_REQUIRED"]);
+    assert.deepEqual(await as("owner-token", "/v0/owner/birth-datex"), [403, "BIRTH_DATE_REQUIRED"], "only the routes themselves");
+    assert.deepEqual(await as("owner-token", "/v0/exports"), [403, "BIRTH_DATE_REQUIRED"]);
+    assert.deepEqual(await as("young", "/v0/identity-context"), [403, "UNDERAGE"]);
+    assert.deepEqual([(await as("owner-token", "/v0/owner/birth-date"))[0], (await as("young", "/v0/support"))[0], used], [200, 200, ["birth", "support"]]);
+    assert.deepEqual((await api.handle(request("GET", "/v0/account/standing"))).body, { status: "ACTIVE", ageGate: "BIRTH_DATE_REQUIRED" });
+    assert.deepEqual(await as("grown", "/v0/identity-context"), [200, undefined], "an adult is let in");
+  });
 });

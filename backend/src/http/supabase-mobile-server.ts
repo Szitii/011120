@@ -79,7 +79,14 @@ async function main() {
   const pushEvery = Number(pushSeconds);
   const stopPush = !Number.isFinite(pushEvery) || pushEvery <= 0 ? () => undefined
     : new PushSender({ server: new PgOwnerExecutor(pool, null), ...(expoAccessToken ? { accessToken: expoAccessToken } : {}) }).start(pushEvery * 1000);
-  const shutdown = () => { stopKeys(); stopDiaries(); stopPosts(); stopReminders(); stopReach(); stopLife(); stopPush(); server.close(() => { void pool.end(); }); };
+  // Going down (a deploy): nothing new is started or let in, and the replies being written for waiting
+  // Owners are finished first. fly.toml gives that a minute; a reply still unwritten then is written by
+  // the next server, once its two-minute hold is over and the app asks for the chat again.
+  const shutdown = () => {
+    stopKeys(); stopDiaries(); stopPosts(); stopReminders(); stopReach(); stopLife(); stopPush();
+    server.close();
+    void chat.replies.idle().then(() => { server.closeAllConnections(); return pool.end(); }).catch(() => undefined);
+  };
   process.once("SIGINT", shutdown);
   process.once("SIGTERM", shutdown);
   await new Promise<void>((resolve, reject) => {

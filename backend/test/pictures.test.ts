@@ -282,14 +282,18 @@ it("hands a loop that is already writing the chat the newest request's way to fe
   const held = new Promise<void>(resolve => { release = resolve; });
   const kept: unknown[][] = [];
   let done = 0;
-  const port = { claim: async () => turns.shift() ?? null, finish: async () => { done += 1; return true; },
+  const port = { reachBegin: async () => ({ status: "QUEUED", chatId }),
+    claim: async () => turns.shift() ?? null, finish: async () => { done += 1; return true; },
     imageSeen: async (...args: unknown[]) => { kept.push(args); return { noted: true }; }, memoryBegin: async () => ({ status: "OFF" }) } as unknown as ChatPort;
   let first = true;
   const model: ChatModel = { reply: async () => { if (first) { first = false; await held; } return { messages: ["好"] }; },
     see: async () => ({ description: "一碗面" }) };
   const replies = new ChatReplies(model);
-  replies.kick(chatId, port);
+  void replies.reachOut("companion", port);
+  await new Promise(resolve => { setTimeout(resolve, 5); });
   replies.kick(chatId, port, async () => pic(jpeg, "image/jpeg"));
+  await new Promise(resolve => { setTimeout(resolve, 5); });
+  assert.equal(turns.length, 1, "the request started no second loop: the Owner's turn waits for the one that is writing");
   release();
   for (let i = 0; i < 200 && done < 2; i += 1) await new Promise(resolve => { setTimeout(resolve, 5); });
   assert.deepEqual([done, kept], [2, [[one, "一碗面"]]]);

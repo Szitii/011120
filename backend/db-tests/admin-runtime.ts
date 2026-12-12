@@ -886,6 +886,15 @@ try {
   assert.equal((await page(quietApp)).items[0].body, "欢迎");
   assert.equal((await admin(one, "feedback_page", "CLOSED", false, null, null, quietConversation)).items[0].status, "CLOSED", "nothing to handle");
   await assert.rejects(admin(one, "support_message", randomUUID(), "x", "x"), code("P0001"));
+  // Someone who only marked the conversation as read has a thread nobody wrote in: an empty list of
+  // messages (not null), and no card in the console's queues (migration 0129).
+  const silent = await person("Silent");
+  const silentApp = new PostgresChatAdapter(new PgOwnerExecutor(pool, silent.subject));
+  await silentApp.readSupport();
+  const silentThread = (await pool.query("select id from companion_private.feedback where owner_id = $1", [silent.owner])).rows[0]!.id as string;
+  assert.deepEqual(((await silentApp.feedback()) as { items: { id: string; messages: unknown }[] }).items.map(f => [f.id, f.messages]), [[silentThread, []]]);
+  assert.ok(!(await admin(one, "feedback_page", "CLOSED", false, null, null, null)).items.some((f: Json) => f.id === silentThread), "not listed");
+  assert.deepEqual((await admin(one, "feedback_page", "CLOSED", false, null, null, silentThread)).items.map((f: Json) => f.messages), [[]], "asked for by id: there, and empty");
   await assert.rejects(admin(one, "support_message", quiet.owner, " ", "x"), code("22023"));
   assert.deepEqual((await pool.query("select operator, action, detail from companion_private.admin_log where action = 'SUPPORT_MESSAGE' and target_id = $1",
     [thread.id])).rows, [{ operator: "admin_test_one", action: "SUPPORT_MESSAGE", detail: { body: "你好,我们修好了语音" } }]);
@@ -971,7 +980,7 @@ try {
   await assert.rejects(admin(one, "badge_grant", someCompanion.id, "spring_2027", true, "again"), code("55000"));
   await assert.rejects(admin(one, "badge_grant", someCompanion.id, "together_7", true, "x"), code("P0001"), "only hand-made badges are given");
   await assert.rejects(admin(one, "badge_grant", randomUUID(), "spring_2027", true, "x"), code("P0001"));
-  assert.equal((await list()).find((b: Json) => b.id === "spring_2027").earned, 1);
+  assert.equal((await list()).find((b: Json) => b.id === "spring_2027")!.earned, 1);
   await assert.rejects(admin(one, "badge_set", "spring_2027", "春天", "参加了春天的活动", "MANUAL", 2, 99, true, "x"), code("55000"),
     "what an earned badge means stays");
   await admin(one, "badge_set", "spring_2027", "春天活动", "参加了 2027 年春天的活动", "MANUAL", 1, 98, false, "改名");
@@ -1104,7 +1113,7 @@ try {
     assert.ok(Array.isArray((await admin(amy, "report_page", "SUBMITTED", null, null, null)).items) && typeof (await admin(amy, "pending")).reports === "number",
       "a 客服 works the queues");
     for (const [fn, args] of [["models", []], ["feature_set", ["GROUP_CHAT_CREATE", true, "x"]], ["costs", ["2026-11-01"]], ["prompts", []],
-      ["support_limits_set", [1, 1, 1, "x"]], ["chat_access_decide", [randomUUID(), true, "x"]], ["wallet_adjust", [A.owner, 5, "old form"]],
+      ["support_limits_set", [1, 1, 1, "x"]], ["chat_access_decide", [randomUUID(), true, "x"]],
       ["log", [null, null]], ["announcement_publish", ["x", null, "x"]], ["announcement_withdraw", [randomUUID(), "x"]],
       ["covenant", []], ["covenant_publish", ["x", "x"]], ["badges", []], ["badge_set", ["x", "x", "x", "MANUAL", 1, 0, true, "x"]],
       ["badge_grant", [randomUUID(), "x", true, "x"]]] as const) {

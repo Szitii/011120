@@ -9,7 +9,7 @@ import { createPgPool } from "../src/persistence/postgres/index.ts";
 import type {
   ActorContext, CommunityNotification, CommunityPage, CommunityPost, CommunityProfile,
 } from "../../contracts/community.ts";
-import type { ActiveIdentityContext, OwnerCompanionCollection } from "../../frontend/src/contracts.ts";
+import type { ActiveIdentityContextView as ActiveIdentityContext, OwnerCompanionSummaryView } from "../src/http/types.ts";
 
 const connectionString = process.env.DATABASE_URL;
 if (!connectionString || process.env.COMPANION_SOCIAL_DEV_DATABASE !== "1") {
@@ -115,7 +115,7 @@ try {
   console.log("Account integration 1: verified subject, fixed-token rejection and distinct Owner mappings");
 
   for (const [token, own, other] of [[tokenA, aiA, aiB], [tokenB, aiB, aiA]] as const) {
-    const roster = await call<OwnerCompanionCollection>(token, "companions");
+    const roster = await call<{ items: OwnerCompanionSummaryView[] }>(token, "companions");
     assert.equal(roster.status, 200);
     assert.deepEqual(roster.data.items.map(item => item.companionId), [own.id]);
     const switchIdentity = (actor: ActorContext) => call<ActiveIdentityContext>(

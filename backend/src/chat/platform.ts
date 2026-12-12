@@ -257,9 +257,10 @@ export class PlatformChatModel implements ChatModel {
   }
 
   /**
-   * Book, call, settle. The reservation is rounded up to whole cents and the settlement to the
-   * nearest cent, so cheap calls do not each eat a cent of the daily budget. A failed call, or one
-   * whose provider reported no usage, is charged its whole reservation.
+   * Book, call, settle. The reservation is rounded up to whole cents; the settlement is the real cost,
+   * fractions of a cent and all, and the database books the whole cents (what is below one stays with
+   * the Owner until it adds up: chat_settle), so cheap calls do not each eat a cent of the daily budget.
+   * A failed call, or one whose provider reported no usage, is charged its whole reservation.
    *
    * `plain`: the model may search the web for this answer, and this is the prompt without the lines
    * that say so (for a provider that will not take the tool). What a search reads comes back as
@@ -298,7 +299,7 @@ export class PlatformChatModel implements ChatModel {
       await port.settle(booked.transactionId, inputTokens, maxTokens, costMinor, true);
     } else {
       await port.settle(booked.transactionId, result.inputTokens, result.outputTokens,
-        Math.round(this.#catalog.cost(model, result.inputTokens, result.outputTokens)), true);
+        this.#catalog.cost(model, result.inputTokens, result.outputTokens), true);
     }
     // A reply cut off at the token limit is not shown half-finished; the turn fails and can be retried.
     if (result.cutOff) throw new Error("the reply was cut off");

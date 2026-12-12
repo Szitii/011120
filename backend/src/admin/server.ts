@@ -78,7 +78,9 @@ const HEADERS = {
   // same-origin, not no-referrer: a no-referrer page posts its forms with "Origin: null", which is refused below.
   "X-Content-Type-Options": "nosniff", "Referrer-Policy": "same-origin", "Cache-Control": "no-store",
 };
-const FORM_LIMIT = 16_384;
+// A posted form in bytes. Chinese text is sent as 9 bytes a character (%E7%BA%A6), and the longest thing
+// typed here is the covenant: 20,000 characters. (At 16 KB nothing over about 1,800 characters could be saved.)
+const FORM_LIMIT = 262_144;
 const DOLLARS = /^\d{1,7}(\.\d{1,2})?$/;
 const PRICE = /^\d{1,7}(\.\d{1,4})?$/;
 /** Dollars as typed, in cents (a price may be a fraction of a cent). */
@@ -487,6 +489,7 @@ export function createAdminServer(options: AdminServerOptions): Server {
     return [counts.reports, counts.feedback];
   };
 
+  const sent = new Map<string, { db: AdminDb; at: number; run: ReturnType<typeof post> }>();
   async function answer(request: IncomingMessage): Promise<Answer> {
     const url = URL.parse(request.url ?? "/", "http://console");
     if (url === null) return { status: 400, body: "Bad request" };
@@ -517,7 +520,15 @@ export function createAdminServer(options: AdminServerOptions): Server {
       }
       const form = await readForm(request);
       back = backPath(form);
-      const shown = await post(db, url.pathname, form);
+      // An announcement, a reply or a message to an Owner sent twice within three seconds (a double
+      // click on the button) goes out once: the second one gets the first one's answer. Everything
+      // else sets something, and doing that twice changes nothing.
+      const adds = url.pathname === "/announcements" || ROUTES.ownerMessage.test(url.pathname) || ROUTES.feedback.exec(url.pathname)?.[2] === "reply";
+      const same = `${url.pathname}\n${JSON.stringify(form)}`, at = Date.now(), earlier = adds ? sent.get(same) : undefined;
+      for (const [key, was] of sent) if (at - was.at > 3000) sent.delete(key);
+      const run = earlier !== undefined && earlier.db === db ? earlier.run : post(db, url.pathname, form);
+      if (adds && run !== earlier?.run) sent.set(same, { db, at, run });
+      const shown = await run;
       if (shown === null || typeof shown === "object") {
         const to = shown?.back ?? back;
         return { location: `${to}${to.includes("?") ? "&" : "?"}ok=1` };

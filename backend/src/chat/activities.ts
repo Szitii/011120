@@ -73,9 +73,3 @@ export const skillActivity = (title?: string): ChatActivity => {
     summary: safeTitle ? `使用「${safeTitle}」完成了一次查询` : "调用了一项技能完成查询",
   };
 };
-
-export const communityActivity = (summary: string): ChatActivity => ({
-  kind: "COMMUNITY",
-  label: "逛了逛社区",
-  summary,
-});

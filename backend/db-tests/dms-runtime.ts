@@ -108,7 +108,7 @@ try {
   // A request that waits opens once the two follow each other.
   await pool.query("update companion_private.dm_conversations set state = 'REQUEST', started_by = $2 where id = $1", [cb.data.conversation.id, c]);
   await follow(b, c); await follow(c, b);
-  assert.equal((await call(2, `dms/${cb.data.conversation.id}/messages`, "POST", { body: "关注了" })).data.conversation.state, "OPEN");
+  assert.equal((await call<DmSendResult>(2, `dms/${cb.data.conversation.id}/messages`, "POST", { body: "关注了" })).data.conversation.state, "OPEN");
   await pool.query("delete from public.community_follows where (actor_id, target_id) in (($1::uuid, $2::uuid), ($2, $1))", [b, c]);
   await pool.query(`insert into public.community_actors(owner_id, kind, social_twin_id)
     values ($1, 'AI', '00000000-0000-0000-0000-0000000005b1') on conflict do nothing`, [B.owner]);

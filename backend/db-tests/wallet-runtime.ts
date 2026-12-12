@@ -36,9 +36,9 @@ try {
     return (await port.claim(chatId))!;
   };
   const finish = (t: ChatClaim) => port.finish(t.replyId, t.claimId, "ERROR", null);
-  const book = (t: ChatClaim, costMinor: number, purpose: "REPLY" | "DECIDE" = "REPLY") => port.reserve({
+  const book = (t: ChatClaim, costMinor: number, purpose: "REPLY" | "DECIDE" = "REPLY", step?: string) => port.reserve({
     replyId: t.replyId, claimId: t.claimId, purpose, provider: "wallet-test", model: "m-wallet", pricingVersion: "test/1",
-    inputTokens: 100, outputTokens: 100, costMinor, traceId: t.replyId,
+    inputTokens: 100, outputTokens: 100, costMinor, traceId: t.replyId, ...(step === undefined ? {} : { step }),
   });
   const entries = async () => (await pool.query(
     "select kind, delta_free::int as free, delta_paid::int as paid from companion_private.wallet_entries where owner_id = $1 order by id", [A.owner])).rows;
@@ -87,6 +87,34 @@ try {
   assert.deepEqual((await entries()).map(e => e.kind), ["GRANT", "HOLD", "RELEASE", "HOLD", "RELEASE", "HOLD", "RELEASE"]);
   passed("failed and abandoned calls release every credit");
 
+  // ---- fractions of a cent add up, per Owner; a step left open is closed when the next is booked ----
+  await pool.query("delete from companion_private.cost_carry where owner_id = $1", [A.owner]); // what earlier suites left
+  t = await turn();
+  const booked: number[] = [];
+  for (const step of ["a", "b", "c"]) {
+    const small = await book(t, 1, "REPLY", step);
+    assert.equal(small.decision, "RESERVED");
+    if (small.decision !== "RESERVED") continue;
+    await port.settle(small.transactionId, 100, 100, 0.4, true);
+    booked.push((await pool.query(`select actual_cost_minor::int as cost from public.compute_ledger_entries
+      where transaction_id = $1 order by sequence desc limit 1`, [small.transactionId])).rows[0]!.cost);
+  }
+  assert.deepEqual(booked, [0, 0, 1], "three calls of 0.4 cents are one cent");
+  assert.equal((await wallet() as Enabled).available, 970, "and one cent is charged");
+  assert.deepEqual((await pool.query("select minor::float8 as minor from companion_private.cost_carry where owner_id = $1", [A.owner])).rows,
+    [{ minor: 0.2 }], "what is left stays with this Owner");
+  const open = await book(t, 3, "REPLY", "d"); // its settlement never arrives
+  assert.deepEqual([open.decision, (await wallet() as Enabled).available], ["RESERVED", 940]);
+  const next = await book(t, 2, "REPLY", "e");
+  assert.deepEqual([next.decision, (await wallet() as Enabled).available], ["RESERVED", 950], "the open step gave its hold back");
+  if (open.decision === "RESERVED") {
+    assert.deepEqual((await pool.query(`select status, outcome_code from public.compute_ledger_entries
+      where transaction_id = $1 order by sequence desc limit 1`, [open.transactionId])).rows, [{ status: "FAILED", outcome_code: "CHAT_ABANDONED" }]);
+  }
+  await finish(t);
+  assert.equal((await wallet() as Enabled).available, 970);
+  passed("fractions of a cent add up per Owner; a step whose settlement never came is closed by the next booking");
+
   // ---- too few credits, frozen, paid credits last, background floor ----
   await setCredits(30, 0);
   t = await turn();
@@ -120,7 +148,7 @@ try {
   assert.deepEqual(await book(t, 3), { decision: "DISABLED", reason: "PLATFORM_LIMIT" });
   const fits = await book(t, 2);
   assert.equal(fits.decision, "RESERVED", "exactly up to the cap is allowed");
-  assert.deepEqual(await book(t, 1, "DECIDE"), { decision: "DISABLED", reason: "PLATFORM_LIMIT" }, "a running call counts");
+  assert.equal(Number((await pool.query("select companion_private.platform_spent_today() as n")).rows[0]!.n), spent + 2, "a running call counts");
   await pool.query("update companion_private.platform_spend_cap set enabled = false");
   assert.equal((await book(t, 1, "DECIDE")).decision, "RESERVED", "no cap when it is off");
   await finish(t);
@@ -162,14 +190,14 @@ try {
     [1500, true, 20, 500]);
   assert.equal((await wallet() as Enabled).priceVersion, "credits/20-per-cent");
   await setCredits(100, 0);
-  assert.deepEqual((await pool.query("select companion_admin.wallet_adjust($1, 50, 'beta tester') as r", [A.owner])).rows[0]!.r,
+  assert.deepEqual((await pool.query("select companion_admin.wallet_adjust($1, 50, 'beta tester', gen_random_uuid()) as r", [A.owner])).rows[0]!.r,
     { freeCredits: 150, paidCredits: 0 });
-  assert.deepEqual((await pool.query("select companion_admin.wallet_adjust($1, -1000, 'take back') as r", [A.owner])).rows[0]!.r,
+  assert.deepEqual((await pool.query("select companion_admin.wallet_adjust($1, -1000, 'take back', gen_random_uuid()) as r", [A.owner])).rows[0]!.r,
     { freeCredits: 0, paidCredits: 0 }, "never below zero");
   assert.deepEqual(await logged("WALLET_ADJUST"), { credits: -150, before: 150 });
-  await assert.rejects(pool.query("select companion_admin.wallet_adjust($1, 0, 'nothing')", [A.owner]), { code: "22023" });
-  await assert.rejects(pool.query("select companion_admin.wallet_adjust($1, 5, '')", [A.owner]), { code: "22023" });
-  await assert.rejects(pool.query("select companion_admin.wallet_adjust($1, 5, 'nobody')", [randomUUID()]), { code: "P0001" });
+  await assert.rejects(pool.query("select companion_admin.wallet_adjust($1, 0, 'nothing', gen_random_uuid())", [A.owner]), { code: "22023" });
+  await assert.rejects(pool.query("select companion_admin.wallet_adjust($1, 5, '', gen_random_uuid())", [A.owner]), { code: "22023" });
+  await assert.rejects(pool.query("select companion_admin.wallet_adjust($1, 5, 'nobody', gen_random_uuid())", [randomUUID()]), { code: "P0001" });
   // The console's form carries a one-time id: sent twice (a double click), it adds once.
   const form = randomUUID();
   const adjust = () => pool.query("select companion_admin.wallet_adjust($1, 30, 'once', $2) as r", [A.owner, form]);
