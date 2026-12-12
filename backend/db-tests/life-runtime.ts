@@ -44,7 +44,7 @@ try {
     "select public.life_due($1,$2) as payload", [10, platform])).rows[0]!.payload.map(d => d.companionId);
   const rows = async () => (await pool.query("select day::text, status, body from companion_private.companion_life where companion_id = $1 order by day", [A.companion])).rows;
   const context = async () => (await pool.query("select companion_private.chat_owner_context($1, $2) as c", [A.owner, A.companion])).rows[0].c.life as { day: string; body: string }[];
-  const today = (await pool.query("select companion_private.home_today($1)::text as d", [A.companion])).rows[0].d as string;
+  const today = (await pool.query("select companion_private.owner_today($1)::text as d", [A.companion])).rows[0].d as string;
   const day = (offset: number) => new Date(Date.parse(`${today}T00:00:00Z`) + offset * 86_400_000).toISOString().slice(0, 10);
   const chat = (await call<Chat>("chats", "POST", { companionIds: [A.companion] })).data;
   await pool.query("delete from companion_private.chat_messages where chat_id = $1", [chat.id]);
@@ -113,8 +113,13 @@ try {
   const held = await portA.lifeReserve(hanging.lifeId, hanging.claimId, { provider: "fakep", model: "fake-1", pricingVersion: "t", inputTokens: 100, outputTokens: 300, costMinor: 1 });
   assert.equal(held.decision, "RESERVED");
   await pool.query("update companion_private.companion_life set tried_at = now() - interval '4 minutes' where id = $1", [hanging.lifeId]);
+  await setFeature(false);
+  assert.deepEqual(await portA.lifeBegin(A.companion), { status: "OFF" }, "switched off meanwhile: the hanging attempt is still closed");
+  await setFeature(true);
+  assert.deepEqual((await rows()).at(-1)!.status, "FAILED", "and counts as a failed one");
+  await pool.query("update companion_private.companion_life set tried_at = now() - interval '61 minutes' where id = $1", [hanging.lifeId]);
   const again = await portA.lifeBegin(A.companion) as LifeJob;
-  assert.equal(again.lifeId, hanging.lifeId, "the same day's row, taken again");
+  assert.equal(again.lifeId, hanging.lifeId, "the same day's row, taken again after an hour");
   const ledger = async (tx: string) => (await pool.query(`select x.reason_code, x.trigger_event_type, string_agg(e.status, '>' order by e.sequence) as s
     from public.compute_transactions x join public.compute_ledger_entries e on e.transaction_id = x.id where x.id = $1 group by 1, 2`, [tx])).rows[0];
   assert.deepEqual(await ledger((held as { transactionId: string }).transactionId),

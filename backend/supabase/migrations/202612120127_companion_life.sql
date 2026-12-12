@@ -3,7 +3,7 @@ begin;
 -- 家机自己的生活, plan 'AI 情感第一' 5.1, decided 2026-12-12: a Companion has days of its own (what
 -- it did, read, noticed), and brings them up when it talks to its Owner, as a person would.
 --
---   - Once a day per Companion, in the morning of its Owner's day or later, the API server writes
+--   - Once a day per Companion, from 7:00 on its Owner's clock (the one every prompt uses), the API server writes
 --     2 to 3 short lines of what the Companion did that day (life_due, life_begin, life_reserve,
 --     life_finish), with the persona and the last 3 days of its life, so the days follow on.
 --   - Only for Companions whose Owner wrote to them in the one-to-one chat in the last 3 days, and
@@ -37,7 +37,7 @@ alter table companion_private.wallet_entries add constraint wallet_entries_purpo
 create table companion_private.companion_life (
   id uuid primary key default gen_random_uuid(),
   companion_id uuid not null references public.companions(id) on delete cascade,
-  -- The Owner's day (companion_private.home_today).
+  -- The Owner's day (companion_private.owner_today).
   day date not null,
   status text not null check (status in ('WRITING', 'DONE', 'FAILED')),
   body text check (char_length(body) between 1 and 300),
@@ -63,7 +63,9 @@ returns text language sql stable security definer set search_path='' as $$
   select case
     when not companion_private.feature_on('COMPANION_LIFE') then 'OFF'
     when exists(select 1 from companion_private.companion_connections k where k.companion_id = p_companion) then 'OWN_MODEL'
-    when extract(hour from now() at time zone companion_private.home_zone(p_companion)) < companion_private.life_hour() then 'NOT_DUE'
+    when extract(hour from now() at time zone coalesce((select s.time_zone from companion_private.agent_settings s
+      join public.community_actors a on a.id = s.actor_id join public.social_twins t on t.id = a.social_twin_id
+      where t.companion_id = p_companion order by s.revision desc limit 1), 'Asia/Shanghai')) < companion_private.life_hour() then 'NOT_DUE'
     when not exists(select 1 from companion_private.chat_messages h join companion_private.chats ch on ch.id = h.chat_id
       where ch.direct_companion_id = p_companion and h.companion_id is null and h.status = 'SENT'
         and h.shown_at > now() - interval '3 days') then 'NOT_DUE'
@@ -85,7 +87,7 @@ returns jsonb language sql stable security definer set search_path='' as $$
         and h.status = 'SENT' and h.shown_at > now() - interval '3 days')
       and companion_private.life_refusal(c.id) is null
       and not exists(select 1 from companion_private.companion_life l where l.companion_id = c.id
-        and l.day = companion_private.home_today(c.id)
+        and l.day = companion_private.owner_today(c.id)
         and (l.status = 'DONE' or (l.status = 'WRITING' and l.tried_at > now() - interval '3 minutes')
           or (l.status = 'FAILED' and l.tried_at > now() - interval '1 hour')))
     order by 3 nulls first, c.id
@@ -101,17 +103,21 @@ declare o uuid := companion_private.chat_owner(); c uuid := companion_private.ow
   v_today date; l companion_private.companion_life%rowtype; v_refusal text; v_context jsonb;
 begin
   perform companion_private.locked_companion(c);
+  -- Attempts left hanging (any day, also while switched off) give back what they booked first.
+  perform 1 from companion_private.companion_life where companion_id = c and status = 'WRITING' for update;
+  perform companion_private.chat_abandon_compute(o, l2.compute_tx) from companion_private.companion_life l2
+    where l2.companion_id = c and l2.status = 'WRITING' and l2.tried_at <= now() - interval '3 minutes';
+  update companion_private.companion_life set status = 'FAILED', claim_id = null, compute_tx = null
+    where companion_id = c and status = 'WRITING' and tried_at <= now() - interval '3 minutes';
   v_refusal := companion_private.life_refusal(c);
   if v_refusal is not null then return jsonb_build_object('status', v_refusal); end if;
-  v_today := companion_private.home_today(c);
-  delete from companion_private.companion_life where companion_id = c and day < v_today - 7 and status <> 'WRITING';
+  v_today := companion_private.owner_today(c);
+  delete from companion_private.companion_life where companion_id = c and day < v_today - 7;
   select * into l from companion_private.companion_life where companion_id = c and day = v_today for update;
   if found then
     if l.status = 'DONE' then return jsonb_build_object('status', 'DONE'); end if;
     if l.status = 'WRITING' and l.tried_at > now() - interval '3 minutes' then return jsonb_build_object('status', 'WRITING'); end if;
     if l.status = 'FAILED' and l.tried_at > now() - interval '1 hour' then return jsonb_build_object('status', 'NOT_DUE'); end if;
-    -- An attempt left hanging gives back what it booked.
-    perform companion_private.chat_abandon_compute(o, l.compute_tx);
     update companion_private.companion_life set status = 'WRITING', claim_id = gen_random_uuid(), compute_tx = null, tried_at = now()
       where id = l.id returning * into l;
   else
@@ -200,7 +206,7 @@ create function companion_private.life_now(p_companion uuid)
 returns jsonb language sql stable security definer set search_path='' as $$
   select case when not companion_private.feature_on('COMPANION_LIFE') then '[]'::jsonb else coalesce((
     select jsonb_agg(jsonb_build_object('day', l.day, 'body', l.body) order by l.day desc)
-    from companion_private.companion_life l, companion_private.home_today(p_companion) t(today)
+    from companion_private.companion_life l, companion_private.owner_today(p_companion) t(today)
     where l.companion_id = p_companion and l.status = 'DONE' and l.day <= today and l.day >= today - 1), '[]'::jsonb) end
 $$;
 
@@ -237,6 +243,8 @@ $$;
 create function companion_private.companion_life_forget()
 returns trigger language plpgsql security definer set search_path='' as $$
 begin
+  -- The rows before their ledger entries, the order life_finish takes them in.
+  perform 1 from companion_private.companion_life where companion_id = new.id for update;
   perform companion_private.chat_abandon_compute(new.owner_id, l.compute_tx)
     from companion_private.companion_life l where l.companion_id = new.id and l.compute_tx is not null;
   delete from companion_private.companion_life where companion_id = new.id;
