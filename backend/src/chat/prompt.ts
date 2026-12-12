@@ -1323,7 +1323,8 @@ const NOTED_PREFIX = /^\[(?:\d{4}年)?\d{1,2}月\d{1,2}日\]\s*/;
  */
 export function parseMemories(text: string, numbered: readonly string[] = []): MemoryNote[] {
   if (PASSED.test(text)) return [];
-  return noteLines(text).filter(line => !FOLLOW_UP_LINE.test(line)).map(line => {
+  // A follow-up line, also one written in a shape parseFollowUps cannot read, is never a memory.
+  return noteLines(text).filter(line => !line.startsWith("待问")).map(line => {
     const mark = REPLACES.exec(line);
     const body = (mark === null ? line : line.slice(mark[0].length)).replace(NOTED_PREFIX, "").trim();
     return { body, replaces: mark === null ? null : numbered[numberOf(mark[1]!) - 1] ?? null };
