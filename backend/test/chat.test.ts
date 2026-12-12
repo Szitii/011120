@@ -1184,14 +1184,14 @@ it("maps database payloads and errors in the Postgres adapter", async () => {
   assert.deepEqual(seen.at(-1), ["select public.push_device_remove($1) as payload", ["phone-0001"]]);
   await adapter.settings(companion);
   await adapter.saveSettings(companion, { groupActivity: "ACTIVE", companionInteraction: "LIVELY", model: "m", revision: 1 });
-  assert.deepEqual(seen.at(-1)![1], [companion, "ACTIVE", "LIVELY", "m", null, 1, null, null, null, null]);
+  assert.deepEqual(seen.at(-1)![1], [companion, "ACTIVE", "LIVELY", "m", null, 1, null, null, null, null, null]);
   await adapter.saveSettings(companion, { groupActivity: "ACTIVE", companionInteraction: "LIVELY", model: null, voice: "warm",
-    preferredUserTitle: "阿澈", autoMemory: "OFTEN", proactive: "SOMETIMES", revision: 2 });
-  assert.deepEqual(seen.at(-1), ["select public.chat_update_settings($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb) as payload",
-    [companion, "ACTIVE", "LIVELY", null, "warm", 2, "阿澈", "OFTEN", "SOMETIMES", null]]);
+    preferredUserTitle: "阿澈", autoMemory: "OFTEN", proactive: "SOMETIMES", ownKeyLife: true, revision: 2 });
+  assert.deepEqual(seen.at(-1), ["select public.chat_update_settings($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11) as payload",
+    [companion, "ACTIVE", "LIVELY", null, "warm", 2, "阿澈", "OFTEN", "SOMETIMES", null, true]]);
   await adapter.saveSettings(companion, { groupActivity: "ACTIVE", companionInteraction: "LIVELY", model: null, revision: 2,
     replyRules: [{ pattern: "（[^）]*）", flags: "g", replacement: "", enabled: true }] });
-  assert.equal(seen.at(-1)![1].at(-1), '[{"pattern":"（[^）]*）","flags":"g","replacement":"","enabled":true}]', "the whole list; [] clears it, left out keeps it");
+  assert.equal(seen.at(-1)![1].at(-2), '[{"pattern":"（[^）]*）","flags":"g","replacement":"","enabled":true}]', "the whole list; [] clears it, left out keeps it");
   await adapter.worldEntries(companion);
   assert.deepEqual(seen.at(-1), ["select public.world_list($1) as payload", [companion]]);
   await adapter.personaTemplates();
@@ -1234,7 +1234,7 @@ it("maps database payloads and errors in the Postgres adapter", async () => {
   await adapter.deleteWorldEntry(companion, messageId);
   assert.deepEqual(seen.at(-1), ["select public.world_delete($1,$2) as payload", [companion, messageId]]);
   await adapter.saveSettings(companion, { groupActivity: "ACTIVE", companionInteraction: "LIVELY", model: null, preferredUserTitle: null, revision: 3 });
-  assert.deepEqual(seen.at(-1)![1].slice(5), [3, "", null, null, null], "a title left out is null (keep); one cleared is the empty string");
+  assert.deepEqual(seen.at(-1)![1].slice(5), [3, "", null, null, null, null], "a title left out is null (keep); one cleared is the empty string");
   rows = [{ payload: { decision: "QUOTA" } }];
   assert.deepEqual(await adapter.reserve({ replyId: messageId, claimId: "c", purpose: "REPLY", provider: "p", model: "m",
     pricingVersion: "v", inputTokens: 1, outputTokens: 2, costMinor: 3, traceId: "t" }), { decision: "QUOTA" });

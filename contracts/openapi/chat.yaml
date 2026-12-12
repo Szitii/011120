@@ -3417,6 +3417,12 @@ components:
             正则替换 - rules run, in order, over every message the Companion says in chat, before it is
             shown. Always sent ([] when there are none); on PUT, leaving it out keeps the current list
             and [] clears it. 400 when a rule cannot be used.
+        ownKeyLife:
+          type: boolean
+          description: |
+            家机自己的生活 for a Companion on the Owner's own key: true lets its day be written through
+            that key. Off by default; no effect on the platform's models or an Owner's own agent.
+            Always sent; on PUT, leaving it out keeps the current value.
         revision: {type: integer, minimum: 1}
     ReplyRule:
       type: object

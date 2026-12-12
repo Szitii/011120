@@ -732,6 +732,13 @@ export interface ChatSettings {
    * that is empty, longer than 200 characters or not a valid regular expression.
    */
   replyRules?: ReplyRule[];
+  /**
+   * 家机自己的生活 for a Companion on the Owner's own key: true lets its day be written through that
+   * key (the Owner's provider is paid and gets the persona). Off by default. Has no effect on the
+   * platform's models (always written while the operators' switch is on) or on an Owner's own agent
+   * (never written). Always sent; on PUT, leaving it out keeps the current value.
+   */
+  ownKeyLife?: boolean;
   revision: number;
 }
 
