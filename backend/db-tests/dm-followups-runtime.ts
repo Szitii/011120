@@ -84,6 +84,25 @@ try {
   assert.deepEqual(log, [{ operator: LOGINS.boss, detail: { from: today, to: "1990-05-01" } }, { operator: LOGINS.boss, detail: { from: "1990-05-01", to: null } }]);
   passed("the birth date: a real day up to today, set once by the Owner, corrected or cleared only by a 主管 (logged)");
 
+  // ---- adults only: the operators' switch (off unless they turn it on) ----
+  const gate = async (who: typeof kai) => (await new PgOwnerExecutor(pool, who.subject).query<{ g: string | null }>("select public.owner_age_gate() as g", [])).rows[0]!.g;
+  assert.deepEqual([await gate(ann), await gate(kai)], [null, null], "off: nobody is asked for anything");
+  await setFeature("ADULTS_ONLY", true);
+  assert.deepEqual([await gate(ann), await gate(kai)], [null, "BIRTH_DATE_REQUIRED"], "18 today is let in; no birth date is not");
+  const young = await call<{ code: string }>(3, "owner/birth-date", "PUT", { birthDate: almost18 });
+  assert.deepEqual([young.status, young.data.code], [403, "UNDERAGE"], "18 tomorrow");
+  assert.deepEqual([(await call<OwnerBirthDate>(3, "owner/birth-date")).data, await gate(kai)], [{ birthDate: null, minor: false }, "BIRTH_DATE_REQUIRED"],
+    "the refused date is not kept");
+  // Someone whose date was taken while the switch was off, and says under 18:
+  await setFeature("ADULTS_ONLY", false);
+  assert.equal((await call(3, "owner/birth-date", "PUT", { birthDate: almost18 })).status, 200);
+  await setFeature("ADULTS_ONLY", true);
+  assert.equal(await gate(kai), "UNDERAGE");
+  await setFeature("ADULTS_ONLY", false);
+  assert.equal(await gate(kai), null);
+  await boss.query("select companion_admin.owner_birth_date_set($1, null, '测试后清除')", [kai.owner]);
+  passed("adults only: with the switch on, no birth date or one under 18 is refused, and a date under 18 is not kept");
+
   // ---- telephone numbers and e-mail addresses go as written ----
   await follow(ann.actor, ben.actor); await follow(ben.actor, ann.actor);
   const plain = await call<DmSendResult>(0, "dms", "POST", { recipientId: ben.actor, body: "我的电话 13800138000，邮箱 ann@example.com" });

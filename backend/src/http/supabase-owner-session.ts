@@ -51,11 +51,12 @@ export class SupabaseOwnerSessionResolver implements OwnerSessionResolver {
     const subject = await this.#verifySubject(bearerToken);
     const executor = new PgOwnerExecutor(this.#pool, subject);
     // Creates the Owner on first sign-in; null means the account exists but is not ACTIVE.
-    const result = await executor.query<{ id: string | null }>(
-      "select public.claim_owner() as id",
+    // With it, in the same round trip: whether adults-only lets this Owner in (the Owner is claimed first).
+    const result = await executor.query<{ id: string | null; gate: "BIRTH_DATE_REQUIRED" | "UNDERAGE" | null }>(
+      "select o.id, case when o.id is not null then public.owner_age_gate() end as gate from (select public.claim_owner() as id offset 0) o",
       [],
     ).catch(() => { throw new OwnerSessionError("SERVICE_UNAVAILABLE"); });
-    const ownerId = result.rows[0]?.id;
+    const ownerId = result.rows[0]?.id, ageGate = result.rows[0]?.gate;
     if (!ownerId) {
       // A suspended Owner may still use 意见反馈 (to appeal) and learn why: a session for that alone.
       const standing = (await executor.query<{ s: { ownerId: string; since: string; reason: string | null } | null }>(
@@ -67,6 +68,7 @@ export class SupabaseOwnerSessionResolver implements OwnerSessionResolver {
     const at = signedInAt(bearerToken);
     return {
       ownerId,
+      ...(ageGate ? { ageGate } : {}),
       ...(at === undefined ? {} : { signedInAt: at }),
       owner: new PostgresOwnerAdapter(executor),
       community: new PostgresCommunityAdapter(executor),

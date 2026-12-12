@@ -581,7 +581,14 @@ export interface Feedback {
  * GET /v0/account/standing: why the account is refused, if it is. A suspended Owner gets 403
  * ACCOUNT_SUSPENDED on every route but this one, /v0/support and /v0/feedback (where they can appeal).
  */
-export type AccountStanding = { status: "ACTIVE" } | { status: "SUSPENDED"; since: string; reason: string | null };
+export type AccountStanding = { status: "ACTIVE"; ageGate?: AgeGate } | { status: "SUSPENDED"; since: string; reason: string | null };
+/**
+ * Adults only (the operators' switch ADULTS_ONLY, off unless they turn it on): why an active Owner
+ * is not let in. BIRTH_DATE_REQUIRED: no birth date on file; UNDERAGE: under 18 by the one on file.
+ * Every route answers 403 with this code except the birth date, the account's standing, the
+ * conversation with the team, the data export, closing the account and signing a phone out.
+ */
+export type AgeGate = "BIRTH_DATE_REQUIRED" | "UNDERAGE";
 
 /**
  * POST /v0/chats/{chatId}/reports (with an Idempotency-Key): the Owner reports what was said in

@@ -592,6 +592,8 @@ export async function handleChatRequest(
       return response(200, await port.saveOwnerBirthDate(date));
     } catch (error) {
       if (error instanceof PostgresPersistenceError && error.message === "birth date set") return response(409, { code: "BIRTH_DATE_SET" });
+      // Adults only (the operators' switch): a date that makes the Owner under 18 is refused and not kept.
+      if (error instanceof PostgresPersistenceError && error.message === "underage") return response(403, { code: "UNDERAGE" });
       throw error;
     }
   }

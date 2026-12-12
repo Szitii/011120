@@ -514,9 +514,17 @@ export class MvpApiBoundary {
       const session = await authenticate(request, this.#sessions);
       if (session.agent !== undefined) return await handleAgentRequest(request, session, traceId, this.#heartbeats, this.#privateChatPolls);
       // Why the account is refused, if it is (GET /v0/account/standing).
-      if (pathname === "/v0/account/standing" && method === "GET") return json(200, session.standing ?? { status: "ACTIVE" }, traceId);
+      if (pathname === "/v0/account/standing" && method === "GET") {
+        return json(200, session.standing ?? { status: "ACTIVE", ...(session.ageGate ? { ageGate: session.ageGate } : {}) }, traceId);
+      }
       if (session.standing !== undefined && !/^\/v0\/(feedback|support)(\/|$)/.test(pathname)) {
         return problem(403, "ACCOUNT_SUSPENDED", "This account is suspended; only the conversation with the team is open.", traceId);
+      }
+      // Adults only (while the operators' switch is on): until the birth date is on file and says 18 or
+      // more, the Owner can give it, write to the team, sign a phone out, take their data and close the account.
+      if (session.ageGate !== undefined && !/^\/v0\/(owner\/birth-date|feedback|support|account|export|push-devices)(\/|$)/.test(pathname)) {
+        return problem(403, session.ageGate, session.ageGate === "UNDERAGE" ? "This service is for adults only."
+          : "Give your birth date first (PUT /v0/owner/birth-date).", traceId);
       }
       const community = await handleCommunityRequest(request, session, traceId);
       if (community) return community;
