@@ -6,6 +6,13 @@ primary_region = "nrt" # Tokyo, next to the Supabase project
 # This is how long it gets before it is killed (the default is 5 seconds, less than one reply takes).
 kill_timeout = "60s"
 
+# A deploy starts the new server next to the old one and moves requests over only once /healthz says it
+# is up and reaches the database; then the old one is stopped. No gap for the app, and a version that
+# cannot start never takes the place of the one that runs. For that moment two servers run side by
+# side: the database's claims make sure a reply, a diary or a notification is still written once.
+[deploy]
+  strategy = "bluegreen"
+
 [http_service]
   internal_port = 8080
   force_https = true
