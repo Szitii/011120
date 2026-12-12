@@ -692,7 +692,7 @@ try {
   passed("memories it notes down by itself: on by default every 50 messages, every 10 when asked, two at most, its own replaced when outdated, booked, 200 kept with the Owner's own never removed");
 
   // ---- follow-ups (记着要问的事, migration 0126) ----
-  const today = (await pool.query("select companion_private.home_today($1)::text as d", [second])).rows[0].d as string;
+  const today = (await pool.query("select companion_private.owner_today($1)::text as d", [second])).rows[0].d as string;
   const day = (offset: number) => new Date(Date.parse(`${today}T00:00:00Z`) + offset * 86_400_000).toISOString().slice(0, 10);
   const followUps = async () => (await pool.query("select body, ask_on::text as on from companion_private.companion_follow_ups where companion_id = $1 order by ask_on, body", [second])).rows as { body: string; on: string }[];
   const ownerContext = async () => (await pool.query("select companion_private.chat_owner_context($1, $2) as c", [A.owner, second])).rows[0].c.followUps as { id: string; body: string; askOn: string }[];
@@ -745,7 +745,9 @@ try {
   assert.deepEqual(await ownerContext(), [], "switched off: no turn is told");
   await setFollowUp(true);
   // Three days after its day it is no longer told, and the next notes remove it; ten wait at most.
-  await pool.query("update companion_private.companion_follow_ups set ask_on = $2::date where id = $1", [moving, day(-4)]);
+  await pool.query("update companion_private.companion_follow_ups set ask_on = $2::date where id = $1", [moving, day(-2)]);
+  assert.equal((await ownerContext()).length, 1, "its day and the two after it");
+  await pool.query("update companion_private.companion_follow_ups set ask_on = $2::date where id = $1", [moving, day(-3)]);
   assert.deepEqual(await ownerContext(), []);
   await ownerSays(10);
   const many = await portA.memoryBegin(second) as MemoryJob;

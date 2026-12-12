@@ -273,6 +273,8 @@ it("notes follow-ups only where asked, and reads them back apart from the memori
   assert.deepEqual(parseFollowUps(`${PASS}\n待问 2026年12月15日：主人面试`), [], "the marker anywhere: nothing");
   assert.deepEqual(parseFollowUps(`待问 2026年12月15日：${"长".repeat(101)}`), [], "over-long");
   assert.deepEqual(parseFollowUps("主人说待问的事很多"), [], "the word alone is no follow-up");
+  assert.deepEqual(parseMemories("待问 12月15日：主人周一面试\n待问（2026年12月15日）主人面试\n主人怕黑"), [{ body: "主人怕黑", replaces: null }],
+    "a follow-up in a shape that cannot be read is dropped, never kept as a memory");
 });
 
 it("tells a turn what to ask about, one-to-one only, and how to say it was asked", () => {

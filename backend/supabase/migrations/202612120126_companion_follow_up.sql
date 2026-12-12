@@ -41,18 +41,28 @@ alter table companion_private.companion_follow_ups enable row level security;
 alter table companion_private.companion_follow_ups force row level security;
 revoke all on companion_private.companion_follow_ups from public, anon, authenticated;
 
--- How long after its day a follow-up is still asked about.
+-- The Owner's today on the clock every prompt about the Companion uses (chat_owner_context's
+-- timeZone, from the agent settings), so a day the model works out and the day checked agree.
+create function companion_private.owner_today(p_companion uuid)
+returns date language sql stable security definer set search_path='' as $$
+  select (now() at time zone coalesce((select s.time_zone from companion_private.agent_settings s
+    join public.community_actors a on a.id = s.actor_id
+    join public.social_twins t on t.id = a.social_twin_id
+    where t.companion_id = p_companion order by s.revision desc limit 1), 'Asia/Shanghai'))::date
+$$;
+
+-- How many days, its own included, a follow-up is asked about.
 create function companion_private.follow_up_days()
 returns integer language sql immutable set search_path='' as $$ select 3 $$;
 
--- The follow-ups whose day has come (and is not 3 days past), the earliest first, at most 3:
+-- The follow-ups whose day has come (that day and the 2 after it), the earliest first, at most 3:
 -- [{id, body, askOn}]; [] while the switch is off. Callers check the Companion is the Owner's.
 create function companion_private.follow_ups_due(p_companion uuid)
 returns jsonb language sql stable security definer set search_path='' as $$
   select case when not companion_private.feature_on('COMPANION_FOLLOW_UP') then '[]'::jsonb else coalesce((
     select jsonb_agg(jsonb_build_object('id', q.id, 'body', q.body, 'askOn', q.ask_on) order by q.ask_on, q.created_at, q.id)
-    from (select f.* from companion_private.companion_follow_ups f, companion_private.home_today(p_companion) t(today)
-      where f.companion_id = p_companion and f.ask_on <= today and f.ask_on >= today - companion_private.follow_up_days()
+    from (select f.* from companion_private.companion_follow_ups f, companion_private.owner_today(p_companion) t(today)
+      where f.companion_id = p_companion and f.ask_on <= today and f.ask_on > today - companion_private.follow_up_days()
       order by f.ask_on, f.created_at, f.id limit 3) q), '[]'::jsonb) end
 $$;
 
@@ -130,7 +140,7 @@ begin
     'followUps', case when not v_ask then '[]'::jsonb else coalesce((
       select jsonb_agg(jsonb_build_object('id', f.id, 'body', f.body, 'askOn', f.ask_on) order by f.ask_on, f.created_at, f.id)
       from companion_private.companion_follow_ups f
-      where f.companion_id = p_companion and f.ask_on >= companion_private.home_today(p_companion) - companion_private.follow_up_days()), '[]') end);
+      where f.companion_id = p_companion and f.ask_on > companion_private.owner_today(p_companion) - companion_private.follow_up_days()), '[]') end);
 end $$;
 
 drop function public.memory_auto_finish(uuid, uuid, text[], uuid[]);
@@ -138,7 +148,7 @@ drop function public.memory_auto_finish(uuid, uuid, text[], uuid[]);
 -- date), or null. It comes last with a default, so the API server deployed before this migration
 -- keeps working and adds none. While the switch is off they are ignored; so is one whose day is
 -- not from today to 60 days ahead, one it already waits on, and any beyond 10 waiting. Follow-ups
--- more than 3 days past their day are removed here.
+-- no longer asked about (their day and the 2 after it are over) are removed here.
 -- Returns {"accepted", "added", "replaced", "followUps"} (followUps: how many were added).
 create function public.memory_auto_finish(p_companion uuid, p_claim uuid, p_bodies text[], p_replaces uuid[] default null,
   p_follow_ups jsonb default null)
@@ -190,9 +200,9 @@ begin
     insert into companion_private.companion_memories(companion_id, body, source) values (p_companion, v_body, 'AUTO');
     if took then replaced := replaced + 1; else added := added + 1; end if;
   end loop;
-  v_today := companion_private.home_today(p_companion);
+  v_today := companion_private.owner_today(p_companion);
   delete from companion_private.companion_follow_ups
-    where companion_id = p_companion and ask_on < v_today - companion_private.follow_up_days();
+    where companion_id = p_companion and ask_on <= v_today - companion_private.follow_up_days();
   if companion_private.feature_on('COMPANION_FOLLOW_UP') then
     for f in select * from jsonb_array_elements(coalesce(p_follow_ups, '[]')) loop
       v_on := case when companion_private.valid_date_text(f->>'askOn') then (f->>'askOn')::date end;
@@ -249,7 +259,7 @@ end $$;
 create trigger companions_follow_ups_forget after update of status on public.companions
   for each row when (new.status = 'DELETED') execute function companion_private.companion_follow_ups_forget();
 
-revoke all on function companion_private.follow_up_days(), companion_private.follow_ups_due(uuid),
+revoke all on function companion_private.owner_today(uuid), companion_private.follow_up_days(), companion_private.follow_ups_due(uuid),
   companion_private.valid_date_text(text), companion_private.companion_follow_ups_forget(),
   public.memory_auto_finish(uuid, uuid, text[], uuid[], jsonb), public.chat_follow_up_done(uuid, uuid[])
   from public, anon, authenticated;
