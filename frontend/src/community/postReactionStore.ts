@@ -1,4 +1,4 @@
-import type { ActorContext, CommunityPost } from "../../../contracts/community.ts";
+import type { CommunityPost } from "../../../contracts/community.ts";
 
 export type PostReactionSnapshot = {
   likedByMe: boolean;
@@ -14,161 +14,164 @@ export type OptimisticPostEvent =
 type Listener = (viewerKey: string, postId: string, state: PostReactionSnapshot) => void;
 type PrependListener = (viewerKey: string, event: OptimisticPostEvent) => void;
 
-const reactionStore = new Map<string, PostReactionSnapshot>();
-const listeners = new Set<Listener>();
-const prependedFeedStore = new Map<string, CommunityPost[]>();
-const prependListeners = new Set<PrependListener>();
-const postSnapshotStore = new Map<string, CommunityPost>();
-const pendingOptimisticIds = new Set<string>();
-const stableRenderKeyMap = new Map<string, string>();
+type Pending = { value: boolean };
+type Entry = {
+  server: CommunityPost;
+  pendingLike?: Pending;
+  pendingBookmark?: Pending;
+  version: number;
+  renderKey?: string;
+  publishing?: boolean;
+};
 
-function makeViewerKey(viewer: Pick<ActorContext, "kind" | "id">): string {
-  return `${viewer.kind}:${viewer.id}`;
+function project(entry: Entry) {
+  const { server, pendingLike, pendingBookmark } = entry;
+  if (!pendingLike && !pendingBookmark) return server;
+  const likedByMe = pendingLike?.value ?? server.likedByMe;
+  return { ...server, likedByMe,
+    likeCount: Math.max(0, server.likeCount + Number(likedByMe) - Number(server.likedByMe)),
+    bookmarkedByMe: pendingBookmark?.value ?? server.bookmarkedByMe };
 }
 
-function makeEntryKey(viewer: Pick<ActorContext, "kind" | "id">, postId: string): string {
-  return `${makeViewerKey(viewer)}:${postId}`;
-}
-
-export function applyPostReactionOverlay<T extends CommunityPost>(
-  viewer: Pick<ActorContext, "kind" | "id">,
-  post: T,
-): T {
-  const cached = reactionStore.get(makeEntryKey(viewer, post.id));
-  if (!cached) return post;
-  if (
-    cached.likedByMe === post.likedByMe
-    && cached.likeCount === post.likeCount
-    && cached.bookmarkedByMe === post.bookmarkedByMe
-  ) {
-    return post;
+// Each WorldApp session owns one store. Switching away and back creates a new instance.
+export function createPostStore(scope: string, viewerKey: string, limit = 200) {
+  const entries = new Map<string, Entry>();
+  const listeners = new Set<Listener>();
+  const feedListeners = new Set<PrependListener>();
+  let pinned: string[] = [];
+  let clock = 0;
+  let invalidated = -1;
+  let epoch = 0;
+  const version = () => ++clock;
+  const ticket = () => {
+    const captured = epoch;
+    return () => epoch === captured;
+  };
+  function touch(entry: Entry) {
+    const id = entry.server.id;
+    entries.delete(id);
+    entries.set(id, entry);
+    for (const [key, row] of entries) {
+      if (entries.size <= limit) break;
+      if (row.pendingLike || row.pendingBookmark || row.publishing) continue;
+      entries.delete(key);
+      pinned = pinned.filter(item => item !== key);
+    }
+  }
+  function emit(entry: Entry) {
+    const { likedByMe, likeCount, bookmarkedByMe } = project(entry);
+    for (const notify of listeners) notify(viewerKey, entry.server.id, { likedByMe, likeCount, bookmarkedByMe });
+  }
+  function feed(event: OptimisticPostEvent) {
+    for (const notify of feedListeners) notify(viewerKey, event);
+  }
+  function remember(posts: readonly CommunityPost[], started = clock) {
+    if (started < invalidated) return [];
+    return posts.map(server => {
+      const entry = entries.get(server.id) ?? { server, version: started };
+      if (entry.version <= started && !entry.publishing) {
+        entry.server = server;
+        entry.version = started;
+      }
+      touch(entry);
+      return project(entry);
+    });
+  }
+  function snapshot(id: string) {
+    const entry = entries.get(id);
+    if (!entry) return;
+    touch(entry);
+    return project(entry);
+  }
+  function begin(post: CommunityPost, field: "pendingLike" | "pendingBookmark") {
+    const entry: Entry = entries.get(post.id) ?? { server: post, version: clock };
+    if (entry[field]) return;
+    const pending = { value: !(field === "pendingLike" ? entry.server.likedByMe : entry.server.bookmarkedByMe) };
+    entry[field] = pending;
+    entry.version = ++clock;
+    touch(entry);
+    emit(entry);
+    function settle(result?: { liked: boolean; likeCount: number } | { bookmarked: boolean }) {
+      if (entries.get(post.id) !== entry || entry[field] !== pending) return false;
+      if (result && field === "pendingLike" && "liked" in result) {
+        entry.server = { ...entry.server, likedByMe: result.liked, likeCount: result.likeCount };
+      }
+      if (result && field === "pendingBookmark" && "bookmarked" in result) {
+        entry.server = { ...entry.server, bookmarkedByMe: result.bookmarked };
+      }
+      delete entry[field];
+      entry.version = ++clock;
+      touch(entry);
+      emit(entry);
+      return true;
+    }
+    return { value: pending.value, settle };
+  }
+  function forget(id: string) {
+    invalidated = ++clock;
+    entries.delete(id);
+    pinned = pinned.filter(key => key !== id);
+    feed({ type: "remove", tempId: id });
+  }
+  function revokeAuthor(id: string) {
+    invalidated = ++clock;
+    for (const entry of entries.values()) {
+      if (entry.server.author.id === id && !entry.publishing) forget(entry.server.id);
+    }
+  }
+  function reset() {
+    ++epoch;
+    invalidated = ++clock;
+    entries.clear();
+    pinned = [];
+  }
+  function insert(post: CommunityPost, publishing = false, tempId?: string) {
+    if (tempId) entries.delete(tempId);
+    // A feed refresh may already have delivered this post while publishing.
+    const row: Entry = entries.get(post.id) ?? { server: post, version: clock };
+    row.publishing = publishing;
+    row.renderKey = tempId ?? row.renderKey;
+    row.version = ++clock;
+    touch(row);
+    const ids = pinned.filter(id => id !== post.id);
+    const next = tempId && ids.includes(tempId) ? ids.map(id => id === tempId ? post.id : id) : [post.id, ...ids];
+    pinned = next.filter((id, index) => index < 10 || entries.get(id)?.publishing);
+    feed(tempId ? { type: "replace", tempId, post } : { type: "prepend", post });
+  }
+  async function publish(post: CommunityPost, send: () => Promise<CommunityPost>, done: () => void,
+    failed: (error: unknown) => void) {
+    if (entries.has(post.id)) return;
+    insert(post, true);
+    const task = entries.get(post.id);
+    try {
+      const confirmed = await send();
+      if (entries.get(post.id) !== task) return;
+      insert(confirmed, false, post.id);
+      done();
+    } catch (error) {
+      if (entries.get(post.id) !== task) return;
+      entries.delete(post.id);
+      pinned = pinned.filter(id => id !== post.id);
+      feed({ type: "remove", tempId: post.id });
+      failed(error);
+    }
   }
   return {
-    ...post,
-    likedByMe: cached.likedByMe,
-    likeCount: cached.likeCount,
-    bookmarkedByMe: cached.bookmarkedByMe,
+    scope, reset, ticket, version, validRead: (start: number) => start >= invalidated,
+    remember, snapshot, begin, forget, revokeAuthor, insert, publish,
+    cached: () => Array.from(entries.values(), project),
+    prepended: () => pinned.flatMap(id => { const post = snapshot(id); return post ? [post] : []; }),
+    isOptimisticPostPending: (id: string) => !!entries.get(id)?.publishing,
+    getStablePostRenderKey: (id: string) => entries.get(id)?.renderKey ?? id,
+    subscribePostReactions(listener: Listener) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    subscribePrependedPosts(listener: PrependListener) {
+      feedListeners.add(listener);
+      return () => { feedListeners.delete(listener); };
+    },
   };
 }
 
-export function setPostReaction(
-  viewer: Pick<ActorContext, "kind" | "id">,
-  postId: string,
-  state: PostReactionSnapshot,
-): void {
-  reactionStore.set(makeEntryKey(viewer, postId), state);
-  const viewerKey = makeViewerKey(viewer);
-  for (const listener of listeners) {
-    listener(viewerKey, postId, state);
-  }
-}
-
-export function subscribePostReactions(listener: Listener): () => void {
-  listeners.add(listener);
-  return () => {
-    listeners.delete(listener);
-  };
-}
-
-export function prependFeedPost(
-  viewer: Pick<ActorContext, "kind" | "id">,
-  post: CommunityPost,
-  options?: { pending?: boolean },
-): void {
-  const viewerKey = makeViewerKey(viewer);
-  if (options?.pending) pendingOptimisticIds.add(post.id);
-  else pendingOptimisticIds.delete(post.id);
-  postSnapshotStore.set(makeEntryKey(viewer, post.id), post);
-  const existing = prependedFeedStore.get(viewerKey) ?? [];
-  const next = [post, ...existing.filter(item => item.id !== post.id)].slice(0, 10);
-  prependedFeedStore.set(viewerKey, next);
-  for (const listener of prependListeners) {
-    listener(viewerKey, { type: "prepend", post });
-  }
-}
-
-export function replaceOptimisticPost(
-  viewer: Pick<ActorContext, "kind" | "id">,
-  tempId: string,
-  realPost: CommunityPost,
-): void {
-  const viewerKey = makeViewerKey(viewer);
-  pendingOptimisticIds.delete(tempId);
-  pendingOptimisticIds.delete(realPost.id);
-  const stableKey = stableRenderKeyMap.get(tempId) ?? tempId;
-  stableRenderKeyMap.set(realPost.id, stableKey);
-  postSnapshotStore.delete(makeEntryKey(viewer, tempId));
-  postSnapshotStore.set(makeEntryKey(viewer, realPost.id), realPost);
-  const existing = prependedFeedStore.get(viewerKey) ?? [];
-  const replaced = existing.some(item => item.id === tempId)
-    ? existing.map(item => (item.id === tempId ? realPost : item))
-    : [realPost, ...existing.filter(item => item.id !== realPost.id)];
-  prependedFeedStore.set(viewerKey, replaced.slice(0, 10));
-  for (const listener of prependListeners) {
-    listener(viewerKey, { type: "replace", tempId, post: realPost });
-  }
-}
-
-export function removeOptimisticPost(
-  viewer: Pick<ActorContext, "kind" | "id">,
-  tempId: string,
-): void {
-  const viewerKey = makeViewerKey(viewer);
-  pendingOptimisticIds.delete(tempId);
-  postSnapshotStore.delete(makeEntryKey(viewer, tempId));
-  const existing = prependedFeedStore.get(viewerKey) ?? [];
-  prependedFeedStore.set(viewerKey, existing.filter(item => item.id !== tempId));
-  for (const listener of prependListeners) {
-    listener(viewerKey, { type: "remove", tempId });
-  }
-}
-
-export function isOptimisticPostPending(postId: string): boolean {
-  return pendingOptimisticIds.has(postId);
-}
-
-export function getStablePostRenderKey(postId: string): string {
-  return stableRenderKeyMap.get(postId) ?? postId;
-}
-
-export function rememberPostSnapshots(
-  viewer: Pick<ActorContext, "kind" | "id">,
-  posts: readonly CommunityPost[],
-): void {
-  for (const post of posts) {
-    postSnapshotStore.set(makeEntryKey(viewer, post.id), post);
-  }
-}
-
-export function getPostSnapshot(
-  viewer: Pick<ActorContext, "kind" | "id">,
-  postId: string,
-): CommunityPost | undefined {
-  const cached = postSnapshotStore.get(makeEntryKey(viewer, postId));
-  return cached ? applyPostReactionOverlay(viewer, cached) : undefined;
-}
-
-export function getPrependedFeedPosts(
-  viewer: Pick<ActorContext, "kind" | "id">,
-): CommunityPost[] {
-  return prependedFeedStore.get(makeViewerKey(viewer)) ?? [];
-}
-
-export function getCachedViewerPosts(
-  viewer: Pick<ActorContext, "kind" | "id">,
-): CommunityPost[] {
-  const viewerKey = makeViewerKey(viewer);
-  const prefix = `${viewerKey}:`;
-  const list: CommunityPost[] = [...(prependedFeedStore.get(viewerKey) ?? [])];
-  for (const [key, post] of postSnapshotStore.entries()) {
-    if (key.startsWith(prefix)) list.push(post);
-  }
-  return list;
-}
-
-export function subscribePrependedPosts(listener: PrependListener): () => void {
-  prependListeners.add(listener);
-  return () => {
-    prependListeners.delete(listener);
-  };
-}
+export type PostStore = ReturnType<typeof createPostStore>;

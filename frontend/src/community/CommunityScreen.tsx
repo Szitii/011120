@@ -28,17 +28,7 @@ import { DewdropLoader } from "../components/DewdropLoader";
 import { GlassEmptyState } from "../components/GlassEmptyState";
 import { TopGlassToast } from "../components/TopGlassToast";
 import type { Chat } from "../../../contracts/chat.ts";
-import {
-  applyPostReactionOverlay,
-  getPostSnapshot,
-  getPrependedFeedPosts,
-  getStablePostRenderKey,
-  isOptimisticPostPending,
-  rememberPostSnapshots,
-  setPostReaction,
-  subscribePostReactions,
-  subscribePrependedPosts,
-} from "./postReactionStore";
+import type { PostStore } from "./postReactionStore";
 import { setStringAsync } from "expo-clipboard";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import type {
@@ -61,7 +51,7 @@ import type { CommunityTarget } from "../state/navigation";
 import { CommentThread } from "./CommentThread";
 import { findSharedCommentRoot } from "./shared-comment";
 import { CommunityRequestScope } from "./request-scope.ts";
-import { ActorLine, CommunityButton as Button, ContentCard, communityIdentityLabel, ReactionIcon, useCommunityStyles } from "./components.tsx";
+import { clearPostMedia, ActorLine, CommunityButton as Button, ContentCard, communityIdentityLabel, ReactionIcon, useCommunityStyles } from "./components.tsx";
 import { MentionChips, MentionPicker, type Mention } from "./MentionPicker";
 import { useInlineComposer } from "./InlineComposerSuggestions";
 import { ProfileContentHeader } from "../components/ProfileContentHeader";
@@ -139,6 +129,7 @@ const FEED_MAX_WIDTH = 640;
 const MAX_COMMENT_LOOKUP_PAGES = 10;
 
 export function CommunityScreen({
+  store,
   client,
   viewer,
   initialScrollY = 0,
@@ -169,6 +160,7 @@ export function CommunityScreen({
   onRetryLegacyProfile,
   onInitialFeedReady,
 }: {
+  store: PostStore;
   client?: CommunityClient;
   viewer: ActorContext;
   initialScrollY?: number;
@@ -203,6 +195,7 @@ export function CommunityScreen({
   const s = useCommunityStyles();
   const { skin, ui } = useSkin();
   const reducedMotion = useReducedMotion();
+  const { subscribePostReactions, subscribePrependedPosts, getStablePostRenderKey, isOptimisticPostPending } = store;
   const reactionInflight = useRef(new Set<string>());
   const keyboardAvoidRef = useRef<ComponentRef<typeof View>>(null);
   const [keyboardOffset, setKeyboardOffset] = useState(Platform.OS === "ios" ? 96 : 0);
@@ -215,7 +208,7 @@ export function CommunityScreen({
   const [commentLikeState, setCommentLikeState] = useState<Record<string, CommunityLike>>({});
   const page = useMemo<Page>(() => initialTarget ?? { type: "feed" }, [initialTarget]);
   const [mode, setMode] = useState<FeedTab>("RECOMMENDED");
-  const initialDetailSnapshot = page.type === "detail" ? getPostSnapshot(viewer, page.id) : undefined;
+  const initialDetailSnapshot = page.type === "detail" ? store.snapshot(page.id) : undefined;
   const social = useMemo(() => relationships(client, viewer), [client, viewer.kind, viewer.id]);
   const [authorReadFailed, setAuthorReadFailed] = useState(false);
   const [authorProfile, setAuthorProfile] = useState(() => social.author(initialDetailSnapshot?.author));
@@ -313,6 +306,7 @@ export function CommunityScreen({
   }, [scope]);
 
   const load = useCallback(async (cursor?: string, retainFeedDepth = false) => {
+    let started = store.version();
     const current = scope.begin();
     setFailedRead(undefined);
     if (!client || (page.type === "profile" && page.companionId && !managedReady)) {
@@ -362,7 +356,10 @@ export function CommunityScreen({
         const value = await client.feed(viewer, { authorId: profile.id, ...(cursor ? { cursor } : {}) })
           .catch(error => {
             // A managed account can have a projection that's private to its own identity.
-            if (managedId && error instanceof ApiProblemError && (error.status === 403 || error.status === 404)) {
+            if (current() && managedId && error instanceof ApiProblemError && (error.status === 403 || error.status === 404)) {
+              store.revokeAuthor(profile.id);
+              started = store.version();
+              clearPostMedia();
               return { items: [], nextCursor: null };
             }
             throw error;
@@ -408,34 +405,17 @@ export function CommunityScreen({
         visibleProfile.current = next.profile;
         if (!managedId) social.following.set(next.profile.id, next.profile.following);
       }
+      if (!store.validRead(started)) return;
       const withOverlay = (nextData: Data): Data => {
         if (nextData.type === "detail") {
-          rememberPostSnapshots(viewer, [nextData.value.post]);
-          return { ...nextData, value: { ...nextData.value, post: applyPostReactionOverlay(viewer, nextData.value.post) } };
+          const [post] = store.remember([nextData.value.post], started);
+          return { ...nextData, value: { ...nextData.value, post } };
         }
-        if (nextData.type === "feed") {
-          const prepended = !cursor && page.type === "feed" ? getPrependedFeedPosts(viewer) : [];
-          const merged = prepended.length > 0
-            ? mergeRows(prepended, nextData.value.items)
-            : nextData.value.items;
-          rememberPostSnapshots(viewer, merged);
-          return {
-            ...nextData,
-            value: {
-              ...nextData.value,
-              items: merged.map(item => applyPostReactionOverlay(viewer, item)),
-            },
-          };
-        }
-        if (nextData.type === "profile" || nextData.type === "bookmarks") {
-          rememberPostSnapshots(viewer, nextData.value.items);
-          return {
-            ...nextData,
-            value: {
-              ...nextData.value,
-              items: nextData.value.items.map(item => applyPostReactionOverlay(viewer, item)),
-            },
-          };
+        if (nextData.type === "feed" || nextData.type === "profile" || nextData.type === "bookmarks") {
+          const rows = store.remember(nextData.value.items, started);
+          const items = nextData.type === "feed" && !cursor && page.type === "feed"
+            ? mergeRows(store.prepended(), rows) : rows;
+          return { ...nextData, value: { ...nextData.value, items } };
         }
         return nextData;
       };
@@ -471,7 +451,18 @@ export function CommunityScreen({
       });
     } catch (e) {
       if (current()) {
+        if (!store.validRead(started)) return;
         if (e instanceof ApiProblemError && (e.status === 401 || e.status === 403 || e.status === 404)) {
+          if (page.type === "detail" && e.status !== 401) {
+            store.forget(page.id);
+            clearPostMedia(page.id);
+          } else if (page.type === "profile" && page.id && e.status !== 401) {
+            store.revokeAuthor(page.id);
+            clearPostMedia();
+          } else {
+            store.reset();
+            clearPostMedia();
+          }
           setData(previous => profileReady && previous?.type === "profile"
             ? { ...previous, value: { items: [], nextCursor: null } } : undefined);
         }
@@ -487,11 +478,11 @@ export function CommunityScreen({
         }
       }
     }
-  }, [client, viewer.kind, viewer.id, page, mode, scope, managedId, managedReady, onInitialFeedReady]);
+  }, [client, store, viewer.kind, viewer.id, page, mode, scope, managedId, managedReady, onInitialFeedReady]);
 
   useEffect(() => {
     feedPages.current = 0;
-    const snapshot = page.type === "detail" ? getPostSnapshot(viewer, page.id) : undefined;
+    const snapshot = page.type === "detail" ? store.snapshot(page.id) : undefined;
     if (snapshot && page.type === "detail") {
       setDetailCommentsReady(false);
       setData({ type: "detail", value: { post: snapshot, comments: { items: [], nextCursor: null } } });
@@ -515,12 +506,14 @@ export function CommunityScreen({
   }, []);
 
   useEffect(() => {
-    if (page.type !== "feed") return;
     const currentViewerKey = `${viewer.kind}:${viewer.id}`;
     return subscribePrependedPosts((viewerKey, event) => {
       if (viewerKey !== currentViewerKey) return;
       setData(previous => {
-        if (previous?.type !== "feed") return previous;
+        if (event.type === "remove" && (previous?.type === "profile" || previous?.type === "bookmarks")) {
+          return { ...previous, value: { ...previous.value, items: previous.value.items.filter(item => item.id !== event.tempId) } };
+        }
+        if (previous?.type !== "feed" || page.type !== "feed") return previous;
         if (event.type === "prepend") {
           const merged = [event.post, ...previous.value.items.filter(item => item.id !== event.post.id)];
           return { ...previous, value: { ...previous.value, items: merged } };
@@ -528,7 +521,7 @@ export function CommunityScreen({
         if (event.type === "replace") {
           const hasTemp = previous.value.items.some(item => item.id === event.tempId);
           const items = hasTemp
-            ? previous.value.items.map(item => (item.id === event.tempId ? event.post : item))
+            ? previous.value.items.filter(item => item.id !== event.post.id).map(item => (item.id === event.tempId ? event.post : item))
             : [event.post, ...previous.value.items.filter(item => item.id !== event.post.id)];
           return { ...previous, value: { ...previous.value, items } };
         }
@@ -538,7 +531,7 @@ export function CommunityScreen({
         };
       });
     });
-  }, [page.type, viewer.kind, viewer.id]);
+  }, [store, page.type, viewer.kind, viewer.id]);
 
   const seenRevision = useRef(revision);
   useEffect(() => {
@@ -587,53 +580,46 @@ export function CommunityScreen({
         if (previous?.type === "feed" || previous?.type === "profile" || previous?.type === "bookmarks") {
           const hasPost = previous.value.items.some(item => item.id === postId);
           if (!hasPost) return previous;
-          const items = previous.type === "bookmarks" && changes.bookmarkedByMe === false
-            ? previous.value.items.filter(item => item.id !== postId) : previous.value.items.map(update);
-          return { ...previous, value: { ...previous.value, items } };
+          return { ...previous, value: { ...previous.value, items: previous.value.items.map(update) } };
         }
         return previous;
       });
     });
-  }, [viewer.kind, viewer.id]);
+  }, [store, viewer.kind, viewer.id]);
+
+  function reactionFailed(error: unknown, id: string) {
+    if (error instanceof ApiProblemError && (error.status === 404 || error.status === 401)) {
+      if (error.status === 401) store.reset();
+      else store.forget(id);
+      clearPostMedia(error.status === 401 ? undefined : id);
+      if (active.current && page.type === "detail") setData(undefined);
+    }
+    if (active.current) setError(communityWriteMessage(error, viewer.kind));
+  }
 
   function toggleBookmark(post: CommunityPost) {
     if (!client?.bookmark || loading) return;
-    const inflightKey = `bookmark:${post.id}`;
-    if (reactionInflight.current.has(inflightKey)) return;
-    reactionInflight.current.add(inflightKey);
-    const prev = { likedByMe: post.likedByMe, likeCount: post.likeCount, bookmarkedByMe: post.bookmarkedByMe };
-    const nextBookmarked = !post.bookmarkedByMe;
+    const tx = store.begin(post, "pendingBookmark");
+    if (!tx) return;
     setError("");
-    setPostReaction(viewer, post.id, { ...prev, bookmarkedByMe: nextBookmarked });
-    void client.bookmark(viewer, post.id, nextBookmarked).then(result => {
-      if (!active.current) return;
-      setPostReaction(viewer, post.id, { ...prev, bookmarkedByMe: result.bookmarked });
+    void client.bookmark(viewer, post.id, tx.value).then(result => {
+      if (tx.settle(result) && !result.bookmarked && active.current) {
+        setData(previous => previous?.type === "bookmarks"
+          ? { ...previous, value: { ...previous.value, items: previous.value.items.filter(item => item.id !== post.id) } }
+          : previous);
+      }
     }).catch(e => {
-      setPostReaction(viewer, post.id, prev);
-      if (active.current) setError(communityWriteMessage(e, viewer.kind));
-    }).finally(() => {
-      reactionInflight.current.delete(inflightKey);
+      if (tx.settle()) reactionFailed(e, post.id);
     });
   }
 
   function toggleLike(post: CommunityPost) {
     if (!client?.like || loading) return;
-    const inflightKey = `like:${post.id}`;
-    if (reactionInflight.current.has(inflightKey)) return;
-    reactionInflight.current.add(inflightKey);
-    const prev = { likedByMe: post.likedByMe, likeCount: post.likeCount, bookmarkedByMe: post.bookmarkedByMe };
-    const nextLiked = !post.likedByMe;
-    const nextCount = Math.max(0, post.likeCount + (nextLiked ? 1 : -1));
+    const tx = store.begin(post, "pendingLike");
+    if (!tx) return;
     setError("");
-    setPostReaction(viewer, post.id, { ...prev, likedByMe: nextLiked, likeCount: nextCount });
-    void client.like(viewer, post.id, nextLiked).then(result => {
-      if (!active.current) return;
-      setPostReaction(viewer, post.id, { ...prev, likedByMe: result.liked, likeCount: result.likeCount });
-    }).catch(e => {
-      setPostReaction(viewer, post.id, prev);
-      if (active.current) setError(communityWriteMessage(e, viewer.kind));
-    }).finally(() => {
-      reactionInflight.current.delete(inflightKey);
+    void client.like(viewer, post.id, tx.value).then(result => tx.settle(result)).catch(e => {
+      if (tx.settle()) reactionFailed(e, post.id);
     });
   }
 
@@ -942,7 +928,7 @@ export function CommunityScreen({
     postActions.current = { openActor, navigate, toggleLike, toggleBookmark, onTopicPress, openShareSheet };
   });
 
-  const mediaCacheScope = `${viewer.kind}:${viewer.id}`;
+  const mediaCacheScope = store.scope;
   function renderPost(post: CommunityPost, entranceIndex?: number) {
     const isPending = isOptimisticPostPending(post.id);
     return <CommunityPostCard key={getStablePostRenderKey(post.id)} post={post} actions={postActions}
@@ -1578,7 +1564,8 @@ export function CommunityScreen({
                   const target = blockTarget;
                   void mutate(
                     () => client.block(viewer, target.id, true, communityRequestKey()),
-                    { nextPage: { type: "blocks" } },
+                    { success: () => { store.revokeAuthor(target.id); clearPostMedia(); },
+                      nextPage: { type: "blocks" } },
                   );
                 }}
               />
@@ -1609,6 +1596,10 @@ export function CommunityScreen({
           void mutate(() => client.remove(viewer, target.kind, target.id, communityRequestKey()), {
             success: () => {
               setDeleteTarget(undefined);
+              if (target.kind === "posts") {
+                store.forget(target.id);
+                clearPostMedia(target.id);
+              }
               for (const path of postMediaPaths) void client.deletePostMedia?.(path).catch(() => undefined);
             },
             refreshCommunity: target.kind === "comments",

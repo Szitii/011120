@@ -1,4 +1,3 @@
-import AsyncStorage from "@react-native-async-storage/async-storage";
 import type { PostVisibility } from "../../../contracts/community";
 import type { Mention } from "./MentionPicker";
 import type { AllowedImageExt, AllowedImageMime } from "./imagePrep";
@@ -34,7 +33,7 @@ export function collectReferencedPhotoPaths(drafts: readonly Pick<SavedPostDraft
   const paths = new Set<string>();
   for (const draft of drafts) {
     for (const photo of draft.photos) {
-      paths.add(photo.localPath);
+      paths.add(typeof photo === "string" ? photo : photo.localPath);
     }
   }
   return paths;
@@ -42,153 +41,134 @@ export function collectReferencedPhotoPaths(drafts: readonly Pick<SavedPostDraft
 
 function sortDraftsDesc(drafts: readonly SavedPostDraft[]): SavedPostDraft[] {
   return [...drafts]
-    .sort((a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0))
-    .slice(0, MAX_SAVED_DRAFTS);
+    .sort((a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0));
 }
 
-function parseSavedDraftList(
-  raw: string | null,
-  readPhotos: (val: unknown) => DraftPhoto[],
-  readMentionsFn: (val: unknown) => Mention[],
-  allowedVisibilities: readonly PostVisibility[],
-  defaultAccountLabel: string,
-): SavedPostDraft[] {
-  if (!raw) return [];
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    const out: SavedPostDraft[] = [];
-    const seen = new Set<string>();
-    for (const item of parsed) {
-      if (!item || typeof item !== "object") continue;
-      const rec = item as Record<string, unknown>;
-      if (typeof rec.id !== "string" || typeof rec.text !== "string" || typeof rec.key !== "string") continue;
-      if (seen.has(rec.id)) continue;
-      seen.add(rec.id);
-      const visibility = allowedVisibilities.find(v => v === rec.visibility) ?? "PUBLIC";
-      out.push({
-        id: rec.id,
-        text: rec.text,
-        key: rec.key,
-        photos: sanitizeDraftPhotos(readPhotos(rec.photos)),
-        visibility,
-        mentions: readMentionsFn(rec.mentions),
-        updatedAt: typeof rec.updatedAt === "string" ? rec.updatedAt : new Date().toISOString(),
-        accountLabel: typeof rec.accountLabel === "string" && rec.accountLabel ? rec.accountLabel : defaultAccountLabel,
-      });
-    }
-    return sortDraftsDesc(out);
-  } catch {
-    return [];
-  }
-}
-
-export async function loadDraftBox(options: {
-  boxKey: string;
-  legacyKey: string;
-  readPhotos: (val: unknown) => DraftPhoto[];
-  readMentions: (val: unknown) => Mention[];
+type Storage = {
+  getItem(key: string): Promise<string | null>;
+  setItem(key: string, value: string): Promise<void>;
+  removeItem(key: string): Promise<void>;
+};
+type Draft = Omit<SavedPostDraft, "updatedAt" | "accountLabel">;
+type Decoder = {
+  readPhotos(value: unknown): DraftPhoto[];
+  readMentions(value: unknown): Mention[];
   allowedVisibilities: readonly PostVisibility[];
   defaultAccountLabel: string;
-}): Promise<SavedPostDraft[]> {
-  try {
-    const [boxRaw, legacyRaw] = await Promise.all([
-      AsyncStorage.getItem(options.boxKey).catch(() => null),
-      AsyncStorage.getItem(options.legacyKey).catch(() => null),
-    ]);
-    let list = parseSavedDraftList(
-      boxRaw,
-      options.readPhotos,
-      options.readMentions,
-      options.allowedVisibilities,
-      options.defaultAccountLabel,
-    );
-    if (legacyRaw) {
-      try {
-        const legacy: unknown = JSON.parse(legacyRaw);
-        if (legacy && typeof legacy === "object") {
-          const rec = legacy as Record<string, unknown>;
-          if (typeof rec.text === "string" && typeof rec.key === "string") {
-            const photos = sanitizeDraftPhotos(options.readPhotos(rec.photos));
-            const mentions = options.readMentions(rec.mentions);
-            if (rec.text.trim() || photos.length > 0 || mentions.length > 0) {
-              const migratedId = `legacy-${rec.key}`;
-              if (!list.some(d => d.id === migratedId || d.key === rec.key)) {
-                const visibility = options.allowedVisibilities.find(v => v === rec.visibility) ?? "PUBLIC";
-                list = sortDraftsDesc([
-                  {
-                    id: migratedId,
-                    text: rec.text,
-                    key: rec.key,
-                    photos,
-                    visibility,
-                    mentions,
-                    updatedAt: new Date().toISOString(),
-                    accountLabel: options.defaultAccountLabel,
-                  },
-                  ...list,
-                ]);
-                await AsyncStorage.setItem(options.boxKey, JSON.stringify(list)).catch(() => undefined);
-              }
-            }
-          }
-        }
-        await AsyncStorage.removeItem(options.legacyKey).catch(() => undefined);
-      } catch {
-        // Ignore malformed legacy draft without throwing.
-      }
-    }
-    return list;
-  } catch {
-    return [];
-  }
+};
+
+// Editors and background publications share the same queue, even across remounts.
+const tails = new Map<string, Promise<unknown>>();
+function enqueue<T>(owner: string, work: () => Promise<T>): Promise<T> {
+  const result = (tails.get(owner) ?? Promise.resolve()).then(work, work);
+  tails.set(owner, result);
+  const release = () => { if (tails.get(owner) === result) tails.delete(owner); };
+  void result.then(release, release);
+  return result;
 }
 
-export async function saveDraftToBox(boxKey: string, entry: SavedPostDraft): Promise<SavedPostDraft[]> {
-  let existing: SavedPostDraft[] = [];
-  try {
-    const raw = await AsyncStorage.getItem(boxKey);
-    if (raw) {
-      const parsed: unknown = JSON.parse(raw);
-      if (Array.isArray(parsed)) existing = parsed as SavedPostDraft[];
+export function draftRepository(storage: Storage, owner: string, boxKey: string, legacyKey: string) {
+  const run = <T>(work: () => Promise<T>) => enqueue(owner, work);
+  async function read(): Promise<SavedPostDraft[]> {
+    const raw = await storage.getItem(boxKey);
+    if (raw === null) return [];
+    const rows = JSON.parse(raw);
+    if (!Array.isArray(rows) || rows.some(row => !row || typeof row.id !== "string" ||
+        typeof row.key !== "string" || typeof row.text !== "string" || !Array.isArray(row.photos))) {
+      throw new Error("草稿箱格式异常");
     }
-  } catch {
-    existing = [];
+    return rows;
   }
-  const cleanEntry: SavedPostDraft = {
-    ...entry,
-    photos: sanitizeDraftPhotos(entry.photos),
-    updatedAt: new Date().toISOString(),
+  const write = (rows: SavedPostDraft[]) => storage.setItem(boxKey, JSON.stringify(rows));
+  const active = async (): Promise<Draft | undefined> => {
+    const raw = await storage.getItem(legacyKey);
+    if (raw === null) return;
+    const entry = JSON.parse(raw);
+    if (typeof entry?.text !== "string" || typeof entry.key !== "string") throw new Error("草稿格式异常");
+    return entry;
   };
-  const next = sortDraftsDesc([cleanEntry, ...existing.filter(item => item.id !== entry.id)]);
-  await AsyncStorage.setItem(boxKey, JSON.stringify(next));
-  return next;
-}
-
-export async function deleteDraftFromBox(
-  boxKey: string,
-  draftId: string,
-  currentExtraPhotos: readonly DraftPhoto[] = [],
-): Promise<{ next: SavedPostDraft[]; unreferencedPaths: string[] }> {
-  let existing: SavedPostDraft[] = [];
-  try {
-    const raw = await AsyncStorage.getItem(boxKey);
-    if (raw) {
-      const parsed: unknown = JSON.parse(raw);
-      if (Array.isArray(parsed)) existing = parsed as SavedPostDraft[];
-    }
-  } catch {
-    existing = [];
+  function loadDraftBox(options: Decoder) {
+    return run(async () => {
+      const rows = await read();
+      const legacy = await active();
+      const decode = (row: Draft, id: string): SavedPostDraft => ({
+        ...row, id, photos: sanitizeDraftPhotos(options.readPhotos(row.photos)),
+        mentions: options.readMentions(row.mentions),
+        visibility: options.allowedVisibilities.find(v => v === row.visibility) ?? "PUBLIC",
+        accountLabel: options.defaultAccountLabel, updatedAt: new Date().toISOString(),
+      });
+      if (legacy) {
+        if (!rows.some(row => row.key === legacy.key)) {
+          const migrated = decode(legacy, "legacy-" + legacy.key);
+          if (migrated.text.trim() || migrated.photos.length || migrated.mentions.length) {
+            rows.unshift(migrated);
+            await write(rows);
+          } else return sortDraftsDesc(rows);
+        }
+        await storage.removeItem(legacyKey);
+      }
+      return sortDraftsDesc(rows.map(row => ({
+        ...decode(row, row.id), updatedAt: row.updatedAt, accountLabel: row.accountLabel || options.defaultAccountLabel,
+      })));
+    });
   }
-  const removed = existing.find(item => item.id === draftId);
-  const next = existing.filter(item => item.id !== draftId);
-  await AsyncStorage.setItem(boxKey, JSON.stringify(next));
-  const stillReferenced = collectReferencedPhotoPaths([
-    ...next,
-    { photos: [...currentExtraPhotos] },
-  ]);
-  const unreferencedPaths = removed
-    ? removed.photos.map(p => p.localPath).filter(p => !stillReferenced.has(p))
-    : [];
-  return { next, unreferencedPaths };
+  const persist = (draft?: Draft) => run(() => draft
+    ? storage.setItem(legacyKey, JSON.stringify({ ...draft, photos: sanitizeDraftPhotos(draft.photos) }))
+    : storage.removeItem(legacyKey));
+
+  function saveDraftToBox(entry: SavedPostDraft, releaseActive = false) {
+    return run(async () => {
+      const rows = await read();
+      const next = [{ ...entry, photos: sanitizeDraftPhotos(entry.photos), updatedAt: new Date().toISOString() },
+        ...rows.filter(row => row.id !== entry.id)];
+      if (next.length > MAX_SAVED_DRAFTS && next.length > rows.length) throw new Error("草稿箱已满");
+      await write(next);
+      // Never clear an editor revision created while another upload was outstanding.
+      if (releaseActive && (await active())?.key === entry.key) await storage.removeItem(legacyKey);
+      return next;
+    });
+  }
+
+  async function clean(rows: SavedPostDraft[], photos: readonly DraftPhoto[], remove: (path: string) => Promise<void>) {
+    const live = await active();
+    const refs = collectReferencedPhotoPaths(rows);
+    for (const photo of live?.photos ?? []) refs.add(typeof photo === "string" ? photo : photo.localPath);
+    for (const photo of photos) {
+      if (photo.localPath && !refs.has(photo.localPath)) await remove(photo.localPath).catch(() => undefined);
+    }
+  }
+  const cleanup = (photos: DraftPhoto[], remove: (path: string) => Promise<void>) =>
+    run(async () => clean(await read(), photos, remove));
+
+  function deleteDraftFromBox(id: string, extra: DraftPhoto[], remove: (path: string) => Promise<void>) {
+    return run(async () => {
+      const rows = await read();
+      const next = rows.filter(row => row.id !== id);
+      await write(next);
+      const photos = rows.find(row => row.id === id)?.photos ?? [];
+      await clean(next, photos.filter(p => !extra.some(e => e.localPath === p.localPath)), remove).catch(() => undefined);
+      return next;
+    });
+  }
+
+  // Only this exact revision may be checkpointed or removed by a late upload.
+  function checkpoint(entry: Draft, complete = false, remove?: (path: string) => Promise<void>) {
+    return run(async () => {
+      const rows = await read();
+      const match = rows.find(row => row.id === entry.id && row.key === entry.key);
+      if (!match) return false;
+      if (complete) {
+        const next = rows.filter(row => row !== match);
+        await write(next);
+        if (remove) await clean(next, entry.photos, remove);
+      } else {
+        match.photos = sanitizeDraftPhotos(entry.photos);
+        await write(rows);
+      }
+      return true;
+    });
+  }
+  const hasRevision = (draft: Draft) => run(async () =>
+    (await read()).some(row => row.id === draft.id && row.key === draft.key));
+  return { hasRevision, loadDraftBox, saveDraftToBox, deleteDraftFromBox, persist, cleanup, checkpoint };
 }

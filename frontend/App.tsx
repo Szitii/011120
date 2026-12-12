@@ -53,13 +53,13 @@ import { ApiProblemError, RealApiAdapter, safeClientMessage } from "./src/adapte
 import { AccountGate } from "./src/auth/AccountGate";
 import type { AccountBinding, SelfServiceResult } from "./src/auth/account-session";
 import type { ActorContext, CommunityPost, CommunityProfile } from "../contracts/community";
-import { AuthPostImage, CommunityButton, SecondaryHeading } from "./src/community/components";
+import { clearPostMedia, AuthPostImage, CommunityButton, SecondaryHeading } from "./src/community/components";
 import { ChatSettingsScreen } from "./src/chat/ChatSettingsScreen";
 import { FeedbackScreen } from "./src/feedback/FeedbackScreen";
 import { supportsSupport } from "./src/feedback/support";
 import { CreateGroupScreen } from "./src/messages/CreateGroupScreen";
 import { ComposePostScreen } from "./src/community/ComposePostScreen";
-import { prependFeedPost, removeOptimisticPost, replaceOptimisticPost } from "./src/community/postReactionStore";
+import { createPostStore } from "./src/community/postReactionStore";
 import { TopGlassToast } from "./src/components/TopGlassToast";
 import { CommunityScreen, type ManagedProfileActions } from "./src/community/CommunityScreen";
 import { CommunitySearchScreen } from "./src/community/CommunitySearchScreen";
@@ -258,7 +258,7 @@ function SignedInWorld({ baseUrl, supabaseUrl, publishableKey, account, onSignOu
       onHomeVisualReady={onHomeVisualReady}
       onOpenCovenant={() => setCovenant("read")}
       isMockMode={false}
-      account={{ email: account.email, signOut: onSignOut, updatePassword: account.updatePassword, closeAccount: account.closeAccount,
+      account={{ generation: account.generation, email: account.email, signOut: onSignOut, updatePassword: account.updatePassword, closeAccount: account.closeAccount,
         pendingBirthDate: account.pendingBirthDate, clearPendingBirthDate: account.clearPendingBirthDate }}
     />
     {covenant && <CovenantSheet api={client.api} requireAcceptance={covenant === "write"}
@@ -292,6 +292,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
   client: ClientBootstrap;
   isMockMode: boolean;
   account?: {
+    generation: number;
     email?: string;
     signOut: () => void;
     updatePassword?: (password: string) => Promise<SelfServiceResult>;
@@ -478,6 +479,13 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
   const connectionTarget = route.type === "bring-connection" ? resolveOwnedCompanion(rosterForSetup, route.companionId) : undefined;
 
   const authenticatedOwner = identityValue?.viewer.ownerId;
+  const posts = useMemo(() => createPostStore(
+    JSON.stringify([authenticatedOwner, viewerKey, account?.generation]), viewerKey,
+  ), [authenticatedOwner, viewerKey, account?.generation, client.api]);
+  useLayoutEffect(() => () => {
+    posts.reset();
+    clearPostMedia();
+  }, [posts]);
   const avatarMedia = client.api.community;
   const avatarStorage = avatarMedia?.uploadPostMedia && avatarMedia.deletePostMedia
     ? { uploadPostMedia: avatarMedia.uploadPostMedia, deletePostMedia: avatarMedia.deletePostMedia } : undefined;
@@ -1325,7 +1333,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
           accessibilityElementsHidden={!worldVisible}
           style={worldVisible ? { flex: 1 } : styles.inactiveRoot}>
           <CommunityTransition reducedMotion={reducedMotion} visible={worldVisible || composingFromFeed}>
-            <CommunityScreen key={viewerKey} client={client.api.community} viewer={viewer} visible={worldVisible}
+            <CommunityScreen store={posts} key={viewerKey} client={client.api.community} viewer={viewer} visible={worldVisible}
               onInitialFeedReady={onHomeVisualReady}
               ownedCompanions={ownerId ? availableCompanions : undefined}
               listChats={client.api.chat?.listChats}
@@ -1506,7 +1514,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
           reducedMotion={reducedMotion}
           variant={route.target.type === "detail" ? "detail" : "tab"}
         >
-          <CommunityScreen client={targetCommunity}
+          <CommunityScreen store={posts} client={targetCommunity}
             viewer={viewer} initialTarget={route.target} onNavigate={openCommunity} onFollowList={openFollows}
             onTopicPress={authenticatedOwner && !isMockMode ? openTopicSearch : undefined}
             ownedCompanion={managedCompanion} ownedCompanions={ownerId ? availableCompanions : undefined}
@@ -1524,32 +1532,21 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
       )}
 
       {route.type === "compose-post" && viewer && identityValue && client.api.community && (
-        communityPrivacy.value ? <ComposePostScreen key={viewerKey} client={client.api.community} viewer={viewer}
+        communityPrivacy.value ? <ComposePostScreen store={posts} key={viewerKey} client={client.api.community} viewer={viewer}
           initialAuthor={feedAuthor} avatar={composeAvatar} avatarIdentityKey={avatarIdentityKey}
           ownerId={identityValue.viewer.ownerId} defaultVisibility={communityPrivacy.value.defaultVisibility}
           ownedCompanions={availableCompanions} listChats={client.api.chat?.listChats} onBack={goBack}
           onDraftSaved={() => { setDraftSaved({ viewerKey }); goBack(); }}
           onPublished={(post) => {
-            prependFeedPost(viewer, post);
+            posts.insert(post);
             setCommunityRevision(value => value + 1);
             goBack();
           }}
           onOptimisticPublish={(optimisticPost, runPublish) => {
-            const targetViewer = { kind: viewer.kind, id: viewer.id };
-            prependFeedPost(targetViewer, optimisticPost, { pending: true });
+            void posts.publish(optimisticPost, runPublish,
+              () => setCommunityRevision(value => value + 1),
+              error => setPublishToast(error instanceof Error ? error.message : "发布失败，请检查草稿箱。"));
             goBack();
-            void runPublish()
-              .then(serverPost => {
-                replaceOptimisticPost(targetViewer, optimisticPost.id, serverPost);
-                setCommunityRevision(value => value + 1);
-              })
-              .catch(err => {
-                removeOptimisticPost(targetViewer, optimisticPost.id);
-                const msg = err instanceof Error && /[\u4e00-\u9fa5]/.test(err.message)
-                  ? err.message
-                  : "发布失败，草稿已保留，请重试。";
-                setPublishToast(msg);
-              });
           }} /> : <Loading label="正在读取发帖偏好…" />
       )}
 

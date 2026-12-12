@@ -24,10 +24,7 @@ import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
 import { communityRequestKey, type CommunityClient } from "./client";
 import {
-  collectReferencedPhotoPaths,
-  deleteDraftFromBox,
-  loadDraftBox,
-  saveDraftToBox,
+  draftRepository,
   sanitizeDraftPhotos,
   type DraftPhoto,
   type SavedPostDraft,
@@ -41,7 +38,7 @@ import {
 } from "./imagePrep";
 import { MAX_MENTIONS, MentionChips, MentionPicker, type Mention } from "./MentionPicker";
 import { useInlineComposer } from "./InlineComposerSuggestions";
-import { getCachedViewerPosts } from "./postReactionStore";
+import type { PostStore } from "./postReactionStore";
 import { TopicPicker } from "./TopicPicker";
 import {
   extractTopics,
@@ -284,9 +281,10 @@ function DraftPhotoPreview({
 }
 
 export function ComposePostScreen({
-  client, viewer, initialAuthor, avatar, avatarIdentityKey, ownerId, defaultVisibility,
+  store, client, viewer, initialAuthor, avatar, avatarIdentityKey, ownerId, defaultVisibility,
   ownedCompanions, listChats, onBack, onDraftSaved, onPublished, onOptimisticPublish,
 }: {
+  store: PostStore;
   client: CommunityClient;
   viewer: ActorContext;
   initialAuthor?: Awaited<ReturnType<CommunityClient["profile"]>>;
@@ -328,11 +326,13 @@ export function ComposePostScreen({
   const [toastMessage, setToastMessage] = useState("");
   const pending = useRef(false);
   const alive = useRef(false);
-  const writes = useRef(Promise.resolve());
+  const repo = draftRepository(AsyncStorage, ownerId, boxKey, storageKey);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const textInputRef = useRef<ComponentRef<typeof TextInput>>(null);
   const composer = useInlineComposer(textInputRef, draft?.text ?? "", text => edit({ text }));
   const didAutoFocus = useRef(false);
-  const didRestoreDraft = useRef(false);
+  const initialized = useRef(false);
   const keyboardAvoidRef = useRef<ComponentRef<typeof View>>(null);
   const [keyboardOffset, setKeyboardOffset] = useState(Platform.OS === "ios" ? 96 : 0);
   const [keyboardVisible, setKeyboardVisible] = useState(false);
@@ -369,8 +369,8 @@ export function ComposePostScreen({
   useEffect(() => {
     alive.current = true;
     let current = true;
-    if (didRestoreDraft.current) return () => { alive.current = false; current = false; };
-    didRestoreDraft.current = true;
+    if (initialized.current) return () => { alive.current = false; current = false; };
+    setLoadFailed(false);
     const empty = (): Draft => ({
       id: `draft-${communityRequestKey()}`,
       text: "",
@@ -380,26 +380,27 @@ export function ComposePostScreen({
       mentions: [],
     });
     const fallbackLabel = initialAuthor?.displayName || (viewer.kind === "OWNER" ? "我的账号" : "我的家机");
-    setDraft(empty());
+
     setDirty(false);
-    void loadDraftBox({
-      boxKey,
-      legacyKey: storageKey,
+    void repo.loadDraftBox({
       readPhotos: readDraftPhotos,
       readMentions,
       allowedVisibilities: POST_VISIBILITIES,
       defaultAccountLabel: fallbackLabel,
     }).then(loaded => {
-      if (current) setDraftBox(loaded);
+      if (!current) return;
+      initialized.current = true;
+      setDraftBox(loaded);
+      setDraft(empty());
     }).catch(() => {
-      if (current) setToastMessage("草稿箱暂时无法读取");
+      if (current) setLoadFailed(true);
     });
     void loadRecentTopics(ownerId).then(loaded => {
       if (current) setRecentTopics(loaded);
     });
     void client.profile(viewer).then(value => { if (current) setAuthor(value); }).catch(() => undefined);
     return () => { alive.current = false; current = false; };
-  }, [boxKey, storageKey, client, viewer.kind, viewer.id, defaultVisibility]);
+  }, [loadAttempt, boxKey, storageKey, client, viewer.kind, viewer.id, defaultVisibility]);
 
   useEffect(() => {
     const back = BackHandler.addEventListener("hardwareBackPress", () => {
@@ -415,15 +416,22 @@ export function ComposePostScreen({
     return () => back.remove();
   }, [hasContent, dirty, closing, draftSheetOpen, pendingSwitchDraft, onBack]);
 
+  useEffect(() => store.subscribePrependedPosts((_, event) => {
+    if (event.type === "replace") {
+      setDraftBox(rows => rows.filter(row => "optimistic-" + row.key !== event.tempId));
+    }
+  }), [store]);
+
   function persist(next?: Draft) {
-    const sanitized = next
-      ? { ...next, photos: sanitizeDraftPhotos(next.photos) }
-      : undefined;
-    const operation = writes.current.then(() => sanitized && hasDraftContent(sanitized, defaultVisibility)
-      ? AsyncStorage.setItem(storageKey, JSON.stringify(sanitized))
-      : AsyncStorage.removeItem(storageKey));
-    writes.current = operation.catch(() => undefined);
-    return operation;
+    return repo.persist(next && hasDraftContent(next, defaultVisibility) ? next : undefined);
+  }
+
+  async function discardPhotos(items: DraftPhoto[]) {
+    await repo.cleanup(items, async path => {
+      await removeMedia(path);
+      const remote = items.find(item => item.localPath === path)?.storagePath;
+      if (remote) await client.deletePostMedia?.(remote);
+    });
   }
 
   function edit(options: Partial<Pick<Draft, "text" | "visibility" | "mentions">>) {
@@ -483,14 +491,14 @@ export function ComposePostScreen({
         });
       }
       if (!alive.current) { await Promise.allSettled(added.map(item => removeMedia(item.localPath))); return; }
-      const next = { ...draft, photos: [...photos, ...added] };
+      const next = { ...draft, key: communityRequestKey(), photos: [...photos, ...added] };
       await persist(next);
       if (alive.current) {
         setDraft(next);
         if (added.length > 0) setDirty(true);
       }
     } catch (err) {
-      await Promise.allSettled(added.map(item => removeMedia(item.localPath)));
+      await repo.cleanup(added, removeMedia).catch(() => undefined);
       if (alive.current) {
         const msg = err instanceof Error && /[\u4e00-\u9fa5]/.test(err.message)
           ? err.message
@@ -509,19 +517,13 @@ export function ComposePostScreen({
     pending.current = true;
     setIsExiting(true);
     try {
-      const next = { ...draft, photos: photos.filter(photo => photo.localPath !== localPath) };
+      const next = { ...draft, key: communityRequestKey(), photos: photos.filter(photo => photo.localPath !== localPath) };
       await persist(next);
       if (alive.current) {
         setDraft(next);
         setDirty(true);
       }
-      const referenced = collectReferencedPhotoPaths(draftBox);
-      if (!referenced.has(localPath)) {
-        await removeMedia(localPath).catch(() => undefined);
-      }
-      if (target?.storagePath) {
-        await client.deletePostMedia?.(target.storagePath).catch(() => undefined);
-      }
+      if (target) await discardPhotos([target]).catch(() => undefined);
     } catch { if (alive.current) setError("照片未移除，请重试。"); }
     finally { pending.current = false; if (alive.current) setIsExiting(false); }
   }
@@ -530,7 +532,7 @@ export function ComposePostScreen({
     return {
       id: source.id,
       text: source.text,
-      key: communityRequestKey(),
+      key: source.key,
       photos: sanitizeDraftPhotos(source.photos),
       visibility: source.visibility,
       mentions: source.mentions,
@@ -546,9 +548,8 @@ export function ComposePostScreen({
     setExitError("");
     try {
       if (keep && draft && hasContent) {
-        const savedList = await saveDraftToBox(boxKey, toSavedDraft(draft));
+        const savedList = await repo.saveDraftToBox(toSavedDraft(draft), true);
         if (alive.current) setDraftBox(savedList);
-        await persist(undefined);
         if (alive.current) {
           setClosing(false);
           setDirty(false);
@@ -557,13 +558,7 @@ export function ComposePostScreen({
         }
       } else {
         await persist(undefined);
-        const referenced = collectReferencedPhotoPaths(draftBox);
-        await Promise.allSettled([
-          ...photos
-            .filter(photo => !referenced.has(photo.localPath))
-            .map(photo => removeMedia(photo.localPath)),
-          ...photos.filter(photo => photo.storagePath).map(photo => client.deletePostMedia?.(photo.storagePath!)),
-        ]);
+        await discardPhotos(photos).catch(() => undefined);
         if (alive.current) {
           setClosing(false);
           onBack();
@@ -587,14 +582,14 @@ export function ComposePostScreen({
         if (found) validPhotos.push(photo);
         else cleanedCount++;
       } catch {
-        cleanedCount++;
+        validPhotos.push(photo);
       }
     }
     if (!alive.current) return;
     const nextDraft: Draft = {
       id: entry.id,
       text: entry.text,
-      key: communityRequestKey(),
+      key: cleanedCount ? communityRequestKey() : entry.key,
       photos: validPhotos,
       visibility: entry.visibility,
       mentions: entry.mentions,
@@ -603,9 +598,8 @@ export function ComposePostScreen({
     setDirty(false);
     setDraftSheetOpen(false);
     setPendingSwitchDraft(undefined);
-    await persist(undefined).catch(() => undefined);
     if (cleanedCount > 0) {
-      const updated = await saveDraftToBox(boxKey, { ...entry, photos: validPhotos }).catch(() => draftBox);
+      const updated = await repo.saveDraftToBox({ ...entry, key: nextDraft.key, photos: validPhotos }).catch(() => draftBox);
       if (alive.current) {
         setDraftBox(updated);
         setToastMessage("已自动清理失效的草稿图片");
@@ -615,12 +609,17 @@ export function ComposePostScreen({
 
   function requestSwitchDraft(entry: SavedPostDraft) {
     if (pending.current || picking.current) return;
-    if (hasContent && dirty && draft?.id !== entry.id) {
+    if (store.isOptimisticPostPending("optimistic-" + entry.key)) {
+      setToastMessage("这篇动态正在发布。");
+      return;
+    }
+    if (hasContent && dirty) {
       setDraftSheetOpen(false);
       setPendingSwitchDraft(entry);
       return;
     }
-    void applySavedDraft(entry);
+    pending.current = true;
+    void applySavedDraft(entry).finally(() => { pending.current = false; });
   }
 
   async function confirmSwitchDraft(saveCurrent: boolean) {
@@ -630,17 +629,14 @@ export function ComposePostScreen({
     setIsExiting(true);
     try {
       if (saveCurrent && draft && hasContent) {
-        const savedList = await saveDraftToBox(boxKey, toSavedDraft(draft));
+        const savedList = await repo.saveDraftToBox(toSavedDraft(draft), true);
         if (alive.current) setDraftBox(savedList);
       } else {
-        const referenced = collectReferencedPhotoPaths(draftBox);
-        await Promise.allSettled(
-          photos
-            .filter(photo => !referenced.has(photo.localPath))
-            .map(photo => removeMedia(photo.localPath)),
-        );
+        await persist(undefined);
+        await repo.cleanup(photos, removeMedia).catch(() => undefined);
       }
-      await applySavedDraft(target);
+      if (target.id !== draft?.id || !saveCurrent) await applySavedDraft(target);
+      else { setPendingSwitchDraft(undefined); setDraftSheetOpen(false); setDirty(false); }
       if (alive.current && saveCurrent) setToastMessage("原草稿已保存");
     } catch {
       if (alive.current) setToastMessage("切换草稿失败，请重试");
@@ -651,12 +647,16 @@ export function ComposePostScreen({
   }
 
   async function handleDeleteDraft(draftId: string) {
+    const target = draftBox.find(item => item.id === draftId);
+    if (target && store.isOptimisticPostPending("optimistic-" + target.key)) {
+      setToastMessage("这篇动态正在发布。");
+      return;
+    }
     if (pending.current || picking.current) return;
     pending.current = true;
     try {
-      const { next, unreferencedPaths } = await deleteDraftFromBox(boxKey, draftId, draft?.photos ?? []);
+      const next = await repo.deleteDraftFromBox(draftId, draft?.photos ?? [], removeMedia);
       if (alive.current) setDraftBox(next);
-      await Promise.allSettled(unreferencedPaths.map(path => removeMedia(path)));
     } catch {
       if (alive.current) setToastMessage("草稿删除失败，请重试");
     } finally {
@@ -669,7 +669,9 @@ export function ComposePostScreen({
   const hasBodyOrMedia = length >= 1 || photos.length > 0;
   const canPublish = !busy && !isUploadingMedia && !closing && !mediaUnsupported && hasBodyOrMedia && length <= 4000;
 
-  async function executePublish(snapshotDraft: Draft): Promise<CommunityPost> {
+  async function executePublish(snapshotDraft: Draft, current: () => boolean): Promise<CommunityPost> {
+    const checkScope = () => { if (!current()) throw new Error("账号或身份已切换。"); };
+    checkScope();
     let currentDraft = snapshotDraft;
     if (currentDraft.photos.length > 0) {
       const upload = client.uploadPostMedia;
@@ -690,6 +692,7 @@ export function ComposePostScreen({
         const storagePath = `${folder}/${randomUuidLower()}.${photo.ext}`;
         try {
           const bytes = Platform.OS === "web" ? await readMediaBytes(localUri) : new ArrayBuffer(0);
+          checkScope();
           await upload(storagePath, bytes, photo.contentType, localUri);
         } finally {
           if (Platform.OS === "web") URL.revokeObjectURL(localUri);
@@ -699,7 +702,8 @@ export function ComposePostScreen({
           ...currentDraft,
           photos: [...uploadedPhotos, ...currentDraft.photos.slice(uploadedPhotos.length)],
         };
-        await persist(currentDraft).catch(() => undefined);
+        checkScope();
+        await repo.checkpoint(currentDraft).catch(() => undefined);
         if (alive.current) {
           setUploadingPaths(prev => prev.filter(p => p !== photo.localPath));
           setDraft(currentDraft);
@@ -711,32 +715,47 @@ export function ComposePostScreen({
       ...(photo.width ? { width: photo.width } : {}),
       ...(photo.height ? { height: photo.height } : {}),
     }] : []);
+    checkScope();
     const post = await client.publish(viewer, currentDraft.text, currentDraft.key, {
       visibility: currentDraft.visibility,
       mentions: currentDraft.mentions.map(mention => mention.id),
       ...(mediaInputs.length > 0 ? { media: mediaInputs } : {}),
     });
     if (currentDraft.visibility !== "PUBLIC" && post.visibility !== currentDraft.visibility) {
-      throw new Error("服务端返回的可见范围与你选择的不一致。请先核对动态，草稿已保留。");
+      throw new Error("服务端返回的可见范围与你选择的不一致。请先核对动态。");
     }
+    checkScope();
     const usedTopics = extractTopics(currentDraft.text);
     if (usedTopics.length > 0) {
       void recordRecentTopics(ownerId, usedTopics).then(updated => {
         if (alive.current) setRecentTopics(updated);
       });
     }
-    const { next: nextBox, unreferencedPaths } = await deleteDraftFromBox(boxKey, currentDraft.id, []).catch(() => ({
-      next: draftBox,
-      unreferencedPaths: currentDraft.photos.map(photo => photo.localPath),
-    }));
-    if (alive.current) setDraftBox(nextBox);
-    await Promise.allSettled(unreferencedPaths.map(path => removeMedia(path)));
-    await persist().catch(() => undefined);
+    await repo.checkpoint(currentDraft, true, removeMedia).catch(() => undefined);
     return post;
   }
 
   async function publish() {
     if (!draft || pending.current || picking.current || mediaUnsupported || !hasBodyOrMedia || length > 4000) return;
+    if (store.isOptimisticPostPending("optimistic-" + draft.key)) return;
+    pending.current = true;
+    setIsPublishing(true);
+    const current = store.ticket();
+    try {
+      await repo.saveDraftToBox(toSavedDraft(draft), true);
+    } catch {
+      pending.current = false;
+      if (alive.current) {
+        setIsPublishing(false);
+        setToastMessage("草稿未能保存，请检查存储空间或草稿箱后重试。");
+      }
+      return;
+    }
+    if (!alive.current || !current()) {
+      pending.current = false;
+      if (alive.current) setIsPublishing(false);
+      return;
+    }
     if (onOptimisticPublish) {
       const tempId = `optimistic-${draft.key}`;
       const optimisticAuthor = author ?? initialAuthor ?? {
@@ -770,14 +789,19 @@ export function ComposePostScreen({
         canDelete: false,
       };
       const snapshotDraft = draft;
-      onOptimisticPublish(optimisticPost, () => executePublish(snapshotDraft));
+      onOptimisticPublish(optimisticPost, async () => {
+        try {
+          return await executePublish(snapshotDraft, current);
+        } catch (error) {
+          const saved = await repo.hasRevision(snapshotDraft).catch(() => false);
+          throw new Error(friendlyComposeError(error, viewer.kind) + (saved ? "草稿已保留。" : "请检查草稿箱。"));
+        }
+      });
       return;
     }
-    pending.current = true;
-    setIsPublishing(true);
     setError("");
     try {
-      const post = await executePublish(draft);
+      const post = await executePublish(draft, current);
       if (alive.current) onPublished(post);
     } catch (problem) {
       if (alive.current) {
@@ -800,7 +824,7 @@ export function ComposePostScreen({
       <View style={s.header}>
         <Pressable
           accessibilityRole="button"
-          disabled={busy || isUploadingMedia || !draft}
+          disabled={busy || isUploadingMedia}
           onPress={() => { if (hasContent && dirty) { Keyboard.dismiss(); setClosing(true); } else onBack(); }}
           style={({ pressed }) => [s.cancelBtn, pressed && { opacity: 0.7 }]}
         >
@@ -882,7 +906,8 @@ export function ComposePostScreen({
                     style={s.textInput}
                   />
                 ) : (
-                  <DewdropLoader size="sm" accessibilityLabel="正在读取草稿" style={{ marginVertical: 20 }} />
+                  loadFailed ? <CommunityButton label="草稿箱读取失败，重试" onPress={() => setLoadAttempt(n => n + 1)} />
+                    : <DewdropLoader size="sm" accessibilityLabel="正在读取草稿" style={{ marginVertical: 20 }} />
                 )}
                 {photos.length > 0 && <>
                   <View style={s.photoGrid}>
@@ -920,7 +945,7 @@ export function ComposePostScreen({
             {draft && !busy && !closing && composer.token?.marker === "#" && <TopicPicker
               viewer={viewer} readTopics={client.topics} query={composer.token.query}
               recentTopics={recentTopics}
-              feedTopics={getCachedViewerPosts(viewer).flatMap(post => extractTopics(post.body))}
+              feedTopics={store.cached().flatMap(post => extractTopics(post.body))}
               onSelect={topic => {
                 edit({ text: composer.insert(`#${topic}`, true) });
                 void recordRecentTopics(ownerId, [topic]).then(updated => {

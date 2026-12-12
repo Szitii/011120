@@ -220,7 +220,24 @@ type MediaResolver = (path: string) => Promise<MediaSource | undefined>;
 const LIGHTBOX_SWIPE_DISTANCE = 40;
 const POST_ACTION_ICON_SIZE = 16;
 
-export const resolvedMediaCache = new Map<string, MediaSource & { cacheKey: string }>();
+const resolvedMediaCache = new Map<string, MediaSource & { cacheKey: string }>();
+let mediaEpoch = 0;
+export function clearPostMedia(postId?: string) {
+  mediaEpoch++;
+  if (!postId) resolvedMediaCache.clear();
+  else for (const key of resolvedMediaCache.keys()) {
+    if (JSON.parse(key)[1] === postId) resolvedMediaCache.delete(key);
+  }
+}
+
+function cachedMedia(key: string) {
+  const hit = resolvedMediaCache.get(key);
+  if (hit) {
+    resolvedMediaCache.delete(key);
+    resolvedMediaCache.set(key, hit);
+  }
+  return hit;
+}
 
 export const AuthPostImage = memo(function AuthPostImage({
   path,
@@ -252,15 +269,21 @@ export const AuthPostImage = memo(function AuthPostImage({
   const [attempt, retry] = useState(0);
   const requestKey = JSON.stringify([cacheKey, attempt]);
   const [resolved, setResolved] = useState<{ key: string; source?: MediaSource & { cacheKey: string } } | undefined>(() => {
-    const cached = resolvedMediaCache.get(cacheKey);
+    const cached = cachedMedia(cacheKey);
     return cached ? { key: requestKey, source: cached } : undefined;
   });
 
   useEffect(() => {
     let active = true;
     let objectUrl: string | undefined;
+    const epoch = mediaEpoch;
+    function remember(source: MediaSource & { cacheKey: string }) {
+      if (epoch !== mediaEpoch) return;
+      resolvedMediaCache.set(cacheKey, source);
+      if (resolvedMediaCache.size > 200) resolvedMediaCache.delete(resolvedMediaCache.keys().next().value!);
+    }
     if (attempt === 0) {
-      const cached = resolvedMediaCache.get(cacheKey);
+      const cached = cachedMedia(cacheKey);
       if (cached) {
         setResolved({ key: requestKey, source: cached });
         onLoadStateChange?.(true);
@@ -278,7 +301,7 @@ export const AuthPostImage = memo(function AuthPostImage({
         if (localUri) {
           if (Platform.OS === "web") objectUrl = localUri;
           const src = { uri: localUri, headers: {}, cacheKey };
-          if (Platform.OS !== "web") resolvedMediaCache.set(cacheKey, src);
+          if (Platform.OS !== "web") remember(src);
           setResolved({ key: requestKey, source: src });
           onLoadStateChange?.(true);
         } else {
@@ -304,7 +327,7 @@ export const AuthPostImage = memo(function AuthPostImage({
     void resolveMedia(path).then(source => {
       if (!active) return;
       const src = source && { ...source, cacheKey };
-      if (src) resolvedMediaCache.set(cacheKey, src);
+      if (src) remember(src);
       setResolved({ key: requestKey, source: src });
       onLoadStateChange?.(Boolean(src));
     }).catch(() => {
