@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Companion Social Platform V0 Foundation API
-  version: 0.7.1
+  version: 0.7.2
   description: Versioned, server-only MVP contract. Resource names are independent of client tab labels.
 servers:
   - url: /v0
