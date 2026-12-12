@@ -259,14 +259,14 @@ function line(value: unknown, max: number): string {
 }
 
 /**
- * Every setting is required but `voice`, `preferredUserTitle`, `autoMemory`, `proactive` and `replyRules`,
+ * Every setting is required but `voice`, `preferredUserTitle`, `autoMemory`, `proactive`, `replyRules` and `ownKeyLife`,
  * which keep their current value when left out. `model` is null (platform default) or an id from the catalog;
  * `voice` is null (text only) or an id from the voice catalog; `preferredUserTitle` is null or
  * empty (the default) or 1 to 20 characters on one line.
  */
 function settings(request: MvpHttpRequest, catalog: ChatCatalog | undefined, voices: Voices | undefined): ChatSettings {
-  const { groupActivity, companionInteraction, model, voice, preferredUserTitle: title, autoMemory, proactive, replyRules, revision } =
-    body(request, ["groupActivity", "companionInteraction", "model", "voice", "preferredUserTitle", "autoMemory", "proactive", "replyRules", "revision"]);
+  const { groupActivity, companionInteraction, model, voice, preferredUserTitle: title, autoMemory, proactive, replyRules, ownKeyLife, revision } =
+    body(request, ["groupActivity", "companionInteraction", "model", "voice", "preferredUserTitle", "autoMemory", "proactive", "replyRules", "ownKeyLife", "revision"]);
   const rules = replyRules === undefined ? undefined : checkRules(replyRules);
   if (!["QUIET", "NORMAL", "ACTIVE"].includes(groupActivity as string)
     || !["NONE", "RARE", "NORMAL", "LIVELY"].includes(companionInteraction as string)
@@ -277,12 +277,13 @@ function settings(request: MvpHttpRequest, catalog: ChatCatalog | undefined, voi
     || !(autoMemory === undefined || ["OFF", "SOMETIMES", "OFTEN"].includes(autoMemory as string))
     || !(proactive === undefined || ["OFF", "SOMETIMES", "OFTEN"].includes(proactive as string))
     || rules === null
+    || !(ownKeyLife === undefined || typeof ownKeyLife === "boolean")
     || !Number.isInteger(revision) || (revision as number) < 1 || (revision as number) > 2147483647) return invalid();
   return {
     groupActivity, companionInteraction, model, ...(voice === undefined ? {} : { voice }),
     ...(title === undefined ? {} : { preferredUserTitle: (title as string | null)?.trim() || null }),
     ...(autoMemory === undefined ? {} : { autoMemory }), ...(proactive === undefined ? {} : { proactive }),
-    ...(rules === undefined ? {} : { replyRules: rules }), revision,
+    ...(rules === undefined ? {} : { replyRules: rules }), ...(ownKeyLife === undefined ? {} : { ownKeyLife }), revision,
   } as ChatSettings;
 }
 

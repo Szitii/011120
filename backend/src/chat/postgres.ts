@@ -377,10 +377,11 @@ export class PostgresChatAdapter implements ChatPort {
   }
 
   saveSettings(companionId: string, settings: ChatSettings): Promise<unknown> {
-    return this.#object("select public.chat_update_settings($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb) as payload",
+    return this.#object("select public.chat_update_settings($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11) as payload",
       [companionId, settings.groupActivity, settings.companionInteraction, settings.model, settings.voice ?? null,
         settings.revision, settings.preferredUserTitle === undefined ? null : settings.preferredUserTitle ?? "", settings.autoMemory ?? null,
-        settings.proactive ?? null, settings.replyRules === undefined ? null : JSON.stringify(settings.replyRules)]);
+        settings.proactive ?? null, settings.replyRules === undefined ? null : JSON.stringify(settings.replyRules),
+        settings.ownKeyLife ?? null]);
   }
 
   async claim(chatId: string): Promise<ChatClaim | null> {

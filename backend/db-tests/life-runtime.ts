@@ -11,7 +11,7 @@ import { BackgroundScheduler } from "../src/chat/background-scheduler.ts";
 import type { ChatClaim, LifeJob } from "../src/chat/port.ts";
 import type { Chat } from "../../contracts/chat.ts";
 
-// 家机自己的生活 (migration 0127): who is due, writing a day once, failures, the ledger, and what a turn is told.
+// 家机自己的生活 (migrations 0127, 0128): who is due, writing a day once, failures, the ledger, and what a turn is told.
 const connectionString = process.env.DATABASE_URL;
 if (!connectionString || process.env.COMPANION_SOCIAL_DEV_DATABASE !== "1") throw Error("Disposable seeded development database required.");
 const setup = createPgPool(connectionString);
@@ -137,6 +137,30 @@ try {
       and x.id <> $2 group by x.id`, [A.companion, (held as { transactionId: string }).transactionId])).rows.map(r => r.s);
   assert.deepEqual(settled, ["RESERVED>STARTED>SUCCEEDED"]);
   passed("a failed day waits an hour; a hanging one is taken again and gives back what it booked; booked as LIFE_EVENT_EXPRESSION and settled");
+
+  // ---- the Owner's own key: only when they chose so (0128); their agent never ----
+  await pool.query("delete from companion_private.companion_life where companion_id = $1", [A.companion]);
+  await pool.query(`insert into companion_private.companion_connections(companion_id, kind, provider, base_url, model, secret, secret_hint, consented_at)
+    values ($1, 'BYOK', 'deepseek', 'https://api.deepseek.com/v1', 'deepseek-chat', 'v1.a.b.c', 'abcd', now())`, [A.companion]);
+  assert.deepEqual([await due(), await due(false), await portA.lifeBegin(A.companion)], [[], [], { status: "OWN_MODEL" }], "off by default");
+  const current = (await call<{ groupActivity: string; companionInteraction: string; model: string | null; ownKeyLife: boolean; revision: number }>(
+    `companions/${A.companion}/chat-settings`)).data;
+  assert.equal(current.ownKeyLife, false);
+  const turned = await call<{ ownKeyLife: boolean }>(`companions/${A.companion}/chat-settings`, "PUT", { groupActivity: current.groupActivity,
+    companionInteraction: current.companionInteraction, model: current.model, ownKeyLife: true, revision: current.revision });
+  assert.deepEqual([turned.status, turned.data.ownKeyLife], [200, true]);
+  assert.deepEqual([await due(), await due(false)], [[A.companion], [A.companion]], "due also on a server without a platform model");
+  const own = await portA.lifeBegin(A.companion) as LifeJob;
+  assert.equal(own.status, "WRITE");
+  assert.equal(own.companion.settings.ownKeyLife, true);
+  assert.equal(await portA.lifeFinish(own.lifeId, own.claimId, "上午去看了海"), true);
+  assert.deepEqual(await context(), [{ day: today, body: "上午去看了海" }]);
+  await pool.query("delete from companion_private.companion_life where companion_id = $1", [A.companion]);
+  await pool.query("update companion_private.companion_connections set kind = 'EXTERNAL', provider = null, model = null, name = '本体' where companion_id = $1", [A.companion]);
+  assert.deepEqual([await due(), await portA.lifeBegin(A.companion)], [[], { status: "OWN_MODEL" }], "an agent has its own life");
+  await pool.query("delete from companion_private.companion_connections where companion_id = $1", [A.companion]);
+  await pool.query("update companion_private.chat_settings set own_key_life = false where companion_id = $1", [A.companion]);
+  passed("own key: off by default, the Owner turns it on in chat settings, then due without a platform model; never for an agent");
 
   // ---- switched off again: no turn is told ----
   await setFeature(false);

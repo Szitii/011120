@@ -10,7 +10,7 @@
  * The operators' kill switches stop these too: "all models off", or the provider `owner-key`
  * (every BYOK connection) or `owner-agent` (every EXTERNAL one).
  */
-import { diaryPrompt, memoryPrompt, parseFollowUps, parseMemories, parsePost, parseReply, postPrompt, promptContextCounts, replyPrompt, agentMessages } from "../chat/prompt.ts";
+import { diaryPrompt, lifePrompt, memoryPrompt, parseFollowUps, parseLife, parseMemories, parsePost, parseReply, postPrompt, promptContextCounts, replyPrompt, agentMessages } from "../chat/prompt.ts";
 import { knowledgeActivity, memoryActivity } from "../chat/activities.ts";
 import { memoriesOf, skillsOf, textsOf, worldOf } from "../chat/platform.ts";
 import { readCompletion, type ModelResult } from "../chat/providers.ts";
@@ -48,6 +48,7 @@ const REPLY_TOKENS = 2_000;
 const DIARY_TOKENS = 2_000;
 const POST_TOKENS = 1_000;
 const MEMORY_TOKENS = 300;
+const LIFE_TOKENS = 300;
 const TEST_TIMEOUT_MS = 15_000;
 const CALL_TIMEOUT_MS = 90_000;
 const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$/;
@@ -178,9 +179,20 @@ export class ConnectedChatModel implements ChatModel {
     return this.#platform?.see ? this.#platform.see(job, context) : { failed: "UNAVAILABLE" };
   }
 
-  /** Always the platform's: a day of its own life is only written for a Companion without a key or agent of the Owner's. */
+  /**
+   * Through the Owner's key when the Owner chose so (the database asks for a day only then; ownKeyLife);
+   * the platform's without a connection. An agent has its own life and is never asked.
+   */
   async life(job: LifeJob, context: { port: ChatPort; signal: AbortSignal }): Promise<LifeAnswer> {
-    return this.#platform?.life ? this.#platform.life(job, context) : { failed: "UNAVAILABLE" };
+    const id = job.companion.companionId;
+    const stored = await connectionOf(context.port, id);
+    if (stored === null) return this.#platform?.life ? this.#platform.life(job, context) : { failed: "UNAVAILABLE" };
+    if (stored === "DISABLED") return { failed: "DISABLED" };
+    if (stored.kind === "EXTERNAL") return { failed: "UNAVAILABLE" };
+    const result = await complete(this.#post, stored, this.#box.open(stored.secret, id), toMessages(lifePrompt(job)), LIFE_TOKENS, context.signal);
+    if (result.refused) return { refused: true };
+    if (result.cutOff) throw new Error("the text was cut off");
+    return { text: parseLife(result.text) };
   }
 
   async diary(job: DiaryJob, context: { port: ChatPort; signal: AbortSignal }): Promise<DiaryAnswer> {

@@ -872,6 +872,12 @@ it("lists models with availability and checks the Owner's choice", async () => {
   for (const bad of [[{ pattern: "(" }], "x", Array(11).fill({ pattern: "a" })]) {
     await assert.rejects(get(`/v0/companions/${me}/chat-settings`, "PUT", { ...put, replyRules: bad }), { code: "INVALID_INPUT" });
   }
+  // 自带 Key 的家机写自己的生活: a boolean, kept when left out.
+  await get(`/v0/companions/${me}/chat-settings`, "PUT", { ...put, ownKeyLife: true });
+  assert.equal((saved.at(-1) as unknown as { ownKeyLife?: boolean }).ownKeyLife, true);
+  await get(`/v0/companions/${me}/chat-settings`, "PUT", put);
+  assert.equal("ownKeyLife" in (saved.at(-1) as unknown as object), false);
+  await assert.rejects(get(`/v0/companions/${me}/chat-settings`, "PUT", { ...put, ownKeyLife: "yes" }), { code: "INVALID_INPUT" });
   // 主动找你: the same.
   await get(`/v0/companions/${me}/chat-settings`, "PUT", { ...put, proactive: "OFTEN" });
   assert.equal((saved.at(-1) as unknown as { proactive?: string }).proactive, "OFTEN");
