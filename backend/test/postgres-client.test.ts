@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type pg from "pg";
-import { createPgPool, PgOwnerExecutor, PgPoolExecutor } from "../src/persistence/postgres/client.ts";
+import { createPgPool, PgOwnerExecutor } from "../src/persistence/postgres/client.ts";
 
 const SUBJECT = "00000000-0000-0000-0000-0000000000a1";
 
@@ -22,33 +22,35 @@ const fakePool = (failing: readonly string[] = []) => {
   return { pool: pool as unknown as pg.Pool, statements, released: () => released };
 };
 
-describe("PostgreSQL pool executors", () => {
-  it("passes one parameterized statement straight to the pool", async () => {
-    const { pool, statements } = fakePool();
-    const result = await new PgPoolExecutor(pool).query("select $1", [1]);
-    assert.deepEqual(result.rows, [{ ok: true }]);
-    assert.deepEqual(statements, [{ via: "pool", text: "select $1", values: [1] }]);
-  });
+const OPEN = `begin; set local role companion_api; select set_config('request.jwt.claim.sub','${SUBJECT}',true)`;
 
+describe("PostgreSQL Owner executor", () => {
   it("binds the authenticated role and the Owner subject on one client inside one transaction", async () => {
     const { pool, statements, released } = fakePool();
     const result = await new PgOwnerExecutor(pool, SUBJECT).query("select * from public.list_owner_companions()", []);
     assert.deepEqual(result.rows, [{ ok: true }]);
+    // Three trips: the opening is one message (so it carries no parameters), then the statement, then the commit.
     assert.deepEqual(statements, [
-      { via: "client", text: "begin" },
-      { via: "client", text: "set local role companion_api" },
-      { via: "client", text: "select set_config('request.jwt.claim.sub',$1,true)", values: [SUBJECT] },
+      { via: "client", text: OPEN },
       { via: "client", text: "select * from public.list_owner_companions()", values: [] },
       { via: "client", text: "commit" },
     ]);
     assert.equal(released(), 1);
   });
 
+  it("takes nothing but a UUID as the subject, since it becomes part of a statement", () => {
+    const { pool } = fakePool();
+    for (const subject of ["", "owner", `${SUBJECT}'`, `${SUBJECT}; drop table x`, `'; select 1; --`, ` ${SUBJECT}`, `${SUBJECT}\n`]) {
+      assert.throws(() => new PgOwnerExecutor(pool, subject), /must be a UUID/);
+    }
+    assert.doesNotThrow(() => new PgOwnerExecutor(pool, SUBJECT.toUpperCase()));
+  });
+
   it("runs the server's own jobs as companion_api without an Owner subject", async () => {
     const { pool, statements } = fakePool();
     await new PgOwnerExecutor(pool, null).query("select public.diary_due($1,$2)", [10, true]);
     assert.deepEqual(statements.map(statement => statement.text),
-      ["begin", "set local role companion_api", "select public.diary_due($1,$2)", "commit"]);
+      ["begin; set local role companion_api", "select public.diary_due($1,$2)", "commit"]);
   });
 
   it("rolls back, releases the client and rethrows when a statement fails", async () => {
@@ -60,10 +62,10 @@ describe("PostgreSQL pool executors", () => {
   });
 
   it("keeps the original error and still releases the client when the rollback fails too", async () => {
-    const { pool, released } = fakePool(["set local role companion_api", "rollback"]);
+    const { pool, released } = fakePool([OPEN, "rollback"]);
     await assert.rejects(
       new PgOwnerExecutor(pool, SUBJECT).query("select 1", []),
-      /set local role companion_api failed/,
+      /set local role companion_api.* failed/,
     );
     assert.equal(released(), 1);
   });
