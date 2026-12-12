@@ -1,7 +1,8 @@
 import { useThemedStyles, useSkin } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
 import { useEffect, useRef, useState, type ComponentRef } from "react";
-import { Animated, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Animated, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Pressable } from "../components/TouchTarget";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import type { CompanionMood, HomeChange, HomeWeek } from "../../../contracts/chat";
 import { HomeRecap } from "./HomeRecap";

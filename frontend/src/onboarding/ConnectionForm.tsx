@@ -1,6 +1,7 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useEffect, useRef, useState, type RefObject } from "react";
-import { AppState, Keyboard, Pressable, StyleSheet, Text, View } from "react-native";
+import { AppState, Keyboard, StyleSheet, Text, View } from "react-native";
+import { Pressable } from "../components/TouchTarget";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
 import { BringButton, BringField, Check, GlassCard } from "./BringControls";

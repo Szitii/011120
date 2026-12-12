@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Text, View } from "react-native";
+import { Pressable } from "../components/TouchTarget";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import type { CommunityComment, CommunityPage } from "../../../contracts/community";
 import { safeClientMessage, ApiProblemError } from "../adapters/real-api";

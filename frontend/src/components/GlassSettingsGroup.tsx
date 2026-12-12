@@ -1,5 +1,7 @@
+import { opticalIcon } from "./optical-icon";
 import { Children, type ComponentProps, type ReactNode } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text, View } from "react-native";
+import { Pressable } from "./TouchTarget";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { RADIUS, SPACING } from "../theme/layoutTokens";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
@@ -42,7 +44,7 @@ export function GlassSettingsRow({ label, icon, detail, subtitle, onPress, dange
     </View>
     {!!detail && <Text numberOfLines={1} style={s.detail}>{detail}</Text>}
     {selected ? <Ionicons size={17} name="checkmark" color={ui.accentInk} />
-      : onPress && selected === undefined && !danger && <Ionicons size={15} name="chevron-forward" color={ui.secondaryIcon} />}
+      : onPress && selected === undefined && !danger && <Ionicons size={15} name="chevron-forward" style={opticalIcon("chevron-forward", 15)} color={ui.secondaryIcon} />}
     {children}
   </>;
   return onPress

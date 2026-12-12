@@ -1,6 +1,7 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { FlatList, Keyboard, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
+import { FlatList, Keyboard, KeyboardAvoidingView, Platform, StyleSheet, Text, TextInput, View } from "react-native";
+import { Pressable } from "../components/TouchTarget";
 import type { ActorContext, CommunityActor } from "../../../contracts/community";
 import type { DmConversation, DmList, DmMessage, DmPage } from "../../../contracts/dms";
 import { ApiProblemError, createCommandKey } from "../adapters/real-api";

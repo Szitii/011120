@@ -1,5 +1,6 @@
 import React, { useCallback, useMemo, useRef } from "react";
-import { Animated, Pressable, StyleSheet, type PressableProps, type StyleProp, type ViewStyle } from "react-native";
+import { Animated, StyleSheet, type PressableProps, type StyleProp, type ViewStyle } from "react-native";
+import { Pressable } from "./TouchTarget";
 import { animateWithMotion, useReducedMotion } from "../theme/motionTokens";
 import { hapticImpactLight, hapticSelection, hapticSoft } from "../utils/haptics";
 

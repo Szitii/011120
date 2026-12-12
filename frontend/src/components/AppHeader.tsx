@@ -1,3 +1,4 @@
+import { opticalIcon } from "./optical-icon";
 import React, { useEffect, useRef } from "react";
 import { Animated, Platform, StyleSheet, Text, View } from "react-native";
 import { DewdropLoader } from "./DewdropLoader";
@@ -115,7 +116,7 @@ export function AppHeader({
             accessibilityLabel="返回"
           >
             <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.chip} style={StyleSheet.absoluteFill} />
-            <Ionicons name="chevron-back" size={19} color={ink} />
+            <Ionicons name="chevron-back" size={19} style={opticalIcon("chevron-back", 19)} color={ink} />
           </PressableScale>
         )}
 

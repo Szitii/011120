@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { Animated, Platform, Pressable, ScrollView, StyleSheet, Text, View, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
+import { Animated, Platform, ScrollView, StyleSheet, Text, View, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
+import { Pressable } from "../components/TouchTarget";
 import { LinearGradient } from "expo-linear-gradient";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { CommunityButton } from "../community/components";

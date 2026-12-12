@@ -249,7 +249,7 @@ export function themePalette(skin: SkinTheme) {
     ink: skin.id === "default" ? PEARL_UI.ink : tokens.ink,
     muted: tokens.inkSub,
     secondaryIcon: tokens.tabInactive,
-    placeholder: skin.isDark ? "#929CB2" : neutral ? "#6B7280" : "#746D67",
+    placeholder: tokens.inkSub,
     accent: tokens.accent,
     accentInk: tokens.accentSoftFg,
     accentWash: tokens.accentSoft,
@@ -359,9 +359,9 @@ export function deriveDynamicSkin(hue: number, tone: number): SkinTheme {
     const bg0 = hslToHex(h, Math.round(baseSat * (0.72 + 0.36 * t)), 94.5 - 4.0 * t);
     const bg1 = hslToHex(h, Math.round(baseSat * (0.95 + 0.42 * t)), 89.5 - 5.2 * t);
     const bg2 = hslToHex(h, Math.round(baseSat * (1.10 + 0.45 * t)), 84.5 - 6.0 * t);
-    const accent = hslToHex(h, Math.min(34, baseSat + 10), 46 - 4 * t);
+    const accent = hslToHex(h, Math.min(34, baseSat + 10), 36 - 4 * t);
     const accentSoft = hslToHex(h, Math.min(26, baseSat + 4), 92 - 4 * t);
-    const accentSoftFg = hslToHex(h, Math.min(36, baseSat + 12), 28);
+    const accentSoftFg = hslToHex(h, Math.min(36, baseSat + 12), 22);
     const border = hslToHex(h, Math.round(baseSat * 0.6), 88 - 3 * t);
 
     return {
@@ -372,6 +372,8 @@ export function deriveDynamicSkin(hue: number, tone: number): SkinTheme {
       colors: {
         ...LIGHT_BASE_COLORS,
         surface: bg0,
+        inkSub: "#41434A",
+        inkMute: "#41434A",
         border,
         accent,
         accentSoft,
@@ -387,7 +389,7 @@ export function deriveDynamicSkin(hue: number, tone: number): SkinTheme {
         controlGlow: [CLEAR, hslToRgba(h, baseSat + 8, 56, 0.48), CLEAR],
       },
       chatBubbles: {
-        humanFill: hslToRgba(h, Math.min(32, baseSat + 6), 62, 0.54),
+        humanFill: accent,
         humanText: "#FFFFFF",
         humanBorder: "rgba(255,255,255,0.78)",
         aiFill: "rgba(255,255,255,0.44)",
@@ -417,8 +419,8 @@ export function deriveDynamicSkin(hue: number, tone: number): SkinTheme {
       canvas: "#0A0B10",
       surface,
       ink: "#F5F5F7",
-      inkSub: "#9CA3AF",
-      inkMute: "#6B7280",
+      inkSub: "#D4DAE4",
+      inkMute: "#D4DAE4",
       border,
       accent,
       accentFg: "#0A0B10",

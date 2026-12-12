@@ -6,7 +6,7 @@ import {
   Animated,
   PanResponder,
   Platform,
-  Pressable,
+
   ScrollView,
   Share,
   StyleSheet,
@@ -15,6 +15,7 @@ import {
   useWindowDimensions,
   type LayoutChangeEvent,
 } from "react-native";
+import { Pressable } from "../components/TouchTarget";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { setStringAsync } from "expo-clipboard";
 import { LinearGradient } from "expo-linear-gradient";

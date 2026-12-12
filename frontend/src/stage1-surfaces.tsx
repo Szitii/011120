@@ -7,12 +7,13 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   KeyboardAvoidingView,
   Platform,
-  Pressable,
+
   ScrollView,
   StyleSheet,
   Text,
   View,
 } from "react-native";
+import { Pressable } from "./components/TouchTarget";
 import type {
   ClientApi,
   ControlsPatch,

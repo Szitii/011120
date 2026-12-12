@@ -1,6 +1,7 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
 import React from "react";
-import { Pressable, StyleSheet, Text, View, type TextInputProps } from "react-native";
+import { StyleSheet, Text, View, type TextInputProps } from "react-native";
+import { Pressable } from "../components/TouchTarget";
 import { DewdropLoader } from "../components/DewdropLoader";
 import { WellTextInput } from "../components/NeumorphicWell";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";

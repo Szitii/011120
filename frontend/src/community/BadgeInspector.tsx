@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  AccessibilityInfo, Animated, Modal, PanResponder, Platform, Pressable,
+  Animated, Modal, PanResponder, Platform,
   SafeAreaView, ScrollView, StyleSheet, Text, View, type ViewStyle,
 } from "react-native";
+import { Pressable } from "../components/TouchTarget";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { LinearGradient } from "expo-linear-gradient";
 import type { Badge } from "../../../contracts/chat";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { CHROME, RADIUS, SOFT_SURFACE_SHADOW } from "../theme/layoutTokens";
-import { motionTokens } from "../theme/motionTokens";
+import { motionTokens, useReducedMotion } from "../theme/motionTokens";
 import { BADGE_MATERIAL, type UiPalette } from "../theme/skinTokens";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 
@@ -78,21 +79,12 @@ export function Medallion({ item, large = false, sheen }: {
 export function BadgeInspector({ badge, onClose }: { badge: Badge; onClose: () => void }) {
   const { ui } = useSkin();
   const s = useThemedStyles(createStyles);
-  const [reduceMotion, setReduceMotion] = useState(false);
+  const reduceMotion = useReducedMotion();
   const [tilt] = useState(() => new Animated.ValueXY());
   const origin = useRef({ x: 0, y: 0 });
   const returnMotion = useRef<Animated.CompositeAnimation | undefined>(undefined);
 
-  useEffect(() => {
-    let active = true;
-    void AccessibilityInfo.isReduceMotionEnabled().then(value => { if (active) setReduceMotion(value); }).catch(() => {});
-    const subscription = AccessibilityInfo.addEventListener("reduceMotionChanged", setReduceMotion);
-    return () => {
-      active = false;
-      subscription?.remove();
-      returnMotion.current?.stop();
-    };
-  }, []);
+  useEffect(() => () => returnMotion.current?.stop(), []);
 
   const responder = useMemo(() => {
     const clamp = (value: number) => Math.max(-1, Math.min(1, value));

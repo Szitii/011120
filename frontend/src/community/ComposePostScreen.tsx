@@ -6,9 +6,10 @@ import { findMedia, keepMedia, removeMedia } from "../album/mediaFiles";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useEffect, useRef, useState, type ComponentRef } from "react";
 import {
-  BackHandler, Image, Keyboard, KeyboardAvoidingView, Platform, Pressable,
+  BackHandler, Image, Keyboard, KeyboardAvoidingView, Platform,
   ScrollView, StyleSheet, Text, TextInput, View,
 } from "react-native";
+import { Pressable } from "../components/TouchTarget";
 import type { ActorContext, CommunityPost, PostVisibility } from "../../../contracts/community";
 import type { Chat } from "../../../contracts/chat";
 import type { OwnerCompanionSummary } from "../contracts";

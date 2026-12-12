@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
 import {
-  Animated, Easing, Modal, PanResponder, Platform, Pressable, SafeAreaView, StyleSheet, Text, View,
+  Animated, Easing, Modal, PanResponder, Platform, SafeAreaView, StyleSheet, Text, View,
   type GestureResponderEvent, type ViewStyle,
 } from "react-native";
+import { Pressable } from "../TouchTarget";
 import { useSharedValue } from "react-native-reanimated";
 import { useReducedMotion } from "../../theme/motionTokens";
 import { useSkin } from "../../theme/SkinProvider";

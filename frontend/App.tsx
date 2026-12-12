@@ -30,7 +30,6 @@ import type { UiPalette } from "./src/theme/skinTokens";
 import { DreamcoreGlassSplash, preloadJellyfishArtwork, SPLASH_FIRST_FRAME } from "./src/components/splash";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
-  AccessibilityInfo,
   BackHandler,
   Animated,
   Easing,
@@ -38,7 +37,7 @@ import {
   Keyboard,
   KeyboardAvoidingView,
   Platform,
-  Pressable,
+
   RefreshControl,
   SafeAreaView,
   ScrollView,
@@ -47,6 +46,7 @@ import {
   View,
   useColorScheme,
 } from "react-native";
+import { Pressable } from "./src/components/TouchTarget";
 import { StatusBar } from "expo-status-bar";
 import { createClientBootstrap, type ClientBootstrap } from "./src/adapters";
 import { ApiProblemError, RealApiAdapter, safeClientMessage } from "./src/adapters/real-api";
@@ -314,7 +314,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
   const [life, setLife] = useState<{ key: string; state: LoadState<LifeContinuityCollection> }>();
   const lifeRequest = useRef(0);
   const [ownerCompanions, setOwnerCompanions] = useState<LoadState<OwnerCompanionCollection>>({ kind: "idle" });
-  const [reducedMotion, setReducedMotion] = useState(false);
+  const reducedMotion = useReducedMotion();
   const [momentMode, setMomentMode] = useState(false);
   const [identitySwitchPending, setIdentitySwitchPending] = useState(false);
   const identitySwitchBusy = useRef(false);
@@ -679,11 +679,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
     ? encounterResult.state : { kind: "idle" };
 
 
-  useEffect(() => {
-    void AccessibilityInfo.isReduceMotionEnabled().then(setReducedMotion);
-    const sub = AccessibilityInfo.addEventListener("reduceMotionChanged", setReducedMotion);
-    return () => sub.remove();
-  }, []);
+
 
   useEffect(() => {
     let active = true;

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Animated, Modal, Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
+import { Animated, Modal, StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
+import { Pressable } from "./TouchTarget";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { LiquidGlassSurface } from "./LiquidGlassSurface";
 import { PressableScale } from "./PressableScale";

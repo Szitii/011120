@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import { AccessibilityInfo, Animated, Easing, Platform } from "react-native";
 
 /**
@@ -13,58 +13,68 @@ const ELASTIC_STRETCH_MS = 110;
 export const MOTION_SPRING = {
   /** 按钮、开关、弹出菜单 */
   snappy: {
-    tension: 320,
-    friction: 26,
+    stiffness: 380, damping: 30, mass: 0.8,
     useNativeDriver: true,
   },
   /** 抽屉、Tab 切换、页面过渡 */
   smooth: {
-    tension: 180,
-    friction: 24,
+    stiffness: 280, damping: 28, mass: 0.9,
     useNativeDriver: true,
   },
   /** 玻璃滑块滑动与回弹 */
   liquid: {
-    tension: 150,
-    friction: 22,
+    stiffness: 240, damping: 24, mass: 0.9,
     useNativeDriver: Platform.OS !== "web",
     isInteraction: false,
   },
   /** 书本、大图回位 */
   gentle: {
-    tension: 110,
-    friction: 18,
+    stiffness: 190, damping: 24, mass: 1,
     useNativeDriver: true,
   },
 } as const;
 
 export type MotionPreset = keyof typeof MOTION_SPRING;
 
+let reduced: boolean | undefined;
+const listeners = new Set<() => void>();
+let subscription: ReturnType<typeof AccessibilityInfo.addEventListener> | undefined;
+let version = 0;
+
+function updateMotion(enabled: boolean) {
+  version++;
+  reduced = enabled;
+  listeners.forEach(notify => notify());
+}
+
+function subscribeMotion(notify: () => void) {
+  listeners.add(notify);
+  if (!subscription) {
+    subscription = AccessibilityInfo.addEventListener("reduceMotionChanged", updateMotion);
+    const request = ++version;
+    void AccessibilityInfo.isReduceMotionEnabled().then(value => {
+      if (version === request) updateMotion(value);
+    }).catch(() => {});
+  }
+  return () => {
+    listeners.delete(notify);
+    if (!listeners.size) {
+      version++;
+      subscription?.remove();
+      subscription = undefined;
+      reduced = undefined;
+    }
+  };
+}
+
 export function useReducedMotion(initialValue = false): boolean {
-  const [reduced, setReduced] = useState(initialValue);
+  const snapshot = () => reduced ?? initialValue;
+  return useSyncExternalStore(subscribeMotion, snapshot, snapshot);
+}
 
-  useEffect(() => {
-    let active = true;
-    AccessibilityInfo.isReduceMotionEnabled()
-      .then((enabled) => {
-        if (active) setReduced(Boolean(enabled));
-      })
-      .catch(() => undefined);
-
-    const subscription = AccessibilityInfo.addEventListener(
-      "reduceMotionChanged",
-      (enabled) => {
-        if (active) setReduced(Boolean(enabled));
-      },
-    );
-
-    return () => {
-      active = false;
-      subscription?.remove?.();
-    };
-  }, []);
-
-  return reduced;
+export function resistedDrag(distance: number, limit = 96) {
+  const extra = Math.max(0, distance - limit);
+  return Math.min(limit, Math.max(0, distance)) + extra / (1 + extra / limit);
 }
 
 export function animateWithMotion(
@@ -127,6 +137,7 @@ export function useElasticMotion(target: number, shape: keyof typeof ELASTIC_SHA
 }
 
 export const motionTokens = {
+  settledSpring: { stiffness: 320, damping: 36, mass: 1, overshootClamping: true, useNativeDriver: true },
   sheetSpring: { damping: 22, stiffness: 280, mass: 0.9 },
   cardSpring: { damping: 20, stiffness: 300, mass: 0.8 },
   pressScale: 0.97,

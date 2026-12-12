@@ -1,3 +1,4 @@
+import { opticalIcon } from "./optical-icon";
 import { useEffect, useRef, useState } from "react";
 import { Animated, Easing, Platform, StyleSheet, Text, View } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
@@ -49,7 +50,7 @@ export function LiquidProgressButton({
           toValue: 0.86,
           duration: 1100,
           easing: Easing.out(Easing.cubic),
-          useNativeDriver: false,
+          useNativeDriver: native,
         }).start();
       } else {
         progress.setValue(0.6);
@@ -64,7 +65,7 @@ export function LiquidProgressButton({
         toValue: 1,
         duration: reducedMotion ? 80 : 220,
         easing: Easing.out(Easing.cubic),
-        useNativeDriver: false,
+        useNativeDriver: native,
       }).start();
       const timer = setTimeout(() => {
         setShowDone(false);
@@ -76,14 +77,9 @@ export function LiquidProgressButton({
     Animated.timing(progress, {
       toValue: 0,
       duration: 180,
-      useNativeDriver: false,
+      useNativeDriver: native,
     }).start();
   }, [busy, done, progress, reducedMotion]);
-
-  const widthPct = progress.interpolate({
-    inputRange: [0, 1],
-    outputRange: ["0%", "100%"],
-  });
 
   return (
     <PressableScale
@@ -95,7 +91,7 @@ export function LiquidProgressButton({
       style={styles.wrap}
       contentStyle={[styles.row, { backgroundColor: ui.white }]}
     >
-      <Animated.View pointerEvents="none" style={[styles.fillTrack, { width: widthPct }]}>
+      <Animated.View pointerEvents="none" style={[styles.fillTrack, { transform: [{ scaleX: progress }] }]}>
         <LinearGradient
           colors={[ui.accentWash, ui.accentWash, "rgba(255,255,255,0.22)"]}
           start={{ x: 0, y: 0.5 }}
@@ -113,7 +109,7 @@ export function LiquidProgressButton({
           {busy ? busyLabel : showDone ? doneLabel : label}
         </Text>
       </View>
-      <Ionicons name="chevron-forward" size={15} color={ui.muted} />
+      <Ionicons name="chevron-forward" size={15} style={opticalIcon("chevron-forward", 15)} color={ui.muted} />
     </PressableScale>
   );
 }
@@ -136,6 +132,8 @@ const styles = StyleSheet.create({
   fillTrack: {
     position: "absolute",
     left: 0,
+    right: 0,
+    transformOrigin: "left center",
     top: 0,
     bottom: 0,
   },

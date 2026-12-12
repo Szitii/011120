@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useState, type ComponentRef, type ReactNode, type RefObject } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View, type TextInputProps } from "react-native";
+import { ScrollView, StyleSheet, Text, TextInput, View, type TextInputProps } from "react-native";
+import { Pressable } from "../components/TouchTarget";
 import { BUILTIN_SKINS } from "../theme/skinTokens";
 import { RADIUS } from "../theme/layoutTokens";
 import { useSkin } from "../theme/SkinProvider";

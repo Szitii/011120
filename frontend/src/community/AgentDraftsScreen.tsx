@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Pressable } from "../components/TouchTarget";
 import { DewdropLoader } from "../components/DewdropLoader";
 import type { Chat } from "../../../contracts/chat.ts";
 import type { AgentDraft, CommunityPost } from "../../../contracts/community.ts";

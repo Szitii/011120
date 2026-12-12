@@ -1,3 +1,4 @@
+import { opticalIcon } from "./optical-icon";
 import React from "react";
 import { StyleSheet, Text, View } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
@@ -40,7 +41,7 @@ export function SubPageHeader({
             contentStyle={styles.backInner}
           >
             <LiquidGlassSurface glass tint={glassTint} variant="capsule" borderRadius={RADIUS.chip} style={StyleSheet.absoluteFill} />
-            <Ionicons name="chevron-back" size={19} color={ink} />
+            <Ionicons name="chevron-back" size={19} style={opticalIcon("chevron-back", 19)} color={ink} />
           </PressableScale>
         )}
         <Text

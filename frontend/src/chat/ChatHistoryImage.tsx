@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { Animated, Platform, Pressable, Text, View } from "react-native";
+import { Animated, Platform, Text, View } from "react-native";
+import { Pressable } from "../components/TouchTarget";
 import { DewdropLoader } from "../components/DewdropLoader";
 import { Image } from "expo-image";
 import type { ChatImage } from "../../../contracts/chat";

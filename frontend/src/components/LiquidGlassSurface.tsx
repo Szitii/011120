@@ -30,7 +30,7 @@ export function GlassRim({ stops, borderRadius = RADIUS.chip }: {
         StyleSheet.absoluteFill,
         {
           borderRadius,
-          borderWidth: Platform.OS === "web" ? 1 : StyleSheet.hairlineWidth * 1.5,
+          borderWidth: Platform.OS === "web" ? 1 : 0.5,
           borderTopColor: topLeftColor,
           borderLeftColor: topLeftColor,
           borderRightColor: bottomRightColor,
@@ -112,7 +112,7 @@ export function LiquidGlassSurface({
           <GlassTopLeftSheen isDark={isDark} borderRadius={resolvedRadius} />
           <View style={[StyleSheet.absoluteFill, {
             borderRadius: resolvedRadius,
-            borderWidth: Platform.OS === "web" ? 1 : StyleSheet.hairlineWidth * 1.5,
+            borderWidth: Platform.OS === "web" ? 1 : 0.5,
             borderTopColor: borderTopLeft,
             borderLeftColor: borderTopLeft,
             borderRightColor: borderBottomRight,

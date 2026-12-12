@@ -1,18 +1,17 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Animated, KeyboardAvoidingView, Modal, PanResponder, Platform, Pressable, SafeAreaView, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Animated, KeyboardAvoidingView, Modal, PanResponder, Platform, SafeAreaView, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Pressable } from "./TouchTarget";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import { AmbientBackdrop } from "./AmbientBackdrop";
 import { LiquidGlassSurface } from "./LiquidGlassSurface";
 import { PressableScale } from "./PressableScale";
 import { CHROME, RADIUS } from "../theme/layoutTokens";
-import { animateWithMotion, useReducedMotion } from "../theme/motionTokens";
+import { motionTokens, MOTION_SPRING, resistedDrag, animateWithMotion, useReducedMotion } from "../theme/motionTokens";
 import { useModalDepthRegistration } from "../state/modalDepth";
 import { hapticSoft, hapticSelection } from "../utils/haptics";
 
-const settledSpring = {
-  stiffness: 320, damping: 36, mass: 1, overshootClamping: true, useNativeDriver: true,
-};
+const { settledSpring } = motionTokens;
 
 type SheetDismiss = (after?: () => void) => void;
 
@@ -77,9 +76,9 @@ export function BottomSheet({
   };
   const close = () => dismiss();
   const resetDrag = () => {
-    if (settled && reducedMotion) return dragY.setValue(0);
+    if (reducedMotion) return dragY.setValue(0);
     Animated.spring(dragY, {
-      ...(settled ? settledSpring : { tension: 220, friction: 22, useNativeDriver: Platform.OS !== "web" }),
+      ...(settled ? settledSpring : MOTION_SPRING.smooth),
       toValue: 0,
     }).start();
   };
@@ -87,9 +86,10 @@ export function BottomSheet({
   gestures.current = { close, resetDrag, settled, reducedMotion };
   const grabberPan = React.useMemo(() => PanResponder.create({
     onMoveShouldSetPanResponder: (_, g) => g.dy > 6 && Math.abs(g.dy) > Math.abs(g.dx),
+    onPanResponderGrant: () => dragY.stopAnimation(),
     onPanResponderMove: (_, g) => {
       const { settled, reducedMotion } = gestures.current;
-      if (!settled || !reducedMotion) dragY.setValue(Math.max(0, g.dy));
+      if (!reducedMotion) dragY.setValue(resistedDrag(g.dy));
     },
     onPanResponderRelease: (_, g) => {
       if (g.dy > 64 || g.vy > 0.8) {
@@ -143,7 +143,6 @@ export function BottomSheet({
     <Modal visible={visible} transparent animationType={reducedMotion && !settled ? "fade" : "none"}
       onRequestClose={close} onDismiss={() => { afterDismiss(); onDismiss?.(); }}>
       <SafeAreaView style={[styles.safe, { backgroundColor: ui.scrim }]}>
-        <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: ui.scrim, opacity: 0.38 }]} />
         <Backdrop
           behavior={Backdrop === KeyboardAvoidingView ? "padding" : undefined}
           style={[styles.backdrop, avoidKeyboard && keyboardInset > 0 ? { paddingBottom: keyboardInset } : undefined]}
@@ -154,7 +153,7 @@ export function BottomSheet({
             style={[
               styles.panel,
               {
-                backgroundColor: grouped ? ui.background[2] : ui.background[0],
+                backgroundColor: glass ? "transparent" : grouped ? ui.background[2] : ui.background[0],
                 borderColor: skin.colors.border,
                 borderTopWidth: glass ? 0 : StyleSheet.hairlineWidth,
                 opacity: slideProgress,
@@ -166,7 +165,7 @@ export function BottomSheet({
               <LiquidGlassSurface
                 glass
                 silverRim={settled}
-                variant={grouped ? "chrome" : "sheet"}
+                variant="sheet"
                 borderRadius={RADIUS.cardOuter}
                 style={StyleSheet.absoluteFill}
               />
@@ -194,7 +193,6 @@ export function BottomSheet({
                   ]}
                   contentStyle={styles.closeCircleInner}
                 >
-                  <LiquidGlassSurface glass variant="capsule" borderRadius={17} style={StyleSheet.absoluteFill} />
                   <Ionicons name="close" size={17} color={skin.colors.ink} />
                 </PressableScale>
               </View>

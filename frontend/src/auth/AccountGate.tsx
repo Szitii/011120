@@ -8,13 +8,14 @@ import {
   Keyboard,
   KeyboardAvoidingView,
   Platform,
-  Pressable,
+
   SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
   View,
 } from "react-native";
+import { Pressable } from "../components/TouchTarget";
 import { useSharedValue } from "react-native-reanimated";
 import { WellTextInput } from "../components/NeumorphicWell";
 import { DewdropLoader } from "../components/DewdropLoader";
@@ -671,9 +672,7 @@ function AccountScreen({ state, onSignIn, onRegister, onRecover, onRetrySignOut,
   const watermarkEntrance = useStaggerEntrance(4, reducedMotion);
 
   // Morphing submit button state
-  const [btnContainerWidth, setBtnContainerWidth] = useState(310);
-  const btnWidthAnim = useRef(new Animated.Value(310)).current;
-  const btnRadiusAnim = useRef(new Animated.Value(RADIUS.pill)).current;
+  const submitScale = useRef(new Animated.Value(1)).current;
   const btnShakeAnim = useRef(new Animated.Value(0)).current;
   const successHaloScale = useRef(new Animated.Value(1)).current;
   const successHaloOpacity = useRef(new Animated.Value(0)).current;
@@ -689,38 +688,18 @@ function AccountScreen({ state, onSignIn, onRegister, onRecover, onRetrySignOut,
   }, [canSubmit]);
 
   useEffect(() => {
-    if (!submitting) {
-      btnWidthAnim.setValue(btnContainerWidth);
-    }
-  }, [btnContainerWidth, btnWidthAnim, submitting]);
+    const toValue = submitting ? 0.94 : 1;
+    if (reducedMotion) submitScale.setValue(1);
+    else Animated.spring(submitScale, {
+      ...motionTokens.cardSpring, toValue, useNativeDriver: Platform.OS !== "web",
+    }).start();
+  }, [submitting, reducedMotion, submitScale]);
 
   useEffect(() => {
     if (submitting) {
       wasSubmittingRef.current = true;
-      if (reducedMotion) {
-        btnWidthAnim.setValue(BUTTON_HEIGHT);
-        btnRadiusAnim.setValue(BUTTON_HEIGHT / 2);
-      } else {
-        Animated.parallel([
-          Animated.spring(btnWidthAnim, {
-            toValue: BUTTON_HEIGHT,
-            stiffness: motionTokens.cardSpring.stiffness,
-            damping: motionTokens.cardSpring.damping,
-            mass: motionTokens.cardSpring.mass,
-            useNativeDriver: false,
-          }),
-          Animated.spring(btnRadiusAnim, {
-            toValue: BUTTON_HEIGHT / 2,
-            stiffness: motionTokens.cardSpring.stiffness,
-            damping: motionTokens.cardSpring.damping,
-            mass: motionTokens.cardSpring.mass,
-            useNativeDriver: false,
-          }),
-        ]).start();
-      }
       return;
     }
-
     if (wasSubmittingRef.current) {
       wasSubmittingRef.current = false;
       const hasError = (login && state.kind === "signed-out" && Boolean(state.message)) || result?.ok === false;
@@ -737,28 +716,7 @@ function AccountScreen({ state, onSignIn, onRegister, onRecover, onRetrySignOut,
         return;
       }
 
-      // Expand back to full capsule
-      if (reducedMotion) {
-        btnWidthAnim.setValue(btnContainerWidth);
-        btnRadiusAnim.setValue(RADIUS.pill);
-      } else {
-        Animated.parallel([
-          Animated.spring(btnWidthAnim, {
-            toValue: btnContainerWidth,
-            stiffness: motionTokens.cardSpring.stiffness,
-            damping: motionTokens.cardSpring.damping,
-            mass: motionTokens.cardSpring.mass,
-            useNativeDriver: false,
-          }),
-          Animated.spring(btnRadiusAnim, {
-            toValue: RADIUS.pill,
-            stiffness: motionTokens.cardSpring.stiffness,
-            damping: motionTokens.cardSpring.damping,
-            mass: motionTokens.cardSpring.mass,
-            useNativeDriver: false,
-          }),
-        ]).start();
-
+      if (!reducedMotion) {
         if (hasError) {
           Animated.sequence([
             Animated.timing(btnShakeAnim, { toValue: -7, duration: 55, useNativeDriver: Platform.OS !== "web" }),
@@ -770,7 +728,7 @@ function AccountScreen({ state, onSignIn, onRegister, onRecover, onRetrySignOut,
         }
       }
     }
-  }, [btnContainerWidth, btnRadiusAnim, btnShakeAnim, btnWidthAnim, login, reducedMotion, result?.ok, state, submitting, successHaloOpacity, successHaloScale]);
+  }, [btnShakeAnim, login, reducedMotion, result?.ok, state, submitting, successHaloOpacity, successHaloScale]);
 
   const changePage = useCallback((next: AuthPage) => {
     if (pending.current) return;
@@ -949,10 +907,6 @@ function AccountScreen({ state, onSignIn, onRegister, onRecover, onRetrySignOut,
                   {!result?.ok && (
                     <Animated.View
                       style={[styles.submitRow, buttonEntrance]}
-                      onLayout={({ nativeEvent }) => {
-                        const w = Math.round(nativeEvent.layout.width);
-                        if (w > 120 && w !== btnContainerWidth) setBtnContainerWidth(w);
-                      }}
                     >
                       <Animated.View style={{ transform: [{ translateX: btnShakeAnim }], alignItems: "center" }}>
                         <Animated.View
@@ -970,8 +924,9 @@ function AccountScreen({ state, onSignIn, onRegister, onRecover, onRetrySignOut,
                           style={[
                             styles.morphButtonShell,
                             {
-                              width: btnWidthAnim,
-                              borderRadius: btnRadiusAnim,
+                              width: "100%",
+                              borderRadius: RADIUS.pill,
+                              transform: [{ scale: submitScale }],
                               backgroundColor: ui.primaryFill,
                               borderColor: silverRim,
                             },

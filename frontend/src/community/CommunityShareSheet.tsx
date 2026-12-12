@@ -1,6 +1,7 @@
 import { GlassActionGroups } from "../components/GlassActionGroups";
 import { useEffect, useRef, useState } from "react";
-import { LayoutAnimation, Platform, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, UIManager, View } from "react-native";
+import { LayoutAnimation, Platform, ScrollView, Share, StyleSheet, Text, TextInput, UIManager, View } from "react-native";
+import { Pressable } from "../components/TouchTarget";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { setStringAsync } from "expo-clipboard";
 import type { Chat } from "../../../contracts/chat.ts";

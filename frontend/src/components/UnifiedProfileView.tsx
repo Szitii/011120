@@ -1,7 +1,9 @@
+import { opticalIcon } from "./optical-icon";
 import { publicHandle } from "../community/social-display";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Animated, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Animated, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Pressable } from "./TouchTarget";
 import type { CommunityProfile } from "../../../contracts/community";
 import { PressableScale } from "./PressableScale";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
@@ -123,7 +125,7 @@ export function UnifiedProfileView({ name, entityId, role, avatar, bio, subtitle
               <Text style={s.entryTitle}>记忆档案</Text>
               <Text style={s.interestText}>查看完整设定</Text>
             </View>
-            <Ionicons name="chevron-forward" size={17} color={ui.muted} />
+            <Ionicons name="chevron-forward" size={17} style={opticalIcon("chevron-forward", 17)} color={ui.muted} />
           </Pressable>
           <BottomSheet visible={archiveOpen} title="记忆档案" onClose={() => setArchiveOpen(false)}>
             <View style={s.archiveContent}>
@@ -173,7 +175,7 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   name: { fontSize: 22, fontWeight: "700", textAlign: "center", color: ui.ink },
   handle: { maxWidth: "90%", backgroundColor: "transparent" },
   handleContent: { paddingHorizontal: 8, minHeight: 24, justifyContent: "center" },
-  handleMeta: { fontSize: 11.5, textAlign: "center", color: ui.muted, opacity: 0.78 },
+  handleMeta: { fontSize: 11.5, textAlign: "center", color: ui.muted },
   notice: { position: "absolute", top: 4, right: 4, zIndex: 3, paddingHorizontal: 12, paddingVertical: 6 },
   meta: { fontSize: 12.5, textAlign: "center", color: ui.muted },
   bio: { fontSize: 14, lineHeight: 21, textAlign: "center", color: ui.ink, paddingHorizontal: 12 },

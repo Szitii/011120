@@ -1,6 +1,7 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
-import { BackHandler, Keyboard, Pressable, StyleSheet, Text, View } from "react-native";
+import { BackHandler, Keyboard, StyleSheet, Text, View } from "react-native";
+import { Pressable } from "../components/TouchTarget";
 import { DewdropLoader } from "../components/DewdropLoader";
 import { GlassEmptyState } from "../components/GlassEmptyState";
 import { GlassHeaderAction, GlassSettingsGroup } from "../components/GlassSettingsGroup";

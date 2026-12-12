@@ -24,7 +24,7 @@ import {
   Keyboard,
   Modal,
   Platform,
-  Pressable,
+
   ScrollView,
   StyleSheet,
   Text,
@@ -33,6 +33,7 @@ import {
   View,
   type TextStyle,
 } from "react-native";
+import { Pressable } from "../components/TouchTarget";
 import { setStringAsync } from "expo-clipboard";
 import { BlurView } from "expo-blur";
 import { LinearGradient } from "expo-linear-gradient";

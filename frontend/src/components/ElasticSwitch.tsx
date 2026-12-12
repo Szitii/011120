@@ -1,4 +1,5 @@
-import { Animated, Pressable, StyleSheet, View } from "react-native";
+import { Animated, StyleSheet, View } from "react-native";
+import { Pressable } from "./TouchTarget";
 import { LinearGradient } from "expo-linear-gradient";
 import { GlassRim } from "./LiquidGlassSurface";
 import { NeumorphicWell } from "./NeumorphicWell";

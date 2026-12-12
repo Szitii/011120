@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
-import { Animated, PanResponder, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { Animated, PanResponder, Platform, StyleSheet, Text, View } from "react-native";
+import { Pressable } from "../components/TouchTarget";
 import type { Chat } from "../../../contracts/chat";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { StableAvatar } from "../components/StableAvatar";

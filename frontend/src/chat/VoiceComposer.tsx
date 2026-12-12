@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Animated, Easing, PanResponder, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { Animated, Easing, PanResponder, Platform, StyleSheet, Text, View } from "react-native";
+import { Pressable } from "../components/TouchTarget";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { RADIUS } from "../theme/layoutTokens";
 import { useReducedMotion } from "../theme/motionTokens";

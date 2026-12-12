@@ -1,9 +1,10 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useRef, useState, type ComponentRef } from "react";
 import {
-  Keyboard, Modal, Platform, Pressable, SafeAreaView,
+  Keyboard, Modal, Platform, SafeAreaView,
   ScrollView, StyleSheet, Text, TextInput, View,
 } from "react-native";
+import { Pressable } from "../components/TouchTarget";
 import type { CompanionPersona } from "../../../contracts/chat";
 import { ApiProblemError } from "../adapters/real-api";
 import { CommunityButton } from "../community/components";

@@ -15,7 +15,7 @@ import {
   KeyboardAvoidingView,
   Modal,
   Platform,
-  Pressable,
+
   SafeAreaView,
   FlatList,
   RefreshControl,
@@ -24,6 +24,7 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { Pressable } from "../components/TouchTarget";
 import { DewdropLoader } from "../components/DewdropLoader";
 import { GlassEmptyState } from "../components/GlassEmptyState";
 import { TopGlassToast } from "../components/TopGlassToast";

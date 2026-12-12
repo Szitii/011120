@@ -1,6 +1,7 @@
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ScrollView, StyleSheet, Text, View } from "react-native";
+import { Pressable } from "../components/TouchTarget";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { hapticImpactLight, hapticSelection } from "../utils/haptics";
 import { ElasticSwitch } from "../components/ElasticSwitch";

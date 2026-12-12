@@ -3,7 +3,7 @@ import {
   Animated,
   Easing,
   Platform,
-  Pressable,
+
   ScrollView,
   StyleSheet,
   Text,
@@ -12,6 +12,7 @@ import {
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from "react-native";
+import { Pressable } from "../components/TouchTarget";
 import { LinearGradient } from "expo-linear-gradient";
 import type { OwnerCompanionSummary } from "../contracts";
 import { RADIUS } from "../theme/layoutTokens";

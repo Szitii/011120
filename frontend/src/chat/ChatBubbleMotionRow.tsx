@@ -4,7 +4,7 @@ import Ionicons from "@expo/vector-icons/Ionicons";
 import { SpecularSweep } from "../components/SpecularSweep";
 import { motionTokens, useReducedMotion } from "../theme/motionTokens";
 import { useSkin } from "../theme/SkinProvider";
-import { hapticImpactLight, hapticImpactMedium } from "../utils/haptics";
+import { hapticImpactLight } from "../utils/haptics";
 
 const SWIPE_THRESHOLD = 34;
 const MAX_SWIPE_DISTANCE = 52;
@@ -78,7 +78,6 @@ export function ChatBubbleMotionRow({
   useEffect(() => {
     if (pulseKey === lastPulse.current) return;
     lastPulse.current = pulseKey;
-    hapticImpactMedium();
     if (reducedMotion) return;
     pressScale.stopAnimation();
     Animated.sequence([

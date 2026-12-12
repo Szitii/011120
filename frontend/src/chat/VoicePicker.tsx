@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { Animated, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { Animated, Platform, StyleSheet, Text, View } from "react-native";
+import { Pressable } from "../components/TouchTarget";
 import type { VoiceInfo } from "../../../contracts/chat";
 import { DewdropLoader } from "../components/DewdropLoader";
 import { ElasticSwitch } from "../components/ElasticSwitch";

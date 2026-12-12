@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { Animated, Pressable, StyleSheet, Text } from "react-native";
+import { Animated, StyleSheet, Text } from "react-native";
+import { Pressable } from "../components/TouchTarget";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { useSkin } from "../theme/SkinProvider";
 import { RADIUS, SPACING } from "../theme/layoutTokens";

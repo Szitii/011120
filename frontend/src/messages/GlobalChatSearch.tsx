@@ -1,5 +1,6 @@
 import { useMemo, type ComponentProps } from "react";
-import { FlatList, Pressable, StyleSheet, Text } from "react-native";
+import { FlatList, StyleSheet, Text } from "react-native";
+import { Pressable } from "../components/TouchTarget";
 import type { Chat, ChatMessage } from "../../../contracts/chat";
 import type { ChatClient } from "../chat/client";
 import { highlightHistory, type HistorySelection } from "../chat/history-search";

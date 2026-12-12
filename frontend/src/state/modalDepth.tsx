@@ -58,8 +58,7 @@ export function SpatialDepthStage({ children }: { children: React.ReactNode }) {
     }
     Animated.spring(progress, {
       toValue: active ? 1 : 0,
-      tension: MOTION_SPRING.smooth.tension,
-      friction: MOTION_SPRING.smooth.friction,
+      ...MOTION_SPRING.smooth,
       useNativeDriver: native,
     }).start();
   }, [active, progress, reducedMotion]);

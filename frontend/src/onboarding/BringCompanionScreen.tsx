@@ -9,9 +9,10 @@ import type { PersonaTemplate } from "../../../contracts/chat";
 import { File } from "expo-file-system";
 import { useEffect, useRef, useState } from "react";
 import {
-  AppState, BackHandler, Keyboard, Pressable,
+  AppState, BackHandler, Keyboard,
   ScrollView, Text, View,
 } from "react-native";
+import { Pressable } from "../components/TouchTarget";
 import { ApiProblemError, createCommandKey, safeClientMessage } from "../adapters/real-api";
 import { StableAvatar } from "../components/StableAvatar";
 import { GlassConfirmSheet } from "../components/GlassConfirmSheet";
