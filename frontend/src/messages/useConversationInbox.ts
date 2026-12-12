@@ -1,3 +1,4 @@
+import { poll } from "../state/polling";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Chat, ChatMessage } from "../../../contracts/chat";
 import type { ChatClient } from "../chat/client";
@@ -74,10 +75,9 @@ export function useConversationInbox(
       return;
     }
     if (!active) return;
-    void load();
-    const timer = setInterval(() => void load(), POLL_INTERVAL_MS);
+    const stop = poll(load, POLL_INTERVAL_MS);
     return () => {
-      clearInterval(timer);
+      stop();
       request.current++;
       loading.current = undefined;
       setRefreshing(false);

@@ -27,6 +27,7 @@ test("D-04 画布、精灵和房间引擎保持原样", () => {
 
 const avatarScreens = [
   "App.tsx",
+  "src/ShellScreens.tsx",
   "src/chat/ChatHistorySearch.tsx",
   "src/chat/ChatScreen.tsx",
   "src/community/AgentDraftsScreen.tsx",

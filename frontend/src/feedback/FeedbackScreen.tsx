@@ -1,3 +1,4 @@
+import { poll } from "../state/polling";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { WellTextInput } from "../components/NeumorphicWell";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -90,9 +91,7 @@ export function FeedbackScreen({ client, onRead }: { client: SupportClient; onRe
 
   useEffect(() => {
     if (!active) return;
-    void load();
-    const timer = setInterval(() => void load(), SUPPORT_POLL_MS);
-    return () => clearInterval(timer);
+    return poll(load, SUPPORT_POLL_MS);
   }, [active, load]);
 
   const body = draft.trim();

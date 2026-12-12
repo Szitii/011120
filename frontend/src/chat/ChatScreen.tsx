@@ -1,3 +1,4 @@
+import { poll } from "../state/polling";
 import { opticalIcon } from "../components/optical-icon";
 import { localBinding, type CompanionModes } from "../onboarding/companion-setup";
 import { getLocalAgentStatus, LOCAL_AGENT_OFFLINE_NOTICE, LOCAL_AGENT_REPLY_TIMEOUT_MS, LOCAL_AGENT_TIMEOUT_NOTICE, localAgentReplyState } from "./local-agent";
@@ -741,22 +742,8 @@ export function ChatScreen({
   useEffect(() => {
     if (!appActive || loading || !chat || chatIdRef.current !== chat.id) return;
     const delay = chat.replying ? REPLY_POLL_MS : IDLE_CHAT_POLL_MS;
-    let cancelled = false;
-    let timer: ReturnType<typeof setTimeout> | null = null;
     const activeId = chatIdRef.current;
-
-    const tick = async () => {
-      if (cancelled) return;
-      await loadLatest(activeId, true);
-      if (!cancelled) {
-        timer = setTimeout(() => void tick(), delay);
-      }
-    };
-    timer = setTimeout(() => void tick(), delay);
-    return () => {
-      cancelled = true;
-      if (timer) clearTimeout(timer);
-    };
+    return poll(() => loadLatest(activeId, true), delay, false);
   }, [appActive, loading, chat?.id, chat?.replying, loadLatest]);
 
   useEffect(() => {

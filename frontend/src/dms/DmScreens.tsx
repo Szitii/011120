@@ -1,3 +1,4 @@
+import { poll } from "../state/polling";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { FlatList, Keyboard, KeyboardAvoidingView, Platform, StyleSheet, Text, TextInput, View } from "react-native";
@@ -216,8 +217,8 @@ export function DmThread({ client, route, enabled, active, onBack, onSent, openS
   useEffect(() => {
     if (!canLoad) return;
     void load();
-    const timer = setInterval(() => void load(undefined, true), DM_POLL_MS);
-    return () => { clearInterval(timer); version.current++; readPending.current = false; };
+    const stop = poll(() => load(undefined, true), DM_POLL_MS, false);
+    return () => { stop(); version.current++; readPending.current = false; };
   }, [canLoad, load]);
 
   const targetIndex = messages.findIndex(item => item.id === route.messageId);

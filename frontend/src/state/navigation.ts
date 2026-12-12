@@ -107,3 +107,46 @@ export function saveScroll(state: NavigationState, identityId: string, tab: Root
     scrollByIdentityAndTab: { ...state.scrollByIdentityAndTab, [scrollKey(identityId, tab)]: y },
   };
 }
+
+
+// Every route must declare who owns its header.
+const headers = {
+  "root": "context",
+  "chat": "screen",
+  "dm-inbox": "screen",
+  "dm-thread": "screen",
+  "community-target": "context",
+  "community-search": "screen",
+  "skill-hall": "screen",
+  "compose-post": "screen",
+  "create-group": "shell",
+  "chat-settings": "screen",
+  "chat-history": "screen",
+  "community-follows": "shell",
+  "album": "screen",
+  "diary": "screen",
+  "home-week": "shell",
+  "important-days": "screen",
+  "home-memories": "shell",
+  "life-archive": "shell",
+  "edit-human-profile": "screen",
+  "settings": "shell",
+  "legal": "shell",
+  "feedback": "shell",
+  "avatar-settings": "shell",
+  "agent-settings": "shell",
+  "agent-drafts": "shell",
+  "encounter": "context",
+  "bring-connection": "screen",
+  "local-agent": "shell",
+  "bring-companion": "screen",
+  "social-activation": "shell",
+  "controls": "shell",
+} satisfies Record<Route["type"], "screen" | "shell" | "context">;
+
+export function shellHeader(route: Route, moment: boolean, privateHome: boolean) {
+  if (route.type === "root") return !privateHome;
+  if (route.type === "encounter") return !moment;
+  if (route.type === "community-target") return route.target.type === "blocks" || route.target.type === "bookmarks";
+  return headers[route.type] === "shell";
+}

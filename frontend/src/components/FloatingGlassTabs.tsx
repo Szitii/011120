@@ -15,12 +15,16 @@ const TAB_ITEMS = {
 } as const;
 
 export function FloatingGlassTabs({
+  clearance,
+  onHeight,
   current,
   onSelect,
   unread = 0,
   myBadge = 0,
   showEdgeFade = true,
 }: {
+  clearance: number;
+  onHeight: (height: number) => void;
   current: RootTab;
   unread?: number;
   myBadge?: number;
@@ -41,12 +45,13 @@ export function FloatingGlassTabs({
       {showEdgeFade && (
         <ProgressiveBlurEdge
           edge="bottom"
-          height={CHROME.scrollBottomClearance + CHROME.sectionGap * 2}
-          opaqueBottom={CHROME.floatingDockBottom + 56}
+          height={clearance + CHROME.sectionGap * 2}
+          opaqueBottom={clearance - CHROME.sectionGap}
           style={styles.blurEdge}
         />
       )}
       <View
+        onLayout={event => onHeight(event.nativeEvent.layout.height)}
         pointerEvents="box-none"
         style={[
           styles.wrapper,
