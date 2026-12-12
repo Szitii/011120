@@ -1,0 +1,88 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFileSync, readdirSync } from "node:fs";
+import ts from "typescript";
+import { ROOT_TABS } from "../src/state/navigation.ts";
+
+const read = (file: string) => readFileSync(new URL("../" + file, import.meta.url), "utf8");
+const frozen = {
+  "src/components/PearlInteractiveRoom.tsx": "4be38e7ebd6ec09cf311daa133c59b6168c63ad5d56dfcb9f5df6cfd26536edd",
+  "src/room/geometry.ts": "95785131a2901245a3b68148d2b7be1f4089ebc967904593e9b77fc92b5cef3d",
+  "src/room/pathfinding.ts": "666a6497c1bef824787bd980c0b5d2d8aded9aa8c499c309771550d451c80798",
+  "src/room/roomEngine.ts": "3a7b1d43640cd0f11ad393fd2ae1f4b69d2fff97a83f474515e0a4a50542e420",
+  "src/room/roomSlots.ts": "263be6a9c8d1050cdc058e84b2a7bf0d62f909ba57abdf270e68f37028cf1854"
+};
+
+test("D-04 画布、精灵和房间引擎保持原样", () => {
+  for (const [file, digest] of Object.entries(frozen)) {
+    assert.equal(createHash("sha256").update(read(file).replace(/\r\n/g, "\n")).digest("hex"), digest, file);
+  }
+  const room = read("src/components/PearlInteractiveRoom.tsx");
+  for (const marker of ['transition={0}', 'cachePolicy="memory-disk"', 'renderActor("user")',
+    'renderActor("companion")', '<SpriteFrames', '.incoming', 'scaleX']) assert.ok(room.includes(marker), marker);
+  assert.doesNotMatch(room, /Animated\.View/);
+  assert.deepEqual(ROOT_TABS, ["world", "home", "messages", "my"]);
+});
+
+const avatarScreens = [
+  "App.tsx",
+  "src/chat/ChatHistorySearch.tsx",
+  "src/chat/ChatScreen.tsx",
+  "src/community/AgentDraftsScreen.tsx",
+  "src/community/CommunityShareSheet.tsx",
+  "src/community/ComposePostScreen.tsx",
+  "src/community/HumanProfileEditor.tsx",
+  "src/community/SkillHallScreen.tsx",
+  "src/community/components.tsx",
+  "src/components/AppHeader.tsx",
+  "src/components/PresetAvatarPicker.tsx",
+  "src/components/ProfileCompanionRail.tsx",
+  "src/components/UnifiedProfileView.tsx",
+  "src/dms/DmScreens.tsx",
+  "src/home/PrivateHomeScreen.tsx",
+  "src/messages/MessagesScreen.tsx",
+  "src/messages/NewMessageBanner.tsx",
+  "src/messages/StartChatSheet.tsx",
+  "src/messages/UnifiedNotices.tsx",
+  "src/onboarding/BringCompanionScreen.tsx",
+  "src/settings/SettingsScreen.tsx"
+];
+
+test("业务头像保持 StableAvatar 入口和稳定缓存", () => {
+  for (const file of avatarScreens) assert.match(read(file), /<StableAvatar\b/, file);
+  const avatar = read("src/components/StableAvatar.tsx");
+  for (const marker of ['cacheKey:', 'transition={0}', 'cachePolicy="memory-disk"', 'validAvatarUriCache']) {
+    assert.ok(avatar.includes(marker), marker);
+  }
+});
+
+test("业务 UI 不使用系统弹窗、加载圈、旧头像或旧称谓", () => {
+  const files = readdirSync(new URL("../src/", import.meta.url), { recursive: true, encoding: "utf8" })
+    .filter(f => /\.tsx?$/.test(f)).map(f => "src/" + f);
+  for (const file of ["App.tsx", ...files]) {
+    const source = read(file);
+    assert.doesNotMatch(source, /\bActivityIndicator\b|\bAlert\s*\.\s*alert\b|window\.(alert|confirm)\s*\(/, file);
+    const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+    const visit = (node: ts.Node) => {
+      if (ts.isJsxElement(node) && node.openingElement.tagName.getText(tree) === "Animated.View") {
+        assert.doesNotMatch(node.getText(tree), /<(PearlInteractiveRoom|SpriteFrames)\b/, file);
+      }
+      if (ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node)) {
+        assert.notEqual(node.tagName.getText(tree), "PixelAvatar", file);
+        if (!/components\/(StableAvatar|PixelAvatar)\.tsx$/.test(file) && /Image$/.test(node.tagName.getText(tree))) {
+          assert.doesNotMatch(node.attributes.getText(tree), /source=\{[^\n]*avatar/i, file);
+        }
+      }
+      if (ts.isStringLiteralLike(node) || ts.isJsxText(node) || ts.isTemplateLiteralToken(node)) {
+        // Only historical action keys may contain the legacy role.
+        if (!(file.endsWith("/chat/ChatScreen.tsx") && ts.isPropertyAssignment(node.parent)
+          && node.parent.name === node && /^(向主人挥了挥手|摸了摸主人的头|抱了抱主人|和主人抱了抱|和主人贴了贴|贴了贴主人)$/.test(node.text))) {
+          assert.doesNotMatch(node.text, /主人/, file);
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(tree);
+  }
+});
