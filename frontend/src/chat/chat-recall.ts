@@ -50,17 +50,44 @@ export function mergeChatMessages(
   existing: readonly ChatMessage[], incoming: readonly ChatMessage[], known: IsRecalled = unknownRecall,
   hiddenShare: IsRecalled = unknownRecall,
 ): ChatMessage[] {
-  const messages = new Map<string, ChatMessage>();
+  const delta = new Map<string, ChatMessage>();
   const recalled = new Set<string>();
+  const privateShares = new Set<string>();
+  const stable: ChatMessage[] = [];
+  const ids = new Set<string>();
+  let ordered = true;
+  for (const item of incoming) delta.set(item.id, item);
   for (const batch of [existing, incoming]) {
-    for (const message of batch) {
-      if (message.status === "RECALLED") recalled.add(message.id);
-      messages.set(message.id, message);
+    for (const item of batch) {
+      if (item.status === "RECALLED") recalled.add(item.id);
+      if (item.share?.available === false) privateShares.add(item.id);
     }
   }
-  return Array.from(messages.values(), message => projectChatMessage(message, id => recalled.has(id) || known(id),
-    id => messages.get(id)?.share?.available === false || hiddenShare(id)))
-    .sort(compareChatMessages);
+  for (const item of existing) {
+    if (delta.has(item.id)) continue;
+    if (ids.has(item.id)) {
+      // Older clients can supply duplicate history pages. Last occurrence wins.
+      const unique = new Map(existing.map(row => [row.id, row]));
+      return mergeChatMessages([], [...existing.filter(row => row.status === "RECALLED" || row.share?.available === false),
+        ...unique.values(), ...incoming], known, hiddenShare);
+    }
+    ids.add(item.id);
+    if (stable.length && compareChatMessages(stable[stable.length - 1], item) > 0) ordered = false;
+    stable.push(item);
+  }
+  if (!ordered) stable.sort(compareChatMessages);
+  const changed = [...delta.values()].sort(compareChatMessages);
+  const isRecalled = (id: string) => recalled.has(id) || known(id);
+  const isHidden = (id: string) => privateShares.has(id) || hiddenShare(id);
+  const result: ChatMessage[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < stable.length || j < changed.length) {
+    const next = j === changed.length || (i < stable.length && compareChatMessages(stable[i], changed[j]) <= 0)
+      ? stable[i++] : changed[j++];
+    result.push(projectChatMessage(next, isRecalled, isHidden));
+  }
+  return result;
 }
 
 export function projectChatHead(chat: Chat, isRecalled: IsRecalled): Chat {

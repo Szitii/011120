@@ -98,3 +98,25 @@ test("the recall endpoint sends no body or key and late pages cannot revive the 
   assert.equal(client.localHistory?.().get(chat.id)?.find(item => item.id === original.id)?.body, null);
   assert.equal((await client.listChats()).items[0].lastMessage?.status, "RECALLED");
 });
+
+test("增量合并在重复、乱序和撤回交叠时仍保持稳定顺序", () => {
+  let seed = 41;
+  const next = () => seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+  let rows: ChatMessage[] = [];
+  const known = new Set<string>();
+  const removed = new Set<string>();
+  for (let i = 0; i < 1000; i++) {
+    const updates = Array.from({ length: 5 }, () => {
+      const id = String(next() % 80).padStart(2, "0");
+      known.add(id);
+      if (next() % 53 === 0) {
+        removed.add(id);
+        return { ...tombstone, id };
+      }
+      return { ...original, id };
+    });
+    rows = mergeChatMessages(rows, updates);
+    assert.deepEqual(rows.map(row => row.id), [...known].sort().reverse());
+    for (const row of rows) assert.equal(row.body === null, removed.has(row.id));
+  }
+});

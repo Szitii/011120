@@ -1,3 +1,5 @@
+import { useReducer } from "react";
+import { delivery } from "./delivery";
 import { poll } from "../state/polling";
 import { opticalIcon } from "../components/optical-icon";
 import { localBinding, type CompanionModes } from "../onboarding/companion-setup";
@@ -195,7 +197,11 @@ export function ChatScreen({
   const [chat, setChat] = useState<Chat | null>(null);
   const isGroup = chat?.direct === false;
   const groupReadOnly = isGroup && !groupSendEnabled;
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const readSnapshot = useCallback(() => {
+    const cached = initialChatId && client.localHistory?.().get(initialChatId);
+    return cached ? mergeChatMessages([], cached, client.isMessageRecalled, client.isShareUnavailable).slice(0, 40) : [];
+  }, [client, initialChatId]);
+  const [messages, setMessages] = useState<ChatMessage[]>(readSnapshot);
   const recalledIds = useMemo(() => new Set(messages.filter(item => item.status === "RECALLED").map(item => item.id)), [messages]);
   const isRecalled = useCallback((id: string) => recalledIds.has(id)
     || !!client.isMessageRecalled?.(id), [client, recalledIds]);
@@ -327,7 +333,9 @@ export function ChatScreen({
     scroller.scrollTop += anchor.top - row.getBoundingClientRect().top;
   }, [messages]);
 
-  const [sending, setSending] = useState(false);
+  const [outbox, dispatch] = useReducer(delivery, { phase: "idle" });
+  const pending = outbox.phase === "sending" ? outbox.payload : undefined;
+  const sending = !!pending && pending.kind !== "voice";
   const [error, setError] = useState<string | null>(null);
   const [voiceInput, setVoiceInput] = useState(false);
   const [voiceMode, setVoiceMode] = useState(false);
@@ -624,7 +632,11 @@ export function ChatScreen({
       if (!silent) setError(null);
       return true;
     } catch (e) {
-      if (!silent && current()) setError(safeClientMessage(e).title);
+      if (current() && e instanceof ApiProblemError && [401, 403, 404].includes(e.status)) {
+        setMessages([]);
+        setChat(null);
+        setError(safeClientMessage(e).title);
+      } else if (!silent && current()) setError(safeClientMessage(e).title);
     } finally {
       if (silent) pollInFlightRef.current = false;
       else if (current()) setLoading(false);
@@ -643,7 +655,9 @@ export function ChatScreen({
       setNewMessageCount(0);
       setViewedIds(new Set());
       setChat(null);
-      setMessages([]);
+      setMessages(readSnapshot());
+      dispatch({ phase: "reset" });
+      sendingRef.current = false;
       setReportSelection(undefined);
       setReportFormOpen(false);
       setFocusedMessage(undefined);
@@ -877,7 +891,6 @@ export function ChatScreen({
     const session = sessionRef.current;
     const current = () => session === sessionRef.current;
     sendingRef.current = true;
-    setSending(true);
     setAttachNotice("");
     if (favorite) {
       favoriteRetryRef.current = undefined;
@@ -893,6 +906,8 @@ export function ChatScreen({
     const signature = JSON.stringify([text, recipients, selected.map(photo => photo.input.path)]);
     const key = favorite?.key ?? (pendingSendRef.current?.text === signature
       ? pendingSendRef.current.key : makeIdempotencyKey("chat-msg"));
+    dispatch({ phase: "sending", key, payload: favorite ? { kind: "favorite" }
+      : { kind: "message", text: plainText, previews: selected.map(photo => photo.previewUri) } });
     if (!favorite) pendingSendRef.current = { text: signature, key };
     let sendingMessage = false;
     let confirmed = false;
@@ -950,9 +965,10 @@ export function ChatScreen({
         setAttachNotice(`${writeError(error)} 可重新发送原消息，或取消这批图片。`);
       }
     } finally {
-      sendingRef.current = false;
-      if (current()) setSending(false);
-      else {
+      if (current()) {
+        sendingRef.current = false;
+        dispatch({ phase: confirmed ? "sent" : "failed", key });
+      } else {
         if (!confirmed) void discardChatImages(storage, selected);
         if (favorite) void discardChatImages(storage, draftImages);
       }
@@ -1081,16 +1097,21 @@ export function ChatScreen({
     }
     const session = sessionRef.current;
     sendingRef.current = true;
+    dispatch({ phase: "sending", key, payload: { kind: "voice", durationMs: input.durationMs } });
     try {
       const response = await client.sendVoice(targetId, input, key);
-      if (session === sessionRef.current) acceptSent(response, targetId);
+      if (session === sessionRef.current) {
+        dispatch({ phase: "sent", key });
+        acceptSent(response, targetId);
+      }
     } catch (err) {
+      if (session === sessionRef.current) dispatch({ phase: "failed", key });
       if (session === sessionRef.current && isGroup && err instanceof ApiProblemError && err.status === 409) {
         onAvailabilityChanged();
       }
       throw err;
     } finally {
-      sendingRef.current = false;
+      if (session === sessionRef.current) sendingRef.current = false;
     }
   }
 
@@ -1406,7 +1427,7 @@ export function ChatScreen({
       ) : null}
 
       {reportNotice !== "" && <Text accessibilityLiveRegion="polite" style={styles.quoteResult}>{reportNotice}</Text>}
-      {loading ? (
+      {loading && !messages.length ? (
         <ScreenSkeleton variant="chat" label="正在读取聊天消息" />
       ) : (
         <View style={styles.timeline}>
@@ -1469,7 +1490,21 @@ export function ChatScreen({
           contentContainerStyle={styles.listContent}
           onEndReached={() => { if (!olderError) void handleLoadOlder(); }}
           onEndReachedThreshold={0.2}
-          ListEmptyComponent={
+          ListHeaderComponent={pending && pending.kind !== "favorite" ? (
+            <View style={[styles.msgRow, styles.msgRowMine]} accessibilityLiveRegion="polite">
+              <View style={[styles.bubbleWrapMine, { maxWidth: maxBubbleWidth }]}>
+                <View style={[styles.bubble, { backgroundColor: theme.mineBg, borderColor: theme.mineBorder }]}>
+                  {pending.kind === "message" && pending.previews.map(uri =>
+                    <ExpoImage key={uri} source={{ uri }} style={styles.photoThumb} cachePolicy="none" transition={0} />)}
+                  <Text style={[styles.msgText, { color: theme.mineText }]}>
+                    {pending.kind === "voice" ? "语音 · " + Math.ceil(pending.durationMs / 1000) + " 秒" : pending.text}
+                  </Text>
+                </View>
+                <Text style={styles.senderLabel}>发送中</Text>
+              </View>
+            </View>
+          ) : undefined}
+          ListEmptyComponent={pending ? undefined :
             <GlassEmptyState
               icon="chatbubble-ellipses-outline"
               title={groupReadOnly ? "还没有群聊消息。" : `和小家里的 ${title} 说第一句话吧。`}

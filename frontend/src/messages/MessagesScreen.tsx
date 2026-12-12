@@ -3,7 +3,7 @@ import { GlobalChatSearch } from "./GlobalChatSearch";
 import type { HistorySelection } from "../chat/history-search";
 import type { BeginNoticeRead } from "./notice-read";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Animated, Keyboard, PanResponder, Platform, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Animated, Keyboard, PanResponder, Platform, RefreshControl, FlatList, StyleSheet, Text, TextInput, View } from "react-native";
 import { Pressable } from "../components/TouchTarget";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import type { Chat, SupportMessage } from "../../../contracts/chat";
@@ -306,21 +306,24 @@ function ConversationList({ client, ownerId, draftStore, active, onChat, onOpenC
 
   return (
     <View style={styles.listViewport}>
-      <ScrollView
+      <FlatList
+        data={rows}
+        keyExtractor={row => row ? "chat:" + row.id : "official-support"}
+        initialNumToRender={12}
+        windowSize={7}
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
         onScrollBeginDrag={() => closeSwipe()}
         refreshControl={<RefreshControl refreshing={refreshing} tintColor={ui.accent}
           onRefresh={() => { closeSwipe(); void refresh(true); }} />}
-      >
+        ListHeaderComponent={<>
         {error && !items && <GlassEmptyState icon="cloud-offline-outline" title={error} actionLabel="重试"
           onAction={() => void refresh(true)} compact />}
         {!items && !error && <DewdropLoader size="sm" label="正在读取会话" />}
 
-        {rows.length > 0 && (
-          <View>
-            {rows.map((chat) => {
+        </>}
+        renderItem={({ item: chat }) => {
               if (!chat) return (
                 <PressableScale
                   key="official-support"
@@ -455,20 +458,17 @@ function ConversationList({ client, ownerId, draftStore, active, onChat, onOpenC
                   </PressableScale>
                 </ConversationSwipeRow>
               );
-            })}
-          </View>
-        )}
-
-        {items?.length === 0 && rows.length === 0 && (
+        }}
+        ListEmptyComponent={items?.length === 0 ? (
           <GlassEmptyState
             icon="chatbubbles-outline"
             title="还没有会话"
             compact
           />
-        )}
-
-        <Pressable accessible={false} style={styles.listSpacer} onPress={() => closeSwipe()} />
-      </ScrollView>
+        ) : undefined}
+        ListFooterComponent={<Pressable accessible={false} style={styles.listSpacer} onPress={() => closeSwipe()} />}
+        ListFooterComponentStyle={{ flexGrow: 1 }}
+      />
       <BottomSheet
         visible={menuChat !== null}
         title={menuTitle}

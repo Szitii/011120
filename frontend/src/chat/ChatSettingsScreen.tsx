@@ -95,11 +95,11 @@ export function ChatSettingsScreen({
   const initialPage = focusPersona ? "persona" : focusConnection || connectionKind ? "connection" : undefined;
   const [page, setPage] = useState<SettingsPage | undefined>(initialPage);
   const [edit, setEdit] = useState<KnowledgeEdit | "memory">();
-  const memory = useSettingsResource(companionId, client.listMemories);
-  const world = useSettingsResource(companionId, client.listWorldEntries);
-  const skills = useSettingsResource(companionId, client.listSkills);
-  const reminders = useSettingsResource(companionId, client.listReminders);
-  const persona = useSettingsResource(companionId, client.getPersona);
+  const memory = useSettingsResource(page === "memory" ? companionId : undefined, client.listMemories);
+  const world = useSettingsResource(page === "world" ? companionId : undefined, client.listWorldEntries);
+  const skills = useSettingsResource(page === "skills" ? companionId : undefined, client.listSkills);
+  const reminders = useSettingsResource(page === "reminders" ? companionId : undefined, client.listReminders);
+  const persona = useSettingsResource(page === "persona" ? companionId : undefined, client.getPersona);
   const [connectionMode, setConnectionMode] = useState(connectionKind);
   const [connection, setConnection] = useState<CompanionConnection>();
   const [form, setForm] = useState<ChatSettings>();
@@ -142,18 +142,26 @@ export function ChatSettingsScreen({
       void client.getChatSettings(companionId).then(next => {
         if (generation === scope.current) applySettings(next);
       }).catch(failure => { if (generation === scope.current) setNotice(safeClientMessage(failure).title); });
-      void client.listVoices?.().then(next => {
-        if (generation === scope.current) setVoices(next);
-      }).catch(() => { if (generation === scope.current) setVoices({ available: false, input: false, items: [] }); });
-      if (client.getConnection) void client.getConnection(companionId).then(next => {
-        if (generation === scope.current) setConnection(next);
-      }).catch(() => undefined);
     }
     if (chatId && ownerId) void loadChatTheme(ownerId, chatId).then(next => {
       if (generation === scope.current) setThemePref(next);
     });
     return () => { scope.current++; pending.current = false; themePending.current = false; };
   }, [applySettings, chatId, client, companionId, ownerId, reload]);
+
+  useEffect(() => {
+    if (!companionId) return;
+    let active = true;
+    if (page === "voice") void client.listVoices?.().then(next => {
+      if (active) setVoices(next);
+    }).catch(() => { if (active) setVoices({ available: false, input: false, items: [] }); });
+    if (page === "advanced" || page === "persona" || page === "connection") {
+      void client.getConnection?.(companionId).then(next => {
+        if (active) setConnection(next);
+      }).catch(() => undefined);
+    }
+    return () => { active = false; };
+  }, [client, page, companionId, reload]);
 
   useEffect(() => {
     if (page !== "advanced" || !client.listModels) return;
