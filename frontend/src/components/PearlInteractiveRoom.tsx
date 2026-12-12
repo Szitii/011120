@@ -92,7 +92,8 @@ function spriteFor(frame: ActorFrame): CharacterAction {
   return frame.wave ? "wave" : "idle";
 }
 
-export function PearlInteractiveRoom({ companionName, isActive = true, externalAction, companionSpeech, onAction, onOpenDiary, diaryLifted = false, onOpenChat, onCapture, capturing = false, onRetryLoad }: {
+export function PearlInteractiveRoom({ onNightChange, companionName, isActive = true, externalAction, companionSpeech, onAction, onOpenDiary, diaryLifted = false, onOpenChat, onCapture, capturing = false, onRetryLoad }: {
+  onNightChange?: (night: boolean) => void;
   companionName: string;
   isActive?: boolean;
   externalAction?: { key: number; action: CompanionAction } | null;
@@ -114,6 +115,7 @@ export function PearlInteractiveRoom({ companionName, isActive = true, externalA
   // 深色外观默认使用夜间光线；右上角的日/月按钮作为一次性手动覆盖。
   const [nightOverride, setNightOverride] = useState<boolean | null>(null);
   const night = nightOverride ?? skin.isDark;
+  useEffect(() => { onNightChange?.(night); }, [night, onNightChange]);
   useEffect(() => {
     setNightOverride(null);
   }, [skin.isDark]);

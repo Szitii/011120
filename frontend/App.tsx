@@ -125,7 +125,7 @@ import { opticalCapsulePadding } from "./src/components/OpticalCapsule";
 import { hapticImpactMedium } from "./src/utils/haptics";
 import { ModalDepthProvider, SpatialDepthStage } from "./src/state/modalDepth";
 import { PressableScale } from "./src/components/PressableScale";
-import { HomeCompanionControl, PrivateHomeScreen } from "./src/home/PrivateHomeScreen";
+import { PrivateHomeScreen } from "./src/home/PrivateHomeScreen";
 import { MessagesHeaderActions, MessagesScreen } from "./src/messages/MessagesScreen";
 import type { ChatPreferenceMap } from "./src/messages/chat-preferences";
 import { NewMessageBanner } from "./src/messages/NewMessageBanner";
@@ -264,6 +264,25 @@ function SignedInWorld({ baseUrl, supabaseUrl, publishableKey, account, onSignOu
     {covenant && <CovenantSheet api={client.api} requireAcceptance={covenant === "write"}
       onClose={() => setCovenant(undefined)} />}
   </>;
+}
+
+function RoomBackdrop({ night }: { night: boolean }) {
+  const { ui, skin } = useSkin();
+  const reduced = useReducedMotion();
+  const opacity = useRef(new Animated.Value(night ? 1 : 0)).current;
+  useEffect(() => {
+    const toValue = night ? 1 : 0;
+    if (reduced) return opacity.setValue(toValue);
+    const fade = Animated.timing(opacity, { toValue, duration: 200, useNativeDriver: true });
+    fade.start();
+    return () => fade.stop();
+  }, [night, reduced, opacity]);
+  const [start, middle, end] = ui.background;
+  return <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, {
+    opacity: Animated.multiply(opacity, 0.24),
+  }]}>
+    <AmbientBackdrop colors={skin.isDark ? [start, start, middle] : [middle, end, end]} />
+  </Animated.View>;
 }
 
 function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady, onHomeVisualReady }: {
@@ -427,6 +446,22 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
   const lifeKey = route.type === "life-archive" && (!archiveHome || archiveHome.companionId === homeScope?.companionId)
     ? JSON.stringify([viewerKey, archiveHome?.companionId]) : undefined;
   const homeVisible = route.type === "root" && route.tab === "home";
+  const [roomNight, setRoomNight] = useState(skin.isDark);
+  const homeOpacity = useRef(new Animated.Value(1)).current;
+  const reduceHomeMotion = useReducedMotion();
+  const [switchingHome, setSwitchingHome] = useState(false);
+  useEffect(() => () => homeOpacity.stopAnimation(), [homeOpacity]);
+  const switchHome = (id: string) => {
+    if (switchingHome || id === homeCompanion?.companionId) return;
+    if (reduceHomeMotion) return selectHomeCompanion(id);
+    setSwitchingHome(true);
+    Animated.timing(homeOpacity, { toValue: 0.48, duration: 90, useNativeDriver: true }).start(({ finished }) => {
+      if (!finished) return;
+      selectHomeCompanion(id);
+      Animated.timing(homeOpacity, { toValue: 1, duration: 110, useNativeDriver: true })
+        .start(() => setSwitchingHome(false));
+    });
+  };
   const [homeSwitcherOpen, setHomeSwitcherOpen] = useState(false);
   useEffect(() => {
     setHomeSwitcherOpen(false);
@@ -1194,8 +1229,9 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
     <ModalDepthProvider>
     <SpatialDepthStage>
     <AvatarReadContext.Provider value={avatarReader}>
+    <AmbientBackdrop />
+    {homeVisible && <RoomBackdrop night={roomNight} />}
     <SafeAreaView style={styles.safe}>
-      <AmbientBackdrop />
       <StatusBar style={skin.isDark ? "light" : "dark"} />
       <ConnectionBanner active={appActive} />
       {banner?.lastMessage && <NewMessageBanner key={`${banner.id}:${banner.lastMessage.id}`} chat={banner} onDismiss={inbox.clearIncoming}
@@ -1207,14 +1243,11 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
       <TopGlassToast message={publishToast || setupNotice || undefined} topOffset={60} onHide={publishToast ? () => setPublishToast("") : clearSetupNotice} />
 
       {!isMoment && !(route.type === "community-target" && (route.target.type === "detail" || route.target.type === "profile" || route.target.type === "likers" || route.target.type === "topic"))
-        && route.type !== "chat" && route.type !== "dm-inbox" && route.type !== "dm-thread" && route.type !== "chat-settings" && route.type !== "chat-history" && route.type !== "compose-post" && route.type !== "community-search" && route.type !== "bring-companion" && route.type !== "bring-connection" && route.type !== "diary" && route.type !== "album" && route.type !== "important-days" && route.type !== "skill-hall" && route.type !== "edit-human-profile" && (
+        && route.type !== "chat" && route.type !== "dm-inbox" && route.type !== "dm-thread" && route.type !== "chat-settings" && route.type !== "chat-history" && route.type !== "compose-post" && route.type !== "community-search" && route.type !== "bring-companion" && route.type !== "bring-connection" && route.type !== "diary" && route.type !== "album" && route.type !== "important-days" && route.type !== "skill-hall" && route.type !== "edit-human-profile"
+        && !(homeVisible && ownerId && (isMockMode || (homeSelectionLoaded && homeScope))) && (
         <AppHeader
           routeIsRoot={route.type === "root"}
           rootTab={nav.rootTab}
-          homeAccessory={homeVisible && homeScope && homeCompanion ? <HomeCompanionControl
-            name={homeCompanion.displayName} avatar={homeCompanion.avatar}
-            onProfile={() => openProfile(homeCompanion.companionId)}
-            onSwitch={availableCompanions.length > 1 ? () => setHomeSwitcherOpen(true) : undefined} /> : undefined}
           messagesAccessory={messagesVisible ? <MessagesHeaderActions
             reservePrivateMessages={Boolean(dms && viewer?.kind === "OWNER")}
             onPrivateMessages={dmsEnabled ? () => openFromTab("messages", { type: "dm-inbox" }) : undefined}
@@ -1362,8 +1395,14 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
           onOpenImportantDays={homeScope && client.api.chat?.companionDays ? () =>
             openFromTab("home", { type: "important-days", companionId: homeScope.companionId }) : undefined}
           companionName={homeCompanion?.displayName ?? companionDisplayName}
-          companions={availableCompanions}
-          onSelectCompanion={selectHomeCompanion}
+          companions={homeCompanion && !availableCompanions.includes(homeCompanion)
+            ? [homeCompanion, ...availableCompanions] : availableCompanions}
+          onNightChange={setRoomNight}
+          chromeOpacity={homeOpacity}
+          onSelectCompanion={switchHome}
+          onIdentity={() => setSwitcherOpen(true)}
+          onProfile={homeCompanion ? () => openProfile(homeCompanion.companionId) : undefined}
+          onSwitch={() => setHomeSwitcherOpen(true)}
           switcherOpen={homeSwitcherOpen}
           companionModes={companionModes}
           onCloseSwitcher={() => setHomeSwitcherOpen(false)}
@@ -1377,6 +1416,11 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
           }) : undefined}
         />}
         </TabDepthTransition>
+        {switchingHome && !reduceHomeMotion && <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, {
+          opacity: homeOpacity.interpolate({ inputRange: [0.48, 1], outputRange: [0.16, 0] }),
+        }]}>
+          <AmbientBackdrop />
+        </Animated.View>}
       </View>
 
       {viewer && (

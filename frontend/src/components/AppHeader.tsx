@@ -14,7 +14,6 @@ import type { RootTab } from "../state/navigation";
 
 export function AppHeader({
   routeIsRoot,
-  homeAccessory,
   worldAccessory,
   messagesAccessory,
   rootTab,
@@ -29,7 +28,6 @@ export function AppHeader({
   onOpenSettings,
 }: {
   routeIsRoot: boolean;
-  homeAccessory?: React.ReactNode;
   worldAccessory?: React.ReactNode;
   messagesAccessory?: React.ReactNode;
   rootTab: RootTab;
@@ -122,7 +120,6 @@ export function AppHeader({
         )}
 
         <View style={styles.headerRight}>
-          {routeIsRoot && rootTab === "home" && homeAccessory}
           {routeIsRoot && rootTab === "world" && worldAccessory}
           {routeIsRoot && rootTab === "messages" && messagesAccessory}
           {routeIsRoot && rootTab === "my" && (

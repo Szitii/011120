@@ -1173,8 +1173,11 @@ ${entry.body}`;
           ref={webBackSwipeRef}
         >
           {(writing || notice !== "" || (sharedNotice && entry && sharedNotice.id === entry.id)) && (
-            <View style={ds.statusStack}>
-              {writing && <Text accessibilityLiveRegion="polite" style={ds.statusText}>TA 正在写日记…</Text>}
+            <View style={[ds.statusStack, writing && !items.length && ds.centerState]}>
+              {writing && <View style={ds.writingStatus}>
+                <DewdropLoader size="sm" accessibilityLabel="正在写日记" />
+                <Text accessibilityLiveRegion="polite" style={ds.statusText}>TA 正在写日记…</Text>
+              </View>}
               {notice !== "" && <Text accessibilityLiveRegion="polite" style={ds.statusText}>{notice}</Text>}
               {sharedNotice && entry && sharedNotice.id === entry.id && (
                 <Text accessibilityLiveRegion="polite" style={ds.statusText}>{sharedNotice.message}</Text>
@@ -1182,7 +1185,7 @@ ${entry.body}`;
             </View>
           )}
 
-          {loading && items.length === 0 && (
+          {loading && !writing && items.length === 0 && (
             <View style={ds.centerState}>
               <DewdropLoader size="sm" accessibilityLabel="正在读取日记" />
             </View>
@@ -1492,6 +1495,7 @@ const createStyles = (ui: UiPalette, dark: boolean) => {
             } as object)
           : null),
       },
+      writingStatus: { alignItems: "center", gap: 8 },
       statusStack: {
         gap: 4,
         marginBottom: 8,

@@ -8,7 +8,13 @@ import { PressableScale } from "./PressableScale";
 import { CHROME, RADIUS } from "../theme/layoutTokens";
 import { animateWithMotion, useReducedMotion } from "../theme/motionTokens";
 import { useModalDepthRegistration } from "../state/modalDepth";
-import { hapticSoft } from "../utils/haptics";
+import { hapticSoft, hapticSelection } from "../utils/haptics";
+
+const settledSpring = {
+  stiffness: 320, damping: 36, mass: 1, overshootClamping: true, useNativeDriver: true,
+};
+
+type SheetDismiss = (after?: () => void) => void;
 
 export function BottomSheet({
   visible,
@@ -16,6 +22,8 @@ export function BottomSheet({
   badge,
   glass = true,
   grouped = false,
+  settled = false,
+  onViewport,
   avoidKeyboard = false,
   onClose,
   onDismiss,
@@ -27,11 +35,13 @@ export function BottomSheet({
   badge?: string;
   glass?: boolean;
   grouped?: boolean;
+  settled?: boolean;
+  onViewport?: (viewport: { offset: number; height: number }) => void;
   avoidKeyboard?: boolean;
   onClose: () => void;
   onDismiss?: () => void;
   actions?: React.ReactNode;
-  children: React.ReactNode;
+  children: React.ReactNode | ((dismiss: SheetDismiss) => React.ReactNode);
 }) {
   const { skin, ui, typography } = useSkin();
   const styles = useThemedStyles(createStyles);
@@ -42,43 +52,66 @@ export function BottomSheet({
   const Backdrop = avoidKeyboard && Platform.OS === "ios" ? KeyboardAvoidingView : View;
   useModalDepthRegistration(visible);
 
-  const grabberPan = useRef(
-    PanResponder.create({
-      onMoveShouldSetPanResponder: (_, g) => g.dy > 6 && Math.abs(g.dy) > Math.abs(g.dx),
-      onPanResponderMove: (_, g) => {
-        if (g.dy > 0) dragY.setValue(g.dy);
-      },
-      onPanResponderRelease: (_, g) => {
-        if (g.dy > 64 || g.vy > 0.8) {
-          dragY.setValue(0);
-          onClose();
-        } else {
-          Animated.spring(dragY, {
-            toValue: 0,
-            tension: 220,
-            friction: 22,
-            useNativeDriver: Platform.OS !== "web",
-          }).start();
-        }
-      },
-      onPanResponderTerminate: () => {
-        Animated.spring(dragY, {
-          toValue: 0,
-          tension: 220,
-          friction: 22,
-          useNativeDriver: Platform.OS !== "web",
-        }).start();
-      },
-    }),
-  ).current;
+  const closing = useRef(false);
+  const pending = useRef<(() => void) | undefined>(undefined);
+  const afterDismiss = () => {
+    const action = pending.current;
+    pending.current = undefined;
+    action?.();
+  };
+  const dismiss: SheetDismiss = after => {
+    if (closing.current) return;
+    const finish = () => {
+      pending.current = after;
+      onClose();
+      if (Platform.OS !== "ios") afterDismiss();
+    };
+    if (!settled) return finish();
+    closing.current = true;
+    if (after) hapticSelection();
+    else hapticSoft();
+    if (reducedMotion) return finish();
+    Animated.spring(slideProgress, { ...settledSpring, toValue: 0 }).start(({ finished }) => {
+      if (finished) finish();
+    });
+  };
+  const close = () => dismiss();
+  const resetDrag = () => {
+    if (settled && reducedMotion) return dragY.setValue(0);
+    Animated.spring(dragY, {
+      ...(settled ? settledSpring : { tension: 220, friction: 22, useNativeDriver: Platform.OS !== "web" }),
+      toValue: 0,
+    }).start();
+  };
+  const gestures = useRef({ close, resetDrag, settled, reducedMotion });
+  gestures.current = { close, resetDrag, settled, reducedMotion };
+  const grabberPan = React.useMemo(() => PanResponder.create({
+    onMoveShouldSetPanResponder: (_, g) => g.dy > 6 && Math.abs(g.dy) > Math.abs(g.dx),
+    onPanResponderMove: (_, g) => {
+      const { settled, reducedMotion } = gestures.current;
+      if (!settled || !reducedMotion) dragY.setValue(Math.max(0, g.dy));
+    },
+    onPanResponderRelease: (_, g) => {
+      if (g.dy > 64 || g.vy > 0.8) {
+        if (!gestures.current.settled) dragY.setValue(0);
+        gestures.current.close();
+      } else gestures.current.resetDrag();
+    },
+    onPanResponderTerminate: () => gestures.current.resetDrag(),
+  }), [dragY]);
 
   useEffect(() => {
     if (!visible) return;
+    closing.current = false;
     hapticSoft();
     dragY.setValue(0);
     slideProgress.setValue(0);
-    animateWithMotion(slideProgress, 1, "smooth", reducedMotion).start();
-  }, [visible, dragY, slideProgress, reducedMotion]);
+    const entrance = settled && !reducedMotion
+      ? Animated.spring(slideProgress, { ...settledSpring, toValue: 1 })
+      : animateWithMotion(slideProgress, 1, "smooth", reducedMotion);
+    entrance.start();
+    return () => slideProgress.stopAnimation();
+  }, [visible, dragY, slideProgress, reducedMotion, settled]);
 
   useEffect(() => {
     setKeyboardInset(0);
@@ -107,15 +140,15 @@ export function BottomSheet({
   const translateY = reducedMotion ? 0 : slideProgress.interpolate({ inputRange: [0, 1], outputRange: [36, 0] });
 
   return (
-    <Modal visible={visible} transparent animationType={reducedMotion ? "fade" : "none"}
-      onRequestClose={onClose} onDismiss={onDismiss}>
+    <Modal visible={visible} transparent animationType={reducedMotion && !settled ? "fade" : "none"}
+      onRequestClose={close} onDismiss={() => { afterDismiss(); onDismiss?.(); }}>
       <SafeAreaView style={[styles.safe, { backgroundColor: ui.scrim }]}>
         <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: ui.scrim, opacity: 0.38 }]} />
         <Backdrop
           behavior={Backdrop === KeyboardAvoidingView ? "padding" : undefined}
           style={[styles.backdrop, avoidKeyboard && keyboardInset > 0 ? { paddingBottom: keyboardInset } : undefined]}
         >
-          <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessible={false} />
+          <Pressable style={StyleSheet.absoluteFill} onPress={close} accessible={false} />
           <Animated.View
             accessibilityViewIsModal
             style={[
@@ -132,6 +165,7 @@ export function BottomSheet({
             {glass ? (
               <LiquidGlassSurface
                 glass
+                silverRim={settled}
                 variant={grouped ? "chrome" : "sheet"}
                 borderRadius={RADIUS.cardOuter}
                 style={StyleSheet.absoluteFill}
@@ -149,10 +183,11 @@ export function BottomSheet({
                   ) : null}
                 </View>
                 <PressableScale
-                  haptic="selection"
+                  hitSlop={settled ? 6 : undefined}
+                  haptic={settled ? "none" : "selection"}
                   accessibilityRole="button"
                   accessibilityLabel="关闭弹层"
-                  onPress={onClose}
+                  onPress={close}
                   style={[
                     styles.closeCircle,
                     { borderColor: skin.isDark ? "rgba(255,255,255,0.22)" : "rgba(255,255,255,0.86)" },
@@ -164,8 +199,12 @@ export function BottomSheet({
                 </PressableScale>
               </View>
             </View>
-            <ScrollView style={styles.body} keyboardShouldPersistTaps="handled" nestedScrollEnabled>
-              {children}
+            <ScrollView style={styles.body}
+              onLayout={onViewport && (event => onViewport({ offset: 0, height: event.nativeEvent.layout.height }))}
+              onScroll={onViewport && (({ nativeEvent }) => onViewport({
+                offset: nativeEvent.contentOffset.y, height: nativeEvent.layoutMeasurement.height,
+              }))} keyboardShouldPersistTaps="handled" nestedScrollEnabled>
+              {typeof children === "function" ? children(dismiss) : children}
             </ScrollView>
             {actions ? (
               <View style={[styles.footer, styles.footerWithActions]}>

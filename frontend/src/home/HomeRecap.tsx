@@ -1,17 +1,18 @@
 import { useEffect, useRef, useState } from "react";
-import { Text, View, type LayoutChangeEvent } from "react-native";
+import { Text, View, type LayoutRectangle } from "react-native";
 import type { HomeChange, HomeChanges, HomeWeek } from "../../../contracts/chat.ts";
 import type { ChatClient } from "../chat/client";
-import { CommunityButton, useCommunityStyles } from "../community/components";
+import { GlassSettingsGroup, GlassSettingsRow } from "../components/GlassSettingsGroup";
+import { useCommunityStyles } from "../community/components";
 import { useAppIsActive } from "../state/useAppIsActive";
-import { hasWeekActivity, homeChangeLabel, weekMetrics } from "./recap";
+import { recapIsVisible, hasWeekActivity, homeChangeLabel, weekMetrics } from "./recap";
 
-export function HomeRecap({ client, id, active, inHomeStack, visible, onLayout, onChange, onWeek }: {
-  client: ChatClient; id: string; active: boolean; inHomeStack: boolean; visible: boolean;
-  onLayout: (event: LayoutChangeEvent) => void;
+export function HomeRecap({ client, id, active, inHomeStack, viewport, onChange, onWeek }: {
+  client: ChatClient; id: string; active: boolean; inHomeStack: boolean; viewport: { offset: number; height: number };
   onChange: (item: HomeChange) => void; onWeek: (week: HomeWeek) => void;
 }) {
-  const s = useCommunityStyles();
+  const [box, setBox] = useState<LayoutRectangle>();
+  const visible = box && recapIsVisible(box.y, box.height, viewport.offset, viewport.height);
   const foreground = useAppIsActive();
   const [changes, setChanges] = useState<HomeChanges>();
   const [week, setWeek] = useState<HomeWeek>();
@@ -54,13 +55,12 @@ export function HomeRecap({ client, id, active, inHomeStack, visible, onLayout, 
   }, [active, client, foreground, id, items.length, since, visible]);
 
   if (!items.length && !week) return null;
-  return <>
-    {!!items.length && <View style={s.card} onLayout={onLayout}>
-      <Text accessibilityRole="header" style={s.author}>回来时的变化</Text>
-      {items.map(item => <CommunityButton key={item.kind} label={homeChangeLabel(item)!} onPress={() => onChange(item)} />)}
-    </View>}
-    {week && <CommunityButton label="查看上周小结" onPress={() => onWeek(week)} />}
-  </>;
+  return <View onLayout={event => setBox(event.nativeEvent.layout)}>
+    <GlassSettingsGroup title="回来时的变化">
+      {items.map(item => <GlassSettingsRow key={item.kind} label={homeChangeLabel(item)!} onPress={() => onChange(item)} />)}
+      {week && <GlassSettingsRow label="查看上周小结" onPress={() => onWeek(week)} />}
+    </GlassSettingsGroup>
+  </View>;
 }
 
 export function HomeWeekDetail({ week }: { week: HomeWeek }) {
