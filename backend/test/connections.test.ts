@@ -218,7 +218,7 @@ it("answers through the Owner's key or agent, and through the platform without a
   const notes: MemoryJob = { status: "WRITE", claimId: "c", companion: job.companion, known: [],
     messages: [{ companionId: null, body: "我怕黑", action: null, sentAt: "2026-11-25T02:00:00Z" }] };
   sent.length = 0;
-  assert.deepEqual(await new ConnectedChatModel(undefined, box, post("主人怕黑")).memory(notes, { port: storePort(byok), signal }), { memories: [{ body: "主人怕黑", replaces: null }] });
+  assert.deepEqual(await new ConnectedChatModel(undefined, box, post("主人怕黑")).memory(notes, { port: storePort(byok), signal }), { memories: [{ body: "主人怕黑", replaces: null }], followUps: [] });
   assert.match(sent[0]!.body.messages[1]!.content, /【主人】我怕黑/);
   sent.length = 0;
   assert.deepEqual(await new ConnectedChatModel(devChatModel, box, post("x")).memory(notes, { port: storePort(external), signal }), { memories: [] });

@@ -16,7 +16,7 @@
  * asked for that, and to deliver a reminder it promised. The scheduler asks every minute and the
  * database decides; such a turn is written like any other.
  */
-import { ACTION_TEXT, MAX_NOTES, MAX_REPLY_MESSAGES, answersAction, localStamp, mergeReplyMessages, moodTone, splitAction, splitMood, splitReminders, splitShare, splitVoice, unvoiced, voiced } from "./prompt.ts";
+import { ACTION_TEXT, MAX_FOLLOW_UPS, MAX_NOTES, MAX_REPLY_MESSAGES, answersAction, localStamp, mergeReplyMessages, moodTone, splitAction, splitFollowUps, splitMood, splitReminders, splitShare, splitVoice, unvoiced, voiced } from "./prompt.ts";
 import { pictureActivity, sanitizeActivities, type ChatActivity } from "./activities.ts";
 import { applyRules } from "./reply-rules.ts";
 import { maskCredentials } from "../companion-import/policy.ts";
@@ -26,7 +26,7 @@ import { helpNumbers, turnCrisis } from "./crisis.ts";
 import { promptLines, usablePromptTexts } from "./prompt-texts.ts";
 import type { ConnectionFailure, DiaryWriteResult } from "../../../contracts/chat.ts";
 import type {
-  ChatClaim, ChatOutcome, ChatPort, DiaryJob, MemoryJob, MemoryNote, MemoryStart, MoodChange, Picture, PostJob, PostOutcome, PostStart, ReachStart, ReminderChange,
+  ChatClaim, ChatOutcome, ChatPort, DiaryJob, FollowUpNote, MemoryJob, MemoryNote, MemoryStart, MoodChange, Picture, PostJob, PostOutcome, PostStart, ReachStart, ReminderChange,
 } from "./port.ts";
 import type { Pictures } from "./pictures.ts";
 import { ProviderError } from "./providers.ts";
@@ -61,8 +61,8 @@ export type DiaryAnswer = { text: string } | { refused: true } | { failed: "UNAV
 /** A community post the model wrote on its own; `pass` when it had nothing to say. */
 export type PostAnswer = DiaryAnswer | { pass: true };
 
-/** What the model found worth remembering: 0 to 2 sentences, each new or in place of an older memory. */
-export type MemoryAnswer = { memories: MemoryNote[] } | Exclude<DiaryAnswer, { text: string }>;
+/** What the model found worth remembering: 0 to 2 sentences, each new or in place of an older memory, and 0 to 2 follow-ups. */
+export type MemoryAnswer = { memories: MemoryNote[]; followUps?: FollowUpNote[] } | Exclude<DiaryAnswer, { text: string }>;
 
 /**
  * Why one message of a reply is, or is not, a voice message. SPOKEN: a clip was made. NO_VOICE: the
@@ -116,6 +116,8 @@ export interface ReplyTrace {
   mood?: string;
   /** The reply shared a community post with the Owner. Left out when it shared none. */
   shared?: true;
+  /** How many follow-ups the reply's marks said it dealt with (and were removed). Left out when none. */
+  followUpsDone?: number;
 }
 
 /**
@@ -144,6 +146,8 @@ export interface MemoryTrace {
   kept: number;
   added: number;
   replaced: number;
+  /** Follow-ups added (only while the switch is on). */
+  followUps?: number;
 }
 
 /**
@@ -252,7 +256,8 @@ export const devChatModel: ChatModel = {
 };
 
 type Answered = [outcome: ChatOutcome, bodies: string[] | null, clips?: (Clip | null)[] | undefined, action?: CompanionAction | undefined,
-  reminders?: ReminderChange | undefined, mood?: MoodChange | undefined, activities?: ChatActivity[] | undefined, share?: string | undefined];
+  reminders?: ReminderChange | undefined, mood?: MoodChange | undefined, activities?: ChatActivity[] | undefined, share?: string | undefined,
+  done?: string[] | undefined];
 
 /** What a reminder says when the model has no words of its own for it: the reminder is delivered all the same. */
 const plainReminder = (note: string): string => `提醒你：${note}`;
@@ -329,7 +334,7 @@ export class ChatReplies {
       const silent = turn.companion.settings.voice ? null : claim.companion.settings.voice ? "VOICE_UNAVAILABLE" : "NO_VOICE";
       const looking = Date.now();
       const shown = await this.#look(turn, port, this.#fetchers.get(chatId) ?? pictures, trace);
-      const [outcome, bodies, clips, action, reminders, mood, activities, share] = await this.#answer(turn, port, trace, silent, shown, Date.now() - looking);
+      const [outcome, bodies, clips, action, reminders, mood, activities, share, done] = await this.#answer(turn, port, trace, silent, shown, Date.now() - looking);
       // A Companion was free to ignore a home-room action, so a failed answer to one just stays quiet.
       // Nobody waits for a message it writes on its own: whatever went wrong with one, nothing is shown.
       const final = (outcome === "ERROR" && answersAction(turn)) || (outcome !== "SENT" && turn.reach) ? "PASSED" : outcome;
@@ -341,6 +346,11 @@ export class ChatReplies {
         if (trace.stored && final === "SENT" && mood !== undefined) {
           const saved = await port.saveMood(turn.replyId, mood).then(answer => (answer as { saved?: unknown }).saved === true, () => false);
           if (saved) trace.mood = mood.mood;
+        }
+        // The follow-ups it asked about. Without it they are simply offered again next time.
+        if (trace.stored && final === "SENT" && done !== undefined && port.followUpsDone) {
+          const removed = await port.followUpsDone(turn.replyId, done).then(answer => (answer as { done?: unknown }).done, () => 0);
+          if (typeof removed === "number" && removed > 0) trace.followUpsDone = removed;
         }
         // The post it shared, on the reply's first message. Without it the reply simply shares nothing.
         if (trace.stored && final === "SENT" && share !== undefined && port.shareReply) {
@@ -385,9 +395,13 @@ export class ChatReplies {
       const job = await port.memoryBegin(companionId);
       if (job.status !== "WRITE") return job.status;
       try {
-        const notes = await this.#notes(job, port);
-        const stored = await port.memoryFinish(companionId, job.claimId, notes);
-        if (stored.accepted && notes !== null) Object.assign(trace, { outcome: "DONE", kept: notes.length, added: stored.added, replaced: stored.replaced });
+        const answer = await this.#notes(job, port);
+        const notes = answer?.memories ?? null;
+        const stored = await port.memoryFinish(companionId, job.claimId, notes, answer?.followUps ?? []);
+        if (stored.accepted && notes !== null) {
+          Object.assign(trace, { outcome: "DONE", kept: notes.length, added: stored.added, replaced: stored.replaced },
+            stored.followUps ? { followUps: stored.followUps } : {});
+        }
       } finally {
         this.#trace(trace);
       }
@@ -401,15 +415,20 @@ export class ChatReplies {
    * The sentences to keep (maybe none), or null when the attempt failed. One the scan would change
    * is not kept, and a chat the provider refuses to read is not read again.
    */
-  async #notes(job: MemoryJob, port: ChatPort): Promise<MemoryNote[] | null> {
+  async #notes(job: MemoryJob, port: ChatPort): Promise<{ memories: MemoryNote[]; followUps: FollowUpNote[] } | null> {
     const model = this.#model;
     if (model?.memory === undefined) return null;
     try {
       const result = await this.#timed(signal => model.memory!(job, { port, signal }));
       if ("failed" in result) return null;
-      if ("refused" in result) return [];
-      return result.memories.map(note => ({ ...note, body: note.body.trim() }))
-        .filter(note => note.body.length > 0 && this.#safety.scanOutput(note.body).decision === "ALLOW").slice(0, MAX_NOTES);
+      if ("refused" in result) return { memories: [], followUps: [] };
+      const allowed = (body: string) => body.length > 0 && this.#safety.scanOutput(body).decision === "ALLOW";
+      return {
+        memories: result.memories.map(note => ({ ...note, body: note.body.trim() })).filter(note => allowed(note.body)).slice(0, MAX_NOTES),
+        // Only where it was asked for them.
+        followUps: job.canAsk !== true ? [] : (result.followUps ?? []).map(note => ({ ...note, body: note.body.trim() }))
+          .filter(note => allowed(note.body)).slice(0, MAX_FOLLOW_UPS),
+      };
     } catch {
       return null;
     }
@@ -635,7 +654,9 @@ export class ChatReplies {
       // And its mood: kept only where it was told how to change it, and its cause only if the scan lets it pass.
       // The Owner's own agent is never told about it, so it neither changes the mood nor speaks in it.
       const feels = turn.canFeel === true && trace.channel !== "EXTERNAL";
-      const felt = splitMood(reminded.messages);
+      const felt = splitMood(splitFollowUps(reminded.messages, []).messages);
+      // The follow-ups it says it dealt with: only ones it was shown, and never by the Owner's own agent (it is not told about them).
+      const asked = splitFollowUps(reminded.messages, trace.channel === "EXTERNAL" || !turn.direct ? [] : turn.followUps ?? []).done;
       const mood = !feels || felt.mood === null ? undefined
         : felt.mood.cause === null || this.#safety.scanOutput(felt.mood.cause).decision === "ALLOW" ? felt.mood : { ...felt.mood, cause: null };
       // A voice message keeps its sound marks （笑） through the rules and the safety scan; the Owner
@@ -675,7 +696,8 @@ export class ChatReplies {
       const clips = await this.#speak(turn, port, safe.map(voiced), marked.map(part => part.voice || (feels ? moodTone(turn.mood) : null)), results, trace);
       trace.voice = results.map(result => result ?? "VOICE_UNAVAILABLE");
       const activities = sanitizeActivities(recorded);
-      return ["SENT", bodies, clips, action, reminders, mood, activities.length > 0 ? activities : undefined, shared.postId ?? undefined];
+      return ["SENT", bodies, clips, action, reminders, mood, activities.length > 0 ? activities : undefined, shared.postId ?? undefined,
+        asked.length > 0 ? asked : undefined];
     } catch (error) {
       // The Owner's own key or agent: why it failed, or that it did not answer within the turn's time.
       if (error instanceof ConnectionFailed) trace.connection = error.reason;

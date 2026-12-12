@@ -72,7 +72,18 @@ export interface ChatClaim {
   city?: OwnerCity | null;
   /** Server only, set before the prompt is written: the weather in `city` now, like "小雨，8°C". */
   weather?: string | null;
+  /**
+   * What it means to ask the Owner about, whose day has come (at most 3, the earliest first): only
+   * while the operators' switch COMPANION_FOLLOW_UP is on. Left out or []: none.
+   */
+  followUps?: FollowUp[];
 }
+
+/** Something the Owner said was coming, to ask about from `askOn` (YYYY-MM-DD) on. */
+export interface FollowUp { id: string; body: string; askOn: string }
+
+/** A follow-up the notes add: what to ask about, and from which day (YYYY-MM-DD). */
+export interface FollowUpNote { body: string; askOn: string }
 
 /** 在一起, the running marriage, the last divorce (when not married again), and the Owner's own days. */
 export interface ClaimDays {
@@ -208,6 +219,10 @@ export interface MemoryJob {
   /** Every memory it has (at most 200), newest first. */
   known: KnownMemory[];
   timeZone?: ChatClaim["timeZone"];
+  /** true: the switch COMPANION_FOLLOW_UP is on, so the notes may add follow-ups. */
+  canAsk?: boolean;
+  /** The follow-ups it already waits on, the earliest first. */
+  followUps?: FollowUp[];
 }
 
 /** memory_auto_begin: a job, or why nothing is noted down now. */
@@ -341,6 +356,8 @@ export interface ChatPort {
   saveSecret(companionId: string, phrase: string | null, meaning: string | null): Promise<unknown>;
   /** Server only, after `finish` took a SENT reply: the mood the reply's mark set. */
   saveMood(replyId: string, mood: MoodChange): Promise<unknown>;
+  /** Server only, after `finish` took a SENT reply: the follow-ups its marks say were dealt with ({ done }). */
+  followUpsDone?(replyId: string, ids: readonly string[]): Promise<unknown>;
   saveAnniversary(companionId: string, startDate: string | null, timeZone: string, revision: number): Promise<unknown>;
   settings(companionId: string): Promise<unknown>;
   /** Every memory of the Companion, newest first ({ items }). */
@@ -485,6 +502,9 @@ export interface ChatPort {
   /**
    * Server only: keep the sentences (0 to 2), or null when the attempt failed. `accepted` false when it
    * was given up; `added` and `replaced` count what was kept as new and in place of an older memory.
+   * `followUps`: what to ask the Owner about later (0 to 2), kept only while the switch is on; the
+   * answer's `followUps` counts the ones added.
    */
-  memoryFinish(companionId: string, claimId: string, notes: readonly MemoryNote[] | null): Promise<{ accepted: boolean; added: number; replaced: number }>;
+  memoryFinish(companionId: string, claimId: string, notes: readonly MemoryNote[] | null, followUps?: readonly FollowUpNote[]):
+    Promise<{ accepted: boolean; added: number; replaced: number; followUps?: number }>;
 }

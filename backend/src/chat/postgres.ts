@@ -3,7 +3,7 @@ import type { ChatActivity, ChatImageInput, ChatSettings, ChatShareInput, Connec
 import type { CompanionAction } from "../../../contracts/companion-actions.ts";
 import type { Connection } from "../connections/model.ts";
 import type {
-  AgentScope, Booking, ChatClaim, ChatOutcome, ChatPort, ChatReservation, DiaryStart, MemoryNote, MemoryStart, PostOutcome, PostStart,
+  AgentScope, Booking, ChatClaim, ChatOutcome, ChatPort, ChatReservation, DiaryStart, FollowUpNote, MemoryNote, MemoryStart, PostOutcome, PostStart,
   MoodChange, ReachStart, ReminderChange, ReservationDecision,
 } from "./port.ts";
 import type { Clip } from "./voices.ts";
@@ -231,6 +231,10 @@ export class PostgresChatAdapter implements ChatPort {
 
   saveMood(replyId: string, mood: MoodChange): Promise<unknown> {
     return this.#object("select public.chat_mood_set($1,$2,$3,$4) as payload", [replyId, mood.mood, mood.strength, mood.cause]);
+  }
+
+  followUpsDone(replyId: string, ids: readonly string[]): Promise<unknown> {
+    return this.#object("select public.chat_follow_up_done($1,$2::uuid[]) as payload", [replyId, ids]);
   }
 
   anniversary(companionId: string): Promise<unknown> {
@@ -567,11 +571,13 @@ export class PostgresChatAdapter implements ChatPort {
     ]) as ReservationDecision;
   }
 
-  async memoryFinish(companionId: string, claimId: string, notes: readonly MemoryNote[] | null): Promise<{ accepted: boolean; added: number; replaced: number }> {
-    const payload = await this.#object("select public.memory_auto_finish($1,$2,$3::text[],$4::uuid[]) as payload",
-      [companionId, claimId, notes?.map(note => note.body) ?? null, notes?.map(note => note.replaces) ?? null]) as Record<string, unknown>;
+  async memoryFinish(companionId: string, claimId: string, notes: readonly MemoryNote[] | null, followUps: readonly FollowUpNote[] = []):
+    Promise<{ accepted: boolean; added: number; replaced: number; followUps: number }> {
+    const payload = await this.#object("select public.memory_auto_finish($1,$2,$3::text[],$4::uuid[],$5::jsonb) as payload",
+      [companionId, claimId, notes?.map(note => note.body) ?? null, notes?.map(note => note.replaces) ?? null,
+        notes === null || followUps.length === 0 ? null : JSON.stringify(followUps.map(({ body, askOn }) => ({ body, askOn })))]) as Record<string, unknown>;
     const count = (value: unknown): number => (typeof value === "number" ? value : 0);
-    return { accepted: payload.accepted === true, added: count(payload.added), replaced: count(payload.replaced) };
+    return { accepted: payload.accepted === true, added: count(payload.added), replaced: count(payload.replaced), followUps: count(payload.followUps) };
   }
 
   async #object(sql: string, values: readonly unknown[]): Promise<unknown> {

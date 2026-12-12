@@ -10,7 +10,7 @@
  * The operators' kill switches stop these too: "all models off", or the provider `owner-key`
  * (every BYOK connection) or `owner-agent` (every EXTERNAL one).
  */
-import { diaryPrompt, memoryPrompt, parseMemories, parsePost, parseReply, postPrompt, promptContextCounts, replyPrompt, agentMessages } from "../chat/prompt.ts";
+import { diaryPrompt, memoryPrompt, parseFollowUps, parseMemories, parsePost, parseReply, postPrompt, promptContextCounts, replyPrompt, agentMessages } from "../chat/prompt.ts";
 import { knowledgeActivity, memoryActivity } from "../chat/activities.ts";
 import { memoriesOf, skillsOf, textsOf, worldOf } from "../chat/platform.ts";
 import { readCompletion, type ModelResult } from "../chat/providers.ts";
@@ -204,7 +204,7 @@ export class ConnectedChatModel implements ChatModel {
     if (stored.kind === "EXTERNAL") return { memories: [] };
     const prompt = memoryPrompt(job, await textsOf(context.port));
     const result = await complete(this.#post, stored, this.#box.open(stored.secret, id), toMessages(prompt), MEMORY_TOKENS, context.signal);
-    return result.refused ? { refused: true } : { memories: parseMemories(result.text, prompt.numbered) };
+    return result.refused ? { refused: true } : { memories: parseMemories(result.text, prompt.numbered), followUps: parseFollowUps(result.text) };
   }
 
   /** One call for a diary entry or a post through the Owner's key or agent; null without a connection. */

@@ -11,7 +11,7 @@
 import type { CatalogModel, ChatCatalog } from "./models.ts";
 import { PRICING_VERSION } from "./models.ts";
 import type { Booking, ChatClaim, ChatPort, DiaryJob, MemoryJob, Picture, PostJob, Remembered, ReservationDecision, SkillNote, WorldNote } from "./port.ts";
-import { decisionPrompt, diaryPrompt, memoryPrompt, parseDecision, parseMemories, parsePost, parseReply, parseSeen, postPrompt, promptContextCounts, replyPrompt, seePrompt,
+import { decisionPrompt, diaryPrompt, memoryPrompt, parseDecision, parseFollowUps, parseMemories, parsePost, parseReply, parseSeen, postPrompt, promptContextCounts, replyPrompt, seePrompt,
   withPictures } from "./prompt.ts";
 import { knowledgeActivity, memoryActivity, searchActivity, skillActivity } from "./activities.ts";
 import { usablePromptTexts, type PromptTexts } from "./prompt-texts.ts";
@@ -199,7 +199,7 @@ export class PlatformChatModel implements ChatModel {
     const prompt = memoryPrompt(job, await textsOf(port));
     const result = await this.#withFallback(model, m => this.#run(port, book, m, prompt, MEMORY_TOKENS, signal, MEMORY_INPUT_TOKENS));
     if ("failed" in result) return result;
-    return result.refused ? { refused: true } : { memories: parseMemories(result.text, prompt.numbered) };
+    return result.refused ? { refused: true } : { memories: parseMemories(result.text, prompt.numbered), followUps: parseFollowUps(result.text) };
   }
 
   /**

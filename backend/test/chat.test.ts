@@ -3,10 +3,10 @@ import { it } from "node:test";
 import { handleChatRequest } from "../src/chat/http.ts";
 import { sha256 } from "../src/companion-import/canonical.ts";
 import { PostgresChatAdapter } from "../src/chat/postgres.ts";
-import { agentMessages, diaryPrompt, localStamp, moodTone, replyPrompt, splitMood, splitReminders } from "../src/chat/prompt.ts";
+import { agentMessages, diaryPrompt, localStamp, moodTone, replyPrompt, splitFollowUps, splitMood, splitReminders } from "../src/chat/prompt.ts";
 import { applyRules, checkRules } from "../src/chat/reply-rules.ts";
 import { ChatReplies, ConnectionFailed, devChatModel, type ChatModel, type ReplyTrace } from "../src/chat/replies.ts";
-import type { ChatClaim, ChatOutcome, ChatPort, MemoryJob, MemoryNote, MemoryStart } from "../src/chat/port.ts";
+import type { ChatClaim, ChatOutcome, ChatPort, FollowUpNote, MemoryJob, MemoryNote, MemoryStart } from "../src/chat/port.ts";
 import type { AuthenticatedOwnerSession, MvpHttpRequest, OwnerApiPort } from "../src/http/types.ts";
 import { MvpApiBoundary } from "../src/http/mvp-api.ts";
 import { PostgresPersistenceError, type SqlExecutor } from "../src/persistence/postgres/types.ts";
@@ -1281,12 +1281,20 @@ it("maps database payloads and errors in the Postgres adapter", async () => {
   assert.deepEqual(seen.at(-1)![1], [companion, "c", "p", "m", "v", 1, 2, 3, "c"]);
   rows = [{ payload: { accepted: true, added: 1, replaced: 1 } }];
   assert.deepEqual(await adapter.memoryFinish(companion, "c", [{ body: "主人喜欢乌龙茶", replaces: null }, { body: "主人搬到了杭州", replaces: messageId }]),
-    { accepted: true, added: 1, replaced: 1 });
-  assert.deepEqual(seen.at(-1), ["select public.memory_auto_finish($1,$2,$3::text[],$4::uuid[]) as payload",
-    [companion, "c", ["主人喜欢乌龙茶", "主人搬到了杭州"], [null, messageId]]]);
+    { accepted: true, added: 1, replaced: 1, followUps: 0 });
+  assert.deepEqual(seen.at(-1), ["select public.memory_auto_finish($1,$2,$3::text[],$4::uuid[],$5::jsonb) as payload",
+    [companion, "c", ["主人喜欢乌龙茶", "主人搬到了杭州"], [null, messageId], null]]);
+  rows = [{ payload: { accepted: true, added: 0, replaced: 0, followUps: 1 } }];
+  assert.deepEqual(await adapter.memoryFinish(companion, "c", [], [{ body: "主人面试", askOn: "2026-12-15" }]),
+    { accepted: true, added: 0, replaced: 0, followUps: 1 });
+  assert.deepEqual(seen.at(-1)![1], [companion, "c", [], [], '[{"body":"主人面试","askOn":"2026-12-15"}]']);
   rows = [{ payload: { accepted: false } }];
-  assert.deepEqual(await adapter.memoryFinish(companion, "c", null), { accepted: false, added: 0, replaced: 0 }, "an older database counts nothing");
-  assert.deepEqual(seen.at(-1)![1], [companion, "c", null, null]);
+  assert.deepEqual(await adapter.memoryFinish(companion, "c", null, [{ body: "主人面试", askOn: "2026-12-15" }]),
+    { accepted: false, added: 0, replaced: 0, followUps: 0 }, "an older database counts nothing");
+  assert.deepEqual(seen.at(-1)![1], [companion, "c", null, null, null], "a failed attempt hands on nothing");
+  rows = [{ payload: { done: 1 } }];
+  assert.deepEqual(await adapter.followUpsDone(messageId, ["a"]), { done: 1 });
+  assert.deepEqual(seen.at(-1), ["select public.chat_follow_up_done($1,$2::uuid[]) as payload", [messageId, ["a"]]]);
   rows = [{ payload: null }];
   assert.equal(await adapter.claim(chatId), null);
   await assert.rejects(adapter.list(), { code: "DATABASE_ERROR" });
@@ -1296,6 +1304,55 @@ it("maps database payloads and errors in the Postgres adapter", async () => {
   await assert.rejects(adapter.list(), { code: "DATABASE_ERROR" });
   const failing = new PostgresChatAdapter({ query: async () => { throw Object.assign(new Error("x"), { code: "P0001" }); } });
   await assert.rejects(failing.read(chatId, null, null), { code: "NOT_FOUND" });
+});
+
+it("removes the follow-ups a reply asked about, and hands the notes' follow-ups to the database", async () => {
+  const waiting = [{ id: "a" }, { id: "b" }];
+  assert.deepEqual(splitFollowUps(["面试怎么样啦？[问过:1]", "【问过：２、1, 9】嗯", "[问过]"], waiting),
+    { messages: ["面试怎么样啦？", "嗯", "[问过]"], done: ["a", "b"] }, "full-width marks and digits, several numbers, each once; one not shown names none; no colon, no mark");
+  assert.deepEqual(splitFollowUps(["好 [问过:1]"]), { messages: ["好"], done: [] }, "nothing shown: the mark only goes");
+
+  const followUps = [{ id: "a", body: "主人周一面试", askOn: "2026-12-15" }];
+  const run = async (lines: string[], claim: ChatClaim, stored = true, external = false) => {
+    const { port, finished } = fakePort([claim]);
+    const done: unknown[] = [];
+    port.followUpsDone = async (replyId, ids) => { done.push([replyId, ids]); return { done: ids.length }; };
+    if (!stored) port.finish = async (replyId, _claim, outcome, bodies) => { finished.push([replyId, outcome, bodies]); return false; };
+    const traces: ReplyTrace[] = [];
+    const model: ChatModel = { reply: async (_turn, options) => { if (external) options.via?.("EXTERNAL"); return { messages: lines }; } };
+    await new ChatReplies(model, undefined, undefined, undefined, trace => { if (trace.event === "chat_reply") traces.push(trace); }).drain(chatId, port);
+    return { bodies: finished[0]![2], done, traced: traces[0]!.followUpsDone };
+  };
+  const due = turn({ direct: true, followUps });
+  assert.deepEqual(await run(["面试怎么样啦？[问过:1]"], due), { bodies: ["面试怎么样啦？"], done: [[messageId, ["a"]]], traced: 1 });
+  assert.deepEqual((await run(["嗯嗯"], due)).done, [], "not asked: offered again next time");
+  assert.deepEqual((await run(["好 [问过:1]"], due, false)).done, [], "nothing for a reply that was not taken");
+  assert.deepEqual(await run(["好 [问过:1]"], due, true, true).then(r => [r.bodies, r.done]), [["好"], []], "the Owner's own agent was never told");
+  assert.deepEqual(await run(["好 [问过:1]"], turn({ followUps })).then(r => [r.bodies, r.done]), [["好"], []], "a group chat is never told");
+
+  const job: MemoryJob = { status: "WRITE", claimId: "c", companion: turn().companion, known: [], canAsk: true,
+    messages: [{ companionId: null, body: "下周一面试", action: null, sentAt: "2026-12-10T10:00:00Z" }] };
+  const handed: unknown[] = [];
+  const traces: unknown[] = [];
+  const note = async (start: MemoryJob, followUps: FollowUpNote[]) => {
+    handed.length = 0;
+    const port = { ...fakePort().port, memoryBegin: async () => start,
+      memoryFinish: async (_id: string, _claim: string, notes: readonly MemoryNote[] | null, asked?: readonly FollowUpNote[]) => {
+        handed.push(notes?.length ?? null, asked);
+        return { accepted: true, added: notes?.length ?? 0, replaced: 0, followUps: asked?.length ?? 0 };
+      } } as ChatPort;
+    const model: ChatModel = { reply: async () => ({ pass: true }), memory: async () => ({ memories: [{ body: "主人下周一面试", replaces: null }], followUps }) };
+    return new ChatReplies(model, undefined, undefined, undefined, trace => traces.push(trace)).remember(companion, port);
+  };
+  const asks = [{ body: " 主人周一面试，问问结果 ", askOn: "2026-12-15" }, { body: "主人电话 13800138000", askOn: "2026-12-16" },
+    { body: "主人出差", askOn: "2026-12-17" }, { body: "三", askOn: "2026-12-18" }];
+  assert.equal(await note(job, asks), "DONE");
+  assert.deepEqual(handed, [1, [{ body: "主人周一面试，问问结果", askOn: "2026-12-15" }, { body: "主人出差", askOn: "2026-12-17" }]],
+    "trimmed; what the scan would change is not kept; two at most");
+  assert.deepEqual(traces.at(-1), { event: "chat_memory", companionId: companion, outcome: "DONE", kept: 1, added: 1, replaced: 0, followUps: 2 });
+  await note({ ...job, canAsk: false }, asks);
+  assert.deepEqual(handed, [1, []], "switched off: none handed on");
+  assert.deepEqual(traces.at(-1), { event: "chat_memory", companionId: companion, outcome: "DONE", kept: 1, added: 1, replaced: 0 });
 });
 
 it("keeps the mood a reply sets, tells the model what it feels, and fades nothing itself", async () => {
