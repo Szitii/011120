@@ -748,7 +748,7 @@ ${edit("查看", html`<form class="act read" method="post" action="/chats/${c.id
 <td class="num">${c.messages}</td><td>${time(zone, c.activeAt)}</td></tr>`)}</table>`)}
 </div>
 <div class="two">${panel("最近的帖子", contentRows(zone, "post", detail.posts, back))}${panel("最近的评论", contentRows(zone, "comment", detail.comments, back))}</div>
-${panel("操作记录", html`${logTable(zone, log)}${log.next === null ? "" : html`<p><a href="/log?owner=${o.id}&before=${log.next}">更早的记录</a></p>`}`)}`, done);
+${new Safe("<!--boss-->")}${panel("操作记录", html`${logTable(zone, log)}${log.next === null ? "" : html`<p><a href="/log?owner=${o.id}&before=${log.next}">更早的记录</a></p>`}`)}${new Safe("<!--/boss-->")}`, done);
 }
 
 /** companion_admin.whoami (migration 0096): who is at the console, and the limits a 客服 works within. */

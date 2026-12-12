@@ -1231,7 +1231,9 @@ it("keeps a 客服 to their pages, lets them ask to read a chat, and lets a 主�
   assert.equal((await amy.send(`/owners/${OWNER}/birth-date`, { form: change({ birthDate: "2000-01-01" }) })).status, 403, "only a 主管 corrects a birth date");
   assert.equal((await amy.send("/access/limits", { form: change({ perAction: "1", perDay: "1", hours: "1" }) })).status, 403);
   assert.deepEqual(amy.calls.filter(c => c[0] !== "whoami"), [], "nothing reaches the database");
-  assert.ok(!(await amy.send(`/owners/${OWNER}`)).body.includes("/birth-date"), "nor sees the form");
+  const seen = (await amy.send(`/owners/${OWNER}`)).body;
+  assert.ok(!seen.includes("/birth-date"), "nor sees the form");
+  assert.ok(!seen.includes("操作记录"), "nor an empty log (the log is the 主管's)");
   assert.equal((await amy.send("/models/credit", { form: change({ owner: OWNER, credits: "50", request: REPORT }) })).status, 303, "credits within limits stay open");
   // A chat: ask first; then wait; then read.
   const ask = await amy.send(`/chats/${CHAT}`);

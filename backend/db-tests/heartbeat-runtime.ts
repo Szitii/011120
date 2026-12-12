@@ -122,6 +122,22 @@ try {
   assert.equal(await sentBubbleCount(), sentBefore);
   passed("unsafe local output never creates a bubble and fails after three expired leases");
 
+  // ---- a slow answer is taken while the turn is still this agent's (migration 0129) ----
+  assert.equal((await call("heartbeat-0", `chats/${chat.id}/messages`, "POST", { body: "慢慢想" })).status, 201);
+  const slow = (await call<Delivery>(local, "agent/chat/claim", "POST")).data;
+  await pool.query("update companion_private.chat_messages set claimed_at = now() - interval '3 minutes' where id = $1", [slow.id]);
+  assert.equal((await reply(slow, "想好了")).status, 200, "more than two minutes, and nobody else took the turn");
+  assert.deepEqual(await turn(slow.id), { status: "SENT", body: "想好了" });
+  // Handed out again in the meantime: the first claim is over, the second one answers.
+  assert.equal((await call("heartbeat-0", `chats/${chat.id}/messages`, "POST", { body: "再想一个" })).status, 201);
+  const earlier = (await call<Delivery>(local, "agent/chat/claim", "POST")).data;
+  await pool.query("update companion_private.chat_messages set claimed_at = now() - interval '3 minutes' where id = $1", [earlier.id]);
+  const later = (await call<Delivery>(local, "agent/chat/claim", "POST")).data;
+  assert.deepEqual([later.id === earlier.id, later.claimId === earlier.claimId], [true, false]);
+  assert.deepEqual([(await reply(earlier, "晚了")).status, (await reply(later, "这个")).status], [409, 200]);
+  assert.deepEqual(await turn(earlier.id), { status: "SENT", body: "这个" });
+  passed("a local agent's slow answer is taken until the turn is handed out again");
+
   await pool.query("insert into companion_private.chat_messages(chat_id, companion_id, status, reply_to, optional) values ($1, $2, 'PENDING', 'SELF', true)",
     [chat.id, A.companion]);
   const greeting = (await call<Delivery>(local, "agent/chat/claim", "POST")).data;
@@ -166,7 +182,7 @@ try {
   assert.equal(replying, false, "nothing is left waiting");
   passed("a bound local Agent writes greetings and reminders too; reminders reach the Owner even when it is away");
 
-  // ---- a binding that has run out is no binding (migration 0128) ----
+  // ---- a binding that has run out is no binding (migration 0129) ----
   const claimForPlatform = async () => (await asOwner.query<{ payload: unknown }>("select public.chat_claim($1) as payload", [chat.id])).rows[0]!.payload;
   assert.equal((await call("heartbeat-0", `chats/${chat.id}/messages`, "POST", { body: "还在吗" })).status, 201);
   const waiting = (await pool.query("select id, local_agent_key from companion_private.chat_messages where chat_id = $1 and status = 'PENDING'", [chat.id])).rows;

@@ -473,8 +473,13 @@ export class PostgresChatAdapter implements ChatPort {
     return { companion: count(payload.left), owner: count(payload.ownerLeft) };
   }
 
-  async voiceUsed(kind: "SPEAK" | "HEAR", amount: number): Promise<void> {
-    await this.#payload("select public.voice_usage_add($1,$2) as payload", [kind, Math.max(0, Math.round(amount))]);
+  async voiceUsed(kind: "SPEAK" | "HEAR", amount: number, sample = false): Promise<void> {
+    await this.#payload("select public.voice_usage_add($1,$2,$3) as payload", [kind, Math.max(0, Math.round(amount)), sample]);
+  }
+
+  async voiceSent(chatId: string, keyHash: string): Promise<unknown> {
+    const payload = await this.#payload("select public.chat_voice_sent($1,$2) as payload", [chatId, keyHash]);
+    return payload === null ? null : this.#check(payload);
   }
 
   sendVoice(chatId: string, body: string, recording: { mime: string; durationMs: number; bytes: Uint8Array }, keyHash: string): Promise<unknown> {

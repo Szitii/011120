@@ -709,7 +709,7 @@ try {
   await assert.rejects(open(1),(e: { code?: string }) => e.code==="P0001","and the operators no longer can");
   passed("reported images: held 90 days, opened one at a time to the reviewer sign-in, taken down one by one");
 
-  // ---- a reviewed report can be made again; what the operators removed keeps their mark (migration 0128) ----
+  // ---- a reviewed report can be made again; what the operators removed keeps their mark (migration 0129) ----
   const marked = (await publish(1,humanB,{ body:"会被移除的帖子" })).data;
   const reportOnce = await call<{ id: string }>(0,humanA,`reports/posts/${marked.id}`,"POST",{ reason:"SPAM", details:"" });
   assert.equal(reportOnce.status,200,JSON.stringify(reportOnce.data));

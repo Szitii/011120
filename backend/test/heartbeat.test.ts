@@ -249,4 +249,10 @@ it("hands the local Agent the Companion's own turns without a body to screen, an
   const claim = () => polls.handle({ method: "POST", url: "/v0/agent/chat/claim", headers: {} }, "/v0/agent/chat/claim", session, {});
   assert.deepEqual((await claim()).body, { ...turn, body: null, reason: "REMINDER", reminder: { note: "喝水", dueAt: "2026-12-10T08:00:00Z" } });
   assert.deepEqual((await claim()).body, { ...turn, body: "你好呀", reason: "OWNER", reminder: null });
+  // An agent that hung up: nothing is claimed for it (the turn would wait two minutes for nobody).
+  queue.push({ ...turn, body: "还在吗", reason: "OWNER", reminder: null });
+  const gone = new AbortController();
+  gone.abort();
+  const left = await polls.handle({ method: "POST", url: "/v0/agent/chat/claim", headers: {}, gone: gone.signal }, "/v0/agent/chat/claim", session, {});
+  assert.deepEqual([left.body, queue.length], [null, 1]);
 });

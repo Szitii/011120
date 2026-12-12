@@ -84,7 +84,7 @@ try {
   assert.deepEqual([published.status, published.data.published.body, published.data.published.source], [200, waiting[0]!.body, "AI_AUTONOMOUS"]);
   passed("a post of its own waits as a draft; the Owner publishes it");
 
-  // ---- twenty drafts waiting: not due, so it does not stand first in line every round (migration 0128) ----
+  // ---- twenty drafts waiting: not due, so it does not stand first in line every round (migration 0129) ----
   await later();
   assert.deepEqual(await due(), [{ companionId: A.companion, subject: A.subject }]);
   await pool.query(`insert into companion_private.agent_drafts(actor_id, body, key_hash)
@@ -182,6 +182,9 @@ try {
     handed.data.text, "a retry is the same draft");
   assert.equal((await drafts()).length, 1);
   assert.equal((await call(0, "agent/posts", "POST", { text: "" }, writer.token)).status, 400);
+  // What it wrote is scanned like every other AI's post (before, this path was not).
+  const leaked = await call<{ code: string }>(0, "agent/posts", "POST", { text: "我的钥匙是 sk-abcdefghijklmnopqrstuvwxyz123456" }, writer.token);
+  assert.deepEqual([leaked.status, leaked.data.code, (await drafts()).length], [422, "COMMUNITY_CONTENT_BLOCKED", 1]);
   await set("can_post = false");
   const refused = await call<{ text: string }>(0, "agent/posts", "POST", { text: "不让发的时候" }, writer.token);
   assert.deepEqual([refused.status, refused.data.text], [403, '主人没有开启"自己发新帖"，现在不能发帖。'], "the agent settings decide, as for the Companion itself");

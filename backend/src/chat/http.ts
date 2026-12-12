@@ -684,7 +684,7 @@ export async function handleChatRequest(
     const clip = await replies.voices!.sample(voice, c => { made = c.characters; }).catch(() => {
       throw new PostgresPersistenceError("DATABASE_UNAVAILABLE", "The voice sample could not be made.");
     });
-    if (made !== undefined) await port.voiceUsed("SPEAK", made).catch(() => undefined);
+    if (made !== undefined) await port.voiceUsed("SPEAK", made, true).catch(() => undefined);
     return audio(request, clip, traceId);
   }
   if (badgesRoute) return method === "GET" ? response(200, await port.badges()) : notFound();
@@ -1062,26 +1062,22 @@ export async function handleChatRequest(
     const key = retryKey(request, session.ownerId);
     const voices = replies.voices;
     if (voices === undefined || !await hears(voices, port)) return response(503, { code: "VOICE_UNAVAILABLE" });
-    // Checked before paying for recognition; the database checks again when it stores the message.
-    if ((await port.voiceLeft()).owner <= 0) return response(429, { code: "VOICE_LIMIT" });
-    let heard: Heard;
-    try {
-      heard = await voices.transcribe(said.bytes, said.mime, AbortSignal.timeout(RECOGNITION_TIMEOUT_MS));
-    } catch {
-      return response(503, { code: "VOICE_UNAVAILABLE" });
-    }
-    // Recognition is billed by length, understood or not: booked for the cost page.
-    await port.voiceUsed("HEAR", heard.durationMs > 0 ? heard.durationMs : said.durationMs).catch(() => undefined);
-    const words = Array.from(heard.text.replace(/\s+/g, " ").trim()).slice(0, 2000).join("");
-    if (words.length === 0) return response(422, { code: "VOICE_NOT_UNDERSTOOD" });
-    try {
-      result = await port.sendVoice(chat, words, said, key);
-    } catch (error) {
-      // Two recordings at once, one left: both pass the check above and the database refuses the second.
-      if (error instanceof PostgresPersistenceError && error.code === "INVALID_STATE" && error.message === "voice message limit reached") {
-        return response(429, { code: "VOICE_LIMIT" });
+    // The app asking again (it missed the answer) gets the message it sent: nothing is recognised or counted twice.
+    result = await port.voiceSent(chat, key);
+    if (result === null) {
+      // Checked before paying for recognition. Today's recordings are the ones recognised today, kept or not.
+      if ((await port.voiceLeft()).owner <= 0) return response(429, { code: "VOICE_LIMIT" });
+      let heard: Heard;
+      try {
+        heard = await voices.transcribe(said.bytes, said.mime, AbortSignal.timeout(RECOGNITION_TIMEOUT_MS));
+      } catch {
+        return response(503, { code: "VOICE_UNAVAILABLE" });
       }
-      throw error;
+      // Recognition is billed by length, understood or not: booked for the cost page and the day's limit.
+      await port.voiceUsed("HEAR", heard.durationMs > 0 ? heard.durationMs : said.durationMs).catch(() => undefined);
+      const words = Array.from(heard.text.replace(/\s+/g, " ").trim()).slice(0, 2000).join("");
+      if (words.length === 0) return response(422, { code: "VOICE_NOT_UNDERSTOOD" });
+      result = await port.sendVoice(chat, words, said, key);
     }
   } else if (part === "messages" && action === "audio" && path.length === 6 && method === "GET") {
     return audio(request, await port.audio(chat, id(messageId)), traceId);

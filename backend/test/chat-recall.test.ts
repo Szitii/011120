@@ -112,7 +112,7 @@ it("deletes the pictures' files when a chat or a Companion is deleted", async ()
   const gone = await handleChatRequest(request(`companions/${companion}`, "DELETE"), session, "trace", replies);
   assert.deepEqual([gone!.status, gone!.body], [200, { deleted: true }]);
   assert.deepEqual(dropped, [[picture, other], [picture]]);
-  // A database from before migration 0128 names no files: nothing is asked of Storage.
+  // A database from before migration 0129 names no files: nothing is asked of Storage.
   const before = { ...session, chat: { remove: async () => ({ deleted: true }) } as unknown as ChatPort };
   assert.deepEqual((await handleChatRequest(request(`chats/${chatId}`, "DELETE"), before, "trace", replies))!.body, { deleted: true });
   assert.equal(dropped.length, 2);

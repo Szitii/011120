@@ -12,6 +12,8 @@ export interface MvpHttpRequest {
   readonly url: string;
   readonly headers?: Readonly<Record<string, string | undefined>>;
   readonly body?: unknown;
+  /** Aborted when the caller hung up before it was answered: a request that waits (a long poll) stops waiting. */
+  readonly gone?: AbortSignal;
 }
 
 export interface MvpHttpResponse {

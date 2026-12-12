@@ -29,6 +29,18 @@ begin;
 --    stretch was marked as read. That fitted when a reply was one message; with replies in several
 --    bubbles, 50 messages of the Owner are 150 to 200 rows, and the oldest part of every stretch was
 --    never read. Now the oldest 130 are read and the rest waits for the next round.
+-- 9. The day's voice messages (60 from the Companions, 100 recordings of the Owner's) were counted from
+--    the messages still in the chats, so deleting the chat or recalling a message gave them back, and
+--    the speech service is paid for by the platform. They are now counted from the calls that were paid
+--    for (voice_usage). A sample of a voice is marked as one and does not count. A recording sent again
+--    with the same key is answered from what is stored, before it is recognised a second time.
+-- 10. A local agent's answer was refused when it took more than two minutes, although nobody else had
+--     taken the turn: a slow model on the Owner's own machine could never answer (three tries, then failed).
+-- 11. Booking a call locks the Owner's wallet and then the day's budget; settling one locked the budget
+--     and then the wallet. With the wallet on, two calls of one Owner could wait for each other (the
+--     database ends one of them with an error). Settling now takes them in the same order as booking.
+-- 12. A Companion's public name with a quotation mark or a backslash in it came out with the JSON
+--     escapes in it (A"B became A\"B).
 
 create function companion_private.chat_binding(p_owner uuid, p_companion uuid)
 returns uuid language sql stable security definer set search_path = '' as $$
@@ -732,6 +744,342 @@ begin
       where f.companion_id = p_companion and f.ask_on > companion_private.owner_today(p_companion) - companion_private.follow_up_days()), '[]') end);
 end $function$;
 
+-- Which SPEAK rows are a sample of a voice (GET /v0/voices/{id}) and not a voice message: paid for like one,
+-- counted on the cost page like one, but not one of the Owner's voice messages of the day.
+alter table companion_private.voice_usage add column sample boolean not null default false;
+create index voice_usage_owner on companion_private.voice_usage (owner_id, created_at);
+
+drop function public.voice_usage_add(text, integer);
+create function public.voice_usage_add(p_kind text, p_amount integer, p_sample boolean default false)
+returns void language sql security definer set search_path = '' as $$
+  insert into companion_private.voice_usage(owner_id, kind, amount, sample)
+    values (companion_private.chat_owner(), p_kind, greatest(coalesce(p_amount, 0), 0), coalesce(p_sample, false))
+$$;
+revoke all on function public.voice_usage_add(text, integer, boolean) from public, anon, authenticated;
+grant execute on function public.voice_usage_add(text, integer, boolean) to companion_api;
+
+-- Today's voice messages are the calls to the speech service that were paid for today, not the
+-- messages still in the chats: recalling one or deleting the chat gives nothing back.
+create or replace function companion_private.chat_voice_used(p_owner boolean)
+returns bigint language sql stable security definer set search_path = '' as $$
+  select count(*) from companion_private.voice_usage u
+  where u.owner_id = companion_private.chat_owner() and u.kind = case when p_owner then 'HEAR' else 'SPEAK' end
+    and not u.sample and u.created_at >= date_trunc('day', now() at time zone 'UTC') at time zone 'UTC'
+$$;
+
+-- The answer chat_send_voice gave for this key, or null: asked before a recording is recognised, so
+-- that the app asking again (it missed the answer) is not recognised, paid for and counted twice.
+create function public.chat_voice_sent(p_chat uuid, p_key text)
+returns jsonb language plpgsql security definer set search_path = '' as $$
+declare c companion_private.chats%rowtype; m companion_private.chat_messages%rowtype;
+begin
+  c := companion_private.chat_for(p_chat);
+  select * into m from companion_private.chat_messages where chat_id = c.id and key_hash = p_key;
+  if not found then return null; end if;
+  return jsonb_build_object('message', companion_private.chat_message_json(m)) || companion_private.chat_progress(c);
+end $$;
+revoke all on function public.chat_voice_sent(uuid, text) from public, anon, authenticated;
+grant execute on function public.chat_voice_sent(uuid, text) to companion_api;
+
+CREATE OR REPLACE FUNCTION public.chat_send_voice(p_chat uuid, p_body text, p_key text, p_audio jsonb)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare c companion_private.chats%rowtype; m companion_private.chat_messages%rowtype; sent jsonb;
+begin
+  c := companion_private.chat_for(p_chat);
+  select * into m from companion_private.chat_messages where chat_id = c.id and key_hash = p_key;
+  if found then
+    return jsonb_build_object('message', companion_private.chat_message_json(m)) || companion_private.chat_progress(c);
+  end if;
+  if p_audio is null or jsonb_typeof(p_audio) <> 'object' then
+    raise exception using errcode='22023', message='invalid voice message';
+  end if;
+  -- The day's limit is asked before the recording is recognised (chat_voice_left): by now it is paid for
+  -- and counted, and refusing the message would only lose it.
+  sent := public.chat_send(p_chat, p_body, '{}', p_key);
+  insert into companion_private.chat_audio(message_id, mime, duration_ms, characters, bytes)
+    values ((sent -> 'message' ->> 'id')::uuid, p_audio ->> 'mime', (p_audio ->> 'durationMs')::integer, 0,
+      decode(p_audio ->> 'data', 'base64'));
+  select * into m from companion_private.chat_messages where id = (sent -> 'message' ->> 'id')::uuid;
+  return sent || jsonb_build_object('message', companion_private.chat_message_json(m));
+end $function$;
+
+CREATE OR REPLACE FUNCTION public.local_agent_reply(p_key uuid, p_reply uuid, p_claim uuid, p_hash text, p_bodies text[], p_blocked boolean)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare k companion_private.agent_keys%rowtype; m companion_private.chat_messages%rowtype;
+  c companion_private.chats%rowtype; result jsonb;
+  v_empty boolean := coalesce(cardinality(p_bodies), 0) = 0; v_note text;
+begin
+  k := companion_private.local_agent_key(p_key, 'CHAT_REPLY');
+  select * into c from companion_private.chats where owner_id = k.owner_id and direct_companion_id = k.companion_id for update;
+  if not found then return jsonb_build_object('accepted', false); end if;
+  select * into m from companion_private.chat_messages where id = p_reply and local_agent_key = k.id and chat_id = c.id;
+  if not found then return jsonb_build_object('accepted', false); end if;
+  if m.local_agent_result is not null then
+    return jsonb_build_object('accepted', m.local_agent_result = p_hash);
+  end if;
+  -- The claim is still this agent's until the turn is handed out again (local_agent_claim, after two minutes
+  -- and only when it asks): an answer that took longer is taken, as chat_finish takes the platform's.
+  if m.status <> 'PENDING' or m.claim_id is distinct from p_claim then
+    return jsonb_build_object('accepted', false);
+  end if;
+  if m.reply_to = 'REMINDER' and (p_blocked or v_empty) then
+    select note into v_note from companion_private.chat_reminders where turn_id = m.id and status = 'WAITING';
+  end if;
+  result := public.chat_finish(p_reply, p_claim,
+    case when v_note is not null then 'SENT' when p_blocked then 'BLOCKED'
+      when v_empty then case when m.optional then 'PASSED' else 'ERROR' end else 'SENT' end,
+    case when v_note is not null then array['提醒你：' || v_note] when p_blocked or v_empty then null else p_bodies end);
+  if (result->>'accepted')::boolean then
+    update companion_private.chat_messages set local_agent_result = p_hash where id = p_reply;
+  end if;
+  return result;
+end $function$;
+
+CREATE OR REPLACE FUNCTION public.chat_settle(p_transaction uuid, p_input_tokens bigint, p_output_tokens bigint, p_cost_minor bigint, p_ok boolean)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare o uuid := companion_private.chat_owner();
+begin
+  -- The wallet before the budget, the order compute_book takes them in: the other way round, two calls
+  -- of one Owner (one booking, one settling) wait for each other. Only a call with a hold has a wallet to lock.
+  perform 1 from companion_private.wallets w where w.owner_id = o and exists(select 1
+    from companion_private.wallet_holds h where h.compute_tx = p_transaction and h.owner_id = o) for update;
+  perform 1 from public.compute_transactions where id = p_transaction and owner_id = o
+    and trigger_event_type in ('CHAT_MESSAGE', 'DIARY_ENTRY', 'COMMUNITY_POST', 'CHAT_MEMORY', 'COMPANION_LIFE') for update;
+  if not found then raise exception using errcode='P0001', message='chat compute transaction not found'; end if;
+  if (select status from public.compute_ledger_entries where transaction_id = p_transaction order by sequence desc limit 1) <> 'STARTED' then
+    return jsonb_build_object('settled', false);
+  end if;
+  perform companion_private.settle_compute_transaction(o, p_transaction, p_input_tokens, p_output_tokens, p_cost_minor,
+    case when p_ok then 'SUCCEEDED' else 'FAILED' end, case when p_ok then null else 'PROVIDER_ERROR' end, null);
+  perform companion_private.wallet_close(p_transaction, case when p_ok then p_cost_minor end);
+  return jsonb_build_object('settled', true);
+end $function$;
+
+CREATE OR REPLACE FUNCTION companion_private.chat_abandon_compute(p_owner uuid, p_tx uuid)
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare t public.compute_transactions%rowtype; latest text;
+begin
+  -- The wallet before the budget, as in chat_settle.
+  perform 1 from companion_private.wallets w where w.owner_id = p_owner and exists(select 1
+    from companion_private.wallet_holds h where h.compute_tx = p_tx and h.owner_id = p_owner) for update;
+  select * into t from public.compute_transactions where id = p_tx and owner_id = p_owner for update;
+  if not found then return; end if;
+  select status into latest from public.compute_ledger_entries where transaction_id = p_tx order by sequence desc limit 1;
+  if latest = 'STARTED' then
+    perform companion_private.settle_compute_transaction(p_owner, p_tx, t.estimated_input_tokens, t.max_output_tokens,
+      t.reserved_cost_minor, 'FAILED', 'CHAT_ABANDONED', null);
+  elsif latest = 'RESERVED' then
+    perform companion_private.release_compute_transaction(p_owner, p_tx, 'CHAT_ABANDONED');
+  end if;
+  perform companion_private.wallet_close(p_tx, null);
+end $function$;
+
+CREATE OR REPLACE FUNCTION public.project_and_activate_social_twin(p_companion_id uuid, p_source_identity_version_id uuid, p_handle text, p_profile_visibility text, p_autonomy_mode text, p_selections jsonb, p_idempotency_key_hash text, p_request_hash text)
+ RETURNS TABLE(payload jsonb)
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  actor public.owners%rowtype;
+  companion_row public.companions%rowtype;
+  identity_row public.companion_identities%rowtype;
+  previous_persona public.social_personas%rowtype;
+  persona_row public.social_personas%rowtype;
+  twin_row public.social_twins%rowtype;
+  replay companion_private.social_projection_idempotency%rowtype;
+  selection jsonb;
+  source_field text;
+  target_field text;
+  source_value jsonb;
+  manifest jsonb:='[]'::jsonb;
+  public_doc jsonb:='{}'::jsonb;
+  display_name text;
+  normalized_handle text:=lower(btrim(p_handle));
+  next_version integer;
+  new_persona_id uuid:=gen_random_uuid();
+  new_twin_id uuid:=gen_random_uuid();
+  persona_hash text;
+  approved_at timestamptz:=statement_timestamp();
+begin
+  select * into actor from public.owners where auth_user_id=(select auth.uid()) and status='ACTIVE';
+  if not found then raise exception using errcode='42501',message='active Owner authentication is required'; end if;
+
+  if p_idempotency_key_hash!~'^[a-f0-9]{64}$' or p_request_hash!~'^[a-f0-9]{64}$'
+    or normalized_handle!~'^[a-z0-9_]{3,30}$'
+    or p_profile_visibility not in ('PRIVATE','FRIENDS','PUBLIC')
+    or p_autonomy_mode not in ('QUIET','NORMAL','ACTIVE','CUSTOM')
+    or p_selections is null or jsonb_typeof(p_selections)<>'array' or jsonb_array_length(p_selections)<1 then
+    raise exception using errcode='22023',message='invalid Social Persona projection request';
+  end if;
+
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(actor.id::text||':'||p_idempotency_key_hash,0));
+  select * into replay from companion_private.social_projection_idempotency
+   where owner_id=actor.id and idempotency_key_hash=p_idempotency_key_hash;
+  if found then
+    if replay.request_hash<>p_request_hash then
+      raise exception using errcode='23505',message='Social projection idempotency key reused with a different request';
+    end if;
+    select * into persona_row from public.social_personas where id=replay.persona_id and owner_id=actor.id;
+    select * into twin_row from public.social_twins where id=replay.twin_id and owner_id=actor.id;
+    return query select companion_private.social_projection_payload(persona_row,twin_row);
+    return;
+  end if;
+
+  select * into companion_row from public.companions
+   where id=p_companion_id and owner_id=actor.id and status not in ('DELETED','QUARANTINED')
+   for update;
+  if not found then raise exception using errcode='P0001',message='Companion not found for authenticated Owner'; end if;
+
+  select * into identity_row from public.companion_identities
+   where id=p_source_identity_version_id
+     and companion_id=companion_row.id
+     and owner_id=actor.id;
+  if not found then raise exception using errcode='P0001',message='Companion identity not found'; end if;
+  if companion_row.current_identity_version_id<>identity_row.id then
+    raise exception using errcode='23505',message='Social Persona must project from current approved identity';
+  end if;
+
+  if exists(
+    select 1 from public.social_handles h
+    where h.handle=normalized_handle and h.companion_id<>p_companion_id
+  ) then raise exception using errcode='23505',message='Social handle is already in use'; end if;
+
+  if exists(
+    select 1 from public.social_handles h
+    where h.companion_id=p_companion_id and h.handle<>normalized_handle
+  ) then raise exception using errcode='23505',message='Existing Companion social handle cannot be silently replaced'; end if;
+
+  for selection in select value from jsonb_array_elements(p_selections) loop
+    source_field:=selection->>'sourceField';
+    target_field:=selection->>'targetField';
+    if source_field is null or target_field is null then
+      raise exception using errcode='22023',message='Projection selection is incomplete';
+    end if;
+    if not (
+      (source_field='displayName' and target_field='displayName') or
+      (source_field='identitySummary' and target_field='bio') or
+      (source_field='personaTraits' and target_field='publicTraits') or
+      (source_field='speakingStyle' and target_field='publicVoice') or
+      (source_field='values' and target_field='publicInterests') or
+      (source_field='boundaries' and target_field='publicBoundaries')
+    ) then raise exception using errcode='22023',message='Projection mapping is not allowlisted'; end if;
+
+    if exists(select 1 from jsonb_array_elements(manifest) m where m->>'targetField'=target_field) then
+      raise exception using errcode='22023',message='A public projection target may appear only once';
+    end if;
+
+    source_value:=case source_field
+      when 'displayName' then to_jsonb(identity_row.display_name)
+      else identity_row.identity_document->source_field
+    end;
+    if source_value is null or source_value='null'::jsonb then
+      raise exception using errcode='22023',message='Selected identity field has no approved value';
+    end if;
+
+    if target_field='displayName' then
+      display_name:=source_value #>> '{}';
+    else
+      public_doc:=public_doc||jsonb_build_object(target_field,source_value);
+    end if;
+
+    manifest:=manifest||jsonb_build_array(jsonb_build_object(
+      'sourceField',source_field,
+      'targetField',target_field,
+      'sourceValueHash',encode(sha256(convert_to(source_value::text,'UTF8')),'hex')
+    ));
+  end loop;
+
+  if display_name is null or btrim(display_name)='' then
+    raise exception using errcode='22023',message='Display name requires explicit projection selection';
+  end if;
+
+  select * into previous_persona
+    from public.social_personas
+   where companion_id=p_companion_id and owner_id=actor.id
+   order by version desc limit 1;
+  next_version:=coalesce(previous_persona.version,0)+1;
+
+  insert into public.social_handles(handle,owner_id,companion_id)
+  values(normalized_handle,actor.id,p_companion_id)
+  on conflict(handle) do nothing;
+
+  persona_hash:=encode(sha256(convert_to(jsonb_build_object(
+    'companionId',p_companion_id,
+    'version',next_version,
+    'handle',normalized_handle,
+    'displayName',display_name,
+    'publicDocument',public_doc,
+    'profileVisibility',p_profile_visibility,
+    'sourceIdentityVersionId',identity_row.id,
+    'sourceIdentityVersion',identity_row.version,
+    'projectionManifest',manifest
+  )::text,'UTF8')),'hex');
+
+  insert into public.social_personas(
+    id,owner_id,companion_id,version,handle,display_name,public_document,profile_visibility,
+    source_identity_version_id,source_identity_version,source_identity_content_hash,projection_manifest,
+    supersedes_social_persona_id,content_hash,approved_by_owner_at
+  ) values(
+    new_persona_id,actor.id,p_companion_id,next_version,normalized_handle,display_name,public_doc,p_profile_visibility,
+    identity_row.id,identity_row.version,identity_row.content_hash,manifest,
+    previous_persona.id,persona_hash,approved_at
+  ) returning * into persona_row;
+
+  select * into twin_row from public.social_twins
+   where companion_id=p_companion_id and owner_id=actor.id for update;
+  if found then
+    update public.social_twins
+      set active_social_persona_id=persona_row.id,autonomy_mode=p_autonomy_mode,updated_at=approved_at -- status kept (fix 1)
+      where id=twin_row.id
+      returning * into twin_row;
+  else
+    insert into public.social_twins(id,owner_id,companion_id,active_social_persona_id,status,autonomy_mode,created_at,updated_at)
+    values(new_twin_id,actor.id,p_companion_id,persona_row.id,'ACTIVE',p_autonomy_mode,approved_at,approved_at)
+    returning * into twin_row;
+  end if;
+
+  insert into public.companion_controls(
+    owner_id,companion_id,social_twin_visibility,social_autonomy_mode,memory_sharing_scope,notifications_enabled,updated_at
+  ) values(
+    actor.id,p_companion_id,p_profile_visibility,p_autonomy_mode,'PERMISSION_GATED_SOCIAL_ONLY',true,approved_at
+  )
+  on conflict(owner_id,companion_id) do update set
+    social_twin_visibility=excluded.social_twin_visibility,
+    social_autonomy_mode=excluded.social_autonomy_mode,
+    revision=public.companion_controls.revision+1,
+    updated_at=excluded.updated_at;
+
+  insert into companion_private.social_projection_idempotency(
+    owner_id,idempotency_key_hash,request_hash,persona_id,twin_id
+  ) values(actor.id,p_idempotency_key_hash,p_request_hash,persona_row.id,twin_row.id);
+
+  insert into public.audit_events(id,owner_id,companion_id,actor_type,actor_id,action,target_type,target_id,after_hash,occurred_at)
+  values
+    (gen_random_uuid(),actor.id,p_companion_id,'OWNER',actor.id,'SOCIAL_PERSONA_PROJECTED','SOCIAL_PERSONA',persona_row.id,persona_row.content_hash,approved_at),
+    (gen_random_uuid(),actor.id,p_companion_id,'OWNER',actor.id,'SOCIAL_PERSONA_ACTIVATED','SOCIAL_TWIN',twin_row.id,
+      encode(sha256(convert_to(jsonb_build_object('activeSocialPersonaId',twin_row.active_social_persona_id,'autonomyMode',twin_row.autonomy_mode,'status',twin_row.status)::text,'UTF8')),'hex'),
+      approved_at);
+
+  return query select companion_private.social_projection_payload(persona_row,twin_row);
+end $function$;
+
 -- One open report per reporter and target (was: one report, ever).
 alter table companion_private.community_reports drop constraint community_reports_actor_id_target_type_target_id_key;
 create unique index community_reports_open on companion_private.community_reports (actor_id, target_type, target_id)
@@ -740,5 +1088,5 @@ create unique index community_reports_open on companion_private.community_report
 -- Today's budgets are the ones that have not ended: found by this index instead of reading them all.
 create index compute_budgets_period_end on public.compute_budgets (period_end);
 
-insert into companion_private.schema_migrations(name) values ('202612120128_review_fixes');
+insert into companion_private.schema_migrations(name) values ('202612120129_review_fixes');
 commit;

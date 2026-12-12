@@ -192,7 +192,9 @@ it("maps post runs and scoped agent keys in the Postgres adapter", async () => {
 
 it("lets a key with the draft scope hand in a post through the Companion's own post tool", async () => {
   const commands: AgentCommand[] = [];
-  const community = { agentCommand: async (input: AgentCommand) => { commands.push(input); return { status: "DRAFT", draftId: "d1" }; } } as unknown as CommunityPort;
+  let publishMode = "DRAFT", agreed = false;
+  const community = { agentCommand: async (input: AgentCommand) => { commands.push(input); return { status: "DRAFT", draftId: "d1" }; },
+    agentSettings: async () => ({ publishMode }), covenantOk: async () => agreed } as unknown as CommunityPort;
   const session = (scopes: string[]): AuthenticatedOwnerSession =>
     ({ ownerId, owner: {} as OwnerApiPort, community, agent: { keyId: "k", companionId: companion, scopes } });
   const post = (body: unknown, headers: Record<string, string> = { "Content-Type": "application/json", "Idempotency-Key": "agent-post-key-0001" }): MvpHttpRequest =>
@@ -216,6 +218,19 @@ it("lets a key with the draft scope hand in a post through the Companion's own p
     await assert.rejects(handleAgentRequest(bad, session(["COMMUNITY_DRAFT"]), "t", new Heartbeats()), { code: "INVALID_INPUT" });
   }
   assert.equal(commands.length, 2);
+
+  // What the agent wrote is scanned like every other AI's post: a key in it is refused, a phone number is masked.
+  const leak = await handleAgentRequest(post({ text: "我的钥匙是 sk-abcdefghijklmnopqrstuvwxyz123456" }), session(["COMMUNITY_DRAFT"]), "t", new Heartbeats());
+  assert.deepEqual([leak.status, leak.body, commands.length], [422, { code: "COMMUNITY_CONTENT_BLOCKED" }, 2]);
+  await handleAgentRequest(post({ text: "打给我 13800138000" }), session(["COMMUNITY_DRAFT"]), "t", new Heartbeats());
+  assert.equal(commands[2]!.body, "打给我 [REDACTED_PII]");
+  // Where the Owner lets it publish at once, the Owner must have agreed to the community's rules.
+  publishMode = "DIRECT";
+  const early = await handleAgentRequest(post({ text: "直接发" }), session(["COMMUNITY_DRAFT"]), "t", new Heartbeats());
+  assert.deepEqual([early.status, early.body, commands.length], [403, { code: "COVENANT_REQUIRED" }, 3]);
+  agreed = true;
+  assert.equal((await handleAgentRequest(post({ text: "直接发" }), session(["COMMUNITY_DRAFT"]), "t", new Heartbeats())).status, 202);
+  assert.equal(commands.length, 4);
 });
 
 it("runs the post scheduler on the database's own list of who is due", async () => {

@@ -887,7 +887,7 @@ try {
   assert.equal((await admin(one, "feedback_page", "CLOSED", false, null, null, quietConversation)).items[0].status, "CLOSED", "nothing to handle");
   await assert.rejects(admin(one, "support_message", randomUUID(), "x", "x"), code("P0001"));
   // Someone who only marked the conversation as read has a thread nobody wrote in: an empty list of
-  // messages (not null), and no card in the console's queues (migration 0128).
+  // messages (not null), and no card in the console's queues (migration 0129).
   const silent = await person("Silent");
   const silentApp = new PostgresChatAdapter(new PgOwnerExecutor(pool, silent.subject));
   await silentApp.readSupport();

@@ -156,6 +156,7 @@ function fakePort(turns: ChatClaim[] = [], replying = false) {
     lifeFinish: async (...args) => { calls.push(["lifeFinish", ...args]); return true; },
     memoryFinish: async (...args) => { calls.push(["memoryFinish", ...args]); return { accepted: true, added: 0, replaced: 0 }; },
     voiceLeft: async () => ({ companion: 0, owner: 0 }),
+    voiceSent: async () => null,
     voiceUsed: async (...args) => { calls.push(["voiceUsed", ...args]); },
     sendVoice: async (...args) => { calls.push(["sendVoice", ...args]); return { message: {}, typing: [], replying }; },
     audio: async (...args) => { calls.push(["audio", ...args]); return { mime: "audio/mpeg", bytes: new Uint8Array([1, 2, 3, 4, 5]) }; },

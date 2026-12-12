@@ -482,15 +482,21 @@ export interface ChatPort {
   reminders(companionId: string): Promise<unknown>;
   /** The Owner cancels a waiting reminder. */
   cancelReminder(companionId: string, reminderId: string): Promise<unknown>;
-  /** Server only: how many voice messages the Owner may still get from Companions today, and send. */
+  /**
+   * Server only: how many voice messages the Owner may still get from Companions today, and send.
+   * Counted from what `voiceUsed` booked today, so recalling a message or deleting a chat gives none back.
+   */
   voiceLeft(): Promise<{ companion: number; owner: number }>;
+  /** Server only: what `sendVoice` answered for this key before, or null when nothing was sent with it. */
+  voiceSent(chatId: string, keyHash: string): Promise<unknown>;
   /** Server only: the Owner's voice message, `body` being what the server recognised in `recording`. */
   sendVoice(chatId: string, body: string, recording: { mime: string; durationMs: number; bytes: Uint8Array }, keyHash: string): Promise<unknown>;
   /**
-   * Server only: what one call to the speech provider used, for the cost page: SPEAK = characters
-   * as the provider billed them, HEAR = milliseconds of the Owner's recording.
+   * Server only: what one call to the speech provider used, for the cost page and the day's limit:
+   * SPEAK = characters as the provider billed them, HEAR = milliseconds of the Owner's recording.
+   * `sample`: a voice's sample, which costs like a voice message but is none of the day's.
    */
-  voiceUsed(kind: "SPEAK" | "HEAR", amount: number): Promise<void>;
+  voiceUsed(kind: "SPEAK" | "HEAR", amount: number, sample?: boolean): Promise<void>;
   /** The audio of a shown voice message in the Owner's chat (NOT_FOUND otherwise). */
   audio(chatId: string, messageId: string): Promise<{ mime: string; bytes: Uint8Array }>;
   /** Server only: book a model call and mark it started. */
