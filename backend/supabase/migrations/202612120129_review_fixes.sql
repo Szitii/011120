@@ -41,6 +41,17 @@ begin;
 --     database ends one of them with an error). Settling now takes them in the same order as booking.
 -- 12. A Companion's public name with a quotation mark or a backslash in it came out with the JSON
 --     escapes in it (A"B became A\"B).
+-- 13. The fraction of a cent a call costs was carried from one settlement to the next in the server's
+--     memory, one number for everybody. It is now kept per Owner, here (cost_carry): chat_settle takes
+--     the real cost and books the whole cents, so each Owner's ledger and wallet add up on their own.
+-- 14. A step of a reply whose settlement failed stayed open when the next step was booked over it:
+--     nothing closed it any more, and its wallet hold was never released.
+-- 15. A message to a Companion whose local agent is not running showed "typing" until the agent came
+--     back, however long that was. It still waits for the agent (that is the Owner's choice), but
+--     "typing" is shown only once the agent has taken the turn.
+-- 16. Small ones: two Companions could end up with one handle when both asked at the same moment; a
+--     word of more than 32 characters after # became a topic of its first 32; a card approved into
+--     the same Companion twice added its memories twice.
 
 create function companion_private.chat_binding(p_owner uuid, p_companion uuid)
 returns uuid language sql stable security definer set search_path = '' as $$
@@ -843,13 +854,23 @@ begin
   return result;
 end $function$;
 
-CREATE OR REPLACE FUNCTION public.chat_settle(p_transaction uuid, p_input_tokens bigint, p_output_tokens bigint, p_cost_minor bigint, p_ok boolean)
+-- What an Owner's calls cost below one cent, kept until it adds up to a cent (see chat_settle).
+create table companion_private.cost_carry (
+  owner_id uuid primary key references public.owners(id) on delete cascade,
+  minor numeric not null check (minor >= 0)
+);
+alter table companion_private.cost_carry enable row level security;
+alter table companion_private.cost_carry force row level security;
+revoke all on companion_private.cost_carry from public, anon, authenticated;
+
+drop function public.chat_settle(uuid, bigint, bigint, bigint, boolean);
+CREATE OR REPLACE FUNCTION public.chat_settle(p_transaction uuid, p_input_tokens bigint, p_output_tokens bigint, p_cost_minor numeric, p_ok boolean)
  RETURNS jsonb
  LANGUAGE plpgsql
  SECURITY DEFINER
  SET search_path TO ''
 AS $function$
-declare o uuid := companion_private.chat_owner();
+declare o uuid := companion_private.chat_owner(); v_due numeric; v_cost bigint;
 begin
   -- The wallet before the budget, the order compute_book takes them in: the other way round, two calls
   -- of one Owner (one booking, one settling) wait for each other. Only a call with a hold has a wallet to lock.
@@ -861,10 +882,62 @@ begin
   if (select status from public.compute_ledger_entries where transaction_id = p_transaction order by sequence desc limit 1) <> 'STARTED' then
     return jsonb_build_object('settled', false);
   end if;
-  perform companion_private.settle_compute_transaction(o, p_transaction, p_input_tokens, p_output_tokens, p_cost_minor,
+  if p_cost_minor is null or not (p_cost_minor >= 0 and p_cost_minor <= 1000000000) then
+    raise exception using errcode='22023', message='invalid compute settlement';
+  end if;
+  -- The ledger, the day's budget and the wallet count whole cents; most calls cost a fraction of one.
+  -- The server sends the real cost, and what is below a cent stays with this Owner until it adds up:
+  -- the cents booked are what was spent, and a cheap call does not take a whole cent each time.
+  if p_ok then
+    insert into companion_private.cost_carry as k (owner_id, minor) values (o, p_cost_minor)
+      on conflict (owner_id) do update set minor = k.minor + excluded.minor returning k.minor into v_due;
+    v_cost := floor(v_due);
+    update companion_private.cost_carry set minor = v_due - v_cost where owner_id = o;
+  else
+    v_cost := ceil(p_cost_minor);
+  end if;
+  perform companion_private.settle_compute_transaction(o, p_transaction, p_input_tokens, p_output_tokens, v_cost,
     case when p_ok then 'SUCCEEDED' else 'FAILED' end, case when p_ok then null else 'PROVIDER_ERROR' end, null);
-  perform companion_private.wallet_close(p_transaction, case when p_ok then p_cost_minor end);
+  perform companion_private.wallet_close(p_transaction, case when p_ok then v_cost end);
   return jsonb_build_object('settled', true);
+end $function$;
+
+revoke all on function public.chat_settle(uuid, bigint, bigint, numeric, boolean) from public, anon, authenticated;
+grant execute on function public.chat_settle(uuid, bigint, bigint, numeric, boolean) to companion_api;
+
+CREATE OR REPLACE FUNCTION public.chat_reserve(p_reply uuid, p_claim uuid, p_purpose text, p_provider text, p_model text, p_pricing_version text, p_input_tokens bigint, p_output_tokens bigint, p_cost_minor bigint, p_trace text, p_step text DEFAULT ''::text)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare c companion_private.chats%rowtype; m companion_private.chat_messages%rowtype; v_chat uuid; result jsonb;
+begin
+  if p_purpose is null or p_purpose not in ('REPLY', 'DECIDE') or p_step is null or p_step !~ '^[a-z0-9:-]{0,60}$' then
+    raise exception using errcode='22023', message='invalid purpose';
+  end if;
+  select chat_id into v_chat from companion_private.chat_messages where id = p_reply;
+  select * into c from companion_private.chats where id = v_chat and owner_id = companion_private.chat_owner() for update;
+  if not found then return jsonb_build_object('decision', 'STALE'); end if;
+  select * into m from companion_private.chat_messages where id = p_reply;
+  if m.status <> 'PENDING' or m.claim_id is distinct from p_claim then return jsonb_build_object('decision', 'STALE'); end if;
+  -- A step of this reply whose settlement never arrived (looking at a picture, say): closed, as a failed
+  -- call, before the next one is booked over it. Left open, nothing would ever close it, and its
+  -- wallet hold would never be given back. The spending cap first, the order compute_book takes its locks in.
+  if m.compute_tx is not null and (select e.status from public.compute_ledger_entries e
+      where e.transaction_id = m.compute_tx order by e.sequence desc limit 1) in ('RESERVED', 'STARTED') then
+    perform 1 from companion_private.platform_spend_cap for update;
+    perform companion_private.chat_abandon_compute(c.owner_id, m.compute_tx);
+  end if;
+  result := companion_private.compute_book(c.owner_id, m.companion_id,
+    case p_purpose when 'REPLY' then 'OWNER_DIRECT_RESPONSE' else 'CHAT_TURN_DECISION' end, 'CHAT_MESSAGE', m.id, 'CHAT',
+    m.reply_to in ('SELF', 'REMINDER'),
+    p_provider, p_model, p_pricing_version, p_input_tokens, p_output_tokens, p_cost_minor, 'chat/1', 'chat-history/1', 'chat-router/1',
+    p_trace, m.attempts, encode(sha256(convert_to(m.claim_id::text || ':' || p_purpose || case when p_step = '' then '' else ':' || p_step end,'UTF8')), 'hex'));
+  if result->>'decision' = 'RESERVED' then
+    update companion_private.chat_messages set compute_tx = (result->>'transactionId')::uuid where id = m.id;
+  end if;
+  return result;
 end $function$;
 
 CREATE OR REPLACE FUNCTION companion_private.chat_abandon_compute(p_owner uuid, p_tx uuid)
@@ -889,6 +962,33 @@ begin
   end if;
   perform companion_private.wallet_close(p_tx, null);
 end $function$;
+
+CREATE OR REPLACE FUNCTION companion_private.chat_progress(c companion_private.chats)
+ RETURNS jsonb
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+  select jsonb_build_object(
+    'typing', case when exists(select 1 from companion_private.chat_messages x where x.chat_id = c.id and x.status = 'SENT' and x.shown_at > now())
+      then coalesce((select jsonb_agg(distinct x.companion_id) from companion_private.chat_messages x
+        where x.chat_id = c.id and x.status = 'SENT' and x.typing_at <= now() and x.shown_at > now()), '[]')
+      else coalesce((select case when not x.optional and x.typing_at <= now()
+          -- A turn that waits for the Owner's own agent is being written once the agent has taken it.
+          and (x.local_agent_key is null or x.claimed_at > now() - interval '2 minutes') then jsonb_build_array(x.companion_id) end
+        from companion_private.chat_messages x
+        join companion_private.chat_members m on m.chat_id = x.chat_id and m.companion_id = x.companion_id
+        where x.chat_id = c.id and x.status = 'PENDING' order by x.created_at, m.position, x.id limit 1), '[]') end,
+    'recording', coalesce((select jsonb_agg(distinct x.companion_id) from companion_private.chat_messages x
+      join companion_private.chat_audio a on a.message_id = x.id
+      where x.chat_id = c.id and x.status = 'SENT' and x.typing_at <= now() and x.shown_at > now()), '[]'),
+    'replying', exists(select 1 from companion_private.chat_messages x where x.chat_id = c.id
+      and (x.status = 'PENDING' or x.shown_at > now())))
+    || coalesce((select jsonb_build_object('activities', x.activities) from companion_private.chat_messages x
+      where x.chat_id = c.id and (x.status = 'PENDING' or x.shown_at > now())
+        and x.activities is not null and jsonb_array_length(x.activities) > 0
+      order by x.created_at, x.id limit 1), '{}'::jsonb)
+$function$;
 
 CREATE OR REPLACE FUNCTION public.project_and_activate_social_twin(p_companion_id uuid, p_source_identity_version_id uuid, p_handle text, p_profile_visibility text, p_autonomy_mode text, p_selections jsonb, p_idempotency_key_hash text, p_request_hash text)
  RETURNS TABLE(payload jsonb)
@@ -1019,6 +1119,10 @@ begin
   insert into public.social_handles(handle,owner_id,companion_id)
   values(normalized_handle,actor.id,p_companion_id)
   on conflict(handle) do nothing;
+  -- Two Companions asking for one free handle at the same moment both passed the check above.
+  if not exists(select 1 from public.social_handles h where h.handle=normalized_handle and h.companion_id=p_companion_id) then
+    raise exception using errcode='23505',message='Social handle is already in use';
+  end if;
 
   persona_hash:=encode(sha256(convert_to(jsonb_build_object(
     'companionId',p_companion_id,
@@ -1078,6 +1182,170 @@ begin
       approved_at);
 
   return query select companion_private.social_projection_payload(persona_row,twin_row);
+end $function$;
+
+CREATE OR REPLACE FUNCTION companion_private.community_topic_names(p_body text)
+ RETURNS TABLE(name text, display text)
+ LANGUAGE sql
+ IMMUTABLE
+ SET search_path TO ''
+AS $function$
+  select x.name, x.display from (
+    select lower(t.m[1]) as name, t.m[1] as display, t.n,
+      row_number() over (partition by lower(t.m[1]) order by t.n) as r
+    from regexp_matches(coalesce(p_body, ''),
+      '(?:^|[[:space:] 　,，。！？；：、()（）「」『』\[\]])#([^[:space:] 　#.,，。！？；：、()（）「」『』\[\]]{1,32})(?=$|[[:space:] 　#.,，。！？；：、()（）「」『』\[\]])',
+      'g') with ordinality t(m, n)) x
+  where x.r = 1 order by x.n limit 5
+$function$;
+
+CREATE OR REPLACE FUNCTION public.approve_companion_import(p_import_id uuid, p_approved_candidate_ids text[], p_companion_id uuid, p_idempotency_key_hash text, p_request_hash text)
+ RETURNS TABLE(payload jsonb)
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+declare
+  actor public.owners%rowtype;
+  import_row companion_private.companion_imports%rowtype;
+  existing companion_private.approval_idempotency%rowtype;
+  companion_row public.companions%rowtype;
+  current_identity public.companion_identities%rowtype;
+  identity_row public.companion_identities%rowtype;
+  candidate jsonb;
+  identity_doc jsonb:='{}'::jsonb;
+  source_manifest jsonb;
+  display_name text;
+  next_version integer;
+  new_companion_id uuid;
+  new_identity_id uuid:=gen_random_uuid();
+  content_hash text;
+  approved_at timestamptz:=statement_timestamp();
+  memories text[]:='{}';
+  world jsonb:='[]'::jsonb;
+begin
+  select * into actor from public.owners where auth_user_id=(select auth.uid()) and status='ACTIVE';
+  if not found then raise exception using errcode='42501',message='active Owner authentication is required'; end if;
+  if p_idempotency_key_hash!~'^[a-f0-9]{64}$' or p_request_hash!~'^[a-f0-9]{64}$'
+    or p_approved_candidate_ids is null or cardinality(p_approved_candidate_ids)<1
+    or (select count(*) from unnest(p_approved_candidate_ids) x)<>(select count(distinct x) from unnest(p_approved_candidate_ids) x) then
+    raise exception using errcode='22023',message='invalid Companion import approval';
+  end if;
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(actor.id::text||':'||p_idempotency_key_hash,0));
+  select * into existing from companion_private.approval_idempotency where owner_id=actor.id and idempotency_key_hash=p_idempotency_key_hash;
+  if found then
+    if existing.request_hash<>p_request_hash then raise exception using errcode='23505',message='Companion approval idempotency key reused with a different request'; end if;
+    select * into identity_row from public.companion_identities where id=existing.identity_id and owner_id=actor.id;
+    return query select companion_private.identity_payload(identity_row); return;
+  end if;
+
+  select * into import_row from companion_private.companion_imports where id=p_import_id and owner_id=actor.id for update;
+  if not found then raise exception using errcode='P0001',message='Companion import not found'; end if;
+  if import_row.status<>'REVIEWABLE' or import_row.normalized_draft is null then
+    raise exception using errcode='55000',message='only a reviewable Companion import may be approved';
+  end if;
+
+  foreach candidate in array array(select value from jsonb_array_elements(import_row.normalized_draft->'candidates')) loop
+    if (candidate->>'id')=any(p_approved_candidate_ids) then
+      if coalesce((candidate->>'approvable')::boolean,false) is not true then
+        raise exception using errcode='22023',message='blocked identity candidate cannot be approved';
+      end if;
+      if candidate->>'field'='memory' then
+        memories:=memories||(candidate->>'value');
+      elsif candidate->>'field'='worldEntry' then
+        world:=world||jsonb_build_array(candidate->'value');
+      else
+        identity_doc:=identity_doc||jsonb_build_object(candidate->>'field',candidate->'value');
+      end if;
+      if candidate->>'field'='displayName' then display_name:=candidate->>'value'; end if;
+    end if;
+  end loop;
+
+  if display_name is null or btrim(display_name)='' then
+    raise exception using errcode='22023',message='display name candidate must be explicitly approved';
+  end if;
+  if exists(
+    select 1 from unnest(p_approved_candidate_ids) requested
+    where not exists(select 1 from jsonb_array_elements(import_row.normalized_draft->'candidates') c where c->>'id'=requested)
+  ) then raise exception using errcode='22023',message='approval references an unknown candidate'; end if;
+
+  if p_companion_id is null then
+    new_companion_id:=gen_random_uuid();
+    insert into public.companions(id,owner_id,status,origin_type,private_runtime_enabled)
+    values(new_companion_id,actor.id,'ACTIVE','IMPORTED_CARD',false)
+    returning * into companion_row;
+  else
+    select * into companion_row from public.companions where id=p_companion_id and owner_id=actor.id and status not in ('DELETED','QUARANTINED') for update;
+    if not found then raise exception using errcode='P0001',message='Companion not found for authenticated Owner'; end if;
+    new_companion_id:=companion_row.id;
+  end if;
+
+  if companion_row.current_identity_version_id is not null then
+    select * into current_identity from public.companion_identities
+    where id=companion_row.current_identity_version_id and companion_id=companion_row.id and owner_id=actor.id;
+  end if;
+  next_version:=coalesce(current_identity.version,0)+1;
+  source_manifest:=jsonb_build_object(
+    'importId',import_row.id,'originalSha256',import_row.original_sha256,
+    'parserVersion',import_row.parser_version,'policyVersion',import_row.policy_version,
+    'approvedCandidateIds',(select jsonb_agg(x order by x) from unnest(p_approved_candidate_ids) x)
+  );
+  content_hash:=encode(sha256(convert_to((jsonb_build_object(
+    'companionId',new_companion_id,'version',next_version,'displayName',display_name,
+    'identityDocument',identity_doc,'sourceManifest',source_manifest
+  ))::text,'UTF8')),'hex');
+
+  insert into public.companion_identities(
+    id,owner_id,companion_id,version,display_name,identity_document,source_manifest,content_hash,
+    created_by,approved_by_owner_at,supersedes_identity_id
+  ) values(
+    new_identity_id,actor.id,new_companion_id,next_version,display_name,identity_doc,source_manifest,content_hash,
+    'IMPORT_FIREWALL',approved_at,current_identity.id
+  ) returning * into identity_row;
+
+  update public.companions set current_identity_version_id=new_identity_id,updated_at=approved_at
+  where id=new_companion_id and owner_id=actor.id;
+
+  -- The approved memories, in card order, after the ones the Companion already has. One it already
+  -- has word for word (the same card approved into it again) is not added twice.
+  memories:=array(select m from unnest(memories) with ordinality t(m,i)
+    where not exists(select 1 from companion_private.companion_memories e where e.companion_id=new_companion_id and e.body=m) order by i);
+  if cardinality(memories)>0 then
+    if (select count(*) from companion_private.companion_memories where companion_id=new_companion_id)+cardinality(memories)>200 then
+      raise exception using errcode='55000',message='memory limit reached';
+    end if;
+    insert into companion_private.companion_memories(companion_id,body,source,import_id,created_at)
+    select new_companion_id,m,'IMPORT',import_row.id,approved_at+(i*interval '1 microsecond')
+    from unnest(memories) with ordinality t(m,i);
+  end if;
+
+  -- The approved world book entries, in card order, after the ones the Companion already has. An
+  -- entry it already has word for word (the same card approved into it again) is not added twice.
+  select coalesce(jsonb_agg(w order by i),'[]') into world from jsonb_array_elements(world) with ordinality t(w,i)
+    where not exists(select 1 from companion_private.world_entries e where e.companion_id=new_companion_id
+      and e.body=w->>'body' and e.keys=array(select jsonb_array_elements_text(w->'keys')));
+  if jsonb_array_length(world)>0 then
+    if (select count(*) from companion_private.world_entries where companion_id=new_companion_id)+jsonb_array_length(world)>100 then
+      raise exception using errcode='55000',message='world entry limit reached';
+    end if;
+    insert into companion_private.world_entries(companion_id,keys,body,source,import_id,created_at,updated_at)
+    select new_companion_id,array(select jsonb_array_elements_text(w->'keys')),w->>'body','IMPORT',import_row.id,
+      approved_at+(i*interval '1 microsecond'),approved_at
+    from jsonb_array_elements(world) with ordinality t(w,i);
+  end if;
+
+  update companion_private.companion_imports set
+    companion_id=new_companion_id,status='APPROVED',
+    status_history=status_history||'"APPROVED"'::jsonb,approved_identity_id=new_identity_id,updated_at=approved_at
+  where id=import_row.id and owner_id=actor.id;
+
+  insert into companion_private.approval_idempotency(owner_id,idempotency_key_hash,request_hash,identity_id)
+  values(actor.id,p_idempotency_key_hash,p_request_hash,new_identity_id);
+
+  insert into public.audit_events(id,owner_id,companion_id,actor_type,actor_id,action,target_type,target_id,after_hash,occurred_at)
+  values(gen_random_uuid(),actor.id,new_companion_id,'OWNER',actor.id,'COMPANION_IDENTITY_APPROVED','COMPANION_IDENTITY',new_identity_id,content_hash,approved_at);
+
+  return query select companion_private.identity_payload(identity_row);
 end $function$;
 
 -- One open report per reporter and target (was: one report, ever).

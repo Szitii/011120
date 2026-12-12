@@ -501,7 +501,7 @@ export interface ChatPort {
   audio(chatId: string, messageId: string): Promise<{ mime: string; bytes: Uint8Array }>;
   /** Server only: book a model call and mark it started. */
   reserve(input: ChatReservation): Promise<ReservationDecision>;
-  /** Server only: settle a started call with real usage (ok false: it failed). */
+  /** Server only: settle a started call with real usage (ok false: it failed). `costMinor` is in cents and may be a fraction of one. */
   settle(transactionId: string, inputTokens: number, outputTokens: number, costMinor: number, ok: boolean): Promise<void>;
   /** Whether each provider/model is switched on, in order. */
   modelsEnabled(models: readonly { provider: string; model: string }[]): Promise<boolean[]>;

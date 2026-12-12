@@ -107,19 +107,6 @@ export class PlatformChatModel implements ChatModel {
     this.#call = call;
   }
 
-  /**
-   * The ledger counts whole cents and most calls cost a fraction of one. Rounding each call on its own
-   * booked nearly every reply as free, so the day's spend cap, the cost page and the wallet all saw 0.
-   * The fraction a settlement leaves out is carried to the next one (of any Owner): the cents add up to
-   * what was really spent, and a cheap call still does not take a whole cent each time.
-   */
-  #owed = 0;
-  #wholeCents(cost: number): number {
-    const due = this.#owed + cost, cents = Math.floor(due);
-    this.#owed = due - cents;
-    return cents;
-  }
-
   async reply(turn: ChatClaim, { port, signal, searched, backup, builtin, activity, pictures = [], tools }: Parameters<ChatModel["reply"]>[1]): Promise<Answer> {
     const model = this.#catalog.pick(turn.companion.settings.model);
     if (model === undefined) return { failed: "UNAVAILABLE" };
@@ -270,9 +257,10 @@ export class PlatformChatModel implements ChatModel {
   }
 
   /**
-   * Book, call, settle. The reservation is rounded up to whole cents and the settlement to the
-   * nearest cent, so cheap calls do not each eat a cent of the daily budget. A failed call, or one
-   * whose provider reported no usage, is charged its whole reservation.
+   * Book, call, settle. The reservation is rounded up to whole cents; the settlement is the real cost,
+   * fractions of a cent and all, and the database books the whole cents (what is below one stays with
+   * the Owner until it adds up: chat_settle), so cheap calls do not each eat a cent of the daily budget.
+   * A failed call, or one whose provider reported no usage, is charged its whole reservation.
    *
    * `plain`: the model may search the web for this answer, and this is the prompt without the lines
    * that say so (for a provider that will not take the tool). What a search reads comes back as
@@ -311,7 +299,7 @@ export class PlatformChatModel implements ChatModel {
       await port.settle(booked.transactionId, inputTokens, maxTokens, costMinor, true);
     } else {
       await port.settle(booked.transactionId, result.inputTokens, result.outputTokens,
-        this.#wholeCents(this.#catalog.cost(model, result.inputTokens, result.outputTokens)), true);
+        this.#catalog.cost(model, result.inputTokens, result.outputTokens), true);
     }
     // A reply cut off at the token limit is not shown half-finished; the turn fails and can be retried.
     if (result.cutOff) throw new Error("the reply was cut off");

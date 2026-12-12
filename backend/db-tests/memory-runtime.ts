@@ -70,6 +70,13 @@ try {
   const doc = await pool.query(`select i.identity_document d from public.companions c join public.companion_identities i
     on i.id = c.current_identity_version_id where c.id = $1`, [remi]);
   assert.deepEqual(Object.keys(doc.rows[0]!.d).sort(), ["displayName", "identitySummary"], "memories stay out of the identity");
+  // The same card approved into a Companion again: a memory it already has word for word is not added twice.
+  const approveCard = async (ids: string[], companionId?: string) => call<{ companionId: string }>(0,
+    `companion-imports/${(await call<Review>(0, "companion-imports", "POST", card)).data.id}/approve`, "POST", { approvedCandidateIds: ids, ...(companionId ? { companionId } : {}) });
+  const again = (await approveCard(["candidate-displayName", "candidate-memory-2"])).data.companionId;
+  assert.equal((await approveCard(["candidate-displayName", "candidate-memory-1", "candidate-memory-2"], again)).status, 201);
+  assert.deepEqual((await call<MemoryList>(0, `companions/${again}/memories`)).data.items.map(m => m.body).sort(), ["主人的生日在三月", "我们一起看过海"].sort());
+  assert.equal((await call(0, `companions/${again}`, "DELETE")).status, 200);
   passed("imported card: each memory approved on its own, blocked ones refused, kept out of the identity");
 
   // ---- 家机说明: the Owner reads and rewrites the persona of the Companion just imported ----

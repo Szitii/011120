@@ -798,18 +798,15 @@ it("speaks through a platform model: books, calls, settles, and asks the cheap m
   const cut = bookingPort();
   await assert.rejects(new PlatformChatModel(catalog, async () => ({ text: "说到一", inputTokens: 900, outputTokens: 2000, refused: false, cutOff: true }))
     .reply(turn(), { port: cut.port, signal }), /cut off/);
-  assert.deepEqual(cut.settled[0]!.slice(1), [900, 2000, 4, true], "900 in + 2000 out on Big = 4.36 cents, rounded to 4");
-  // A cheap call does not eat a whole cent of the daily budget; the fraction it leaves is carried to the next settlement.
+  const cents = (cost: unknown) => Math.round((cost as number) * 1000) / 1000;
+  assert.deepEqual([...cut.settled[0]!.slice(1, 3), cents(cut.settled[0]![3]), cut.settled[0]![4]], [900, 2000, 4.36, true],
+    "900 in + 2000 out on Big = 4.36 cents: the real cost, the database books the whole cents");
+  // A cheap call is booked at a whole cent and settled at what it cost: the database keeps the fraction for the Owner.
   const cheap = bookingPort();
   await new PlatformChatModel(catalog, async () => ({ text: "是", inputTokens: 300, outputTokens: 1, refused: false, cutOff: false }))
     .reply(turn({ optional: true }), { port: cheap.port, signal });
-  assert.deepEqual([cheap.reserved[0]!.purpose, cheap.reserved[0]!.costMinor, cheap.settled[0]![3]], ["DECIDE", 1, 0]);
-  // So the cents add up to what was spent: 40 replies of 3,000 in + 200 out on Big cost 1.6 cents each, 64 in all.
-  const many = bookingPort();
-  const steady = new PlatformChatModel(catalog, async () => ({ text: "嗯", inputTokens: 3000, outputTokens: 200, refused: false, cutOff: false }));
-  for (let i = 0; i < 40; i++) await steady.reply(turn(), { port: many.port, signal });
-  const booked = many.settled.map(s => s[3] as number);
-  assert.deepEqual([booked.length, booked.slice(0, 5), booked.reduce((a, b) => a + b, 0)], [40, [1, 2, 1, 2, 2], 64]);
+  assert.deepEqual([cheap.reserved[0]!.purpose, cheap.reserved[0]!.costMinor], ["DECIDE", 1]);
+  assert.ok((cheap.settled[0]![3] as number) > 0 && (cheap.settled[0]![3] as number) < 1);
 
   const failing = bookingPort();
   await assert.rejects(new PlatformChatModel(catalog, async () => { throw new Error("down"); }).reply(turn(), { port: failing.port, signal }), /down/);

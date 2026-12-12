@@ -168,9 +168,21 @@ try {
   await reachBegin();
   assert.equal((await turn(stale)).status, "PASSED");
 
+  // (What was sent so far is shown after a short typing pause: wait it out.)
+  for (let i = 0; i < 400 && (await call<{ chat: { replying: boolean } }>("heartbeat-0", `chats/${chat.id}`)).data.chat.replying; i += 1) {
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
   assert.equal((await call(`heartbeat-0`, `chats/${chat.id}/messages`, "POST", { body: "在吗" })).status, 201);
+  // The message waits for the Agent however long it is away, but nobody is "typing" until the Agent has taken it.
+  await pool.query("update companion_private.chat_messages set typing_at = now() - interval '1 second' where chat_id = $1 and status = 'PENDING'", [chat.id]);
+  const progress = async () => {
+    const c = (await call<{ chat: { typing: string[]; replying: boolean } }>("heartbeat-0", `chats/${chat.id}`)).data.chat;
+    return [c.typing, c.replying];
+  };
+  assert.deepEqual(await progress(), [[], true], "waiting for an Agent that has not taken the turn");
   const answer = (await call<Delivery>(local, "agent/chat/claim", "POST")).data;
   assert.deepEqual([answer.reason, answer.body, answer.reminder], ["OWNER", "在吗", null]);
+  assert.deepEqual(await progress(), [[A.companion], true], "typing once the Agent has it");
   assert.equal((await reply(answer, "在的")).status, 200);
   assert.deepEqual(await turn(answer.id), { status: "SENT", body: "在的" });
   // (A reply is shown after a short typing pause; then nothing is left waiting.)

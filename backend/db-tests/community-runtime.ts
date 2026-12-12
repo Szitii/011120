@@ -748,6 +748,8 @@ try {
   const topicFirst = await publish(0,humanA,{ body:"#TopicZ 开头，#深夜对话。还有 #topicz 和 #ZetaOnly#粘连 #b1 #b2 #b3 #b4" });
   assert.equal(topicFirst.status,201,JSON.stringify(topicFirst.data));
   assert.deepEqual(topicFirst.data.topics,["TopicZ","深夜对话","ZetaOnly","b1","b2"],"case folded, a preset keeps its name, at most 5, #粘连 is not a topic");
+  assert.deepEqual((await pool.query("select array(select display from companion_private.community_topic_names($1)) as names",
+    [`#${"长".repeat(33)} 和 #${"短".repeat(32)}，#好`])).rows[0]!.names,["短".repeat(32),"好"],"a word of more than 32 characters after # is no topic (it used to be cut to 32)");
   const topicSecond = await publish(0,aiA,{ body:"AI 也说 #TOPICZ" });
   assert.equal(topicSecond.status,201,JSON.stringify(topicSecond.data));
   assert.deepEqual(topicSecond.data.topics,["TopicZ"],"shown with the spelling first seen");

@@ -290,6 +290,8 @@ export class ChatReplies {
   readonly #running = new Set<string>();
   /** For a chat being written: how to fetch its pictures, from the newest request that started or joined the writing. */
   readonly #fetchers = new Map<string, Pictures>();
+  /** The writing that kick started and nobody waits for. */
+  readonly #work = new Set<Promise<unknown>>();
 
   /**
    * Without a model, turns that must answer end as FAILED / UNAVAILABLE ("coming soon"); optional ones stay quiet.
@@ -320,8 +322,13 @@ export class ChatReplies {
     // it gets this request's way to fetch pictures for the turns still to come.
     if (pictures !== undefined) this.#fetchers.set(chatId, pictures);
     if (this.#running.has(chatId)) return;
-    this.#running.add(chatId);
-    void this.drain(chatId, port, pictures).catch(() => undefined).finally(() => { this.#running.delete(chatId); this.#fetchers.delete(chatId); });
+    const work: Promise<unknown> = this.drain(chatId, port, pictures).catch(() => undefined).finally(() => { this.#work.delete(work); });
+    this.#work.add(work);
+  }
+
+  /** Resolves once nothing that kick started is being written any more: what a server waits for before it goes down. */
+  async idle(): Promise<void> {
+    while (this.#work.size > 0) await Promise.allSettled([...this.#work]);
   }
 
   /**
@@ -332,53 +339,60 @@ export class ChatReplies {
   async drain(chatId: string, port: ChatPort, pictures?: Pictures): Promise<number> {
     let written = 0;
     let remember: string | undefined;
-    for (let claim = await port.claim(chatId); claim !== null; claim = await port.claim(chatId)) {
-      // The weather in the Owner's city (only sent while the switch is on): asked at most once in 45 minutes, 2 seconds at most.
-      const weather = claim.city && this.#weather ? await this.#weather.now(claim.city) : null;
-      const spoken = speakable(claim, this.#voices);
-      const turn = weather === null ? spoken : { ...spoken, weather };
-      const trace: ReplyTrace = {
-        event: "chat_reply", chatId: turn.chatId, replyId: turn.replyId, companionId: turn.companion.companionId, replyTo: turn.replyTo,
-        channel: "PLATFORM", outcome: "ERROR", modelMs: 0, speechMs: 0, voice: [], stored: false, web: "OFF",
-      };
-      const silent = turn.companion.settings.voice ? null : claim.companion.settings.voice ? "VOICE_UNAVAILABLE" : "NO_VOICE";
-      const looking = Date.now();
-      const shown = await this.#look(turn, port, this.#fetchers.get(chatId) ?? pictures, trace);
-      const [outcome, bodies, clips, action, reminders, mood, activities, share, done] = await this.#answer(turn, port, trace, silent, shown, Date.now() - looking);
-      // A Companion was free to ignore a home-room action, so a failed answer to one just stays quiet.
-      // Nobody waits for a message it writes on its own: whatever went wrong with one, nothing is shown.
-      const final = (outcome === "ERROR" && answersAction(turn)) || (outcome !== "SENT" && turn.reach) ? "PASSED" : outcome;
-      trace.outcome = final;
-      try {
-        trace.stored = await port.finish(turn.replyId, turn.claimId, final, bodies, clips, action, reminders,
-          final === "SENT" && activities?.length ? activities : undefined);
-        // The mood its mark set, once the reply is shown. Without it the mood simply stays as it was.
-        if (trace.stored && final === "SENT" && mood !== undefined) {
-          const saved = await port.saveMood(turn.replyId, mood).then(answer => (answer as { saved?: unknown }).saved === true, () => false);
-          if (saved) trace.mood = mood.mood;
+    // Whoever starts writing a chat holds it (a reminder as much as a request), so that a request
+    // arriving meanwhile hands its way to fetch pictures over instead of starting a second loop.
+    const mine = !this.#running.has(chatId);
+    this.#running.add(chatId);
+    try {
+      for (let claim = await port.claim(chatId); claim !== null; claim = await port.claim(chatId)) {
+        // The weather in the Owner's city (only sent while the switch is on): asked at most once in 45 minutes, 2 seconds at most.
+        const weather = claim.city && this.#weather ? await this.#weather.now(claim.city) : null;
+        const spoken = speakable(claim, this.#voices);
+        const turn = weather === null ? spoken : { ...spoken, weather };
+        const trace: ReplyTrace = {
+          event: "chat_reply", chatId: turn.chatId, replyId: turn.replyId, companionId: turn.companion.companionId, replyTo: turn.replyTo,
+          channel: "PLATFORM", outcome: "ERROR", modelMs: 0, speechMs: 0, voice: [], stored: false, web: "OFF",
+        };
+        const silent = turn.companion.settings.voice ? null : claim.companion.settings.voice ? "VOICE_UNAVAILABLE" : "NO_VOICE";
+        const looking = Date.now();
+        const shown = await this.#look(turn, port, this.#fetchers.get(chatId) ?? pictures, trace);
+        const [outcome, bodies, clips, action, reminders, mood, activities, share, done] = await this.#answer(turn, port, trace, silent, shown, Date.now() - looking);
+        // A Companion was free to ignore a home-room action, so a failed answer to one just stays quiet.
+        // Nobody waits for a message it writes on its own: whatever went wrong with one, nothing is shown.
+        const final = (outcome === "ERROR" && answersAction(turn)) || (outcome !== "SENT" && turn.reach) ? "PASSED" : outcome;
+        trace.outcome = final;
+        try {
+          trace.stored = await port.finish(turn.replyId, turn.claimId, final, bodies, clips, action, reminders,
+            final === "SENT" && activities?.length ? activities : undefined);
+          // The mood its mark set, once the reply is shown. Without it the mood simply stays as it was.
+          if (trace.stored && final === "SENT" && mood !== undefined) {
+            const saved = await port.saveMood(turn.replyId, mood).then(answer => (answer as { saved?: unknown }).saved === true, () => false);
+            if (saved) trace.mood = mood.mood;
+          }
+          // The follow-ups it asked about. Without it they are simply offered again next time.
+          if (trace.stored && final === "SENT" && done !== undefined && port.followUpsDone) {
+            const removed = await port.followUpsDone(turn.replyId, done).then(answer => (answer as { done?: unknown }).done, () => 0);
+            if (typeof removed === "number" && removed > 0) trace.followUpsDone = removed;
+          }
+          // The post it shared, on the reply's first message. Without it the reply simply shares nothing.
+          if (trace.stored && final === "SENT" && share !== undefined && port.shareReply) {
+            const saved = await port.shareReply(turn.replyId, share).then(answer => (answer as { saved?: unknown }).saved === true, () => false);
+            if (saved) trace.shared = true;
+          }
+          // The failed reply says it was the Owner's own key or agent, and why. Without the note it is a plain failure.
+          if (trace.stored && final === "ERROR" && trace.connection !== undefined) {
+            await port.failNote(turn.replyId, trace.connection).catch(() => undefined);
+          }
+        } finally {
+          this.#trace(trace);
         }
-        // The follow-ups it asked about. Without it they are simply offered again next time.
-        if (trace.stored && final === "SENT" && done !== undefined && port.followUpsDone) {
-          const removed = await port.followUpsDone(turn.replyId, done).then(answer => (answer as { done?: unknown }).done, () => 0);
-          if (typeof removed === "number" && removed > 0) trace.followUpsDone = removed;
-        }
-        // The post it shared, on the reply's first message. Without it the reply simply shares nothing.
-        if (trace.stored && final === "SENT" && share !== undefined && port.shareReply) {
-          const saved = await port.shareReply(turn.replyId, share).then(answer => (answer as { saved?: unknown }).saved === true, () => false);
-          if (saved) trace.shared = true;
-        }
-        // The failed reply says it was the Owner's own key or agent, and why. Without the note it is a plain failure.
-        if (trace.stored && final === "ERROR" && trace.connection !== undefined) {
-          await port.failNote(turn.replyId, trace.connection).catch(() => undefined);
-        }
-      } finally {
-        this.#trace(trace);
+        if (final === "SENT" && turn.direct) remember = turn.companion.companionId;
+        written += 1;
       }
-      if (final === "SENT" && turn.direct) remember = turn.companion.companionId;
-      written += 1;
+    } finally {
+      // The chat is free for the next message while the memories are noted down.
+      if (mine) { this.#running.delete(chatId); this.#fetchers.delete(chatId); }
     }
-    // The chat is free for the next message while the memories are noted down.
-    this.#running.delete(chatId);
     if (remember) await this.remember(remember, port);
     return written;
   }

@@ -340,7 +340,9 @@ it("lists announcements; a 主管 publishes and withdraws, a 客服 only reads",
   calls.length = 0;
   const form = { back: "/announcements", reason: "上线新功能", confirm: "yes" };
   assert.equal((await send("/announcements", { form: { ...form, body: " 新功能上线啦\r\n快去看看 ", days: "" } })).headers.location, "/announcements?ok=1");
-  await send("/announcements", { form: { ...form, body: "活动", days: "3" } });
+  // A double click sends the form twice: it is published once.
+  const twice = await Promise.all([1, 2].map(() => send("/announcements", { form: { ...form, body: "活动", days: "3" } })));
+  assert.deepEqual(twice.map(t => t.headers.location), ["/announcements?ok=1", "/announcements?ok=1"]);
   await send(`/announcements/${id(97)}/withdraw`, { form });
   assert.deepEqual(calls, [["announcement_publish", "新功能上线啦\n快去看看", null, "上线新功能"],
     ["announcement_publish", "活动", "2026-11-26T12:00:00.000Z", "上线新功能"], ["announcement_withdraw", id(97), "上线新功能"]]);

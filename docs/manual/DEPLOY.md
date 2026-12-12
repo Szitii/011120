@@ -58,4 +58,4 @@ psql "$ADMIN_DB" -v ON_ERROR_STOP=1 -f backend/supabase/migrations/<新文件>.s
 
 - 机器设为永不休眠、只开一台：聊天回复在请求返回之后才在后台生成，休眠会把它掐断。
 - Supabase 把 pgcrypto 装在 `extensions` schema，迁移里不要写 `public.digest`，用内置的 `sha256(convert_to(x,'UTF8'))`。本地测试环境（`backend/db-tests/bootstrap.sql`）也照这样装，写错会在测试里报错。
-- 未验证：重新部署时正在生成的那条回复会怎样（是否会卡在"正在输入"）。
+- 重新部署时正在生成的回复：服务器收到停止信号后不再接新请求，把正在写的回复写完再退出，最多等 60 秒（`fly.toml` 的 `kill_timeout`）。没有回复在写时马上退出，部署时间不变。60 秒还没写完的那条不会丢：两分钟后 App 再取这个会话时，由新服务器重新生成。

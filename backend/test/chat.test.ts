@@ -1163,6 +1163,24 @@ it("runs one background writer per chat and never throws from kick", async () =>
   writer.kick(chatId, port); // the failed run let go of the chat
 });
 
+it("lets a server that is going down wait for the replies it is writing", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let claims = 0;
+  const { port, finished } = fakePort();
+  port.claim = async () => { claims += 1; if (claims === 1) { await gate; return turn(); } return null; };
+  const writer = new ChatReplies(devChatModel);
+  await writer.idle(); // nothing is being written
+  writer.kick(chatId, port);
+  let idle = false;
+  const waited = writer.idle().then(() => { idle = true; });
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(idle, false, "the reply is still being written");
+  release();
+  await waited;
+  assert.equal(finished.length, 1);
+});
+
 it("maps database payloads and errors in the Postgres adapter", async () => {
   const seen: [string, readonly unknown[]][] = [];
   let rows: Record<string, unknown>[] = [{ payload: { ok: true } }];
