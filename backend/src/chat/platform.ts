@@ -10,15 +10,15 @@
  */
 import type { CatalogModel, ChatCatalog } from "./models.ts";
 import { PRICING_VERSION } from "./models.ts";
-import type { Booking, ChatClaim, ChatPort, DiaryJob, MemoryJob, Picture, PostJob, Remembered, ReservationDecision, SkillNote, WorldNote } from "./port.ts";
-import { decisionPrompt, diaryPrompt, memoryPrompt, parseDecision, parseFollowUps, parseMemories, parsePost, parseReply, parseSeen, postPrompt, promptContextCounts, replyPrompt, seePrompt,
+import type { Booking, ChatClaim, ChatPort, DiaryJob, LifeJob, MemoryJob, Picture, PostJob, Remembered, ReservationDecision, SkillNote, WorldNote } from "./port.ts";
+import { decisionPrompt, diaryPrompt, lifePrompt, memoryPrompt, parseDecision, parseFollowUps, parseLife, parseMemories, parsePost, parseReply, parseSeen, postPrompt, promptContextCounts, replyPrompt, seePrompt,
   withPictures } from "./prompt.ts";
 import { knowledgeActivity, memoryActivity, searchActivity, skillActivity } from "./activities.ts";
 import { usablePromptTexts, type PromptTexts } from "./prompt-texts.ts";
 import { ProviderError, type CallModel, type ModelRequest, type ModelResult, type ToolRound } from "./providers.ts";
 import type { Toolbox } from "../tools/box.ts";
 import { builtinTools, joinTools } from "../tools/builtin.ts";
-import type { Answer, ChatModel, DiaryAnswer, MemoryAnswer, PostAnswer, SeeAnswer, SeeJob } from "./replies.ts";
+import type { Answer, ChatModel, DiaryAnswer, LifeAnswer, MemoryAnswer, PostAnswer, SeeAnswer, SeeJob } from "./replies.ts";
 
 /** Within the ledger's limits for these reasons (16000 input; 2000 reply, 100 decision, 2000 diary output tokens). */
 const MAX_INPUT_TOKENS = 16_000;
@@ -29,6 +29,9 @@ const POST_TOKENS = 1_000;
 /** The ledger allows this reason 8000 input and 1000 output tokens. */
 const MEMORY_INPUT_TOKENS = 8_000;
 const MEMORY_TOKENS = 300;
+/** The ledger allows this reason 4000 input and 800 output tokens; a day is three short lines. */
+const LIFE_INPUT_TOKENS = 4_000;
+const LIFE_TOKENS = 300;
 /** A description is 200 characters at most; the room is for a model that counts differently. */
 const SEE_TOKENS = 400;
 /** The most a provider bills for one picture (DeepSeek: 1024 tokens; booked as that, settled as used). */
@@ -189,6 +192,20 @@ export class PlatformChatModel implements ChatModel {
       postPrompt(job, await textsOf(port)), POST_TOKENS, signal);
     if ("failed" in result) return result;
     return result.refused ? { refused: true } : parsePost(result.text);
+  }
+
+  /**
+   * A day of its own life, on the Companion's model (else the default), sampled like a reply: it is
+   * the Companion's own voice and should not read the same every day.
+   */
+  async life(job: LifeJob, { port, signal }: { port: ChatPort; signal: AbortSignal }): Promise<LifeAnswer> {
+    const model = this.#catalog.pick(job.companion.settings.model);
+    if (model === undefined) return { failed: "UNAVAILABLE" };
+    const book: Book = booking => port.lifeReserve(job.lifeId, job.claimId, booking);
+    const result = await this.#withFallback(model, m => this.#run(port, book, m, lifePrompt(job), LIFE_TOKENS, signal, LIFE_INPUT_TOKENS,
+      undefined, undefined, SPEAKS));
+    if ("failed" in result) return result;
+    return result.refused ? { refused: true } : { text: parseLife(result.text) };
   }
 
   /** On the cheap decision model when there is one (else the default): notes are short and need no fine writing. */

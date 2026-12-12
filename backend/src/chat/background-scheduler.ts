@@ -22,7 +22,7 @@ export interface BackgroundSchedulerOptions {
   /** The Owner's chat port for one auth subject. */
   portFor: (subject: string) => ChatPort;
   /** The database function that lists who is due: (limit, platform) -> [{companionId, subject}]. */
-  due: "diary_due" | "agent_auto_due" | "chat_reminder_due" | "chat_reach_due";
+  due: "diary_due" | "agent_auto_due" | "chat_reminder_due" | "chat_reach_due" | "life_due";
   /** Writes one, as its Owner (ChatReplies.writeDiary, writePost or reachOut). */
   write: (companionId: string, port: ChatPort) => Promise<unknown>;
   /** For the log: "diary" or "community post". */

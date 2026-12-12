@@ -14,8 +14,8 @@ import { diaryPrompt, memoryPrompt, parseFollowUps, parseMemories, parsePost, pa
 import { knowledgeActivity, memoryActivity } from "../chat/activities.ts";
 import { memoriesOf, skillsOf, textsOf, worldOf } from "../chat/platform.ts";
 import { readCompletion, type ModelResult } from "../chat/providers.ts";
-import type { ChatClaim, ChatPort, DiaryJob, MemoryJob, PostJob } from "../chat/port.ts";
-import { ConnectionFailed, type Answer, type ChatModel, type DiaryAnswer, type MemoryAnswer, type PostAnswer, type SeeAnswer,
+import type { ChatClaim, ChatPort, DiaryJob, LifeJob, MemoryJob, PostJob } from "../chat/port.ts";
+import { ConnectionFailed, type Answer, type ChatModel, type DiaryAnswer, type LifeAnswer, type MemoryAnswer, type PostAnswer, type SeeAnswer,
   type SeeJob } from "../chat/replies.ts";
 import type { ConnectionFailure, ConnectionInput, ConnectionTest } from "../../../contracts/chat.ts";
 import { BlockedAddressError, checkUrl, createPostJson, type PostJson } from "./guard.ts";
@@ -176,6 +176,11 @@ export class ConnectedChatModel implements ChatModel {
    */
   async see(job: SeeJob, context: { port: ChatPort; signal: AbortSignal }): Promise<SeeAnswer> {
     return this.#platform?.see ? this.#platform.see(job, context) : { failed: "UNAVAILABLE" };
+  }
+
+  /** Always the platform's: a day of its own life is only written for a Companion without a key or agent of the Owner's. */
+  async life(job: LifeJob, context: { port: ChatPort; signal: AbortSignal }): Promise<LifeAnswer> {
+    return this.#platform?.life ? this.#platform.life(job, context) : { failed: "UNAVAILABLE" };
   }
 
   async diary(job: DiaryJob, context: { port: ChatPort; signal: AbortSignal }): Promise<DiaryAnswer> {

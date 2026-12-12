@@ -7,7 +7,7 @@ import { PostgresChatAdapter } from "../src/chat/postgres.ts";
 import { diaryPrompt } from "../src/chat/prompt.ts";
 import type { CallModel } from "../src/chat/providers.ts";
 import { ChatReplies, devChatModel, type ChatModel, type DiaryAnswer } from "../src/chat/replies.ts";
-import type { Booking, ChatPort, DiaryJob, DiaryStart, MemoryJob, ReservationDecision } from "../src/chat/port.ts";
+import type { Booking, ChatPort, DiaryJob, DiaryStart, LifeJob, MemoryJob, ReservationDecision } from "../src/chat/port.ts";
 import type { AuthenticatedOwnerSession, MvpHttpRequest, OwnerApiPort } from "../src/http/types.ts";
 import type { PostgresPersistenceError, SqlExecutor } from "../src/persistence/postgres/types.ts";
 import type { DiaryEntry, DiaryWriteResult } from "../../contracts/chat.ts";
@@ -215,6 +215,33 @@ it("writes a diary through a platform model: booked as a diary entry, with the d
   called.length = 0;
   await new PlatformChatModel(new ChatCatalog({ ...file, decisionModel: null }, { CLAUDE_KEY: "k" }), lines).memory(notes, { port: notesPort(), signal });
   assert.deepEqual(called, ["claude-big"], "no cheap model: the default");
+});
+
+it("writes a day of its own life through a platform model: booked as LIFE within 4000 input tokens, sampled like a reply", async () => {
+  const file: CatalogFile = {
+    defaultModel: "big", decisionModel: "small",
+    providers: { claude: { kind: "anthropic", apiKeyEnv: "CLAUDE_KEY" } },
+    models: [
+      { id: "big", name: "Big", provider: "claude", model: "claude-big", tier: "PREMIUM", inputPerMTok: 4, outputPerMTok: 20, enabled: true },
+      { id: "small", name: "Small", provider: "claude", model: "claude-small", tier: "ECONOMY", inputPerMTok: 0.1, outputPerMTok: 0.5, enabled: true },
+    ],
+  };
+  const signal = new AbortController().signal;
+  const life: LifeJob = { status: "WRITE", lifeId: "l", claimId: "c", day: "2026-12-12", recent: [],
+    companion: { ...job().companion, identity: { body: "人".repeat(4000) } } };
+  const asked: { model: string; purpose: unknown }[] = [];
+  const call: CallModel = async (model, request) => { asked.push({ model: model.model, purpose: request.purpose }); return { text: "- 上午读了几页书\n- 下午学做了番茄炒蛋", inputTokens: 900, outputTokens: 30, refused: false, cutOff: false }; };
+  const booked: Booking[] = [];
+  const port = (decision: ReservationDecision = { decision: "RESERVED", transactionId: "tx" }) => ({ ...diaryPort().port,
+    lifeReserve: async (_life: string, _claim: string, booking: Booking) => { booked.push(booking); return decision; } }) as ChatPort;
+  const model = new PlatformChatModel(new ChatCatalog(file, { CLAUDE_KEY: "k" }), call);
+  assert.deepEqual(await model.life(life, { port: port(), signal }), { text: "上午读了几页书\n下午学做了番茄炒蛋" });
+  assert.deepEqual(asked, [{ model: "claude-big", purpose: "reply" }], "the Companion's model (here the default), its own voice");
+  assert.deepEqual(booked.map(b => [b.outputTokens, b.inputTokens <= 4000]), [[300, true]], "a long persona is cut: the booking fits the reason");
+  assert.deepEqual(await model.life(life, { port: port({ decision: "QUOTA" }), signal }), { failed: "QUOTA" });
+  const refusing: CallModel = async () => ({ text: "", inputTokens: 1, outputTokens: 1, refused: true, cutOff: false });
+  assert.deepEqual(await new PlatformChatModel(new ChatCatalog(file, { CLAUDE_KEY: "k" }), refusing).life(life, { port: port(), signal }), { refused: true });
+  assert.deepEqual(await new PlatformChatModel(new ChatCatalog(file, {}), call).life(life, { port: port(), signal }), { failed: "UNAVAILABLE" });
 });
 
 it("maps diary payloads in the Postgres adapter", async () => {

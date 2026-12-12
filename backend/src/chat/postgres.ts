@@ -3,7 +3,7 @@ import type { ChatActivity, ChatImageInput, ChatSettings, ChatShareInput, Connec
 import type { CompanionAction } from "../../../contracts/companion-actions.ts";
 import type { Connection } from "../connections/model.ts";
 import type {
-  AgentScope, Booking, ChatClaim, ChatOutcome, ChatPort, ChatReservation, DiaryStart, FollowUpNote, MemoryNote, MemoryStart, PostOutcome, PostStart,
+  AgentScope, Booking, ChatClaim, ChatOutcome, ChatPort, ChatReservation, DiaryStart, FollowUpNote, LifeStart, MemoryNote, MemoryStart, PostOutcome, PostStart,
   MoodChange, ReachStart, ReminderChange, ReservationDecision,
 } from "./port.ts";
 import type { Clip } from "./voices.ts";
@@ -559,6 +559,21 @@ export class PostgresChatAdapter implements ChatPort {
   async postFinish(runId: string, claimId: string, body: string | null, nothing: boolean): Promise<PostOutcome | null> {
     const payload = await this.#object("select public.agent_auto_finish($1,$2,$3,$4) as payload", [runId, claimId, body, nothing]);
     return (payload as { status?: PostOutcome }).status ?? null;
+  }
+
+  async lifeBegin(companionId: string): Promise<LifeStart> {
+    return await this.#object("select public.life_begin($1) as payload", [companionId]) as LifeStart;
+  }
+
+  async lifeReserve(lifeId: string, claimId: string, b: Booking): Promise<ReservationDecision> {
+    return await this.#object("select public.life_reserve($1,$2,$3,$4,$5,$6,$7,$8,$9) as payload", [
+      lifeId, claimId, b.provider, b.model, b.pricingVersion, b.inputTokens, b.outputTokens, b.costMinor, claimId,
+    ]) as ReservationDecision;
+  }
+
+  async lifeFinish(lifeId: string, claimId: string, body: string | null): Promise<boolean> {
+    const payload = await this.#object("select public.life_finish($1,$2,$3) as payload", [lifeId, claimId, body]) as Record<string, unknown>;
+    return payload.accepted === true;
   }
 
   async memoryBegin(companionId: string): Promise<MemoryStart> {
