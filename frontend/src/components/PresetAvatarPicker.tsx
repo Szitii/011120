@@ -1,27 +1,30 @@
 import * as ImagePicker from "expo-image-picker";
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { Platform, Pressable, ScrollView, Text, View } from "react-native";
 import { safeClientMessage } from "../adapters/real-api";
 import { CommunityButton, SecondaryHeading, useCommunityStyles } from "../community/components";
 import { randomUuidLower } from "../community/imagePrep";
 import { useSkin } from "../theme/SkinProvider";
-import { RADIUS } from "../theme/layoutTokens";
+import { RADIUS, SPACING } from "../theme/layoutTokens";
 import { AvatarPreviewError, prepareAvatarPreview, type AvatarPreview } from "./avatar-preview";
-import { writeAvatar, type AvatarStorage } from "./avatar-upload";
-import { avatarPresets } from "./PixelAvatar";
+import { avatarObjectPath, writeAvatar, type AvatarStorage } from "./avatar-upload";
+import { LiquidGlassSurface } from "./LiquidGlassSurface";
+import { AvatarReadContext, rememberAvatar, avatarPresets } from "./PixelAvatar";
 import { StableAvatar } from "./StableAvatar";
 
 const PREVIEW_AVATAR_SIZE = 64;
 const options = [{ value: null, label: "默认头像" }, ...avatarPresets];
 
-export function PresetAvatarPicker({ current, name, role, storage, onSave, onClose }: {
+export function PresetAvatarPicker({ current, name, role, storage, onboarding, onSave, onClose }: {
   current?: string | null;
+  onboarding?: boolean;
   name: string;
   role: "owner" | "companion";
   storage?: AvatarStorage;
   onSave: (value: string | null) => Promise<void>;
   onClose: () => void;
 }) {
+  const reader = useContext(AvatarReadContext);
   const { ui } = useSkin();
   const s = useCommunityStyles();
   const [choice, setSelection] = useState<string | null>();
@@ -86,6 +89,8 @@ export function PresetAvatarPicker({ current, name, role, storage, onSave, onClo
         storage,
         bind: avatar => {
           if (!mounted.current) throw new Error("Avatar settings closed.");
+          const path = avatarObjectPath(avatar);
+          if (reader && path && preview?.dataUri) rememberAvatar(`${reader.scope}:${path}`, preview.dataUri);
           return onSave(avatar);
         },
       }, custom ?? selection);
@@ -105,8 +110,9 @@ export function PresetAvatarPicker({ current, name, role, storage, onSave, onClo
   }
 
   return <ScrollView style={s.page} contentContainerStyle={s.content}>
-    <SecondaryHeading title={role === "owner" ? "更换我的头像" : `更换 ${name} 的头像`} />
-    {storage && <View style={s.card}>
+    <SecondaryHeading title={role === "owner" ? "更换我的头像" : `为${name}设置头像`} />
+    {storage && <LiquidGlassSurface glass borderRadius={RADIUS.cardInner}>
+      <View style={{ padding: SPACING.screenInset, gap: SPACING.gridGap }}>
       <View style={s.actorRow}>
         <StableAvatar entityId={`preview:${role}:${name}`} name={preview ? "本机照片预览" : "头像预览"} role={role}
           uri={selection} previewUri={preview?.uri} size={PREVIEW_AVATAR_SIZE} />
@@ -118,25 +124,29 @@ export function PresetAvatarPicker({ current, name, role, storage, onSave, onClo
         </View>
       </View>
       <View style={s.row}>
-        <CommunityButton label={preview ? "重新选照片" : "从相册选取"} disabled={busy}
+        <CommunityButton primary label={preview ? "重新选照片" : "从相册上传自定义头像"} disabled={busy}
           onPress={() => void pickPhoto()} />
-        {preview && <CommunityButton label="取消预览" disabled={busy}
+        {preview && <CommunityButton glass label="取消预览" disabled={busy}
           onPress={() => { setPreview(undefined); setError(""); }} />}
       </View>
-    </View>}
-    <View accessibilityRole="radiogroup" style={[s.row, s.card]}>
+      </View>
+    </LiquidGlassSurface>}
+    <LiquidGlassSurface glass borderRadius={RADIUS.cardInner}>
+    <View accessibilityRole="radiogroup" style={[s.row, { padding: SPACING.gridGap, justifyContent: "space-evenly" }]}>
       {options.map(option => (
         <Pressable key={option.value ?? "default"} accessibilityRole="radio" accessibilityLabel={option.label}
           accessibilityState={{ checked: !preview && option.value === selection, disabled: busy }} disabled={busy}
-          style={{ alignItems: "center", gap: 6, padding: 8, borderRadius: RADIUS.bubble, backgroundColor: !preview && selection === option.value ? ui.accentWash : ui.white }}
+          style={{ alignItems: "center", gap: 6, padding: 8, borderRadius: RADIUS.bubble, backgroundColor: !preview && selection === option.value ? ui.accentWash : undefined }}
           onPress={() => { setPreview(undefined); setSelection(option.value); setError(""); }}>
           <StableAvatar entityId={`preset:${option.value ?? "default"}`} name={option.label} role={role} uri={option.value} size={52} />
           <Text style={s.meta}>{option.label}</Text>
         </Pressable>
       ))}
     </View>
+    </LiquidGlassSurface>
     {error !== "" && <Text accessibilityRole="alert" style={s.error}>{error}</Text>}
     <CommunityButton primary label={saving ? "正在保存…" : "保存头像"} disabled={busy || !canSave}
       onPress={() => void save()} />
+    {onboarding && <CommunityButton glass label="稍后设置" disabled={busy} onPress={onClose} />}
   </ScrollView>;
 }

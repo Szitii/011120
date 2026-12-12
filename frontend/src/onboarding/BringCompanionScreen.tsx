@@ -1,3 +1,7 @@
+import { KeyboardSafeFormView } from "../components/KeyboardSafeFormView";
+import { templatePreview } from "./template-preview";
+import { PersonaSettings } from "../chat/PersonaSettings";
+import { useSettingsResource } from "../chat/useSettingsResource";
 import { BottomSheet } from "../components/BottomSheet";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as DocumentPicker from "expo-document-picker";
@@ -5,7 +9,7 @@ import type { PersonaTemplate } from "../../../contracts/chat";
 import { File } from "expo-file-system";
 import { useEffect, useRef, useState } from "react";
 import {
-  AppState, BackHandler, Keyboard, KeyboardAvoidingView, Platform, Pressable,
+  AppState, BackHandler, Keyboard, Pressable,
   ScrollView, Text, View,
 } from "react-native";
 import { ApiProblemError, createCommandKey, safeClientMessage } from "../adapters/real-api";
@@ -70,7 +74,10 @@ export function BringCompanionScreen({ api, existingCompanionId, ownerId, compan
   const [help, setHelp] = useState(false);
   const [templates, setTemplates] = useState<PersonaTemplate[]>();
   const [template, setTemplate] = useState<PersonaTemplate>();
-  const [templateName, setTemplateName] = useState("");
+  const [imported, setImported] = useState<{ identity: CompanionIdentity; fields: string[]; kind?: "key" }>();
+  const persona = useSettingsResource(imported?.identity.companionId, api.chat?.getPersona);
+  const [templateNames, setTemplateNames] = useState<Record<string, string>>({});
+  const templateName = template ? templateNames[template.id] ?? importCardName(template.card) : "";
   const reviewBackStep = useRef<Step>("details");
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
@@ -116,9 +123,9 @@ export function BringCompanionScreen({ api, existingCompanionId, ownerId, compan
     return () => { current = false; };
   }, [api, reviewKey]);
 
-  function showReview(result: ImportReview) {
+  function showReview(result: ImportReview, fromTemplate = false) {
     setReview(result);
-    setSelected((result.draft?.candidates ?? []).filter(item => item.approvable && item.value != null && item.field === "displayName").map(item => item.id));
+    setSelected((result.draft?.candidates ?? []).filter(item => item.approvable && item.value != null && (item.field === "displayName" || (fromTemplate && ["identitySummary", "personaTraits", "dialogueExamples"].includes(item.field)))).map(item => item.id));
     setStep("review");
   }
 
@@ -157,7 +164,7 @@ export function BringCompanionScreen({ api, existingCompanionId, ownerId, compan
         break;
       case "agent-choice": setStep("entry"); break;
       case "templates":
-        if (discard) { setTemplate(undefined); setTemplateName(""); void clearSavedReview(); }
+        if (discard) { setTemplate(undefined); setTemplateNames({}); void clearSavedReview(); }
         setStep("entry");
         break;
       case "details":
@@ -181,10 +188,15 @@ export function BringCompanionScreen({ api, existingCompanionId, ownerId, compan
   const dirty = step === "agent-identity" ? hasSetupChanges(agentName)
     : step === "external" ? hasSetupChanges(createdExternal ? undefined : extName, extEndpoint, extToken, extConsent)
     : step === "details" ? hasSetupChanges(name, description, personality, raw, !!file, importName)
-    : step === "templates" ? !!template && templateName !== importCardName(template.card)
+    : step === "templates" ? templates?.some(item => templateNames[item.id] !== undefined && templateNames[item.id] !== importCardName(item.card)) ?? false
     : false;
 
+  function finishImport() {
+    if (imported) onCreated(imported.identity, imported.fields, imported.kind);
+  }
+
   function back() {
+    if (imported) { finishImport(); return; }
     const next = setupExit(pending.current || !!confirm, dirty);
     if (next === "confirm") {
       Keyboard.dismiss();
@@ -261,7 +273,7 @@ export function BringCompanionScreen({ api, existingCompanionId, ownerId, compan
       if (!mounted.current) return;
       setSavedImportId(result.id);
     }
-    showReview(result);
+    showReview(result, returnTo === "templates");
   }
 
   async function createNamedIdentity(name: string, operation: string) {
@@ -397,7 +409,11 @@ export function BringCompanionScreen({ api, existingCompanionId, ownerId, compan
       const identity = await api.approveCompanionImport(review.id, ids, existingCompanionId,
         keys.forRequest("approve", [review.id, ids, existingCompanionId]));
       await clearSavedReview();
-      if (mounted.current) onCreated(identity, candidates.filter(item => ids.includes(item.id)).map(item => item.field), kind);
+      if (!mounted.current) return;
+      const fields = candidates.filter(item => ids.includes(item.id)).map(item => item.field);
+      if (reviewBackStep.current === "templates" && api.chat?.getPersona && api.chat.savePersona) {
+        setImported({ identity, fields, kind });
+      } else onCreated(identity, fields, kind);
     });
   }
 
@@ -413,7 +429,7 @@ export function BringCompanionScreen({ api, existingCompanionId, ownerId, compan
   const heading = step === "entry" ? (existingCompanionId ? "更新家机资料" : "接入你的家机")
     : step === "templates" ? "挑一个人设模板"
     : step === "external" ? "连接外部 HTTPS 服务"
-    : step === "agent-choice" ? "本地 Agent 接入"
+    : step === "agent-choice" ? "选择平台身份"
     : step === "agent-identity" ? "新建本地 Agent 家机"
     : step === "details" ? (method === "manual" ? (existingCompanionId ? "填写家机资料" : "从零创建") : "导入人设与记忆")
     : step === "review" ? "核对家机资料"
@@ -423,7 +439,7 @@ export function BringCompanionScreen({ api, existingCompanionId, ownerId, compan
     external: "由平台访问你配置的公网 HTTPS 服务。",
     "agent-choice": "选择要接收私聊的已有家机，或为本地 Agent 新建一位家机。",
     "agent-identity": "保存后会在家机列表显示这位家机，接着可以生成连接密钥。",
-    templates: "选好后，你可以改名字并核对要导入的资料。",
+    templates: "选一个喜欢的说话方式，再调整名字和人设。",
     details: method === "manual" ? "从名字和性格开始，记忆可以慢慢积累" : "先核对资料，再决定要带入哪些内容",
     review: "这些资料默认只留在你的小家",
     reply: "随时可在聊天设置里切换",
@@ -435,13 +451,19 @@ export function BringCompanionScreen({ api, existingCompanionId, ownerId, compan
         name: extName, endpoint: extEndpoint, bearerToken: extToken, consent: extConsent,
       }).status === "READY" ? submitExternal : undefined;
 
-  return <KeyboardAvoidingView style={s.flex} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+  if (imported && api.chat) return <ScrollView contentContainerStyle={s.page}>
+    <Text accessibilityRole="header" style={s.title}>{imported.identity.displayName} 的人设</Text>
+    <Text style={s.body}>家机已创建。点开正文或示例对话可以继续编辑。</Text>
+    <PersonaSettings client={api.chat} companionId={imported.identity.companionId} resource={persona} />
+    <BringButton label="继续" onPress={finishImport} />
+  </ScrollView>;
+
+  return <>
+    <KeyboardSafeFormView key={step} contentContainerStyle={s.page} header={
     <View style={s.bar}>
       <GlassIcon label="返回" icon="chevron-back" onPress={back} disabled={busy} />
       {step === "entry" && <GlassIcon label="接入方式帮助" icon="information-circle-outline" onPress={() => setHelp(true)} />}
-    </View>
-    <ScrollView key={step} style={s.flex} contentContainerStyle={s.page} keyboardShouldPersistTaps="handled"
-      keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}>
+    </View>}>
       {step !== "entry" && step !== "external" && step !== "templates" && step !== "agent-identity" && step !== "agent-choice" && !existingCompanionId && <View style={s.progress} accessible
         accessibilityLabel={step === "details" || step === "review" ? "第 1 步，共 2 步" : "第 2 步，共 2 步"}>
         <View style={[s.segment, s.segmentCurrent]} />
@@ -457,11 +479,9 @@ export function BringCompanionScreen({ api, existingCompanionId, ownerId, compan
           note="可选择已有家机或新建家机" onPress={openAgentChoices} />
       )}
 
-      {(step === "entry" || step === "agent-choice") && !rosterReady && !existingCompanionId &&
-        <BringButton label="刷新已有家机名单" secondary disabled={busy} onPress={reloadRoster} />}
       {step === "entry" && atLimit && <Text accessibilityRole="alert" style={s.alert}>{COMPANION_LIMIT_MESSAGE}</Text>}
-      {step === "entry" && !existingCompanionId && canCreate && api.listPersonaTemplates && (
-        <Choice icon="people-outline" title="挑一个模板" description="选一个平台人设作为起点" note="可改名"
+      {step === "entry" && !existingCompanionId && !atLimit && api.listPersonaTemplates && (
+        <Choice icon="people-outline" pending={!rosterReady} title="挑一个模板" description="选一个平台人设作为起点" note="可改名"
           onPress={() => {
             setStep("templates");
             setTemplate(undefined);
@@ -472,31 +492,33 @@ export function BringCompanionScreen({ api, existingCompanionId, ownerId, compan
         {busy && !templates && <DewdropLoader size="sm" accessibilityLabel="正在读取人设模板" />}
         {!busy && !templates && <BringButton label="重试读取模板" onPress={loadTemplates} />}
         {templates?.length === 0 && <Text style={s.body}>暂时没有可选模板。</Text>}
-        {templates?.map(item => (
-          <Choice key={item.id} icon="person-outline" title={item.title} description={item.summary} note={template?.id === item.id ? "已选择" : "选择后核对资料"}
-            selected={template?.id === item.id} onPress={() => {
-              if (pending.current) return;
-              setTemplate(item);
-              setTemplateName(importCardName(item.card));
-              setMessage("");
-            }} />
-        ))}
-        {template && <GlassCard>
-          <BringField label="名字" value={templateName} onChangeText={setTemplateName} editable={!busy} maxLength={200} />
-          <BringButton label="核对模板资料" disabled={busy || !templateName.trim()} onPress={() => {
-            setMethod("card");
-            void run(() => {
-              const { data } = template.card;
-              const card = data && typeof data === "object" && !Array.isArray(data)
-                ? { ...template.card, data: { ...data, name: templateName.trim() } }
-                : { ...template.card, name: templateName.trim() };
-              return submitCard(card, "templates");
-            });
-          }} />
-        </GlassCard>}
+        {templates?.map(item => {
+          const preview = templatePreview(item);
+          const selected = template?.id === item.id;
+          return <View key={item.id} style={s.field}>
+            <Choice icon={preview.icon} title={item.title} description={preview.tag} quote={preview.opening}
+              selected={selected} onPress={() => {
+                if (pending.current || selected) return;
+                setTemplate(item);
+                setMessage("");
+              }} />
+            {selected && <GlassCard>
+              <BringField label="名字" value={templateName} onChangeText={value => setTemplateNames(previous => ({ ...previous, [item.id]: value }))} editable={!busy} maxLength={200} />
+              <BringButton label="核对模板资料" disabled={busy || !templateName.trim()}
+                onPress={() => {
+                  Keyboard.dismiss();
+                  setMethod("card");
+                  void run(() => submitCard({ ...item.card, data: {
+                    name: templateName.trim(), description: preview.description, personality: preview.personality,
+                    ...(preview.examples && { mes_example: preview.examples }),
+                  } }, "templates"));
+                }} />
+            </GlassCard>}
+          </View>;
+        })}
       </>}
-      {step === "entry" && (existingCompanionId || canCreate) && options.filter(option => option.id !== "external").map(option => (
-        <Choice key={option.id} icon={option.icon} title={existingCompanionId && option.id === "manual" ? "手动填写" : option.title}
+      {step === "entry" && (existingCompanionId || !atLimit) && options.filter(option => option.id !== "external").map(option => (
+        <Choice key={option.id} pending={!existingCompanionId && !rosterReady} icon={option.icon} title={existingCompanionId && option.id === "manual" ? "手动填写" : option.title}
           description={option.description} note={option.tags} onPress={() => {
             setMessage("");
             setConnectionKind(undefined);
@@ -505,26 +527,27 @@ export function BringCompanionScreen({ api, existingCompanionId, ownerId, compan
           }} />
       ))}
 
-      {step === "entry" && !existingCompanionId && canCreate && (canConfigureConnection || connectionPending) && options
+      {step === "entry" && !existingCompanionId && !atLimit && (canConfigureConnection || connectionPending) && options
         .filter(option => option.id === "external").map(option => (
           <Choice key={option.id} icon={option.icon} title={option.title} description={option.description} note={option.tags}
-            pending={!canConfigureConnection} onPress={() => { setMessage(""); setStep("external"); }} />
+            pending={!rosterReady || !canConfigureConnection} onPress={() => { setMessage(""); setStep("external"); }} />
         ))}
 
       {step === "entry" && (existingCompanionId || canCreate) && savedImportId && <BringButton label="继续上次审核" secondary disabled={busy} onPress={resumeReview} />}
 
       {step === "agent-choice" && <>
+        {!pendingAgentCreation && !atLimit && <Text style={s.label}>新建身份</Text>}
         {agentDraft && "name" in agentDraft && <BringButton label={`继续创建「${agentDraft.name}」`} secondary disabled={busy} onPress={resumeAgentCreation} />}
+        {!atLimit && !pendingAgentCreation && <Choice pending={!canCreate} icon="person-add-outline" title="新建本地 Agent 家机"
+          description="下一步填写名称，不会更改已有家机。" onPress={() => { if (!pending.current) setStep("agent-identity"); }} />}
+        {companions.length > 0 && <Text style={s.label}>已有身份</Text>}
         {resumedTarget && <Choice icon="terminal-outline" title={`继续接入「${resumedTarget.displayName}」`}
-          description={companionModeLabel(modes[resumedTarget.companionId])} note="继续已保存家机的配置"
+          badge={companionModeLabel(modes[resumedTarget.companionId]).split(" · ")[0]} description="继续已保存家机的配置"
           onPress={() => { if (!pending.current) setConfirm({ kind: "bind", companionId: resumedTarget.companionId }); }} />}
-        {canCreate && !pendingAgentCreation && <Choice icon="person-add-outline" title="新建本地 Agent 家机"
-          description="在列表中新建独立对象" note="单独保存与接入" onPress={() => { if (!pending.current) setStep("agent-identity"); }} />}
-        {companions.length > 0 && <Text style={s.label}>使用已有家机</Text>}
-        {companions.map(item => <Choice key={item.companionId} icon="person-outline" title={item.displayName}
+        {companions.filter(item => item.companionId !== resumedTarget?.companionId).map(item => <Choice key={item.companionId} icon="person-outline" title={item.displayName}
           leading={<StableAvatar entityId={item.companionId} name={item.displayName} uri={item.avatar} role="companion" size={38} />}
-          description={companionModeLabel(modes[item.companionId])} note={item.companionId === currentCompanionId
-            ? "当前小家家机" : item.handle ? `@${item.handle}` : "已有家机"}
+          badge={companionModeLabel(modes[item.companionId]).split(" · ")[0]}
+          description={item.companionId === currentCompanionId ? "当前小家家机" : item.handle ? `@${item.handle}` : "绑定前会再次确认"}
           onPress={() => { if (!pending.current) setConfirm({ kind: "bind", companionId: item.companionId }); }} />)}
       </>}
 
@@ -614,7 +637,7 @@ export function BringCompanionScreen({ api, existingCompanionId, ownerId, compan
             description="使用平台提供的模型，无需填写密钥"
             note="可用模型和额度以当前账号状态为准"
             onPress={() => { if (!pending.current) setConnectionKind(undefined); }} />
-          {canConfigureConnection && <Choice icon="key-outline" title="自带 API Key" selected={connectionKind === "key"}
+          {(canConfigureConnection || connectionPending) && <Choice pending={!canConfigureConnection} icon="key-outline" title="自带 API Key" selected={connectionKind === "key"}
             description="填写你自己的服务商密钥，使用个人账号额度"
             note="支持常用服务商 · 3 步测试启用"
             onPress={() => { if (!pending.current) setConnectionKind("key"); }} />}
@@ -625,8 +648,9 @@ export function BringCompanionScreen({ api, existingCompanionId, ownerId, compan
 
       {busy && <DewdropLoader size="sm" accessibilityLabel="正在处理家机资料" />}
       {message !== "" && <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={s.alert}>{message}</Text>}
-      {step === "entry" && !existingCompanionId && <Text style={s.hint}>常规家机可使用平台托管或自带 API。接入本地 Agent 时会单独确认私聊归属。</Text>}
-    </ScrollView>
+      {(step === "entry" || step === "agent-choice") && !rosterReady && !existingCompanionId &&
+        <BringButton label="刷新已有家机名单" secondary disabled={busy} onPress={reloadRoster} />}
+    </KeyboardSafeFormView>
 
     <BottomSheet visible={help} title="我该选哪一种？" onClose={() => setHelp(false)}>
       <ScrollView contentContainerStyle={s.helpContent}>
@@ -656,7 +680,7 @@ export function BringCompanionScreen({ api, existingCompanionId, ownerId, compan
         if (confirm?.kind === "exit") { if (saveFromExit) saveFromExit(); else leaveStep(true); }
         else if (bindTarget) onConnectAgent?.(bindTarget.companionId);
       }} />
-  </KeyboardAvoidingView>;
+  </>;
 }
 
 function importMessage(error: unknown): string {

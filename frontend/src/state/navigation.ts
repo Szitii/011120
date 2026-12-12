@@ -40,7 +40,7 @@ export type Route =
   | { type: "settings" }
   | { type: "legal"; doc: LegalDocKind }
   | { type: "feedback" }
-  | { type: "avatar-settings"; companionId?: string }
+  | { type: "avatar-settings"; companionId?: string; onboarding?: true }
   | { type: "agent-settings"; companionId?: string }
   | { type: "agent-drafts"; companionId?: string; draftId?: string }
   | { type: "encounter"; encounterId: string }

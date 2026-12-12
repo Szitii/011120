@@ -23,7 +23,7 @@ const MAX_AVATAR_CACHE = 64;
 export const resolvedAvatarCache = new Map<string, string>();
 const inflightAvatarReads = new Map<string, Promise<string | undefined>>();
 
-function rememberAvatar(cacheKey: string, dataUri: string): void {
+export function rememberAvatar(cacheKey: string, dataUri: string): void {
   if (resolvedAvatarCache.has(cacheKey)) resolvedAvatarCache.delete(cacheKey);
   resolvedAvatarCache.set(cacheKey, dataUri);
   if (resolvedAvatarCache.size > MAX_AVATAR_CACHE) {

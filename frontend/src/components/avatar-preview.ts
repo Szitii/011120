@@ -8,7 +8,7 @@ const MAX_SOURCE_PIXELS = 50_000_000;
 const MAX_PREVIEW_EDGE = 512;
 const JPEG_QUALITY = 0.85;
 
-export type AvatarPreview = { uri: string; bytes: ArrayBuffer; release: () => void };
+export type AvatarPreview = { uri: string; dataUri?: string; bytes: ArrayBuffer; release: () => void };
 export class AvatarPreviewError extends Error {}
 
 function checkDimensions(width: number, height: number) {
@@ -65,7 +65,7 @@ export async function prepareAvatarPreview(asset: ImagePickerAsset): Promise<Ava
         image = undefined;
         image = await context.renderAsync();
       }
-      const output = await image.saveAsync({ format: SaveFormat.JPEG, compress: JPEG_QUALITY });
+      const output = await image.saveAsync({ format: SaveFormat.JPEG, compress: JPEG_QUALITY, base64: true });
       const file = web ? undefined : new File(output.uri);
       const release = () => {
         if (web) URL.revokeObjectURL(output.uri);
@@ -78,7 +78,7 @@ export async function prepareAvatarPreview(asset: ImagePickerAsset): Promise<Ava
         if (!bytes.byteLength || bytes.byteLength > MAX_AVATAR_BYTES) {
           throw new AvatarPreviewError("无法生成 1 MB 以内的预览，请换一张照片。");
         }
-        return { uri: output.uri, bytes, release };
+        return { uri: output.uri, dataUri: output.base64 ? `data:image/jpeg;base64,${output.base64}` : undefined, bytes, release };
       } catch (error) {
         release();
         throw error;

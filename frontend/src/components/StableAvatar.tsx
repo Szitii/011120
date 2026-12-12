@@ -102,7 +102,7 @@ export const StableAvatar = memo(function StableAvatar({
         <ShareAvatarImage uri={effectiveUri} fallback={fallbackSource} size={size} />
       ) : effectiveUri ? (
         <StableExpoImage
-          entityKey={entityKey}
+          entityKey={storageCacheKey ?? entityKey}
           uri={effectiveUri}
           fallbackSource={fallbackSource}
         />

@@ -351,3 +351,28 @@
 [Codex | 2026-12-12 22:12] 改动: frontend/App.tsx、frontend/src/community/{CommunityScreen,CommunitySearchScreen,CommunityFollowList,FollowCapsule,useListFollows}.tsx、frontend/src/components/{UnifiedProfileView,LiquidGlassSurface}.tsx、frontend/src/dms/permission.ts、frontend/test/social-display.test.ts、TASKS.md、桌面 TASKS.md | 检查: TypeScript、300 项测试、git diff --check 通过，8086 iOS bundle HTTP 200，真机待验。
 
 - [x] 全站体验精修第 1 波存档 ｜ 真机验收：2026-12-13 00:48（北京时间）。关注胶囊 Liquid Glass 统一、主页双按钮、详情首帧、分享弹层与「更多分享」已通过本轮验收。先前待验记录作为历史保留。
+
+### 全站体验精修第 2 波 · 接入家机与连接已有 Agent ｜ 2026-12-13 01:06（北京时间）
+
+- [x] 连接已有 Agent（3、7）前端自检通过。状态卡显示认领与心跳状态，三步向导分组授权、复用有效密钥、按接入方式给出指令和验证提示。轮换与断开保留二次确认。
+- [x] D-02.8（4）前端自检通过。接入卡按名单与连接能力占位，已有身份带模式徽标，新建身份独立填写，接入通用键盘避让。保留绑定对象确认和未保存退出保护。
+- [x] 模板（10）前端自检通过。四种主题图标、性格标签与示例台词预览，审核后接入 3000 字单框人设与示例对话编辑器。
+- [x] 头像入口前端自检通过。创建成功后可设置或跳过头像，资料页复用相册选图、1:1 裁剪和上传绑定，按上传文件缓存头像。头像契约文档跟进 [#237](https://github.com/Szitii/011120/issues/237)。
+- [ ] 真机 Reload 验收。8086 当前为 mock，需在具备相应接口的环境核验真实认领、复用与轮换、离线恢复、弱网入口位置、窄屏键盘、模板审批与正文保存、头像跨页刷新及跳过后的返回栈。
+
+[Codex | 2026-12-13 01:06] 改动: frontend/App.tsx、frontend/src/chat/{AgentKeySettings.tsx,agent-wizard.ts}、frontend/src/onboarding/{BringCompanionScreen.tsx,BringControls.tsx,template-preview.ts}、frontend/src/components/{PixelAvatar.tsx,PresetAvatarPicker.tsx,StableAvatar.tsx,avatar-preview.ts}、frontend/src/state/navigation.ts、frontend/test/agent-wizard.test.ts、TASKS.md、桌面 TASKS.md | 检查: TypeScript、305 项测试、差异检查通过，8086 iOS bundle HTTP 200，真机待验。
+
+### 第 2 波真机验收存档 ｜ 2026-12-13 01:55（北京时间）
+
+- [x] 接入家机与连接已有 Agent 全链路重构，真机验收通过 ｜ 完成：2026-12-13 01:55。已验收顶部四态连接卡、三步向导、私聊与社区权限分组、有效密钥复用、OpenClaw／自建指令隔离，以及密钥轮换与断开连接的危险操作降级。
+- [x] 已验收接入方式占位与身份分区、窄屏键盘避让、四类模式徽标、模板差异化开场白预览和家机自定义头像明面入口。原「真机待验」记录保留作历史进度。
+- [ ] 真实后端环境复验 Agent 认领、离线恢复与家机头像上传、跨页刷新；待接口与真机条件具备后登记结果。
+
+### 前端收官任务树补充 ｜ 更新：2026-12-13 01:55（北京时间）
+
+- [ ] `D-04` 小家 Tab 外围 UI 艺术品级重构 ｜ 原任务新增：2026-12-08 06:24 ｜ 本次升级：2026-12-13 01:55。
+  - 绝对红线：严禁改动像素画布、`renderActor`、`transition={0}` 和像素精灵渲染，保持零闪烁。
+  - 微光状态眉：顶栏仅保留「家机切换轻胶囊」与「房间氛围／时间天气微标」，融入顶部安全区。
+  - 昼夜／天气环境光晕：只在画布外围包裹低饱和氛围光晕，使用 `skin` token，随时间和 `E-01` 天气平滑呼吸。
+  - 底部玻璃手账抽屉：纪念日、相册、房间小记和家机状态收纳至可拖拽的 Liquid Glass `BottomSheet`。收起时只露单行「今日小记／纪念日倒计时」，为像素小家保留约 85% 屏幕空间。
+  - 物理手感：切换家机、拉抽屉和翻纪念日卡片使用高阻尼、无过冲 Spring 与分层轻触觉，尊重 `useReducedMotion()`。

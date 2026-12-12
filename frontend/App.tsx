@@ -359,7 +359,8 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
   }, [client.api.community, viewerKind, viewerId]);
   const availableCompanions = ownerCompanions.kind === "success" ? ownerCompanions.value.items : [];
   const avatarCompanion = route.type === "avatar-settings" && route.companionId
-    ? availableCompanions.find(item => item.companionId === route.companionId) : undefined;
+    ? availableCompanions.find(item => item.companionId === route.companionId)
+      ?? (createdHome?.companionId === route.companionId ? createdHome : undefined) : undefined;
   const editingOwnerProfile = route.type === "edit-human-profile"
     || (route.type === "avatar-settings" && nav.stack.at(-2)?.type === "edit-human-profile");
   const ownerId = viewer?.kind === "OWNER" && !identitySwitchPending ? identityValue?.viewer.ownerId : undefined;
@@ -447,8 +448,8 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
     ? { uploadPostMedia: avatarMedia.uploadPostMedia, deletePostMedia: avatarMedia.deletePostMedia } : undefined;
   const readAvatar = avatarMedia?.readAvatar;
   const avatarReader = useMemo(() => authenticatedOwner && appActive && readAvatar
-    ? { scope: JSON.stringify([authenticatedOwner, viewerKey, communityRevision]), read: readAvatar }
-    : null, [authenticatedOwner, appActive, readAvatar, viewerKey, communityRevision]);
+    ? { scope: JSON.stringify([authenticatedOwner, viewerKey]), read: readAvatar }
+    : null, [authenticatedOwner, appActive, readAvatar, viewerKey]);
   const [ownerProfile, setOwnerProfile] = useState<{ id: string; name?: string; avatar: string | null }>();
   const ownProfile = ownerProfile?.id === authenticatedOwner ? ownerProfile : undefined;
   const ownerNickname = ownProfile?.name;
@@ -687,6 +688,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
       setOwnerProfile(previous => ({ id: ownerId, name: previous?.id === ownerId ? previous.name : undefined, avatar: confirmed.avatar }));
       reloadOwnerProfile(value => value + 1);
     } else {
+      setCreatedHome(previous => previous?.companionId === companionId ? { ...previous, avatar: confirmed.avatar } : previous);
       setOwnerCompanions(previous => previous.kind === "success" ? {
         kind: "success",
         value: { items: previous.value.items.map(item => item.companionId === companionId ? { ...item, avatar: confirmed.avatar } : item) },
@@ -1730,7 +1732,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
             current={avatarCompanion ? avatarCompanion.avatar : ownerAvatar}
             name={avatarCompanion?.displayName ?? identityLabel(identityValue, ownerNickname)}
             role={avatarCompanion ? "companion" : "owner"}
-            storage={avatarStorage}
+            onboarding={route.onboarding} storage={avatarStorage}
             onClose={() => setNav(current => current.stack.at(-1) === route ? popRoute(current) : current)}
             onSave={value => saveAvatar(route.companionId ?? null, value)} />
         )
@@ -1811,10 +1813,14 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
             refreshModes();
             setNav(current => {
               const home = selectTab(current, "home");
-              if (connectionKind === "local-agent") return pushRoute(home, { type: "local-agent", companionId: created.companionId });
-              return connectionKind && connectionsEnabled && client.api.chat?.saveConnection
-                ? pushRoute(home, { type: "bring-connection", companionId: created.companionId, kind: connectionKind })
-                : home;
+              const next = connectionKind === "local-agent"
+                ? pushRoute(home, { type: "local-agent", companionId: created.companionId })
+                : connectionKind && connectionsEnabled && client.api.chat?.saveConnection
+                  ? pushRoute(home, { type: "bring-connection", companionId: created.companionId, kind: connectionKind })
+                  : home;
+              return !route.companionId && client.api.chat?.saveAvatar && avatarStorage
+                ? pushRoute(next, { type: "avatar-settings", companionId: created.companionId, onboarding: true })
+                : next;
             });
           }}
         />
