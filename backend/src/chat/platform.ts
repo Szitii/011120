@@ -107,6 +107,19 @@ export class PlatformChatModel implements ChatModel {
     this.#call = call;
   }
 
+  /**
+   * The ledger counts whole cents and most calls cost a fraction of one. Rounding each call on its own
+   * booked nearly every reply as free, so the day's spend cap, the cost page and the wallet all saw 0.
+   * The fraction a settlement leaves out is carried to the next one (of any Owner): the cents add up to
+   * what was really spent, and a cheap call still does not take a whole cent each time.
+   */
+  #owed = 0;
+  #wholeCents(cost: number): number {
+    const due = this.#owed + cost, cents = Math.floor(due);
+    this.#owed = due - cents;
+    return cents;
+  }
+
   async reply(turn: ChatClaim, { port, signal, searched, backup, builtin, activity, pictures = [], tools }: Parameters<ChatModel["reply"]>[1]): Promise<Answer> {
     const model = this.#catalog.pick(turn.companion.settings.model);
     if (model === undefined) return { failed: "UNAVAILABLE" };
@@ -298,7 +311,7 @@ export class PlatformChatModel implements ChatModel {
       await port.settle(booked.transactionId, inputTokens, maxTokens, costMinor, true);
     } else {
       await port.settle(booked.transactionId, result.inputTokens, result.outputTokens,
-        Math.round(this.#catalog.cost(model, result.inputTokens, result.outputTokens)), true);
+        this.#wholeCents(this.#catalog.cost(model, result.inputTokens, result.outputTokens)), true);
     }
     // A reply cut off at the token limit is not shown half-finished; the turn fails and can be retried.
     if (result.cutOff) throw new Error("the reply was cut off");

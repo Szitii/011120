@@ -19,6 +19,8 @@ const pools: pg.Pool[] = [];
 /** Connects as one operator login and says who the database thinks it is. */
 async function connect(connectionString: string) {
   const pool = new pg.Pool({ connectionString, max: 2, application_name: "companion-social-admin" });
+  // An idle connection the database drops emits "error"; without a listener that ends the console.
+  pool.on("error", (error) => console.error(`PostgreSQL idle connection error: ${error.message}`));
   pools.push(pool);
   const { who } = (await pool.query<{ who: string }>("select session_user as who")).rows[0]!;
   return { db: new PgAdminDb(pool), who };

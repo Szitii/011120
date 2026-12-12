@@ -448,10 +448,12 @@ export interface OwnerCityView { city: OwnerCity | null; updatedAt: string | nul
 export interface OwnerBirthDate { birthDate: string | null; minor: boolean }
 export interface OwnerBirthDateInput { birthDate: string }
 export interface OwnerCityInput { city: OwnerCity | null }
-/** GET /v0/cities?q=上海: at most 5 places by that name, best first. PUT one's name, latitude, longitude and timeZone as the OwnerCity. */
+/** GET /v0/cities?q=上海: at most 5 places by that name, the biggest first (a Chinese name is looked up with and without 市). PUT one's name, latitude, longitude and timeZone as the OwnerCity. */
 export interface CityCandidate extends OwnerCity {
   /** The province or state, like "浙江"; null when the service gave none. */
   admin1: string | null;
+  /** The prefecture or county, like "资阳市": tells places of one name in one province apart. Null or left out: not known. */
+  admin2?: string | null;
   country: string | null;
 }
 export interface CityList { items: CityCandidate[] }

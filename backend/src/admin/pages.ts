@@ -134,6 +134,8 @@ const TARGETS: Readonly<Record<string, string>> = {
   ACTOR: "账号", POST: "帖子", COMMENT: "评论", OWNER: "主人", SOCIAL_TWIN: "家机", REPORT: "举报", CHAT: "会话", DM_REPORT: "私信举报",
   CHAT_QUOTA: "每日额度", ALL: "全部模型", PROVIDER: "厂商", MODEL: "模型", FIXED_COST: "固定月费", VOICE_PRICES: "语音单价",
   PROMPT: "提示词", FEEDBACK: "客服对话", ANNOUNCEMENT: "公告", TEMPLATE: "人设模板", SKILL: "技能", MODEL_KEY: "模型 Key",
+  BADGE: "徽章", COVENANT: "社区约定", FEATURE: "功能开关", IMAGE: "图片", TOOL_SERVER: "工具服务器", SPEND_CAP: "每天花费上限",
+  WALLET_POLICY: "钱包规则", SUPPORT_LIMITS: "客服限制", CHAT_REPORT: "聊天举报",
 };
 const ACTIONS: Readonly<Record<string, string>> = {
   REMOVE_POST: "移除帖子", REMOVE_COMMENT: "移除评论", RESTORE_POST: "恢复帖子", RESTORE_COMMENT: "恢复评论",
@@ -145,6 +147,8 @@ const ACTIONS: Readonly<Record<string, string>> = {
   TEMPLATE_SET: "保存人设模板", TEMPLATE_DELETE: "删除人设模板", SKILL_SET: "保存技能", SKILL_DELETE: "删除技能",
   TOOL_SERVER_SET: "保存工具服务器", MODEL_KEY_SET: "设置模型 Key", MODEL_KEY_CLEAR: "删除后台设置的模型 Key", MODEL_KEY_BOX: "API 服务器登记加密公钥",
   REMOVE_IMAGE: "下架图片", RESTORE_IMAGE: "恢复图片",
+  WALLET_ADJUST: "加减积分", WALLET_POLICY: "修改钱包规则", FEATURE_SWITCH: "功能开关", SPEND_CAP: "每天花费上限",
+  COVENANT_PUBLISH: "发布社区约定", BADGE_SET: "保存徽章", BADGE_GRANT: "发放徽章", BADGE_REVOKE: "收回徽章",
   REQUEST_CHAT_ACCESS: "申请查看私聊", APPROVE_CHAT_ACCESS: "批准查看私聊", REJECT_CHAT_ACCESS: "拒绝查看私聊", SUPPORT_LIMITS: "修改客服限制",
   SHARED_SKILL_APPROVE: "通过投稿技能", SHARED_SKILL_REJECT: "退回投稿技能", SHARED_SKILL_REMOVE: "下架投稿技能", SHARED_SKILL_KEEP: "保留被举报的技能",
 };
@@ -480,7 +484,7 @@ ${one === null ? "" : html`<p><a href="/reports">← 全部举报</a></p>`}
 ${queue.items.length === 0 ? html`<p class="empty">${one !== null ? "没有这条举报。" : state === "SUBMITTED" ? "没有待处理的举报。" : "还没有处理过的举报。"}</p>` : ""}
 ${queue.items.map(r => reportCard(zone, r, back, images))}
 ${queue.next ? html`<p><a class="btn" href="/reports?status=${state}&at=${encodeURIComponent(queue.next.at)}&after=${queue.next.id}">下一页 →</a></p>` : ""}
-${queue.items.length === 100 ? html`<p class="muted">只显示前 100 条。</p>` : ""}`, done, html`<div class="tools">
+`, done, html`<div class="tools">
 ${reportTabs("community", queue.pending, chatPending, dmPending)}
 <span class="seg"><a class="btn ${state === "SUBMITTED" ? "on" : ""}" href="/reports?status=SUBMITTED">待处理(${queue.pending})</a>
 <a class="btn ${state === "REVIEWED" ? "on" : ""}" href="/reports?status=REVIEWED">已处理</a></span></div>`);
@@ -557,9 +561,10 @@ export interface FeedbackThread {
   id: string; status: "OPEN" | "CLOSED"; waiting: boolean; appVersion: string | null; platform: string | null; createdAt: string; updatedAt: string;
   owner: { id: string; email: string | null; displayName: string | null; status: string } | null;
   more?: boolean;
-  messages: { id: string; author: "OWNER" | "TEAM" | "NOTICE"; operator: string | null; body: string; createdAt: string }[];
+  /** null: a thread nobody has written in yet (an Owner who only marked the official chat as read has one). */
+  messages: { id: string; author: "OWNER" | "TEAM" | "NOTICE"; operator: string | null; body: string; createdAt: string }[] | null;
 }
-const AUTHORS = (m: FeedbackThread["messages"][number]) => m.author === "OWNER" ? "用户" : m.author === "NOTICE" ? `系统通知(${m.operator})` : `我们(${m.operator})`;
+const AUTHORS = (m: NonNullable<FeedbackThread["messages"]>[number]) => m.author === "OWNER" ? "用户" : m.author === "NOTICE" ? `系统通知(${m.operator})` : `我们(${m.operator})`;
 export interface FeedbackQueue { waiting: number; items: FeedbackThread[]; next?: { at: string; id: string } | null }
 const PLATFORMS: Readonly<Record<string, string>> = { IOS: "iPhone", ANDROID: "安卓", WEB: "网页" };
 
@@ -570,7 +575,8 @@ const quick = (path: string, label: string, back: string, reason: string, fields
 
 function feedbackCard(zone: string, f: FeedbackThread, back: string, open: boolean): Safe {
   const who = f.owner === null ? html`<span class="muted">(账号已删除)</span>` : html`${f.owner.email ?? name(f.owner.displayName)}`;
-  const last = f.messages.at(-1);
+  const messages = f.messages ?? [];
+  const last = messages.at(-1);
   return html`<details class="card fb" id="f-${f.id}"${open ? " open" : ""}><summary><b>${who}</b>${f.waiting && f.status === "OPEN" ? html`<span class="tag bad">等回复</span>` : ""}
 <span class="peek">${last === undefined ? "" : `${last.author === "OWNER" ? "" : last.author === "NOTICE" ? "通知:" : "我们:"}${Array.from(last.body).slice(0, 60).join("")}`}</span><span class="muted">${time(zone, f.updatedAt)}</span></summary>
 <div class="report-head"><span class="muted">${[f.platform === null ? "" : word(PLATFORMS, f.platform),
@@ -578,7 +584,7 @@ function feedbackCard(zone: string, f: FeedbackThread, back: string, open: boole
 ${f.owner === null ? "" : html`<a href="/owners/${f.owner.id}">看这个用户</a>`}
 ${f.status === "OPEN" ? quick(`/feedback/${f.id}/close`, "关闭", back, "关闭反馈", "", false)
     : quick(`/feedback/${f.id}/reopen`, "重新打开", back, "重新打开反馈", "", false)}</div>
-<div class="thread">${f.more ? html`<p class="muted">只显示最近 100 条。</p>` : ""}${f.messages.map(m => html`<div class="msg${m.author === "OWNER" ? "" : " me"}"><b>${AUTHORS(m)}</b>
+<div class="thread">${f.more ? html`<p class="muted">只显示最近 100 条。</p>` : ""}${messages.map(m => html`<div class="msg${m.author === "OWNER" ? "" : " me"}"><b>${AUTHORS(m)}</b>
 <pre>${m.body}</pre><span class="muted">${time(zone, m.createdAt)}</span></div>`)}</div>
 <form class="reply" method="post" action="/feedback/${f.id}/reply">${hidden("back", `${back}&open=${f.id}`)}${hidden("reason", "回复反馈")}${hidden("confirm", "yes")}
 <textarea name="body" required maxlength="2000" rows="2" placeholder="回复用户(对方在 App 里能看到)" aria-label="回复内容"></textarea>
@@ -593,7 +599,6 @@ export function feedbackPage(zone: string, queue: FeedbackQueue, state: "OPEN" |
 ${queue.items.length === 0 ? html`<p class="empty">${state === "OPEN" ? "没有待处理的对话。" : "还没有关闭的对话。"}</p>` : ""}
 ${queue.items.map(f => feedbackCard(zone, f, back, f.id === open || queue.items.length === 1))}
 ${queue.next ? html`<p><a class="btn" href="${back}&at=${encodeURIComponent(queue.next.at)}&after=${queue.next.id}">下一页 →</a></p>` : ""}
-${queue.items.length === 100 ? html`<p class="muted">只显示前 100 条。</p>` : ""}
 <p class="muted">每个用户和我们只有一条对话(App 里的官方对话):用户写的话、我们的回复、系统通知(处罚、举报结果)都在里面,公告不在这里显示。你的回复用户能看到,标为人工客服(不显示是谁回的);用户再说一句,关闭的对话会自动重新打开。要主动找某个用户,在「用户与聊天」里打开他,点「给 TA 发消息」。</p>`, done, html`<div class="tools">
 <span class="seg"><a class="btn ${state === "OPEN" && waitingOnly ? "on" : ""}" href="/feedback?status=OPEN&waiting=1">等回复(${queue.waiting})</a>
 <a class="btn ${state === "OPEN" && !waitingOnly ? "on" : ""}" href="/feedback?status=OPEN">未关闭</a>

@@ -3222,6 +3222,7 @@ components:
       properties:
         name: {type: string}
         admin1: {type: [string, 'null'], description: 'The province or state, like 浙江'}
+        admin2: {type: [string, 'null'], description: 'The prefecture or county, like 资阳市: tells places of one name in one province apart'}
         country: {type: [string, 'null']}
         latitude: {type: number}
         longitude: {type: number}

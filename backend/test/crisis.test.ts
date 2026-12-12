@@ -45,6 +45,10 @@ describe("crisis phrases (危机关怀)", () => {
       { level: "CONCERN", category: "HOPELESS" });
     assert.equal(turnCrisis(turn([{ companionId: null, body: "我想死" }, { companionId: "c1", body: "我在" }, { companionId: null, body: "嗯嗯" }])), null);
     assert.equal(turnCrisis(turn([{ companionId: null, body: "我想死" }], { kind: "GREETING" })), null);
+    // Written while the last reply was on its way: that reply is shown after it, and the message still counts.
+    assert.deepEqual(turnCrisis(turn([{ companionId: "c1", body: "早" }, { companionId: null, body: "今天好累" },
+      { companionId: null, body: "我想死" }, { companionId: "c1", body: "辛苦了" }, { companionId: "c1", body: "抱抱" }])),
+      { level: "HIGH", category: "SUICIDE" });
     assert.equal(turnCrisis(turn([{ companionId: null, body: null }])), null);
   });
 

@@ -78,7 +78,9 @@ const HEADERS = {
   // same-origin, not no-referrer: a no-referrer page posts its forms with "Origin: null", which is refused below.
   "X-Content-Type-Options": "nosniff", "Referrer-Policy": "same-origin", "Cache-Control": "no-store",
 };
-const FORM_LIMIT = 16_384;
+// A posted form in bytes. Chinese text is sent as 9 bytes a character (%E7%BA%A6), and the longest thing
+// typed here is the covenant: 20,000 characters. (At 16 KB nothing over about 1,800 characters could be saved.)
+const FORM_LIMIT = 262_144;
 const DOLLARS = /^\d{1,7}(\.\d{1,2})?$/;
 const PRICE = /^\d{1,7}(\.\d{1,4})?$/;
 /** Dollars as typed, in cents (a price may be a fraction of a cent). */

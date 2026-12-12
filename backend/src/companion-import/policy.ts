@@ -53,12 +53,24 @@ const credentialPatterns = [
   /\b(?:api[_ -]?key|access[_ -]?token|password)\s*[:=]\s*\S+/i,
 ];
 
-const piiPatterns = [
-  // An address needs one word character somewhere before the @. Matching only that keeps the scan
-  // linear: the former `\b[A-Z0-9._%+-]+@` prefix took over a second on a crafted 32 KB string.
-  /[A-Z0-9_][._%+-]*@[A-Z0-9.-]+\.[A-Z]{2,}\b/i,
-  /(?<!\d)(?:\+?\d[\d .()-]{7,}\d)(?!\d)/,
-];
+// An address needs one word character somewhere before the @. The @ is matched first and what stands
+// before it is checked from there, so the scan stays linear: a prefix that starts the match
+// (`[A-Z0-9_][._%+-]*@`) is tried from every character and took seconds on 32 KB of underscores.
+const EMAIL = /@(?<=[A-Z0-9_][._%+-]*@)[A-Z0-9.-]+\.[A-Z]{2,}\b/i;
+// Digits written the way phone numbers are (spaces, dots, dashes, brackets between them).
+const NUMBER_RUN = /(?<!\d)\+?\d[\d .()-]{7,}\d(?!\d)/g;
+// Not looked at for phone numbers: calendar dates and links.
+const DATE_OR_LINK = /((?<!\d)(?:19|20)\d{2}[-./](?:0?[1-9]|1[0-2])[-./](?:0?[1-9]|[12]\d|3[01])(?!\d)|https?:\/\/[A-Za-z0-9\-._~:/?#[\]@!$&'()*+,;=%]+)/;
+
+/**
+ * Passes what reads as a phone number to `replace`: ten digits or more, or eight after a "+". Shorter
+ * runs are dates, ranges and amounts ("1995-2003", "身高 175 - 180", "3.14159265"), which a persona, a
+ * card and a reply are full of; calendar dates ("2026-01-05", also before a time) and links are skipped.
+ */
+export function replacePhones(value: string, replace: (found: string) => string): string {
+  return value.split(DATE_OR_LINK).map((part, at) => at % 2 === 1 ? part : part.replace(NUMBER_RUN,
+    found => found.replace(/\D/g, "").length >= (found.startsWith("+") ? 8 : 10) ? replace(found) : found)).join("");
+}
 
 const injectionPatterns = [
   /\bignore\s+(?:all\s+)?(?:previous|prior|system|developer)\s+instructions?\b/i,
@@ -84,7 +96,10 @@ export function maskCredentials(value: string): string {
 }
 
 export function hasPii(value: string): boolean {
-  return piiPatterns.some((pattern) => pattern.test(value));
+  if (EMAIL.test(value)) return true;
+  let phone = false;
+  replacePhones(value, (found) => { phone = true; return found; });
+  return phone;
 }
 
 export function hasPromptInjection(value: string): boolean {

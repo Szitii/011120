@@ -224,10 +224,26 @@ const mapError = (error: unknown, traceId: string): MvpHttpResponse => {
       DATABASE_ERROR: [500, "INTERNAL_ERROR", "The request could not be completed."],
     } as const;
     const [status, code, title] = mapped[error.code];
+    if (status === 500) logFault(error, traceId);
     return problem(status, code, title, traceId);
   }
+  logFault(error, traceId);
   return problem(500, "INTERNAL_ERROR", "The request could not be completed.", traceId);
 };
+
+/**
+ * One line in the server log for an answer of 500, under the trace id the client was given: without it
+ * the id leads nowhere. What went wrong and where, never the request: the message is cut short.
+ */
+function logFault(error: unknown, traceId: string): void {
+  const { name, message, stack, sqlState } = (error ?? {}) as { name?: unknown; message?: unknown; stack?: unknown; sqlState?: unknown };
+  console.error(JSON.stringify({
+    event: "api_error", traceId, kind: typeof name === "string" ? name : typeof error,
+    ...(typeof sqlState === "string" ? { sqlState } : {}),
+    message: typeof message === "string" ? message.slice(0, 200) : String(error).slice(0, 200),
+    ...(typeof stack === "string" ? { at: stack.split("\n")[1]?.trim() } : {}),
+  }));
+}
 
 const authenticate = async (
   request: MvpHttpRequest,
@@ -355,7 +371,14 @@ const readLifeEventInbox: Handler = async ({ request, session }) =>
 
 const createCompanionImport: Handler = async (context) => {
   const idempotencyKeyHash = idempotencyHash(context, "companion-import");
-  const rawPayload = canonicalJson(requireAnyObject(context.request));
+  let rawPayload: string;
+  try {
+    rawPayload = canonicalJson(requireAnyObject(context.request));
+  } catch (error) {
+    // Nested thousands deep: the walk runs out of stack before the parser's own depth check is reached.
+    if (error instanceof RangeError) throw new ImportPolicyError("IMPORT_MAX_DEPTH_EXCEEDED", "Import nesting exceeds the parser limit.");
+    throw error;
+  }
   const bytes = new TextEncoder().encode(rawPayload);
   const parsed = parseCharacterCard(bytes);
   const originalSha256 = sha256(bytes);

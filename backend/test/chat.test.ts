@@ -1469,18 +1469,37 @@ it("searches cities on Open-Meteo and keeps only well-formed places", async () =
     { name: "坏", latitude: 91, longitude: 1, timezone: "Asia/Shanghai" },
     { name: "坏", latitude: 1, longitude: 1, timezone: "Mars/Olympus" },
     null,
-  ] }, {}, 500]);
+  ] }, 500, {}, {}, 500, {}]);
   const weather = new Weather(get);
   assert.deepEqual(await weather.search(" 上海 "), [
-    { name: "上海", admin1: "上海市", country: "中国", latitude: 31.22222, longitude: 121.45806, timeZone: "Asia/Shanghai" },
-    { name: "上海 村", admin1: null, country: "中国", latitude: 29.3, longitude: 121.05, timeZone: "Asia/Shanghai" },
+    { name: "上海", admin1: "上海市", admin2: null, country: "中国", latitude: 31.22222, longitude: 121.45806, timeZone: "Asia/Shanghai" },
+    { name: "上海 村", admin1: null, admin2: null, country: "中国", latitude: 29.3, longitude: 121.05, timeZone: "Asia/Shanghai" },
   ]);
   assert.equal(urls[0]!.origin + urls[0]!.pathname, "https://geocoding-api.open-meteo.com/v1/search");
   assert.deepEqual([urls[0]!.searchParams.get("name"), urls[0]!.searchParams.get("count"), urls[0]!.searchParams.get("language")], ["上海", "5", "zh"]);
+  assert.equal(urls[1]!.searchParams.get("name"), "上海市", "a Chinese name is asked the other way too; that question failing changes nothing");
   assert.equal((await weather.search("上海")).length, 2, "kept: not asked again");
-  assert.equal(urls.length, 1);
+  assert.equal(urls.length, 2);
   assert.deepEqual(await weather.search("无名之地"), [], "nothing found");
   await assert.rejects(weather.search("北京"), /500/);
+  assert.deepEqual(urls.slice(2).map(url => url.searchParams.get("name")), ["无名之地", "无名之地市", "北京", "北京市"]);
+});
+
+it("finds a Chinese city typed with or without 市, the biggest place first", async () => {
+  const village = { name: "绍兴", latitude: 30.1, longitude: 104.9, timezone: "Asia/Shanghai", country: "中国", admin1: "四川", admin2: "资阳市" };
+  const city = { name: "绍兴市", latitude: 30.00237, longitude: 120.57864, timezone: "Asia/Shanghai", country: "中国", admin1: "浙江", admin2: "绍兴市", population: 2300000 };
+  const found = [
+    { name: "绍兴市", admin1: "浙江", admin2: "绍兴市", country: "中国", latitude: 30.00237, longitude: 120.57864, timeZone: "Asia/Shanghai" },
+    { name: "绍兴", admin1: "四川", admin2: "资阳市", country: "中国", latitude: 30.1, longitude: 104.9, timeZone: "Asia/Shanghai" },
+  ];
+  // What Open-Meteo really answers: 绍兴 is only the village, 绍兴市 only the city.
+  const { get, urls } = fakeFetch([{ results: [village] }, { results: [city] }, { results: [city] }, { results: [village, city] }, { results: [] }]);
+  const weather = new Weather(get);
+  assert.deepEqual(await weather.search("绍兴"), found);
+  assert.deepEqual(await weather.search("绍兴市"), found, "the same place twice is listed once");
+  assert.deepEqual(urls.map(url => url.searchParams.get("name")), ["绍兴", "绍兴市", "绍兴市", "绍兴"]);
+  assert.deepEqual(await weather.search("London"), [], "other names are asked once");
+  assert.equal(urls.length, 5);
 });
 
 it("tells the weather in a few words, keeps it a while and is quiet when it cannot", async () => {
@@ -1513,7 +1532,7 @@ it("tells the weather in a few words, keeps it a while and is quiet when it cann
 
 it("routes the Owner's city and the city search", async () => {
   const { port, calls } = fakePort();
-  const weather = new Weather(fakeFetch([{ results: [{ name: "上海", latitude: 31.2, longitude: 121.4, timezone: "Asia/Shanghai" }] }, new Error("down")]).get);
+  const weather = new Weather(fakeFetch([{ results: [{ name: "上海", latitude: 31.2, longitude: 121.4, timezone: "Asia/Shanghai" }] }, {}, new Error("down"), {}]).get);
   const withWeather = { ...replies, weather } as unknown as ChatReplies;
   const on: ChatPort = { ...port, features: async () => ({ companionWeather: true }) };
   const run = (p: ChatPort, req: MvpHttpRequest, r: ChatReplies = withWeather) => handleChatRequest(req, session(p), "trace", r);
@@ -1535,7 +1554,7 @@ it("routes the Owner's city and the city search", async () => {
   assert.equal((await run(port, request("cities?q=上海")))?.status, 503, "the switch is off");
   assert.equal((await run(on, request("cities?q=上海"), replies))?.status, 503, "this server does not ask for weather");
   const found = await run(on, request(`cities?q=${encodeURIComponent("上海")}`));
-  assert.deepEqual([found?.status, found?.body], [200, { items: [{ name: "上海", admin1: null, country: null, latitude: 31.2, longitude: 121.4, timeZone: "Asia/Shanghai" }] }]);
+  assert.deepEqual([found?.status, found?.body], [200, { items: [{ name: "上海", admin1: null, admin2: null, country: null, latitude: 31.2, longitude: 121.4, timeZone: "Asia/Shanghai" }] }]);
   const down = await run(on, request("cities?q=北京"));
   assert.deepEqual([down?.status, down?.body], [503, { code: "WEATHER_UNAVAILABLE" }], "Open-Meteo down");
   for (const bad of ["cities", "cities?q=", `cities?q=${"长".repeat(41)}`]) assert.equal(await code(on, request(bad)), "INVALID_INPUT", bad);

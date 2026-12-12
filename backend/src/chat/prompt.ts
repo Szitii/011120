@@ -137,8 +137,9 @@ const ownerPostRules = (turn: ChatClaim): string[] => !turn.ownerPosts?.length ?
 
 /** "120 characters of it…": the Owner's post as one line. */
 const clip = (text: string, max = 120): string => {
-  const line = oneLine(text);
-  return line.length > max ? `${line.slice(0, max)}…` : line;
+  // By characters, not UTF-16 units: a cut through the middle of an emoji leaves half of it in the prompt.
+  const chars = Array.from(oneLine(text));
+  return chars.length > max ? `${chars.slice(0, max).join("")}…` : chars.join("");
 };
 
 /** The Owner's recent posts, with how long ago and what came of them; none: no lines. */

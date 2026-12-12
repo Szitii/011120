@@ -2118,8 +2118,9 @@ body `{ public }`，返回和 GET 一样。**默认给别人看**（2026-11-29 �
 
 ### 53.1 搜城市：`GET /v0/cities?q=上海`
 
-- `q` 1–40 个字。返回 `{ items }`，最多 5 个，最像的在前；一个都没找到是 `{ items: [] }`。
-- 每个是 `{ name, admin1, country, latitude, longitude, timeZone }`：`admin1` 是省或州（比如"浙江"），`admin1`、`country` 可能是 `null`。重名的地方很多（"上海"在浙江也有一个村），列表里请把 `admin1` 和 `country` 一起显示出来让主人挑。
+- `q` 1–40 个字。返回 `{ items }`，最多 5 个，人口多的在前；一个都没找到是 `{ items: [] }`。中文地名带不带"市"都能搜到（搜"绍兴"和"绍兴市"结果一样；以前搜"绍兴"只出来四川的一个村，#210）。
+- 每个是 `{ name, admin1, admin2, country, latitude, longitude, timeZone }`：`admin1` 是省或州（比如"浙江"），`admin2` 是市或县（比如"资阳市"，新加的，可能没有），`admin1`、`admin2`、`country` 可能是 `null`。重名的地方很多（"上海"在浙江也有一个村），列表里请把 `admin2`、`admin1` 和 `country` 一起显示出来让主人挑。
+- 还搜不到的：Open-Meteo 里没有中文名的地方（比如昆山），要等换成国内的地名服务。
 - 开关关着、或 Open-Meteo 没及时回答：503 `{ code: "WEATHER_UNAVAILABLE" }`，提示"暂时搜不到，稍后再试"。
 - 建议输入停一下（比如 0.5 秒）再搜，不要每个字都搜。
 

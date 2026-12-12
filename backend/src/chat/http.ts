@@ -759,7 +759,9 @@ export async function handleChatRequest(
     // Either a new connection, or the one another Companion of this Owner already has ({ copyFrom, consent }).
     const copyFrom = (request.body as { copyFrom?: unknown } | undefined)?.copyFrom;
     const input = copyFrom === undefined ? connectionInput(request) : body(request, ["copyFrom", "consent"]);
-    if (copyFrom !== undefined && (input.consent !== true || id(copyFrom) === companionId)) return invalid();
+    // Lower case, like every id the routes pass on: the key is sealed to the Companion's id letter for letter.
+    const from = copyFrom === undefined ? undefined : id(copyFrom);
+    if (from !== undefined && (input.consent !== true || from === companionId)) return invalid();
     if (connections === undefined) return response(501, { code: "CONNECTIONS_UNAVAILABLE" });
     const current = await port.connectionView(companionId) as CompanionConnection; // 404 unless it is the Owner's
     let checked: ReturnType<typeof checkConnection>;
@@ -768,9 +770,9 @@ export async function handleChatRequest(
     } else {
       // 404 unless the other Companion is the Owner's too. Its key is opened here and sealed again
       // for this Companion below: it never leaves the server and the Owner does not type it twice.
-      const source = await port.connection(copyFrom as string);
+      const source = await port.connection(from!);
       if (source === null) throw new PostgresPersistenceError("INVALID_STATE", "The other Companion has no connection of its own.");
-      checked = { ...source, secret: connections.box.open(source.secret, copyFrom as string) };
+      checked = { ...source, secret: connections.box.open(source.secret, from!) };
     }
     if (checked === "INVALID_INPUT" || checked === "INVALID_URL") return invalid();
     if (checked === "BLOCKED_ADDRESS") return response(200, { result: "BLOCKED_ADDRESS", connection: current } satisfies ConnectionSaveResult);
@@ -1062,7 +1064,15 @@ export async function handleChatRequest(
     await port.voiceUsed("HEAR", heard.durationMs > 0 ? heard.durationMs : said.durationMs).catch(() => undefined);
     const words = Array.from(heard.text.replace(/\s+/g, " ").trim()).slice(0, 2000).join("");
     if (words.length === 0) return response(422, { code: "VOICE_NOT_UNDERSTOOD" });
-    result = await port.sendVoice(chat, words, said, key);
+    try {
+      result = await port.sendVoice(chat, words, said, key);
+    } catch (error) {
+      // Two recordings at once, one left: both pass the check above and the database refuses the second.
+      if (error instanceof PostgresPersistenceError && error.code === "INVALID_STATE" && error.message === "voice message limit reached") {
+        return response(429, { code: "VOICE_LIMIT" });
+      }
+      throw error;
+    }
   } else if (part === "messages" && action === "audio" && path.length === 6 && method === "GET") {
     return audio(request, await port.audio(chat, id(messageId)), traceId);
   } else {

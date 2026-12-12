@@ -82,14 +82,23 @@ export function crisisSignal(text: string): CrisisSignal | null {
  * The sign a reply should answer: the Owner's messages since this Companion last spoke (at most the
  * last 30 shown). Null for a message it writes on its own (a greeting, a reminder): those are not
  * changed here.
+ *
+ * The history is in the order the messages were shown, and a reply is shown when it is finished. So
+ * when the Owner writes again while a reply is being written, that reply lands after the new message
+ * and the Companion's own words are the newest thing in the turn that answers it. Those are stepped
+ * over: the messages looked at are the Owner's just before them (the one the last reply did answer is
+ * read once more, which only errs towards care).
  */
 export function turnCrisis(turn: { reach?: unknown; companion: { companionId: string };
   history: readonly { companionId: string | null; body: string | null }[] }): CrisisSignal | null {
   if (turn.reach !== undefined && turn.reach !== null) return null;
   const self = turn.companion.companionId;
-  const since = turn.history.findLastIndex(message => message.companionId === self);
+  let end = turn.history.length;
+  while (end > 0 && turn.history[end - 1]!.companionId === self) end--;
+  const unanswered = turn.history.slice(0, end);
+  const since = unanswered.findLastIndex(message => message.companionId === self);
   let found: CrisisSignal | null = null;
-  for (const message of turn.history.slice(since + 1)) {
+  for (const message of unanswered.slice(since + 1)) {
     if (message.companionId !== null || message.body === null) continue;
     const signal = crisisSignal(message.body);
     if (signal?.level === "HIGH") return signal;
