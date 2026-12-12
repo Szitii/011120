@@ -164,7 +164,7 @@ try {
   const subject = randomUUID(), owner = randomUUID();
   await pool.query("insert into auth.users(id, email) values ($1, $2)", [subject, `dm2-${subject}@example.test`]);
   await pool.query("insert into public.owners(id, auth_user_id, display_name) values ($1, $2, 'Zoe')", [owner, subject]);
-  const zoe = (await pool.query<{ id: string }>("insert into public.community_actors(owner_id, kind, human_display_name) values ($1, 'HUMAN', 'Zoe') returning id", [owner])).rows[0]!.id;
+  await pool.query("insert into public.community_actors(owner_id, kind, human_display_name) values ($1, 'HUMAN', 'Zoe')", [owner]);
   const zoeServer = createMobileDevHttpServer({ pool, ownerId: owner, ownerSubject: subject, bearerToken: "dm2-zoe" });
   servers.push(zoeServer);
   const zoeBase = await new Promise<string>(resolve => zoeServer.listen(0, "127.0.0.1", () => resolve(`http://127.0.0.1:${(zoeServer.address() as AddressInfo).port}`)));

@@ -971,7 +971,7 @@ try {
   await assert.rejects(admin(one, "badge_grant", someCompanion.id, "spring_2027", true, "again"), code("55000"));
   await assert.rejects(admin(one, "badge_grant", someCompanion.id, "together_7", true, "x"), code("P0001"), "only hand-made badges are given");
   await assert.rejects(admin(one, "badge_grant", randomUUID(), "spring_2027", true, "x"), code("P0001"));
-  assert.equal((await list()).find((b: Json) => b.id === "spring_2027").earned, 1);
+  assert.equal((await list()).find((b: Json) => b.id === "spring_2027")!.earned, 1);
   await assert.rejects(admin(one, "badge_set", "spring_2027", "春天", "参加了春天的活动", "MANUAL", 2, 99, true, "x"), code("55000"),
     "what an earned badge means stays");
   await admin(one, "badge_set", "spring_2027", "春天活动", "参加了 2027 年春天的活动", "MANUAL", 1, 98, false, "改名");

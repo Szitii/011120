@@ -679,7 +679,7 @@ try {
   // Looking: only through a sign-in that is no Owner's, one image of the report, for a short while.
   const reviewer = randomUUID();
   await pool.query("insert into auth.users(id, email) values ($1, $2)",[reviewer,`reviewer-${reviewer}@example.test`]);
-  const open = (position: number, viewer = reviewer) => pool.query("select companion_admin.report_image_open($1,$2,$3) as r",[reportId,position,viewer]);
+  const open = (position: number, viewer: string = reviewer) => pool.query("select companion_admin.report_image_open($1,$2,$3) as r",[reportId,position,viewer]);
   await assert.rejects(open(1,B.subject),(e: { code?: string }) => e.code==="22023","an app account cannot be the reviewer");
   await assert.rejects(open(1,randomUUID()),(e: { code?: string }) => e.code==="22023");
   await assert.rejects(open(3),(e: { code?: string }) => e.code==="P0001");

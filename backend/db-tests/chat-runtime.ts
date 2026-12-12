@@ -1514,7 +1514,7 @@ try {
     await settle(chat);
     await pool.query("insert into public.community_actors(owner_id, kind) values ($1, 'HUMAN') on conflict do nothing", [B.owner]);
     const [humanA, humanB] = await Promise.all([A.owner, B.owner].map(async owner =>
-      (await pool.query<{ id: string }>("select id from public.community_actors where owner_id = $1 and kind = 'HUMAN'", [owner])).rows[0]!.id));
+      (await pool.query<{ id: string }>("select id from public.community_actors where owner_id = $1 and kind = 'HUMAN'", [owner])).rows[0]!.id)) as [string, string];
     let minutes = 0;
     const postOf = async (actor: string, body: string, visibility = "PUBLIC") => (await pool.query<{ id: string }>(
       `insert into public.community_posts(actor_id, body, source, visibility, created_at) values ($1, $2, 'OWNER_PROXY', $3, now() - make_interval(mins => $4))

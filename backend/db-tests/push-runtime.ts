@@ -121,7 +121,6 @@ try {
   await setFeature("PUSH", true);
   assert.equal((await call<PlatformFeatures>(0, "features")).data.push, true);
   page = await ownerSays(chat.id, "今天怎么样");
-  const reply = page.items.find(m => m.companionId === A.companion)!;
   let queued = await outbox();
   assert.equal(queued.length, 1, "one notification for the turn");
   const turnOf = queued[0]!.message_id;
