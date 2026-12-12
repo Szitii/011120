@@ -4,13 +4,29 @@
 
 ## 平时要做的
 
-**发新版本**（仓库根目录）：
+**发新版本**：在维护者电脑上运行 `bash ~/GE/011120-deploy.sh`。它只做两件事：把部署专用的那份仓库对齐到 GitHub 的 main，然后运行仓库里的 `backend/scripts/deploy.sh`。后者的顺序，任何一步出错就停下：
+
+1. 确认要部署的就是 GitHub 的 main、版本号没有被别的提交用过（到这里什么都还没动）。
+2. 备份线上数据库（`backend/scripts/backup.sh`，见下面的"备份和恢复"）。
+3. 补执行还没执行的迁移（`backend/scripts/migrate.sh`）。
+4. `fly deploy`。新服务器先在旧的旁边启动，`/healthz` 说它起来了、连得上数据库，请求才切过去，然后旧的停掉（`fly.toml` 里的 `bluegreen`）：App 感觉不到中断；启动不了的版本不会顶掉正在跑的版本。
+5. 确认线上回答的是这个版本、数据库是 `UP`，给这次的提交打版本标签。
+
+`~/GE/011120-deploy.sh` 不在仓库里（它知道密码文件在哪），内容就是：
 
 ```sh
-fly deploy --ha=false
+#!/usr/bin/env bash
+set -euo pipefail
+D=~/GE/011120-deploy                      # 部署专用的一份仓库，永远停在 origin/main
+git -C "$D" fetch -q origin && git -C "$D" checkout -q --detach origin/main
+export PATH="/Applications/Postgres.app/Contents/Versions/17/bin:$PATH"   # psql、pg_dump
+ADMIN_DB="$(grep -m1 '^postgres' ~/.011120-password)" BACKUP_DIR=~/GE/011120-backups FLY=~/.fly/bin/fly \
+  exec bash "$D/backend/scripts/deploy.sh"
 ```
 
 镜像在 Fly 的服务器上构建，本机不需要 Docker。看日志：`fly logs -a companion-social-api`。
+
+**服务器好不好**：`https://companion-social-api.fly.dev/healthz` 返回 `{"ok":true,"mode":"supabase-auth","version":"…","database":"UP"}`。`database` 是服务器刚才问数据库有没有回答（最多每 5 秒问一次）。数据库连续 90 秒没回答，或者服务器刚启动还从没连上过，`ok` 变成 `false`、状态码 503，Fly 就不再把请求交给这台机器。外面的监控（比如免费的 UptimeRobot）盯这个地址就够了：现在没有任何告警，服务器挂了要等有人发现。
 
 **版本号**：只有根目录 `package.json` 的 `version` 一处（`0.批次.修补`）。每次部署前在要部署的 PR 里改大一号：一批新功能加中间那位（`0.3.0`），只修问题加最后一位（`0.2.1`）。改法：`npm version 0.3.0 --no-git-tag-version`（会一起改 `package-lock.json`）。线上的版本号在 `/healthz`、`GET /v0/features` 的 `version` 和管理后台左下角。部署脚本成功后给这次的提交打标签 `v0.3.0` 并推到 GitHub；同一个版本号已经打在别的提交上时脚本会停下，提醒先改版本号。更新了什么：看两个标签之间的 PR 标题（GitHub 上 `compare/v0.2.0...v0.3.0`），不另写更新日志。环境变量 `MIN_APP_VERSION`（可选，比如 `0.3.0`）会出现在 `GET /v0/features` 里，App 比它旧时可以提示更新，服务器不拒绝旧 App。
 
@@ -24,13 +40,9 @@ fly deploy --ha=false
 
 **家机这次记了什么**：每次提炼长期记忆在日志里留一行 `{"event":"chat_memory",...}`（没有记忆的内容）。`outcome` 是 `DONE` 或 `FAILED`；`kept` 是模型给出、并通过安全扫描的句数；`added` 是新增的条数，`replaced` 是替换掉旧记忆的条数。`kept` 比 `added + replaced` 多，说明有一句和已有的记忆一字不差，或者 200 条满了放不下。没到次数、主人关了自动记忆时不留这一行。
 
-**新迁移**：从 `202611270069` 起，每个迁移执行完会把自己的文件名写进 `companion_private.schema_migrations`，部署脚本靠这张表判断执行过没有；更早的迁移没有记录，线上都已经执行过。手动执行某一个文件：
+**新迁移**：从 `202611270069` 起，每个迁移执行完会把自己的文件名写进 `companion_private.schema_migrations`（文件末尾的 `insert into companion_private.schema_migrations(name) values ('<文件名>');`），`migrate.sh` 只看这张表，按文件名顺序补执行没记录的：新增迁移不用登记到任何清单，合并进 main 就会在下次部署时执行。每个迁移文件自己是一个事务，中途出错整个文件不生效。没有那一行 `insert` 的迁移会被拒绝执行。更早的迁移没有记录，线上都已经执行过。
 
-```sh
-psql "$ADMIN_DB" -v ON_ERROR_STOP=1 -f backend/supabase/migrations/<新文件>.sql
-```
-
-先执行迁移，再 `fly deploy`（新代码可能依赖新迁移）。
+先执行迁移，再部署新代码：迁移执行完到新服务器接手之间（一两分钟），旧代码跑在新结构上。所以迁移不能删掉或改掉旧代码还在用的函数、列；要删，分两次部署：先发不再用它的代码，下一次再发删除的迁移。
 
 **加内测账号**：Supabase 后台 Authentication → Users → Add user → Create new user，填邮箱和密码，勾自动确认，密码私下给对方。App 用邮箱 + 密码登录，不发邮件，所以现在不需要域名和发信服务。
 
@@ -39,6 +51,20 @@ psql "$ADMIN_DB" -v ON_ERROR_STOP=1 -f backend/supabase/migrations/<新文件>.s
 **加语音密钥**：`fly secrets set -a companion-social-api MINIMAX_API_KEY=...`（MiniMax 国际版 platform.minimax.io 的 key）。没有它时 `GET /v0/voices` 返回 `available: false`，家机只打字。主人发语音要用 MiniMax 的语音转文字，它不在 Starter 包月里，要在 MiniMax 充按量付费的余额。语音的每日条数和保存天数在 `companion_private.chat_quota`（`daily_voice`、`daily_owner_voice`、`voice_keep_days`）。
 
 **系统推送**：API 服务器每 5 秒看一次有没有要发的通知，经 Expo 的推送服务（`exp.host`）发出去，不需要密钥。管理后台的"系统推送"开关关着时什么都不发。两个可选的环境变量：`PUSH_SCHEDULER_SECONDS`（几秒看一次，`0` 是不发）；`EXPO_ACCESS_TOKEN`（只有在 Expo 项目里打开了"enhanced push security"才需要，用 `fly secrets set` 设）。日志里只有 `Push request failed`、`Push refused by Expo` 这类一行字，没有手机令牌和通知内容。
+
+## 备份和恢复
+
+Supabase 免费版**没有自动备份**（付费的 Pro 版每天备份、留 7 天）。现在唯一的数据备份是 `backup.sh` 做的：
+
+- 每次部署、执行迁移之前自动做一次，放在 `~/GE/011120-backups/data-<时间>-before-<版本>.dump`。也可以随时单独做：`ADMIN_DB=… bash backend/scripts/backup.sh ~/GE/011120-backups`。
+- 备份里有：我们自己的三个 schema（`public`、`companion_private`、`companion_admin`）的结构和数据，加上 Supabase 的 `auth`（登录账号）和 `storage`（图片的登记）。**图片文件本身不在里面**，它们在 Supabase 存储里。
+- 备份文件里是用户的聊天、记忆和账号：目录和文件只有本机用户能读，不上传、不进仓库。超过 30 天的旧备份在新备份成功后自动删除。
+- 两次部署之间的数据只在 Supabase 里。要每天都有一份，可以让这台电脑每天定时运行一次 `backup.sh`，或者升级 Pro 版。
+
+恢复是手工活，在本地数据库上演练过（恢复出来的函数、索引、约束和原库一致），**没有在真的 Supabase 上演练过**：
+
+1. 先看备份里有什么：`pg_restore --list <文件>`。只想找回某张表、某个人的数据时，恢复到本地一个空库里再查：`create extension btree_gist;`，`create schema extensions; create extension pgcrypto schema extensions;`，然后 `pg_restore --no-owner -d <本地库> <文件>`。
+2. 整个库没了、要搬到新的 Supabase 项目：新项目按"从零搭一套"建好结构后，用 `pg_restore --data-only` 把数据灌回去（`auth` 和 `storage` 的表新项目里已经有，只灌数据）；`CONNECTION_SECRET_KEY` 等密钥要用原来的，否则主人存的模型 Key 解不开。
 
 ## 连接和密码
 
@@ -52,10 +78,11 @@ psql "$ADMIN_DB" -v ON_ERROR_STOP=1 -f backend/supabase/migrations/<新文件>.s
 2. 按文件名顺序执行 `backend/supabase/migrations/*.sql`，任何一个出错就停。不要执行 `backend/db-tests/` 里的文件。
 3. 建 `companion_api_login`（见上），`grant companion_api to companion_api_login`。
 4. `fly apps create companion-social-api`，`fly secrets import`（从标准输入读，密码不出现在命令里），`fly deploy --ha=false`。
-5. 检查：`/healthz` 返回 `{"ok":true,"mode":"supabase-auth"}`；不带登录调用接口返回 401。
+5. 检查：`/healthz` 返回 `{"ok":true,"mode":"supabase-auth","version":"…","database":"UP"}`；不带登录调用接口返回 401。
 
 ## 说明
 
-- 机器设为永不休眠、只开一台：聊天回复在请求返回之后才在后台生成，休眠会把它掐断。
+- 机器设为永不休眠：聊天回复在请求返回之后才在后台生成，休眠会把它掐断。
+- 现在只开一台。代码可以多台同时跑：谁来写一条回复、一篇日记、发一条推送，都由数据库里的"认领"决定，两台不会写两遍（每次部署新旧两台就并排跑一小会儿）。要抗住一台机器出故障，`fly scale count 2 -a companion-social-api` 再开一台（每月多几美元）。每台服务器最多用 7 条数据库连接，因为 Supabase 的 Session pooler 默认给一个登录最多 15 条，两台正好放得下；要开第三台，先在 Supabase 后台把 Pool Size 调大。只存在单台机器内存里的东西有：每个主人 10 分钟 10 次的"测试连接"限制、本地 Agent 同一时间一个长轮询的限制、天气和音色试听的缓存；两台时这些各算各的，不影响正确性。
 - Supabase 把 pgcrypto 装在 `extensions` schema，迁移里不要写 `public.digest`，用内置的 `sha256(convert_to(x,'UTF8'))`。本地测试环境（`backend/db-tests/bootstrap.sql`）也照这样装，写错会在测试里报错。
 - 重新部署时正在生成的回复：服务器收到停止信号后不再接新请求，把正在写的回复写完再退出，最多等 60 秒（`fly.toml` 的 `kill_timeout`）。没有回复在写时马上退出，部署时间不变。60 秒还没写完的那条不会丢：两分钟后 App 再取这个会话时，由新服务器重新生成。

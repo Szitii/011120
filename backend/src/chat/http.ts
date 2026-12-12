@@ -526,453 +526,489 @@ const replying = (payload: unknown): boolean => {
   return (value.replying ?? value.chat?.replying) === true;
 };
 
-export async function handleChatRequest(
-  request: MvpHttpRequest, session: AuthenticatedOwnerSession, traceId: string, replies: ChatReplies, catalog?: ChatCatalog,
-  connections?: Connections, tools?: Tools,
-): Promise<MvpHttpResponse | undefined> {
-  const url = new URL(request.url, "https://chat.invalid");
-  const path = url.pathname.replace(/\/$/, "").split("/").slice(1); // ["v0", ...]
-  const settingsRoute = path[1] === "companions" && path[3] === "chat-settings" && path.length === 4;
-  const modelsRoute = path[1] === "chat-models" && path.length === 2;
-  const actionsRoute = path[1] === "companions" && path[3] === "actions" && path.length === 4;
-  const diaryRoute = path[1] === "companions" && path[3] === "diary" && (path.length === 4 || path.length === 5);
-  const diarySettingsRoute = path[1] === "companions" && path[3] === "diary-settings" && path.length === 4;
-  const anniversaryRoute = path[1] === "companions" && path[3] === "anniversary" && path.length === 4;
-  const moodRoute = path[1] === "companions" && path[3] === "mood" && path.length === 4;
-  const homeChangesRoute = path[1] === "companions" && path[3] === "home-changes" && (path.length === 4 || (path.length === 5 && path[4] === "seen"));
-  const weekRoute = path[1] === "companions" && path[3] === "week" && path.length === 4;
-  const daysRoute = path[1] === "companions" && ((path[3] === "days" && (path.length === 4 || path.length === 5))
-    || (["marriage", "secret"].includes(path[3]!) && path.length === 4));
-  const badgeWallRoute = path[1] === "companions" && path[3] === "badges" && path.length === 4;
-  const badgesRoute = path[1] === "badges" && path.length === 2;
-  const featuresRoute = path[1] === "features" && path.length === 2;
-  const walletRoute = path[1] === "wallet" && path.length === 2;
-  const feedbackRoute = path[1] === "feedback" && (path.length === 2 || (path.length === 4 && ["messages", "read"].includes(path[3]!)));
-  const supportRoute = path[1] === "support" && (path.length === 2 || (path.length === 3 && ["messages", "read"].includes(path[2]!)));
-  const covenantRoute = path[1] === "covenant" && (path.length === 2 || (path.length === 3 && path[2] === "accept"));
-  const memoriesRoute = path[1] === "companions" && path[3] === "memories" && (path.length === 4 || path.length === 5);
-  const remindersRoute = path[1] === "companions" && path[3] === "reminders" && (path.length === 4 || path.length === 5);
-  const worldRoute = path[1] === "companions" && path[3] === "world-entries" && (path.length === 4 || path.length === 5);
-  const templatesRoute = path[1] === "persona-templates" && path.length === 2;
-  const exportRoute = path[1] === "export" && path.length === 2;
-  const accountRoute = path[1] === "account" && path.length === 2;
-  const pushRoute = path[1] === "push-devices" && path.length === 3;
-  const skillsRoute = path[1] === "companions" && ((path[3] === "skills" && (path.length === 4 || path.length === 5))
-    || (path[3] === "own-skills" && (path.length === 4 || path.length === 5)));
-  const sharedSkillsRoute = path[1] === "shared-skills" && path.length >= 2 && path.length <= 4;
-  const toolsRoute = (path[1] === "tool-servers" && path.length === 2)
-    || (path[1] === "companions" && path[3] === "tools" && (path.length === 4 || path.length === 5));
-  const personaRoute = path[1] === "companions" && path[3] === "persona" && path.length === 4;
-  const connectionRoute = path[1] === "companions" && path[3] === "connection" && path.length === 4;
-  const voicesRoute = path[1] === "voices" && (path.length === 2 || (path.length === 4 && path[3] === "sample"));
-  const agentKeysRoute = path[1] === "companions" && path[3] === "agent-keys" && (path.length === 4 || path.length === 5);
-  const deleteCompanionRoute = path[1] === "companions" && path.length === 3 && request.method.toUpperCase() === "DELETE";
-  const dmsRoute = path[1] === "dms";
-  const cityRoute = (path[1] === "owner" && path[2] === "city" && path.length === 3) || (path[1] === "cities" && path.length === 2);
-  const birthDateRoute = path[1] === "owner" && path[2] === "birth-date" && path.length === 3;
-  const avatarRoute = (path[1] === "owner" && path[2] === "avatar" && path.length === 3)
-    || (path[1] === "companions" && path[3] === "avatar" && path.length === 4);
-  const chatRoute = path[1] === "chats" || [deleteCompanionRoute, avatarRoute, settingsRoute, modelsRoute, actionsRoute, diaryRoute, diarySettingsRoute, anniversaryRoute, moodRoute, homeChangesRoute, weekRoute, daysRoute, badgeWallRoute,
-    badgesRoute, featuresRoute, walletRoute, feedbackRoute, supportRoute, covenantRoute, memoriesRoute, remindersRoute, worldRoute, templatesRoute, skillsRoute, sharedSkillsRoute, toolsRoute, exportRoute, accountRoute,
-    pushRoute, personaRoute, connectionRoute, voicesRoute, agentKeysRoute, cityRoute, birthDateRoute, dmsRoute].includes(true);
-  if (path[0] !== "v0" || !chatRoute) return undefined;
-  const port = session.chat;
-  const response = (status: number, payload: unknown): MvpHttpResponse => ({
-    status, body: payload, headers: { "content-type": "application/json", "cache-control": "no-store", "x-trace-id": traceId },
-  });
-  if (!port) return response(501, { code: "CHAT_UNAVAILABLE" });
-  const method = request.method.toUpperCase();
+/**
+ * What a route is handed: the request as the routes read it (`path` is the path's parts, ["v0",
+ * "companions", "<id>", "mood"]; `method` in capitals), the Owner's port, and what this server answers with.
+ */
+interface Call {
+  request: MvpHttpRequest; session: AuthenticatedOwnerSession; port: ChatPort; url: URL; path: string[]; method: string; traceId: string;
+  replies: ChatReplies; catalog: ChatCatalog | undefined; connections: Connections | undefined; tools: Tools | undefined;
+  response(status: number, payload: unknown): MvpHttpResponse;
+}
 
-  if (dmsRoute) return dmRoute(request, session, port, url, path, response);
-  if (birthDateRoute) {
-    if (method === "GET") return response(200, await port.ownerBirthDate());
-    if (method !== "PUT") return notFound();
-    const date = birthDate(request);
-    try {
-      return response(200, await port.saveOwnerBirthDate(date));
-    } catch (error) {
-      if (error instanceof PostgresPersistenceError && error.message === "birth date set") return response(409, { code: "BIRTH_DATE_SET" });
-      // Adults only (the operators' switch): a date that makes the Owner under 18 is refused and not kept.
-      if (error instanceof PostgresPersistenceError && error.message === "underage") return response(403, { code: "UNDERAGE" });
-      throw error;
-    }
+async function birthDateRoute(call: Call): Promise<MvpHttpResponse> {
+  const { request, port, method, response } = call;
+  if (method === "GET") return response(200, await port.ownerBirthDate());
+  if (method !== "PUT") return notFound();
+  const date = birthDate(request);
+  try {
+    return response(200, await port.saveOwnerBirthDate(date));
+  } catch (error) {
+    if (error instanceof PostgresPersistenceError && error.message === "birth date set") return response(409, { code: "BIRTH_DATE_SET" });
+    // Adults only (the operators' switch): a date that makes the Owner under 18 is refused and not kept.
+    if (error instanceof PostgresPersistenceError && error.message === "underage") return response(403, { code: "UNDERAGE" });
+    throw error;
   }
-  if (deleteCompanionRoute) return response(200, await dropped(session, await port.deleteCompanion(id(path[2]))));
-  if (avatarRoute) {
-    if (method !== "PUT") return notFound();
-    const { avatar } = body(request, ["avatar"]);
-    if (!(avatar === null || (typeof avatar === "string" && AVATAR.test(avatar)))) return invalid();
-    return response(200, await port.saveAvatar(path[1] === "owner" ? null : id(path[2]), avatar));
+}
+
+async function deleteCompanionRoute(call: Call): Promise<MvpHttpResponse> {
+  const { session, port, path, response } = call;
+  return response(200, await dropped(session, await port.deleteCompanion(id(path[2]))));
+}
+
+async function avatarRoute(call: Call): Promise<MvpHttpResponse> {
+  const { request, port, path, method, response } = call;
+  if (method !== "PUT") return notFound();
+  const { avatar } = body(request, ["avatar"]);
+  if (!(avatar === null || (typeof avatar === "string" && AVATAR.test(avatar)))) return invalid();
+  return response(200, await port.saveAvatar(path[1] === "owner" ? null : id(path[2]), avatar));
+}
+
+async function cityRoute(call: Call): Promise<MvpHttpResponse> {
+  const { request, port, url, path, method, replies, response } = call;
+  if (path[1] === "owner") {
+    if (method === "GET") return response(200, await port.ownerCity());
+    return method === "PUT" ? response(200, await port.saveOwnerCity(ownerCity(request))) : notFound();
   }
-  if (cityRoute) {
-    if (path[1] === "owner") {
-      if (method === "GET") return response(200, await port.ownerCity());
-      return method === "PUT" ? response(200, await port.saveOwnerCity(ownerCity(request))) : notFound();
-    }
-    if (method !== "GET") return notFound();
-    const query = text(url.searchParams.get("q") ?? "", MAX_QUERY_CHARS);
-    const weather = replies.weather;
-    if (weather === undefined || (await port.features() as { companionWeather?: unknown }).companionWeather !== true) {
-      return response(503, { code: "WEATHER_UNAVAILABLE" });
-    }
-    const items = await weather.search(query).catch(() => undefined);
-    return items === undefined ? response(503, { code: "WEATHER_UNAVAILABLE" }) : response(200, { items } satisfies CityList);
+  if (method !== "GET") return notFound();
+  const query = text(url.searchParams.get("q") ?? "", MAX_QUERY_CHARS);
+  const weather = replies.weather;
+  if (weather === undefined || (await port.features() as { companionWeather?: unknown }).companionWeather !== true) {
+    return response(503, { code: "WEATHER_UNAVAILABLE" });
   }
-  if (pushRoute) {
-    // Answers as the app's push code expects them (PR #103): 204 with nothing in it, or 400 saying which part was wrong.
-    const installation = path[2]!;
-    if (!INSTALLATION.test(installation)) return response(400, { code: "INVALID_PUSH_DEVICE" satisfies PushRefusal });
-    if (method === "DELETE") {
-      await port.removePushDevice(installation);
-      return response(204, undefined);
-    }
-    if (method !== "PUT") return notFound();
-    const device = pushDevice(request);
-    if (typeof device === "string") return response(400, { code: device });
-    await port.savePushDevice(installation, device.platform, device.token, device.preferences);
+  const items = await weather.search(query).catch(() => undefined);
+  return items === undefined ? response(503, { code: "WEATHER_UNAVAILABLE" }) : response(200, { items } satisfies CityList);
+}
+
+async function pushRoute(call: Call): Promise<MvpHttpResponse> {
+  const { request, port, path, method, response } = call;
+  // Answers as the app's push code expects them (PR #103): 204 with nothing in it, or 400 saying which part was wrong.
+  const installation = path[2]!;
+  if (!INSTALLATION.test(installation)) return response(400, { code: "INVALID_PUSH_DEVICE" satisfies PushRefusal });
+  if (method === "DELETE") {
+    await port.removePushDevice(installation);
     return response(204, undefined);
   }
-  if (modelsRoute) return method === "GET" ? response(200, await models(port, catalog)) : notFound();
-  if (walletRoute) return method === "GET" ? response(200, await port.wallet()) : notFound();
-  if (feedbackRoute) {
-    if (path.length === 2) {
-      if (method === "GET") return response(200, await port.feedback());
-      if (method !== "POST") return notFound();
-      const { body: message, appVersion, platform } = body(request, ["body", "appVersion", "platform"]);
-      if (!(appVersion === undefined || appVersion === null || (typeof appVersion === "string" && Array.from(appVersion.trim()).length <= 40))
-        || !(platform === undefined || platform === null || FEEDBACK_PLATFORMS.includes(platform as string))) return invalid();
-      return response(201, await port.sendFeedback(text(message, FEEDBACK_CHARS), typeof appVersion === "string" ? appVersion.trim() || null : null,
-        (platform as string | undefined) ?? null, retryKey(request, session.ownerId)));
-    }
-    const feedbackId = id(path[2]);
-    if (path[3] === "read") return method === "PUT" ? response(200, await port.readFeedback(feedbackId)) : notFound();
-    if (method !== "POST") return notFound();
-    return response(201, await port.addFeedback(feedbackId, text(body(request, ["body"]).body, FEEDBACK_CHARS), retryKey(request, session.ownerId)));
-  }
-  if (supportRoute) {
-    if (path.length === 2) return method === "GET" ? response(200, await port.support(...cursor(url))) : notFound();
-    if (path[2] === "read") return method === "PUT" ? response(200, await port.readSupport()) : notFound();
+  if (method !== "PUT") return notFound();
+  const device = pushDevice(request);
+  if (typeof device === "string") return response(400, { code: device });
+  await port.savePushDevice(installation, device.platform, device.token, device.preferences);
+  return response(204, undefined);
+}
+
+async function modelsRoute(call: Call): Promise<MvpHttpResponse> {
+  const { port, method, catalog, response } = call;
+  return method === "GET" ? response(200, await models(port, catalog)) : notFound();
+}
+
+async function walletRoute(call: Call): Promise<MvpHttpResponse> {
+  const { port, method, response } = call;
+  return method === "GET" ? response(200, await port.wallet()) : notFound();
+}
+
+async function feedbackRoute(call: Call): Promise<MvpHttpResponse> {
+  const { request, session, port, path, method, response } = call;
+  if (path.length === 2) {
+    if (method === "GET") return response(200, await port.feedback());
     if (method !== "POST") return notFound();
     const { body: message, appVersion, platform } = body(request, ["body", "appVersion", "platform"]);
     if (!(appVersion === undefined || appVersion === null || (typeof appVersion === "string" && Array.from(appVersion.trim()).length <= 40))
       || !(platform === undefined || platform === null || FEEDBACK_PLATFORMS.includes(platform as string))) return invalid();
-    return response(201, await port.sendSupport(text(message, FEEDBACK_CHARS), typeof appVersion === "string" ? appVersion.trim() || null : null,
+    return response(201, await port.sendFeedback(text(message, FEEDBACK_CHARS), typeof appVersion === "string" ? appVersion.trim() || null : null,
       (platform as string | undefined) ?? null, retryKey(request, session.ownerId)));
   }
-  if (covenantRoute) {
-    if (path.length === 2) return method === "GET" ? response(200, await port.covenant()) : notFound();
+  const feedbackId = id(path[2]);
+  if (path[3] === "read") return method === "PUT" ? response(200, await port.readFeedback(feedbackId)) : notFound();
+  if (method !== "POST") return notFound();
+  return response(201, await port.addFeedback(feedbackId, text(body(request, ["body"]).body, FEEDBACK_CHARS), retryKey(request, session.ownerId)));
+}
+
+async function supportRoute(call: Call): Promise<MvpHttpResponse> {
+  const { request, session, port, url, path, method, response } = call;
+  if (path.length === 2) return method === "GET" ? response(200, await port.support(...cursor(url))) : notFound();
+  if (path[2] === "read") return method === "PUT" ? response(200, await port.readSupport()) : notFound();
+  if (method !== "POST") return notFound();
+  const { body: message, appVersion, platform } = body(request, ["body", "appVersion", "platform"]);
+  if (!(appVersion === undefined || appVersion === null || (typeof appVersion === "string" && Array.from(appVersion.trim()).length <= 40))
+    || !(platform === undefined || platform === null || FEEDBACK_PLATFORMS.includes(platform as string))) return invalid();
+  return response(201, await port.sendSupport(text(message, FEEDBACK_CHARS), typeof appVersion === "string" ? appVersion.trim() || null : null,
+    (platform as string | undefined) ?? null, retryKey(request, session.ownerId)));
+}
+
+async function covenantRoute(call: Call): Promise<MvpHttpResponse> {
+  const { request, port, path, method, response } = call;
+  if (path.length === 2) return method === "GET" ? response(200, await port.covenant()) : notFound();
+  if (method !== "PUT") return notFound();
+  const { version } = body(request, ["version"]);
+  if (!(typeof version === "number" && Number.isInteger(version) && version >= 1 && version <= 1_000_000)) return invalid();
+  return response(200, await port.acceptCovenant(version));
+}
+
+async function featuresRoute(call: Call): Promise<MvpHttpResponse> {
+  const { port, method, replies, connections, tools, response } = call;
+  if (method !== "GET") return notFound();
+  const switches = await port.features() as Omit<PlatformFeatures, "connections">;
+  // Tools: the operators' switch, on a server that can seal an Owner's token for a tool server.
+  const oldest = minAppVersion();
+  return response(200, { ...switches, voiceInput: switches.voiceInput === true && replies.voices?.listening === true,
+    companionTools: switches.companionTools === true && tools !== undefined,
+    companionWeather: switches.companionWeather === true && replies.weather !== undefined,
+    connections: connections !== undefined, version: VERSION, ...(oldest === undefined ? {} : { minAppVersion: oldest }) } satisfies PlatformFeatures);
+}
+
+async function voicesRoute(call: Call): Promise<MvpHttpResponse> {
+  const { request, port, path, method, traceId, replies, response } = call;
+  if (method !== "GET") return notFound();
+  if (path.length === 2) return response(200, await voiceList(replies.voices, port));
+  const voice = replies.voices?.available ? replies.voices.catalog.find(path[2]!) : undefined;
+  if (voice === undefined) return notFound();
+  // A sample made now (not one kept from before) used MiniMax points: book them like a voice message.
+  let made: number | undefined;
+  const clip = await replies.voices!.sample(voice, c => { made = c.characters; }).catch(() => {
+    throw new PostgresPersistenceError("DATABASE_UNAVAILABLE", "The voice sample could not be made.");
+  });
+  if (made !== undefined) await port.voiceUsed("SPEAK", made, true).catch(() => undefined);
+  return audio(request, clip, traceId);
+}
+
+async function badgesRoute(call: Call): Promise<MvpHttpResponse> {
+  const { port, method, response } = call;
+  return method === "GET" ? response(200, await port.badges()) : notFound();
+}
+
+async function moodRoute(call: Call): Promise<MvpHttpResponse> {
+  const { port, path, method, response } = call;
+  return method === "GET" ? response(200, await port.companionMood(id(path[2]))) : notFound();
+}
+
+async function homeChangesRoute(call: Call): Promise<MvpHttpResponse> {
+  const { port, path, method, response } = call;
+  if (path.length === 4) return method === "GET" ? response(200, await port.homeChanges(id(path[2]))) : notFound();
+  return method === "PUT" ? response(200, await port.homeSeen(id(path[2]))) : notFound();
+}
+
+async function daysRoute(call: Call): Promise<MvpHttpResponse> {
+  const { request, session, port, path, method, response } = call;
+  const companionId = id(path[2]);
+  if (path[3] === "secret") {
+    if (method === "GET") return response(200, await port.secret(companionId));
     if (method !== "PUT") return notFound();
-    const { version } = body(request, ["version"]);
-    if (!(typeof version === "number" && Number.isInteger(version) && version >= 1 && version <= 1_000_000)) return invalid();
-    return response(200, await port.acceptCovenant(version));
+    const { phrase, meaning } = body(request, ["phrase", "meaning"]);
+    if (phrase === null) return response(200, await port.saveSecret(companionId, null, null));
+    // Told to the model with every one-to-one reply: no keys, passwords or instructions in it.
+    const said = text(phrase, 40), means = meaning === undefined || meaning === null ? null : text(meaning, 200);
+    if ([said, means ?? ""].some(value => hasCredential(value) || hasPromptInjection(value))) return invalid();
+    return response(200, await port.saveSecret(companionId, said, means));
   }
-  if (featuresRoute) {
-    if (method !== "GET") return notFound();
-    const switches = await port.features() as Omit<PlatformFeatures, "connections">;
-    // Tools: the operators' switch, on a server that can seal an Owner's token for a tool server.
-    const oldest = minAppVersion();
-    return response(200, { ...switches, voiceInput: switches.voiceInput === true && replies.voices?.listening === true,
-      companionTools: switches.companionTools === true && tools !== undefined,
-      companionWeather: switches.companionWeather === true && replies.weather !== undefined,
-      connections: connections !== undefined, version: VERSION, ...(oldest === undefined ? {} : { minAppVersion: oldest }) } satisfies PlatformFeatures);
-  }
-  if (voicesRoute) {
-    if (method !== "GET") return notFound();
-    if (path.length === 2) return response(200, await voiceList(replies.voices, port));
-    const voice = replies.voices?.available ? replies.voices.catalog.find(path[2]!) : undefined;
-    if (voice === undefined) return notFound();
-    // A sample made now (not one kept from before) used MiniMax points: book them like a voice message.
-    let made: number | undefined;
-    const clip = await replies.voices!.sample(voice, c => { made = c.characters; }).catch(() => {
-      throw new PostgresPersistenceError("DATABASE_UNAVAILABLE", "The voice sample could not be made.");
-    });
-    if (made !== undefined) await port.voiceUsed("SPEAK", made, true).catch(() => undefined);
-    return audio(request, clip, traceId);
-  }
-  if (badgesRoute) return method === "GET" ? response(200, await port.badges()) : notFound();
-  if (moodRoute) return method === "GET" ? response(200, await port.companionMood(id(path[2]))) : notFound();
-  if (homeChangesRoute) {
-    if (path.length === 4) return method === "GET" ? response(200, await port.homeChanges(id(path[2]))) : notFound();
-    return method === "PUT" ? response(200, await port.homeSeen(id(path[2]))) : notFound();
-  }
-  if (daysRoute) {
-    const companionId = id(path[2]);
-    if (path[3] === "secret") {
-      if (method === "GET") return response(200, await port.secret(companionId));
-      if (method !== "PUT") return notFound();
-      const { phrase, meaning } = body(request, ["phrase", "meaning"]);
-      if (phrase === null) return response(200, await port.saveSecret(companionId, null, null));
-      // Told to the model with every one-to-one reply: no keys, passwords or instructions in it.
-      const said = text(phrase, 40), means = meaning === undefined || meaning === null ? null : text(meaning, 200);
-      if ([said, means ?? ""].some(value => hasCredential(value) || hasPromptInjection(value))) return invalid();
-      return response(200, await port.saveSecret(companionId, said, means));
-    }
-    if (path[3] === "marriage") {
-      if (method === "DELETE") return response(200, await port.divorce(companionId));
-      if (method !== "PUT") return notFound();
-      const { date } = body(request, ["date"]);
-      if (typeof date !== "string" || !DATE.test(date)) return invalid();
-      return response(200, await port.marry(companionId, date));
-    }
-    if (path.length === 5) return method === "DELETE" ? response(200, await port.deleteDay(companionId, id(path[4]))) : notFound();
-    if (method === "GET") return response(200, await port.days(companionId));
-    if (method !== "POST") return notFound();
-    const { title, date } = body(request, ["title", "date"]);
-    const named = text(title, 20);
-    if (typeof date !== "string" || !DATE.test(date) || hasCredential(named) || hasPromptInjection(named)) return invalid();
-    return response(201, await port.addDay(companionId, named, date, retryKey(request, session.ownerId)));
-  }
-  if (badgeWallRoute) {
-    if (method === "GET") return response(200, await port.badgeWall(id(path[2])));
+  if (path[3] === "marriage") {
+    if (method === "DELETE") return response(200, await port.divorce(companionId));
     if (method !== "PUT") return notFound();
-    const shown = body(request, ["public"]).public;
-    if (typeof shown !== "boolean") return invalid();
-    return response(200, await port.showBadgeWall(id(path[2]), shown));
+    const { date } = body(request, ["date"]);
+    if (typeof date !== "string" || !DATE.test(date)) return invalid();
+    return response(200, await port.marry(companionId, date));
   }
-  if (weekRoute) {
-    if (method !== "GET") return notFound();
-    const from = url.searchParams.get("from");
-    if (from !== null && !DATE.test(from)) return invalid();
-    return response(200, await port.homeWeek(id(path[2]), from));
+  if (path.length === 5) return method === "DELETE" ? response(200, await port.deleteDay(companionId, id(path[4]))) : notFound();
+  if (method === "GET") return response(200, await port.days(companionId));
+  if (method !== "POST") return notFound();
+  const { title, date } = body(request, ["title", "date"]);
+  const named = text(title, 20);
+  if (typeof date !== "string" || !DATE.test(date) || hasCredential(named) || hasPromptInjection(named)) return invalid();
+  return response(201, await port.addDay(companionId, named, date, retryKey(request, session.ownerId)));
+}
+
+async function badgeWallRoute(call: Call): Promise<MvpHttpResponse> {
+  const { request, port, path, method, response } = call;
+  if (method === "GET") return response(200, await port.badgeWall(id(path[2])));
+  if (method !== "PUT") return notFound();
+  const shown = body(request, ["public"]).public;
+  if (typeof shown !== "boolean") return invalid();
+  return response(200, await port.showBadgeWall(id(path[2]), shown));
+}
+
+async function weekRoute(call: Call): Promise<MvpHttpResponse> {
+  const { port, url, path, method, response } = call;
+  if (method !== "GET") return notFound();
+  const from = url.searchParams.get("from");
+  if (from !== null && !DATE.test(from)) return invalid();
+  return response(200, await port.homeWeek(id(path[2]), from));
+}
+
+async function anniversaryRoute(call: Call): Promise<MvpHttpResponse> {
+  const { request, port, path, method, response } = call;
+  const companionId = id(path[2]);
+  if (method === "GET") return response(200, await port.anniversary(companionId));
+  if (method === "PUT") return response(200, await port.saveAnniversary(companionId, ...anniversary(request)));
+  return notFound();
+}
+
+async function settingsRoute(call: Call): Promise<MvpHttpResponse> {
+  const { request, port, path, method, replies, catalog, response } = call;
+  const companionId = id(path[2]);
+  if (method === "GET") return response(200, await port.settings(companionId));
+  if (method !== "PUT") return notFound();
+  const next = settings(request, catalog, replies.voices);
+  // An app that does not know about voices yet keeps the voice the Owner chose elsewhere.
+  const voice = next.voice !== undefined ? next.voice : ((await port.settings(companionId)) as ChatSettings).voice ?? null;
+  return response(200, await port.saveSettings(companionId, { ...next, voice }));
+}
+
+async function actionsRoute(call: Call): Promise<MvpHttpResponse> {
+  const { request, session, port, path, method, replies, response } = call;
+  if (method !== "POST") return notFound();
+  const companionId = id(path[2]);
+  const { action } = body(request, ["action"]);
+  if (!ACTIONS.includes(action as CompanionAction)) return invalid();
+  const result = await port.act(companionId, action as CompanionAction, retryKey(request, session.ownerId));
+  const chatId = (result as { chatId?: unknown }).chatId;
+  if (replying(result) && typeof chatId === "string") replies.kick(chatId, port, session.pictures);
+  return response(201, result);
+}
+
+async function diarySettingsRoute(call: Call): Promise<MvpHttpResponse> {
+  const { request, port, path, method, response } = call;
+  const companionId = id(path[2]);
+  if (method === "GET") return response(200, await port.diarySettings(companionId));
+  if (method === "PUT") return response(200, await port.saveDiarySettings(companionId, diarySettings(request)));
+  return notFound();
+}
+
+async function connectionRoute(call: Call): Promise<MvpHttpResponse> {
+  const { request, session, port, path, method, connections, response } = call;
+  const companionId = id(path[2]);
+  if (method === "GET") return response(200, await port.connectionView(companionId));
+  if (method === "DELETE") return response(200, await port.removeConnection(companionId));
+  if (method !== "PUT") return notFound();
+  // Either a new connection, or the one another Companion of this Owner already has ({ copyFrom, consent }).
+  const copyFrom = (request.body as { copyFrom?: unknown } | undefined)?.copyFrom;
+  const input = copyFrom === undefined ? connectionInput(request) : body(request, ["copyFrom", "consent"]);
+  // Lower case, like every id the routes pass on: the key is sealed to the Companion's id letter for letter.
+  const from = copyFrom === undefined ? undefined : id(copyFrom);
+  if (from !== undefined && (input.consent !== true || from === companionId)) return invalid();
+  if (connections === undefined) return response(501, { code: "CONNECTIONS_UNAVAILABLE" });
+  const current = await port.connectionView(companionId) as CompanionConnection; // 404 unless it is the Owner's
+  let checked: ReturnType<typeof checkConnection>;
+  if (copyFrom === undefined) {
+    checked = checkConnection(input as ConnectionInput);
+  } else {
+    // 404 unless the other Companion is the Owner's too. Its key is opened here and sealed again
+    // for this Companion below: it never leaves the server and the Owner does not type it twice.
+    const source = await port.connection(from!);
+    if (source === null) throw new PostgresPersistenceError("INVALID_STATE", "The other Companion has no connection of its own.");
+    checked = { ...source, secret: connections.box.open(source.secret, from!) };
   }
-  if (anniversaryRoute) {
-    const companionId = id(path[2]);
-    if (method === "GET") return response(200, await port.anniversary(companionId));
-    if (method === "PUT") return response(200, await port.saveAnniversary(companionId, ...anniversary(request)));
-    return notFound();
+  if (checked === "INVALID_INPUT" || checked === "INVALID_URL") return invalid();
+  if (checked === "BLOCKED_ADDRESS") return response(200, { result: "BLOCKED_ADDRESS", connection: current } satisfies ConnectionSaveResult);
+  if (!connections.allow(session.ownerId)) return response(429, { code: "TOO_MANY_TESTS" });
+  const { result, httpStatus } = await connections.test(checked);
+  // The status the Owner's provider or agent answered with tells them what to fix on their side.
+  if (result !== "CONNECTED") {
+    return response(200, { result, connection: current, ...(httpStatus === undefined ? {} : { httpStatus }) } satisfies ConnectionSaveResult);
   }
-  if (settingsRoute) {
-    const companionId = id(path[2]);
-    if (method === "GET") return response(200, await port.settings(companionId));
+  const saved = await port.saveConnection(companionId, { ...checked, secret: connections.box.seal(checked.secret, companionId) },
+    // The last 4 characters help the Owner recognise the key; a short one shows nothing, so it is never stored in clear.
+    checked.secret.length >= 12 ? checked.secret.slice(-4) : "");
+  return response(200, { result, connection: saved as CompanionConnection } satisfies ConnectionSaveResult);
+}
+
+async function agentKeysRoute(call: Call): Promise<MvpHttpResponse> {
+  const { request, port, path, method, response } = call;
+  const companionId = id(path[2]);
+  if (path.length === 5) {
+    const keyId = id(path[4]);
+    if (method === "DELETE") return response(200, await port.revokeAgentKey(companionId, keyId));
+    if (method === "POST" && port.rotateAgentKey) {
+      if (request.body !== undefined) return invalid();
+      const { token, hash } = newAgentToken();
+      const key = await port.rotateAgentKey(companionId, keyId, hash) as Record<string, unknown>;
+      return response(201, { ...key, token });
+    }
+    if (method !== "PUT" || !port.updateAgentKey) return notFound();
+    const { scopes } = body(request, ["scopes"]);
+    if (!Array.isArray(scopes) || !scopes.includes("LOCAL_BINDING")
+      || scopes.some(scope => !(AGENT_SCOPES as readonly unknown[]).includes(scope))) return invalid();
+    return response(200, await port.updateAgentKey(companionId, keyId, scopes as AgentScope[]));
+  }
+  if (method === "GET") return response(200, await port.agentKeys(companionId));
+  if (method !== "POST") return notFound();
+  const input = body(request, ["name", "days", "scopes"]);
+  const days = input.days === undefined ? 30 : input.days;
+  if (!Number.isInteger(days) || (days as number) < 1 || (days as number) > 365) return invalid();
+  // Read only unless the Owner asks for more: COMMUNITY_DRAFT lets the agent hand in posts.
+  const scopes = input.scopes === undefined ? ["COMMUNITY_READ"] : input.scopes;
+  if (!Array.isArray(scopes) || scopes.length < 1 || scopes.some(scope => !(AGENT_SCOPES as readonly unknown[]).includes(scope))) return invalid();
+  const { token, hash } = newAgentToken();
+  const key = await port.createAgentKey(companionId, text(input.name, 40), hash, days as number,
+    [...new Set(scopes as AgentScope[])]) as Record<string, unknown>;
+  // The only time the token is shown.
+  return response(201, { ...key, token });
+}
+
+async function memoriesRoute(call: Call): Promise<MvpHttpResponse> {
+  const { request, session, port, path, method, response } = call;
+  const companionId = id(path[2]);
+  if (path.length === 5) return method === "DELETE" ? response(200, await port.deleteMemory(companionId, id(path[4]))) : notFound();
+  if (method === "GET") return response(200, await port.memories(companionId));
+  if (method !== "POST") return notFound();
+  // A memory is sent to the model with every reply: no keys or passwords in it.
+  const memory = text(body(request, ["body"]).body, 500);
+  if (hasCredential(memory)) return invalid();
+  return response(201, await port.addMemory(companionId, memory, retryKey(request, session.ownerId)));
+}
+
+async function templatesRoute(call: Call): Promise<MvpHttpResponse> {
+  const { port, method, response } = call;
+  return method === "GET" ? response(200, await port.personaTemplates()) : notFound();
+}
+
+async function accountRoute(call: Call): Promise<MvpHttpResponse> {
+  const { request, session, port, method, response } = call;
+  if (method !== "DELETE") return notFound();
+  if (request.body !== undefined) return invalid();
+  // Whoever holds an unlocked phone must not be able to do this: the password, typed just now.
+  if (session.signedInAt === undefined || Date.now() - session.signedInAt > FRESH_SIGN_IN_MS) {
+    return response(403, { code: "SIGN_IN_AGAIN" });
+  }
+  return response(200, await port.closeAccount());
+}
+
+async function exportRoute(call: Call): Promise<MvpHttpResponse> {
+  const { port, method, response } = call;
+  if (method !== "GET") return notFound();
+  const copy = await port.exportAccount();
+  // Already JSON, and possibly large: it goes out as the bytes it is.
+  return copy === null ? response(429, { code: "EXPORT_LIMIT" }) : response(200, Buffer.from(copy, "utf8"));
+}
+
+async function skillsRoute(call: Call): Promise<MvpHttpResponse> {
+  const { request, port, path, method, response } = call;
+  const companionId = id(path[2]);
+  if (path[3] === "skills") {
+    if (path.length === 4) return method === "GET" ? response(200, await port.skills(companionId)) : notFound();
     if (method !== "PUT") return notFound();
-    const next = settings(request, catalog, replies.voices);
-    // An app that does not know about voices yet keeps the voice the Owner chose elsewhere.
-    const voice = next.voice !== undefined ? next.voice : ((await port.settings(companionId)) as ChatSettings).voice ?? null;
-    return response(200, await port.saveSettings(companionId, { ...next, voice }));
+    const { enabled } = body(request, ["enabled"]);
+    return typeof enabled === "boolean" ? response(200, await port.setSkill(companionId, id(path[4]), enabled)) : invalid();
   }
-  if (actionsRoute) {
-    if (method !== "POST") return notFound();
-    const companionId = id(path[2]);
-    const { action } = body(request, ["action"]);
-    if (!ACTIONS.includes(action as CompanionAction)) return invalid();
-    const result = await port.act(companionId, action as CompanionAction, retryKey(request, session.ownerId));
-    const chatId = (result as { chatId?: unknown }).chatId;
-    if (replying(result) && typeof chatId === "string") replies.kick(chatId, port, session.pictures);
-    return response(201, result);
+  if (path.length === 5 && method === "DELETE") return response(200, await port.deleteOwnSkill(companionId, id(path[4])));
+  if (!(path.length === 4 && method === "POST") && !(path.length === 5 && method === "PUT")) return notFound();
+  const skillId = path.length === 5 ? id(path[4]) : null;
+  const skill = ownSkill(request);
+  // A skill is an instruction to the model in the Owner's words: the same scan as a persona text.
+  for (const field of ["title", "body"] as const) {
+    const reason = personaRefusal(skill[field]);
+    if (reason !== null) return response(422, { code: "SKILL_REFUSED", field, reason } satisfies SkillRefusal);
   }
-  if (diarySettingsRoute) {
-    const companionId = id(path[2]);
-    if (method === "GET") return response(200, await port.diarySettings(companionId));
-    if (method === "PUT") return response(200, await port.saveDiarySettings(companionId, diarySettings(request)));
-    return notFound();
+  // And once more as the model is told it, title and text on one line: two harmless halves can make an instruction.
+  const told = skillLine(skill.title, skill.body);
+  if (told === null) return invalid();
+  const whole = personaRefusal(told);
+  if (whole !== null) return response(422, { code: "SKILL_REFUSED", field: "body", reason: whole } satisfies SkillRefusal);
+  return response(skillId === null ? 201 : 200, await port.saveOwnSkill(companionId, skillId, skill.title, skill.body, skill.enabled));
+}
+
+async function toolsRoute(call: Call): Promise<MvpHttpResponse> {
+  const { request, session, port, path, method, tools, response } = call;
+  if (path[1] === "tool-servers") return method === "GET" ? response(200, await port.toolServers()) : notFound();
+  const companionId = id(path[2]);
+  if (path.length === 4) return method === "GET" ? response(200, await port.companionTools(companionId)) : notFound();
+  const serverId = id(path[4]);
+  if (method === "DELETE") return response(200, await port.removeCompanionTool(companionId, serverId));
+  if (method !== "PUT") return notFound();
+  if (tools === undefined) return response(501, { code: "TOOLS_UNAVAILABLE" });
+  const { token, consent } = body(request, ["token", "consent"]);
+  // consent: the Owner was told that the token is kept (sealed) on this server and used to act for them there.
+  if (consent !== true || typeof token !== "string" || !TOOL_TOKEN.test(token)) return invalid();
+  const offered = ((await port.toolServers()) as { items?: { id?: unknown; url?: unknown }[] }).items
+    ?.find(server => typeof server.id === "string" && server.id.toLowerCase() === serverId.toLowerCase());
+  if (offered === undefined || typeof offered.url !== "string") return notFound();
+  // The same brake as connection tests: this makes the server call out.
+  if (!tools.allow(session.ownerId)) return response(429, { code: "TOOL_CONNECT_LIMIT" });
+  let listed;
+  try {
+    listed = await tools.list(new URL(offered.url), token);
+  } catch (error) {
+    return response(422, { code: "TOOL_CONNECT_FAILED", reason: error instanceof McpError ? error.reason : "UNREACHABLE" } satisfies ToolConnectRefusal);
   }
-  if (connectionRoute) {
-    const companionId = id(path[2]);
-    if (method === "GET") return response(200, await port.connectionView(companionId));
-    if (method === "DELETE") return response(200, await port.removeConnection(companionId));
-    if (method !== "PUT") return notFound();
-    // Either a new connection, or the one another Companion of this Owner already has ({ copyFrom, consent }).
-    const copyFrom = (request.body as { copyFrom?: unknown } | undefined)?.copyFrom;
-    const input = copyFrom === undefined ? connectionInput(request) : body(request, ["copyFrom", "consent"]);
-    // Lower case, like every id the routes pass on: the key is sealed to the Companion's id letter for letter.
-    const from = copyFrom === undefined ? undefined : id(copyFrom);
-    if (from !== undefined && (input.consent !== true || from === companionId)) return invalid();
-    if (connections === undefined) return response(501, { code: "CONNECTIONS_UNAVAILABLE" });
-    const current = await port.connectionView(companionId) as CompanionConnection; // 404 unless it is the Owner's
-    let checked: ReturnType<typeof checkConnection>;
-    if (copyFrom === undefined) {
-      checked = checkConnection(input as ConnectionInput);
-    } else {
-      // 404 unless the other Companion is the Owner's too. Its key is opened here and sealed again
-      // for this Companion below: it never leaves the server and the Owner does not type it twice.
-      const source = await port.connection(from!);
-      if (source === null) throw new PostgresPersistenceError("INVALID_STATE", "The other Companion has no connection of its own.");
-      checked = { ...source, secret: connections.box.open(source.secret, from!) };
-    }
-    if (checked === "INVALID_INPUT" || checked === "INVALID_URL") return invalid();
-    if (checked === "BLOCKED_ADDRESS") return response(200, { result: "BLOCKED_ADDRESS", connection: current } satisfies ConnectionSaveResult);
-    if (!connections.allow(session.ownerId)) return response(429, { code: "TOO_MANY_TESTS" });
-    const { result, httpStatus } = await connections.test(checked);
-    // The status the Owner's provider or agent answered with tells them what to fix on their side.
-    if (result !== "CONNECTED") {
-      return response(200, { result, connection: current, ...(httpStatus === undefined ? {} : { httpStatus }) } satisfies ConnectionSaveResult);
-    }
-    const saved = await port.saveConnection(companionId, { ...checked, secret: connections.box.seal(checked.secret, companionId) },
-      // The last 4 characters help the Owner recognise the key; a short one shows nothing, so it is never stored in clear.
-      checked.secret.length >= 12 ? checked.secret.slice(-4) : "");
-    return response(200, { result, connection: saved as CompanionConnection } satisfies ConnectionSaveResult);
+  return response(200, await port.saveCompanionTool(companionId, serverId, tools.box.seal(token, companionId), token.length >= 12 ? token.slice(-4) : "", listed));
+}
+
+async function sharedSkillsRoute(call: Call): Promise<MvpHttpResponse> {
+  const { request, port, url, path, method, response } = call;
+  if (path.length === 2 && method === "GET") {
+    const companion = url.searchParams.get("companionId"), words = url.searchParams.get("q")?.trim() ?? "";
+    if (Array.from(words).length > 40) return invalid();
+    return response(200, await port.sharedSkills(companion === null ? null : id(companion), words === "" ? null : words, ...cursor(url)));
   }
-  if (agentKeysRoute) {
-    const companionId = id(path[2]);
-    if (path.length === 5) {
-      const keyId = id(path[4]);
-      if (method === "DELETE") return response(200, await port.revokeAgentKey(companionId, keyId));
-      if (method === "POST" && port.rotateAgentKey) {
-        if (request.body !== undefined) return invalid();
-        const { token, hash } = newAgentToken();
-        const key = await port.rotateAgentKey(companionId, keyId, hash) as Record<string, unknown>;
-        return response(201, { ...key, token });
-      }
-      if (method !== "PUT" || !port.updateAgentKey) return notFound();
-      const { scopes } = body(request, ["scopes"]);
-      if (!Array.isArray(scopes) || !scopes.includes("LOCAL_BINDING")
-        || scopes.some(scope => !(AGENT_SCOPES as readonly unknown[]).includes(scope))) return invalid();
-      return response(200, await port.updateAgentKey(companionId, keyId, scopes as AgentScope[]));
-    }
-    if (method === "GET") return response(200, await port.agentKeys(companionId));
-    if (method !== "POST") return notFound();
-    const input = body(request, ["name", "days", "scopes"]);
-    const days = input.days === undefined ? 30 : input.days;
-    if (!Number.isInteger(days) || (days as number) < 1 || (days as number) > 365) return invalid();
-    // Read only unless the Owner asks for more: COMMUNITY_DRAFT lets the agent hand in posts.
-    const scopes = input.scopes === undefined ? ["COMMUNITY_READ"] : input.scopes;
-    if (!Array.isArray(scopes) || scopes.length < 1 || scopes.some(scope => !(AGENT_SCOPES as readonly unknown[]).includes(scope))) return invalid();
-    const { token, hash } = newAgentToken();
-    const key = await port.createAgentKey(companionId, text(input.name, 40), hash, days as number,
-      [...new Set(scopes as AgentScope[])]) as Record<string, unknown>;
-    // The only time the token is shown.
-    return response(201, { ...key, token });
-  }
-  if (memoriesRoute) {
-    const companionId = id(path[2]);
-    if (path.length === 5) return method === "DELETE" ? response(200, await port.deleteMemory(companionId, id(path[4]))) : notFound();
-    if (method === "GET") return response(200, await port.memories(companionId));
-    if (method !== "POST") return notFound();
-    // A memory is sent to the model with every reply: no keys or passwords in it.
-    const memory = text(body(request, ["body"]).body, 500);
-    if (hasCredential(memory)) return invalid();
-    return response(201, await port.addMemory(companionId, memory, retryKey(request, session.ownerId)));
-  }
-  if (templatesRoute) return method === "GET" ? response(200, await port.personaTemplates()) : notFound();
-  if (accountRoute) {
-    if (method !== "DELETE") return notFound();
-    if (request.body !== undefined) return invalid();
-    // Whoever holds an unlocked phone must not be able to do this: the password, typed just now.
-    if (session.signedInAt === undefined || Date.now() - session.signedInAt > FRESH_SIGN_IN_MS) {
-      return response(403, { code: "SIGN_IN_AGAIN" });
-    }
-    return response(200, await port.closeAccount());
-  }
-  if (exportRoute) {
-    if (method !== "GET") return notFound();
-    const copy = await port.exportAccount();
-    // Already JSON, and possibly large: it goes out as the bytes it is.
-    return copy === null ? response(429, { code: "EXPORT_LIMIT" }) : response(200, Buffer.from(copy, "utf8"));
-  }
-  if (skillsRoute) {
-    const companionId = id(path[2]);
-    if (path[3] === "skills") {
-      if (path.length === 4) return method === "GET" ? response(200, await port.skills(companionId)) : notFound();
-      if (method !== "PUT") return notFound();
-      const { enabled } = body(request, ["enabled"]);
-      return typeof enabled === "boolean" ? response(200, await port.setSkill(companionId, id(path[4]), enabled)) : invalid();
-    }
-    if (path.length === 5 && method === "DELETE") return response(200, await port.deleteOwnSkill(companionId, id(path[4])));
-    if (!(path.length === 4 && method === "POST") && !(path.length === 5 && method === "PUT")) return notFound();
-    const skillId = path.length === 5 ? id(path[4]) : null;
-    const skill = ownSkill(request);
-    // A skill is an instruction to the model in the Owner's words: the same scan as a persona text.
-    for (const field of ["title", "body"] as const) {
-      const reason = personaRefusal(skill[field]);
-      if (reason !== null) return response(422, { code: "SKILL_REFUSED", field, reason } satisfies SkillRefusal);
-    }
-    // And once more as the model is told it, title and text on one line: two harmless halves can make an instruction.
-    const told = skillLine(skill.title, skill.body);
+  if (path.length === 2 && method === "POST") {
+    const sent = body(request, ["companionId", "skillId", "summary"]);
+    const companionId = id(sent.companionId), skillId = id(sent.skillId), summary = line(sent.summary, 100);
+    // What goes on the shelf is the skill as it is stored now, so that is what is scanned (again), with the new line.
+    const own = ((await port.skills(companionId)) as { own?: { id?: unknown; title?: unknown; body?: unknown }[] }).own
+      ?.find(skill => typeof skill.id === "string" && skill.id.toLowerCase() === skillId.toLowerCase());
+    if (own === undefined || typeof own.title !== "string" || typeof own.body !== "string") return notFound();
+    const told = skillLine(own.title, own.body);
     if (told === null) return invalid();
-    const whole = personaRefusal(told);
-    if (whole !== null) return response(422, { code: "SKILL_REFUSED", field: "body", reason: whole } satisfies SkillRefusal);
-    return response(skillId === null ? 201 : 200, await port.saveOwnSkill(companionId, skillId, skill.title, skill.body, skill.enabled));
-  }
-  if (toolsRoute) {
-    if (path[1] === "tool-servers") return method === "GET" ? response(200, await port.toolServers()) : notFound();
-    const companionId = id(path[2]);
-    if (path.length === 4) return method === "GET" ? response(200, await port.companionTools(companionId)) : notFound();
-    const serverId = id(path[4]);
-    if (method === "DELETE") return response(200, await port.removeCompanionTool(companionId, serverId));
-    if (method !== "PUT") return notFound();
-    if (tools === undefined) return response(501, { code: "TOOLS_UNAVAILABLE" });
-    const { token, consent } = body(request, ["token", "consent"]);
-    // consent: the Owner was told that the token is kept (sealed) on this server and used to act for them there.
-    if (consent !== true || typeof token !== "string" || !TOOL_TOKEN.test(token)) return invalid();
-    const offered = ((await port.toolServers()) as { items?: { id?: unknown; url?: unknown }[] }).items
-      ?.find(server => typeof server.id === "string" && server.id.toLowerCase() === serverId.toLowerCase());
-    if (offered === undefined || typeof offered.url !== "string") return notFound();
-    // The same brake as connection tests: this makes the server call out.
-    if (!tools.allow(session.ownerId)) return response(429, { code: "TOOL_CONNECT_LIMIT" });
-    let listed;
-    try {
-      listed = await tools.list(new URL(offered.url), token);
-    } catch (error) {
-      return response(422, { code: "TOOL_CONNECT_FAILED", reason: error instanceof McpError ? error.reason : "UNREACHABLE" } satisfies ToolConnectRefusal);
+    for (const [field, value] of [["summary", summary], ["title", own.title], ["body", own.body], ["body", told], ["summary", `${own.title} ${summary}`]] as const) {
+      const reason = personaRefusal(value);
+      if (reason !== null) return response(422, { code: "SKILL_REFUSED", field, reason } satisfies SharedSkillRefusal);
     }
-    return response(200, await port.saveCompanionTool(companionId, serverId, tools.box.seal(token, companionId), token.length >= 12 ? token.slice(-4) : "", listed));
+    return response(201, await port.shareSkill(companionId, skillId, summary));
   }
-  if (sharedSkillsRoute) {
-    if (path.length === 2 && method === "GET") {
-      const companion = url.searchParams.get("companionId"), words = url.searchParams.get("q")?.trim() ?? "";
-      if (Array.from(words).length > 40) return invalid();
-      return response(200, await port.sharedSkills(companion === null ? null : id(companion), words === "" ? null : words, ...cursor(url)));
-    }
-    if (path.length === 2 && method === "POST") {
-      const sent = body(request, ["companionId", "skillId", "summary"]);
-      const companionId = id(sent.companionId), skillId = id(sent.skillId), summary = line(sent.summary, 100);
-      // What goes on the shelf is the skill as it is stored now, so that is what is scanned (again), with the new line.
-      const own = ((await port.skills(companionId)) as { own?: { id?: unknown; title?: unknown; body?: unknown }[] }).own
-        ?.find(skill => typeof skill.id === "string" && skill.id.toLowerCase() === skillId.toLowerCase());
-      if (own === undefined || typeof own.title !== "string" || typeof own.body !== "string") return notFound();
-      const told = skillLine(own.title, own.body);
-      if (told === null) return invalid();
-      for (const [field, value] of [["summary", summary], ["title", own.title], ["body", own.body], ["body", told], ["summary", `${own.title} ${summary}`]] as const) {
-        const reason = personaRefusal(value);
-        if (reason !== null) return response(422, { code: "SKILL_REFUSED", field, reason } satisfies SharedSkillRefusal);
-      }
-      return response(201, await port.shareSkill(companionId, skillId, summary));
-    }
-    if (path.length === 3 && path[2] === "mine") return method === "GET" ? response(200, await port.mySharedSkills()) : notFound();
-    if (path.length === 3) return method === "DELETE" ? response(200, await port.withdrawSharedSkill(id(path[2]))) : notFound();
-    if (path.length !== 4 || path[3] !== "report" || method !== "POST") return notFound();
-    const { reason, details } = body(request, ["reason", "details"]);
-    if (typeof reason !== "string" || !REPORT_REASONS.includes(reason) || !(details === undefined || typeof details === "string")
-      || Array.from(details?.trim() ?? "").length > 1000) return invalid();
-    return response(200, await port.reportSharedSkill(id(path[2]), reason, details?.trim() ?? ""));
+  if (path.length === 3 && path[2] === "mine") return method === "GET" ? response(200, await port.mySharedSkills()) : notFound();
+  if (path.length === 3) return method === "DELETE" ? response(200, await port.withdrawSharedSkill(id(path[2]))) : notFound();
+  if (path.length !== 4 || path[3] !== "report" || method !== "POST") return notFound();
+  const { reason, details } = body(request, ["reason", "details"]);
+  if (typeof reason !== "string" || !REPORT_REASONS.includes(reason) || !(details === undefined || typeof details === "string")
+    || Array.from(details?.trim() ?? "").length > 1000) return invalid();
+  return response(200, await port.reportSharedSkill(id(path[2]), reason, details?.trim() ?? ""));
+}
+
+async function worldRoute(call: Call): Promise<MvpHttpResponse> {
+  const { request, port, path, method, response } = call;
+  const companionId = id(path[2]);
+  if (path.length === 4 && method === "GET") return response(200, await port.worldEntries(companionId));
+  if (path.length === 5 && method === "DELETE") return response(200, await port.deleteWorldEntry(companionId, id(path[4])));
+  if (!(path.length === 4 && method === "POST") && !(path.length === 5 && method === "PUT")) return notFound();
+  const entryId = path.length === 5 ? id(path[4]) : null;
+  const entry = worldEntry(request);
+  // An entry is sent to the model like a persona text: the same scan, on the words and on the text.
+  for (const [field, text] of [["keys", entry.keys.join("\n")], ["body", entry.body]] as const) {
+    const reason = personaRefusal(text);
+    if (reason !== null) return response(422, { code: "WORLD_ENTRY_REFUSED", field, reason } satisfies WorldEntryRefusal);
   }
-  if (worldRoute) {
-    const companionId = id(path[2]);
-    if (path.length === 4 && method === "GET") return response(200, await port.worldEntries(companionId));
-    if (path.length === 5 && method === "DELETE") return response(200, await port.deleteWorldEntry(companionId, id(path[4])));
-    if (!(path.length === 4 && method === "POST") && !(path.length === 5 && method === "PUT")) return notFound();
-    const entryId = path.length === 5 ? id(path[4]) : null;
-    const entry = worldEntry(request);
-    // An entry is sent to the model like a persona text: the same scan, on the words and on the text.
-    for (const [field, text] of [["keys", entry.keys.join("\n")], ["body", entry.body]] as const) {
-      const reason = personaRefusal(text);
-      if (reason !== null) return response(422, { code: "WORLD_ENTRY_REFUSED", field, reason } satisfies WorldEntryRefusal);
-    }
-    return response(entryId === null ? 201 : 200, await port.saveWorldEntry(companionId, entryId, entry.keys, entry.body, entry.enabled));
+  return response(entryId === null ? 201 : 200, await port.saveWorldEntry(companionId, entryId, entry.keys, entry.body, entry.enabled));
+}
+
+async function remindersRoute(call: Call): Promise<MvpHttpResponse> {
+  const { port, path, method, response } = call;
+  const companionId = id(path[2]);
+  if (path.length === 5) return method === "DELETE" ? response(200, await port.cancelReminder(companionId, id(path[4]))) : notFound();
+  return method === "GET" ? response(200, await port.reminders(companionId)) : notFound();
+}
+
+async function personaRoute(call: Call): Promise<MvpHttpResponse> {
+  const { request, port, path, method, response } = call;
+  const companionId = id(path[2]);
+  if (method === "GET") return response(200, personaView(await port.persona(companionId)));
+  if (method !== "PUT") return notFound();
+  const { version, fields } = personaInput(request);
+  for (const key of PERSONA_KEYS) {
+    const reason = personaRefusal(fields[key] ?? "");
+    if (reason !== null) return response(422, { code: "PERSONA_REFUSED", field: key, reason } satisfies PersonaRefusal);
   }
-  if (remindersRoute) {
-    const companionId = id(path[2]);
-    if (path.length === 5) return method === "DELETE" ? response(200, await port.cancelReminder(companionId, id(path[4]))) : notFound();
-    return method === "GET" ? response(200, await port.reminders(companionId)) : notFound();
-  }
-  if (personaRoute) {
-    const companionId = id(path[2]);
-    if (method === "GET") return response(200, personaView(await port.persona(companionId)));
-    if (method !== "PUT") return notFound();
-    const { version, fields } = personaInput(request);
-    for (const key of PERSONA_KEYS) {
-      const reason = personaRefusal(fields[key] ?? "");
-      if (reason !== null) return response(422, { code: "PERSONA_REFUSED", field: key, reason } satisfies PersonaRefusal);
-    }
-    return response(200, personaView(await port.savePersona(companionId, version, fields)));
-  }
-  if (diaryRoute) {
-    const companionId = id(path[2]);
-    if (path.length === 5) return method === "DELETE" ? response(200, await port.deleteDiary(companionId, id(path[4]))) : notFound();
-    if (method === "GET") return response(200, await port.diary(companionId, ...cursor(url)));
-    if (method === "POST") return response(200, await replies.writeDiary(companionId, port));
-    return notFound();
-  }
+  return response(200, personaView(await port.savePersona(companionId, version, fields)));
+}
+
+async function diaryRoute(call: Call): Promise<MvpHttpResponse> {
+  const { port, url, path, method, replies, response } = call;
+  const companionId = id(path[2]);
+  if (path.length === 5) return method === "DELETE" ? response(200, await port.deleteDiary(companionId, id(path[4]))) : notFound();
+  if (method === "GET") return response(200, await port.diary(companionId, ...cursor(url)));
+  if (method === "POST") return response(200, await replies.writeDiary(companionId, port));
+  return notFound();
+}
+
+async function chatsRoute(call: Call): Promise<MvpHttpResponse> {
+  const { request, session, port, url, path, method, traceId, replies, tools, response } = call;
   const [, , chatId, part, messageId, action] = path;
   if (chatId === undefined) {
     if (method === "GET") return response(200, await port.list());
@@ -1090,4 +1126,71 @@ export async function handleChatRequest(
   if ((part === "messages" && messageId === undefined) || part === "voice") await noteCrisis(port, chat, result);
   if (replying(result)) replies.kick(chat, port, session.pictures);
   return response((part === "messages" && action === undefined) || part === "voice" ? 201 : 200, result);
+}
+
+/** The path after /v0/ as a pattern: `:id` is any one part (the route checks that it is an id), the rest is a regular expression. */
+const at = (pattern: string): RegExp => new RegExp(`^(?:${pattern.replaceAll(":id", "[^/]*")})$`);
+
+/**
+ * Every path this file answers, and the route that does. A path listed here is answered here whatever
+ * the method (the route says 404 for one it does not take), except where a method is named: then
+ * only that method is this file's. No path fits two lines.
+ */
+const ROUTES: readonly (readonly [path: RegExp, route: (call: Call) => Promise<MvpHttpResponse>, method?: string])[] = [
+  [at("chats(/.*)?"), chatsRoute],
+  [at("dms(/.*)?"), call => dmRoute(call.request, call.session, call.port, call.url, call.path, call.response)],
+  [at("companions/:id"), deleteCompanionRoute, "DELETE"],
+  [at("companions/:id/chat-settings"), settingsRoute],
+  [at("companions/:id/persona"), personaRoute],
+  [at("companions/:id/connection"), connectionRoute],
+  [at("companions/:id/agent-keys(/:id)?"), agentKeysRoute],
+  [at("companions/:id/actions"), actionsRoute],
+  [at("companions/:id/diary(/:id)?"), diaryRoute],
+  [at("companions/:id/diary-settings"), diarySettingsRoute],
+  [at("companions/:id/memories(/:id)?"), memoriesRoute],
+  [at("companions/:id/reminders(/:id)?"), remindersRoute],
+  [at("companions/:id/world-entries(/:id)?"), worldRoute],
+  [at("companions/:id/(skills|own-skills)(/:id)?"), skillsRoute],
+  [at("tool-servers|companions/:id/tools(/:id)?"), toolsRoute],
+  [at("shared-skills(/:id){0,2}"), sharedSkillsRoute],
+  [at("persona-templates"), templatesRoute],
+  [at("companions/:id/anniversary"), anniversaryRoute],
+  [at("companions/:id/(days(/:id)?|marriage|secret)"), daysRoute],
+  [at("companions/:id/mood"), moodRoute],
+  [at("companions/:id/home-changes(/seen)?"), homeChangesRoute],
+  [at("companions/:id/week"), weekRoute],
+  [at("companions/:id/badges"), badgeWallRoute],
+  [at("badges"), badgesRoute],
+  [at("owner/avatar|companions/:id/avatar"), avatarRoute],
+  [at("owner/city|cities"), cityRoute],
+  [at("owner/birth-date"), birthDateRoute],
+  [at("chat-models"), modelsRoute],
+  [at("voices(/:id/sample)?"), voicesRoute],
+  [at("features"), featuresRoute],
+  [at("wallet"), walletRoute],
+  [at("feedback(/:id/(messages|read))?"), feedbackRoute],
+  [at("support(/(messages|read))?"), supportRoute],
+  [at("covenant(/accept)?"), covenantRoute],
+  [at("push-devices/:id"), pushRoute],
+  [at("export"), exportRoute],
+  [at("account"), accountRoute],
+];
+
+export async function handleChatRequest(
+  request: MvpHttpRequest, session: AuthenticatedOwnerSession, traceId: string, replies: ChatReplies, catalog?: ChatCatalog,
+  connections?: Connections, tools?: Tools,
+): Promise<MvpHttpResponse | undefined> {
+  const url = new URL(request.url, "https://chat.invalid");
+  const path = url.pathname.replace(/\/$/, "").split("/").slice(1); // ["v0", ...]
+  const method = request.method.toUpperCase();
+  const rest = path.slice(1).join("/");
+  const route = path[0] !== "v0" ? undefined
+    : ROUTES.find(([pattern, , only]) => pattern.test(rest) && (only === undefined || only === method))?.[1];
+  if (route === undefined) return undefined;
+  const port = session.chat;
+  const response = (status: number, payload: unknown): MvpHttpResponse => ({
+    status, body: payload, headers: { "content-type": "application/json", "cache-control": "no-store", "x-trace-id": traceId },
+  });
+  if (!port) return response(501, { code: "CHAT_UNAVAILABLE" });
+  return route({ request, session, port, url, path, method, traceId, replies, catalog, connections, tools, response });
 }

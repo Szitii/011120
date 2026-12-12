@@ -8,6 +8,7 @@ import { ChatReplies, devChatModel } from "../chat/replies.ts";
 import { devSpeaker, devTranscriber, VoiceCatalog, Voices } from "../chat/voices.ts";
 import { MvpApiBoundary } from "./mvp-api.ts";
 import { VERSION } from "../version.ts";
+import type { databaseHealth } from "./health.ts";
 import type { MvpHttpRequest, OwnerSessionResolver } from "./types.ts";
 
 // The largest body any route takes is a voice message (a minute of audio, base64 in JSON); every route caps its own fields.
@@ -89,6 +90,8 @@ export const createMobileHttpServer = (
   mode: "stage1-mobile-dev" | "supabase-auth",
   chat: { readonly replies: ChatReplies; readonly catalog?: ChatCatalog; readonly connections?: Connections; readonly tools?: Tools } =
     { replies: mode === "stage1-mobile-dev" ? new ChatReplies(devChatModel, undefined, new Voices(VoiceCatalog.load(), devSpeaker, devTranscriber)) : new ChatReplies() },
+  /** Whether the database answers (databaseHealth); without it /healthz only says that the server is up. */
+  health?: ReturnType<typeof databaseHealth>,
 ) => {
   const api = new MvpApiBoundary({
     sessions,
@@ -104,7 +107,8 @@ export const createMobileHttpServer = (
       return;
     }
     if (request.url === "/healthz") {
-      writeJson(response, 200, { ok: true, mode, version: VERSION });
+      const { ok, database } = health === undefined ? { ok: true, database: undefined } : await health();
+      writeJson(response, ok ? 200 : 503, { ok, mode, version: VERSION, ...(database === undefined ? {} : { database }) });
       return;
     }
     const gone = new AbortController();

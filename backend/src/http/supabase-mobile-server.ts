@@ -9,6 +9,7 @@ import type { ChatPort } from "../chat/port.ts";
 import { PostgresChatAdapter } from "../chat/postgres.ts";
 import { createPgPool, PgOwnerExecutor } from "../persistence/postgres/client.ts";
 import { PushSender } from "../push/sender.ts";
+import { databaseHealth } from "./health.ts";
 import { createMobileHttpServer } from "./mobile-server.ts";
 import { SupabaseOwnerSessionResolver } from "./supabase-owner-session.ts";
 
@@ -17,7 +18,8 @@ export const createSupabaseMobileHttpServer = (input: {
   supabaseUrl: string;
   publishableKey: string;
   chat?: Parameters<typeof createMobileHttpServer>[2];
-}) => createMobileHttpServer(new AgentKeyResolver(input.pool, new SupabaseOwnerSessionResolver(input)), "supabase-auth", input.chat);
+}) => createMobileHttpServer(new AgentKeyResolver(input.pool, new SupabaseOwnerSessionResolver(input)), "supabase-auth", input.chat,
+  databaseHealth(() => input.pool.query("select 1")));
 
 async function main() {
   const {

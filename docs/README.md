@@ -22,14 +22,14 @@
 | [DEPLOY.md](manual/DEPLOY.md) | 部署：Supabase 东京 + Fly.io 东京。 |
 | [CI_FALLBACK.md](manual/CI_FALLBACK.md) | GitHub 自动检查用不了时，在自己电脑上跑同一套检查（英文）。 |
 
-## `design/`：工程底线（英文）
+## `design/`：工程底线
 
-早期写的技术文档，记录工程底线。产品名、界面、收费和 `PRODUCT_DIRECTION.md` 不一致时以后者为准，但安全底线不能因此降低。
+除了 `ARCHITECTURE.md`，都是早期写的英文技术文档，记录工程底线。产品名、界面、收费和 `PRODUCT_DIRECTION.md` 不一致时以后者为准，但安全底线不能因此降低。
 
 | 文件 | 是什么 |
 |---|---|
 | [PROJECT_CONSTITUTION.md](design/PROJECT_CONSTITUTION.md) | 项目宪章：工程原则。 |
-| [V0_ARCHITECTURE.md](design/V0_ARCHITECTURE.md) | 架构。 |
+| [ARCHITECTURE.md](design/ARCHITECTURE.md) | 系统现在是怎么搭的：部件、一个请求怎么走、回复怎么写出来、现在的取舍（中文，对着代码写的）。 |
 | [V0_DOMAIN_MODEL.md](design/V0_DOMAIN_MODEL.md) | 领域模型。 |
 | [SECURITY_MODEL.md](design/SECURITY_MODEL.md) | 安全模型。 |
 | [COMPUTE_MODEL.md](design/COMPUTE_MODEL.md) | 算力和计费模型。 |
