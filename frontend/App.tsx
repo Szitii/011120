@@ -262,7 +262,9 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
   const { skin, ui } = useSkin();
   const [cache] = useState(() => new ViewerSensitiveCache());
   const [chatDrafts] = useState(() => createChatDraftStore());
-  const [nav, setNav] = useState<NavigationState>(initialNavigationState);
+  const [initialNav] = useState(initialNavigationState);
+  const [nav, setNav] = useState<NavigationState>(initialNav);
+  const [landingResolved, resolveLanding] = useState(false);
   const [identity, setIdentity] = useState<LoadState<ActiveIdentityContext>>({ kind: "loading" });
   const [identityRevision, setIdentityRevision] = useState(0);
   const [world, setWorld] = useState<LoadState<WorldCollection>>({ kind: "idle" });
@@ -298,12 +300,12 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
     tab: "world" as const,
   };
   useEffect(() => {
-    if (identity.kind === "success" || identity.kind === "error") onStartupReady();
+    if (landingResolved || identity.kind === "error") onStartupReady();
     if (identity.kind === "error") onHomeVisualReady?.();
-    if (identity.kind === "success" && !client.api.community) {
+    if (landingResolved && (route.type !== "root" || route.tab !== "world" || !client.api.community)) {
       onHomeVisualReady?.();
     }
-  }, [client.api.community, identity.kind, onHomeVisualReady, onStartupReady]);
+  }, [client.api.community, identity.kind, landingResolved, route, onHomeVisualReady, onStartupReady]);
   const identityValue = identity.kind === "success" ? identity.value : undefined;
   const identityId = identityValue?.activeSubject.id ?? "anonymous";
   const subject = identityValue?.activeSubject;
@@ -511,6 +513,18 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
   const dmsEnabled = Boolean(dms && dmEnabled(features?.userDms, viewer?.kind, isMockMode) && !identitySwitchPending);
   const pushStatus = usePushRegistration(account ? client.api.chat : undefined, features?.push, appActive);
   const [pendingPush, setPendingPush] = useState<unknown>();
+  useLayoutEffect(() => {
+    if (landingResolved || !identityValue) return;
+    if (nav === initialNav && !pendingPush && ownerId) {
+      if (ownerCompanions.kind === "loading" || ownerCompanions.kind === "idle") {
+        // A slow roster must not trap the user behind startup or steal focus later.
+        const fallback = setTimeout(() => resolveLanding(true), 1200);
+        return () => clearTimeout(fallback);
+      }
+      if (availableCompanions.length) setNav(current => current === initialNav ? selectTab(current, "home") : current);
+    }
+    resolveLanding(true);
+  }, [landingResolved, identityValue, nav, initialNav, pendingPush, ownerId, ownerCompanions.kind, availableCompanions.length]);
   const requestedPushOwner = useRef(false);
   usePushResponses(Boolean(account && authenticatedOwner), data => {
     requestedPushOwner.current = false;
