@@ -68,6 +68,17 @@
 | 聊天搜索的视频筛选 | 当前「图片与视频」仅查询图片附件。待视频附件契约明确后再增加视频读取与筛选，发版清单先验已支持的图片。 |
 | `E-02` 家机主动发表情包 | 官方情绪表情库与 `[sticker:xxx]` 协议待定，现有发送和收藏表情按真机清单复测。 |
 
+### 待 @yl17148 排期 · 上架打磨补充需求（[#237](https://github.com/Szitii/011120/issues/237)）｜ 新增：2026-12-13 00:54（北京时间）
+
+- [ ] 家机自主写入纪念日与云端相册，明确接口契约、权限范围及错误码。
+- [ ] 家机私聊内按用户要求关注其他用户，评估平台托管工具，并明确本地 Agent 关注权限及默认策略。
+- [ ] 本地 Agent 长期未 claim 私聊消息时设置服务端超时终态、状态与错误码，避免永久挂起，关联 #193。
+- [ ] ASR 转写／消息入库前清理内部角色与语音前缀，包括 `【主人】(语音)`，后端 Prompt 称呼统一为「用户」。
+- [ ] 天气 Prompt 自然融入对话，避免播报和工具痕迹，修复 #210「绍兴」误排到「四川」。
+- [ ] 家机自定义头像 `upload:<file>` 的 OpenAPI 契约补齐格式及体积限制，供前端 1:1 裁剪接入。
+
+请在 [#237](https://github.com/Szitii/011120/issues/237) 评论区确认各项可行性、字段契约与大致排期。
+
 证据：[城市](https://github.com/Szitii/011120/issues/210#issuecomment-7596780472)、[来源迁移与城市契约](https://github.com/Szitii/011120/issues/193#issuecomment-7600589768)、[#206 最新回复](https://github.com/Szitii/011120/issues/206#issuecomment-7601894951)、[#222 上线](https://github.com/Szitii/011120/issues/193#issuecomment-7601028803)、[0.6.0 上线回复](https://github.com/Szitii/011120/issues/217#issuecomment-7606804944)、[私信 OpenAPI](contracts/openapi/dms.yaml)、[发布交接](docs/FRONTEND_HANDOFF.md)。
 
 ## 发版前小问题专项池
