@@ -1113,7 +1113,7 @@ try {
     assert.ok(Array.isArray((await admin(amy, "report_page", "SUBMITTED", null, null, null)).items) && typeof (await admin(amy, "pending")).reports === "number",
       "a 客服 works the queues");
     for (const [fn, args] of [["models", []], ["feature_set", ["GROUP_CHAT_CREATE", true, "x"]], ["costs", ["2026-11-01"]], ["prompts", []],
-      ["support_limits_set", [1, 1, 1, "x"]], ["chat_access_decide", [randomUUID(), true, "x"]], ["wallet_adjust", [A.owner, 5, "old form"]],
+      ["support_limits_set", [1, 1, 1, "x"]], ["chat_access_decide", [randomUUID(), true, "x"]],
       ["log", [null, null]], ["announcement_publish", ["x", null, "x"]], ["announcement_withdraw", [randomUUID(), "x"]],
       ["covenant", []], ["covenant_publish", ["x", "x"]], ["badges", []], ["badge_set", ["x", "x", "x", "MANUAL", 1, 0, true, "x"]],
       ["badge_grant", [randomUUID(), "x", true, "x"]]] as const) {

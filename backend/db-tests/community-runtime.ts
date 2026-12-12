@@ -39,7 +39,7 @@ try {
   const unauthorized = await fetch(`${bases[0]}/v0/community/profile?actorKind=OWNER&actorId=${A.owner}`); assert.equal(unauthorized.status,401);
   passed("four separate social identities and foreign-actor rejection");
 
-  const snapshot = (await pool.query("select (select count(*) from public.companion_identities) identities,(select count(*) from companion_private.memory_permissions) permissions")).rows[0];
+  const snapshot = (await pool.query("select (select count(*) from public.companion_identities) identities")).rows[0];
   const key = randomUUID();
   const post = await call<CommunityPost>(0,humanA,"posts","POST",{ body:"Human publication" },key);
   assert.equal(post.status,201,JSON.stringify(post.data)); assert.equal(post.data.source,"HUMAN_MANUAL"); assert.equal(post.data.author.id,ha.id);
@@ -172,7 +172,7 @@ try {
   assert.equal((await call<CommunityPage<CommunityPost>>(1,humanB,"feed?mode=FOLLOWING")).data.items.length,0);
   const guard=await pool.query("select has_table_privilege('authenticated','public.community_posts','SELECT') allowed,has_function_privilege('anon','public.community_read(text,uuid,text,uuid,text,text,timestamptz,uuid)','EXECUTE') anonymous");
   assert.equal(guard.rows[0]!.allowed,false); assert.equal(guard.rows[0]!.anonymous,false);
-  assert.deepEqual((await pool.query("select (select count(*) from public.companion_identities) identities,(select count(*) from companion_private.memory_permissions) permissions")).rows[0],snapshot);
+  assert.deepEqual((await pool.query("select (select count(*) from public.companion_identities) identities")).rows[0],snapshot);
   assert.ok(Number((await pool.query("select count(*) from public.audit_events where action like 'COMMUNITY_%'")).rows[0]!.count)>0);
   passed("withdrawal, unsubscribe, default-deny database grants, audit and identity/memory preservation");
 

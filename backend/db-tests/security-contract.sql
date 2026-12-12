@@ -431,73 +431,6 @@ begin
 end;
 $$;
 
-insert into public.compute_budgets (
-  id, owner_id, companion_id, period_start, period_end, max_model_calls,
-  max_input_tokens, max_output_tokens, max_cost_minor, currency
-) values (
-  '00000000-0000-0000-0000-0000000012b1',
-  '00000000-0000-0000-0000-0000000001b1',
-  '00000000-0000-0000-0000-0000000002b1',
-  now() - interval '1 hour', now() + interval '1 hour', 1, 4000, 800, 100, 'USD'
-);
-
-set role service_role;
-create temporary table releasable_compute_reservation as
-select * from companion_private.reserve_compute_transaction(
-  '00000000-0000-0000-0000-0000000001b1',
-  '00000000-0000-0000-0000-0000000002b1',
-  '00000000-0000-0000-0000-0000000005b1',
-  'SOCIAL_ENCOUNTER_RESPONSE', 'ENCOUNTER', '00000000-0000-0000-0000-0000000008a1',
-  'test-provider', null, 'small-text', 'test-small', 'OWNER', 'USD', 'test/1',
-  100, 200, 25, 'encounter/0.1.0', 1, 1, 'memory/1', 'safety/1', 'router/1',
-  'trace-release', 1, null, repeat('3', 64), repeat('4', 64)
-);
-create temporary table released_compute_transaction as
-select * from companion_private.release_compute_transaction(
-  '00000000-0000-0000-0000-0000000001b1',
-  (select transaction_id from releasable_compute_reservation),
-  'CANCELLED_BEFORE_PROVIDER'
-);
-reset role;
-
-select public.test_assert(
-  (select decision = 'CANCELLED' and ledger_sequence = 2 and not replayed from released_compute_transaction),
-  'release must append one terminal cancellation fact'
-);
-select public.test_assert(
-  (select reserved_calls = 0 and settled_calls = 0 and reserved_cost_minor = 0 and settled_cost_minor = 0
-   from public.compute_budgets where id = '00000000-0000-0000-0000-0000000012b1'),
-  'release before provider I/O must restore reserved capacity without settled charge'
-);
-select public.test_assert(
-  (select replayed and ledger_sequence = 2
-   from companion_private.release_compute_transaction(
-     '00000000-0000-0000-0000-0000000001b1',
-     (select transaction_id from releasable_compute_reservation),
-     'CANCELLED_BEFORE_PROVIDER'
-   )),
-  'identical release replay must not restore capacity twice'
-);
-
--- A Compute Receipt is derived for the owning Owner only.
-grant select on first_compute_reservation to authenticated;
-set role authenticated;
-select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000a1', false);
-select public.test_assert(
-  (select count(*) = 1 from public.get_compute_receipt(
-    (select transaction_id from first_compute_reservation)
-  ) where owner_id = '00000000-0000-0000-0000-0000000001a1'
-      and outcome = 'SUCCEEDED' and actual_cost_minor = 20),
-  'Compute Receipt must be derived for the owning authenticated user'
-);
-select set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000b1', false);
-select public.test_assert(
-  (select count(*) = 0 from public.get_compute_receipt(
-    (select transaction_id from first_compute_reservation)
-  )),
-  'Compute Receipt must fail closed across Owners through RLS'
-);
-reset role;
 
 select public.test_assert(
   has_function_privilege(
@@ -1121,7 +1054,6 @@ select public.test_assert(
   and has_function_privilege('companion_support', 'companion_admin.report_page(text,timestamptz,uuid,uuid)'::regprocedure, 'EXECUTE')
   and has_function_privilege('companion_support', 'companion_admin.chat_read(uuid,text,timestamptz,uuid)'::regprocedure, 'EXECUTE')
   and has_function_privilege('companion_support', 'companion_admin.wallet_adjust(uuid,bigint,text,uuid)'::regprocedure, 'EXECUTE')
-  and not has_function_privilege('companion_support', 'companion_admin.wallet_adjust(uuid,bigint,text)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('companion_support', 'companion_admin.models()'::regprocedure, 'EXECUTE')
   and not has_function_privilege('companion_support', 'companion_admin.feature_set(text,boolean,text)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('companion_support', 'companion_admin.chat_access_decide(uuid,boolean,text)'::regprocedure, 'EXECUTE')

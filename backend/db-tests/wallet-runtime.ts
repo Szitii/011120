@@ -190,14 +190,14 @@ try {
     [1500, true, 20, 500]);
   assert.equal((await wallet() as Enabled).priceVersion, "credits/20-per-cent");
   await setCredits(100, 0);
-  assert.deepEqual((await pool.query("select companion_admin.wallet_adjust($1, 50, 'beta tester') as r", [A.owner])).rows[0]!.r,
+  assert.deepEqual((await pool.query("select companion_admin.wallet_adjust($1, 50, 'beta tester', gen_random_uuid()) as r", [A.owner])).rows[0]!.r,
     { freeCredits: 150, paidCredits: 0 });
-  assert.deepEqual((await pool.query("select companion_admin.wallet_adjust($1, -1000, 'take back') as r", [A.owner])).rows[0]!.r,
+  assert.deepEqual((await pool.query("select companion_admin.wallet_adjust($1, -1000, 'take back', gen_random_uuid()) as r", [A.owner])).rows[0]!.r,
     { freeCredits: 0, paidCredits: 0 }, "never below zero");
   assert.deepEqual(await logged("WALLET_ADJUST"), { credits: -150, before: 150 });
-  await assert.rejects(pool.query("select companion_admin.wallet_adjust($1, 0, 'nothing')", [A.owner]), { code: "22023" });
-  await assert.rejects(pool.query("select companion_admin.wallet_adjust($1, 5, '')", [A.owner]), { code: "22023" });
-  await assert.rejects(pool.query("select companion_admin.wallet_adjust($1, 5, 'nobody')", [randomUUID()]), { code: "P0001" });
+  await assert.rejects(pool.query("select companion_admin.wallet_adjust($1, 0, 'nothing', gen_random_uuid())", [A.owner]), { code: "22023" });
+  await assert.rejects(pool.query("select companion_admin.wallet_adjust($1, 5, '', gen_random_uuid())", [A.owner]), { code: "22023" });
+  await assert.rejects(pool.query("select companion_admin.wallet_adjust($1, 5, 'nobody', gen_random_uuid())", [randomUUID()]), { code: "P0001" });
   // The console's form carries a one-time id: sent twice (a double click), it adds once.
   const form = randomUUID();
   const adjust = () => pool.query("select companion_admin.wallet_adjust($1, 30, 'once', $2) as r", [A.owner, form]);
