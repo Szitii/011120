@@ -26,7 +26,7 @@ import { helpNumbers, turnCrisis } from "./crisis.ts";
 import { promptLines, usablePromptTexts } from "./prompt-texts.ts";
 import type { ConnectionFailure, DiaryWriteResult } from "../../../contracts/chat.ts";
 import type {
-  ChatClaim, ChatOutcome, ChatPort, DiaryJob, FollowUpNote, MemoryJob, MemoryNote, MemoryStart, MoodChange, Picture, PostJob, PostOutcome, PostStart, ReachStart, ReminderChange,
+  ChatClaim, ChatOutcome, ChatPort, DiaryJob, FollowUpNote, LifeJob, LifeStart, MemoryJob, MemoryNote, MemoryStart, MoodChange, Picture, PostJob, PostOutcome, PostStart, ReachStart, ReminderChange,
 } from "./port.ts";
 import type { Pictures } from "./pictures.ts";
 import { ProviderError } from "./providers.ts";
@@ -62,6 +62,9 @@ export type DiaryAnswer = { text: string } | { refused: true } | { failed: "UNAV
 export type PostAnswer = DiaryAnswer | { pass: true };
 
 /** What the model found worth remembering: 0 to 2 sentences, each new or in place of an older memory, and 0 to 2 follow-ups. */
+/** A day of its own life (a few lines), or why there is none. */
+export type LifeAnswer = { text: string | null } | Exclude<DiaryAnswer, { text: string }>;
+
 export type MemoryAnswer = { memories: MemoryNote[]; followUps?: FollowUpNote[] } | Exclude<DiaryAnswer, { text: string }>;
 
 /**
@@ -175,6 +178,8 @@ export interface ChatModel {
   post?(job: PostJob, context: { port: ChatPort; signal: AbortSignal }): Promise<PostAnswer>;
   /** Picks what is worth remembering from the chat; without it, nothing is noted down. */
   memory?(job: MemoryJob, context: { port: ChatPort; signal: AbortSignal }): Promise<MemoryAnswer>;
+  /** Writes a day of the Companion's own life, a few lines; without it, no life is written. */
+  life?(job: LifeJob, context: { port: ChatPort; signal: AbortSignal }): Promise<LifeAnswer>;
 }
 
 /** The model did not answer within the turn's time. */
@@ -198,6 +203,8 @@ const SPEECH_TIMEOUT_MS = 25_000;
 /** Longer messages are sent as text: nobody records a minute-long voice message to say it. */
 const MAX_VOICE_CHARS = 120;
 const MAX_CHARS = 2000;
+/** A day of its own life as the database keeps it, at most. */
+const LIFE_CHARS = 300;
 /** A post of its own is short; the prompt asks for 20 to 200 characters. */
 const MAX_POST_CHARS = 1000;
 const PREVIEW = 40;
@@ -248,6 +255,9 @@ export const devChatModel: ChatModel = {
   },
   async post(job) {
     return { text: `（开发环境假动态）我是${job.companion.displayName}，现在是 ${job.localTime}，这是我发的第 ${job.own.length + 1} 条。` };
+  },
+  async life(job) {
+    return { text: `（开发环境假生活）上午我在小家里过了第 ${job.recent.length + 1} 天\n下午读了几页书` };
   },
   async memory(job) {
     const last = job.messages.findLast(message => message.companionId === null)?.body ?? "";
@@ -431,6 +441,30 @@ export class ChatReplies {
       };
     } catch {
       return null;
+    }
+  }
+
+  /**
+   * Writes the Companion's day of its own life if one is due (the database decides), through the
+   * same output safety scan as its other words: a day the scan would change or stop is not kept, and
+   * is tried again in an hour. Returns how it ended, or why nothing started. Never throws.
+   */
+  async writeLife(companionId: string, port: ChatPort): Promise<"WRITTEN" | "FAILED" | Exclude<LifeStart["status"], "WRITE">> {
+    try {
+      const job = await port.lifeBegin(companionId);
+      if (job.status !== "WRITE") return job.status;
+      let text: string | null = null;
+      try {
+        const model = this.#model;
+        const result = model?.life === undefined ? null : await this.#timed(signal => model.life!(job, { port, signal }));
+        const body = result !== null && "text" in result ? result.text?.trim() ?? "" : "";
+        text = body.length > 0 && body.length <= LIFE_CHARS && this.#safety.scanOutput(body).decision === "ALLOW" ? body : null;
+      } catch {
+        text = null;
+      }
+      return await port.lifeFinish(job.lifeId, job.claimId, text) && text !== null ? "WRITTEN" : "FAILED";
+    } catch {
+      return "FAILED";
     }
   }
 

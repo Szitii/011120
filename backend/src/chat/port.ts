@@ -77,7 +77,30 @@ export interface ChatClaim {
    * while the operators' switch COMPANION_FOLLOW_UP is on. Left out or []: none.
    */
   followUps?: FollowUp[];
+  /** Its own life of today and yesterday, newest first: only while the switch COMPANION_LIFE is on. Left out or []: none. */
+  life?: LifeDay[];
 }
+
+/** A day of the Companion's own life (YYYY-MM-DD) and what it did, a few lines. */
+export interface LifeDay { day: string; body: string }
+
+/** A day of its own life to write (life_begin said WRITE). */
+export interface LifeJob {
+  status: "WRITE";
+  lifeId: string;
+  claimId: string;
+  /** The Owner's today (YYYY-MM-DD). */
+  day: string;
+  companion: ChatClaim["companion"];
+  /** The days before (at most 3), oldest first. */
+  recent: LifeDay[];
+  timeZone?: ChatClaim["timeZone"];
+  ownerName?: ChatClaim["ownerName"];
+  mood?: ChatClaim["mood"];
+}
+
+/** life_begin: a job, or why nothing is written now. OWN_MODEL: the Companion is on the Owner's own key or agent. */
+export type LifeStart = LifeJob | { status: "OFF" | "OWN_MODEL" | "NOT_DUE" | "WRITING" | "DONE" };
 
 /** Something the Owner said was coming, to ask about from `askOn` (YYYY-MM-DD) on. */
 export interface FollowUp { id: string; body: string; askOn: string }
@@ -495,6 +518,12 @@ export interface ChatPort {
   postReserve(runId: string, claimId: string, booking: Booking): Promise<ReservationDecision>;
   /** Server only: hand in the text (body), or end the run with nothing to say or as failed. Null when the run was given up. */
   postFinish(runId: string, claimId: string, body: string | null, nothing: boolean): Promise<PostOutcome | null>;
+  /** Server only: start writing the Companion's day if it is due. */
+  lifeBegin(companionId: string): Promise<LifeStart>;
+  /** Server only: book the model call for the day (like reserve). */
+  lifeReserve(lifeId: string, claimId: string, booking: Booking): Promise<ReservationDecision>;
+  /** Server only: keep the day (body) or mark the attempt failed (null). Whether it was taken. */
+  lifeFinish(lifeId: string, claimId: string, body: string | null): Promise<boolean>;
   /** Server only: start noting memories down if enough was said since the last time. */
   memoryBegin(companionId: string): Promise<MemoryStart>;
   /** Server only: book the model call for the attempt (like reserve). */

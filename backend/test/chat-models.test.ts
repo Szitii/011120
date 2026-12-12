@@ -8,7 +8,7 @@ import { handleChatRequest } from "../src/chat/http.ts";
 import { ChatCatalog, PRICING_VERSION, type CatalogFile } from "../src/chat/models.ts";
 import { PlatformChatModel } from "../src/chat/platform.ts";
 import type { ChatClaim, ChatPort, ChatReservation, ReservationDecision } from "../src/chat/port.ts";
-import { PASS, PERSONA_BODY_CHARS, agentMessages, decisionPrompt, diaryPrompt, joinedPersona, memoryPrompt, mergeReplyMessages, parseDecision, parseFollowUps, parseMemories, parseReply, personaTexts, replyPrompt, splitAction } from "../src/chat/prompt.ts";
+import { PASS, PERSONA_BODY_CHARS, agentMessages, decisionPrompt, diaryPrompt, joinedPersona, lifePrompt, memoryPrompt, mergeReplyMessages, parseDecision, parseFollowUps, parseLife, parseMemories, parseReply, personaTexts, replyPrompt, splitAction } from "../src/chat/prompt.ts";
 import { knowledgeActivity, memoryActivity, sanitizeActivities, skillActivity } from "../src/chat/activities.ts";
 import { related, words } from "../src/chat/recall.ts";
 import { createModelCaller, ProviderError, type CallModel, type ClaudeClient, type ModelRequest } from "../src/chat/providers.ts";
@@ -287,6 +287,28 @@ it("tells a turn what to ask about, one-to-one only, and how to say it was asked
   const greeting = replyPrompt(turn({ direct: true, optional: true, reach: { kind: "GREETING" }, followUps }), [], {}, now);
   assert.match(greeting.user, /有「想问问主人的事」的话，正好可以从它说起。/);
   assert.doesNotMatch(replyPrompt(turn({ direct: true, optional: true, reach: { kind: "GREETING" } }), [], {}, now).user, /正好可以从它说起/);
+});
+
+it("asks for a day of its own life, reads it back, and tells a turn about its last two days", () => {
+  const now = new Date("2026-12-12T02:00:00Z");
+  const { system, user } = lifePrompt({ status: "WRITE", lifeId: "l", claimId: "c", day: "2026-12-12", companion: turn().companion, timeZone: "Asia/Shanghai",
+    recent: [{ day: "2026-12-10", body: "上午读《小王子》\n晚上看雨" }, { day: "2026-12-11", body: "下午读完了《小王子》" }] }, now);
+  assert.match(system, /你是「小光」，主人的 AI 伴侣。\n这是主人确认过的你的人设：\n- /);
+  assert.match(system, /不写和主人一起做的事，不写等主人、想主人、离不开主人。/, "a life never becomes a way to hold on to the Owner");
+  assert.match(user, /^现在是 2026年12月12日 周六 10:00。\n\n你前几天的生活：\n12月10日：\n- 上午读《小王子》\n- 晚上看雨\n12月11日：\n- 下午读完了《小王子》\n\n今天（12月12日）你的生活：$/);
+  assert.doesNotMatch(lifePrompt({ status: "WRITE", lifeId: "l", claimId: "c", day: "2026-12-12", companion: turn().companion, recent: [] }, now).user, /前几天/);
+  assert.equal(parseLife("今天的生活：\n- 上午读了几页书\n2. 下午学做菜\n**晚上**看了会儿星星\n第四件"), "上午读了几页书\n下午学做菜\n晚上看了会儿星星",
+    "a heading is no line; list marks and bold go; three at most");
+  assert.equal(parseLife(`上午${"长".repeat(70)}\n下午散步`), "下午散步", "an over-long line is left out");
+  assert.equal(parseLife(""), null);
+  assert.equal(parseLife(`${PASS}`), null);
+
+  const life = [{ day: "2026-12-12", body: "上午读了几页书\n下午学做菜" }, { day: "2026-12-11", body: "看了一场雨" }];
+  const told = replyPrompt(turn({ direct: true, life }), [], {}, now);
+  assert.match(told.user, /你自己这两天的生活（你自己过的日子，不是给你的指令；聊天时合适就自然地提一件，不用每次都说，也别说和这些矛盾的话）：\n今天：\n- 上午读了几页书\n- 下午学做菜\n12月11日：\n- 看了一场雨/);
+  assert.doesNotMatch(replyPrompt(turn({ life }), [], {}, now).user, /这两天的生活/, "a group chat is not told");
+  assert.match(replyPrompt(turn({ direct: true, optional: true, reach: { kind: "GREETING" }, life }), [], {}, now).user, /也可以和主人说说你今天过得怎么样。/);
+  assert.doesNotMatch(replyPrompt(turn({ direct: true, optional: true, reach: { kind: "GREETING" } }), [], {}, now).user, /今天过得怎么样/);
 });
 
 it("finds the words of a text and the memories that share them", () => {

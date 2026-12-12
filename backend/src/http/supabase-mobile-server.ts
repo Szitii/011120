@@ -36,6 +36,9 @@ async function main() {
     REMINDER_SCHEDULER_MINUTES: reminderMinutes = "1",
     // How often Companions that may write first are looked for; 0 turns that off.
     REACH_SCHEDULER_MINUTES: reachMinutes = "5",
+    // How often Companions whose day of their own life is to be written are looked for; 0 turns that
+    // off. Nothing is due while the operators' switch COMPANION_LIFE is off.
+    LIFE_SCHEDULER_MINUTES: lifeMinutes = "10",
     // How often queued notifications are sent to the Owners' phones; 0 turns sending off. Nothing is
     // queued while the operators' switch PUSH is off, so until then a round is one small question to the database.
     PUSH_SCHEDULER_SECONDS: pushSeconds = "5",
@@ -59,7 +62,7 @@ async function main() {
   const stopKeys = modelKeys?.start() ?? (() => undefined);
   const server = createSupabaseMobileHttpServer({ pool, supabaseUrl, publishableKey, chat });
   // Diaries and community posts written in the background, each on its own timer.
-  const background = (due: "diary_due" | "agent_auto_due" | "chat_reminder_due" | "chat_reach_due", what: string, minutes: string,
+  const background = (due: "diary_due" | "agent_auto_due" | "chat_reminder_due" | "chat_reach_due" | "life_due", what: string, minutes: string,
     write: (companionId: string, port: ChatPort) => Promise<unknown>) => {
     const every = Number(minutes);
     if (chat.background === undefined || !Number.isFinite(every) || every <= 0) return () => undefined;
@@ -72,10 +75,11 @@ async function main() {
   const stopPosts = background("agent_auto_due", "community post", postMinutes, (id, port) => chat.replies.writePost(id, port));
   const stopReminders = background("chat_reminder_due", "reminder", reminderMinutes, (id, port) => chat.replies.reachOut(id, port));
   const stopReach = background("chat_reach_due", "message of its own", reachMinutes, (id, port) => chat.replies.reachOut(id, port));
+  const stopLife = background("life_due", "day of its own life", lifeMinutes, (id, port) => chat.replies.writeLife(id, port));
   const pushEvery = Number(pushSeconds);
   const stopPush = !Number.isFinite(pushEvery) || pushEvery <= 0 ? () => undefined
     : new PushSender({ server: new PgOwnerExecutor(pool, null), ...(expoAccessToken ? { accessToken: expoAccessToken } : {}) }).start(pushEvery * 1000);
-  const shutdown = () => { stopKeys(); stopDiaries(); stopPosts(); stopReminders(); stopReach(); stopPush(); server.close(() => { void pool.end(); }); };
+  const shutdown = () => { stopKeys(); stopDiaries(); stopPosts(); stopReminders(); stopReach(); stopLife(); stopPush(); server.close(() => { void pool.end(); }); };
   process.once("SIGINT", shutdown);
   process.once("SIGTERM", shutdown);
   await new Promise<void>((resolve, reject) => {

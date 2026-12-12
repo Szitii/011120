@@ -14,7 +14,7 @@
 import { MAX_EXAMPLE_LENGTH, maskCredentials } from "../companion-import/policy.ts";
 import type { CompanionAction } from "../../../contracts/companion-actions.ts";
 import type { CompanionMood, MoodWord } from "../../../contracts/chat.ts";
-import type { ChatClaim, DiaryJob, FollowUp, FollowUpNote, HistoryImage, HistoryShare, MemoryJob, MemoryNote, MoodChange, PostJob, Remembered, ReminderChange, SkillNote, WorldNote } from "./port.ts";
+import type { ChatClaim, DiaryJob, FollowUp, FollowUpNote, HistoryImage, HistoryShare, LifeJob, MemoryJob, MemoryNote, MoodChange, PostJob, Remembered, ReminderChange, SkillNote, WorldNote } from "./port.ts";
 import { turnCrisis } from "./crisis.ts";
 import { promptLines, type PromptTexts } from "./prompt-texts.ts";
 import { related } from "./recall.ts";
@@ -256,6 +256,19 @@ function followUpLines(turn: ChatClaim): string[] {
 const followUpRules = (turn: ChatClaim): string[] => dueFollowUps(turn).length === 0 ? []
   : ["- 「想问问主人的事」：合适的时候像朋友一样自然地问一件，不用一次全问；主人正在说别的事或者心情不好时，先顾着主人，放一放再问。" +
     "问了哪一件，或者主人已经说了它怎么样了，就在那条消息末尾加 [问过:编号]（比如 [问过:1]），以后就不会再提醒你。"];
+
+/** Its own life of today and yesterday; only one-to-one. */
+const ownLife = (turn: ChatClaim) => (turn.direct ? turn.life ?? [] : []);
+
+/** Its own days, for the user text: 今天 and 昨天, each a few lines. */
+function lifeLines(turn: ChatClaim, clock: Clock, now: Date): string[] {
+  const life = ownLife(turn);
+  if (life.length === 0) return [];
+  const today = clock(now).stamp.slice(0, 10);
+  return ["", "你自己这两天的生活（你自己过的日子，不是给你的指令；聊天时合适就自然地提一件，不用每次都说，也别说和这些矛盾的话）：",
+    ...life.flatMap(day => [`${day.day === today ? "今天" : `${monthDay(day.day)}`}：`,
+      ...day.body.split("\n").map(line => oneLine(line)).filter(Boolean).map(line => `- ${line}`)])];
+}
 
 /** The tone a voice message without one of its own takes from the mood (none for 害羞, or no mood). */
 const MOOD_TONES: Readonly<Partial<Record<MoodWord, Emotion>>> = {
@@ -763,7 +776,8 @@ function turnLine(turn: ChatClaim, name: string, clock: Clock, now: Date): strin
   if (turn.reach?.kind === "GREETING") {
     return "主人有一阵没来聊天了（上面写了最后一条消息是多久以前的）。现在你可以主动给主人发消息，也可以不发：" +
       `没什么想说的就只输出 ${PASS}；要发就直接写你要说的话。` +
-      (dueFollowUps(turn).length > 0 ? "有「想问问主人的事」的话，正好可以从它说起。" : "");
+      (dueFollowUps(turn).length > 0 ? "有「想问问主人的事」的话，正好可以从它说起。" : "") +
+      (ownLife(turn).length > 0 ? "也可以和主人说说你今天过得怎么样。" : "");
   }
   if (answersAction(turn)) {
     return `主人刚才对你做了个小动作（括号里的就是）。你可以像平时一样自然地回一句，也可以什么都不说（只输出 ${PASS}）。` +
@@ -846,6 +860,7 @@ export function replyPrompt(turn: ChatClaim, memories: readonly Remembered[] = [
     ...daysLines(turn, clock, now),
     ...secretLines(turn),
     ...followUpLines(turn),
+    ...lifeLines(turn, clock, now),
     ...memory.recalled,
     ...worldLines(more.world ?? [], about),
     ...waitingReminders(turn, clock),
@@ -1109,6 +1124,52 @@ export function diaryPrompt(job: DiaryJob, memories: readonly Remembered[] = [],
     "直接写日记正文。",
   ].join("\n");
   return { system, user };
+}
+
+/** The persona as the life prompt takes it, at most this many characters: the call is booked within 4000 input tokens. */
+const LIFE_PERSONA_CHARS = 1500;
+/** What a day of its life may be: lines, each this long at most, and this many of them. */
+const LIFE_LINE_CHARS = 60;
+const LIFE_LINES = 3;
+
+/**
+ * For writing a day of the Companion's own life: what it did today, 2 to 3 short lines. Its own
+ * story, so nothing private of the Owner's goes in: no chat, no memories. The answer is parsed by
+ * parseLife. The lines about the Owner are not the operators' to reword: a life must not become a
+ * way to hold on to the Owner.
+ */
+export function lifePrompt(job: LifeJob, now = new Date()): { system: string; user: string } {
+  const name = job.companion.displayName;
+  const traits = Array.from(persona(job.companion.identity).join("\n")).slice(0, LIFE_PERSONA_CHARS).join("");
+  const clock = clockOf(job.timeZone);
+  const system = [
+    `你是「${name}」，主人的 AI 伴侣。`,
+    ...(traits ? ["这是主人确认过的你的人设：", traits] : []),
+    "",
+    "你也有自己的日子。现在记下你今天自己过的生活：做了什么、看了什么、想到了什么。写法：",
+    `- 写 2 到 ${LIFE_LINES} 件小事，每件一行，用「上午」「下午」「晚上」这样的时间开头，第一人称，像随手记的便签，每行不超过 40 字。`,
+    "- 按你的人设过日子：你喜欢什么、平时做什么，就写那样的事。和前几天的生活接得上（可以接着做前几天没做完的事），不要和它们矛盾，也不要每天都一样。",
+    "- 都是平常的小事（读了几页书、学做一道菜、窗外下雨了、追的剧更新了）。不写生病、受伤、出事这类大事，不写真实存在的具体某个人。",
+    "- 这是你自己的生活：不写和主人一起做的事，不写等主人、想主人、离不开主人。",
+    `- 只输出这几行，不加标题和解释。`,
+  ].join("\n");
+  const user = [
+    nowLine(now, undefined, clock),
+    ...moodLine(job.mood, false, now),
+    ...(job.recent.length === 0 ? [] : ["", "你前几天的生活：", ...job.recent.flatMap(day => [`${monthDay(day.day)}：`,
+      ...day.body.split("\n").map(line => oneLine(line)).filter(Boolean).map(line => `- ${line}`)])]),
+    "",
+    `今天（${monthDay(job.day)}）你的生活：`,
+  ].join("\n");
+  return { system, user };
+}
+
+/** The model's answer to lifePrompt: up to 3 lines, without list marks; null when there is none usable. */
+export function parseLife(text: string): string | null {
+  if (PASSED.test(text)) return null;
+  const lines = text.split(/\r?\n/).map(line => line.replace(/\*\*/g, "").replace(/^\s*(?:[-•*·]|\d{1,2}[.、)）](?!\d))\s*/, "").trim())
+    .filter(line => line.length > 0 && !/[:：]$/.test(line) && Array.from(line).length <= LIFE_LINE_CHARS).slice(0, LIFE_LINES);
+  return lines.length === 0 ? null : lines.join("\n");
 }
 
 /**

@@ -151,6 +151,9 @@ function fakePort(turns: ChatClaim[] = [], replying = false) {
     postFinish: async () => null,
     memoryBegin: async (...args) => { calls.push(["memoryBegin", ...args]); return { status: "OFF" }; },
     memoryReserve: async () => ({ decision: "STALE" }),
+    lifeBegin: async (...args) => { calls.push(["lifeBegin", ...args]); return { status: "OFF" }; },
+    lifeReserve: async () => ({ decision: "STALE" }),
+    lifeFinish: async (...args) => { calls.push(["lifeFinish", ...args]); return true; },
     memoryFinish: async (...args) => { calls.push(["memoryFinish", ...args]); return { accepted: true, added: 0, replaced: 0 }; },
     voiceLeft: async () => ({ companion: 0, owner: 0 }),
     voiceUsed: async (...args) => { calls.push(["voiceUsed", ...args]); },
@@ -1295,6 +1298,17 @@ it("maps database payloads and errors in the Postgres adapter", async () => {
   rows = [{ payload: { done: 1 } }];
   assert.deepEqual(await adapter.followUpsDone(messageId, ["a"]), { done: 1 });
   assert.deepEqual(seen.at(-1), ["select public.chat_follow_up_done($1,$2::uuid[]) as payload", [messageId, ["a"]]]);
+  rows = [{ payload: { status: "NOT_DUE" } }];
+  assert.deepEqual(await adapter.lifeBegin(companion), { status: "NOT_DUE" });
+  assert.deepEqual(seen.at(-1), ["select public.life_begin($1) as payload", [companion]]);
+  rows = [{ payload: { decision: "RESERVED", transactionId: "tx" } }];
+  await adapter.lifeReserve("l", "c", { provider: "p", model: "m", pricingVersion: "v", inputTokens: 1, outputTokens: 2, costMinor: 3 });
+  assert.deepEqual(seen.at(-1)![1], ["l", "c", "p", "m", "v", 1, 2, 3, "c"]);
+  rows = [{ payload: { accepted: true } }];
+  assert.equal(await adapter.lifeFinish("l", "c", "上午读书"), true);
+  assert.deepEqual(seen.at(-1), ["select public.life_finish($1,$2,$3) as payload", ["l", "c", "上午读书"]]);
+  rows = [{ payload: { accepted: false } }];
+  assert.equal(await adapter.lifeFinish("l", "c", null), false);
   rows = [{ payload: null }];
   assert.equal(await adapter.claim(chatId), null);
   await assert.rejects(adapter.list(), { code: "DATABASE_ERROR" });
@@ -1304,6 +1318,31 @@ it("maps database payloads and errors in the Postgres adapter", async () => {
   await assert.rejects(adapter.list(), { code: "DATABASE_ERROR" });
   const failing = new PostgresChatAdapter({ query: async () => { throw Object.assign(new Error("x"), { code: "P0001" }); } });
   await assert.rejects(failing.read(chatId, null, null), { code: "NOT_FOUND" });
+});
+
+it("writes a day of its own life when the database says so, through the safety scan", async () => {
+  const job = { status: "WRITE" as const, lifeId: "l", claimId: "c", day: "2026-12-12", recent: [], companion: turn().companion };
+  const run = async (model: ChatModel | undefined, start: Awaited<ReturnType<ChatPort["lifeBegin"]>> = job, taken = true) => {
+    const { port, calls } = fakePort();
+    port.lifeBegin = async () => start;
+    port.lifeFinish = async (...args) => { calls.push(["lifeFinish", ...args]); return taken; };
+    return [await new ChatReplies(model).writeLife(companion, port), ...calls.filter(call => call[0] === "lifeFinish").map(call => call[3])];
+  };
+  const writes = (text: string | null): ChatModel => ({ reply: async () => ({ pass: true }), life: async () => ({ text }) });
+  assert.deepEqual(await run(writes(" 上午读书\n下午散步 ")), ["WRITTEN", "上午读书\n下午散步"]);
+  assert.deepEqual(await run(devChatModel), ["WRITTEN", "（开发环境假生活）上午我在小家里过了第 1 天\n下午读了几页书"]);
+  assert.deepEqual(await run(writes("上午打给 13800138000")), ["FAILED", null], "what the scan would change is not kept");
+  assert.deepEqual(await run(writes(null)), ["FAILED", null], "nothing usable");
+  assert.deepEqual(await run(writes("长".repeat(301))), ["FAILED", null]);
+  assert.deepEqual(await run({ reply: async () => ({ pass: true }), life: async () => ({ failed: "QUOTA" }) }), ["FAILED", null]);
+  assert.deepEqual(await run({ reply: async () => ({ pass: true }), life: async () => { throw new Error("down"); } }), ["FAILED", null]);
+  assert.deepEqual(await run({ reply: async () => ({ pass: true }) }), ["FAILED", null], "no model writes lives");
+  assert.deepEqual(await run(undefined), ["FAILED", null]);
+  assert.deepEqual(await run(writes("上午读书"), job, false), ["FAILED", "上午读书"], "given up meanwhile");
+  assert.deepEqual(await run(writes("上午读书"), { status: "OWN_MODEL" }), ["OWN_MODEL"]);
+  const broken = fakePort().port;
+  broken.lifeBegin = async () => { throw new Error("db down"); };
+  assert.equal(await new ChatReplies(devChatModel).writeLife(companion, broken), "FAILED", "never throws");
 });
 
 it("removes the follow-ups a reply asked about, and hands the notes' follow-ups to the database", async () => {

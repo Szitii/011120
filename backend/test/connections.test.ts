@@ -222,6 +222,10 @@ it("answers through the Owner's key or agent, and through the platform without a
   assert.match(sent[0]!.body.messages[1]!.content, /【主人】我怕黑/);
   sent.length = 0;
   assert.deepEqual(await new ConnectedChatModel(devChatModel, box, post("x")).memory(notes, { port: storePort(external), signal }), { memories: [] });
+  const day = { status: "WRITE" as const, lifeId: "l", claimId: "c", day: "2026-12-12", recent: [], companion: notes.companion as never };
+  assert.deepEqual(await new ConnectedChatModel(devChatModel, box, post("x")).life(day, { port: storePort(byok), signal }),
+    { text: "（开发环境假生活）上午我在小家里过了第 1 天\n下午读了几页书" }, "always the platform's, never the Owner's key");
+  assert.deepEqual(await new ConnectedChatModel(undefined, box, post("x")).life(day, { port: storePort(byok), signal }), { failed: "UNAVAILABLE" });
   assert.equal(sent.length, 0);
   assert.deepEqual(await new ConnectedChatModel(undefined, box, post("x")).memory(notes, { port: storePort(null), signal }), { failed: "UNAVAILABLE" });
   assert.match((await new ConnectedChatModel(devChatModel, box, post("x")).memory(notes, { port: storePort(null), signal }) as { memories: { body: string }[] }).memories[0]!.body, /开发环境假记忆/);
