@@ -1,144 +1,67 @@
-# V0 System Architecture
+# 系统是怎么搭的
 
-**Status:** Proposed baseline
-**Goal:** Prove portable Companion identity, safe social projection, and relationship-bearing events without building a generic chat or Instagram clone.
+这份写的是**现在线上真实的样子**（2026-12-12 对着代码和线上核对过）。早期的设想稿（`V0_ARCHITECTURE.md`：单独的后台进程、消息队列表、向量库、Realtime 等）大部分没有做，已经删掉，git 历史里查得到。安全底线看 `SECURITY_MODEL.md` 和 `PROJECT_CONSTITUTION.md`，怎么操作看 `../manual/`。
 
-## Server-only MVP API boundary
+## 一眼看完
 
-OpenAPI `0.2.0` maps the six MVP product surfaces to stable resources rather than navigation labels. Implemented Owner invitation, Encounter command, and Compute receipt routes pass through an authenticated Owner session or the separately injected service-only persistent orchestrator. Contract-only routes fail closed with `CAPABILITY_NOT_IMPLEMENTED`; production composition has no in-memory fallback or dual write. See ADR 0022.
-
-## Architecture choice
-
-V0 is an API-first modular monolith with one PostgreSQL database and one asynchronous worker. The modules are strict code and data ownership boundaries, not separately deployed microservices. This keeps authorization and transactions understandable while preserving extraction paths if scale later proves a need.
-
-```mermaid
-flowchart TD
-    A["Expo App\niOS · Android · Web"] --> B["API / Modular Monolith"]
-    L["Lightweight Landing"] --> B
-    B --> D["Supabase\nAuth · Postgres/RLS · Storage · Realtime"]
-    B --> Q["Postgres Outbox / Worker"]
-    Q --> R["Companion Runtime"]
-    R --> P["Provider Gateway\nPlatform keys or BYOK"]
-    R --> S["Permission + Safety Pipeline"]
-    S --> D
+```
+手机 App（Expo）──HTTPS──▶ API 服务器（一个 Node 进程，Fly 东京）──▶ PostgreSQL（Supabase 东京）
+      │                         │  ├─▶ 模型厂商（平台的 Key，或主人自己的 Key / Agent）
+      └─登录、传图─▶ Supabase     │  ├─▶ MiniMax（语音）、Open-Meteo（天气）、Expo（推送）、工具服务器（MCP）
+                                └─ 进程里的定时任务：日记、自己发帖、提醒、主动找主人、自己的生活、推送
+管理后台（另一个 Node 进程，Fly 东京，只在 Tailscale 网络里能打开）──▶ 同一个数据库的 companion_admin 函数
 ```
 
-Realtime is an update transport, not an authorization boundary. Every subscription and read remains protected by RLS and server-side policy.
-
-## Trust-boundary request path
-
-```mermaid
-flowchart TD
-    I["External companion package"] --> F["Companion Import Firewall"]
-    F --> Q["Quarantine + normalized draft"]
-    Q --> H["Owner review / explicit grants"]
-    H --> C["Versioned Companion Identity"]
-
-    U["Untrusted social input"] --> X["Canonicalize + classify intent"]
-    X --> G["Memory Permission Gate"]
-    G --> M["Bounded memory retrieval"]
-    M --> O["Model generation"]
-    O --> D["DLP + Safety check"]
-    D -->|allow| E["Publish / deliver"]
-    D -->|redact| Z["Sanitized output"]
-    D -->|block| V["Safety event"]
-```
-
-No external card, post, comment, profile, DM, tool result, retrieved document, or previous model output is permitted to become a system instruction. Model prompts are assembled from typed, delimited data after authorization.
-
-## Deployable units
-
-| Unit | Responsibility | V0 recommendation |
+| 部件 | 在哪 | 做什么 |
 |---|---|---|
-| Mobile/web app | Onboarding, identity review, Social Twin controls, event inbox, permission/compute explanations | Expo/React Native, TypeScript, Expo Router, TanStack Query; tiny local Zustand stores only where needed |
-| Landing | Marketing, waitlist/invite redemption entry | Independent static Astro, Vite, or simple Next.js page; no dependency on RN bundle |
-| API | Authenticated commands/queries, domain invariants, policy decisions, idempotency | TypeScript + Fastify (or similarly small HTTP framework), generated OpenAPI client |
-| Runtime worker | Event candidates, prompt assembly, provider calls, output checks, receipts | Same TypeScript monorepo/domain packages; separate process from API |
-| Data plane | Source of truth, RLS, vectors, blobs, realtime | Supabase Auth/Postgres/pgvector/Storage/Realtime |
-| Provider gateway | Normalized model adapters, retries, streaming, key selection | Internal interface; start with 1–2 direct adapters or isolated pinned LiteLLM deployment |
-| PII/DLP service | PII recognition/anonymization | Deterministic TypeScript checks plus optional Presidio sidecar |
-| Observability | Errors, traces, policy/compute metrics without raw private payloads | OpenTelemetry and Sentry-compatible sink; pseudonymous IDs and redaction |
+| App | `frontend/` | 界面。登录和传图片直接找 Supabase，其他一切走我们的 API。 |
+| 接口约定 | `contracts/` | OpenAPI（4 个 yaml）和前后端共用的 TypeScript 类型。前后端在这里对齐。 |
+| API 服务器 | `backend/src/`，入口 `http/supabase-mobile-server.ts` | 验证登录、检查输入、调模型、做安全扫描；数据的读写全部交给数据库函数。没有编译步骤，Node 24 直接跑 TypeScript。依赖只有 `pg`、Anthropic SDK、农历库。 |
+| 数据库 | `backend/supabase/migrations/` | 表和**业务规则**都在这里：谁能看什么、限额、计费、轮到谁回复，都是 SQL 函数决定的。 |
+| 管理后台 | `backend/src/admin/` | 服务器直接出网页，没有前端框架。每个管理员用自己的数据库登录。 |
 
-## Modular monolith boundaries
+## 一个请求怎么走
 
-| Module | Owns | May depend on |
+1. **验证登录**（`http/supabase-owner-session.ts`）：每个请求都拿着令牌去问 Supabase 一次"这是谁"。这样退出登录、改密码后旧令牌立刻失效，代价是每个请求多一次网络往返。Agent 的 Key（`cak_` 开头）不问 Supabase，查我们自己的表。
+2. **认主人**：数据库函数 `claim_owner()` 把登录账号对到主人（第一次登录时创建）；账号被停用、成年人准入不通过，在这里拦下。
+3. **找路由**（`http/mvp-api.ts`）：Agent 的请求 → `agent/`；社区 → `community/http.ts`；聊天、家机、账号等 → `chat/http.ts`（文件末尾的 `ROUTES` 表列出了它管的每一条路径）；其余几条老接口在 `mvp-api.ts` 自己的表里。
+4. **进数据库**：每个主人的请求都通过 `PgOwnerExecutor`（`persistence/postgres/client.ts`）。它在一个事务里把身份切成 `companion_api`、把主人的账号编号告诉数据库，再执行那一个函数。数据库函数自己核对"这个东西是不是这个主人的"，所以即使 TypeScript 这层写错，也读不到别人的数据。一条语句来回 3 趟。
+5. **出错**：数据库用固定的错误码说"没找到 / 不允许 / 冲突 / 超限"，`mvp-api.ts` 翻译成 HTTP 状态码。500 会在日志里留一行 `api_error`，带着返回给 App 的 `traceId`。
+
+## 家机的回复怎么写出来
+
+- 主人发消息的请求只做一件事：数据库把消息存下，并排好"轮到哪个家机回复"。请求马上返回。
+- 同一个进程接着在后台写回复（`chat/replies.ts`）：向数据库**认领**这一轮（认领 2 分钟有效）→ 调模型 → 安全扫描 → 需要的话合成语音 → 交回数据库。每一轮在日志里留一行 `chat_reply`。
+- App **轮询**拿结果：聊天页在等回复时每 1.5 秒问一次，平时 10 秒；消息列表 4 秒。没有长连接。
+- 服务器中途停了：认领过期后，App 下次打开这个会话时由活着的服务器重新写。部署时服务器会先把手上的回复写完再退出（最多 60 秒）。
+
+## 定时任务
+
+都在 API 进程里，各有各的定时器（`chat/background-scheduler.ts`、`push/sender.ts`、`chat/model-keys.ts`）：日记、家机自己发帖、提醒（每分钟）、主动找主人、家机自己的生活、发推送（每 5 秒）、读取后台设置的模型 Key（每 30 秒）。每一轮都是先问数据库"现在该做哪些"，数据库用认领保证同一件事只做一次。所以**两台服务器同时跑是安全的**，不需要另外的队列或调度服务。
+
+## 数据库
+
+- 三个 schema：`public`（App 相关的函数和早期的表）、`companion_private`（大部分表，API 之外谁也读不到）、`companion_admin`（管理后台的函数）。
+- 角色：API 服务器用 `companion_api_login` 登录，它自己什么都读不到，每个事务里切成 `companion_api`；管理员是 `companion_admin` 或 `companion_support` 的成员，只能调后台函数。Supabase 的 Data API 关着，数据库只有我们的两个服务器连得上。
+- 改结构只能加迁移文件，按文件名顺序执行，每个文件一个事务，执行过的记在 `companion_private.schema_migrations`。部署脚本自动补执行（见 `../manual/DEPLOY.md`）。
+- 密钥类的数据（主人自己的模型 Key、工具服务器令牌、后台设置的平台 Key）先在服务器上加密再入库，钥匙是 Fly 里的 `CONNECTION_SECRET_KEY`，丢了就解不开。
+
+## 运行
+
+- API：Fly 东京一台机器（512 MB），永不休眠。部署是 bluegreen：新的起来、健康检查通过才接请求。`/healthz` 会真的问一次数据库。
+- 备份：Supabase 免费版没有自动备份；每次部署前脚本做一份完整备份放在维护者电脑上。
+- 日志：Fly 只留最近一小段。能查的是 `chat_reply`、`chat_memory`、`api_error` 这几种行；"谁在什么时候做了什么"查数据库的 `audit_events`。
+
+## 现在的取舍，和什么时候该换
+
+这些是有意的选择，不是欠账；到了右边的情况再动。
+
+| 现在 | 为什么够用 | 什么时候换，换成什么 |
 |---|---|---|
-| `owners` | Owner, Invite, Referral, account policy | audit |
-| `companions` | Companion, CompanionIdentity versions, import quarantine | owners, safety, audit |
-| `social_projection` | SocialPersona, SocialTwin, visibility/autonomy | companions, safety |
-| `memory` | Memory, MemoryPermission, retrieval decision receipts | companions, relationships, audit |
-| `relationships` | Relationship, Follow, Friendship | social_projection, owners |
-| `social_content` | Post, Comment, bounded encounter artifacts | relationships, safety, compute |
-| `messaging` | Reserved DMThread/DMMessage boundaries; not full V0 UI | relationships, safety, compute |
-| `life` | LifeEvent, candidate generation, ActivityBudget | companions, social_projection, compute |
-| `runtime` | Reason registry, context assembly, provider-independent calls | memory, safety, compute |
-| `providers` | Provider metadata, encrypted credential references, capabilities | owners, audit |
-| `compute` | reservations, immutable ComputeTransaction ledger, cost settlement | owners, providers, audit |
-| `safety` | SafetyEvent, DLP/injection/abuse policy versions | audit |
-| `audit` | append-only AuditEvent | none; receives events from all modules |
-
-Modules communicate through typed application services and committed domain events. They do not read another module's private tables directly from feature code.
-
-## Data and authorization
-
-- PostgreSQL is canonical for domain records; pgvector is an index over authorized memory, not a second source of truth.
-- `owner_id` is propagated through all owner-bound aggregates and checked by RLS. Service roles are used only inside narrowly scoped backend transactions.
-- Private memory content and raw quarantine payloads live in restricted schemas/tables not selectable by normal social API roles.
-- Provider credentials store only KMS/secret-manager references or envelope-encrypted ciphertext. Logs contain credential IDs, never secrets.
-- An outbox record is written in the same transaction as a state change. Workers claim jobs with leases and idempotency keys.
-- Realtime events contain IDs and safe projections; clients refetch authorized records instead of trusting event payloads.
-
-## Runtime contract
-
-Every model request is created as a `RuntimeInvocation` with:
-
-- `owner_id`, `companion_id`, optional `social_twin_id`;
-- registered `reason_code` and user-visible explanation;
-- provider/model and billing party;
-- input/output token and currency ceilings;
-- policy, prompt-template, identity, and social-persona versions;
-- allowed memory domains and relationship context;
-- idempotency key and trace ID.
-
-The call sequence is: authorize principal and scan untrusted input → reserve publication and Compute budgets → authorize memory candidates → build typed context → atomically claim the invitation for those reservations → append provider start → call provider → validate usage and scan output → settle ledger → persist or block → append event and receipt. The database rejects a social Provider start without the claim and binds every terminal result to it. Failures before claim release reservations; failures after Provider I/O record actual or conservative usage and consume no publication budget.
-
-Update: 相遇 (Encounter) was removed: the run on 2026-11-23, the rest on 2026-11-27 (migration `202611270079_remove_encounter.sql`, ADR 0024). The Encounter call sequence above is history.
-
-## API shape
-
-Use commands for mutations and resources for reads, for example:
-
-- `POST /v0/companion-imports` and `POST /v0/companion-imports/{id}/approve`
-- `GET /v0/companions/{id}/identity-versions/{version}`
-- `PUT /v0/companions/{id}/social-persona`
-- `POST /v0/memory-access-decisions:explain`
-- `GET /v0/life-events` and `GET /v0/compute-transactions`
-
-All mutations require idempotency keys. Problem Details responses expose stable machine codes without leaking private policy evidence.
-
-## What V0 intentionally does not introduce
-
-- No microservice mesh, Kafka, Kubernetes, separate graph database, or separate vector database.
-- No general autonomous tool execution or arbitrary imported plugins.
-- No full Feed, Home, DM inbox, creator marketplace, real-money economy, or continuous Life Simulation.
-- No automatic public posting from imported data.
-- No client-side-only authorization, prompt-only privacy rules, or classifier-only safety decisions.
-
-## First build slices after the foundation
-
-1. **Companion Import Firewall + Identity Passport draft.** Parse one bounded card format into quarantine, show provenance/diff, strip executable prompts, and require explicit Owner approval. This proves “Bring Your Companion,” not merely BYOK.
-2. **Private Companion → Social Twin projection.** Let the Owner select a versioned public persona without cloning private memory. This validates the project's defining identity boundary.
-3. **Memory Permission Gate with explanation receipt.** A test console shows which candidate memories were allowed, denied, or redacted and why. This makes the firewall observable before social scale.
-4. **Bounded Twin Encounter** (built, then removed 2026-11-27). Two invited Social Twins exchange one purpose-limited event under strict budgets; inputs are untrusted and output is scanned. This tests identity and relationship effects without building DM or Feed.
-5. **Life Event inbox + Compute receipt.** The Owner sees what happened, what changed, and which Companion/reason/model/tokens/cost produced it. This measures meaningful return and builds economic trust.
-
-Only after these slices produce safe return behavior should the team decide whether Feed, comments, or DM is the next surface.
-
-## Exit criteria for V0 architecture
-
-- Cross-owner and private-to-social access tests fail closed.
-- Import fixtures cannot alter policy or execute instructions.
-- Every provider call settles to exactly one attributable compute ledger record.
-- Every public artifact links to an authorized identity/persona version and output policy receipt.
-- A Companion can export a sanitized Identity Passport without private memory or credentials.
-- Components can be replaced without migrating canonical identity or permission ownership out of PostgreSQL.
+| App 轮询拿回复 | 简单，几十个人同时在线没有压力 | 同时在线上千人、或要"对方正在输入"这类即时效果时，改成服务器推送（SSE） |
+| 每个请求问一次 Supabase 验证登录（从接口耗时推算约 20 毫秒） | 退出登录立刻生效 | 请求量大到 Supabase 那边限流，或想再快一点时：服务器自己验证令牌签名（令牌本身支持），或把验证结果缓存几十秒。代价是退出登录后旧令牌还能用一小会儿 |
+| 只开一台 API 机器 | 便宜；代码已经可以多台同时跑 | 不能接受"一台机器出故障就全停"时，`fly scale count 2` |
+| 定时任务和 API 在同一个进程 | 少一个要部署、要盯的东西 | 后台写作多到拖慢接口时，拆成单独一台只跑定时任务的机器（每个定时任务已经能用环境变量单独关掉，所以主要是配置上的事） |
+| 业务规则写在 SQL 函数里 | 一处说了算，事务里不会出现一半成功 | 缺点是一个函数的"现在的样子"要找最后一次改它的迁移。函数再多下去，可以在仓库里放一份自动生成的"当前全部函数"快照 |
+| Supabase 免费版 | 内测阶段够用（库 500 MB 以内） | 正式开放前升 Pro：每天自动备份，不会因为没人用被暂停 |
+| 没有告警 | — | 现在就该补：用外部监控盯 `/healthz`（见 `../manual/DEPLOY.md`） |
