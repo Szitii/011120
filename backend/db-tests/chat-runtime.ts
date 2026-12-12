@@ -609,6 +609,17 @@ try {
     ["AUTO 主人周三生日", "AUTO 主人怕黑", "AUTO （开发环境假记忆）主人说过：「记忆测试 10」"], "two at most");
   assert.deepEqual(noted!.known!.map(m => [m.body, m.source, typeof m.id, Number.isNaN(Date.parse(m.createdAt!))]),
     [["（开发环境假记忆）主人说过：「记忆测试 10」", "AUTO", "string", false]], "and every memory with its id, for the ones that may be replaced");
+  // A long stretch is read in the order it was said, 130 messages at a time: none of it is skipped (migration 0128;
+  // the newest 130 used to be read and the rest counted as read).
+  await ownerSays(150);
+  const stretches: string[] = [];
+  const reading = new ChatReplies({ reply: async () => ({ pass: true }), memory: async job => {
+    stretches.push(`${job.messages.length}: ${job.messages[0]!.body} … ${job.messages.at(-1)!.body}`);
+    return { memories: [] };
+  } });
+  assert.deepEqual([await reading.remember(second, portA), await reading.remember(second, portA), await reading.remember(second, portA)], ["DONE", "DONE", "NOT_DUE"]);
+  assert.deepEqual(stretches, ["130: 记忆测试 1 … 记忆测试 130", "20: 记忆测试 131 … 记忆测试 150"]);
+  await pool.query("update companion_private.chat_messages set created_at = created_at - interval '2 hours' where chat_id = $1 and body like '记忆测试 %'", [secondChat.id]);
   // A note takes the place of a memory the Companion noted down itself, never of one the Owner wrote or of another Companion's.
   const ownerWrote = (await call<{ id: string }>(0, `companions/${second}/memories`, "POST", { body: "主人在甲公司上班" })).data.id;
   const elsewhere = (await call<{ id: string }>(0, `companions/${A.companion}/memories`, "POST", { body: "主人的另一位家机记得的事" })).data.id;
@@ -1059,6 +1070,24 @@ try {
   await assert.rejects(upload(A.subject, file()), refusedUpload, "40 unsent pictures are kept at most");
   assert.equal((await pool.query("delete from storage.objects where bucket_id = 'media' and name like 'chat/%' and owner_id = $1 and not exists(select 1 from companion_private.chat_images i where i.object_name = name)", [A.subject])).rowCount, 40);
   await upload(A.subject, file());
+  // Deleting a chat or a Companion names the files of its pictures, so the server deletes them from Storage
+  // (migration 0128; before, they stayed and counted as unsent). Tried here and taken back.
+  const attached = (await pool.query(`select i.object_name from companion_private.chat_images i
+    join companion_private.chat_messages m on m.id = i.message_id where m.chat_id = $1 order by 1`, [pictured])).rows.map(r => r.object_name as string);
+  assert.ok(attached.includes(noodles) && attached.length >= 2);
+  for (const [sql, target] of [["select public.chat_delete($1) as payload", pictured], ["select public.companion_delete($1) as payload", A.companion]] as const) {
+    const tried = await pool.connect();
+    try {
+      await tried.query("begin");
+      await tried.query("set local role companion_api");
+      await tried.query("select set_config('request.jwt.claim.sub', $1, true)", [A.subject]);
+      const gone = (await tried.query(sql, [target])).rows[0]!.payload as { deleted: boolean; droppedImages: string[] };
+      assert.deepEqual([gone.deleted, [...gone.droppedImages].sort()], [true, attached], sql);
+    } finally {
+      await tried.query("rollback");
+      tried.release();
+    }
+  }
   // When a message goes (its chat or its Companion was deleted), its pictures go off it; the files are then the Owner's to delete.
   assert.equal(await remove(A.subject, note), 0);
   await pool.query("delete from companion_private.chat_messages where id in (select message_id from companion_private.chat_images)");

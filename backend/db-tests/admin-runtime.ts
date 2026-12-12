@@ -886,6 +886,15 @@ try {
   assert.equal((await page(quietApp)).items[0].body, "欢迎");
   assert.equal((await admin(one, "feedback_page", "CLOSED", false, null, null, quietConversation)).items[0].status, "CLOSED", "nothing to handle");
   await assert.rejects(admin(one, "support_message", randomUUID(), "x", "x"), code("P0001"));
+  // Someone who only marked the conversation as read has a thread nobody wrote in: an empty list of
+  // messages (not null), and no card in the console's queues (migration 0128).
+  const silent = await person("Silent");
+  const silentApp = new PostgresChatAdapter(new PgOwnerExecutor(pool, silent.subject));
+  await silentApp.readSupport();
+  const silentThread = (await pool.query("select id from companion_private.feedback where owner_id = $1", [silent.owner])).rows[0]!.id as string;
+  assert.deepEqual(((await silentApp.feedback()) as { items: { id: string; messages: unknown }[] }).items.map(f => [f.id, f.messages]), [[silentThread, []]]);
+  assert.ok(!(await admin(one, "feedback_page", "CLOSED", false, null, null, null)).items.some((f: Json) => f.id === silentThread), "not listed");
+  assert.deepEqual((await admin(one, "feedback_page", "CLOSED", false, null, null, silentThread)).items.map((f: Json) => f.messages), [[]], "asked for by id: there, and empty");
   await assert.rejects(admin(one, "support_message", quiet.owner, " ", "x"), code("22023"));
   assert.deepEqual((await pool.query("select operator, action, detail from companion_private.admin_log where action = 'SUPPORT_MESSAGE' and target_id = $1",
     [thread.id])).rows, [{ operator: "admin_test_one", action: "SUPPORT_MESSAGE", detail: { body: "你好,我们修好了语音" } }]);

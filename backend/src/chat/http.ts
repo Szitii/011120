@@ -130,6 +130,19 @@ const ids = (value: unknown, min: number): string[] =>
   Array.isArray(value) && value.length >= min && value.length <= 8 ? value.map(id) : invalid();
 
 /** A JSON object body with only the allowed keys. */
+/**
+ * The pictures of what was just deleted (a recalled message, a chat, a Companion's chats): the database
+ * names them in `droppedImages` and they are deleted from Storage here, with the Owner's own sign-in.
+ * The rest of the answer is the app's. A file that stays (Storage did not answer) hangs on no message:
+ * the app may delete it.
+ */
+async function dropped(session: AuthenticatedOwnerSession, answer: unknown): Promise<unknown> {
+  const { droppedImages, ...rest } = (answer ?? {}) as { droppedImages?: unknown };
+  const paths = Array.isArray(droppedImages) ? droppedImages.filter((path): path is string => typeof path === "string") : [];
+  if (paths.length > 0) await session.dropPictures?.(paths).catch(() => undefined);
+  return rest;
+}
+
 function body(request: MvpHttpRequest, allowed: readonly string[]): Record<string, unknown> {
   const value = request.body;
   if (header(request, "content-type")?.split(";")[0]?.trim().toLowerCase() !== "application/json"
@@ -582,7 +595,7 @@ export async function handleChatRequest(
       throw error;
     }
   }
-  if (deleteCompanionRoute) return response(200, await port.deleteCompanion(id(path[2])));
+  if (deleteCompanionRoute) return response(200, await dropped(session, await port.deleteCompanion(id(path[2]))));
   if (avatarRoute) {
     if (method !== "PUT") return notFound();
     const { avatar } = body(request, ["avatar"]);
@@ -972,7 +985,7 @@ export async function handleChatRequest(
     const [beforeAt, beforeId] = cursor(url);
     result = await port.read(chat, beforeAt, beforeId);
   } else if (part === undefined && method === "DELETE") {
-    return response(200, await port.remove(chat));
+    return response(200, await dropped(session, await port.remove(chat)));
   } else if (part === "read" && path.length === 4 && method === "PUT") {
     return response(200, await port.markRead(chat, id(body(request, ["messageId"]).messageId)));
   } else if (part === "messages" && messageId === undefined && method === "POST") {
@@ -1034,19 +1047,16 @@ export async function handleChatRequest(
   } else if (part === "messages" && action === "retry" && path.length === 6 && method === "POST") {
     result = await port.retry(chat, id(messageId));
   } else if (part === "messages" && action === "recall" && path.length === 6 && method === "POST") {
-    let recalled: { droppedImages?: string[] };
+    let recalled: unknown;
     try {
-      recalled = await port.recall(chat, id(messageId)) as { droppedImages?: string[] };
+      recalled = await port.recall(chat, id(messageId));
     } catch (error) {
       if (error instanceof PostgresPersistenceError && error.code === "INVALID_STATE" && error.message === "message cannot be recalled") {
         return response(409, { code: "NOT_RECALLABLE" });
       }
       throw error;
     }
-    const { droppedImages = [], ...rest } = recalled;
-    // The files go too. One that stays (Storage did not answer) is on no message: the app may delete it.
-    if (droppedImages.length > 0) await session.dropPictures?.(droppedImages).catch(() => undefined);
-    return response(200, rest);
+    return response(200, await dropped(session, recalled));
   } else if (part === "voice" && path.length === 4 && method === "POST") {
     const said = recording(request);
     const key = retryKey(request, session.ownerId);

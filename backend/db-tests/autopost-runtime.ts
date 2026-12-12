@@ -84,6 +84,18 @@ try {
   assert.deepEqual([published.status, published.data.published.body, published.data.published.source], [200, waiting[0]!.body, "AI_AUTONOMOUS"]);
   passed("a post of its own waits as a draft; the Owner publishes it");
 
+  // ---- twenty drafts waiting: not due, so it does not stand first in line every round (migration 0128) ----
+  await later();
+  assert.deepEqual(await due(), [{ companionId: A.companion, subject: A.subject }]);
+  await pool.query(`insert into companion_private.agent_drafts(actor_id, body, key_hash)
+    select $1, '等主人看的草稿 ' || g, encode(sha256(convert_to('autopost-full-' || g, 'UTF8')), 'hex') from generate_series(1, 20) g`, [me.id]);
+  assert.deepEqual(await due(), [], "the Owner has 20 drafts to look at first");
+  assert.equal(await write(), "REFUSED");
+  await pool.query("delete from companion_private.agent_drafts where actor_id = $1 and body like '等主人看的草稿 %'", [me.id]);
+  assert.deepEqual(await due(), [{ companionId: A.companion, subject: A.subject }]);
+  await pool.query("update companion_private.agent_runs set created_at = now() where actor_id = $1", [me.id]);
+  passed("with 20 drafts waiting it is not due");
+
   // ---- DIRECT publishes; passing and failing also count for the interval ----
   await later();
   await set("publish_mode = 'DIRECT'");

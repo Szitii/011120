@@ -166,6 +166,31 @@ try {
   assert.equal(replying, false, "nothing is left waiting");
   passed("a bound local Agent writes greetings and reminders too; reminders reach the Owner even when it is away");
 
+  // ---- a binding that has run out is no binding (migration 0128) ----
+  const claimForPlatform = async () => (await asOwner.query<{ payload: unknown }>("select public.chat_claim($1) as payload", [chat.id])).rows[0]!.payload;
+  assert.equal((await call("heartbeat-0", `chats/${chat.id}/messages`, "POST", { body: "还在吗" })).status, 201);
+  const waiting = (await pool.query("select id, local_agent_key from companion_private.chat_messages where chat_id = $1 and status = 'PENDING'", [chat.id])).rows;
+  assert.deepEqual(waiting.map(row => row.local_agent_key), [bound.data.id], "the turn waits for the bound Agent");
+  assert.equal(await claimForPlatform(), null, "a live binding: the platform stands back");
+  await pool.query("update companion_private.agent_keys set created_at = now() - interval '31 days', expires_at = now() - interval '1 minute' where id = $1", [bound.data.id]);
+  assert.equal((await call(local, "agent/chat/claim", "POST")).status, 401, "the Agent's key has run out");
+  assert.equal(await claimForPlatform(), null);
+  assert.deepEqual((await pool.query("select status, failure from companion_private.chat_messages where id = $1", [waiting[0]!.id])).rows[0],
+    { status: "FAILED", failure: "UNAVAILABLE" }, "the turn that waited for it is ended, as when a key is revoked");
+  // From then on the platform answers (before, the chat stayed 'typing' for ever).
+  const sentAfterExpiry = await sentBubbleCount();
+  assert.equal((await call("heartbeat-0", `chats/${chat.id}/messages`, "POST", { body: "现在呢" })).status, 201);
+  let answered = false;
+  for (let i = 0; i < 100 && !answered; i += 1) {
+    answered = await sentBubbleCount() > sentAfterExpiry;
+    if (!answered) await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  assert.equal(answered, true, "the platform writes the reply");
+  assert.equal((await pool.query("select count(*)::int n from companion_private.chat_messages where chat_id = $1 and local_agent_key is not null and created_at > now() - interval '5 seconds' and status = 'PENDING'", [chat.id])).rows[0]!.n, 0);
+  assert.equal((await pool.query("select companion_private.chat_binding($1, $2) as k", [A.owner, A.companion])).rows[0]!.k, null);
+  await pool.query("update companion_private.agent_keys set created_at = now(), expires_at = now() + interval '30 days' where id = $1", [bound.data.id]);
+  passed("an expired binding takes no turns: the waiting one is ended and the platform answers again");
+
   // ---- an agent key's likes: settings and a daily cap, in the database ----
   const aiActor = `(select a.id from public.community_actors a join public.social_twins t on t.id = a.social_twin_id where t.companion_id = '${A.companion}')`;
   await pool.query(`insert into companion_private.agent_settings(actor_id, paused, active_from, active_to) select ${aiActor}, true, '00:00', '00:00'

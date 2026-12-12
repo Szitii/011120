@@ -97,3 +97,23 @@ it("tells the Companion that the Owner recalled a message, without what it said"
   assert.deepEqual(agentMessages(turn, {}, new Date("2026-12-10T10:01:00Z")).slice(1).map(m => m.content),
     ["[12月10日 周四 18:00] 在吗", "在呀", "（主人撤回了一条消息）", "没事啦"]);
 });
+
+it("deletes the pictures' files when a chat or a Companion is deleted", async () => {
+  const other = "chat/00000000-0000-0000-0000-00000000a002.png";
+  const port = {
+    remove: async () => ({ deleted: true, droppedImages: [picture, other] }),
+    deleteCompanion: async () => ({ deleted: true, droppedImages: [picture] }),
+  } as unknown as ChatPort;
+  const dropped: string[][] = [];
+  const session: AuthenticatedOwnerSession = { ownerId: "00000000-0000-0000-0000-0000000001a1", owner: {} as OwnerApiPort, chat: port,
+    dropPictures: async paths => { dropped.push([...paths]); } };
+  const chat = await handleChatRequest(request(`chats/${chatId}`, "DELETE"), session, "trace", replies);
+  assert.deepEqual([chat!.status, chat!.body], [200, { deleted: true }], "the app is told what it always was");
+  const gone = await handleChatRequest(request(`companions/${companion}`, "DELETE"), session, "trace", replies);
+  assert.deepEqual([gone!.status, gone!.body], [200, { deleted: true }]);
+  assert.deepEqual(dropped, [[picture, other], [picture]]);
+  // A database from before migration 0128 names no files: nothing is asked of Storage.
+  const before = { ...session, chat: { remove: async () => ({ deleted: true }) } as unknown as ChatPort };
+  assert.deepEqual((await handleChatRequest(request(`chats/${chatId}`, "DELETE"), before, "trace", replies))!.body, { deleted: true });
+  assert.equal(dropped.length, 2);
+});

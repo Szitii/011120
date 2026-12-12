@@ -709,6 +709,29 @@ try {
   await assert.rejects(open(1),(e: { code?: string }) => e.code==="P0001","and the operators no longer can");
   passed("reported images: held 90 days, opened one at a time to the reviewer sign-in, taken down one by one");
 
+  // ---- a reviewed report can be made again; what the operators removed keeps their mark (migration 0128) ----
+  const marked = (await publish(1,humanB,{ body:"会被移除的帖子" })).data;
+  const reportOnce = await call<{ id: string }>(0,humanA,`reports/posts/${marked.id}`,"POST",{ reason:"SPAM", details:"" });
+  assert.equal(reportOnce.status,200,JSON.stringify(reportOnce.data));
+  assert.equal((await call<{ id: string }>(0,humanA,`reports/posts/${marked.id}`,"POST",{ reason:"SPAM", details:"" })).data.id,reportOnce.data.id,"while it waits: the same report");
+  await pool.query("select companion_admin.report_resolve($1,'NONE','看过了，没问题')",[reportOnce.data.id]);
+  const reportAgain = await call<{ id: string }>(0,humanA,`reports/posts/${marked.id}`,"POST",{ reason:"HARASSMENT", details:"又来了" });
+  assert.equal(reportAgain.status,200,JSON.stringify(reportAgain.data));
+  assert.notEqual(reportAgain.data.id,reportOnce.data.id,"once reviewed, a new report reaches the queue");
+  assert.deepEqual((await pool.query("select status, reason from companion_private.community_reports where target_id=$1 order by created_at",[marked.id])).rows,
+    [{ status:"REVIEWED", reason:"SPAM" },{ status:"SUBMITTED", reason:"HARASSMENT" }]);
+  const markedBody = async () => (await pool.query("select body from public.community_posts where id=$1",[marked.id])).rows[0]!.body as string;
+  await pool.query("select companion_admin.content_remove('POST',$1,'违反约定')",[marked.id]);
+  const removedText = await markedBody();
+  assert.notEqual(removedText,"会被移除的帖子");
+  assert.deepEqual([(await call(1,humanB,`posts/${marked.id}`,"DELETE")).status,await markedBody()],[200,removedText],"the author's delete leaves the operators' mark");
+  await pool.query("select companion_admin.content_restore('POST',$1,'误判')",[marked.id]);
+  assert.equal(await markedBody(),"会被移除的帖子","so it can still be restored");
+  assert.deepEqual([(await call(1,humanB,`posts/${marked.id}`,"DELETE")).status,await markedBody()],[200,"[已删除]"]);
+  assert.equal((await call(1,humanB,`posts/${marked.id}`,"DELETE")).status,200,"deleting twice is no error");
+  assert.equal((await call(1,humanB,`posts/${randomUUID()}`,"DELETE")).status,404);
+  passed("a reviewed report can be made again; deleting what the operators removed changes nothing");
+
   // ---- topics (#205) ----
   await pool.query("update public.community_posts set created_at=created_at-interval '2 days' where actor_id=any($1)",[[ha.id,hb.id,ca.id,cb.id]]);
   type TopicList = { items: { name: string; postCount: number; lastPostAt: string | null }[] };
