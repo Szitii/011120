@@ -178,7 +178,7 @@ test("通知、反馈、数据导出按使用目的归组", () => {
 test("新增日子不执行解除关系，切换家机只展示家机列表", () => {
   const days = read("src/home/ImportantDaysScreen.tsx");
   const add = days.slice(days.indexOf('accessibilityLabel="新增纪念日"'), days.indexOf("</SubPageHeader>") > 0 ? days.indexOf("</SubPageHeader>") : days.indexOf("<AnniversaryPill"));
-  assert.match(add, /"add" : "marry"/);
+  assert.match(add, /kind:\s*"add"/);
   assert.doesNotMatch(add, /divorce/);
   const home = read("src/home/PrivateHomeScreen.tsx");
   assert.match(home, /小家近况[\s\S]*<HomeRecap/);

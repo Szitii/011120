@@ -5,9 +5,9 @@ import { AMBIENT_STOPS, BUILTIN_SKINS, SKIN_PRESET_IDS, skinPresetState, themePa
 
 test("all light built-in skins preserve cool mist or crisp white canvas and dark charcoal ink", () => {
   assert.equal(BUILTIN_SKINS.default.isDark, false);
-  assert.equal(BUILTIN_SKINS.default.colors.canvas, "#ECEEF0");
-  assert.equal(BUILTIN_SKINS.default.colors.surface, "#F9F9FA");
-  assert.equal(BUILTIN_SKINS.default.colors.ink, "#18181B");
+  assert.equal(BUILTIN_SKINS.default.colors.canvas, "#F7F8FA");
+  assert.equal(BUILTIN_SKINS.default.colors.surface, "rgba(255,255,255,0.68)");
+  assert.equal(BUILTIN_SKINS.default.colors.ink, "#181A1F");
   assert.ok(BUILTIN_SKINS.default.chatBubbles.humanFill.length > 0);
   assert.ok(BUILTIN_SKINS.default.chatBubbles.aiFill.length > 0);
 

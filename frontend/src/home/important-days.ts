@@ -1,6 +1,15 @@
 const DAY_MS = 86_400_000;
 export const CUSTOM_LIMIT = 20;
 
+export type DayScale = "days" | "hours" | "monthsDays";
+
+export interface DayAttribution {
+  kind: "OWNER" | "COMPANION";
+  id?: string;
+  name?: string;
+  avatar?: string | null;
+}
+
 export function normalizeDay(value: string) {
   return value.trim().replace(/^(\d{4})[/.\-]?(\d{2})[/.\-]?(\d{2})$/, "$1-$2-$3");
 }
@@ -17,4 +26,52 @@ export function dayIssue(kind: "add" | "marry", date: string, today: string, cus
   if (kind === "marry" && date > today) return "登记日期不能晚于今天。";
   const last = offsetDay(today, 3650);
   return date > last ? `最晚可选 ${last}。` : "";
+}
+
+export function nextDayScale(scale: DayScale): DayScale {
+  if (scale === "days") return "hours";
+  if (scale === "hours") return "monthsDays";
+  return "days";
+}
+
+export function formatAnniversaryScale(days: number, startDate: string, scale: DayScale): { primary: string; unit: string } {
+  if (scale === "hours") {
+    return { primary: String(Math.max(0, days) * 24), unit: "小时" };
+  }
+  if (scale === "monthsDays") {
+    const safeDays = Math.max(0, days);
+    const months = Math.floor(safeDays / 30);
+    const remDays = safeDays % 30;
+    if (months <= 0) return { primary: String(remDays), unit: "天" };
+    return { primary: `${months} 个月 ${remDays}`, unit: "天" };
+  }
+  return { primary: String(Math.max(0, days)), unit: "天" };
+}
+
+export function formatDayDotDate(dateStr: string): string {
+  return dateStr.replace(/-/g, ".");
+}
+
+export function resolveDayAttribution(item: { createdBy?: DayAttribution }): DayAttribution {
+  if (item.createdBy?.kind === "COMPANION") {
+    return {
+      kind: "COMPANION",
+      id: item.createdBy.id,
+      name: item.createdBy.name || "家机",
+      avatar: item.createdBy.avatar ?? null,
+    };
+  }
+  return { kind: "OWNER", name: "你" };
+}
+
+export function findNearestUpcomingKey(rows: readonly { key: string; diffDays?: number }[]): string | undefined {
+  let bestKey: string | undefined;
+  let bestDiff = Infinity;
+  for (const row of rows) {
+    if (row.diffDays !== undefined && row.diffDays >= 0 && row.diffDays < bestDiff) {
+      bestDiff = row.diffDays;
+      bestKey = row.key;
+    }
+  }
+  return bestKey;
 }

@@ -737,3 +737,9 @@
   2. 消息主列表身份标识修正：`MessagesScreen.tsx` 用户混排会话旁徽标由 `私信` 改为 `用户`，无预览兜底由 `点击查看私信` 改为 `点击查看消息`；
   3. 根治 iOS 多任务栏/切后台头像闪回默认图：定位根因为 `App.tsx` 中 `avatarReader` 依赖了 `appActive`，导致 `AppState` 进入 `inactive` 瞬间 `AvatarReadContext` 退化为 `null`、全站 `<StableAvatar />` 丢失 `storageCacheKey` 与 `entityKey` 而闪回默认像素图；移除 `appActive` 依赖使 `avatarReader` 在 `active -> inactive -> background -> active` 全程保持稳定。
   校验：`npx tsc --noEmit`、`npm test`（391/391）、`git diff --check` 与 8086 iOS 200 通过；待真机 Reload 复测。
+
+- [x] 2026-12-14 01:33 ｜ W37（第 2 步视觉换血：云雾白提纯色板 + 冷峻极简「纪念日 & 相册」）：
+  1. 全局色板提纯与按钮降重：`skinTokens.ts` 提亮默认「云雾白」L0 为 `#F7F8FA → #F4F6F8 → #EEF1F5`、L2 `rgba(255,255,255,0.68)`、主字 `#181A1F`、次级 `#575E6B`、辅助 `#626A78`（满足 AA 对比度）、强调色 `#4A6B82`、轻强调底 `rgba(74,107,130,0.11)`、危险色 `#B54856`，同步校准雾灰粉/冰川蓝/午夜钛黑及主辅按钮降重；
+  2. 重做「纪念日」（`ImportantDaysScreen.tsx` & `important-days.ts`）：44pt 圆形玻璃 `[ < ] / [ + ]` 顶栏；无框大留白 `56pt` 超轻 `tabular-nums` 主视觉，轻点大数字触发 `hapticSelection()` 在 `天数 / 小时数 / 月+天` 间切换；单一 `LiquidGlassSurface` 分组卡去图标纯文字列表，预留 `createdBy` 归属（家机显示 14px 头像）并仅点亮最近即将到来日；新增弹窗去结婚分段及冗余胶囊，收敛为单组 2 行玻璃卡（名称 0/20 + 原地展开日期）与 `仅保存于当前设备` 尾注；
+  3. 重做「相册」（`AlbumScreen.tsx`、`album/store.ts`、`album/album-layout.ts`、`album/ScreenCaptureSaveToast.tsx`）：44pt 圆形玻璃顶栏 + 中性二分段 `照片 | 原话`；照片按月分组（左 `YYYY.MM` 右数量）通屏 3 列正方形网格（2px 缝隙、2px 圆角、去拍立得白边），预留 `createdBy` 归属（家机图右下角 18px 头像角标，`MediaLightbox` 底部展示 `[头像] 名字存入 · YYYY.MM.DD` / `你存入 · YYYY.MM.DD`）；原话改为通栏 `0.5px` 分割线纯排版列表（16pt 正文 + 12pt 日期 + `...`）；检查 `package.json` 未安装 `expo-screen-capture`（未擅自装包），已预留 `ScreenCaptureSaveToast` 3 秒自动淡出悬浮条与 `saveScreenshotToAlbum` 写入接口。
+  校验：`npx tsc --noEmit`、`npm test`（395/395）、`git diff --check` 与 8086 iOS 200 通过；待真机 Reload 验收。

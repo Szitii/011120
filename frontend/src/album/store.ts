@@ -3,11 +3,19 @@ import { createCommandKey } from "../adapters/real-api";
 import { homeStorageKey, type HomeScope } from "../home/keys";
 import { keepMedia, removeMedia } from "./mediaFiles";
 
+export interface AlbumAttribution {
+  kind: "OWNER" | "COMPANION";
+  id?: string;
+  name?: string;
+  avatar?: string | null;
+}
+
 interface LocalEntry {
   id: string;
   createdAt: string;
   remoteId: string | null;
   syncStatus: "local_only" | "pending" | "synced" | "failed";
+  createdBy?: AlbumAttribution;
 }
 
 export interface QuoteInput {
