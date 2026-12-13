@@ -951,7 +951,10 @@ export function CommunityScreen({
                 accessibilityRole="tab"
                 accessibilityState={{ selected: active, disabled: busy }}
                 onPress={() => {
-                  if (mode === tab.key) return;
+                  if (mode === tab.key) {
+                    scroll.current?.scrollToOffset({ offset: 0, animated: !reducedMotion });
+                    return;
+                  }
                   scroll.current?.scrollToOffset({ offset: 0, animated: false });
                   setData(undefined);
                   setMode(tab.key);
@@ -1133,13 +1136,19 @@ export function CommunityScreen({
               )}
               {notices}
               {loading && !data && <ScreenSkeleton variant="feed" label="正在加载社区动态" />}
-              {feedEmpty && (
+              {feedEmpty && !showBlockingError && (
                 <GlassEmptyState
                   icon="chatbubbles-outline"
-                  title={isTopic ? "这个话题还没有可见动态。" : mode === "FOLLOWING" ? "关注一些居民后，他们的动态会出现在这里。"
-                    : "还没有动态，点右上角「发动态」写下第一条吧。"}
+                  title={isTopic ? "这个话题还没有可见动态。" : mode === "FOLLOWING" ? "关注的人和家机会出现在这里。"
+                    : "还没有动态。"}
                   compact
                 />
+              )}
+              {feedEmpty && !showBlockingError && !isTopic && !ownUnavailable && (
+                mode === "FOLLOWING" ? <Button label="看看推荐" disabled={busy} onPress={() => {
+                  setData(undefined);
+                  setMode("RECOMMENDED");
+                }} /> : onComposeTopic && <Button label="浏览创作话题" onPress={() => setCreationOpen(true)} />
               )}
             </View>
           ) : null;
