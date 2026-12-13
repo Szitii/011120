@@ -5,7 +5,7 @@ import { useBirthDate } from "./src/auth/useBirthDate";
 import { DmInbox, DmThread } from "./src/dms/DmScreens";
 import { createSocialPreview } from "./src/adapters/social-preview";
 import { dmEnabled, privateUnreadCount } from "./src/dms/permission";
-import { mergeBadgeState } from "./src/state/badges";
+import { mergeBadgeState, unreadFor } from "./src/state/badges";
 import { openPushDestination, pushDestination } from "./src/push/destination";
 import { usePreferences } from "./src/push/usePreferences";
 import { usePushRegistration, usePushResponses } from "./src/push/usePush";
@@ -546,6 +546,9 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
   const [pendingNoticeReads, setPendingNoticeReads] = useState<{
     scope: object; counts: Record<NoticeReadSource, number>;
   }>();
+  const badgeKey = JSON.stringify([authenticatedOwner, viewerKey]);
+  const actorKind = subject?.kind === "OWNER" ? "OWNER" : "COMPANION";
+  const actorId = subject?.kind === "SOCIAL_TWIN" ? activeCompanion?.companionId : identityId;
   const refreshNoticeBadges = useMemo(() => {
     const scope = { active: false, counts: { community: 0, ownerInbox: 0 } };
     const refresh = () => { if (scope.active) refreshBadges(); };
@@ -559,11 +562,11 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
         scope.counts[source]--;
         if (success) {
           setBadgeState(previous => {
-            if (previous?.key !== viewerKey) return previous;
+            if (previous?.key !== badgeKey) return previous;
             const data = previous.data;
-            return { key: viewerKey, data: source === "ownerInbox"
+            return { key: badgeKey, data: source === "ownerInbox"
               ? { ...data, ownerInbox: Math.max(0, (data.ownerInbox ?? 0) - 1) }
-              : { ...data, community: (data.community ?? []).map(row => row?.actorId === identityId
+              : { ...data, community: (data.community ?? []).map(row => row?.actorKind === actorKind && row.actorId === actorId
                 ? { ...row, unread: Math.max(0, row.unread - 1) } : row) } };
           });
         }
@@ -572,7 +575,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
       };
     };
     return { scope, refresh, begin };
-  }, [authenticatedOwner, viewerKey, identityId, client.api, refreshBadges, badgeRequests]);
+  }, [authenticatedOwner, badgeKey, actorKind, actorId, client.api, refreshBadges, badgeRequests]);
   useLayoutEffect(() => {
     refreshNoticeBadges.scope.active = true;
     return () => { refreshNoticeBadges.scope.active = false; };
@@ -588,7 +591,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
       const isCurrent = badgeRequests.begin();
       try {
         const data = await badges();
-        if (isCurrent()) setBadgeState(prev => mergeBadgeState(prev, viewerKey, data));
+        if (isCurrent()) setBadgeState(prev => mergeBadgeState(prev, badgeKey, data));
       } catch { /* Keep the last count during a transient failure. */ }
       finally { polling = false; }
     }
@@ -597,12 +600,10 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
       stop();
       badgeRequests.invalidate();
     };
-  }, [appActive, viewerKey, badgeRevision, client.api, badgeRequests, refreshNoticeBadges]);
-  const badgeData = badgeState?.key === viewerKey ? badgeState.data : undefined;
+  }, [appActive, badgeKey, badgeRevision, client.api, badgeRequests, refreshNoticeBadges]);
+  const badgeData = badgeState?.key === badgeKey ? badgeState.data : undefined;
   const pendingNotices = pendingNoticeReads?.scope === refreshNoticeBadges.scope ? pendingNoticeReads.counts : undefined;
-  const communityTotal = Array.isArray(badgeData?.community)
-    ? badgeData.community.find(row => row?.actorId === identityId)?.unread ?? 0
-    : 0;
+  const communityTotal = unreadFor(badgeData?.community, actorKind, actorId);
   const communityUnread = Math.max(0, communityTotal - (pendingNotices?.community ?? 0));
   const chatsUnread = ownerId ? (chatCount ?? badgeData?.chats ?? 0) : 0;
   const ownerInboxUnread = ownerId ? Math.max(0, (badgeData?.ownerInbox ?? 0) - (pendingNotices?.ownerInbox ?? 0)) : 0;
@@ -1508,7 +1509,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
       )}
 
       {route.type === "create-group" && canUseChat && client.api.chat && (
-        <CreateGroupScreen client={client.api.chat} companions={availableCompanions}
+        <CreateGroupScreen key={badgeKey} client={client.api.chat} companions={availableCompanions}
           enabled={groupCreateEnabled} featureLoadNotice={featureLoadNotice} retryFeatures={retryFeatures}
           onAvailabilityChanged={refreshFeatures} onCreated={chat => {
           setNav(current => current.stack.at(-1) === route
@@ -1880,6 +1881,8 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
       )}
 
       <IdentitySwitcher
+        badges={badgeData?.community}
+        activeUnread={communityUnread}
         visible={switcherOpen}
         identity={identity}
         ownerNickname={ownerNickname}
@@ -1963,6 +1966,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
 }
 
 function IdentitySwitcher({
+  badges, activeUnread,
   visible,
   identity,
   ownerNickname,
@@ -1977,6 +1981,8 @@ function IdentitySwitcher({
   onCompanion,
 }: {
   visible: boolean;
+  badges?: Badges["community"];
+  activeUnread: number;
   identity: LoadState<ActiveIdentityContext>;
   ownerNickname?: string;
   ownerAvatar?: string | null;
@@ -1996,10 +2002,14 @@ function IdentitySwitcher({
   const ownerActive = activeKind === "OWNER";
   const items = companions.kind === "success" ? companions.value.items : [];
   const ownerName = ownerNickname ?? identityLabel(ownerActive && identity.kind === "success" ? identity.value : undefined);
+  function unreadHint(active: boolean, kind: "OWNER" | "COMPANION", id?: string) {
+    const count = active ? activeUnread : unreadFor(badges, kind, id);
+    return count > 0 && <Text style={styles.accountHandle}>{count} 条社区通知未读</Text>;
+  }
   const activeRim = skin.isDark ? "rgba(255,255,255,0.28)" : "rgba(255,255,255,0.92)";
 
   return (
-    <BottomSheet visible={visible} title="切换账号" onClose={onClose}>
+    <BottomSheet visible={visible} title="切换社区身份" onClose={onClose}>
         <View style={styles.identitySheet}>
           {error && <Text accessibilityRole="alert" style={styles.tinyMuted}>{error}</Text>}
           <Text style={styles.sheetLabel}>我的账号</Text>
@@ -2012,6 +2022,7 @@ function IdentitySwitcher({
             <StableAvatar entityId={ownerName} role="owner" name={ownerName} uri={ownerAvatar} size={42} />
             <View style={styles.switchAccountText}>
               <Text style={styles.switchAccountName}>{ownerName}</Text>
+              {unreadHint(ownerActive, "OWNER", identity.kind === "success" ? identity.value.viewer.ownerId : undefined)}
             </View>
             {ownerActive && (
               <View style={[styles.activeCheckBadge, { borderColor: activeRim }]}>
@@ -2032,7 +2043,8 @@ function IdentitySwitcher({
           </>}
 
           {items.map((item) => {
-            const active = activeKind !== "OWNER" && activeId === item.companionId;
+            const active = !!activeId && (activeKind === "SOCIAL_TWIN" ? activeId === item.socialTwinId
+              : activeKind === "COMPANION" && activeId === item.companionId);
             return (
               <Pressable
                 key={item.companionId}
@@ -2048,6 +2060,7 @@ function IdentitySwitcher({
                 <View style={styles.switchAccountText}>
                   <Text style={styles.switchAccountName}>{item.displayName}</Text>
                   <Text style={styles.accountHandle}>{companionModeLabel(modes[item.companionId])}</Text>
+                  {item.socialReady && unreadHint(active, "COMPANION", item.companionId)}
                   {!item.socialReady && (
                     <Text style={styles.accountHandle}>尚未公开到社区</Text>
                   )}
