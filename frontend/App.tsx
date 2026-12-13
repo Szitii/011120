@@ -438,7 +438,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
     : subject?.kind === "SOCIAL_TWIN" && item.socialTwinId === subject.id);
   const activeAvatar = subject?.kind === "OWNER" ? ownerAvatar
     : activeCompanion ? activeCompanion.avatar ?? null : subject?.presentation.avatar;
-  const avatarIdentityKey = JSON.stringify([authenticatedOwner, viewerKey]);
+  const identityScopeKey = JSON.stringify([authenticatedOwner, viewerKey]);
   const composeAvatar = activeAvatar ?? feedAuthor?.avatar;
   const previousRoute = nav.stack.at(-2);
   const composingFromFeed = route.type === "compose-post" && previousRoute?.type === "root" && previousRoute.tab === "world";
@@ -547,7 +547,6 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
   const [pendingNoticeReads, setPendingNoticeReads] = useState<{
     scope: object; counts: Record<NoticeReadSource, number>;
   }>();
-  const badgeKey = JSON.stringify([authenticatedOwner, viewerKey]);
   const actorKind = subject?.kind === "OWNER" ? "OWNER" : "COMPANION";
   const actorId = subject?.kind === "SOCIAL_TWIN" ? activeCompanion?.companionId : identityId;
   const refreshNoticeBadges = useMemo(() => {
@@ -563,9 +562,9 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
         scope.counts[source]--;
         if (success) {
           setBadgeState(previous => {
-            if (previous?.key !== badgeKey) return previous;
+            if (previous?.key !== identityScopeKey) return previous;
             const data = previous.data;
-            return { key: badgeKey, data: source === "ownerInbox"
+            return { key: identityScopeKey, data: source === "ownerInbox"
               ? { ...data, ownerInbox: Math.max(0, (data.ownerInbox ?? 0) - 1) }
               : { ...data, community: (data.community ?? []).map(row => row?.actorKind === actorKind && row.actorId === actorId
                 ? { ...row, unread: Math.max(0, row.unread - 1) } : row) } };
@@ -576,7 +575,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
       };
     };
     return { scope, refresh, begin };
-  }, [authenticatedOwner, badgeKey, actorKind, actorId, client.api, refreshBadges, badgeRequests]);
+  }, [authenticatedOwner, identityScopeKey, actorKind, actorId, client.api, refreshBadges, badgeRequests]);
   useLayoutEffect(() => {
     refreshNoticeBadges.scope.active = true;
     return () => { refreshNoticeBadges.scope.active = false; };
@@ -592,7 +591,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
       const isCurrent = badgeRequests.begin();
       try {
         const data = await badges();
-        if (isCurrent()) setBadgeState(prev => mergeBadgeState(prev, badgeKey, data));
+        if (isCurrent()) setBadgeState(prev => mergeBadgeState(prev, identityScopeKey, data));
       } catch { /* Keep the last count during a transient failure. */ }
       finally { polling = false; }
     }
@@ -601,8 +600,8 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
       stop();
       badgeRequests.invalidate();
     };
-  }, [appActive, badgeKey, badgeRevision, client.api, badgeRequests, refreshNoticeBadges]);
-  const badgeData = badgeState?.key === badgeKey ? badgeState.data : undefined;
+  }, [appActive, identityScopeKey, badgeRevision, client.api, badgeRequests, refreshNoticeBadges]);
+  const badgeData = badgeState?.key === identityScopeKey ? badgeState.data : undefined;
   const pendingNotices = pendingNoticeReads?.scope === refreshNoticeBadges.scope ? pendingNoticeReads.counts : undefined;
   const communityTotal = unreadFor(badgeData?.community, actorKind, actorId);
   const communityUnread = Math.max(0, communityTotal - (pendingNotices?.community ?? 0));
@@ -1240,7 +1239,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
             </>
           ) : undefined}
           identityTitle={identityLabel(identityValue, ownerNickname)}
-          avatarIdentityKey={avatarIdentityKey}
+          avatarIdentityKey={identityScopeKey}
           isSampleCompanion={isSampleCompanion}
           avatar={worldVisible ? composeAvatar : activeAvatar}
           identityLoading={identity.kind === "loading"}
@@ -1439,7 +1438,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
           style={route === creationPlazaRoute ? styles.rootContent : styles.inactiveRoot}>
           <CommunityTransition reducedMotion={reducedMotion} visible={route === creationPlazaRoute}>
             <CreationPlazaScreen
-              key={JSON.stringify([viewerKey, "creation-plaza"])}
+              key={JSON.stringify([identityScopeKey, "creation-plaza"])}
               visible={route === creationPlazaRoute}
               communityRevision={communityRevision}
               companions={availableCompanions}
@@ -1489,7 +1488,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
 
       {route.type === "compose-post" && viewer && identityValue && client.api.community && (
         communityPrivacy.value ? <ComposePostScreen initialTopic={route.topic} store={posts} key={viewerKey} client={client.api.community} viewer={viewer}
-          initialAuthor={feedAuthor} avatar={composeAvatar} avatarIdentityKey={avatarIdentityKey}
+          initialAuthor={feedAuthor} avatar={composeAvatar} avatarIdentityKey={identityScopeKey}
           ownerId={identityValue.viewer.ownerId} defaultVisibility={communityPrivacy.value.defaultVisibility}
           ownedCompanions={availableCompanions} listChats={client.api.chat?.listChats} onBack={goBack}
           onDraftSaved={() => { enqueue("草稿已保存"); goBack(); }}
@@ -1521,7 +1520,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
       )}
 
       {route.type === "create-group" && canUseChat && client.api.chat && (
-        <CreateGroupScreen key={badgeKey} client={client.api.chat} companions={availableCompanions}
+        <CreateGroupScreen key={identityScopeKey} client={client.api.chat} companions={availableCompanions}
           enabled={groupCreateEnabled} featureLoadNotice={featureLoadNotice} retryFeatures={retryFeatures}
           onAvailabilityChanged={refreshFeatures} onCreated={chat => {
           setNav(current => current.stack.at(-1) === route
@@ -1617,7 +1616,10 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
       )}
 
       {route.type === "home-week" && homeScope?.companionId === route.companionId &&
-        <ScrollView style={styles.secondaryPage} contentContainerStyle={styles.lifePage}><HomeWeekDetail key={JSON.stringify([badgeKey, route.companionId])} id={route.companionId} initial={route.week} read={client.api.chat?.homeWeek} /></ScrollView>}
+        <ScrollView style={styles.secondaryPage} contentContainerStyle={styles.lifePage}>
+          <HomeWeekDetail key={JSON.stringify([identityScopeKey, route.companionId])}
+            id={route.companionId} initial={route.week} read={client.api.chat?.homeWeek} />
+        </ScrollView>}
       {route.type === "important-days" && homeScope?.companionId === route.companionId && client.api.chat?.companionDays &&
         <ImportantDaysScreen key={JSON.stringify(homeScope)} client={client.api.chat} scope={homeScope} onBack={goBack} />}
       {route.type === "home-memories" && homeScope?.companionId === route.companionId && client.api.chat?.listMemories &&

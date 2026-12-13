@@ -14,7 +14,7 @@ import { WellTextInput } from "../components/NeumorphicWell";
 import { RADIUS, SPACING } from "../theme/layoutTokens";
 import { useSkin } from "../theme/SkinProvider";
 import type { ChatClient } from "./client";
-import { knowledgeCapacity, skillSummary, WORLD_TEXT_LIMIT, worldEntryInput } from "./settings-details";
+import { knowledgeCapacity, skillSummary, WORLD_TEXT_LIMIT, worldEntryInput, worldTriggers } from "./settings-details";
 import { SettingsEditPage } from "./SettingsEditPage";
 import type { SettingsResource } from "./useSettingsResource";
 
@@ -175,7 +175,7 @@ export function KnowledgeEditor({ client, companionId, world, skills, edit, onCl
       <Text style={{ color: ui.muted }}>{isWorld ? "每行一个触发词，最多 8 个，每个最多 40 字" : "技能名称，最多 20 字"}</Text>
       <WellTextInput accessibilityLabel={isWorld ? "触发词" : "技能名称"} value={label} onChangeText={setLabel}
         editable={!busy} multiline={isWorld} scrollEnabled={isWorld} style={[styles.input, isWorld && styles.triggerInput, { color: ui.ink }]} />
-      {isWorld && !!label.trim() && !worldEntryInput(label, "x", enabled) &&
+      {isWorld && !!label.trim() && !worldTriggers(label) &&
         <Text style={{ color: ui.danger }}>请检查触发词的行数、长度和特殊字符。</Text>}
       <Text style={{ color: ui.muted }}>正文</Text>
       <WellTextInput accessibilityLabel={isWorld ? "世界书正文" : "技能正文"} value={body} onChangeText={setBody}

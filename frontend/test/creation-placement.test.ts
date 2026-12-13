@@ -35,3 +35,37 @@ test("外观分页跳过纯文字页、更新重复作品并拒绝循环游标",
   assert.equal(end.nextCursor, undefined);
   assert.equal(first.items[0].title, "旧");
 });
+
+test("固定种子 1000 次分页混排，封面可见范围和去重结果始终一致", async () => {
+  const { mergePlazaPage } = await import("../src/community/creation.ts");
+  type Work = { id: string; body: string; visibility: "PUBLIC" | "FOLLOWERS" | "PRIVATE"; media: PostMedia[] };
+  let seed = 20261213;
+  const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0);
+  for (let round = 0; round < 1000; round++) {
+    const expected = new Set<string>();
+    let result: import("../src/community/creation.ts").PlazaResults<Work> | undefined;
+    for (let page = 0; page < 4; page++) {
+      const items = Array.from({ length: 8 }, () => {
+        const id = String(random() % 13);
+        const visibility = (["PRIVATE", "FOLLOWERS", "PUBLIC"] as const)[random() % 3];
+        const body = random() % 5 ? "#外观分享" : "#晒小家";
+        const media = random() % 7 ? [{ path: "cover" } as PostMedia] : [];
+        if (visibility === "PUBLIC" && body === "#外观分享" && media.length) expected.add(id);
+        else expected.delete(id);
+        return { id, visibility, body, media };
+      });
+      result = mergePlazaPage<Work>(result, { items, nextCursor: String(page) }, isAppearanceWork);
+      assert.deepEqual(result.items.map(item => item.id), [...expected]);
+    }
+  }
+});
+
+test("后页收回同一作品的公开权限时立即移除旧封面", async () => {
+  const { mergePlazaPage } = await import("../src/community/creation.ts");
+  const work = { id: "a", body: "#外观分享", visibility: "PUBLIC" as const, media: [{ path: "cover" } as PostMedia] };
+  const first = mergePlazaPage(undefined, { items: [work] }, isAppearanceWork);
+  const second = mergePlazaPage<typeof work | (Omit<typeof work, "visibility"> & { visibility: "PRIVATE" })>(
+    first, { items: [{ ...work, visibility: "PRIVATE" }] }, isAppearanceWork);
+  assert.equal(first.items.length, 1);
+  assert.equal(second.items.length, 0);
+});

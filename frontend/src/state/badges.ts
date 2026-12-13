@@ -1,3 +1,5 @@
+import type { Badges } from "../../../contracts/chat.ts";
+
 export function mergeBadgeState<T>(
   previous: { key: string; data: T } | undefined,
   key: string,
@@ -8,8 +10,6 @@ export function mergeBadgeState<T>(
   }
   return { key, data };
 }
-
-import type { Badges } from "../../../contracts/chat.ts";
 
 export function unreadFor(rows: Badges["community"] | undefined, kind: "OWNER" | "COMPANION", id?: string) {
   if (!id || !Array.isArray(rows)) return 0;

@@ -84,20 +84,18 @@ export function CreationPlazaScreen({
     setSkillSubmitTrigger(0);
     setTab(next);
   };
-  const readTemplates = useMemo(() => listPersonaTemplates && (() => listPersonaTemplates()), [listPersonaTemplates]);
   const readSkills = useMemo(() => skillHallClient && (() => skillHallClient.listSharedSkills()), [skillHallClient]);
-  const readPosts = useMemo(() => communityClient && viewer && (async (cursor?: string) => {
-    const page = await communityClient.feed(viewer, { topic: APPEARANCE_TOPIC, cursor });
-    return { items: page.items.filter(isAppearanceWork), nextCursor: page.nextCursor };
-  }), [communityClient, viewer]);
-  const roles = useSection(readTemplates, visible && (tab === "featured" || tab === "characters"), communityRevision);
+  const readPosts = useMemo(() => communityClient && viewer && ((cursor?: string) =>
+    communityClient.feed(viewer, { topic: APPEARANCE_TOPIC, cursor })), [communityClient, viewer]);
+  const roles = useSection(listPersonaTemplates, visible && (tab === "featured" || tab === "characters"), communityRevision);
   const skills = useSection(readSkills, visible && tab === "featured", communityRevision);
-  const covers = useSection(readPosts, visible && (tab === "featured" || tab === "appearance"), communityRevision);
+  const covers = useSection<CommunityPost>(readPosts, visible && (tab === "featured" || tab === "appearance"),
+    communityRevision, isAppearanceWork);
   const keyword = query.trim().normalize("NFKC").toLowerCase();
   const matches = (...parts: string[]) => parts.join(" ").normalize("NFKC").toLowerCase().includes(keyword);
-  const templates = roles.items.filter(t => matches(t.title, t.summary));
-  const featuredSkills = skills.items.filter(t => matches(t.title, t.summary));
-  const appearancePosts = covers.items.filter(t => matches(t.body, t.author.displayName));
+  const templates = !keyword ? roles.items : roles.items.filter(t => matches(t.title, t.summary));
+  const featuredSkills = !keyword ? skills.items : skills.items.filter(t => matches(t.title, t.summary));
+  const appearancePosts = !keyword ? covers.items : covers.items.filter(t => matches(t.body, t.author.displayName));
   const appearanceColumns: CommunityPost[][] = width / fontScale < 345 ? [[]] : [[], []];
   const displayed = tab === "featured" && !keyword ? appearancePosts.slice(0, 4) : appearancePosts;
   displayed.forEach((post, index) => appearanceColumns[index % appearanceColumns.length].push(post));
@@ -416,6 +414,7 @@ const SECTION_FRESH_MS = 15_000;
 
 function useSection<T extends { id: string }>(
   read: ((cursor?: string) => Promise<PlazaPage<T>>) | undefined, visible: boolean, revision: number,
+  eligible?: (item: T) => boolean,
 ) {
   type Snapshot = { read: typeof read; revision: number; results: PlazaResults<T>; at: number };
   const [snapshot, setSnapshot] = useState<Snapshot>();
@@ -424,7 +423,7 @@ function useSection<T extends { id: string }>(
   const [attempt, setAttempt] = useState(0);
   const completed = useRef<Snapshot | undefined>(undefined);
   const append = useRef(false);
-  const currentPage = snapshot?.read === read && snapshot?.revision === revision ? snapshot.results : undefined;
+  const currentPage = snapshot && snapshot.read === read && snapshot.revision === revision ? snapshot.results : undefined;
   useEffect(() => {
     const previous = completed.current;
     const sameSource = previous && previous.read === read && previous.revision === revision;
@@ -443,9 +442,9 @@ function useSection<T extends { id: string }>(
     let current = true;
     setLoading(true);
     setError("");
-    void read(cursor ?? undefined).then(result => {
+    void read(cursor || undefined).then(result => {
       if (!current) return;
-      const results = mergePlazaPage(cursor ? previous?.results : undefined, result);
+      const results = mergePlazaPage(cursor ? previous?.results : undefined, result, eligible);
       const next = { read, revision, results, at: Date.now() };
       append.current = false;
       completed.current = next;
@@ -460,7 +459,7 @@ function useSection<T extends { id: string }>(
       setError(safeClientMessage(problem).title);
     }).finally(() => { if (current) setLoading(false); });
     return () => { current = false; };
-  }, [read, visible, revision, attempt]);
+  }, [read, visible, revision, attempt, eligible]);
   const retry = () => setAttempt(n => n + 1);
   return { items: currentPage?.items ?? [], error, loading, retry, hasMore: !!currentPage?.nextCursor,
     more: () => { if (!loading && currentPage?.nextCursor) { append.current = true; retry(); } } };

@@ -41,12 +41,17 @@ export function untouchedOutline(text: string) {
 export type PlazaPage<T> = { items: T[]; nextCursor?: string | null };
 export type PlazaResults<T> = PlazaPage<T> & { seen: Set<string> };
 
-export function mergePlazaPage<T extends { id: string }>(previous: PlazaResults<T> | undefined, page: PlazaPage<T>) {
+export function mergePlazaPage<T extends { id: string }>(
+  previous: PlazaResults<T> | undefined, page: PlazaPage<T>, eligible?: (item: T) => boolean,
+) {
   const seen = new Set(previous?.seen);
   const nextCursor = page.nextCursor || undefined;
   if (nextCursor && seen.has(nextCursor)) throw new Error("Repeated plaza cursor");
   if (nextCursor) seen.add(nextCursor);
   const unique = new Map(previous?.items.map(item => [item.id, item]));
-  for (const item of page.items) unique.set(item.id, item);
+  for (const item of page.items) {
+    if (!eligible || eligible(item)) unique.set(item.id, item);
+    else unique.delete(item.id);
+  }
   return { items: [...unique.values()], seen, nextCursor };
 }

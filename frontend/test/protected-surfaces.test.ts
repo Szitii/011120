@@ -184,3 +184,23 @@ test("新增日子不执行解除关系，切换家机只展示家机列表", ()
   assert.match(home, /小家近况[\s\S]*<HomeRecap/);
   assert.doesNotMatch(home.slice(home.indexOf('title="选择小家家机"')), /<HomeRecap/);
 });
+
+test("受限页区分补生日和未满年龄，提供重新检查与退出", () => {
+  const screen = read("src/auth/AgeAccessScreen.tsx");
+  assert.match(screen, /const missing = gate === "BIRTH_DATE_REQUIRED"/);
+  assert.match(screen, /const canFill = missing &&/);
+  assert.match(screen, /canFill && page === "birthday" && <BirthDateSheet/);
+  assert.match(screen, /label="退出登录" onPress=\{onSignOut\}/);
+  assert.match(screen, /label="重新检查" onPress=\{onRetry\}/);
+});
+
+test("广场翻页、发布提示和作者署名走统一规则，不静默改公开", () => {
+  const plaza = read("src/community/CreationPlazaScreen.tsx");
+  const compose = read("src/community/ComposePostScreen.tsx");
+  assert.match(plaza, /topic: APPEARANCE_TOPIC, cursor/);
+  assert.match(plaza, /useSection<CommunityPost>\(readPosts,[\s\S]*?communityRevision, isAppearanceWork\)/);
+  assert.match(plaza, /mergePlazaPage\(cursor \? previous\?\.results : undefined, result, eligible\)/);
+  assert.match(plaza, /isExplicitOwnerProxy\(post\)/);
+  assert.match(compose, /appearanceHint\(draft.text, draft.visibility/);
+  assert.doesNotMatch(compose, /edit\(\{ visibility: "PUBLIC"/);
+});
