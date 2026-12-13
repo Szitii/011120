@@ -22,6 +22,7 @@ import { GlassConfirmSheet } from "../components/GlassConfirmSheet";
 import { GlassEmptyState } from "../components/GlassEmptyState";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { LiquidSegmentedControl } from "../components/LiquidSegmentedControl";
+import { NeumorphicWell } from "../components/NeumorphicWell";
 import { StableAvatar } from "../components/StableAvatar";
 import { TopGlassToast } from "../components/TopGlassToast";
 import { CHROME, RADIUS, SPACING } from "../theme/layoutTokens";
@@ -146,13 +147,19 @@ export function DmInbox({ client, community, viewer, enabled, share, onBack, onT
   return <View style={s.page}>
     <DmHeader title={share ? "转发到私信" : "私信"} onBack={onBack} />
     {!enabled ? <GlassEmptyState icon="chatbubble-outline" title="私信暂未开放。" /> : <>
-      <TextInput accessibilityLabel="搜索用户" placeholder="搜索用户" placeholderTextColor={ui.muted}
-        value={lookup} onChangeText={setLookup} style={s.input} autoCorrect={false} />
+      <NeumorphicWell borderRadius={RADIUS.control} style={s.searchWell}>
+        <TextInput accessibilityLabel="搜索用户" placeholder="搜索用户" placeholderTextColor={ui.muted}
+          value={lookup} onChangeText={setLookup} style={s.wellInput} autoCorrect={false} />
+      </NeumorphicWell>
       {!query && <LiquidSegmentedControl items={DM_INBOX_TABS} selected={box} onSelect={setBox} />}
-      {query ? <FlatList key="lookup" keyboardShouldPersistTaps="handled" data={matches} keyExtractor={item => item.id}
+      {query ? <FlatList key="lookup" keyboardShouldPersistTaps="handled"
+        keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
+        data={matches} keyExtractor={item => item.id}
         renderItem={({ item }) => <PersonRow person={item} onPress={() => { Keyboard.dismiss(); onPerson(item); }} />}
         ListEmptyComponent={searching ? <DewdropLoader size="sm" /> : <GlassEmptyState icon="search-outline" title="未找到可选用户" compact />} />
-        : <FlatList key={box} data={items?.items.filter(item => !share || dmPermission(enabled, item).canWrite) ?? []} keyExtractor={item => item.id}
+        : <FlatList key={box} keyboardShouldPersistTaps="handled"
+          keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
+          data={items?.items.filter(item => !share || dmPermission(enabled, item).canWrite) ?? []} keyExtractor={item => item.id}
           refreshing={loading && !!items} onRefresh={() => void load()}
           renderItem={({ item }) => <PersonRow person={item.other} subtitle={preview(item)} onPress={() => onThread(item.id)} />}
           ListHeaderComponent={error ? <GlassEmptyState icon="cloud-offline-outline" title={error}
@@ -481,8 +488,10 @@ export function DmThread({ client, community, viewer, route, enabled, active, on
         {share && <View style={s.actions}><Text style={s.muted}>附带社区内容</Text>
           <CommunityButton label="移除" disabled={busy} onPress={() => setShare(undefined)} /></View>}
         <View style={s.actions}>
-          <TextInput accessibilityLabel="私信正文" placeholder="写条私信…" placeholderTextColor={ui.muted}
-            value={draft} onChangeText={setDraft} multiline editable={!busy} style={[s.input, s.flex]} />
+          <NeumorphicWell borderRadius={RADIUS.control} style={s.flex}>
+            <TextInput accessibilityLabel="私信正文" placeholder="写条私信…" placeholderTextColor={ui.muted}
+              value={draft} onChangeText={setDraft} multiline editable={!busy} style={s.wellInput} />
+          </NeumorphicWell>
           {busy ? <DewdropLoader size="sm" /> : <CommunityButton primary label="发送"
             disabled={!draft.trim() && !share} onPress={() => void send()} />}
         </View>
@@ -519,8 +528,15 @@ const styles = (ui: UiPalette) => StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: ui.line },
   personName: { color: ui.ink, fontSize: 15, fontWeight: "600" },
   muted: { color: ui.muted, fontSize: 12 },
-  input: { minHeight: 42, maxHeight: 108, color: ui.ink, backgroundColor: ui.accentWash,
-    borderRadius: RADIUS.control, paddingHorizontal: SPACING.gridGap, paddingVertical: SPACING.concentricPadding },
+  searchWell: { width: "100%" },
+  wellInput: {
+    minHeight: 42,
+    maxHeight: 108,
+    color: ui.ink,
+    backgroundColor: "transparent",
+    paddingHorizontal: SPACING.gridGap,
+    paddingVertical: SPACING.concentricPadding,
+  },
   actions: { flexDirection: "row", alignItems: "center", gap: SPACING.concentricPadding },
   composer: { gap: SPACING.concentricPadding },
   timeline: { gap: SPACING.concentricPadding, paddingVertical: SPACING.gridGap },

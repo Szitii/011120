@@ -2,7 +2,7 @@ import { FollowActorRow, useListFollows } from "./useListFollows";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentRef } from "react";
-import { FlatList, Keyboard, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { FlatList, Keyboard, Platform, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { Pressable } from "../components/TouchTarget";
 import type { ActorContext, CommunitySearchCategory, CommunitySearchItem } from "../../../contracts/community.ts";
 import { DewdropLoader } from "../components/DewdropLoader";
@@ -300,7 +300,7 @@ export function CommunitySearchScreen({
           style={{ flex: 1 }}
           contentContainerStyle={ls.discoveryContent}
           keyboardShouldPersistTaps="handled"
-          keyboardDismissMode="on-drag"
+          keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
         >
           <View style={ls.sectionGroup}>
             <View style={ls.sectionHeader}>
@@ -366,7 +366,7 @@ export function CommunitySearchScreen({
           data={query ? visibleResult?.items ?? [] : []}
           keyExtractor={searchResultKey}
           keyboardShouldPersistTaps="handled"
-          keyboardDismissMode="on-drag"
+          keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
           contentContainerStyle={[s.content, s.feedContent]}
           ListHeaderComponent={
             <View style={ls.tabsWrap}>

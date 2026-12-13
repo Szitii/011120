@@ -1,7 +1,8 @@
 import { poll } from "../state/polling";
+import { GlassEmptyState } from "../components/GlassEmptyState";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { WellTextInput } from "../components/NeumorphicWell";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentRef } from "react";
 import { FlatList, KeyboardAvoidingView, Platform, StyleSheet, Text, View } from "react-native";
 import { DewdropLoader } from "../components/DewdropLoader";
 import type { SupportMessage } from "../../../contracts/chat";
@@ -32,6 +33,8 @@ export function FeedbackScreen({ client, onRead }: { client: SupportClient; onRe
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState("");
+  const keyboardAvoidRef = useRef<ComponentRef<typeof View>>(null);
+  const [keyboardOffset, setKeyboardOffset] = useState(Platform.OS === "ios" ? 59 : 0);
   const live = useRef(false);
   const reading = useRef(false);
   const sendingRef = useRef(false);
@@ -123,50 +126,67 @@ export function FeedbackScreen({ client, onRead }: { client: SupportClient; onRe
   }
 
   return (
-    <KeyboardAvoidingView style={styles.page} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-      <Text accessibilityRole="header" style={styles.heading}>官方对话</Text>
-      {readError !== "" && <View style={styles.status}>
-        <Text accessibilityRole="alert" style={styles.meta}>{readError}</Text>
-        <CommunityButton label="重试标为已读" disabled={loading} onPress={() => void load()} />
-      </View>}
-      {!items && !error ? <ScreenSkeleton variant="chat" label="正在读取官方对话" /> : (
-        <FlatList ref={list} inverted data={items ?? []} keyExtractor={message => message.id}
-          style={styles.timeline}
-          contentContainerStyle={styles.history}
-          maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
-          keyboardShouldPersistTaps="handled"
-          renderItem={({ item }) => {
-            const label = item.kind === "TEAM" ? "人工客服" : item.kind === "NOTICE" ? "系统处理通知" : item.kind === "ANNOUNCEMENT" ? "官方公告" : undefined;
-            const system = item.kind === "NOTICE" || item.kind === "ANNOUNCEMENT";
-            return <View style={[styles.bubble, system ? styles.system : item.kind === "OWNER" ? styles.owner : styles.team]}>
-              {label && <Text style={styles.label}>{label}</Text>}
-              <Text selectable style={[styles.body, item.kind === "ANNOUNCEMENT" && styles.announcement]}>{item.body}</Text>
-              {item.kind === "NOTICE" && <Text style={styles.meta}>如需申诉，请直接在此对话中回复。</Text>}
-              <Text style={styles.meta}>{new Date(item.createdAt).toLocaleString()}</Text>
-            </View>;
-          }}
-          ListEmptyComponent={!error ? <Text style={styles.empty}>还没有消息，有问题可以直接发给人工客服。</Text> : undefined}
-          ListFooterComponent={error || cursor ? <View style={styles.status}>
-            {error && <Text accessibilityRole="alert" style={styles.meta}>{error.text}</Text>}
-            <CommunityButton label={error ? "重试加载" : "加载更早消息"} disabled={loading}
-              onPress={() => void load(error ? error.cursor : cursor ?? undefined)} />
-          </View> : undefined}
-        />
-      )}
-      <View style={styles.composer}>
-        <LiquidGlassSurface glass variant="chrome" borderRadius={RADIUS.cardOuter} style={StyleSheet.absoluteFill} />
-        {sendError !== "" && <Text accessibilityRole="alert" style={styles.meta}>{sendError}</Text>}
-        {size > MAX_BODY_CHARS && <Text accessibilityRole="alert" style={styles.meta}>消息最多 2000 字。</Text>}
-        <View style={styles.row}>
-          <WellTextInput accessibilityLabel="官方对话消息" multiline editable={!sending} value={draft}
-            onChangeText={value => { setDraft(value); setSendError(""); }} maxLength={MAX_BODY_CHARS * 2}
-            placeholder="写给人工客服…" placeholderTextColor={ui.placeholder} containerStyle={styles.inputWrap} style={styles.input} />
-          <CommunityButton primary label={sending ? "发送中…" : sendError ? "重试发送" : "发送"}
-            disabled={!size || size > MAX_BODY_CHARS || sending} onPress={() => void send()} />
+    <View
+      ref={keyboardAvoidRef}
+      style={styles.page}
+      onLayout={() => {
+        keyboardAvoidRef.current?.measureInWindow((_x, y) => {
+          if (Platform.OS === "ios" && Number.isFinite(y) && y >= 0) {
+            setKeyboardOffset(Math.round(y));
+          }
+        });
+      }}
+    >
+      <KeyboardAvoidingView
+        style={styles.page}
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
+        keyboardVerticalOffset={Platform.OS === "ios" ? keyboardOffset : 0}
+      >
+        <Text accessibilityRole="header" style={styles.heading}>官方对话</Text>
+        {readError !== "" && <View style={styles.status}>
+          <Text accessibilityRole="alert" style={styles.meta}>{readError}</Text>
+          <CommunityButton label="重试标为已读" disabled={loading} onPress={() => void load()} />
+        </View>}
+        {!items && !error ? <ScreenSkeleton variant="chat" label="正在读取官方对话" /> : (
+          <FlatList ref={list} inverted data={items ?? []} keyExtractor={message => message.id}
+            style={styles.timeline}
+            contentContainerStyle={styles.history}
+            maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
+            keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
+            keyboardShouldPersistTaps="handled"
+            renderItem={({ item }) => {
+              const label = item.kind === "TEAM" ? "人工客服" : item.kind === "NOTICE" ? "系统处理通知" : item.kind === "ANNOUNCEMENT" ? "官方公告" : undefined;
+              const system = item.kind === "NOTICE" || item.kind === "ANNOUNCEMENT";
+              return <View style={[styles.bubble, system ? styles.system : item.kind === "OWNER" ? styles.owner : styles.team]}>
+                {label && <Text style={styles.label}>{label}</Text>}
+                <Text selectable style={[styles.body, item.kind === "ANNOUNCEMENT" && styles.announcement]}>{item.body}</Text>
+                {item.kind === "NOTICE" && <Text style={styles.meta}>如需申诉，请直接在此对话中回复。</Text>}
+                <Text style={styles.meta}>{new Date(item.createdAt).toLocaleString()}</Text>
+              </View>;
+            }}
+            ListEmptyComponent={!error ? <GlassEmptyState compact icon="chatbubble-ellipses-outline" title="还没有消息" subtitle="有问题可以直接发给人工客服。" /> : undefined}
+            ListFooterComponent={error || cursor ? <View style={styles.status}>
+              {error && <Text accessibilityRole="alert" style={styles.meta}>{error.text}</Text>}
+              <CommunityButton label={error ? "重试加载" : "加载更早消息"} disabled={loading}
+                onPress={() => void load(error ? error.cursor : cursor ?? undefined)} />
+            </View> : undefined}
+          />
+        )}
+        <View style={styles.composer}>
+          <LiquidGlassSurface glass variant="chrome" borderRadius={RADIUS.cardOuter} style={StyleSheet.absoluteFill} />
+          {sendError !== "" && <Text accessibilityRole="alert" style={styles.meta}>{sendError}</Text>}
+          {size > MAX_BODY_CHARS && <Text accessibilityRole="alert" style={styles.meta}>消息最多 2000 字。</Text>}
+          <View style={styles.row}>
+            <WellTextInput accessibilityLabel="官方对话消息" multiline editable={!sending} value={draft}
+              onChangeText={value => { setDraft(value); setSendError(""); }} maxLength={MAX_BODY_CHARS * 2}
+              placeholder="写给人工客服…" placeholderTextColor={ui.placeholder} containerStyle={styles.inputWrap} style={styles.input} />
+            <CommunityButton primary label={sending ? "发送中…" : sendError ? "重试发送" : "发送"}
+              disabled={!size || size > MAX_BODY_CHARS || sending} onPress={() => void send()} />
+          </View>
+          {sending && <DewdropLoader size="sm" accessibilityLabel="正在发送" />}
         </View>
-        {sending && <DewdropLoader size="sm" accessibilityLabel="正在发送" />}
-      </View>
-    </KeyboardAvoidingView>
+      </KeyboardAvoidingView>
+    </View>
   );
 }
 

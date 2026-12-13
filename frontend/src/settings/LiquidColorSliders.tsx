@@ -307,7 +307,13 @@ export function LiquidColorSliders() {
             ]}
           >
             <LiquidGlassSurface glass tint={glassTint} variant="capsule" borderRadius={THUMB_SIZE / 2} style={StyleSheet.absoluteFill} />
-            <View style={[styles.thumbRefractDot, { backgroundColor: hueSwatch }]} />
+            <View style={[
+              styles.thumbRefractDot,
+              {
+                backgroundColor: hueSwatch,
+                borderColor: skin.isDark ? "rgba(255,255,255,0.38)" : "rgba(255,255,255,0.82)",
+              },
+            ]} />
           </Animated.View>
         </View>
 
@@ -333,7 +339,10 @@ export function LiquidColorSliders() {
               end={{ x: 1, y: 0.5 }}
               style={[StyleSheet.absoluteFill, { borderRadius: RADIUS.pill, opacity: 0.92 }]}
             />
-            <View style={styles.midpointTick} />
+            <View style={[
+              styles.midpointTick,
+              { backgroundColor: skin.isDark ? "rgba(255,255,255,0.42)" : "rgba(255,255,255,0.72)" },
+            ]} />
           </NeumorphicWell>
           <Animated.View
             pointerEvents="none"
@@ -349,7 +358,13 @@ export function LiquidColorSliders() {
             ]}
           >
             <LiquidGlassSurface glass tint={glassTint} variant="capsule" borderRadius={THUMB_SIZE / 2} style={StyleSheet.absoluteFill} />
-            <View style={[styles.thumbRefractDot, { backgroundColor: toneSwatch }]} />
+            <View style={[
+              styles.thumbRefractDot,
+              {
+                backgroundColor: toneSwatch,
+                borderColor: skin.isDark ? "rgba(255,255,255,0.38)" : "rgba(255,255,255,0.82)",
+              },
+            ]} />
           </Animated.View>
         </View>
       </View>
@@ -419,7 +434,7 @@ function PresetOrbItem({
           colors={[preset.background[0], preset.background[2]]}
           start={{ x: 0.2, y: 0.1 }}
           end={{ x: 0.85, y: 0.95 }}
-          style={styles.orbCore}
+          style={[styles.orbCore, { borderColor: isDark ? "rgba(255,255,255,0.22)" : "rgba(255,255,255,0.84)" }]}
         />
       </Animated.View>
       <Text style={[styles.orbLabel, { color: active ? ink : muted, fontWeight: active ? "700" : "500" }]} numberOfLines={1}>
@@ -459,7 +474,6 @@ const styles = StyleSheet.create({
     height: 34,
     borderRadius: 17,
     borderWidth: 0.5,
-    borderColor: "rgba(255,255,255,0.68)",
   },
   orbLabel: { fontSize: 11.5 },
   sliderSection: { gap: 8, paddingTop: 2 },
@@ -482,7 +496,6 @@ const styles = StyleSheet.create({
     width: 2,
     height: TRACK_HEIGHT - 6,
     borderRadius: 1,
-    backgroundColor: "rgba(255,255,255,0.65)",
   },
   thumbWrap: {
     position: "absolute",
@@ -499,6 +512,5 @@ const styles = StyleSheet.create({
     height: 14,
     borderRadius: 7,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: "rgba(255,255,255,0.7)",
   },
 });

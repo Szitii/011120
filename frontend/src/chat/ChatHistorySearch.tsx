@@ -2,7 +2,7 @@ import { opticalIcon } from "../components/optical-icon";
 import { mergeChatMessages } from "./chat-recall";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { FlatList, Keyboard, StyleSheet, Text, TextInput, View } from "react-native";
+import { FlatList, Keyboard, Platform, StyleSheet, Text, TextInput, View } from "react-native";
 import { Pressable } from "../components/TouchTarget";
 import type { Chat, ChatMessage } from "../../../contracts/chat";
 import { safeClientMessage } from "../adapters/real-api";
@@ -215,7 +215,7 @@ export function ChatHistorySearch({ client, chatId, ownerId, ownerName, ownerAva
       data={matches}
       keyExtractor={item => item.id}
       keyboardShouldPersistTaps="handled"
-      keyboardDismissMode="on-drag"
+      keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
       renderItem={renderResult}
       contentContainerStyle={styles.content}
       ListHeaderComponent={!keyword || filter.type !== "all" || calendarOpen ? <View style={styles.filters}>

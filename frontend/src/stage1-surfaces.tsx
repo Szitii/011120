@@ -3,7 +3,7 @@ import { DewdropLoader } from "./components/DewdropLoader";
 import { ElasticSwitch } from "./components/ElasticSwitch";
 import { useThemedStyles } from "./theme/SkinProvider";
 import type { UiPalette } from "./theme/skinTokens";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useRef, useState, type ComponentRef } from "react";
 import {
   KeyboardAvoidingView,
   Platform,
@@ -340,9 +340,31 @@ export function SocialActivationScreen({
     }
   }
 
+  const keyboardAvoidRef = useRef<ComponentRef<typeof View>>(null);
+  const [keyboardOffset, setKeyboardOffset] = useState(Platform.OS === "ios" ? 59 : 0);
+
   return (
-    <KeyboardAvoidingView style={styles.activationScreen} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-      <ScrollView contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled">
+    <View
+      ref={keyboardAvoidRef}
+      style={styles.activationScreen}
+      onLayout={() => {
+        keyboardAvoidRef.current?.measureInWindow((_x, y) => {
+          if (Platform.OS === "ios" && Number.isFinite(y) && y >= 0) {
+            setKeyboardOffset(Math.round(y));
+          }
+        });
+      }}
+    >
+      <KeyboardAvoidingView
+        style={styles.activationScreen}
+        behavior={Platform.OS === "ios" ? "padding" : undefined}
+        keyboardVerticalOffset={Platform.OS === "ios" ? keyboardOffset : 0}
+      >
+        <ScrollView
+          contentContainerStyle={styles.page}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
+        >
         <SecondaryHeading title="公开到社区" />
         <Text style={styles.bodyMuted}>设置 {companion.displayName} 的社区账号名、可见范围和展示资料。</Text>
         <View style={styles.activationForm}>
@@ -413,8 +435,9 @@ export function SocialActivationScreen({
           <CommunityButton primary disabled={busy} onPress={() => void activate()}
             label={busy ? "正在保存…" : visibility === "PUBLIC" ? "公开到社区" : "保存社区设置"} />
         </View>
-      </ScrollView>
-    </KeyboardAvoidingView>
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </View>
   );
 }
 

@@ -12,6 +12,7 @@ import { GlassActionGroups, type GlassAction } from "../components/GlassActionGr
 import { GlassEmptyState } from "../components/GlassEmptyState";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { LiquidSegmentedControl } from "../components/LiquidSegmentedControl";
+import { NeumorphicWell } from "../components/NeumorphicWell";
 import { PressableScale } from "../components/PressableScale";
 import { SubPageHeader } from "../components/SubPageHeader";
 import { RADIUS, SPACING } from "../theme/layoutTokens";
@@ -195,9 +196,13 @@ export function CreationPlazaScreen({
         <LiquidSegmentedControl items={PLAZA_TABS} selected={tab} onSelect={next => { if (tab !== next) selectTab(next); }} />
       </View>
 
-      {searching && tab !== "skills" && <TextInput autoFocus accessibilityLabel={searchLabel}
-        placeholder={searchLabel} placeholderTextColor={ui.placeholder} value={query} onChangeText={setQuery}
-        clearButtonMode="while-editing" returnKeyType="search" style={styles.search} />}
+      {searching && tab !== "skills" && (
+        <NeumorphicWell borderRadius={RADIUS.control} style={styles.searchWell}>
+          <TextInput autoFocus accessibilityLabel={searchLabel}
+            placeholder={searchLabel} placeholderTextColor={ui.placeholder} value={query} onChangeText={setQuery}
+            clearButtonMode="while-editing" returnKeyType="search" style={styles.search} />
+        </NeumorphicWell>
+      )}
       {tab === "skills" ? (
         skillHallClient ? (
           <View style={styles.flexBody}>
@@ -397,10 +402,15 @@ function useSection<T extends { id: string }>(
 }
 
 const createStyles = (ui: UiPalette) => StyleSheet.create({
+  searchWell: {
+    marginHorizontal: SPACING.screenInset,
+    marginVertical: SPACING.concentricPadding,
+  },
   search: {
-    color: ui.ink, backgroundColor: ui.accentWash, minHeight: 44,
-    marginHorizontal: SPACING.screenInset, marginVertical: SPACING.concentricPadding,
-    paddingHorizontal: SPACING.gridGap, borderRadius: RADIUS.control,
+    color: ui.ink,
+    backgroundColor: "transparent",
+    minHeight: 44,
+    paddingHorizontal: SPACING.gridGap,
   },
   root: {
     flex: 1,

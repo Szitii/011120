@@ -9,6 +9,7 @@ import type { OwnerCompanionSummary } from "../contracts";
 import type { CommunityClient } from "../community/client";
 import { BottomSheet } from "../components/BottomSheet";
 import { DewdropLoader } from "../components/DewdropLoader";
+import { GlassEmptyState } from "../components/GlassEmptyState";
 import { StableAvatar } from "../components/StableAvatar";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
@@ -55,7 +56,9 @@ export function StartChatSheet({ visible, onClose, companions, chats, client, vi
           <Ionicons name="chevron-forward" size={15} color={ui.secondaryIcon} />
         </Pressable>
       ))}
-      {visibleCompanions.length === 0 && <Text style={styles.meta}>{search ? "没有匹配的家机" : "还没有家机"}</Text>}
+      {visibleCompanions.length === 0 && (
+        <GlassEmptyState compact icon="people-outline" title={search ? "没有匹配的家机" : "还没有家机"} />
+      )}
 
       {!search && <>
         <Text accessibilityRole="header" style={styles.section}>发起群聊</Text>
@@ -65,7 +68,7 @@ export function StartChatSheet({ visible, onClose, companions, chats, client, vi
             <Text style={styles.name}>新建群聊</Text>
             <Ionicons name="chevron-forward" size={15} color={ui.secondaryIcon} />
           </Pressable>
-        ) : <Text style={styles.meta}>{onCreateGroup ? "至少需要两位家机" : "当前无法新建群聊"}</Text>}
+        ) : <GlassEmptyState compact icon="people-outline" title={onCreateGroup ? "至少需要两位家机" : "当前无法新建群聊"} />}
       </>}
       {visible && client && <FriendList key={JSON.stringify([viewer.kind, viewer.id])}
         viewer={viewer} client={client} companions={companions} search={search}

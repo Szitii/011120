@@ -323,6 +323,7 @@ export function SkillHallScreen({
   const enabledCount = currentSkills?.skills?.shared?.length ?? 0;
   const detailEnabled = panel?.type === "detail" && sharedIds.has(panel.skill.id);
   const noOwnSkills = Boolean(companionId && ownSkills && ownSkills.length === 0 && !currentSkills?.error);
+  const hasReadyOwnSkills = Boolean(companionId && ownSkills && ownSkills.length > 0 && !currentSkills?.error);
 
   const filteredShelfItems = useMemo(() => {
     const items = currentShelf?.items ?? [];
@@ -605,11 +606,11 @@ export function SkillHallScreen({
               }
             }}
           />
-        ) : (
+        ) : hasReadyOwnSkills ? (
           <Button label={busy ? "正在投稿…" : "提交审核"} primary
             disabled={busy || !selectedSkill || !validSkillSummary(summary) || !!submissionLimit || mineLoading || !!mineError}
             onPress={submit} />
-        ))}
+        ) : null)}
         {panel.type === "report" && <Button label={busy ? "正在提交…" : "提交举报"} primary
           disabled={busy} onPress={() => report(panel.skill)} />}
       </> : undefined} onClose={() => openPanel()}>
@@ -727,7 +728,7 @@ export function SkillHallScreen({
             : ownSkills.length ? <View style={s.row}>{ownSkills.map(skill => <Button key={skill.id} label={skill.title}
               selected={skillId === skill.id} disabled={busy} onPress={() => { setSkillId(skill.id); setError(""); }} />)}</View>
             : <Text style={s.meta}>当前家机还没有自写技能。请先前往该家机聊天页的技能设置中创建，再回来投稿。</Text>}
-          {!noOwnSkills && <>
+          {hasReadyOwnSkills && <>
             {selectedSkill && <Text selectable style={s.body}>{selectedSkill.body}</Text>}
             <WellTextInput accessibilityLabel="投稿介绍" placeholder="一句话介绍" placeholderTextColor={ui.muted}
               style={[s.input, layout.lineInput]} value={summary} editable={!busy} onChangeText={value => { setSummary(value); setError(""); }}

@@ -9,11 +9,12 @@ import type { AgentViewer, CommunityClient } from "./client.ts";
 import { BottomSheet } from "../components/BottomSheet";
 import { GlassConfirmSheet } from "../components/GlassConfirmSheet";
 import { GlassEmptyState } from "../components/GlassEmptyState";
+import { NeumorphicWell } from "../components/NeumorphicWell";
 import { StableAvatar } from "../components/StableAvatar";
 import { TopGlassToast } from "../components/TopGlassToast";
 import { relativeMessageTime } from "../messages/message-refinements";
 import type { ActiveIdentityContext, OwnerCompanionSummary } from "../contracts.ts";
-import { SPACING } from "../theme/layoutTokens";
+import { RADIUS, SPACING } from "../theme/layoutTokens";
 import { useSkin } from "../theme/SkinProvider";
 import { SubPageHeader } from "../components/SubPageHeader";
 import { CommunityButton as Button, useCommunityStyles } from "./components.tsx";
@@ -194,8 +195,17 @@ export function AgentDraftsScreen({ client, viewer, draftId, publisherId, compan
         setEditing(undefined);
       }} />}>
       {editing && <DraftAuthorLine author={resolveDraftAuthor(editing, authors, viewer.id)} draftId={editing.id} />}
-      <TextInput accessibilityLabel="草稿正文" multiline value={editorText} onChangeText={setEditorText}
-        maxLength={editing?.kind === "COMMENT" ? 2000 : 4000} style={s.body} />
+      <NeumorphicWell borderRadius={RADIUS.control} style={authorStyles.editorWell}>
+        <TextInput
+          accessibilityLabel="草稿正文"
+          multiline
+          textAlignVertical="top"
+          value={editorText}
+          onChangeText={setEditorText}
+          maxLength={editing?.kind === "COMMENT" ? 2000 : 4000}
+          style={[s.body, authorStyles.editorInput]}
+        />
+      </NeumorphicWell>
     </BottomSheet>
     <GlassConfirmSheet visible={!!discarding} title="丢弃草稿？" message="丢弃后无法恢复这条草稿。"
       danger confirmLabel="丢弃" onClose={() => setDiscarding(undefined)} onConfirm={() => {
@@ -229,4 +239,12 @@ const authorStyles = StyleSheet.create({
   row: { flexDirection: "row", alignItems: "center", gap: SPACING.concentricPadding },
   identity: { flex: 1, flexDirection: "row", alignItems: "center", gap: SPACING.concentricPadding },
   time: { flexShrink: 0, textAlign: "right" },
+  editorWell: { marginTop: SPACING.concentricPadding },
+  editorInput: {
+    minHeight: 120,
+    maxHeight: 240,
+    paddingHorizontal: SPACING.gridGap,
+    paddingVertical: SPACING.concentricPadding,
+    backgroundColor: "transparent",
+  },
 });

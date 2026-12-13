@@ -750,3 +750,9 @@
   3. 相册净化与截屏存相册（`AlbumScreen.tsx` / `ScreenCaptureSaveToast.tsx` / `App.tsx` / `package.json`）：已通过 `npx expo install expo-screen-capture` 安装官方截屏依赖；砍掉 `照片 | 原话` 分段与「原话」视图（底层旧存储结构保留不删），仅保留按月分组 3 列正方形照片网格与 `GlassEmptyState`；接入 `expo-screen-capture`（排除相册页与未登录态），于屏幕右下角（`right: 16, bottom: 88`）浮出 `132×42pt` 微胶囊，4s 自动淡出、支持右滑关闭，点击后再按需请求相册权限存入当前家机相册并原地切换 `✓ 已存入` 1.2s 淡出；
   4. 大图（`MediaLightbox.tsx` & `AlbumScreen.tsx`）底栏展示上传者（`你 · YYYY.MM.DD HH:mm` 或 `[20px 头像] 名字 · YYYY.MM.DD HH:mm`）+ 右侧细线删除图标（走 `GlassConfirmSheet`），轻点图片空白处一键显隐顶底栏。
   校验：`npx tsc --noEmit`、`npm test`（396/396）、`git diff --check` 与 8086 iOS 200 通过；待真机 Reload 验收。
+
+- [x] 2026-12-14 02:23 ｜ W39（全站只读审计后的同类问题一轮精准收口）：
+  1. 键盘安全避让与 iOS 跟手收起：`CreateGroupScreen.tsx` 改用公共 `KeyboardSafeFormView` 包裹并传入 `SubPageHeader`；`FeedbackScreen.tsx` 与 `stage1-surfaces.tsx`（`SocialActivationScreen`）补齐 `measureInWindow` 动态 `keyboardVerticalOffset` 及 iOS `keyboardDismissMode="interactive"`；`DmScreens.tsx`（`DmList`）、`CommunitySearchScreen.tsx`、`ChatHistorySearch.tsx` 统一为 `keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}` 与 `keyboardShouldPersistTaps="handled"`；
+  2. 修复技能投稿弹窗死胡同按钮（`SkillHallScreen.tsx`）：收紧 `submit` 面板展示条件（`hasReadyOwnSkills`），仅在已选家机且拥有可投稿自写技能时才展示「一句话介绍」输入框与「提交审核」按钮，未就绪时隐藏置灰死按钮；
+  3. 统一输入框材质、空态组件与滑杆主题色：`CreateGroupScreen.tsx`、`DmScreens.tsx`、`CreationPlazaScreen.tsx`、`AgentDraftsScreen.tsx` 对齐 `LiquidGlassSurface` / `NeumorphicWell`（`AgentDraftsScreen` 多行输入补齐容器与高度边界）；`CreateGroupScreen.tsx`、`FeedbackScreen.tsx`、`StartChatSheet.tsx` 零数据/不可用提示统一改用 `GlassEmptyState compact`；`LiquidColorSliders.tsx` 滑杆边框与中点刻度收敛为随 `skin.isDark` 适配。
+  校验：`npx tsc --noEmit`、`npm test`（396/396）、`git diff --check` 与 8086 iOS 200 通过；待真机 Reload 验收。
