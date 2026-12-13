@@ -43,7 +43,7 @@ const layout = StyleSheet.create({
   lineInput: { minHeight: 44, textAlignVertical: "center" },
 });
 const SKILL_VIEWS = [{ key: "shelf", label: "浏览技能" }, { key: "mine", label: "我的投稿" }] as const;
-const SKILL_CATEGORIES = [["all", "全部"], ["popular", "热门"], ["enabled", "已启用"]] as const;
+const SKILL_CATEGORIES = [["all", "全部"], ["popular", "有人在用"], ["enabled", "已启用"]] as const;
 type SkillCategory = (typeof SKILL_CATEGORIES)[number][0];
 const MAX_ENABLED_SKILLS_PER_COMPANION = 5;
 const CONTROL_ICON_SIZE = 17;
@@ -118,11 +118,8 @@ export function SkillHallScreen({
   useLayoutEffect(() => {
     if (mineTrigger && mineTrigger > lastMineTrigger.current) {
       lastMineTrigger.current = mineTrigger;
-      setView(v => {
-        const next = v === "mine" ? "shelf" : "mine";
-        if (next === "mine") void loadMine();
-        return next;
-      });
+      setView("mine");
+      void loadMine();
     }
   }, [mineTrigger]);
   useLayoutEffect(() => {
@@ -325,14 +322,18 @@ export function SkillHallScreen({
   const noOwnSkills = Boolean(companionId && ownSkills && ownSkills.length === 0 && !currentSkills?.error);
   const hasReadyOwnSkills = Boolean(companionId && ownSkills && ownSkills.length > 0 && !currentSkills?.error);
 
+  useEffect(() => {
+    if (!companion && category === "enabled") setCategory("all");
+  }, [companion, category]);
+
   const filteredShelfItems = useMemo(() => {
     const items = currentShelf?.items ?? [];
     return items.filter(skill => {
       if (category === "popular" && skill.usedBy <= 0) return false;
-      if (category === "enabled" && !(skill.enabled || sharedIds.has(skill.id))) return false;
+      if (category === "enabled" && !(currentSkills?.skills ? sharedIds.has(skill.id) : skill.enabled)) return false;
       return true;
     });
-  }, [currentShelf?.items, category, sharedIds]);
+  }, [currentShelf?.items, category, sharedIds, currentSkills?.skills]);
 
   const shelfColumns = useMemo<[SharedSkill[], SharedSkill[]]>(() => {
     const cols: [SharedSkill[], SharedSkill[]] = [[], []];
@@ -376,7 +377,7 @@ export function SkillHallScreen({
   );
 
   function renderSkillCard(skill: SharedSkill) {
-    const isOn = skill.enabled || sharedIds.has(skill.id);
+    const isOn = currentSkills?.skills ? sharedIds.has(skill.id) : skill.enabled;
     return (
       <PressableScale
         key={skill.id}
@@ -439,7 +440,7 @@ export function SkillHallScreen({
             <>
               {companionSelector}
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.embeddedChips}>
-                {SKILL_CATEGORIES.map(([key, label]) => (
+                {SKILL_CATEGORIES.filter(([key]) => key !== "enabled" || companion).map(([key, label]) => (
                   <PressableScale
                     key={key}
                     haptic="selection"
@@ -479,7 +480,7 @@ export function SkillHallScreen({
             </View>
             {searchLimitReached && <Text style={s.error}>搜索词最多 {SKILL_SEARCH_LIMIT} 字。</Text>}
             {!embedded && <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterBar}>
-              {SKILL_CATEGORIES.map(([key, label]) => (
+              {SKILL_CATEGORIES.filter(([key]) => key !== "enabled" || companion).map(([key, label]) => (
                 <PressableScale
                   key={key}
                   haptic="selection"
@@ -525,14 +526,14 @@ export function SkillHallScreen({
         )}
         {currentShelf && !currentShelf.loading && !currentShelf.error && (
           currentShelf.nextCursor ? (
-            <Button label="加载更多" onPress={() => void loadPage(currentShelf.nextCursor!)} />
+            <Button label={filteredShelfItems.length ? "加载更多" : "继续查找技能"} onPress={() => void loadPage(currentShelf.nextCursor!)} />
           ) : !filteredShelfItems.length ? (
             query || category !== "all" ? (
               <GlassEmptyState
                 icon="search-outline"
-                title="没有找到符合条件的技能"
-                subtitle="换个关键词或切换筛选条件试试"
-                actionLabel="清空搜索"
+                title={!query && category === "enabled" ? "这位家机还没有启用广场技能" : "没有找到符合条件的技能"}
+                subtitle={query ? "试试更短的关键词" : undefined}
+                actionLabel={query ? "清空搜索和筛选" : "查看全部技能"}
                 onAction={() => { setSearchText(""); setQuery(""); setCategory("all"); }}
               />
             ) : (

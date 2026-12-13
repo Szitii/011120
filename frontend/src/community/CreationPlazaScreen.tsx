@@ -3,7 +3,7 @@ import { isExplicitOwnerProxy } from "./postSource";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
-import type { PersonaTemplate, SharedSkill } from "../../../contracts/chat";
+import type { PersonaTemplate } from "../../../contracts/chat";
 import type { ActorContext, CommunityPost } from "../../../contracts/community";
 import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
 import { BottomSheet } from "../components/BottomSheet";
@@ -74,13 +74,12 @@ export function CreationPlazaScreen({
   const { width, fontScale } = useWindowDimensions();
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState("");
-  const [selectedSkill, setSelectedSkill] = useState<SharedSkill>();
   const [skillSubmitTrigger, setSkillSubmitTrigger] = useState(0);
   const [skillMineTrigger, setSkillMineTrigger] = useState(0);
-  const selectTab = (next: PlazaTab, skill?: SharedSkill) => {
+  const selectTab = (next: PlazaTab) => {
     setQuery("");
     setSearching(false);
-    setSelectedSkill(skill);
+    setSkillMineTrigger(0);
     setSkillSubmitTrigger(0);
     setTab(next);
   };
@@ -112,34 +111,20 @@ export function CreationPlazaScreen({
     }
   }
 
-  function sectionHeading(label: string, target: PlazaTab) {
-    return (
-      <View style={styles.sectionHeader}>
-        <Text accessibilityRole="header" style={styles.sectionTitle}>{label}</Text>
-        <PressableScale accessibilityRole="button" accessibilityLabel={`查看全部${label}`}
-          haptic="selection" onPress={() => selectTab(target)} contentStyle={styles.browse}>
-          <Text style={styles.sectionAction}>查看全部</Text>
-          <Ionicons name="chevron-forward" size={14} color={ui.accentInk} />
-        </PressableScale>
-      </View>
-    );
-  }
-
   function templateCard(tpl: PersonaTemplate) {
+    const content = <View style={styles.templateBody}>
+      <Text style={styles.itemTitle}>{tpl.title}</Text>
+      <Text style={styles.itemSummary}>{tpl.summary}</Text>
+    </View>;
+    if (!onOpenBringCompanion) return <View key={tpl.id} style={styles.template}>{content}</View>;
     return (
-      <View key={tpl.id} style={styles.template}>
-        <Text accessibilityRole="header" style={styles.itemTitle}>{tpl.title}</Text>
-        <Text style={styles.itemSummary}>{tpl.summary}</Text>
-        {onOpenBringCompanion && (
-          <View style={styles.cardActions}>
-            <PressableScale accessibilityRole="button" accessibilityLabel={`用${tpl.title}创建家机`}
-              haptic="selection" onPress={() => onOpenBringCompanion(tpl.id)}
-              style={styles.templateAction} contentStyle={styles.inlineSoftBtn}>
-              <Text style={styles.inlineSoftText}>用此模板创建家机</Text>
-            </PressableScale>
-          </View>
-        )}
-      </View>
+      <PressableScale key={tpl.id} accessibilityRole="button"
+        accessibilityLabel={`${tpl.title}，${tpl.summary}，用此模板创建家机`}
+        haptic="selection" onPress={() => onOpenBringCompanion(tpl.id)}
+        contentStyle={styles.template}>
+        {content}
+        <Ionicons name="chevron-forward" size={16} color={ui.muted} />
+      </PressableScale>
     );
   }
 
@@ -167,7 +152,7 @@ export function CreationPlazaScreen({
                   haptic="selection"
                   accessibilityRole="button"
                   accessibilityLabel="我的投稿"
-                  onPress={() => setSkillMineTrigger(v => v + 1)}
+                  onPress={() => { setSearching(false); setSkillMineTrigger(v => v + 1); }}
                   style={styles.circleBtn}
                   contentStyle={styles.circleBtnInner}
                 >
@@ -209,7 +194,6 @@ export function CreationPlazaScreen({
             <SkillHallScreen
               embedded
               singleColumn
-              initialSharedSkill={selectedSkill}
               embeddedSearch={searching}
               submitTrigger={skillSubmitTrigger}
               mineTrigger={skillMineTrigger}
@@ -227,7 +211,7 @@ export function CreationPlazaScreen({
             <GlassEmptyState
               icon="layers-outline"
               title="当前模式暂不支持技能广场"
-              subtitle="请先登录账号并连接服务端后再查看公开技能"
+              subtitle="登录后可浏览公开技能"
             />
           </View>
         )
@@ -292,11 +276,11 @@ export function CreationPlazaScreen({
                   ))}
                 </View>
               ) : (
-                covers.error || covers.hasMore ? null : keyword ? <GlassEmptyState icon="search-outline" title="已加载的外观中没有匹配结果" /> :
+                covers.error || covers.hasMore ? null : keyword ? <GlassEmptyState icon="search-outline" title="已加载的外观中没有匹配结果" actionLabel="清空搜索" onAction={() => setQuery("")} /> :
                 <GlassEmptyState
                   icon="color-palette-outline"
                   title="暂无外观分享作品"
-                  subtitle="发布带有 #外观分享 和效果图的公开动态，首图用作封面。"
+                  subtitle="公开发布时带上 #外观分享，第一张图就是封面。"
                   actionLabel={onCompose ? "发布我的外观" : undefined}
                   actionIcon="add-outline"
                   onAction={onCompose ? () => onCompose(APPEARANCE_TOPIC) : undefined}
@@ -310,7 +294,7 @@ export function CreationPlazaScreen({
           {tab === "characters" && (
             <View style={styles.section}>
               <Text style={styles.helperLine}>
-                这些是公开模板。创建家机时可以修改名字和设定。
+                {onOpenBringCompanion ? "选一个角色开始，名字和设定都可以改。" : "公开角色模板"}
               </Text>
 
               {templatesLoading && templates.length === 0 ? (
@@ -324,7 +308,7 @@ export function CreationPlazaScreen({
                   actionLabel="重试"
                   onAction={roles.retry}
                 />
-              ) : !templates.length && keyword ? <GlassEmptyState icon="search-outline" title="没有匹配的角色模板" /> : templates.length === 0 ? (
+              ) : !templates.length && keyword ? <GlassEmptyState icon="search-outline" title="没有匹配的角色模板" actionLabel="清空搜索" onAction={() => setQuery("")} /> : templates.length === 0 ? (
                 <GlassEmptyState
                   icon="people-outline"
                   title="暂时没有公开角色模板"
@@ -467,84 +451,35 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   section: {
     gap: SPACING.concentricPadding,
   },
-  sectionHeader: {
-    flexWrap: "wrap",
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-  },
-  sectionTitle: {
-    flexShrink: 1,
-    fontSize: 14.5,
-    fontWeight: "700",
-    color: ui.ink,
-  },
-  sectionAction: {
-    fontSize: 13,
-    fontWeight: "600",
-    color: ui.accentInk,
-  },
   helperLine: {
     fontSize: 12.5,
     lineHeight: 18,
     color: ui.muted,
     paddingHorizontal: 2,
   },
-  cardList: {
-    gap: SPACING.gridGap,
-  },
+  cardList: { paddingHorizontal: SPACING.concentricPadding },
   template: {
-    padding: SPACING.screenInset,
-    gap: SPACING.concentricPadding,
-    borderRadius: RADIUS.cardOuter,
-    backgroundColor: ui.accentWash,
+    flexDirection: "row",
+    alignItems: "center",
+    paddingVertical: SPACING.screenInset,
+    gap: SPACING.gridGap,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: ui.line,
   },
-  templateAction: { flexShrink: 1 },
-  skillList: { gap: SPACING.concentricPadding },
-  skillRow: {
-    flexDirection: "row", alignItems: "center", gap: SPACING.gridGap,
-    paddingVertical: SPACING.concentricPadding, minHeight: HEADER_BTN_SIZE,
-  },
-  skillText: { flex: 1, gap: SPACING.concentricPadding },
-  browse: {
-    flexDirection: "row", alignItems: "center", justifyContent: "flex-end",
-    minHeight: HEADER_BTN_SIZE, minWidth: HEADER_BTN_SIZE,
-  },
+  templateBody: { flex: 1, gap: SPACING.concentricPadding },
   metaText: {
     fontSize: 12,
     color: ui.muted,
   },
   itemTitle: {
-    fontSize: 15.5,
+    fontSize: 17,
     fontWeight: "700",
     color: ui.ink,
   },
   itemSummary: {
-    fontSize: 13.5,
-    lineHeight: 19.5,
+    fontSize: 14,
+    lineHeight: 21,
     color: ui.muted,
-  },
-  cardActions: {
-    flexDirection: "row",
-    justifyContent: "flex-end",
-    paddingTop: 2,
-  },
-  inlineSoftBtn: {
-    minHeight: 44,
-    flexShrink: 1,
-    paddingHorizontal: 14,
-    borderRadius: RADIUS.pill,
-    backgroundColor: ui.accentWash,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: ui.line,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  inlineSoftText: {
-    textAlign: "center",
-    fontSize: 12.5,
-    fontWeight: "600",
-    color: ui.accentInk,
   },
   masonryRow: {
     flexDirection: "row",
