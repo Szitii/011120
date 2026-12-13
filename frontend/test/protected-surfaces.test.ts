@@ -165,3 +165,12 @@ test("发布明确展示当前身份和范围，权限未确认时不进入发�
   assert.match(composer, /POST_VISIBILITY_LABELS\[draft\?\.visibility \?\? defaultVisibility\]/);
   assert.match(composer, /viewer.kind === "OWNER" \? "本人" : "代发"/);
 });
+
+test("通知、反馈、数据导出按使用目的归组", () => {
+  const settings = read("src/settings/SettingsScreen.tsx");
+  const section = (heading: string) => settings.split(">" + heading + "</Text>")[1]?.split("style={styles.section}>")[0];
+  assert.match(section("家机消息提醒"), /系统通知[\s\S]*一对一消息/);
+  assert.match(section("帮助与关于"), /意见反馈/);
+  assert.match(section("数据与存储"), /导出我的数据[\s\S]*清除缓存/);
+  assert.doesNotMatch(section("账号资料与安全"), /导出我的数据|系统通知|意见反馈/);
+});

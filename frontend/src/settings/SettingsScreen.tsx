@@ -395,32 +395,22 @@ export function SettingsScreen({
 
         {walletClient?.wallet ? <WalletBalance client={walletClient} /> : null}
 
-        {(communityPrivacy || onBlocks || onOpenFeedback || canOpenCity) && (
-          <View style={styles.card}>
-            {canOpenCity && <GlassSettingsRow kind="action" icon="location-outline" label="所在城市" onPress={() => setOverlay("city")}
-              last={!communityPrivacy && !onBlocks && !onOpenFeedback} />}
-            {communityPrivacy && <GlassSettingsRow kind="action" icon="lock-closed-outline" label="隐私设置"
-              onPress={() => setOverlay("privacy")} last={!onBlocks && !onOpenFeedback} />}
-            {onBlocks && <GlassSettingsRow kind="link" icon="shield-checkmark-outline" label="屏蔽管理" onPress={onBlocks} last={!onOpenFeedback} />}
-            {onOpenFeedback && <GlassSettingsRow kind="link" icon="chatbubble-ellipses-outline" label="意见反馈" onPress={onOpenFeedback}
-              detail={feedbackUnread > 0 ? `${feedbackUnread > 99 ? "99+" : feedbackUnread} 条未读` : undefined} last />}
+        {(communityPrivacy || onBlocks) && (
+          <View style={styles.section}>
+            <Text accessibilityRole="header" style={styles.sectionTitle}>社区隐私</Text>
+            <View style={styles.card}>
+              {communityPrivacy && <GlassSettingsRow kind="action" icon="lock-closed-outline" label="隐私设置"
+                onPress={() => setOverlay("privacy")} last={!onBlocks} />}
+              {onBlocks && <GlassSettingsRow kind="link" icon="shield-checkmark-outline" label="屏蔽管理" onPress={onBlocks} last />}
+            </View>
           </View>
         )}
 
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>账号与安全</Text>
+          <Text style={styles.sectionTitle}>账号资料与安全</Text>
           <View style={styles.card}>
+            {canOpenCity && <GlassSettingsRow kind="action" icon="location-outline" label="所在城市" onPress={() => setOverlay("city")} last={false} />}
             {onBirthday && <GlassSettingsRow kind="action" icon="calendar-outline" label="生日" last={false} onPress={onBirthday} />}
-            {pushStatus && <View style={styles.row}>
-              <View style={styles.rowLeft}>
-                <Ionicons name="notifications-outline" size={18} color={ui.accentInk} />
-                <Text style={styles.rowLabel}>系统通知</Text>
-              </View>
-              <Text style={styles.rowValue}>{{
-                off: "平台暂未开启", on: "此设备已登记", denied: "系统权限未开启",
-                unsupported: "当前安装包不可用", pending: "等待设备登记",
-              }[pushStatus]}</Text>
-            </View>}
             <View style={styles.row}>
               <View style={styles.rowLeft}>
                 <Ionicons name="mail-outline" size={18} color={ui.accentInk} />
@@ -437,20 +427,6 @@ export function SettingsScreen({
               detail={canUpdatePassword ? undefined : "需当前登录会话"}
               onPress={openPasswordSheet}
             />
-            {exportAccount && (
-              <>
-                <LiquidProgressButton
-                  icon="download-outline"
-                  label="导出我的数据"
-                  busyLabel="正在准备导出…"
-                  doneLabel="已导出数据"
-                  busy={exportingData}
-                  done={exportDone}
-                  onPress={() => void exportData()}
-                />
-                <View style={[styles.insetDivider, styles.insetDividerWithIcon]} />
-              </>
-            )}
             <GlassSettingsRow kind="danger"
               icon="trash-outline"
               label="注销账号"
@@ -461,17 +437,12 @@ export function SettingsScreen({
           </View>
         </View>
 
-        {exportAccount && <Text style={styles.subLabel}>
-          导出文件包含家机资料和聊天文字。请存到私人位置，避免使用共享文件夹。
-        </Text>}
-        {exportNotice !== "" && <Text accessibilityLiveRegion="polite" style={styles.subLabel}>{exportNotice}</Text>}
-
         {(onBringCompanion || onAgentSettings) && (
           <View style={styles.section}>
-            <Text style={styles.sectionTitle}>陪伴</Text>
+            <Text style={styles.sectionTitle}>家机管理</Text>
             <View style={styles.card}>
               {onBringCompanion && (
-                <GlassSettingsRow kind="link" icon="person-add-outline" label="添加陪伴成员" onPress={onBringCompanion} last={!onAgentSettings} />
+                <GlassSettingsRow kind="link" icon="person-add-outline" label="添加家机" onPress={onBringCompanion} last={!onAgentSettings} />
               )}
               {onAgentSettings && (
                 <GlassSettingsRow kind="link" icon="options-outline" label="互动与活动设置" onPress={onAgentSettings} last />
@@ -480,15 +451,25 @@ export function SettingsScreen({
           </View>
         )}
 
-        {notifications && <View style={styles.section}>
+        {(notifications || pushStatus) && <View style={styles.section}>
           <Text accessibilityRole="header" style={styles.sectionTitle}>家机消息提醒</Text>
           <View style={styles.card}>
-            <GlassSettingsRow kind="content" icon="notifications-outline" label="一对一消息">
+            {pushStatus && <View style={styles.row}>
+              <View style={styles.rowLeft}>
+                <Ionicons name="notifications-outline" size={18} color={ui.accentInk} />
+                <Text style={styles.rowLabel}>系统通知</Text>
+              </View>
+              <Text style={styles.rowValue}>{{
+                off: "平台暂未开启", on: "此设备已登记", denied: "系统权限未开启",
+                unsupported: "当前安装包不可用", pending: "等待设备登记",
+              }[pushStatus]}</Text>
+            </View>}
+            {notifications && <GlassSettingsRow kind="content" icon="chatbubble-outline" label="一对一消息">
               <ElasticSwitch accessibilityLabel="家机一对一消息提醒" value={notifications.value?.messages ?? false}
                 disabled={!notifications.value || notifications.saving} onValueChange={notifications.update} />
-            </GlassSettingsRow>
+            </GlassSettingsRow>}
           </View>
-          {!!notifications.error && <GlassSettingsRow kind="action" label={notifications.error} onPress={notifications.retry} />}
+          {!!notifications?.error && <GlassSettingsRow kind="action" label={notifications.error} onPress={notifications.retry} />}
           <Text style={styles.subLabel}>{pushStatus === "on" ? "控制本账号在这台设备上的家机消息横幅与推送。" :
             "控制本账号在这台设备上的家机消息横幅。系统推送需设备登记成功后生效。"}</Text>
         </View>}
@@ -517,8 +498,22 @@ export function SettingsScreen({
         </View>
 
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>存储</Text>
+          <Text style={styles.sectionTitle}>数据与存储</Text>
           <View style={styles.card}>
+            {exportAccount && (
+              <>
+                <LiquidProgressButton
+                  icon="download-outline"
+                  label="导出我的数据"
+                  busyLabel="正在准备导出…"
+                  doneLabel="已导出数据"
+                  busy={exportingData}
+                  done={exportDone}
+                  onPress={() => void exportData()}
+                />
+                <View style={[styles.insetDivider, styles.insetDividerWithIcon]} />
+              </>
+            )}
             {webCache ? (
               <GlassSettingsRow kind="action" icon="trash-outline" label="清除缓存" detail="由浏览器管理" onPress={openCacheSheet} last />
             ) : (
@@ -534,6 +529,11 @@ export function SettingsScreen({
             )}
           </View>
         </View>
+
+        {exportAccount && <Text style={styles.subLabel}>
+          导出文件包含家机资料和聊天文字。请存到私人位置，避免使用共享文件夹。
+        </Text>}
+        {exportNotice !== "" && <Text accessibilityLiveRegion="polite" style={styles.subLabel}>{exportNotice}</Text>}
 
         {onOpenLegal && (
           <View style={styles.section}>
@@ -556,8 +556,10 @@ export function SettingsScreen({
         )}
 
         <View style={styles.section}>
-          <Text accessibilityRole="header" style={styles.sectionTitle}>关于</Text>
+          <Text accessibilityRole="header" style={styles.sectionTitle}>帮助与关于</Text>
           <View style={styles.card}>
+            {onOpenFeedback && <GlassSettingsRow kind="link" icon="chatbubble-ellipses-outline" label="意见反馈" onPress={onOpenFeedback}
+              detail={feedbackUnread > 0 ? `${feedbackUnread > 99 ? "99+" : feedbackUnread} 条未读` : undefined} last={false} />}
             <View style={styles.row}>
               <Text style={styles.rowLabel}>App 版本</Text>
               <Text selectable style={styles.rowValue}>{appVersion ?? versionFallback}</Text>
@@ -866,6 +868,8 @@ function PrivacySheet({ privacy, onClose }: { privacy: ReturnType<typeof useComm
               selected={value?.defaultVisibility === defaultVisibility} disabled={!value || saving}
               onPress={() => void update({ defaultVisibility })} />
           ))}
+          <Text accessibilityRole="header" style={styles.rowLabel}>本机显示</Text>
+          <Text style={styles.sheetDescription}>仅控制「我的」页面上的列表，不改变原动态的可见范围。</Text>
           <View style={styles.card}>
             <View style={[styles.row, styles.rowDivider]}>
               <Text style={styles.rowLabel}>在我的页显示收藏</Text>

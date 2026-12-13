@@ -682,7 +682,8 @@ function MyCommunityContent({ client, actorKind, actorId, authorId, tab, revisio
 
   return (
     <View style={styles.privateHomeRecordList}>
-      {tab === "likes" && <Text style={styles.myContentNote}>从当前可见的社区动态中查找。较早或已不可见的点赞可能未包含。</Text>}
+      {tab === "bookmarks" && <Text style={styles.myContentNote}>收藏列表仅自己可见。</Text>}
+      {tab === "likes" && <Text style={styles.myContentNote}>仅显示当前能查到的点赞，可能缺少较早的记录。</Text>}
       {page?.items.map((post, index) => {
         const images = post.media?.filter(item => item.kind === "IMAGE") ?? [];
         const firstImage = images[0];
