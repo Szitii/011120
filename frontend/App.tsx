@@ -1900,6 +1900,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady 
       {route.type === "settings" && (
         <SettingsScreen
           appearance={route.appearance}
+          outbox={chatDrafts.outbox}
           key={viewerKey}
           account={account}
           closeAccount={ownerId ? account?.closeAccount : undefined}

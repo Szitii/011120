@@ -3,7 +3,8 @@ import type { PushStatus } from "../push/usePush";
 import { PressableScale } from "../components/PressableScale";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { WellTextInput } from "../components/NeumorphicWell";
-import { useCallback, useEffect, useRef, useState } from "react";
+import type { ChatDraftStore } from "../chat/draftStore";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Animated, Easing, Keyboard, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Pressable } from "../components/TouchTarget";
 import { LinearGradient } from "expo-linear-gradient";
@@ -39,6 +40,7 @@ import { needsAppUpdate } from "./version";
 
 export function SettingsScreen({
   account,
+  outbox,
   exportAccount,
   closeAccount,
   ownerName,
@@ -67,6 +69,7 @@ export function SettingsScreen({
     signOut: () => void;
     updatePassword?: (password: string) => Promise<SelfServiceResult>;
   };
+  outbox: ChatDraftStore["outbox"];
   exportAccount?: () => Promise<string>;
   closeAccount?: (password: string) => Promise<SelfServiceResult>;
   ownerName: string;
@@ -93,6 +96,7 @@ export function SettingsScreen({
   const { skin, ui, textSize, setTextSize } = useSkin();
   const reducedMotion = useReducedMotion();
   type Overlay = "city" | "preview" | "signOut" | "skin" | "privacy" | "password" | "delete" | "cache";
+  const hasUnsent = useSyncExternalStore(outbox.subscribe, outbox.hasUnsent, outbox.hasUnsent);
   const [overlay, setOverlay] = useState<Overlay | undefined>(appearance ? "skin" : undefined);
   const closeOverlay = useCallback((kind: Overlay) => {
     setOverlay(current => current === kind ? undefined : current);
@@ -458,7 +462,7 @@ export function SettingsScreen({
         </View>
 
         {exportAccount && <Text style={styles.subLabel}>
-          导出为 JSON，包含你的家机、聊天文字等资料。请妥善保管下载的文件。
+          导出文件包含家机资料和聊天文字。请存到私人位置，避免使用共享文件夹。
         </Text>}
         {exportNotice !== "" && <Text accessibilityLiveRegion="polite" style={styles.subLabel}>{exportNotice}</Text>}
 
@@ -634,8 +638,10 @@ export function SettingsScreen({
         <GlassConfirmSheet
           visible={overlay === "signOut"}
           title="退出登录"
-          message="退出当前账号后，将返回登录页，本机未同步的草稿不会丢失。"
-          confirmLabel="确认退出"
+          message={hasUnsent
+            ? "还有文字消息未确认送达。退出会清除待发队列和聊天草稿，已发出的请求仍可能送达。建议先返回会话检查。"
+            : "退出会清除临时聊天草稿。请先保存需要保留的文字。"}
+          confirmLabel={hasUnsent ? "仍然退出" : "确认退出"}
           cancelLabel="取消"
           danger
           onClose={() => closeOverlay("signOut")}
