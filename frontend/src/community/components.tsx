@@ -393,7 +393,7 @@ const PostMediaGrid = memo(function PostMediaGrid({ media, postId, publicMedia, 
   const singleStyle = useMemo<ImageStyle>(() => ({
     width: "100%", aspectRatio: ratio, maxHeight: 420, borderRadius: RADIUS.cardInner, overflow: "hidden",
   }), [ratio]);
-  const twoCol = images.length === 2 || images.length === 4;
+  const columns = images.length === 2 || images.length === 4 ? 2 : 3;
   if (!images.length) return null;
 
   return (
@@ -405,17 +405,26 @@ const PostMediaGrid = memo(function PostMediaGrid({ media, postId, publicMedia, 
         </Pressable>
       ) : (
         <View style={s.mediaGrid}>
-          {images.map((item, idx) => (
-            <Pressable
-              key={`${item.path}:${idx}`}
-              accessibilityRole="button"
-              accessibilityLabel={item.alt ?? `查看第 ${idx + 1} 张图片`}
-              onPress={() => setPreviewIndex(idx)}
-              style={twoCol ? s.mediaTileTwo : s.mediaTileThree}
-            >
-              <AuthPostImage path={item.path} alt={item.alt} postId={postId} publicMedia={publicMedia}
-                resolveMedia={resolveMedia} cacheScope={cacheScope} style={mediaTileImage} />
-            </Pressable>
+          {Array.from({ length: Math.ceil(images.length / columns) }, (_, row) => (
+            <View key={row} style={s.mediaRow}>
+              {Array.from({ length: columns }, (_, col) => {
+                const idx = row * columns + col;
+                const item = images[idx];
+                if (!item) return <View key={col} style={s.mediaTile} />;
+                return (
+                  <Pressable
+                    key={`${item.path}:${idx}`}
+                    accessibilityRole="button"
+                    accessibilityLabel={item.alt ?? `查看第 ${idx + 1} 张图片`}
+                    onPress={() => setPreviewIndex(idx)}
+                    style={s.mediaTile}
+                  >
+                    <AuthPostImage path={item.path} alt={item.alt} postId={postId} publicMedia={publicMedia}
+                      resolveMedia={resolveMedia} cacheScope={cacheScope} style={mediaTileImage} />
+                  </Pressable>
+                );
+              })}
+            </View>
           ))}
         </View>
       )}
@@ -591,7 +600,7 @@ export const ContentCard = memo(function ContentCard({
   );
 
   const likeCountNode = "likeCount" in item ? (
-    onLikers ? (
+    onLikers && item.likeCount > 0 ? (
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`查看点赞的人（${item.likeCount} 个赞）`}
@@ -630,14 +639,14 @@ export const ContentCard = memo(function ContentCard({
             accessibilityState={{ selected: item.likedByMe, disabled: likeDisabled }}
             disabled={likeDisabled}
             onPress={onLike}
-            style={communityStyles.reactionBtn}
+            style={[communityStyles.reactionBtn, !likeCountNode && communityStyles.singleAction]}
             contentStyle={communityStyles.actionChipInner}
           >
             <ReactionIcon
               name={item.likedByMe ? "heart" : "heart-outline"}
               active={Boolean(item.likedByMe)}
               color={item.likedByMe ? ui.danger : ui.secondaryIcon}
-              size={15}
+              size={18}
             />
             {!onLikers && (
               <View style={communityStyles.countSlot}>
@@ -666,7 +675,7 @@ export const ContentCard = memo(function ContentCard({
           name={item.bookmarkedByMe ? "bookmark" : "bookmark-outline"}
           active={Boolean(item.bookmarkedByMe)}
           color={item.bookmarkedByMe ? ui.topicInk : ui.secondaryIcon}
-          size={14}
+          size={17}
         />
         <View style={communityStyles.countSlot}>
           <Text style={[communityStyles.actionChipText, item.bookmarkedByMe && { color: ui.topicInk }]}>
@@ -684,7 +693,7 @@ export const ContentCard = memo(function ContentCard({
         style={communityStyles.actionItem}
         contentStyle={communityStyles.actionChipInner}
       >
-        <Ionicons name="chatbubble-outline" size={15} color={ui.secondaryIcon} />
+        <Ionicons name="chatbubble-outline" size={18} color={ui.secondaryIcon} />
         <View style={communityStyles.countSlot}>
           <Text style={communityStyles.actionChipText}>
             {item.commentsCount > 0 ? item.commentsCount : ""}
@@ -695,7 +704,7 @@ export const ContentCard = memo(function ContentCard({
     {onShare ? (
       <PressableScale haptic="selection" accessibilityRole="button" accessibilityLabel="分享动态"
         onPress={onShare} style={communityStyles.shareActionSlot} contentStyle={communityStyles.feedCardAction}>
-        <Ionicons name="paper-plane-outline" size={15} style={opticalIcon("paper-plane-outline", 15)} color={ui.secondaryIcon} />
+        <Ionicons name="paper-plane-outline" size={18} style={opticalIcon("paper-plane-outline", 18)} color={ui.secondaryIcon} />
       </PressableScale>
     ) : <View style={communityStyles.sharePlaceholder} />}
   </View>;
@@ -773,53 +782,49 @@ export const ContentCard = memo(function ContentCard({
       </Pressable>
     </View>
   ) : inFeed && !flat ? (
-    <View style={communityStyles.feedCoaxialRow}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={`查看${item.author.displayName}的主页`}
-        onPress={onActor}
-        style={communityStyles.feedAvatarBtn}
-      >
-        <StableAvatar
-          entityId={item.author.id}
-          name={item.author.displayName}
-          role={isAiAuthor ? "companion" : "owner"}
-          uri={authorAvatar}
-          size={38}
-        />
-      </Pressable>
-      <View style={communityStyles.feedRightCol}>
-        <View style={communityStyles.coaxialHeaderRow}>
-          <View style={communityStyles.coaxialAuthorMeta}>
-            <Text style={communityStyles.author} numberOfLines={1}>{item.author.displayName}</Text>
-            {authorIdentityLabel ? (
-              <View style={communityStyles.identityPill}>
-                <Text style={communityStyles.identityPillText}>{authorIdentityLabel}</Text>
-              </View>
-            ) : null}
-            {subtitle ? <Text style={communityStyles.coaxialTime} numberOfLines={1}>· {subtitle}</Text> : null}
+    <View style={communityStyles.feedStack}>
+      <View style={communityStyles.coaxialHeaderRow}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`查看${item.author.displayName}的主页`}
+          onPress={onActor}
+          style={communityStyles.coaxialAuthorBtn}
+        >
+          <StableAvatar
+            entityId={item.author.id}
+            name={item.author.displayName}
+            role={isAiAuthor ? "companion" : "owner"}
+            uri={authorAvatar}
+            size={38}
+          />
+          <View style={communityStyles.actorTextWrap}>
+            <View style={communityStyles.actorNameLine}>
+              <Text style={communityStyles.author} numberOfLines={1}>{item.author.displayName}</Text>
+              {authorIdentityLabel && <Text style={communityStyles.identityPillText}>{authorIdentityLabel}</Text>}
+            </View>
+            {!!subtitle && <Text style={communityStyles.feedTime}>{subtitle}</Text>}
           </View>
-          {pending ? (
-            <DewdropLoader size="sm" accessibilityLabel="正在发布动态" />
-          ) : "visibility" in item && (item.visibility === "PRIVATE" || item.visibility === "FOLLOWERS") && (
-            <Text style={communityStyles.coaxialVisibility}>{POST_VISIBILITY_LABELS[item.visibility]}</Text>
-          )}
-        </View>
-        {item.body.trim().length > 0 && (
-          onDetail ? <Pressable onPress={onDetail} accessible={false}>{body}</Pressable> : body
+        </Pressable>
+        {pending ? (
+          <DewdropLoader size="sm" accessibilityLabel="正在发布动态" />
+        ) : "visibility" in item && (item.visibility === "PRIVATE" || item.visibility === "FOLLOWERS") && (
+          <Text style={communityStyles.coaxialVisibility}>{POST_VISIBILITY_LABELS[item.visibility]}</Text>
         )}
-        {preview && <Text style={communityStyles.readMore} onPress={onDetail}>阅读全文</Text>}
-        {media}
-        {extraMentions && extraMentions.length > 0 && <View pointerEvents="box-none" style={communityStyles.row}>
-          {extraMentions.map(actor => (
-            <Pressable key={actor.id} accessibilityRole="link" accessibilityLabel={`查看${actor.displayName}的主页`}
-              onPress={() => onMention(actor.id)} style={communityStyles.actionChip}>
-              <Text style={[communityStyles.actionChipText, { color: ui.topicInk, fontWeight: "500" }]}>@{actor.displayName}</Text>
-            </Pressable>
-          ))}
-        </View>}
-        {postActions}
       </View>
+      {item.body.trim().length > 0 && (
+        onDetail ? <Pressable onPress={onDetail} accessible={false}>{body}</Pressable> : body
+      )}
+      {preview && <Text style={communityStyles.readMore} onPress={onDetail}>阅读全文</Text>}
+      {media}
+      {extraMentions && extraMentions.length > 0 && <View pointerEvents="box-none" style={communityStyles.row}>
+        {extraMentions.map(actor => (
+          <Pressable key={actor.id} accessibilityRole="link" accessibilityLabel={`查看${actor.displayName}的主页`}
+            onPress={() => onMention(actor.id)} style={communityStyles.actionChip}>
+            <Text style={[communityStyles.actionChipText, { color: ui.topicInk, fontWeight: "500" }]}>@{actor.displayName}</Text>
+          </Pressable>
+        ))}
+      </View>}
+      {postActions}
     </View>
   ) : (
     <View style={communityStyles.cardInner}>
@@ -998,13 +1003,14 @@ export const createCommunityStyles = (ui: UiPalette) => StyleSheet.create({
   feedCard: {
     backgroundColor: "transparent",
     paddingHorizontal: CHROME.screenInset,
-    paddingVertical: CHROME.screenInset,
-    borderBottomWidth: 0.5,
+    paddingTop: CHROME.screenInset,
+    paddingBottom: SPACING.concentricPadding,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  feedCoaxialRow: { flexDirection: "row", alignItems: "flex-start", gap: CHROME.gridGap },
-  feedRightCol: { flex: 1, minWidth: 0, gap: 8 },
+  feedStack: { minWidth: 0, gap: SPACING.concentricPadding },
+  feedTime: { fontSize: 12, color: ui.muted },
   readMore: { color: ui.topicInk, fontWeight: "600", fontSize: 14 },
-  feedBody: { fontSize: 15.5, lineHeight: 23, color: ui.ink },
+  feedBody: { fontSize: 16, lineHeight: 24, color: ui.ink },
   actorEntry: { alignSelf: "flex-start", maxWidth: "100%" },
   actorRow: { flexDirection: "row", alignItems: "center", gap: 10 },
   actorTextWrap: { flex: 1, minWidth: 0 },
@@ -1051,13 +1057,14 @@ export const createCommunityStyles = (ui: UiPalette) => StyleSheet.create({
   commentActionCard: { paddingVertical: SPACING.concentricPadding / 2 },
   shareActionSlot: { flexShrink: 0, alignItems: "flex-end", justifyContent: "center" },
   sharePlaceholder: { width: 26, flexShrink: 0 },
-  feedCardFooter: { columnGap: 8, marginTop: 0, paddingTop: 4, borderTopWidth: 0 },
+  feedCardFooter: { flexWrap: "wrap", columnGap: SPACING.concentricPadding, marginTop: 0, paddingTop: 0, borderTopWidth: 0 },
   actionGroup: { flexDirection: "row", alignItems: "center", minWidth: 38, flexShrink: 0 },
-  actionItem: { minWidth: 38, minHeight: 34, flexShrink: 0, flexDirection: "row", alignItems: "center", paddingHorizontal: 2 },
+  actionItem: { minWidth: 44, minHeight: 44, flexShrink: 0, flexDirection: "row", alignItems: "center", paddingHorizontal: 2 },
   countSlot: { minWidth: 16 },
-  reactionBtn: { minHeight: 34, minWidth: 26, alignItems: "center", justifyContent: "center", paddingHorizontal: 2 },
-  countTrigger: { minWidth: 16, minHeight: 34, justifyContent: "center", paddingLeft: 2, paddingRight: 4 },
-  feedCardAction: { minHeight: 36, minWidth: 26, alignItems: "center", justifyContent: "center", paddingHorizontal: 4 },
+  singleAction: { minWidth: 44 },
+  reactionBtn: { minHeight: 44, minWidth: 30, alignItems: "center", justifyContent: "center", paddingHorizontal: 2 },
+  countTrigger: { minWidth: 28, minHeight: 44, justifyContent: "center", paddingLeft: 2, paddingRight: 4 },
+  feedCardAction: { minHeight: 44, minWidth: 44, alignItems: "center", justifyContent: "center", paddingHorizontal: 4 },
   actionChip: { flexDirection: "row", alignItems: "center", gap: 5, paddingVertical: 4, paddingHorizontal: 2 },
   actionChipInner: { flexDirection: "row", alignItems: "center", gap: 5 },
   actionChipText: { fontSize: 12.5, color: ui.muted, fontWeight: "500", fontVariant: ["tabular-nums"] },
@@ -1073,7 +1080,7 @@ export const createCommunityStyles = (ui: UiPalette) => StyleSheet.create({
     color: ui.ink,
   },
   error: { color: ui.danger, fontSize: 13, lineHeight: 20 },
-  mediaGrid: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
-  mediaTileTwo: { width: "48.5%", aspectRatio: 1, borderRadius: RADIUS.cardInner, overflow: "hidden" },
-  mediaTileThree: { width: "31.8%", aspectRatio: 1, borderRadius: RADIUS.cardInner, overflow: "hidden" },
+  mediaGrid: { gap: SPACING.concentricPadding },
+  mediaRow: { flexDirection: "row", gap: SPACING.concentricPadding },
+  mediaTile: { flex: 1, aspectRatio: 1, borderRadius: RADIUS.control, overflow: "hidden" },
 });
