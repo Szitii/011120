@@ -126,7 +126,11 @@ export function PrivateHomeScreen({
     }).catch(() => { if (current) setRecap(undefined); });
     return () => { current = false; };
   }, [chatClient, companionId, foreground, isActive]);
-  const change = changes?.items.find(item => {
+  const [recapId, setRecapId] = useState<string>();
+  useEffect(() => {
+    if (!isActive || switcherOpen || !foreground || recapId !== companionId) setRecapId(undefined);
+  }, [isActive, switcherOpen, foreground, recapId, companionId]);
+  const actionable = changes?.items.filter(item => {
     if (item.kind === "REACTIONS") return item.likes + item.comments > 0;
     if (item.count <= 0) return false;
     switch (item.kind) {
@@ -137,6 +141,10 @@ export function PrivateHomeScreen({
       case "MEMORIES": return true;
     }
   });
+
+  const change = actionable?.[0];
+  const weekly = !!(changes?.weeklyDue && chatClient?.homeWeek);
+  const showSummary = weekly || (actionable?.length ?? 0) > 1;
 
   const [roomAttempt, setRoomAttempt] = useState(0);
 
@@ -230,20 +238,31 @@ export function PrivateHomeScreen({
         {scope && <Animated.View style={{ opacity: chromeOpacity }}>
           <HomeRecordCards active={isActive && foreground} scope={scope} client={chatClient}
             capturing={capturing} onDays={onOpenImportantDays} onDiary={onOpenDiary} onAlbum={onOpenAlbum} />
-          {change && onHomeChange && <PressableScale accessibilityRole="button" haptic="selection"
+          <View style={{ flexDirection: "row", justifyContent: "center", alignItems: "center" }}>
+          {change && onHomeChange && <PressableScale style={{ flexShrink: 1 }} accessibilityRole="button" haptic="selection"
             onPress={() => onHomeChange(change)} contentStyle={styles.change}>
             <Text numberOfLines={1} style={{ flexShrink: 1, color: ui.ink }}>{homeChangeLabel(change)}</Text>
             <Ionicons name="chevron-forward" size={15} color={ui.secondaryIcon} />
           </PressableScale>}
+          {showSummary && companionId && onHomeWeek && onHomeChange && <PressableScale
+            haptic="selection" accessibilityRole="button" onPress={() => setRecapId(companionId)}
+            contentStyle={styles.change}>
+            <Text style={{ color: ui.accentInk }}>{change ? "全部变化" : "上周小结"}</Text>
+            <Ionicons name="chevron-forward" size={15} color={ui.secondaryIcon} />
+          </PressableScale>}
+          </View>
         </Animated.View>}
         {!!notice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{notice}</Text>}
       </ScrollView>
-      <BottomSheet settled visible={isActive && switcherOpen} title="选择小家家机"
-        onViewport={setViewport} onClose={onCloseSwitcher}>
+      <BottomSheet settled visible={!!recapId && recapId === companionId && isActive && !switcherOpen}
+        title="小家近况" onViewport={setViewport} onClose={() => setRecapId(undefined)}>
+        {dismiss => recapId && recapId === companionId && changes && chatClient && onHomeChange && onHomeWeek ?
+          <HomeRecap key={recapId} changes={{ ...changes, items: actionable ?? [] }} viewport={viewport}
+            client={chatClient} id={recapId} active={isActive} inHomeStack={inHomeStack}
+            onChange={item => dismiss(() => onHomeChange(item))} onWeek={week => dismiss(() => onHomeWeek(week))} /> : null}
+      </BottomSheet>
+      <BottomSheet settled visible={isActive && switcherOpen} title="选择小家家机" onClose={onCloseSwitcher}>
         {dismiss => <View style={styles.groups}>
-          {isActive && switcherOpen && companionId && chatClient && onHomeChange && onHomeWeek &&
-            <HomeRecap key={companionId} changes={changes} viewport={viewport} client={chatClient} id={companionId} active={isActive} inHomeStack={inHomeStack}
-              onChange={item => dismiss(() => onHomeChange(item))} onWeek={week => dismiss(() => onHomeWeek(week))} />}
           <GlassSettingsGroup>
             {companions.map(item => {
               const active = item.companionId === companionId;
@@ -279,7 +298,7 @@ export function PrivateHomeScreen({
 }
 
 const createStyles = (ui: UiPalette) => StyleSheet.create({
-  change: { minHeight: 44, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 },
+  change: { minHeight: 44, paddingHorizontal: 8, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 },
   root: { flex: 1, position: "relative" },
   scroll: { flex: 1 },
   content: { width: "100%", maxWidth: HOME_MAX_WIDTH, alignSelf: "center", paddingHorizontal: 8,

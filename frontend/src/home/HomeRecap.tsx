@@ -15,6 +15,8 @@ export function HomeRecap({ changes, client, id, active, inHomeStack, viewport, 
   const visible = box && recapIsVisible(box.y, box.height, viewport.offset, viewport.height);
   const foreground = useAppIsActive();
   const [week, setWeek] = useState<HomeWeek>();
+  const [weekState, setWeekState] = useState<"loading" | "failed" | "ready">("loading");
+  const [attempt, retry] = useState(0);
   const attempted = useRef<string | null>(null);
 
   useEffect(() => {
@@ -25,13 +27,16 @@ export function HomeRecap({ changes, client, id, active, inHomeStack, viewport, 
   useEffect(() => {
     if (!active || !foreground || !changes?.weeklyDue || !client.homeWeek) return;
     let current = true;
+    setWeekState("loading");
     void client.homeWeek(id).then(summary => {
-      if (current) setWeek(hasWeekActivity(summary) ? summary : undefined);
-    }).catch(() => undefined);
+      if (!current) return;
+      setWeek(hasWeekActivity(summary) ? summary : undefined);
+      setWeekState("ready");
+    }).catch(() => { if (current) setWeekState("failed"); });
     return () => { current = false; };
-  }, [active, changes, client, foreground, id]);
+  }, [active, changes?.weeklyDue, client, foreground, id, attempt]);
 
-  const items = (changes?.items ?? []).filter(homeChangeLabel).slice(0, 3);
+  const items = (changes?.items ?? []).filter(homeChangeLabel);
   const since = changes?.since;
   useEffect(() => {
     if (!active || !foreground || !visible || !since || !items.length || attempted.current === since || !client.markHomeChangesSeen) return;
@@ -43,10 +48,13 @@ export function HomeRecap({ changes, client, id, active, inHomeStack, viewport, 
     return () => cancelAnimationFrame(frame);
   }, [active, client, foreground, id, items.length, since, visible]);
 
-  if (!items.length && !week) return null;
+  if (!items.length && !week && !changes?.weeklyDue) return null;
   return <View onLayout={event => setBox(event.nativeEvent.layout)}>
-    <GlassSettingsGroup title="回来时的变化">
+    <GlassSettingsGroup>
       {items.map(item => <GlassSettingsRow kind="link" key={item.kind} label={homeChangeLabel(item)!} onPress={() => onChange(item)} />)}
+      {changes?.weeklyDue && !week && (weekState === "failed"
+        ? <GlassSettingsRow kind="action" label="小结读取失败，点此重试" onPress={() => retry(n => n + 1)} />
+        : <GlassSettingsRow kind="content" label={weekState === "loading" ? "正在读取上周小结…" : "上周没有新记录"} />)}
       {week && <GlassSettingsRow kind="link" label="查看上周小结" onPress={() => onWeek(week)} />}
     </GlassSettingsGroup>
   </View>;

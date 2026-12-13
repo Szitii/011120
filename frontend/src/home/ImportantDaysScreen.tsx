@@ -78,7 +78,7 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
   const married = data?.items.some(item => item.kind === "MARRIED" && !item.endedOn);
   const validDate = /^\d{4}-\d{2}-\d{2}$/.test(date) && date >= "1900-01-01"
     && Number.isFinite(Date.parse(date)) && new Date(date).toISOString().slice(0, 10) === date;
-  const canCreateAny = Boolean(client.addCompanionDay || (married ? client.divorce : client.marry));
+  const canCreateAny = !!data && !loadError && !!(client.addCompanionDay || (!married && client.marry));
 
   const countdownRows = useMemo(() => {
     if (!data) return [];
@@ -88,6 +88,7 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
       title: item.title ?? (item.kind === "MARRIED" ? "结婚纪念日" : "重要日子"),
       date: item.date,
       endedOn: item.endedOn,
+      canEnd: item.kind === "MARRIED" && !item.endedOn && !!client.divorce,
       deletable: item.kind === "CUSTOM" && Boolean(client.deleteCompanionDay),
       status: dayStatus(item.date, data.today),
       icon: (item.kind === "MARRIED" ? "heart-outline" : "calendar-outline") as keyof typeof Ionicons.glyphMap,
@@ -98,12 +99,13 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
       title: FIRSTS[item.kind] ?? "第一次",
       date: item.date,
       endedOn: undefined,
+      canEnd: false,
       deletable: false,
       status: dayStatus(item.date, data.today),
       icon: "flag-outline" as keyof typeof Ionicons.glyphMap,
     }));
     return [...customAndMarriage, ...firstRows];
-  }, [data, client.deleteCompanionDay]);
+  }, [data, client.deleteCompanionDay, client.divorce]);
 
   async function save() {
     if (!data || !form || pending.current) return;
@@ -141,7 +143,7 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
             haptic="selection"
             accessibilityRole="button"
             accessibilityLabel="新增纪念日"
-            onPress={() => open({ kind: client.addCompanionDay ? "add" : married ? "divorce" : "marry" })}
+            onPress={() => open({ kind: client.addCompanionDay ? "add" : "marry" })}
             style={styles.addBtn}
             contentStyle={styles.addBtnInner}
           >
@@ -197,7 +199,7 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
           <Text style={s.meta}>正在读取纪念日…</Text>
         ) : countdownRows.length === 0 ? (
           <View style={s.card}>
-            <Text style={s.meta}>还没有更多记录，点右上角「+ 新增」添加纪念日或重要日子。</Text>
+            <Text style={s.meta}>{canCreateAny ? "点右上角「新增」记录重要日子。" : "还没有其他纪念日。"}</Text>
           </View>
         ) : (
           <View style={styles.list}>
@@ -208,7 +210,7 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
                     <Ionicons name={row.icon} size={17} color={ui.accentInk} />
                   </View>
                   <View style={styles.milestoneText}>
-                    <Text style={s.author} numberOfLines={1}>{row.title}</Text>
+                    <Text style={s.author}>{row.title}</Text>
                     <Text style={[typography.diaryDate, styles.milestoneDate]}>{row.date}</Text>
                     {row.endedOn && <Text style={s.meta}>于 {row.endedOn} 结束</Text>}
                   </View>
@@ -226,12 +228,12 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
                       {row.status.label}
                     </Text>
                   )}
-                  {row.deletable && (
+                  {(row.deletable || row.canEnd) && (
                     <>
                       <PressableScale
                         haptic="selection"
                         accessibilityRole="button"
-                        accessibilityLabel="更多操作"
+                        accessibilityLabel={row.title + "的更多操作"}
                         onPress={() => setMenuItemId(row.id)}
                         style={styles.moreBtn}
                         contentStyle={styles.moreBtnInner}
@@ -242,11 +244,11 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
                         visible={menuItemId === row.id}
                         onClose={() => setMenuItemId(undefined)}
                         items={[{
-                          key: "delete",
-                          label: "删除日子",
-                          icon: "trash-outline",
+                          key: row.canEnd ? "divorce" : "delete",
+                          label: row.canEnd ? "解除婚姻" : "删除日子",
+                          icon: row.canEnd ? "heart-dislike-outline" : "trash-outline",
                           destructive: true,
-                          onPress: () => open({ kind: "delete", id: row.id }),
+                          onPress: () => open(row.canEnd ? { kind: "divorce" } : { kind: "delete", id: row.id }),
                         }]}
                       />
                     </>
@@ -275,37 +277,20 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
       onClose={() => { if (!pending.current) setForm(undefined); }}
     >
       <View style={styles.sheetCard}>
-        {(form?.kind === "add" || form?.kind === "marry" || form?.kind === "divorce") && (
+        {(client.addCompanionDay && !married && client.marry && (form?.kind === "add" || form?.kind === "marry")) && (
           <View style={styles.formTabs}>
-            {client.addCompanionDay && (
-              <PressableScale
-                haptic="selection"
-                onPress={() => open({ kind: "add" })}
-                style={[styles.formTab, form.kind === "add" && styles.formTabActive]}
+            {(["add", "marry"] as const).map(kind => (
+              <PressableScale key={kind} accessibilityRole="tab" accessibilityState={{ selected: form.kind === kind }}
+                haptic={kind === form.kind ? "none" : "selection"} disabled={busy}
+                onPress={() => { if (kind !== form.kind) open({ kind }); }}
+                style={[styles.formTab, form.kind === kind && styles.formTabActive]}
                 contentStyle={styles.formTabInner}
               >
-                <Text style={[styles.formTabText, form.kind === "add" && styles.formTabTextActive]}>纪念日 / 日子</Text>
+                <Text style={[styles.formTabText, form.kind === kind && styles.formTabTextActive]}>
+                  {kind === "add" ? "重要日子" : "登记结婚"}
+                </Text>
               </PressableScale>
-            )}
-            {married ? client.divorce && (
-              <PressableScale
-                haptic="selection"
-                onPress={() => open({ kind: "divorce" })}
-                style={[styles.formTab, form.kind === "divorce" && styles.formTabActive]}
-                contentStyle={styles.formTabInner}
-              >
-                <Text style={[styles.formTabText, form.kind === "divorce" && styles.formTabTextActive]}>解除婚姻</Text>
-              </PressableScale>
-            ) : client.marry && (
-              <PressableScale
-                haptic="selection"
-                onPress={() => open({ kind: "marry" })}
-                style={[styles.formTab, form.kind === "marry" && styles.formTabActive]}
-                contentStyle={styles.formTabInner}
-              >
-                <Text style={[styles.formTabText, form.kind === "marry" && styles.formTabTextActive]}>结婚</Text>
-              </PressableScale>
-            )}
+            ))}
           </View>
         )}
         {form?.kind === "add" && (
@@ -402,7 +387,7 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   formTabs: { flexDirection: "row", gap: 8 },
   formTab: { flex: 1, borderRadius: RADIUS.chip, backgroundColor: ui.accentWash },
   formTabActive: { backgroundColor: ui.primaryFill, borderWidth: 1, borderColor: ui.primaryBorder },
-  formTabInner: { minHeight: 38, alignItems: "center", justifyContent: "center", paddingHorizontal: 10 },
+  formTabInner: { minHeight: 44, alignItems: "center", justifyContent: "center", paddingHorizontal: 10 },
   formTabText: { fontSize: 13, fontWeight: "600", color: ui.accentInk },
   formTabTextActive: { color: ui.primaryInk, fontWeight: "700" },
   presetRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
