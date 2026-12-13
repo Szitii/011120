@@ -437,7 +437,7 @@ function ConversationList({ client, dmClient, dmsEnabled, ownerId, draftStore, a
               );
               if (row.kind === "dm") {
                 const dm = row.dm;
-                const lastText = dm.lastMessage?.body ? stripChatToolMarkup(dm.lastMessage.body).replace(/\s+/g, " ") : "点击查看私信";
+                const lastText = dm.lastMessage?.body ? stripChatToolMarkup(dm.lastMessage.body).replace(/\s+/g, " ") : "点击查看消息";
                 const dmUnread = dm.unread ?? 0;
                 return (
                   <PressableScale
@@ -457,7 +457,7 @@ function ConversationList({ client, dmClient, dmsEnabled, ownerId, draftStore, a
                       <View style={styles.chatHeaderRow}>
                         <View style={styles.chatTitleWrap}>
                           <Text style={styles.chatTitle} numberOfLines={1}>{dm.other.displayName}</Text>
-                          <Text style={styles.officialBadge}>私信</Text>
+                          <Text style={styles.officialBadge}>用户</Text>
                         </View>
                         {dm.lastMessage && <Text style={styles.chatTime}>{formatShortTime(dm.lastMessage.sentAt)}</Text>}
                       </View>

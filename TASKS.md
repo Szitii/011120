@@ -731,3 +731,9 @@
   6. 消息页对标小红书重构：移除独立 `私信` 二级入口与 `会话 / 通知` 分栏，互关/已回复私信与家机聊天按最新消息时间混排于主列表（带 `私信` 标识），未回复陌生人请求收敛为列表顶部可折叠轻玻璃条（0 条自动隐藏），互动与系统通知收进右上角带未读红点铃铛入口进入 `{ type: "notices" }`；
   7. 小家上床/起身外围 UI 优化（像素画布与 `renderActor` 零改动）：右下角始终保留完整「互动」入口，改为轻点左上角状态胶囊或轻点房间其他区域唤醒起身。
   校验：`npx tsc --noEmit`、`npm test`（391/391）、`git diff --check` 与 8086 iOS 200 通过；待真机 Reload 验收。
+
+- [x] 2026-12-14 00:42 ｜ W36（3 项真机复测补丁收口）：
+  1. 小家上床点击任意位置起身：`PearlInteractiveRoom.tsx` 仅改外围触控热区，修正 `sleeping` 为 `true` 时在地板/家具上层覆盖全屏轻点唤醒层（`engine.wake()`），像素画布与 `renderActor` 零改动（同步更新 `protected-surfaces.test.ts` 外围哈希）；
+  2. 消息主列表身份标识修正：`MessagesScreen.tsx` 用户混排会话旁徽标由 `私信` 改为 `用户`，无预览兜底由 `点击查看私信` 改为 `点击查看消息`；
+  3. 根治 iOS 多任务栏/切后台头像闪回默认图：定位根因为 `App.tsx` 中 `avatarReader` 依赖了 `appActive`，导致 `AppState` 进入 `inactive` 瞬间 `AvatarReadContext` 退化为 `null`、全站 `<StableAvatar />` 丢失 `storageCacheKey` 与 `entityKey` 而闪回默认像素图；移除 `appActive` 依赖使 `avatarReader` 在 `active -> inactive -> background -> active` 全程保持稳定。
+  校验：`npx tsc --noEmit`、`npm test`（391/391）、`git diff --check` 与 8086 iOS 200 通过；待真机 Reload 复测。

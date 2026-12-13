@@ -428,9 +428,9 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
   const avatarStorage = avatarMedia?.uploadPostMedia && avatarMedia.deletePostMedia
     ? { uploadPostMedia: avatarMedia.uploadPostMedia, deletePostMedia: avatarMedia.deletePostMedia } : undefined;
   const readAvatar = avatarMedia?.readAvatar;
-  const avatarReader = useMemo(() => authenticatedOwner && appActive && readAvatar
+  const avatarReader = useMemo(() => authenticatedOwner && readAvatar
     ? { scope: JSON.stringify([authenticatedOwner, viewerKey]), read: readAvatar }
-    : null, [authenticatedOwner, appActive, readAvatar, viewerKey]);
+    : null, [authenticatedOwner, readAvatar, viewerKey]);
   const [ownerProfile, setOwnerProfile] = useState<{ id: string; name?: string; avatar: string | null }>();
   const ownProfile = ownerProfile?.id === authenticatedOwner ? ownerProfile : undefined;
   const ownerNickname = ownProfile?.name;

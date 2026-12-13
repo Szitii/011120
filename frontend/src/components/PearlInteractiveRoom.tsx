@@ -232,17 +232,6 @@ export function PearlInteractiveRoom({ onNightChange, companionName, isActive = 
       </View>}
     </View>
 
-    {ready && !awake && (
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="轻点房间唤醒起身"
-        style={styles.hitLayer}
-        onPress={() => {
-          setMenu(false);
-          engine.wake();
-        }}
-      />
-    )}
     {ready && awake && <>
       <Pressable accessibilityLabel="点击木地板走动" style={styles.hitLayer}
         onPress={event => {
@@ -279,6 +268,17 @@ export function PearlInteractiveRoom({ onNightChange, companionName, isActive = 
           });
         }} />}
     </>}
+    {ready && awake && sleeping && (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="轻点房间任意位置唤醒起身"
+        style={styles.hitLayer}
+        onPress={() => {
+          setMenu(false);
+          engine.wake();
+        }}
+      />
+    )}
 
     {ready && <View style={styles.tools} pointerEvents="box-none">
       {sleeping ? (
