@@ -484,3 +484,20 @@ test("a stalled restoration times out and its late session cannot replace a retr
   await Promise.resolve();
   assert.equal(binding(session).email, "new-owner@example.test");
 });
+
+test("退出解绑最多尝试两次，失败保留警告且允许本地退出", async () => {
+  for (const recover of [true, false]) {
+    const { session, driver } = fixture(account("local"));
+    let attempts = 0;
+    driver.beforeSignOut = async () => {
+      attempts++;
+      if (!recover || attempts === 1) throw new Error("offline");
+    };
+    await session.signOut("原提示");
+    const state = session.snapshot();
+    assert.equal(state.kind, "signed-out");
+    assert.equal(attempts, 2);
+    assert.match(state.message!, /原提示/);
+    assert.equal(state.message!.includes("推送"), !recover);
+  }
+});

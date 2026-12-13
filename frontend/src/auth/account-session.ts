@@ -298,7 +298,16 @@ export class AccountSession {
     this.#binding = undefined;
     this.#set({ kind: "signing-out" });
     if (binding && this.#auth.beforeSignOut) {
-      await this.#auth.beforeSignOut(binding.accessToken).catch(() => undefined);
+      const detach = this.#auth.beforeSignOut.bind(this.#auth);
+      try {
+        await withRequestDeadline(() => detach(binding.accessToken), 3500);
+      } catch {
+        try {
+          await withRequestDeadline(() => detach(binding.accessToken), 3500);
+        } catch {
+          message = [message, "未能确认停止推送。共用设备请在系统设置中关闭通知。"].filter(Boolean).join(" ");
+        }
+      }
     }
     const clearAccountCache = this.#auth.clearAccountCache;
     if (clearCache && clearAccountCache) {
@@ -314,7 +323,7 @@ export class AccountSession {
       // Supabase clears the local session before revoking it over the network.
       const remaining = await withRequestDeadline(() => this.#auth.getSession());
       if (!remaining.data.session && !remaining.error) {
-        this.#release(message ?? "已退出此设备。服务器未确认撤销本次会话。");
+        this.#release([message, "已退出此设备。服务器未确认撤销本次会话。"].filter(Boolean).join(" "));
         return;
       }
     } catch {

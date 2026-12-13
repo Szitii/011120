@@ -42,7 +42,7 @@ export async function unregisterPushInstallation(baseUrl: string, accessToken: s
   if (!id) return;
   await withRequestDeadline(
     signal => sequenceWrite(async () => {
-      if (signal.aborted) return;
+      if (signal.aborted) throw new Error("Push removal timed out");
       const response = await fetch(`${baseUrl.replace(/\/$/, "")}/v0/push-devices/${encodeURIComponent(id)}`, {
         method: "DELETE", signal, headers: { Authorization: `Bearer ${accessToken}` },
       });
