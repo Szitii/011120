@@ -296,7 +296,7 @@ export function CreationPlazaScreen({
                 </View>
               ) : featuredEmpty ? (
                 <GlassEmptyState
-                  icon="sparkles-outline"
+                  icon="albums-outline"
                   title={skillsError || templatesError || "还没有公开创作内容"}
                   subtitle="点击右上角 + 可发布外观、投稿技能或查看公开角色模板"
                   actionLabel={onCompose ? "去发布第一条" : "重试加载"}

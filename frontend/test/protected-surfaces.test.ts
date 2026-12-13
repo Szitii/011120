@@ -132,3 +132,18 @@ test("社区评论保留权限门槛，回执只清对应输入版本", () => {
   assert.match(source, /editable=\{canEdit\}/);
   assert.match(source, /submittedKey !== commentKey\.current\) return;\s+setReplyTarget\(undefined\);\s+setCommentDraft\(""\)/);
 });
+
+test("社区保留讨论话题，广场按作品类型分组，启动不挂水母", () => {
+  const plaza = read("src/community/CreationPlazaScreen.tsx");
+  const tabs = plaza.slice(plaza.indexOf("const PLAZA_TABS"), plaza.indexOf("] as const"));
+  for (const topic of ["晒小家", "小家教程", "小家求助"]) {
+    assert.ok(read("src/community/topic-text.ts").includes(topic));
+    assert.ok(!tabs.includes(topic));
+  }
+  for (const label of ["外观", "技能", "角色"]) assert.ok(tabs.includes(label));
+  assert.doesNotMatch(read("App.tsx"), /DreamcoreGlassSplash|preloadJellyfishArtwork|CreationHub/);
+  assert.match(read("src/settings/SettingsScreen.tsx"), /<DreamcoreGlassSplash preview/);
+  const sources = ["App.tsx", ...readdirSync(new URL("../src/", import.meta.url), { recursive: true, encoding: "utf8" })
+    .filter(path => /\.tsx?$/.test(path)).map(path => "src/" + path)];
+  for (const file of sources) assert.doesNotMatch(read(file), /["']sparkles(-outline|-sharp)?["']/, file);
+});

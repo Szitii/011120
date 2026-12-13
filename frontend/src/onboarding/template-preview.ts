@@ -20,5 +20,5 @@ export function templatePreview(template: PersonaTemplate) {
     ?.replace(/^[^：:]+[：:]\s*/, "");
   const tag = userTerms(data.personality).split(/[；;。]/)[0] || userTerms(template.summary);
   return { description: userTerms(data.description), personality: userTerms(data.personality),
-    examples, opening, tag, icon: motifs[template.title as keyof typeof motifs] ?? "sparkles-outline" };
+    examples, opening, tag, icon: motifs[template.title as keyof typeof motifs] ?? "person-outline" };
 }
