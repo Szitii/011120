@@ -1,3 +1,4 @@
+import { AgeAccessScreen } from "./src/auth/AgeAccessScreen";
 import { poll } from "./src/state/polling";
 import { type LoadState, createStyles, WorldScreen, EncounterScreen, LifeScreen, MyScreen, Loading, Centered, ErrorState, identityLabel } from "./src/ShellScreens";
 import { BirthDateSheet } from "./src/auth/BirthDateSheet";
@@ -47,7 +48,7 @@ import {
 import { Pressable } from "./src/components/TouchTarget";
 import { StatusBar } from "expo-status-bar";
 import { createClientBootstrap, type ClientBootstrap } from "./src/adapters";
-import { ApiProblemError, RealApiAdapter, safeClientMessage } from "./src/adapters/real-api";
+import { ageGateFor, ApiProblemError, RealApiAdapter, safeClientMessage } from "./src/adapters/real-api";
 import { AccountGate } from "./src/auth/AccountGate";
 import type { AccountBinding, SelfServiceResult } from "./src/auth/account-session";
 import type { CommunityProfile } from "../contracts/community";
@@ -738,6 +739,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
     } catch (error) {
       const safe = safeClientMessage(error);
       if (current()) setIdentity({ kind: "error", ...safe,
+        ageGate: ageGateFor(error),
         suspended: error instanceof ApiProblemError && error.code === "ACCOUNT_SUSPENDED" });
     }
   }
@@ -1116,6 +1118,16 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
   const isMoment = route.type === "encounter" && momentMode && encounter.kind === "success";
   const currentKind = identityValue?.activeSubject.kind ?? "OWNER";
   const isSampleCompanion = currentKind !== "OWNER";
+
+  if (identity.kind === "error" && identity.ageGate && account) {
+    return <SafeAreaView style={styles.safe}>
+      <AmbientBackdrop />
+      <AgeAccessScreen gate={identity.ageGate} client={client.api.chat}
+        clearPending={account.clearPendingBirthDate}
+        download={client.api.exportAccount ? () => client.api.exportAccount!() : undefined}
+        onSignOut={account.signOut} onRetry={() => setIdentityRevision(value => value + 1)} />
+    </SafeAreaView>;
+  }
 
   if (identity.kind === "error" && identity.suspended && supportClient) {
     return <SafeAreaView style={styles.safe}>

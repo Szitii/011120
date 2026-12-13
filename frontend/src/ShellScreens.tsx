@@ -14,7 +14,7 @@ import {
   View
 } from "react-native";
 import { Pressable } from "./components/TouchTarget";
-import { ApiProblemError, safeClientMessage } from "./adapters/real-api";
+import { ApiProblemError, safeClientMessage, type AgeGate } from "./adapters/real-api";
 import type { ActorContext, CommunityPost, CommunityProfile } from "../../contracts/community";
 import { AuthPostImage, CommunityButton, SecondaryHeading } from "./community/components";
 import { type FollowDirection } from "./community/CommunityFollowList";
@@ -48,7 +48,7 @@ export type LoadState<T> =
   | { kind: "idle" | "loading" }
   | { kind: "success"; value: T }
   | { kind: "empty" }
-  | { kind: "error"; title: string; retry: boolean; suspended?: boolean };
+  | { kind: "error"; title: string; retry: boolean; suspended?: boolean; ageGate?: AgeGate };
 
 const LOCAL_PREVIEW_IMAGES: Record<string, number> = {
   "rainy-cafe": require("../assets/post-rainy-cafe.jpg"),
@@ -752,7 +752,7 @@ export function ErrorState({
       <GlassEmptyState
         icon="cloud-offline-outline"
         title={title}
-        subtitle="请检查网络连接后再试一次"
+        subtitle={retry ? "请检查网络连接后再试一次" : undefined}
         actionLabel={retry ? "重试" : undefined}
         onAction={retry ? onRetry : undefined}
         secondaryActionLabel={onSignOut ? "退出登录" : undefined}

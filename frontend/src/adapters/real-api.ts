@@ -440,7 +440,17 @@ function isCovenantRequired(error: unknown): boolean {
   return error instanceof ApiProblemError && error.status === 403 && error.code === "COVENANT_REQUIRED";
 }
 
+export type AgeGate = "BIRTH_DATE_REQUIRED" | "UNDERAGE";
+
+export function ageGateFor(error: unknown): AgeGate | undefined {
+  if (!(error instanceof ApiProblemError) || error.status !== 403) return;
+  if (error.code === "BIRTH_DATE_REQUIRED" || error.code === "UNDERAGE") return error.code;
+}
+
 export function safeClientMessage(error: unknown): { title: string; retry: boolean } {
+  const gate = ageGateFor(error);
+  if (gate === "BIRTH_DATE_REQUIRED") return { title: "请先填写生日。", retry: false };
+  if (gate === "UNDERAGE") return { title: "此服务仅向年满 18 周岁的用户开放。", retry: false };
   if (isCovenantRequired(error)) return { title: "请阅读社区约定后，再确认提交。", retry: false };
   if (error instanceof RequestTimeoutError) return { title: "请求超时，请重试。", retry: true };
   if (error instanceof InvalidCommunityPayloadError) return { title: "社区数据未完整返回，请重试。", retry: true };

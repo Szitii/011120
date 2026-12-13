@@ -55,7 +55,7 @@ export function BirthDateSheet({ value, reload, onSave, onClose }: {
   return <BottomSheet visible glass avoidKeyboard title="生日" onClose={() => { if (!saving) onClose(); }}>
     {value?.birthDate ? <Text style={{ color: ui.ink }}>{value.birthDate} · 如需更正，请联系官方支持。</Text>
       : value ? <>
-        <Text style={{ color: ui.muted }}>生日用于私信年龄保护，保存后可通过官方支持更正。</Text>
+        <Text style={{ color: ui.muted }}>生日用于年龄核验和私信保护，保存后可通过官方支持更正。</Text>
         <BirthDateField value={date} editable={!saving} onChange={next => { setDate(next); setConfirming(false); setError(""); }} />
         {confirming && <Text accessibilityRole="alert" style={{ color: ui.ink }}>请核对生日 {date}，确认后不能自行修改。</Text>}
         {saving ? <DewdropLoader size="sm" /> : <CommunityButton label={confirming ? "确认保存生日" : "下一步"} primary onPress={() => void save()} />}
