@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { DmList } from "../../../contracts/dms";
 import type { DmClient } from "../dms/client";
+import { mergeDmPages } from "./mixed-inbox";
 import { poll } from "../state/polling";
 
 type Snapshot = DmList & {
@@ -34,17 +35,7 @@ export function useDmPages(client: DmClient | undefined, owner: string | undefin
       try {
         const result = await client.list(box, more ? before.next ?? undefined : undefined);
         if (!live) return;
-        // Keep later pages only while the first page still ends at the same cursor.
-        const stable = !more && result.next && result.next.id === before.boundary?.id
-          && result.next.at === before.boundary.at;
-        const rows = more ? [...before.items, ...result.items]
-          : stable ? [...result.items, ...before.items.slice(result.items.length)] : result.items;
-        const items = Array.from(new Map(rows.map(item => [item.id, item])).values());
-        cache.current = {
-          client, owner, items,
-          next: stable ? before.next : result.next,
-          boundary: more ? before.boundary : result.next,
-        };
+        cache.current = { ...mergeDmPages(before, result, more), client, owner };
       } catch (error) {
         if (!live) return;
         const status = (error as { status?: number } | null)?.status;

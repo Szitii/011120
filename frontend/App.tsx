@@ -1,5 +1,6 @@
 import { AgeAccessScreen } from "./src/auth/AgeAccessScreen";
 import * as ScreenCapture from "expo-screen-capture";
+import { CAPTURE_WINDOW_MS } from "./src/album/screenshot";
 import { ScreenCaptureSaveToast } from "./src/album/ScreenCaptureSaveToast";
 import { shouldListenForScreenshots } from "./src/album/album-layout";
 import { poll } from "./src/state/polling";
@@ -525,19 +526,29 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
   const groupSendEnabled = features?.groupChatSend === true;
   const connectionsEnabled = features?.connections === true;
   const [messagesHeaderMode, setMessagesHeaderMode] = useState<"search" | "start">();
-  const screenshotTarget = route.type === "chat" && route.companionId
-    ? availableCompanions.find(item => item.companionId === route.companionId) : homeCompanion;
+  const screenshotTarget = route.type === "chat"
+    ? availableCompanions.find(item => item.companionId === route.companionId)
+      ?? (createdHome && createdHome.companionId === route.companionId ? createdHome : undefined)
+    : homeCompanion;
   const screenshotId = screenshotTarget?.companionId;
-  const [capture, setCapture] = useState<{ at: number; target: string }>();
-  const captureKey = JSON.stringify([identityScopeKey, screenshotId, route.type]);
+  const [capture, setCapture] = useState<{ at: number; target: string; pick: boolean }>();
+  const lastCapture = useRef(0);
+  const captureContext = route.type === "chat" ? route.chatId : route.type === "root" ? route.tab
+    : route.type === "dm-thread" ? route.conversationId ?? route.recipient?.id : undefined;
+  const captureKey = JSON.stringify([identityScopeKey, screenshotId, route.type, captureContext]);
   const dismissCapture = useCallback(() => setCapture(undefined), []);
   const canCapture = Platform.OS !== "web" && homeSelectionLoaded &&
+    (route.type === "chat" || route.type === "dm-thread" ||
+      (route.type === "root" && (route.tab === "home" || route.tab === "world"))) &&
     shouldListenForScreenshots(route.type, Boolean(ownerId && screenshotId));
   useEffect(() => {
     setCapture(undefined);
     if (!canCapture) return;
     const sub = ScreenCapture.addScreenshotListener(() => {
-      setCapture({ at: Date.now(), target: captureKey });
+      const at = Date.now();
+      const pick = at - lastCapture.current <= CAPTURE_WINDOW_MS;
+      lastCapture.current = at;
+      setCapture({ at, target: captureKey, pick });
     });
     return () => sub.remove();
   }, [canCapture, captureKey]);
@@ -1201,7 +1212,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
       {!sheets.length && notice && !banner?.lastMessage && !identityMistVisible && <TopGlassToast key={notice.id}
         message={notice.message} topOffset={CHROME.screenInset} onHide={nextNotice} />}
       {canCapture && capture?.target === captureKey && ownerId && screenshotTarget &&
-        <ScreenCaptureSaveToast key={capture.at} capturedAt={capture.at}
+        <ScreenCaptureSaveToast key={capture.at} capturedAt={capture.at} forcePicker={capture.pick}
           scope={{ ownerId, companionId: screenshotTarget.companionId }}
           name={screenshotTarget.displayName} onDismiss={dismissCapture} />}
 

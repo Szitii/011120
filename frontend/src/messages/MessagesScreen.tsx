@@ -561,7 +561,7 @@ function ConversationList({ client, dmClient, dmsEnabled, ownerId, draftStore, a
                 </ConversationSwipeRow>
               );
         }}
-        ListEmptyComponent={items?.length === 0 ? (
+        ListEmptyComponent={items?.length === 0 && !dmRequests.length && !inboxPage.failed && !requestsPage.failed ? (
           <GlassEmptyState
             icon="chatbubbles-outline"
             title="还没有会话"

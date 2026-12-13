@@ -1,5 +1,5 @@
 import type { Chat } from "../../../contracts/chat.ts";
-import type { DmConversation } from "../../../contracts/dms.ts";
+import type { DmConversation, DmList } from "../../../contracts/dms.ts";
 import type { ChatPreferenceMap } from "./chat-preferences.ts";
 
 export type MixedMessageRow =
@@ -41,4 +41,20 @@ export function mergeMixedInboxRows(
     rows.splice(pos, 0, { kind: "support" });
   }
   return rows;
+}
+
+type DmPages = DmList & { boundary?: DmList["next"]; firstSize?: number };
+
+export function mergeDmPages(before: DmPages, result: DmList, more: boolean): DmPages {
+  // A changed first-page cursor can leave a gap. Restart pagination at that boundary.
+  const stable = !more && result.next && result.next.id === before.boundary?.id
+    && result.next.at === before.boundary.at;
+  const rows = more ? [...before.items, ...result.items]
+    : stable ? [...result.items, ...before.items.slice(before.firstSize ?? result.items.length)] : result.items;
+  return {
+    items: Array.from(new Map(rows.map(item => [item.id, item])).values()),
+    next: stable ? before.next : result.next,
+    boundary: more ? before.boundary : result.next,
+    firstSize: more ? before.firstSize : result.items.length,
+  };
 }

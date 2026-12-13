@@ -204,3 +204,19 @@ test("广场翻页、发布提示和作者署名走统一规则，不静默改�
   assert.match(compose, /appearanceHint\(draft.text, draft.visibility/);
   assert.doesNotMatch(compose, /edit\(\{ visibility: "PUBLIC"/);
 });
+
+test("聊天不再写入原话，历史相册类型仍可读取，纪念日不暴露关系操作", () => {
+  const store = read("src/album/store.ts");
+  assert.match(store, /chat_quote/);
+  assert.doesNotMatch(store + read("App.tsx") + read("src/chat/ChatScreen.tsx"), /onSaveQuote|addAlbumQuote|保存原话/);
+  assert.doesNotMatch(read("src/home/ImportantDaysScreen.tsx"), /结婚|婚姻|divorce|\.marry\b/);
+});
+
+test("截屏先询问再查找，连续截图和权限不足走选图，不请求扩大访问权限", () => {
+  const toast = read("src/album/ScreenCaptureSaveToast.tsx");
+  assert.match(toast, /async function save\(\)[\s\S]*forcePicker \? undefined : await findCapture/);
+  assert.match(toast, /accessPrivileges !== "all"/);
+  assert.match(toast, /Picker.launchImageLibraryAsync/);
+  assert.doesNotMatch(toast, /requestPermissionsAsync|requestMediaLibraryPermissionsAsync/);
+  assert.match(read("App.tsx"), /capture\?\.target === captureKey/);
+});

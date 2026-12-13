@@ -15,7 +15,7 @@ import { matchingScreenshot, CAPTURE_WINDOW_MS } from "./screenshot";
 async function findCapture(at: number) {
   if (Platform.OS !== "ios") return;
   const perm = await Library.getPermissionsAsync(false);
-  if (!perm.granted || perm.accessPrivileges === "limited") return;
+  if (!perm.granted || perm.accessPrivileges !== "all") return;
   const page = await Library.getAssetsAsync({
     first: 2, mediaType: "photo", mediaSubtypes: "screenshot",
     createdAfter: at - CAPTURE_WINDOW_MS, createdBefore: at + CAPTURE_WINDOW_MS,
@@ -28,8 +28,8 @@ async function findCapture(at: number) {
 
 type Status = "ask" | "saving" | "saved" | "failed";
 
-export function ScreenCaptureSaveToast({ scope, capturedAt, name, onDismiss }: {
-  scope: HomeScope; capturedAt: number; name: string; onDismiss: () => void;
+export function ScreenCaptureSaveToast({ scope, capturedAt, name, forcePicker, onDismiss }: {
+  scope: HomeScope; capturedAt: number; name: string; forcePicker: boolean; onDismiss: () => void;
 }) {
   const { ui, skin } = useSkin();
   const reduced = useReducedMotion();
@@ -67,7 +67,7 @@ export function ScreenCaptureSaveToast({ scope, capturedAt, name, onDismiss }: {
     locked.current = true;
     setStatus("saving");
     try {
-      const match = await findCapture(capturedAt).catch(() => undefined);
+      const match = forcePicker ? undefined : await findCapture(capturedAt).catch(() => undefined);
       if (!live.current) return;
       const picked = match ? undefined : await Picker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 1 });
       if (!live.current) return;

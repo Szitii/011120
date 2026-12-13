@@ -80,16 +80,6 @@ export function addAlbumPhoto(scope: HomeScope, kind: "room_snapshot" | "local_p
   });
 }
 
-export function addAlbumQuote(scope: HomeScope, quote: QuoteInput) {
-  const key = homeStorageKey(scope, "album:index");
-  return enqueue(key, async () => {
-    const items = await read(key);
-    if (items.some(entry => entry.kind === "chat_quote" && entry.quote.chatId === quote.chatId
-      && entry.quote.messageId === quote.messageId)) return;
-    await write(key, [{ ...newEntry(), kind: "chat_quote", quote }, ...items]);
-  });
-}
-
 export function deleteAlbumEntry(scope: HomeScope, id: string) {
   const key = homeStorageKey(scope, "album:index");
   return enqueue(key, async () => {
