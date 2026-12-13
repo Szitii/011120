@@ -70,3 +70,15 @@ test("历史小结请求保留家机范围并按服务端周一跨年", async ()
   });
   await client.homeWeek!("room/one", previous);
 });
+
+test("自动纪念日可隐藏、恢复，保留未知类型且损坏时拒绝覆盖", async () => {
+  const { readHiddenFirsts, setFirstHidden } = await import("../src/home/important-days.ts");
+  assert.deepEqual(readHiddenFirsts(null), []);
+  assert.throws(() => readHiddenFirsts("[1]"));
+  assert.throws(() => readHiddenFirsts("{"));
+  const old = ["FUTURE"];
+  const hidden = setFirstHidden(old, "FIRST_MESSAGE", true);
+  assert.deepEqual(old, ["FUTURE"]);
+  assert.deepEqual(setFirstHidden(hidden, "FIRST_MESSAGE", true), hidden);
+  assert.deepEqual(setFirstHidden(readHiddenFirsts(JSON.stringify(hidden)), "FIRST_MESSAGE", false), old);
+});

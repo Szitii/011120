@@ -1,5 +1,7 @@
 import {
   CUSTOM_LIMIT,
+  readHiddenFirsts,
+  setFirstHidden,
   dayIssue,
   findNearestUpcomingKey,
   formatAnniversaryScale,
@@ -30,7 +32,8 @@ import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
 
 import { AnniversaryPill } from "./AnniversaryPill";
-import type { HomeScope } from "./keys";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { homeStorageKey, type HomeScope } from "./keys";
 
 const FIRSTS: Record<string, string> = {
   FIRST_MESSAGE: "第一次私聊",
@@ -41,10 +44,11 @@ const FIRSTS: Record<string, string> = {
 };
 
 type Form =
+  | { kind: "first"; id: string; hidden: boolean }
   | { kind: "add" }
   | { kind: "edit"; id: string; original: string; editable: boolean }
   | { kind: "cleanup"; id: string }
-  | { kind: "delete"; id: string };
+  | { kind: "delete"; id: string; original: string; editable: boolean };
 
 function dayStatus(dateStr: string, todayStr?: string): { label: string; diffDays: number } | undefined {
   if (!todayStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr) || !/^\d{4}-\d{2}-\d{2}$/.test(todayStr)) return undefined;
@@ -73,6 +77,25 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
   const alive = useRef(false);
   const command = useRef<string>(undefined);
   const id = scope.companionId;
+  const visibilityKey = homeStorageKey(scope, "days:hidden-firsts");
+  const [hidden, setHidden] = useState<string[]>([]);
+  const [showHidden, setShowHidden] = useState(false);
+  const [preferenceError, setPreferenceError] = useState(false);
+  const [preferencesReady, setPreferencesReady] = useState(false);
+
+  useEffect(() => {
+    let current = true;
+    setPreferencesReady(false);
+    setPreferenceError(false);
+    void AsyncStorage.getItem(visibilityKey).then(readHiddenFirsts).then(value => {
+      if (current) setHidden(value);
+    }).catch(() => {
+      if (current) setPreferenceError(true);
+    }).finally(() => {
+      if (current) setPreferencesReady(true);
+    });
+    return () => { current = false; };
+  }, [visibilityKey, revision]);
 
   useEffect(() => {
     alive.current = true;
@@ -115,10 +138,12 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
 
   const canCreateAny = !!data && !loadError && !!client.addCompanionDay;
 
+  const hiddenCount = data?.firsts.filter(item => hidden.includes(item.kind)).length ?? 0;
   const countdownRows = useMemo(() => {
     if (!data) return [];
     const customDays = data.items.filter(item => item.kind === "CUSTOM").map(item => ({
       key: `item:${item.id}`,
+      first: false, hidden: false,
       id: item.id,
       title: item.title ?? "重要日子",
       date: item.date,
@@ -129,6 +154,7 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
     }));
     const firstRows = data.firsts.map(item => ({
       key: `first:${item.kind}`,
+      first: true, hidden: hidden.includes(item.kind),
       id: item.kind,
       title: FIRSTS[item.kind] ?? "第一次",
       date: item.date,
@@ -137,8 +163,8 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
       status: dayStatus(item.date, data.today),
       attribution: resolveDayAttribution({}),
     }));
-    return [...customDays, ...firstRows];
-  }, [data, client.deleteCompanionDay]);
+    return [...customDays, ...firstRows.filter(row => showHidden || !row.hidden)];
+  }, [data, client.deleteCompanionDay, hidden, showHidden]);
 
   const nearestUpcomingKey = useMemo(
     () => findNearestUpcomingKey(countdownRows.map(r => ({ key: r.key, diffDays: r.status?.diffDays }))),
@@ -152,6 +178,16 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
     setError("");
     try {
       switch (form.kind) {
+        case "first": {
+          if (!preferencesReady || preferenceError) return;
+          const next = setFirstHidden(hidden, form.id, !form.hidden);
+          await AsyncStorage.setItem(visibilityKey, JSON.stringify(next));
+          if (!alive.current) return;
+          setHidden(next);
+          if (!form.hidden || !data.firsts.some(item => next.includes(item.kind))) setShowHidden(false);
+          setForm(undefined);
+          return;
+        }
         case "add":
           command.current ??= makeIdempotencyKey("day");
           await client.addCompanionDay?.(id, { title: title.trim(), date }, command.current);
@@ -173,7 +209,7 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
       setForm(undefined);
       reload(value => value + 1);
     } catch (problem) {
-      if (alive.current) setError(safeClientMessage(problem).title);
+      if (alive.current) setError(form.kind === "first" ? "未能保存显示偏好，请重试。" : safeClientMessage(problem).title);
     } finally {
       pending.current = false;
       if (alive.current) setBusy(false);
@@ -214,11 +250,9 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
                     <PressableScale
                       haptic="selection"
                       accessibilityRole="button"
-                      accessibilityLabel={`已相伴 ${heroDisplay.primary} ${heroDisplay.unit}，轻点切换刻度`}
-                      onPress={() => {
-
-                        setScale(current => nextDayScale(current));
-                      }}
+                      accessibilityLabel={`已相伴 ${heroDisplay.primary} ${heroDisplay.unit}，编辑起始日`}
+                      disabled={disabled}
+                      onPress={onPress}
                       contentStyle={styles.heroScaleTap}
                     >
                       <View style={styles.heroNumberRow}>
@@ -227,18 +261,15 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
                         </Text>
                         <Text style={styles.heroUnit}>{heroDisplay.unit}</Text>
                       </View>
-                    </PressableScale>
-                    <PressableScale
-                      haptic="selection"
-                      accessibilityRole="button"
-                      accessibilityLabel={accessibilityLabel}
-                      disabled={disabled}
-                      onPress={onPress}
-                      contentStyle={styles.heroSubtitleTap}
-                    >
                       <Text style={[typography.diaryDate, styles.heroSubtitle]}>
-                        纪念日 · {formatDayDotDate(startDate)}
+                        {formatDayDotDate(startDate)} · 编辑起始日
                       </Text>
+                    </PressableScale>
+                    <PressableScale haptic="selection" accessibilityRole="button"
+                      accessibilityLabel="切换相伴时间单位"
+                      onPress={() => setScale(current => nextDayScale(current))}
+                      contentStyle={styles.heroSubtitleTap}>
+                      <Text style={styles.heroSubtitle}>切换时间单位</Text>
                     </PressableScale>
                   </>
                 ) : (
@@ -260,6 +291,11 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
           }}
         />
 
+        {preferenceError && <Button label="显示偏好读取失败，重试" onPress={() => reload(v => v + 1)} />}
+        {hiddenCount > 0 && !loadError && (
+          <Button label={showHidden ? "收起已隐藏的记录" : `查看已隐藏的记录（${hiddenCount}）`}
+            onPress={() => setShowHidden(value => !value)} />
+        )}
         {loadError ? (
           <View style={styles.glassGroup}>
             <LiquidGlassSurface glass variant="sheet" borderRadius={RADIUS.cardOuter} style={StyleSheet.absoluteFill} />
@@ -268,7 +304,7 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
               <Button label="重试" onPress={() => reload(value => value + 1)} />
             </View>
           </View>
-        ) : !data ? (
+        ) : !data || !preferencesReady ? (
           <View style={styles.centerLoader}>
             <DewdropLoader size="sm" accessibilityLabel="正在读取纪念日" />
           </View>
@@ -285,19 +321,18 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
             {countdownRows.map((row, index) => {
               const highlight = row.key === nearestUpcomingKey;
               const attr = row.attribution;
+              const interactive = row.first ? !preferenceError : row.deletable;
               const editable = row.deletable && Boolean(client.addCompanionDay);
               return (
                 <PressableScale
                   key={row.key}
                   haptic="selection"
-                  disabled={!row.deletable}
-                  accessibilityRole={row.deletable ? "button" : "text"}
-                  accessibilityLabel={row.deletable ? `编辑 ${row.title}` : `${row.title}，${row.date}`}
-                  onPress={() => open(
-                    { kind: "edit", id: row.id, original: row.title, editable },
-                    row.title,
-                    row.date,
-                  )}
+                  disabled={!interactive}
+                  accessibilityRole={interactive ? "button" : "text"}
+                  accessibilityLabel={row.first ? `${row.title}，${row.date}，${row.hidden ? "已隐藏" : "自动记录"}` : row.deletable ? `编辑 ${row.title}` : `${row.title}，${row.date}`}
+                  onPress={() => row.first
+                    ? open({ kind: "first", id: row.id, hidden: row.hidden }, row.title, row.date)
+                    : open({ kind: "edit", id: row.id, original: row.title, editable }, row.title, row.date)}
                   style={[
                     index > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: ui.line },
                   ]}
@@ -307,6 +342,7 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
                     <Text style={styles.rowTitle} numberOfLines={1}>{row.title}</Text>
                     <View style={styles.rowMetaLine}>
                       <Text style={styles.rowDate}>{formatDayDotDate(row.date)}</Text>
+                      {row.first && <Text style={styles.rowDate}>{row.hidden ? " · 已隐藏" : " · 自动记录"}</Text>}
                       {attr.kind === "COMPANION" ? (
                         <View style={styles.attrInline}>
                           <Text style={styles.rowDate}> · </Text>
@@ -326,7 +362,7 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
                         {row.status.label}
                       </Text>
                     )}
-                    {row.deletable && <Ionicons name="chevron-forward" size={14} color={ui.muted} />}
+                    {interactive && <Ionicons name="chevron-forward" size={14} color={ui.muted} />}
                   </View>
                 </PressableScale>
               );
@@ -340,9 +376,11 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
     <BottomSheet
       glass
       visible={!!form}
-      title={form?.kind === "edit" ? "编辑" : form?.kind === "cleanup" ? "新记录已保存" : form?.kind === "delete" ? "删除重要日子" : "新增"}
+      title={form?.kind === "first" ? title : form?.kind === "edit" ? "编辑纪念日" : form?.kind === "cleanup" ? "新记录已保存" : form?.kind === "delete" ? "删除重要日子" : "新增"}
       actions={
         <View style={styles.sheetFooterActions}>
+          {form?.kind === "first" && <Button label={form.hidden ? "恢复显示" : "在这台设备上隐藏"}
+            disabled={busy || !preferencesReady || preferenceError} onPress={() => void save()} />}
           {(form?.kind === "add" || (form?.kind === "edit" && form.editable) || form?.kind === "cleanup" || form?.kind === "delete") && (
             <Button
               primary
@@ -350,6 +388,13 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
               disabled={busy || blocked}
               onPress={() => void save()}
             />
+          )}
+          {form?.kind === "delete" && (
+            <Button label="取消" disabled={busy} onPress={() => {
+              if (pending.current) return;
+              setError("");
+              setForm({ ...form, kind: "edit" });
+            }} />
           )}
           {form?.kind === "edit" && (
             <PressableScale
@@ -359,8 +404,7 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
               onPress={() => {
                 if (pending.current) return;
                 setError("");
-                setTitle(form.original);
-                setForm({ kind: "delete", id: form.id });
+                setForm({ ...form, kind: "delete" });
               }}
               contentStyle={styles.sheetDeleteTextBtn}
             >
@@ -372,14 +416,20 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
         </View>
       }
       avoidKeyboard
-      onClose={() => { if (pending.current) return;
+      onClose={() => {
+        if (pending.current) return;
         if (form?.kind === "cleanup") reload(value => value + 1);
-        setForm(undefined); }}
+        setForm(undefined);
+      }}
     >
       <View style={styles.sheetCard}>
 
+        {form?.kind === "first" && <>
+          <Text style={s.body}>{formatDayDotDate(date)}</Text>
+          <Text style={s.meta}>根据历史记录自动生成，日期无法修改。隐藏后可以在纪念日列表中恢复。</Text>
+        </>}
         {form?.kind === "cleanup" && <Text style={s.body}>{busy ? "正在清理旧记录…" : "旧记录未能确认删除。可以重试，或关闭后检查列表。"}</Text>}
-        {form?.kind === "delete" && <Text style={s.body}>确认删除「{title}」？</Text>}
+        {form?.kind === "delete" && <Text style={s.body}>确认删除「{form.original}」？</Text>}
         {(form?.kind === "add" || form?.kind === "edit") && data && (
           <View style={styles.sheetFormGroup}>
             <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.cardInner} style={StyleSheet.absoluteFill} />
@@ -501,6 +551,7 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     color: ui.muted,
   },
   heroSubtitleTap: {
+    minHeight: 44, justifyContent: "center",
     paddingVertical: 4,
     paddingHorizontal: 12,
   },
@@ -581,7 +632,7 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     gap: 6,
   },
   sheetDeleteTextBtn: {
-    minHeight: 40,
+    minHeight: 44,
     alignItems: "center",
     justifyContent: "center",
   },

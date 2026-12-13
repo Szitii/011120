@@ -229,3 +229,12 @@ test("受限账号沿用设置的注销验证，城市显示区县，导入说�
   assert.match(read("src/settings/CitySettings.tsx"), /place.admin1, place.admin2, place.country/);
   assert.match(read("src/onboarding/BringCompanionScreen.tsx"), /未勾选的保持不变/);
 });
+
+test("起始日清除需要确认，跨设备冲突回到编辑，取消删除保留草稿", () => {
+  const hero = read("src/home/AnniversaryPill.tsx");
+  assert.match(hero, /confirmClear \? <>[\s\S]*确认清除起始日[\s\S]*save\(true\)/);
+  assert.match(hero, /error.status === 409 && client\?\.getAnniversary\) \{\s*setConfirmClear\(false\)/);
+  const days = read("src/home/ImportantDaysScreen.tsx");
+  assert.match(days, /setForm\(\{ \.\.\.form, kind: "edit" \}\)/);
+  assert.doesNotMatch(days, /setTitle\(form.original\)/);
+});

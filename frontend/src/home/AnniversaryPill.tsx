@@ -235,6 +235,7 @@ export function AnniversaryPill({ scope, client, active, renderTrigger }: {
   const [draft, setDraft] = useState("");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [confirmClear, setConfirmClear] = useState(false);
   const [remote, setRemote] = useState<RemoteAnniversary>();
   const [reload, setReload] = useState(0);
   const pending = useRef(false);
@@ -289,6 +290,7 @@ export function AnniversaryPill({ scope, client, active, renderTrigger }: {
   }, [active, client, key, scope.companionId, reload]);
 
   function openSheet() {
+    setConfirmClear(false);
     if (anniversary?.startDate) {
       setDraft(anniversary.startDate);
     } else {
@@ -336,11 +338,13 @@ export function AnniversaryPill({ scope, client, active, renderTrigger }: {
       setOpen(false);
     } catch (error) {
       if (error instanceof ApiProblemError && error.status === 409 && client?.getAnniversary) {
+        setConfirmClear(false);
         try {
           const latest = await client.getAnniversary(scope.companionId);
           setRemote(latest);
           setAnniversary(latest.startDate ? { startDate: latest.startDate, timeZone: latest.timeZone } : undefined);
-          setDraft(latest.startDate ?? "");
+          setDraft(latest.startDate ?? draft);
+          setOpenSeq(seq => seq + 1);
           setError("另一台设备已更新，请确认日期后再保存。");
         } catch {
           setRemote(undefined);
@@ -406,76 +410,84 @@ export function AnniversaryPill({ scope, client, active, renderTrigger }: {
 
       <BottomSheet visible={open} title="纪念日" onClose={() => { if (!saving) setOpen(false); }}>
         <ScrollView contentContainerStyle={st.sheetBody} keyboardShouldPersistTaps="handled">
-          <View style={st.heroCard}>
-            <Text style={st.heroEyebrow}>我们的纪念日</Text>
-            <View style={st.heroNumberRow}>
-              <Text style={st.heroNumber}>{previewDays ?? "—"}</Text>
-              <Text style={st.heroUnit}>天</Text>
-            </View>
-            <Text style={st.heroSub}>
-              始于 {parts.year} 年 {parts.month} 月 {parts.day} 日
-            </Text>
-            {previewDays !== undefined && nextMilestone !== undefined && (
-              <Text style={st.heroSub}>距离 {nextMilestone} 天还有 {nextMilestone - previewDays} 天</Text>
-            )}
-          </View>
-
-          <View style={st.formCard}>
-            <Text style={st.fieldLabel}>开始日期</Text>
-            <View style={st.wheelStage}>
-              <View pointerEvents="none" style={[st.specularBand, {
-                borderColor: skin.isDark ? "rgba(226, 232, 242, 0.28)" : "rgba(220, 228, 240, 0.85)",
-              }]}>
-                <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.chip} style={StyleSheet.absoluteFill} />
+          {confirmClear ? <>
+            <Text style={st.heroSub}>清除相伴起始日？相伴天数将停止显示，其他纪念日和聊天记录不受影响。</Text>
+            {!!error && <Text accessibilityRole="alert" style={st.errorText}>{error}</Text>}
+            <CommunityButton label="取消" disabled={saving} onPress={() => setConfirmClear(false)} />
+            <CommunityButton label="确认清除起始日" disabled={saving || !ready || (usesCloud && !remote)}
+              onPress={() => void save(true)} />
+          </> : <>
+            <View style={st.heroCard}>
+              <Text style={st.heroEyebrow}>我们的纪念日</Text>
+              <View style={st.heroNumberRow}>
+                <Text style={st.heroNumber}>{previewDays ?? "—"}</Text>
+                <Text style={st.heroUnit}>天</Text>
               </View>
-              <View style={st.wheelRow}>
-                <DateWheelColumn
-                  options={yearOptions}
-                  selectedValue={parts.year}
-                  formatLabel={val => `${val} 年`}
-                  accessibilityLabel="选择年份"
-                  disabled={saving}
-                  visibleKey={openSeq}
-                  reducedMotion={reducedMotion}
-                  inkColor={ui.ink}
-                  onSelect={val => updateDatePart("year", val)}
-                />
-                <DateWheelColumn
-                  options={monthOptions}
-                  selectedValue={parts.month}
-                  formatLabel={val => `${val} 月`}
-                  accessibilityLabel="选择月份"
-                  disabled={saving}
-                  visibleKey={openSeq}
-                  reducedMotion={reducedMotion}
-                  inkColor={ui.ink}
-                  onSelect={val => updateDatePart("month", val)}
-                />
-                <DateWheelColumn
-                  options={dayOptions}
-                  selectedValue={parts.day}
-                  formatLabel={val => `${val} 日`}
-                  accessibilityLabel="选择日期"
-                  disabled={saving}
-                  visibleKey={openSeq}
-                  reducedMotion={reducedMotion}
-                  inkColor={ui.ink}
-                  onSelect={val => updateDatePart("day", val)}
-                />
-              </View>
-              <LinearGradient pointerEvents="none" colors={fadeTopColors} style={st.wheelFadeTop} />
-              <LinearGradient pointerEvents="none" colors={fadeBottomColors} style={st.wheelFadeBottom} />
+              <Text style={st.heroSub}>
+                始于 {parts.year} 年 {parts.month} 月 {parts.day} 日
+              </Text>
+              {previewDays !== undefined && nextMilestone !== undefined && (
+                <Text style={st.heroSub}>距离 {nextMilestone} 天还有 {nextMilestone - previewDays} 天</Text>
+              )}
             </View>
-          </View>
 
-          {(error || previewDays === undefined) && <Text accessibilityRole="alert" style={st.errorText}>
-            {error || "请选择今天或更早的日期。"}
-          </Text>}
+            <View style={st.formCard}>
+              <Text style={st.fieldLabel}>开始日期</Text>
+              <View style={st.wheelStage}>
+                <View pointerEvents="none" style={[st.specularBand, {
+                  borderColor: skin.isDark ? "rgba(226, 232, 242, 0.28)" : "rgba(220, 228, 240, 0.85)",
+                }]}>
+                  <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.chip} style={StyleSheet.absoluteFill} />
+                </View>
+                <View style={st.wheelRow}>
+                  <DateWheelColumn
+                    options={yearOptions}
+                    selectedValue={parts.year}
+                    formatLabel={val => `${val} 年`}
+                    accessibilityLabel="选择年份"
+                    disabled={saving}
+                    visibleKey={openSeq}
+                    reducedMotion={reducedMotion}
+                    inkColor={ui.ink}
+                    onSelect={val => updateDatePart("year", val)}
+                  />
+                  <DateWheelColumn
+                    options={monthOptions}
+                    selectedValue={parts.month}
+                    formatLabel={val => `${val} 月`}
+                    accessibilityLabel="选择月份"
+                    disabled={saving}
+                    visibleKey={openSeq}
+                    reducedMotion={reducedMotion}
+                    inkColor={ui.ink}
+                    onSelect={val => updateDatePart("month", val)}
+                  />
+                  <DateWheelColumn
+                    options={dayOptions}
+                    selectedValue={parts.day}
+                    formatLabel={val => `${val} 日`}
+                    accessibilityLabel="选择日期"
+                    disabled={saving}
+                    visibleKey={openSeq}
+                    reducedMotion={reducedMotion}
+                    inkColor={ui.ink}
+                    onSelect={val => updateDatePart("day", val)}
+                  />
+                </View>
+                <LinearGradient pointerEvents="none" colors={fadeTopColors} style={st.wheelFadeTop} />
+                <LinearGradient pointerEvents="none" colors={fadeBottomColors} style={st.wheelFadeBottom} />
+              </View>
+            </View>
 
-          <CommunityButton primary label={saving ? "保存中…" : "保存纪念日"}
-            disabled={!ready || saving || previewDays === undefined || (usesCloud && !remote)} onPress={() => void save()} />
-          {anniversary && <CommunityButton label="清除纪念日"
-            disabled={!ready || saving || (usesCloud && !remote)} onPress={() => void save(true)} />}
+            {(error || previewDays === undefined) && <Text accessibilityRole="alert" style={st.errorText}>
+              {error || "请选择今天或更早的日期。"}
+            </Text>}
+
+            <CommunityButton primary label={saving ? "保存中…" : "保存纪念日"}
+              disabled={!ready || saving || previewDays === undefined || (usesCloud && !remote)} onPress={() => void save()} />
+            {anniversary && <CommunityButton label="清除纪念日"
+              disabled={!ready || saving || (usesCloud && !remote)} onPress={() => { setError(""); setConfirmClear(true); }} />}
+          </>}
           {usesCloud && ready && !remote && <CommunityButton label="重新加载" onPress={() => setReload(value => value + 1)} />}
         </ScrollView>
       </BottomSheet>

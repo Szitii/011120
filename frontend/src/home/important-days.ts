@@ -75,3 +75,20 @@ export function findNearestUpcomingKey(rows: readonly { key: string; diffDays?: 
   }
   return bestKey;
 }
+
+// Unknown milestone kinds must survive updates from older clients.
+export function readHiddenFirsts(raw: string | null): string[] {
+  if (raw === null) return [];
+  const value: unknown = JSON.parse(raw);
+  if (!Array.isArray(value) || !value.every(item => typeof item === "string")) {
+    throw new Error("无法读取纪念日显示偏好");
+  }
+  return [...new Set<string>(value)];
+}
+
+export function setFirstHidden(current: readonly string[], kind: string, hidden: boolean) {
+  const next = new Set(current);
+  if (hidden) next.add(kind);
+  else next.delete(kind);
+  return [...next];
+}
