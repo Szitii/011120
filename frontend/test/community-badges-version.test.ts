@@ -64,3 +64,14 @@ test("community recommendation ranks text and image posts together", () => {
   const ranked = sortRecommendedPosts([textPost, imgB, imgA], Date.parse("2026-12-02T12:00:00Z"));
   assert.deepEqual(ranked.map(p => p.id), ["i1", "i2", "t1"]);
 });
+
+import { compactModes, FEED_STICKY_INDICES } from "../src/community/feed-layout.ts";
+
+test("社区吸顶指向模式栏，滚动边界有回差", () => {
+  const [index] = FEED_STICKY_INDICES;
+  assert.equal(buildCommunityCells([], true)[index].kind, "modes");
+  assert.equal(compactModes(17, false), true);
+  assert.equal(compactModes(12, true), true);
+  assert.equal(compactModes(12, false), false);
+  assert.equal(compactModes(0, true), false);
+});

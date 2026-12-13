@@ -81,7 +81,7 @@ import { hapticImpactLight, hapticImpactMedium, hapticSelection } from "../utils
 import type { CompanionProfile, OwnerCompanionSummary } from "../contracts";
 
 import { PublicBadgeWall } from "./BadgeWall";
-import { buildCommunityCells, sortRecommendedPosts, type CommunityCell } from "./feed-layout";
+import { compactModes, FEED_STICKY_INDICES, buildCommunityCells, sortRecommendedPosts, type CommunityCell } from "./feed-layout";
 
 type Page = { type: "feed" } | CommunityTarget;
 function buildPostShareUrl(postId: string): string | undefined {
@@ -122,7 +122,6 @@ const EMPTY_POSTS: CommunityPost[] = [];
 const FEED_MODES: readonly { key: FeedTab; label: string }[] = [
   { key: "RECOMMENDED", label: "推荐" }, { key: "FOLLOWING", label: "关注" },
 ];
-const FEED_STICKY_INDICES = [1]; // The title is the list header.
 const INITIAL_FEED_CELLS = 6; // Tabs, status and the first four posts.
 const HEADER_ACTION_ICON_SIZE = 18;
 const FEED_CARD_GUTTER = SPACING.gridGap;
@@ -159,7 +158,6 @@ export function CommunityScreen({
   legacyProfile,
   legacyProfileError,
   onRetryLegacyProfile,
-  onInitialFeedReady,
 }: {
   store: PostStore;
   client?: CommunityClient;
@@ -190,7 +188,6 @@ export function CommunityScreen({
   legacyProfile?: CompanionProfile;
   legacyProfileError?: string;
   onRetryLegacyProfile?: () => void;
-  onInitialFeedReady?: () => void;
 }) {
   const localStyles = useThemedStyles(createLocalStyles);
   const s = useCommunityStyles();
@@ -248,23 +245,20 @@ export function CommunityScreen({
   const [commentActions, setCommentActions] = useState<CommunityComment>();
   const afterActionSheet = useRef<{ kind: "comment" | "post" | "profile"; run: () => void } | undefined>(undefined);
   const [shareNotice, setShareNotice] = useState("");
-  const initialFeedNotified = useRef(false);
   const scope = useMemo(() => new CommunityRequestScope(), []);
   const scroll = useRef<FlatList<CommunityCell>>(null);
   const commentCursors = useRef(new Set<string>());
   const positionedComment = useRef<string | undefined>(undefined);
   const feedY = useRef(initialScrollY);
-  const currentFeedOffset = useRef(initialScrollY);
   const lastFeedSave = useRef(0);
-  const [feedTitleHeight, setFeedTitleHeight] = useState(0);
   const [modesHeight, setModesHeight] = useState(0);
-  const [modesPinned, setModesPinned] = useState(false);
-  const modesPinnedRef = useRef(false);
+  const [modesPinned, setModesPinned] = useState(() => compactModes(initialScrollY, false));
+  const modesPinnedRef = useRef(modesPinned);
   const [composerFocused, setComposerFocused] = useState(false);
-  const headerCompactAnim = useRef(new Animated.Value(0)).current;
+  const headerCompactAnim = useRef(new Animated.Value(modesPinned ? 1 : 0)).current;
 
-  function updateModesPinned(offset: number, titleHeight: number) {
-    const pinned = titleHeight > 0 && offset > 16 && offset >= titleHeight - 1;
+  function updateModesPinned(offset: number) {
+    const pinned = compactModes(offset, modesPinnedRef.current);
     if (pinned === modesPinnedRef.current) return;
     modesPinnedRef.current = pinned;
     setModesPinned(pinned);
@@ -473,13 +467,9 @@ export function CommunityScreen({
     } finally {
       if (current()) {
         setLoading(false);
-        if (!cursor && !initialFeedNotified.current) {
-          initialFeedNotified.current = true;
-          onInitialFeedReady?.();
-        }
       }
     }
-  }, [client, store, viewer.kind, viewer.id, page, mode, scope, managedId, managedReady, onInitialFeedReady]);
+  }, [client, store, viewer.kind, viewer.id, page, mode, scope, managedId, managedReady]);
 
   useEffect(() => {
     feedPages.current = 0;
@@ -939,28 +929,15 @@ export function CommunityScreen({
       disabled={busy || loading || isPending} inFeed={isFeed || page.type === "profile"} pending={isPending} entranceIndex={entranceIndex} />;
   }
 
-  const feedHeader = undefined;
   const modeTabs = isFeed && !isTopic ? (
     <View style={localStyles.stickyModes} onLayout={({ nativeEvent }) => setModesHeight(nativeEvent.layout.height)}>
       {modesHeight > 0 && <ProgressiveBlurEdge edge="top" visible={modesPinned}
         opaqueTop={modesHeight - FEED_CARD_GUTTER} height={modesHeight + CHROME.gridGap}
         style={localStyles.modesFade} />}
-      <View
-        style={[
-          localStyles.modesControls,
-          modesPinned && {
-            borderRadius: RADIUS.pill,
-            paddingHorizontal: 10,
-            paddingVertical: 2,
-            borderWidth: 0.5,
-            borderColor: skin.isDark ? "rgba(255,255,255,0.20)" : "rgba(255,255,255,0.84)",
-            overflow: "hidden",
-          },
-        ]}
-      >
-        {modesPinned && (
+      <View style={localStyles.modesControls}>
+        <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: headerCompactAnim }]}>
           <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
-        )}
+        </Animated.View>
         <View accessibilityRole="tablist" style={localStyles.underlineTabsRow}>
           {FEED_MODES.map(tab => {
             const active = mode === tab.key;
@@ -1188,8 +1165,7 @@ export function CommunityScreen({
         onScroll={(e) => {
           if (page.type === "feed" && visible) {
             const offset = e.nativeEvent.contentOffset.y;
-            currentFeedOffset.current = offset;
-            updateModesPinned(offset, feedTitleHeight);
+            updateModesPinned(offset);
             if (wasHidden.current || restoreFeed.current) return;
             feedY.current = offset;
             const now = Date.now();
@@ -1208,7 +1184,7 @@ export function CommunityScreen({
             scroll.current?.scrollToOffset({ offset: feedY.current, animated: false });
           }
         }}
-        ListHeaderComponent={isFeed ? feedHeader : <View style={localStyles.statusStack}>
+        ListHeaderComponent={isFeed ? undefined : <View style={localStyles.statusStack}>
           {!hasDetailHeader && (
           <View style={localStyles.subHeader}>
             <Text style={localStyles.subTitle}>{{
@@ -1716,13 +1692,11 @@ const createLocalStyles = (ui: UiPalette) => StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     gap: SPACING.concentricPadding,
-    paddingTop: 2,
-    paddingBottom: 6,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: ui.line,
+    paddingHorizontal: SPACING.concentricPadding,
+    paddingVertical: 2,
   },
   underlineTabsRow: { flexDirection: "row", alignItems: "center", gap: 20, flex: 1, minWidth: 0 },
-  underlineTab: { minHeight: 38, justifyContent: "center" },
+  underlineTab: { minHeight: 44, justifyContent: "center" },
   underlineTabInner: { alignItems: "center", justifyContent: "center", paddingVertical: 6, gap: 5 },
   underlineTabLabel: { fontSize: 14.5 },
   underlineBar: { height: 2, width: 18, borderRadius: 1 },
@@ -1896,22 +1870,8 @@ function PostDetailFloatingComposer({
   const reducedMotion = useReducedMotion();
   const active = composerFocused || commentDraft.length > 0 || commentMentions.length > 0 || Boolean(replyTarget);
   const hasText = commentDraft.trim().length > 0;
-  const focusAnim = useRef(new Animated.Value(active ? 1 : 0)).current;
   const sendScale = useRef(new Animated.Value(hasText ? 1 : 0.85)).current;
   const sendOpacity = useRef(new Animated.Value(hasText ? 1 : 0)).current;
-
-  useEffect(() => {
-    const native = Platform.OS !== "web";
-    if (reducedMotion) {
-      focusAnim.setValue(active ? 1 : 0);
-      return;
-    }
-    Animated.spring(focusAnim, {
-      toValue: active ? 1 : 0,
-      ...MOTION_SPRING.snappy,
-      useNativeDriver: false,
-    }).start();
-  }, [active, focusAnim, reducedMotion]);
 
   useEffect(() => {
     const native = Platform.OS !== "web";
@@ -1934,9 +1894,6 @@ function PostDetailFloatingComposer({
     ]).start();
   }, [hasText, reducedMotion, sendOpacity, sendScale]);
 
-  const actionsOpacity = focusAnim.interpolate({ inputRange: [0, 1], outputRange: [1, 0] });
-  const actionsMaxWidth = focusAnim.interpolate({ inputRange: [0, 1], outputRange: [148, 0] });
-  const actionsMarginLeft = focusAnim.interpolate({ inputRange: [0, 1], outputRange: [10, 0] });
   const silverRim = skin.isDark ? "rgba(255,255,255,0.18)" : "rgba(255,255,255,0.82)";
   const focusHalo = skin.isDark ? "rgba(255,255,255,0.44)" : "rgba(255,255,255,0.98)";
 

@@ -19,3 +19,9 @@ export function buildCommunityCells(posts: CommunityPost[], isFeed: boolean): Co
   const cells: CommunityCell[] = isFeed ? [{ kind: "modes", key: "modes" }, { kind: "status", key: "status" }] : [];
   return [...cells, ...posts.map(post => ({ kind: "post" as const, key: post.id, post }))];
 }
+
+export const FEED_STICKY_INDICES = [0];
+
+export function compactModes(offset: number, pinned: boolean) {
+  return offset > (pinned ? 8 : 16);
+}
