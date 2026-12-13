@@ -1,4 +1,3 @@
-import { GlassPopover } from "./GlassPopover";
 import { opticalIcon } from "./optical-icon";
 import React, { useEffect, useRef } from "react";
 import { Animated, Platform, StyleSheet, Text, View } from "react-native";
@@ -15,7 +14,7 @@ import type { RootTab } from "../state/navigation";
 
 export function AppHeader({
   routeIsRoot,
-  worldTabs, onSearch, onCompose, onPlaza,
+  worldTabs, onSearch, onCompose,
   messagesAccessory,
   rootTab,
   identityTitle,
@@ -31,7 +30,6 @@ export function AppHeader({
   worldTabs?: React.ReactNode;
   onSearch?: () => void;
   onCompose?: () => void;
-  onPlaza?: () => void;
   messagesAccessory?: React.ReactNode;
   rootTab: RootTab;
   identityTitle: string;
@@ -44,7 +42,6 @@ export function AppHeader({
   onOpenSettings?: () => void;
 }) {
   const styles = useThemedStyles(createStyles);
-  const [menuTop, setMenuTop] = React.useState<number>();
   const feed = !!worldTabs;
   const { skin, ui, typography } = useSkin();
   const reducedMotion = useReducedMotion();
@@ -131,22 +128,14 @@ export function AppHeader({
             <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
             <Ionicons name="search-outline" size={19} color={ink} />
           </PressableScale>}
-          {feed && onCompose && onPlaza && <>
-            <PressableScale variant="capsule" accessibilityRole="button" accessibilityLabel="发动态或前往创作广场"
-              haptic="selection" onPress={({ nativeEvent: { pageY, locationY } }) => {
-                const top = pageY - locationY;
-                setMenuTop((Number.isFinite(top) ? top : CHROME.screenInset) + styles.feedIcon.height + CHROME.gridGap);
-              }}
+          {feed && onCompose && (
+            <PressableScale variant="capsule" accessibilityRole="button" accessibilityLabel="发动态"
+              haptic="selection" onPress={onCompose}
               contentStyle={styles.feedIcon}>
               <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
               <Ionicons name="add" size={23} color={ink} />
             </PressableScale>
-            <GlassPopover visible={menuTop !== undefined} onClose={() => setMenuTop(undefined)}
-              anchorStyle={{ top: menuTop, right: CHROME.screenInset }} items={[
-                { key: "post", label: "发动态", icon: "create-outline", onPress: onCompose },
-                { key: "plaza", label: "创作广场", icon: "grid-outline", onPress: onPlaza },
-              ]} />
-          </>}
+          )}
           {routeIsRoot && rootTab === "messages" && messagesAccessory}
           {routeIsRoot && rootTab === "my" && (
             <PressableScale

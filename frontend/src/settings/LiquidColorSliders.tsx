@@ -434,7 +434,7 @@ function PresetOrbItem({
           colors={[preset.background[0], preset.background[2]]}
           start={{ x: 0.2, y: 0.1 }}
           end={{ x: 0.85, y: 0.95 }}
-          style={[styles.orbCore, { borderColor: isDark ? "rgba(255,255,255,0.22)" : "rgba(255,255,255,0.84)" }]}
+          style={[styles.orbCore, { borderColor: isDark ? "rgba(255,255,255,0.22)" : "rgba(28,28,30,0.14)" }]}
         />
       </Animated.View>
       <Text style={[styles.orbLabel, { color: active ? ink : muted, fontWeight: active ? "700" : "500" }]} numberOfLines={1}>

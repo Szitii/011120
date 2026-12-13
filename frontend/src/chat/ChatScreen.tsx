@@ -116,7 +116,7 @@ const CHAT_BUBBLE_WIDTH_FRACTION = 0.72;
 const webInputSizing = Platform.OS === "web" ? { fieldSizing: "content" } as TextStyle : undefined;
 const CHAT_HEADER_HEIGHT = 54;
 const CHAT_HEADER_BUTTON = 38;
-const CHAT_HEADER_FADE = 32;
+const CHAT_HEADER_FADE = 40;
 
 export function ChatScreen({
   client,
@@ -1353,14 +1353,6 @@ export function ChatScreen({
         <ExpoImage source={{ uri: theme.orbs[1] }} cachePolicy="memory" contentFit="contain" style={styles.orbMidRight} />
         <ExpoImage source={{ uri: theme.orbs[2] }} cachePolicy="memory" contentFit="contain" style={styles.orbBottomLeft} />
       </View>
-      <View pointerEvents="none" style={[styles.headerFeather, { top: -keyboard.top, height: headerBottom + CHAT_HEADER_FADE }]}>
-        <LinearGradient
-          colors={[theme.background[0], theme.background[0], withAlpha(theme.background[0], 0)]}
-          locations={[0, headerBottom / (headerBottom + CHAT_HEADER_FADE), 1]}
-          style={StyleSheet.absoluteFill}
-        />
-      </View>
-
       <View style={styles.header}>
         <Pressable
           onPress={selectingReport ? () => setReportSelection(undefined) : onBackToHome}
@@ -1937,6 +1929,13 @@ export function ChatScreen({
         />
         </View>
       )}
+      <View pointerEvents="none" style={[styles.headerFeather, { top: -keyboard.top, height: headerBottom + CHAT_HEADER_FADE }]}>
+        <LinearGradient
+          colors={[theme.background[0], theme.background[0], withAlpha(theme.background[0], 0)]}
+          locations={[0, headerBottom / (headerBottom + CHAT_HEADER_FADE), 1]}
+          style={StyleSheet.absoluteFill}
+        />
+      </View>
 
       <ChatDepthFocusMenu
         visible={Boolean(activeFocus)}
@@ -2407,7 +2406,7 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   orbTopLeft: { position: "absolute", top: -110, left: -90, width: 380, height: 380 },
   orbMidRight: { position: "absolute", top: "24%", right: -120, width: 420, height: 420 },
   orbBottomLeft: { position: "absolute", bottom: -100, left: -80, width: 360, height: 360 },
-  timeline: { flex: 1, position: "relative" },
+  timeline: { flex: 1, position: "relative", zIndex: 1 },
   headerFeather: { position: "absolute", left: 0, right: 0, zIndex: 10 },
   dividerRow: {
     flexDirection: "row",

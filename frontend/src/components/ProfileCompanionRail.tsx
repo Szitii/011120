@@ -6,11 +6,12 @@ import { CHROME, RADIUS } from "../theme/layoutTokens";
 import { useReducedMotion } from "../theme/motionTokens";
 import { useSkin } from "../theme/SkinProvider";
 import { GlassPopover } from "./GlassPopover";
+import { LiquidGlassSurface } from "./LiquidGlassSurface";
 import { StableAvatar } from "./StableAvatar";
 import { PressableScale } from "./PressableScale";
 import { hapticImpactLight } from "../utils/haptics";
 
-const CARD = 148;
+const CARD = 192;
 
 
 export function ProfileCompanionRail({ items, currentId, visible, onAdd, onProfile, onChat, onHome }: {
@@ -48,9 +49,9 @@ export function ProfileCompanionRail({ items, currentId, visible, onAdd, onProfi
       contentContainerStyle={styles.row}>
       {items.map(item => {
         const active = currentId === item.companionId;
-        return <View key={item.companionId} style={[styles.card, {
-          width: cardWidth, backgroundColor: active ? ui.accentWash : "transparent",
-        }]}>
+        return <View key={item.companionId} style={[styles.card, { width: cardWidth }]}>
+          <LiquidGlassSurface glass blur={false} borderRadius={RADIUS.cardInner} style={StyleSheet.absoluteFill} />
+          {active && <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: ui.accentWash }]} />}
           <PressableScale variant="card" haptic="selection" accessibilityRole="button"
             accessibilityLabel={`打开 ${item.displayName} 的主页`} accessibilityHint="长按打开快捷菜单" accessibilityActions={[{ name: "options", label: "打开快捷菜单" }]}
             onAccessibilityAction={event => { if (event.nativeEvent.actionName === "options") setMenu({ id: item.companionId }); }}
@@ -59,27 +60,30 @@ export function ProfileCompanionRail({ items, currentId, visible, onAdd, onProfi
               setMenu({ id: item.companionId, x: event.nativeEvent.pageX, y: event.nativeEvent.pageY });
             }}
             style={styles.flex} contentStyle={styles.identity}>
-            <StableAvatar entityId={item.companionId} name={item.displayName} role="companion" uri={item.avatar} size={38} />
-            <Text numberOfLines={1} style={[styles.name, { color: ui.ink }]}>{item.displayName}</Text>
-            {active && <Text style={[styles.statusText, { color: ui.accentInk }]}>当前小家</Text>}
+            <StableAvatar entityId={item.companionId} name={item.displayName} role="companion" uri={item.avatar} size={36} />
+            <View style={styles.identityCopy}>
+              <Text numberOfLines={1} style={[styles.name, { color: ui.ink }]}>{item.displayName}</Text>
+              {active && <Text numberOfLines={1} style={[styles.statusText, { color: ui.accentInk }]}>当前小家</Text>}
+            </View>
           </PressableScale>
           <View style={styles.actions}>
             <PressableScale accessibilityRole="button" haptic="selection"
               accessibilityLabel={active ? `进入 ${item.displayName} 的小家` : `切换到 ${item.displayName} 的小家`}
               onPress={() => onHome(item)} contentStyle={styles.home}>
-              <Ionicons name={active ? "home" : "home-outline"} size={18} color={ui.accentInk} />
+              <Ionicons name={active ? "home" : "home-outline"} size={17} color={ui.accentInk} />
             </PressableScale>
             {onChat && <PressableScale accessibilityRole="button" accessibilityLabel={`与 ${item.displayName} 聊天`}
-              haptic="impactLight" onPress={() => onChat(item)} style={styles.flex} contentStyle={styles.chat}>
-              <Text style={[styles.name, { color: ui.accentInk }]}>聊天</Text>
+              haptic="impactLight" onPress={() => onChat(item)} contentStyle={styles.chat}>
+              <Ionicons name="chatbubble-outline" size={16} color={ui.accentInk} />
             </PressableScale>}
           </View>
         </View>;
       })}
       <PressableScale variant="card" haptic="selection" accessibilityRole="button" accessibilityLabel="添加家机"
-        onPress={onAdd} style={[styles.add, { width: cardWidth, backgroundColor: ui.white }]} contentStyle={styles.addContent}>
-        <Ionicons name="add" size={22} color={ui.accentInk} />
-        <Text style={{ color: ui.accentInk }}>添加</Text>
+        onPress={onAdd} style={styles.add} contentStyle={styles.addContent}>
+        <LiquidGlassSurface glass blur={false} borderRadius={RADIUS.cardInner} style={StyleSheet.absoluteFill} />
+        <Ionicons name="add" size={20} color={ui.accentInk} />
+        <Text style={[styles.name, { color: ui.accentInk }]}>添加</Text>
       </PressableScale>
     </ScrollView>
     <GlassPopover visible={!!menu} anchorStyle={anchorStyle} onClose={() => setMenu(undefined)} items={menu ? [
@@ -91,15 +95,25 @@ export function ProfileCompanionRail({ items, currentId, visible, onAdd, onProfi
 }
 
 const styles = StyleSheet.create({
-  flex: { flex: 1 },
-  row: { gap: CHROME.gridGap, paddingVertical: 4 },
-  card: { borderRadius: RADIUS.cardInner, paddingHorizontal: CHROME.gridGap, paddingTop: CHROME.gridGap, gap: 4 },
-  identity: { gap: 4, alignItems: "center" },
-  name: { fontSize: 14, fontWeight: "600" },
-  statusText: { fontSize: 12 },
+  flex: { flex: 1, minWidth: 0 },
+  row: { gap: CHROME.gridGap, paddingVertical: 2 },
+  card: {
+    flexDirection: "row",
+    alignItems: "center",
+    borderRadius: RADIUS.cardInner,
+    overflow: "hidden",
+    paddingLeft: 10,
+    paddingRight: 4,
+    paddingVertical: 8,
+    gap: 6,
+  },
+  identity: { flexDirection: "row", alignItems: "center", gap: 8, minWidth: 0 },
+  identityCopy: { flex: 1, minWidth: 0, gap: 1 },
+  name: { fontSize: 13.5, fontWeight: "600" },
+  statusText: { fontSize: 11 },
   actions: { flexDirection: "row", alignItems: "center" },
-  home: { minHeight: 44, minWidth: 44, justifyContent: "center", alignItems: "center" },
-  chat: { minHeight: 44, justifyContent: "center", alignItems: "center" },
-  add: { borderRadius: RADIUS.cardOuter, backgroundColor: "transparent", justifyContent: "center" },
-  addContent: { flex: 1, minHeight: 104, justifyContent: "center", alignItems: "center", gap: 6 },
+  home: { minHeight: 38, minWidth: 34, justifyContent: "center", alignItems: "center" },
+  chat: { minHeight: 38, minWidth: 34, justifyContent: "center", alignItems: "center" },
+  add: { borderRadius: RADIUS.cardInner, overflow: "hidden", backgroundColor: "transparent", justifyContent: "center" },
+  addContent: { minHeight: 54, paddingHorizontal: 14, flexDirection: "row", justifyContent: "center", alignItems: "center", gap: 4 },
 });

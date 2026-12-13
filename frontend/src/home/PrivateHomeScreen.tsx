@@ -187,7 +187,7 @@ export function PrivateHomeScreen({
       <Animated.View style={[styles.brow, { opacity: chromeOpacity }]}>
         <PressableScale accessibilityRole="button" accessibilityLabel={companionName + "，切换小家家机"}
           variant="capsule" onPress={onSwitch} style={styles.switchProfile} contentStyle={styles.switchPill}>
-          <LiquidGlassSurface glass silverRim variant="capsule" style={StyleSheet.absoluteFill} />
+          <LiquidGlassSurface glass variant="capsule" style={StyleSheet.absoluteFill} />
           <StableAvatar entityId={companionId ?? companionName} name={companionName}
             role="companion" uri={companion?.avatar} size={28} />
           <Text style={styles.switchText} numberOfLines={1}>{companionName}</Text>

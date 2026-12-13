@@ -958,6 +958,25 @@ export function CommunityScreen({
               </PressableScale>
             );
           })}
+          {onOpenCreationPlaza && (
+            <PressableScale
+              haptic="selection"
+              disabled={busy}
+              accessibilityRole="button"
+              accessibilityLabel="创作广场"
+              onPress={onOpenCreationPlaza}
+              style={localStyles.underlineTab}
+              contentStyle={localStyles.underlineTabInner}
+            >
+              <Text
+                numberOfLines={1} adjustsFontSizeToFit
+                style={[localStyles.underlineTabLabel, { color: ui.muted, fontWeight: "500" }]}
+              >
+                广场
+              </Text>
+              <View style={[localStyles.underlineBar, { backgroundColor: "transparent" }]} />
+            </PressableScale>
+          )}
         </View>
       )}
     </View>

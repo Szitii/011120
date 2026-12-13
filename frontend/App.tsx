@@ -1263,8 +1263,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
                 isSampleCompanion={isSampleCompanion} avatar={composeAvatar} identityLoading={identity.kind === "loading"}
                 onIdentity={() => showSheet("identity")} onBack={goBack}
                 onSearch={authenticatedOwner && !isMockMode ? () => openFromTab("world", { type: "community-search" }) : undefined}
-                onCompose={() => openFromTab("world", { type: "compose-post" })}
-                onPlaza={() => openFromTab("world", { type: "creation-plaza" })} />}
+                onCompose={() => openFromTab("world", { type: "compose-post" })} />}
               onOpenCreationPlaza={() => openFromTab("world", { type: "creation-plaza" })}
               onNavigate={openCommunity} onFollowList={openFollows} onBack={goBack}
               revision={communityRevision} onChanged={invalidateCommunity}
