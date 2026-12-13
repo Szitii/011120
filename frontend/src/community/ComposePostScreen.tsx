@@ -32,6 +32,7 @@ import {
   DraftCapacityError,
 } from "./draftBox";
 import { POST_VISIBILITIES } from "./privacy-preferences";
+import { creationOutline, untouchedOutline } from "./creation";
 import { CommunityButton, POST_VISIBILITY_LABELS } from "./components";
 import {
   preparePostImage,
@@ -672,7 +673,8 @@ export function ComposePostScreen({
 
   const length = Array.from(draft?.text.trim() ?? "").length;
   const mediaUnsupported = photos.length > 0 && !client.uploadPostMedia;
-  const hasBodyOrMedia = photos.length > 0 || (length >= 1 && (!initialTopic || draft?.text.trim() !== "#" + initialTopic));
+  const outline = initialTopic && draft?.text.trim() === "#" + initialTopic ? creationOutline(initialTopic) : undefined;
+  const hasBodyOrMedia = photos.length > 0 || (length >= 1 && !untouchedOutline(draft?.text ?? "") && (!initialTopic || draft?.text.trim() !== "#" + initialTopic));
   const canPublish = !busy && !isUploadingMedia && !closing && !mediaUnsupported && hasBodyOrMedia && length <= 4000;
 
   async function executePublish(snapshotDraft: Draft, current: () => boolean): Promise<CommunityPost> {
@@ -915,6 +917,12 @@ export function ComposePostScreen({
                   loadFailed ? <CommunityButton label="草稿箱读取失败，重试" onPress={() => setLoadAttempt(n => n + 1)} />
                     : <DewdropLoader size="sm" accessibilityLabel="正在读取草稿" style={{ marginVertical: 20 }} />
                 )}
+                {!!outline && <CommunityButton disabled={busy}
+                  label={initialTopic === "小家求助" ? "插入求助提纲" : "插入分享提纲"}
+                  onPress={() => {
+                    edit({ text: outline });
+                    textInputRef.current?.focus();
+                  }} />}
                 {photos.length > 0 && <>
                   <View style={s.photoGrid}>
                     {photos.map((photo, index) => <View key={photo.localPath} style={{ position: "relative" }}>

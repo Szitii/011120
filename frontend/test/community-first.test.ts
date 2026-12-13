@@ -141,3 +141,16 @@ test("退出账号时取消各会话排队的发送，迟到成功不通知新�
   assert.deepEqual(box.read("a"), []);
   assert.deepEqual(box.read("b"), []);
 });
+
+import { creationOutline, untouchedOutline } from "../src/community/creation.ts";
+
+test("提纲和空话题不能单独发布，用户补充内容或普通帖子可发", () => {
+  for (const topic of ["晒小家", "外观分享", "小家教程", "小家求助"]) {
+    const outline = creationOutline(topic)!;
+    assert.ok(untouchedOutline("#" + topic));
+    assert.ok(untouchedOutline(outline));
+    assert.ok(!untouchedOutline(outline + " 示例"));
+  }
+  assert.equal(creationOutline("普通"), undefined);
+  assert.ok(!untouchedOutline("#普通"));
+});
