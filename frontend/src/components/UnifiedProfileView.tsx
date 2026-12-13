@@ -2,7 +2,7 @@ import { opticalIcon } from "./optical-icon";
 import { publicHandle } from "../community/social-display";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Animated, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Animated, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { Pressable } from "./TouchTarget";
 import type { CommunityProfile } from "../../../contracts/community";
 import { PressableScale } from "./PressableScale";
@@ -43,6 +43,8 @@ export function UnifiedProfileView({ name, entityId, role, avatar, bio, subtitle
   const s = useThemedStyles(createStyles);
   const reducedMotion = useReducedMotion();
   const [archiveOpen, setArchiveOpen] = useState(false);
+  const { width, fontScale } = useWindowDimensions();
+  const stackActions = width / fontScale < 320;
   const companion = role === "companion";
   const archive = useMemo(() => parseProfileArchive(companion ? bio : undefined), [bio, companion]);
   const status = companion ? archive.signature : bio;
@@ -90,7 +92,7 @@ export function UnifiedProfileView({ name, entityId, role, avatar, bio, subtitle
         <Text accessibilityLiveRegion="polite" style={s.meta}>{copyNotice}</Text>
       </LiquidGlassSurface>}
       {!!subtitle && <Text style={s.meta}>{subtitle}</Text>}
-      {!!status && <Text style={s.bio} numberOfLines={companion ? 2 : undefined}>{status}</Text>}
+      {!!status && <Text selectable style={s.bio}>{status}</Text>}
       {archive.interests.length > 0 && (
         <ScrollView horizontal showsHorizontalScrollIndicator={false}
           accessibilityLabel="公开兴趣" style={s.fullWidth} contentContainerStyle={s.interestRail}>
@@ -108,9 +110,9 @@ export function UnifiedProfileView({ name, entityId, role, avatar, bio, subtitle
         <Stat count={stats.followingCount} label="关注" onPress={onFollowList && (() => onFollowList("following"))} />
       </View>}
       {(primaryAction || secondaryAction) && (
-        <View style={s.actions}>
-          {primaryAction && <View style={s.actionSlot}><ActionCapsule {...primaryAction} large /></View>}
-          {secondaryAction && <View style={s.actionSlot}><ActionCapsule {...secondaryAction} selected large /></View>}
+        <View style={[s.actions, stackActions && s.stackedActions]}>
+          {primaryAction && <View style={stackActions ? undefined : s.actionSlot}><ActionCapsule {...primaryAction} large /></View>}
+          {secondaryAction && <View style={stackActions ? undefined : s.actionSlot}><ActionCapsule {...secondaryAction} selected large /></View>}
         </View>
       )}
       {archive.sections.length > 0 && (
@@ -181,7 +183,8 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   bio: { fontSize: 14, lineHeight: 21, textAlign: "center", color: ui.ink, paddingHorizontal: 12 },
   actionSlot: { flex: 1, minWidth: 0, maxWidth: 168 },
   actions: { alignSelf: "stretch", flexDirection: "row", justifyContent: "center", alignItems: "center", gap: 10 },
-  stats: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 24, marginVertical: 6 },
+  stackedActions: { flexDirection: "column", alignItems: "stretch" },
+  stats: { flexWrap: "wrap", flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 24, marginVertical: 6 },
   stat: { minWidth: 52, minHeight: 44, alignItems: "center", justifyContent: "center", backgroundColor: "transparent" },
   statInner: { alignItems: "center", justifyContent: "center", gap: 2 },
   count: { fontSize: 18, fontWeight: "700", color: ui.ink, fontVariant: ["tabular-nums"] },
