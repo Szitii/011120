@@ -1357,6 +1357,7 @@ export function CommunityScreen({
           commentMentions={commentMentions}
           replyTarget={replyTarget}
           composerFocused={composerFocused}
+          canEdit={canCompose}
           busy={busy || !canCompose}
           loading={loading}
           canSubmit={canSubmit && canCompose}
@@ -1777,6 +1778,7 @@ function PostDetailFloatingComposer({
   commentMentions,
   replyTarget,
   composerFocused,
+  canEdit,
   busy,
   loading,
   canSubmit,
@@ -1800,6 +1802,7 @@ function PostDetailFloatingComposer({
   commentMentions: Mention[];
   replyTarget?: CommunityComment;
   composerFocused: boolean;
+  canEdit: boolean;
   busy: boolean;
   loading: boolean;
   canSubmit: boolean;
@@ -1895,7 +1898,7 @@ function PostDetailFloatingComposer({
               ref={composerInput}
               accessibilityLabel={replyTarget ? "回复内容" : "评论内容"}
               multiline
-              editable
+              editable={canEdit}
               placeholder={replyTarget ? "写下回复…" : "写下评论…"}
               placeholderTextColor={ui.placeholder}
               value={commentDraft}

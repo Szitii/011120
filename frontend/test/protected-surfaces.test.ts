@@ -125,3 +125,10 @@ test("壳层滚动只写 ref，玻璃抽屉保留单层遮罩，设置箭头仅�
   assert.match(read("src/components/GlassSettingsGroup.tsx"), /kind === "link" && <Ionicons[^>]*chevron-forward/);
   assert.match(read("src/home/PrivateHomeScreen.tsx"), /<HomeRecordCards[\s\S]+change && onHomeChange && <PressableScale/);
 });
+
+test("社区评论保留权限门槛，回执只清对应输入版本", () => {
+  const source = read("src/community/CommunityScreen.tsx");
+  assert.match(source, /canEdit=\{canCompose\}/);
+  assert.match(source, /editable=\{canEdit\}/);
+  assert.match(source, /submittedKey !== commentKey\.current\) return;\s+setReplyTarget\(undefined\);\s+setCommentDraft\(""\)/);
+});

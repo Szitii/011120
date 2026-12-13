@@ -607,6 +607,7 @@ export function ComposePostScreen({
       if (alive.current && !updated) {
         setDirty(true);
         setToastMessage("失效图片已跳过，请重新保存草稿");
+        return false;
       } else if (alive.current && updated) {
         setDraftBox(updated);
         setToastMessage("已自动清理失效的草稿图片");
@@ -642,8 +643,13 @@ export function ComposePostScreen({
         await persist(undefined);
         await repo.cleanup(photos, removeMedia).catch(() => undefined);
       }
-      if (target.id !== draft?.id || !saveCurrent) await applySavedDraft(target);
-      else { setPendingSwitchDraft(undefined); setDraftSheetOpen(false); setDirty(false); }
+      if (target.id !== draft?.id || !saveCurrent) {
+        if (await applySavedDraft(target) === false) return;
+      } else {
+        setPendingSwitchDraft(undefined);
+        setDraftSheetOpen(false);
+        setDirty(false);
+      }
       if (alive.current && saveCurrent) setToastMessage("原草稿已保存");
     } catch (error) {
       if (alive.current) setToastMessage(error instanceof DraftCapacityError ? error.message : "切换草稿失败，请重试");
