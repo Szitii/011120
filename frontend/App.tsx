@@ -1429,6 +1429,8 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
               communityRevision={communityRevision}
               companions={availableCompanions}
               initialCompanionId={homeCompanion?.companionId}
+              viewer={viewer}
+              communityClient={client.api.community}
               skillHallClient={skillHallClient}
               listPersonaTemplates={client.api.listPersonaTemplates ? () => client.api.listPersonaTemplates!() : undefined}
               onBack={goBack}
@@ -1439,6 +1441,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
                 ? topic => setNav(current => pushRoute(current, { type: "compose-post", topic }))
                 : undefined}
               onOpenTopic={authenticatedOwner && !isMockMode ? openTopicSearch : undefined}
+              onOpenPost={id => openCommunity({ type: "detail", id })}
               onOpenAuthor={id => openCommunity({ type: "profile", id })}
               onOpenCompanionSkills={targetCompanionId => setNav(current => pushRoute(current, { type: "chat-settings", companionId: targetCompanionId }))}
               onOpenBringCompanion={ownerId

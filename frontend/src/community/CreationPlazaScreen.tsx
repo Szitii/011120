@@ -1,9 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import type { PersonaTemplate, SharedSkill } from "../../../contracts/chat";
+import type { ActorContext, CommunityPost } from "../../../contracts/community";
 import { safeClientMessage } from "../adapters/real-api";
+import { BottomSheet } from "../components/BottomSheet";
 import { DewdropLoader } from "../components/DewdropLoader";
+import { GlassActionGroups, type GlassAction } from "../components/GlassActionGroups";
 import { GlassEmptyState } from "../components/GlassEmptyState";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { LiquidSegmentedControl } from "../components/LiquidSegmentedControl";
@@ -13,7 +16,8 @@ import { RADIUS, SPACING } from "../theme/layoutTokens";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
 import type { OwnerCompanionSummary } from "../contracts";
-import { useCommunityStyles } from "./components";
+import type { CommunityClient } from "./client";
+import { AuthPostImage, useCommunityStyles } from "./components";
 import { SkillHallScreen } from "./SkillHallScreen";
 import type { SkillHallClient } from "./skill-hall";
 
@@ -26,17 +30,22 @@ const PLAZA_TABS = [
   { key: "characters", label: "角色" },
 ] as const;
 
+const HEADER_BTN_SIZE = 38;
+
 export function CreationPlazaScreen({
   visible,
   communityRevision,
   companions,
   initialCompanionId,
+  viewer,
+  communityClient,
   skillHallClient,
   listPersonaTemplates,
   onBack,
   onOpenSearch,
   onCompose,
   onOpenTopic,
+  onOpenPost,
   onOpenAuthor,
   onOpenCompanionSkills,
   onOpenBringCompanion,
@@ -45,12 +54,15 @@ export function CreationPlazaScreen({
   communityRevision: number;
   companions: OwnerCompanionSummary[];
   initialCompanionId?: string;
+  viewer?: ActorContext;
+  communityClient?: CommunityClient;
   skillHallClient?: SkillHallClient;
   listPersonaTemplates?: () => Promise<{ items: PersonaTemplate[] }>;
   onBack: () => void;
   onOpenSearch?: () => void;
   onCompose?: (topic?: string) => void;
   onOpenTopic?: (topic: string) => void;
+  onOpenPost?: (postId: string) => void;
   onOpenAuthor: (actorId: string) => void;
   onOpenCompanionSkills?: (companionId: string) => void;
   onOpenBringCompanion?: () => void;
@@ -65,6 +77,11 @@ export function CreationPlazaScreen({
   const [featuredSkills, setFeaturedSkills] = useState<SharedSkill[]>([]);
   const [skillsLoading, setSkillsLoading] = useState(Boolean(skillHallClient));
   const [skillsError, setSkillsError] = useState("");
+  const [appearancePosts, setAppearancePosts] = useState<CommunityPost[]>([]);
+  const [appearanceLoading, setAppearanceLoading] = useState(Boolean(communityClient && viewer));
+  const [composeSheetOpen, setComposeSheetOpen] = useState(false);
+  const [characterGuideOpen, setCharacterGuideOpen] = useState(false);
+  const [skillSubmitTrigger, setSkillSubmitTrigger] = useState(0);
   const alive = useRef(true);
 
   useEffect(() => {
@@ -102,15 +119,87 @@ export function CreationPlazaScreen({
     } else {
       setSkillsLoading(false);
     }
-  }, [listPersonaTemplates, skillHallClient]);
+
+    if (communityClient && viewer) {
+      setAppearanceLoading(true);
+      try {
+        const res = await communityClient.feed(viewer, { topic: "外观分享" });
+        if (alive.current) {
+          setAppearancePosts((res.items ?? []).filter(post => (post.media?.length ?? 0) > 0));
+        }
+      } catch {
+        if (alive.current) setAppearancePosts([]);
+      } finally {
+        if (alive.current) setAppearanceLoading(false);
+      }
+    } else {
+      setAppearanceLoading(false);
+    }
+  }, [communityClient, listPersonaTemplates, skillHallClient, viewer]);
 
   useEffect(() => {
     if (!visible) return;
     void loadData();
   }, [visible, communityRevision, loadData]);
 
+  const appearanceColumns = useMemo<[CommunityPost[], CommunityPost[]]>(() => {
+    const cols: [CommunityPost[], CommunityPost[]] = [[], []];
+    appearancePosts.forEach((post, idx) => cols[idx % 2]!.push(post));
+    return cols;
+  }, [appearancePosts]);
+
+  function handleHeaderCompose() {
+    if (tab === "featured") {
+      setComposeSheetOpen(true);
+      return;
+    }
+    if (tab === "appearance") {
+      onCompose?.("外观分享");
+      return;
+    }
+    if (tab === "skills") {
+      setSkillSubmitTrigger(v => v + 1);
+      return;
+    }
+    setCharacterGuideOpen(true);
+  }
+
+  const composeChoices: GlassAction[] = [
+    ...(onCompose ? [{
+      key: "appearance",
+      label: "发布外观",
+      icon: "color-palette-outline" as const,
+      onPress: () => {
+        setComposeSheetOpen(false);
+        onCompose("外观分享");
+      },
+    }] : []),
+    ...(skillHallClient ? [{
+      key: "skill",
+      label: "投稿技能",
+      icon: "layers-outline" as const,
+      onPress: () => {
+        setComposeSheetOpen(false);
+        setTab("skills");
+        setSkillSubmitTrigger(v => v + 1);
+      },
+    }] : []),
+    {
+      key: "character",
+      label: "发布角色模板",
+      icon: "people-outline" as const,
+      onPress: () => {
+        setComposeSheetOpen(false);
+        setCharacterGuideOpen(true);
+      },
+    },
+  ];
+
   const loadingAny = templatesLoading || skillsLoading;
   const featuredEmpty = !loadingAny && featuredSkills.length === 0 && templates.length === 0;
+  const showHeaderPlus = Boolean(
+    onCompose || skillHallClient || onOpenBringCompanion || tab === "featured" || tab === "characters",
+  );
 
   return (
     <View style={[s.page, styles.root]}>
@@ -133,12 +222,12 @@ export function CreationPlazaScreen({
                   <Ionicons name="search-outline" size={18} color={ui.ink} />
                 </PressableScale>
               )}
-              {onCompose && (
+              {showHeaderPlus && (
                 <PressableScale
                   haptic="selection"
                   accessibilityRole="button"
-                  accessibilityLabel="发布创作动态"
-                  onPress={() => onCompose(tab === "appearance" ? "外观分享" : undefined)}
+                  accessibilityLabel="发布创作"
+                  onPress={handleHeaderCompose}
                   style={[styles.circleBtn, styles.primaryCircleBtn]}
                   contentStyle={styles.circleBtnInner}
                 >
@@ -160,6 +249,7 @@ export function CreationPlazaScreen({
             <SkillHallScreen
               embedded
               singleColumn
+              submitTrigger={skillSubmitTrigger}
               client={skillHallClient}
               companions={companions}
               initialCompanionId={initialCompanionId}
@@ -192,12 +282,14 @@ export function CreationPlazaScreen({
                     <DewdropLoader size="sm" accessibilityLabel="正在加载创作广场" />
                     <Text style={styles.loaderCaption}>正在同步公开创作资源…</Text>
                   </View>
-                  <View style={styles.skeletonCard}>
+                  <View style={styles.glassCard}>
+                    <LiquidGlassSurface glass variant="sheet" borderRadius={RADIUS.cardOuter} style={StyleSheet.absoluteFill} />
                     <View style={[styles.skeletonLine, styles.skeletonShort]} />
                     <View style={styles.skeletonLine} />
                     <View style={[styles.skeletonLine, styles.skeletonMedium]} />
                   </View>
-                  <View style={styles.skeletonCard}>
+                  <View style={styles.glassCard}>
+                    <LiquidGlassSurface glass variant="sheet" borderRadius={RADIUS.cardOuter} style={StyleSheet.absoluteFill} />
                     <View style={[styles.skeletonLine, styles.skeletonShort]} />
                     <View style={styles.skeletonLine} />
                   </View>
@@ -206,12 +298,12 @@ export function CreationPlazaScreen({
                 <GlassEmptyState
                   icon="sparkles-outline"
                   title={skillsError || templatesError || "还没有公开创作内容"}
-                  subtitle="可以去技能页投稿自写技能，或发帖带上 #外观分享、#晒小家 与大家交流"
+                  subtitle="点击右上角 + 可发布外观、投稿技能或查看公开角色模板"
                   actionLabel={onCompose ? "去发布第一条" : "重试加载"}
                   actionIcon={onCompose ? "add-outline" : "refresh-outline"}
                   onAction={() => {
                     if (onCompose) {
-                      onCompose("晒小家");
+                      setComposeSheetOpen(true);
                     } else {
                       void loadData();
                     }
@@ -234,8 +326,10 @@ export function CreationPlazaScreen({
                             variant="card"
                             haptic="selection"
                             onPress={() => setTab("skills")}
-                            contentStyle={[s.card, styles.singleActionCard]}
+                            style={styles.glassCardPress}
+                            contentStyle={styles.glassCard}
                           >
+                            <LiquidGlassSurface glass variant="sheet" borderRadius={RADIUS.cardOuter} style={StyleSheet.absoluteFill} />
                             <View style={styles.badgeRow}>
                               <Text style={styles.badgeText}>公开技能</Text>
                               <Text style={styles.metaText}>{skill.usedBy} 个家机在用</Text>
@@ -258,10 +352,10 @@ export function CreationPlazaScreen({
                       </View>
                       <View style={styles.cardList}>
                         {templates.slice(0, 3).map(tpl => (
-                          <View key={tpl.id} style={[s.card, styles.singleActionCard]}>
+                          <View key={tpl.id} style={styles.glassCard}>
+                            <LiquidGlassSurface glass variant="sheet" borderRadius={RADIUS.cardOuter} style={StyleSheet.absoluteFill} />
                             <View style={styles.badgeRow}>
                               <Text style={styles.badgeText}>公开模板</Text>
-                              <Text style={styles.metaText}>仅作新建起点，不涉私人家机</Text>
                             </View>
                             <Text style={styles.itemTitle} numberOfLines={1}>{tpl.title}</Text>
                             <Text style={styles.itemSummary} numberOfLines={2}>{tpl.summary}</Text>
@@ -270,9 +364,9 @@ export function CreationPlazaScreen({
                                 <PressableScale
                                   haptic="selection"
                                   onPress={onOpenBringCompanion}
-                                  style={styles.inlinePrimaryBtn}
+                                  style={styles.inlineSoftBtn}
                                 >
-                                  <Text style={styles.inlinePrimaryText}>用此模板创建家机</Text>
+                                  <Text style={styles.inlineSoftText}>用此模板创建家机</Text>
                                 </PressableScale>
                               </View>
                             )}
@@ -281,22 +375,6 @@ export function CreationPlazaScreen({
                       </View>
                     </View>
                   )}
-
-                  <View style={styles.section}>
-                    <Text style={styles.sectionTitle}>小家与外观话题</Text>
-                    <View style={styles.topicRow}>
-                      {(["晒小家", "外观分享", "小家教程", "小家求助"] as const).map(topic => (
-                        <PressableScale
-                          key={topic}
-                          haptic="selection"
-                          onPress={() => onOpenTopic?.(topic)}
-                          style={styles.topicChip}
-                        >
-                          <Text style={styles.topicChipText}>#{topic}</Text>
-                        </PressableScale>
-                      ))}
-                    </View>
-                  </View>
                 </>
               )}
             </>
@@ -304,37 +382,65 @@ export function CreationPlazaScreen({
 
           {tab === "appearance" && (
             <View style={styles.section}>
-              <GlassEmptyState
-                icon="color-palette-outline"
-                title="暂无官方外观包上架"
-                subtitle="目前可在社区通过 #外观分享 与 #晒小家 浏览大家的小家搭配与装修灵感"
-                actionLabel={onOpenTopic ? "浏览 #外观分享" : onCompose ? "发布外观分享" : undefined}
-                actionIcon={onOpenTopic ? "pricetag-outline" : "add-outline"}
-                onAction={onOpenTopic ? () => onOpenTopic("外观分享") : onCompose ? () => onCompose("外观分享") : undefined}
-              />
-              {onCompose && (
-                <View style={styles.appearanceGuide}>
-                  <PressableScale
-                    haptic="selection"
-                    onPress={() => onCompose("外观分享")}
-                    style={styles.secondaryWideBtn}
-                  >
-                    <Ionicons name="add-circle-outline" size={16} color={ui.accentInk} />
-                    <Text style={styles.secondaryWideText}>带 #外观分享 发一条动态</Text>
-                  </PressableScale>
+              {appearanceLoading && appearancePosts.length === 0 ? (
+                <View style={styles.centerLoader}>
+                  <DewdropLoader size="md" accessibilityLabel="正在加载外观分享" />
                 </View>
+              ) : appearancePosts.length > 0 ? (
+                <View style={styles.masonryRow}>
+                  {appearanceColumns.map((col, colIdx) => (
+                    <View key={colIdx} style={styles.masonryColumn}>
+                      {col.map(post => {
+                        const cover = post.media?.[0];
+                        return (
+                          <PressableScale
+                            key={post.id}
+                            variant="card"
+                            haptic="selection"
+                            onPress={() => onOpenPost?.(post.id)}
+                            style={styles.appearanceCard}
+                            contentStyle={styles.appearanceCardInner}
+                          >
+                            {cover?.path && (
+                              <AuthPostImage
+                                path={cover.path}
+                                alt={cover.alt}
+                                postId={post.id}
+                                publicMedia={post.visibility === "PUBLIC"}
+                                resolveMedia={communityClient?.postMediaSource}
+                                style={styles.appearanceImage}
+                              />
+                            )}
+                            <Text style={styles.appearanceTitle} numberOfLines={2}>
+                              {post.body || "#外观分享"}
+                            </Text>
+                            <Text style={styles.metaText} numberOfLines={1}>
+                              {post.author.displayName}
+                            </Text>
+                          </PressableScale>
+                        );
+                      })}
+                    </View>
+                  ))}
+                </View>
+              ) : (
+                <GlassEmptyState
+                  icon="color-palette-outline"
+                  title="暂无外观分享作品"
+                  subtitle="带上 #外观分享 与实机效果图发一条动态，就会展示在这里"
+                  actionLabel={onOpenTopic ? "浏览 #外观分享" : undefined}
+                  actionIcon="pricetag-outline"
+                  onAction={onOpenTopic ? () => onOpenTopic("外观分享") : undefined}
+                />
               )}
             </View>
           )}
 
           {tab === "characters" && (
             <View style={styles.section}>
-              <View style={styles.boundaryNote}>
-                <Ionicons name="shield-checkmark-outline" size={15} color={ui.accentInk} />
-                <Text style={styles.boundaryNoteText}>
-                  此处仅展示平台公开人设模板，用于新建家机起点；私人家机主页不提供复制或同款功能。
-                </Text>
-              </View>
+              <Text style={styles.helperLine}>
+                仅展示平台公开人设模板，用于新建家机起点；私人家机不提供复制或同款功能。
+              </Text>
 
               {templatesLoading && templates.length === 0 ? (
                 <View style={styles.centerLoader}>
@@ -359,7 +465,8 @@ export function CreationPlazaScreen({
               ) : (
                 <View style={styles.cardList}>
                   {templates.map(tpl => (
-                    <View key={tpl.id} style={[s.card, styles.singleActionCard]}>
+                    <View key={tpl.id} style={styles.glassCard}>
+                      <LiquidGlassSurface glass variant="sheet" borderRadius={RADIUS.cardOuter} style={StyleSheet.absoluteFill} />
                       <View style={styles.badgeRow}>
                         <Text style={styles.badgeText}>公开模板</Text>
                         <Text style={styles.metaText}>可自定义名称</Text>
@@ -371,9 +478,9 @@ export function CreationPlazaScreen({
                           <PressableScale
                             haptic="selection"
                             onPress={onOpenBringCompanion}
-                            style={styles.inlinePrimaryBtn}
+                            style={styles.inlineSoftBtn}
                           >
-                            <Text style={styles.inlinePrimaryText}>用此模板创建家机</Text>
+                            <Text style={styles.inlineSoftText}>用此模板创建家机</Text>
                           </PressableScale>
                         </View>
                       )}
@@ -385,11 +492,43 @@ export function CreationPlazaScreen({
           )}
         </ScrollView>
       )}
+
+      <BottomSheet
+        glass
+        visible={composeSheetOpen}
+        onClose={() => setComposeSheetOpen(false)}
+        title="选择创作类型"
+      >
+        <GlassActionGroups main={composeChoices} />
+      </BottomSheet>
+
+      <BottomSheet
+        glass
+        visible={characterGuideOpen}
+        onClose={() => setCharacterGuideOpen(false)}
+        title="公开角色模板"
+      >
+        <View style={styles.guideSheetBody}>
+          <Text style={styles.itemSummary}>
+            目前广场仅开放平台审核的公开人设模板作为新建起点；你的私人家机设定与记忆均严格受保护，不支持从个人主页被复制或同款。
+          </Text>
+          {onOpenBringCompanion && (
+            <PressableScale
+              haptic="selection"
+              onPress={() => {
+                setCharacterGuideOpen(false);
+                onOpenBringCompanion();
+              }}
+              style={styles.guidePrimaryBtn}
+            >
+              <Text style={styles.guidePrimaryText}>去创建或导入家机</Text>
+            </PressableScale>
+          )}
+        </View>
+      </BottomSheet>
     </View>
   );
 }
-
-const HEADER_BTN_SIZE = 38;
 
 const createStyles = (ui: UiPalette) => StyleSheet.create({
   root: {
@@ -458,14 +597,6 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     fontSize: 13,
     color: ui.muted,
   },
-  skeletonCard: {
-    borderRadius: RADIUS.cardOuter,
-    padding: 16,
-    gap: 10,
-    backgroundColor: ui.white,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: ui.line,
-  },
   skeletonLine: {
     height: 12,
     borderRadius: RADIUS.chip,
@@ -497,15 +628,24 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     fontWeight: "600",
     color: ui.accentInk,
   },
+  helperLine: {
+    fontSize: 12.5,
+    lineHeight: 18,
+    color: ui.muted,
+    paddingHorizontal: 2,
+  },
   cardList: {
     gap: SPACING.gridGap,
   },
-  singleActionCard: {
+  glassCardPress: {
+    borderRadius: RADIUS.cardOuter,
+    overflow: "hidden",
+  },
+  glassCard: {
     borderRadius: RADIUS.cardOuter,
     padding: 15,
     gap: 8,
-    shadowOpacity: 0,
-    elevation: 0,
+    overflow: "hidden",
   },
   badgeRow: {
     flexDirection: "row",
@@ -542,9 +682,56 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     justifyContent: "flex-end",
     paddingTop: 2,
   },
-  inlinePrimaryBtn: {
+  inlineSoftBtn: {
     minHeight: 34,
     paddingHorizontal: 14,
+    borderRadius: RADIUS.pill,
+    backgroundColor: ui.accentWash,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: ui.line,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  inlineSoftText: {
+    fontSize: 12.5,
+    fontWeight: "600",
+    color: ui.accentInk,
+  },
+  masonryRow: {
+    flexDirection: "row",
+    gap: SPACING.gridGap,
+    alignItems: "flex-start",
+  },
+  masonryColumn: {
+    flex: 1,
+    minWidth: 0,
+    gap: SPACING.gridGap,
+  },
+  appearanceCard: {
+    borderRadius: RADIUS.cardOuter,
+    overflow: "hidden",
+  },
+  appearanceCardInner: {
+    gap: 6,
+  },
+  appearanceImage: {
+    width: "100%",
+    aspectRatio: 0.85,
+    borderRadius: RADIUS.cardOuter,
+    backgroundColor: ui.accentWash,
+  },
+  appearanceTitle: {
+    fontSize: 13.5,
+    fontWeight: "600",
+    color: ui.ink,
+    lineHeight: 18,
+  },
+  guideSheetBody: {
+    gap: 16,
+    paddingBottom: 12,
+  },
+  guidePrimaryBtn: {
+    minHeight: 42,
     borderRadius: RADIUS.pill,
     backgroundColor: ui.primaryFill,
     borderWidth: StyleSheet.hairlineWidth,
@@ -552,64 +739,9 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  inlinePrimaryText: {
-    fontSize: 12.5,
+  guidePrimaryText: {
+    fontSize: 14,
     fontWeight: "700",
     color: ui.primaryInk,
-  },
-  topicRow: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 8,
-  },
-  topicChip: {
-    minHeight: 34,
-    paddingHorizontal: 12,
-    borderRadius: RADIUS.pill,
-    backgroundColor: ui.white,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: ui.line,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  topicChipText: {
-    fontSize: 13,
-    fontWeight: "600",
-    color: ui.accentInk,
-  },
-  appearanceGuide: {
-    alignItems: "center",
-  },
-  secondaryWideBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    minHeight: 40,
-    paddingHorizontal: 16,
-    borderRadius: RADIUS.pill,
-    backgroundColor: ui.accentWash,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: ui.line,
-  },
-  secondaryWideText: {
-    fontSize: 13.5,
-    fontWeight: "600",
-    color: ui.accentInk,
-  },
-  boundaryNote: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: 8,
-    padding: 12,
-    borderRadius: RADIUS.cardInner,
-    backgroundColor: ui.accentWash,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: ui.line,
-  },
-  boundaryNoteText: {
-    flex: 1,
-    fontSize: 12.5,
-    lineHeight: 18,
-    color: ui.muted,
   },
 });

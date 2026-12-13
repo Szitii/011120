@@ -49,7 +49,7 @@ const MAX_ENABLED_SKILLS_PER_COMPANION = 5;
 const CONTROL_ICON_SIZE = 17;
 
 export function SkillHallScreen({
-  client, companions, initialCompanionId, initialSkillId, visible, communityRevision, embedded, singleColumn, onBack, onOpenAuthor, onOpenCompanionSkills,
+  client, companions, initialCompanionId, initialSkillId, visible, communityRevision, embedded, singleColumn, submitTrigger, onBack, onOpenAuthor, onOpenCompanionSkills,
 }: {
   client: SkillHallClient;
   companions: OwnerCompanionSummary[];
@@ -59,6 +59,7 @@ export function SkillHallScreen({
   communityRevision: number;
   embedded?: boolean;
   singleColumn?: boolean;
+  submitTrigger?: number;
   onBack?: () => void;
   onOpenAuthor: (actorId: string) => void;
   onOpenCompanionSkills?: (companionId: string) => void;
@@ -104,6 +105,15 @@ export function SkillHallScreen({
     alive.current = true;
     return () => { alive.current = false; mineScope.current.invalidate(); };
   }, []);
+
+  const lastSubmitTrigger = useRef(submitTrigger ?? 0);
+  useLayoutEffect(() => {
+    if (submitTrigger && submitTrigger > lastSubmitTrigger.current) {
+      lastSubmitTrigger.current = submitTrigger;
+      openPanel({ type: "submit" });
+      void loadMine();
+    }
+  }, [submitTrigger]);
 
   const loadPage = useCallback(async (cursor?: string) => {
     if (pendingPage.current) return;
@@ -355,8 +365,12 @@ export function SkillHallScreen({
         accessibilityRole="button"
         accessibilityLabel={`查看技能 ${skill.title}`}
         onPress={() => openPanel({ type: "detail", skill })}
-        contentStyle={[s.card, styles.skillCard, singleColumn && styles.singleColumnCard]}
+        style={singleColumn ? styles.singleColumnPress : undefined}
+        contentStyle={[singleColumn ? styles.singleColumnCard : [s.card, styles.skillCard]]}
       >
+        {singleColumn && (
+          <LiquidGlassSurface glass variant="sheet" borderRadius={RADIUS.cardOuter} style={StyleSheet.absoluteFill} />
+        )}
         <View style={styles.cardBadgeRow}>
           <Text style={styles.cardTag}>{skill.mine ? "我的创作" : "广场技能"}</Text>
           {isOn && <Text style={styles.enabledPill}>已开启</Text>}
@@ -379,65 +393,82 @@ export function SkillHallScreen({
     <TopGlassToast message={toastMessage || undefined} topOffset={58} onHide={() => setToastMessage("")} />
     <ScrollView style={s.page} contentContainerStyle={[s.content, styles.content, embedded && styles.embeddedContent]} keyboardShouldPersistTaps="handled">
       {!embedded ? (
-        <SubPageHeader
-          title="技能广场"
-          onBack={onBack}
-          right={
-            <View style={styles.headerRight}>
-              {companionSelector}
-              <Button label="投稿" primary onPress={openSubmission} />
-            </View>
-          }
-        />
+        <>
+          <SubPageHeader
+            title="技能广场"
+            onBack={onBack}
+            right={
+              <View style={styles.headerRight}>
+                {companionSelector}
+                <Button label="投稿" primary onPress={openSubmission} />
+              </View>
+            }
+          />
+          <LiquidSegmentedControl items={SKILL_VIEWS} selected={view} style={styles.tabs}
+            onSelect={key => {
+              setNotice("");
+              setView(key);
+              if (key === "mine") void loadMine();
+            }} />
+        </>
       ) : (
-        <View style={styles.embeddedBar}>
-          <Text style={styles.embeddedCaption}>公开技能库 · 选择家机后可直接启用</Text>
-          <View style={styles.headerRight}>
-            {companionSelector}
-            <Button label="投稿" primary onPress={openSubmission} />
-          </View>
+        <View style={styles.embeddedCompactRow}>
+          {companionSelector}
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.embeddedChips}>
+            {SKILL_CATEGORIES.map(([key, label]) => (
+              <PressableScale
+                key={key}
+                haptic="selection"
+                accessibilityRole="tab"
+                aria-selected={category === key}
+                onPress={() => setCategory(key)}
+                style={[styles.filterChip, category === key && styles.filterChipActive]}
+                contentStyle={styles.filterChipInner}
+              >
+                <Text style={[styles.filterChipText, category === key && styles.filterChipTextActive]}>{label}</Text>
+              </PressableScale>
+            ))}
+          </ScrollView>
         </View>
       )}
-      <LiquidSegmentedControl items={SKILL_VIEWS} selected={view} style={styles.tabs}
-        onSelect={key => {
-          setNotice("");
-          setView(key);
-          if (key === "mine") void loadMine();
-        }} />
       {notice !== "" && <Text style={s.body} accessibilityLiveRegion="polite">{notice}</Text>}
       {view === "shelf" ? <>
-        <View style={styles.searchCapsule}>
-          <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
-          <Pressable accessibilityRole="button" accessibilityLabel="搜索" disabled={searchLimitReached}
-            onPress={submitSearch} style={({ pressed }) => [styles.searchAction, (pressed || searchLimitReached) && styles.pressed]}>
-            <Ionicons name="search-outline" size={CONTROL_ICON_SIZE} color={ui.muted} />
-          </Pressable>
-          <TextInput accessibilityLabel="搜索技能" placeholder="搜索技能名称或介绍" placeholderTextColor={ui.placeholder}
-            value={searchText} onChangeText={setSearchText} maxLength={SKILL_SEARCH_LIMIT * 2}
-            style={styles.searchInput} returnKeyType="search" onSubmitEditing={submitSearch} />
-          {!!searchText && <Pressable accessibilityRole="button" accessibilityLabel="清除搜索词"
-            hitSlop={8}
-            onPress={() => { setSearchText(""); setQuery(""); }}
-            style={({ pressed }) => [styles.clearCircle, pressed && styles.pressed]}>
-            <Ionicons name="close" size={14} color={ui.muted} />
-          </Pressable>}
-        </View>
-        {searchLimitReached && <Text style={s.error}>搜索词最多 {SKILL_SEARCH_LIMIT} 字。</Text>}
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterBar}>
-          {SKILL_CATEGORIES.map(([key, label]) => (
-            <PressableScale
-              key={key}
-              haptic="selection"
-              accessibilityRole="tab"
-              aria-selected={category === key}
-              onPress={() => setCategory(key)}
-              style={[styles.filterChip, category === key && styles.filterChipActive]}
-              contentStyle={styles.filterChipInner}
-            >
-              <Text style={[styles.filterChipText, category === key && styles.filterChipTextActive]}>{label}</Text>
-            </PressableScale>
-          ))}
-        </ScrollView>
+        {!embedded && (
+          <>
+            <View style={styles.searchCapsule}>
+              <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
+              <Pressable accessibilityRole="button" accessibilityLabel="搜索" disabled={searchLimitReached}
+                onPress={submitSearch} style={({ pressed }) => [styles.searchAction, (pressed || searchLimitReached) && styles.pressed]}>
+                <Ionicons name="search-outline" size={CONTROL_ICON_SIZE} color={ui.muted} />
+              </Pressable>
+              <TextInput accessibilityLabel="搜索技能" placeholder="搜索技能名称或介绍" placeholderTextColor={ui.placeholder}
+                value={searchText} onChangeText={setSearchText} maxLength={SKILL_SEARCH_LIMIT * 2}
+                style={styles.searchInput} returnKeyType="search" onSubmitEditing={submitSearch} />
+              {!!searchText && <Pressable accessibilityRole="button" accessibilityLabel="清除搜索词"
+                hitSlop={8}
+                onPress={() => { setSearchText(""); setQuery(""); }}
+                style={({ pressed }) => [styles.clearCircle, pressed && styles.pressed]}>
+                <Ionicons name="close" size={14} color={ui.muted} />
+              </Pressable>}
+            </View>
+            {searchLimitReached && <Text style={s.error}>搜索词最多 {SKILL_SEARCH_LIMIT} 字。</Text>}
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterBar}>
+              {SKILL_CATEGORIES.map(([key, label]) => (
+                <PressableScale
+                  key={key}
+                  haptic="selection"
+                  accessibilityRole="tab"
+                  aria-selected={category === key}
+                  onPress={() => setCategory(key)}
+                  style={[styles.filterChip, category === key && styles.filterChipActive]}
+                  contentStyle={styles.filterChipInner}
+                >
+                  <Text style={[styles.filterChipText, category === key && styles.filterChipTextActive]}>{label}</Text>
+                </PressableScale>
+              ))}
+            </ScrollView>
+          </>
+        )}
         {filteredShelfItems.length > 0 && (
           singleColumn ? (
             <View style={styles.singleColumnList}>
@@ -771,22 +802,31 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   masonryRow: { flexDirection: "row", gap: SPACING.gridGap, alignItems: "flex-start" },
   masonryColumn: { flex: 1, minWidth: 0, gap: SPACING.gridGap },
   singleColumnList: { gap: SPACING.gridGap },
-  embeddedContent: { paddingTop: 4 },
-  embeddedBar: {
+  embeddedContent: { paddingTop: 2 },
+  embeddedCompactRow: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "space-between",
-    gap: 10,
-    flexWrap: "wrap",
+    gap: 8,
+    minHeight: 38,
   },
-  embeddedCaption: {
-    flex: 1,
-    minWidth: 140,
-    fontSize: 12.5,
-    color: ui.muted,
+  embeddedChips: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingRight: 4,
+  },
+  singleColumnPress: {
+    borderRadius: RADIUS.cardOuter,
+    overflow: "hidden",
   },
   skillCard: { borderRadius: RADIUS.cardOuter, padding: 14, gap: 6, shadowOpacity: 0, elevation: 0 },
-  singleColumnCard: { paddingVertical: 14, paddingHorizontal: 16, gap: 8 },
+  singleColumnCard: {
+    borderRadius: RADIUS.cardOuter,
+    paddingVertical: 14,
+    paddingHorizontal: 16,
+    gap: 8,
+    overflow: "hidden",
+  },
   singleCardFooter: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
   actionHint: { fontSize: 12.5, fontWeight: "600", color: ui.accentInk },
   cardBadgeRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6 },
