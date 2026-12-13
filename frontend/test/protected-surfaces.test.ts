@@ -157,3 +157,11 @@ test("广场按能力展示新增，搜索不跳社区，模板与投稿保留�
   assert.match(plaza, /dismiss\(action.onPress\)/);
   assert.match(read("src/components/BottomSheet.tsx"), /cancelAnimation\(\);\s+slideProgress.stopAnimation/);
 });
+
+test("发布明确展示当前身份和范围，权限未确认时不进入发布队列", () => {
+  const composer = read("src/community/ComposePostScreen.tsx");
+  assert.match(composer, /permission === "ready" && author\?\.canPublish === true/);
+  assert.match(composer, /if \(!draft \|\| !canPublish \|\| pending.current/);
+  assert.match(composer, /POST_VISIBILITY_LABELS\[draft\?\.visibility \?\? defaultVisibility\]/);
+  assert.match(composer, /viewer.kind === "OWNER" \? "本人" : "代发"/);
+});

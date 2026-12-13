@@ -317,6 +317,18 @@ export function ComposePostScreen({
   const hasContent = hasDraftContent(draft, defaultVisibility);
   const picking = useRef(false);
   const [author, setAuthor] = useState(initialAuthor);
+  const [profileAttempt, retryProfile] = useState(0);
+  const [permission, setPermission] = useState<"checking" | "ready" | "failed">("checking");
+  useEffect(() => {
+    let current = true;
+    setPermission("checking");
+    void client.profile({ kind: viewer.kind, id: viewer.id }).then(value => {
+      if (!current) return;
+      setAuthor(value);
+      setPermission("ready");
+    }).catch(() => { if (current) setPermission("failed"); });
+    return () => { current = false; };
+  }, [client, viewer.kind, viewer.id, profileAttempt]);
   const [isUploadingMedia, setIsUploadingMedia] = useState(false);
   const [uploadingPaths, setUploadingPaths] = useState<string[]>([]);
   const [isPublishing, setIsPublishing] = useState(false);
@@ -402,7 +414,7 @@ export function ComposePostScreen({
     void loadRecentTopics(ownerId).then(loaded => {
       if (current) setRecentTopics(loaded);
     });
-    void client.profile(viewer).then(value => { if (current) setAuthor(value); }).catch(() => undefined);
+
     return () => { alive.current = false; current = false; };
   }, [loadAttempt, boxKey, storageKey, client, viewer.kind, viewer.id, defaultVisibility]);
 
@@ -681,7 +693,9 @@ export function ComposePostScreen({
   const mediaUnsupported = photos.length > 0 && !client.uploadPostMedia;
   const outline = initialTopic && draft?.text.trim() === "#" + initialTopic ? creationOutline(initialTopic) : undefined;
   const hasBodyOrMedia = photos.length > 0 || (length >= 1 && !untouchedOutline(draft?.text ?? "") && (!initialTopic || draft?.text.trim() !== "#" + initialTopic));
-  const canPublish = !busy && !isUploadingMedia && !closing && !mediaUnsupported && hasBodyOrMedia && length <= 4000;
+  const publishingAs = (viewer.kind === "OWNER" ? "本人" : "代发") + (author ? " · " + author.displayName : "");
+  const audience = POST_VISIBILITY_LABELS[draft?.visibility ?? defaultVisibility];
+  const canPublish = permission === "ready" && author?.canPublish === true && !busy && !isUploadingMedia && !closing && !mediaUnsupported && hasBodyOrMedia && length <= 4000;
 
   async function executePublish(snapshotDraft: Draft, current: () => boolean): Promise<CommunityPost> {
     const checkScope = () => { if (!current()) throw new Error("账号或身份已切换。"); };
@@ -750,7 +764,7 @@ export function ComposePostScreen({
   }
 
   async function publish() {
-    if (!draft || pending.current || picking.current || mediaUnsupported || !hasBodyOrMedia || length > 4000) return;
+    if (!draft || !canPublish || pending.current || picking.current) return;
     if (store.isOptimisticPostPending("optimistic-" + draft.key)) return;
     pending.current = true;
     setIsPublishing(true);
@@ -772,17 +786,9 @@ export function ComposePostScreen({
     }
     if (onOptimisticPublish) {
       const tempId = `optimistic-${draft.key}`;
-      const optimisticAuthor = author ?? initialAuthor ?? {
-        id: viewer.id,
-        displayName: "我",
-        handle: "",
-        kind: viewer.kind === "OWNER" ? "HUMAN" : "AI",
-        bio: "",
-        avatar: avatar ?? null,
-      };
       const optimisticPost: CommunityPost = {
         id: tempId,
-        author: optimisticAuthor,
+        author,
         body: draft.text.trim(),
         createdAt: new Date().toISOString(),
         source: viewer.kind === "OWNER" ? "HUMAN_MANUAL" : "OWNER_PROXY",
@@ -862,6 +868,8 @@ export function ComposePostScreen({
           )}
           <Pressable
             accessibilityRole="button"
+            accessibilityLabel={publishingAs + "，" + audience + "，发布"}
+            accessibilityState={{ disabled: !canPublish, busy: isPublishing }}
             disabled={!canPublish}
             onPress={() => void publish()}
             style={({ pressed }) => [
@@ -902,6 +910,20 @@ export function ComposePostScreen({
                 />
               </View>
               <View style={s.inputColumn}>
+                <View>
+                  <Text style={s.authorLine}>{publishingAs}</Text>
+                  <Text style={s.audienceLine}>{audience}</Text>
+                </View>
+                {permission === "failed" || (permission === "ready" && !author?.canPublish) ? (
+                  <View>
+                    <Text accessibilityRole="alert" style={s.audienceLine}>{permission === "failed"
+                      ? "暂时无法确认发布权限，可以继续写草稿。"
+                      : "当前身份不能发布，可以先存草稿，返回社区切换身份。"}</Text>
+                    <CommunityButton label="重新检查权限" onPress={() => retryProfile(n => n + 1)} />
+                  </View>
+                ) : permission === "checking" && hasBodyOrMedia ? (
+                  <Text style={s.audienceLine}>正在确认发布权限…</Text>
+                ) : null}
                 {draft ? (
                   <TextInput
                     ref={textInputRef}
@@ -1203,6 +1225,8 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   avatarColumn: {
     paddingTop: 2,
   },
+  authorLine: { fontSize: 15, fontWeight: "600", color: ui.ink },
+  audienceLine: { fontSize: 13, lineHeight: 19, color: ui.muted },
   inputColumn: {
     flex: 1,
     minWidth: 0,
