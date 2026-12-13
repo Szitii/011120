@@ -47,7 +47,7 @@ export type Route =
   | { type: "encounter"; encounterId: string }
   | { type: "bring-connection"; companionId: string; kind: "key" | "external" }
   | { type: "local-agent"; companionId: string }
-  | { type: "bring-companion"; companionId?: string }
+  | { type: "bring-companion"; companionId?: string; templateId?: string }
   | {
       type: "social-activation";
       companionId: string;

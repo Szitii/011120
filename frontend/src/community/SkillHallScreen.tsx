@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { Pressable } from "../components/TouchTarget";
 import Ionicons from "@expo/vector-icons/Ionicons";
@@ -49,7 +49,7 @@ const MAX_ENABLED_SKILLS_PER_COMPANION = 5;
 const CONTROL_ICON_SIZE = 17;
 
 export function SkillHallScreen({
-  client, companions, initialCompanionId, initialSkillId, visible, communityRevision, embedded, singleColumn, submitTrigger, onBack, onOpenAuthor, onOpenCompanionSkills,
+  client, companions, initialCompanionId, initialSkillId, visible, communityRevision, embedded, singleColumn, initialSharedSkill, embeddedSearch, submitTrigger, onBack, onOpenAuthor, onOpenCompanionSkills,
 }: {
   client: SkillHallClient;
   companions: OwnerCompanionSummary[];
@@ -59,6 +59,8 @@ export function SkillHallScreen({
   communityRevision: number;
   embedded?: boolean;
   singleColumn?: boolean;
+  initialSharedSkill?: SharedSkill;
+  embeddedSearch?: boolean;
   submitTrigger?: number;
   onBack?: () => void;
   onOpenAuthor: (actorId: string) => void;
@@ -84,7 +86,7 @@ export function SkillHallScreen({
   const [mine, setMine] = useState<SharedSkillMine>();
   const [mineLoading, setMineLoading] = useState(true);
   const [mineError, setMineError] = useState("");
-  const [panel, setPanel] = useState<Panel | undefined>(initialSkillId ? { type: "submit" } : undefined);
+  const [panel, setPanel] = useState<Panel | undefined>(initialSharedSkill ? { type: "detail", skill: initialSharedSkill } : initialSkillId ? { type: "submit" } : undefined);
   const [skillId, setSkillId] = useState(initialSkillId);
   const [summary, setSummary] = useState("");
   const [reportReason, setReportReason] = useState<SharedSkillReportInput["reason"]>("SPAM");
@@ -106,7 +108,11 @@ export function SkillHallScreen({
     return () => { alive.current = false; mineScope.current.invalidate(); };
   }, []);
 
-  const lastSubmitTrigger = useRef(submitTrigger ?? 0);
+  useEffect(() => {
+    if (embeddedSearch) setView("shelf");
+    if (embedded && !embeddedSearch) { setQuery(""); setSearchText(""); }
+  }, [embedded, embeddedSearch]);
+  const lastSubmitTrigger = useRef(0);
   useLayoutEffect(() => {
     if (submitTrigger && submitTrigger > lastSubmitTrigger.current) {
       lastSubmitTrigger.current = submitTrigger;
@@ -413,6 +419,11 @@ export function SkillHallScreen({
         </>
       ) : (
         <View style={styles.embeddedCompactRow}>
+          <Button label={view === "mine" ? "返回技能" : "我的投稿"} onPress={() => {
+            if (view === "mine") setView("shelf");
+            else { setView("mine"); void loadMine(); }
+          }} />
+          {view === "shelf" && <>
           {companionSelector}
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.embeddedChips}>
             {SKILL_CATEGORIES.map(([key, label]) => (
@@ -429,11 +440,12 @@ export function SkillHallScreen({
               </PressableScale>
             ))}
           </ScrollView>
+          </>}
         </View>
       )}
       {notice !== "" && <Text style={s.body} accessibilityLiveRegion="polite">{notice}</Text>}
       {view === "shelf" ? <>
-        {!embedded && (
+        {(!embedded || embeddedSearch) && (
           <>
             <View style={styles.searchCapsule}>
               <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
@@ -441,7 +453,7 @@ export function SkillHallScreen({
                 onPress={submitSearch} style={({ pressed }) => [styles.searchAction, (pressed || searchLimitReached) && styles.pressed]}>
                 <Ionicons name="search-outline" size={CONTROL_ICON_SIZE} color={ui.muted} />
               </Pressable>
-              <TextInput accessibilityLabel="搜索技能" placeholder="搜索技能名称或介绍" placeholderTextColor={ui.placeholder}
+              <TextInput autoFocus={embeddedSearch} accessibilityLabel="搜索技能" placeholder="搜索技能名称或介绍" placeholderTextColor={ui.placeholder}
                 value={searchText} onChangeText={setSearchText} maxLength={SKILL_SEARCH_LIMIT * 2}
                 style={styles.searchInput} returnKeyType="search" onSubmitEditing={submitSearch} />
               {!!searchText && <Pressable accessibilityRole="button" accessibilityLabel="清除搜索词"
@@ -452,7 +464,7 @@ export function SkillHallScreen({
               </Pressable>}
             </View>
             {searchLimitReached && <Text style={s.error}>搜索词最多 {SKILL_SEARCH_LIMIT} 字。</Text>}
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterBar}>
+            {!embedded && <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterBar}>
               {SKILL_CATEGORIES.map(([key, label]) => (
                 <PressableScale
                   key={key}
@@ -466,7 +478,7 @@ export function SkillHallScreen({
                   <Text style={[styles.filterChipText, category === key && styles.filterChipTextActive]}>{label}</Text>
                 </PressableScale>
               ))}
-            </ScrollView>
+            </ScrollView>}
           </>
         )}
         {filteredShelfItems.length > 0 && (

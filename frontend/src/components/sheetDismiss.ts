@@ -2,6 +2,7 @@ export interface SheetDismissController {
   isClosing(): boolean;
   dismiss(after?: () => void): void;
   afterDismiss(): void;
+  cancelAnimation(): void;
   reset(): void;
 }
 
@@ -15,9 +16,12 @@ export function createSheetDismissController({
   runCloseAnimation?: (done: (finished: boolean) => void) => void;
 }): SheetDismissController {
   let closing = false;
+  let generation = 0;
+  let awaitingDismiss = false;
   let pending: (() => void) | undefined;
 
   function afterDismiss() {
+    awaitingDismiss = false;
     const action = pending;
     pending = undefined;
     action?.();
@@ -25,20 +29,22 @@ export function createSheetDismissController({
 
   function finish(after?: () => void) {
     closing = false;
+    awaitingDismiss = isIOS;
     pending = after;
     onClose();
     if (!isIOS) afterDismiss();
   }
 
   function dismiss(after?: () => void) {
-    if (closing) return;
+    if (closing || awaitingDismiss) return;
+    const ticket = ++generation;
     if (!runCloseAnimation) {
       finish(after);
       return;
     }
     closing = true;
     runCloseAnimation(finished => {
-      if (!closing) return;
+      if (!closing || ticket !== generation) return;
       closing = false;
       if (finished) {
         finish(after);
@@ -46,13 +52,20 @@ export function createSheetDismissController({
     });
   }
 
-  function reset() {
+  function cancelAnimation() {
+    generation++;
     closing = false;
+  }
+
+  function reset() {
+    cancelAnimation();
+    awaitingDismiss = false;
     pending = undefined;
   }
 
   return {
-    isClosing: () => closing,
+    isClosing: () => closing || awaitingDismiss,
+    cancelAnimation,
     dismiss,
     afterDismiss,
     reset,

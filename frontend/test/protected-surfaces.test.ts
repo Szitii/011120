@@ -147,3 +147,13 @@ test("社区保留讨论话题，广场按作品类型分组，启动不挂水�
     .filter(path => /\.tsx?$/.test(path)).map(path => "src/" + path)];
   for (const file of sources) assert.doesNotMatch(read(file), /["']sparkles(-outline|-sharp)?["']/, file);
 });
+
+test("广场按能力展示新增，搜索不跳社区，模板与投稿保留选择", () => {
+  const plaza = read("src/community/CreationPlazaScreen.tsx");
+  assert.doesNotMatch(plaza, /onOpenSearch|发布角色模板|characterGuideOpen/);
+  assert.match(plaza, /tab === "appearance" && !!onCompose/);
+  assert.match(plaza, /tab === "skills" && !!skillHallClient/);
+  assert.match(plaza, /onOpenBringCompanion\(tpl.id\)/);
+  assert.match(plaza, /dismiss\(action.onPress\)/);
+  assert.match(read("src/components/BottomSheet.tsx"), /cancelAnimation\(\);\s+slideProgress.stopAnimation/);
+});

@@ -289,7 +289,8 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
   const identityValue = identity.kind === "success" ? identity.value : undefined;
   const identityId = identityValue?.activeSubject.id ?? "anonymous";
   const subject = identityValue?.activeSubject;
-  const viewer = subject && { kind: subject.kind, id: subject.id };
+  const viewer = useMemo(() => subject && { kind: subject.kind, id: subject.id }, [subject?.kind, subject?.id]);
+  const listTemplates = useMemo(() => client.api.listPersonaTemplates?.bind(client.api), [client.api]);
   const communityPrivacy = useCommunityPrivacy(identityValue?.viewer.ownerId, viewer);
   const agentViewer = isAgentViewer(viewer) ? viewer : undefined;
   const canUseChat = viewer?.kind === "OWNER" && !identitySwitchPending && !!client.api.chat;
@@ -1433,11 +1434,8 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
               viewer={viewer}
               communityClient={client.api.community}
               skillHallClient={skillHallClient}
-              listPersonaTemplates={client.api.listPersonaTemplates ? () => client.api.listPersonaTemplates!() : undefined}
+              listPersonaTemplates={listTemplates}
               onBack={goBack}
-              onOpenSearch={authenticatedOwner && !isMockMode
-                ? () => setNav(current => pushRoute(current, { type: "community-search" }))
-                : undefined}
               onCompose={authenticatedOwner && !isMockMode
                 ? topic => setNav(current => pushRoute(current, { type: "compose-post", topic }))
                 : undefined}
@@ -1446,7 +1444,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
               onOpenAuthor={id => openCommunity({ type: "profile", id })}
               onOpenCompanionSkills={targetCompanionId => setNav(current => pushRoute(current, { type: "chat-settings", companionId: targetCompanionId }))}
               onOpenBringCompanion={ownerId
-                ? () => setNav(current => pushRoute(current, { type: "bring-companion" }))
+                ? templateId => setNav(current => pushRoute(current, { type: "bring-companion", templateId }))
                 : undefined}
             />
           </CommunityTransition>
@@ -1764,7 +1762,8 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
 
       {route.type === "bring-companion" && viewer?.kind === "OWNER" && (
         <BringCompanionScreen
-          key={route.companionId ?? "new"}
+          key={route.companionId ?? route.templateId ?? "new"}
+          initialTemplateId={route.templateId}
           onBack={goBack}
           api={client.api}
           existingCompanionId={route.companionId}

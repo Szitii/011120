@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ScrollView, StyleSheet, Text, View } from "react-native";
+import { useEffect, useMemo, useState } from "react";
+import { ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import type { PersonaTemplate, SharedSkill } from "../../../contracts/chat";
 import type { ActorContext, CommunityPost } from "../../../contracts/community";
@@ -42,7 +42,6 @@ export function CreationPlazaScreen({
   skillHallClient,
   listPersonaTemplates,
   onBack,
-  onOpenSearch,
   onCompose,
   onOpenTopic,
   onOpenPost,
@@ -59,94 +58,58 @@ export function CreationPlazaScreen({
   skillHallClient?: SkillHallClient;
   listPersonaTemplates?: () => Promise<{ items: PersonaTemplate[] }>;
   onBack: () => void;
-  onOpenSearch?: () => void;
   onCompose?: (topic?: string) => void;
   onOpenTopic?: (topic: string) => void;
   onOpenPost?: (postId: string) => void;
   onOpenAuthor: (actorId: string) => void;
   onOpenCompanionSkills?: (companionId: string) => void;
-  onOpenBringCompanion?: () => void;
+  onOpenBringCompanion?: (templateId?: string) => void;
 }) {
   const s = useCommunityStyles();
   const styles = useThemedStyles(createStyles);
   const { ui } = useSkin();
   const [tab, setTab] = useState<PlazaTab>("featured");
-  const [templates, setTemplates] = useState<PersonaTemplate[]>([]);
-  const [templatesLoading, setTemplatesLoading] = useState(Boolean(listPersonaTemplates));
-  const [templatesError, setTemplatesError] = useState("");
-  const [featuredSkills, setFeaturedSkills] = useState<SharedSkill[]>([]);
-  const [skillsLoading, setSkillsLoading] = useState(Boolean(skillHallClient));
-  const [skillsError, setSkillsError] = useState("");
-  const [appearancePosts, setAppearancePosts] = useState<CommunityPost[]>([]);
-  const [appearanceLoading, setAppearanceLoading] = useState(Boolean(communityClient && viewer));
+  const { width, fontScale } = useWindowDimensions();
+  const [searching, setSearching] = useState(false);
+  const [query, setQuery] = useState("");
+  const [selectedSkill, setSelectedSkill] = useState<SharedSkill>();
   const [composeSheetOpen, setComposeSheetOpen] = useState(false);
-  const [characterGuideOpen, setCharacterGuideOpen] = useState(false);
   const [skillSubmitTrigger, setSkillSubmitTrigger] = useState(0);
-  const alive = useRef(true);
-
-  useEffect(() => {
-    alive.current = true;
-    return () => { alive.current = false; };
-  }, []);
-
-  const loadData = useCallback(async () => {
-    if (listPersonaTemplates) {
-      setTemplatesLoading(true);
-      setTemplatesError("");
-      try {
-        const res = await listPersonaTemplates();
-        if (alive.current) setTemplates(res.items ?? []);
-      } catch (err) {
-        if (alive.current) setTemplatesError(safeClientMessage(err).title || "暂时读取不到公开角色模板");
-      } finally {
-        if (alive.current) setTemplatesLoading(false);
-      }
-    } else {
-      setTemplatesLoading(false);
-    }
-
-    if (skillHallClient) {
-      setSkillsLoading(true);
-      setSkillsError("");
-      try {
-        const res = await skillHallClient.listSharedSkills();
-        if (alive.current) setFeaturedSkills(res.items ?? []);
-      } catch (err) {
-        if (alive.current) setSkillsError(safeClientMessage(err).title || "暂时读取不到广场技能");
-      } finally {
-        if (alive.current) setSkillsLoading(false);
-      }
-    } else {
-      setSkillsLoading(false);
-    }
-
-    if (communityClient && viewer) {
-      setAppearanceLoading(true);
-      try {
-        const res = await communityClient.feed(viewer, { topic: "外观分享" });
-        if (alive.current) {
-          setAppearancePosts((res.items ?? []).filter(post => (post.media?.length ?? 0) > 0));
-        }
-      } catch {
-        if (alive.current) setAppearancePosts([]);
-      } finally {
-        if (alive.current) setAppearanceLoading(false);
-      }
-    } else {
-      setAppearanceLoading(false);
-    }
-  }, [communityClient, listPersonaTemplates, skillHallClient, viewer]);
-
-  useEffect(() => {
-    if (!visible) return;
-    void loadData();
-  }, [visible, communityRevision, loadData]);
-
-  const appearanceColumns = useMemo<[CommunityPost[], CommunityPost[]]>(() => {
-    const cols: [CommunityPost[], CommunityPost[]] = [[], []];
-    appearancePosts.forEach((post, idx) => cols[idx % 2]!.push(post));
-    return cols;
-  }, [appearancePosts]);
+  const selectTab = (next: PlazaTab, skill?: SharedSkill) => {
+    setQuery("");
+    setSearching(false);
+    setSelectedSkill(skill);
+    setSkillSubmitTrigger(0);
+    setTab(next);
+  };
+  const readTemplates = useMemo(() => listPersonaTemplates && (async () =>
+    (await listPersonaTemplates()).items), [listPersonaTemplates]);
+  const readSkills = useMemo(() => skillHallClient && (async () =>
+    (await skillHallClient.listSharedSkills()).items), [skillHallClient]);
+  const readPosts = useMemo(() => communityClient && viewer && (async () => {
+    const page = await communityClient.feed(viewer, { topic: "外观分享" });
+    return page.items.filter(post => post.media?.length);
+  }), [communityClient, viewer]);
+  const roles = useSection(readTemplates, visible, communityRevision);
+  const skills = useSection(readSkills, visible, communityRevision);
+  const covers = useSection(readPosts, visible, communityRevision);
+  const keyword = query.trim().normalize("NFKC").toLowerCase();
+  const matches = (...parts: string[]) => parts.join(" ").normalize("NFKC").toLowerCase().includes(keyword);
+  const templates = roles.items.filter(t => matches(t.title, t.summary));
+  const featuredSkills = skills.items.filter(t => matches(t.title, t.summary));
+  const appearancePosts = covers.items.filter(t => matches(t.body, t.author.displayName));
+  const appearanceColumns: CommunityPost[][] = width / fontScale < 345 ? [[]] : [[], []];
+  const displayed = tab === "featured" && !keyword ? appearancePosts.slice(0, 4) : appearancePosts;
+  displayed.forEach((post, index) => appearanceColumns[index % appearanceColumns.length].push(post));
+  const templatesLoading = roles.loading;
+  const templatesError = roles.error;
+  const appearanceLoading = covers.loading;
+  const loadingAny = roles.loading || skills.loading || covers.loading;
+  const noResults = !templates.length && !featuredSkills.length && !appearancePosts.length;
+  const showHeaderPlus = (tab === "featured" && !!(onCompose || skillHallClient))
+    || (tab === "appearance" && !!onCompose) || (tab === "skills" && !!skillHallClient);
+  const searchLabel = tab === "appearance" ? "搜索已加载的外观和作者"
+    : tab === "characters" ? "搜索公开角色模板" : tab === "skills" ? "搜索技能" : "搜索已加载的精选作品";
 
   function handleHeaderCompose() {
     if (tab === "featured") {
@@ -161,7 +124,7 @@ export function CreationPlazaScreen({
       setSkillSubmitTrigger(v => v + 1);
       return;
     }
-    setCharacterGuideOpen(true);
+
   }
 
   const composeChoices: GlassAction[] = [
@@ -170,7 +133,6 @@ export function CreationPlazaScreen({
       label: "发布外观",
       icon: "color-palette-outline" as const,
       onPress: () => {
-        setComposeSheetOpen(false);
         onCompose("外观分享");
       },
     }] : []),
@@ -179,27 +141,11 @@ export function CreationPlazaScreen({
       label: "投稿技能",
       icon: "layers-outline" as const,
       onPress: () => {
-        setComposeSheetOpen(false);
-        setTab("skills");
+        selectTab("skills");
         setSkillSubmitTrigger(v => v + 1);
       },
     }] : []),
-    {
-      key: "character",
-      label: "发布角色模板",
-      icon: "people-outline" as const,
-      onPress: () => {
-        setComposeSheetOpen(false);
-        setCharacterGuideOpen(true);
-      },
-    },
   ];
-
-  const loadingAny = templatesLoading || skillsLoading;
-  const featuredEmpty = !loadingAny && featuredSkills.length === 0 && templates.length === 0;
-  const showHeaderPlus = Boolean(
-    onCompose || skillHallClient || onOpenBringCompanion || tab === "featured" || tab === "characters",
-  );
 
   return (
     <View style={[s.page, styles.root]}>
@@ -209,19 +155,17 @@ export function CreationPlazaScreen({
           onBack={onBack}
           right={
             <View style={styles.headerRight}>
-              {onOpenSearch && (
-                <PressableScale
+              <PressableScale
                   haptic="selection"
                   accessibilityRole="button"
-                  accessibilityLabel="搜索创作与话题"
-                  onPress={onOpenSearch}
+                  accessibilityLabel={searching ? "关闭搜索" : searchLabel}
+                  onPress={() => { setQuery(""); setSearching(!searching); }}
                   style={styles.circleBtn}
                   contentStyle={styles.circleBtnInner}
                 >
                   <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
-                  <Ionicons name="search-outline" size={18} color={ui.ink} />
-                </PressableScale>
-              )}
+                  <Ionicons name={searching ? "close" : "search-outline"} size={18} color={ui.ink} />
+              </PressableScale>
               {showHeaderPlus && (
                 <PressableScale
                   haptic="selection"
@@ -240,15 +184,20 @@ export function CreationPlazaScreen({
       </View>
 
       <View style={styles.segmentWrap}>
-        <LiquidSegmentedControl items={PLAZA_TABS} selected={tab} onSelect={setTab} />
+        <LiquidSegmentedControl items={PLAZA_TABS} selected={tab} onSelect={next => { if (tab !== next) selectTab(next); }} />
       </View>
 
+      {searching && tab !== "skills" && <TextInput autoFocus accessibilityLabel={searchLabel}
+        placeholder={searchLabel} placeholderTextColor={ui.placeholder} value={query} onChangeText={setQuery}
+        clearButtonMode="while-editing" returnKeyType="search" style={styles.search} />}
       {tab === "skills" ? (
         skillHallClient ? (
           <View style={styles.flexBody}>
             <SkillHallScreen
               embedded
               singleColumn
+              initialSharedSkill={selectedSkill}
+              embeddedSearch={searching}
               submitTrigger={skillSubmitTrigger}
               client={skillHallClient}
               companions={companions}
@@ -270,118 +219,27 @@ export function CreationPlazaScreen({
         )
       ) : (
         <ScrollView
+          key={tab}
           style={styles.flexBody}
           contentContainerStyle={[s.content, styles.scrollContent]}
           keyboardShouldPersistTaps="handled"
         >
-          {tab === "featured" && (
-            <>
-              {loadingAny && featuredSkills.length === 0 && templates.length === 0 ? (
-                <View style={styles.skeletonStack}>
-                  <View style={styles.loaderHeader}>
-                    <DewdropLoader size="sm" accessibilityLabel="正在加载创作广场" />
-                    <Text style={styles.loaderCaption}>正在同步公开创作资源…</Text>
-                  </View>
-                  <View style={styles.glassCard}>
-                    <LiquidGlassSurface glass variant="sheet" borderRadius={RADIUS.cardOuter} style={StyleSheet.absoluteFill} />
-                    <View style={[styles.skeletonLine, styles.skeletonShort]} />
-                    <View style={styles.skeletonLine} />
-                    <View style={[styles.skeletonLine, styles.skeletonMedium]} />
-                  </View>
-                  <View style={styles.glassCard}>
-                    <LiquidGlassSurface glass variant="sheet" borderRadius={RADIUS.cardOuter} style={StyleSheet.absoluteFill} />
-                    <View style={[styles.skeletonLine, styles.skeletonShort]} />
-                    <View style={styles.skeletonLine} />
-                  </View>
-                </View>
-              ) : featuredEmpty ? (
-                <GlassEmptyState
-                  icon="albums-outline"
-                  title={skillsError || templatesError || "还没有公开创作内容"}
-                  subtitle="点击右上角 + 可发布外观、投稿技能或查看公开角色模板"
-                  actionLabel={onCompose ? "去发布第一条" : "重试加载"}
-                  actionIcon={onCompose ? "add-outline" : "refresh-outline"}
-                  onAction={() => {
-                    if (onCompose) {
-                      setComposeSheetOpen(true);
-                    } else {
-                      void loadData();
-                    }
-                  }}
-                />
-              ) : (
-                <>
-                  {featuredSkills.length > 0 && (
-                    <View style={styles.section}>
-                      <View style={styles.sectionHeader}>
-                        <Text style={styles.sectionTitle}>公开技能</Text>
-                        <PressableScale haptic="selection" onPress={() => setTab("skills")}>
-                          <Text style={styles.sectionAction}>查看全部</Text>
-                        </PressableScale>
-                      </View>
-                      <View style={styles.cardList}>
-                        {featuredSkills.slice(0, 3).map(skill => (
-                          <PressableScale
-                            key={skill.id}
-                            variant="card"
-                            haptic="selection"
-                            onPress={() => setTab("skills")}
-                            style={styles.glassCardPress}
-                            contentStyle={styles.glassCard}
-                          >
-                            <LiquidGlassSurface glass variant="sheet" borderRadius={RADIUS.cardOuter} style={StyleSheet.absoluteFill} />
-                            <View style={styles.badgeRow}>
-                              <Text style={styles.badgeText}>公开技能</Text>
-                              <Text style={styles.metaText}>{skill.usedBy} 个家机在用</Text>
-                            </View>
-                            <Text style={styles.itemTitle} numberOfLines={1}>{skill.title}</Text>
-                            <Text style={styles.itemSummary} numberOfLines={2}>{skill.summary}</Text>
-                          </PressableScale>
-                        ))}
-                      </View>
-                    </View>
-                  )}
-
-                  {templates.length > 0 && (
-                    <View style={styles.section}>
-                      <View style={styles.sectionHeader}>
-                        <Text style={styles.sectionTitle}>公开角色模板</Text>
-                        <PressableScale haptic="selection" onPress={() => setTab("characters")}>
-                          <Text style={styles.sectionAction}>查看全部</Text>
-                        </PressableScale>
-                      </View>
-                      <View style={styles.cardList}>
-                        {templates.slice(0, 3).map(tpl => (
-                          <View key={tpl.id} style={styles.glassCard}>
-                            <LiquidGlassSurface glass variant="sheet" borderRadius={RADIUS.cardOuter} style={StyleSheet.absoluteFill} />
-                            <View style={styles.badgeRow}>
-                              <Text style={styles.badgeText}>公开模板</Text>
-                            </View>
-                            <Text style={styles.itemTitle} numberOfLines={1}>{tpl.title}</Text>
-                            <Text style={styles.itemSummary} numberOfLines={2}>{tpl.summary}</Text>
-                            {onOpenBringCompanion && (
-                              <View style={styles.cardActions}>
-                                <PressableScale
-                                  haptic="selection"
-                                  onPress={onOpenBringCompanion}
-                                  style={styles.inlineSoftBtn}
-                                >
-                                  <Text style={styles.inlineSoftText}>用此模板创建家机</Text>
-                                </PressableScale>
-                              </View>
-                            )}
-                          </View>
-                        ))}
-                      </View>
-                    </View>
-                  )}
-                </>
-              )}
-            </>
+          {(tab === "featured" || tab === "appearance") && covers.error && (
+            <GlassEmptyState compact icon="cloud-offline-outline" title="外观分享暂时无法加载" actionLabel="重试外观" onAction={covers.retry} />
           )}
-
-          {tab === "appearance" && (
+          {tab === "featured" && <>
+            {skills.error && <GlassEmptyState compact icon="cloud-offline-outline" title="技能暂时无法加载" actionLabel="重试技能" onAction={skills.retry} />}
+            {roles.error && <GlassEmptyState compact icon="cloud-offline-outline" title="模板暂时无法加载" actionLabel="重试模板" onAction={roles.retry} />}
+            {loadingAny && noResults && <DewdropLoader size="sm" accessibilityLabel="正在读取作品" />}
+            {!loadingAny && noResults && !skills.error && !roles.error && !covers.error &&
+              <GlassEmptyState icon="albums-outline" title={keyword ? "没有匹配的精选作品" : "暂时没有公开作品"} />}
+          </>}
+          {(tab === "appearance" || (tab === "featured" && appearancePosts.length > 0)) && (
             <View style={styles.section}>
+              {tab === "featured" && <View style={styles.sectionHeader}>
+                <Text style={styles.sectionTitle}>外观分享</Text>
+                <PressableScale onPress={() => selectTab("appearance")}><Text style={styles.sectionAction}>查看全部</Text></PressableScale>
+              </View>}
               {appearanceLoading && appearancePosts.length === 0 ? (
                 <View style={styles.centerLoader}>
                   <DewdropLoader size="md" accessibilityLabel="正在加载外观分享" />
@@ -424,6 +282,7 @@ export function CreationPlazaScreen({
                   ))}
                 </View>
               ) : (
+                covers.error ? null : keyword ? <GlassEmptyState icon="search-outline" title="已加载的外观中没有匹配结果" /> :
                 <GlassEmptyState
                   icon="color-palette-outline"
                   title="暂无外观分享作品"
@@ -436,6 +295,72 @@ export function CreationPlazaScreen({
             </View>
           )}
 
+          {tab === "featured" && <>
+                  {featuredSkills.length > 0 && (
+                    <View style={styles.section}>
+                      <View style={styles.sectionHeader}>
+                        <Text style={styles.sectionTitle}>公开技能</Text>
+                        <PressableScale haptic="selection" onPress={() => selectTab("skills")}>
+                          <Text style={styles.sectionAction}>查看全部</Text>
+                        </PressableScale>
+                      </View>
+                      <View style={styles.cardList}>
+                        {featuredSkills.slice(0, 3).map(skill => (
+                          <PressableScale
+                            key={skill.id}
+                            variant="card"
+                            haptic="selection"
+                            onPress={() => selectTab("skills", skill)}
+                            style={styles.glassCardPress}
+                            contentStyle={styles.glassCard}
+                          >
+                            <LiquidGlassSurface glass variant="sheet" borderRadius={RADIUS.cardOuter} style={StyleSheet.absoluteFill} />
+                            <View style={styles.badgeRow}>
+                              <Text style={styles.badgeText}>公开技能</Text>
+                              <Text style={styles.metaText}>{skill.usedBy} 个家机在用</Text>
+                            </View>
+                            <Text style={styles.itemTitle} numberOfLines={1}>{skill.title}</Text>
+                            <Text style={styles.itemSummary} numberOfLines={2}>{skill.summary}</Text>
+                          </PressableScale>
+                        ))}
+                      </View>
+                    </View>
+                  )}
+
+                  {templates.length > 0 && (
+                    <View style={styles.section}>
+                      <View style={styles.sectionHeader}>
+                        <Text style={styles.sectionTitle}>公开角色模板</Text>
+                        <PressableScale haptic="selection" onPress={() => selectTab("characters")}>
+                          <Text style={styles.sectionAction}>查看全部</Text>
+                        </PressableScale>
+                      </View>
+                      <View style={styles.cardList}>
+                        {templates.slice(0, 3).map(tpl => (
+                          <View key={tpl.id} style={styles.glassCard}>
+                            <LiquidGlassSurface glass variant="sheet" borderRadius={RADIUS.cardOuter} style={StyleSheet.absoluteFill} />
+                            <View style={styles.badgeRow}>
+                              <Text style={styles.badgeText}>公开模板</Text>
+                            </View>
+                            <Text style={styles.itemTitle} numberOfLines={1}>{tpl.title}</Text>
+                            <Text style={styles.itemSummary} numberOfLines={2}>{tpl.summary}</Text>
+                            {onOpenBringCompanion && (
+                              <View style={styles.cardActions}>
+                                <PressableScale
+                                  haptic="selection"
+                                  onPress={() => onOpenBringCompanion(tpl.id)}
+                                  style={styles.inlineSoftBtn}
+                                >
+                                  <Text style={styles.inlineSoftText}>用此模板创建家机</Text>
+                                </PressableScale>
+                              </View>
+                            )}
+                          </View>
+                        ))}
+                      </View>
+                    </View>
+                  )}
+          </>}
           {tab === "characters" && (
             <View style={styles.section}>
               <Text style={styles.helperLine}>
@@ -451,16 +376,16 @@ export function CreationPlazaScreen({
                   icon="cloud-offline-outline"
                   title={templatesError}
                   actionLabel="重试"
-                  onAction={() => void loadData()}
+                  onAction={roles.retry}
                 />
-              ) : templates.length === 0 ? (
+              ) : !templates.length && keyword ? <GlassEmptyState icon="search-outline" title="没有匹配的角色模板" /> : templates.length === 0 ? (
                 <GlassEmptyState
                   icon="people-outline"
                   title="暂时没有公开角色模板"
                   subtitle="你可以直接在小家页面从零创建或导入自己的家机"
                   actionLabel={onOpenBringCompanion ? "去创建家机" : undefined}
                   actionIcon="add-outline"
-                  onAction={onOpenBringCompanion}
+                  onAction={() => onOpenBringCompanion?.()}
                 />
               ) : (
                 <View style={styles.cardList}>
@@ -477,7 +402,7 @@ export function CreationPlazaScreen({
                         <View style={styles.cardActions}>
                           <PressableScale
                             haptic="selection"
-                            onPress={onOpenBringCompanion}
+                            onPress={() => onOpenBringCompanion(tpl.id)}
                             style={styles.inlineSoftBtn}
                           >
                             <Text style={styles.inlineSoftText}>用此模板创建家机</Text>
@@ -499,38 +424,44 @@ export function CreationPlazaScreen({
         onClose={() => setComposeSheetOpen(false)}
         title="选择创作类型"
       >
-        <GlassActionGroups main={composeChoices} />
+        {dismiss => <GlassActionGroups main={composeChoices.map(action => ({
+          ...action, onPress: () => dismiss(action.onPress),
+        }))} />}
       </BottomSheet>
 
-      <BottomSheet
-        glass
-        visible={characterGuideOpen}
-        onClose={() => setCharacterGuideOpen(false)}
-        title="公开角色模板"
-      >
-        <View style={styles.guideSheetBody}>
-          <Text style={styles.itemSummary}>
-            目前广场仅开放平台审核的公开人设模板作为新建起点；你的私人家机设定与记忆均严格受保护，不支持从个人主页被复制或同款。
-          </Text>
-          {onOpenBringCompanion && (
-            <PressableScale
-              haptic="selection"
-              onPress={() => {
-                setCharacterGuideOpen(false);
-                onOpenBringCompanion();
-              }}
-              style={styles.guidePrimaryBtn}
-            >
-              <Text style={styles.guidePrimaryText}>去创建或导入家机</Text>
-            </PressableScale>
-          )}
-        </View>
-      </BottomSheet>
     </View>
   );
 }
 
+function useSection<T>(read: (() => Promise<T[]>) | undefined, visible: boolean, revision: number) {
+  const [items, setItems] = useState<T[]>([]);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(!!read);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    if (!read) { setItems([]); setError(""); setLoading(false); return; }
+    if (!visible) return;
+    let current = true;
+    setLoading(true);
+    setError("");
+    void read().then(result => {
+      if (current) setItems(result);
+    }).catch(problem => {
+      if (!current) return;
+      setItems([]);
+      setError(safeClientMessage(problem).title || "读取失败");
+    }).finally(() => { if (current) setLoading(false); });
+    return () => { current = false; };
+  }, [read, visible, revision, attempt]);
+  return { items, error, loading, retry: () => setAttempt(n => n + 1) };
+}
+
 const createStyles = (ui: UiPalette) => StyleSheet.create({
+  search: {
+    color: ui.ink, backgroundColor: ui.accentWash, minHeight: 44,
+    marginHorizontal: SPACING.screenInset, marginVertical: SPACING.concentricPadding,
+    paddingHorizontal: SPACING.gridGap, borderRadius: RADIUS.control,
+  },
   root: {
     flex: 1,
   },
@@ -583,32 +514,6 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     paddingVertical: 36,
     alignItems: "center",
     justifyContent: "center",
-  },
-  skeletonStack: {
-    gap: 12,
-  },
-  loaderHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    paddingVertical: 4,
-  },
-  loaderCaption: {
-    fontSize: 13,
-    color: ui.muted,
-  },
-  skeletonLine: {
-    height: 12,
-    borderRadius: RADIUS.chip,
-    backgroundColor: ui.accentWash,
-    width: "88%",
-  },
-  skeletonShort: {
-    width: "34%",
-    height: 10,
-  },
-  skeletonMedium: {
-    width: "62%",
   },
   section: {
     gap: 10,
@@ -725,23 +630,5 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     fontWeight: "600",
     color: ui.ink,
     lineHeight: 18,
-  },
-  guideSheetBody: {
-    gap: 16,
-    paddingBottom: 12,
-  },
-  guidePrimaryBtn: {
-    minHeight: 42,
-    borderRadius: RADIUS.pill,
-    backgroundColor: ui.primaryFill,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: ui.primaryBorder,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  guidePrimaryText: {
-    fontSize: 14,
-    fontWeight: "700",
-    color: ui.primaryInk,
   },
 });

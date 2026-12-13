@@ -76,3 +76,27 @@ test("BottomSheet dismiss: executes callback immediately on non-iOS and does not
   ctrl.afterDismiss();
   assert.equal(ran, 1);
 });
+
+test("iOS 隐藏清理和连点不会丢失或覆盖待执行动作", () => {
+  let runs = 0;
+  const sheet = createSheetDismissController({ isIOS: true, onClose() {} });
+  sheet.dismiss(() => runs++);
+  sheet.cancelAnimation();
+  sheet.dismiss(() => runs += 10);
+  assert.equal(runs, 0);
+  sheet.afterDismiss();
+  sheet.afterDismiss();
+  assert.equal(runs, 1);
+});
+
+test("旧的关闭动画不能完成另一次关闭", () => {
+  const ends: ((finished: boolean) => void)[] = [];
+  const sheet = createSheetDismissController({ isIOS: true, onClose() {}, runCloseAnimation: done => ends.push(done) });
+  sheet.dismiss();
+  sheet.reset();
+  sheet.dismiss();
+  ends[0](true);
+  assert.ok(sheet.isClosing());
+  ends[1](false);
+  assert.ok(!sheet.isClosing());
+});

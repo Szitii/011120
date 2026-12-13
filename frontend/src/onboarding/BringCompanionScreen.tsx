@@ -47,7 +47,8 @@ const options = [
 const COMPANION_LIMIT = 10;
 const COMPANION_LIMIT_MESSAGE = `每个账号最多可接入 ${COMPANION_LIMIT} 位家机。移除一位后可继续添加。`;
 
-export function BringCompanionScreen({ api, existingCompanionId, ownerId, companionCount, companions, currentCompanionId, rosterReady, reloadRoster, modes, canConfigureConnection, connectionPending, onCreated, onConnectAgent, onBack }: {
+export function BringCompanionScreen({ initialTemplateId, api, existingCompanionId, ownerId, companionCount, companions, currentCompanionId, rosterReady, reloadRoster, modes, canConfigureConnection, connectionPending, onCreated, onConnectAgent, onBack }: {
+  initialTemplateId?: string;
   api: ClientApi;
   existingCompanionId?: string;
   ownerId?: string;
@@ -173,7 +174,8 @@ export function BringCompanionScreen({ api, existingCompanionId, ownerId, compan
       case "agent-choice": setStep("entry"); break;
       case "templates":
         if (discard) { setTemplate(undefined); setTemplateNames({}); void clearSavedReview(); }
-        setStep("entry");
+        if (initialTemplateId) onBack();
+        else setStep("entry");
         break;
       case "details":
         if (discard) {
@@ -429,12 +431,24 @@ export function BringCompanionScreen({ api, existingCompanionId, ownerId, compan
     });
   }
 
+  const openedFromPlaza = useRef(false);
+  useEffect(() => {
+    if (!initialTemplateId || !canCreate || !api.listPersonaTemplates || openedFromPlaza.current) return;
+    openedFromPlaza.current = true;
+    setStep("templates");
+    loadTemplates();
+  }, [initialTemplateId, canCreate, api]);
+
   function loadTemplates() {
     if (!api.listPersonaTemplates) return;
     const list = api.listPersonaTemplates.bind(api);
     void run(async () => {
       const result = await list();
-      if (mounted.current) setTemplates(result.items);
+      if (!mounted.current) return;
+      const chosen = result.items.find(item => item.id === initialTemplateId);
+      if (initialTemplateId && !chosen) setMessage("原模板已不可用，请重新选择。");
+      setTemplate(chosen);
+      setTemplates(chosen ? [chosen, ...result.items.filter(item => item.id !== chosen.id)] : result.items);
     });
   }
 

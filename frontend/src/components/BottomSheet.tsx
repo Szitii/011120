@@ -121,7 +121,8 @@ export function BottomSheet({
       : animateWithMotion(slideProgress, 1, "smooth", reducedMotion);
     entrance.start();
     return () => {
-      dismissCtrlRef.current?.reset();
+      // iOS still owes onDismiss after the visible effect cleans up.
+      dismissCtrlRef.current?.cancelAnimation();
       slideProgress.stopAnimation();
     };
   }, [visible, dragY, slideProgress, reducedMotion, settled]);
