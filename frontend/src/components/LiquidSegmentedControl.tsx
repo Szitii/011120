@@ -63,7 +63,7 @@ export function LiquidSegmentedControl<Key extends string>({
       )}
       {items.map(item => {
         const active = item.key === selected;
-        const color = active ? (prominent ? ui.onAccent : ui.accentInk) : prominent ? ui.ink : ui.secondaryIcon;
+        const color = active ? (prominent ? ui.onAccent : ui.accentInk) : prominent ? ui.ink : ui.muted;
         return (
           <PressableScale key={item.key} accessibilityRole="tab"
             accessibilityLabel={item.accessibilityLabel ?? item.label} accessibilityHint={item.accessibilityHint}

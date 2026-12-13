@@ -60,19 +60,19 @@ export function CommunityButton({
   const communityStyles = useCommunityStyles();
   const { skin } = useSkin();
   return (
-    <Pressable
+    <PressableScale
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
       accessibilityState={{ disabled, selected }}
       disabled={disabled}
       onPress={onPress}
-      style={({ pressed }) => [
+      style={communityStyles.buttonWrap}
+      contentStyle={[
         communityStyles.button,
         glass && communityStyles.glassFilter,
         selected && communityStyles.selected,
         primary && communityStyles.primaryBtn,
         disabled && { opacity: 0.45 },
-        pressed && !disabled && { transform: [{ scale: 0.96 }] },
       ]}
     >
       {(glass || (primary && skin.isDark)) && (
@@ -93,7 +93,7 @@ export function CommunityButton({
       >
         {label}
       </Text>
-    </Pressable>
+    </PressableScale>
   );
 }
 
@@ -964,6 +964,7 @@ export const createCommunityStyles = (ui: UiPalette) => StyleSheet.create({
   heading: { paddingVertical: 4, backgroundColor: "transparent" },
   title: { fontSize: 24, fontWeight: "700", color: ui.ink, letterSpacing: -0.3 },
   row: { flexDirection: "row", flexWrap: "wrap", gap: 8, alignItems: "center" },
+  buttonWrap: { flexShrink: 1, minWidth: 44 },
   button: {
     paddingHorizontal: 14,
     paddingVertical: 9,
@@ -971,14 +972,14 @@ export const createCommunityStyles = (ui: UiPalette) => StyleSheet.create({
     backgroundColor: ui.white,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: ui.line,
-    minHeight: 38,
+    minHeight: 44,
     justifyContent: "center",
     alignItems: "center",
   },
   glassFilter: { backgroundColor: "transparent", borderWidth: 0, overflow: "hidden" },
   selected: { backgroundColor: ui.accentWash, borderColor: ui.muted, borderWidth: 0.5 },
   primaryBtn: { backgroundColor: ui.primaryFill, borderColor: ui.primaryBorder, borderWidth: 1, overflow: "hidden" },
-  buttonText: { color: ui.accentInk, fontSize: 13, fontWeight: "600" },
+  buttonText: { textAlign: "center", color: ui.accentInk, fontSize: 13, fontWeight: "600" },
   selectedText: { color: ui.ink, fontWeight: "700" },
   primaryText: { color: ui.primaryInk, fontWeight: "600" },
   card: {

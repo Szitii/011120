@@ -151,6 +151,37 @@ export function CreationPlazaScreen({
     }] : []),
   ];
 
+  function sectionHeading(label: string, target: PlazaTab) {
+    return (
+      <View style={styles.sectionHeader}>
+        <Text accessibilityRole="header" style={styles.sectionTitle}>{label}</Text>
+        <PressableScale accessibilityRole="button" accessibilityLabel={`查看全部${label}`}
+          haptic="selection" onPress={() => selectTab(target)} contentStyle={styles.browse}>
+          <Text style={styles.sectionAction}>查看全部</Text>
+          <Ionicons name="chevron-forward" size={14} color={ui.accentInk} />
+        </PressableScale>
+      </View>
+    );
+  }
+
+  function templateCard(tpl: PersonaTemplate) {
+    return (
+      <View key={tpl.id} style={styles.template}>
+        <Text accessibilityRole="header" style={styles.itemTitle}>{tpl.title}</Text>
+        <Text style={styles.itemSummary} numberOfLines={tab === "featured" ? 3 : undefined}>{tpl.summary}</Text>
+        {onOpenBringCompanion && (
+          <View style={styles.cardActions}>
+            <PressableScale accessibilityRole="button" accessibilityLabel={`用${tpl.title}创建家机`}
+              haptic="selection" onPress={() => onOpenBringCompanion(tpl.id)}
+              style={styles.templateAction} contentStyle={styles.inlineSoftBtn}>
+              <Text style={styles.inlineSoftText}>用此模板创建家机</Text>
+            </PressableScale>
+          </View>
+        )}
+      </View>
+    );
+  }
+
   return (
     <View style={[s.page, styles.root]}>
       <View style={styles.headerWrap}>
@@ -240,10 +271,7 @@ export function CreationPlazaScreen({
           </>}
           {(tab === "appearance" || (tab === "featured" && appearancePosts.length > 0)) && (
             <View style={styles.section}>
-              {tab === "featured" && <View style={styles.sectionHeader}>
-                <Text style={styles.sectionTitle}>外观分享</Text>
-                <PressableScale accessibilityRole="button" haptic="selection" onPress={() => selectTab("appearance")}><Text style={styles.sectionAction}>查看全部</Text></PressableScale>
-              </View>}
+              {tab === "featured" && sectionHeading("外观分享", "appearance")}
               {appearanceLoading && appearancePosts.length === 0 ? (
                 <View style={styles.centerLoader}>
                   <DewdropLoader size="md" accessibilityLabel="正在加载外观分享" />
@@ -306,76 +334,36 @@ export function CreationPlazaScreen({
             </View>
           )}
 
-          {tab === "featured" && <>
-                  {featuredSkills.length > 0 && (
-                    <View style={styles.section}>
-                      <View style={styles.sectionHeader}>
-                        <Text style={styles.sectionTitle}>公开技能</Text>
-                        <PressableScale haptic="selection" onPress={() => selectTab("skills")}>
-                          <Text style={styles.sectionAction}>查看全部</Text>
-                        </PressableScale>
-                      </View>
-                      <View style={styles.cardList}>
-                        {(keyword ? featuredSkills : featuredSkills.slice(0, 3)).map(skill => (
-                          <PressableScale
-                            key={skill.id}
-                            variant="card"
-                            haptic="selection"
-                            onPress={() => selectTab("skills", skill)}
-                            style={styles.glassCardPress}
-                            contentStyle={styles.glassCard}
-                          >
-                            <LiquidGlassSurface glass variant="sheet" borderRadius={RADIUS.cardOuter} style={StyleSheet.absoluteFill} />
-                            <View style={styles.badgeRow}>
-                              <Text style={styles.badgeText}>公开技能</Text>
-                              <Text style={styles.metaText}>{skill.usedBy} 个家机在用</Text>
-                            </View>
-                            <Text style={styles.itemTitle} numberOfLines={1}>{skill.title}</Text>
-                            <Text style={styles.itemSummary} numberOfLines={2}>{skill.summary}</Text>
-                          </PressableScale>
-                        ))}
-                      </View>
+          {tab === "featured" && featuredSkills.length > 0 && (
+            <View style={styles.section}>
+              {sectionHeading("公开技能", "skills")}
+              <View style={styles.skillList}>
+                {(keyword ? featuredSkills : featuredSkills.slice(0, 3)).map(skill => (
+                  <PressableScale key={skill.id} accessibilityRole="button" haptic="selection"
+                    onPress={() => selectTab("skills", skill)} contentStyle={styles.skillRow}>
+                    <View style={styles.skillText}>
+                      <Text style={styles.itemTitle}>{skill.title}</Text>
+                      <Text style={styles.itemSummary} numberOfLines={2}>{skill.summary}</Text>
+                      <Text style={styles.metaText}>{skill.usedBy} 个家机在用</Text>
                     </View>
-                  )}
-
-                  {templates.length > 0 && (
-                    <View style={styles.section}>
-                      <View style={styles.sectionHeader}>
-                        <Text style={styles.sectionTitle}>公开角色模板</Text>
-                        <PressableScale haptic="selection" onPress={() => selectTab("characters")}>
-                          <Text style={styles.sectionAction}>查看全部</Text>
-                        </PressableScale>
-                      </View>
-                      <View style={styles.cardList}>
-                        {(keyword ? templates : templates.slice(0, 3)).map(tpl => (
-                          <View key={tpl.id} style={styles.glassCard}>
-                            <LiquidGlassSurface glass variant="sheet" borderRadius={RADIUS.cardOuter} style={StyleSheet.absoluteFill} />
-                            <View style={styles.badgeRow}>
-                              <Text style={styles.badgeText}>公开模板</Text>
-                            </View>
-                            <Text style={styles.itemTitle} numberOfLines={1}>{tpl.title}</Text>
-                            <Text style={styles.itemSummary} numberOfLines={2}>{tpl.summary}</Text>
-                            {onOpenBringCompanion && (
-                              <View style={styles.cardActions}>
-                                <PressableScale
-                                  haptic="selection"
-                                  onPress={() => onOpenBringCompanion(tpl.id)}
-                                  style={styles.inlineSoftBtn}
-                                >
-                                  <Text style={styles.inlineSoftText}>用此模板创建家机</Text>
-                                </PressableScale>
-                              </View>
-                            )}
-                          </View>
-                        ))}
-                      </View>
-                    </View>
-                  )}
-          </>}
+                    <Ionicons name="chevron-forward" size={16} color={ui.secondaryIcon} />
+                  </PressableScale>
+                ))}
+              </View>
+            </View>
+          )}
+          {tab === "featured" && templates.length > 0 && (
+            <View style={styles.section}>
+              {sectionHeading("公开角色模板", "characters")}
+              <View style={styles.cardList}>
+                {(keyword ? templates : templates.slice(0, 3)).map(templateCard)}
+              </View>
+            </View>
+          )}
           {tab === "characters" && (
             <View style={styles.section}>
               <Text style={styles.helperLine}>
-                仅展示平台公开人设模板，用于新建家机起点；私人家机不提供复制或同款功能。
+                这些是公开模板。创建家机时可以修改名字和设定。
               </Text>
 
               {templatesLoading && templates.length === 0 ? (
@@ -400,28 +388,7 @@ export function CreationPlazaScreen({
                 />
               ) : (
                 <View style={styles.cardList}>
-                  {templates.map(tpl => (
-                    <View key={tpl.id} style={styles.glassCard}>
-                      <LiquidGlassSurface glass variant="sheet" borderRadius={RADIUS.cardOuter} style={StyleSheet.absoluteFill} />
-                      <View style={styles.badgeRow}>
-                        <Text style={styles.badgeText}>公开模板</Text>
-                        <Text style={styles.metaText}>可自定义名称</Text>
-                      </View>
-                      <Text style={styles.itemTitle} numberOfLines={1}>{tpl.title}</Text>
-                      <Text style={styles.itemSummary} numberOfLines={3}>{tpl.summary}</Text>
-                      {onOpenBringCompanion && (
-                        <View style={styles.cardActions}>
-                          <PressableScale
-                            haptic="selection"
-                            onPress={() => onOpenBringCompanion(tpl.id)}
-                            style={styles.inlineSoftBtn}
-                          >
-                            <Text style={styles.inlineSoftText}>用此模板创建家机</Text>
-                          </PressableScale>
-                        </View>
-                      )}
-                    </View>
-                  ))}
+                  {templates.map(templateCard)}
                 </View>
               )}
             </View>
@@ -534,14 +501,16 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     justifyContent: "center",
   },
   section: {
-    gap: 10,
+    gap: SPACING.concentricPadding,
   },
   sectionHeader: {
+    flexWrap: "wrap",
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
   },
   sectionTitle: {
+    flexShrink: 1,
     fontSize: 14.5,
     fontWeight: "700",
     color: ui.ink,
@@ -560,32 +529,22 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   cardList: {
     gap: SPACING.gridGap,
   },
-  glassCardPress: {
+  template: {
+    padding: SPACING.screenInset,
+    gap: SPACING.concentricPadding,
     borderRadius: RADIUS.cardOuter,
-    overflow: "hidden",
-  },
-  glassCard: {
-    borderRadius: RADIUS.cardOuter,
-    padding: 15,
-    gap: 8,
-    overflow: "hidden",
-  },
-  badgeRow: {
-    flexWrap: "wrap",
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 8,
-  },
-  badgeText: {
-    fontSize: 11,
-    fontWeight: "600",
-    color: ui.accentInk,
     backgroundColor: ui.accentWash,
-    borderRadius: RADIUS.chip,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    overflow: "hidden",
+  },
+  templateAction: { flexShrink: 1 },
+  skillList: { gap: SPACING.concentricPadding },
+  skillRow: {
+    flexDirection: "row", alignItems: "center", gap: SPACING.gridGap,
+    paddingVertical: SPACING.concentricPadding, minHeight: HEADER_BTN_SIZE,
+  },
+  skillText: { flex: 1, gap: SPACING.concentricPadding },
+  browse: {
+    flexDirection: "row", alignItems: "center", justifyContent: "flex-end",
+    minHeight: HEADER_BTN_SIZE, minWidth: HEADER_BTN_SIZE,
   },
   metaText: {
     fontSize: 12,
@@ -618,6 +577,7 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     justifyContent: "center",
   },
   inlineSoftText: {
+    textAlign: "center",
     fontSize: 12.5,
     fontWeight: "600",
     color: ui.accentInk,
