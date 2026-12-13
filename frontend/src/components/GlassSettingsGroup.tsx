@@ -46,7 +46,7 @@ export function GlassSettingsRow(props: Row) {
   const stacked = width < 360 || fontScale > 1.25;
   const danger = kind === "danger";
   const copy = <>
-    {icon && <Ionicons size={18} name={icon} color={danger ? ui.danger : ui.secondaryIcon} />}
+    {icon && <View style={s.iconWrap}><Ionicons size={18} name={icon} color={danger ? ui.danger : ui.secondaryIcon} /></View>}
     <View style={s.copy}>
       <Text style={[s.label, danger && s.danger]}>{label}</Text>
       {!!subtitle && <Text style={s.subtitle}>{subtitle}</Text>}
@@ -87,6 +87,7 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   surface: { borderRadius: RADIUS.cardInner, overflow: "hidden" },
   divider: { borderTopWidth: 0.5, borderColor: ui.line },
   row: { minHeight: 48, flexDirection: "row", alignItems: "center", paddingHorizontal: SPACING.gridGap, gap: SPACING.concentricPadding },
+  iconWrap: { width: 24, alignItems: "center", justifyContent: "center" },
   copy: { flex: 1, gap: 4, paddingVertical: SPACING.concentricPadding },
   label: { color: ui.ink, fontSize: 14, fontWeight: "600" },
   danger: { color: ui.danger },

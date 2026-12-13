@@ -100,11 +100,13 @@ export function LiquidProgressButton({
         />
       </Animated.View>
       <View style={styles.left}>
-        <Ionicons
-          name={showDone ? "checkmark-circle" : icon}
-          size={18}
-          color={ui.accentInk}
-        />
+        <View style={styles.iconWrap}>
+          <Ionicons
+            name={showDone ? "checkmark-circle" : icon}
+            size={18}
+            color={ui.accentInk}
+          />
+        </View>
         <Text style={[styles.label, { color: ui.ink }]}>
           {busy ? busyLabel : showDone ? doneLabel : label}
         </Text>
@@ -141,6 +143,11 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
+  },
+  iconWrap: {
+    width: 24,
+    alignItems: "center",
+    justifyContent: "center",
   },
   label: {
     fontSize: 15,

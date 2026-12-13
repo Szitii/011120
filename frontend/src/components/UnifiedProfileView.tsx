@@ -88,49 +88,17 @@ export function UnifiedProfileView({ name, entityId, role, avatar, bio, subtitle
 
   return (
     <View style={[s.profile, compact && s.compactProfile]}>
-      {compact ? (
-        <View style={s.compactHeaderRow}>
-          {avatarControl}
-          <View style={s.compactHeaderBody}>
-            <View style={s.compactTitleLine}>
-              <Text accessibilityRole="header" numberOfLines={1} style={s.compactName}>{name}</Text>
-              {shortHandle && <PressableScale haptic="selection" accessibilityRole="button" accessibilityLabel={`复制完整 ID @${handle}`}
-                onPress={() => void copyHandle()} style={s.handle} contentStyle={s.compactHandleContent}>
-                <Text numberOfLines={1} style={s.handleMeta}>@{shortHandle}</Text>
-              </PressableScale>}
-            </View>
-            {!!subtitle && <Text style={s.compactMeta} numberOfLines={1}>{subtitle}</Text>}
-            {!!status && <Text selectable numberOfLines={2} style={s.compactBio}>{status}</Text>}
-            {(stats || primaryAction) && (
-              <View style={s.compactFooterRow}>
-                {stats && <View style={s.compactStats}>
-                  <Stat count={stats.postsCount} label="动态" />
-                  <Stat count={stats.followersCount} label="粉丝" onPress={onFollowList && (() => onFollowList("followers"))} />
-                  <Stat count={stats.followingCount} label="关注" onPress={onFollowList && (() => onFollowList("following"))} />
-                </View>}
-                {primaryAction && <PressableScale haptic="selection" accessibilityRole="button"
-                  disabled={primaryAction.disabled} onPress={primaryAction.onPress}
-                  style={[s.editProfileWrap, { borderColor: capsuleRim }]} contentStyle={s.editProfile}>
-                  <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
-                  <Text style={s.editLabel}>{primaryAction.label}</Text>
-                </PressableScale>}
-              </View>
-            )}
-          </View>
-        </View>
-      ) : <>
-        {avatarControl}
-        {!interactive && <Text accessibilityRole="header" style={s.name}>{name}</Text>}
-        {shortHandle && <PressableScale haptic="selection" accessibilityRole="button" accessibilityLabel={`复制完整 ID @${handle}`}
-          onPress={() => void copyHandle()} style={s.handle} contentStyle={s.handleContent}>
-          <Text numberOfLines={1} style={s.handleMeta}>@{shortHandle}</Text>
-        </PressableScale>}
-        {!!subtitle && <Text style={s.meta}>{subtitle}</Text>}
-        {!!status && <Text selectable style={s.bio}>{status}</Text>}
-      </>}
+      {avatarControl}
+      {!interactive && <Text accessibilityRole="header" style={s.name}>{name}</Text>}
+      {shortHandle && <PressableScale haptic="selection" accessibilityRole="button" accessibilityLabel={`复制完整 ID @${handle}`}
+        onPress={() => void copyHandle()} style={s.handle} contentStyle={s.handleContent}>
+        <Text numberOfLines={1} style={s.handleMeta}>@{shortHandle}</Text>
+      </PressableScale>}
       {!!copyNotice && <LiquidGlassSurface glass blur={false} style={s.notice}>
         <Text accessibilityLiveRegion="polite" style={s.meta}>{copyNotice}</Text>
       </LiquidGlassSurface>}
+      {!!subtitle && <Text style={s.meta}>{subtitle}</Text>}
+      {!!status && <Text selectable style={s.bio}>{status}</Text>}
       {archive.interests.length > 0 && (
         <ScrollView horizontal showsHorizontalScrollIndicator={false}
           accessibilityLabel="公开兴趣" style={s.fullWidth} contentContainerStyle={s.interestRail}>
@@ -142,10 +110,18 @@ export function UnifiedProfileView({ name, entityId, role, avatar, bio, subtitle
         </ScrollView>
       )}
       {afterBio}
-      {!compact && stats && <View style={s.stats}>
-        <Stat count={stats.postsCount} label="动态" />
-        <Stat count={stats.followersCount} label="粉丝" onPress={onFollowList && (() => onFollowList("followers"))} />
-        <Stat count={stats.followingCount} label="关注" onPress={onFollowList && (() => onFollowList("following"))} />
+      {(stats || (compact && primaryAction)) && <View style={compact ? s.compactActions : undefined}>
+        {stats && <View style={[s.stats, compact && s.compactStats]}>
+          <Stat count={stats.postsCount} label="动态" />
+          <Stat count={stats.followersCount} label="粉丝" onPress={onFollowList && (() => onFollowList("followers"))} />
+          <Stat count={stats.followingCount} label="关注" onPress={onFollowList && (() => onFollowList("following"))} />
+        </View>}
+        {compact && primaryAction && <PressableScale haptic="selection" accessibilityRole="button"
+          disabled={primaryAction.disabled} onPress={primaryAction.onPress}
+          style={[s.editProfileWrap, { borderColor: capsuleRim }]} contentStyle={s.editProfile}>
+          <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
+          <Text style={s.editLabel}>{primaryAction.label}</Text>
+        </PressableScale>}
       </View>}
       {((!compact && primaryAction) || secondaryAction) && (
         <View style={[s.actions, stackActions && s.stackedActions]}>
@@ -210,19 +186,12 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   sectionTitle: { fontSize: 14, fontWeight: "700", color: ui.ink, textAlign: "left" },
   sectionText: { fontSize: 14, lineHeight: 23, color: ui.ink, textAlign: "left" },
   profile: { width: "100%", alignSelf: "stretch", minWidth: 0, alignItems: "center", gap: 8, paddingVertical: 10, backgroundColor: "transparent" },
-  compactProfile: { alignItems: "stretch", gap: 6, paddingVertical: 2 },
-  compactHeaderRow: { flexDirection: "row", alignItems: "center", gap: 14 },
-  compactHeaderBody: { flex: 1, minWidth: 0, gap: 4 },
-  compactTitleLine: { flexDirection: "row", alignItems: "baseline", gap: 6, flexWrap: "wrap" },
-  compactName: { fontSize: 19, fontWeight: "700", color: ui.ink, flexShrink: 1 },
-  compactHandleContent: { paddingHorizontal: 2, minHeight: 22, justifyContent: "center" },
-  compactMeta: { fontSize: 12, color: ui.muted },
-  compactBio: { fontSize: 13, lineHeight: 18, color: ui.ink },
-  compactFooterRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8, marginTop: 2 },
-  compactStats: { flexDirection: "row", alignItems: "center", gap: 14 },
+  compactProfile: { gap: 6, paddingVertical: 4 },
+  compactActions: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", justifyContent: "center", gap: CHROME.gridGap },
+  compactStats: { gap: CHROME.gridGap, marginVertical: 0 },
   editProfileWrap: { borderRadius: RADIUS.pill, borderWidth: 0.5, overflow: "hidden", backgroundColor: "transparent" },
-  editProfile: { minHeight: 36, justifyContent: "center", paddingHorizontal: 14, borderRadius: RADIUS.pill, backgroundColor: "transparent" },
-  editLabel: { fontSize: 13, fontWeight: "600", color: ui.ink },
+  editProfile: { minHeight: 40, justifyContent: "center", paddingHorizontal: CHROME.screenInset, borderRadius: RADIUS.pill, backgroundColor: "transparent" },
+  editLabel: { fontSize: 13.5, fontWeight: "600", color: ui.ink },
   avatarHaloWrap: { position: "relative", alignItems: "center", justifyContent: "center" },
   avatarHalo: { position: "absolute", width: 96, height: 96, borderRadius: 48, opacity: 0.45 },
   name: { fontSize: 22, fontWeight: "700", textAlign: "center", color: ui.ink },

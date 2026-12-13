@@ -801,3 +801,10 @@
   4. 小家外围（`HomeRecordCards.tsx` / `PrivateHomeScreen.tsx`）：画布零改动，保留 3 个像素物件图标并去掉外层厚重 `silverRim` 边框；
   5. 设置页（`LiquidColorSliders.tsx`）：为云雾白预设圆球补回浅色微边（`rgba(28,28,30,0.14)`）解决圆圈图标隐身问题，所有跳转行保留 `>` 箭头、破坏性操作无 `>`。
   校验：`npx tsc --noEmit`、`npm test`（411/411）、`git diff --check` 与 8086 iOS 200 通过；待真机 Reload 验收。
+
+- [x] 2026-12-14 06:53 ｜ W53（4 项真机视觉对齐与回退修复）：
+  1. 社区顶栏光学对齐与文案调整（`CommunityScreen.tsx` / `AppHeader.tsx`）：将 `广场` 改为 `创作`（`推荐   关注   创作`）；`underlineBar` 改为 `position: "absolute", bottom: 5` 使文字严格垂直居中于 44pt 按钮，`AppHeader` 左侧加 `minWidth: 96` 与右侧双钮平衡，实现中间三项水平光学居中；
+  2. 我的页面居中舒展排版回退（`UnifiedProfileView.tsx` / `ProfileCompanionRail.tsx`）：恢复居中头像 → 昵称 → 简介 → 统计 → 居中轻玻璃「编辑资料」胶囊（消除重复 `ZZ` 显示）；「我的家机」保留无硬框紧凑卡片并加宽卡片至 `208` 防右侧按钮截断；
+  3. 设置页左侧图标垂直对齐（`GlassSettingsGroup.tsx` / `LiquidProgressButton.tsx` / `SettingsScreen.tsx`）：所有行左侧图标统一包入 `width: 24` 居中容器，确保图标中心线与右侧文字起始列严格对齐；
+  4. 隐私弹窗选项间距修复与全仓扫描（`SettingsScreen.tsx`）：`PrivacySheet` 选项容器补回 `style={styles.sheetBody}`（`gap: 10`）消除 `所有人可见 / 仅粉丝可见 / 仅当前账号可见` 紧贴；全仓核查 `BottomSheet` 选项组（`ComposePostScreen` 已有 `gap: 10`，其余弹层均无紧贴）。
+  校验：`npx tsc --noEmit`、`npm test`（411/411）、`git diff --check` 与 8086 iOS 200 通过；待真机 Reload 验收。

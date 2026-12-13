@@ -77,49 +77,51 @@ export function AppHeader({
   return (
     <View style={styles.container}>
       <View style={[styles.topBar, feed && styles.feedBar]}>
-        {routeIsRoot ? (
-          <PressableScale
-            variant="capsule"
-            haptic="selection"
-            onPress={() => {
-              pulseAvatar();
-              onIdentity();
-            }}
-            style={[
-              styles.identityTriggerWrap,
-              feed && styles.feedIdentity,
-              {
-                borderWidth: 0.5,
-                borderColor: capsuleRim,
-              },
-            ]}
-            contentStyle={[styles.identityTrigger, feed ? styles.feedPadding : identityPad]}
-            accessibilityRole="button"
-            accessibilityLabel={feed ? `切换账号，当前为${identityTitle}` : "切换账号"}
-            accessibilityHint={isSampleCompanion ? "当前为家机账号" : "当前为我的账号"}
-          >
-            <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.chip} style={StyleSheet.absoluteFill} />
-            <Animated.View style={{ transform: [{ scale: avatarScale }], borderRadius: avatarBoxRadius, overflow: "hidden" }}>
-              <StableAvatar entityId={avatarIdentityKey} name={identityTitle} role={isSampleCompanion ? "companion" : "owner"} uri={avatar} size={28} />
-            </Animated.View>
-            {!feed && <Text style={[typography.caption, styles.brand, { color: ink }]} numberOfLines={1}>
-              {identityTitle}
-            </Text>}
-            <Text style={[styles.chevron, { color: ui.secondaryIcon }]}>⌄</Text>
-          </PressableScale>
-        ) : (
-          <PressableScale
-            haptic="selection"
-            onPress={onBack}
-            style={styles.headerIconBtn}
-            contentStyle={styles.headerIconInner}
-            accessibilityRole="button"
-            accessibilityLabel="返回"
-          >
-            <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.chip} style={StyleSheet.absoluteFill} />
-            <Ionicons name="chevron-back" size={19} style={opticalIcon("chevron-back", 19)} color={ink} />
-          </PressableScale>
-        )}
+        <View style={feed ? styles.feedLeftSlot : undefined}>
+          {routeIsRoot ? (
+            <PressableScale
+              variant="capsule"
+              haptic="selection"
+              onPress={() => {
+                pulseAvatar();
+                onIdentity();
+              }}
+              style={[
+                styles.identityTriggerWrap,
+                feed && styles.feedIdentity,
+                {
+                  borderWidth: 0.5,
+                  borderColor: capsuleRim,
+                },
+              ]}
+              contentStyle={[styles.identityTrigger, feed ? styles.feedPadding : identityPad]}
+              accessibilityRole="button"
+              accessibilityLabel={feed ? `切换账号，当前为${identityTitle}` : "切换账号"}
+              accessibilityHint={isSampleCompanion ? "当前为家机账号" : "当前为我的账号"}
+            >
+              <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.chip} style={StyleSheet.absoluteFill} />
+              <Animated.View style={{ transform: [{ scale: avatarScale }], borderRadius: avatarBoxRadius, overflow: "hidden" }}>
+                <StableAvatar entityId={avatarIdentityKey} name={identityTitle} role={isSampleCompanion ? "companion" : "owner"} uri={avatar} size={28} />
+              </Animated.View>
+              {!feed && <Text style={[typography.caption, styles.brand, { color: ink }]} numberOfLines={1}>
+                {identityTitle}
+              </Text>}
+              <Text style={[styles.chevron, { color: ui.secondaryIcon }]}>⌄</Text>
+            </PressableScale>
+          ) : (
+            <PressableScale
+              haptic="selection"
+              onPress={onBack}
+              style={styles.headerIconBtn}
+              contentStyle={styles.headerIconInner}
+              accessibilityRole="button"
+              accessibilityLabel="返回"
+            >
+              <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.chip} style={StyleSheet.absoluteFill} />
+              <Ionicons name="chevron-back" size={19} style={opticalIcon("chevron-back", 19)} color={ink} />
+            </PressableScale>
+          )}
+        </View>
 
         {worldTabs}
         <View style={styles.headerRight}>
@@ -179,6 +181,7 @@ const createStyles = () => StyleSheet.create({
     justifyContent: "space-between",
   },
   feedBar: { minHeight: 54, paddingTop: 0 },
+  feedLeftSlot: { minWidth: 96, alignItems: "flex-start", justifyContent: "center" },
   feedIdentity: { marginRight: 0, flexShrink: 0 },
   feedPadding: { paddingHorizontal: 8, gap: 4 },
   feedIcon: { width: 44, height: 44, borderRadius: RADIUS.pill, alignItems: "center", justifyContent: "center" },

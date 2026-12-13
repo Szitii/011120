@@ -324,7 +324,9 @@ export function SettingsScreen({
             {onBirthday && <GlassSettingsRow kind="link" icon="calendar-outline" label="生日" last={false} onPress={onBirthday} />}
             <View style={styles.row}>
               <View style={styles.rowLeft}>
-                <Ionicons name="mail-outline" size={18} color={ui.accentInk} />
+                <View style={styles.rowIconWrap}>
+                  <Ionicons name="mail-outline" size={18} color={ui.accentInk} />
+                </View>
                 <Text style={styles.rowLabel}>登录邮箱</Text>
               </View>
               <Text style={styles.rowValue}>
@@ -367,7 +369,9 @@ export function SettingsScreen({
           <View style={styles.card}>
             {pushStatus && <View style={styles.row}>
               <View style={styles.rowLeft}>
-                <Ionicons name="notifications-outline" size={18} color={ui.accentInk} />
+                <View style={styles.rowIconWrap}>
+                  <Ionicons name="notifications-outline" size={18} color={ui.accentInk} />
+                </View>
                 <Text style={styles.rowLabel}>系统通知</Text>
               </View>
               <Text style={styles.rowValue}>{{
@@ -698,7 +702,7 @@ function PrivacySheet({ privacy, onClose }: { privacy: ReturnType<typeof useComm
   return (
     <BottomSheet visible title="隐私设置" onClose={() => { if (!pending.current) onClose(); }}>
       <View style={styles.sheetBody}>
-        <View accessibilityState={{ busy: !value }}>
+        <View accessibilityState={{ busy: !value }} style={styles.sheetBody}>
           {privacy.readError && <Text accessibilityRole="alert" style={styles.sheetHint}>
             本机偏好读取失败，已暂用私密范围。可重新保存设置。
           </Text>}
@@ -775,6 +779,7 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     marginLeft: CHROME.screenInset + 28,
   },
   rowLeft: { flexDirection: "row", alignItems: "center", gap: 10, flexShrink: 1, minWidth: 0 },
+  rowIconWrap: { width: 24, alignItems: "center", justifyContent: "center" },
   rowLabel: { fontSize: 15, fontWeight: "600", color: ui.ink, flexShrink: 1 },
   rowLabelDanger: { color: ui.danger },
   rowValue: { fontSize: 13, color: ui.muted, flexShrink: 1, textAlign: "right" },

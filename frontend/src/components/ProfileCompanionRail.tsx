@@ -11,7 +11,7 @@ import { StableAvatar } from "./StableAvatar";
 import { PressableScale } from "./PressableScale";
 import { hapticImpactLight } from "../utils/haptics";
 
-const CARD = 192;
+const CARD = 208;
 
 
 export function ProfileCompanionRail({ items, currentId, visible, onAdd, onProfile, onChat, onHome }: {
@@ -103,7 +103,7 @@ const styles = StyleSheet.create({
     borderRadius: RADIUS.cardInner,
     overflow: "hidden",
     paddingLeft: 10,
-    paddingRight: 4,
+    paddingRight: 8,
     paddingVertical: 8,
     gap: 6,
   },
@@ -111,7 +111,7 @@ const styles = StyleSheet.create({
   identityCopy: { flex: 1, minWidth: 0, gap: 1 },
   name: { fontSize: 13.5, fontWeight: "600" },
   statusText: { fontSize: 11 },
-  actions: { flexDirection: "row", alignItems: "center" },
+  actions: { flexDirection: "row", alignItems: "center", flexShrink: 0, gap: 2 },
   home: { minHeight: 38, minWidth: 34, justifyContent: "center", alignItems: "center" },
   chat: { minHeight: 38, minWidth: 34, justifyContent: "center", alignItems: "center" },
   add: { borderRadius: RADIUS.cardInner, overflow: "hidden", backgroundColor: "transparent", justifyContent: "center" },

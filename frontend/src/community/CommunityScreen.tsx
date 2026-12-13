@@ -972,7 +972,7 @@ export function CommunityScreen({
                 numberOfLines={1} adjustsFontSizeToFit
                 style={[localStyles.underlineTabLabel, { color: ui.muted, fontWeight: "500" }]}
               >
-                广场
+                创作
               </Text>
               <View style={[localStyles.underlineBar, { backgroundColor: "transparent" }]} />
             </PressableScale>
@@ -1672,11 +1672,11 @@ const createLocalStyles = (ui: UiPalette) => StyleSheet.create({
   feedContent: { width: "100%", maxWidth: FEED_MAX_WIDTH, alignSelf: "center", paddingHorizontal: 0, gap: 0 },
   stickyModes: { backgroundColor: ui.background[0] },
   modesFade: { zIndex: 0, top: "100%" },
-  underlineTabsRow: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: CHROME.gridGap, flex: 1, minWidth: 0 },
+  underlineTabsRow: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 14, flex: 1, minWidth: 0 },
   underlineTab: { minHeight: 44, minWidth: 44, flexShrink: 1, justifyContent: "center" },
-  underlineTabInner: { alignItems: "center", justifyContent: "center", paddingVertical: 6, gap: 5 },
-  underlineTabLabel: { fontSize: 16 },
-  underlineBar: { height: 2, width: 18, borderRadius: 1 },
+  underlineTabInner: { alignItems: "center", justifyContent: "center", minHeight: 44, paddingHorizontal: 4, position: "relative" },
+  underlineTabLabel: { fontSize: 16, lineHeight: 20 },
+  underlineBar: { position: "absolute", bottom: 5, height: 2, width: 18, borderRadius: 1 },
   fullWidthPost: { paddingBottom: 0 },
   statusStack: { gap: FEED_CARD_GUTTER },
   feedStatus: { gap: FEED_CARD_GUTTER, paddingHorizontal: CHROME.screenInset, paddingBottom: FEED_CARD_GUTTER },
