@@ -17,7 +17,8 @@ import { chatImageMime, discardChatImages, MAX_CHAT_IMAGES, stageChatImages, typ
 import { useThemedStyles, useSkin } from "../theme/SkinProvider";
 import { ScreenSkeleton } from "../theme/ScreenSkeleton";
 import type { UiPalette } from "../theme/skinTokens";
-import { GLASS_MATERIAL } from "../theme/skinTokens";
+import { bubbleCorners } from "../theme/chatBubbles";
+import { ChatPhotoActions } from "./ChatPhotoActions";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   Animated,
@@ -108,8 +109,8 @@ type FavoriteSend = { image: ChatImageDraft; key: string; sentAt: string };
 type FavoriteDelivery = { send: FavoriteSend; status: FavoriteDeliveryStatus };
 const favoritePath = (message: ChatMessage) => isFavoriteSticker(message) ? message.images?.[0]?.path : undefined;
 const timelineKey = (message: ChatMessage) => favoritePath(message) ?? message.id;
-const INPUT_RADIUS = 19;
-const INPUT_MIN_HEIGHT = 40;
+const INPUT_RADIUS = 22;
+const INPUT_MIN_HEIGHT = 44;
 const INPUT_MAX_HEIGHT = 108;
 const CHAT_BUBBLE_WIDTH_FRACTION = 0.72;
 const webInputSizing = Platform.OS === "web" ? { fieldSizing: "content" } as TextStyle : undefined;
@@ -172,7 +173,7 @@ export function ChatScreen({
   const glassTint = skin.isDark ? "dark" : "light";
   const reducedMotion = useReducedMotion();
   const styles = useThemedStyles(createStyles);
-  const [lightboxPhoto, setLightboxPhoto] = useState<{ messageId: string; uri: string }>();
+  const [lightboxPhoto, setLightboxPhoto] = useState<{ messageId: string; uri: string; path: string }>();
   const [longPressPulse, setLongPressPulse] = useState<{ id: string; seq: number }>();
   const [heartPulse, setHeartPulse] = useState<{ id: string; seq: number }>();
   const [likedIds, setLikedIds] = useState<Record<string, boolean>>({});
@@ -1281,7 +1282,7 @@ export function ChatScreen({
     return true;
   }
 
-  const theme = resolveChatThemeStyles(themePref, ui, skin.isDark);
+  const theme = useMemo(() => resolveChatThemeStyles(themePref, ui, skin.isDark), [themePref, ui, skin.isDark]);
   const title = chat?.title ?? (chat?.members.map(member => member.displayName).join("、") || companionName);
   const speakingIds = chat?.recording ?? [];
   const suppressLocalPresence = localReplyState === "offline" || localReplyState === "timed-out"
@@ -1341,7 +1342,7 @@ export function ChatScreen({
     </Pressable>;
   }
 
-  const headerOpacity = skin.isDark ? 0.94 : 0.92;
+  const headerOpacity = Platform.OS === "ios" ? (skin.isDark ? 0.72 : 0.66) : 0.92;
 
   return (
     <View ref={screenRef} collapsable={false} onLayout={keyboard.measure} style={styles.root}>
@@ -1354,7 +1355,7 @@ export function ChatScreen({
       </View>
       <View pointerEvents="none" style={[styles.headerFeather, { top: -keyboard.top, height: keyboard.top + CHAT_HEADER_HEIGHT + CHAT_HEADER_FADE }]}>
         {Platform.OS === "ios" && (
-          <BlurView intensity={14} tint={glassTint} style={[styles.headerSoftBlur, { height: keyboard.top + CHAT_HEADER_HEIGHT * 0.45 }]} />
+          <BlurView intensity={24} tint={glassTint} style={[styles.headerSoftBlur, { height: keyboard.top + CHAT_HEADER_HEIGHT }]} />
         )}
         <LinearGradient
           colors={[theme.background[0], withAlpha(theme.background[0], headerOpacity), withAlpha(theme.background[0], 0)]}
@@ -1370,8 +1371,8 @@ export function ChatScreen({
           accessibilityRole="button"
           accessibilityLabel={selectingReport ? "取消举报多选" : backLabel}
         >
-          <LiquidGlassSurface glass tint={glassTint} borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
-          <Ionicons name="chevron-back" size={19} color={ui.ink} />
+          <LiquidGlassSurface glass blur={false} tint={glassTint} borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
+          <Ionicons name="chevron-back" size={20} style={opticalIcon("chevron-back", 20)} color={ui.ink} />
         </Pressable>
 
         <View pointerEvents="box-none" style={styles.titleCenterOverlay}>
@@ -1382,6 +1383,8 @@ export function ChatScreen({
             onPress={profileId ? () => onOpenProfile(profileId, chat?.direct ? chat.id : undefined) : undefined}
             style={({ pressed }) => [styles.titleBlock, profileId && pressed && { opacity: 0.72 }]}
           >
+            <LiquidGlassSurface glass blur={false} tint={glassTint} variant="chrome"
+              borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
             <View style={styles.headerAvatarWrap}>
               {!reducedMotion && (
                 <Animated.View
@@ -1409,7 +1412,7 @@ export function ChatScreen({
                 statusText={speakingIds.length > 0 ? "对方正在说话..." : "对方正在输入..."}
                 reducedMotion={reducedMotion}
                 titleStyle={styles.titleText}
-                typingColor={ui.accent}
+                typingColor={ui.accentInk}
               />
             </View>
           </Pressable>
@@ -1423,7 +1426,7 @@ export function ChatScreen({
             disabled={sending || voiceBusy || loading}
             onPress={() => { Keyboard.dismiss(); onOpenSettings(chat.id, directMember?.companionId); }}
           >
-            <LiquidGlassSurface glass tint={glassTint} borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
+            <LiquidGlassSurface glass blur={false} tint={glassTint} borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
             <Ionicons name="ellipsis-horizontal" size={19} color={ui.ink} />
           </Pressable>
         ) : (
@@ -1512,7 +1515,7 @@ export function ChatScreen({
               const expired = row.replyId && (isRecalled(row.replyId) || isUnavailableShare(row.replyId));
               return <View key={row.key} style={[styles.msgRow, styles.msgRowMine]} accessibilityLiveRegion="polite">
                 <View style={[styles.bubbleWrapMine, { maxWidth: maxBubbleWidth }]}>
-                  <View style={[styles.bubble, { backgroundColor: theme.mineBg, borderColor: theme.mineBorder }]}>
+                  <View style={[styles.bubble, { backgroundColor: theme.mineBg }]}>
                     <Text selectable style={[styles.msgText, { color: theme.mineText }]}>{row.text}</Text>
                   </View>
                   {row.state === "failed" ? <>
@@ -1530,7 +1533,7 @@ export function ChatScreen({
             {pending && pending.kind !== "favorite" ? (
             <View style={[styles.msgRow, styles.msgRowMine]} accessibilityLiveRegion="polite">
               <View style={[styles.bubbleWrapMine, { maxWidth: maxBubbleWidth }]}>
-                <View style={[styles.bubble, { backgroundColor: theme.mineBg, borderColor: theme.mineBorder }]}>
+                <View style={[styles.bubble, { backgroundColor: theme.mineBg }]}>
                   {pending.kind === "message" && pending.previews.map(uri =>
                     <ExpoImage key={uri} source={{ uri }} style={styles.photoThumb} cachePolicy="none" transition={0} />)}
                   <Text style={[styles.msgText, { color: theme.mineText }]}>
@@ -1699,9 +1702,7 @@ export function ChatScreen({
                 ]
               : reportAction;
             const isRecentMessage = Date.parse(item.sentAt) > mountTimeRef.current;
-            const bubbleRadii = isMine
-              ? { borderTopLeftRadius: 20, borderBottomLeftRadius: 20, borderBottomRightRadius: 20, borderTopRightRadius: 6 }
-              : { borderTopRightRadius: 20, borderBottomRightRadius: 20, borderBottomLeftRadius: 20, borderTopLeftRadius: 6 };
+            const bubbleRadii = bubbleCorners(isMine, groupedWithPrev, groupedWithNext);
 
             return (
               <View nativeID={messageAnchorId(item.id)} style={highlightedMessage === item.id ? styles.highlightedMessage : undefined}>
@@ -1743,35 +1744,10 @@ export function ChatScreen({
                       borderless
                         ? styles.emojiOnlyBubble
                         : isMine
-                          ? { backgroundColor: theme.mineBg, borderColor: theme.mineBorder, ...bubbleRadii }
-                          : { backgroundColor: theme.otherBg, borderColor: theme.otherBorder, ...bubbleRadii },
+                          ? { backgroundColor: theme.mineBg, ...bubbleRadii }
+                          : { backgroundColor: theme.otherBg, ...bubbleRadii },
                     ]}
                   >
-                    {!borderless && (
-                      <>
-                        {Platform.OS !== "android" && (
-                          <BlurView
-                            intensity={skin.isDark ? 42 : 30}
-                            tint={glassTint}
-                            pointerEvents="none"
-                            style={StyleSheet.absoluteFill}
-                          />
-                        )}
-                        <View
-                          pointerEvents="none"
-                          style={[
-                            styles.bubbleGleam,
-                            {
-                              backgroundColor: isMine
-                                ? GLASS_MATERIAL.bubbleGleam.mine
-                                : skin.isDark
-                                  ? GLASS_MATERIAL.bubbleGleam.dark
-                                  : GLASS_MATERIAL.bubbleGleam.light,
-                            },
-                          ]}
-                        />
-                      </>
-                    )}
                     {item.status === "BLOCKED" ? (
                       <Text style={styles.failedText}>这条回复没有通过安全检查</Text>
                     ) : item.status === "FAILED" ? (
@@ -1827,7 +1803,7 @@ export function ChatScreen({
                             onCancelRetry={delivery?.status === "failed" && !sending ? cancelFavoriteRetry : undefined}
                             onDeliveryShown={delivery?.status === "sent" ? finishFavoriteDelivery : undefined}
                             previewUri={localSticker ? localSticker.previewUri : undefined}
-                            onOpen={unconfirmed ? undefined : uri => setLightboxPhoto({ messageId: item.id, uri })}
+                            onOpen={unconfirmed ? undefined : uri => setLightboxPhoto({ messageId: item.id, uri, path: image.path })}
                             onLongPress={unconfirmed ? undefined : triggerBubbleMenu(() => {
                               setQuoteResult("");
                               setFocusedMessage({ messageId: item.id, image, quote: quotePayload, reportable: canReport });
@@ -2071,6 +2047,8 @@ export function ChatScreen({
             </ScrollView>
           )}
           <View style={styles.composerRow}>
+            <LiquidGlassSurface glass tint={glassTint} variant="chrome"
+              borderRadius={RADIUS.cardOuter} style={StyleSheet.absoluteFill} />
             {voiceInput && !photos.length && !pickingPhotos && (
               <PressableScale
                 haptic="impactLight"
@@ -2092,7 +2070,6 @@ export function ChatScreen({
                 style={styles.composerButtonWrap}
                 contentStyle={styles.composerButtonInner}
               >
-                <LiquidGlassSurface glass tint={glassTint} variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
                 <Ionicons name={voiceMode ? "keypad-outline" : "mic-outline"} size={20} color={ui.accentInk} />
               </PressableScale>
             )}
@@ -2114,7 +2091,6 @@ export function ChatScreen({
                   }
                   setTray(attachmentsOpen ? "none" : "attachments");
                 }}>
-                <LiquidGlassSurface glass tint={glassTint} variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
                 <Animated.View
                   style={{
                     transform: [{ rotate: plusRotateAnim.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "45deg"] }) }],
@@ -2131,7 +2107,6 @@ export function ChatScreen({
               </View>
             ) : (
               <View style={styles.inputPill}>
-                <LiquidGlassSurface glass tint={glassTint} variant="capsule" borderRadius={INPUT_RADIUS} style={StyleSheet.absoluteFill} />
                 <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.inputSheen, inputFocusedState && styles.inputSheenFocused]} />
                 {chat?.direct === false && !imageRetry && (
                   <Pressable
@@ -2281,6 +2256,10 @@ export function ChatScreen({
       <TopGlassToast message={toast || undefined} onHide={clearToast} />
       <MediaLightbox
         visible={Boolean(lightboxUri)}
+        footer={lightboxUri && lightboxPhoto ? (
+          <ChatPhotoActions key={lightboxPhoto.path} uri={lightboxUri} path={lightboxPhoto.path}
+            available={() => !isRecalled(lightboxPhoto.messageId)} />
+        ) : undefined}
         items={lightboxUri ? [{
           key: lightboxUri,
           render: () => <ExpoImage source={{ uri: lightboxUri }} contentFit="contain" style={{ width: "100%", height: "100%" }} />,
@@ -2514,7 +2493,7 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     zIndex: 1,
   },
   titleBlock: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, maxWidth: "100%",
-    minHeight: 40, paddingHorizontal: 4, paddingVertical: 2, backgroundColor: "transparent" },
+    minHeight: 44, paddingLeft: 7, paddingRight: 14, paddingVertical: 4, backgroundColor: "transparent" },
   headerAvatarWrap: { position: "relative", alignItems: "center", justifyContent: "center" },
   avatarRippleRing: {
     position: "absolute",
@@ -2524,7 +2503,7 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     borderWidth: 1.5,
   },
   titleCopy: { flexShrink: 1, minWidth: 0 },
-  titleText: { fontSize: 16, fontWeight: "700", color: ui.ink },
+  titleText: { fontSize: 16, fontWeight: "600", color: ui.ink },
   errorBanner: {
     marginHorizontal: CHROME.screenInset,
     marginBottom: 8,
@@ -2573,35 +2552,20 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   bubble: {
     paddingHorizontal: 14,
     paddingVertical: 10,
-    borderRadius: 20,
-    borderWidth: 1,
+    borderRadius: RADIUS.bubble,
+    borderCurve: "continuous",
     overflow: "hidden",
-    shadowColor: ui.shadow,
-    shadowOffset: { width: 0, height: 5 },
-    shadowOpacity: 0.1,
-    shadowRadius: 12,
-    elevation: 2,
   },
   emojiOnlyBubble: {
     backgroundColor: "transparent",
-    borderWidth: 0,
     paddingHorizontal: 4,
     paddingVertical: 2,
-    shadowOpacity: 0,
-    elevation: 0,
   },
   emojiOnlyText: {
     fontSize: 32,
     lineHeight: 38,
   },
-  bubbleGleam: {
-    position: "absolute",
-    top: 0,
-    left: 8,
-    right: 8,
-    height: 1,
-  },
-  msgText: { fontSize: 14.5, lineHeight: 23, color: ui.ink },
+  msgText: { fontSize: 17, lineHeight: 25, color: ui.ink },
   failedWrap: { flexDirection: "row", alignItems: "center", gap: 8 },
   connectionFailureWrap: { alignItems: "flex-start", gap: 8 },
   failedText: { fontSize: 13, color: ui.danger },
@@ -2630,7 +2594,10 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth, borderColor: ui.line, backgroundColor: ui.background[0] },
   attachmentHint: { color: ui.muted, fontSize: 10, lineHeight: 14, textAlign: "center" },
   attachNotice: { fontSize: 12, color: ui.accentInk, textAlign: "center" },
-  composerRow: { flexDirection: "row", alignItems: "flex-end", gap: 6 },
+  composerRow: {
+    flexDirection: "row", alignItems: "flex-end", padding: 4,
+    borderRadius: RADIUS.cardOuter,
+  },
   composerButtonWrap: {
     width: 44, height: 44, borderRadius: RADIUS.pill,
     backgroundColor: "transparent",
@@ -2645,16 +2612,16 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   inputPill: {
     flex: 1, minWidth: 0, minHeight: INPUT_MIN_HEIGHT,
     flexDirection: "row", alignItems: "flex-end",
-    paddingHorizontal: 14, gap: 6,
+    paddingHorizontal: 10, gap: 4,
     borderRadius: INPUT_RADIUS,
     backgroundColor: "transparent",
     position: "relative",
   },
   inputSheen: {
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderRadius: INPUT_RADIUS, borderColor: ui.highlight, opacity: 0.48,
+    borderWidth: StyleSheet.hairlineWidth, borderColor: ui.highlight,
+    borderRadius: INPUT_RADIUS, backgroundColor: ui.background[0], opacity: 0.52,
   },
-  inputSheenFocused: { backgroundColor: ui.accentWash, opacity: 0.78 },
+  inputSheenFocused: { borderColor: ui.accent, opacity: 0.68 },
   replyStrip: { flexDirection: "row", alignItems: "center", minHeight: 38, gap: 8, paddingLeft: 12, paddingRight: 5 },
   replyStripText: { flex: 1, minWidth: 0, color: ui.muted, fontSize: 12 },
   replyRemove: { width: 32, height: 32, alignItems: "center", justifyContent: "center" },
@@ -2670,10 +2637,10 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     flex: 1,
     minHeight: INPUT_MIN_HEIGHT,
     maxHeight: INPUT_MAX_HEIGHT,
-    fontSize: 14.5,
-    lineHeight: 21,
+    fontSize: 16,
+    lineHeight: 22,
     color: ui.ink,
-    paddingVertical: 9,
+    paddingVertical: 11,
     textAlignVertical: "top",
     includeFontPadding: false,
     backgroundColor: "transparent",

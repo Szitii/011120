@@ -1,7 +1,8 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import type { AmbientColors, UiPalette } from "./skinTokens";
 
-export type BubbleSkinId = "auto" | "rose" | "mauve" | "ice" | "taupe";
+import { bubbleColors, type BubbleSkinId } from "./chatBubbles";
+export type { BubbleSkinId } from "./chatBubbles";
 export type ChatBgId = "auto" | "rose" | "mauve" | "ice" | "taupe";
 
 export type ChatThemePreference = {
@@ -122,63 +123,7 @@ export function resolveChatThemeStyles(pref: ChatThemePreference, ui: UiPalette,
         buildRadialGlowUri(ui.background[2], isDark ? 0.22 : 0.30),
       ] as const)
     : bgEntry[isDark ? "darkOrbs" : "lightOrbs"];
-  const otherGlassBg = isDark ? "rgba(38, 42, 54, 0.18)" : "rgba(255, 255, 255, 0.38)";
-  const otherGlassBorder = isDark ? "rgba(255, 255, 255, 0.20)" : "rgba(255, 255, 255, 0.86)";
-
-  if (pref.bubbleSkin === "auto") {
-    return {
-      background: bg,
-      orbs,
-      mineBg: isDark ? "rgba(96, 120, 148, 0.24)" : ui.accentWash,
-      mineBorder: isDark ? "rgba(210, 228, 248, 0.28)" : "rgba(255, 255, 255, 0.82)",
-      mineText: isDark ? "#F5F5F7" : ui.accentInk,
-      otherBg: otherGlassBg,
-      otherBorder: otherGlassBorder,
-    };
-  }
-
-  if (pref.bubbleSkin === "rose") {
-    return {
-      background: bg,
-      orbs,
-      mineBg: isDark ? "rgba(156, 112, 128, 0.22)" : "rgba(196, 152, 166, 0.42)",
-      mineBorder: isDark ? "rgba(248, 224, 232, 0.28)" : "rgba(255, 255, 255, 0.80)",
-      mineText: isDark ? "#FAF5F7" : "#2D2126",
-      otherBg: otherGlassBg,
-      otherBorder: otherGlassBorder,
-    };
-  }
-  if (pref.bubbleSkin === "mauve") {
-    return {
-      background: bg,
-      orbs,
-      mineBg: isDark ? "rgba(128, 118, 156, 0.22)" : "rgba(174, 162, 196, 0.42)",
-      mineBorder: isDark ? "rgba(232, 226, 248, 0.28)" : "rgba(255, 255, 255, 0.80)",
-      mineText: isDark ? "#F6F5FA" : "#242030",
-      otherBg: otherGlassBg,
-      otherBorder: otherGlassBorder,
-    };
-  }
-  if (pref.bubbleSkin === "taupe") {
-    return {
-      background: bg,
-      orbs,
-      mineBg: isDark ? "rgba(134, 126, 116, 0.22)" : "rgba(194, 184, 170, 0.42)",
-      mineBorder: isDark ? "rgba(242, 238, 232, 0.26)" : "rgba(255, 255, 255, 0.80)",
-      mineText: isDark ? "#F5F3F0" : "#2B2825",
-      otherBg: otherGlassBg,
-      otherBorder: otherGlassBorder,
-    };
-  }
-  return {
-    background: bg,
-    orbs,
-    mineBg: isDark ? "rgba(96, 120, 148, 0.22)" : "rgba(152, 176, 202, 0.42)",
-    mineBorder: isDark ? "rgba(210, 228, 248, 0.28)" : "rgba(255, 255, 255, 0.82)",
-    mineText: isDark ? ui.mineInk : "#1E293B",
-    otherBg: otherGlassBg,
-    otherBorder: otherGlassBorder,
-  };
+  return { background: bg, orbs, ...bubbleColors(pref.bubbleSkin, ui, isDark) };
 }
 
 const storageKey = (ownerId: string, chatId: string) => `companion:chat-theme:v2:${JSON.stringify([ownerId, chatId])}`;
