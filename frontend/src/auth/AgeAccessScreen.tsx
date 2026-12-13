@@ -7,14 +7,18 @@ import { CommunityButton } from "../community/components";
 import { SubPageHeader } from "../components/SubPageHeader";
 import { FeedbackScreen } from "../feedback/FeedbackScreen";
 import { supportsSupport } from "../feedback/support";
+import { AccountDeletionSheet } from "../settings/SettingsScreen";
+import type { AccountBinding } from "./account-session";
 import { saveAccountExport } from "../settings/account-export";
 import { SPACING } from "../theme/layoutTokens";
 import { useSkin } from "../theme/SkinProvider";
 import { BirthDateSheet } from "./BirthDateSheet";
 import { useBirthDate } from "./useBirthDate";
 
-export function AgeAccessScreen({ gate, client, clearPending, onRetry, onSignOut, download }: {
+export function AgeAccessScreen({ gate, client, clearPending, onRetry, onSignOut, download, closeAccount, email }: {
   gate: AgeGate;
+  email?: string;
+  closeAccount?: AccountBinding["closeAccount"];
   client?: ChatClient;
   clearPending?: () => Promise<void>;
   onRetry: () => void;
@@ -22,7 +26,7 @@ export function AgeAccessScreen({ gate, client, clearPending, onRetry, onSignOut
   download?: () => Promise<string>;
 }) {
   const { ui } = useSkin();
-  const [page, setPage] = useState<"access" | "birthday" | "support" | "export">("access");
+  const [page, setPage] = useState<"access" | "birthday" | "support" | "export" | "delete">("access");
   const [notice, setNotice] = useState("");
   const exporting = useRef(false);
   const missing = gate === "BIRTH_DATE_REQUIRED";
@@ -62,6 +66,9 @@ export function AgeAccessScreen({ gate, client, clearPending, onRetry, onSignOut
     {download && <CommunityButton disabled={busy} label={busy ? "正在导出…" : "导出我的数据"} onPress={() => void exportCopy()} />}
     {!!notice && <Text accessibilityLiveRegion="polite" style={{ color: ui.ink }}>{notice}</Text>}
     <CommunityButton disabled={busy} label="退出登录" onPress={onSignOut} />
+    {closeAccount && <CommunityButton disabled={busy} label="注销账号" onPress={() => setPage("delete")} />}
+    {closeAccount && <AccountDeletionSheet visible={page === "delete"} onClose={() => setPage("access")}
+      email={email} closeAccount={closeAccount} canExport={!!download} />}
     {canFill && page === "birthday" && <BirthDateSheet value={birth.value} reload={birth.reload}
       onSave={async date => { await birth.save(date); onRetry(); }} onClose={() => setPage("access")} />}
   </ScrollView>;

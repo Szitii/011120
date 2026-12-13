@@ -220,3 +220,12 @@ test("截屏先询问再查找，连续截图和权限不足走选图，不请�
   assert.doesNotMatch(toast, /requestPermissionsAsync|requestMediaLibraryPermissionsAsync/);
   assert.match(read("App.tsx"), /capture\?\.target === captureKey/);
 });
+
+test("受限账号沿用设置的注销验证，城市显示区县，导入说明区分更新和新建", () => {
+  const settings = read("src/settings/SettingsScreen.tsx");
+  assert.match(settings, /<AccountDeletionSheet visible=/);
+  assert.match(settings, /await closeAccount\(password\)/);
+  assert.match(read("src/auth/AgeAccessScreen.tsx"), /closeAccount && <AccountDeletionSheet/);
+  assert.match(read("src/settings/CitySettings.tsx"), /place.admin1, place.admin2, place.country/);
+  assert.match(read("src/onboarding/BringCompanionScreen.tsx"), /未勾选的保持不变/);
+});

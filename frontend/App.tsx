@@ -1151,7 +1151,8 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
   if (identity.kind === "error" && identity.ageGate && account) {
     return <SafeAreaView style={styles.safe}>
       <AmbientBackdrop />
-      <AgeAccessScreen gate={identity.ageGate} client={client.api.chat}
+      <AgeAccessScreen key={account.generation} email={account.email} closeAccount={account.closeAccount}
+        gate={identity.ageGate} client={client.api.chat}
         clearPending={account.clearPendingBirthDate}
         download={client.api.exportAccount ? () => client.api.exportAccount!() : undefined}
         onSignOut={account.signOut} onRetry={() => setIdentityRevision(value => value + 1)} />

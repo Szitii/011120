@@ -228,7 +228,8 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
   const selectedConnection = canConfigureConnection ? connectionKind : undefined;
   const candidates = review?.draft?.candidates ?? [];
   const required = candidates.find(item => item.field === "displayName" && item.approvable && item.value != null);
-  const labels: Record<string, string> = { displayName: "名字", identitySummary: "简介", personaTraits: "性格", memory: "记忆", dialogueExamples: "示例对话", worldEntry: "世界书条目" };
+  const labels: Record<string, string> = { displayName: "名字", speakingStyle: "说话方式", values: "价值观", boundaries: "边界",
+    aspirations: "愿望", body: "正文", description: "描述", personality: "性格", identitySummary: "简介", personaTraits: "性格", memory: "记忆", dialogueExamples: "示例对话", worldEntry: "世界书条目" };
 
   async function run(work: () => Promise<void>) {
     if (pending.current) return;
@@ -649,6 +650,9 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
       </GlassCard>}
 
       {step === "review" && <>
+        {existingCompanionId && <Text style={s.body}>
+          名字会随本次导入更新。勾选的人设项会替换原内容，未勾选的保持不变。
+        </Text>}
         {existingCompanionId && candidates.some(item => item.field === "worldEntry" || item.field === "memory") &&
           <Text style={s.body}>已有内容和新条目合计，记忆最多 {MEMORY_LIMIT} 条，世界书最多 {WORLD_LIMIT} 条。可取消勾选不需要的条目。</Text>}
         {candidates.map(item => <GlassCard key={item.id}>
@@ -656,7 +660,7 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
           <Text style={s.body}>{item.approvable && item.value != null
             ? formatCandidatePreview(item.field, item.value)
             : "该项未通过检查，无法带入。"}</Text>
-          {item.approvable && item.value != null && item.id !== required?.id && <Check label="保留这项" checked={selected.includes(item.id)}
+          {item.approvable && item.value != null && item.id !== required?.id && <Check label={existingCompanionId ? "导入这项" : "保留这项"} checked={selected.includes(item.id)}
             onPress={() => setSelected(current => current.includes(item.id) ? current.filter(id => id !== item.id) : [...current, item.id])}
             disabled={busy} />}
         </GlassCard>)}

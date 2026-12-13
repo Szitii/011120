@@ -141,10 +141,6 @@ export function SettingsScreen({
     appearanceFade.stopAnimation();
     skinMistAnim.stopAnimation();
   }, [appearanceFade, skinMistAnim]);
-  const [deletionPassword, setDeletionPassword] = useState("");
-  const [deletionError, setDeletionError] = useState("");
-  const [deletingAccount, setDeletingAccount] = useState(false);
-  const deletionPending = useRef(false);
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [passwordVisible, setPasswordVisible] = useState(false);
@@ -246,31 +242,6 @@ export function SettingsScreen({
   const canOpenCity = cityApi && companionWeather === true;
 
   const canUpdatePassword = Boolean(account?.updatePassword);
-
-  function closeDeletionSheet() {
-    if (deletionPending.current) return;
-    Keyboard.dismiss();
-    closeOverlay("delete");
-    setDeletionPassword("");
-    setDeletionError("");
-  }
-
-  async function confirmAccountDeletion() {
-    if (!closeAccount || !deletionPassword || deletionPending.current) return;
-    deletionPending.current = true;
-    setDeletingAccount(true);
-    setDeletionError("");
-    const password = deletionPassword;
-    setDeletionPassword("");
-    Keyboard.dismiss();
-    try {
-      const result = await closeAccount(password);
-      if (!result.ok) setDeletionError(result.message);
-    } finally {
-      deletionPending.current = false;
-      setDeletingAccount(false);
-    }
-  }
 
   function openPasswordSheet() {
     setNewPassword("");
@@ -766,64 +737,9 @@ export function SettingsScreen({
         )}
       </BottomSheet>
 
-      <BottomSheet
-        visible={overlay === "delete"}
-        title="注销账号"
-        actions={closeAccount && <Pressable
-            accessibilityRole="button"
-            accessibilityState={{ disabled: deletingAccount || !deletionPassword, busy: deletingAccount }}
-            disabled={deletingAccount || !deletionPassword}
-            onPress={() => void confirmAccountDeletion()}
-            style={[styles.secondaryButton, (deletingAccount || !deletionPassword) && styles.buttonDisabled]}
-          >
-            <Text style={[styles.secondaryButtonText, styles.rowLabelDanger]}>{deletingAccount ? "正在注销…" : "确认注销账号"}</Text>
-          </Pressable>}
-        avoidKeyboard
-        onClose={closeDeletionSheet}
-      >
-        {closeAccount ? <View style={styles.sheetBody}>
-          <Text style={styles.sheetDescription}>注销后，所有设备上的登录立即失效，你与家机的主页、头像、动态和评论将不可见。家机会停止主动联系、提醒和发帖等活动。</Text>
-          <Text style={styles.sheetDescription}>已保存的 API 密钥及 Agent 连接凭证会被销毁。聊天、记忆、动态等数据仍在服务器留档。App 内无法恢复账号。</Text>
-          <Text style={styles.sheetDescription}>同一邮箱重新注册会创建全新账号，原来的家机和聊天不会回来。{exportAccount ? "如需保存副本，请先在设置中导出我的数据。" : ""}</Text>
-          <Text style={styles.fieldLabel}>输入 {account?.email} 的登录密码</Text>
-          <View style={styles.passwordRow}>
-            <WellTextInput
-              accessibilityLabel="当前账号的登录密码"
-              autoCapitalize="none"
-              autoCorrect={false}
-              autoComplete="current-password"
-              textContentType="password"
-              secureTextEntry
-              editable={!deletingAccount}
-              value={deletionPassword}
-              onChangeText={setDeletionPassword}
-              style={styles.passwordInput}
-            />
-          </View>
-          {deletionError !== "" && <Text accessibilityRole="alert" style={styles.errorText}>{deletionError}</Text>}
-
-        </View> : <View style={styles.sheetBody}>
-          <Text style={styles.sheetDescription}>
-            {isCompanion ? "请切回用户身份，再验证邮箱账号密码办理注销。" : "注销需要有效的邮箱登录会话。"}
-          </Text>
-          <Text style={styles.sheetDescription}>
-            如需了解账号注销和数据清理的办理方式，可通过「意见反馈」咨询。请勿提供密码或验证码。
-          </Text>
-          {onOpenFeedback ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="前往意见反馈申请注销"
-              onPress={() => {
-                closeDeletionSheet();
-                onOpenFeedback();
-              }}
-              style={({ pressed }) => [styles.secondaryButton, pressed && { opacity: 0.82 }]}
-            >
-              <Text style={styles.secondaryButtonText}>前往意见反馈</Text>
-            </Pressable>
-          ) : null}
-        </View>}
-      </BottomSheet>
+      <AccountDeletionSheet visible={overlay === "delete"} onClose={() => closeOverlay("delete")}
+        closeAccount={closeAccount} email={account?.email} isCompanion={isCompanion}
+        canExport={!!exportAccount} onOpenFeedback={onOpenFeedback} />
     </View>
   );
 }
@@ -1042,3 +958,105 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   secondaryButtonText: { fontSize: 14, fontWeight: "600", color: ui.accentInk },
   buttonDisabled: { opacity: 0.5 },
 });
+
+export function AccountDeletionSheet({ visible, onClose, closeAccount, email, isCompanion, canExport, onOpenFeedback }: {
+  visible: boolean;
+  onClose: () => void;
+  closeAccount?: (password: string) => Promise<SelfServiceResult>;
+  email?: string;
+  isCompanion?: boolean;
+  canExport: boolean;
+  onOpenFeedback?: () => void;
+}) {
+  const styles = useThemedStyles(createStyles);
+  const [deletionPassword, setDeletionPassword] = useState("");
+  const [deletionError, setDeletionError] = useState("");
+  const [deletingAccount, setDeletingAccount] = useState(false);
+  const deletionPending = useRef(false);
+
+  function closeDeletionSheet() {
+    if (deletionPending.current) return;
+    Keyboard.dismiss();
+    onClose();
+    setDeletionPassword("");
+    setDeletionError("");
+  }
+
+  async function confirmAccountDeletion() {
+    if (!closeAccount || !deletionPassword || deletionPending.current) return;
+    deletionPending.current = true;
+    setDeletingAccount(true);
+    setDeletionError("");
+    const password = deletionPassword;
+    setDeletionPassword("");
+    Keyboard.dismiss();
+    try {
+      const result = await closeAccount(password);
+      if (!result.ok) setDeletionError(result.message);
+    } catch {
+      setDeletionError("未能确认注销结果，请重新检查登录状态。");
+    } finally {
+      deletionPending.current = false;
+      setDeletingAccount(false);
+    }
+  }
+
+  return <BottomSheet
+        visible={visible}
+        title="注销账号"
+        actions={closeAccount && <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ disabled: deletingAccount || !deletionPassword, busy: deletingAccount }}
+            disabled={deletingAccount || !deletionPassword}
+            onPress={() => void confirmAccountDeletion()}
+            style={[styles.secondaryButton, (deletingAccount || !deletionPassword) && styles.buttonDisabled]}
+          >
+            <Text style={[styles.secondaryButtonText, styles.rowLabelDanger]}>{deletingAccount ? "正在注销…" : "确认注销账号"}</Text>
+          </Pressable>}
+        avoidKeyboard
+        onClose={closeDeletionSheet}
+      >
+        {closeAccount ? <View style={styles.sheetBody}>
+          <Text style={styles.sheetDescription}>注销后，所有设备上的登录立即失效，你与家机的主页、头像、动态和评论将不可见。家机会停止主动联系、提醒和发帖等活动。</Text>
+          <Text style={styles.sheetDescription}>已保存的 API 密钥及 Agent 连接凭证会被销毁。聊天、记忆、动态等数据仍在服务器留档。App 内无法恢复账号。</Text>
+          <Text style={styles.sheetDescription}>同一邮箱重新注册会创建全新账号，原来的家机和聊天不会回来。{canExport ? "如需保存副本，请先导出我的数据。" : ""}</Text>
+          <Text style={styles.fieldLabel}>输入 {email} 的登录密码</Text>
+          <View style={styles.passwordRow}>
+            <WellTextInput
+              accessibilityLabel="当前账号的登录密码"
+              autoCapitalize="none"
+              autoCorrect={false}
+              autoComplete="current-password"
+              textContentType="password"
+              secureTextEntry
+              editable={!deletingAccount}
+              value={deletionPassword}
+              onChangeText={setDeletionPassword}
+              style={styles.passwordInput}
+            />
+          </View>
+          {deletionError !== "" && <Text accessibilityRole="alert" style={styles.errorText}>{deletionError}</Text>}
+
+        </View> : <View style={styles.sheetBody}>
+          <Text style={styles.sheetDescription}>
+            {isCompanion ? "请切回用户身份，再验证邮箱账号密码办理注销。" : "注销需要有效的邮箱登录会话。"}
+          </Text>
+          <Text style={styles.sheetDescription}>
+            如需了解账号注销和数据清理的办理方式，可通过「意见反馈」咨询。请勿提供密码或验证码。
+          </Text>
+          {onOpenFeedback ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="前往意见反馈申请注销"
+              onPress={() => {
+                closeDeletionSheet();
+                onOpenFeedback();
+              }}
+              style={({ pressed }) => [styles.secondaryButton, pressed && { opacity: 0.82 }]}
+            >
+              <Text style={styles.secondaryButtonText}>前往意见反馈</Text>
+            </Pressable>
+          ) : null}
+        </View>}
+      </BottomSheet>;
+}
