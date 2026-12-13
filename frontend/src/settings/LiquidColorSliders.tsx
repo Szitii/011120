@@ -259,7 +259,7 @@ export function LiquidColorSliders() {
       <View style={styles.orbRow}>
         {SKIN_PRESET_IDS.map(id => {
           const preset = BUILTIN_SKINS[id];
-          const active = skinPreference === id && skinHue === SKIN_PRESET_ANCHORS[id].hue;
+          const active = !isDynamicSkin && skinPreference === id && skinHue === SKIN_PRESET_ANCHORS[id].hue;
           return (
             <PresetOrbItem
               key={id}

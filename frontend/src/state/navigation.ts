@@ -22,6 +22,7 @@ export type Route =
   | { type: "dm-inbox"; share?: CommunityShareTarget }
   | { type: "dm-thread"; share?: CommunityShareTarget; messageId?: string }
     & ({ conversationId: string; recipient?: never } | { conversationId?: never; recipient: CommunityActor })
+  | { type: "notices" }
   | { type: "community-target"; target: CommunityTarget }
   | { type: "community-search"; initialQuery?: string; initialCategory?: CommunitySearchCategory }
   | { type: "skill-hall"; companionId?: string; skillId?: string }
@@ -116,6 +117,7 @@ const headers = {
   "chat": "screen",
   "dm-inbox": "screen",
   "dm-thread": "screen",
+  "notices": "screen",
   "community-target": "context",
   "community-search": "screen",
   "skill-hall": "screen",

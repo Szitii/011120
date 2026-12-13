@@ -11,10 +11,8 @@ export const SKIN_PRESET_ANCHORS: Record<SkinId, { hue: number; tone: number }> 
   titanium: { hue: 218, tone: 0.92 },
 };
 
-export function skinPresetState(id: SkinPresetId, current: SkinId, tone: number) {
-  const anchor = SKIN_PRESET_ANCHORS[id];
-  const keepTone = tone >= 0.5 || tone !== SKIN_PRESET_ANCHORS[current].tone;
-  return { hue: anchor.hue, tone: keepTone ? tone : anchor.tone, enabled: keepTone && tone !== anchor.tone };
+export function skinPresetState(id: SkinPresetId, _current?: SkinId, _tone?: number) {
+  return { ...SKIN_PRESET_ANCHORS[id], enabled: false };
 }
 
 export type AmbientColors = readonly [string, string, string];

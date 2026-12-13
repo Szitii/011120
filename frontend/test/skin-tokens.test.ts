@@ -31,10 +31,10 @@ test("the skin picker offers three light tones and retains the internal dark pal
   assert.equal(BUILTIN_SKINS.titanium.colors.tabInactive, "#94A3B8");
 });
 
-test("picking a tone preserves manual brightness and the current dark setting", () => {
+test("picking a preset resets custom tone and brightness back to the preset anchor", () => {
   assert.deepEqual(skinPresetState("pearl", "default", 0.14), { hue: 342, tone: 0.22, enabled: false });
-  assert.deepEqual(skinPresetState("glacier", "pearl", 0.36), { hue: 212, tone: 0.36, enabled: true });
-  assert.deepEqual(skinPresetState("default", "titanium", 0.92), { hue: 218, tone: 0.92, enabled: true });
+  assert.deepEqual(skinPresetState("glacier", "pearl", 0.36), { hue: 212, tone: 0.24, enabled: false });
+  assert.deepEqual(skinPresetState("default", "titanium", 0.92), { hue: 218, tone: 0.14, enabled: false });
 });
 
 test("ice and peach palettes use different page, button and selection colors", () => {

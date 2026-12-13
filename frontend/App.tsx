@@ -119,6 +119,7 @@ import { ModalDepthProvider, SpatialDepthStage } from "./src/state/modalDepth";
 import { PressableScale } from "./src/components/PressableScale";
 import { PrivateHomeScreen } from "./src/home/PrivateHomeScreen";
 import { MessagesHeaderActions, MessagesScreen } from "./src/messages/MessagesScreen";
+import { UnifiedNotices } from "./src/messages/UnifiedNotices";
 import type { ChatPreferenceMap } from "./src/messages/chat-preferences";
 import { NewMessageBanner } from "./src/messages/NewMessageBanner";
 import { chatUnreadTotal, isCurrentConversation } from "./src/messages/conversation-summary";
@@ -1187,9 +1188,8 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
           routeIsRoot={route.type === "root"}
           rootTab={nav.rootTab}
           messagesAccessory={messagesVisible ? <MessagesHeaderActions
-            privateUnread={privateUnread}
-            reservePrivateMessages={Boolean(dms && viewer?.kind === "OWNER")}
-            onPrivateMessages={dmsEnabled ? () => openFromTab("messages", { type: "dm-inbox" }) : undefined}
+            noticesUnread={communityUnread + ownerInboxUnread}
+            onOpenNotices={viewer ? () => openFromTab("messages", { type: "notices" }) : undefined}
             searching={messagesHeaderMode === "search"}
             onSearch={() => {
               if (messagesHeaderMode === "search") Keyboard.dismiss();
@@ -1368,6 +1368,9 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
             api={client.api}
             viewer={viewer}
             chatClient={canUseChat ? client.api.chat : undefined}
+            dmClient={dms}
+            dmsEnabled={dmsEnabled}
+            onDmThread={conversationId => openFromTab("messages", { type: "dm-thread", conversationId })}
             ownerId={ownerId}
             draftStore={canUseChat ? chatDrafts : undefined}
             unread={{ chats: chatsUnread, community: communityUnread, owner: ownerInboxUnread }}
@@ -1562,6 +1565,28 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
         </CommunityTransition>
       )}
 
+      {route.type === "notices" && viewer && (
+        <View style={styles.rootContent}>
+          <View style={{ paddingHorizontal: CHROME.screenInset, paddingTop: 6, paddingBottom: 8 }}>
+            <SubPageHeader title="通知" onBack={goBack} />
+          </View>
+          <UnifiedNotices
+            api={client.api}
+            viewer={viewer}
+            active={appActive}
+            query=""
+            companions={availableCompanions}
+            onCommunity={openCommunity}
+            onLife={(item, grouped) => setNav(current => pushRoute(current, {
+              type: "life-archive",
+              home: { companionId: item.companionId, companionName: availableCompanions.find(c => c.companionId === item.companionId)?.displayName ?? "家机" },
+              ...(grouped ? {} : { eventId: item.lifeEventId ?? item.id }),
+            }))}
+            onRead={refreshBadges}
+            onOptimisticRead={refreshNoticeBadges.begin}
+          />
+        </View>
+      )}
       {route.type === "dm-inbox" && dms && viewer && (
         <DmInbox client={dms} community={targetCommunity} viewer={viewer} enabled={dmsEnabled} share={route.share}
           onBack={goBack} onOpenBirthday={!birth.value?.birthDate ? openBirthday : undefined} onBadgeRefresh={refreshBadges}

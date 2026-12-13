@@ -90,18 +90,15 @@ export function SkinProvider({ children }: { children: React.ReactNode }) {
     selected.current = true;
     setSkinPreference(id);
     setHasSavedPreference(true);
-    const rawNext = id === "system"
+    const next = id === "system"
       ? { ...SKIN_PRESET_ANCHORS[colorScheme === "dark" ? "titanium" : "default"], enabled: false }
-      : skinPresetState(id, skinId, skinTone);
-    const next = id === "default" && rawNext.tone < 0.5
-      ? { ...SKIN_PRESET_ANCHORS.default, enabled: false }
-      : rawNext;
+      : skinPresetState(id);
     setDynamicState(next);
     writes.current = writes.current
       .then(() => AsyncStorage.setItem(skinStorage, id))
       .then(() => AsyncStorage.setItem(dynamicSkinStorage, JSON.stringify(next)))
       .catch(() => undefined);
-  }, [colorScheme, skinId, skinTone]);
+  }, [colorScheme]);
   const setDynamicSkin = useCallback((hue: number, tone: number, persist = true) => {
     selected.current = true;
     const next = { hue, tone, enabled: true };

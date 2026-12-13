@@ -123,44 +123,24 @@ export function AppHeader({
           {routeIsRoot && rootTab === "world" && worldAccessory}
           {routeIsRoot && rootTab === "messages" && messagesAccessory}
           {routeIsRoot && rootTab === "my" && (
-            <>
-              <PressableScale
-                variant="capsule"
-                haptic="impactLight"
-                onPress={onOpenAppearance ?? onOpenSettings}
-                style={[
-                  styles.headerIconBtn,
-                  {
-                    borderWidth: 0.5,
-                    borderColor: capsuleRim,
-                  },
-                ]}
-                contentStyle={styles.headerIconInner}
-                accessibilityRole="button"
-                accessibilityLabel="外观与主题"
-              >
-                <LiquidGlassSurface glass variant="capsule" borderRadius={20} style={StyleSheet.absoluteFill} />
-                <Ionicons name="color-palette-outline" size={18} color={ink} />
-              </PressableScale>
-              <PressableScale
-                variant="capsule"
-                haptic="impactLight"
-                onPress={onOpenSettings}
-                style={[
-                  styles.headerIconBtn,
-                  {
-                    borderWidth: 0.5,
-                    borderColor: capsuleRim,
-                  },
-                ]}
-                contentStyle={styles.headerIconInner}
-                accessibilityRole="button"
-                accessibilityLabel="打开设置"
-              >
-                <LiquidGlassSurface glass variant="capsule" borderRadius={20} style={StyleSheet.absoluteFill} />
-                <Ionicons name="settings-outline" size={18} color={ink} />
-              </PressableScale>
-            </>
+            <PressableScale
+              variant="capsule"
+              haptic="impactLight"
+              onPress={onOpenSettings}
+              style={[
+                styles.headerIconBtn,
+                {
+                  borderWidth: 0.5,
+                  borderColor: capsuleRim,
+                },
+              ]}
+              contentStyle={styles.headerIconInner}
+              accessibilityRole="button"
+              accessibilityLabel="打开设置"
+            >
+              <LiquidGlassSurface glass variant="capsule" borderRadius={20} style={StyleSheet.absoluteFill} />
+              <Ionicons name="settings-outline" size={18} color={ink} />
+            </PressableScale>
           )}
           {identityLoading && <DewdropLoader size="sm" />}
         </View>

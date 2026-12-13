@@ -8,7 +8,12 @@ import { Pressable } from "../components/TouchTarget";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import type { Chat, SupportMessage } from "../../../contracts/chat";
 import type { ActorContext } from "../../../contracts/community";
+import type { DmConversation } from "../../../contracts/dms";
 import { safeClientMessage } from "../adapters/real-api";
+import { stripChatToolMarkup } from "../chat/chat-content";
+import type { DmClient } from "../dms/client";
+import { mergeMixedInboxRows, splitPendingDmRequests, type MixedMessageRow } from "./mixed-inbox";
+import { poll } from "../state/polling";
 import { officialConversationIndex } from "../feedback/support";
 import type { ChatClient } from "../chat/client";
 import type { ChatDraftStore } from "../chat/draftStore";
@@ -70,12 +75,11 @@ function unreadLabel(label: string, count: number) {
 
 type ConversationInbox = ReturnType<typeof useConversationInbox>;
 
-export function MessagesHeaderActions({ onSearch, onStart, onPrivateMessages, privateUnread = 0, reservePrivateMessages, searching }: {
+export function MessagesHeaderActions({ onSearch, onStart, onOpenNotices, noticesUnread = 0, searching }: {
   onSearch: () => void;
   onStart?: () => void;
-  onPrivateMessages?: () => void;
-  privateUnread?: number;
-  reservePrivateMessages?: boolean;
+  onOpenNotices?: () => void;
+  noticesUnread?: number;
   searching: boolean;
 }) {
   const { ui } = useSkin();
@@ -87,14 +91,14 @@ export function MessagesHeaderActions({ onSearch, onStart, onPrivateMessages, pr
         <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
         <Ionicons name={searching ? "close" : "search-outline"} size={19} color={ui.ink} />
       </PressableScale>
-      {onPrivateMessages ? (
-        <PressableScale variant="capsule" haptic="selection" accessibilityRole="button" accessibilityLabel={unreadLabel("私信和请求", privateUnread)}
-          onPress={onPrivateMessages} style={styles.composeBtnWrap} contentStyle={styles.composeBtnInner}>
+      {onOpenNotices && (
+        <PressableScale variant="capsule" haptic="selection" accessibilityRole="button" accessibilityLabel={unreadLabel("互动与系统通知", noticesUnread)}
+          onPress={onOpenNotices} style={styles.composeBtnWrap} contentStyle={styles.composeBtnInner}>
           <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
-          <Ionicons name="mail-outline" size={19} color={ui.ink} />
-          {privateUnread > 0 && <View style={styles.unreadDot} />}
+          <Ionicons name="notifications-outline" size={19} color={ui.ink} />
+          {noticesUnread > 0 && <View style={styles.unreadDot} />}
         </PressableScale>
-      ) : reservePrivateMessages ? <View pointerEvents="none" style={styles.composeSlot} /> : null}
+      )}
       {onStart && (
         <PressableScale variant="capsule" haptic="selection" accessibilityRole="button" accessibilityLabel="发起聊天"
           onPress={onStart} style={styles.composeBtnWrap} contentStyle={styles.composeBtnInner}>
@@ -107,13 +111,15 @@ export function MessagesHeaderActions({ onSearch, onStart, onPrivateMessages, pr
 }
 
 export function MessagesScreen({
-  api, viewer, chatClient, ownerId, draftStore, inbox, unread, companions, visible, onChat, onStartChat,
+  api, viewer, chatClient, dmClient, dmsEnabled = false, ownerId, draftStore, inbox, unread, companions, visible, onChat, onDmThread, onStartChat,
   onOpenCompanionProfile, onCreateGroup, onCommunityTarget, onLife, onRead, supportUnread = 0, onOpenSupport,
   headerMode, onCloseHeaderMode, onPreferences, onOptimisticRead,
 }: {
   api: ClientApi;
   viewer: ActorContext;
   chatClient?: ChatClient;
+  dmClient?: DmClient;
+  dmsEnabled?: boolean;
   ownerId?: string;
   draftStore?: ChatDraftStore;
   inbox: ConversationInbox;
@@ -121,6 +127,7 @@ export function MessagesScreen({
   companions: OwnerCompanionSummary[];
   visible: boolean;
   onChat: (chat: Chat, selection?: HistorySelection) => void;
+  onDmThread?: (conversationId: string) => void;
   onStartChat: (companion: OwnerCompanionSummary) => void;
   onOpenCompanionProfile?: (companionId: string, chatId?: string) => void;
   onCommunityTarget: (target: CommunityTarget) => void;
@@ -136,42 +143,22 @@ export function MessagesScreen({
 }) {
   const { ui } = useSkin();
   const styles = useThemedStyles(createStyles);
-  const [selectedSection, setSection] = useState<"chats" | "notices">("chats");
-  const section = chatClient ? selectedSection : "notices";
   const [query, setQuery] = useState("");
   const active = useAppIsActive() && visible;
   const searching = headerMode === "search";
-  const searchChats = section === "chats" && searching && Boolean(query.trim());
+  const searchChats = Boolean(chatClient) && searching && Boolean(query.trim());
   useEffect(() => {
     if (!searching || !visible) setQuery("");
   }, [searching, visible]);
 
   return (
     <View style={styles.page}>
-      <View accessibilityRole="tablist" style={styles.tabs}>
-        {([
-          { key: "chats", label: "会话", count: unread.chats + supportUnread },
-          { key: "notices", label: "通知", count: unread.community + unread.owner },
-        ] as const).filter(item => item.key !== "chats" || chatClient).map(({ key, label, count }) => {
-          const selected = section === key;
-          return (
-            <Pressable key={key} accessibilityRole="tab" accessibilityState={{ selected }}
-              accessibilityLabel={unreadLabel(label, count)} onPress={() => setSection(key)} style={styles.tab}>
-              <View style={styles.tabLabel}>
-                <Text style={[styles.tabText, selected && styles.tabTextSelected]}>{label}</Text>
-                {count > 0 && <View style={styles.tabUnreadDot} />}
-              </View>
-              {selected && <View style={styles.underline} />}
-            </Pressable>
-          );
-        })}
-      </View>
       {searching && (
         <View style={styles.searchBar}>
           <NeumorphicWell borderRadius={RADIUS.chip} style={StyleSheet.absoluteFill} />
           <Ionicons name="search-outline" size={17} color={ui.secondaryIcon} />
-          <TextInput autoFocus accessibilityLabel={section === "chats" ? "搜索会话" : "搜索通知"}
-            placeholder={section === "chats" ? "搜索会话、成员或聊天记录" : "搜索通知"}
+          <TextInput autoFocus accessibilityLabel={chatClient ? "搜索会话" : "搜索通知"}
+            placeholder={chatClient ? "搜索会话、成员或聊天记录" : "搜索通知"}
             placeholderTextColor={ui.placeholder} value={query} onChangeText={setQuery}
             returnKeyType="search" autoCapitalize="none" autoCorrect={false} style={styles.searchInput} />
           {!!query && <Pressable accessibilityRole="button" accessibilityLabel="清空搜索" onPress={() => setQuery("")} hitSlop={8}>
@@ -180,20 +167,21 @@ export function MessagesScreen({
         </View>
       )}
       <View style={styles.listViewport}>
-        {chatClient && (
-          <View style={[styles.listViewport, (section !== "chats" || searchChats) && styles.hiddenPane]}>
-            <ConversationList client={chatClient} ownerId={ownerId} draftStore={draftStore}
-              active={active && section === "chats" && !searchChats} onChat={onChat} onOpenSupport={onOpenSupport}
-              supportUnread={supportUnread} onOpenCompanionProfile={onOpenCompanionProfile}
-              inbox={inbox} onPreferences={onPreferences} onRead={onRead} />
-          </View>
-        )}
-        {searchChats && chatClient && <GlobalChatSearch chats={inbox.items} error={inbox.error} onRefresh={() => void inbox.refresh(true)}
-          client={chatClient} query={query} onChat={onChat} onOpenSupport={onOpenSupport} />}
-        <View style={[styles.listViewport, section !== "notices" && styles.hiddenPane]}>
-          <UnifiedNotices api={api} viewer={viewer} active={active && section === "notices"} query={query}
+        {chatClient ? (
+          <>
+            <View style={[styles.listViewport, searchChats && styles.hiddenPane]}>
+              <ConversationList client={chatClient} dmClient={dmClient} dmsEnabled={dmsEnabled} ownerId={ownerId} draftStore={draftStore}
+                active={active && !searchChats} onChat={onChat} onDmThread={onDmThread} onOpenSupport={onOpenSupport}
+                supportUnread={supportUnread} onOpenCompanionProfile={onOpenCompanionProfile}
+                inbox={inbox} onPreferences={onPreferences} onRead={onRead} />
+            </View>
+            {searchChats && <GlobalChatSearch chats={inbox.items} error={inbox.error} onRefresh={() => void inbox.refresh(true)}
+              client={chatClient} query={query} onChat={onChat} onOpenSupport={onOpenSupport} />}
+          </>
+        ) : (
+          <UnifiedNotices api={api} viewer={viewer} active={active} query={query}
             companions={companions} onCommunity={onCommunityTarget} onLife={onLife} onRead={onRead} onOptimisticRead={onOptimisticRead} />
-        </View>
+        )}
         <ProgressiveBlurEdge edge="top" height={22} />
       </View>
       {chatClient && <StartChatSheet visible={visible && headerMode === "start"} onClose={onCloseHeaderMode}
@@ -206,13 +194,16 @@ export function MessagesScreen({
 
 type OpenSwipeRow = { id: string; close: () => void };
 
-function ConversationList({ client, ownerId, draftStore, active, onChat, onOpenCompanionProfile, onOpenSupport, supportUnread,
+function ConversationList({ client, dmClient, dmsEnabled, ownerId, draftStore, active, onChat, onDmThread, onOpenCompanionProfile, onOpenSupport, supportUnread,
   inbox, onPreferences, onRead }: {
   client: ChatClient;
+  dmClient?: DmClient;
+  dmsEnabled: boolean;
   ownerId?: string;
   draftStore?: ChatDraftStore;
   active: boolean;
   onChat: (chat: Chat) => void;
+  onDmThread?: (conversationId: string) => void;
   onOpenCompanionProfile?: (companionId: string, chatId?: string) => void;
   onOpenSupport?: () => void;
   supportUnread: number;
@@ -224,6 +215,9 @@ function ConversationList({ client, ownerId, draftStore, active, onChat, onOpenC
   const glassTint = skin.isDark ? "dark" : "light";
   const styles = useThemedStyles(createStyles);
   const { items, error, refreshing, refresh, forget } = inbox;
+  const [dmInbox, setDmInbox] = useState<DmConversation[]>([]);
+  const [dmRequests, setDmRequests] = useState<DmConversation[]>([]);
+  const [requestsExpanded, setRequestsExpanded] = useState(false);
   const [supportLatest, setSupportLatest] = useState<SupportMessage>();
   const support = onOpenSupport ? client.support : undefined;
   const { prefs, ready: prefsReady, failed: prefsReadFailed, busy: prefsBusy, retry: retryPrefs, update: writePrefs } = useChatPreferences(ownerId);
@@ -295,15 +289,48 @@ function ConversationList({ client, ownerId, draftStore, active, onChat, onOpenC
     return () => { current = false; };
   }, [active, support, supportUnread, refreshing]);
 
+  useEffect(() => {
+    if (!active || !dmsEnabled || !dmClient) {
+      if (!dmsEnabled) {
+        setDmInbox(prev => prev.length ? [] : prev);
+        setDmRequests(prev => prev.length ? [] : prev);
+      }
+      return;
+    }
+    let mounted = true;
+    async function loadDms() {
+      if (!dmClient) return;
+      try {
+        const [inboxPage, requestsPage] = await Promise.all([
+          dmClient.list("inbox"),
+          dmClient.list("requests"),
+        ]);
+        if (!mounted) return;
+        const nextInbox = inboxPage.items ?? [];
+        const nextRequests = splitPendingDmRequests(requestsPage.items ?? []);
+        setDmInbox(prev => JSON.stringify(prev) === JSON.stringify(nextInbox) ? prev : nextInbox);
+        setDmRequests(prev => JSON.stringify(prev) === JSON.stringify(nextRequests) ? prev : nextRequests);
+      } catch { /* Keep previous DM snapshot on transient failure. */ }
+    }
+    const stop = poll(loadDms, 10000);
+    return () => {
+      mounted = false;
+      stop();
+    };
+  }, [active, dmClient, dmsEnabled]);
+
   const visibleChats = useMemo(
     () => (items ? sortPinnedChats(items, prefs) : undefined),
     [items, prefs],
   );
-  const rows: (Chat | null)[] = [...(visibleChats ?? [])];
-  if (onOpenSupport) {
-    const officialIndex = officialConversationIndex(visibleChats ?? [], supportLatest, id => prefs[id]?.pinned === true);
-    rows.splice(officialIndex, 0, null);
-  }
+  const supportIndex = useMemo(
+    () => onOpenSupport ? officialConversationIndex(visibleChats ?? [], supportLatest, id => prefs[id]?.pinned === true) : undefined,
+    [onOpenSupport, visibleChats, supportLatest, prefs],
+  );
+  const rows: MixedMessageRow[] = useMemo(
+    () => mergeMixedInboxRows(visibleChats ?? [], dmsEnabled ? dmInbox : [], prefs, supportIndex),
+    [visibleChats, dmsEnabled, dmInbox, prefs, supportIndex],
+  );
   const menuTitle = menuChat
     ? menuChat.title ?? (menuChat.members.map(member => member.displayName).join("、") || "会话")
     : "";
@@ -313,7 +340,7 @@ function ConversationList({ client, ownerId, draftStore, active, onChat, onOpenC
     <View style={styles.listViewport}>
       <FlatList
         data={rows}
-        keyExtractor={row => row ? "chat:" + row.id : "official-support"}
+        keyExtractor={row => row.kind === "support" ? "official-support" : row.kind === "dm" ? "dm:" + row.dm.id : "chat:" + row.chat.id}
         initialNumToRender={12}
         windowSize={7}
         contentContainerStyle={styles.content}
@@ -323,13 +350,61 @@ function ConversationList({ client, ownerId, draftStore, active, onChat, onOpenC
         refreshControl={<RefreshControl refreshing={refreshing} tintColor={ui.accent}
           onRefresh={() => { closeSwipe(); void refresh(true); }} />}
         ListHeaderComponent={<>
+        {dmRequests.length > 0 && (
+          <View style={styles.requestBannerWrap}>
+            <PressableScale
+              haptic="selection"
+              accessibilityRole="button"
+              accessibilityState={{ expanded: requestsExpanded }}
+              onPress={() => setRequestsExpanded(v => !v)}
+              style={styles.requestBannerBtn}
+              contentStyle={styles.requestBannerInner}
+            >
+              <LiquidGlassSurface glass tint={glassTint} variant="capsule" borderRadius={RADIUS.cardInner} style={StyleSheet.absoluteFill} />
+              <View style={styles.requestBannerLeft}>
+                <Ionicons name="mail-unread-outline" size={17} color={ui.accentInk} />
+                <Text style={styles.requestBannerTitle}>陌生人消息请求（{dmRequests.length}）</Text>
+              </View>
+              <Ionicons name={requestsExpanded ? "chevron-up" : "chevron-down"} size={16} color={ui.muted} />
+            </PressableScale>
+            {requestsExpanded && (
+              <View style={styles.requestExpandedList}>
+                {dmRequests.map(req => {
+                  const lastText = req.lastMessage?.body ? stripChatToolMarkup(req.lastMessage.body).replace(/\s+/g, " ") : "发送了一条消息请求";
+                  return (
+                    <PressableScale
+                      key={req.id}
+                      haptic="selection"
+                      accessibilityRole="button"
+                      onPress={() => onDmThread?.(req.id)}
+                      style={styles.chatCard}
+                      contentStyle={styles.chatRow}
+                    >
+                      <View style={styles.avatarWrap}>
+                        <StableAvatar entityId={req.other.id} name={req.other.displayName} role="owner" uri={req.other.avatar} size={40} />
+                        {req.unread > 0 && <View style={styles.unreadDot} />}
+                      </View>
+                      <View style={styles.chatMain}>
+                        <View style={styles.chatHeaderRow}>
+                          <Text style={styles.chatTitle} numberOfLines={1}>{req.other.displayName}</Text>
+                          {req.lastMessage && <Text style={styles.chatTime}>{formatShortTime(req.lastMessage.sentAt)}</Text>}
+                        </View>
+                        <Text style={styles.chatPreview} numberOfLines={1}>{lastText}</Text>
+                      </View>
+                    </PressableScale>
+                  );
+                })}
+              </View>
+            )}
+          </View>
+        )}
         {error && !items && <GlassEmptyState icon="cloud-offline-outline" title={error} actionLabel="重试"
           onAction={() => void refresh(true)} compact />}
         {!items && !error && <DewdropLoader size="sm" label="正在读取会话" />}
 
         </>}
-        renderItem={({ item: chat }) => {
-              if (!chat) return (
+        renderItem={({ item: row }) => {
+              if (row.kind === "support") return (
                 <PressableScale
                   key="official-support"
                   haptic="selection"
@@ -360,6 +435,43 @@ function ConversationList({ client, ownerId, draftStore, active, onChat, onOpenC
                   </View>
                 </PressableScale>
               );
+              if (row.kind === "dm") {
+                const dm = row.dm;
+                const lastText = dm.lastMessage?.body ? stripChatToolMarkup(dm.lastMessage.body).replace(/\s+/g, " ") : "点击查看私信";
+                const dmUnread = dm.unread ?? 0;
+                return (
+                  <PressableScale
+                    key={"dm:" + dm.id}
+                    haptic="selection"
+                    accessibilityRole="button"
+                    accessibilityLabel={unreadLabel(dm.other.displayName, dmUnread)}
+                    onPress={() => { closeSwipe(); onDmThread?.(dm.id); }}
+                    style={styles.chatCard}
+                    contentStyle={styles.chatRow}
+                  >
+                    <View style={styles.avatarWrap}>
+                      <StableAvatar entityId={dm.other.id} name={dm.other.displayName} role="owner" uri={dm.other.avatar} size={46} />
+                      {dmUnread > 0 && <View style={styles.unreadDot} />}
+                    </View>
+                    <View style={styles.chatMain}>
+                      <View style={styles.chatHeaderRow}>
+                        <View style={styles.chatTitleWrap}>
+                          <Text style={styles.chatTitle} numberOfLines={1}>{dm.other.displayName}</Text>
+                          <Text style={styles.officialBadge}>私信</Text>
+                        </View>
+                        {dm.lastMessage && <Text style={styles.chatTime}>{formatShortTime(dm.lastMessage.sentAt)}</Text>}
+                      </View>
+                      <View style={styles.chatFooterRow}>
+                        <Text style={styles.chatPreview} numberOfLines={1}>{lastText}</Text>
+                        {dmUnread > 0 && <View style={styles.unreadPill}>
+                          <Text style={styles.unreadCount}>{dmUnread > 99 ? "99+" : dmUnread}</Text>
+                        </View>}
+                      </View>
+                    </View>
+                  </PressableScale>
+                );
+              }
+              const chat = row.chat;
               const title = chat.title ?? (chat.members.map(member => member.displayName).join("、") || "会话");
               const last = chat.lastMessage;
               const deliveryStatus = draftStore?.outbox.status(chat.id);
@@ -769,4 +881,35 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   unreadCountMuted: { color: ui.muted },
   menuList: { gap: 8 },
   menuFootnote: { fontSize: 12, color: ui.muted, textAlign: "center", paddingTop: 2 },
+  requestBannerWrap: {
+    paddingHorizontal: CHROME.screenInset,
+    paddingTop: 4,
+    paddingBottom: 8,
+    gap: 6,
+  },
+  requestBannerBtn: {
+    borderRadius: RADIUS.cardInner,
+    overflow: "hidden",
+  },
+  requestBannerInner: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  requestBannerLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  requestBannerTitle: {
+    fontSize: 13.5,
+    fontWeight: "600",
+    color: ui.ink,
+  },
+  requestExpandedList: {
+    borderRadius: RADIUS.cardInner,
+    overflow: "hidden",
+  },
 });

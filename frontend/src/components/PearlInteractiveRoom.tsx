@@ -232,6 +232,17 @@ export function PearlInteractiveRoom({ onNightChange, companionName, isActive = 
       </View>}
     </View>
 
+    {ready && !awake && (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="轻点房间唤醒起身"
+        style={styles.hitLayer}
+        onPress={() => {
+          setMenu(false);
+          engine.wake();
+        }}
+      />
+    )}
     {ready && awake && <>
       <Pressable accessibilityLabel="点击木地板走动" style={styles.hitLayer}
         onPress={event => {
@@ -270,11 +281,29 @@ export function PearlInteractiveRoom({ onNightChange, companionName, isActive = 
     </>}
 
     {ready && <View style={styles.tools} pointerEvents="box-none">
-      <View accessible accessibilityLabel={`${companionName}，${activity}`} style={styles.activity} pointerEvents="none">
-        <LiquidGlassSurface glass tint={night ? "dark" : "light"} style={styles.activityGlass}>
-          <Text style={[themed.activity, { color: labelColor }]}>{activity}</Text>
-        </LiquidGlassSurface>
-      </View>
+      {sleeping ? (
+        <PressableScale
+          haptic="selection"
+          accessibilityRole="button"
+          accessibilityLabel={`${companionName}，${activity}，轻点起身`}
+          onPress={() => {
+            setMenu(false);
+            engine.wake();
+          }}
+          style={styles.activity}
+          contentStyle={styles.activity}
+        >
+          <LiquidGlassSurface glass tint={night ? "dark" : "light"} style={styles.activityGlass}>
+            <Text style={[themed.activity, { color: labelColor }]}>{activity}</Text>
+          </LiquidGlassSurface>
+        </PressableScale>
+      ) : (
+        <View accessible accessibilityLabel={`${companionName}，${activity}`} style={styles.activity} pointerEvents="none">
+          <LiquidGlassSurface glass tint={night ? "dark" : "light"} style={styles.activityGlass}>
+            <Text style={[themed.activity, { color: labelColor }]}>{activity}</Text>
+          </LiquidGlassSurface>
+        </View>
+      )}
       <View style={styles.toolActions} pointerEvents="box-none">
         {onCapture && <PressableScale haptic="impactLight" accessibilityRole="button" accessibilityLabel="拍一张小家照片"
           disabled={!awake || capturing} onPress={() => { if (scene.current) onCapture(scene.current); }}
@@ -302,7 +331,7 @@ export function PearlInteractiveRoom({ onNightChange, companionName, isActive = 
       </Pressable>
     </View>}
     {(ready || onOpenChat) && <View style={styles.roomControls} pointerEvents="box-none">
-      {ready && menu && !sleeping && (
+      {ready && menu && (
         <LiquidGlassSurface glass tint={night ? "dark" : "light"} borderRadius={RADIUS.cardInner} style={styles.menuGlass}>
           <View style={styles.actionRow}>
             {ACTIONS.map(([action, label]) => <Pressable key={action} accessibilityRole="button"
@@ -325,13 +354,13 @@ export function PearlInteractiveRoom({ onNightChange, companionName, isActive = 
           </PressableScale>
         )}
         {ready && (
-          <PressableScale haptic="selection" accessibilityRole="button" accessibilityLabel={sleeping ? "起身" : "互动"}
-            accessibilityState={{ expanded: !sleeping && menu }}
-            onPress={sleeping ? () => engine.wake() : interact} style={styles.pillWrap} contentStyle={styles.pillWrap}>
+          <PressableScale haptic="selection" accessibilityRole="button" accessibilityLabel="互动"
+            accessibilityState={{ expanded: menu }}
+            onPress={interact} style={styles.pillWrap} contentStyle={styles.pillWrap}>
             <LiquidGlassSurface glass tint={night ? "dark" : "light"}>
               <View style={styles.controlPill}>
-                <Ionicons name={sleeping ? "sunny-outline" : "heart-outline"} size={15} color={labelColor} />
-                <Text numberOfLines={1} style={[themed.action, { color: labelColor }]}>{sleeping ? "起身" : "互动"}</Text>
+                <Ionicons name="heart-outline" size={15} color={labelColor} />
+                <Text numberOfLines={1} style={[themed.action, { color: labelColor }]}>互动</Text>
               </View>
             </LiquidGlassSurface>
           </PressableScale>

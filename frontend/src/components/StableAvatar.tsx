@@ -83,14 +83,19 @@ export const StableAvatar = memo(function StableAvatar({
     return () => { mounted = false; };
   }, [resolved?.key, storage, storageCacheKey, storagePath]);
 
+  const syncHit = storageCacheKey ? resolvedAvatarCache.get(storageCacheKey) : undefined;
+  const effectiveResolved = resolved?.key === storageCacheKey
+    ? resolved
+    : (syncHit && storageCacheKey ? { key: storageCacheKey, uri: syncHit } : undefined);
+
   const effectiveUri = avatarSource({
     preview: previewUri, direct: isUsableDirectUri(uri) ? uri.trim() : undefined,
-    preset: !!preset, storageKey: storageCacheKey, resolved, cached: validAvatarUriCache.get(entityKey),
+    preset: !!preset, storageKey: storageCacheKey, resolved: effectiveResolved, cached: validAvatarUriCache.get(entityKey),
   });
   useLayoutEffect(() => {
     if (effectiveUri) validAvatarUriCache.set(entityKey, effectiveUri);
-    else if (preset || storageCacheKey) validAvatarUriCache.delete(entityKey);
-  }, [entityKey, effectiveUri, preset, storageCacheKey]);
+    else if (preset) validAvatarUriCache.delete(entityKey);
+  }, [entityKey, effectiveUri, preset]);
   const fallbackSource: ImageSourcePropType = preset?.image ?? pixelAvatars[role];
 
   return (

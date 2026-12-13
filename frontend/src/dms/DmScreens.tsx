@@ -5,7 +5,7 @@ import type { ReportReason } from "../../../contracts/community";
 import { findConversation } from "./client";
 import { poll } from "../state/polling";
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ComponentRef, type ReactNode } from "react";
 import { FlatList, Keyboard, KeyboardAvoidingView, Platform, StyleSheet, Text, TextInput, View } from "react-native";
 import { Pressable } from "../components/TouchTarget";
 import type { ActorContext, CommunityActor } from "../../../contracts/community";
@@ -175,6 +175,8 @@ export function DmThread({ client, community, viewer, route, enabled, active, on
   const s = useThemedStyles(styles);
   const { ui } = useSkin();
   const reduceMotion = useReducedMotion();
+  const keyboardAvoidRef = useRef<ComponentRef<typeof View>>(null);
+  const [keyboardOffset, setKeyboardOffset] = useState(Platform.OS === "ios" ? 59 : 0);
   const [id, setId] = useState(route.conversationId);
   const [conversation, setConversation] = useState<DmConversation>();
   const [messages, setMessages] = useState<DmMessage[]>([]);
@@ -417,7 +419,22 @@ export function DmThread({ client, community, viewer, route, enabled, active, on
     }] : []),
   ];
 
-  return <KeyboardAvoidingView style={s.page} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+  return <View
+    ref={keyboardAvoidRef}
+    style={s.flex}
+    onLayout={() => {
+      keyboardAvoidRef.current?.measureInWindow((_x, y) => {
+        if (Platform.OS === "ios" && Number.isFinite(y) && y >= 0) {
+          setKeyboardOffset(y);
+        }
+      });
+    }}
+  >
+    <KeyboardAvoidingView
+      style={s.page}
+      behavior={Platform.OS === "ios" ? "padding" : "height"}
+      keyboardVerticalOffset={Platform.OS === "ios" ? keyboardOffset : 0}
+    >
     <DmHeader title={person?.displayName ?? "私信"} onBack={onBack}
       extra={canReportInThread || canBlockInThread ? (
         <Pressable accessibilityRole="button" accessibilityLabel="更多操作"
@@ -486,7 +503,8 @@ export function DmThread({ client, community, viewer, route, enabled, active, on
     <BottomSheet glass visible={actionsOpen} onClose={() => setActionsOpen(false)} title="私信操作">
       <GlassActionGroups main={threadMainActions} danger={threadDangerActions} />
     </BottomSheet>
-  </KeyboardAvoidingView>;
+  </KeyboardAvoidingView>
+  </View>;
 }
 
 const styles = (ui: UiPalette) => StyleSheet.create({

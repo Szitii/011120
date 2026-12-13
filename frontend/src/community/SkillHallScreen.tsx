@@ -49,7 +49,7 @@ const MAX_ENABLED_SKILLS_PER_COMPANION = 5;
 const CONTROL_ICON_SIZE = 17;
 
 export function SkillHallScreen({
-  client, companions, initialCompanionId, initialSkillId, visible, communityRevision, embedded, singleColumn, initialSharedSkill, embeddedSearch, submitTrigger, onBack, onOpenAuthor, onOpenCompanionSkills,
+  client, companions, initialCompanionId, initialSkillId, visible, communityRevision, embedded, singleColumn, initialSharedSkill, embeddedSearch, submitTrigger, mineTrigger, onBack, onOpenAuthor, onOpenCompanionSkills,
 }: {
   client: SkillHallClient;
   companions: OwnerCompanionSummary[];
@@ -62,6 +62,7 @@ export function SkillHallScreen({
   initialSharedSkill?: SharedSkill;
   embeddedSearch?: boolean;
   submitTrigger?: number;
+  mineTrigger?: number;
   onBack?: () => void;
   onOpenAuthor: (actorId: string) => void;
   onOpenCompanionSkills?: (companionId: string) => void;
@@ -113,6 +114,17 @@ export function SkillHallScreen({
     if (embedded && !embeddedSearch) { setQuery(""); setSearchText(""); }
   }, [embedded, embeddedSearch]);
   const lastSubmitTrigger = useRef(0);
+  const lastMineTrigger = useRef(0);
+  useLayoutEffect(() => {
+    if (mineTrigger && mineTrigger > lastMineTrigger.current) {
+      lastMineTrigger.current = mineTrigger;
+      setView(v => {
+        const next = v === "mine" ? "shelf" : "mine";
+        if (next === "mine") void loadMine();
+        return next;
+      });
+    }
+  }, [mineTrigger]);
   useLayoutEffect(() => {
     if (submitTrigger && submitTrigger > lastSubmitTrigger.current) {
       lastSubmitTrigger.current = submitTrigger;
@@ -420,28 +432,28 @@ export function SkillHallScreen({
         </>
       ) : (
         <View style={styles.embeddedCompactRow}>
-          <Button label={view === "mine" ? "返回技能" : "我的投稿"} onPress={() => {
-            if (view === "mine") setView("shelf");
-            else { setView("mine"); void loadMine(); }
-          }} />
-          {view === "shelf" && <>
-          {companionSelector}
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.embeddedChips}>
-            {SKILL_CATEGORIES.map(([key, label]) => (
-              <PressableScale
-                key={key}
-                haptic="selection"
-                accessibilityRole="tab"
-                aria-selected={category === key}
-                onPress={() => setCategory(key)}
-                style={[styles.filterChip, category === key && styles.filterChipActive]}
-                contentStyle={styles.filterChipInner}
-              >
-                <Text style={[styles.filterChipText, category === key && styles.filterChipTextActive]}>{label}</Text>
-              </PressableScale>
-            ))}
-          </ScrollView>
-          </>}
+          {view === "mine" ? (
+            <Button label="返回技能列表" onPress={() => setView("shelf")} />
+          ) : (
+            <>
+              {companionSelector}
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.embeddedChips}>
+                {SKILL_CATEGORIES.map(([key, label]) => (
+                  <PressableScale
+                    key={key}
+                    haptic="selection"
+                    accessibilityRole="tab"
+                    aria-selected={category === key}
+                    onPress={() => setCategory(key)}
+                    style={[styles.filterChip, category === key && styles.filterChipActive]}
+                    contentStyle={styles.filterChipInner}
+                  >
+                    <Text style={[styles.filterChipText, category === key && styles.filterChipTextActive]}>{label}</Text>
+                  </PressableScale>
+                ))}
+              </ScrollView>
+            </>
+          )}
         </View>
       )}
       {notice !== "" && <Text style={s.body} accessibilityLiveRegion="polite">{notice}</Text>}
