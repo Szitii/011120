@@ -70,7 +70,7 @@ export function ReportForm({ client, viewer, target, onClose }: {
         onReason={value => { setReason(value); retryKey.current = communityRequestKey(); }}
         onDetails={value => { setDetails(value); retryKey.current = communityRequestKey(); }} />
       <Text style={s.meta}>举报由后台接收，处理结果暂不在应用内显示。</Text>
-      {error !== "" && <Text accessibilityRole="alert" style={s.error}>{error} 请重试。</Text>}
+      {error !== "" && <Text accessibilityRole="alert" style={s.error}>{error}</Text>}
       <View style={s.row}>
         <Button label="取消" disabled={busy} onPress={onClose} />
         <Button label={busy ? "正在提交…" : "提交举报"} disabled={busy} onPress={() => void submit()} />

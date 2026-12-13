@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { RealApiAdapter, ApiProblemError, commentLikeErrorMessage, communityWriteMessage } from "../src/adapters/real-api.ts";
+import { RealApiAdapter, ApiProblemError, reactionErrorMessage, safeClientMessage, commentLikeErrorMessage, communityWriteMessage } from "../src/adapters/real-api.ts";
 import { CommunityRequestScope } from "../src/community/request-scope.ts";
 import { communityRequestKey, createCommunityClient } from "../src/community/client.ts";
 
@@ -308,4 +308,23 @@ it("maps covenant, forbidden, hidden comments and like limits separately", () =>
   assert.match(commentLikeErrorMessage(problem(403, "FORBIDDEN")), /当前身份/);
   assert.match(commentLikeErrorMessage(problem(404, "NOT_FOUND")), /已删除或不可见/);
   assert.match(commentLikeErrorMessage(problem(409, "INVALID_STATE")), /次数已达上限/);
+});
+
+it("社区限流说明具体操作，区分举报与连接测试", () => {
+  const limited = (code: string) => new ApiProblemError(429, code, "LIMIT", "DO_NOT_RETRY", "trace");
+  assert.match(safeClientMessage(limited("REPORT_LIMIT")).title, /举报次数/);
+  assert.match(safeClientMessage(limited("TOO_MANY_TESTS")).title, /测试连接/);
+  for (const kind of ["OWNER", "SOCIAL_TWIN", "COMPANION"] as const) {
+    assert.match(communityWriteMessage(limited("LIMIT"), kind, "评论"), /评论.*上限/);
+    assert.match(reactionErrorMessage(limited("LIMIT"), kind, "取消收藏"), /取消收藏.*上限/);
+  }
+});
+
+it("仅家机点赞受限时引导检查活动时段，保留约定优先级", () => {
+  const denied = (code: string) => new ApiProblemError(403, code, "PERMISSION", "DO_NOT_RETRY", "trace");
+  const problem = denied("FORBIDDEN");
+  assert.match(reactionErrorMessage(problem, "COMPANION", "点赞"), /家机管理 → 互动与活动设置.*暂停.*时间/);
+  assert.doesNotMatch(reactionErrorMessage(problem, "OWNER", "点赞"), /家机/);
+  assert.doesNotMatch(reactionErrorMessage(problem, "COMPANION", "收藏"), /暂停/);
+  assert.match(reactionErrorMessage(denied("COVENANT_REQUIRED"), "COMPANION", "点赞"), /社区约定/);
 });

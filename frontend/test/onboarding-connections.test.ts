@@ -29,3 +29,9 @@ test("external connection accepts an optional token and rejects embedded credent
   assert.equal(validateExternal({ ...form, bearerToken: "Bearer example" }).status, "INVALID");
   assert.equal(validateExternal(form).status, "READY");
 });
+
+test("上游限流不误导用户修改地址或密钥", () => {
+  for (const kind of ["external", "key"] as const) {
+    assert.match(connectionMessage({ result: "ERROR", httpStatus: 429 }, kind), /服务商.*429.*额度/);
+  }
+});

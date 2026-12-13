@@ -45,7 +45,7 @@ import type {
   CommunityPage,
   CommunityFeedMode,
 } from "../../../contracts/community.ts";
-import { ApiProblemError, commentLikeErrorMessage, communityWriteMessage, safeClientMessage, type CommunityWriteAction } from "../adapters/real-api.ts";
+import { ApiProblemError, commentLikeErrorMessage, communityWriteMessage, reactionErrorMessage, safeClientMessage, type CommunityWriteAction } from "../adapters/real-api.ts";
 import { type FollowDirection } from "./CommunityFollowList.tsx";
 import { communityRequestKey, type CommunityClient } from "./client.ts";
 import type { CommunityTarget } from "../state/navigation";
@@ -581,14 +581,14 @@ export function CommunityScreen({
     });
   }, [store, viewer.kind, viewer.id]);
 
-  function reactionFailed(error: unknown, id: string) {
+  function reactionFailed(error: unknown, id: string, action: Parameters<typeof reactionErrorMessage>[2]) {
     if (error instanceof ApiProblemError && (error.status === 404 || error.status === 401)) {
       if (error.status === 401) store.reset();
       else store.forget(id);
       clearPostMedia(error.status === 401 ? undefined : id);
       if (active.current && page.type === "detail") setData(undefined);
     }
-    if (active.current) setError(communityWriteMessage(error, viewer.kind));
+    if (active.current) setError(reactionErrorMessage(error, viewer.kind, action));
   }
 
   function toggleBookmark(post: CommunityPost) {
@@ -603,7 +603,7 @@ export function CommunityScreen({
           : previous);
       }
     }).catch(e => {
-      if (tx.settle()) reactionFailed(e, post.id);
+      if (tx.settle()) reactionFailed(e, post.id, tx.value ? "收藏" : "取消收藏");
     });
   }
 
@@ -613,7 +613,7 @@ export function CommunityScreen({
     if (!tx) return;
     setError("");
     void client.like(viewer, post.id, tx.value).then(result => tx.settle(result)).catch(e => {
-      if (tx.settle()) reactionFailed(e, post.id);
+      if (tx.settle()) reactionFailed(e, post.id, tx.value ? "点赞" : "取消点赞");
     });
   }
 

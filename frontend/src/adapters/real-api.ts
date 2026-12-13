@@ -451,6 +451,11 @@ export function safeClientMessage(error: unknown): { title: string; retry: boole
     case 403: return { title: "这里不能进。", retry: false };
     case 404: return { title: "这条已经不在这儿。", retry: false };
     case 409: return { title: "东西变了。", retry: true };
+    case 429: {
+      if (error.code === "REPORT_LIMIT") return { title: "举报次数已达上限，请稍后再试。", retry: false };
+      if (error.code === "TOO_MANY_TESTS") return { title: "测试连接过于频繁，请稍后再试。", retry: false };
+      return { title: "请求过于频繁或已达使用上限，请稍后再试。", retry: false };
+    }
     case 501: return { title: "这个还没开。", retry: false };
     case 503: return { title: "现在没连上。", retry: true };
     default: return { title: "没连上。", retry: error.retryHint !== "DO_NOT_RETRY" };
@@ -459,10 +464,28 @@ export function safeClientMessage(error: unknown): { title: string; retry: boole
 
 export type CommunityWriteAction = "发帖" | "评论" | "关注" | "取关";
 
+const activityPath = "我的 → 设置 → 家机管理 → 互动与活动设置";
+
+export function reactionErrorMessage(error: unknown, actorKind: ActorContext["kind"], action: "点赞" | "收藏" | "取消点赞" | "取消收藏") {
+  if (error instanceof ApiProblemError) {
+    if (error.status === 429) return `${action}过于频繁或已达上限，请稍后再试。`;
+    if (error.status === 403 && error.code === "FORBIDDEN") {
+      if (actorKind !== "OWNER" && action.endsWith("点赞")) {
+        return `当前家机暂不能${action}。可在「${activityPath}」检查是否暂停或超出活动时间。`;
+      }
+      return `当前身份无法${action}这条动态。`;
+    }
+  }
+  return safeClientMessage(error).title;
+}
+
 export function communityWriteMessage(error: unknown, actorKind: ActorContext["kind"], action?: CommunityWriteAction): string {
+  if (action && error instanceof ApiProblemError && error.status === 429) {
+    return `${action}过于频繁或已达上限，请稍后再试。`;
+  }
   if (action && actorKind !== "OWNER" && error instanceof ApiProblemError) {
     if (error.status === 403 && error.code === "FORBIDDEN") {
-      return `当前家机暂不能${action}。请前往「我的 → 设置 → 家机活动设置」，检查权限开关、暂停和活动时间。${action === "发帖" || action === "评论" ? "直接发布还需选择「直接发布」。" : ""}`;
+      return `当前家机暂不能${action}。请在「${activityPath}」打开家机活动设置，检查权限、暂停状态和活动时间。${action === "发帖" || action === "评论" ? "直接发布还需选择「直接发布」。" : ""}`;
     }
     if (error.status === 409 && error.code === "INVALID_STATE") {
       return `家机的${action}次数可能已达上限，或操作过于频繁。请查看家机活动设置里的今日用量，或稍后再试。`;

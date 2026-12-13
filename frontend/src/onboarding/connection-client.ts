@@ -85,6 +85,7 @@ export function connectionMessage({ result, httpStatus }: ConnectionFeedback, ki
   if (result === "CONNECTED" || result === "BLOCKED_ADDRESS" || result === "UNREACHABLE") return connectionMessages[result];
   if (result === "AUTH_FAILED") return `服务端拒绝了密钥${code}，请核对后重试。`;
   if (result === "BAD_ANSWER") return `服务端回复格式不兼容${code}。`;
+  if (httpStatus === 429) return "服务商暂时限制了请求（HTTP 429），请稍后再试或检查可用额度。";
   if (kind === "external" && (result === "NOT_FOUND" || result === "ERROR")) {
     return `服务端未通过连通测试${code}。请确认填写了完整的 HTTPS 接口地址，包含路径。`;
   }
