@@ -49,7 +49,7 @@ const MAX_ENABLED_SKILLS_PER_COMPANION = 5;
 const CONTROL_ICON_SIZE = 17;
 
 export function SkillHallScreen({
-  client, companions, initialCompanionId, initialSkillId, visible, communityRevision, onBack, onOpenAuthor, onOpenCompanionSkills,
+  client, companions, initialCompanionId, initialSkillId, visible, communityRevision, embedded, singleColumn, onBack, onOpenAuthor, onOpenCompanionSkills,
 }: {
   client: SkillHallClient;
   companions: OwnerCompanionSummary[];
@@ -57,6 +57,8 @@ export function SkillHallScreen({
   initialSkillId?: string;
   visible: boolean;
   communityRevision: number;
+  embedded?: boolean;
+  singleColumn?: boolean;
   onBack?: () => void;
   onOpenAuthor: (actorId: string) => void;
   onOpenCompanionSkills?: (companionId: string) => void;
@@ -315,43 +317,87 @@ export function SkillHallScreen({
     if (!searchLimitReached) setQuery(searchText.trim());
   }
 
+  const companionSelector = (
+    <PressableScale
+      haptic="selection"
+      accessibilityRole="button"
+      accessibilityLabel={companion ? `当前配置家机 ${companion.displayName}，点击切换` : "选择家机"}
+      onPress={() => openPanel({ type: "companions" })}
+      style={styles.headerCompanionPill}
+      contentStyle={styles.headerCompanionInner}
+    >
+      <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
+      {companion ? (
+        <>
+          <StableAvatar
+            entityId={companion.companionId}
+            name={companion.displayName}
+            role="companion"
+            uri={companion.avatar}
+            size={18}
+          />
+          <Text numberOfLines={1} style={styles.headerCompanionName}>{companion.displayName}</Text>
+        </>
+      ) : (
+        <Text numberOfLines={1} style={styles.headerCompanionName}>选家机</Text>
+      )}
+      <Ionicons name="chevron-down" size={12} color={ui.secondaryIcon} />
+    </PressableScale>
+  );
+
+  function renderSkillCard(skill: SharedSkill) {
+    const isOn = skill.enabled || sharedIds.has(skill.id);
+    return (
+      <PressableScale
+        key={skill.id}
+        variant="card"
+        haptic="selection"
+        accessibilityRole="button"
+        accessibilityLabel={`查看技能 ${skill.title}`}
+        onPress={() => openPanel({ type: "detail", skill })}
+        contentStyle={[s.card, styles.skillCard, singleColumn && styles.singleColumnCard]}
+      >
+        <View style={styles.cardBadgeRow}>
+          <Text style={styles.cardTag}>{skill.mine ? "我的创作" : "广场技能"}</Text>
+          {isOn && <Text style={styles.enabledPill}>已开启</Text>}
+        </View>
+        <Text style={styles.skillTitle} numberOfLines={singleColumn ? 1 : 2}>{skill.title}</Text>
+        <Text style={styles.summary} numberOfLines={singleColumn ? 2 : 3}>{skill.summary}</Text>
+        <View style={styles.singleCardFooter}>
+          <Text style={s.meta} numberOfLines={1}>
+            {skill.author?.displayName ?? "匿名"} · {skill.usedBy} 个家机在用
+          </Text>
+          {singleColumn && (
+            <Text style={styles.actionHint}>{isOn ? "管理" : "查看与启用"}</Text>
+          )}
+        </View>
+      </PressableScale>
+    );
+  }
+
   return <>
     <TopGlassToast message={toastMessage || undefined} topOffset={58} onHide={() => setToastMessage("")} />
-    <ScrollView style={s.page} contentContainerStyle={[s.content, styles.content]} keyboardShouldPersistTaps="handled">
-      <SubPageHeader
-        title="技能广场"
-        onBack={onBack}
-        right={
+    <ScrollView style={s.page} contentContainerStyle={[s.content, styles.content, embedded && styles.embeddedContent]} keyboardShouldPersistTaps="handled">
+      {!embedded ? (
+        <SubPageHeader
+          title="技能广场"
+          onBack={onBack}
+          right={
+            <View style={styles.headerRight}>
+              {companionSelector}
+              <Button label="投稿" primary onPress={openSubmission} />
+            </View>
+          }
+        />
+      ) : (
+        <View style={styles.embeddedBar}>
+          <Text style={styles.embeddedCaption}>公开技能库 · 选择家机后可直接启用</Text>
           <View style={styles.headerRight}>
-            <PressableScale
-              haptic="selection"
-              accessibilityRole="button"
-              accessibilityLabel={companion ? `当前配置家机 ${companion.displayName}，点击切换` : "选择家机"}
-              onPress={() => openPanel({ type: "companions" })}
-              style={styles.headerCompanionPill}
-              contentStyle={styles.headerCompanionInner}
-            >
-              <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
-              {companion ? (
-                <>
-                  <StableAvatar
-                    entityId={companion.companionId}
-                    name={companion.displayName}
-                    role="companion"
-                    uri={companion.avatar}
-                    size={18}
-                  />
-                  <Text numberOfLines={1} style={styles.headerCompanionName}>{companion.displayName}</Text>
-                </>
-              ) : (
-                <Text numberOfLines={1} style={styles.headerCompanionName}>选家机</Text>
-              )}
-              <Ionicons name="chevron-down" size={12} color={ui.secondaryIcon} />
-            </PressableScale>
+            {companionSelector}
             <Button label="投稿" primary onPress={openSubmission} />
           </View>
-        }
-      />
+        </View>
+      )}
       <LiquidSegmentedControl items={SKILL_VIEWS} selected={view} style={styles.tabs}
         onSelect={key => {
           setNotice("");
@@ -393,36 +439,19 @@ export function SkillHallScreen({
           ))}
         </ScrollView>
         {filteredShelfItems.length > 0 && (
-          <View style={styles.masonryRow}>
-            {shelfColumns.map((column, colIdx) => (
-              <View key={colIdx} style={styles.masonryColumn}>
-                {column.map(skill => {
-                  const isOn = skill.enabled || sharedIds.has(skill.id);
-                  return (
-                    <PressableScale
-                      key={skill.id}
-                      variant="card"
-                      haptic="selection"
-                      accessibilityRole="button"
-                      accessibilityLabel={`查看技能 ${skill.title}`}
-                      onPress={() => openPanel({ type: "detail", skill })}
-                      contentStyle={[s.card, styles.skillCard]}
-                    >
-                      <View style={styles.cardBadgeRow}>
-                        <Text style={styles.cardTag}>{skill.mine ? "我的创作" : "广场技能"}</Text>
-                        {isOn && <Text style={styles.enabledPill}>已开启</Text>}
-                      </View>
-                      <Text style={styles.skillTitle} numberOfLines={2}>{skill.title}</Text>
-                      <Text style={styles.summary} numberOfLines={3}>{skill.summary}</Text>
-                      <Text style={s.meta} numberOfLines={1}>
-                        {skill.author?.displayName ?? "匿名"} · {skill.usedBy} 个家机在用
-                      </Text>
-                    </PressableScale>
-                  );
-                })}
-              </View>
-            ))}
-          </View>
+          singleColumn ? (
+            <View style={styles.singleColumnList}>
+              {filteredShelfItems.map(renderSkillCard)}
+            </View>
+          ) : (
+            <View style={styles.masonryRow}>
+              {shelfColumns.map((column, colIdx) => (
+                <View key={colIdx} style={styles.masonryColumn}>
+                  {column.map(renderSkillCard)}
+                </View>
+              ))}
+            </View>
+          )
         )}
         {(currentShelf?.loading || !currentShelf) && (
           <View style={styles.centerLoader}>
@@ -741,7 +770,25 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   filterChipTextActive: { color: ui.primaryInk, fontWeight: "700" },
   masonryRow: { flexDirection: "row", gap: SPACING.gridGap, alignItems: "flex-start" },
   masonryColumn: { flex: 1, minWidth: 0, gap: SPACING.gridGap },
+  singleColumnList: { gap: SPACING.gridGap },
+  embeddedContent: { paddingTop: 4 },
+  embeddedBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+    flexWrap: "wrap",
+  },
+  embeddedCaption: {
+    flex: 1,
+    minWidth: 140,
+    fontSize: 12.5,
+    color: ui.muted,
+  },
   skillCard: { borderRadius: RADIUS.cardOuter, padding: 14, gap: 6, shadowOpacity: 0, elevation: 0 },
+  singleColumnCard: { paddingVertical: 14, paddingHorizontal: 16, gap: 8 },
+  singleCardFooter: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
+  actionHint: { fontSize: 12.5, fontWeight: "600", color: ui.accentInk },
   cardBadgeRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6 },
   cardTag: {
     fontSize: 11, fontWeight: "600", color: ui.muted, backgroundColor: ui.accentWash,

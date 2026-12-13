@@ -25,6 +25,7 @@ export type Route =
   | { type: "community-target"; target: CommunityTarget }
   | { type: "community-search"; initialQuery?: string; initialCategory?: CommunitySearchCategory }
   | { type: "skill-hall"; companionId?: string; skillId?: string }
+  | { type: "creation-plaza" }
   | { type: "compose-post"; topic?: string }
   | { type: "create-group" }
   | { type: "chat-settings"; companionId?: string; chatId?: string; connectionKind?: "key" | "external"; focusPersona?: boolean; focusConnection?: boolean }
@@ -118,6 +119,7 @@ const headers = {
   "community-target": "context",
   "community-search": "screen",
   "skill-hall": "screen",
+  "creation-plaza": "screen",
   "compose-post": "screen",
   "create-group": "shell",
   "chat-settings": "screen",

@@ -58,7 +58,6 @@ import { useInlineComposer } from "./InlineComposerSuggestions";
 import { ProfileContentHeader } from "../components/ProfileContentHeader";
 import { UnifiedProfileView, type ProfileAction } from "../components/UnifiedProfileView";
 import { ReportForm } from "./ReportForm.tsx";
-import { CreationHub } from "./CreationHub";
 import { BottomSheet } from "../components/BottomSheet.tsx";
 import { ProgressiveBlurEdge } from "../components/ProgressiveBlurEdge";
 import { AmbientBackdrop } from "../components/AmbientBackdrop";
@@ -135,7 +134,7 @@ export function CommunityScreen({
   onOwnProfileChange,
   onTopicPress,
   onOpenSkillHall,
-  onComposeTopic,
+  onOpenCreationPlaza,
   onNavigate,
   onFollowList,
   onBack,
@@ -163,7 +162,7 @@ export function CommunityScreen({
   visible?: boolean;
   onOwnProfileChange?: (profile?: CommunityProfile) => void;
   onTopicPress?: (topic: string) => void;
-  onComposeTopic?: (topic: string) => void;
+  onOpenCreationPlaza?: () => void;
   onOpenSkillHall?: () => void;
   onNavigate: (target: CommunityTarget) => void;
   onFollowList: (direction: FollowDirection) => void;
@@ -197,7 +196,6 @@ export function CommunityScreen({
   const [reportTarget, setReportTarget] = useState<ReportTarget>();
   const [blockTarget, setBlockTarget] = useState<CommunityProfile>();
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
-  const [creationOpen, setCreationOpen] = useState(false);
   const [postMenuOpen, setPostMenuOpen] = useState(false);
   const [unfollow, setUnfollow] = useState<FollowTarget>();
   const [commentLikeState, setCommentLikeState] = useState<Record<string, CommunityLike>>({});
@@ -976,10 +974,10 @@ export function CommunityScreen({
             );
           })}
         </View>
-        {(onOpenSkillHall || onComposeTopic) && (
-          <PressableScale haptic="selection" accessibilityRole="button" accessibilityLabel={onComposeTopic ? "创作广场" : "技能广场"}
-            onPress={onComposeTopic ? () => setCreationOpen(true) : onOpenSkillHall} style={localStyles.skillInlineBtn} contentStyle={localStyles.skillInlineInner}>
-            <Text numberOfLines={1} style={localStyles.skillTitle}>{onComposeTopic ? "创作" : "技能广场"}</Text>
+        {(onOpenCreationPlaza || onOpenSkillHall) && (
+          <PressableScale haptic="selection" accessibilityRole="button" accessibilityLabel={onOpenCreationPlaza ? "创作广场" : "技能广场"}
+            onPress={onOpenCreationPlaza ?? onOpenSkillHall} style={localStyles.skillInlineBtn} contentStyle={localStyles.skillInlineInner}>
+            <Text numberOfLines={1} style={localStyles.skillTitle}>{onOpenCreationPlaza ? "创作" : "技能广场"}</Text>
             <Ionicons name="chevron-forward" size={14} color={ui.secondaryIcon} />
           </PressableScale>
         )}
@@ -1148,7 +1146,7 @@ export function CommunityScreen({
                 mode === "FOLLOWING" ? <Button label="看看推荐" disabled={busy} onPress={() => {
                   setData(undefined);
                   setMode("RECOMMENDED");
-                }} /> : onComposeTopic && <Button label="浏览创作话题" onPress={() => setCreationOpen(true)} />
+                }} /> : onOpenCreationPlaza && <Button label="逛逛创作广场" onPress={onOpenCreationPlaza} />
               )}
             </View>
           ) : null;
@@ -1430,8 +1428,6 @@ export function CommunityScreen({
           groupSendEnabled={groupSendEnabled} onClose={() => setShareTarget(undefined)} onNotice={setShareNotice} />
       )}
 
-      {onComposeTopic && <CreationHub visible={creationOpen} close={() => setCreationOpen(false)} browse={onTopicPress}
-        compose={onComposeTopic} skills={onOpenSkillHall} />}
       <BottomSheet glass visible={Boolean(commentActions)}
         onClose={() => setCommentActions(undefined)} onDismiss={() => runAfterActionSheet("comment")}>
         {commentActions && (

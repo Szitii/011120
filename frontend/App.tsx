@@ -61,6 +61,7 @@ import { TopGlassToast } from "./src/components/TopGlassToast";
 import { CommunityScreen, type ManagedProfileActions } from "./src/community/CommunityScreen";
 import { CommunitySearchScreen } from "./src/community/CommunitySearchScreen";
 import { SkillHallScreen } from "./src/community/SkillHallScreen";
+import { CreationPlazaScreen } from "./src/community/CreationPlazaScreen";
 import { supportsSkillHall } from "./src/community/skill-hall";
 import { AgentDraftsScreen } from "./src/community/AgentDraftsScreen";
 import { AgentSettingsScreen } from "./src/community/AgentSettingsScreen";
@@ -347,6 +348,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
     .filter((item): item is Extract<Route, { type: "community-search" }> => item.type === "community-search")
     .at(-1);
   const skillHallRoute = nav.stack.filter(item => item.type === "skill-hall").at(-1);
+  const creationPlazaRoute = nav.stack.filter(item => item.type === "creation-plaza").at(-1);
   const skillHallClient = ownerId && supportsSkillHall(client.api.chat) ? client.api.chat : undefined;
   const homeScope = ownerId && homeCompanion ? { ownerId, companionId: homeCompanion.companionId } : undefined;
   const diaryClient = viewer?.kind === "OWNER" && !identitySwitchPending ? client.api.diary : undefined;
@@ -1256,7 +1258,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
               onShareToPerson={dmsEnabled ? share => setNav(current => pushRoute(current, { type: "dm-inbox", share })) : undefined}
               onOwnProfileChange={syncCommunityAuthor}
               onTopicPress={authenticatedOwner && !isMockMode ? openTopicSearch : undefined}
-              onComposeTopic={authenticatedOwner && !isMockMode ? topic => openFromTab("world", { type: "compose-post", topic }) : undefined}
+              onOpenCreationPlaza={viewer ? () => openFromTab("world", { type: "creation-plaza" }) : undefined}
               onOpenSkillHall={skillHallClient
                 ? () => openFromTab("world", { type: "skill-hall", companionId: homeCompanion?.companionId }) : undefined}
               onNavigate={openCommunity} onFollowList={openFollows} onBack={goBack}
@@ -1411,6 +1413,38 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
               communityRevision={communityRevision} onBack={goBack}
               onOpenCompanionSkills={targetCompanionId => setNav(current => pushRoute(current, { type: "chat-settings", companionId: targetCompanionId }))}
               onOpenAuthor={id => openCommunity({ type: "profile", id })} />
+          </CommunityTransition>
+        </View>
+      )}
+
+      {creationPlazaRoute && (
+        <View pointerEvents={route === creationPlazaRoute ? "auto" : "none"} aria-hidden={route !== creationPlazaRoute}
+          accessibilityElementsHidden={route !== creationPlazaRoute}
+          importantForAccessibility={route === creationPlazaRoute ? "auto" : "no-hide-descendants"}
+          style={route === creationPlazaRoute ? styles.rootContent : styles.inactiveRoot}>
+          <CommunityTransition reducedMotion={reducedMotion} visible={route === creationPlazaRoute}>
+            <CreationPlazaScreen
+              key={JSON.stringify([viewerKey, "creation-plaza"])}
+              visible={route === creationPlazaRoute}
+              communityRevision={communityRevision}
+              companions={availableCompanions}
+              initialCompanionId={homeCompanion?.companionId}
+              skillHallClient={skillHallClient}
+              listPersonaTemplates={client.api.listPersonaTemplates ? () => client.api.listPersonaTemplates!() : undefined}
+              onBack={goBack}
+              onOpenSearch={authenticatedOwner && !isMockMode
+                ? () => setNav(current => pushRoute(current, { type: "community-search" }))
+                : undefined}
+              onCompose={authenticatedOwner && !isMockMode
+                ? topic => setNav(current => pushRoute(current, { type: "compose-post", topic }))
+                : undefined}
+              onOpenTopic={authenticatedOwner && !isMockMode ? openTopicSearch : undefined}
+              onOpenAuthor={id => openCommunity({ type: "profile", id })}
+              onOpenCompanionSkills={targetCompanionId => setNav(current => pushRoute(current, { type: "chat-settings", companionId: targetCompanionId }))}
+              onOpenBringCompanion={ownerId
+                ? () => setNav(current => pushRoute(current, { type: "bring-companion" }))
+                : undefined}
+            />
           </CommunityTransition>
         </View>
       )}

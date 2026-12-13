@@ -8,6 +8,7 @@ import { LiquidGlassSurface } from "./LiquidGlassSurface";
 import { PressableScale } from "./PressableScale";
 import { CHROME, RADIUS } from "../theme/layoutTokens";
 import { motionTokens, MOTION_SPRING, resistedDrag, animateWithMotion, useReducedMotion } from "../theme/motionTokens";
+import { createSheetDismissController } from "./sheetDismiss";
 import { useModalDepthRegistration } from "../state/modalDepth";
 import { hapticSoft, hapticSelection } from "../utils/haptics";
 
@@ -51,34 +52,37 @@ export function BottomSheet({
   const Backdrop = avoidKeyboard && Platform.OS === "ios" ? KeyboardAvoidingView : View;
   useModalDepthRegistration(visible);
 
-  const closing = useRef(false);
-  const pending = useRef<(() => void) | undefined>(undefined);
-  const afterDismiss = () => {
-    const action = pending.current;
-    pending.current = undefined;
-    action?.();
-  };
-  const dismiss: SheetDismiss = after => {
-    if (closing.current) return;
-    const finish = () => {
-      pending.current = after;
-      onClose();
-      if (Platform.OS !== "ios") afterDismiss();
-    };
-    if (!settled) return finish();
-    closing.current = true;
-    if (after) hapticSelection();
-    else hapticSoft();
-    if (reducedMotion) return finish();
-    Animated.spring(slideProgress, { ...settledSpring, toValue: 0 }).start(({ finished }) => {
-      if (!closing.current) return;
-      if (finished) finish();
-      else {
-        closing.current = false;
-        dragY.setValue(0);
-        slideProgress.setValue(1);
-      }
+  const dismissCtrlRef = useRef<ReturnType<typeof createSheetDismissController> | undefined>(undefined);
+  const dismissDeps = useRef({ onClose, settled, reducedMotion, slideProgress, dragY });
+  dismissDeps.current = { onClose, settled, reducedMotion, slideProgress, dragY };
+  if (!dismissCtrlRef.current) {
+    dismissCtrlRef.current = createSheetDismissController({
+      isIOS: Platform.OS === "ios",
+      onClose: () => dismissDeps.current.onClose(),
+      runCloseAnimation: done => {
+        const deps = dismissDeps.current;
+        if (!deps.settled || deps.reducedMotion) {
+          done(true);
+          return;
+        }
+        Animated.spring(deps.slideProgress, { ...settledSpring, toValue: 0 }).start(({ finished }) => {
+          if (!finished) {
+            deps.dragY.setValue(0);
+            deps.slideProgress.setValue(1);
+          }
+          done(finished);
+        });
+      },
     });
+  }
+  const afterDismiss = () => dismissCtrlRef.current?.afterDismiss();
+  const dismiss: SheetDismiss = after => {
+    if (dismissCtrlRef.current?.isClosing()) return;
+    if (settled) {
+      if (after) hapticSelection();
+      else hapticSoft();
+    }
+    dismissCtrlRef.current?.dismiss(after);
   };
   const close = () => dismiss();
   const resetDrag = () => {
@@ -108,7 +112,7 @@ export function BottomSheet({
 
   useEffect(() => {
     if (!visible) return;
-    closing.current = false;
+    dismissCtrlRef.current?.reset();
     hapticSoft();
     dragY.setValue(0);
     slideProgress.setValue(0);
@@ -117,7 +121,7 @@ export function BottomSheet({
       : animateWithMotion(slideProgress, 1, "smooth", reducedMotion);
     entrance.start();
     return () => {
-      closing.current = false;
+      dismissCtrlRef.current?.reset();
       slideProgress.stopAnimation();
     };
   }, [visible, dragY, slideProgress, reducedMotion, settled]);
