@@ -1,6 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { sha256 } from "../companion-import/canonical.ts";
-import { MAX_REPLY_MESSAGES, mergeReplyMessages, parseReply } from "../chat/prompt.ts";
+import { MAX_REPLY_MESSAGES, mergeReplyMessages, parseReply, spoken } from "../chat/prompt.ts";
 import { SafetyPipeline, screenLocalAgentOutput } from "../chat/safety.ts";
 import type { AuthenticatedOwnerSession, MvpHttpRequest, MvpHttpResponse } from "../http/types.ts";
 
@@ -47,7 +47,8 @@ export class PrivateChatPolls {
           // A turn of its own carries no words of the Owner's to screen (a reminder's note passed the scan when it was set).
           if (delivery?.body === null) return response(200, delivery);
           if (delivery) {
-            const scan = safety.scanInput(delivery.body);
+            // The Agent reads the app's marks for a quoted message or a sticker as words, like a model does.
+            const scan = safety.scanInput(spoken(delivery.body));
             // Unsafe input is not sent to the external Agent or to any of its tools.
             if (scan.decision === "BLOCK" || scan.decision === "LIMIT") {
               await port.reply(delivery.id, delivery.claimId, sha256(delivery.claimId), [], true);

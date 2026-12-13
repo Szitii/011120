@@ -463,15 +463,16 @@ const block = (value: unknown, max: number): string => typeof value !== "string"
 /**
  * The persona as the models are told it. A persona saved as one text (body) is told as written; an
  * older one, in separate fields, is told field by field, each cut at 600 characters, so a long
- * imported card cannot crowd out the conversation.
+ * imported card cannot crowd out the conversation. One that has both (更新导入资料 put a ticked 简介
+ * or 性格 beside the one text, migration 0132) is told the text and then those fields.
  */
 function persona(identity: unknown): string[] {
   const document = identity && typeof identity === "object" ? identity as Record<string, unknown> : {};
-  if (typeof document.body === "string") return [block(document.body, PERSONA_BODY_CHARS)].filter(Boolean);
-  return PERSONA_FIELDS.flatMap(([key, label]) => {
+  const fields = PERSONA_FIELDS.flatMap(([key, label]) => {
     const text = Array.from(describe(document[key])).slice(0, PERSONA_CHARS).join("");
     return text ? [`- ${label}：${text}`] : [];
   });
+  return typeof document.body === "string" ? [block(document.body, PERSONA_BODY_CHARS), ...fields].filter(Boolean) : fields;
 }
 
 /**
@@ -545,13 +546,16 @@ export function joinedPersona(identity: unknown): string {
 
 /**
  * Each rewritable field as one text ("" when the Companion has none). body: the one text as saved,
- * or for a persona still in separate fields, those joined (joinedPersona). The six older fields:
- * as stored, so an app from before body shows what it always did; "" once body was saved.
+ * or for a persona still in separate fields, those joined (joinedPersona); for one that has both
+ * (see persona()), the text and then the fields joined, so the Owner sees all of it in the one box
+ * and the next save makes one text of it. The six older fields: as stored, so an app from before
+ * body shows what it always did; "" once body was saved.
  */
 export function personaTexts(identity: unknown): Record<PersonaKey, string> {
   const document = identity && typeof identity === "object" ? identity as Record<string, unknown> : {};
   const fields = Object.fromEntries(PERSONA_KEYS.map(key => [key, fieldShown(document, key, personaLimit(key))])) as Record<PersonaKey, string>;
-  return { ...fields, body: typeof document.body === "string" ? fields.body : joinedPersona(document) };
+  const joined = joinedPersona(document);
+  return { ...fields, body: typeof document.body === "string" ? [fields.body, joined].filter(Boolean).join("\n\n") : joined };
 }
 
 /** Memories sent with every call, newest first, at most this many characters in all. */
@@ -694,9 +698,42 @@ function pictureText(images: readonly HistoryImage[] | null | undefined): string
 /** What a message that only shares something has for a body (the database writes it). */
 const SHARE_ONLY = "[分享]";
 
+/**
+ * Two things the app writes into a message's text that only the app can show (frontend
+ * chat-content.ts). A quoted message: at the end of the text, a blank line, "[011120 引用 v1] " and
+ * a JSON list of the quoted message's id, who said it and an excerpt (nothing typed with it: the
+ * text starts with the mark). A favourite sticker: the whole text is "[011120 收藏表情 v1]" and the
+ * sticker is the picture sent with it. `typed`: what the Owner wrote; `quoted`: the excerpt.
+ */
+const QUOTE_MARK = "[011120 引用 v1] ";
+const STICKER = "[011120 收藏表情 v1]";
+/** As much of a quoted message as the app keeps. */
+const QUOTE_CHARS = 160;
+function appMarks(body: string): { typed: string; quoted?: string; sticker?: true } {
+  if (body === STICKER) return { typed: "", sticker: true };
+  const at = body.lastIndexOf(QUOTE_MARK);
+  if (at < 0 || (at > 0 && !body.slice(0, at).endsWith("\n\n"))) return { typed: body };
+  try {
+    const list: unknown = JSON.parse(body.slice(at + QUOTE_MARK.length));
+    if (!Array.isArray(list) || list.length !== 3 || !list.every(item => typeof item === "string")) return { typed: body };
+    return { typed: body.slice(0, at).trimEnd(), quoted: Array.from(oneLine(list[2] as string)).slice(0, QUOTE_CHARS).join("") };
+  } catch {
+    return { typed: body };
+  }
+}
+
+/**
+ * A message's text as someone who cannot see the app reads it (a model, an Owner's own agent): what
+ * was quoted goes in front of what was said, and a sticker is called one. Anything else is as written.
+ */
+export function spoken(body: string): string {
+  const { typed, quoted, sticker } = appMarks(body);
+  return sticker ? "（表情包）" : `${quoted ? `（引用「${quoted}」）` : ""}${typed}`;
+}
+
 /** A message's words; a message of pictures only, or of a share only, has none of its own. */
 const wordsOf = (message: Said): string => ((message.images?.length && message.body === PICTURES_ONLY)
-  || (message.share && message.body === SHARE_ONLY) ? "" : message.body ?? "");
+  || (message.share && message.body === SHARE_ONLY) ? "" : spoken(message.body ?? ""));
 
 /**
  * A community post or comment shared with a message, as words after it: who wrote it and what it
@@ -933,7 +970,8 @@ export function agentMessages(turn: ChatClaim, texts: PromptTexts = {}, now = ne
  * these words. `said`: what the Owner wrote with it, so the description covers what they ask about.
  */
 export function seePrompt(said: string): { system: string; user: string } {
-  const words = Array.from(oneLine(maskCredentials(said === PICTURES_ONLY ? "" : said))).slice(0, 200).join("");
+  // Only what was typed with the picture: not the app's marks for a sticker or a quoted message.
+  const words = Array.from(oneLine(maskCredentials(said === PICTURES_ONLY ? "" : appMarks(said).typed))).slice(0, 200).join("");
   return {
     system: [
       "你在帮一位看不到图片的朋友了解一张图片。只写图片里看得到的东西：",

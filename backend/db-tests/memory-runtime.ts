@@ -168,6 +168,41 @@ try {
   assert.equal((await call(0, oldPath, "PUT", { version: 5, values: "猫" })).status, 200, "an emptied body is no body: the older fields work again");
   passed("人设正文: a persona in six fields is read as one text, never cut; saving body replaces them, and the older app keeps working until then");
 
+  // ---- 更新导入资料 (0132): approving an import into a Companion keeps what was not ticked ----
+  const mikaCard = (name: string) => ({ spec: "chara_card_v2", data: { name, description: "来自卡片的简介", personality: "卡片上的性格",
+    mes_example: "{{user}}: 在吗\n{{char}}: 在" } });
+  const tick = async (name: string, ids: string[], companionId?: string) => call<{ companionId: string; displayName: string }>(0,
+    `companion-imports/${(await call<Review>(0, "companion-imports", "POST", mikaCard(name))).data.id}/approve`, "POST",
+    { approvedCandidateIds: ids, ...(companionId ? { companionId } : {}) });
+  const mika = (await tick("Mika", ["candidate-displayName", "candidate-identitySummary", "candidate-dialogueExamples"])).data.companionId;
+  const mikaPath = `companions/${mika}/persona`;
+  const mikaDoc = async () => (await pool.query(`select i.identity_document d from public.companions c join public.companion_identities i
+    on i.id = c.current_identity_version_id where c.id = $1`, [mika])).rows[0]!.d as Record<string, unknown>;
+  const asImported = (await call<CompanionPersona>(0, mikaPath)).data;
+  // A rename (the only way to rename is an import with only the name ticked): everything else stays.
+  const renamed = await tick("Mikan", ["candidate-displayName"], mika);
+  assert.deepEqual([renamed.status, renamed.data.displayName], [201, "Mikan"]);
+  const afterRename = (await call<CompanionPersona>(0, mikaPath)).data;
+  assert.deepEqual([afterRename.version, afterRename.displayName, afterRename.identitySummary, afterRename.dialogueExamples],
+    [2, "Mikan", "来自卡片的简介", asImported.dialogueExamples], "a persona in separate fields survives a rename");
+  // The same for a persona saved as one text.
+  const oneText = (await call<CompanionPersona>(0, mikaPath, "PUT", { version: 2, body: "我是 Mikan，喜欢海。" })).data;
+  assert.equal((await tick("Mika", ["candidate-displayName"], mika)).status, 201);
+  const stillOne = (await call<CompanionPersona>(0, mikaPath)).data;
+  assert.deepEqual([stillOne.version, stillOne.displayName, stillOne.body, stillOne.dialogueExamples], [4, "Mika", "我是 Mikan，喜欢海。", oneText.dialogueExamples],
+    "the one text survives a rename");
+  // A ticked item takes the place of the one the Companion has; 简介 and 性格 ticked beside a one-text persona are read after the text.
+  assert.equal((await tick("Mika", ["candidate-displayName", "candidate-identitySummary", "candidate-personaTraits"], mika)).status, 201);
+  assert.deepEqual(Object.keys(await mikaDoc()).sort(), ["body", "dialogueExamples", "displayName", "identitySummary", "personaTraits"]);
+  const withFields = (await call<CompanionPersona>(0, mikaPath)).data;
+  assert.deepEqual([withFields.version, withFields.body], [5, "我是 Mikan，喜欢海。\n\n【简介】\n来自卡片的简介\n\n【性格】\n卡片上的性格"]);
+  // The next save of the persona in the app makes one text of it again.
+  const tidied = await call<CompanionPersona>(0, mikaPath, "PUT", { version: 5, body: "我是 Mika。喜欢海，也喜欢猫。" });
+  assert.deepEqual([tidied.status, tidied.data.version, tidied.data.body], [200, 6, "我是 Mika。喜欢海，也喜欢猫。"]);
+  assert.deepEqual(Object.keys(await mikaDoc()).sort(), ["body", "dialogueExamples", "displayName"]);
+  assert.equal((await call(0, `companions/${mika}`, "DELETE")).status, 200);
+  passed("更新导入资料: what the Owner did not tick stays, in separate fields or as one text; a rename no longer throws the persona away");
+
   // ---- 示例对话 and 世界书: from a card, and by hand ----
   const rich = { spec: "chara_card_v2", data: { name: "Lore", description: "Knows the town.",
     mes_example: "<START>\n{{user}}: 回来了\n{{char}}: 你可算回来了",
