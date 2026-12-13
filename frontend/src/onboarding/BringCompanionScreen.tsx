@@ -127,7 +127,13 @@ export function BringCompanionScreen({ api, existingCompanionId, ownerId, compan
 
   function showReview(result: ImportReview) {
     setReview(result);
-    setSelected((result.draft?.candidates ?? []).filter(item => item.approvable && item.value != null && (item.field === "displayName" || (!existingCompanionId && ["identitySummary", "personaTraits", "dialogueExamples"].includes(item.field)))).map(item => item.id));
+    setSelected((result.draft?.candidates ?? []).filter(item => item.approvable && item.value != null && (
+      item.field === "displayName" || (!existingCompanionId && [
+        "body", "identitySummary", "personaTraits", "speakingStyle",
+        "values", "boundaries", "aspirations", "dialogueExamples",
+        "description", "personality",
+      ].includes(item.field))
+    )).map(item => item.id));
     setStep("review");
   }
 
@@ -572,7 +578,7 @@ export function BringCompanionScreen({ api, existingCompanionId, ownerId, compan
 
       {step === "external" && <>
         <GlassCard>
-          <BringField label="家机名称" placeholder="请输入家机名称" value={extName} onChangeText={setExtName} editable={!busy && !createdExternal} maxLength={40} />
+          <BringField label="家机名称" placeholder="请输入家机名称" value={extName} onChangeText={setExtName} editable={!busy} maxLength={40} />
           <BringField label="完整接口地址（HTTPS）" placeholder="请输入完整 HTTPS 接口地址" value={extEndpoint} onChangeText={value => { setExtEndpoint(value); setExtConsent(false); setMessage(""); }}
             editable={!busy} autoCapitalize="none" autoCorrect={false} />
           <Text style={s.hint}>填写可直接接收聊天请求的完整地址，包含接口路径。</Text>

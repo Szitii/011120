@@ -4,7 +4,8 @@ import { BirthDateSheet } from "./src/auth/BirthDateSheet";
 import { useBirthDate } from "./src/auth/useBirthDate";
 import { DmInbox, DmThread } from "./src/dms/DmScreens";
 import { createSocialPreview } from "./src/adapters/social-preview";
-import { dmEnabled } from "./src/dms/permission";
+import { dmEnabled, privateUnreadCount } from "./src/dms/permission";
+import { mergeBadgeState } from "./src/state/badges";
 import { openPushDestination, pushDestination } from "./src/push/destination";
 import { usePreferences } from "./src/push/usePreferences";
 import { usePushRegistration, usePushResponses } from "./src/push/usePush";
@@ -586,7 +587,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
       const isCurrent = badgeRequests.begin();
       try {
         const data = await badges();
-        if (isCurrent()) setBadgeState({ key: viewerKey, data });
+        if (isCurrent()) setBadgeState(prev => mergeBadgeState(prev, viewerKey, data));
       } catch { /* Keep the last count during a transient failure. */ }
       finally { polling = false; }
     }
@@ -606,7 +607,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
   const ownerInboxUnread = ownerId ? Math.max(0, (badgeData?.ownerInbox ?? 0) - (pendingNotices?.ownerInbox ?? 0)) : 0;
   const supportClient = supportsSupport(client.api.chat) ? client.api.chat : undefined;
   const feedbackUnread = ownerId ? (badgeData?.support ?? 0) : 0;
-  const privateUnread = dmsEnabled ? (badgeData?.dms ?? 0) + (badgeData?.dmRequests ?? 0) : 0;
+  const privateUnread = privateUnreadCount(dmsEnabled, badgeData);
   const unread = communityUnread + chatsUnread + ownerInboxUnread + feedbackUnread + privateUnread;
   const profileKey = profileId ? `${viewerKey}:${profileId}` : undefined;
   const encounterKey = encounterId ? `${viewerKey}:${encounterId}` : undefined;
@@ -1553,13 +1554,14 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
 
       {route.type === "dm-inbox" && dms && viewer && (
         <DmInbox client={dms} community={targetCommunity} viewer={viewer} enabled={dmsEnabled} share={route.share}
-          onBack={goBack} onBirthday={!birth.value?.birthDate ? openBirthday : undefined}
+          onBack={goBack} onOpenBirthday={!birth.value?.birthDate ? openBirthday : undefined} onBadgeRefresh={refreshBadges}
           onThread={conversationId => setNav(current => pushRoute(current, { type: "dm-thread", conversationId, share: route.share }))}
           onPerson={recipient => setNav(current => pushRoute(current, { type: "dm-thread", recipient, share: route.share }))} />
       )}
       {route.type === "dm-thread" && dms && viewer && (
         <DmThread key={JSON.stringify([viewerKey, route.conversationId, route.recipient?.id, route.messageId])}
-          client={dms} route={route} enabled={dmsEnabled} active={appActive} onBack={goBack}
+          client={dms} community={targetCommunity} viewer={viewer} route={route} enabled={dmsEnabled} active={appActive}
+          onBack={goBack} onBadgeRefresh={refreshBadges} onOpenBirthday={!birth.value?.birthDate ? openBirthday : undefined}
           onSent={conversationId => setNav(current => current.stack.at(-1) === route
             ? { ...current, stack: [...current.stack.slice(0, -1), { type: "dm-thread", conversationId }] } : current)}
           resolveImage={resolveSharedImage} openShare={({ postId, commentId, parentCommentId }) =>

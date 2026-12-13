@@ -1,4 +1,5 @@
 import { BottomSheet } from "../components/BottomSheet";
+import { GlassActionGroups, type GlassAction } from "../components/GlassActionGroups";
 import { ReportFields } from "../community/ReportForm";
 import type { ReportReason } from "../../../contracts/community";
 import { findConversation } from "./client";
@@ -29,7 +30,7 @@ import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
 import type { Route } from "../state/navigation";
 import type { DmClient } from "./client";
-import { dmErrorMessage, dmPermission, dmRecipientAllowed } from "./permission";
+import { dmErrorMessage, dmPermission, dmRecipientAllowed, shouldOfferBirthdayEntry } from "./permission";
 
 const DM_INBOX_TABS = [{ key: "inbox", label: "会话" }, { key: "requests", label: "消息请求" }] as const;
 const DM_LIMIT = 1000;
@@ -76,10 +77,10 @@ function preview(item: DmConversation): string {
   return [item.unread > 0 ? `${item.unread} 条未读` : "", text].filter(Boolean).join(" · ");
 }
 
-export function DmInbox({ client, community, viewer, enabled, share, onBack, onThread, onPerson, onBirthday }: {
+export function DmInbox({ client, community, viewer, enabled, share, onBack, onThread, onPerson, onOpenBirthday, onBadgeRefresh }: {
   client: DmClient; community?: CommunityClient; viewer: ActorContext; enabled: boolean;
   share?: CommunityShareTarget; onBack: () => void; onThread: (id: string) => void;
-  onPerson: (person: CommunityActor) => void; onBirthday?: () => void;
+  onPerson: (person: CommunityActor) => void; onOpenBirthday?: () => void; onBadgeRefresh?: () => void;
 }) {
   const s = useThemedStyles(styles);
   const { ui } = useSkin();
@@ -87,6 +88,7 @@ export function DmInbox({ client, community, viewer, enabled, share, onBack, onT
   const [items, setItems] = useState<DmList>();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [errorCode, setErrorCode] = useState<string>();
   const sequence = useRef(0);
   const [lookup, setLookup] = useState("");
   const [matches, setMatches] = useState<CommunityActor[]>([]);
@@ -99,14 +101,21 @@ export function DmInbox({ client, community, viewer, enabled, share, onBack, onT
     const request = ++sequence.current;
     setLoading(true);
     setError("");
+    setErrorCode(undefined);
     try {
       const result = await client.list(box, next);
-      if (request === sequence.current) setItems(previous => ({
-        items: [...new Map([...(next ? previous?.items ?? [] : []), ...result.items].map(item => [item.id, item])).values()],
-        next: next?.at === result.next?.at && next?.id === result.next?.id ? null : result.next,
-      }));
+      if (request === sequence.current) {
+        setItems(previous => ({
+          items: [...new Map([...(next ? previous?.items ?? [] : []), ...result.items].map(item => [item.id, item])).values()],
+          next: next?.at === result.next?.at && next?.id === result.next?.id ? null : result.next,
+        }));
+        onBadgeRefresh?.();
+      }
     } catch (failure) {
-      if (request === sequence.current) setError(errorText(failure));
+      if (request === sequence.current) {
+        setError(errorText(failure));
+        setErrorCode(failure instanceof ApiProblemError ? failure.code : undefined);
+      }
     } finally {
       if (request === sequence.current) setLoading(false);
     }
@@ -135,10 +144,9 @@ export function DmInbox({ client, community, viewer, enabled, share, onBack, onT
   }, [community, enabled, kind, query, viewerId]);
 
   return <View style={s.page}>
-    <DmHeader title={share ? "转发到私信" : "真人私信"} onBack={onBack}
-      extra={enabled && onBirthday ? <CommunityButton label="生日" onPress={onBirthday} /> : undefined} />
+    <DmHeader title={share ? "转发到私信" : "私信"} onBack={onBack} />
     {!enabled ? <GlassEmptyState icon="chatbubble-outline" title="私信暂未开放。" /> : <>
-      <TextInput accessibilityLabel="搜索真人用户" placeholder="搜索真人用户" placeholderTextColor={ui.muted}
+      <TextInput accessibilityLabel="搜索用户" placeholder="搜索用户" placeholderTextColor={ui.muted}
         value={lookup} onChangeText={setLookup} style={s.input} autoCorrect={false} />
       {!query && <LiquidSegmentedControl items={DM_INBOX_TABS} selected={box} onSelect={setBox} />}
       {query ? <FlatList key="lookup" keyboardShouldPersistTaps="handled" data={matches} keyExtractor={item => item.id}
@@ -148,17 +156,21 @@ export function DmInbox({ client, community, viewer, enabled, share, onBack, onT
           refreshing={loading && !!items} onRefresh={() => void load()}
           renderItem={({ item }) => <PersonRow person={item.other} subtitle={preview(item)} onPress={() => onThread(item.id)} />}
           ListHeaderComponent={error ? <GlassEmptyState icon="cloud-offline-outline" title={error}
-            actionLabel="重试" onAction={() => void load()} compact /> : undefined}
+            actionLabel={shouldOfferBirthdayEntry(errorCode, !onOpenBirthday) ? "补填生日" : "重试"}
+            onAction={shouldOfferBirthdayEntry(errorCode, !onOpenBirthday) ? onOpenBirthday : () => void load()} compact /> : undefined}
           ListEmptyComponent={loading ? <DewdropLoader size="sm" /> : error ? undefined
-            : <GlassEmptyState icon="chatbubbles-outline" title={box === "requests" ? "暂无消息请求" : "暂无真人私信"} compact />}
+            : <GlassEmptyState icon="chatbubbles-outline" title={box === "requests" ? "暂无消息请求" : "暂无私信"} compact />}
           ListFooterComponent={cursor ? <CommunityButton label="加载更多" disabled={loading} onPress={() => void load(cursor)} /> : undefined} />}
     </>}
   </View>;
 }
 
-export function DmThread({ client, route, enabled, active, onBack, onSent, openShare, resolveImage }: {
-  client: DmClient; route: Extract<Route, { type: "dm-thread" }>; enabled: boolean; active: boolean;
-  onBack: () => void; onSent: (conversationId: string) => void; openShare: (target: CommunityShareTarget) => void; resolveImage?: ResolveSharedImage;
+export function DmThread({ client, community, viewer, route, enabled, active, onBack, onSent, onBadgeRefresh, onOpenBirthday, openShare, resolveImage }: {
+  client: DmClient; community?: CommunityClient; viewer?: ActorContext;
+  route: Extract<Route, { type: "dm-thread" }>; enabled: boolean; active: boolean;
+  onBack: () => void; onSent: (conversationId: string) => void;
+  onBadgeRefresh?: () => void; onOpenBirthday?: () => void;
+  openShare: (target: CommunityShareTarget) => void; resolveImage?: ResolveSharedImage;
 }) {
   const s = useThemedStyles(styles);
   const { ui } = useSkin();
@@ -179,7 +191,10 @@ export function DmThread({ client, route, enabled, active, onBack, onSent, openS
   const [share, setShare] = useState(route.share);
   const [toast, setToast] = useState("");
   const [failed, setFailed] = useState("");
+  const [failedCode, setFailedCode] = useState<string>();
   const [decline, setDecline] = useState(false);
+  const [actionsOpen, setActionsOpen] = useState(false);
+  const [blockConfirm, setBlockConfirm] = useState(false);
   const version = useRef(0);
   const readPending = useRef(false);
   const writePending = useRef(false);
@@ -199,8 +214,10 @@ export function DmThread({ client, route, enabled, active, onBack, onSent, openS
     setFailed("");
     void findConversation(client, recipientId, () => current).then(match => {
       if (!current) return;
-      if (match) setId(match.id);
-      else setLoading(false);
+      if (match) {
+        setConversation(match);
+        setId(match.id);
+      } else setLoading(false);
     }).catch(() => {
       if (!current) return;
       setLoading(false);
@@ -241,19 +258,30 @@ export function DmThread({ client, route, enabled, active, onBack, onSent, openS
     try {
       const page = await client.read(id, next);
       if (request !== version.current) return;
-      setConversation(page.conversation);
-      setMessages(previous => [...new Map([...previous, ...page.items].map(item => [item.id, item])).values()]
-        .sort((a, b) => Date.parse(b.sentAt) - Date.parse(a.sentAt) || b.id.localeCompare(a.id)));
+      setConversation(prev => prev && JSON.stringify(prev) === JSON.stringify(page.conversation) ? prev : page.conversation);
+      setMessages(previous => {
+        const merged = [...new Map([...previous, ...page.items].map(item => [item.id, item])).values()]
+          .sort((a, b) => Date.parse(b.sentAt) - Date.parse(a.sentAt) || b.id.localeCompare(a.id));
+        if (merged.length === previous.length && merged.every((item, idx) => item.id === previous[idx]?.id && item.sentAt === previous[idx]?.sentAt && item.body === previous[idx]?.body)) {
+          return previous;
+        }
+        return merged;
+      });
       if (next || !silent) setCursor(next?.at === page.next?.at && next?.id === page.next?.id ? null : page.next);
       if (!next && page.conversation.unread > 0 && page.items[0] && lastRead.current !== page.items[0].id) {
         const latest = page.items[0].id;
         lastRead.current = latest;
-        void client.markRead(id, latest).catch(() => { if (lastRead.current === latest) lastRead.current = undefined; });
+        void client.markRead(id, latest).then(() => {
+          onBadgeRefresh?.();
+        }).catch(() => { if (lastRead.current === latest) lastRead.current = undefined; });
       }
     } catch (failure) {
       if (request !== version.current) return;
       const fatal = failure instanceof ApiProblemError && [401, 403, 404].includes(failure.status);
-      if (!silent || fatal) setFailed(errorText(failure));
+      if (!silent || fatal) {
+        setFailed(errorText(failure));
+        setFailedCode(failure instanceof ApiProblemError ? failure.code : undefined);
+      }
       if (fatal) { setReportId(undefined); setConversation(undefined); setMessages([]); setCursor(null); }
     } finally {
       if (request === version.current) {
@@ -327,11 +355,36 @@ export function DmThread({ client, route, enabled, active, onBack, onSent, openS
     setBusy(true);
     try {
       const result = await client.respond(id, action);
-      if (!mounted.current) return;
-      if (action === "decline") onBack();
-      else setConversation(result);
+      if (mounted.current) {
+        onBadgeRefresh?.();
+        if (action === "decline") onBack();
+        else setConversation(result);
+      }
     } catch (failure) {
-      if (mounted.current) setToast(errorText(failure));
+      if (mounted.current) {
+        setToast(errorText(failure));
+        setFailedCode(failure instanceof ApiProblemError ? failure.code : undefined);
+      }
+    } finally {
+      writePending.current = false;
+      if (mounted.current) setBusy(false);
+    }
+  }
+
+  async function blockUser() {
+    if (!community || !viewer || !person || writePending.current) return;
+    writePending.current = true;
+    setBusy(true);
+    try {
+      await community.block(viewer, person.id, true, createCommandKey("dm-block"));
+      if (mounted.current) {
+        onBadgeRefresh?.();
+        setBlockConfirm(false);
+        setToast("已屏蔽该用户");
+        onBack();
+      }
+    } catch {
+      if (mounted.current) setToast("暂时无法屏蔽，请稍后重试。");
     } finally {
       writePending.current = false;
       if (mounted.current) setBusy(false);
@@ -339,16 +392,45 @@ export function DmThread({ client, route, enabled, active, onBack, onSent, openS
   }
 
   const person = conversation?.other ?? route.recipient;
+  const canReportInThread = Boolean(enabled && client.report && messages.some(item => !item.mine));
+  const canBlockInThread = Boolean(enabled && community && viewer && person);
+  const threadMainActions: GlassAction[] = [
+    ...(canReportInThread ? [{
+      key: "report",
+      label: choosingReport ? "取消选择举报消息" : "举报私信",
+      icon: "flag-outline" as const,
+      onPress: () => {
+        setActionsOpen(false);
+        setChoosingReport(v => !v);
+      },
+    }] : []),
+  ];
+  const threadDangerActions: GlassAction[] = [
+    ...(canBlockInThread ? [{
+      key: "block",
+      label: "屏蔽该用户",
+      icon: "ban-outline" as const,
+      onPress: () => {
+        setActionsOpen(false);
+        setBlockConfirm(true);
+      },
+    }] : []),
+  ];
+
   return <KeyboardAvoidingView style={s.page} behavior={Platform.OS === "ios" ? "padding" : undefined}>
     <DmHeader title={person?.displayName ?? "私信"} onBack={onBack}
-      extra={enabled && client.report && messages.some(item => !item.mine) ?
-        <Pressable accessibilityRole="button" accessibilityLabel={choosingReport ? "取消选择" : "举报私信"}
-          style={s.report} onPress={() => setChoosingReport(value => !value)}>
-          <Ionicons name={choosingReport ? "close" : "flag-outline"} color={ui.ink} size={18} />
-        </Pressable> : undefined} />
+      extra={canReportInThread || canBlockInThread ? (
+        <Pressable accessibilityRole="button" accessibilityLabel="更多操作"
+          style={s.back} onPress={() => setActionsOpen(true)}>
+          <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
+          <Ionicons name="ellipsis-horizontal" color={ui.ink} size={18} />
+        </Pressable>
+      ) : undefined} />
     {choosingReport && enabled && <Text style={s.muted}>请选择要举报的对方消息。</Text>}
     {!enabled ? <GlassEmptyState icon="chatbubble-outline" title="私信暂未开放。" /> : <>
-      {failed ? <GlassEmptyState icon="cloud-offline-outline" title={failed} actionLabel="重试" onAction={() => id ? void load() : retryLookup(n => n + 1)} compact /> : null}
+      {failed ? <GlassEmptyState icon="cloud-offline-outline" title={failed}
+        actionLabel={shouldOfferBirthdayEntry(failedCode, !onOpenBirthday) ? "补填生日" : "重试"}
+        onAction={shouldOfferBirthdayEntry(failedCode, !onOpenBirthday) ? onOpenBirthday : () => id ? void load() : retryLookup(n => n + 1)} compact /> : null}
       {loading && !messages.length ? <DewdropLoader size="sm" /> : null}
       <FlatList ref={list} style={s.flex} inverted data={messages} keyExtractor={item => item.id}
         keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"} keyboardShouldPersistTaps="handled"
@@ -398,6 +480,12 @@ export function DmThread({ client, route, enabled, active, onBack, onSent, openS
     </BottomSheet>
     <GlassConfirmSheet visible={decline} title="拒绝这条私信请求？" message="请求会从你的列表中移除。"
       confirmLabel="拒绝" onClose={() => setDecline(false)} onConfirm={() => { setDecline(false); void respond("decline"); }} />
+    <GlassConfirmSheet visible={blockConfirm} title={`屏蔽 ${person?.displayName ?? "该用户"}？`}
+      message="屏蔽后将不再收到对方的私信与消息请求。" confirmLabel="屏蔽"
+      onClose={() => setBlockConfirm(false)} onConfirm={() => { void blockUser(); }} />
+    <BottomSheet glass visible={actionsOpen} onClose={() => setActionsOpen(false)} title="私信操作">
+      <GlassActionGroups main={threadMainActions} danger={threadDangerActions} />
+    </BottomSheet>
   </KeyboardAvoidingView>;
 }
 

@@ -73,6 +73,7 @@ export function createSupabaseAccount(config: AuthenticatedClientConfig) {
     },
     beforeSignOut: accessToken => unregisterPushInstallation(config.baseUrl, accessToken),
     resetPasswordForEmail: email => emailAuth().resetPasswordForEmail(email),
+    verifyRecoveryOtp: (email, token) => emailAuth().verifyOtp({ email, token, type: "recovery" }),
     updateUser: async (attributes, accessToken, signal) => {
       // AuthClient.updateUser reads mutable session storage again and saves the
       // result. Use the same Auth endpoint with the caller's captured session.
@@ -127,6 +128,7 @@ export function createSupabaseAccount(config: AuthenticatedClientConfig) {
     observe,
     signUp: (email: string, password: string, birthDate: string) => session.signUp(email, password, birthDate),
     resetPasswordForEmail: (email: string) => session.resetPasswordForEmail(email),
+    completePasswordRecovery: (email: string, token: string, password: string) => session.completePasswordRecovery(email, token, password),
     updatePassword: (password: string) => session.updatePassword(password),
   };
 }

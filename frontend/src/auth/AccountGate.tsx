@@ -58,6 +58,7 @@ export function AccountGate({ config, children }: {
             onSignIn={(email, password) => void auth.session.signIn(email, password)}
             onRegister={auth.signUp}
             onRecover={auth.resetPasswordForEmail}
+            onCompleteRecovery={auth.completePasswordRecovery}
             onRetrySignOut={signOut}
             onRetryRestore={() => void auth.session.restore()}
           />
@@ -341,13 +342,14 @@ function FocusDepthField({
 }
 
 type AuthPage = "login" | "register" | "recover";
-type FocusedField = "email" | "password" | "confirm" | null;
+type FocusedField = "email" | "otp" | "password" | "confirm" | null;
 
-function AccountScreen({ state, onSignIn, onRegister, onRecover, onRetrySignOut, onRetryRestore }: {
+function AccountScreen({ state, onSignIn, onRegister, onRecover, onCompleteRecovery, onRetrySignOut, onRetryRestore }: {
   state: Exclude<AccountView, { kind: "signed-in" }>;
   onSignIn: (email: string, password: string) => void;
   onRegister: (email: string, password: string, birthDate: string) => Promise<SelfServiceResult>;
   onRecover: (email: string) => Promise<SelfServiceResult>;
+  onCompleteRecovery: (email: string, token: string, password: string) => Promise<SelfServiceResult>;
   onRetrySignOut: () => void;
   onRetryRestore: () => void;
 }) {
@@ -356,6 +358,9 @@ function AccountScreen({ state, onSignIn, onRegister, onRecover, onRetrySignOut,
   const reducedMotion = useReducedMotion();
 
   const [page, setPage] = useState<AuthPage>("login");
+  const [recoveryStep, setRecoveryStep] = useState<"email" | "reset">("email");
+  const [otp, setOtp] = useState("");
+  const otpInput = useRef<ComponentRef<typeof WellTextInput>>(null);
   const passwordInput = useRef<ComponentRef<typeof WellTextInput>>(null);
   const confirmationInput = useRef<ComponentRef<typeof WellTextInput>>(null);
   const [email, setEmail] = useState("");
@@ -370,10 +375,15 @@ function AccountScreen({ state, onSignIn, onRegister, onRecover, onRetrySignOut,
   const formVisible = state.kind === "signed-out" || state.kind === "signing-in";
   const login = page === "login";
   const register = page === "register";
-  const editable = state.kind === "signed-out" && !sending && !result?.ok;
+  const recoveringReset = page === "recover" && recoveryStep === "reset";
+  const recoveryDone = page === "recover" && recoveryStep === "reset" && Boolean(result?.ok);
+  const editable = state.kind === "signed-out" && !sending && !(result?.ok && (register || recoveryDone));
   const submitting = (login && state.kind === "signing-in") || sending;
   const canSubmit = editable && !!email.trim()
-    && (page === "recover" || (!!password && (!register || !!confirmation)));
+    && ((page === "recover" && recoveryStep === "email")
+      || (recoveringReset && !!otp.trim() && !!password && !!confirmation)
+      || (login && !!password)
+      || (register && !!password && !!confirmation));
 
   const formRetreatAnim = useRef(new Animated.Value(0)).current;
   useEffect(() => {
@@ -490,6 +500,8 @@ function AccountScreen({ state, onSignIn, onRegister, onRecover, onRetrySignOut,
     setFocusedField(null);
     setPassword("");
     setConfirmation("");
+    setOtp("");
+    setRecoveryStep("email");
     setBirthDate("");
     setResult(undefined);
     setPage(next);
@@ -518,7 +530,7 @@ function AccountScreen({ state, onSignIn, onRegister, onRecover, onRetrySignOut,
       onSignIn(email, password);
       return;
     }
-    if (register && confirmation !== password) {
+    if ((register || recoveringReset) && confirmation !== password) {
       setResult({ ok: false, message: "两次输入的密码不一致。" });
       return;
     }
@@ -527,12 +539,22 @@ function AccountScreen({ state, onSignIn, onRegister, onRecover, onRetrySignOut,
     setResult(undefined);
     Keyboard.dismiss();
     try {
-      const response = await (register ? onRegister(email, password, birthDate) : onRecover(email));
+      const response = register
+        ? await onRegister(email, password, birthDate)
+        : recoveringReset
+          ? await onCompleteRecovery(email, otp, password)
+          : await onRecover(email);
       setResult(response);
       if (response.ok) {
-        setPassword("");
-        setConfirmation("");
-        setBirthDate("");
+        if (page === "recover" && recoveryStep === "email") {
+          setRecoveryStep("reset");
+          setResult({ ok: true, message: "验证码已发送至邮箱，请输入验证码并设置新密码。" });
+        } else {
+          setOtp("");
+          setPassword("");
+          setConfirmation("");
+          setBirthDate("");
+        }
       }
     } finally {
       pending.current = false;
@@ -543,8 +565,10 @@ function AccountScreen({ state, onSignIn, onRegister, onRecover, onRetrySignOut,
   const title = login ? "欢迎回来" : register ? "注册账号" : "找回密码";
   const subtitle = login ? "登录后可以浏览社区、分享作品或回到小家。"
     : register ? "使用邮箱注册，验证后即可登录。"
-    : "输入注册邮箱，获取密码重置邮件。";
-  const buttonLabel = login ? "登录" : register ? "注册" : "发送重置邮件";
+    : recoveringReset ? "输入邮箱收到的验证码，并设置新密码。"
+    : "输入注册邮箱，获取密码重置验证码。";
+  const buttonLabel = login ? "登录" : register ? "注册" : recoveringReset ? "重置密码" : "发送验证码";
+  const formCompleted = Boolean(result?.ok && (register || recoveryDone));
   const silverRim = skin.isDark ? "rgba(255,255,255,0.18)" : "rgba(255,255,255,0.72)";
 
   return (
@@ -582,7 +606,7 @@ function AccountScreen({ state, onSignIn, onRegister, onRecover, onRetrySignOut,
                     <Text style={styles.subtitle}>{subtitle}</Text>
                   </Animated.View>
 
-                  {!result?.ok && (
+                  {!formCompleted && (
                     <View style={styles.fieldsWrap}>
                       <Text style={styles.label}>邮箱</Text>
                       <FocusDepthField
@@ -598,23 +622,54 @@ function AccountScreen({ state, onSignIn, onRegister, onRecover, onRetrySignOut,
                           keyboardType="email-address"
                           placeholder="输入邮箱地址"
                           placeholderTextColor={ui.muted}
-                          editable={editable}
+                          editable={editable && !recoveringReset}
                           value={email}
                           onFocus={() => setFocusedField("email")}
                           onBlur={() => setFocusedField(cur => (cur === "email" ? null : cur))}
                           onChangeText={setEmail}
-                          returnKeyType={page === "recover" ? "done" : "next"}
-                          onSubmitEditing={page === "recover" ? () => void submit() : () => passwordInput.current?.focus()}
+                          returnKeyType={page === "recover" && !recoveringReset ? "done" : "next"}
+                          onSubmitEditing={page === "recover" && !recoveringReset ? () => void submit() : () => (recoveringReset ? otpInput : passwordInput).current?.focus()}
                           style={styles.input}
                         />
                       </FocusDepthField>
 
-                      {page !== "recover" && (
+                      {recoveringReset && (
+                        <>
+                          <Text style={styles.label}>邮箱验证码</Text>
+                          <FocusDepthField
+                            focused={focusedField === "otp"}
+                            dimmed={focusedField !== null && focusedField !== "otp"}
+                            reducedMotion={reducedMotion}
+                          >
+                            <WellTextInput
+                              ref={otpInput}
+                              accessibilityLabel="邮箱验证码"
+                              keyboardType="number-pad"
+                              autoCapitalize="none"
+                              autoCorrect={false}
+                              maxLength={8}
+                              placeholder="输入 6–8 位验证码"
+                              placeholderTextColor={ui.muted}
+                              editable={editable}
+                              value={otp}
+                              onFocus={() => setFocusedField("otp")}
+                              onBlur={() => setFocusedField(cur => (cur === "otp" ? null : cur))}
+                              onChangeText={setOtp}
+                              returnKeyType="next"
+                              onSubmitEditing={() => passwordInput.current?.focus()}
+                              style={styles.input}
+                            />
+                          </FocusDepthField>
+                        </>
+                      )}
+
+                      {(page !== "recover" || recoveringReset) && (
                         <PasswordField
-                          key={page}
+                          key={`${page}-${recoveryStep}`}
+                          label={recoveringReset ? "新密码" : undefined}
                           value={password}
                           onChangeText={setPassword}
-                          newPassword={register}
+                          newPassword={register || recoveringReset}
                           editable={editable}
                           focused={focusedField === "password"}
                           dimmed={focusedField !== null && focusedField !== "password"}
@@ -622,14 +677,14 @@ function AccountScreen({ state, onSignIn, onRegister, onRecover, onRetrySignOut,
                           onFocus={() => setFocusedField("password")}
                           onBlur={() => setFocusedField(cur => (cur === "password" ? null : cur))}
                           inputRef={passwordInput}
-                          next={register}
+                          next={register || recoveringReset}
                           onSubmit={login ? () => void submit() : () => confirmationInput.current?.focus()}
                         />
                       )}
 
-                      {register && (
+                      {(register || recoveringReset) && (
                         <PasswordField
-                          label="确认密码" inputRef={confirmationInput}
+                          label={recoveringReset ? "确认新密码" : "确认密码"} inputRef={confirmationInput}
                           value={confirmation}
                           onChangeText={setConfirmation}
                           newPassword
@@ -660,7 +715,7 @@ function AccountScreen({ state, onSignIn, onRegister, onRecover, onRetrySignOut,
                     </Text>
                   )}
 
-                  {!result?.ok && (
+                  {!formCompleted && (
                     <Animated.View
                       style={[styles.submitRow, buttonEntrance]}
                     >
@@ -721,7 +776,15 @@ function AccountScreen({ state, onSignIn, onRegister, onRecover, onRetrySignOut,
                       <AuthLink label="忘记密码" disabled={!editable} onPress={() => changePage("recover")} />
                     </View>
                   ) : (
-                    <AuthLink label="返回登录" disabled={sending} onPress={() => changePage("login")} />
+                    <View style={styles.actions}>
+                      {recoveringReset && !formCompleted && (
+                        <AuthLink label="重发验证码" disabled={sending} onPress={() => {
+                          setRecoveryStep("email");
+                          setResult(undefined);
+                        }} />
+                      )}
+                      <AuthLink label="返回登录" disabled={sending} onPress={() => changePage("login")} />
+                    </View>
                   )}
                 </View>
               </Animated.View>

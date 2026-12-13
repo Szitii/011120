@@ -200,7 +200,7 @@ export function CommunityShareSheet({ target, permalink, inAppOnly, client, owne
   return (
     <BottomSheet visible glass grouped avoidKeyboard title="分享" onClose={() => { if (!inFlight.current) onClose(); }}>
       <View style={styles.content}>
-        {onShareToPerson && <CommunityButton glass label="转发到真人私信" disabled={busy} onPress={() => {
+        {onShareToPerson && <CommunityButton glass label="转发到私信" disabled={busy} onPress={() => {
           const { kind, postId, commentId, parentCommentId } = target;
           onClose();
           onShareToPerson({ kind, postId, commentId, parentCommentId });

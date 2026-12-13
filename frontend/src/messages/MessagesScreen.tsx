@@ -88,7 +88,7 @@ export function MessagesHeaderActions({ onSearch, onStart, onPrivateMessages, pr
         <Ionicons name={searching ? "close" : "search-outline"} size={19} color={ui.ink} />
       </PressableScale>
       {onPrivateMessages ? (
-        <PressableScale variant="capsule" haptic="selection" accessibilityRole="button" accessibilityLabel={unreadLabel("真人私信和请求", privateUnread)}
+        <PressableScale variant="capsule" haptic="selection" accessibilityRole="button" accessibilityLabel={unreadLabel("私信和请求", privateUnread)}
           onPress={onPrivateMessages} style={styles.composeBtnWrap} contentStyle={styles.composeBtnInner}>
           <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
           <Ionicons name="mail-outline" size={19} color={ui.ink} />

@@ -31,6 +31,9 @@ export function dmErrorMessage(code?: string): string {
     case "DMS_OFF": return "私信暂未开放。";
     case "DM_UNAVAILABLE": return "当前无法向这位用户发送私信。";
     case "DM_MINOR_PROTECTED": return "根据年龄保护规则，仅互关用户可以私信。";
+    case "BIRTH_DATE_REQUIRED": return "需先补填生日以确认年龄后才能继续使用私信。";
+    case "AGE_RESTRICTED":
+    case "UNDERAGE": return "受年龄保护限制，当前账号暂不可进行此操作。";
     case "DM_REQUEST_PENDING": return "请等对方接受私信请求后再发送。";
     case "DM_CONTENT_BLOCKED": return "消息含有不可发送的内容，请修改后重试。";
     case "DM_LIMIT": return "发送太频繁了，请稍后再试。";
@@ -40,4 +43,13 @@ export function dmErrorMessage(code?: string): string {
     case "INVALID_STATE": return "私信请求状态已变化，请刷新后重试。";
     default: return "私信暂时无法完成，请稍后重试。";
   }
+}
+
+export function shouldOfferBirthdayEntry(errorCode?: string, hasBirthDate?: boolean): boolean {
+  if (hasBirthDate) return false;
+  return errorCode === "BIRTH_DATE_REQUIRED" || errorCode === "DM_MINOR_PROTECTED" || errorCode === "AGE_RESTRICTED" || errorCode === "UNDERAGE";
+}
+
+export function privateUnreadCount(dmsEnabled: boolean, badges?: { dms?: number; dmRequests?: number }): number {
+  return dmsEnabled ? (badges?.dms ?? 0) + (badges?.dmRequests ?? 0) : 0;
 }

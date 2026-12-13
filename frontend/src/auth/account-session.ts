@@ -24,6 +24,7 @@ export interface AuthDriver {
   signInWithPassword(credentials: { email: string; password: string }): Promise<SessionResult>;
   signUp?(credentials: { email: string; password: string; birthDate?: string }): Promise<SignUpResult>;
   resetPasswordForEmail?(email: string): Promise<{ data: unknown; error: unknown }>;
+  verifyRecoveryOtp?(email: string, token: string): Promise<SessionResult>;
   updateUser?(attributes: { password: string }, accessToken: string, signal: AbortSignal): Promise<UpdateUserResult>;
   reauthenticate?(credentials: { email: string; password: string }): Promise<SessionResult>;
   closeAccount?(accessToken: string, signal: AbortSignal): Promise<AccountDeletion>;
@@ -283,6 +284,46 @@ export class AccountSession {
         ? { ok: true, message: RECOVERY_NOTICE }
         : { ok: false, message: readableResetError(error, this.#isRetryable) };
     } finally {
+      this.#selfServicePending = false;
+    }
+  }
+
+  async completePasswordRecovery(email: string, token: string, newPassword: string): Promise<SelfServiceResult> {
+    if (this.#view.kind !== "signed-out" || this.#selfServicePending) {
+      return { ok: false, message: "当前状态无法重置密码，请稍后再试。" };
+    }
+    const normalizedEmail = email.trim();
+    const normalizedToken = token.trim();
+    if (!EMAIL_PATTERN.test(normalizedEmail)) {
+      return { ok: false, message: "请输入有效的邮箱地址。" };
+    }
+    if (!/^\d{6,8}$/.test(normalizedToken)) {
+      return { ok: false, message: "请输入 6–8 位邮箱验证码。" };
+    }
+    if (newPassword.length < 8 || newPassword.length > 256) {
+      return { ok: false, message: "新密码至少 8 位，最多 256 位。" };
+    }
+    if (!this.#auth.verifyRecoveryOtp || !this.#auth.updateUser) {
+      return { ok: false, message: "当前环境暂不支持验证码重置密码。" };
+    }
+
+    this.#selfServicePending = true;
+    const controller = new AbortController();
+    try {
+      const verified = await this.#auth.verifyRecoveryOtp(normalizedEmail, normalizedToken);
+      if (verified.error) throw verified.error;
+      const accessToken = verified.data.session?.access_token;
+      if (!accessToken) {
+        return { ok: false, message: "验证码已失效，请重新获取。" };
+      }
+      const { error } = await this.#auth.updateUser({ password: newPassword }, accessToken, controller.signal);
+      if (error) throw error;
+      await this.#auth.signOut({ scope: "local" }).catch(() => undefined);
+      return { ok: true, message: "密码已重置，请使用新密码登录。" };
+    } catch (error) {
+      return { ok: false, message: readableResetError(error, this.#isRetryable) };
+    } finally {
+      controller.abort();
       this.#selfServicePending = false;
     }
   }
