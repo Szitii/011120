@@ -154,3 +154,15 @@ test("提纲和空话题不能单独发布，用户补充内容或普通帖子�
   assert.equal(creationOutline("普通"), undefined);
   assert.ok(!untouchedOutline("#普通"));
 });
+
+test("会话未投递提示按聊天隔离，清空后解除退出警告", async () => {
+  const box = createChatDraftStore().outbox;
+  box.enqueue("one", envelope("a"), async () => { throw new Error(); }, describe);
+  assert.equal(box.status("one"), "发送中");
+  assert.equal(box.status("two"), undefined);
+  await flush();
+  assert.equal(box.status("one"), "发送失败");
+  assert.ok(box.hasUnsent());
+  box.removeFailed("one", "a");
+  assert.equal(box.hasUnsent(), false);
+});

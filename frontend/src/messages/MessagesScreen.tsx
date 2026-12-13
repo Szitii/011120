@@ -276,9 +276,11 @@ function ConversationList({ client, ownerId, draftStore, active, onChat, onOpenC
 
   useEffect(() => {
     if (!active || !draftStore?.subscribe) return;
-    return draftStore.subscribe(() => {
-      bumpDraftRevision(value => value + 1);
-    });
+    const refresh = () => bumpDraftRevision(value => value + 1);
+    const drafts = draftStore.subscribe(refresh);
+    const queue = draftStore.outbox.subscribe(refresh);
+    refresh();
+    return () => { drafts(); queue(); };
   }, [active, draftStore]);
 
   function updateChatPref(id: string, patch: ChatLocalPreference) {
@@ -360,6 +362,7 @@ function ConversationList({ client, ownerId, draftStore, active, onChat, onOpenC
               );
               const title = chat.title ?? (chat.members.map(member => member.displayName).join("、") || "会话");
               const last = chat.lastMessage;
+              const deliveryStatus = draftStore?.outbox.status(chat.id);
               const draft = draftStore?.readByChatId(ownerId, chat.id);
               const draftPreviewText = draft ? draft.text.replace(/\s+/g, " ").trim() : "";
               const hasDraft = Boolean(draft && (draftPreviewText !== "" || draft.mentions.length > 0));
@@ -431,7 +434,12 @@ function ConversationList({ client, ownerId, draftStore, active, onChat, onOpenC
                         {!!timeStr && <Text style={styles.chatTime}>{timeStr}</Text>}
                       </View>
                       <View style={styles.chatFooterRow}>
-                        {hasDraft ? (
+                        {deliveryStatus ? (
+                          <Text style={styles.chatPreview} numberOfLines={1}>
+                            <Text style={styles.draftTag}>[{deliveryStatus}] </Text>
+                            {hasDraft ? "另有草稿" : deliveryStatus === "发送失败" ? "打开会话重试" : ""}
+                          </Text>
+                        ) : hasDraft ? (
                           <Text style={styles.chatPreview} numberOfLines={1}>
                             <Text style={styles.draftTag}>[草稿] </Text>
                             {draftPreviewText || "已提及成员"}

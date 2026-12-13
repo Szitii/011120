@@ -61,6 +61,12 @@ export function createTextOutbox() {
   }
   return {
     read, enqueue, removeFailed,
+    hasUnsent: () => chats.size > 0,
+    status(id: string) {
+      const rows = read(id);
+      if (rows.some(row => row.state === "failed")) return "发送失败";
+      return rows.length ? "发送中" : undefined;
+    },
     clearAll() { chats.clear(); },
     clear(id: string) { if (chats.has(id)) write(id, empty); },
     subscribe(listener: () => void) {
