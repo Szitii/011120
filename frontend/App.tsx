@@ -128,7 +128,6 @@ import { NewMessageBanner } from "./src/messages/NewMessageBanner";
 import { chatUnreadTotal, isCurrentConversation } from "./src/messages/conversation-summary";
 import { useConversationInbox } from "./src/messages/useConversationInbox";
 import { AlbumScreen } from "./src/album/AlbumScreen";
-import { addAlbumQuote } from "./src/album/store";
 import { DiaryScreen } from "./src/diary/DiaryScreen";
 import { ChatScreen } from "./src/chat/ChatScreen";
 import { ChatHistorySearch } from "./src/chat/ChatHistorySearch";
@@ -526,18 +525,22 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
   const groupSendEnabled = features?.groupChatSend === true;
   const connectionsEnabled = features?.connections === true;
   const [messagesHeaderMode, setMessagesHeaderMode] = useState<"search" | "start">();
-  const [screenshotPrompt, setScreenshotPrompt] = useState(false);
-  const canListenScreenshots = appActive && shouldListenForScreenshots(route.type, Boolean(viewer && homeScope));
+  const screenshotTarget = route.type === "chat" && route.companionId
+    ? availableCompanions.find(item => item.companionId === route.companionId) : homeCompanion;
+  const screenshotId = screenshotTarget?.companionId;
+  const [capture, setCapture] = useState<{ at: number; target: string }>();
+  const captureKey = JSON.stringify([identityScopeKey, screenshotId, route.type]);
+  const dismissCapture = useCallback(() => setCapture(undefined), []);
+  const canCapture = Platform.OS !== "web" && homeSelectionLoaded &&
+    shouldListenForScreenshots(route.type, Boolean(ownerId && screenshotId));
   useEffect(() => {
-    if (!canListenScreenshots) {
-      setScreenshotPrompt(false);
-      return;
-    }
+    setCapture(undefined);
+    if (!canCapture) return;
     const sub = ScreenCapture.addScreenshotListener(() => {
-      setScreenshotPrompt(true);
+      setCapture({ at: Date.now(), target: captureKey });
     });
-    return () => { sub.remove(); };
-  }, [canListenScreenshots]);
+    return () => sub.remove();
+  }, [canCapture, captureKey]);
   const closeMessagesHeader = useCallback(() => setMessagesHeaderMode(undefined), []);
   useEffect(() => {
     if (route.type !== "root" || route.tab !== "messages") closeMessagesHeader();
@@ -1197,11 +1200,10 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
         }))} />}
       {!sheets.length && notice && !banner?.lastMessage && !identityMistVisible && <TopGlassToast key={notice.id}
         message={notice.message} topOffset={CHROME.screenInset} onHide={nextNotice} />}
-      <ScreenCaptureSaveToast
-        scope={homeScope}
-        visible={screenshotPrompt && canListenScreenshots}
-        onDismiss={() => setScreenshotPrompt(false)}
-      />
+      {canCapture && capture?.target === captureKey && ownerId && screenshotTarget &&
+        <ScreenCaptureSaveToast key={capture.at} capturedAt={capture.at}
+          scope={{ ownerId, companionId: screenshotTarget.companionId }}
+          name={screenshotTarget.displayName} onDismiss={dismissCapture} />}
 
       {shellHeader(route, isMoment, Boolean(homeVisible && ownerId && (isMockMode || (homeSelectionLoaded && homeScope)))) && (
         <AppHeader
@@ -1643,7 +1645,6 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
           ownerId={ownerId!}
           autoFocus={route.autoFocus === true}
           backLabel={route.fromTab === "messages" ? "返回消息" : route.fromTab === "world" ? "返回社区" : route.fromTab === "my" ? "返回" : "返回小家"}
-          onSaveQuote={ownerId && route.companionId ? quote => addAlbumQuote({ ownerId, companionId: route.companionId! }, quote) : undefined}
           onOpenSettings={(chatId, companionId, focusConnection) => setNav(current => pushRoute(current, { type: "chat-settings", chatId, companionId, focusConnection }))}
           onOpenProfile={(companionId, chatId) => {
             if (companionId) openProfile(companionId, chatId);

@@ -1,202 +1,109 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Animated, PanResponder, Platform, StyleSheet, Text, View } from "react-native";
-import { Image } from "expo-image";
-import * as MediaLibrary from "expo-media-library";
+import { Animated, Keyboard, PanResponder, Platform, StyleSheet, Text, View } from "react-native";
+import * as Library from "expo-media-library/legacy";
+import * as Picker from "expo-image-picker";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { PressableScale } from "../components/PressableScale";
 import type { HomeScope } from "../home/keys";
-import { RADIUS } from "../theme/layoutTokens";
+import { CHROME, RADIUS, SPACING } from "../theme/layoutTokens";
 import { useReducedMotion } from "../theme/motionTokens";
 import { useSkin } from "../theme/SkinProvider";
 import { addAlbumPhoto } from "./store";
+import { matchingScreenshot, CAPTURE_WINDOW_MS } from "./screenshot";
 
-export async function saveScreenshotToAlbum(scope: HomeScope, uri: string, extension = "png") {
-  return addAlbumPhoto(scope, "local_photo", uri, extension);
+async function findCapture(at: number) {
+  if (Platform.OS !== "ios") return;
+  const perm = await Library.getPermissionsAsync(false);
+  if (!perm.granted || perm.accessPrivileges === "limited") return;
+  const page = await Library.getAssetsAsync({
+    first: 2, mediaType: "photo", mediaSubtypes: "screenshot",
+    createdAfter: at - CAPTURE_WINDOW_MS, createdBefore: at + CAPTURE_WINDOW_MS,
+  });
+  const match = matchingScreenshot(page.assets, at);
+  if (!match || page.hasNextPage) return;
+  const info = await Library.getAssetInfoAsync(match, { shouldDownloadFromNetwork: false });
+  if (info.localUri) return { uri: info.localUri, fileName: match.filename };
 }
 
-/**
- * 右下角微型 Liquid Glass 截屏存相册胶囊：
- * - 固定右下角（right: 16，底部避开 Tab 栏），避免与 iOS 原生左下角截屏缩略图重叠
- * - 截屏时不弹权限框，仅用户点击「存入相册」后按需申请相册权限并保存最新一张截图
- * - 停留 4s 未点击自动淡出，支持向右轻滑关闭；存入成功后切换为 `✓ 已存入` 1.2s 淡出
- */
-export function ScreenCaptureSaveToast({
-  scope,
-  visible,
-  onSaved,
-  onDismiss,
-}: {
-  scope?: HomeScope;
-  visible: boolean;
-  onSaved?: () => void;
-  onDismiss: () => void;
+type Status = "ask" | "saving" | "saved" | "failed";
+
+export function ScreenCaptureSaveToast({ scope, capturedAt, name, onDismiss }: {
+  scope: HomeScope; capturedAt: number; name: string; onDismiss: () => void;
 }) {
   const { ui, skin } = useSkin();
-  const reducedMotion = useReducedMotion();
-  const opacity = useRef(new Animated.Value(0)).current;
-  const translateX = useRef(new Animated.Value(0)).current;
-  const [thumbUri, setThumbUri] = useState<string>();
-  const [status, setStatus] = useState<"idle" | "saving" | "saved">("idle");
-  const dismissing = useRef(false);
-
-  const dismissNow = useCallback(() => {
-    if (dismissing.current) return;
-    dismissing.current = true;
-    if (reducedMotion) {
-      onDismiss();
-      return;
-    }
-    Animated.timing(opacity, { toValue: 0, duration: 200, useNativeDriver: true }).start(() => onDismiss());
-  }, [onDismiss, opacity, reducedMotion]);
+  const reduced = useReducedMotion();
+  const [status, setStatus] = useState<Status>("ask");
+  const [height, setHeight] = useState(Keyboard.metrics()?.height ?? 0);
+  const [opacity] = useState(() => new Animated.Value(1));
+  const live = useRef(true);
+  const locked = useRef(false);
+  const dismiss = useCallback(() => {
+    if (locked.current) return;
+    locked.current = true;
+    if (reduced) return onDismiss();
+    Animated.timing(opacity, { toValue: 0, duration: 160, useNativeDriver: true })
+      .start(({ finished }) => { if (finished && live.current) onDismiss(); });
+  }, [opacity, onDismiss, reduced]);
 
   useEffect(() => {
-    if (!visible) return;
-    dismissing.current = false;
-    setStatus("idle");
-    setThumbUri(undefined);
-    translateX.setValue(0);
-    opacity.setValue(reducedMotion ? 1 : 0);
-    if (!reducedMotion) {
-      Animated.timing(opacity, { toValue: 1, duration: 180, useNativeDriver: true }).start();
-    }
-
-    // Check existing permission without prompting so we can show thumbnail if already authorized.
-    if (Platform.OS !== "web") {
-      void MediaLibrary.getPermissionsAsync(true).then(async perm => {
-        if (!perm.granted) return;
-        const page = await MediaLibrary.getAssetsAsync({
-          first: 1,
-          sortBy: ["creationTime"],
-          mediaType: ["photo"],
-        });
-        const latest = page.assets[0];
-        if (latest) {
-          const info = await MediaLibrary.getAssetInfoAsync(latest);
-          setThumbUri(info.localUri ?? latest.uri);
-        }
-      }).catch(() => undefined);
-    }
-
-    const timer = setTimeout(() => {
-      if (status === "idle") dismissNow();
-    }, 4000);
+    live.current = true;
+    const show = Keyboard.addListener("keyboardDidShow", event => setHeight(event.endCoordinates.height));
+    const hide = Keyboard.addListener("keyboardDidHide", () => setHeight(0));
+    return () => { live.current = false; show.remove(); hide.remove(); opacity.stopAnimation(); };
+  }, [opacity]);
+  useEffect(() => {
+    if (status === "saving") return;
+    const timer = setTimeout(dismiss, status === "saved" ? 1200 : 4500);
     return () => clearTimeout(timer);
-  }, [visible]);
+  }, [status, dismiss]);
+  const swipe = useMemo(() => PanResponder.create({
+    onMoveShouldSetPanResponder: (_, g) => g.dx > 10 && g.dx > Math.abs(g.dy),
+    onPanResponderRelease: (_, g) => { if (g.dx > 28 || g.vx > 0.4) dismiss(); },
+  }), [dismiss]);
 
-  const panResponder = useMemo(() => PanResponder.create({
-    onMoveShouldSetPanResponder: (_evt, g) => Math.abs(g.dx) > 8 && Math.abs(g.dx) > Math.abs(g.dy),
-    onPanResponderMove: (_evt, g) => {
-      if (g.dx > 0) translateX.setValue(g.dx);
-    },
-    onPanResponderRelease: (_evt, g) => {
-      if (g.dx > 28 || g.vx > 0.4) {
-        dismissNow();
-      } else {
-        Animated.spring(translateX, { toValue: 0, useNativeDriver: true }).start();
-      }
-    },
-  }), [dismissNow, translateX]);
-
-  async function handleSave() {
-    if (!scope || status !== "idle" || Platform.OS === "web") return;
+  async function save() {
+    if (locked.current || status === "saved") return;
+    locked.current = true;
     setStatus("saving");
     try {
-      const perm = await MediaLibrary.requestPermissionsAsync();
-      if (!perm.granted) {
-        dismissNow();
-        return;
-      }
-      const page = await MediaLibrary.getAssetsAsync({
-        first: 1,
-        sortBy: ["creationTime"],
-        mediaType: ["photo"],
-      });
-      const latest = page.assets[0];
-      if (!latest) {
-        dismissNow();
-        return;
-      }
-      const info = await MediaLibrary.getAssetInfoAsync(latest);
-      const uri = info.localUri ?? latest.uri;
-      const ext = latest.filename.split(".").at(-1) ?? "png";
-      await saveScreenshotToAlbum(scope, uri, ext);
-      setThumbUri(uri);
-      setStatus("saved");
-      onSaved?.();
-      setTimeout(dismissNow, 1200);
+      const match = await findCapture(capturedAt).catch(() => undefined);
+      if (!live.current) return;
+      const picked = match ? undefined : await Picker.launchImageLibraryAsync({ mediaTypes: ["images"], quality: 1 });
+      if (!live.current) return;
+      const photo = match ?? picked?.assets?.[0];
+      if (!photo) return onDismiss();
+      await addAlbumPhoto(scope, "local_photo", photo.uri, photo.fileName?.split(".").pop() ?? "png");
+      if (live.current) setStatus("saved");
     } catch {
-      dismissNow();
+      if (live.current) setStatus("failed");
+    } finally {
+      locked.current = false;
     }
   }
 
-  if (!visible || !scope || Platform.OS === "web") return null;
-
-  return (
-    <Animated.View
-      style={[styles.wrap, { opacity, transform: [{ translateX }] }]}
-      {...panResponder.panHandlers}
-    >
-      <PressableScale
-        haptic="selection"
-        accessibilityRole="button"
-        accessibilityLabel="存入相册"
-        disabled={status !== "idle"}
-        onPress={() => void handleSave()}
-        style={styles.pill}
-        contentStyle={styles.pillInner}
-      >
-        <LiquidGlassSurface glass tint={skin.isDark ? "dark" : "light"} variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
-        {thumbUri ? (
-          <Image source={{ uri: thumbUri }} style={styles.thumb} contentFit="cover" transition={0} cachePolicy="memory-disk" />
-        ) : (
-          <View style={[styles.iconBox, { backgroundColor: ui.accentWash }]}>
-            <Ionicons name={status === "saved" ? "checkmark" : "images-outline"} size={15} color={ui.accent} />
-          </View>
-        )}
-        <Text style={[styles.label, { color: ui.ink }]}>
-          {status === "saved" ? "✓ 已存入" : status === "saving" ? "存入中…" : "存入相册"}
-        </Text>
-      </PressableScale>
-    </Animated.View>
-  );
+  const label = { ask: "存入小家相册？", saving: "正在存入…", saved: "已存入相册", failed: "保存失败，点此重试" }[status];
+  return <Animated.View {...swipe.panHandlers} style={[styles.wrap, {
+    opacity, bottom: Math.max(CHROME.scrollBottomClearance, height + SPACING.gridGap),
+  }]}>
+    <PressableScale accessibilityRole="button" accessibilityLabel={label + name} haptic="selection"
+      disabled={status === "saving" || status === "saved"} onPress={() => void save()} contentStyle={styles.pill}>
+      <LiquidGlassSurface glass tint={skin.isDark ? "dark" : "light"} variant="capsule"
+        borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
+      <Ionicons name={status === "saved" ? "checkmark" : "images-outline"} size={18} color={ui.accentInk} />
+      <View style={styles.copy} accessibilityLiveRegion="polite">
+        <Text style={[styles.label, { color: ui.ink }]}>{label}</Text>
+        <Text numberOfLines={1} style={[styles.name, { color: ui.muted }]}>{name}</Text>
+      </View>
+    </PressableScale>
+  </Animated.View>;
 }
 
 const styles = StyleSheet.create({
-  wrap: {
-    position: "absolute",
-    right: 16,
-    bottom: 88,
-    zIndex: 45,
-  },
-  pill: {
-    minWidth: 132,
-    height: 42,
-    borderRadius: RADIUS.pill,
-    overflow: "hidden",
-  },
-  pillInner: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    paddingLeft: 8,
-    paddingRight: 14,
-  },
-  thumb: {
-    width: 26,
-    height: 26,
-    borderRadius: 6,
-  },
-  iconBox: {
-    width: 26,
-    height: 26,
-    borderRadius: 6,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  label: {
-    fontSize: 13,
-    fontWeight: "600",
-  },
+  wrap: { position: "absolute", right: SPACING.screenInset, maxWidth: "80%", zIndex: 45 },
+  pill: { minHeight: 44, paddingHorizontal: SPACING.screenInset, paddingVertical: SPACING.concentricPadding,
+    flexDirection: "row", gap: SPACING.concentricPadding, alignItems: "center", borderRadius: RADIUS.pill },
+  copy: { flexShrink: 1 },
+  label: { fontSize: 14, fontWeight: "600" },
+  name: { fontSize: 12 },
 });

@@ -130,7 +130,6 @@ export function ChatScreen({
   autoFocus = false,
   backLabel = "返回",
   onBackToHome,
-  onSaveQuote,
   onOpenSettings,
   onOpenProfile,
   onOpenCommunityShare,
@@ -157,7 +156,6 @@ export function ChatScreen({
   autoFocus?: boolean;
   backLabel?: string;
   onBackToHome: () => void;
-  onSaveQuote?: (quote: QuoteInput) => Promise<void>;
   groupSendEnabled: boolean;
   featureLoadNotice?: string;
   retryFeatures?: () => void;
@@ -404,10 +402,8 @@ export function ChatScreen({
   const [toast, setToast] = useState("");
   const clearToast = useCallback(() => setToast(""), []);
   const savingImage = useRef<AbortController | undefined>(undefined);
-  const [quoteSaving, setQuoteSaving] = useState(false);
   const [quoteResult, setQuoteResult] = useState("");
   const [inputFocusedState, setInputFocusedState] = useState(false);
-  const quotePending = useRef(false);
   const quoteFocusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const quoteFocusOnDismiss = useRef<(() => void) | undefined>(undefined);
   const inputRef = useRef<React.ComponentRef<typeof TextInput> | null>(null);
@@ -1238,25 +1234,6 @@ export function ChatScreen({
     }
   }
 
-  async function saveQuoteEntry(target: QuoteInput) {
-    if (!onSaveQuote || quotePending.current) return;
-    const session = sessionRef.current;
-    quotePending.current = true;
-    setQuoteSaving(true);
-    setQuoteResult("");
-    try {
-      await onSaveQuote(target);
-      if (session !== sessionRef.current) return;
-      setFocusedMessage(undefined);
-      setQuoteResult("已保存到小家相册。");
-    } catch {
-      if (session === sessionRef.current) setQuoteResult("这句话没保存成功，请再试一次。");
-    } finally {
-      quotePending.current = false;
-      if (session === sessionRef.current) setQuoteSaving(false);
-    }
-  }
-
   function startReply(target: QuoteInput, fromMenu = false) {
     if (groupReadOnly || voiceBusy || imageRetry || sendingRef.current) return;
     setFocusedMessage(undefined);
@@ -1711,7 +1688,6 @@ export function ChatScreen({
                   ...reportAction,
                   { name: "copy", label: "复制文字" },
                   ...(canQuoteToInput ? [{ name: "quote-reply", label: "引用回复" }] : []),
-                  ...(onSaveQuote ? [{ name: "save-quote", label: "保存到小家相册" }] : []),
                 ]
               : reportAction;
             const voiceA11yActions = content.text
@@ -1720,7 +1696,6 @@ export function ChatScreen({
                   { name: "transcript", label: expandedVoiceIds[item.id] ? "收起文字" : "转文字" },
                   { name: "copy", label: "复制文字" },
                   ...(canQuoteToInput ? [{ name: "quote-reply", label: "引用回复" }] : []),
-                  ...(onSaveQuote && quotePayload ? [{ name: "save-quote", label: "保存到小家相册" }] : []),
                 ]
               : reportAction;
             const isRecentMessage = Date.parse(item.sentAt) > mountTimeRef.current;
@@ -1888,9 +1863,6 @@ export function ChatScreen({
                                   case "quote-reply":
                                     if (quotePayload) startReply(quotePayload);
                                     break;
-                                  case "save-quote":
-                                    if (quotePayload) void saveQuoteEntry(quotePayload);
-                                    break;
                                 }
                               }}
                               style={[
@@ -1934,9 +1906,6 @@ export function ChatScreen({
                                   break;
                                 case "quote-reply":
                                   startReply(quotePayload);
-                                  break;
-                                case "save-quote":
-                                  void saveQuoteEntry(quotePayload);
                                   break;
                               }
                             }}
@@ -2010,14 +1979,12 @@ export function ChatScreen({
         voiceMenuMsg={voiceMenuMsg}
         reportMenuId={reportMenuId}
         quoteResult={quoteResult}
-        quoteSaving={quoteSaving}
         groupReadOnly={groupReadOnly}
         voiceBusy={voiceBusy}
         expandedVoiceIds={expandedVoiceIds}
         glassTint={glassTint}
         reducedMotion={reducedMotion}
         onClose={() => {
-          if (quoteSaving) return;
           setFocusedMessage(undefined);
         }}
         onCopy={(text) => {
@@ -2039,25 +2006,10 @@ export function ChatScreen({
             startReply({ chatId: chat.id, messageId: voiceMenuMsg.id, speaker, text: body, sentAt: voiceMenuMsg.sentAt }, true);
           }
         }}
-        onSaveQuote={onSaveQuote ? (q) => void saveQuoteEntry(q) : undefined}
         onToggleVoiceText={(id) => {
           setExpandedVoiceIds(prev => ({ ...prev, [id]: !prev[id] }));
           setFocusedMessage(undefined);
         }}
-        onSaveVoiceQuote={onSaveQuote && chat ? (m) => {
-          const transcript = displayChatContent(m.body, m.share).text;
-          if (!transcript) return;
-          const speaker = m.companionId === null
-            ? ownerName
-            : chat.members.find(member => member.companionId === m.companionId)?.displayName ?? title;
-          void saveQuoteEntry({
-            chatId: chat.id,
-            messageId: m.id,
-            speaker,
-            text: transcript,
-            sentAt: m.sentAt,
-          });
-        } : undefined}
         onReport={(id) => beginReport(id)}
       />
 
@@ -2775,7 +2727,6 @@ function ChatDepthFocusMenu({
   voiceMenuMsg,
   reportMenuId,
   quoteResult,
-  quoteSaving,
   groupReadOnly,
   voiceBusy,
   expandedVoiceIds,
@@ -2785,9 +2736,7 @@ function ChatDepthFocusMenu({
   onDismiss,
   onCopy,
   onQuoteToInput,
-  onSaveQuote,
   onToggleVoiceText,
-  onSaveVoiceQuote,
   onReport,
   onRecall,
 }: {
@@ -2798,7 +2747,6 @@ function ChatDepthFocusMenu({
   voiceMenuMsg?: ChatMessage;
   reportMenuId?: string;
   quoteResult: string;
-  quoteSaving: boolean;
   groupReadOnly: boolean;
   voiceBusy: boolean;
   expandedVoiceIds: Record<string, boolean>;
@@ -2808,9 +2756,7 @@ function ChatDepthFocusMenu({
   onDismiss: () => void;
   onCopy: (text: string) => void;
   onQuoteToInput: () => void;
-  onSaveQuote?: (q: QuoteInput) => void;
   onToggleVoiceText: (id: string) => void;
-  onSaveVoiceQuote?: (m: ChatMessage) => void;
   onReport: (id: string) => void;
   onRecall?: () => void;
 }) {
@@ -2897,9 +2843,6 @@ function ChatDepthFocusMenu({
                   {!groupReadOnly && !voiceBusy && (
                     <FocusMenuAction icon="return-up-back-outline" label="引用回复" color={ui.ink} onPress={onQuoteToInput} />
                   )}
-                  {onSaveQuote && (
-                    <FocusMenuAction icon="bookmark-outline" label="保存到小家相册" color={ui.accentInk} disabled={quoteSaving} onPress={() => onSaveQuote(quote)} />
-                  )}
                 </>
               )}
               {!quote && voiceMenuMsg && (
@@ -2918,14 +2861,11 @@ function ChatDepthFocusMenu({
                   {!!voiceText && voiceMenuMsg.status === "SENT" && !groupReadOnly && !voiceBusy && (
                     <FocusMenuAction icon="return-up-back-outline" label="引用回复" color={ui.ink} onPress={onQuoteToInput} />
                   )}
-                  {onSaveVoiceQuote && voiceText && voiceMenuMsg.status === "SENT" && (
-                    <FocusMenuAction icon="bookmark-outline" label="保存到小家相册" color={ui.accentInk} disabled={quoteSaving} onPress={() => onSaveVoiceQuote(voiceMenuMsg)} />
-                  )}
                 </>
               )}
-              {onRecall && <FocusMenuAction icon="arrow-undo-outline" label="撤回" color={ui.ink} disabled={quoteSaving} onPress={onRecall} />}
+              {onRecall && <FocusMenuAction icon="arrow-undo-outline" label="撤回" color={ui.ink} onPress={onRecall} />}
               {reportMenuId && (
-                <FocusMenuAction icon="flag-outline" label="举报" color={ui.danger} disabled={quoteSaving} onPress={() => onReport(reportMenuId)} />
+                <FocusMenuAction icon="flag-outline" label="举报" color={ui.danger} onPress={() => onReport(reportMenuId)} />
               )}
             </View>
           </Animated.View>

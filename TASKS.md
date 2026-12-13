@@ -756,3 +756,14 @@
   2. 修复技能投稿弹窗死胡同按钮（`SkillHallScreen.tsx`）：收紧 `submit` 面板展示条件（`hasReadyOwnSkills`），仅在已选家机且拥有可投稿自写技能时才展示「一句话介绍」输入框与「提交审核」按钮，未就绪时隐藏置灰死按钮；
   3. 统一输入框材质、空态组件与滑杆主题色：`CreateGroupScreen.tsx`、`DmScreens.tsx`、`CreationPlazaScreen.tsx`、`AgentDraftsScreen.tsx` 对齐 `LiquidGlassSurface` / `NeumorphicWell`（`AgentDraftsScreen` 多行输入补齐容器与高度边界）；`CreateGroupScreen.tsx`、`FeedbackScreen.tsx`、`StartChatSheet.tsx` 零数据/不可用提示统一改用 `GlassEmptyState compact`；`LiquidColorSliders.tsx` 滑杆边框与中点刻度收敛为随 `skin.isDark` 适配。
   校验：`npx tsc --noEmit`、`npm test`（396/396）、`git diff --check` 与 8086 iOS 200 通过；待真机 Reload 验收。
+
+## 接力精修 W40–44 ｜ 2026-12-14
+
+按最新决策停止原话收藏、暂不提供结婚操作。保留旧数据和聊天引用。统一最后一次真机验收，不逐波要求重复测试。
+- [ ] W40 截屏询问与目标隔离、原话入口下线。
+- [ ] W41 纪念日安全编辑与历史关系收纳、消息列表分页及回复。
+- [ ] W42 社区与广场阅读、投稿及内容分类。
+- [ ] W43 聊天、个人页、设置与首次接入精修。
+- [ ] W44 统一回归与交付，记录剩余契约依赖。
+
+- [x] 2026-12-14 02:40 ｜ W40 移除原话收藏并让截屏按家机确认保存。保留历史原话数据与引用、复制。右下角展示小家名称，仅确认后读取，同一时段无法唯一识别或没有完整权限时走系统选图。 tsc、397 项测试、差异检查和 8086 iOS 200 通过。真机待验。
