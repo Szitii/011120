@@ -148,8 +148,10 @@ export function SkillHallScreen({
         loading: false,
       }));
     } catch (problem) {
+      const revoked = problem instanceof ApiProblemError && [401, 403, 404].includes(problem.status);
       if (current()) setShelf(previous => previous?.key === shelfKey
-        ? { ...previous, items: cursor ? previous.items : [], error: safeClientMessage(problem).title, loading: false } : previous);
+        ? { ...previous, items: revoked ? [] : previous.items, nextCursor: revoked ? null : previous.nextCursor,
+          error: safeClientMessage(problem).title, loading: false } : previous);
     } finally {
       if (current()) pendingPage.current = false;
     }

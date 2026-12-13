@@ -1,3 +1,4 @@
+import { historyKeyword } from "../chat/history-search.ts";
 import type { Chat } from "../../../contracts/chat.ts";
 import type { DmConversation, DmList } from "../../../contracts/dms.ts";
 import type { ChatPreferenceMap } from "./chat-preferences.ts";
@@ -57,4 +58,14 @@ export function mergeDmPages(before: DmPages, result: DmList, more: boolean): Dm
     boundary: more ? before.boundary : result.next,
     firstSize: more ? before.firstSize : result.items.length,
   };
+}
+
+export function searchDmInbox(items: readonly DmConversation[], query: string) {
+  const keyword = historyKeyword(query);
+  if (!keyword) return [];
+  return items.filter(item => {
+    if (item.state !== "OPEN" && !(item.state === "REQUEST" && item.requestedByMe)) return false;
+    return historyKeyword(item.other.displayName).includes(keyword)
+      || historyKeyword(item.lastMessage?.body ?? "").includes(keyword);
+  });
 }

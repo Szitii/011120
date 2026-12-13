@@ -19,3 +19,12 @@ test("私信翻页去重，轮询保留后页，首屏边界变化时重新取�
   assert.deepEqual(shifted.next, next);
   assert.deepEqual(mergeDmPages(shifted, empty, false).items, []);
 });
+
+test("搜索已加载的私信昵称和末条正文，排除待接收与已拒绝请求", async () => {
+  const { searchDmInbox } = await import("../src/messages/mixed-inbox.ts");
+  const dm = { id: "1", state: "OPEN", other: { displayName: "Alex" }, lastMessage: { body: "散步吗" } } as DmConversation;
+  const inbox: DmConversation[] = [dm, { ...dm, state: "REQUEST", requestedByMe: false }, { ...dm, state: "DECLINED" }];
+  assert.deepEqual(searchDmInbox(inbox, "alex"), [dm]);
+  assert.deepEqual(searchDmInbox(inbox, "散步"), [dm]);
+  assert.deepEqual(searchDmInbox(inbox, "  "), []);
+});

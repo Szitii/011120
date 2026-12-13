@@ -297,11 +297,14 @@ export function CreationPlazaScreen({
                 {onOpenBringCompanion ? "选一个角色开始，名字和设定都可以改。" : "公开角色模板"}
               </Text>
 
+              {!!templatesError && templates.length > 0 && (
+                <GlassEmptyState compact icon="cloud-offline-outline" title="角色模板未更新" actionLabel="重试" onAction={roles.retry} />
+              )}
               {templatesLoading && templates.length === 0 ? (
                 <View style={styles.centerLoader}>
                   <DewdropLoader size="md" accessibilityLabel="正在加载角色模板" />
                 </View>
-              ) : templatesError ? (
+              ) : templatesError && !templates.length ? (
                 <GlassEmptyState
                   icon="cloud-offline-outline"
                   title={templatesError}
@@ -371,7 +374,7 @@ function useSection<T extends { id: string }>(
       setSnapshot(next);
     }).catch(problem => {
       if (!current) return;
-      if (!cursor || (problem instanceof ApiProblemError && [401, 403, 404].includes(problem.status))) {
+      if (!sameSource || (problem instanceof ApiProblemError && [401, 403, 404].includes(problem.status))) {
         append.current = false;
         completed.current = undefined;
         setSnapshot(undefined);

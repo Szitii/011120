@@ -1,5 +1,8 @@
 import { useDeferredValue, useMemo, type ComponentProps } from "react";
 import { FlatList, StyleSheet, Text } from "react-native";
+import { searchDmInbox } from "./mixed-inbox";
+import type { DmConversation } from "../../../contracts/dms";
+import { CommunityButton } from "../community/components";
 import { Pressable } from "../components/TouchTarget";
 import type { Chat, ChatMessage } from "../../../contracts/chat";
 import type { ChatClient } from "../chat/client";
@@ -16,10 +19,17 @@ const NO_HISTORY: ReadonlyMap<string, readonly ChatMessage[]> = new Map();
 type Row =
   | { key: string; heading: string }
   | { key: string; official: true }
+  | { key: string; dm: DmConversation }
   | { key: string; chat: Chat; title: string; summary?: string; selection?: HistorySelection; time?: string };
 
-export function GlobalChatSearch({ chats, error, onRefresh, client, query, onChat, onOpenSupport }: {
+export function GlobalChatSearch({ chats, dms, onDmThread, moreDms, loadingDms, dmFailure, retryDms, error, onRefresh, client, query, onChat, onOpenSupport }: {
   chats?: readonly Chat[];
+  dms: readonly DmConversation[];
+  onDmThread?: (id: string) => void;
+  moreDms?: () => void;
+  loadingDms?: boolean;
+  dmFailure?: boolean;
+  retryDms: () => void;
   error?: string;
   onRefresh: () => void;
   client: ChatClient;
@@ -40,6 +50,11 @@ export function GlobalChatSearch({ chats, error, onRefresh, client, query, onCha
         rows.push({ key: `chat:${chat.id}`, chat, title, summary: matchedMember });
       }
     }
+    const people = onDmThread ? searchDmInbox(dms, deferredQuery) : [];
+    if (people.length) {
+      rows.push({ key: "dms", heading: "私信 · 联系人和最近一条消息" });
+      for (const dm of people) rows.push({ key: "dm:" + dm.id, dm });
+    }
     if (results.records.length) {
       rows.push({ key: "history", heading: "本次使用中已加载的聊天记录" });
       for (const { chat, message, summary } of results.records) {
@@ -52,7 +67,7 @@ export function GlobalChatSearch({ chats, error, onRefresh, client, query, onCha
       }
     }
     return { rows, keyword: results.keyword };
-  }, [chats, client, onOpenSupport, deferredQuery]);
+  }, [chats, client, onOpenSupport, deferredQuery, dms, onDmThread]);
 
   function highlighted(parts: ReturnType<typeof highlightHistory>, style: ComponentProps<typeof Text>["style"]) {
     return <Text numberOfLines={1} style={style}>{parts.map((part, index) => (
@@ -65,9 +80,16 @@ export function GlobalChatSearch({ chats, error, onRefresh, client, query, onCha
   }
   if (!chats && rows.length === 0) return <DewdropLoader size="sm" accessibilityLabel="正在读取会话" />;
   return <FlatList data={rows} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}
-    ListEmptyComponent={<GlassEmptyState icon="search-outline" title="会话和已加载的记录中没有匹配结果" subtitle="查找更早的消息，请打开对应会话，在设置中选择「查找聊天记录」。" compact />}
+    ListFooterComponent={dmFailure ? <CommunityButton label="私信未更新，重试" onPress={retryDms} />
+      : moreDms ? <CommunityButton label="继续查找更早的私信会话" disabled={loadingDms} onPress={moreDms} /> : undefined}
+    ListEmptyComponent={<GlassEmptyState icon="search-outline" title="会话和已加载的记录中没有匹配结果" subtitle="私信仅搜索已加载的联系人和最近一条消息。更早的家机消息可在聊天设置中查找。" compact />}
     renderItem={({ item }) => "heading" in item ? (
       <Text accessibilityRole="header" style={styles.heading}>{item.heading}</Text>
+    ) : "dm" in item ? (
+      <Pressable accessibilityRole="button" style={styles.row} onPress={() => onDmThread?.(item.dm.id)}>
+        {highlighted(highlightHistory(item.dm.other.displayName, keyword), styles.title)}
+        {!!item.dm.lastMessage?.body && highlighted(searchSnippet(item.dm.lastMessage.body, keyword), styles.secondary)}
+      </Pressable>
     ) : "official" in item ? (
       <Pressable accessibilityRole="button" style={styles.row} onPress={onOpenSupport}>
         {highlighted(highlightHistory("官方人工客服", keyword), styles.title)}

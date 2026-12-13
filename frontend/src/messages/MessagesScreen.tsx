@@ -145,6 +145,7 @@ export function MessagesScreen({
   const [query, setQuery] = useState("");
   const active = useAppIsActive() && visible;
   const searching = headerMode === "search";
+  const inboxPage = useDmPages(dmsEnabled && chatClient ? dmClient : undefined, ownerId, active, "inbox");
   const searchChats = Boolean(chatClient) && searching && Boolean(query.trim());
   useEffect(() => {
     if (!searching || !visible) setQuery("");
@@ -169,12 +170,15 @@ export function MessagesScreen({
         {chatClient ? (
           <>
             <View style={[styles.listViewport, searchChats && styles.hiddenPane]}>
-              <ConversationList client={chatClient} dmClient={dmClient} dmsEnabled={dmsEnabled} ownerId={ownerId} draftStore={draftStore}
+              <ConversationList inboxPage={inboxPage} client={chatClient} dmClient={dmClient} dmsEnabled={dmsEnabled} ownerId={ownerId} draftStore={draftStore}
                 active={active && !searchChats} onChat={onChat} onDmThread={onDmThread} onOpenSupport={onOpenSupport}
                 supportUnread={supportUnread} onOpenCompanionProfile={onOpenCompanionProfile}
                 inbox={inbox} onPreferences={onPreferences} onRead={onRead} />
             </View>
-            {searchChats && <GlobalChatSearch chats={inbox.items} error={inbox.error} onRefresh={() => void inbox.refresh(true)}
+            {searchChats && <GlobalChatSearch chats={inbox.items} dms={inboxPage.items} onDmThread={onDmThread}
+              dmFailure={inboxPage.failed} retryDms={inboxPage.refresh}
+              moreDms={inboxPage.next ? inboxPage.more : undefined} loadingDms={inboxPage.busy}
+              error={inbox.error} onRefresh={() => void inbox.refresh(true)}
               client={chatClient} query={query} onChat={onChat} onOpenSupport={onOpenSupport} />}
           </>
         ) : (
@@ -193,9 +197,10 @@ export function MessagesScreen({
 
 type OpenSwipeRow = { id: string; close: () => void };
 
-function ConversationList({ client, dmClient, dmsEnabled, ownerId, draftStore, active, onChat, onDmThread, onOpenCompanionProfile, onOpenSupport, supportUnread,
+function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, draftStore, active, onChat, onDmThread, onOpenCompanionProfile, onOpenSupport, supportUnread,
   inbox, onPreferences, onRead }: {
   client: ChatClient;
+  inboxPage: ReturnType<typeof useDmPages>;
   dmClient?: DmClient;
   dmsEnabled: boolean;
   ownerId?: string;
@@ -214,7 +219,6 @@ function ConversationList({ client, dmClient, dmsEnabled, ownerId, draftStore, a
   const glassTint = skin.isDark ? "dark" : "light";
   const styles = useThemedStyles(createStyles);
   const { items, error, refreshing, refresh, forget } = inbox;
-  const inboxPage = useDmPages(dmsEnabled ? dmClient : undefined, ownerId, active, "inbox");
   const requestsPage = useDmPages(dmsEnabled ? dmClient : undefined, ownerId, active, "requests");
   const dmInbox = inboxPage.items;
   const dmRequests = useMemo(() => {
