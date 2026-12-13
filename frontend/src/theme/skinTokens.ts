@@ -240,7 +240,36 @@ export const BUILTIN_SKINS: Record<SkinId, SkinTheme> = {
   },
 };
 
+const NORMAL_TEXT_RATIO = 4.5;
+
+function luminance(hex: string) {
+  const channels = [1, 3, 5].map(index => {
+    const v = parseInt(hex.slice(index, index + 2), 16) / 255;
+    return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+  });
+  return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+}
+
+function readableInk(hex: string, background: number, dark: boolean) {
+  const target = dark ? 255 : 0;
+  const channels = [1, 3, 5].map(index => parseInt(hex.slice(index, index + 2), 16));
+  const passes = (color: string) => {
+    const ratio = (luminance(color) + 0.05) / (background + 0.05);
+    return dark ? ratio >= NORMAL_TEXT_RATIO : ratio <= 1 / NORMAL_TEXT_RATIO;
+  };
+  if (passes(hex)) return hex;
+  for (let step = 1; step <= 32; step++) {
+    const color = "#" + channels.map(value =>
+      Math.round(value + (target - value) * step / 32).toString(16).padStart(2, "0")).join("");
+    if (passes(color)) return color;
+  }
+  return hex;
+}
+
 export function themePalette(skin: SkinTheme) {
+  const stops = skin.background.map(luminance);
+  const limiting = skin.isDark ? Math.max(...stops) : Math.min(...stops);
+  const inkFor = (hex: string) => readableInk(hex, limiting, skin.isDark);
   const tokens = skin.colors;
   const neutral = skin === BUILTIN_SKINS.default;
   return {
@@ -261,16 +290,16 @@ export function themePalette(skin: SkinTheme) {
     primaryInk: skin.isDark ? "#F5F7FA" : tokens.accentFg,
     highlight: skin.glass.border,
     shadow: skin.isDark ? "#000000" : neutral ? "#3D4654" : PEARL_UI.shadow,
-    warning: skin.isDark ? "#E5BE83" : "#8E652B",
+    warning: inkFor(skin.isDark ? "#E5BE83" : "#8E652B"),
     warningSurface: skin.isDark ? "#3A2F20" : "#FFF6E8",
     mineInk: tokens.accentSoftFg,
     anniversaryIcon: { paper: "#F1E1CD", edge: "#AA899F", cover: "#B895AD", binding: "#755E79" },
     diaryPaper: skin.isDark ? "#1C2029" : "#FAF7F1",
     roomLightGlow: { day: "rgba(208,175,132,0.19)", night: "rgba(135,164,218,0.24)" },
     roomNight: "rgba(26,34,58,0.24)",
-    danger: skin.isDark ? "#F6A7AF" : "#984C59",
+    danger: inkFor(skin.isDark ? "#F6A7AF" : "#984C59"),
     affection: skin.isDark ? "#F6A7AF" : "#C87D87",
-    topicInk: skin.isDark ? "#93B4D4" : BUILTIN_SKINS.glacier.colors.accent,
+    topicInk: inkFor(skin.isDark ? "#93B4D4" : BUILTIN_SKINS.glacier.colors.accent),
     topicWash: skin.isDark ? "rgba(147,180,212,0.14)" : "rgba(57,113,149,0.09)",
     onDark: "#F8FAFC",
     lightboxScrim: "rgba(12,14,18,0.92)",

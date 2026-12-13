@@ -1,3 +1,5 @@
+import { createTextOutbox } from "./textOutbox.ts";
+
 export type ChatDraft = {
   text: string;
   mentions: string[];
@@ -9,6 +11,7 @@ export type ChatDraft = {
  * component tree. Nothing here touches AsyncStorage.
  */
 export interface ChatDraftStore {
+  outbox: ReturnType<typeof createTextOutbox>;
   read(key: string | undefined): ChatDraft;
   /**
    * Read-only lookup by accountId and chatId without changing existing key-based APIs.
@@ -79,6 +82,7 @@ export function createChatDraftStore(): ChatDraftStore {
   };
 
   return {
+    outbox: createTextOutbox(),
     read,
     readByChatId,
     write,

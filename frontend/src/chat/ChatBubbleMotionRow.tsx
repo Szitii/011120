@@ -96,7 +96,6 @@ export function ChatBubbleMotionRow({
     if (heartKey === lastHeart.current) return;
     lastHeart.current = heartKey;
     hapticImpactLight();
-    const timer = setTimeout(() => hapticImpactLight(), 70);
     if (!reducedMotion) {
       pressScale.stopAnimation();
       Animated.sequence([
@@ -104,7 +103,6 @@ export function ChatBubbleMotionRow({
         Animated.spring(pressScale, { toValue: 1, ...MOTION_SPRING.snappy, useNativeDriver: native }),
       ]).start();
     }
-    return () => clearTimeout(timer);
   }, [heartKey, native, pressScale, reducedMotion]);
 
   const panResponder = useMemo(

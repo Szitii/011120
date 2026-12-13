@@ -4,7 +4,6 @@ import { PressableScale } from "../components/PressableScale";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { WellTextInput } from "../components/NeumorphicWell";
 import { useCallback, useEffect, useRef, useState } from "react";
-import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Animated, Easing, Keyboard, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Pressable } from "../components/TouchTarget";
 import { LinearGradient } from "expo-linear-gradient";
@@ -29,7 +28,7 @@ import type { LegalDocKind } from "../state/navigation";
 import { useSkin, useThemedStyles, TEXT_SIZES } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
 import { CHROME, RADIUS, SOFT_SURFACE_SHADOW } from "../theme/layoutTokens";
-import { MOTION_SPRING, useReducedMotion } from "../theme/motionTokens";
+import { useReducedMotion } from "../theme/motionTokens";
 import { WalletBalance } from "../wallet/WalletBalance";
 import { clearAppCache, formatCacheBytes, readPlaybackCacheBytes } from "./cache-management";
 
@@ -48,6 +47,8 @@ export function SettingsScreen({
   walletClient,
   companionWeather,
   pushStatus,
+  notifications,
+  appearance,
   onBirthday,
   serverVersion,
   minAppVersion,
@@ -74,6 +75,8 @@ export function SettingsScreen({
   walletClient?: ChatClient;
   companionWeather?: boolean;
   pushStatus?: PushStatus;
+  appearance?: boolean;
+  notifications?: ReturnType<typeof import("../push/usePreferences").usePreferences>;
   onBirthday?: () => void;
   serverVersion?: string;
   minAppVersion?: string;
@@ -90,7 +93,7 @@ export function SettingsScreen({
   const { skin, ui, textSize, setTextSize } = useSkin();
   const reducedMotion = useReducedMotion();
   type Overlay = "city" | "preview" | "signOut" | "skin" | "privacy" | "password" | "delete" | "cache";
-  const [overlay, setOverlay] = useState<Overlay>();
+  const [overlay, setOverlay] = useState<Overlay | undefined>(appearance ? "skin" : undefined);
   const closeOverlay = useCallback((kind: Overlay) => {
     setOverlay(current => current === kind ? undefined : current);
   }, []);
@@ -473,7 +476,18 @@ export function SettingsScreen({
           </View>
         )}
 
-        <NotificationSettings />
+        {notifications && <View style={styles.section}>
+          <Text accessibilityRole="header" style={styles.sectionTitle}>家机消息提醒</Text>
+          <View style={styles.card}>
+            <GlassSettingsRow kind="content" icon="notifications-outline" label="一对一消息">
+              <ElasticSwitch accessibilityLabel="家机一对一消息提醒" value={notifications.value?.messages ?? false}
+                disabled={!notifications.value || notifications.saving} onValueChange={notifications.update} />
+            </GlassSettingsRow>
+          </View>
+          {!!notifications.error && <GlassSettingsRow kind="action" label={notifications.error} onPress={notifications.retry} />}
+          <Text style={styles.subLabel}>{pushStatus === "on" ? "控制本账号在这台设备上的家机消息横幅与推送。" :
+            "控制本账号在这台设备上的家机消息横幅。系统推送需设备登记成功后生效。"}</Text>
+        </View>}
 
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>显示与字体</Text>
@@ -806,114 +820,6 @@ export function SettingsScreen({
           ) : null}
         </View>}
       </BottomSheet>
-    </View>
-  );
-}
-
-const notificationStorageKey = "companion:notification-preferences:v1";
-const notificationOptions = [
-  { key: "messages", label: "消息" },
-  { key: "communityInteractions", label: "社区互动" },
-  { key: "companionActivity", label: "家机动态" },
-] as const;
-type NotificationCategory = typeof notificationOptions[number]["key"];
-type NotificationPreferences = Record<NotificationCategory, boolean>;
-const defaultNotificationPreferences: NotificationPreferences = {
-  messages: true,
-  communityInteractions: true,
-  companionActivity: true,
-};
-let pendingNotificationWrite = Promise.resolve();
-
-function readNotificationPreferences(raw: string | null): NotificationPreferences {
-  let saved: Partial<NotificationPreferences> | null;
-  try {
-    saved = raw ? JSON.parse(raw) : null;
-  } catch {
-    saved = null;
-  }
-  const preferences = { ...defaultNotificationPreferences };
-  for (const { key } of notificationOptions) {
-    const value = saved?.[key];
-    if (typeof value === "boolean") preferences[key] = value;
-  }
-  return preferences;
-}
-
-function NotificationSettings() {
-  const { ui } = useSkin();
-  const reducedMotion = useReducedMotion();
-  const bellSwing = useRef(new Animated.Value(0)).current;
-  const styles = useThemedStyles(createStyles);
-  const [preferences, setPreferences] = useState<NotificationPreferences>();
-  const [loadAttempt, setLoadAttempt] = useState(0);
-  const [failure, setFailure] = useState<"read" | "write">();
-  const [saving, setSaving] = useState(false);
-  const savingRef = useRef(false);
-
-  useEffect(() => {
-    let active = true;
-    setFailure(undefined);
-    void pendingNotificationWrite.then(() => AsyncStorage.getItem(notificationStorageKey)).then(raw => {
-      if (active) setPreferences(readNotificationPreferences(raw));
-    }).catch(() => {
-      if (active) setFailure("read");
-    });
-    return () => { active = false; };
-  }, [loadAttempt]);
-
-  function updatePreference(key: NotificationCategory, value: boolean) {
-    if (!preferences || savingRef.current) return;
-    savingRef.current = true;
-    setSaving(true);
-    setFailure(undefined);
-    const next = { ...preferences, [key]: value };
-    const write = pendingNotificationWrite.then(() => AsyncStorage.setItem(notificationStorageKey, JSON.stringify(next)));
-    pendingNotificationWrite = write.catch(() => undefined);
-    setPreferences(next);
-    void write.catch(() => {
-      setPreferences(preferences);
-      setFailure("write");
-    }).finally(() => {
-      savingRef.current = false;
-      setSaving(false);
-    });
-  }
-
-  return (
-    <View style={styles.section}>
-      <Text accessibilityRole="header" style={styles.sectionTitle}>本机通知偏好</Text>
-      <View style={styles.card} accessibilityState={{ busy: !preferences && !failure }}>
-          {notificationOptions.map(({ key, label }, index) => (
-            <View key={key} style={[styles.row, index < notificationOptions.length - 1 && styles.rowDivider]}>
-              <View style={styles.rowLeft}>
-                <Animated.View style={{
-                  transform: [{ rotate: bellSwing.interpolate({ inputRange: [-1, 0, 1], outputRange: ["-14deg", "0deg", "14deg"] }) }],
-                }}>
-                  <Ionicons name="notifications-outline" size={16} color={ui.accentInk} />
-                </Animated.View>
-                <Text style={styles.rowLabel}>{label}</Text>
-              </View>
-              <ElasticSwitch accessibilityLabel={preferences ? label : label + "，偏好未读取"} value={preferences?.[key] ?? false} disabled={!preferences || saving}
-                onValueChange={value => {
-                  if (!reducedMotion) {
-                    bellSwing.stopAnimation();
-                    bellSwing.setValue(0);
-                    const native = Platform.OS !== "web";
-                    Animated.sequence([
-                      Animated.timing(bellSwing, { toValue: -1, duration: 70, useNativeDriver: native }),
-                      Animated.timing(bellSwing, { toValue: 1, duration: 90, useNativeDriver: native }),
-                      Animated.spring(bellSwing, { toValue: 0, ...MOTION_SPRING.snappy, useNativeDriver: native }),
-                    ]).start();
-                  }
-                  void updatePreference(key, value);
-                }} />
-            </View>
-          ))}
-        </View>
-      {failure === "read" && <GlassSettingsRow kind="action" label="读取偏好失败，点此重试" onPress={() => setLoadAttempt(value => value + 1)} />}
-      {failure === "write" && <Text accessibilityRole="alert" style={styles.subLabel}>保存失败，请重新切换开关。</Text>}
-      <Text style={styles.subLabel}>这些偏好仅保存在本机，不会更改系统推送或通知权限。</Text>
     </View>
   );
 }

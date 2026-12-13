@@ -58,6 +58,7 @@ export function validateApiKey(input: ApiKeySetup): ConnectionResult {
 
 export function validateExternal(input: ExternalSetup): ConnectionResult {
   if (!input.name.trim()) return invalid("请输入家机名称。");
+  if (input.name.trim().length > 40) return invalid("家机名称最多 40 个字符。");
   if (!isHttps(input.endpoint)) return invalid("请输入有效的 HTTPS 接口地址，地址中请勿附带密钥或参数。");
   if (input.bearerToken.trim() && (input.bearerToken.trim().length < 8 || /\s/.test(input.bearerToken.trim()))) return invalid("请填写访问密钥本身，密钥中不能有空格。");
   if (!input.consent) return invalid("请先阅读并确认隐私说明。");

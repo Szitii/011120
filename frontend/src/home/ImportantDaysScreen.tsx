@@ -31,6 +31,7 @@ type Form = { kind: "add" | "marry" | "divorce" } | { kind: "delete"; id: string
 function dayStatus(dateStr: string, todayStr?: string): { label: string; upcoming: boolean } | undefined {
   if (!todayStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr) || !/^\d{4}-\d{2}-\d{2}$/.test(todayStr)) return undefined;
   const diffDays = Math.round((Date.parse(`${dateStr}T00:00:00Z`) - Date.parse(`${todayStr}T00:00:00Z`)) / 86_400_000);
+  if (diffDays === 0) return { label: "就在今天", upcoming: true };
   if (diffDays > 0) return { label: `还有 ${diffDays} 天`, upcoming: true };
   return { label: `已过 ${Math.abs(diffDays)} 天`, upcoming: false };
 }

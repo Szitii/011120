@@ -7,7 +7,7 @@ export function conversationSummary(message: ChatMessage | null): string {
   if (!message) return "轻点开始聊聊";
   if (message.status === "RECALLED") return "撤回了一条消息";
   if (message.action) return formatChatAction(message.action, message.companionId);
-  if (message.status !== "SENT") return "消息未送达";
+  if (message.status !== "SENT") return message.companionId ? "对方暂时未能回复" : "消息未送达";
   if (isFavoriteSticker(message)) return "收藏表情";
   const { text, toolOnly, forwarded: shared } = displayChatContent(message.body, message.share);
   if (shared?.available === false) return text;

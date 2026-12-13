@@ -25,7 +25,7 @@ export type Route =
   | { type: "community-target"; target: CommunityTarget }
   | { type: "community-search"; initialQuery?: string; initialCategory?: CommunitySearchCategory }
   | { type: "skill-hall"; companionId?: string; skillId?: string }
-  | { type: "compose-post" }
+  | { type: "compose-post"; topic?: string }
   | { type: "create-group" }
   | { type: "chat-settings"; companionId?: string; chatId?: string; connectionKind?: "key" | "external"; focusPersona?: boolean; focusConnection?: boolean }
   | { type: "chat-history"; chatId: string; companionId?: string }
@@ -37,7 +37,7 @@ export type Route =
   | { type: "home-memories"; companionId: string }
   | { type: "life-archive"; home?: { companionId: string; companionName: string } }
   | { type: "edit-human-profile" }
-  | { type: "settings" }
+  | { type: "settings"; appearance?: true }
   | { type: "legal"; doc: LegalDocKind }
   | { type: "feedback" }
   | { type: "avatar-settings"; companionId?: string; onboarding?: true }

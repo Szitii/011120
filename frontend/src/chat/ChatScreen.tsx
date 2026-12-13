@@ -1,4 +1,4 @@
-import { useReducer } from "react";
+import { useReducer, useSyncExternalStore } from "react";
 import { delivery } from "./delivery";
 import { poll } from "../state/polling";
 import { opticalIcon } from "../components/optical-icon";
@@ -335,7 +335,10 @@ export function ChatScreen({
 
   const [outbox, dispatch] = useReducer(delivery, { phase: "idle" });
   const pending = outbox.phase === "sending" ? outbox.payload : undefined;
-  const sending = !!pending && pending.kind !== "voice";
+  const textQueue = draftStore.outbox;
+  const textRows = useSyncExternalStore(textQueue.subscribe, () => textQueue.read(chat?.id ?? ""), () => textQueue.read(""));
+  const textBusy = textRows.some(row => row.state !== "failed");
+  const sending = textBusy || !!pending && pending.kind !== "voice";
   const [error, setError] = useState<string | null>(null);
   const [voiceInput, setVoiceInput] = useState(false);
   const [voiceMode, setVoiceMode] = useState(false);
@@ -632,6 +635,7 @@ export function ChatScreen({
       return true;
     } catch (e) {
       if (current() && e instanceof ApiProblemError && [401, 403, 404].includes(e.status)) {
+        draftStore.outbox.clear(targetChatId);
         setMessages([]);
         setChat(null);
         setError(safeClientMessage(e).title);
@@ -872,6 +876,15 @@ export function ChatScreen({
     void discardChatImages(client.imageStorage, [retry.image]);
   }
 
+  function sendText(id: string, message: import("./textOutbox").TextEnvelope) {
+    textQueue.enqueue(id, message, item => {
+      if (item.replyId && (client.isMessageRecalled?.(item.replyId) || client.isShareUnavailable?.(item.replyId))) {
+        return Promise.reject(new Error("reply unavailable"));
+      }
+      return client.sendMessage(id, item.body, item.mentions, item.key);
+    }, error => safeClientMessage(error).title);
+  }
+
   async function handleSend(favorite?: FavoriteSend) {
     const plainText = draftRef.current.trim();
     const activeReply = favorite ? undefined : visibleReply;
@@ -889,6 +902,23 @@ export function ChatScreen({
         || Array.from(text).length > MAX_MESSAGE_LENGTH || !targetId || sendingRef.current || pickingPhotosRef.current) return;
     const session = sessionRef.current;
     const current = () => session === sessionRef.current;
+    if (!selected.length) {
+      sendText(targetId, {
+        key: makeIdempotencyKey("chat-msg"), body: text, text: plainText,
+        mentions: chat?.direct === false ? mentionsRef.current : [], replyId: activeReply?.messageId,
+      });
+      draftSelection.current = undefined;
+      setEmojiCaret(undefined);
+      updateDraft("");
+      updateMentions(() => []);
+      setReply(undefined);
+      setMentionOpen(false);
+      setTray("none");
+      setAttachNotice("");
+      if (latestOffset.current > LATEST_SCROLL_DISTANCE) anchorKeyboard();
+      return;
+    }
+    if (textBusy) return;
     sendingRef.current = true;
     setAttachNotice("");
     if (favorite) {
@@ -898,7 +928,6 @@ export function ChatScreen({
     } else {
       draftSelection.current = undefined;
       setEmojiCaret(undefined);
-      if (!selected.length && !activeReply) updateDraft("");
       setTray("none");
     }
     const recipients = !favorite && chat?.direct === false ? mentions : [];
@@ -931,10 +960,7 @@ export function ChatScreen({
       } else {
         selected.forEach(photo => photo.revokePreview?.());
         pendingSendRef.current = null;
-        if (activeReply) {
-          setReply(undefined);
-          if (!selected.length && draftRef.current.trim() === plainText) updateDraft("");
-        }
+        if (activeReply) setReply(undefined);
         if (selected.length) {
           photoDraft.current = [];
           setPhotos([]);
@@ -953,9 +979,6 @@ export function ChatScreen({
         const atLimit = error instanceof ApiProblemError && error.code === "IMAGE_LIMIT";
         setToast(atLimit ? "今天发送图片已达上限（30 张，按 UTC 日期计算）。"
           : sendingMessage ? writeError(error) : "收藏表情上传失败，请检查网络后重试。");
-      } else if (!selected.length) {
-        if (!draftRef.current) updateDraft(plainText);
-        setError(writeError(error));
       } else if (!sendingMessage) {
         setAttachNotice("图片上传失败，请检查网络或存储权限后重试。");
       } else if (error instanceof ApiProblemError && error.code === "IMAGE_LIMIT") {
@@ -1038,6 +1061,10 @@ export function ChatScreen({
     setError(null);
     if (result.replying) void loadLatest(targetId, true);
   }
+
+  useEffect(() => textQueue.onSent((id, result) => {
+    if (chatIdRef.current === id && chat?.id === id) acceptSent(result, id);
+  }), [textQueue, chat?.id, localReplyState]);
 
   async function recallMessage(item: ChatMessage) {
     const targetId = chatIdRef.current;
@@ -1488,7 +1515,27 @@ export function ChatScreen({
           contentContainerStyle={styles.listContent}
           onEndReached={() => { if (!olderError) void handleLoadOlder(); }}
           onEndReachedThreshold={0.2}
-          ListHeaderComponent={pending && pending.kind !== "favorite" ? (
+          ListHeaderComponent={<>
+            {chat && textRows.map(row => {
+              const expired = row.replyId && (isRecalled(row.replyId) || isUnavailableShare(row.replyId));
+              return <View key={row.key} style={[styles.msgRow, styles.msgRowMine]} accessibilityLiveRegion="polite">
+                <View style={[styles.bubbleWrapMine, { maxWidth: maxBubbleWidth }]}>
+                  <View style={[styles.bubble, { backgroundColor: theme.mineBg, borderColor: theme.mineBorder }]}>
+                    <Text selectable style={[styles.msgText, { color: theme.mineText }]}>{row.text}</Text>
+                  </View>
+                  {row.state === "failed" ? <>
+                    <Text style={styles.errorText}>{expired ? "引用已失效，请复制正文重新发送。" : row.reason}</Text>
+                    {!expired && <CommunityButton label="重试发送" disabled={groupReadOnly || !!pending || voiceBusy}
+                      onPress={() => {
+                        const failed = textQueue.removeFailed(chat.id, row.key);
+                        if (failed) sendText(chat.id, failed);
+                      }} />}
+                    <CommunityButton label="移除失败消息" onPress={() => textQueue.removeFailed(chat.id, row.key)} />
+                  </> : <Text style={styles.senderLabel}>{row.state === "queued" ? "等待发送" : "发送中"}</Text>}
+                </View>
+              </View>;
+            })}
+            {pending && pending.kind !== "favorite" ? (
             <View style={[styles.msgRow, styles.msgRowMine]} accessibilityLiveRegion="polite">
               <View style={[styles.bubbleWrapMine, { maxWidth: maxBubbleWidth }]}>
                 <View style={[styles.bubble, { backgroundColor: theme.mineBg, borderColor: theme.mineBorder }]}>
@@ -1501,8 +1548,9 @@ export function ChatScreen({
                 <Text style={styles.senderLabel}>发送中</Text>
               </View>
             </View>
-          ) : undefined}
-          ListEmptyComponent={pending ? undefined :
+          ) : null}
+          </>}
+          ListEmptyComponent={pending || textRows.length ? undefined :
             <GlassEmptyState
               icon="chatbubble-ellipses-outline"
               title={groupReadOnly ? "还没有群聊消息。" : `和小家里的 ${title} 说第一句话吧。`}
@@ -2205,7 +2253,7 @@ export function ChatScreen({
                     }
                     void handleSend();
                   }}
-                  disabled={sending || voiceBusy || pickingPhotos || !chat}
+                  disabled={!!pending || (textBusy && photos.length > 0) || voiceBusy || pickingPhotos || !chat}
                   accessibilityRole="button"
                   accessibilityLabel="发送消息"
                   style={styles.sendBtnWrap}

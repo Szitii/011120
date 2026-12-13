@@ -604,7 +604,7 @@ export const ContentCard = memo(function ContentCard({
   ) : null;
   const bookmarkCount = "bookmarkCount" in item && typeof (item as { bookmarkCount?: unknown }).bookmarkCount === "number"
     ? (item as { bookmarkCount: number }).bookmarkCount
-    : ("bookmarkedByMe" in item && item.bookmarkedByMe ? 1 : 0);
+    : 0;
 
   const { skin } = useSkin();
   const isAiAuthor = item.author.kind === "AI";

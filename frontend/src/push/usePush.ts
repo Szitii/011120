@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import type { PushPreferences } from "../../../contracts/chat";
 import type { DevicePushToken } from "expo-notifications";
 import { Platform } from "react-native";
 import type { ChatClient } from "../chat/client";
@@ -7,13 +8,14 @@ import { installationId, pushProjectId, registerPushInstallation } from "./devic
 
 export type PushStatus = "pending" | "off" | "unsupported" | "denied" | "on";
 
-export function usePushRegistration(client: ChatClient | undefined, enabled: boolean | undefined, active: boolean) {
+export function usePushRegistration(client: ChatClient | undefined, enabled: boolean | undefined, active: boolean, preferences?: PushPreferences) {
   const projectId = pushProjectId();
   const [status, setStatus] = useState<PushStatus>("pending");
   const prompted = useRef(false);
   useEffect(() => {
-    if (!active || !projectId || enabled !== true || !client?.savePushDevice) return;
+    if (!preferences || !active || !projectId || enabled !== true || !client?.savePushDevice) return;
     const save = client.savePushDevice;
+    setStatus("pending");
     const platform = Platform.OS === "android" ? "android" : "ios";
     let current = true;
     let refreshing = false;
@@ -40,7 +42,7 @@ export function usePushRegistration(client: ChatClient | undefined, enabled: boo
           ]);
           if (!current) return;
           await registerPushInstallation((id, input) => current ? save(id, input) : Promise.resolve(), id, {
-            platform, token: result.data,
+            platform, token: result.data, preferences,
           });
           if (current) setStatus("on");
         } catch {
@@ -57,10 +59,10 @@ export function usePushRegistration(client: ChatClient | undefined, enabled: boo
       await register();
     }).catch(() => undefined);
     return () => { current = false; subscription?.remove(); };
-  }, [active, client, enabled, projectId]);
+  }, [active, client, enabled, projectId, preferences]);
   if (enabled === false) return "off";
   if (!projectId || !client?.savePushDevice) return "unsupported";
-  return status;
+  return preferences ? status : "pending";
 }
 
 export function usePushResponses(ready: boolean, onResponse: (data: unknown) => void) {

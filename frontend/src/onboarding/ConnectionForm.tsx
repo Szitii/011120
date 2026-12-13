@@ -176,7 +176,7 @@ export function ConnectionForm({ kind, onClose, closeLabel = "返回连接设置
           onChangeText={value => { setModel(value); setResult(undefined); }} autoCapitalize="none" autoCorrect={false} />}
       </> : <>
         <BringField label="家机名称" placeholder="请输入家机名称" editable={!busy} value={name}
-          onChangeText={value => { setName(value); setResult(undefined); }} maxLength={200} />
+          onChangeText={value => { setName(value); setResult(undefined); }} maxLength={40} />
         {urlInput}
         <Text style={s.body}>填写可直接接收聊天请求的完整地址，包含接口路径。</Text>
         <BringField label="访问密钥（Bearer Token）" placeholder="选填" editable={!busy} value={secret}

@@ -282,7 +282,7 @@ function DraftPhotoPreview({
 }
 
 export function ComposePostScreen({
-  store, client, viewer, initialAuthor, avatar, avatarIdentityKey, ownerId, defaultVisibility,
+  store, client, viewer, initialTopic, initialAuthor, avatar, avatarIdentityKey, ownerId, defaultVisibility,
   ownedCompanions, listChats, onBack, onDraftSaved, onPublished, onOptimisticPublish,
 }: {
   store: PostStore;
@@ -292,6 +292,7 @@ export function ComposePostScreen({
   avatar?: string | null;
   avatarIdentityKey: string;
   ownerId: string;
+  initialTopic?: string;
   defaultVisibility: PostVisibility;
   ownedCompanions?: OwnerCompanionSummary[];
   listChats?: () => Promise<{ items: Chat[] }>;
@@ -374,7 +375,7 @@ export function ComposePostScreen({
     setLoadFailed(false);
     const empty = (): Draft => ({
       id: `draft-${communityRequestKey()}`,
-      text: "",
+      text: initialTopic ? "#" + initialTopic + " " : "",
       key: communityRequestKey(),
       photos: [],
       visibility: defaultVisibility,
@@ -667,7 +668,7 @@ export function ComposePostScreen({
 
   const length = Array.from(draft?.text.trim() ?? "").length;
   const mediaUnsupported = photos.length > 0 && !client.uploadPostMedia;
-  const hasBodyOrMedia = length >= 1 || photos.length > 0;
+  const hasBodyOrMedia = photos.length > 0 || (length >= 1 && (!initialTopic || draft?.text.trim() !== "#" + initialTopic));
   const canPublish = !busy && !isUploadingMedia && !closing && !mediaUnsupported && hasBodyOrMedia && length <= 4000;
 
   async function executePublish(snapshotDraft: Draft, current: () => boolean): Promise<CommunityPost> {

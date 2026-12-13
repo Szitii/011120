@@ -31,16 +31,16 @@ type Method = "card" | "manual";
 
 const options = [
   { id: "card", icon: "document-text-outline", title: "导入人设与记忆",
-    description: "上传角色卡、备份文档，或直接粘贴已有的人设与记忆",
-    tags: "角色卡 · JSON · Markdown · 文本",
-    help: "手里已有角色卡、本地备份文档（JSON、Markdown、纯文本），或想直接粘贴已有的人设与记忆迁移过来，无独立后台服务。" },
+    description: "选择 JSON 角色卡文件，或粘贴卡片内容",
+    tags: "JSON 角色卡",
+    help: "导入前请先移除密钥和私人聊天记录。你可以在审核页选择要保留的资料。" },
   { id: "external", icon: "link-outline", title: "连接外部 HTTPS 服务",
     description: "已有公网接口，填入完整 HTTPS 地址",
     tags: "HTTPS 端点 · 独立驱动",
     help: "自己搭建了独立运行的 Agent 或私有后台，人设、记忆与模型均由自有服务管理，填入 HTTPS 接口即可直接连通。" },
   { id: "manual", icon: "person-add-outline", title: "从零创建",
     description: "还没有现成资料？写下名字和性格，记忆可以以后慢慢攒",
-    tags: "新手推荐 · 30 秒完成",
+    tags: "名字必填，性格选填",
     help: "第一次来、还没有现成资料，直接填写名字和性格就能开始，记忆可以在日常相处里慢慢积累。" },
 ] as const;
 
@@ -66,7 +66,7 @@ export function BringCompanionScreen({ api, existingCompanionId, ownerId, compan
   const s = useThemedStyles(createStyles);
   const { ui } = useSkin();
   const [agentDraft, setAgentDraft] = useState<LocalAgentDraft>();
-  const [confirm, setConfirm] = useState<{ kind: "exit" } | { kind: "bind"; companionId: string }>();
+  const [confirm, setConfirm] = useState<{ kind: "exit" } | { kind: "partial"; value: string } | { kind: "bind"; companionId: string }>();
   const bindTarget = confirm?.kind === "bind" ? resolveOwnedCompanion(companions, confirm.companionId) : undefined;
   const resumedTarget = agentDraft && "companionId" in agentDraft ? resolveOwnedCompanion(companions, agentDraft.companionId) : undefined;
   const [agentName, setAgentName] = useState("");
@@ -125,9 +125,9 @@ export function BringCompanionScreen({ api, existingCompanionId, ownerId, compan
     return () => { current = false; };
   }, [api, reviewKey]);
 
-  function showReview(result: ImportReview, fromTemplate = false) {
+  function showReview(result: ImportReview) {
     setReview(result);
-    setSelected((result.draft?.candidates ?? []).filter(item => item.approvable && item.value != null && (item.field === "displayName" || (fromTemplate && ["identitySummary", "personaTraits", "dialogueExamples"].includes(item.field)))).map(item => item.id));
+    setSelected((result.draft?.candidates ?? []).filter(item => item.approvable && item.value != null && (item.field === "displayName" || (!existingCompanionId && ["identitySummary", "personaTraits", "dialogueExamples"].includes(item.field)))).map(item => item.id));
     setStep("review");
   }
 
@@ -241,7 +241,7 @@ export function BringCompanionScreen({ api, existingCompanionId, ownerId, compan
     }
   }
 
-  async function inspect(value: string) {
+  async function inspect(value: string, allowPartial = false) {
     const normalized = value.replace(/^\uFEFF/, "").trim();
     let payload: unknown;
     try {
@@ -250,6 +250,10 @@ export function BringCompanionScreen({ api, existingCompanionId, ownerId, compan
       setMessage(/^(?:\{|\[)/.test(normalized)
         ? "这份角色卡格式不完整。请重新选择文件或粘贴完整内容。"
         : extendedImportAvailability().message);
+      return;
+    }
+    if (!allowPartial && payload && typeof payload === "object" && "spec" in payload && payload.spec === "chara_card_v3") {
+      setConfirm({ kind: "partial", value });
       return;
     }
     const card = normalizeImportCard(payload, method === "card" ? importName : "");
@@ -275,7 +279,7 @@ export function BringCompanionScreen({ api, existingCompanionId, ownerId, compan
       if (!mounted.current) return;
       setSavedImportId(result.id);
     }
-    showReview(result, returnTo === "templates");
+    showReview(result);
   }
 
   async function createNamedIdentity(name: string, operation: string) {
@@ -568,7 +572,7 @@ export function BringCompanionScreen({ api, existingCompanionId, ownerId, compan
 
       {step === "external" && <>
         <GlassCard>
-          <BringField label="家机名称" placeholder="请输入家机名称" value={extName} onChangeText={setExtName} editable={!busy && !createdExternal} maxLength={200} />
+          <BringField label="家机名称" placeholder="请输入家机名称" value={extName} onChangeText={setExtName} editable={!busy && !createdExternal} maxLength={40} />
           <BringField label="完整接口地址（HTTPS）" placeholder="请输入完整 HTTPS 接口地址" value={extEndpoint} onChangeText={value => { setExtEndpoint(value); setExtConsent(false); setMessage(""); }}
             editable={!busy} autoCapitalize="none" autoCorrect={false} />
           <Text style={s.hint}>填写可直接接收聊天请求的完整地址，包含接口路径。</Text>
@@ -674,18 +678,19 @@ export function BringCompanionScreen({ api, existingCompanionId, ownerId, compan
         ))}
       </ScrollView>
     </BottomSheet>
-    <GlassConfirmSheet visible={!!confirm} title={confirm?.kind === "bind" ? "确认接入对象" : "有未保存的更改"}
-      message={confirm?.kind === "bind"
+    <GlassConfirmSheet visible={!!confirm} title={confirm?.kind === "partial" ? "仅导入基础资料？" : confirm?.kind === "bind" ? "确认接入对象" : "有未保存的更改"}
+      message={confirm?.kind === "partial" ? "这张 V3 卡只提取名字、描述、性格和公开兴趣。世界书、示例对话等不会导入。原文件会保留。" : confirm?.kind === "bind"
         ? bindTarget ? `将为「${bindTarget.displayName}」打开本地 Agent 配置。保存完整私聊权限后，新私聊会由该连接器接收。` : "这位家机已不在列表中，请返回重新选择。"
         : createdExternal ? "家机已保存。离开会放弃未启用的外部连接配置，家机会保留在列表中。"
           : "离开会放弃本次编辑。你也可以留在此页继续填写。"}
-      confirmLabel={confirm?.kind === "bind" ? (bindTarget ? "配置此家机" : "返回列表") : saveFromExit ? "保存并继续" : "放弃更改"}
+      confirmLabel={confirm?.kind === "partial" ? "继续核对" : confirm?.kind === "bind" ? (bindTarget ? "配置此家机" : "返回列表") : saveFromExit ? "保存并继续" : "放弃更改"}
       discardLabel={saveFromExit ? "放弃更改" : undefined} onDiscard={() => { setConfirm(undefined); leaveStep(true); }}
       cancelLabel={confirm?.kind === "bind" ? "取消" : "继续编辑"} danger={confirm?.kind === "exit" && !saveFromExit}
       onClose={() => setConfirm(undefined)}
       onConfirm={() => {
         setConfirm(undefined);
-        if (confirm?.kind === "exit") { if (saveFromExit) saveFromExit(); else leaveStep(true); }
+        if (confirm?.kind === "partial") void run(() => inspect(confirm.value, true));
+        else if (confirm?.kind === "exit") { if (saveFromExit) saveFromExit(); else leaveStep(true); }
         else if (bindTarget) onConnectAgent?.(bindTarget.companionId);
       }} />
   </>;

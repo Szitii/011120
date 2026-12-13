@@ -40,7 +40,7 @@ export function GlobalChatSearch({ chats, error, onRefresh, client, query, onCha
       }
     }
     if (results.records.length) {
-      rows.push({ key: "history", heading: "聊天记录" });
+      rows.push({ key: "history", heading: "本次使用中已加载的聊天记录" });
       for (const { chat, message, summary } of results.records) {
         rows.push({
           key: `message:${chat.id}:${message.id}`, chat,
@@ -64,7 +64,7 @@ export function GlobalChatSearch({ chats, error, onRefresh, client, query, onCha
   }
   if (!chats && rows.length === 0) return <DewdropLoader size="sm" accessibilityLabel="正在读取会话" />;
   return <FlatList data={rows} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}
-    ListEmptyComponent={<GlassEmptyState icon="search-outline" title="未找到匹配的会话或聊天记录" compact />}
+    ListEmptyComponent={<GlassEmptyState icon="search-outline" title="会话和已加载的记录中没有匹配结果" subtitle="查找更早的消息，请打开对应会话，在设置中选择「查找聊天记录」。" compact />}
     renderItem={({ item }) => "heading" in item ? (
       <Text accessibilityRole="header" style={styles.heading}>{item.heading}</Text>
     ) : "official" in item ? (

@@ -42,15 +42,17 @@ export function encodeChatReply(text: string, reply: ChatReply): string | undefi
 
 export function decodeChatContent(body?: string | null): ChatContent {
   const original = body ?? "";
-  const marker = original.lastIndexOf(REPLY_MARKER);
+  // The server trims the two leading newlines of a photo-only reply.
+  const candidate = original.startsWith(REPLY_MARKER.trimStart()) ? "\n\n" + original : original;
+  const marker = candidate.lastIndexOf(REPLY_MARKER);
   if (marker >= 0) {
     try {
-      const text = original.slice(0, marker);
-      const metadata: unknown = JSON.parse(original.slice(marker + REPLY_MARKER.length));
+      const text = candidate.slice(0, marker);
+      const metadata: unknown = JSON.parse(candidate.slice(marker + REPLY_MARKER.length));
       if (Array.isArray(metadata) && metadata.length === 3 && metadata.every(value => typeof value === "string")) {
         const [messageId, speaker, excerpt] = metadata as [string, string, string];
         const reply = { messageId, speaker, excerpt };
-        if (encodeChatReply(text, reply) === original) return { text, reply };
+        if (encodeChatReply(text, reply) === candidate) return { text, reply };
       }
     } catch { /* Preserve ordinary text if it happens to contain the marker. */ }
   }

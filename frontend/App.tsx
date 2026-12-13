@@ -6,6 +6,7 @@ import { DmInbox, DmThread } from "./src/dms/DmScreens";
 import { createSocialPreview } from "./src/adapters/social-preview";
 import { dmEnabled } from "./src/dms/permission";
 import { openPushDestination, pushDestination } from "./src/push/destination";
+import { usePreferences } from "./src/push/usePreferences";
 import { usePushRegistration, usePushResponses } from "./src/push/usePush";
 import { SubPageHeader } from "./src/components/SubPageHeader";
 import type { BeginNoticeRead, NoticeReadSource } from "./src/messages/notice-read";
@@ -269,6 +270,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady 
   const { skin, ui } = useSkin();
   const [cache] = useState(() => new ViewerSensitiveCache());
   const [chatDrafts] = useState(() => createChatDraftStore());
+  useEffect(() => () => chatDrafts.outbox.clearAll(), [chatDrafts]);
   const [initialNav] = useState(initialNavigationState);
   const [nav, setNav] = useState<NavigationState>(initialNav);
   const [landingResolved, resolveLanding] = useState(false);
@@ -526,7 +528,8 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady 
   const dms = client.api.dms ?? preview?.dms;
   const targetCommunity = client.api.community ?? (profileTarget?.companionId ? undefined : preview?.community);
   const dmsEnabled = Boolean(dms && dmEnabled(features?.userDms, viewer?.kind, isMockMode) && !identitySwitchPending);
-  const pushStatus = usePushRegistration(account ? client.api.chat : undefined, features?.push, appActive);
+  const notifications = usePreferences(authenticatedOwner);
+  const pushStatus = usePushRegistration(account ? client.api.chat : undefined, features?.push, appActive, notifications.value);
   const [pendingPush, setPendingPush] = useState<unknown>();
   useLayoutEffect(() => {
     if (landingResolved || !identityValue) return;
@@ -563,7 +566,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady 
   const isChatMuted = useCallback((id: string) => chatPreferences.current[id]?.muted === true, []);
   const currentConversation = route.type === "chat" ? route : undefined;
   const inbox = useConversationInbox(canUseChat ? client.api.chat : undefined, ownerId, appActive, currentConversation, isChatMuted);
-  const banner = inbox.incoming && !isCurrentConversation(inbox.incoming, currentConversation) ? inbox.incoming : undefined;
+  const banner = inbox.incoming && (!inbox.incoming.direct || notifications.value?.messages) && !isCurrentConversation(inbox.incoming, currentConversation) ? inbox.incoming : undefined;
   const chatCount = useMemo(() => inbox.items ? chatUnreadTotal(inbox.items) : undefined, [inbox.items]);
   const [badgeRevision, setBadgeRevision] = useState(0);
   const [badgeState, setBadgeState] = useState<{ key: string; data: Badges }>();
@@ -641,7 +644,8 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady 
   const ownerInboxUnread = ownerId ? Math.max(0, (badgeData?.ownerInbox ?? 0) - (pendingNotices?.ownerInbox ?? 0)) : 0;
   const supportClient = supportsSupport(client.api.chat) ? client.api.chat : undefined;
   const feedbackUnread = ownerId ? (badgeData?.support ?? 0) : 0;
-  const unread = communityUnread + chatsUnread + ownerInboxUnread + feedbackUnread;
+  const privateUnread = dmsEnabled ? (badgeData?.dms ?? 0) + (badgeData?.dmRequests ?? 0) : 0;
+  const unread = communityUnread + chatsUnread + ownerInboxUnread + feedbackUnread + privateUnread;
   const profileKey = profileId ? `${viewerKey}:${profileId}` : undefined;
   const encounterKey = encounterId ? `${viewerKey}:${encounterId}` : undefined;
   const detailScope = useRef({ profileKey, encounterKey, profileRequest: 0, encounterRequest: 0 });
@@ -1205,6 +1209,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady 
           routeIsRoot={route.type === "root"}
           rootTab={nav.rootTab}
           messagesAccessory={messagesVisible ? <MessagesHeaderActions
+            privateUnread={privateUnread}
             reservePrivateMessages={Boolean(dms && viewer?.kind === "OWNER")}
             onPrivateMessages={dmsEnabled ? () => openFromTab("messages", { type: "dm-inbox" }) : undefined}
             searching={messagesHeaderMode === "search"}
@@ -1262,7 +1267,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady 
           identityLoading={identity.kind === "loading"}
           onBack={route.type === "local-agent" ? () => localAgentBack.current ? localAgentBack.current() : goBack() : goBack}
           onIdentity={() => showSheet("identity")}
-          onOpenAppearance={() => setNav(current => pushRoute(current, { type: "settings" }))}
+          onOpenAppearance={() => setNav(current => pushRoute(current, { type: "settings", appearance: true }))}
           onOpenSettings={() => setNav(current => pushRoute(current, { type: "settings" }))}
         />
       )}
@@ -1289,6 +1294,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady 
               onShareToPerson={dmsEnabled ? share => setNav(current => pushRoute(current, { type: "dm-inbox", share })) : undefined}
               onOwnProfileChange={syncCommunityAuthor}
               onTopicPress={authenticatedOwner && !isMockMode ? openTopicSearch : undefined}
+              onComposeTopic={authenticatedOwner && !isMockMode ? topic => openFromTab("world", { type: "compose-post", topic }) : undefined}
               onOpenSkillHall={skillHallClient
                 ? () => openFromTab("world", { type: "skill-hall", companionId: homeCompanion?.companionId }) : undefined}
               onNavigate={openCommunity} onFollowList={openFollows} onBack={goBack}
@@ -1471,7 +1477,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady 
       )}
 
       {route.type === "compose-post" && viewer && identityValue && client.api.community && (
-        communityPrivacy.value ? <ComposePostScreen store={posts} key={viewerKey} client={client.api.community} viewer={viewer}
+        communityPrivacy.value ? <ComposePostScreen initialTopic={route.topic} store={posts} key={viewerKey} client={client.api.community} viewer={viewer}
           initialAuthor={feedAuthor} avatar={composeAvatar} avatarIdentityKey={avatarIdentityKey}
           ownerId={identityValue.viewer.ownerId} defaultVisibility={communityPrivacy.value.defaultVisibility}
           ownedCompanions={availableCompanions} listChats={client.api.chat?.listChats} onBack={goBack}
@@ -1526,6 +1532,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady 
           onOpenSkillHall={skillHallClient && route.companionId ? skillId =>
             setNav(current => pushRoute(current, { type: "skill-hall", companionId: route.companionId, skillId })) : undefined}
           onConversationDeleted={route.chatId ? () => {
+            chatDrafts.outbox.clear(route.chatId!);
             refreshBadges();
             setNav(current => {
               if (current.stack.at(-1) !== route) return current;
@@ -1892,6 +1899,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady 
 
       {route.type === "settings" && (
         <SettingsScreen
+          appearance={route.appearance}
           key={viewerKey}
           account={account}
           closeAccount={ownerId ? account?.closeAccount : undefined}
@@ -1902,6 +1910,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady 
           walletClient={ownerId ? client.api.chat : undefined}
           companionWeather={features?.companionWeather}
           pushStatus={account ? pushStatus : undefined}
+          notifications={ownerId && canUseChat ? notifications : undefined}
           onBirthday={openBirthday}
           serverVersion={features?.version}
           minAppVersion={features?.minAppVersion}

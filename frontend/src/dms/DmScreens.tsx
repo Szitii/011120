@@ -1,3 +1,7 @@
+import { BottomSheet } from "../components/BottomSheet";
+import { ReportFields } from "../community/ReportForm";
+import type { ReportReason } from "../../../contracts/community";
+import { findConversation } from "./client";
 import { poll } from "../state/polling";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
@@ -163,7 +167,13 @@ export function DmThread({ client, route, enabled, active, onBack, onSent, openS
   const [conversation, setConversation] = useState<DmConversation>();
   const [messages, setMessages] = useState<DmMessage[]>([]);
   const [cursor, setCursor] = useState<DmPage["next"]>(null);
-  const [loading, setLoading] = useState(!!id);
+  const [loading, setLoading] = useState(true);
+  const [lookupAttempt, retryLookup] = useState(0);
+  const [choosingReport, setChoosingReport] = useState(false);
+  const [reportId, setReportId] = useState<string>();
+  const [reportReason, setReportReason] = useState<ReportReason>("HARASSMENT");
+  const [reportDetails, setReportDetails] = useState("");
+  const [reportError, setReportError] = useState("");
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState("");
   const [share, setShare] = useState(route.share);
@@ -180,7 +190,46 @@ export function DmThread({ client, route, enabled, active, onBack, onSent, openS
   const jumped = useRef(false);
   const canLoad = enabled && active && !!id;
   const permission = dmPermission(enabled, conversation);
-  const canWrite = permission.canWrite && !loading && (!id || !!conversation);
+  const canWrite = permission.canWrite && !permission.canRespond && !loading && (id ? !!conversation : !failed && !!route.recipient);
+  const recipientId = route.recipient?.id;
+  useEffect(() => {
+    if (!enabled || !active || id || !recipientId) return;
+    let current = true;
+    setLoading(true);
+    setFailed("");
+    void findConversation(client, recipientId, () => current).then(match => {
+      if (!current) return;
+      if (match) setId(match.id);
+      else setLoading(false);
+    }).catch(() => {
+      if (!current) return;
+      setLoading(false);
+      setFailed("暂时无法确认你们的私信记录。");
+    });
+    return () => { current = false; };
+  }, [client, recipientId, enabled, active, id, lookupAttempt]);
+
+  async function submitReport() {
+    if (!reportId || !client.report || writePending.current || !enabled
+      || !messages.some(item => !item.mine && item.id === reportId)) return;
+    writePending.current = true;
+    setBusy(true);
+    setReportError("");
+    try {
+      const details = reportDetails.trim();
+      await client.report(reportId, { reason: reportReason, ...(details ? { details } : {}) });
+      if (mounted.current) {
+        setReportId(undefined);
+        setToast("已收到举报。同一条私信只受理首次提交。");
+      }
+    } catch (error) {
+      if (mounted.current) setReportError(error instanceof ApiProblemError && error.code === "REPORT_LIMIT"
+        ? "今日举报次数已达上限。" : "举报未完成，请稍后重试。");
+    } finally {
+      writePending.current = false;
+      if (mounted.current) setBusy(false);
+    }
+  }
   const clearToast = useCallback(() => setToast(""), []);
 
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
@@ -205,7 +254,7 @@ export function DmThread({ client, route, enabled, active, onBack, onSent, openS
       if (request !== version.current) return;
       const fatal = failure instanceof ApiProblemError && [401, 403, 404].includes(failure.status);
       if (!silent || fatal) setFailed(errorText(failure));
-      if (fatal) { setConversation(undefined); setMessages([]); setCursor(null); }
+      if (fatal) { setReportId(undefined); setConversation(undefined); setMessages([]); setCursor(null); }
     } finally {
       if (request === version.current) {
         readPending.current = false;
@@ -291,9 +340,15 @@ export function DmThread({ client, route, enabled, active, onBack, onSent, openS
 
   const person = conversation?.other ?? route.recipient;
   return <KeyboardAvoidingView style={s.page} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-    <DmHeader title={person?.displayName ?? "私信"} onBack={onBack} />
+    <DmHeader title={person?.displayName ?? "私信"} onBack={onBack}
+      extra={enabled && client.report && messages.some(item => !item.mine) ?
+        <Pressable accessibilityRole="button" accessibilityLabel={choosingReport ? "取消选择" : "举报私信"}
+          style={s.report} onPress={() => setChoosingReport(value => !value)}>
+          <Ionicons name={choosingReport ? "close" : "flag-outline"} color={ui.ink} size={18} />
+        </Pressable> : undefined} />
+    {choosingReport && enabled && <Text style={s.muted}>请选择要举报的对方消息。</Text>}
     {!enabled ? <GlassEmptyState icon="chatbubble-outline" title="私信暂未开放。" /> : <>
-      {failed ? <GlassEmptyState icon="cloud-offline-outline" title={failed} actionLabel="重试" onAction={() => void load()} compact /> : null}
+      {failed ? <GlassEmptyState icon="cloud-offline-outline" title={failed} actionLabel="重试" onAction={() => id ? void load() : retryLookup(n => n + 1)} compact /> : null}
       {loading && !messages.length ? <DewdropLoader size="sm" /> : null}
       <FlatList ref={list} style={s.flex} inverted data={messages} keyExtractor={item => item.id}
         keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"} keyboardShouldPersistTaps="handled"
@@ -303,11 +358,20 @@ export function DmThread({ client, route, enabled, active, onBack, onSent, openS
         renderItem={({ item }) => {
           const content = displayDm(item);
           const card = content.forwarded;
+          const report = !item.mine && client.report ? () => {
+            setReportReason("HARASSMENT");
+            setReportDetails("");
+            setReportError("");
+            setChoosingReport(false);
+            setReportId(item.id);
+          } : undefined;
           return <View style={[s.bubble, item.mine ? s.mine : s.other, item.id === route.messageId && s.highlight]}>
-            {card ? <Pressable accessibilityRole="button" onPress={() => {
+            {card ? <Pressable accessibilityRole="button" onLongPress={report} onPress={() => {
               if (card.available) openShare(card.share); else setToast(SHARE_UNAVAILABLE);
             }}><CommunityShareCard share={card} resolveImage={resolveImage} /></Pressable>
-              : <Text style={s.body}>{content.text}</Text>}
+              : <Text onLongPress={report} style={s.body}>{content.text}</Text>}
+            {choosingReport && report && <Pressable accessibilityRole="button" accessibilityLabel="举报这条私信"
+              onPress={report} disabled={busy} style={s.report}><Ionicons name="flag-outline" color={ui.muted} size={16} /></Pressable>}
           </View>;
         }} />
       {permission.canRespond && <View style={s.actions}>
@@ -326,12 +390,19 @@ export function DmThread({ client, route, enabled, active, onBack, onSent, openS
       </View> : permission.reason && <Text style={s.notice}>{permission.reason}</Text>}
     </>}
     <TopGlassToast message={toast || undefined} onHide={clearToast} />
+    <BottomSheet visible={enabled && !!reportId} avoidKeyboard title="举报私信" onClose={() => { if (!busy) setReportId(undefined); }}>
+      <Text style={s.muted}>平台将查看这条私信，必要时核查上下文。处理结果会通过官方对话通知你。重复举报保留首次提交。</Text>
+      <ReportFields reason={reportReason} details={reportDetails} busy={busy} onReason={setReportReason} onDetails={setReportDetails} />
+      {!!reportError && <Text accessibilityRole="alert" style={s.notice}>{reportError}</Text>}
+      <CommunityButton primary label={busy ? "正在提交…" : "提交举报"} disabled={busy} onPress={() => void submitReport()} />
+    </BottomSheet>
     <GlassConfirmSheet visible={decline} title="拒绝这条私信请求？" message="请求会从你的列表中移除。"
       confirmLabel="拒绝" onClose={() => setDecline(false)} onConfirm={() => { setDecline(false); void respond("decline"); }} />
   </KeyboardAvoidingView>;
 }
 
 const styles = (ui: UiPalette) => StyleSheet.create({
+  report: { alignSelf: "flex-end", alignItems: "center", justifyContent: "center", minHeight: 44, minWidth: 44 },
   page: { flex: 1, paddingHorizontal: CHROME.screenInset, paddingBottom: SPACING.gridGap, gap: SPACING.gridGap },
   flex: { flex: 1, minWidth: 0 },
   header: { flexDirection: "row", alignItems: "center", gap: SPACING.gridGap, minHeight: 48 },

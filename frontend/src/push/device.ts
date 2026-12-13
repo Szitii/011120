@@ -43,9 +43,10 @@ export async function unregisterPushInstallation(baseUrl: string, accessToken: s
   await withRequestDeadline(
     signal => sequenceWrite(async () => {
       if (signal.aborted) return;
-      await fetch(`${baseUrl.replace(/\/$/, "")}/v0/push-devices/${encodeURIComponent(id)}`, {
+      const response = await fetch(`${baseUrl.replace(/\/$/, "")}/v0/push-devices/${encodeURIComponent(id)}`, {
         method: "DELETE", signal, headers: { Authorization: `Bearer ${accessToken}` },
       });
+      if (!response.ok && response.status !== 404) throw new Error("Push registration removal failed");
     }), DEVICE_WRITE_TIMEOUT_MS,
   );
 }

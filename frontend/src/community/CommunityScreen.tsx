@@ -58,6 +58,7 @@ import { useInlineComposer } from "./InlineComposerSuggestions";
 import { ProfileContentHeader } from "../components/ProfileContentHeader";
 import { UnifiedProfileView, type ProfileAction } from "../components/UnifiedProfileView";
 import { ReportForm } from "./ReportForm.tsx";
+import { CreationHub } from "./CreationHub";
 import { BottomSheet } from "../components/BottomSheet.tsx";
 import { ProgressiveBlurEdge } from "../components/ProgressiveBlurEdge";
 import { AmbientBackdrop } from "../components/AmbientBackdrop";
@@ -134,6 +135,7 @@ export function CommunityScreen({
   onOwnProfileChange,
   onTopicPress,
   onOpenSkillHall,
+  onComposeTopic,
   onNavigate,
   onFollowList,
   onBack,
@@ -161,6 +163,7 @@ export function CommunityScreen({
   visible?: boolean;
   onOwnProfileChange?: (profile?: CommunityProfile) => void;
   onTopicPress?: (topic: string) => void;
+  onComposeTopic?: (topic: string) => void;
   onOpenSkillHall?: () => void;
   onNavigate: (target: CommunityTarget) => void;
   onFollowList: (direction: FollowDirection) => void;
@@ -194,6 +197,7 @@ export function CommunityScreen({
   const [reportTarget, setReportTarget] = useState<ReportTarget>();
   const [blockTarget, setBlockTarget] = useState<CommunityProfile>();
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const [creationOpen, setCreationOpen] = useState(false);
   const [postMenuOpen, setPostMenuOpen] = useState(false);
   const [unfollow, setUnfollow] = useState<FollowTarget>();
   const [commentLikeState, setCommentLikeState] = useState<Record<string, CommunityLike>>({});
@@ -401,8 +405,9 @@ export function CommunityScreen({
         }
         if (nextData.type === "feed" || nextData.type === "profile" || nextData.type === "bookmarks") {
           const rows = store.remember(nextData.value.items, started);
-          const items = nextData.type === "feed" && !cursor && page.type === "feed"
-            ? mergeRows(store.prepended(), rows) : rows;
+          const recommended = nextData.type === "feed" && page.type === "feed" && mode === "RECOMMENDED";
+          const batch = recommended ? sortRecommendedPosts(rows) : rows;
+          const items = recommended && !cursor ? mergeRows(store.prepended(), batch) : batch;
           return { ...nextData, value: { ...nextData.value, items } };
         }
         return nextData;
@@ -504,6 +509,7 @@ export function CommunityScreen({
           return { ...previous, value: { ...previous.value, items: previous.value.items.filter(item => item.id !== event.tempId) } };
         }
         if (previous?.type !== "feed" || page.type !== "feed") return previous;
+        if (mode === "FOLLOWING" && event.type !== "remove") return previous;
         if (event.type === "prepend") {
           const merged = [event.post, ...previous.value.items.filter(item => item.id !== event.post.id)];
           return { ...previous, value: { ...previous.value, items: merged } };
@@ -521,7 +527,7 @@ export function CommunityScreen({
         };
       });
     });
-  }, [store, page.type, viewer.kind, viewer.id]);
+  }, [store, page.type, mode, viewer.kind, viewer.id]);
 
   const seenRevision = useRef(revision);
   useEffect(() => {
@@ -636,10 +642,7 @@ export function CommunityScreen({
   const isTopic = page.type === "topic";
   const isFeed = page.type === "feed" || isTopic;
   const rawPosts = data?.type === "feed" || data?.type === "profile" || data?.type === "bookmarks" ? data.value.items : EMPTY_POSTS;
-  const posts = useMemo(
-    () => (!isTopic && isFeed && mode === "RECOMMENDED" ? sortRecommendedPosts(rawPosts) : rawPosts),
-    [isFeed, isTopic, mode, rawPosts],
-  );
+  const posts = rawPosts;
   const cells = useMemo(() => buildCommunityCells(posts, isFeed), [posts, isFeed]);
   const pageCursor = data?.type === "detail" ? data.value.comments.nextCursor : data?.value.nextCursor;
   const nextCursor = data?.type === "detail" && pageCursor && commentCursors.current.has(pageCursor)
@@ -950,6 +953,7 @@ export function CommunityScreen({
                 onPress={() => {
                   if (mode === tab.key) return;
                   scroll.current?.scrollToOffset({ offset: 0, animated: false });
+                  setData(undefined);
                   setMode(tab.key);
                 }}
                 style={localStyles.underlineTab}
@@ -969,10 +973,10 @@ export function CommunityScreen({
             );
           })}
         </View>
-        {onOpenSkillHall && (
-          <PressableScale haptic="selection" accessibilityRole="button" accessibilityLabel="技能广场"
-            onPress={onOpenSkillHall} style={localStyles.skillInlineBtn} contentStyle={localStyles.skillInlineInner}>
-            <Text numberOfLines={1} style={localStyles.skillTitle}>技能广场</Text>
+        {(onOpenSkillHall || onComposeTopic) && (
+          <PressableScale haptic="selection" accessibilityRole="button" accessibilityLabel={onComposeTopic ? "创作广场" : "技能广场"}
+            onPress={onComposeTopic ? () => setCreationOpen(true) : onOpenSkillHall} style={localStyles.skillInlineBtn} contentStyle={localStyles.skillInlineInner}>
+            <Text numberOfLines={1} style={localStyles.skillTitle}>{onComposeTopic ? "创作" : "技能广场"}</Text>
             <Ionicons name="chevron-forward" size={14} color={ui.secondaryIcon} />
           </PressableScale>
         )}
@@ -1415,6 +1419,8 @@ export function CommunityScreen({
           groupSendEnabled={groupSendEnabled} onClose={() => setShareTarget(undefined)} onNotice={setShareNotice} />
       )}
 
+      {onComposeTopic && <CreationHub visible={creationOpen} close={() => setCreationOpen(false)} browse={onTopicPress}
+        compose={onComposeTopic} skills={onOpenSkillHall} />}
       <BottomSheet glass visible={Boolean(commentActions)}
         onClose={() => setCommentActions(undefined)} onDismiss={() => runAfterActionSheet("comment")}>
         {commentActions && (

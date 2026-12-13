@@ -1,0 +1,75 @@
+import type { ChatSendResult } from "../../../contracts/chat.ts";
+
+export type TextEnvelope = {
+  key: string;
+  body: string;
+  text: string;
+  mentions: string[];
+  replyId?: string;
+};
+type Row = TextEnvelope & (
+  | { state: "queued" | "sending" }
+  | { state: "failed"; reason: string }
+);
+type Send = (message: TextEnvelope) => Promise<ChatSendResult>;
+const empty: readonly Row[] = [];
+
+// One instance per signed-in world. No screen references are retained by pending work.
+export function createTextOutbox() {
+  const chats = new Map<string, readonly Row[]>();
+  const listeners = new Set<() => void>();
+  const receipts = new Set<(id: string, result: ChatSendResult) => void>();
+  const read = (id: string) => chats.get(id) ?? empty;
+  function write(id: string, rows: readonly Row[]) {
+    if (rows.length) chats.set(id, rows);
+    else chats.delete(id);
+    for (const listener of listeners) listener();
+  }
+  async function drain(id: string, send: Send, describe: (err: unknown) => string) {
+    if (read(id).some(row => row.state === "sending")) return;
+    const next = read(id).find(row => row.state === "queued");
+    if (!next) return;
+    const current: Row = { ...next, state: "sending" };
+    write(id, read(id).map(row => row === next ? current : row));
+    try {
+      let result: ChatSendResult;
+      try {
+        result = await send(current);
+      } catch (err) {
+        if (read(id).includes(current)) {
+          const failed: Row = { ...current, state: "failed", reason: describe(err) };
+          write(id, read(id).map(row => row === current ? failed : row));
+        }
+        return;
+      }
+      if (!read(id).includes(current)) return;
+      write(id, read(id).filter(row => row !== current));
+      for (const notify of receipts) notify(id, result);
+    } finally {
+      if (read(id).some(row => row.state === "queued")) void drain(id, send, describe);
+    }
+  }
+  function enqueue(id: string, item: TextEnvelope, send: Send, describe: (err: unknown) => string) {
+    if (read(id).some(row => row.key === item.key)) return;
+    write(id, [...read(id), { ...item, mentions: [...item.mentions], state: "queued" }]);
+    void drain(id, send, describe);
+  }
+  function removeFailed(id: string, key: string) {
+    const row = read(id).find(entry => entry.key === key && entry.state === "failed");
+    if (row) write(id, read(id).filter(entry => entry !== row));
+    return row;
+  }
+  return {
+    read, enqueue, removeFailed,
+    clearAll() { chats.clear(); },
+    clear(id: string) { if (chats.has(id)) write(id, empty); },
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    onSent(listener: (id: string, result: ChatSendResult) => void) {
+      receipts.add(listener);
+      return () => { receipts.delete(listener); };
+    },
+  };
+}

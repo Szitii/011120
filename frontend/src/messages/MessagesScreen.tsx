@@ -70,10 +70,11 @@ function unreadLabel(label: string, count: number) {
 
 type ConversationInbox = ReturnType<typeof useConversationInbox>;
 
-export function MessagesHeaderActions({ onSearch, onStart, onPrivateMessages, reservePrivateMessages, searching }: {
+export function MessagesHeaderActions({ onSearch, onStart, onPrivateMessages, privateUnread = 0, reservePrivateMessages, searching }: {
   onSearch: () => void;
   onStart?: () => void;
   onPrivateMessages?: () => void;
+  privateUnread?: number;
   reservePrivateMessages?: boolean;
   searching: boolean;
 }) {
@@ -87,10 +88,11 @@ export function MessagesHeaderActions({ onSearch, onStart, onPrivateMessages, re
         <Ionicons name={searching ? "close" : "search-outline"} size={19} color={ui.ink} />
       </PressableScale>
       {onPrivateMessages ? (
-        <PressableScale variant="capsule" haptic="selection" accessibilityRole="button" accessibilityLabel="真人私信"
+        <PressableScale variant="capsule" haptic="selection" accessibilityRole="button" accessibilityLabel={unreadLabel("真人私信和请求", privateUnread)}
           onPress={onPrivateMessages} style={styles.composeBtnWrap} contentStyle={styles.composeBtnInner}>
           <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
           <Ionicons name="mail-outline" size={19} color={ui.ink} />
+          {privateUnread > 0 && <View style={styles.unreadDot} />}
         </PressableScale>
       ) : reservePrivateMessages ? <View pointerEvents="none" style={styles.composeSlot} /> : null}
       {onStart && (
@@ -259,6 +261,7 @@ function ConversationList({ client, ownerId, draftStore, active, onChat, onOpenC
     setDeleting(true);
     try {
       await client.deleteChat(id);
+      draftStore?.outbox.clear(id);
       forget(id);
       setDeleteChat(null);
       onRead();
