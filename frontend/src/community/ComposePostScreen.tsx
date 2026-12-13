@@ -32,7 +32,7 @@ import {
   DraftCapacityError,
 } from "./draftBox";
 import { POST_VISIBILITIES } from "./privacy-preferences";
-import { creationOutline, untouchedOutline } from "./creation";
+import { APPEARANCE_TOPIC, appearanceHint, creationOutline, untouchedOutline } from "./creation";
 import { CommunityButton, POST_VISIBILITY_LABELS } from "./components";
 import {
   preparePostImage,
@@ -692,6 +692,7 @@ export function ComposePostScreen({
   const length = Array.from(draft?.text.trim() ?? "").length;
   const mediaUnsupported = photos.length > 0 && !client.uploadPostMedia;
   const outline = initialTopic && draft?.text.trim() === "#" + initialTopic ? creationOutline(initialTopic) : undefined;
+  const placement = draft && appearanceHint(draft.text, draft.visibility ?? defaultVisibility, photos.length, initialTopic === APPEARANCE_TOPIC);
   const hasBodyOrMedia = photos.length > 0 || (length >= 1 && !untouchedOutline(draft?.text ?? "") && (!initialTopic || draft?.text.trim() !== "#" + initialTopic));
   const publishingAs = (viewer.kind === "OWNER" ? "本人" : "代发") + (author ? " · " + author.displayName : "");
   const audience = POST_VISIBILITY_LABELS[draft?.visibility ?? defaultVisibility];
@@ -945,6 +946,7 @@ export function ComposePostScreen({
                   loadFailed ? <CommunityButton label="草稿箱读取失败，重试" onPress={() => setLoadAttempt(n => n + 1)} />
                     : <DewdropLoader size="sm" accessibilityLabel="正在读取草稿" style={{ marginVertical: 20 }} />
                 )}
+                {placement && <Text style={s.noticeText}>{placement}</Text>}
                 {!!outline && <CommunityButton disabled={busy}
                   label={initialTopic === "小家求助" ? "插入求助提纲" : "插入分享提纲"}
                   onPress={() => {

@@ -1,3 +1,5 @@
+import { APPEARANCE_TOPIC, isAppearanceWork } from "./creation";
+import { isExplicitOwnerProxy } from "./postSource";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
@@ -24,7 +26,7 @@ import type { SkillHallClient } from "./skill-hall";
 type PlazaTab = "featured" | "appearance" | "skills" | "characters";
 
 const PLAZA_TABS = [
-  { key: "featured", label: "精选" },
+  { key: "featured", label: "总览" },
   { key: "appearance", label: "外观" },
   { key: "skills", label: "技能" },
   { key: "characters", label: "角色" },
@@ -87,8 +89,8 @@ export function CreationPlazaScreen({
   const readSkills = useMemo(() => skillHallClient && (async () =>
     (await skillHallClient.listSharedSkills()).items), [skillHallClient]);
   const readPosts = useMemo(() => communityClient && viewer && (async () => {
-    const page = await communityClient.feed(viewer, { topic: "外观分享" });
-    return page.items.filter(post => post.media?.length);
+    const page = await communityClient.feed(viewer, { topic: APPEARANCE_TOPIC });
+    return page.items.filter(isAppearanceWork);
   }), [communityClient, viewer]);
   const roles = useSection(readTemplates, visible && (tab === "featured" || tab === "characters"), communityRevision);
   const skills = useSection(readSkills, visible && tab === "featured", communityRevision);
@@ -109,15 +111,19 @@ export function CreationPlazaScreen({
   const showHeaderPlus = (tab === "featured" && !!(onCompose || skillHallClient))
     || (tab === "appearance" && !!onCompose) || (tab === "skills" && !!skillHallClient);
   const searchLabel = tab === "appearance" ? "搜索已加载的外观和作者"
-    : tab === "characters" ? "搜索公开角色模板" : tab === "skills" ? "搜索技能" : "搜索已加载的精选作品";
+    : tab === "characters" ? "搜索公开角色模板" : tab === "skills" ? "搜索技能" : "搜索已加载的作品";
 
   function handleHeaderCompose() {
     if (tab === "featured") {
+      if (composeChoices.length === 1) {
+        composeChoices[0].onPress();
+        return;
+      }
       setComposeSheetOpen(true);
       return;
     }
     if (tab === "appearance") {
-      onCompose?.("外观分享");
+      onCompose?.(APPEARANCE_TOPIC);
       return;
     }
     if (tab === "skills") {
@@ -131,7 +137,7 @@ export function CreationPlazaScreen({
       label: "发布外观",
       icon: "color-palette-outline" as const,
       onPress: () => {
-        onCompose("外观分享");
+        onCompose(APPEARANCE_TOPIC);
       },
     }] : []),
     ...(skillHallClient ? [{
@@ -168,7 +174,7 @@ export function CreationPlazaScreen({
                 <PressableScale
                   haptic="selection"
                   accessibilityRole="button"
-                  accessibilityLabel="发布创作"
+                  accessibilityLabel={tab === "skills" ? "投稿技能" : tab === "appearance" ? "发布外观" : "发布创作"}
                   onPress={handleHeaderCompose}
                   style={[styles.circleBtn, styles.primaryCircleBtn]}
                   contentStyle={styles.circleBtnInner}
@@ -230,7 +236,7 @@ export function CreationPlazaScreen({
             {roles.error && <GlassEmptyState compact icon="cloud-offline-outline" title="模板暂时无法加载" actionLabel="重试模板" onAction={roles.retry} />}
             {loadingAny && noResults && <DewdropLoader size="sm" accessibilityLabel="正在读取作品" />}
             {!loadingAny && noResults && !skills.error && !roles.error && !covers.error &&
-              <GlassEmptyState icon="albums-outline" title={keyword ? "没有匹配的精选作品" : "暂时没有公开作品"} />}
+              <GlassEmptyState icon="albums-outline" title={keyword ? "没有匹配的作品" : "暂时没有公开作品"} />}
           </>}
           {(tab === "appearance" || (tab === "featured" && appearancePosts.length > 0)) && (
             <View style={styles.section}>
@@ -248,13 +254,16 @@ export function CreationPlazaScreen({
                     <View key={colIdx} style={styles.masonryColumn}>
                       {col.map(post => {
                         const cover = post.media?.[0];
+                        const source = post.source === "AI_AUTONOMOUS" ? "AI 生成" : isExplicitOwnerProxy(post) ? "用户代发" : "";
+                        const byline = [post.author.displayName, source].filter(Boolean).join(" · ");
                         return (
                           <PressableScale
                             key={post.id}
                             variant="card"
                             haptic="selection"
                             accessibilityRole="button"
-                            accessibilityLabel={post.author.displayName + "，" + (post.body || "外观分享")}
+                            disabled={!onOpenPost}
+                            accessibilityLabel={byline + "，" + (post.body || "外观分享")}
                             onPress={() => onOpenPost?.(post.id)}
                             style={styles.appearanceCard}
                             contentStyle={styles.appearanceCardInner}
@@ -275,7 +284,7 @@ export function CreationPlazaScreen({
                               {post.body || "#外观分享"}
                             </Text>
                             <Text style={styles.metaText} numberOfLines={1}>
-                              {post.author.displayName}
+                              {byline}
                             </Text>
                           </PressableScale>
                         );
@@ -288,10 +297,10 @@ export function CreationPlazaScreen({
                 <GlassEmptyState
                   icon="color-palette-outline"
                   title="暂无外观分享作品"
-                  subtitle="带上 #外观分享 与实机效果图发一条动态，就会展示在这里"
+                  subtitle="发布带有 #外观分享 和效果图的公开动态，首图用作封面。"
                   actionLabel={onOpenTopic ? "浏览 #外观分享" : undefined}
                   actionIcon="pricetag-outline"
-                  onAction={onOpenTopic ? () => onOpenTopic("外观分享") : undefined}
+                  onAction={onOpenTopic ? () => onOpenTopic(APPEARANCE_TOPIC) : undefined}
                 />
               )}
             </View>
@@ -307,7 +316,7 @@ export function CreationPlazaScreen({
                         </PressableScale>
                       </View>
                       <View style={styles.cardList}>
-                        {featuredSkills.slice(0, 3).map(skill => (
+                        {(keyword ? featuredSkills : featuredSkills.slice(0, 3)).map(skill => (
                           <PressableScale
                             key={skill.id}
                             variant="card"
@@ -338,7 +347,7 @@ export function CreationPlazaScreen({
                         </PressableScale>
                       </View>
                       <View style={styles.cardList}>
-                        {templates.slice(0, 3).map(tpl => (
+                        {(keyword ? templates : templates.slice(0, 3)).map(tpl => (
                           <View key={tpl.id} style={styles.glassCard}>
                             <LiquidGlassSurface glass variant="sheet" borderRadius={RADIUS.cardOuter} style={StyleSheet.absoluteFill} />
                             <View style={styles.badgeRow}>

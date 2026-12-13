@@ -1,6 +1,25 @@
+import type { CommunityPost, PostVisibility } from "../../../contracts/community.ts";
+import { extractTopics } from "./topic-text.ts";
+
+export const APPEARANCE_TOPIC = "外观分享";
+
+export function isAppearanceWork(post: Pick<CommunityPost, "topics" | "visibility" | "media" | "body">) {
+  return post.visibility === "PUBLIC" && !!post.media?.[0]?.path?.trim()
+    && (post.topics ?? extractTopics(post.body)).slice(0, 5).includes(APPEARANCE_TOPIC);
+}
+
+export function appearanceHint(text: string, visibility: PostVisibility, photos: number, fromPlaza: boolean) {
+  const index = extractTopics(text).indexOf(APPEARANCE_TOPIC);
+  if (index < 0) return fromPlaza ? "已移除 #外观分享，将按普通动态发布。" : undefined;
+  if (visibility !== "PUBLIC") return "会按当前可见范围发布，不进入公开外观广场。";
+  if (index >= 5) return "只有前 5 个话题生效，请将 #外观分享 前移。";
+  if (!photos) return "外观广场只展示有图的公开动态。第一张图会作为封面。";
+  return "公开发布后，第一张图将作为外观封面。";
+}
+
 const outlines = new Map([
   ["晒小家", ["使用的平台", "最喜欢的细节", "搭建经验"]],
-  ["外观分享", ["适用版本", "作者与原作链接", "使用许可", "使用方法"]],
+  [APPEARANCE_TOPIC, ["适用版本", "作者与原作链接", "使用许可", "使用方法"]],
   ["小家教程", ["适用环境", "准备工作", "操作步骤", "如何恢复"]],
   ["小家求助", ["使用环境", "遇到的问题", "已经试过的方法"]],
 ]);
