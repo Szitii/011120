@@ -1,3 +1,4 @@
+import { CUSTOM_LIMIT, dayIssue, normalizeDay, offsetDay } from "./important-days";
 import { WellTextInput } from "../components/NeumorphicWell";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
@@ -76,8 +77,17 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
   }
 
   const married = data?.items.some(item => item.kind === "MARRIED" && !item.endedOn);
-  const validDate = /^\d{4}-\d{2}-\d{2}$/.test(date) && date >= "1900-01-01"
-    && Number.isFinite(Date.parse(date)) && new Date(date).toISOString().slice(0, 10) === date;
+  const customCount = data?.items.filter(item => item.kind === "CUSTOM").length ?? 0;
+  const issue = data && (form?.kind === "add" || form?.kind === "marry")
+    ? dayIssue(form.kind, date, data.today, customCount) : "";
+  const blocked = !!issue || (form?.kind === "add" && !title.trim());
+
+  function changeDate(value: string) {
+    command.current = undefined;
+    setError("");
+    setDate(normalizeDay(value));
+  }
+
   const canCreateAny = !!data && !loadError && !!(client.addCompanionDay || (!married && client.marry));
 
   const countdownRows = useMemo(() => {
@@ -108,7 +118,7 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
   }, [data, client.deleteCompanionDay, client.divorce]);
 
   async function save() {
-    if (!data || !form || pending.current) return;
+    if (!data || !form || blocked || pending.current) return;
     pending.current = true;
     setBusy(true);
     setError("");
@@ -268,8 +278,7 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
         <Button
           primary
           label={busy ? "正在保存…" : form?.kind === "divorce" ? "确认解除" : form?.kind === "marry" ? "确认结婚" : form?.kind === "delete" ? "确认删除" : "保存"}
-          disabled={busy || (form?.kind === "add" && (!title.trim() || !validDate))
-            || (form?.kind === "marry" && (!validDate || date > (data?.today ?? "")))}
+          disabled={busy || blocked}
           onPress={() => void save()}
         />
       }
@@ -282,7 +291,7 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
             {(["add", "marry"] as const).map(kind => (
               <PressableScale key={kind} accessibilityRole="tab" accessibilityState={{ selected: form.kind === kind }}
                 haptic={kind === form.kind ? "none" : "selection"} disabled={busy}
-                onPress={() => { if (kind !== form.kind) open({ kind }); }}
+                onPress={() => { if (kind !== form.kind) { setError(""); setForm({ kind }); } }}
                 style={[styles.formTab, form.kind === kind && styles.formTabActive]}
                 contentStyle={styles.formTabInner}
               >
@@ -298,8 +307,11 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
             {DAY_PRESETS.map(preset => (
               <PressableScale
                 key={preset}
+                disabled={busy}
+                accessibilityRole="button"
+                accessibilityState={{ selected: title === preset }}
                 haptic="selection"
-                onPress={() => { command.current = undefined; setTitle(preset); }}
+                onPress={() => { command.current = undefined; setError(""); setTitle(preset); }}
                 style={[styles.presetChip, title === preset && styles.presetChipActive]}
                 contentStyle={styles.presetChipInner}
               >
@@ -317,22 +329,44 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
             placeholderTextColor={ui.placeholder}
             style={s.input}
             value={title}
-            maxLength={20}
+
             editable={!busy}
-            onChangeText={value => { command.current = undefined; setTitle(value); }}
+            onChangeText={value => { command.current = undefined; setError(""); setTitle(Array.from(value).slice(0, 20).join("")); }}
           />
         )}
-        {(form?.kind === "add" || form?.kind === "marry") && (
-          <WellTextInput
-            accessibilityLabel="日期（YYYY-MM-DD）"
-            placeholder="YYYY-MM-DD"
-            placeholderTextColor={ui.placeholder}
-            style={s.input}
-            value={date}
-            maxLength={10}
-            editable={!busy}
-            onChangeText={value => { command.current = undefined; setDate(value); }}
-          />
+        {data && (form?.kind === "add" || form?.kind === "marry") && (
+          <>
+            <WellTextInput
+              accessibilityLabel="日期，输入八位年月日"
+              placeholder="年月日，例如 20260228"
+              placeholderTextColor={ui.placeholder}
+              style={s.input}
+              value={date}
+              keyboardType="number-pad"
+              selectTextOnFocus
+              editable={!busy}
+              onChangeText={changeDate}
+            />
+            <View style={styles.presetRow}>
+              {["昨天", "今天", "明天"].map((label, index) => {
+                const value = offsetDay(data.today, index - 1);
+                if (form.kind === "marry" && value > data.today) return null;
+                const selected = date === value;
+                return (
+                  <PressableScale key={label} disabled={busy} accessibilityRole="button"
+                    accessibilityState={{ selected }} haptic={selected ? "none" : "selection"}
+                    onPress={() => changeDate(value)}
+                    style={[styles.presetChip, selected && styles.presetChipActive]}
+                    contentStyle={styles.presetChipInner}>
+                    <Text style={[styles.presetText, selected && styles.presetTextActive]}>{label}</Text>
+                  </PressableScale>
+                );
+              })}
+            </View>
+            {!!issue ? <Text style={s.error}>{issue}</Text> : form.kind === "add" && (
+              <Text style={styles.heroDate}>已记录 {customCount}/{CUSTOM_LIMIT} 个重要日子 · 名称最多 20 字</Text>
+            )}
+          </>
         )}
         {!!error && <Text accessibilityRole="alert" style={s.error}>{error}</Text>}
       </View>
@@ -394,7 +428,7 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   presetRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   presetChip: { borderRadius: RADIUS.chip, backgroundColor: ui.accentWash },
   presetChipActive: { backgroundColor: ui.primaryFill, borderWidth: 1, borderColor: ui.primaryBorder },
-  presetChipInner: { minHeight: 32, paddingHorizontal: 12, alignItems: "center", justifyContent: "center" },
+  presetChipInner: { minHeight: 44, paddingHorizontal: 12, alignItems: "center", justifyContent: "center" },
   presetText: { fontSize: 12.5, fontWeight: "600", color: ui.accentInk },
   presetTextActive: { color: ui.primaryInk, fontWeight: "700" },
 });
