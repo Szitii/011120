@@ -59,7 +59,25 @@ Supabase 免费版**没有自动备份**（付费的 Pro 版每天备份、留 7
 - 每次部署、执行迁移之前自动做一次，放在 `~/GE/011120-backups/data-<时间>-before-<版本>.dump`。也可以随时单独做：`ADMIN_DB=… bash backend/scripts/backup.sh ~/GE/011120-backups`。
 - 备份里有：我们自己的三个 schema（`public`、`companion_private`、`companion_admin`）的结构和数据，加上 Supabase 的 `auth`（登录账号）和 `storage`（图片的登记）。**图片文件本身不在里面**，它们在 Supabase 存储里。
 - 备份文件里是用户的聊天、记忆和账号：目录和文件只有本机用户能读，不上传、不进仓库。超过 30 天的旧备份在新备份成功后自动删除。
-- 两次部署之间的数据只在 Supabase 里。要每天都有一份，可以让这台电脑每天定时运行一次 `backup.sh`，或者升级 Pro 版。
+- 维护者的电脑每天 20:00（它自己的时钟）再做一次，文件名带 `daily`。电脑睡着时醒来补跑，关机的那天没有。连不上时每分钟再试一次、一共 5 次，还不行就弹一条通知；每次的结果记在 `~/GE/011120-backups/daily.log`。
+- 备份只在这一台电脑上，电脑坏了备份也没了。要另一处也有，升级 Pro 版。
+
+每天那一次是 macOS 的定时任务 `local.011120.backup`（`~/Library/LaunchAgents/local.011120.backup.plist`：每天 20:00 用 `/bin/bash` 运行下面的脚本，输出写进 `daily.log`）。停用：`launchctl bootout gui/$(id -u)/local.011120.backup`。脚本 `~/GE/011120-backup.sh` 和部署脚本一样不在仓库里，内容就是：
+
+```sh
+#!/usr/bin/env bash
+set -uo pipefail
+D=~/GE/011120-deploy
+DIR=~/GE/011120-backups
+export PATH="/Applications/Postgres.app/Contents/Versions/17/bin:$PATH"   # pg_dump
+echo "== $(date '+%Y-%m-%d %H:%M:%S')"
+for try in 1 2 3 4 5; do
+  ADMIN_DB="$(grep -m1 '^postgres' ~/.011120-password)" bash "$D/backend/scripts/backup.sh" "$DIR" daily && exit 0
+  [ "$try" = 5 ] || sleep 60
+done
+osascript -e 'display notification "今天的线上数据没有备份成功，原因见 ~/GE/011120-backups/daily.log" with title "011120 备份失败"' || true
+exit 1
+```
 
 恢复是手工活，在本地数据库上演练过（恢复出来的函数、索引、约束和原库一致），**没有在真的 Supabase 上演练过**：
 

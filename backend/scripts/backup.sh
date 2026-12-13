@@ -18,7 +18,8 @@ mkdir -p "$DIR"
 chmod 700 "$DIR"
 umask 077
 file="$DIR/data-$(date -u +%Y%m%dT%H%M%SZ)-$LABEL.dump"
-# 先写到临时文件：备份中途失败时不留下一个看起来完整的文件。
+# 先写到临时文件：备份中途失败时不留下一个看起来完整的文件。失败时把临时文件删掉（连不上数据库也会留下一个空的）。
+trap 'rm -f "$file.part"' EXIT
 pg_dump "$ADMIN_DB" --format=custom --no-owner --no-privileges \
   --schema=public --schema=companion_private --schema=companion_admin --schema=auth --schema=storage \
   --file="$file.part"
@@ -26,7 +27,6 @@ pg_dump "$ADMIN_DB" --format=custom --no-owner --no-privileges \
 tables="$(pg_restore --list "$file.part" | grep -c ' TABLE DATA ' || true)"
 if [ "$tables" -lt 20 ]; then
   echo "备份里只有 $tables 张表的数据，不对劲，没有保留。" >&2
-  rm -f "$file.part"
   exit 1
 fi
 mv "$file.part" "$file"
