@@ -18,7 +18,7 @@ import { CHROME, RADIUS, SOFT_SURFACE_SHADOW, SPACING } from "../theme/layoutTok
 import { motionTokens, useReducedMotion } from "../theme/motionTokens";
 import { hapticImpactLight } from "../utils/haptics";
 import { isExplicitOwnerProxy } from "./postSource";
-import { splitBodySegments } from "./topics";
+import { splitBodySegments, needsFeedPreview, unlinkedMentions } from "./topics";
 
 export const POST_VISIBILITY_LABELS = {
   PUBLIC: "所有人可见",
@@ -519,7 +519,9 @@ export const ContentCard = memo(function ContentCard({
   ) : null;
 
   const isComment = "postId" in item;
-  const bodySegments = splitBodySegments(item.body, item.mentions);
+  const bodySegments = useMemo(() => splitBodySegments(item.body, item.mentions), [item.body, item.mentions]);
+  const preview = inFeed && !!onDetail && !isComment && needsFeedPreview(item.body);
+  const extraMentions = preview ? item.mentions : unlinkedMentions(item.mentions ?? [], bodySegments);
   const bodyTextStyle = isComment
     ? communityStyles.commentBody
     : flat
@@ -545,7 +547,7 @@ export const ContentCard = memo(function ContentCard({
     </>
   ) : null;
   const body = (
-    <Text selectable={!onDetail && !onCommentActions} style={bodyTextStyle}>
+    <Text selectable={!onDetail && !onCommentActions} numberOfLines={preview ? 8 : undefined} style={bodyTextStyle}>
       {replyPrefix}
       {bodySegments.map((segment, index) => {
         if (segment.kind === "topic" && onTopicPress
@@ -757,8 +759,8 @@ export const ContentCard = memo(function ContentCard({
           )}
         </View>
         {(item.body.trim().length > 0 || ("replyTo" in item && Boolean(item.replyTo))) && body}
-        {item.mentions && item.mentions.length > 0 && <View pointerEvents="box-none" style={communityStyles.row}>
-          {item.mentions.map(actor => (
+        {extraMentions && extraMentions.length > 0 && <View pointerEvents="box-none" style={communityStyles.row}>
+          {extraMentions.map(actor => (
             <Pressable key={actor.id} accessibilityRole="link" accessibilityLabel={`查看${actor.displayName}的主页`}
               onPress={event => {
                 event.stopPropagation?.();
@@ -806,9 +808,10 @@ export const ContentCard = memo(function ContentCard({
         {item.body.trim().length > 0 && (
           onDetail ? <Pressable onPress={onDetail} accessible={false}>{body}</Pressable> : body
         )}
+        {preview && <Text style={communityStyles.readMore} onPress={onDetail}>阅读全文</Text>}
         {media}
-        {item.mentions && item.mentions.length > 0 && <View pointerEvents="box-none" style={communityStyles.row}>
-          {item.mentions.map(actor => (
+        {extraMentions && extraMentions.length > 0 && <View pointerEvents="box-none" style={communityStyles.row}>
+          {extraMentions.map(actor => (
             <Pressable key={actor.id} accessibilityRole="link" accessibilityLabel={`查看${actor.displayName}的主页`}
               onPress={() => onMention(actor.id)} style={communityStyles.actionChip}>
               <Text style={[communityStyles.actionChipText, { color: ui.topicInk, fontWeight: "500" }]}>@{actor.displayName}</Text>
@@ -858,8 +861,8 @@ export const ContentCard = memo(function ContentCard({
         onDetail ? <Pressable onPress={onDetail} accessible={false}>{body}</Pressable> : body
       )}
       {media}
-      {item.mentions && item.mentions.length > 0 && <View pointerEvents="box-none" style={communityStyles.row}>
-        {item.mentions.map(actor => (
+      {extraMentions && extraMentions.length > 0 && <View pointerEvents="box-none" style={communityStyles.row}>
+        {extraMentions.map(actor => (
           <Pressable key={actor.id} accessibilityRole="link" accessibilityLabel={`查看${actor.displayName}的主页`}
             onPress={() => onMention(actor.id)} style={communityStyles.actionChip}>
             <Text style={[communityStyles.actionChipText, { color: ui.topicInk, fontWeight: "500" }]}>@{actor.displayName}</Text>
@@ -923,7 +926,7 @@ export const ContentCard = memo(function ContentCard({
       onPress={onDetail ?? onReply ?? onCommentActions}
       onLongPress={onCommentActions}
       accessibilityRole="button"
-      accessibilityLabel={onDetail ? "查看动态详情" : onReply ? "回复评论" : "评论操作"}
+      accessibilityLabel={onDetail ? [item.author.displayName, item.body, "查看动态详情"].filter(Boolean).join("，") : onReply ? "回复评论" : "评论操作"}
       accessibilityActions={onCommentActions ? [{ name: "comment-actions", label: "更多评论操作" }] : undefined}
       onAccessibilityAction={onCommentActions ? event => {
         if (event.nativeEvent.actionName === "comment-actions") onCommentActions();
@@ -994,12 +997,13 @@ export const createCommunityStyles = (ui: UiPalette) => StyleSheet.create({
   feedCard: {
     backgroundColor: "transparent",
     paddingHorizontal: CHROME.screenInset,
-    paddingVertical: 13,
+    paddingVertical: CHROME.screenInset,
     borderBottomWidth: 0.5,
   },
-  feedCoaxialRow: { flexDirection: "row", alignItems: "flex-start", gap: 10 },
-  feedRightCol: { flex: 1, minWidth: 0, gap: 6 },
-  feedBody: { fontSize: 14.5, lineHeight: 21, color: ui.ink },
+  feedCoaxialRow: { flexDirection: "row", alignItems: "flex-start", gap: CHROME.gridGap },
+  feedRightCol: { flex: 1, minWidth: 0, gap: 8 },
+  readMore: { color: ui.topicInk, fontWeight: "600", fontSize: 14 },
+  feedBody: { fontSize: 15.5, lineHeight: 23, color: ui.ink },
   actorEntry: { alignSelf: "flex-start", maxWidth: "100%" },
   actorRow: { flexDirection: "row", alignItems: "center", gap: 10 },
   actorTextWrap: { flex: 1, minWidth: 0 },
@@ -1031,7 +1035,7 @@ export const createCommunityStyles = (ui: UiPalette) => StyleSheet.create({
   coaxialAuthorBtn: { flexDirection: "row", alignItems: "center", gap: 10, flex: 1, minWidth: 0 },
   feedAvatarBtn: { width: 38, height: 38, borderRadius: 19, overflow: "hidden", flexShrink: 0 },
   detailAvatarBtn: { width: 40, height: 40, borderRadius: 20, overflow: "hidden", flexShrink: 0 },
-  coaxialAuthorMeta: { flexDirection: "row", alignItems: "center", gap: 6, flex: 1, minWidth: 0 },
+  coaxialAuthorMeta: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6, flex: 1, minWidth: 0 },
   coaxialTime: { fontSize: 12, color: ui.muted, flexShrink: 1 },
   coaxialVisibility: { fontSize: 11, color: ui.muted, flexShrink: 0 },
   cardFooter: {

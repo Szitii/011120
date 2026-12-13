@@ -166,3 +166,13 @@ test("会话未投递提示按聊天隔离，清空后解除退出警告", async
   box.removeFailed("one", "a");
   assert.equal(box.hasUnsent(), false);
 });
+
+import { needsFeedPreview, splitBodySegments, unlinkedMentions } from "../src/community/topic-text.ts";
+
+test("长文和多段落进入摘要，保留尚未在正文链接的成员", () => {
+  assert.ok(needsFeedPreview("读".repeat(221)));
+  assert.ok(needsFeedPreview("行\n".repeat(8) + "尾"));
+  assert.equal(needsFeedPreview("普通动态"), false);
+  const members = [{ id: "a", displayName: "小林" }, { id: "b", displayName: "小程" }];
+  assert.deepEqual(unlinkedMentions(members, splitBodySegments("@小林 你好", members)), [members[1]]);
+});

@@ -177,3 +177,14 @@ export function topicSuggestionInput(raw: string) {
   const canCreate = raw === query && /[\p{L}\p{N}]/u.test(query);
   return { query, canCreate };
 }
+
+// Preserve the complete source for detail, copy and accessibility.
+export function needsFeedPreview(body: string) {
+  return body.length > 220 || body.split("\n", 9).length > 8;
+}
+
+export function unlinkedMentions<T extends BodyMentionActor>(actors: readonly T[], segments: BodySegment[]) {
+  const linked = new Set(segments.flatMap(part =>
+    part.kind === "mention" && part.actorId ? [part.actorId] : []));
+  return actors.filter(actor => !linked.has(actor.id));
+}
