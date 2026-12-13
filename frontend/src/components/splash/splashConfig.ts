@@ -80,7 +80,7 @@ export const SPLASH_CONFIG = {
   ...DEFAULT_CONFIG,
   paletteColors: DEFAULT_CONFIG.palettes[DEFAULT_CONFIG.palette],
   performance: { maxDpr: DEFAULT_CONFIG.maxDpr, sharpScale: 1, blurScale: 0.25 },
-  timing: { autoDismissMs: 3600, idleAfterWipeMs: 2200, fadeOutMs: 500 },
+  timing: { autoDismissMs: 0, idleAfterWipeMs: 2200, fadeOutMs: 500 },
 };
 
 const SPLASH_PALETTE_BY_PRESET = {

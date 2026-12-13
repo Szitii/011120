@@ -142,7 +142,14 @@ function StartupShell() {
   const [ready, setReady] = useState(false);
   const [splashVisible, setSplashVisible] = useState(true);
   const [splashLeaving, setSplashLeaving] = useState(false);
-  const splashBlocksApp = splashVisible && !splashLeaving;
+  const [authBackdrop, setAuthBackdrop] = useState(false);
+  const showAuth = useCallback((visible: boolean) => {
+    setAuthBackdrop(visible);
+    setReady(false);
+    setSplashVisible(true);
+    setSplashLeaving(false);
+  }, []);
+  const splashBlocksApp = splashVisible && !splashLeaving && !authBackdrop;
   const startSplashExit = useCallback(() => setSplashLeaving(true), []);
   const onStartupReady = useCallback(() => setReady(true), []);
   const closeSplash = useCallback(() => setSplashVisible(false), []);
@@ -153,21 +160,21 @@ function StartupShell() {
   }, []);
 
   return <View style={[startupStyles.root, { backgroundColor: shellColor }]}>
-    <View style={[startupStyles.root, !skinHydrated && startupStyles.hidden]}
+    <View style={[startupStyles.root, authBackdrop && { zIndex: 1000 }, !skinHydrated && startupStyles.hidden]}
       pointerEvents={splashBlocksApp ? "none" : "auto"}
       accessibilityElementsHidden={splashBlocksApp}
       importantForAccessibility={splashBlocksApp ? "no-hide-descendants" : "auto"}
       aria-hidden={splashBlocksApp}>
-      <AppShell onStartupReady={onStartupReady} />
+      <AppShell onAuth={showAuth} onStartupReady={onStartupReady} />
     </View>
     {splashVisible && <StatusBar style={(skinHydrated ? skin.isDark : systemDark) ? "light" : "dark"} />}
-    {skinHydrated && splashVisible && <DreamcoreGlassSplash ready={ready} onExitStart={startSplashExit} onDismiss={closeSplash} />}
+    {skinHydrated && splashVisible && <DreamcoreGlassSplash backdrop={authBackdrop} ready={ready && !authBackdrop} onExitStart={startSplashExit} onDismiss={closeSplash} />}
   </View>;
 }
 
 const startupStyles = StyleSheet.create({ root: { flex: 1 }, hidden: { opacity: 0 } });
 
-function AppShell({ onStartupReady }: { onStartupReady: () => void }) {
+function AppShell({ onAuth, onStartupReady }: { onAuth: (auth: boolean) => void; onStartupReady: () => void }) {
   const bootstrap = useMemo(() => {
     try {
       return { value: createClientBootstrap() } as const;
@@ -186,21 +193,20 @@ function AppShell({ onStartupReady }: { onStartupReady: () => void }) {
   const config = bootstrap.value;
   if (config.dataMode !== "real") return <WorldApp client={config} onStartupReady={onStartupReady} isMockMode={config.dataMode === "mock"} />;
 
-  return <AccountGate config={config} onStartupReady={onStartupReady}>
-    {(account, onSignOut, onHomeVisualReady) => <SignedInWorld key={account.generation}
+  return <AccountGate config={config} onAuth={onAuth}>
+    {(account, onSignOut) => <SignedInWorld key={account.generation}
       baseUrl={config.baseUrl} supabaseUrl={config.supabaseUrl} publishableKey={config.publishableKey}
-      account={account} onSignOut={onSignOut} onStartupReady={onStartupReady} onHomeVisualReady={onHomeVisualReady} />}
+      account={account} onSignOut={onSignOut} onStartupReady={onStartupReady} />}
   </AccountGate>;
 }
 
-function SignedInWorld({ baseUrl, supabaseUrl, publishableKey, account, onSignOut, onStartupReady, onHomeVisualReady }: {
+function SignedInWorld({ baseUrl, supabaseUrl, publishableKey, account, onSignOut, onStartupReady }: {
   baseUrl: string;
   supabaseUrl: string;
   publishableKey: string;
   account: AccountBinding;
   onSignOut: () => void;
   onStartupReady: () => void;
-  onHomeVisualReady?: () => void;
 }) {
   const [covenant, setCovenant] = useState<"write" | "read">();
   const client = useMemo(
@@ -212,7 +218,7 @@ function SignedInWorld({ baseUrl, supabaseUrl, publishableKey, account, onSignOu
     <WorldApp
       client={client}
       onStartupReady={onStartupReady}
-      onHomeVisualReady={onHomeVisualReady}
+
       onOpenCovenant={() => setCovenant("read")}
       isMockMode={false}
       account={{ generation: account.generation, email: account.email, signOut: onSignOut, updatePassword: account.updatePassword, closeAccount: account.closeAccount,
@@ -242,9 +248,8 @@ function RoomBackdrop({ night }: { night: boolean }) {
   </Animated.View>;
 }
 
-function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady, onHomeVisualReady }: {
+function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady }: {
   onStartupReady: () => void;
-  onHomeVisualReady?: () => void;
   onOpenCovenant?: () => void;
   client: ClientBootstrap;
   isMockMode: boolean;
@@ -301,11 +306,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
   };
   useEffect(() => {
     if (landingResolved || identity.kind === "error") onStartupReady();
-    if (identity.kind === "error") onHomeVisualReady?.();
-    if (landingResolved && (route.type !== "root" || route.tab !== "world" || !client.api.community)) {
-      onHomeVisualReady?.();
-    }
-  }, [client.api.community, identity.kind, landingResolved, route, onHomeVisualReady, onStartupReady]);
+  }, [identity.kind, landingResolved, onStartupReady]);
   const identityValue = identity.kind === "success" ? identity.value : undefined;
   const identityId = identityValue?.activeSubject.id ?? "anonymous";
   const subject = identityValue?.activeSubject;
@@ -1267,7 +1268,6 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady,
           style={worldVisible ? { flex: 1 } : styles.inactiveRoot}>
           <CommunityTransition reducedMotion={reducedMotion} visible={worldVisible || composingFromFeed}>
             <CommunityScreen store={posts} key={viewerKey} client={client.api.community} viewer={viewer} visible={worldVisible}
-              onInitialFeedReady={onHomeVisualReady}
               ownedCompanions={ownerId ? availableCompanions : undefined}
               listChats={client.api.chat?.listChats}
               shareChatClient={canUseChat ? client.api.chat : undefined} groupSendEnabled={groupSendEnabled}

@@ -13,13 +13,14 @@ import { SPLASH_CONFIG, splashFirstFrame, splashPaletteForSkin } from "./splashC
 import { NO_WIPE, type WipePoint } from "./splashMotion";
 
 export interface DreamcoreGlassSplashProps {
+  backdrop?: boolean;
   ready?: boolean;
   preview?: boolean;
   onExitStart?: () => void;
   onDismiss: () => void;
 }
 
-export function DreamcoreGlassSplash({ ready = false, preview = false, onExitStart, onDismiss }: DreamcoreGlassSplashProps) {
+export function DreamcoreGlassSplash({ backdrop = false, ready = false, preview = false, onExitStart, onDismiss }: DreamcoreGlassSplashProps) {
   const reduced = useReducedMotion();
   const { skin, selectedPreset } = useSkin();
   const colors = splashPaletteForSkin(skin, selectedPreset);
@@ -62,7 +63,7 @@ export function DreamcoreGlassSplash({ ready = false, preview = false, onExitSta
 
   useEffect(() => {
     if (!leaving) return;
-    const duration = SPLASH_CONFIG.timing.fadeOutMs;
+    const duration = exitMotion === "reduced" ? 150 : SPLASH_CONFIG.timing.fadeOutMs;
     const element = container.current;
     if (Platform.OS === "web" && element instanceof HTMLElement && typeof element.animate === "function") {
       const exit = element.animate([
@@ -89,7 +90,7 @@ export function DreamcoreGlassSplash({ ready = false, preview = false, onExitSta
     });
     exit.start(({ finished }) => { if (finished) onDismiss(); });
     return () => exit.stop();
-  }, [exitScale, leaving, onDismiss, progress]);
+  }, [exitMotion, exitScale, leaving, onDismiss, progress]);
 
   const pan = useMemo(() => {
     const move = (event: GestureResponderEvent, start: boolean) => {
@@ -122,12 +123,13 @@ export function DreamcoreGlassSplash({ ready = false, preview = false, onExitSta
   const content = (
     <View style={styles.clip} pointerEvents={leaving ? "none" : "box-none"}>
       <Animated.View ref={container} style={[styles.root, { backgroundColor: splashFirstFrame(colors), opacity, transform: [{ scale }] }]}
-        pointerEvents={leaving ? "none" : "auto"} accessibilityViewIsModal={!leaving}
-        accessibilityElementsHidden={leaving} importantForAccessibility={leaving ? "no-hide-descendants" : "auto"}
+        pointerEvents={leaving ? "none" : "auto"} accessibilityViewIsModal={!backdrop && !leaving}
+        accessibilityElementsHidden={backdrop || leaving} importantForAccessibility={leaving ? "no-hide-descendants" : "auto"}
         onLayout={({ nativeEvent: { layout: { width, height } } }) => {
           setSize(current => current.width === width && current.height === height ? current : { width, height });
         }}>
-        {size.width > 0 && size.height > 0 && <SplashScene {...size} reduced={reduced} wipe={wipe} colors={colors} />}
+        {size.width > 0 && size.height > 0 && <SplashScene {...size} reduced={reduced} wipe={wipe} colors={colors} pureJellyfish={backdrop} />}
+        {!backdrop && <>
         <View style={[StyleSheet.absoluteFill, Platform.OS === "web" && styles.webTouch]} {...pan.panHandlers} />
         <SafeAreaView pointerEvents={leaving ? "none" : "box-none"} style={styles.hud}>
           <View pointerEvents={leaving ? "none" : "box-none"} style={styles.hudRow}>
@@ -138,6 +140,7 @@ export function DreamcoreGlassSplash({ ready = false, preview = false, onExitSta
             </Pressable>
           </View>
         </SafeAreaView>
+        </>}
       </Animated.View>
     </View>
   );

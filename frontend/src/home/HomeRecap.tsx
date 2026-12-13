@@ -7,40 +7,29 @@ import { useCommunityStyles } from "../community/components";
 import { useAppIsActive } from "../state/useAppIsActive";
 import { recapIsVisible, hasWeekActivity, homeChangeLabel, weekMetrics } from "./recap";
 
-export function HomeRecap({ client, id, active, inHomeStack, viewport, onChange, onWeek }: {
-  client: ChatClient; id: string; active: boolean; inHomeStack: boolean; viewport: { offset: number; height: number };
+export function HomeRecap({ changes, client, id, active, inHomeStack, viewport, onChange, onWeek }: {
+  changes?: HomeChanges; client: ChatClient; id: string; active: boolean; inHomeStack: boolean; viewport: { offset: number; height: number };
   onChange: (item: HomeChange) => void; onWeek: (week: HomeWeek) => void;
 }) {
   const [box, setBox] = useState<LayoutRectangle>();
   const visible = box && recapIsVisible(box.y, box.height, viewport.offset, viewport.height);
   const foreground = useAppIsActive();
-  const [changes, setChanges] = useState<HomeChanges>();
   const [week, setWeek] = useState<HomeWeek>();
   const attempted = useRef<string | null>(null);
-  const loaded = useRef(false);
 
   useEffect(() => {
     if (inHomeStack && foreground) return;
-    loaded.current = false;
-    setChanges(undefined);
     setWeek(undefined);
   }, [foreground, inHomeStack]);
 
   useEffect(() => {
-    if (!active || !foreground || loaded.current || !client.homeChanges) return;
+    if (!active || !foreground || !changes?.weeklyDue || !client.homeWeek) return;
     let current = true;
-    void client.homeChanges(id).then(async payload => {
-      if (!current) return;
-      setChanges(payload);
-      const summary = payload.weeklyDue
-        ? await client.homeWeek?.(id).catch(() => undefined)
-        : undefined;
-      if (!current) return;
-      setWeek(summary && hasWeekActivity(summary) ? summary : undefined);
-      loaded.current = !payload.weeklyDue || summary !== undefined;
+    void client.homeWeek(id).then(summary => {
+      if (current) setWeek(hasWeekActivity(summary) ? summary : undefined);
     }).catch(() => undefined);
     return () => { current = false; };
-  }, [active, client, foreground, id]);
+  }, [active, changes, client, foreground, id]);
 
   const items = (changes?.items ?? []).filter(homeChangeLabel).slice(0, 3);
   const since = changes?.since;

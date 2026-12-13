@@ -1,10 +1,11 @@
+import { homeChangeLabel } from "./recap";
 import { useThemedStyles, useSkin } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
 import { useEffect, useRef, useState, type ComponentRef } from "react";
 import { Animated, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Pressable } from "../components/TouchTarget";
 import Ionicons from "@expo/vector-icons/Ionicons";
-import type { CompanionMood, HomeChange, HomeWeek } from "../../../contracts/chat";
+import type { CompanionMood, HomeChange, HomeChanges, HomeWeek } from "../../../contracts/chat";
 import { HomeRecap } from "./HomeRecap";
 import { HomeRecordCards } from "./HomeRecordCards";
 import { GlassSettingsGroup, GlassSettingsRow } from "../components/GlassSettingsGroup";
@@ -112,6 +113,31 @@ export function PrivateHomeScreen({
     return () => { current = false; };
   }, [chatClient, companionId, foreground, isActive, moodEnabled]);
 
+  const [recap, setRecap] = useState<{ client: ChatClient; id: string; data: HomeChanges }>();
+  const changes = recap && recap.client === chatClient && recap.id === companionId ? recap.data : undefined;
+  useEffect(() => {
+    if (!isActive || !foreground || !companionId || !chatClient?.homeChanges) {
+      setRecap(undefined);
+      return;
+    }
+    let current = true;
+    void chatClient.homeChanges(companionId).then(data => {
+      if (current) setRecap({ client: chatClient, id: companionId, data });
+    }).catch(() => { if (current) setRecap(undefined); });
+    return () => { current = false; };
+  }, [chatClient, companionId, foreground, isActive]);
+  const change = changes?.items.find(item => {
+    if (item.kind === "REACTIONS") return item.likes + item.comments > 0;
+    if (item.count <= 0) return false;
+    switch (item.kind) {
+      case "DIARY": return !!onOpenDiary && !!item.entryId;
+      case "MESSAGES": return !!onOpenChat && !!item.chatId;
+      case "DRAFTS": return companion?.socialReady;
+      case "POSTS": return !!item.postId;
+      case "MEMORIES": return true;
+    }
+  });
+
   const [roomAttempt, setRoomAttempt] = useState(0);
 
   async function capture(scene: ComponentRef<typeof View>) {
@@ -204,6 +230,11 @@ export function PrivateHomeScreen({
         {scope && <Animated.View style={{ opacity: chromeOpacity }}>
           <HomeRecordCards active={isActive && foreground} scope={scope} client={chatClient}
             capturing={capturing} onDays={onOpenImportantDays} onDiary={onOpenDiary} onAlbum={onOpenAlbum} />
+          {change && onHomeChange && <PressableScale accessibilityRole="button" haptic="selection"
+            onPress={() => onHomeChange(change)} contentStyle={styles.change}>
+            <Text numberOfLines={1} style={{ flexShrink: 1, color: ui.ink }}>{homeChangeLabel(change)}</Text>
+            <Ionicons name="chevron-forward" size={15} color={ui.secondaryIcon} />
+          </PressableScale>}
         </Animated.View>}
         {!!notice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{notice}</Text>}
       </ScrollView>
@@ -211,7 +242,7 @@ export function PrivateHomeScreen({
         onViewport={setViewport} onClose={onCloseSwitcher}>
         {dismiss => <View style={styles.groups}>
           {isActive && switcherOpen && companionId && chatClient && onHomeChange && onHomeWeek &&
-            <HomeRecap viewport={viewport} client={chatClient} id={companionId} active={isActive} inHomeStack={inHomeStack}
+            <HomeRecap key={companionId} changes={changes} viewport={viewport} client={chatClient} id={companionId} active={isActive} inHomeStack={inHomeStack}
               onChange={item => dismiss(() => onHomeChange(item))} onWeek={week => dismiss(() => onHomeWeek(week))} />}
           <GlassSettingsGroup>
             {companions.map(item => {
@@ -248,6 +279,7 @@ export function PrivateHomeScreen({
 }
 
 const createStyles = (ui: UiPalette) => StyleSheet.create({
+  change: { minHeight: 44, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 },
   root: { flex: 1, position: "relative" },
   scroll: { flex: 1 },
   content: { width: "100%", maxWidth: HOME_MAX_WIDTH, alignSelf: "center", paddingHorizontal: 8,

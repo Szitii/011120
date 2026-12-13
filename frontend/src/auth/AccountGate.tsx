@@ -1,3 +1,4 @@
+import { useLayoutEffect } from "react";
 import { useThemedStyles, useSkin } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
@@ -16,13 +17,9 @@ import {
   View,
 } from "react-native";
 import { Pressable } from "../components/TouchTarget";
-import { useSharedValue } from "react-native-reanimated";
 import { WellTextInput } from "../components/NeumorphicWell";
 import { DewdropLoader } from "../components/DewdropLoader";
 import { SpecularSweep } from "../components/SpecularSweep";
-import { SplashScene } from "../components/splash/SplashScene";
-import { splashPaletteForSkin } from "../components/splash/splashConfig";
-import { NO_WIPE, type WipePoint } from "../components/splash/splashMotion";
 import { StatusBar } from "expo-status-bar";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
@@ -36,112 +33,27 @@ import { createSupabaseAccount } from "./supabase";
 
 const BUTTON_HEIGHT = 48;
 const STAGGER_MS = 70;
-const MIN_REVEAL_MS = 600;
-const MAX_REVEAL_FALLBACK_MS = 2500;
-const JELLYFISH_DISSOLVE_MS = 320;
 const FORM_RETREAT_MS = 280;
 
-export function AccountGate({ config, children, onStartupReady }: {
+export function AccountGate({ config, children, onAuth }: {
   config: AuthenticatedClientConfig;
-  onStartupReady?: () => void;
-  children: (account: AccountBinding, onSignOut: () => void, onHomeVisualReady?: () => void) => ReactNode;
+  onAuth: (showingForm: boolean) => void;
+  children: (account: AccountBinding, onSignOut: () => void) => ReactNode;
 }) {
   const [auth] = useState(() => createSupabaseAccount(config));
   const state = useSyncExternalStore(auth.session.subscribe, auth.session.snapshot);
-  const [transitionActive, setTransitionActive] = useState(() => state.kind === "restoring");
-  const [enterFromSignOut, setEnterFromSignOut] = useState(false);
-  const [homeReady, setHomeReady] = useState(false);
-  const [dissolving, setDissolving] = useState(false);
-  const transitionStartRef = useRef<number>(Date.now());
-  const signedInAtRef = useRef<number>(Date.now());
-  const prevKindRef = useRef(state.kind);
-
+  const { ui } = useSkin();
   useEffect(auth.observe, [auth]);
-  useEffect(() => {
-    if (state.kind !== "restoring" && state.kind !== "signed-in") onStartupReady?.();
-  }, [onStartupReady, state.kind]);
-
-  useEffect(() => {
-    const prev = prevKindRef.current;
-    prevKindRef.current = state.kind;
-
-    if (state.kind === "signing-in" || state.kind === "restoring") {
-      setEnterFromSignOut(false);
-      setTransitionActive(true);
-      setHomeReady(false);
-      setDissolving(false);
-      transitionStartRef.current = Date.now();
-      return;
-    }
-
-    if (state.kind === "signing-out") {
-      setEnterFromSignOut(true);
-      setTransitionActive(false);
-      setHomeReady(false);
-      setDissolving(false);
-      return;
-    }
-
-    if (state.kind === "signed-in") {
-      setEnterFromSignOut(false);
-      if (prev === "signing-in" || prev === "restoring") {
-        setTransitionActive(true);
-        signedInAtRef.current = Date.now();
-      }
-      return;
-    }
-
-    // Returned to signed-out (e.g. login failed or no saved session)
-    setTransitionActive(false);
-    setHomeReady(false);
-    setDissolving(false);
-  }, [state.kind]);
-
-  useEffect(() => {
-    if (state.kind !== "signed-in" || !transitionActive || dissolving) return;
-    const now = Date.now();
-    const elapsedTotal = now - transitionStartRef.current;
-    const elapsedSignedIn = now - signedInAtRef.current;
-    const remainingMin = Math.max(0, MIN_REVEAL_MS - elapsedTotal);
-    const remainingMax = Math.max(0, MAX_REVEAL_FALLBACK_MS - elapsedSignedIn);
-
-    const maxTimer = setTimeout(() => setDissolving(true), remainingMax);
-    let minTimer: ReturnType<typeof setTimeout> | undefined;
-    if (homeReady) {
-      minTimer = setTimeout(() => setDissolving(true), remainingMin);
-    }
-    return () => {
-      clearTimeout(maxTimer);
-      if (minTimer) clearTimeout(minTimer);
-    };
-  }, [dissolving, homeReady, state.kind, transitionActive]);
-
-  const markHomeVisualReady = useCallback(() => {
-    setHomeReady(true);
-  }, []);
+  const showingForm = state.kind !== "signed-in" && state.kind !== "restoring";
+  useLayoutEffect(() => onAuth(showingForm), [onAuth, showingForm]);
 
   const signOut = () => { void auth.session.signOut(); };
-  const showBackdrop = state.kind !== "signed-in" || transitionActive;
-  const isRestoringOrSigningIn = state.kind === "restoring" || state.kind === "signing-in";
-
+  if (state.kind === "signed-in") return children(state.account, signOut);
+  if (!showingForm) return null;
   return (
     <View style={gateStyles.root}>
-      {state.kind === "signed-in" ? children(state.account, signOut, markHomeVisualReady) : null}
-      {showBackdrop ? (
-        <JellyfishAuthBackdrop
-          isOverlay={state.kind === "signed-in" || state.kind === "restoring"}
-          mistVisible={!isRestoringOrSigningIn && state.kind !== "signed-in" && state.kind !== "signing-out"}
-          showLoadingLabel={isRestoringOrSigningIn || (state.kind === "signed-in" && !dissolving)}
-          enterFromSignOut={enterFromSignOut}
-          dissolving={dissolving}
-          onDissolved={() => {
-            setTransitionActive(false);
-            setDissolving(false);
-          }}
-        />
-      ) : null}
-      {state.kind !== "signed-in" && state.kind !== "restoring" ? (
-        <View style={gateStyles.authLayer}>
+      <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: ui.background[1], opacity: 0.52 }]} />
+      <View style={gateStyles.authLayer}>
           <AccountScreen
             state={state}
             onSignIn={(email, password) => void auth.session.signIn(email, password)}
@@ -150,8 +62,7 @@ export function AccountGate({ config, children, onStartupReady }: {
             onRetrySignOut={signOut}
             onRetryRestore={() => void auth.session.restore()}
           />
-        </View>
-      ) : null}
+      </View>
     </View>
   );
 }
@@ -160,165 +71,6 @@ const gateStyles = StyleSheet.create({
   root: { flex: 1 },
   authLayer: { flex: 1, zIndex: 10 },
 });
-
-function JellyfishAuthBackdrop({
-  isOverlay,
-  mistVisible,
-  showLoadingLabel,
-  enterFromSignOut,
-  dissolving,
-  onDissolved,
-}: {
-  isOverlay: boolean;
-  mistVisible: boolean;
-  showLoadingLabel: boolean;
-  enterFromSignOut: boolean;
-  dissolving: boolean;
-  onDissolved: () => void;
-}) {
-  const { skin, ui, selectedPreset } = useSkin();
-  const reducedMotion = useReducedMotion();
-  const colors = splashPaletteForSkin(skin, selectedPreset);
-  const mistVeilColor = (() => {
-    const match = /^#?([0-9a-f]{6})$/i.exec((ui.background[1] ?? "").trim());
-    if (match) {
-      const n = parseInt(match[1]!, 16);
-      return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${skin.isDark ? 0.54 : 0.52})`;
-    }
-    return skin.isDark ? "rgba(18, 22, 32, 0.52)" : "rgba(255, 255, 255, 0.50)";
-  })();
-  const wipe = useSharedValue<WipePoint>(NO_WIPE);
-  const [size, setSize] = useState({ width: 0, height: 0 });
-  const mistOpacity = useRef(new Animated.Value(mistVisible ? 1 : 0)).current;
-  const labelOpacity = useRef(new Animated.Value(showLoadingLabel ? 1 : 0)).current;
-  const dissolveOpacity = useRef(new Animated.Value(enterFromSignOut ? 0 : 1)).current;
-  const dissolveScale = useRef(new Animated.Value(1)).current;
-
-  useEffect(() => {
-    if (!enterFromSignOut || dissolving) return;
-    const native = Platform.OS !== "web";
-    dissolveOpacity.setValue(0);
-    Animated.timing(dissolveOpacity, {
-      toValue: 1,
-      duration: reducedMotion ? 120 : 240,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: native,
-    }).start();
-  }, [dissolveOpacity, dissolving, enterFromSignOut, reducedMotion]);
-
-  useEffect(() => {
-    const native = Platform.OS !== "web";
-    Animated.timing(mistOpacity, {
-      toValue: mistVisible ? 1 : 0,
-      duration: reducedMotion ? 120 : FORM_RETREAT_MS,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: native,
-    }).start();
-  }, [mistOpacity, mistVisible, reducedMotion]);
-
-  useEffect(() => {
-    const native = Platform.OS !== "web";
-    Animated.timing(labelOpacity, {
-      toValue: showLoadingLabel ? 1 : 0,
-      duration: reducedMotion ? 120 : 240,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: native,
-    }).start();
-  }, [labelOpacity, reducedMotion, showLoadingLabel]);
-
-  useEffect(() => {
-    if (!dissolving) {
-      dissolveOpacity.setValue(1);
-      dissolveScale.setValue(1);
-      return;
-    }
-    const native = Platform.OS !== "web";
-    Animated.parallel([
-      Animated.timing(dissolveOpacity, {
-        toValue: 0,
-        duration: reducedMotion ? 140 : JELLYFISH_DISSOLVE_MS,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: native,
-      }),
-      Animated.timing(dissolveScale, {
-        toValue: reducedMotion ? 1 : 1.08,
-        duration: reducedMotion ? 140 : JELLYFISH_DISSOLVE_MS,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: native,
-      }),
-    ]).start(({ finished }) => {
-      if (finished) onDissolved();
-    });
-  }, [dissolveOpacity, dissolveScale, dissolving, onDissolved, reducedMotion]);
-
-  return (
-    <Animated.View
-      pointerEvents={isOverlay ? "auto" : "none"}
-      onLayout={e => {
-        const { width, height } = e.nativeEvent.layout;
-        if (width > 0 && height > 0 && (width !== size.width || height !== size.height)) {
-          setSize({ width, height });
-        }
-      }}
-      style={[
-        StyleSheet.absoluteFill,
-        {
-          zIndex: isOverlay ? 50 : 0,
-          backgroundColor: ui.background[0],
-          opacity: dissolveOpacity,
-          transform: [{ scale: dissolveScale }],
-        },
-      ]}
-    >
-      {size.width > 0 && size.height > 0 ? (
-        <SplashScene
-          width={size.width}
-          height={size.height}
-          reduced={reducedMotion}
-          wipe={wipe}
-          colors={colors}
-          pureJellyfish
-        />
-      ) : null}
-      <Animated.View
-        pointerEvents="none"
-        style={[
-          StyleSheet.absoluteFill,
-          {
-            opacity: mistOpacity,
-            backgroundColor: mistVeilColor,
-          },
-        ]}
-      />
-      <Animated.View
-        pointerEvents="none"
-        style={[
-          StyleSheet.absoluteFill,
-          {
-            opacity: labelOpacity,
-            justifyContent: "flex-end",
-            alignItems: "center",
-            paddingBottom: "22%",
-          },
-        ]}
-      >
-        <Text
-          style={{
-            color: "rgba(255,255,255,0.92)",
-            fontSize: 13.5,
-            fontWeight: "500",
-            letterSpacing: 0.6,
-            textShadowColor: "rgba(0,0,0,0.22)",
-            textShadowOffset: { width: 0, height: 1 },
-            textShadowRadius: 4,
-          }}
-        >
-          正在回到小家…
-        </Text>
-      </Animated.View>
-    </Animated.View>
-  );
-}
 
 /**
  * 顶部品牌 Logo 图形占位（68×68 液态玻璃微光圆环 + 下方字标位）。

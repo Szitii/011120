@@ -70,6 +70,7 @@ export function BringCompanionScreen({ api, existingCompanionId, ownerId, compan
   const bindTarget = confirm?.kind === "bind" ? resolveOwnedCompanion(companions, confirm.companionId) : undefined;
   const resumedTarget = agentDraft && "companionId" in agentDraft ? resolveOwnedCompanion(companions, agentDraft.companionId) : undefined;
   const [agentName, setAgentName] = useState("");
+  const [path, setPath] = useState<"new" | "import">();
   const [step, setStep] = useState<Step>("entry");
   const [method, setMethod] = useState<Method>("manual");
   const [help, setHelp] = useState(false);
@@ -158,7 +159,7 @@ export function BringCompanionScreen({ api, existingCompanionId, ownerId, compan
     Keyboard.dismiss();
     setMessage("");
     switch (step) {
-      case "entry": onBack(); break;
+      case "entry": if (path) setPath(undefined); else onBack(); break;
       case "agent-identity":
         if (discard) setAgentName("");
         setStep("agent-choice");
@@ -427,7 +428,7 @@ export function BringCompanionScreen({ api, existingCompanionId, ownerId, compan
     });
   }
 
-  const heading = step === "entry" ? (existingCompanionId ? "更新家机资料" : "接入你的家机")
+  const heading = step === "entry" ? (existingCompanionId ? "更新家机资料" : path === "new" ? "新建家机" : path === "import" ? "带入已有家机" : "第一次见面")
     : step === "templates" ? "挑一个人设模板"
     : step === "external" ? "连接外部 HTTPS 服务"
     : step === "agent-choice" ? "选择平台身份"
@@ -436,7 +437,7 @@ export function BringCompanionScreen({ api, existingCompanionId, ownerId, compan
     : step === "review" ? "核对家机资料"
     : "选择 TA 的回复方式";
   const subtitle = {
-    entry: existingCompanionId ? "选择这次更新资料的方式" : "选一种最适合你们的方式",
+    entry: existingCompanionId ? "选择这次更新资料的方式" : path ? "选择接入方式" : "从头认识，或延续已有的关系",
     external: "由平台访问你配置的公网 HTTPS 服务。",
     "agent-choice": "选择要接收私聊的已有家机，或为本地 Agent 新建一位家机。",
     "agent-identity": "保存后会在家机列表显示这位家机，接着可以生成连接密钥。",
@@ -475,13 +476,19 @@ export function BringCompanionScreen({ api, existingCompanionId, ownerId, compan
         <Text style={s.body}>{subtitle}</Text>
       </Pressable>
 
-      {step === "entry" && !existingCompanionId && onConnectAgent && (
+      {step === "entry" && !path && !existingCompanionId && !atLimit && <>
+        <Choice icon="person-add-outline" title="新建家机" description="自己填写名字和性格，或从模板开始"
+          onPress={() => setPath("new")} />
+        <Choice icon="folder-open-outline" title="带入已有家机" description="导入人设与记忆，或连接已有服务"
+          onPress={() => setPath("import")} />
+      </>}
+      {step === "entry" && (path === "import" || atLimit) && !existingCompanionId && onConnectAgent && (
         <Choice icon="terminal-outline" title="接入本地 Agent" description="由 OpenClaw 或自建 Agent 的本地连接器领取私聊"
           note="可选择已有家机或新建家机" onPress={openAgentChoices} />
       )}
 
       {step === "entry" && atLimit && <Text accessibilityRole="alert" style={s.alert}>{COMPANION_LIMIT_MESSAGE}</Text>}
-      {step === "entry" && !existingCompanionId && !atLimit && api.listPersonaTemplates && (
+      {step === "entry" && !existingCompanionId && !atLimit && path === "new" && api.listPersonaTemplates && (
         <Choice icon="people-outline" pending={!rosterReady} title="挑一个模板" description="选一个平台人设作为起点" note="可改名"
           onPress={() => {
             setStep("templates");
@@ -518,7 +525,7 @@ export function BringCompanionScreen({ api, existingCompanionId, ownerId, compan
           </View>;
         })}
       </>}
-      {step === "entry" && (existingCompanionId || !atLimit) && options.filter(option => option.id !== "external").map(option => (
+      {step === "entry" && (existingCompanionId || !atLimit) && options.filter(option => existingCompanionId ? option.id !== "external" : path === "new" ? option.id === "manual" : path === "import" && option.id === "card").map(option => (
         <Choice key={option.id} pending={!existingCompanionId && !rosterReady} icon={option.icon} title={existingCompanionId && option.id === "manual" ? "手动填写" : option.title}
           description={option.description} note={option.tags} onPress={() => {
             setMessage("");
@@ -528,7 +535,7 @@ export function BringCompanionScreen({ api, existingCompanionId, ownerId, compan
           }} />
       ))}
 
-      {step === "entry" && !existingCompanionId && !atLimit && (canConfigureConnection || connectionPending) && options
+      {step === "entry" && !existingCompanionId && !atLimit && path === "import" && (canConfigureConnection || connectionPending) && options
         .filter(option => option.id === "external").map(option => (
           <Choice key={option.id} icon={option.icon} title={option.title} description={option.description} note={option.tags}
             pending={!rosterReady || !canConfigureConnection} onPress={() => { setMessage(""); setStep("external"); }} />
