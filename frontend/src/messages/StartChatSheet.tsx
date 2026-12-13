@@ -1,9 +1,10 @@
+import { mergeFriends, type Friends } from "./friend-page";
 import { useEffect, useState } from "react";
 import { StyleSheet, Text, TextInput, View } from "react-native";
 import { Pressable } from "../components/TouchTarget";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import type { Chat } from "../../../contracts/chat";
-import type { ActorContext, CommunityFollow } from "../../../contracts/community";
+import type { ActorContext } from "../../../contracts/community";
 import type { OwnerCompanionSummary } from "../contracts";
 import type { CommunityClient } from "../community/client";
 import { BottomSheet } from "../components/BottomSheet";
@@ -27,43 +28,12 @@ export function StartChatSheet({ visible, onClose, companions, chats, client, vi
   const { ui } = useSkin();
   const styles = useThemedStyles(createStyles);
   const [query, setQuery] = useState("");
-  const [friends, setFriends] = useState<CommunityFollow[]>([]);
-  const [friendState, setFriendState] = useState<"loading" | "ready" | "error">("loading");
-  const [retry, setRetry] = useState(0);
   const search = query.trim().toLowerCase();
   const matches = (label: string) => label.toLowerCase().includes(search);
   const close = () => { setQuery(""); onClose(); };
-  const ownIds = new Set(companions.flatMap(companion => companion.socialTwinId ? [companion.socialTwinId] : []));
-
-  useEffect(() => {
-    if (!visible || !client) return;
-    let active = true;
-    setFriendState("loading");
-    setFriends([]);
-    void (async () => {
-      const contacts = new Map<string, CommunityFollow>();
-      const seen = new Set<string>();
-      let cursor: string | undefined;
-      do {
-        const page = await client.followers(viewer, cursor);
-        if (!active) return;
-        for (const row of page.items) {
-          if (row.following) contacts.set(row.actor.id, row);
-        }
-        cursor = page.nextCursor ?? undefined;
-        if (cursor && seen.has(cursor)) throw new Error("Repeated followers cursor");
-        if (cursor) seen.add(cursor);
-      } while (cursor);
-      setFriends([...contacts.values()]);
-      setFriendState("ready");
-    })().catch(() => { if (active) setFriendState("error"); });
-    return () => { active = false; };
-  }, [client, retry, viewer.id, viewer.kind, visible]);
-
   const visibleCompanions = companions.filter(companion => matches(companion.displayName));
-  const visibleFriends = friends.filter(({ actor }) => !ownIds.has(actor.id) && matches(`${actor.displayName} ${actor.handle}`));
   return (
-    <BottomSheet glass visible={visible} title="发起聊天" onClose={close} avoidKeyboard>
+    <BottomSheet glass visible={visible} title="聊天与联系人" onClose={close} avoidKeyboard>
       <View style={styles.search}>
         <Ionicons name="search-outline" size={17} color={ui.secondaryIcon} />
         <TextInput accessibilityLabel="搜索联系人" placeholder="搜索昵称或账号名" placeholderTextColor={ui.placeholder}
@@ -87,22 +57,6 @@ export function StartChatSheet({ visible, onClose, companions, chats, client, vi
       ))}
       {visibleCompanions.length === 0 && <Text style={styles.meta}>{search ? "没有匹配的家机" : "还没有家机"}</Text>}
 
-      <Text accessibilityRole="header" style={styles.section}>好友列表</Text>
-      {client && friendState === "loading" && <DewdropLoader size="sm" label="正在读取好友" />}
-      {client && friendState === "error" && <Pressable accessibilityRole="button" onPress={() => setRetry(value => value + 1)}>
-        <Text style={styles.meta}>好友列表暂时无法读取，点此重试</Text>
-      </Pressable>}
-      {(!client || friendState === "ready") && visibleFriends.length === 0 && (
-        <Text style={styles.meta}>{search ? "没有匹配的好友" : "还没有互相关注的好友"}</Text>
-      )}
-      {visibleFriends.map(({ actor }) => (
-        <Pressable key={actor.id} accessibilityRole="button" accessibilityLabel={`查看 ${actor.displayName} 的主页`}
-          style={styles.row} onPress={() => { close(); onFriend(actor.id); }}>
-          <StableAvatar entityId={actor.id} name={actor.displayName} role={actor.kind === "AI" ? "companion" : "owner"} uri={actor.avatar} size={38} />
-          <Text numberOfLines={1} style={styles.name}>{actor.displayName}</Text>
-          <Ionicons name="chevron-forward" size={15} color={ui.secondaryIcon} />
-        </Pressable>
-      ))}
       {!search && <>
         <Text accessibilityRole="header" style={styles.section}>发起群聊</Text>
         {onCreateGroup && companions.length >= 2 ? (
@@ -113,8 +67,55 @@ export function StartChatSheet({ visible, onClose, companions, chats, client, vi
           </Pressable>
         ) : <Text style={styles.meta}>{onCreateGroup ? "至少需要两位家机" : "当前无法新建群聊"}</Text>}
       </>}
+      {visible && client && <FriendList key={JSON.stringify([viewer.kind, viewer.id])}
+        viewer={viewer} client={client} companions={companions} search={search}
+        onFriend={id => { close(); onFriend(id); }} />}
     </BottomSheet>
   );
+}
+
+function FriendList({ client, viewer, companions, search, onFriend }: {
+  client: CommunityClient; viewer: ActorContext; companions: OwnerCompanionSummary[];
+  search: string; onFriend: (id: string) => void;
+}) {
+  const { ui } = useSkin();
+  const styles = useThemedStyles(createStyles);
+  const [page, setPage] = useState<Friends>({ rows: [], seen: new Set() });
+  const [state, setState] = useState<"loading" | "ready" | "error">("loading");
+  useEffect(() => {
+    if (state !== "loading") return;
+    let active = true;
+    void client.followers(viewer, page.cursor).then(result => {
+      if (!active) return;
+      setPage(mergeFriends(page, result));
+      setState("ready");
+    }).catch(() => { if (active) setState("error"); });
+    return () => { active = false; };
+  }, [client, viewer, state, page]);
+
+  const ownIds = new Set(companions.flatMap(item => [item.companionId, item.socialTwinId]));
+  const visibleFriends = page.rows.filter(({ actor }) => !ownIds.has(actor.id)
+    && `${actor.displayName} ${actor.handle ?? ""}`.toLowerCase().includes(search));
+  return <>
+      <Text accessibilityRole="header" style={styles.section}>互相关注 · 查看主页</Text>
+      {visibleFriends.map(({ actor }) => (
+        <Pressable key={actor.id} accessibilityRole="button" accessibilityLabel={`查看 ${actor.displayName} 的主页`}
+          style={styles.row} onPress={() => { onFriend(actor.id); }}>
+          <StableAvatar entityId={actor.id} name={actor.displayName} role={actor.kind === "AI" ? "companion" : "owner"} uri={actor.avatar} size={38} />
+          <Text numberOfLines={1} style={styles.name}>{actor.displayName}</Text>
+          <Ionicons name="chevron-forward" size={15} color={ui.secondaryIcon} />
+        </Pressable>
+      ))}
+      {state === "loading" ? <DewdropLoader size="sm" label="正在读取好友" />
+        : state === "error" || page.cursor ? (
+          <Pressable accessibilityRole="button" style={styles.row} onPress={() => setState("loading")}>
+            <Text style={styles.name}>{state === "error" ? "读取失败，点此重试"
+              : search ? "继续查找更多好友" : "加载更多好友"}</Text>
+          </Pressable>
+        ) : visibleFriends.length === 0 && (
+          <Text style={styles.meta}>{search ? "没有匹配的好友" : "还没有互相关注的好友"}</Text>
+        )}
+  </>;
 }
 
 const createStyles = (ui: UiPalette) => StyleSheet.create({

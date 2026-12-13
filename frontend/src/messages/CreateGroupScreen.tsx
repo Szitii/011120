@@ -49,7 +49,7 @@ export function CreateGroupScreen({ client, companions, enabled, featureLoadNoti
     } catch (problem) {
       if (problem instanceof ApiProblemError && problem.status === 409 && problem.code === "INVALID_STATE") {
         onAvailabilityChanged();
-        setError("暂时无法创建群聊，请稍后再试。");
+        setError("暂时无法创建群聊。请检查是否已达到 50 个群聊的上限，或稍后再试。");
       } else setError(safeClientMessage(problem).title);
     } finally {
       pending.current = false;

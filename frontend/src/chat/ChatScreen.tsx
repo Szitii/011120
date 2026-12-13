@@ -772,12 +772,20 @@ export function ChatScreen({
     wasActive.current = appActive;
   }, [appActive, loading, loadLatest]);
 
-  function writeError(err: unknown) {
-    if (isGroup && err instanceof ApiProblemError && err.status === 409 && err.code === "INVALID_STATE") {
-      onAvailabilityChanged();
-      return "群聊暂时无法发送消息，请稍后再试。";
+  function sendFailure(err: unknown) {
+    if (err instanceof ApiProblemError && err.status === 409 && err.code === "INVALID_STATE") {
+      return isGroup ? "群聊暂不可发送，或已达到近一小时 300 条消息的上限。请稍后再试。"
+        : "暂时无法发送。请检查近一小时是否已发送 300 条消息，或稍后再试。";
     }
     return safeClientMessage(err).title;
+  }
+
+  function writeError(err: unknown, retryReply = false) {
+    if (isGroup && err instanceof ApiProblemError && err.status === 409 && err.code === "INVALID_STATE") {
+      onAvailabilityChanged();
+      if (retryReply) return "群聊暂时无法重新生成回复，请稍后再试。";
+    }
+    return retryReply ? safeClientMessage(err).title : sendFailure(err);
   }
 
   async function pickPhotos(source: "library" | "camera") {
@@ -884,7 +892,7 @@ export function ChatScreen({
         return Promise.reject(new Error("reply unavailable"));
       }
       return client.sendMessage(id, item.body, item.mentions, item.key);
-    }, error => safeClientMessage(error).title);
+    }, sendFailure);
   }
 
   async function handleSend(favorite?: FavoriteSend) {
@@ -1157,7 +1165,7 @@ export function ChatScreen({
       setChat((prev) => (prev ? { ...prev, typing: res.typing, replying: res.replying } : prev));
       void loadLatest(targetId, true);
     } catch (e) {
-      if (session === sessionRef.current) setError(writeError(e));
+      if (session === sessionRef.current) setError(writeError(e, true));
     } finally {
       retryingRef.current.delete(messageId);
       if (session === sessionRef.current) setRetrying(new Set(retryingRef.current));
