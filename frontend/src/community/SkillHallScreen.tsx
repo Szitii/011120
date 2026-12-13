@@ -126,7 +126,7 @@ export function SkillHallScreen({
     pendingPage.current = true;
     const current = readScope.current.begin();
     setShelf(previous => ({
-      key: shelfKey, items: cursor && previous?.key === shelfKey ? previous.items : [],
+      key: shelfKey, items: previous?.key === shelfKey ? previous.items : [],
       nextCursor: cursor ?? null, loading: true,
     }));
     try {
@@ -134,25 +134,26 @@ export function SkillHallScreen({
       if (!current()) return;
       setShelf(previous => ({
         key: shelfKey,
-        items: mergeSharedSkills(previous?.key === shelfKey ? previous.items : [], result.items),
+        items: mergeSharedSkills(cursor && previous?.key === shelfKey ? previous.items : [], result.items),
         nextCursor: result.nextCursor === cursor ? null : result.nextCursor,
         loading: false,
       }));
     } catch (problem) {
       if (current()) setShelf(previous => previous?.key === shelfKey
-        ? { ...previous, error: safeClientMessage(problem).title, loading: false } : previous);
+        ? { ...previous, items: cursor ? previous.items : [], error: safeClientMessage(problem).title, loading: false } : previous);
     } finally {
       if (current()) pendingPage.current = false;
     }
   }, [client, companionId, query, shelfKey]);
 
   useLayoutEffect(() => {
+    if (!visible) return;
     void loadPage();
     return () => { readScope.current.invalidate(); pendingPage.current = false; };
-  }, [loadPage]);
+  }, [loadPage, visible]);
 
   useLayoutEffect(() => {
-    if (!companionId) return;
+    if (!visible || !companionId) return;
     let current = true;
     void client.listSkills(companionId).then(skills => {
       if (current) setOwn({ companionId, skills });
@@ -160,7 +161,7 @@ export function SkillHallScreen({
       if (current) setOwn({ companionId, error: safeClientMessage(problem).title });
     });
     return () => { current = false; };
-  }, [client, companionId, ownRevision]);
+  }, [client, companionId, ownRevision, visible]);
 
   const loadMine = useCallback(async () => {
     const current = mineScope.current.begin();

@@ -29,7 +29,8 @@ export function createSheetDismissController({
 
   function finish(after?: () => void) {
     closing = false;
-    awaitingDismiss = isIOS;
+    // A busy form can decline a plain close and stay mounted without onDismiss.
+    awaitingDismiss = isIOS && after !== undefined;
     pending = after;
     onClose();
     if (!isIOS) afterDismiss();

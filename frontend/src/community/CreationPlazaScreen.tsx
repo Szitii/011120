@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import type { PersonaTemplate, SharedSkill } from "../../../contracts/chat";
@@ -90,9 +90,9 @@ export function CreationPlazaScreen({
     const page = await communityClient.feed(viewer, { topic: "外观分享" });
     return page.items.filter(post => post.media?.length);
   }), [communityClient, viewer]);
-  const roles = useSection(readTemplates, visible, communityRevision);
-  const skills = useSection(readSkills, visible, communityRevision);
-  const covers = useSection(readPosts, visible, communityRevision);
+  const roles = useSection(readTemplates, visible && (tab === "featured" || tab === "characters"), communityRevision);
+  const skills = useSection(readSkills, visible && tab === "featured", communityRevision);
+  const covers = useSection(readPosts, visible && (tab === "featured" || tab === "appearance"), communityRevision);
   const keyword = query.trim().normalize("NFKC").toLowerCase();
   const matches = (...parts: string[]) => parts.join(" ").normalize("NFKC").toLowerCase().includes(keyword);
   const templates = roles.items.filter(t => matches(t.title, t.summary));
@@ -122,9 +122,7 @@ export function CreationPlazaScreen({
     }
     if (tab === "skills") {
       setSkillSubmitTrigger(v => v + 1);
-      return;
     }
-
   }
 
   const composeChoices: GlassAction[] = [
@@ -156,15 +154,15 @@ export function CreationPlazaScreen({
           right={
             <View style={styles.headerRight}>
               <PressableScale
-                  haptic="selection"
-                  accessibilityRole="button"
-                  accessibilityLabel={searching ? "关闭搜索" : searchLabel}
-                  onPress={() => { setQuery(""); setSearching(!searching); }}
-                  style={styles.circleBtn}
-                  contentStyle={styles.circleBtnInner}
-                >
-                  <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
-                  <Ionicons name={searching ? "close" : "search-outline"} size={18} color={ui.ink} />
+                haptic="selection"
+                accessibilityRole="button"
+                accessibilityLabel={searching ? "关闭搜索" : searchLabel}
+                onPress={() => { setQuery(""); setSearching(!searching); }}
+                style={styles.circleBtn}
+                contentStyle={styles.circleBtnInner}
+              >
+                <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
+                <Ionicons name={searching ? "close" : "search-outline"} size={18} color={ui.ink} />
               </PressableScale>
               {showHeaderPlus && (
                 <PressableScale
@@ -437,21 +435,29 @@ export function CreationPlazaScreen({
   );
 }
 
+const SECTION_FRESH_MS = 15_000;
+
 function useSection<T>(read: (() => Promise<T[]>) | undefined, visible: boolean, revision: number) {
   const [items, setItems] = useState<T[]>([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(!!read);
   const [attempt, setAttempt] = useState(0);
+  const completed = useRef<{ read: typeof read; revision: number; attempt: number; at: number } | undefined>(undefined);
   useEffect(() => {
-    if (!read) { setItems([]); setError(""); setLoading(false); return; }
+    if (!read) { completed.current = undefined; setItems([]); setError(""); setLoading(false); return; }
     if (!visible) return;
+    const last = completed.current;
+    if (last?.read === read && last.revision === revision && last.attempt === attempt && Date.now() - last.at < SECTION_FRESH_MS) return;
     let current = true;
     setLoading(true);
     setError("");
     void read().then(result => {
-      if (current) setItems(result);
+      if (!current) return;
+      completed.current = { read, revision, attempt, at: Date.now() };
+      setItems(result);
     }).catch(problem => {
       if (!current) return;
+      completed.current = undefined;
       setItems([]);
       setError(safeClientMessage(problem).title || "读取失败");
     }).finally(() => { if (current) setLoading(false); });

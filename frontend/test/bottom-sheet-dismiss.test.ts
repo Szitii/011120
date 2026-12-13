@@ -100,3 +100,47 @@ test("旧的关闭动画不能完成另一次关闭", () => {
   ends[1](false);
   assert.ok(!sheet.isClosing());
 });
+
+test("固定种子 1000 轮动画打断、重复触发、隐藏清理与原生回执", () => {
+  let seed = 241;
+  const flip = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return !!(seed & 16384);
+  };
+  for (let i = 0; i < 1000; i++) {
+    let calls = 0;
+    const ios = flip();
+    const interrupt = flip();
+    let finish!: (ok: boolean) => void;
+    const controller = createSheetDismissController({
+      isIOS: ios, onClose() {}, runCloseAnimation(done) { finish = done; },
+    });
+    controller.dismiss(() => calls++);
+    if (flip()) controller.dismiss(() => calls += 10);
+    finish(!interrupt);
+    if (flip()) controller.cancelAnimation();
+    if (interrupt) {
+      assert.equal(calls, 0);
+      controller.dismiss(() => calls++);
+      finish(true);
+    }
+    assert.equal(calls, ios ? 0 : 1);
+    controller.afterDismiss();
+    controller.afterDismiss();
+    assert.equal(calls, 1);
+  }
+});
+
+test("保存期间表单可以拒绝普通关闭，之后仍能退出", () => {
+  let busy = true;
+  let visible = true;
+  const controller = createSheetDismissController({
+    isIOS: true,
+    onClose() { if (!busy) visible = false; },
+  });
+  controller.dismiss();
+  assert.equal(visible, true);
+  busy = false;
+  controller.dismiss();
+  assert.equal(visible, false);
+});
