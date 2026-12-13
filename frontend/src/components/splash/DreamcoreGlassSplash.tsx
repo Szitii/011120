@@ -129,14 +129,14 @@ export function DreamcoreGlassSplash({ backdrop = false, ready = false, preview 
           setSize(current => current.width === width && current.height === height ? current : { width, height });
         }}>
         {size.width > 0 && size.height > 0 && <SplashScene {...size} reduced={reduced} wipe={wipe} colors={colors} pureJellyfish={backdrop} />}
-        {!backdrop && <>
+        {preview && !backdrop && <>
         <View style={[StyleSheet.absoluteFill, Platform.OS === "web" && styles.webTouch]} {...pan.panHandlers} />
         <SafeAreaView pointerEvents={leaving ? "none" : "box-none"} style={styles.hud}>
           <View pointerEvents={leaving ? "none" : "box-none"} style={styles.hudRow}>
-            <Text style={styles.status}>{ready || preview ? "小家已就绪" : "正在加载小家"}</Text>
-            <Pressable accessibilityRole="button" disabled={leaving || (!preview && !ready)} onPress={dismiss}
-              style={({ pressed }) => [styles.enter, { opacity: !preview && !ready ? 0.45 : pressed ? 0.78 : 1 }]}>
-              <Text style={styles.enterText}>{preview ? "关闭预览" : "进入 ↗"}</Text>
+            <Text style={styles.status}>{"开屏预览"}</Text>
+            <Pressable accessibilityRole="button" disabled={leaving} onPress={dismiss}
+              style={({ pressed }) => [styles.enter, { opacity: pressed ? 0.78 : 1 }]}>
+              <Text style={styles.enterText}>关闭预览</Text>
             </Pressable>
           </View>
         </SafeAreaView>
@@ -156,6 +156,6 @@ const styles = StyleSheet.create({
   hud: { position: "absolute", left: 0, right: 0, bottom: 0 },
   hudRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: 22, paddingBottom: 24 },
   status: { color: "rgba(255,255,255,0.92)", fontSize: 13, letterSpacing: 0.4 },
-  enter: { paddingHorizontal: 16, paddingVertical: 9, borderRadius: 999, backgroundColor: "rgba(255,255,255,0.14)" },
+  enter: { minHeight: 44, justifyContent: "center", paddingHorizontal: 16, paddingVertical: 9, borderRadius: 999, backgroundColor: "rgba(255,255,255,0.14)" },
   enterText: { color: "rgba(255,255,255,0.96)", fontSize: 13, fontWeight: "600" },
 });

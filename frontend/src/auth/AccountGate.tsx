@@ -1,7 +1,7 @@
 import { useLayoutEffect } from "react";
 import { useThemedStyles, useSkin } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ComponentRef, type ReactNode } from "react";
 import {
   Animated,
   BackHandler,
@@ -357,6 +357,8 @@ function AccountScreen({ state, onSignIn, onRegister, onRecover, onRetrySignOut,
   const reducedMotion = useReducedMotion();
 
   const [page, setPage] = useState<AuthPage>("login");
+  const passwordInput = useRef<ComponentRef<typeof WellTextInput>>(null);
+  const confirmationInput = useRef<ComponentRef<typeof WellTextInput>>(null);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmation, setConfirmation] = useState("");
@@ -539,8 +541,8 @@ function AccountScreen({ state, onSignIn, onRegister, onRecover, onRetrySignOut,
     }
   }
 
-  const title = login ? "欢迎回家" : register ? "注册账号" : "找回密码";
-  const subtitle = login ? "登录你的专属小家与社区"
+  const title = login ? "欢迎回来" : register ? "注册账号" : "找回密码";
+  const subtitle = login ? "登录后可以浏览社区、分享作品或回到小家。"
     : register ? "使用邮箱注册，验证后即可登录。"
     : "输入注册邮箱，获取密码重置邮件。";
   const buttonLabel = login ? "登录" : register ? "注册" : "发送重置邮件";
@@ -602,7 +604,8 @@ function AccountScreen({ state, onSignIn, onRegister, onRecover, onRetrySignOut,
                           onFocus={() => setFocusedField("email")}
                           onBlur={() => setFocusedField(cur => (cur === "email" ? null : cur))}
                           onChangeText={setEmail}
-                          onSubmitEditing={page === "recover" ? () => void submit() : undefined}
+                          returnKeyType={page === "recover" ? "done" : "next"}
+                          onSubmitEditing={page === "recover" ? () => void submit() : () => passwordInput.current?.focus()}
                           style={styles.input}
                         />
                       </FocusDepthField>
@@ -619,13 +622,15 @@ function AccountScreen({ state, onSignIn, onRegister, onRecover, onRetrySignOut,
                           reducedMotion={reducedMotion}
                           onFocus={() => setFocusedField("password")}
                           onBlur={() => setFocusedField(cur => (cur === "password" ? null : cur))}
-                          onSubmit={login ? () => void submit() : undefined}
+                          inputRef={passwordInput}
+                          next={register}
+                          onSubmit={login ? () => void submit() : () => confirmationInput.current?.focus()}
                         />
                       )}
 
                       {register && (
                         <PasswordField
-                          label="确认密码"
+                          label="确认密码" inputRef={confirmationInput}
                           value={confirmation}
                           onChangeText={setConfirmation}
                           newPassword
@@ -762,8 +767,10 @@ function PasswordField({
   reducedMotion,
   onFocus,
   onBlur,
-  onSubmit,
+  onSubmit, inputRef, next,
 }: {
+  next?: boolean;
+  inputRef: React.Ref<ComponentRef<typeof WellTextInput>>;
   label?: string;
   value: string;
   onChangeText: (value: string) => void;
@@ -785,6 +792,8 @@ function PasswordField({
       <FocusDepthField focused={focused} dimmed={dimmed} reducedMotion={reducedMotion}>
         <View style={styles.passwordRow}>
           <WellTextInput
+            ref={inputRef}
+            returnKeyType={next ? "next" : "done"}
             accessibilityLabel={label}
             autoCapitalize="none"
             autoCorrect={false}
