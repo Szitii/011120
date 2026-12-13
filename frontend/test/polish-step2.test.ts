@@ -7,10 +7,12 @@ import {
   resolveDayAttribution,
 } from "../src/home/important-days.ts";
 import {
+  formatAlbumDateTime,
   formatAlbumDotDate,
   formatAlbumMonthKey,
   groupPhotosByMonth,
   resolveAlbumAttribution,
+  shouldListenForScreenshots,
 } from "../src/album/album-layout.ts";
 import type { AlbumEntry } from "../src/album/store.ts";
 
@@ -74,4 +76,14 @@ test("groupPhotosByMonth groups photos into 3-column rows and excludes quotes", 
   assert.equal(groups[0]!.rows[1]!.length, 1);
   assert.equal(formatAlbumMonthKey("2026-12-14T10:00:00Z"), "2026.12");
   assert.equal(formatAlbumDotDate("2026-12-14T10:00:00Z"), "2026.12.14");
+  assert.match(formatAlbumDateTime("2026-12-14T10:05:00Z"), /^2026\.12\.14 \d{2}:\d{2}$/);
+  assert.equal(formatAlbumDateTime("2026-12-14"), "2026.12.14");
+});
+
+test("shouldListenForScreenshots enables listener only when signed in and outside album", () => {
+  assert.equal(shouldListenForScreenshots("root", true), true);
+  assert.equal(shouldListenForScreenshots("chat", true), true);
+  assert.equal(shouldListenForScreenshots("album", true), false);
+  assert.equal(shouldListenForScreenshots("root", false), false);
+  assert.equal(shouldListenForScreenshots(undefined, true), false);
 });

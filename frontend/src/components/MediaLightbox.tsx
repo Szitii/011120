@@ -49,6 +49,9 @@ export function MediaLightbox({
   title,
   notice,
   headerActions,
+  footer,
+  chromeVisible = true,
+  onSingleTap,
   closeLabel = "关闭大图预览",
   frostedBackdrop = false,
   onClose,
@@ -59,6 +62,9 @@ export function MediaLightbox({
   title?: string;
   notice?: React.ReactNode;
   headerActions?: React.ReactNode;
+  footer?: React.ReactNode;
+  chromeVisible?: boolean;
+  onSingleTap?: () => void;
   closeLabel?: string;
   frostedBackdrop?: boolean;
   onClose: () => void;
@@ -222,9 +228,13 @@ export function MediaLightbox({
     lastTap.current = now;
     singleTapTimer.current = setTimeout(() => {
       singleTapTimer.current = undefined;
-      if (scaleRef.current <= 1.02) dismiss();
+      if (onSingleTap) {
+        onSingleTap();
+      } else if (scaleRef.current <= 1.02) {
+        dismiss();
+      }
     }, 220);
-  }, [clearTapTimer, dismiss, toggleDoubleTapZoom, visibleIndex]);
+  }, [clearTapTimer, dismiss, onSingleTap, toggleDoubleTapZoom, visibleIndex]);
 
   const panResponder = useMemo(() => PanResponder.create({
     onStartShouldSetPanResponderCapture: evt =>
@@ -393,34 +403,36 @@ export function MediaLightbox({
           </View>
         )}
         <SafeAreaView style={styles.modal} accessibilityViewIsModal>
-          <Animated.View style={[styles.toolbar, { opacity: fade }]}>
-            {title ? (
-              <Text accessibilityRole="header" style={[typography.body, styles.title, { color: chromeInk }]} numberOfLines={1}>
-                {title}
-              </Text>
-            ) : (
-              <Text accessibilityLiveRegion="polite" style={[typography.caption, styles.count, { color: chromeInk, backgroundColor: frostedBackdrop ? "transparent" : ui.lightboxScrim }]}>
-                {visibleIndex + 1} / {items.length}
-              </Text>
-            )}
-            <View style={styles.toolbarRight}>
-              {headerActions}
-              <PressableScale
-                haptic="selection"
-                accessibilityRole="button"
-                accessibilityLabel={closeLabel}
-                onPress={dismiss}
-                style={[styles.control, !frostedBackdrop && { backgroundColor: ui.lightboxScrim }]}
-                contentStyle={styles.controlInner}
-              >
-                {frostedBackdrop && (
-                  <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.chip} style={StyleSheet.absoluteFill} />
-                )}
-                <Ionicons name="close" size={20} color={chromeInk} />
-              </PressableScale>
-            </View>
-          </Animated.View>
-          {notice}
+          {chromeVisible && (
+            <Animated.View style={[styles.toolbar, { opacity: fade }]}>
+              {title ? (
+                <Text accessibilityRole="header" style={[typography.body, styles.title, { color: chromeInk }]} numberOfLines={1}>
+                  {title}
+                </Text>
+              ) : (
+                <Text accessibilityLiveRegion="polite" style={[typography.caption, styles.count, { color: chromeInk, backgroundColor: frostedBackdrop ? "transparent" : ui.lightboxScrim }]}>
+                  {visibleIndex + 1} / {items.length}
+                </Text>
+              )}
+              <View style={styles.toolbarRight}>
+                {headerActions}
+                <PressableScale
+                  haptic="selection"
+                  accessibilityRole="button"
+                  accessibilityLabel={closeLabel}
+                  onPress={dismiss}
+                  style={[styles.control, !frostedBackdrop && { backgroundColor: ui.lightboxScrim }]}
+                  contentStyle={styles.controlInner}
+                >
+                  {frostedBackdrop && (
+                    <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.chip} style={StyleSheet.absoluteFill} />
+                  )}
+                  <Ionicons name="close" size={20} color={chromeInk} />
+                </PressableScale>
+              </View>
+            </Animated.View>
+          )}
+          {chromeVisible && notice}
           <Animated.View
             style={[
               styles.stageWrap,
@@ -575,6 +587,7 @@ export function MediaLightbox({
               </View>
             )}
           </Animated.View>
+          {chromeVisible && footer}
         </SafeAreaView>
       </Animated.View>
     </Modal>

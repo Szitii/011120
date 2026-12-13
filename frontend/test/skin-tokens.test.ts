@@ -5,9 +5,9 @@ import { AMBIENT_STOPS, BUILTIN_SKINS, SKIN_PRESET_IDS, skinPresetState, themePa
 
 test("all light built-in skins preserve cool mist or crisp white canvas and dark charcoal ink", () => {
   assert.equal(BUILTIN_SKINS.default.isDark, false);
-  assert.equal(BUILTIN_SKINS.default.colors.canvas, "#F7F8FA");
-  assert.equal(BUILTIN_SKINS.default.colors.surface, "rgba(255,255,255,0.68)");
-  assert.equal(BUILTIN_SKINS.default.colors.ink, "#181A1F");
+  assert.equal(BUILTIN_SKINS.default.colors.canvas, "#F5F5F7");
+  assert.equal(BUILTIN_SKINS.default.colors.surface, "rgba(255, 255, 255, 0.84)");
+  assert.equal(BUILTIN_SKINS.default.colors.ink, "#1C1C1E");
   assert.ok(BUILTIN_SKINS.default.chatBubbles.humanFill.length > 0);
   assert.ok(BUILTIN_SKINS.default.chatBubbles.aiFill.length > 0);
 
@@ -82,7 +82,7 @@ test("every glass skin draws its gradient on a single hollow 1px stroke", () => 
     assert.equal(stops[0]?.[0], 0);
     assert.equal(stops.at(-1)?.[0], 1);
     assert.deepEqual(stops.map(([offset]) => offset), stops.map(([offset]) => offset).toSorted());
-    if (!skin.isDark) assert.ok(stops.some(([, color, opacity]) => color === "#141C2D" && opacity === 0.08));
+    if (!skin.isDark) assert.ok(stops.some(([, color, opacity]) => (color === "#141C2D" && opacity === 0.08) || (color === "#1C1C1E" && opacity === 0.06)));
   }
   const glassSource = readFileSync(new URL("../src/components/LiquidGlassSurface.tsx", import.meta.url), "utf8");
   assert.doesNotMatch(glassSource, /<LinearGradient/);

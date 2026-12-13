@@ -743,3 +743,10 @@
   2. 重做「纪念日」（`ImportantDaysScreen.tsx` & `important-days.ts`）：44pt 圆形玻璃 `[ < ] / [ + ]` 顶栏；无框大留白 `56pt` 超轻 `tabular-nums` 主视觉，轻点大数字触发 `hapticSelection()` 在 `天数 / 小时数 / 月+天` 间切换；单一 `LiquidGlassSurface` 分组卡去图标纯文字列表，预留 `createdBy` 归属（家机显示 14px 头像）并仅点亮最近即将到来日；新增弹窗去结婚分段及冗余胶囊，收敛为单组 2 行玻璃卡（名称 0/20 + 原地展开日期）与 `仅保存于当前设备` 尾注；
   3. 重做「相册」（`AlbumScreen.tsx`、`album/store.ts`、`album/album-layout.ts`、`album/ScreenCaptureSaveToast.tsx`）：44pt 圆形玻璃顶栏 + 中性二分段 `照片 | 原话`；照片按月分组（左 `YYYY.MM` 右数量）通屏 3 列正方形网格（2px 缝隙、2px 圆角、去拍立得白边），预留 `createdBy` 归属（家机图右下角 18px 头像角标，`MediaLightbox` 底部展示 `[头像] 名字存入 · YYYY.MM.DD` / `你存入 · YYYY.MM.DD`）；原话改为通栏 `0.5px` 分割线纯排版列表（16pt 正文 + 12pt 日期 + `...`）；检查 `package.json` 未安装 `expo-screen-capture`（未擅自装包），已预留 `ScreenCaptureSaveToast` 3 秒自动淡出悬浮条与 `saveScreenshotToAlbum` 写入接口。
   校验：`npx tsc --noEmit`、`npm test`（395/395）、`git diff --check` 与 8086 iOS 200 通过；待真机 Reload 验收。
+
+- [x] 2026-12-14 02:00 ｜ W38（4 项精确规格收口：iOS 亮色云雾白 + 纪念日编辑删除 + 纯写真相册与截屏存相册）：
+  1. 「云雾白」彻底去蓝对齐 iOS 亮色模式（`skinTokens.ts`）：L0 `#F5F5F7 → #F2F2F5 → #EEEEF0`，L2 `rgba(255,255,255,0.84)` + `0.5px rgba(0,0,0,0.06)`，L3 `rgba(255,255,255,0.90)`，文字 `#1C1C1E / #636366 / #6E6E73`，主强调色 `#2C2C2E`，轻强调底 `rgba(28,28,30,0.07)`；
+  2. 纪念日编辑/删除与 3 处视觉修复（`ImportantDaysScreen.tsx`）：列表每项可点开紧凑 `BottomSheet` 编辑（`保存` + 无框 `删除` 走 `GlassConfirmSheet`），大数字切刻度与日期行改起始日分工，统一列表日期与归属 `12pt` Regular `tabular-nums`，清除名称输入框灰底并收紧日期展开区为 `44pt` 单行输入；
+  3. 相册净化与截屏存相册（`AlbumScreen.tsx` / `ScreenCaptureSaveToast.tsx` / `App.tsx` / `package.json`）：已通过 `npx expo install expo-screen-capture` 安装官方截屏依赖；砍掉 `照片 | 原话` 分段与「原话」视图（底层旧存储结构保留不删），仅保留按月分组 3 列正方形照片网格与 `GlassEmptyState`；接入 `expo-screen-capture`（排除相册页与未登录态），于屏幕右下角（`right: 16, bottom: 88`）浮出 `132×42pt` 微胶囊，4s 自动淡出、支持右滑关闭，点击后再按需请求相册权限存入当前家机相册并原地切换 `✓ 已存入` 1.2s 淡出；
+  4. 大图（`MediaLightbox.tsx` & `AlbumScreen.tsx`）底栏展示上传者（`你 · YYYY.MM.DD HH:mm` 或 `[20px 头像] 名字 · YYYY.MM.DD HH:mm`）+ 右侧细线删除图标（走 `GlassConfirmSheet`），轻点图片空白处一键显隐顶底栏。
+  校验：`npx tsc --noEmit`、`npm test`（396/396）、`git diff --check` 与 8086 iOS 200 通过；待真机 Reload 验收。

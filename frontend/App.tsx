@@ -1,4 +1,7 @@
 import { AgeAccessScreen } from "./src/auth/AgeAccessScreen";
+import * as ScreenCapture from "expo-screen-capture";
+import { ScreenCaptureSaveToast } from "./src/album/ScreenCaptureSaveToast";
+import { shouldListenForScreenshots } from "./src/album/album-layout";
 import { poll } from "./src/state/polling";
 import { type LoadState, createStyles, WorldScreen, EncounterScreen, LifeScreen, MyScreen, Loading, Centered, ErrorState, identityLabel } from "./src/ShellScreens";
 import { BirthDateSheet } from "./src/auth/BirthDateSheet";
@@ -523,6 +526,18 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
   const groupSendEnabled = features?.groupChatSend === true;
   const connectionsEnabled = features?.connections === true;
   const [messagesHeaderMode, setMessagesHeaderMode] = useState<"search" | "start">();
+  const [screenshotPrompt, setScreenshotPrompt] = useState(false);
+  const canListenScreenshots = appActive && shouldListenForScreenshots(route.type, Boolean(viewer && homeScope));
+  useEffect(() => {
+    if (!canListenScreenshots) {
+      setScreenshotPrompt(false);
+      return;
+    }
+    const sub = ScreenCapture.addScreenshotListener(() => {
+      setScreenshotPrompt(true);
+    });
+    return () => { sub.remove(); };
+  }, [canListenScreenshots]);
   const closeMessagesHeader = useCallback(() => setMessagesHeaderMode(undefined), []);
   useEffect(() => {
     if (route.type !== "root" || route.tab !== "messages") closeMessagesHeader();
@@ -1182,6 +1197,11 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
         }))} />}
       {!sheets.length && notice && !banner?.lastMessage && !identityMistVisible && <TopGlassToast key={notice.id}
         message={notice.message} topOffset={CHROME.screenInset} onHide={nextNotice} />}
+      <ScreenCaptureSaveToast
+        scope={homeScope}
+        visible={screenshotPrompt && canListenScreenshots}
+        onDismiss={() => setScreenshotPrompt(false)}
+      />
 
       {shellHeader(route, isMoment, Boolean(homeVisible && ownerId && (isMockMode || (homeSelectionLoaded && homeScope)))) && (
         <AppHeader

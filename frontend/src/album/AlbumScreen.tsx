@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { FlatList, Platform, Share, StyleSheet, Text, View } from "react-native";
-import { setStringAsync } from "expo-clipboard";
+import { FlatList, Platform, StyleSheet, Text, View } from "react-native";
 import { Image } from "expo-image";
 import * as ImagePicker from "expo-image-picker";
 import Ionicons from "@expo/vector-icons/Ionicons";
@@ -8,44 +7,30 @@ import { CommunityButton, useCommunityStyles } from "../community/components";
 import { DewdropLoader } from "../components/DewdropLoader";
 import { GlassConfirmSheet } from "../components/GlassConfirmSheet";
 import { GlassEmptyState } from "../components/GlassEmptyState";
-import { GlassPopover, type GlassPopoverItem } from "../components/GlassPopover";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
-import { LiquidSegmentedControl } from "../components/LiquidSegmentedControl";
 import { MediaLightbox } from "../components/MediaLightbox";
 import { PressableScale } from "../components/PressableScale";
 import { StableAvatar } from "../components/StableAvatar";
 import { SubPageHeader } from "../components/SubPageHeader";
-import { TopGlassToast } from "../components/TopGlassToast";
 import type { HomeScope } from "../home/keys";
-import { CHROME, RADIUS, SPACING } from "../theme/layoutTokens";
+import { CHROME, RADIUS } from "../theme/layoutTokens";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
 import {
-  canUseWebShare,
-  formatQuoteShareText,
   getExportFeedback,
   getShareFeedback,
-  isShareAbortError,
-  shareTextOnWeb,
   type AlbumPhotoKind,
 } from "./actions";
 import {
+  formatAlbumDateTime,
   formatAlbumDotDate,
   groupPhotosByMonth,
   resolveAlbumAttribution,
   type AlbumMonthGroup,
   type AlbumPhotoEntry,
-  type AlbumQuoteEntry,
 } from "./album-layout";
 import { exportMedia, findMedia, shareMedia } from "./mediaFiles";
-import { addAlbumPhoto, deleteAlbumEntry, listAlbum, type AlbumAttribution, type AlbumEntry, type QuoteInput } from "./store";
-
-type AlbumTab = "photos" | "quotes";
-
-const ALBUM_TABS = [
-  { key: "photos", label: "照片" },
-  { key: "quotes", label: "原话" },
-] as const;
+import { addAlbumPhoto, deleteAlbumEntry, listAlbum, type AlbumAttribution, type AlbumEntry } from "./store";
 
 type AlbumProps = { scope: HomeScope; onBack?: () => void };
 
@@ -58,19 +43,13 @@ function ScopedAlbum({ scope, onBack }: AlbumProps) {
   const s = useCommunityStyles();
   const styles = useThemedStyles(createStyles);
   const { ui } = useSkin();
-  const [tab, setTab] = useState<AlbumTab>("photos");
   const [items, setItems] = useState<AlbumEntry[]>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [menuId, setMenuId] = useState<string>();
   const [deleteTargetId, setDeleteTargetId] = useState<string>();
-  const [toast, setToast] = useState("");
   const request = useRef(0);
-  const [quoteActionKey, setQuoteActionKey] = useState<string>();
   const pending = useRef(false);
-  const quotePending = useRef(false);
   const active = useRef(false);
-  const canShareQuote = Platform.OS !== "web" || canUseWebShare();
 
   async function refresh() {
     const version = ++request.current;
@@ -89,7 +68,6 @@ function ScopedAlbum({ scope, onBack }: AlbumProps) {
     active.current = true;
     setItems(undefined);
     setError("");
-    setMenuId(undefined);
     setDeleteTargetId(undefined);
     void refresh();
     return () => { active.current = false; };
@@ -122,53 +100,8 @@ function ScopedAlbum({ scope, onBack }: AlbumProps) {
     await addAlbumPhoto(scope, "local_photo", asset.uri, extension);
   }
 
-  async function copyQuote(entryId: string, quote: QuoteInput) {
-    if (quotePending.current) return;
-    quotePending.current = true;
-    setQuoteActionKey(`${entryId}:copy`);
-    let copied = false;
-    try {
-      copied = await setStringAsync(formatQuoteShareText(quote));
-    } catch {
-      copied = false;
-    } finally {
-      quotePending.current = false;
-      if (active.current) {
-        setQuoteActionKey(undefined);
-        setToast(copied ? "已复制到剪贴板" : "复制失败，请长按手动复制");
-      }
-    }
-  }
-
-  async function shareQuote(entryId: string, quote: QuoteInput) {
-    if (quotePending.current) return;
-    const message = formatQuoteShareText(quote);
-    quotePending.current = true;
-    setQuoteActionKey(`${entryId}:share`);
-    try {
-      if (Platform.OS === "web") {
-        const shared = await shareTextOnWeb(message);
-        if (!shared && active.current) setToast("当前浏览器不支持系统分享");
-      } else {
-        await Share.share({ message });
-      }
-    } catch (shareError) {
-      if (active.current && !isShareAbortError(shareError)) {
-        setToast("未能调起系统分享");
-      }
-    } finally {
-      quotePending.current = false;
-      if (active.current) setQuoteActionKey(undefined);
-    }
-  }
-
-  const quoteBusy = quoteActionKey !== undefined;
   const monthGroups = useMemo<AlbumMonthGroup[]>(
     () => groupPhotosByMonth(items ?? [], 3),
-    [items],
-  );
-  const quoteItems = useMemo<AlbumQuoteEntry[]>(
-    () => (items ?? []).filter((item): item is AlbumQuoteEntry => item.kind === "chat_quote"),
     [items],
   );
 
@@ -194,9 +127,6 @@ function ScopedAlbum({ scope, onBack }: AlbumProps) {
           }
         />
       </View>
-      <View style={styles.segmentWrap}>
-        <LiquidSegmentedControl items={ALBUM_TABS} selected={tab} onSelect={setTab} />
-      </View>
       {error !== "" && (
         <View accessibilityRole="alert" style={styles.errorBox}>
           <Text style={s.error}>{error}</Text>
@@ -206,141 +136,59 @@ function ScopedAlbum({ scope, onBack }: AlbumProps) {
     </View>
   );
 
-  const footerNode = items ? <Text style={styles.deviceFootnote}>仅保存于当前设备</Text> : undefined;
+  const footerNode = items && monthGroups.length > 0
+    ? <Text style={styles.deviceFootnote}>仅保存于当前设备</Text>
+    : undefined;
 
   return (
     <>
-      <TopGlassToast message={toast || undefined} topOffset={58} onHide={() => setToast("")} />
-      {tab === "photos" ? (
-        <FlatList
-          style={s.page}
-          contentContainerStyle={styles.listContent}
-          data={monthGroups}
-          keyExtractor={group => group.monthKey}
-          ListHeaderComponent={headerNode}
-          ListFooterComponent={footerNode}
-          ListEmptyComponent={error ? undefined : items ? (
-            <View style={styles.emptyPad}>
-              <GlassEmptyState
-                icon="images-outline"
-                title="暂无照片"
-                subtitle="在小家拍一张照片，或点右上角 + 导入"
-                actionLabel="添加照片"
-                actionIcon="add-outline"
-                onAction={() => void change(importPhoto, "照片没保存成功，请再试一次。")}
-              />
+      <FlatList
+        style={s.page}
+        contentContainerStyle={styles.listContent}
+        data={monthGroups}
+        keyExtractor={group => group.monthKey}
+        ListHeaderComponent={headerNode}
+        ListFooterComponent={footerNode}
+        ListEmptyComponent={error ? undefined : items ? (
+          <View style={styles.emptyPad}>
+            <GlassEmptyState
+              icon="images-outline"
+              title="暂无照片"
+              actionLabel="+ 添加照片"
+              onAction={() => void change(importPhoto, "照片没保存成功，请再试一次。")}
+            />
+          </View>
+        ) : (
+          <View style={styles.centerLoader}>
+            <DewdropLoader size="sm" accessibilityLabel="正在读取相册" />
+          </View>
+        )}
+        renderItem={({ item: group }) => (
+          <View style={styles.monthSection}>
+            <View style={styles.monthHeader}>
+              <Text style={styles.monthTitle}>{group.monthKey}</Text>
+              <Text style={styles.monthCount}>{group.count}</Text>
             </View>
-          ) : (
-            <View style={styles.centerLoader}>
-              <DewdropLoader size="sm" accessibilityLabel="正在读取相册" />
-            </View>
-          )}
-          renderItem={({ item: group }) => (
-            <View style={styles.monthSection}>
-              <View style={styles.monthHeader}>
-                <Text style={styles.monthTitle}>{group.monthKey}</Text>
-                <Text style={styles.monthCount}>{group.count}</Text>
-              </View>
-              <View style={styles.gridWrap}>
-                {group.rows.map((row, rowIdx) => (
-                  <View key={`${group.monthKey}:${rowIdx}`} style={styles.gridRow}>
-                    {row.map(photo => (
-                      <View key={photo.id} style={styles.gridCell}>
-                        <AlbumPhotoCell
-                          entry={photo}
-                          onDeleteRequest={() => setDeleteTargetId(photo.id)}
-                        />
-                      </View>
-                    ))}
-                    {row.length < 3 && Array.from({ length: 3 - row.length }).map((_, emptyIdx) => (
-                      <View key={`pad:${emptyIdx}`} style={styles.gridCell} />
-                    ))}
-                  </View>
-                ))}
-              </View>
-            </View>
-          )}
-        />
-      ) : (
-        <FlatList
-          style={s.page}
-          contentContainerStyle={styles.listContent}
-          data={quoteItems}
-          keyExtractor={item => item.id}
-          ListHeaderComponent={headerNode}
-          ListFooterComponent={footerNode}
-          ListEmptyComponent={error ? undefined : items ? (
-            <View style={styles.emptyPad}>
-              <GlassEmptyState
-                icon="chatbubble-ellipses-outline"
-                title="暂无原话"
-                subtitle="在聊天中长按喜欢的句子即可收藏到这里"
-              />
-            </View>
-          ) : (
-            <View style={styles.centerLoader}>
-              <DewdropLoader size="sm" accessibilityLabel="正在读取原话" />
-            </View>
-          )}
-          renderItem={({ item, index }) => {
-            const dateLabel = formatAlbumDotDate(item.quote.sentAt);
-            const popoverItems: GlassPopoverItem[] = [
-              {
-                key: "copy",
-                label: quoteActionKey === `${item.id}:copy` ? "复制中…" : "复制",
-                icon: "copy-outline",
-                disabled: busy || quoteBusy,
-                onPress: () => void copyQuote(item.id, item.quote),
-              },
-              ...(canShareQuote ? [{
-                key: "share",
-                label: quoteActionKey === `${item.id}:share` ? "分享中…" : "分享",
-                icon: "share-outline" as const,
-                disabled: busy || quoteBusy,
-                onPress: () => void shareQuote(item.id, item.quote),
-              }] : []),
-              {
-                key: "delete",
-                label: "删除",
-                icon: "trash-outline",
-                destructive: true,
-                disabled: busy || quoteBusy,
-                onPress: () => setDeleteTargetId(item.id),
-              },
-            ];
-            return (
-              <View
-                style={[
-                  styles.quoteRow,
-                  index > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: ui.line },
-                ]}
-              >
-                <View style={styles.quoteContent}>
-                  <Text selectable style={styles.quoteText}>{item.quote.text}</Text>
-                  <Text style={styles.quoteMeta}>{`${item.quote.speaker} · ${dateLabel}`}</Text>
+            <View style={styles.gridWrap}>
+              {group.rows.map((row, rowIdx) => (
+                <View key={`${group.monthKey}:${rowIdx}`} style={styles.gridRow}>
+                  {row.map(photo => (
+                    <View key={photo.id} style={styles.gridCell}>
+                      <AlbumPhotoCell
+                        entry={photo}
+                        onDeleteRequest={() => setDeleteTargetId(photo.id)}
+                      />
+                    </View>
+                  ))}
+                  {row.length < 3 && Array.from({ length: 3 - row.length }).map((_, emptyIdx) => (
+                    <View key={`pad:${emptyIdx}`} style={styles.gridCell} />
+                  ))}
                 </View>
-                <View>
-                  <PressableScale
-                    haptic="selection"
-                    accessibilityRole="button"
-                    accessibilityLabel="更多操作"
-                    onPress={() => setMenuId(item.id)}
-                    style={styles.moreBtn}
-                    contentStyle={styles.moreBtnInner}
-                  >
-                    <Ionicons name="ellipsis-horizontal" size={16} color={ui.muted} />
-                  </PressableScale>
-                  <GlassPopover
-                    visible={menuId === item.id}
-                    onClose={() => setMenuId(prev => prev === item.id ? undefined : prev)}
-                    items={popoverItems}
-                  />
-                </View>
-              </View>
-            );
-          }}
-        />
-      )}
+              ))}
+            </View>
+          </View>
+        )}
+      />
 
       <GlassConfirmSheet
         visible={Boolean(deleteTargetId)}
@@ -350,7 +198,7 @@ function ScopedAlbum({ scope, onBack }: AlbumProps) {
         onClose={() => { if (!busy) setDeleteTargetId(undefined); }}
         onConfirm={() => {
           if (deleteTargetId) {
-            void change(() => deleteAlbumEntry(scope, deleteTargetId), "这条留念没能删除。");
+            void change(() => deleteAlbumEntry(scope, deleteTargetId), "这张照片没能删除。");
           }
         }}
       />
@@ -369,6 +217,7 @@ function AlbumPhotoCell({
   const styles = useThemedStyles(createStyles);
   const { skin, ui } = useSkin();
   const [preview, setPreview] = useState(false);
+  const [chromeVisible, setChromeVisible] = useState(true);
   const [uri, setUri] = useState<string>();
   const [failed, setFailed] = useState(false);
   const [previewFailed, setPreviewFailed] = useState(false);
@@ -383,6 +232,7 @@ function AlbumPhotoCell({
 
   const attr: AlbumAttribution = resolveAlbumAttribution(entry);
   const dotDate = formatAlbumDotDate(entry.createdAt);
+  const dateTimeLabel = formatAlbumDateTime(entry.createdAt);
 
   useEffect(() => {
     mounted.current = true;
@@ -473,7 +323,12 @@ function AlbumPhotoCell({
           haptic="selection"
           accessibilityRole="button"
           accessibilityLabel={`查看照片 ${dotDate}`}
-          onPress={() => { setExportFeedback(undefined); setPreviewFailed(false); setPreview(true); }}
+          onPress={() => {
+            setExportFeedback(undefined);
+            setPreviewFailed(false);
+            setChromeVisible(true);
+            setPreview(true);
+          }}
           style={styles.squareTile}
           contentStyle={styles.squareTileInner}
         >
@@ -499,6 +354,8 @@ function AlbumPhotoCell({
       <MediaLightbox
         visible={preview}
         frostedBackdrop
+        chromeVisible={chromeVisible}
+        onSingleTap={() => setChromeVisible(v => !v)}
         title=""
         closeLabel="关闭大图"
         onClose={() => { if (!actionPending.current) setPreview(false); }}
@@ -550,22 +407,40 @@ function AlbumPhotoCell({
                   </PressableScale>
                 </>
               )}
-              <PressableScale
-                haptic="selection"
-                accessibilityRole="button"
-                accessibilityLabel="删除"
-                disabled={photoBusy}
-                onPress={() => {
-                  if (!actionPending.current) setPreview(false);
-                  onDeleteRequest();
-                }}
-                style={[styles.capsuleAction, photoBusy && styles.capsuleActionDisabled]}
-              >
-                <Ionicons name="trash-outline" size={16} color={ui.danger} />
-                <Text style={[styles.capsuleActionText, { color: ui.danger }]}>删除</Text>
-              </PressableScale>
             </View>
           </LiquidGlassSurface>
+        }
+        footer={
+          <View style={[styles.lightboxBottomBar, { backgroundColor: ui.scrim }]}>
+            <View style={styles.lightboxAttrLeft}>
+              {attr.kind === "COMPANION" ? (
+                <>
+                  <StableAvatar entityId={attr.id} name={attr.name ?? "家机"} role="companion" uri={attr.avatar} size={20} />
+                  <Text style={[styles.lightboxAttrText, { color: ui.onDark }]}>
+                    {attr.name} · {dateTimeLabel}
+                  </Text>
+                </>
+              ) : (
+                <Text style={[styles.lightboxAttrText, { color: ui.onDark }]}>
+                  你 · {dateTimeLabel}
+                </Text>
+              )}
+            </View>
+            <PressableScale
+              haptic="selection"
+              accessibilityRole="button"
+              accessibilityLabel="删除照片"
+              disabled={photoBusy}
+              onPress={() => {
+                if (!actionPending.current) setPreview(false);
+                onDeleteRequest();
+              }}
+              style={styles.lightboxDeleteBtn}
+              contentStyle={styles.lightboxDeleteInner}
+            >
+              <Ionicons name="trash-outline" size={18} color={ui.onDark} />
+            </PressableScale>
+          </View>
         }
         notice={exportFeedback ? (
           <Text
@@ -586,32 +461,16 @@ function AlbumPhotoCell({
                 <CommunityButton label="重试加载照片" disabled={photoBusy} onPress={retryPhoto} />
               </View>
             ) : uri ? (
-              <View style={styles.lightboxPhotoWrap}>
-                <Image
-                  key={attempt}
-                  accessibilityLabel={`照片 ${dotDate}`}
-                  source={{ uri }}
-                  contentFit="contain"
-                  transition={0}
-                  cachePolicy="memory-disk"
-                  style={styles.fullPhoto}
-                  onError={() => { if (activeAttempt.current === attempt) setPreviewFailed(true); }}
-                />
-                <View style={styles.lightboxAttrRow}>
-                  {attr.kind === "COMPANION" ? (
-                    <>
-                      <StableAvatar entityId={attr.id} name={attr.name ?? "家机"} role="companion" uri={attr.avatar} size={18} />
-                      <Text style={[styles.lightboxAttrText, { color: ui.onDark }]}>
-                        {attr.name}存入 · {dotDate}
-                      </Text>
-                    </>
-                  ) : (
-                    <Text style={[styles.lightboxAttrText, { color: ui.onDark }]}>
-                      你存入 · {dotDate}
-                    </Text>
-                  )}
-                </View>
-              </View>
+              <Image
+                key={attempt}
+                accessibilityLabel={`照片 ${dotDate}`}
+                source={{ uri }}
+                contentFit="contain"
+                transition={0}
+                cachePolicy="memory-disk"
+                style={styles.fullPhoto}
+                onError={() => { if (activeAttempt.current === attempt) setPreviewFailed(true); }}
+              />
             ) : (
               <DewdropLoader size="sm" style={styles.fullPhoto} accessibilityLabel="正在读取照片" />
             )
@@ -624,13 +483,12 @@ function AlbumPhotoCell({
 
 const createStyles = (ui: UiPalette) => StyleSheet.create({
   listContent: { paddingBottom: 48 },
-  headerBlock: { gap: 10, paddingBottom: 12 },
+  headerBlock: { gap: 10, paddingBottom: 6 },
   headerPad: { paddingHorizontal: CHROME.screenInset },
-  segmentWrap: { paddingHorizontal: CHROME.screenInset },
   circleHeaderBtn: { width: 44, height: 44, borderRadius: 22, overflow: "hidden" },
   circleHeaderBtnInner: { flex: 1, alignItems: "center", justifyContent: "center" },
   errorBox: { paddingHorizontal: CHROME.screenInset, gap: 8 },
-  emptyPad: { paddingHorizontal: CHROME.screenInset, paddingTop: 24 },
+  emptyPad: { paddingHorizontal: CHROME.screenInset, paddingTop: 48 },
   centerLoader: { paddingVertical: 40, alignItems: "center", justifyContent: "center" },
   monthSection: { marginBottom: 14 },
   monthHeader: {
@@ -658,19 +516,6 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     borderWidth: 1,
     overflow: "hidden",
   },
-  quoteRow: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    justifyContent: "space-between",
-    paddingHorizontal: CHROME.screenInset,
-    paddingVertical: 16,
-    gap: 12,
-  },
-  quoteContent: { flex: 1, minWidth: 0, gap: 6 },
-  quoteText: { fontSize: 16, lineHeight: 24, color: ui.ink },
-  quoteMeta: { fontSize: 12, color: ui.muted, fontVariant: ["tabular-nums"] },
-  moreBtn: { width: 36, height: 36, borderRadius: RADIUS.chip },
-  moreBtnInner: { width: 36, height: 36, alignItems: "center", justifyContent: "center" },
   deviceFootnote: {
     textAlign: "center",
     fontSize: 12,
@@ -684,14 +529,33 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   capsuleActionText: { fontSize: 13, fontWeight: "600" },
   previewNotice: { paddingHorizontal: 16, paddingBottom: 6 },
   previewFailure: { flex: 1, alignItems: "center", justifyContent: "center", gap: 8 },
-  lightboxPhotoWrap: { flex: 1, width: "100%", justifyContent: "center", gap: 12 },
   fullPhoto: { flex: 1, width: "100%" },
-  lightboxAttrRow: {
+  lightboxBottomBar: {
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "center",
-    gap: 6,
-    paddingBottom: 12,
+    justifyContent: "space-between",
+    paddingHorizontal: 16,
+    paddingVertical: 12,
   },
-  lightboxAttrText: { fontSize: 12.5, fontVariant: ["tabular-nums"] },
+  lightboxAttrLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    flex: 1,
+    minWidth: 0,
+  },
+  lightboxAttrText: {
+    fontSize: 13,
+    fontVariant: ["tabular-nums"],
+  },
+  lightboxDeleteBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+  },
+  lightboxDeleteInner: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
 });

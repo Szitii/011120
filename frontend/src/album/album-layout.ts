@@ -38,6 +38,19 @@ export function formatAlbumDotDate(iso: string): string {
   return `${y}.${m}.${d}`;
 }
 
+export function formatAlbumDateTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime()) || !iso.includes("T")) return formatAlbumDotDate(iso);
+  const hh = String(date.getHours()).padStart(2, "0");
+  const mm = String(date.getMinutes()).padStart(2, "0");
+  return `${formatAlbumDotDate(iso)} ${hh}:${mm}`;
+}
+
+export function shouldListenForScreenshots(routeType: string | undefined, signedIn: boolean): boolean {
+  if (!signedIn || !routeType) return false;
+  return routeType !== "album";
+}
+
 export function groupPhotosByMonth(entries: readonly AlbumEntry[], columns = 3): AlbumMonthGroup[] {
   const photos = entries.filter((item): item is AlbumPhotoEntry => item.kind !== "chat_quote");
   const map = new Map<string, AlbumPhotoEntry[]>();

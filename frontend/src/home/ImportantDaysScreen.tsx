@@ -11,9 +11,8 @@ import {
   type DayAttribution,
   type DayScale,
 } from "./important-days";
-import { WellTextInput } from "../components/NeumorphicWell";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ScrollView, StyleSheet, Text, View } from "react-native";
+import { ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import type { CompanionDays } from "../../../contracts/chat.ts";
 import { safeClientMessage } from "../adapters/real-api";
@@ -21,7 +20,7 @@ import { makeIdempotencyKey, type ChatClient } from "../chat/client";
 import { CommunityButton as Button, useCommunityStyles } from "../community/components";
 import { BottomSheet } from "../components/BottomSheet";
 import { DewdropLoader } from "../components/DewdropLoader";
-import { GlassPopover } from "../components/GlassPopover";
+import { GlassConfirmSheet } from "../components/GlassConfirmSheet";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { PressableScale } from "../components/PressableScale";
 import { StableAvatar } from "../components/StableAvatar";
@@ -41,7 +40,11 @@ const FIRSTS: Record<string, string> = {
   FIRST_POST: "第一条社区动态",
 };
 
-type Form = { kind: "add" | "marry" | "divorce" } | { kind: "delete"; id: string };
+type Form =
+  | { kind: "add" }
+  | { kind: "edit"; id: string; deletable: boolean; canEnd: boolean; editable: boolean }
+  | { kind: "divorce" }
+  | { kind: "delete"; id: string };
 
 function dayStatus(dateStr: string, todayStr?: string): { label: string; diffDays: number } | undefined {
   if (!todayStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr) || !/^\d{4}-\d{2}-\d{2}$/.test(todayStr)) return undefined;
@@ -61,7 +64,7 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
   const [scale, setScale] = useState<DayScale>("days");
   const [form, setForm] = useState<Form>();
   const [datePickerExpanded, setDatePickerExpanded] = useState(false);
-  const [menuItemId, setMenuItemId] = useState<string>();
+  const [confirmDelete, setConfirmDelete] = useState<{ kind: "delete" | "divorce"; id?: string; title: string }>();
   const [title, setTitle] = useState("");
   const [date, setDate] = useState("");
   const [error, setError] = useState("");
@@ -84,9 +87,9 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
     return () => { current = false; };
   }, [client, id, revision]);
 
-  function open(next: Form) {
-    setTitle("");
-    setDate(data?.today ?? "");
+  function open(next: Form, initialTitle = "", initialDate?: string) {
+    setTitle(initialTitle);
+    setDate(initialDate ?? data?.today ?? "");
     setDatePickerExpanded(false);
     setError("");
     command.current = undefined;
@@ -94,9 +97,9 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
   }
 
   const customCount = data?.items.filter(item => item.kind === "CUSTOM").length ?? 0;
-  const issue = data && (form?.kind === "add" || form?.kind === "marry")
-    ? dayIssue(form.kind, date, data.today, customCount) : "";
-  const blocked = !!issue || (form?.kind === "add" && !title.trim());
+  const issue = data && (form?.kind === "add" || (form?.kind === "edit" && form.editable))
+    ? dayIssue("add", date, data.today, form.kind === "edit" ? Math.max(0, customCount - 1) : customCount) : "";
+  const blocked = !!issue || ((form?.kind === "add" || (form?.kind === "edit" && form.editable)) && !title.trim());
 
   function changeDate(value: string) {
     command.current = undefined;
@@ -149,7 +152,13 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
           command.current ??= makeIdempotencyKey("day");
           await client.addCompanionDay?.(id, { title: title.trim(), date }, command.current);
           break;
-        case "marry": await client.marry?.(id, { date }); break;
+        case "edit":
+          if (form.editable) {
+            command.current ??= makeIdempotencyKey("day");
+            await client.addCompanionDay?.(id, { title: title.trim(), date }, command.current);
+            await client.deleteCompanionDay?.(id, form.id);
+          }
+          break;
         case "divorce": await client.divorce?.(id); break;
         case "delete": await client.deleteCompanionDay?.(id, form.id); break;
       }
@@ -269,18 +278,27 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
             {countdownRows.map((row, index) => {
               const highlight = row.key === nearestUpcomingKey;
               const attr = row.attribution;
+              const editable = row.deletable && Boolean(client.addCompanionDay);
               return (
-                <View
+                <PressableScale
                   key={row.key}
+                  haptic="selection"
+                  accessibilityRole="button"
+                  accessibilityLabel={`编辑 ${row.title}`}
+                  onPress={() => open(
+                    { kind: "edit", id: row.id, deletable: row.deletable, canEnd: row.canEnd, editable },
+                    row.title,
+                    row.date,
+                  )}
                   style={[
-                    styles.listRow,
                     index > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: ui.line },
                   ]}
+                  contentStyle={styles.listRow}
                 >
                   <View style={styles.rowLeft}>
                     <Text style={styles.rowTitle} numberOfLines={1}>{row.title}</Text>
                     <View style={styles.rowMetaLine}>
-                      <Text style={[typography.diaryDate, styles.rowDate]}>{formatDayDotDate(row.date)}</Text>
+                      <Text style={styles.rowDate}>{formatDayDotDate(row.date)}</Text>
                       {attr.kind === "COMPANION" ? (
                         <View style={styles.attrInline}>
                           <Text style={styles.rowDate}> · </Text>
@@ -300,33 +318,9 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
                         {row.status.label}
                       </Text>
                     )}
-                    {(row.deletable || row.canEnd) && (
-                      <>
-                        <PressableScale
-                          haptic="selection"
-                          accessibilityRole="button"
-                          accessibilityLabel={row.title + "的更多操作"}
-                          onPress={() => setMenuItemId(row.id)}
-                          style={styles.moreBtn}
-                          contentStyle={styles.moreBtnInner}
-                        >
-                          <Ionicons name="ellipsis-horizontal" size={16} color={ui.muted} />
-                        </PressableScale>
-                        <GlassPopover
-                          visible={menuItemId === row.id}
-                          onClose={() => setMenuItemId(undefined)}
-                          items={[{
-                            key: row.canEnd ? "divorce" : "delete",
-                            label: row.canEnd ? "解除婚姻" : "删除日子",
-                            icon: row.canEnd ? "heart-dislike-outline" : "trash-outline",
-                            destructive: true,
-                            onPress: () => open(row.canEnd ? { kind: "divorce" } : { kind: "delete", id: row.id }),
-                          }]}
-                        />
-                      </>
-                    )}
+                    <Ionicons name="chevron-forward" size={14} color={ui.muted} />
                   </View>
-                </View>
+                </PressableScale>
               );
             })}
           </View>
@@ -339,14 +333,35 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
     <BottomSheet
       glass
       visible={!!form}
-      title={form?.kind === "divorce" ? "解除婚姻" : form?.kind === "delete" ? "删除重要日子" : "新增"}
+      title={form?.kind === "edit" ? "编辑" : form?.kind === "divorce" ? "解除婚姻" : form?.kind === "delete" ? "删除重要日子" : "新增"}
       actions={
-        <Button
-          primary
-          label={busy ? "正在保存…" : form?.kind === "divorce" ? "确认解除" : form?.kind === "delete" ? "确认删除" : "保存"}
-          disabled={busy || blocked}
-          onPress={() => void save()}
-        />
+        <View style={styles.sheetFooterActions}>
+          {(form?.kind === "add" || (form?.kind === "edit" && form.editable) || form?.kind === "divorce" || form?.kind === "delete") && (
+            <Button
+              primary
+              label={busy ? "正在保存…" : form?.kind === "divorce" ? "确认解除" : form?.kind === "delete" ? "确认删除" : "保存"}
+              disabled={busy || blocked}
+              onPress={() => void save()}
+            />
+          )}
+          {form?.kind === "edit" && (form.deletable || form.canEnd) && (
+            <PressableScale
+              haptic="selection"
+              accessibilityRole="button"
+              disabled={busy}
+              onPress={() => {
+                const target = { kind: form.canEnd ? "divorce" as const : "delete" as const, id: form.id, title };
+                setForm(undefined);
+                setConfirmDelete(target);
+              }}
+              contentStyle={styles.sheetDeleteTextBtn}
+            >
+              <Text style={[styles.sheetDeleteText, { color: ui.danger }]}>
+                {form.canEnd ? "解除婚姻" : "删除"}
+              </Text>
+            </PressableScale>
+          )}
+        </View>
       }
       avoidKeyboard
       onClose={() => { if (!pending.current) setForm(undefined); }}
@@ -354,18 +369,18 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
       <View style={styles.sheetCard}>
         {form?.kind === "divorce" && <Text style={s.body}>确认后立即生效，历史记录会保留。</Text>}
         {form?.kind === "delete" && <Text style={s.body}>确认删除这个日子？</Text>}
-        {form?.kind === "add" && data && (
+        {(form?.kind === "add" || form?.kind === "edit") && data && (
           <View style={styles.sheetFormGroup}>
             <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.cardInner} style={StyleSheet.absoluteFill} />
             <View style={styles.sheetFieldRow}>
               <Text style={styles.sheetFieldLabel}>名称</Text>
-              <WellTextInput
+              <TextInput
                 accessibilityLabel="日子名称"
                 placeholder="例如：第一次看海"
                 placeholderTextColor={ui.placeholder}
                 style={styles.sheetFieldInput}
                 value={title}
-                editable={!busy}
+                editable={!busy && (form.kind === "add" || form.editable)}
                 onChangeText={value => { command.current = undefined; setError(""); setTitle(Array.from(value).slice(0, 20).join("")); }}
               />
               <Text style={styles.charCount}>{Array.from(title).length}/20</Text>
@@ -375,23 +390,26 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
                 haptic="selection"
                 accessibilityRole="button"
                 accessibilityState={{ expanded: datePickerExpanded }}
+                disabled={form.kind === "edit" && !form.editable}
                 onPress={() => setDatePickerExpanded(v => !v)}
                 style={styles.sheetDateTrigger}
                 contentStyle={styles.sheetDateTriggerInner}
               >
                 <Text style={styles.sheetFieldLabel}>日期</Text>
                 <View style={styles.sheetDateRight}>
-                  <Text style={[typography.diaryDate, styles.sheetDateValue]}>{formatDayDotDate(date || data.today)}</Text>
-                  <Ionicons name={datePickerExpanded ? "chevron-up" : "chevron-down"} size={15} color={ui.muted} />
+                  <Text style={styles.sheetDateValue}>{formatDayDotDate(date || data.today)}</Text>
+                  {(form.kind === "add" || form.editable) && (
+                    <Ionicons name={datePickerExpanded ? "chevron-up" : "chevron-down"} size={15} color={ui.muted} />
+                  )}
                 </View>
               </PressableScale>
-              {datePickerExpanded && (
+              {datePickerExpanded && (form.kind === "add" || form.editable) && (
                 <View style={styles.sheetDateExpanded}>
-                  <WellTextInput
+                  <TextInput
                     accessibilityLabel="日期，输入八位年月日"
                     placeholder="20260807"
                     placeholderTextColor={ui.placeholder}
-                    style={s.input}
+                    style={[styles.sheetDateInput, { borderColor: ui.line, color: ui.ink }]}
                     value={date}
                     keyboardType="number-pad"
                     selectTextOnFocus
@@ -423,10 +441,40 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
             </View>
           </View>
         )}
+        {form?.kind === "edit" && !form.editable && (
+          <Text style={styles.rowDate}>里程碑记录由系统自动生成，暂不支持修改。</Text>
+        )}
         {!!issue && <Text style={s.error}>{issue}</Text>}
         {!!error && <Text accessibilityRole="alert" style={s.error}>{error}</Text>}
       </View>
     </BottomSheet>
+
+    <GlassConfirmSheet
+      visible={!!confirmDelete}
+      title={confirmDelete?.kind === "divorce" ? "解除婚姻？" : `删除「${confirmDelete?.title ?? "重要日子"}」？`}
+      message="删除后仅从当前列表移除。"
+      confirmLabel={confirmDelete?.kind === "divorce" ? "解除" : "删除"}
+      onClose={() => { if (!busy) setConfirmDelete(undefined); }}
+      onConfirm={() => {
+        const target = confirmDelete;
+        if (!target) return;
+        setConfirmDelete(undefined);
+        void (async () => {
+          pending.current = true;
+          setBusy(true);
+          try {
+            if (target.kind === "divorce") await client.divorce?.(id);
+            else if (target.id) await client.deleteCompanionDay?.(id, target.id);
+            if (alive.current) reload(v => v + 1);
+          } catch (problem) {
+            if (alive.current) setError(safeClientMessage(problem).title);
+          } finally {
+            pending.current = false;
+            if (alive.current) setBusy(false);
+          }
+        })();
+      }}
+    />
   </>;
 }
 
@@ -525,6 +573,8 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   },
   rowDate: {
     fontSize: 12,
+    fontWeight: "400",
+    lineHeight: 16,
     color: ui.muted,
     fontVariant: ["tabular-nums"],
   },
@@ -549,6 +599,18 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     fontSize: 12,
     color: ui.muted,
     paddingTop: 4,
+  },
+  sheetFooterActions: {
+    gap: 6,
+  },
+  sheetDeleteTextBtn: {
+    minHeight: 40,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  sheetDeleteText: {
+    fontSize: 14,
+    fontWeight: "500",
   },
   sheetCard: { gap: 12, paddingBottom: 8 },
   sheetFormGroup: {
@@ -575,6 +637,7 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     color: ui.ink,
     backgroundColor: "transparent",
     paddingHorizontal: 0,
+    paddingVertical: 0,
   },
   charCount: {
     fontSize: 12,
@@ -601,12 +664,22 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   },
   sheetDateValue: {
     fontSize: 14,
+    fontWeight: "400",
     color: ui.muted,
     fontVariant: ["tabular-nums"],
   },
   sheetDateExpanded: {
     paddingBottom: 12,
     gap: 8,
+  },
+  sheetDateInput: {
+    height: 44,
+    borderRadius: RADIUS.chip,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 12,
+    fontSize: 14,
+    backgroundColor: "transparent",
+    fontVariant: ["tabular-nums"],
   },
   quickDateRow: {
     flexDirection: "row",
