@@ -1,4 +1,4 @@
-import { useMemo, type ComponentProps } from "react";
+import { useDeferredValue, useMemo, type ComponentProps } from "react";
 import { FlatList, StyleSheet, Text } from "react-native";
 import { Pressable } from "../components/TouchTarget";
 import type { Chat, ChatMessage } from "../../../contracts/chat";
@@ -28,8 +28,9 @@ export function GlobalChatSearch({ chats, error, onRefresh, client, query, onCha
   onOpenSupport?: () => void;
 }) {
   const styles = useThemedStyles(createStyles);
+  const deferredQuery = useDeferredValue(query);
   const { rows, keyword } = useMemo(() => {
-    const results = searchConversations(chats ?? [], client.localHistory?.() ?? NO_HISTORY, query, client.isMessageRecalled, client.isShareUnavailable);
+    const results = searchConversations(chats ?? [], client.localHistory?.() ?? NO_HISTORY, deferredQuery, client.isMessageRecalled, client.isShareUnavailable);
     const rows: Row[] = [];
     const showSupport = Boolean(onOpenSupport && results.keyword && "官方 人工客服 意见反馈".includes(results.keyword));
     if (results.conversations.length || showSupport) {
@@ -51,7 +52,7 @@ export function GlobalChatSearch({ chats, error, onRefresh, client, query, onCha
       }
     }
     return { rows, keyword: results.keyword };
-  }, [chats, client, onOpenSupport, query]);
+  }, [chats, client, onOpenSupport, deferredQuery]);
 
   function highlighted(parts: ReturnType<typeof highlightHistory>, style: ComponentProps<typeof Text>["style"]) {
     return <Text numberOfLines={1} style={style}>{parts.map((part, index) => (

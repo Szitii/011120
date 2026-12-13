@@ -85,3 +85,10 @@ test("notification previews hide tool data and role markers", () => {
   assert.equal(noticeSummary({ body: "【用户】(语音) 你好＜│DSML│calls＞内部参数＜/│DSML│calls＞" }), "你好");
   assert.equal(noticeSummary({ summary: "<tool_calls>内部参数</tool_calls>" }), "外部 Agent 输出了异常格式，请检查连接器设置");
 });
+
+test("会话名称快速匹配与高亮在中文、英文、全角和组合字符下保持一致", () => {
+  for (const [title, query] of [["小家ABC", "abc"], ["ＭＡＵＶＥ", "mauve"], ["Cafe\u0301", "é"], ["日记", "相册"]]) {
+    const result = searchConversations([chat("id", title, "无", null)], new Map(), query);
+    assert.equal(!!result.conversations.length, highlightHistory(title, result.keyword).some(part => part.matched));
+  }
+});

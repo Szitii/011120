@@ -14,12 +14,17 @@ export function searchConversations(
   const conversations: { chat: Chat; title: string; matchedMember?: string }[] = [];
   const records: { chat: Chat; message: ChatMessage; summary: string }[] = [];
   if (!keyword) return { keyword, conversations, records };
+  // Ordinary Latin and Chinese labels need no per-character highlight offsets.
+  const matches = (value: string) => /^[\x00-\x7f\u3400-\u9fff]*$/.test(value)
+    ? value.toLowerCase().includes(keyword)
+    : highlightHistory(value, keyword).some(part => part.matched);
   for (const chat of chats) {
     const title = chat.title || chat.members.map(member => member.displayName).join("、") || "会话";
-    const matches = (value: string) => highlightHistory(value, keyword).some(part => part.matched);
-    const matchedMember = chat.members.find(member => matches(member.displayName))?.displayName;
     if (matches(title)) conversations.push({ chat, title });
-    else if (matchedMember) conversations.push({ chat, title, matchedMember });
+    else {
+      const matchedMember = chat.members.find(member => matches(member.displayName))?.displayName;
+      if (matchedMember) conversations.push({ chat, title, matchedMember });
+    }
 
     const candidates = mergeChatMessages(history.get(chat.id) ?? [], chat.lastMessage ? [chat.lastMessage] : [],
       isRecalled, hiddenShare);
