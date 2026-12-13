@@ -14,7 +14,7 @@ import { WellTextInput } from "../components/NeumorphicWell";
 import { RADIUS, SPACING } from "../theme/layoutTokens";
 import { useSkin } from "../theme/SkinProvider";
 import type { ChatClient } from "./client";
-import { skillSummary, WORLD_TEXT_LIMIT, worldEntryInput } from "./settings-details";
+import { knowledgeCapacity, skillSummary, WORLD_TEXT_LIMIT, worldEntryInput } from "./settings-details";
 import { SettingsEditPage } from "./SettingsEditPage";
 import type { SettingsResource } from "./useSettingsResource";
 
@@ -77,6 +77,7 @@ export function ChatKnowledgeSettings({ client, companionId, world, skills, kind
   const muted = { color: ui.muted, lineHeight: 19 };
 
   return <View style={styles.stack}>
+    {isWorld && <Text style={muted}>{knowledgeCapacity("world", worldItems.length)}</Text>}
     {isWorld ? worldItems.map(entry => (
       <GlassSettingsGroup key={entry.id}>
         <View style={styles.entry}>
@@ -159,6 +160,9 @@ export function KnowledgeEditor({ client, companionId, world, skills, edit, onCl
   return <SettingsEditPage title={`${edit.entry ? "编辑" : "新增"}${isWorld ? "世界书条目" : "自定义技能"}`}
     onClose={onClose} onSave={valid ? save : undefined}
     errorMessage={error => {
+      if (isWorld && error instanceof ApiProblemError && error.status === 409 && error.code === "INVALID_STATE") {
+        return "世界书可能已变化或已满。请先复制输入内容，再返回检查条目。";
+      }
       if (error instanceof ApiProblemError && error.status === 422) {
         const field = error.field === "body" ? "正文" : isWorld ? "触发词" : "技能名称";
         const reasons: Record<string, string> = { CREDENTIAL: "看起来含有密码或密钥", PRIVATE_DATA: "看起来含有邮箱或电话",
@@ -171,6 +175,8 @@ export function KnowledgeEditor({ client, companionId, world, skills, edit, onCl
       <Text style={{ color: ui.muted }}>{isWorld ? "每行一个触发词，最多 8 个，每个最多 40 字" : "技能名称，最多 20 字"}</Text>
       <WellTextInput accessibilityLabel={isWorld ? "触发词" : "技能名称"} value={label} onChangeText={setLabel}
         editable={!busy} multiline={isWorld} scrollEnabled={isWorld} style={[styles.input, isWorld && styles.triggerInput, { color: ui.ink }]} />
+      {isWorld && !!label.trim() && !worldEntryInput(label, "x", enabled) &&
+        <Text style={{ color: ui.danger }}>请检查触发词的行数、长度和特殊字符。</Text>}
       <Text style={{ color: ui.muted }}>正文</Text>
       <WellTextInput accessibilityLabel={isWorld ? "世界书正文" : "技能正文"} value={body} onChangeText={setBody}
         editable={!busy} multiline scrollEnabled style={[styles.input, styles.body, { color: ui.ink }]} />

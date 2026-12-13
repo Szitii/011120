@@ -55,3 +55,16 @@ export function worldEntryInput(triggerText: string, text: string, enabled: bool
   if (keys.length >= 1 && keys.length <= 8 && keys.every(key => unicodeLength(key) <= 40 && !/[\p{Cc}\u2028\u2029]/u.test(key))
     && body && unicodeLength(body) <= WORLD_TEXT_LIMIT) return { keys, body, enabled };
 }
+
+export function knowledgeCapacity(kind: "memory" | "world", count: number) {
+  const max = kind === "memory" ? MEMORY_LIMIT : WORLD_LIMIT;
+  const label = kind === "memory" ? "长期记忆" : "世界书";
+  return count >= max ? `${label}已满（${max} 条），删除一条后可继续添加。` : `${label} · ${count}/${max} 条`;
+}
+
+export function phraseIssue(phrase: string, meaning: string) {
+  if (unicodeLength(phrase.trim()) > 40) return "暗号最多 40 字。";
+  if (unicodeLength(meaning.trim()) > 200) return "含义最多 200 字。";
+  if (!phrase.trim() && meaning.trim()) return "请先填写暗号。";
+  return "";
+}

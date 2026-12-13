@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import type { MemoryList } from "../../../contracts/chat";
-import { safeClientMessage } from "../adapters/real-api";
+import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
 import { CommunityButton } from "../community/components";
 import { DewdropLoader } from "../components/DewdropLoader";
 import { GlassConfirmSheet } from "../components/GlassConfirmSheet";
@@ -14,7 +14,7 @@ import { useCommandKeys } from "../state/useCommandKeys";
 import { CHROME, SPACING } from "../theme/layoutTokens";
 import { useSkin } from "../theme/SkinProvider";
 import type { ChatClient } from "./client";
-import { MEMORY_LIMIT, MEMORY_TEXT_LIMIT, memoryInput } from "./settings-details";
+import { knowledgeCapacity, MEMORY_LIMIT, MEMORY_TEXT_LIMIT, memoryInput } from "./settings-details";
 import { SettingsEditPage } from "./SettingsEditPage";
 import { useSettingsResource, type SettingsResource } from "./useSettingsResource";
 import { SubPageHeader } from "../components/SubPageHeader";
@@ -55,7 +55,7 @@ export function MemorySettings({ client, companionId, resource }: {
   if (!items.length) return <GlassEmptyState icon="albums-outline" title="还没有长期记忆"
     subtitle="点右上角的加号，记下一件想让 TA 记住的事。" style={styles.empty} />;
   return <>
-    <GlassSettingsGroup title="长期记忆">
+    <GlassSettingsGroup title={knowledgeCapacity("memory", items.length)}>
       {items.map(item => <View key={item.id} style={styles.entry}>
         <Text selectable style={{ color: ui.ink, lineHeight: 20 }}>{item.body}</Text>
         <View style={styles.footer}>
@@ -92,7 +92,10 @@ export function MemoryEditor({ client, companionId, resource, onClose }: {
   const count = Array.from(draft.trim()).length;
   const value = memoryInput(draft, resource.data?.items.length ?? 0);
   const addMemory = client.addMemory;
-  return <SettingsEditPage title="新增长期记忆" onClose={onClose} onSave={value && addMemory ? async () => {
+  return <SettingsEditPage title="新增长期记忆"
+    errorMessage={error => error instanceof ApiProblemError && error.status === 409 && error.code === "INVALID_STATE"
+      ? "记忆列表可能已变化或已满。请先复制正文，再返回检查容量。" : safeClientMessage(error).title}
+    onClose={onClose} onSave={value && addMemory ? async () => {
     const item = await addMemory(companionId, value, keys.forRequest("memory", value));
     keys.complete("memory");
     resource.setData(current => ({ items: [item, ...(current?.items ?? []).filter(previous => previous.id !== item.id)] }));

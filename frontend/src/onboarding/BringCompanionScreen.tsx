@@ -1,3 +1,4 @@
+import { MEMORY_LIMIT, WORLD_LIMIT } from "../chat/settings-details";
 import { KeyboardSafeFormView } from "../components/KeyboardSafeFormView";
 import { templatePreview } from "./template-preview";
 import { PersonaSettings } from "../chat/PersonaSettings";
@@ -241,7 +242,7 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
         if (method === "card" && error instanceof ApiProblemError && error.code === "IMPORT_NAME_REQUIRED") {
           setMissingName(true);
         }
-        setMessage(importMessage(error));
+        setMessage(importMessage(error, step === "review" && !!existingCompanionId));
       }
     } finally {
       pending.current = false;
@@ -648,6 +649,8 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
       </GlassCard>}
 
       {step === "review" && <>
+        {existingCompanionId && candidates.some(item => item.field === "worldEntry" || item.field === "memory") &&
+          <Text style={s.body}>已有内容和新条目合计，记忆最多 {MEMORY_LIMIT} 条，世界书最多 {WORLD_LIMIT} 条。可取消勾选不需要的条目。</Text>}
         {candidates.map(item => <GlassCard key={item.id}>
           <Text style={s.label}>{labels[item.field] ?? "资料"}</Text>
           <Text style={s.body}>{item.approvable && item.value != null
@@ -716,13 +719,16 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
   </>;
 }
 
-function importMessage(error: unknown): string {
+function importMessage(error: unknown, updating = false): string {
   if (error instanceof ApiProblemError) {
     if (error.code === "COMPANION_LIMIT") return COMPANION_LIMIT_MESSAGE;
     if (error.code === "IMPORT_NAME_REQUIRED") return "请先给家机填一个名字。";
     if (error.status === 413) return "角色卡超过 256 KB，请删减后再试。";
     if (error.status === 415 || error.status === 400) return "这份资料无法读取，请检查名字与角色卡格式。";
     if (error.status === 404) return "这次审核已不可用，请返回重新核对资料。";
+    if (updating && error.status === 409 && error.code === "INVALID_STATE") {
+      return "更新未完成。请检查审核状态或减少勾选的记忆、世界书条目后再试。";
+    }
     if (error.status === 409) return "审核状态已经变化，请返回重新核对资料。";
   }
   return safeClientMessage(error).title;
