@@ -1194,11 +1194,11 @@ ${entry.body}`;
             </View>
           )}
 
-          {readError && (
+          {readError && !loading && !loadingOlder && (
             <GlassEmptyState
               icon="cloud-offline-outline"
               title={readError.title}
-              actionLabel="重新加载"
+              actionLabel={readError.cursor ? "重试加载更早的日记" : "重新加载"}
               onAction={() => void read(readError.cursor)}
               compact
             />

@@ -43,7 +43,14 @@ function albumRows(items: AlbumEntry[], singleColumn: boolean): AlbumEntry[][] {
   return rows;
 }
 
-export function AlbumScreen({ scope, onBack }: { scope: HomeScope; onBack?: () => void }) {
+type AlbumProps = { scope: HomeScope; onBack?: () => void };
+
+export function AlbumScreen(props: AlbumProps) {
+  const { ownerId, companionId } = props.scope;
+  return <ScopedAlbum key={JSON.stringify([ownerId, companionId])} {...props} />;
+}
+
+function ScopedAlbum({ scope, onBack }: AlbumProps) {
   const s = useCommunityStyles();
   const { ui } = useSkin();
   const [items, setItems] = useState<AlbumEntry[]>();
@@ -175,7 +182,7 @@ export function AlbumScreen({ scope, onBack }: { scope: HomeScope; onBack?: () =
           title="相册"
           onBack={onBack}
           right={
-            <CommunityButton primary label="添加照片" disabled={busy}
+            <CommunityButton primary label="添加照片" disabled={busy || !items}
               onPress={() => void change(importPhoto, "照片没保存成功，请再试一次。")} />
           }
         />
@@ -185,12 +192,12 @@ export function AlbumScreen({ scope, onBack }: { scope: HomeScope; onBack?: () =
           <CommunityButton label="重新加载" onPress={() => { setError(""); void refresh(); }} />
         </View>}
       </View>}
-      ListEmptyComponent={items ? <View style={[s.card, styles.empty]}>
+      ListEmptyComponent={error ? undefined : items ? <View style={[s.card, styles.empty]}>
           <Image source={require("../../assets/album-polaroid.png")} style={styles.emptyIcon} contentFit="contain" />
           <Text style={s.author}>还没有留念</Text>
           <Text style={s.meta}>可以在小家拍张照片，或从聊天里留下一句话。</Text>
         </View>
-        : !error ? <DewdropLoader size="sm" accessibilityLabel="正在读取相册" /> : undefined}
+        : <DewdropLoader size="sm" accessibilityLabel="正在读取相册" />}
       renderItem={({ item: row }) => <View style={styles.gridRow}>
         {row.map(item => {
           const cardTitle = item.kind === "room_snapshot" ? "小家拍立得" : item.kind === "local_photo" ? "照片" : "珍藏瞬间";
