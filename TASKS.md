@@ -587,3 +587,6 @@
 - [x] 2026-12-13 20:05 ｜ W15（接力 P1）砍掉 `CreationHub` 创作抽屉，将 `晒小家 / 外观分享 / 小家教程 / 小家求助` 归回 `SEED_TOPICS`；新增独立全屏 `CreationPlazaScreen`（顶栏 `[ < ] 创作广场 [ 🔍 / + ]`、分段 `精选 / 外观 / 技能 / 角色`、首帧即渲染返回按钮与骨架、零伪造热门数据；外观引导 `#外观分享`、技能复用 `SkillHallScreen` 单栏、角色展示公开模板且不涉私人家机），并补齐 `BottomSheet` 关闭中断与单次消费 3 项单测。`npx tsc --noEmit`、`npm test`（355/355）与 `git diff --check` 全绿；待 8086 iOS 真机 Reload 验收。
 
 - [x] 2026-12-13 20:51 ｜ W16（创作广场去套娃与视觉收口）已先将 P0 + P1 初版归档提交至本地 `feat/community-first`（`69bf50c`）；随后完成 4 项精修：`SkillHallScreen` 嵌入态去重搜索/按钮/二级分段并收敛 `[家机名 ⌄]` + 筛选胶囊至单行；`CreationPlazaScreen` 模板卡改用 `LiquidGlassSurface` 通透玻璃（去纯白硬块、去漆黑大按钮、去重复备注及精选底部残留话题）；`外观` 分页去除断裂无框按钮并优先展示真实 `#外观分享` 带图双列；收口全广场唯一顶栏 `+` 入口按分页分流（`精选` 弹 `BottomSheet` 三选、`外观` 进 `#外观分享`、`技能` 直达投稿、`角色` 进公开模板说明）。`npx tsc --noEmit`、`npm test`（355/355）、`git diff --check` 与 8086 iOS 200 通过，待真机 Reload 验收。
+
+- [x] 2026-12-13 21:06 ｜ `feat/community-first`（`5facd0d`，含 W00–W16：去日常水母开屏、`BottomSheet` 关闭中断修复与单测、全屏创作广场及去套娃精修）合入 `origin/main` 并同步双份 `TASKS.md`。
+- [ ] 排查并根治静置时偶发闪一下（疑似后台定时轮询触发整树重绘） ｜ 新增：2026-12-13 21:06
