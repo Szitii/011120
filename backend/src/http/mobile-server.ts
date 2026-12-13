@@ -2,6 +2,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { Connections } from "../connections/model.ts";
 import type { Tools } from "../tools/box.ts";
 import { MAX_IMPORT_BYTES } from "../companion-import/policy.ts";
+import { MAX_CHAT_LOG_BYTES } from "../chat-log/parse.ts";
 import { MAX_VOICE_REQUEST_BYTES } from "../chat/http.ts";
 import type { ChatCatalog } from "../chat/models.ts";
 import { ChatReplies, devChatModel } from "../chat/replies.ts";
@@ -13,6 +14,10 @@ import type { MvpHttpRequest, OwnerSessionResolver } from "./types.ts";
 
 // The largest body any route takes is a voice message (a minute of audio, base64 in JSON); every route caps its own fields.
 const MAX_BODY_BYTES = Math.max(MAX_IMPORT_BYTES, MAX_VOICE_REQUEST_BYTES);
+// Except a chat export, which is a whole file: only the two routes that read one take that much.
+const CHAT_LOG_ROUTE = /^\/v0\/(?:chat-logs\/speakers|companion-imports\/chat-log)\/?(?:\?|$)/;
+// Room for the JSON around the text and for the escapes inside it.
+const MAX_CHAT_LOG_BODY_BYTES = MAX_CHAT_LOG_BYTES + 512 * 1024;
 const CORS_HEADERS = {
   "access-control-allow-origin": "*",
   "access-control-allow-headers": "authorization, content-type, idempotency-key, if-match, range, x-trace-id",
@@ -26,15 +31,23 @@ const TRANSPORT_PROBLEMS: Readonly<Record<string, readonly [number, string]>> = 
   TRANSPORT_ERROR: [500, "The mobile HTTP host could not complete the request."],
 };
 
+// A body over its limit is read to its end and thrown away, so the sender gets the 413 (answering in the
+// middle of an upload breaks the connection instead, and an app cannot tell that from no network). Up to
+// this much; past it the connection is broken after all.
+const MAX_DISCARDED_BYTES = 32 * 1024 * 1024;
+
 const collectBody = async (request: IncomingMessage): Promise<unknown> => {
   const chunks: Buffer[] = [];
+  const most = request.method === "POST" && CHAT_LOG_ROUTE.test(request.url ?? "") ? MAX_CHAT_LOG_BODY_BYTES : MAX_BODY_BYTES;
   let bytes = 0;
   for await (const chunk of request) {
     const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     bytes += buffer.length;
-    if (bytes > MAX_BODY_BYTES) throw new Error("REQUEST_TOO_LARGE");
-    chunks.push(buffer);
+    if (bytes > MAX_DISCARDED_BYTES) throw new Error("REQUEST_TOO_LARGE");
+    if (bytes > most) chunks.length = 0;
+    else chunks.push(buffer);
   }
+  if (bytes > most) throw new Error("REQUEST_TOO_LARGE");
   const raw = Buffer.concat(chunks).toString("utf8");
   if (raw.trim() === "") return undefined;
   try {

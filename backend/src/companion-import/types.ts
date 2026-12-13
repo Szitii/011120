@@ -21,8 +21,13 @@ export interface ImportFinding {
   readonly safePreview?: string;
 }
 
+/**
+ * "body": the one persona text (the app's 人设 box since 0119), from our own `persona` field of a card.
+ * A twin made from a chat export (chat-log/twin.ts) arrives as such a card.
+ */
 export type IdentityField =
   | "displayName"
+  | "body"
   | "identitySummary"
   | "personaTraits"
   | "speakingStyle"

@@ -251,6 +251,116 @@ paths:
           $ref: '#/components/responses/Problem'
         '415':
           $ref: '#/components/responses/Problem'
+  /companion-imports/chat-log:
+    post:
+      x-capability-status: implemented
+      operationId: createChatLogImport
+      summary: Make a Companion that talks like one person of a chat export
+      description: >-
+        The export (WeChat via WeFlow or WeChatMsg, QQChatExporter, Telegram, WhatsApp, or plain text;
+        the server tells the format) is read and not kept. No model is asked. What is made of it, a
+        name, one persona text of counted writing habits (candidate field `body`) and real exchanges
+        as the example dialogue, is reviewed and approved like an uploaded character card.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [text, speaker]
+              properties:
+                text:
+                  type: string
+                  minLength: 1
+                  maxLength: 4194304
+                  description: The whole export file as text. The request body may be up to 4.5 MB on this route.
+                speaker:
+                  type: string
+                  minLength: 1
+                  maxLength: 200
+                  description: The id of the person to make the twin of, from POST /chat-logs/speakers.
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 200
+                  description: What the Companion is to be called; left out, what the export calls the person.
+      responses:
+        '201':
+          description: The import review, with what it was made from
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ImportReview'
+                  - type: object
+                    required: [chatLog]
+                    properties:
+                      chatLog:
+                        type: object
+                        required: [format, messages, examples]
+                        properties:
+                          format: { $ref: '#/components/schemas/ChatLogFormat' }
+                          messages: { type: integer, description: How many typed messages of the person were used. }
+                          examples: { type: integer, description: How many real exchanges were kept as the example dialogue. }
+        '400':
+          description: >-
+            Also CHAT_LOG_UNREADABLE (no known format, or nothing typed in it), CHAT_LOG_SPEAKER_UNKNOWN
+            and CHAT_LOG_TOO_SHORT (fewer than 30 usable messages of the person).
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
+        '413':
+          $ref: '#/components/responses/Problem'
+        '415':
+          $ref: '#/components/responses/Problem'
+  /chat-logs/speakers:
+    post:
+      x-capability-status: implemented
+      operationId: readChatLogSpeakers
+      summary: Name the people in a chat export and how much each wrote; nothing is kept
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [text]
+              properties:
+                text:
+                  type: string
+                  minLength: 1
+                  maxLength: 4194304
+      responses:
+        '200':
+          description: The speakers, those who wrote most first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [format, messages, speakers]
+                properties:
+                  format: { $ref: '#/components/schemas/ChatLogFormat' }
+                  messages: { type: integer, description: Typed messages in the export. }
+                  speakers:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, name, messages, self]
+                      properties:
+                        id: { type: string }
+                        name: { type: string }
+                        messages: { type: integer }
+                        self: { type: boolean, description: The export marks this speaker as the person who made it. }
+        '400':
+          $ref: '#/components/responses/Problem'
+        '413':
+          $ref: '#/components/responses/Problem'
+        '415':
+          $ref: '#/components/responses/Problem'
   /companion-imports/{importId}:
     get:
       x-capability-status: implemented
@@ -944,12 +1054,14 @@ components:
         field:
           type: string
           description: |
-            An identity field (displayName, identitySummary, personaTraits, dialogueExamples, ...), or
+            An identity field (displayName, body, identitySummary, personaTraits, dialogueExamples, ...), or
             `memory`: one entry of the card's `memories` list (strings, at most 50, each at most 500
             characters), or `worldEntry`: one entry of the card's `character_book` (at most 50).
             Approved memory candidates become the Companion's memories (GET /v0/companions/{id}/memories)
             and approved worldEntry candidates its world book (GET /v0/companions/{id}/world-entries),
             not identity fields. `dialogueExamples` comes from the card's `mes_example`, cut to 1500 characters.
+            `body` is the one persona text, from our own `persona` field of a card (cut to 3000 characters)
+            or made from a chat export (POST /companion-imports/chat-log).
         value:
           description: |
             The text; for a worldEntry candidate an object {keys, body} (up to 8 trigger words, the text
@@ -960,9 +1072,10 @@ components:
         blockedByFindingIds:
           type: array
           items: { type: string }
+    ChatLogFormat:
+      enum: [WEFLOW_JSON, WEFLOW_CHATLAB, QQ_EXPORTER, TELEGRAM_JSON, WECHATMSG_CSV, WHATSAPP_TEXT, PLAIN_JSON, PLAIN_TEXT]
     ImportReview:
       type: object
-      additionalProperties: false
       required: [id, status, statusHistory, originalSha256, byteLength, parserVersion, policyVersion, sourceFormat, findings]
       properties:
         id: { type: string, format: uuid }

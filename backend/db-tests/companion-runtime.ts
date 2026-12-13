@@ -277,6 +277,29 @@ try {
   assert.equal((await call(0, `chats/${alone.id}`, "DELETE")).status, 200);
   passed("a group chat left with no Companion is deleted with it");
 
+  // ---- a twin from a chat export ----
+  const exported = Array.from({ length: 40 }, (_, n) => `我：在吗${n}\n阿青：在的${n}`).join("\n");
+  const speakers = await call<{ speakers: { id: string; messages: number }[] }>(0, "chat-logs/speakers", "POST", { text: exported });
+  assert.deepEqual([speakers.status, speakers.data.speakers.map(s => [s.id, s.messages])], [200, [["我", 40], ["阿青", 40]]]);
+  const twinReview = await call<{ id: string; draft: { candidates: { id: string; field: string; approvable: boolean }[] }; chatLog: { messages: number } }>(
+    0, "companion-imports/chat-log", "POST", { text: exported, speaker: "阿青" });
+  assert.equal(twinReview.status, 201, JSON.stringify(twinReview.data));
+  assert.deepEqual(twinReview.data.draft.candidates.map(c => [c.field, c.approvable]), [["displayName", true], ["body", true], ["dialogueExamples", true]]);
+  assert.equal(twinReview.data.chatLog.messages, 40);
+  // The export itself is not kept, like an uploaded card.
+  assert.equal(await count("companion_private.companion_imports where id = $1 and raw_payload is null", [twinReview.data.id]), 1);
+  const twinMade = await call<{ companionId: string }>(0, `companion-imports/${twinReview.data.id}/approve`, "POST",
+    { approvedCandidateIds: twinReview.data.draft.candidates.map(c => c.id) });
+  assert.equal(twinMade.status, 201, JSON.stringify(twinMade.data));
+  const twinPersona = (await call<{ body: string; dialogueExamples: string }>(0, `companions/${twinMade.data.companionId}/persona`)).data;
+  assert.match(twinPersona.body, /^你是「阿青」。[\s\S]*【说话习惯】（从你的 40 条消息里数出来的/);
+  assert.match(twinPersona.dialogueExamples, /^主人：在吗\d+\n阿青：在的\d+/);
+  // How to tell a twin from a card later: the parser version kept with its identity.
+  assert.equal(await count("public.companion_identities where companion_id = $1 and source_manifest->>'parserVersion' = 'chat-log/0.1.0'",
+    [twinMade.data.companionId]), 1);
+  assert.equal((await call(0, `companions/${twinMade.data.companionId}`, "DELETE")).status, 200);
+  passed("a chat export makes a twin: counted habits as its persona, real exchanges as its example dialogue");
+
   // ---- at most 10 Companions per Owner ----
   const now = await count("public.companions where owner_id = $1 and status <> 'DELETED'", [A.owner]);
   assert.ok(now < 10, `the suites before leave room (${now})`);
