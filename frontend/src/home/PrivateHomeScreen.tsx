@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type ComponentRef } from "react";
 import { Animated, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Pressable } from "../components/TouchTarget";
 import Ionicons from "@expo/vector-icons/Ionicons";
-import type { CompanionMood, HomeChange, HomeChanges, HomeWeek } from "../../../contracts/chat";
+import type { CompanionMood, HomeChange, HomeChanges } from "../../../contracts/chat";
 import { HomeRecap } from "./HomeRecap";
 import { HomeRecordCards } from "./HomeRecordCards";
 import { GlassSettingsGroup, GlassSettingsRow } from "../components/GlassSettingsGroup";
@@ -72,7 +72,7 @@ export function PrivateHomeScreen({
   onOpenLife?: () => void;
   moodEnabled?: boolean;
   onHomeChange?: (item: HomeChange) => void;
-  onHomeWeek?: (week: HomeWeek) => void;
+  onHomeWeek?: () => void;
   onOpenImportantDays?: () => void;
 }) {
   const { ui } = useSkin();
@@ -240,7 +240,12 @@ export function PrivateHomeScreen({
             capturing={capturing} onDays={onOpenImportantDays} onDiary={onOpenDiary} onAlbum={onOpenAlbum} />
           <View style={{ flexDirection: "row", justifyContent: "center", alignItems: "center" }}>
           {change && onHomeChange && <PressableScale style={{ flexShrink: 1 }} accessibilityRole="button" haptic="selection"
-            onPress={() => onHomeChange(change)} contentStyle={styles.change}>
+            onPress={() => {
+              if (!showSummary && companionId && changes?.items.length === 1) {
+                void chatClient?.markHomeChangesSeen?.(companionId).catch(() => {});
+              }
+              onHomeChange(change);
+            }} contentStyle={styles.change}>
             <Text numberOfLines={1} style={{ flexShrink: 1, color: ui.ink }}>{homeChangeLabel(change)}</Text>
             <Ionicons name="chevron-forward" size={15} color={ui.secondaryIcon} />
           </PressableScale>}
@@ -259,7 +264,7 @@ export function PrivateHomeScreen({
         {dismiss => recapId && recapId === companionId && changes && chatClient && onHomeChange && onHomeWeek ?
           <HomeRecap key={recapId} changes={{ ...changes, items: actionable ?? [] }} viewport={viewport}
             client={chatClient} id={recapId} active={isActive} inHomeStack={inHomeStack}
-            onChange={item => dismiss(() => onHomeChange(item))} onWeek={week => dismiss(() => onHomeWeek(week))} /> : null}
+            onChange={item => dismiss(() => onHomeChange(item))} onWeek={() => dismiss(onHomeWeek)} /> : null}
       </BottomSheet>
       <BottomSheet settled visible={isActive && switcherOpen} title="选择小家家机" onClose={onCloseSwitcher}>
         {dismiss => <View style={styles.groups}>
@@ -279,9 +284,10 @@ export function PrivateHomeScreen({
             })}
             {moodEnabled && mood && <GlassSettingsRow kind="content" label="家机心情" icon="heart-outline"
               detail={(mood.strength === 1 ? "有点" : mood.strength === 3 ? "很" : "") + mood.mood} />}
+            {onHomeWeek && <GlassSettingsRow kind="link" label="每周小结" icon="calendar-outline" onPress={() => dismiss(onHomeWeek)} />}
             {onOpenLife && <GlassSettingsRow kind="link" label="生活记录" icon="time-outline" onPress={() => dismiss(onOpenLife)} />}
             {onProfile && <GlassSettingsRow kind="link" label="当前家机主页" icon="person-outline" onPress={() => dismiss(onProfile)} />}
-            <GlassSettingsRow kind="action" label="切换账号" icon="swap-horizontal-outline" onPress={() => dismiss(onIdentity)} />
+            <GlassSettingsRow kind="action" label="切换社区身份" icon="swap-horizontal-outline" onPress={() => dismiss(onIdentity)} />
           </GlassSettingsGroup>
         </View>}
       </BottomSheet>

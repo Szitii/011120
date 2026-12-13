@@ -1,6 +1,6 @@
+import type { HomeWeek } from "../../../contracts/chat.ts";
 import type { CommunityShareTarget } from "../community/share-message.ts";
 import type { CommunityActor } from "../../../contracts/community.ts";
-import type { HomeWeek } from "../../../contracts/chat.ts";
 import type { HistorySelection } from "../chat/history-search.ts";
 import type { CommunitySearchCategory } from "../../../contracts/community.ts";
 
@@ -33,7 +33,7 @@ export type Route =
   | { type: "community-follows"; direction: "following" | "followers" }
   | { type: "album"; companionId: string }
   | { type: "diary"; companionId: string; companionName: string; entryId?: string }
-  | { type: "home-week"; companionId: string; week: HomeWeek }
+  | { type: "home-week"; companionId: string; week?: HomeWeek }
   | { type: "important-days"; companionId: string }
   | { type: "home-memories"; companionId: string }
   | { type: "life-archive"; home?: { companionId: string; companionName: string } }

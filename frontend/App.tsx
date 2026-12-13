@@ -1311,7 +1311,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
           inHomeStack={nav.rootTab === "home"}
           moodEnabled={features?.companionMood === true}
           onHomeChange={openHomeChange}
-          onHomeWeek={homeScope ? week => openFromTab("home", { type: "home-week", companionId: homeScope.companionId, week }) : undefined}
+          onHomeWeek={homeScope && client.api.chat?.homeWeek ? () => openFromTab("home", { type: "home-week", companionId: homeScope.companionId }) : undefined}
           onOpenImportantDays={homeScope && client.api.chat?.companionDays ? () =>
             openFromTab("home", { type: "important-days", companionId: homeScope.companionId }) : undefined}
           companionName={homeCompanion?.displayName ?? companionDisplayName}
@@ -1605,7 +1605,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
       )}
 
       {route.type === "home-week" && homeScope?.companionId === route.companionId &&
-        <ScrollView style={styles.secondaryPage} contentContainerStyle={styles.lifePage}><HomeWeekDetail week={route.week} /></ScrollView>}
+        <ScrollView style={styles.secondaryPage} contentContainerStyle={styles.lifePage}><HomeWeekDetail key={JSON.stringify([badgeKey, route.companionId])} id={route.companionId} initial={route.week} read={client.api.chat?.homeWeek} /></ScrollView>}
       {route.type === "important-days" && homeScope?.companionId === route.companionId && client.api.chat?.companionDays &&
         <ImportantDaysScreen key={JSON.stringify(homeScope)} client={client.api.chat} scope={homeScope} onBack={goBack} />}
       {route.type === "home-memories" && homeScope?.companionId === route.companionId && client.api.chat?.listMemories &&

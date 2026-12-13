@@ -93,7 +93,7 @@ export interface ChatClient {
   cancelReminder?(id: string, reminderId: string): Promise<{ deleted: true }>;
   homeChanges?(id: string): Promise<HomeChanges>;
   markHomeChangesSeen?(id: string): Promise<{ seenAt: string }>;
-  homeWeek?(id: string): Promise<HomeWeek>;
+  homeWeek?(id: string, from?: string): Promise<HomeWeek>;
   companionMood?(id: string): Promise<CompanionMoodResult>;
   companionDays?(id: string): Promise<CompanionDays>;
   addCompanionDay?(id: string, input: CompanionDayInput, key: string): Promise<CompanionDay>;
@@ -305,7 +305,7 @@ export function createChatClient(send: SendFn, getAudio?: (path: string) => Prom
     markRead: (id, messageId) => send("PUT", `/v0/chats/${encodeURIComponent(id)}/read`, { messageId }),
     homeChanges: id => send("GET", `${companion(id)}/home-changes`),
     markHomeChangesSeen: id => send("PUT", `${companion(id)}/home-changes/seen`),
-    homeWeek: id => send("GET", `${companion(id)}/week`),
+    homeWeek: (id, from) => send("GET", `${companion(id)}/week${from ? `?from=${encodeURIComponent(from)}` : ""}`),
     companionMood: id => send("GET", `${companion(id)}/mood`),
     companionDays: id => send("GET", `${companion(id)}/days`),
     addCompanionDay: (id, input, key) => send("POST", `${companion(id)}/days`, input, key),

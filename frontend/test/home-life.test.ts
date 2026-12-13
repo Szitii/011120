@@ -58,3 +58,15 @@ test("weekly details require activity and return to the originating home tab", (
   assert.equal(detail.rootTab, "home");
   assert.deepEqual(popRoute(detail), home);
 });
+
+test("历史小结请求保留家机范围并按服务端周一跨年", async () => {
+  const { offsetDay } = await import("../src/home/important-days.ts");
+  const previous = offsetDay("2026-01-05", -7);
+  assert.equal(previous, "2025-12-29");
+  assert.equal(offsetDay(previous, 7), "2026-01-05");
+  const client = createChatClient(async <T>(...args: unknown[]) => {
+    assert.deepEqual(args, ["GET", "/v0/companions/room%2Fone/week?from=2025-12-29"]);
+    return week as T;
+  });
+  await client.homeWeek!("room/one", previous);
+});

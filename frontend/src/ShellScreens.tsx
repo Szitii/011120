@@ -380,7 +380,7 @@ export function LifeScreen({
     <ScrollView style={styles.secondaryPage} contentContainerStyle={styles.lifePage}>
       <SecondaryHeading title={homeName ? "生活记录" : isCompanion ? `${companionName} 的生活` : "生活"} />
       <Text style={styles.lifeSub}>
-        {homeName ?? (isCompanion
+        {homeName ? `${homeName} · 仅展示已同步的生活记录，房间里的本地动画不会自动记入。` : (isCompanion
           ? "这里只放已经确认的痕迹。没发生的，不补。"
           : "你不在的时候，TA 们留下的东西会在这里。")}
       </Text>
