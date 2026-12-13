@@ -37,3 +37,16 @@ export function untouchedOutline(text: string) {
   const lines = new Set(outline.split("\n"));
   return text.trim().split("\n").every(line => !line.trim() || lines.has(line.trim()));
 }
+
+export type PlazaPage<T> = { items: T[]; nextCursor?: string | null };
+export type PlazaResults<T> = PlazaPage<T> & { seen: Set<string> };
+
+export function mergePlazaPage<T extends { id: string }>(previous: PlazaResults<T> | undefined, page: PlazaPage<T>) {
+  const seen = new Set(previous?.seen);
+  const nextCursor = page.nextCursor || undefined;
+  if (nextCursor && seen.has(nextCursor)) throw new Error("Repeated plaza cursor");
+  if (nextCursor) seen.add(nextCursor);
+  const unique = new Map(previous?.items.map(item => [item.id, item]));
+  for (const item of page.items) unique.set(item.id, item);
+  return { items: [...unique.values()], seen, nextCursor };
+}

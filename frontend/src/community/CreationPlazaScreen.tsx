@@ -1,11 +1,11 @@
-import { APPEARANCE_TOPIC, isAppearanceWork } from "./creation";
+import { APPEARANCE_TOPIC, isAppearanceWork, mergePlazaPage, type PlazaPage, type PlazaResults } from "./creation";
 import { isExplicitOwnerProxy } from "./postSource";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import type { PersonaTemplate, SharedSkill } from "../../../contracts/chat";
 import type { ActorContext, CommunityPost } from "../../../contracts/community";
-import { safeClientMessage } from "../adapters/real-api";
+import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
 import { BottomSheet } from "../components/BottomSheet";
 import { DewdropLoader } from "../components/DewdropLoader";
 import { GlassActionGroups, type GlassAction } from "../components/GlassActionGroups";
@@ -19,7 +19,7 @@ import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
 import type { OwnerCompanionSummary } from "../contracts";
 import type { CommunityClient } from "./client";
-import { AuthPostImage, useCommunityStyles } from "./components";
+import { AuthPostImage, CommunityButton, useCommunityStyles } from "./components";
 import { SkillHallScreen } from "./SkillHallScreen";
 import type { SkillHallClient } from "./skill-hall";
 
@@ -84,13 +84,11 @@ export function CreationPlazaScreen({
     setSkillSubmitTrigger(0);
     setTab(next);
   };
-  const readTemplates = useMemo(() => listPersonaTemplates && (async () =>
-    (await listPersonaTemplates()).items), [listPersonaTemplates]);
-  const readSkills = useMemo(() => skillHallClient && (async () =>
-    (await skillHallClient.listSharedSkills()).items), [skillHallClient]);
-  const readPosts = useMemo(() => communityClient && viewer && (async () => {
-    const page = await communityClient.feed(viewer, { topic: APPEARANCE_TOPIC });
-    return page.items.filter(isAppearanceWork);
+  const readTemplates = useMemo(() => listPersonaTemplates && (() => listPersonaTemplates()), [listPersonaTemplates]);
+  const readSkills = useMemo(() => skillHallClient && (() => skillHallClient.listSharedSkills()), [skillHallClient]);
+  const readPosts = useMemo(() => communityClient && viewer && (async (cursor?: string) => {
+    const page = await communityClient.feed(viewer, { topic: APPEARANCE_TOPIC, cursor });
+    return { items: page.items.filter(isAppearanceWork), nextCursor: page.nextCursor };
   }), [communityClient, viewer]);
   const roles = useSection(readTemplates, visible && (tab === "featured" || tab === "characters"), communityRevision);
   const skills = useSection(readSkills, visible && tab === "featured", communityRevision);
@@ -266,10 +264,10 @@ export function CreationPlazaScreen({
             {skills.error && <GlassEmptyState compact icon="cloud-offline-outline" title="技能暂时无法加载" actionLabel="重试技能" onAction={skills.retry} />}
             {roles.error && <GlassEmptyState compact icon="cloud-offline-outline" title="模板暂时无法加载" actionLabel="重试模板" onAction={roles.retry} />}
             {loadingAny && noResults && <DewdropLoader size="sm" accessibilityLabel="正在读取作品" />}
-            {!loadingAny && noResults && !skills.error && !roles.error && !covers.error &&
+            {!loadingAny && noResults && !covers.hasMore && !skills.error && !roles.error && !covers.error &&
               <GlassEmptyState icon="albums-outline" title={keyword ? "没有匹配的作品" : "暂时没有公开作品"} />}
           </>}
-          {(tab === "appearance" || (tab === "featured" && appearancePosts.length > 0)) && (
+          {(tab === "appearance" || (tab === "featured" && (appearancePosts.length > 0 || covers.hasMore))) && (
             <View style={styles.section}>
               {tab === "featured" && sectionHeading("外观分享", "appearance")}
               {appearanceLoading && appearancePosts.length === 0 ? (
@@ -321,7 +319,7 @@ export function CreationPlazaScreen({
                   ))}
                 </View>
               ) : (
-                covers.error ? null : keyword ? <GlassEmptyState icon="search-outline" title="已加载的外观中没有匹配结果" /> :
+                covers.error || covers.hasMore ? null : keyword ? <GlassEmptyState icon="search-outline" title="已加载的外观中没有匹配结果" /> :
                 <GlassEmptyState
                   icon="color-palette-outline"
                   title="暂无外观分享作品"
@@ -331,6 +329,9 @@ export function CreationPlazaScreen({
                   onAction={onOpenTopic ? () => onOpenTopic(APPEARANCE_TOPIC) : undefined}
                 />
               )}
+              {covers.hasMore && !covers.error && (tab === "appearance" || keyword || !appearancePosts.length) &&
+                <CommunityButton label={covers.loading ? "正在查找…" : keyword ? "继续查找外观" : "浏览更多外观"}
+                  disabled={covers.loading} onPress={covers.more} />}
             </View>
           )}
 
@@ -413,33 +414,56 @@ export function CreationPlazaScreen({
 
 const SECTION_FRESH_MS = 15_000;
 
-function useSection<T>(read: (() => Promise<T[]>) | undefined, visible: boolean, revision: number) {
-  const [items, setItems] = useState<T[]>([]);
+function useSection<T extends { id: string }>(
+  read: ((cursor?: string) => Promise<PlazaPage<T>>) | undefined, visible: boolean, revision: number,
+) {
+  type Snapshot = { read: typeof read; revision: number; results: PlazaResults<T>; at: number };
+  const [snapshot, setSnapshot] = useState<Snapshot>();
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(!!read);
   const [attempt, setAttempt] = useState(0);
-  const completed = useRef<{ read: typeof read; revision: number; attempt: number; at: number } | undefined>(undefined);
+  const completed = useRef<Snapshot | undefined>(undefined);
+  const append = useRef(false);
+  const currentPage = snapshot?.read === read && snapshot?.revision === revision ? snapshot.results : undefined;
   useEffect(() => {
-    if (!read) { completed.current = undefined; setItems([]); setError(""); setLoading(false); return; }
-    if (!visible) return;
-    const last = completed.current;
-    if (last?.read === read && last.revision === revision && last.attempt === attempt && Date.now() - last.at < SECTION_FRESH_MS) return;
+    const previous = completed.current;
+    const sameSource = previous && previous.read === read && previous.revision === revision;
+    if (!sameSource) {
+      append.current = false;
+      completed.current = undefined;
+      setSnapshot(undefined);
+      setError("");
+    }
+    if (!read || !visible) {
+      setLoading(false);
+      return;
+    }
+    const cursor = sameSource && append.current ? previous.results.nextCursor : undefined;
+    if (!cursor && sameSource && Date.now() - previous.at < SECTION_FRESH_MS) return;
     let current = true;
     setLoading(true);
     setError("");
-    void read().then(result => {
+    void read(cursor ?? undefined).then(result => {
       if (!current) return;
-      completed.current = { read, revision, attempt, at: Date.now() };
-      setItems(result);
+      const results = mergePlazaPage(cursor ? previous?.results : undefined, result);
+      const next = { read, revision, results, at: Date.now() };
+      append.current = false;
+      completed.current = next;
+      setSnapshot(next);
     }).catch(problem => {
       if (!current) return;
-      completed.current = undefined;
-      setItems([]);
-      setError(safeClientMessage(problem).title || "读取失败");
+      if (!cursor || (problem instanceof ApiProblemError && [401, 403, 404].includes(problem.status))) {
+        append.current = false;
+        completed.current = undefined;
+        setSnapshot(undefined);
+      }
+      setError(safeClientMessage(problem).title);
     }).finally(() => { if (current) setLoading(false); });
     return () => { current = false; };
   }, [read, visible, revision, attempt]);
-  return { items, error, loading, retry: () => setAttempt(n => n + 1) };
+  const retry = () => setAttempt(n => n + 1);
+  return { items: currentPage?.items ?? [], error, loading, retry, hasMore: !!currentPage?.nextCursor,
+    more: () => { if (!loading && currentPage?.nextCursor) { append.current = true; retry(); } } };
 }
 
 const createStyles = (ui: UiPalette) => StyleSheet.create({
