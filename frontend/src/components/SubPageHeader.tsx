@@ -1,6 +1,6 @@
 import { opticalIcon } from "./optical-icon";
 import React from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { LiquidGlassSurface } from "./LiquidGlassSurface";
 import { PressableScale } from "./PressableScale";
@@ -25,12 +25,14 @@ export function SubPageHeader({
   serifTitle?: boolean;
 }) {
   const { skin, ui, typography } = useSkin();
+  const { width, fontScale } = useWindowDimensions();
+  const compact = width / fontScale < 320;
   const ink = skin.id === "default" ? ui.ink : skin.colors.ink;
   const glassTint = skin.isDark ? "dark" : "light";
 
   return (
-    <View style={styles.row}>
-      <View style={styles.leftGroup}>
+    <View style={[styles.row, compact && right != null && styles.stacked]}>
+      <View style={[styles.leftGroup, compact && !!right && { flex: 0, minHeight: 44 }]}>
         {onBack && (
           <PressableScale
             haptic="selection"
@@ -46,7 +48,7 @@ export function SubPageHeader({
         )}
         <Text
           accessibilityRole="header"
-          numberOfLines={1}
+          numberOfLines={compact ? 2 : 1}
           style={[serifTitle ? typography.magazineTitle : typography.display, styles.title, { color: ink }]}
         >
           {title}
@@ -67,6 +69,7 @@ const styles = StyleSheet.create({
     gap: 12,
     backgroundColor: "transparent",
   },
+  stacked: { flexDirection: "column", alignItems: "stretch", gap: 4 },
   leftGroup: {
     flex: 1,
     minWidth: 0,
@@ -93,6 +96,8 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   rightGroup: {
+    justifyContent: "flex-end",
+    flexWrap: "wrap",
     flexDirection: "row",
     alignItems: "center",
     gap: 8,

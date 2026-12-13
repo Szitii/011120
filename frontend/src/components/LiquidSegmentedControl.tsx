@@ -72,7 +72,7 @@ export function LiquidSegmentedControl<Key extends string>({
             style={[styles.tab, tabStyle, Platform.OS === "web" && { outlineColor: ui.secondaryIcon }]}
             contentStyle={styles.tabContent}>
             {renderContent ? renderContent(item.key, active, color) : (
-              <Text numberOfLines={1} style={[styles.label, { color, fontWeight: active ? "700" : "600" }]}>
+              <Text numberOfLines={2} style={[styles.label, { color, fontWeight: active ? "700" : "600" }]}>
                 {item.label}
               </Text>
             )}
@@ -91,5 +91,5 @@ const styles = StyleSheet.create({
   },
   tab: { backgroundColor: "transparent", flex: 1, minWidth: 0, minHeight: 44, justifyContent: "center", borderRadius: RADIUS.chip },
   tabContent: { alignItems: "center", justifyContent: "center", minWidth: 0 },
-  label: { fontSize: 13 },
+  label: { fontSize: 13, textAlign: "center", flexShrink: 1, paddingVertical: 4 },
 });

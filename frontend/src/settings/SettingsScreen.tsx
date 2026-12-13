@@ -5,7 +5,7 @@ import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { WellTextInput } from "../components/NeumorphicWell";
 import type { ChatDraftStore } from "../chat/draftStore";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Animated, Easing, Keyboard, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Animated, Easing, Keyboard, Platform, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { Pressable } from "../components/TouchTarget";
 import { LinearGradient } from "expo-linear-gradient";
 import { hapticImpactMedium } from "../utils/haptics";
@@ -93,6 +93,8 @@ export function SettingsScreen({
   onOpenCovenant?: () => void;
   onOpenLegal?: (doc: LegalDocKind) => void;
 }) {
+  const { width, fontScale } = useWindowDimensions();
+  const stacked = width / fontScale < 330;
   const { skin, ui, textSize, setTextSize } = useSkin();
   const reducedMotion = useReducedMotion();
   type Overlay = "city" | "preview" | "signOut" | "skin" | "privacy" | "password" | "delete" | "cache";
@@ -336,7 +338,7 @@ export function SettingsScreen({
           </View>
         </View>
 
-        <View style={styles.controlGrid}>
+        <View style={[styles.controlGrid, stacked && { flexDirection: "column" }]}>
           <PressableScale
             haptic="none"
             accessibilityRole="button"
@@ -345,7 +347,7 @@ export function SettingsScreen({
               hapticImpactMedium();
               onSwitchIdentity();
             }}
-            style={[styles.controlCard, glassCardBorder]}
+            style={[styles.controlCard, stacked && { flex: 0 }, glassCardBorder]}
             contentStyle={styles.controlCardInner}
           >
             <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.cardOuter} style={StyleSheet.absoluteFill} />
@@ -371,7 +373,7 @@ export function SettingsScreen({
             accessibilityRole="button"
             accessibilityLabel="主题皮肤"
             onPress={() => setOverlay("skin")}
-            style={[styles.controlCard, glassCardBorder]}
+            style={[styles.controlCard, stacked && { flex: 0 }, glassCardBorder]}
             contentStyle={styles.controlCardInner}
           >
             <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.cardOuter} style={StyleSheet.absoluteFill} />
@@ -927,7 +929,7 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     justifyContent: "space-between",
     gap: 10,
   },
-  controlCardTop: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  controlCardTop: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" },
   controlMiniPill: {
     flexDirection: "row",
     alignItems: "center",

@@ -30,7 +30,7 @@ const PLAZA_TABS = [
   { key: "characters", label: "角色" },
 ] as const;
 
-const HEADER_BTN_SIZE = 38;
+const HEADER_BTN_SIZE = 44;
 
 export function CreationPlazaScreen({
   visible,
@@ -238,7 +238,7 @@ export function CreationPlazaScreen({
             <View style={styles.section}>
               {tab === "featured" && <View style={styles.sectionHeader}>
                 <Text style={styles.sectionTitle}>外观分享</Text>
-                <PressableScale onPress={() => selectTab("appearance")}><Text style={styles.sectionAction}>查看全部</Text></PressableScale>
+                <PressableScale accessibilityRole="button" haptic="selection" onPress={() => selectTab("appearance")}><Text style={styles.sectionAction}>查看全部</Text></PressableScale>
               </View>}
               {appearanceLoading && appearancePosts.length === 0 ? (
                 <View style={styles.centerLoader}>
@@ -255,6 +255,8 @@ export function CreationPlazaScreen({
                             key={post.id}
                             variant="card"
                             haptic="selection"
+                            accessibilityRole="button"
+                            accessibilityLabel={post.author.displayName + "，" + (post.body || "外观分享")}
                             onPress={() => onOpenPost?.(post.id)}
                             style={styles.appearanceCard}
                             contentStyle={styles.appearanceCardInner}
@@ -264,9 +266,11 @@ export function CreationPlazaScreen({
                                 path={cover.path}
                                 alt={cover.alt}
                                 postId={post.id}
+                                cacheScope={JSON.stringify([viewer?.kind, viewer?.id])}
                                 publicMedia={post.visibility === "PUBLIC"}
                                 resolveMedia={communityClient?.postMediaSource}
-                                style={styles.appearanceImage}
+                                style={[styles.appearanceImage, cover.width && cover.height
+                                  ? { aspectRatio: Math.max(0.75, Math.min(1.5, cover.width / cover.height)) } : undefined]}
                               />
                             )}
                             <Text style={styles.appearanceTitle} numberOfLines={2}>
@@ -466,7 +470,6 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     flex: 1,
   },
   headerWrap: {
-    paddingHorizontal: SPACING.screenInset,
     paddingTop: 6,
     paddingBottom: 8,
   },
@@ -553,6 +556,7 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     overflow: "hidden",
   },
   badgeRow: {
+    flexWrap: "wrap",
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
@@ -588,7 +592,8 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     paddingTop: 2,
   },
   inlineSoftBtn: {
-    minHeight: 34,
+    minHeight: 44,
+    flexShrink: 1,
     paddingHorizontal: 14,
     borderRadius: RADIUS.pill,
     backgroundColor: ui.accentWash,
