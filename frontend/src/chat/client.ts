@@ -230,12 +230,25 @@ export function createChatClient(send: SendFn, getAudio?: (path: string) => Prom
     invalidated.set(id, ++readSequence);
     inbox = undefined;
   }
+  // Each pending read ignores only failures acknowledged after that read began.
+  const activeReads = new Set<Set<string>>();
+  async function readWithRetryFence<T>(request: () => Promise<T>) {
+    const retried = new Set<string>();
+    activeReads.add(retried);
+    try {
+      const result = await request();
+      return { result, stale: (message: ChatMessage) => message.status === "FAILED" && retried.has(message.id) };
+    } finally {
+      activeReads.delete(retried);
+    }
+  }
   async function readInbox() {
     const sequence = ++readSequence;
-    const { items } = await send<{ items: Chat[] }>("GET", "/v0/chats");
+    const { result: { items }, stale } = await readWithRetryFence(() => send<{ items: Chat[] }>("GET", "/v0/chats"));
     return { items: items.filter(chat => sequence > (invalidated.get(chat.id) ?? 0)).map(chat => {
       const head = chat.lastMessage;
       if (!head) return chat;
+      if (stale(head)) return { ...chat, lastMessage: null };
       const recalledHead = rememberRecall(head);
       const changedShare = noteShare(head, sequence);
       const message = projectRead(head);
@@ -357,19 +370,19 @@ export function createChatClient(send: SendFn, getAudio?: (path: string) => Prom
     async getChat(chatId: string, cursor?: string) {
       const sequence = ++readSequence;
       const q = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
-      const page = await send<ChatPage>("GET", `/v0/chats/${encodeURIComponent(chatId)}${q}`).catch(error => {
+      const { result: page, stale } = await readWithRetryFence(() => send<ChatPage>("GET", `/v0/chats/${encodeURIComponent(chatId)}${q}`)).catch(error => {
         if ([401, 403, 404].includes(error?.status)) invalidateHistory(chatId);
         throw error;
       });
       if (sequence < (invalidated.get(chatId) ?? 0)) throw new Error("Stale conversation read");
-      const head = page.chat.lastMessage;
+      const head = page.chat.lastMessage && !stale(page.chat.lastMessage) ? page.chat.lastMessage : null;
       rememberRecall(head);
       noteShare(head, sequence);
       for (const message of page.items) {
         rememberRecall(message);
         noteShare(message, sequence);
       }
-      const items = page.items.map(projectRead);
+      const items = page.items.filter(item => !stale(item)).map(projectRead);
       const lastMessage = head && projectRead(head);
       cachePage(chatId, lastMessage && !items.some(item => item.id === lastMessage.id) ? [...items, lastMessage] : items);
       return { ...page, chat: { ...page.chat, lastMessage }, items };
@@ -404,13 +417,18 @@ export function createChatClient(send: SendFn, getAudio?: (path: string) => Prom
       noteShare(result.message, sequence);
       return { ...result, message: projectRead(result.message) };
     },
-    retryMessage(chatId: string, messageId: string) {
-      return send(
+    async retryMessage(chatId: string, messageId: string) {
+      const result = await send<ChatRetryResult>(
         "POST",
         `/v0/chats/${encodeURIComponent(chatId)}/messages/${encodeURIComponent(messageId)}/retry`,
         undefined,
         makeIdempotencyKey("chat-retry"),
       );
+      for (const read of activeReads) read.add(messageId);
+      inbox = undefined;
+      const cached = history.get(chatId);
+      if (cached) history.set(chatId, cached.filter(item => item.id !== messageId || item.status !== "FAILED"));
+      return result;
     },
     getChatSettings(companionId: string) {
       return send("GET", `/v0/companions/${encodeURIComponent(companionId)}/chat-settings`);

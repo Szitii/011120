@@ -466,6 +466,7 @@ export function ChatScreen({
   const sendingRef = useRef(false);
   const loadingOlderRef = useRef(false);
   const retryingRef = useRef(new Set<string>());
+  const [retrying, setRetrying] = useState<ReadonlySet<string>>(new Set());
   const pollInFlightRef = useRef(false);
   const reqVersionRef = useRef(0);
   const cursorExhaustedRef = useRef(false);
@@ -652,6 +653,7 @@ export function ChatScreen({
     async function bootstrap() {
       setLoading(true);
       setLoadingOlder(false);
+      setRetrying(new Set());
       setOlderError("");
       setShowReturnToLatest(false);
       setUnreadDivider(undefined);
@@ -1145,9 +1147,12 @@ export function ChatScreen({
     if (groupReadOnly || !targetId || retryingRef.current.has(messageId)) return;
     const session = sessionRef.current;
     retryingRef.current.add(messageId);
+    setRetrying(new Set(retryingRef.current));
     try {
       const res = await client.retryMessage(targetId, messageId);
       if (session !== sessionRef.current) return;
+      setError(null);
+      setMessages(previous => previous.filter(row => row.id !== messageId || row.status !== "FAILED"));
       reqVersionRef.current += 1;
       setChat((prev) => (prev ? { ...prev, typing: res.typing, replying: res.replying } : prev));
       void loadLatest(targetId, true);
@@ -1155,6 +1160,7 @@ export function ChatScreen({
       if (session === sessionRef.current) setError(writeError(e));
     } finally {
       retryingRef.current.delete(messageId);
+      if (session === sessionRef.current) setRetrying(new Set(retryingRef.current));
     }
   }
 
@@ -1442,7 +1448,8 @@ export function ChatScreen({
 
       {error ? (
         <View style={styles.errorBanner}>
-          <Text style={styles.errorText}>{error}</Text>
+          <Text accessibilityRole="alert" style={styles.errorText}>{error}</Text>
+          {chat && <CommunityButton label="收起提示" onPress={() => setError(null)} />}
           {!chat && !loading && <CommunityButton label="重新加载" onPress={() => setBootstrapRevision(value => value + 1)} />}
         </View>
       ) : null}
@@ -1792,8 +1799,10 @@ export function ChatScreen({
                             : connectionProblem ?? replyFailureMessages[item.failure ?? "ERROR"]}
                         </Text>
                         {item.failure === "ERROR" && item.retryable && !groupReadOnly && (
-                          <Pressable onPress={() => void handleRetry(item.id)} style={styles.retryBtn}>
-                            <Text style={styles.retryText}>重试</Text>
+                          <Pressable accessibilityRole="button" disabled={retrying.has(item.id)}
+                            accessibilityState={{ busy: retrying.has(item.id) }}
+                            onPress={() => void handleRetry(item.id)} style={styles.retryBtn}>
+                            <Text style={styles.retryText}>{retrying.has(item.id) ? "正在重试…" : "重新请求回复"}</Text>
                           </Pressable>
                         )}
                         {failedCompanionId && chat && client.saveConnection && (

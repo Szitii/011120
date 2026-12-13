@@ -154,3 +154,28 @@ test("同会话并发收件箱刷新合并，下一轮重新获取", async () =>
   await client.listChats();
   assert.equal(calls, 2);
 });
+
+test("回复重试失败保留原气泡，确认后清缓存且迟到页不能复活旧错误", async () => {
+  const failed: ChatMessage = { ...response, status: "FAILED", failure: "ERROR", retryable: true };
+  const page: ChatPage = { chat: { ...chat, lastMessage: failed }, items: [failed, original], nextCursor: null };
+  let finish!: (data: ChatPage) => void;
+  let reject = true;
+  const client = createChatClient(async <T>(method: string, url: string) => {
+    if (method === "POST") {
+      if (reject) throw new Error("offline");
+      return { typing: [], replying: true } as T;
+    }
+    if (url.includes("cursor")) return new Promise<ChatPage>(resolve => { finish = resolve; }) as Promise<T>;
+    return page as T;
+  });
+  await client.getChat(chat.id);
+  await assert.rejects(client.retryMessage(chat.id, failed.id));
+  assert.ok(client.localHistory!().get(chat.id)?.some(row => row.id === failed.id));
+  const late = client.getChat(chat.id, "old");
+  reject = false;
+  await client.retryMessage(chat.id, failed.id);
+  finish(page);
+  assert.deepEqual((await late).items, [original]);
+  assert.deepEqual(client.localHistory!().get(chat.id), [original]);
+  assert.equal((await client.getChat(chat.id)).items[0].status, "FAILED");
+});
