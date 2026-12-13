@@ -75,7 +75,7 @@ import { PressableScale } from "../components/PressableScale";
 import { useSkin } from "../theme/SkinProvider";
 import { CHROME, RADIUS, SOFT_SURFACE_SHADOW, SPACING } from "../theme/layoutTokens";
 import { MOTION_SPRING, REDUCED_MOTION_FADE_MS, useReducedMotion } from "../theme/motionTokens";
-import { hapticImpactLight, hapticImpactMedium } from "../utils/haptics";
+import { hapticImpactMedium } from "../utils/haptics";
 import type { CompanionProfile, OwnerCompanionSummary } from "../contracts";
 
 import { PublicBadgeWall } from "./BadgeWall";
@@ -1381,9 +1381,9 @@ export function CommunityScreen({
           onOpenMention={() => { setCommentDraft(commentComposer.insert("@")); commentKey.current = communityRequestKey(); }}
           onSubmit={() => {
             if (!canCompose || !canSubmit || loading) return;
-            hapticImpactLight();
+            const submittedKey = commentKey.current;
             void mutate(
-              () => client.comment(viewer, data.value.post.id, commentDraft, commentKey.current, {
+              () => client.comment(viewer, data.value.post.id, commentDraft, submittedKey, {
                 mentions: commentMentions.map(mention => mention.id),
                 ...(replyTarget ? { replyToCommentId: replyTarget.id } : {}),
               }),
@@ -1409,6 +1409,7 @@ export function CommunityScreen({
                   } else {
                     setSentReply({ rootId: saved.parentCommentId, id: saved.id });
                   }
+                  if (submittedKey !== commentKey.current) return;
                   setReplyTarget(undefined);
                   setCommentDraft("");
                   editCommentMentions([]);
@@ -1894,8 +1895,8 @@ function PostDetailFloatingComposer({
               ref={composerInput}
               accessibilityLabel={replyTarget ? "回复内容" : "评论内容"}
               multiline
-              editable={!busy}
-              placeholder="写下你的回应..."
+              editable
+              placeholder={replyTarget ? "写下回复…" : "写下评论…"}
               placeholderTextColor={ui.placeholder}
               value={commentDraft}
               onFocus={onFocus}
