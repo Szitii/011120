@@ -29,6 +29,7 @@ import {
   sanitizeDraftPhotos,
   type DraftPhoto,
   type SavedPostDraft,
+  DraftCapacityError,
 } from "./draftBox";
 import { POST_VISIBILITIES } from "./privacy-preferences";
 import { CommunityButton, POST_VISIBILITY_LABELS } from "./components";
@@ -566,8 +567,8 @@ export function ComposePostScreen({
           onBack();
         }
       }
-    } catch {
-      if (alive.current) setExitError(keep ? "草稿未保存，请重试。" : "本机草稿未能清除，请重试。");
+    } catch (error) {
+      if (alive.current) setExitError(error instanceof DraftCapacityError ? error.message : keep ? "草稿未保存，请重试。" : "本机草稿未能清除，请重试。");
     } finally {
       pending.current = false;
       if (alive.current) setIsExiting(false);
@@ -601,8 +602,11 @@ export function ComposePostScreen({
     setDraftSheetOpen(false);
     setPendingSwitchDraft(undefined);
     if (cleanedCount > 0) {
-      const updated = await repo.saveDraftToBox({ ...entry, key: nextDraft.key, photos: validPhotos }).catch(() => draftBox);
-      if (alive.current) {
+      const updated = await repo.saveDraftToBox({ ...entry, key: nextDraft.key, photos: validPhotos }).catch(() => undefined);
+      if (alive.current && !updated) {
+        setDirty(true);
+        setToastMessage("失效图片已跳过，请重新保存草稿");
+      } else if (alive.current && updated) {
         setDraftBox(updated);
         setToastMessage("已自动清理失效的草稿图片");
       }
@@ -640,8 +644,8 @@ export function ComposePostScreen({
       if (target.id !== draft?.id || !saveCurrent) await applySavedDraft(target);
       else { setPendingSwitchDraft(undefined); setDraftSheetOpen(false); setDirty(false); }
       if (alive.current && saveCurrent) setToastMessage("原草稿已保存");
-    } catch {
-      if (alive.current) setToastMessage("切换草稿失败，请重试");
+    } catch (error) {
+      if (alive.current) setToastMessage(error instanceof DraftCapacityError ? error.message : "切换草稿失败，请重试");
     } finally {
       pending.current = false;
       if (alive.current) setIsExiting(false);
@@ -745,11 +749,11 @@ export function ComposePostScreen({
     const current = store.ticket();
     try {
       await repo.saveDraftToBox(toSavedDraft(draft), true);
-    } catch {
+    } catch (error) {
       pending.current = false;
       if (alive.current) {
         setIsPublishing(false);
-        setToastMessage("草稿未能保存，请检查存储空间或草稿箱后重试。");
+        setToastMessage(error instanceof DraftCapacityError ? error.message : "草稿未能保存，请检查存储空间或草稿箱后重试。");
       }
       return;
     }

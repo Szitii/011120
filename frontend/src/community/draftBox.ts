@@ -4,6 +4,12 @@ import type { AllowedImageExt, AllowedImageMime } from "./imagePrep";
 
 export const MAX_SAVED_DRAFTS = 20;
 
+export class DraftCapacityError extends Error {
+  constructor() {
+    super("草稿箱已满，请先删除一篇旧稿再保存。");
+  }
+}
+
 export type DraftPhoto = {
   localPath: string;
   contentType: AllowedImageMime;
@@ -121,7 +127,7 @@ export function draftRepository(storage: Storage, owner: string, boxKey: string,
       const rows = await read();
       const next = [{ ...entry, photos: sanitizeDraftPhotos(entry.photos), updatedAt: new Date().toISOString() },
         ...rows.filter(row => row.id !== entry.id)];
-      if (next.length > MAX_SAVED_DRAFTS && next.length > rows.length) throw new Error("草稿箱已满");
+      if (next.length > MAX_SAVED_DRAFTS && next.length > rows.length) throw new DraftCapacityError();
       await write(next);
       // Never clear an editor revision created while another upload was outstanding.
       if (releaseActive && (await active())?.key === entry.key) await storage.removeItem(legacyKey);

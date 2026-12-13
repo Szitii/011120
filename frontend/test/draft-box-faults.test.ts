@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { draftRepository, type SavedPostDraft } from "../src/community/draftBox.ts";
+import { DraftCapacityError, MAX_SAVED_DRAFTS, draftRepository, type SavedPostDraft } from "../src/community/draftBox.ts";
 
 const options = {
   readPhotos: (value: unknown) => value as SavedPostDraft["photos"],
@@ -118,4 +118,17 @@ test("迁移中途退出再进只生成一篇，清理时 v1 不可读则保留�
   let deleted = false;
   await repo.deleteDraftFromBox(a[0].id, [], async () => { deleted = true; });
   assert.equal(deleted, false);
+});
+
+test("满箱不覆盖旧稿或活动稿，仍可更新原稿", async () => {
+  const { disk, repo } = setup();
+  const rows = Array.from({ length: MAX_SAVED_DRAFTS }, (_, i) => draft(String(i)));
+  disk.set("box", JSON.stringify(rows));
+  await repo.persist(draft("new"));
+  await assert.rejects(repo.saveDraftToBox(draft("new"), true), DraftCapacityError);
+  assert.equal(disk.get("box"), JSON.stringify(rows));
+  assert.equal(JSON.parse(disk.get("legacy")!).key, "new");
+  const next = await repo.saveDraftToBox({ ...rows[0], text: "修改" });
+  assert.equal(next.length, rows.length);
+  assert.equal(next[0].text, "修改");
 });
