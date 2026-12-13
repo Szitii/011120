@@ -5,7 +5,7 @@ import { PostgresChatAdapter } from "../src/chat/postgres.ts";
 import { VOICE_SOUNDS, agentMessages, replyPrompt, splitVoice, unvoiced, voiced } from "../src/chat/prompt.ts";
 import { ChatReplies, devChatModel, type ChatModel, type ReplyTrace } from "../src/chat/replies.ts";
 import {
-  devSpeaker, MiniMaxSpeaker, MiniMaxTranscriber, SpeechError, VoiceCatalog, Voices, type Clip, type Emotion, type Speaker, type VoiceFile,
+  devCloner, devSpeaker, MiniMaxCloner, MiniMaxSpeaker, MiniMaxTranscriber, SpeechError, VoiceCatalog, Voices, type Clip, type Emotion, type Speaker, type VoiceFile,
 } from "../src/chat/voices.ts";
 import type { ChatClaim, ChatOutcome, ChatPort } from "../src/chat/port.ts";
 import type { AuthenticatedOwnerSession, MvpHttpRequest, OwnerApiPort } from "../src/http/types.ts";
@@ -131,6 +131,84 @@ it("asks MiniMax for speech and reads its answer", async () => {
     await assert.rejects(new MiniMaxSpeaker(file.provider, "k", answer(status, payload)).speak("a", file.voices[0]!, null, signal),
       (error: unknown) => error instanceof SpeechError && error.code === code && message.test(error.message));
   }
+});
+
+it("clones a voice at MiniMax: uploads the recording, names the voice, and deletes it again", async () => {
+  const asked: { url: string; auth: string | null; type: string | null; body: unknown }[] = [];
+  const answers: [number, unknown][] = [];
+  const fetchImpl = (async (url: string | URL | Request, init?: RequestInit) => {
+    const headers = new Headers(init?.headers);
+    asked.push({ url: String(url), auth: headers.get("authorization"), type: headers.get("content-type"), body: init?.body });
+    const [status, payload] = answers.shift()!;
+    return new Response(JSON.stringify(payload), { status });
+  }) as typeof fetch;
+  const fine = { base_resp: { status_code: 0, status_msg: "success" } };
+  const cloner = new MiniMaxCloner(file.provider, "secret", fetchImpl, () => "ownabc123");
+  const signal = AbortSignal.timeout(5000);
+
+  answers.push([200, { file: { file_id: 281211669533090, purpose: "voice_clone" }, ...fine }], [200, { input_sensitive: false, ...fine }]);
+  assert.equal(await cloner.clone(new Uint8Array([1, 2, 3]), "audio/mp4", signal), "ownabc123");
+  assert.deepEqual(asked.map(call => [call.url, call.auth]), [["https://speech.example/v1/files/upload", "Bearer secret"], ["https://speech.example/v1/voice_clone", "Bearer secret"]]);
+  const form = asked[0]!.body as FormData, recording = form.get("file") as File;
+  // The form sets its own content type (with the boundary): none is given for it.
+  assert.deepEqual([asked[0]!.type, form.get("purpose"), recording.name, recording.type, [...new Uint8Array(await recording.arrayBuffer())]],
+    [null, "voice_clone", "sample.m4a", "audio/mp4", [1, 2, 3]]);
+  assert.deepEqual([asked[1]!.type, JSON.parse(asked[1]!.body as string)], ["application/json", { file_id: 281211669533090, voice_id: "ownabc123" }]);
+
+  // The id of the uploaded file as a text is taken too; a voice id of our own making when none is given.
+  answers.push([200, { file: { file_id: "f-1" }, ...fine }], [200, fine]);
+  assert.match(await new MiniMaxCloner(file.provider, "k", fetchImpl).clone(new Uint8Array([1]), "audio/wav", signal), /^own[0-9a-f]{24}$/);
+  assert.equal((JSON.parse(asked.at(-1)!.body as string) as { file_id: unknown }).file_id, "f-1");
+
+  asked.length = 0;
+  answers.push([200, fine]);
+  await cloner.forget("ownabc123", signal);
+  assert.deepEqual([asked[0]!.url, JSON.parse(asked[0]!.body as string)], ["https://speech.example/v1/delete_voice", { voice_type: "voice_cloning", voice_id: "ownabc123" }]);
+
+  // What can go wrong, each with a code that is safe to log.
+  const failing: [[number, unknown][], string][] = [
+    [[[500, {}]], "HTTP_500"],
+    [[[200, { base_resp: { status_code: 2038, status_msg: "no cloning permission" } }]], "REFUSED_2038"],
+    [[[200, {}]], "REFUSED"],
+    [[[200, null]], "REFUSED"],
+    [[[200, { file: {}, ...fine }]], "BAD_ANSWER"],
+    [[[200, { file: { file_id: "" }, ...fine }]], "BAD_ANSWER"],
+    [[[200, { file: { file_id: 1 }, ...fine }], [200, { base_resp: { status_code: 1043 } }]], "REFUSED_1043"],
+  ];
+  for (const [replies, code] of failing) {
+    answers.length = 0;
+    answers.push(...replies);
+    await assert.rejects(cloner.clone(new Uint8Array([1]), "audio/mpeg", signal), (error: unknown) => error instanceof SpeechError && error.code === code, code);
+  }
+  answers.push([401, {}]);
+  await assert.rejects(cloner.forget("x", signal), (error: unknown) => error instanceof SpeechError && error.code === "HTTP_401");
+});
+
+it("clones through whatever is configured: a provider, the dev stand-in, or nothing", async () => {
+  const signal = AbortSignal.timeout(5000);
+  const made: string[] = [];
+  const voices = new Voices(catalog, devSpeaker, undefined, {
+    async clone(sample, type) { made.push(`${type}:${sample.length}`); return "provider-voice"; },
+    async forget(voice) { made.push(`forget:${voice}`); },
+  });
+  assert.equal(voices.cloning, true);
+  assert.equal(await voices.clone(new Uint8Array(4), "audio/wav", signal), "provider-voice");
+  await voices.forget("provider-voice", signal);
+  assert.deepEqual(made, ["audio/wav:4", "forget:provider-voice"]);
+  // A cloned voice is said like one of the catalog: by the provider's id of it.
+  assert.equal((await voices.speak("你好", { id: "own-1", providerVoice: "provider-voice" }, null, signal)).mime, "audio/wav");
+
+  assert.match(await devCloner.clone(new Uint8Array(1), "audio/mp4", signal), /^dev[0-9a-f]{12}$/);
+  await devCloner.forget("dev1", signal);
+  assert.equal(Voices.fromEnvironment("stage1-mobile-dev", {}).cloning, true);
+  assert.equal(Voices.fromEnvironment("supabase-auth", { MINIMAX_API_KEY: "k" }).cloning, true);
+
+  // Cloning needs something to say the voice with, too.
+  assert.equal(new Voices(catalog, undefined, undefined, devCloner).cloning, false);
+  const none = Voices.fromEnvironment("supabase-auth", {});
+  assert.equal(none.cloning, false);
+  await assert.rejects(none.clone(new Uint8Array(1), "audio/wav", signal), /no voice cloning/);
+  await assert.rejects(none.forget("x", signal), /no voice cloning/);
 });
 
 it("speaks silence on the dev host and nothing on a host without a key", async () => {
