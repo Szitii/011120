@@ -62,7 +62,7 @@ Supabase 免费版**没有自动备份**（付费的 Pro 版每天备份、留 7
 - 维护者的电脑每天 20:00（它自己的时钟）再做一次，文件名带 `daily`。电脑睡着时醒来补跑，关机的那天没有。连不上时每分钟再试一次、一共 5 次，还不行就弹一条通知；每次的结果记在 `~/GE/011120-backups/daily.log`。
 - 备份只在这一台电脑上，电脑坏了备份也没了。要另一处也有，升级 Pro 版。
 
-每天那一次是 macOS 的定时任务 `local.011120.backup`（`~/Library/LaunchAgents/local.011120.backup.plist`：每天 20:00 用 `/bin/bash` 运行下面的脚本，输出写进 `daily.log`）。停用：`launchctl bootout gui/$(id -u)/local.011120.backup`。脚本 `~/GE/011120-backup.sh` 和部署脚本一样不在仓库里，内容就是：
+每天那一次是 macOS 的定时任务 `local.011120.backup`，它运行 `~/GE/011120-backup.sh`。停用：`launchctl bootout gui/$(id -u)/local.011120.backup`。这个脚本和部署脚本一样不在仓库里，内容就是：
 
 ```sh
 #!/usr/bin/env bash
@@ -79,6 +79,24 @@ osascript -e 'display notification "今天的线上数据没有备份成功，�
 exit 1
 ```
 
+任务文件是 `~/Library/LaunchAgents/local.011120.backup.plist`（里面的路径要写全，不能用 `~`）。放好后 `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.011120.backup.plist` 装上，`launchctl kickstart gui/$(id -u)/local.011120.backup` 立刻跑一次：
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>local.011120.backup</string>
+  <key>ProgramArguments</key>
+  <array><string>/bin/bash</string><string>/Users/用户名/GE/011120-backup.sh</string></array>
+  <key>StartCalendarInterval</key>
+  <dict><key>Hour</key><integer>20</integer><key>Minute</key><integer>0</integer></dict>
+  <key>StandardOutPath</key><string>/Users/用户名/GE/011120-backups/daily.log</string>
+  <key>StandardErrorPath</key><string>/Users/用户名/GE/011120-backups/daily.log</string>
+</dict>
+</plist>
+```
+
 恢复是手工活，在本地数据库上演练过（恢复出来的函数、索引、约束和原库一致），**没有在真的 Supabase 上演练过**：
 
 1. 先看备份里有什么：`pg_restore --list <文件>`。只想找回某张表、某个人的数据时，恢复到本地一个空库里再查：`create extension btree_gist;`，`create schema extensions; create extension pgcrypto schema extensions;`，然后 `pg_restore --no-owner -d <本地库> <文件>`。
@@ -89,6 +107,18 @@ exit 1
 - `$ADMIN_DB`：Supabase 管理员（`postgres`）的 Session pooler 连接串，存在维护者电脑的 `~/.011120-password`（权限 600），不进仓库、不贴聊天。用 Session pooler 是因为直连地址只有 IPv6。
 - API 服务器用专用登录 `companion_api_login`：`noinherit`，只是 `companion_api` 的成员，自己什么都读不到，服务器每个事务里 `set local role companion_api`（见迁移 0036）。密码随机生成，只存在 Fly 的 secrets 里，没人知道；要换就重新生成一个，用 `alter role companion_api_login password '<SCRAM 校验值>'` 改，再 `fly secrets set DATABASE_URL=...`。传 SCRAM 校验值而不是明文，Supabase 日志里就不会有密码。
 - Fly secrets：`DATABASE_URL`（用户名写成 `companion_api_login.<项目 ref>`，走 Session pooler）、`SUPABASE_URL`、`SUPABASE_PUBLISHABLE_KEY`。
+
+## 换一台电脑
+
+部署和备份靠维护者电脑上几样不在仓库里的东西。换电脑时照下面做，**新电脑能备份、看得到 Fly 之后再清旧电脑**：
+
+1. **密钥文件**：`~/.011120-*`（权限 600）原样拷到新电脑的同一位置，不经过聊天软件和网盘。最要紧的是 `~/.011120-connection-key`（`CONNECTION_SECRET_KEY`）：丢了它，主人存的模型 Key 和工具令牌都解不开；别的都能重新生成。
+2. **工具**：Node 24；PostgreSQL 17 的 `psql`、`pg_dump`、`pg_restore`（现在用的是 Postgres.app，装在别处时改两个脚本里的 `PATH`）；`fly`（`fly auth login`）；`gh`（`gh auth login`）；Tailscale（管理后台只在 Tailscale 里打得开）。
+3. **仓库**：旧电脑上没推送的分支先推上去。新电脑 `git clone` 到 `~/GE/011120`，再 `git -C ~/GE/011120 worktree add --detach ~/GE/011120-deploy origin/main`（部署专用的那一份）。
+4. **两个脚本**：`~/GE/011120-deploy.sh` 和 `~/GE/011120-backup.sh`，内容在上面。
+5. **每天的备份**：把 `~/GE/011120-backups/` 拷过去（里面是用户数据，同样不经过聊天软件和网盘），装上定时任务并立刻跑一次（见"备份和恢复"），看 `daily.log` 里有没有"备份完成"。新电脑不是 Mac 时定时用 cron（`0 20 * * * bash ~/GE/011120-backup.sh >> ~/GE/011120-backups/daily.log 2>&1`），脚本最后弹通知的那一行换成那台机器能用的办法。
+6. **确认**：第 5 步备份成功，说明数据库密码和 `pg_dump` 都对；`fly status -a companion-social-api` 看得到机器，说明能部署。
+7. **清旧电脑**：`launchctl bootout gui/$(id -u)/local.011120.backup`，删掉 `~/Library/LaunchAgents/local.011120.backup.plist`、`~/.011120-*`、`~/GE/011120-backups/`；`fly auth logout`、`gh auth logout`；在 Tailscale 后台移除这台设备。
 
 ## 从零搭一套（记录这次的步骤）
 
