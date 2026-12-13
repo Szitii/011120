@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useRef } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Animated, StyleSheet, type PressableProps, type StyleProp, type ViewStyle } from "react-native";
 import { Pressable } from "./TouchTarget";
 import { animateWithMotion, useReducedMotion } from "../theme/motionTokens";
@@ -34,8 +34,13 @@ export function PressableScale({
   ...rest
 }: PressableScaleProps) {
   const reducedMotion = useReducedMotion();
-  const scale = useRef(new Animated.Value(1)).current;
-  const gleam = useRef(new Animated.Value(0)).current;
+  const [scale] = useState(() => new Animated.Value(1));
+  const [gleam] = useState(() => new Animated.Value(0));
+  useEffect(() => {
+    if (!disabled && !reducedMotion) return;
+    scale.setValue(1);
+    gleam.setValue(0);
+  }, [disabled, reducedMotion, scale, gleam]);
   const pressedScale = variant === "card" ? 0.985 : variant === "capsule" ? 0.95 : 0.97;
   const resolvedRadius = useMemo(() => {
     const flat = StyleSheet.flatten([style, contentStyle]);
@@ -53,15 +58,16 @@ export function PressableScale({
   }, [disabled, reducedMotion, scale, gleam, pressedScale, onPressIn]);
 
   const handlePressOut = useCallback<NonNullable<PressableProps["onPressOut"]>>((event) => {
-    if (!reducedMotion) {
+    if (!disabled && !reducedMotion) {
       animateWithMotion(scale, 1, "snappy", false).start();
       animateWithMotion(gleam, 0, "snappy", false).start();
     }
     onPressOut?.(event);
-  }, [reducedMotion, scale, gleam, onPressOut]);
+  }, [disabled, reducedMotion, scale, gleam, onPressOut]);
 
   const handlePress = useCallback<NonNullable<PressableProps["onPress"]>>((event) => {
-    if (!disabled) triggerHaptic(haptic);
+    if (disabled) return;
+    triggerHaptic(haptic);
     onPress?.(event);
   }, [disabled, haptic, onPress]);
 
@@ -69,6 +75,7 @@ export function PressableScale({
     <Pressable
       {...rest}
       disabled={disabled}
+      accessibilityState={{ ...rest.accessibilityState, disabled: disabled ?? rest.accessibilityState?.disabled }}
       onPressIn={handlePressIn}
       onPressOut={handlePressOut}
       onPress={handlePress}

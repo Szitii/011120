@@ -94,7 +94,7 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   detail: { color: ui.muted, fontSize: 12, maxWidth: "42%", flexShrink: 1 },
   selected: { backgroundColor: ui.accentWash },
   pressed: { opacity: 0.72 },
-  headerAction: { minWidth: 44, height: 44, borderRadius: RADIUS.pill },
-  headerContent: { flex: 1, paddingHorizontal: SPACING.gridGap, justifyContent: "center", alignItems: "center" },
+  headerAction: { minWidth: 44, minHeight: 44, borderRadius: RADIUS.pill },
+  headerContent: { minHeight: 44, paddingHorizontal: SPACING.gridGap, justifyContent: "center", alignItems: "center" },
   actionText: { color: ui.accentInk, fontSize: 13, fontWeight: "600" },
 });
