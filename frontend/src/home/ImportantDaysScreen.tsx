@@ -20,7 +20,7 @@ import { makeIdempotencyKey, type ChatClient } from "../chat/client";
 import { CommunityButton as Button, useCommunityStyles } from "../community/components";
 import { BottomSheet } from "../components/BottomSheet";
 import { DewdropLoader } from "../components/DewdropLoader";
-import { GlassConfirmSheet } from "../components/GlassConfirmSheet";
+
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { PressableScale } from "../components/PressableScale";
 import { StableAvatar } from "../components/StableAvatar";
@@ -28,7 +28,7 @@ import { SubPageHeader } from "../components/SubPageHeader";
 import { CHROME, RADIUS, SPACING } from "../theme/layoutTokens";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
-import { hapticSelection } from "../utils/haptics";
+
 import { AnniversaryPill } from "./AnniversaryPill";
 import type { HomeScope } from "./keys";
 
@@ -42,8 +42,8 @@ const FIRSTS: Record<string, string> = {
 
 type Form =
   | { kind: "add" }
-  | { kind: "edit"; id: string; deletable: boolean; canEnd: boolean; editable: boolean }
-  | { kind: "divorce" }
+  | { kind: "edit"; id: string; original: string; editable: boolean }
+  | { kind: "cleanup"; id: string }
   | { kind: "delete"; id: string };
 
 function dayStatus(dateStr: string, todayStr?: string): { label: string; diffDays: number } | undefined {
@@ -64,7 +64,7 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
   const [scale, setScale] = useState<DayScale>("days");
   const [form, setForm] = useState<Form>();
   const [datePickerExpanded, setDatePickerExpanded] = useState(false);
-  const [confirmDelete, setConfirmDelete] = useState<{ kind: "delete" | "divorce"; id?: string; title: string }>();
+
   const [title, setTitle] = useState("");
   const [date, setDate] = useState("");
   const [error, setError] = useState("");
@@ -97,9 +97,15 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
   }
 
   const customCount = data?.items.filter(item => item.kind === "CUSTOM").length ?? 0;
-  const issue = data && (form?.kind === "add" || (form?.kind === "edit" && form.editable))
-    ? dayIssue("add", date, data.today, form.kind === "edit" ? Math.max(0, customCount - 1) : customCount) : "";
-  const blocked = !!issue || ((form?.kind === "add" || (form?.kind === "edit" && form.editable)) && !title.trim());
+  const writing = form?.kind === "add" || (form?.kind === "edit" && form.editable);
+  const issue = data && writing
+    ? form.kind === "edit" && customCount >= CUSTOM_LIMIT
+      ? "已存满 20 个日子，编辑需要一个空位。"
+      : dayIssue("add", date, data.today, customCount)
+    : "";
+  const original = form?.kind === "edit" ? data?.items.find(item => item.id === form.id) : undefined;
+  const unchanged = original && original.title === title.trim() && original.date === date;
+  const blocked = !!issue || (writing && (!title.trim() || !!unchanged));
 
   function changeDate(value: string) {
     command.current = undefined;
@@ -111,13 +117,12 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
 
   const countdownRows = useMemo(() => {
     if (!data) return [];
-    const customAndMarriage = data.items.map(item => ({
+    const customDays = data.items.filter(item => item.kind === "CUSTOM").map(item => ({
       key: `item:${item.id}`,
       id: item.id,
-      title: item.title ?? (item.kind === "MARRIED" ? "结婚纪念日" : "重要日子"),
+      title: item.title ?? "重要日子",
       date: item.date,
-      endedOn: item.endedOn,
-      canEnd: item.kind === "MARRIED" && !item.endedOn && !!client.divorce,
+
       deletable: item.kind === "CUSTOM" && Boolean(client.deleteCompanionDay),
       status: dayStatus(item.date, data.today),
       attribution: resolveDayAttribution(item as { createdBy?: DayAttribution }),
@@ -127,14 +132,13 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
       id: item.kind,
       title: FIRSTS[item.kind] ?? "第一次",
       date: item.date,
-      endedOn: undefined,
-      canEnd: false,
+
       deletable: false,
       status: dayStatus(item.date, data.today),
       attribution: resolveDayAttribution({}),
     }));
-    return [...customAndMarriage, ...firstRows];
-  }, [data, client.deleteCompanionDay, client.divorce]);
+    return [...customDays, ...firstRows];
+  }, [data, client.deleteCompanionDay]);
 
   const nearestUpcomingKey = useMemo(
     () => findNearestUpcomingKey(countdownRows.map(r => ({ key: r.key, diffDays: r.status?.diffDays }))),
@@ -152,14 +156,17 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
           command.current ??= makeIdempotencyKey("day");
           await client.addCompanionDay?.(id, { title: title.trim(), date }, command.current);
           break;
-        case "edit":
-          if (form.editable) {
-            command.current ??= makeIdempotencyKey("day");
-            await client.addCompanionDay?.(id, { title: title.trim(), date }, command.current);
-            await client.deleteCompanionDay?.(id, form.id);
+        case "edit": {
+          if (!form.editable || !client.addCompanionDay || !client.deleteCompanionDay) return;
+          command.current ??= makeIdempotencyKey("day");
+          const created = await client.addCompanionDay(id, { title: title.trim(), date }, command.current);
+          if (created.id !== form.id) {
+            if (alive.current) setForm({ kind: "cleanup", id: form.id });
+            await client.deleteCompanionDay(id, form.id);
           }
           break;
-        case "divorce": await client.divorce?.(id); break;
+        }
+        case "cleanup":
         case "delete": await client.deleteCompanionDay?.(id, form.id); break;
       }
       if (!alive.current) return;
@@ -209,7 +216,7 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
                       accessibilityRole="button"
                       accessibilityLabel={`已相伴 ${heroDisplay.primary} ${heroDisplay.unit}，轻点切换刻度`}
                       onPress={() => {
-                        hapticSelection();
+
                         setScale(current => nextDayScale(current));
                       }}
                       contentStyle={styles.heroScaleTap}
@@ -283,10 +290,11 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
                 <PressableScale
                   key={row.key}
                   haptic="selection"
-                  accessibilityRole="button"
-                  accessibilityLabel={`编辑 ${row.title}`}
+                  disabled={!row.deletable}
+                  accessibilityRole={row.deletable ? "button" : "text"}
+                  accessibilityLabel={row.deletable ? `编辑 ${row.title}` : `${row.title}，${row.date}`}
                   onPress={() => open(
-                    { kind: "edit", id: row.id, deletable: row.deletable, canEnd: row.canEnd, editable },
+                    { kind: "edit", id: row.id, original: row.title, editable },
                     row.title,
                     row.date,
                   )}
@@ -305,10 +313,10 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
                           <StableAvatar entityId={attr.id} name={attr.name ?? "家机"} role="companion" uri={attr.avatar} size={14} />
                           <Text style={styles.rowDate}> {attr.name}</Text>
                         </View>
-                      ) : (
+                      ) : row.deletable && (
                         <Text style={styles.rowDate}> · 你</Text>
                       )}
-                      {row.endedOn && <Text style={styles.rowDate}> · {formatDayDotDate(row.endedOn)} 结束</Text>}
+
                     </View>
                   </View>
 
@@ -318,7 +326,7 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
                         {row.status.label}
                       </Text>
                     )}
-                    <Ionicons name="chevron-forward" size={14} color={ui.muted} />
+                    {row.deletable && <Ionicons name="chevron-forward" size={14} color={ui.muted} />}
                   </View>
                 </PressableScale>
               );
@@ -326,49 +334,52 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
           </View>
         )}
 
-        <Text style={styles.deviceFootnote}>仅保存于当前设备</Text>
       </View>
     </ScrollView>
 
     <BottomSheet
       glass
       visible={!!form}
-      title={form?.kind === "edit" ? "编辑" : form?.kind === "divorce" ? "解除婚姻" : form?.kind === "delete" ? "删除重要日子" : "新增"}
+      title={form?.kind === "edit" ? "编辑" : form?.kind === "cleanup" ? "新记录已保存" : form?.kind === "delete" ? "删除重要日子" : "新增"}
       actions={
         <View style={styles.sheetFooterActions}>
-          {(form?.kind === "add" || (form?.kind === "edit" && form.editable) || form?.kind === "divorce" || form?.kind === "delete") && (
+          {(form?.kind === "add" || (form?.kind === "edit" && form.editable) || form?.kind === "cleanup" || form?.kind === "delete") && (
             <Button
               primary
-              label={busy ? "正在保存…" : form?.kind === "divorce" ? "确认解除" : form?.kind === "delete" ? "确认删除" : "保存"}
+              label={busy ? "正在保存…" : form?.kind === "cleanup" ? "重试清理旧记录" : form?.kind === "delete" ? "确认删除" : "保存"}
               disabled={busy || blocked}
               onPress={() => void save()}
             />
           )}
-          {form?.kind === "edit" && (form.deletable || form.canEnd) && (
+          {form?.kind === "edit" && (
             <PressableScale
               haptic="selection"
               accessibilityRole="button"
               disabled={busy}
               onPress={() => {
-                const target = { kind: form.canEnd ? "divorce" as const : "delete" as const, id: form.id, title };
-                setForm(undefined);
-                setConfirmDelete(target);
+                if (pending.current) return;
+                setError("");
+                setTitle(form.original);
+                setForm({ kind: "delete", id: form.id });
               }}
               contentStyle={styles.sheetDeleteTextBtn}
             >
               <Text style={[styles.sheetDeleteText, { color: ui.danger }]}>
-                {form.canEnd ? "解除婚姻" : "删除"}
+                删除
               </Text>
             </PressableScale>
           )}
         </View>
       }
       avoidKeyboard
-      onClose={() => { if (!pending.current) setForm(undefined); }}
+      onClose={() => { if (pending.current) return;
+        if (form?.kind === "cleanup") reload(value => value + 1);
+        setForm(undefined); }}
     >
       <View style={styles.sheetCard}>
-        {form?.kind === "divorce" && <Text style={s.body}>确认后立即生效，历史记录会保留。</Text>}
-        {form?.kind === "delete" && <Text style={s.body}>确认删除这个日子？</Text>}
+
+        {form?.kind === "cleanup" && <Text style={s.body}>{busy ? "正在清理旧记录…" : "旧记录未能确认删除。可以重试，或关闭后检查列表。"}</Text>}
+        {form?.kind === "delete" && <Text style={s.body}>确认删除「{title}」？</Text>}
         {(form?.kind === "add" || form?.kind === "edit") && data && (
           <View style={styles.sheetFormGroup}>
             <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.cardInner} style={StyleSheet.absoluteFill} />
@@ -442,39 +453,13 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
           </View>
         )}
         {form?.kind === "edit" && !form.editable && (
-          <Text style={styles.rowDate}>里程碑记录由系统自动生成，暂不支持修改。</Text>
+          <Text style={styles.rowDate}>当前仅支持删除。</Text>
         )}
         {!!issue && <Text style={s.error}>{issue}</Text>}
         {!!error && <Text accessibilityRole="alert" style={s.error}>{error}</Text>}
       </View>
     </BottomSheet>
 
-    <GlassConfirmSheet
-      visible={!!confirmDelete}
-      title={confirmDelete?.kind === "divorce" ? "解除婚姻？" : `删除「${confirmDelete?.title ?? "重要日子"}」？`}
-      message="删除后仅从当前列表移除。"
-      confirmLabel={confirmDelete?.kind === "divorce" ? "解除" : "删除"}
-      onClose={() => { if (!busy) setConfirmDelete(undefined); }}
-      onConfirm={() => {
-        const target = confirmDelete;
-        if (!target) return;
-        setConfirmDelete(undefined);
-        void (async () => {
-          pending.current = true;
-          setBusy(true);
-          try {
-            if (target.kind === "divorce") await client.divorce?.(id);
-            else if (target.id) await client.deleteCompanionDay?.(id, target.id);
-            if (alive.current) reload(v => v + 1);
-          } catch (problem) {
-            if (alive.current) setError(safeClientMessage(problem).title);
-          } finally {
-            pending.current = false;
-            if (alive.current) setBusy(false);
-          }
-        })();
-      }}
-    />
   </>;
 }
 
@@ -591,14 +576,6 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     fontSize: 13,
     color: ui.muted,
     fontVariant: ["tabular-nums"],
-  },
-  moreBtn: { width: 36, height: 36, borderRadius: RADIUS.chip, backgroundColor: "transparent" },
-  moreBtnInner: { width: 36, height: 36, alignItems: "center", justifyContent: "center" },
-  deviceFootnote: {
-    textAlign: "center",
-    fontSize: 12,
-    color: ui.muted,
-    paddingTop: 4,
   },
   sheetFooterActions: {
     gap: 6,

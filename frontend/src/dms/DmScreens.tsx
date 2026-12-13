@@ -214,7 +214,7 @@ export function DmThread({ client, community, viewer, route, enabled, active, on
   const jumped = useRef(false);
   const canLoad = enabled && active && !!id;
   const permission = dmPermission(enabled, conversation);
-  const canWrite = permission.canWrite && !permission.canRespond && !loading && (id ? !!conversation : !failed && !!route.recipient);
+  const canWrite = permission.canWrite && !(permission.canRespond && share) && !loading && (id ? !!conversation : !failed && !!route.recipient);
   const recipientId = route.recipient?.id;
   useEffect(() => {
     if (!enabled || !active || id || !recipientId) return;
@@ -345,7 +345,6 @@ export function DmThread({ client, community, viewer, route, enabled, active, on
       setDraft("");
       setShare(undefined);
       attempt.current = undefined;
-      Keyboard.dismiss();
       list.current?.scrollToOffset({ offset: 0, animated: !reduceMotion });
       if (!route.conversationId || route.share) onSent(result.conversation.id);
     } catch (failure) {
@@ -480,6 +479,7 @@ export function DmThread({ client, community, viewer, route, enabled, active, on
               onPress={report} disabled={busy} style={s.report}><Ionicons name="flag-outline" color={ui.muted} size={16} /></Pressable>}
           </View>;
         }} />
+      {permission.canRespond && canWrite && <Text style={s.muted}>回复后，对话会移入消息列表。</Text>}
       {permission.canRespond && <View style={s.actions}>
         <CommunityButton label="接受请求" disabled={busy} onPress={() => void respond("accept")} />
         <CommunityButton label="拒绝" disabled={busy} onPress={() => setDecline(true)} />

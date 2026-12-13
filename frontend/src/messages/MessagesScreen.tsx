@@ -8,12 +8,11 @@ import { Pressable } from "../components/TouchTarget";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import type { Chat, SupportMessage } from "../../../contracts/chat";
 import type { ActorContext } from "../../../contracts/community";
-import type { DmConversation } from "../../../contracts/dms";
+import { useDmPages } from "./useDmPages";
 import { safeClientMessage } from "../adapters/real-api";
 import { stripChatToolMarkup } from "../chat/chat-content";
 import type { DmClient } from "../dms/client";
 import { mergeMixedInboxRows, splitPendingDmRequests, type MixedMessageRow } from "./mixed-inbox";
-import { poll } from "../state/polling";
 import { officialConversationIndex } from "../feedback/support";
 import type { ChatClient } from "../chat/client";
 import type { ChatDraftStore } from "../chat/draftStore";
@@ -215,8 +214,13 @@ function ConversationList({ client, dmClient, dmsEnabled, ownerId, draftStore, a
   const glassTint = skin.isDark ? "dark" : "light";
   const styles = useThemedStyles(createStyles);
   const { items, error, refreshing, refresh, forget } = inbox;
-  const [dmInbox, setDmInbox] = useState<DmConversation[]>([]);
-  const [dmRequests, setDmRequests] = useState<DmConversation[]>([]);
+  const inboxPage = useDmPages(dmsEnabled ? dmClient : undefined, ownerId, active, "inbox");
+  const requestsPage = useDmPages(dmsEnabled ? dmClient : undefined, ownerId, active, "requests");
+  const dmInbox = inboxPage.items;
+  const dmRequests = useMemo(() => {
+    const accepted = new Set(dmInbox.map(row => row.id));
+    return splitPendingDmRequests(requestsPage.items).filter(row => !accepted.has(row.id));
+  }, [dmInbox, requestsPage.items]);
   const [requestsExpanded, setRequestsExpanded] = useState(false);
   const [supportLatest, setSupportLatest] = useState<SupportMessage>();
   const support = onOpenSupport ? client.support : undefined;
@@ -289,35 +293,7 @@ function ConversationList({ client, dmClient, dmsEnabled, ownerId, draftStore, a
     return () => { current = false; };
   }, [active, support, supportUnread, refreshing]);
 
-  useEffect(() => {
-    if (!active || !dmsEnabled || !dmClient) {
-      if (!dmsEnabled) {
-        setDmInbox(prev => prev.length ? [] : prev);
-        setDmRequests(prev => prev.length ? [] : prev);
-      }
-      return;
-    }
-    let mounted = true;
-    async function loadDms() {
-      if (!dmClient) return;
-      try {
-        const [inboxPage, requestsPage] = await Promise.all([
-          dmClient.list("inbox"),
-          dmClient.list("requests"),
-        ]);
-        if (!mounted) return;
-        const nextInbox = inboxPage.items ?? [];
-        const nextRequests = splitPendingDmRequests(requestsPage.items ?? []);
-        setDmInbox(prev => JSON.stringify(prev) === JSON.stringify(nextInbox) ? prev : nextInbox);
-        setDmRequests(prev => JSON.stringify(prev) === JSON.stringify(nextRequests) ? prev : nextRequests);
-      } catch { /* Keep previous DM snapshot on transient failure. */ }
-    }
-    const stop = poll(loadDms, 10000);
-    return () => {
-      mounted = false;
-      stop();
-    };
-  }, [active, dmClient, dmsEnabled]);
+
 
   const visibleChats = useMemo(
     () => (items ? sortPinnedChats(items, prefs) : undefined),
@@ -348,9 +324,11 @@ function ConversationList({ client, dmClient, dmsEnabled, ownerId, draftStore, a
         keyboardShouldPersistTaps="handled"
         onScrollBeginDrag={() => closeSwipe()}
         refreshControl={<RefreshControl refreshing={refreshing} tintColor={ui.accent}
-          onRefresh={() => { closeSwipe(); void refresh(true); }} />}
+          onRefresh={() => { closeSwipe(); void refresh(true); void inboxPage.refresh(); void requestsPage.refresh(); }} />}
         ListHeaderComponent={<>
-        {dmRequests.length > 0 && (
+        {inboxPage.failed && <Button label="私信未更新，重试" onPress={() => void inboxPage.refresh()} />}
+        {requestsPage.failed && <Button label="消息请求未更新，重试" onPress={() => void requestsPage.refresh()} />}
+        {(dmRequests.length > 0 || !!requestsPage.next) && (
           <View style={styles.requestBannerWrap}>
             <PressableScale
               haptic="selection"
@@ -363,7 +341,7 @@ function ConversationList({ client, dmClient, dmsEnabled, ownerId, draftStore, a
               <LiquidGlassSurface glass tint={glassTint} variant="capsule" borderRadius={RADIUS.cardInner} style={StyleSheet.absoluteFill} />
               <View style={styles.requestBannerLeft}>
                 <Ionicons name="mail-unread-outline" size={17} color={ui.accentInk} />
-                <Text style={styles.requestBannerTitle}>陌生人消息请求（{dmRequests.length}）</Text>
+                <Text style={styles.requestBannerTitle}>陌生人消息（{dmRequests.length}{requestsPage.next ? "+" : ""}）</Text>
               </View>
               <Ionicons name={requestsExpanded ? "chevron-up" : "chevron-down"} size={16} color={ui.muted} />
             </PressableScale>
@@ -394,6 +372,7 @@ function ConversationList({ client, dmClient, dmsEnabled, ownerId, draftStore, a
                     </PressableScale>
                   );
                 })}
+                {!!requestsPage.next && <Button label="更多请求" disabled={requestsPage.busy} onPress={() => void requestsPage.more()} />}
               </View>
             )}
           </View>
@@ -589,7 +568,10 @@ function ConversationList({ client, dmClient, dmsEnabled, ownerId, draftStore, a
             compact
           />
         ) : undefined}
-        ListFooterComponent={<Pressable accessible={false} style={styles.listSpacer} onPress={() => closeSwipe()} />}
+        ListFooterComponent={<>
+          {!!inboxPage.next && <Button label="更早的私信" disabled={inboxPage.busy} onPress={() => void inboxPage.more()} />}
+          <Pressable accessible={false} style={styles.listSpacer} onPress={() => closeSwipe()} />
+        </>}
         ListFooterComponentStyle={{ flexGrow: 1 }}
       />
       <BottomSheet
