@@ -249,6 +249,9 @@ it("hands the local Agent the Companion's own turns without a body to screen, an
   const claim = () => polls.handle({ method: "POST", url: "/v0/agent/chat/claim", headers: {} }, "/v0/agent/chat/claim", session, {});
   assert.deepEqual((await claim()).body, { ...turn, body: null, reason: "REMINDER", reminder: { note: "喝水", dueAt: "2026-12-10T08:00:00Z" } });
   assert.deepEqual((await claim()).body, { ...turn, body: "你好呀", reason: "OWNER", reminder: null });
+  // The app's mark for a quoted message reaches the Agent as words, like it reaches a model.
+  queue.push({ ...turn, body: '好啊\n\n[011120 引用 v1] ["00000000-0000-4000-8000-000000000001","小光","周末去看海吗"]', reason: "OWNER", reminder: null });
+  assert.deepEqual((await claim()).body, { ...turn, body: "（引用「周末去看海吗」）好啊", reason: "OWNER", reminder: null });
   // An agent that hung up: nothing is claimed for it (the turn would wait two minutes for nobody).
   queue.push({ ...turn, body: "还在吗", reason: "OWNER", reminder: null });
   const gone = new AbortController();

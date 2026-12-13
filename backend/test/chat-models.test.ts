@@ -8,7 +8,7 @@ import { handleChatRequest } from "../src/chat/http.ts";
 import { ChatCatalog, PRICING_VERSION, type CatalogFile } from "../src/chat/models.ts";
 import { PlatformChatModel } from "../src/chat/platform.ts";
 import type { ChatClaim, ChatPort, ChatReservation, ReservationDecision } from "../src/chat/port.ts";
-import { PASS, PERSONA_BODY_CHARS, agentMessages, decisionPrompt, diaryPrompt, joinedPersona, lifePrompt, memoryPrompt, mergeReplyMessages, parseDecision, parseFollowUps, parseLife, parseMemories, parseReply, personaTexts, replyPrompt, splitAction } from "../src/chat/prompt.ts";
+import { PASS, PERSONA_BODY_CHARS, agentMessages, decisionPrompt, diaryPrompt, joinedPersona, lifePrompt, memoryPrompt, mergeReplyMessages, parseDecision, parseFollowUps, parseLife, parseMemories, parseReply, personaTexts, replyPrompt, splitAction, spoken } from "../src/chat/prompt.ts";
 import { knowledgeActivity, memoryActivity, sanitizeActivities, skillActivity } from "../src/chat/activities.ts";
 import { related, words } from "../src/chat/recall.ts";
 import { createModelCaller, ProviderError, type CallModel, type ClaudeClient, type ModelRequest } from "../src/chat/providers.ts";
@@ -142,9 +142,10 @@ it("builds prompts with the persona, the setting and a masked, bounded transcrip
   const written = (body: unknown) => replyPrompt(turn({ companion: { ...turn().companion, identity: { body, identitySummary: "旧的" } } })).system;
   assert.match(written("我叫小光。\r\n\n\n\n爱笑，api_key: sk-abcdefghijklmnopqrstu"),
     /这是主人确认过的你的人设：\n我叫小光。\n\n爱笑，\[REDACTED_CREDENTIAL\]\n/);
-  assert.doesNotMatch(written("我叫小光。"), /旧的/, "the body is the persona: older fields next to it are not told");
+  assert.match(written("我叫小光。"), /人设：\n我叫小光。\n- 简介：旧的\n/, "fields next to the one text (更新导入资料, 0132) are told after it");
   assert.ok(written("长".repeat(3100)).includes(`人设：\n${"长".repeat(3000)}\n`));
-  assert.equal(written("  ").includes("确认过的你的人设"), false, "an empty body: no persona section");
+  assert.match(written("  "), /人设：\n- 简介：旧的\n/, "an empty body next to fields: the fields alone");
+  assert.equal(replyPrompt(turn({ companion: { ...turn().companion, identity: { body: "  " } } })).system.includes("确认过的你的人设"), false, "an empty body: no persona section");
   const long = Array.from({ length: 40 }, (_, i) => ({ companionId: null, body: `${i}`.padEnd(400, "字"), action: null, mentions: [], sentAt: `${i}` }));
   const bounded = replyPrompt(turn({ history: long })).user;
   assert.ok(bounded.length < 9_000 && bounded.includes("【主人】39") && !bounded.includes("【主人】0字"), "newest kept, oldest dropped");
@@ -411,6 +412,37 @@ it("reads a persona kept in six fields as one text, without losing or cutting an
   const saved = personaTexts({ body: "我是小光。\n\n爱笑。", dialogueExamples: "主人：嗨" });
   assert.deepEqual([saved.body, saved.identitySummary, saved.speakingStyle, saved.dialogueExamples], ["我是小光。\n\n爱笑。", "", "", "主人：嗨"]);
   assert.equal(personaTexts({ body: "" }).body, "", "an emptied body stays empty");
+  // 更新导入资料 into a Companion whose persona is one text puts the ticked 简介 or 性格 beside it (0132):
+  // the Owner sees the text and then those fields in the one box, and the models are told the same.
+  const both = { body: "我是小光。", identitySummary: "新的简介", personaTraits: ["爱笑"], dialogueExamples: "主人：嗨" };
+  assert.equal(personaTexts(both).body, "我是小光。\n\n【简介】\n新的简介\n\n【性格】\n爱笑");
+  assert.equal(personaTexts(both).dialogueExamples, "主人：嗨");
+  assert.match(replyPrompt(turn({ companion: { ...turn().companion, identity: both } })).system,
+    /这是主人确认过的你的人设：\n我是小光。\n- 简介：新的简介\n- 性格：爱笑\n/);
+});
+
+it("reads the app's marks for a quoted message and a sticker as words", () => {
+  const quote = (typed: string, excerpt: string) => `${typed}\n\n[011120 引用 v1] ${JSON.stringify(["00000000-0000-4000-8000-000000000001", "小光", excerpt])}`;
+  assert.equal(spoken(quote("知道啦", "明天记得\n带伞")), "（引用「明天记得 带伞」）知道啦");
+  // Nothing typed with it (a picture and a quote): the API trims the text, so it starts with the mark.
+  assert.equal(spoken(quote("", "明天记得带伞").trim()), "（引用「明天记得带伞」）");
+  assert.equal(spoken("[011120 收藏表情 v1]"), "（表情包）");
+  // Not the app's mark: in the middle of a line, not a list of three texts, or not JSON at all.
+  for (const plain of ["普通的一句话", "他写了 [011120 引用 v1] [\"a\",\"b\",\"c\"]", "好\n\n[011120 引用 v1] [\"a\",\"b\"]", "好\n\n[011120 引用 v1] 不是 JSON",
+    "[011120 收藏表情 v1] 还有别的字"]) assert.equal(spoken(plain), plain);
+  const history = [
+    { companionId: me, body: "明天记得带伞", action: null, mentions: [], sentAt: "t1" },
+    { companionId: null, body: quote("知道啦 password: hunter2hunter2", "明天记得带伞"), action: null, mentions: [], sentAt: "t2" },
+    { companionId: null, body: "[011120 收藏表情 v1]", action: null, mentions: [], sentAt: "t3", images: [{ path: "chat/a.png", description: "一只比心的小猫", tries: 1 }] },
+  ];
+  // The model reads what was quoted in front of what was said (keys still masked), and never the mark, the id or the JSON.
+  const prompt = replyPrompt(turn({ history }));
+  assert.match(prompt.user, /【小光】明天记得带伞\n【主人】（引用「明天记得带伞」）知道啦 \[REDACTED_CREDENTIAL\]\n【主人】（图片：一只比心的小猫）（表情包）/);
+  // An Owner's own agent reads the same words.
+  const agent = JSON.stringify(agentMessages(turn({ history, direct: true })));
+  assert.match(agent, /（引用「明天记得带伞」）知道啦 \[REDACTED_CREDENTIAL\]/);
+  assert.match(agent, /（图片：一只比心的小猫）（表情包）/);
+  for (const text of [prompt.system, prompt.user, agent]) assert.doesNotMatch(text, /011120 引用|011120 收藏表情|00000000-0000-4000/);
 });
 
 it("shows the model how the Companion speaks, and tells it the world book entries the talk touches", () => {
