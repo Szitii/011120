@@ -9,7 +9,6 @@ import { Animated, Easing, Keyboard, Platform, ScrollView, StyleSheet, Text, use
 import { Pressable } from "../components/TouchTarget";
 import { LinearGradient } from "expo-linear-gradient";
 import { hapticImpactMedium } from "../utils/haptics";
-import { opticalCapsulePadding } from "../components/OpticalCapsule";
 import Constants, { ExecutionEnvironment } from "expo-constants";
 import appConfig from "../../app.json";
 import Ionicons from "@expo/vector-icons/Ionicons";
@@ -333,7 +332,7 @@ export function SettingsScreen({
             <View style={styles.accountText}>
               <Text style={styles.accountName} numberOfLines={1}>{ownerName}</Text>
               {account?.email ? <Text style={styles.accountEmail} numberOfLines={1}>{account.email}</Text> : null}
-              <Text style={styles.accountMeta}>{isCompanion ? "当前以家机身份浏览" : "当前以用户身份浏览"}</Text>
+              <Text style={styles.accountMeta}>{isCompanion ? "当前身份 · 家机" : "当前身份 · 本人"}</Text>
             </View>
           </View>
         </View>
@@ -352,18 +351,13 @@ export function SettingsScreen({
           >
             <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.cardOuter} style={StyleSheet.absoluteFill} />
             <View style={styles.controlCardTop}>
-              <View style={[styles.controlMiniPill, { borderColor: silverRim }, opticalCapsulePadding("leadingIcon", 8)]}>
-                <Ionicons name="swap-horizontal" size={13} color={ui.accentInk} />
-                <Text style={[styles.controlMiniPillText, { color: ui.accentInk }]}>
-                  {isCompanion ? "家机视角" : "用户视角"}
-                </Text>
-              </View>
+              <Ionicons name="swap-horizontal" size={20} color={ui.accentInk} />
               <Ionicons name="chevron-forward" size={14} color={ui.muted} />
             </View>
             <View>
-              <Text style={styles.controlCardTitle}>身份切换</Text>
+              <Text style={styles.controlCardTitle}>切换身份</Text>
               <Text style={styles.controlCardSub} numberOfLines={1}>
-                {isCompanion ? "切回用户视角" : "切换至家机视角"}
+                {isCompanion ? "切回本人" : "选择家机身份"}
               </Text>
             </View>
           </PressableScale>
@@ -930,15 +924,6 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     gap: 10,
   },
   controlCardTop: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" },
-  controlMiniPill: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    paddingVertical: 4,
-    borderRadius: RADIUS.pill,
-    borderWidth: 0.5,
-  },
-  controlMiniPillText: { fontSize: 11.5, fontWeight: "600" },
   controlOrbWrap: {
     width: 26,
     height: 26,

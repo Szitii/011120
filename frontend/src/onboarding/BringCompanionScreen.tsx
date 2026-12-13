@@ -352,7 +352,7 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
   function submitExternal() {
     const saveConnection = api.chat?.saveConnection;
     if (!canConfigureConnection || !saveConnection) {
-      setMessage("当前无法配置自建连接，请返回选择其它入驻方式，或稍后重试。");
+      setMessage("当前无法配置自建连接，请返回选择其它接入方式，或稍后重试。");
       return;
     }
     Keyboard.dismiss();
@@ -457,17 +457,17 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
     : step === "templates" ? "挑一个人设模板"
     : step === "external" ? "连接外部 HTTPS 服务"
     : step === "agent-choice" ? "选择平台身份"
-    : step === "agent-identity" ? "新建本地 Agent 家机"
+    : step === "agent-identity" ? "新建本地家机"
     : step === "details" ? (method === "manual" ? (existingCompanionId ? "填写家机资料" : "从零创建") : "导入人设与记忆")
     : step === "review" ? "核对家机资料"
     : "选择 TA 的回复方式";
   const subtitle = {
-    entry: existingCompanionId ? "选择这次更新资料的方式" : path ? "选择接入方式" : "从头认识，或延续已有的关系",
+    entry: existingCompanionId ? "选择这次更新资料的方式" : path === "new" ? "从模板开始，或自己填写资料" : path === "import" ? "选一种方式带入已有资料或服务" : "你已经有家机了吗？",
     external: "由平台访问你配置的公网 HTTPS 服务。",
     "agent-choice": "选择要接收私聊的已有家机，或为本地 Agent 新建一位家机。",
     "agent-identity": "保存后会在家机列表显示这位家机，接着可以生成连接密钥。",
     templates: "选一个喜欢的说话方式，再调整名字和人设。",
-    details: method === "manual" ? "从名字和性格开始，记忆可以慢慢积累" : "先核对资料，再决定要带入哪些内容",
+    details: method === "manual" ? "从名字和性格开始，记忆可以慢慢积累" : "先核对资料，再决定带入哪些内容",
     review: "这些资料默认只留在你的小家",
     reply: "随时可在聊天设置里切换",
   }[step];
@@ -508,13 +508,13 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
           onPress={() => setPath("import")} />
       </>}
       {step === "entry" && (path === "import" || atLimit) && !existingCompanionId && onConnectAgent && (
-        <Choice icon="terminal-outline" title="接入本地 Agent" description="由 OpenClaw 或自建 Agent 的本地连接器领取私聊"
+        <Choice icon="terminal-outline" title="连接自己的电脑" description="用本地连接器把私聊交给 OpenClaw 或自建 Agent"
           note="可选择已有家机或新建家机" onPress={openAgentChoices} />
       )}
 
       {step === "entry" && atLimit && <Text accessibilityRole="alert" style={s.alert}>{COMPANION_LIMIT_MESSAGE}</Text>}
       {step === "entry" && !existingCompanionId && !atLimit && path === "new" && api.listPersonaTemplates && (
-        <Choice icon="people-outline" pending={!rosterReady} title="挑一个模板" description="选一个平台人设作为起点" note="可改名"
+        <Choice icon="people-outline" pending={!rosterReady} title="挑一个模板" description="先看角色介绍，再决定是否使用" note="可改名"
           onPress={() => {
             setStep("templates");
             setTemplate(undefined);
@@ -571,7 +571,7 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
       {step === "agent-choice" && <>
         {!pendingAgentCreation && !atLimit && <Text style={s.label}>新建身份</Text>}
         {agentDraft && "name" in agentDraft && <BringButton label={`继续创建「${agentDraft.name}」`} secondary disabled={busy} onPress={resumeAgentCreation} />}
-        {!atLimit && !pendingAgentCreation && <Choice pending={!canCreate} icon="person-add-outline" title="新建本地 Agent 家机"
+        {!atLimit && !pendingAgentCreation && <Choice pending={!canCreate} icon="person-add-outline" title="新建本地家机"
           description="下一步填写名称，不会更改已有家机。" onPress={() => { if (!pending.current) setStep("agent-identity"); }} />}
         {companions.length > 0 && <Text style={s.label}>已有身份</Text>}
         {resumedTarget && <Choice icon="terminal-outline" title={`继续接入「${resumedTarget.displayName}」`}
