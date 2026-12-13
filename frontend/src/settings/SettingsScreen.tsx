@@ -1,14 +1,10 @@
 import { GlassSettingsRow } from "../components/GlassSettingsGroup";
 import type { PushStatus } from "../push/usePush";
-import { PressableScale } from "../components/PressableScale";
-import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { WellTextInput } from "../components/NeumorphicWell";
 import type { ChatDraftStore } from "../chat/draftStore";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Animated, Easing, Keyboard, Platform, ScrollView, StyleSheet, Text, useWindowDimensions, View } from "react-native";
+import { Animated, Easing, Keyboard, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Pressable } from "../components/TouchTarget";
-import { LinearGradient } from "expo-linear-gradient";
-import { hapticImpactMedium } from "../utils/haptics";
 import Constants, { ExecutionEnvironment } from "expo-constants";
 import appConfig from "../../app.json";
 import Ionicons from "@expo/vector-icons/Ionicons";
@@ -16,7 +12,6 @@ import type { SelfServiceResult } from "../auth/account-session";
 import type { ChatClient } from "../chat/client";
 import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
 import { saveAccountExport } from "./account-export";
-import { DreamcoreGlassSplash } from "../components/splash";
 import { LiquidColorSliders } from "./LiquidColorSliders";
 import { ElasticSwitch } from "../components/ElasticSwitch";
 import { LiquidProgressButton } from "../components/LiquidProgressButton";
@@ -27,7 +22,7 @@ import { ProgressiveBlurEdge } from "../components/ProgressiveBlurEdge";
 import type { LegalDocKind } from "../state/navigation";
 import { useSkin, useThemedStyles, TEXT_SIZES } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
-import { CHROME, RADIUS, SOFT_SURFACE_SHADOW } from "../theme/layoutTokens";
+import { CHROME, RADIUS } from "../theme/layoutTokens";
 import { useReducedMotion } from "../theme/motionTokens";
 import { WalletBalance } from "../wallet/WalletBalance";
 import { clearAppCache, formatCacheBytes, readPlaybackCacheBytes } from "./cache-management";
@@ -92,17 +87,14 @@ export function SettingsScreen({
   onOpenCovenant?: () => void;
   onOpenLegal?: (doc: LegalDocKind) => void;
 }) {
-  const { width, fontScale } = useWindowDimensions();
-  const stacked = width / fontScale < 330;
   const { skin, ui, textSize, setTextSize } = useSkin();
   const reducedMotion = useReducedMotion();
-  type Overlay = "city" | "preview" | "signOut" | "skin" | "privacy" | "password" | "delete" | "cache";
+  type Overlay = "city" | "signOut" | "skin" | "privacy" | "password" | "delete" | "cache";
   const hasUnsent = useSyncExternalStore(outbox.subscribe, outbox.hasUnsent, outbox.hasUnsent);
   const [overlay, setOverlay] = useState<Overlay | undefined>(appearance ? "skin" : undefined);
   const closeOverlay = useCallback((kind: Overlay) => {
     setOverlay(current => current === kind ? undefined : current);
   }, []);
-  const closeSplashPreview = useCallback(() => closeOverlay("preview"), [closeOverlay]);
   const styles = useThemedStyles(createStyles);
   const appearanceFade = useRef(new Animated.Value(1)).current;
   const skinMistAnim = useRef(new Animated.Value(0)).current;
@@ -289,15 +281,12 @@ export function SettingsScreen({
     }
   }
 
-  const silverRim = skin.isDark ? "rgba(255,255,255,0.20)" : "rgba(255,255,255,0.86)";
-  const glassCardBorder = { borderWidth: 0.5, borderColor: silverRim, overflow: "hidden" as const };
 
   return (
     <View style={styles.page}>
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <Text accessibilityRole="header" style={styles.pageTitle}>设置</Text>
-        <View style={[styles.accountCard, glassCardBorder, { backgroundColor: "transparent" }]}>
-          <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.cardOuter} style={StyleSheet.absoluteFill} />
+        <View style={styles.accountCard}>
           <View style={styles.accountTop}>
             <StableAvatar entityId={isCompanion ? ownerName : (account?.email ?? ownerName)} name={ownerName} role={isCompanion ? "companion" : "owner"} uri={avatar} size={52} />
             <View style={styles.accountText}>
@@ -308,56 +297,11 @@ export function SettingsScreen({
           </View>
         </View>
 
-        <View style={[styles.controlGrid, stacked && { flexDirection: "column" }]}>
-          <PressableScale
-            haptic="none"
-            accessibilityRole="button"
-            accessibilityLabel="切换身份"
-            onPress={() => {
-              hapticImpactMedium();
-              onSwitchIdentity();
-            }}
-            style={[styles.controlCard, stacked && { flex: 0 }, glassCardBorder]}
-            contentStyle={styles.controlCardInner}
-          >
-            <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.cardOuter} style={StyleSheet.absoluteFill} />
-            <View style={styles.controlCardTop}>
-              <Ionicons name="swap-horizontal" size={20} color={ui.accentInk} />
-              <Ionicons name="chevron-forward" size={14} color={ui.muted} />
-            </View>
-            <View>
-              <Text style={styles.controlCardTitle}>切换身份</Text>
-              <Text style={styles.controlCardSub} numberOfLines={1}>
-                {isCompanion ? "切回本人" : "选择家机身份"}
-              </Text>
-            </View>
-          </PressableScale>
-
-          <PressableScale
-            haptic="selection"
-            accessibilityRole="button"
-            accessibilityLabel="主题皮肤"
-            onPress={() => setOverlay("skin")}
-            style={[styles.controlCard, stacked && { flex: 0 }, glassCardBorder]}
-            contentStyle={styles.controlCardInner}
-          >
-            <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.cardOuter} style={StyleSheet.absoluteFill} />
-            <View style={styles.controlCardTop}>
-              <View style={[styles.controlOrbWrap, { borderColor: silverRim }]}>
-                <LinearGradient
-                  colors={[skin.background[0], skin.background[2]]}
-                  start={{ x: 0.15, y: 0.15 }}
-                  end={{ x: 0.85, y: 0.85 }}
-                  style={styles.controlOrbCore}
-                />
-              </View>
-              <Ionicons name="chevron-forward" size={14} color={ui.muted} />
-            </View>
-            <View>
-              <Text style={styles.controlCardTitle}>主题皮肤</Text>
-              <Text style={styles.controlCardSub} numberOfLines={1}>{skin.name}</Text>
-            </View>
-          </PressableScale>
+        <View style={styles.card}>
+          <GlassSettingsRow kind="link" icon="swap-horizontal" label="切换身份"
+            detail={isCompanion ? "切回本人" : "选择家机身份"} onPress={onSwitchIdentity} last={false} />
+          <GlassSettingsRow kind="link" icon="color-palette-outline" label="主题皮肤"
+            detail={skin.name} onPress={() => setOverlay("skin")} last />
         </View>
 
         {walletClient?.wallet ? <WalletBalance client={walletClient} /> : null}
@@ -366,7 +310,7 @@ export function SettingsScreen({
           <View style={styles.section}>
             <Text accessibilityRole="header" style={styles.sectionTitle}>社区隐私</Text>
             <View style={styles.card}>
-              {communityPrivacy && <GlassSettingsRow kind="action" icon="lock-closed-outline" label="隐私设置"
+              {communityPrivacy && <GlassSettingsRow kind="link" icon="lock-closed-outline" label="隐私设置"
                 onPress={() => setOverlay("privacy")} last={!onBlocks} />}
               {onBlocks && <GlassSettingsRow kind="link" icon="shield-checkmark-outline" label="屏蔽管理" onPress={onBlocks} last />}
             </View>
@@ -376,8 +320,8 @@ export function SettingsScreen({
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>账号资料与安全</Text>
           <View style={styles.card}>
-            {canOpenCity && <GlassSettingsRow kind="action" icon="location-outline" label="所在城市" onPress={() => setOverlay("city")} last={false} />}
-            {onBirthday && <GlassSettingsRow kind="action" icon="calendar-outline" label="生日" last={false} onPress={onBirthday} />}
+            {canOpenCity && <GlassSettingsRow kind="link" icon="location-outline" label="所在城市" onPress={() => setOverlay("city")} last={false} />}
+            {onBirthday && <GlassSettingsRow kind="link" icon="calendar-outline" label="生日" last={false} onPress={onBirthday} />}
             <View style={styles.row}>
               <View style={styles.rowLeft}>
                 <Ionicons name="mail-outline" size={18} color={ui.accentInk} />
@@ -388,8 +332,8 @@ export function SettingsScreen({
               </Text>
             </View>
             <View style={[styles.insetDivider, styles.insetDividerWithIcon]} />
-            <GlassSettingsRow kind="action"
-              icon="key-outline"
+            <GlassSettingsRow kind="link"
+              icon="key-outline" last={false}
               label="修改密码"
               detail={canUpdatePassword ? undefined : "需当前登录会话"}
               onPress={openPasswordSheet}
@@ -585,23 +529,8 @@ export function SettingsScreen({
       />
 
       <BottomSheet visible={overlay === "skin"} title="主题皮肤" onClose={() => closeOverlay("skin")}>
-        {dismiss => <View style={{ gap: 12, paddingBottom: 8 }}>
-          <LiquidColorSliders />
-          <PressableScale
-            accessibilityRole="button"
-            accessibilityLabel="水母预览"
-            haptic="selection"
-            onPress={() => dismiss(() => setOverlay("preview"))}
-            style={styles.splashPreview}
-            contentStyle={styles.splashPreviewContent}
-          >
-            <LiquidGlassSurface glass blur={false} style={StyleSheet.absoluteFill} />
-            <Ionicons name="water-outline" size={16} color={ui.accentInk} />
-            <Text style={styles.splashPreviewLabel}>水母预览</Text>
-          </PressableScale>
-        </View>}
+        <LiquidColorSliders />
       </BottomSheet>
-      {overlay === "preview" && <DreamcoreGlassSplash preview onDismiss={closeSplashPreview} />}
 
       {account && (
         <GlassConfirmSheet
@@ -814,10 +743,6 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   accountCard: {
     backgroundColor: ui.white,
     borderRadius: RADIUS.cardOuter,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: ui.line,
-    ...SOFT_SURFACE_SHADOW,
-    shadowColor: ui.shadow,
     padding: 16,
   },
   accountTop: { flexDirection: "row", alignItems: "center", gap: 12 },
@@ -825,41 +750,11 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   accountName: { fontSize: 18, fontWeight: "700", color: ui.ink },
   accountEmail: { fontSize: 12.5, color: ui.muted },
   accountMeta: { fontSize: 11.5, color: ui.accentInk },
-  controlGrid: { flexDirection: "row", gap: 12 },
-  controlCard: {
-    flex: 1,
-    borderRadius: RADIUS.cardOuter,
-    ...SOFT_SURFACE_SHADOW,
-    shadowColor: ui.shadow,
-    backgroundColor: "transparent",
-  },
-  controlCardInner: {
-    padding: 14,
-    minHeight: 96,
-    justifyContent: "space-between",
-    gap: 10,
-  },
-  controlCardTop: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" },
-  controlOrbWrap: {
-    width: 26,
-    height: 26,
-    borderRadius: 13,
-    borderWidth: 0.5,
-    padding: 2,
-    overflow: "hidden",
-  },
-  controlOrbCore: { flex: 1, borderRadius: 11 },
-  controlCardTitle: { fontSize: 14.5, fontWeight: "700", color: ui.ink },
-  controlCardSub: { fontSize: 12, color: ui.muted, marginTop: 2 },
   section: { gap: 8 },
   sectionTitle: { fontSize: 12.5, fontWeight: "700", color: ui.muted, paddingLeft: 4 },
   card: {
     backgroundColor: ui.white,
     borderRadius: RADIUS.cardOuter,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: ui.line,
-    ...SOFT_SURFACE_SHADOW,
-    shadowColor: ui.shadow,
     overflow: "hidden",
   },
   row: {
@@ -883,16 +778,9 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   rowLabel: { fontSize: 15, fontWeight: "600", color: ui.ink, flexShrink: 1 },
   rowLabelDanger: { color: ui.danger },
   rowValue: { fontSize: 13, color: ui.muted, flexShrink: 1, textAlign: "right" },
-  splashPreview: { alignSelf: "flex-start", borderRadius: RADIUS.chip, backgroundColor: "transparent" },
-  splashPreviewContent: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 12, minHeight: 44 },
-  splashPreviewLabel: { color: ui.accentInk, fontSize: 13, fontWeight: "600" },
   appearanceCard: {
     backgroundColor: ui.white,
     borderRadius: RADIUS.cardOuter,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: ui.line,
-    ...SOFT_SURFACE_SHADOW,
-    shadowColor: ui.shadow,
     padding: 14,
     gap: 10,
   },

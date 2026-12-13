@@ -1,13 +1,11 @@
 import { useEffect, useRef, useState, type ComponentRef } from "react";
 import { ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { companionModeLabel, type CompanionModes } from "../onboarding/companion-setup";
 import type { OwnerCompanionSummary } from "../contracts";
 import { CHROME, RADIUS } from "../theme/layoutTokens";
 import { useReducedMotion } from "../theme/motionTokens";
 import { useSkin } from "../theme/SkinProvider";
 import { GlassPopover } from "./GlassPopover";
-import { LiquidGlassSurface } from "./LiquidGlassSurface";
 import { StableAvatar } from "./StableAvatar";
 import { PressableScale } from "./PressableScale";
 import { hapticImpactLight } from "../utils/haptics";
@@ -15,9 +13,8 @@ import { hapticImpactLight } from "../utils/haptics";
 const CARD = 148;
 
 
-export function ProfileCompanionRail({ items, modes, currentId, visible, onAdd, onProfile, onChat, onHome }: {
+export function ProfileCompanionRail({ items, currentId, visible, onAdd, onProfile, onChat, onHome }: {
   items: readonly OwnerCompanionSummary[];
-  modes: CompanionModes;
   currentId?: string;
   visible: boolean;
   onAdd: () => void;
@@ -53,10 +50,9 @@ export function ProfileCompanionRail({ items, modes, currentId, visible, onAdd, 
         const active = currentId === item.companionId;
         return <View key={item.companionId} style={[styles.card, {
           width: cardWidth, backgroundColor: active ? ui.accentWash : "transparent",
-          borderColor: active ? ui.accentInk : ui.line,
         }]}>
           <PressableScale variant="card" haptic="selection" accessibilityRole="button"
-            accessibilityLabel={`打开 ${item.displayName} 的主页，${companionModeLabel(modes[item.companionId])}`} accessibilityHint="长按打开快捷菜单" accessibilityActions={[{ name: "options", label: "打开快捷菜单" }]}
+            accessibilityLabel={`打开 ${item.displayName} 的主页`} accessibilityHint="长按打开快捷菜单" accessibilityActions={[{ name: "options", label: "打开快捷菜单" }]}
             onAccessibilityAction={event => { if (event.nativeEvent.actionName === "options") setMenu({ id: item.companionId }); }}
             onPress={() => onProfile(item)} onLongPress={event => {
               hapticImpactLight();
@@ -65,7 +61,6 @@ export function ProfileCompanionRail({ items, modes, currentId, visible, onAdd, 
             style={styles.flex} contentStyle={styles.identity}>
             <StableAvatar entityId={item.companionId} name={item.displayName} role="companion" uri={item.avatar} size={38} />
             <Text numberOfLines={1} style={[styles.name, { color: ui.ink }]}>{item.displayName}</Text>
-            <Text numberOfLines={1} style={[styles.statusText, { color: ui.muted }]}>{companionModeLabel(modes[item.companionId])}</Text>
             {active && <Text style={[styles.statusText, { color: ui.accentInk }]}>当前小家</Text>}
           </PressableScale>
           <View style={styles.actions}>
@@ -82,8 +77,7 @@ export function ProfileCompanionRail({ items, modes, currentId, visible, onAdd, 
         </View>;
       })}
       <PressableScale variant="card" haptic="selection" accessibilityRole="button" accessibilityLabel="添加家机"
-        onPress={onAdd} style={[styles.add, { width: cardWidth }]} contentStyle={styles.addContent}>
-        <LiquidGlassSurface glass blur={false} borderRadius={RADIUS.cardOuter} style={StyleSheet.absoluteFill} />
+        onPress={onAdd} style={[styles.add, { width: cardWidth, backgroundColor: ui.white }]} contentStyle={styles.addContent}>
         <Ionicons name="add" size={22} color={ui.accentInk} />
         <Text style={{ color: ui.accentInk }}>添加</Text>
       </PressableScale>
@@ -98,8 +92,8 @@ export function ProfileCompanionRail({ items, modes, currentId, visible, onAdd, 
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
-  row: { gap: CHROME.gridGap, padding: CHROME.screenInset },
-  card: { borderWidth: StyleSheet.hairlineWidth, borderRadius: RADIUS.cardOuter, padding: CHROME.gridGap, gap: 8 },
+  row: { gap: CHROME.gridGap, paddingVertical: 4 },
+  card: { borderRadius: RADIUS.cardInner, paddingHorizontal: CHROME.gridGap, paddingTop: CHROME.gridGap, gap: 4 },
   identity: { gap: 4, alignItems: "center" },
   name: { fontSize: 14, fontWeight: "600" },
   statusText: { fontSize: 12 },

@@ -58,8 +58,8 @@
 
 ## 3. 核心模块专属避坑约束（防回归）
 
-### 3.1 开屏与登录（`src/auth/AccountGate.tsx` & `src/components/splash/`）
-- 冷启动、恢复会话和退出登录沿用当前皮肤，禁止日常挂载或预加载水母场景。仅设置中的「水母预览」允许挂载单个 SplashScene。
+### 3.1 开屏与登录（`src/auth/AccountGate.tsx`）
+- 冷启动、恢复会话和退出登录沿用当前皮肤，禁止日常挂载或预加载水母场景。设置中仅保留主题选择和实时调色。
 - 登录恢复与落点选择必须提供可感知的等待状态，不设置装饰性最短停留时间。
 - 创作广场作为社区栈内独立页面，只承载外观、技能与角色模板。晒小家、教程、求助归社区话题。功能图标用具体物件，避免四角星等泛化符号。
 
@@ -69,12 +69,12 @@
 - **严禁**使用 `useNativeDriver: true` 的 `Animated.View` 或 `setDisplayActor` 二次状态包裹多帧 `SpriteFrames`（会导致 iOS/Android 真机高频位移与切帧闪烁）。
 
 ### 3.3 聊天页（`src/chat/ChatScreen.tsx`）
-- **顶栏居中与防重叠**：中间 `[头像] 名称/状态` 使用相对整行宽度的绝对居中容器（`pointerEvents="box-none"`），`topHeaderBackdrop` + 紧接其下的 `ProgressiveBlurEdge`（`28px`）常驻遮挡上滑气泡；AI 状态在顶栏 `HeaderTitleSwap` 原地交叉淡入切换（文字态 `对方正在输入...` / 语音态 `对方正在说话...`），确保 `375px` 窄屏不截断、不另起一行。
+- **顶栏居中与防重叠**：中间 `[头像] 名称/状态` 使用相对整行宽度的绝对居中容器（`pointerEvents="box-none"`），标题无框，底色遮挡到顶栏下沿后再渐隐 32pt。AI 状态在顶栏 `HeaderTitleSwap` 原地交叉淡入切换（文字态 `对方正在输入...` / 语音态 `对方正在说话...`），确保 `375px` 窄屏不截断、不另起一行。
 - **消息交互**：保留长按气泡 `ChatDepthFocusMenu` 柔雾景深聚焦菜单（选中气泡 `scale: 1.03`）、`ChatBubbleMotionRow` 物理右滑引用、键盘弹起底部锚定（距底 `<= 120px` 自动锚定 `offset: 0`）及「回到底部」双态迷你胶囊 `ReturnToLatestPill`（`> 360px` 浮现，`↓ N 条新消息`）。
 
 ### 3.4 社区与设置（`src/community/CommunityScreen.tsx` & `src/settings/SettingsScreen.tsx`）
-- **社区**：保持滚动驱动灵动岛顶栏收拢、详情页 `CommunityTransition` `variant="detail"` 空间展开、`MediaLightbox` 物理下拉关闭、`ReactionIcon` 弹性缩放 + 银白涟漪，以及详情页底部 `PostDetailFloatingComposer` 悬浮玻璃胶囊（默认态左胶囊右点赞收藏，聚焦态弹性拉宽 + 银白焦点环 + 内嵌回复条）。
-- **设置**：保持控制中心双卡结构（左「身份切换」触发 `App.tsx` 全屏柔雾过场 + 顶部迷你胶囊提示；右「主题皮肤」弹出 `BottomSheet` 调色），不要在下方列表恢复重复的「切换身份」行或重复的调色滑杆。
+- **社区**：单行吸顶显示身份头像、推荐、关注、搜索与加号。加号提供发动态和创作广场。保留详情页 `CommunityTransition` `variant="detail"` 空间展开、`MediaLightbox` 物理下拉关闭、`ReactionIcon` 弹性缩放 + 银白涟漪，以及详情页底部 `PostDetailFloatingComposer` 悬浮玻璃胶囊（默认态左胶囊右点赞收藏，聚焦态弹性拉宽 + 银白焦点环 + 内嵌回复条）。
+- **设置**采用原生分组行，身份切换与主题皮肤各保留一处。主题用调色盘图标，进入新页面或编辑面板的行统一显示右箭头。
 
 ---
 

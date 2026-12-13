@@ -1,4 +1,4 @@
-import { homeChangeLabel } from "./recap";
+import { homeChangeLabel, relationshipChanges } from "./recap";
 import { useThemedStyles, useSkin } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
 import { useEffect, useRef, useState, type ComponentRef } from "react";
@@ -130,21 +130,13 @@ export function PrivateHomeScreen({
   useEffect(() => {
     if (!isActive || switcherOpen || !foreground || recapId !== companionId) setRecapId(undefined);
   }, [isActive, switcherOpen, foreground, recapId, companionId]);
-  const actionable = changes?.items.filter(item => {
-    if (item.kind === "REACTIONS") return item.likes + item.comments > 0;
-    if (item.count <= 0) return false;
-    switch (item.kind) {
-      case "DIARY": return !!onOpenDiary && !!item.entryId;
-      case "MESSAGES": return !!onOpenChat && !!item.chatId;
-      case "DRAFTS": return companion?.socialReady;
-      case "POSTS": return !!item.postId;
-      case "MEMORIES": return true;
-    }
-  });
-
-  const change = actionable?.[0];
+  const updates = relationshipChanges(changes?.items ?? []);
+  const actionable = updates.filter(item =>
+    (item.kind !== "DIARY" || !!onOpenDiary) && (item.kind !== "MESSAGES" || !!onOpenChat)
+  );
+  const change = actionable[0];
   const weekly = !!(changes?.weeklyDue && chatClient?.homeWeek);
-  const showSummary = weekly || (actionable?.length ?? 0) > 1;
+  const showSummary = weekly || actionable.length > 1;
 
   const [roomAttempt, setRoomAttempt] = useState(0);
 
@@ -241,7 +233,7 @@ export function PrivateHomeScreen({
           <View style={{ flexDirection: "row", justifyContent: "center", alignItems: "center" }}>
           {change && onHomeChange && <PressableScale style={{ flexShrink: 1 }} accessibilityRole="button" haptic="selection"
             onPress={() => {
-              if (!showSummary && companionId && changes?.items.length === 1) {
+              if (!showSummary && companionId && updates.length === 1) {
                 void chatClient?.markHomeChangesSeen?.(companionId).catch(() => {});
               }
               onHomeChange(change);
@@ -262,7 +254,7 @@ export function PrivateHomeScreen({
       <BottomSheet settled visible={!!recapId && recapId === companionId && isActive && !switcherOpen}
         title="小家近况" onViewport={setViewport} onClose={() => setRecapId(undefined)}>
         {dismiss => recapId && recapId === companionId && changes && chatClient && onHomeChange && onHomeWeek ?
-          <HomeRecap key={recapId} changes={{ ...changes, items: actionable ?? [] }} viewport={viewport}
+          <HomeRecap key={recapId} changes={{ ...changes, items: actionable }} viewport={viewport}
             client={chatClient} id={recapId} active={isActive} inHomeStack={inHomeStack}
             onChange={item => dismiss(() => onHomeChange(item))} onWeek={() => dismiss(onHomeWeek)} /> : null}
       </BottomSheet>

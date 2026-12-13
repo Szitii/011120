@@ -23,7 +23,7 @@ export type ProfileAction = CapsuleAction;
 
 type Stats = Pick<CommunityProfile, "postsCount" | "followersCount" | "followingCount">;
 
-export function UnifiedProfileView({ name, entityId, role, avatar, bio, subtitle, handle: rawHandle, interactive, afterBio, stats, onFollowList, scrollY, primaryAction, secondaryAction }: {
+export function UnifiedProfileView({ name, entityId, role, avatar, bio, subtitle, handle: rawHandle, compact = false, interactive, afterBio, stats, onFollowList, scrollY, primaryAction, secondaryAction }: {
   name: string;
   role: "owner" | "companion";
   entityId?: string;
@@ -31,6 +31,7 @@ export function UnifiedProfileView({ name, entityId, role, avatar, bio, subtitle
   bio?: string;
   subtitle?: string;
   handle?: string;
+  compact?: boolean;
   interactive?: boolean;
   afterBio?: ReactNode;
   stats?: Stats;
@@ -52,7 +53,7 @@ export function UnifiedProfileView({ name, entityId, role, avatar, bio, subtitle
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
   const handle = publicHandle(rawHandle, entityId);
-  const avatarNode = <StableAvatar entityId={entityId || handle || name} name={name} role={role} uri={avatar} size={78} />;
+  const avatarNode = <StableAvatar entityId={entityId || handle || name} name={name} role={role} uri={avatar} size={compact ? 60 : 78} />;
   const avatarScrollStyle = scrollY && !reducedMotion
     ? {
         opacity: scrollY.interpolate({ inputRange: [0, 72], outputRange: [1, 0], extrapolate: "clamp" }),
@@ -76,7 +77,7 @@ export function UnifiedProfileView({ name, entityId, role, avatar, bio, subtitle
   }
 
   return (
-    <View style={s.profile}>
+    <View style={[s.profile, compact && s.compactProfile]}>
       <Animated.View style={avatarScrollStyle}>
         {interactive ? <ProfileIdentityMotion name={name} identity={role === "owner" ? "用户身份" : "AI 家机"}>{avatarNode}</ProfileIdentityMotion> : <View style={s.avatarHaloWrap}>
           <View pointerEvents="none" style={[s.avatarHalo, { backgroundColor: ui.accentWash }]} />
@@ -104,14 +105,20 @@ export function UnifiedProfileView({ name, entityId, role, avatar, bio, subtitle
         </ScrollView>
       )}
       {afterBio}
-      {stats && <View style={s.stats}>
-        <Stat count={stats.postsCount} label="动态" />
-        <Stat count={stats.followersCount} label="粉丝" onPress={onFollowList && (() => onFollowList("followers"))} />
-        <Stat count={stats.followingCount} label="关注" onPress={onFollowList && (() => onFollowList("following"))} />
+      {(stats || (compact && primaryAction)) && <View style={compact ? s.compactActions : undefined}>
+        {stats && <View style={[s.stats, compact && s.compactStats]}>
+          <Stat count={stats.postsCount} label="动态" />
+          <Stat count={stats.followersCount} label="粉丝" onPress={onFollowList && (() => onFollowList("followers"))} />
+          <Stat count={stats.followingCount} label="关注" onPress={onFollowList && (() => onFollowList("following"))} />
+        </View>}
+        {compact && primaryAction && <PressableScale haptic="selection" accessibilityRole="button"
+          disabled={primaryAction.disabled} onPress={primaryAction.onPress} contentStyle={s.editProfile}>
+          <Text style={s.editLabel}>{primaryAction.label}</Text>
+        </PressableScale>}
       </View>}
-      {(primaryAction || secondaryAction) && (
+      {((!compact && primaryAction) || secondaryAction) && (
         <View style={[s.actions, stackActions && s.stackedActions]}>
-          {primaryAction && <View style={stackActions ? undefined : s.actionSlot}><ActionCapsule {...primaryAction} large /></View>}
+          {!compact && primaryAction && <View style={stackActions ? undefined : s.actionSlot}><ActionCapsule {...primaryAction} large /></View>}
           {secondaryAction && <View style={stackActions ? undefined : s.actionSlot}><ActionCapsule {...secondaryAction} selected large /></View>}
         </View>
       )}
@@ -172,6 +179,12 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   sectionTitle: { fontSize: 14, fontWeight: "700", color: ui.ink, textAlign: "left" },
   sectionText: { fontSize: 14, lineHeight: 23, color: ui.ink, textAlign: "left" },
   profile: { width: "100%", alignSelf: "stretch", minWidth: 0, alignItems: "center", gap: 8, paddingVertical: 10, backgroundColor: "transparent" },
+  compactProfile: { gap: 4, paddingVertical: 4 },
+  compactActions: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", justifyContent: "center", gap: CHROME.gridGap },
+  compactStats: { gap: CHROME.gridGap, marginVertical: 0 },
+  editProfile: { minHeight: 44, justifyContent: "center", paddingHorizontal: CHROME.screenInset,
+    borderRadius: RADIUS.pill, backgroundColor: ui.accentWash },
+  editLabel: { fontSize: 14, fontWeight: "600", color: ui.accentInk },
   avatarHaloWrap: { position: "relative", alignItems: "center", justifyContent: "center" },
   avatarHalo: { position: "absolute", width: 96, height: 96, borderRadius: 48, opacity: 0.45 },
   name: { fontSize: 22, fontWeight: "700", textAlign: "center", color: ui.ink },

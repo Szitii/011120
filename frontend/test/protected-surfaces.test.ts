@@ -88,7 +88,7 @@ test("业务 UI 不使用系统弹窗、加载圈、旧头像或旧称谓", () =
   }
 });
 
-test("业务按钮统一补偿触控范围，开屏和弱动效只有一个入口", () => {
+test("业务按钮统一补偿触控范围，无水母预览且弱动效只有一个入口", () => {
   const sources = ["App.tsx", ...readdirSync(new URL("../src/", import.meta.url), { recursive: true, encoding: "utf8" })
     .filter(path => /\.tsx?$/.test(path)).map(path => "src/" + path)];
   const subscriptions: string[] = [];
@@ -96,13 +96,13 @@ test("业务按钮统一补偿触控范围，开屏和弱动效只有一个入�
   for (const file of sources) {
     const source = read(file);
     if (source.includes("reduceMotionChanged")) subscriptions.push(file);
-    if (/<SplashScene\b/.test(source)) scenes.push(file);
+    if (/SplashScene|DreamcoreGlassSplash|preloadJellyfishArtwork|水母预览/.test(source)) scenes.push(file);
     if (file.endsWith("TouchTarget.tsx") || file in frozen) continue;
     assert.doesNotMatch(source, /import\s*\{[^}]*\bPressable\b[^}]*\}\s*from\s*["']react-native["']/, file);
     assert.doesNotMatch(source, /useNativeDriver:\s*false|\bsetInterval\(/, file);
   }
   assert.deepEqual(subscriptions, ["src/theme/motionTokens.ts"]);
-  assert.deepEqual(scenes, ["src/components/splash/DreamcoreGlassSplash.tsx"]);
+  assert.deepEqual(scenes, []);
   assert.match(read("src/components/TouchTarget.tsx"), /touchInset\(width\)[\s\S]*touchInset\(height\)/);
 });
 
@@ -142,7 +142,7 @@ test("社区保留讨论话题，广场按作品类型分组，启动不挂水�
   }
   for (const label of ["外观", "技能", "角色"]) assert.ok(tabs.includes(label));
   assert.doesNotMatch(read("App.tsx"), /DreamcoreGlassSplash|preloadJellyfishArtwork|CreationHub/);
-  assert.match(read("src/settings/SettingsScreen.tsx"), /<DreamcoreGlassSplash preview/);
+  assert.match(read("src/settings/SettingsScreen.tsx"), /<LiquidColorSliders/);
   const sources = ["App.tsx", ...readdirSync(new URL("../src/", import.meta.url), { recursive: true, encoding: "utf8" })
     .filter(path => /\.tsx?$/.test(path)).map(path => "src/" + path)];
   for (const file of sources) assert.doesNotMatch(read(file), /["']sparkles(-outline|-sharp)?["']/, file);

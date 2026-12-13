@@ -1,5 +1,4 @@
 import { CommunityRequestScope } from "./community/request-scope";
-import { type CompanionModes } from "./onboarding/companion-setup";
 import { useThemedStyles } from "./theme/SkinProvider";
 import type { UiPalette } from "./theme/skinTokens";
 import React, { useCallback, useEffect, useRef, useState } from "react";
@@ -430,7 +429,6 @@ export function MyScreen({
   companions,
   selfProfile,
   homeCompanionId,
-  companionModes,
   visible,
   onOpenCompanionHome,
   onAddCompanion,
@@ -453,7 +451,6 @@ export function MyScreen({
   companions: LoadState<OwnerCompanionCollection>;
   selfProfile: LoadState<CompanionProfile>;
   homeCompanionId?: string;
-  companionModes: CompanionModes;
   visible: boolean;
   onOpenCompanionHome: (item: OwnerCompanionSummary) => void;
   onAddCompanion: () => void;
@@ -568,7 +565,7 @@ export function MyScreen({
       >
         <UnifiedProfileView name={displayName} role={isSampleCompanion ? "companion" : "owner"}
           avatar={avatar === undefined ? ownProfile?.avatar : avatar} bio={bio}
-          interactive handle={ownProfile?.handle ?? (isSampleCompanion && selfProfile.kind === "success" ? selfProfile.value.handle : undefined)}
+          compact interactive handle={ownProfile?.handle ?? (isSampleCompanion && selfProfile.kind === "success" ? selfProfile.value.handle : undefined)}
           stats={ownProfile} onFollowList={onFollowList} scrollY={scrollY}
           primaryAction={onEditHumanProfile ? { label: "编辑资料", onPress: onEditHumanProfile } : undefined} />
 
@@ -577,7 +574,7 @@ export function MyScreen({
           <View style={styles.postSectionHeader}>
             <Text style={[styles.privateHomeSectionTitle, { color: ink }]}>我的家机 ({companions.kind === "success" ? companions.value.items.length : 0})</Text>
           </View>
-          <ProfileCompanionRail visible={visible} items={ownedItems} modes={companionModes} currentId={homeCompanionId} onAdd={onAddCompanion}
+          <ProfileCompanionRail visible={visible} items={ownedItems} currentId={homeCompanionId} onAdd={onAddCompanion}
             onProfile={onOpenCompanionProfile} onChat={onOpenCompanionChat} onHome={onOpenCompanionHome} />
         </View>
       )}
@@ -770,7 +767,7 @@ export const createStyles = (ui: UiPalette) => StyleSheet.create({
   rootContent: { flex: 1 },
   contentNotice: { paddingHorizontal: CHROME.screenInset, gap: 4, alignItems: "flex-start" },
   inactiveRoot: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, opacity: 0, zIndex: -1 },
-  privateHomeSectionTitle: { marginTop: 28, fontSize: 18, fontWeight: "700", color: ui.ink },
+  privateHomeSectionTitle: { marginTop: CHROME.gridGap, fontSize: 16, fontWeight: "700", color: ui.ink },
   privateHomeRecordList: { marginTop: 12, gap: 9 },
   privateHomeRecordRow: { minHeight: 70, paddingHorizontal: CHROME.screenInset, paddingVertical: 14, backgroundColor: ui.white,
     borderRadius: RADIUS.cardOuter, flexDirection: "row", alignItems: "center", gap: CHROME.gridGap,
@@ -779,7 +776,7 @@ export const createStyles = (ui: UiPalette) => StyleSheet.create({
   myThumbnail: { width: 56, height: 56, overflow: "hidden", borderRadius: RADIUS.micro, backgroundColor: ui.accentWash },
   myThumbnailCount: { position: "absolute", right: 4, bottom: 4, overflow: "hidden", backgroundColor: ui.accent,
     color: ui.onAccent, borderRadius: RADIUS.pill, paddingHorizontal: 5, paddingVertical: 1, fontSize: 10, fontWeight: "700" },
-  myContents: { marginTop: CHROME.sectionGap },
+  myContents: { marginTop: CHROME.gridGap },
   myContentNote: { color: ui.muted, fontSize: 13, lineHeight: 20, paddingVertical: 8 },
 
   privateHomeRecordText: { flex: 1 },
@@ -934,23 +931,9 @@ export const createStyles = (ui: UiPalette) => StyleSheet.create({
   centerBody: { maxWidth: 360, fontSize: 14, lineHeight: 21, color: ui.muted, textAlign: "center" },
   tinyMuted: { fontSize: 11, lineHeight: 17, color: ui.placeholder },
   disabled: { opacity: 0.38 },
-  headerIconBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    overflow: "hidden",
-    backgroundColor: "transparent",
-  },
-  headerIconInner: {
-    width: 40,
-    height: 40,
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: 20,
-  },
   mySocialPage: {
     paddingHorizontal: CHROME.screenInset,
-    paddingTop: 18,
+    paddingTop: 4,
   },
   heroBio: {
     fontSize: 13,

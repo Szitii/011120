@@ -1342,7 +1342,7 @@ export function ChatScreen({
     </Pressable>;
   }
 
-  const headerOpacity = Platform.OS === "ios" ? (skin.isDark ? 0.72 : 0.66) : 0.92;
+  const headerBottom = keyboard.top + CHAT_HEADER_HEIGHT;
 
   return (
     <View ref={screenRef} collapsable={false} onLayout={keyboard.measure} style={styles.root}>
@@ -1353,13 +1353,10 @@ export function ChatScreen({
         <ExpoImage source={{ uri: theme.orbs[1] }} cachePolicy="memory" contentFit="contain" style={styles.orbMidRight} />
         <ExpoImage source={{ uri: theme.orbs[2] }} cachePolicy="memory" contentFit="contain" style={styles.orbBottomLeft} />
       </View>
-      <View pointerEvents="none" style={[styles.headerFeather, { top: -keyboard.top, height: keyboard.top + CHAT_HEADER_HEIGHT + CHAT_HEADER_FADE }]}>
-        {Platform.OS === "ios" && (
-          <BlurView intensity={24} tint={glassTint} style={[styles.headerSoftBlur, { height: keyboard.top + CHAT_HEADER_HEIGHT }]} />
-        )}
+      <View pointerEvents="none" style={[styles.headerFeather, { top: -keyboard.top, height: headerBottom + CHAT_HEADER_FADE }]}>
         <LinearGradient
-          colors={[theme.background[0], withAlpha(theme.background[0], headerOpacity), withAlpha(theme.background[0], 0)]}
-          locations={[0, (keyboard.top + CHAT_HEADER_HEIGHT * 0.55) / (keyboard.top + CHAT_HEADER_HEIGHT + CHAT_HEADER_FADE), 1]}
+          colors={[theme.background[0], theme.background[0], withAlpha(theme.background[0], 0)]}
+          locations={[0, headerBottom / (headerBottom + CHAT_HEADER_FADE), 1]}
           style={StyleSheet.absoluteFill}
         />
       </View>
@@ -1371,7 +1368,7 @@ export function ChatScreen({
           accessibilityRole="button"
           accessibilityLabel={selectingReport ? "取消举报多选" : backLabel}
         >
-          <LiquidGlassSurface glass blur={false} tint={glassTint} borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
+          <LiquidGlassSurface glass tint={glassTint} borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
           <Ionicons name="chevron-back" size={20} style={opticalIcon("chevron-back", 20)} color={ui.ink} />
         </Pressable>
 
@@ -1383,8 +1380,6 @@ export function ChatScreen({
             onPress={profileId ? () => onOpenProfile(profileId, chat?.direct ? chat.id : undefined) : undefined}
             style={({ pressed }) => [styles.titleBlock, profileId && pressed && { opacity: 0.72 }]}
           >
-            <LiquidGlassSurface glass blur={false} tint={glassTint} variant="chrome"
-              borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
             <View style={styles.headerAvatarWrap}>
               {!reducedMotion && (
                 <Animated.View
@@ -1426,7 +1421,7 @@ export function ChatScreen({
             disabled={sending || voiceBusy || loading}
             onPress={() => { Keyboard.dismiss(); onOpenSettings(chat.id, directMember?.companionId); }}
           >
-            <LiquidGlassSurface glass blur={false} tint={glassTint} borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
+            <LiquidGlassSurface glass tint={glassTint} borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
             <Ionicons name="ellipsis-horizontal" size={19} color={ui.ink} />
           </Pressable>
         ) : (
@@ -2047,8 +2042,6 @@ export function ChatScreen({
             </ScrollView>
           )}
           <View style={styles.composerRow}>
-            <LiquidGlassSurface glass tint={glassTint} variant="chrome"
-              borderRadius={RADIUS.cardOuter} style={StyleSheet.absoluteFill} />
             {voiceInput && !photos.length && !pickingPhotos && (
               <PressableScale
                 haptic="impactLight"
@@ -2070,6 +2063,7 @@ export function ChatScreen({
                 style={styles.composerButtonWrap}
                 contentStyle={styles.composerButtonInner}
               >
+                <LiquidGlassSurface glass tint={glassTint} variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
                 <Ionicons name={voiceMode ? "keypad-outline" : "mic-outline"} size={20} color={ui.accentInk} />
               </PressableScale>
             )}
@@ -2091,6 +2085,7 @@ export function ChatScreen({
                   }
                   setTray(attachmentsOpen ? "none" : "attachments");
                 }}>
+                <LiquidGlassSurface glass tint={glassTint} variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
                 <Animated.View
                   style={{
                     transform: [{ rotate: plusRotateAnim.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "45deg"] }) }],
@@ -2107,6 +2102,7 @@ export function ChatScreen({
               </View>
             ) : (
               <View style={styles.inputPill}>
+                <LiquidGlassSurface glass tint={glassTint} variant="capsule" borderRadius={INPUT_RADIUS} style={StyleSheet.absoluteFill} />
                 <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.inputSheen, inputFocusedState && styles.inputSheenFocused]} />
                 {chat?.direct === false && !imageRetry && (
                   <Pressable
@@ -2413,7 +2409,6 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   orbBottomLeft: { position: "absolute", bottom: -100, left: -80, width: 360, height: 360 },
   timeline: { flex: 1, position: "relative" },
   headerFeather: { position: "absolute", left: 0, right: 0, zIndex: 10 },
-  headerSoftBlur: { position: "absolute", top: 0, left: 0, right: 0 },
   dividerRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -2493,7 +2488,7 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     zIndex: 1,
   },
   titleBlock: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, maxWidth: "100%",
-    minHeight: 44, paddingLeft: 7, paddingRight: 14, paddingVertical: 4, backgroundColor: "transparent" },
+    minHeight: 44, paddingHorizontal: 4, paddingVertical: 2, backgroundColor: "transparent" },
   headerAvatarWrap: { position: "relative", alignItems: "center", justifyContent: "center" },
   avatarRippleRing: {
     position: "absolute",
@@ -2594,10 +2589,7 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth, borderColor: ui.line, backgroundColor: ui.background[0] },
   attachmentHint: { color: ui.muted, fontSize: 10, lineHeight: 14, textAlign: "center" },
   attachNotice: { fontSize: 12, color: ui.accentInk, textAlign: "center" },
-  composerRow: {
-    flexDirection: "row", alignItems: "flex-end", padding: 4,
-    borderRadius: RADIUS.cardOuter,
-  },
+  composerRow: { flexDirection: "row", alignItems: "flex-end", gap: 6 },
   composerButtonWrap: {
     width: 44, height: 44, borderRadius: RADIUS.pill,
     backgroundColor: "transparent",
@@ -2618,8 +2610,8 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     position: "relative",
   },
   inputSheen: {
-    borderWidth: StyleSheet.hairlineWidth, borderColor: ui.highlight,
-    borderRadius: INPUT_RADIUS, backgroundColor: ui.background[0], opacity: 0.52,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderRadius: INPUT_RADIUS, borderColor: ui.highlight, opacity: 0.48,
   },
   inputSheenFocused: { borderColor: ui.accent, opacity: 0.68 },
   replyStrip: { flexDirection: "row", alignItems: "center", minHeight: 38, gap: 8, paddingLeft: 12, paddingRight: 5 },

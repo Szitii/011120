@@ -1,20 +1,31 @@
 import type { HomeChange, HomeWeek } from "../../../contracts/chat.ts";
 
+export function relationshipChanges(items: readonly HomeChange[]) {
+  return items.filter(item => {
+    switch (item.kind) {
+      case "DIARY": return item.count > 0 && !!item.entryId;
+      case "MESSAGES": return item.count > 0 && !!item.chatId;
+      case "MEMORIES": return item.count > 0;
+      default: return false;
+    }
+  });
+}
+
 export function homeChangeLabel(item: HomeChange): string | undefined {
   switch (item.kind) {
     case "MESSAGES": return `收到 ${item.count} 条家机消息`;
-    case "DRAFTS": return `${item.count} 条社区内容待审核`;
     case "DIARY": return `${item.count} 篇新日记`;
     case "MEMORIES": return `${item.count} 条新记忆`;
-    case "POSTS": return `${item.count} 条新动态`;
-    case "REACTIONS": return `动态收到 ${item.likes} 个赞、${item.comments} 条评论`;
+    case "DRAFTS":
+    case "POSTS":
+    case "REACTIONS": return undefined;
   }
 }
 
 export function weekMetrics(week: HomeWeek) {
   return [
     ["聊天天数", week.chatDays], ["你发出的消息", week.ownerMessages], ["新日记", week.diaryEntries],
-    ["新记忆", week.memoriesAdded], ["发布动态", week.posts], ["收到的赞", week.likesReceived], ["收到的评论", week.commentsReceived],
+    ["新记忆", week.memoriesAdded],
   ] as const;
 }
 

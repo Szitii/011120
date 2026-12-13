@@ -133,7 +133,7 @@ export function CommunityScreen({
   visible = true,
   onOwnProfileChange,
   onTopicPress,
-  onOpenSkillHall,
+  renderFeedHeader,
   onOpenCreationPlaza,
   onNavigate,
   onFollowList,
@@ -163,7 +163,7 @@ export function CommunityScreen({
   onOwnProfileChange?: (profile?: CommunityProfile) => void;
   onTopicPress?: (topic: string) => void;
   onOpenCreationPlaza?: () => void;
-  onOpenSkillHall?: () => void;
+  renderFeedHeader?: (tabs: React.ReactNode) => React.ReactNode;
   onNavigate: (target: CommunityTarget) => void;
   onFollowList: (direction: FollowDirection) => void;
   onBack: () => void;
@@ -245,26 +245,15 @@ export function CommunityScreen({
   const positionedComment = useRef<string | undefined>(undefined);
   const feedY = useRef(initialScrollY);
   const lastFeedSave = useRef(0);
-  const [modesHeight, setModesHeight] = useState(0);
   const [modesPinned, setModesPinned] = useState(() => compactModes(initialScrollY, false));
   const modesPinnedRef = useRef(modesPinned);
   const [composerFocused, setComposerFocused] = useState(false);
-  const headerCompactAnim = useRef(new Animated.Value(modesPinned ? 1 : 0)).current;
 
   function updateModesPinned(offset: number) {
     const pinned = compactModes(offset, modesPinnedRef.current);
     if (pinned === modesPinnedRef.current) return;
     modesPinnedRef.current = pinned;
     setModesPinned(pinned);
-    if (reducedMotion) {
-      headerCompactAnim.setValue(pinned ? 1 : 0);
-      return;
-    }
-    Animated.timing(headerCompactAnim, {
-      toValue: pinned ? 1 : 0,
-      duration: 200,
-      useNativeDriver: Platform.OS !== "web",
-    }).start();
   }
   const restoreFeed = useRef(true);
   const feedPages = useRef(0);
@@ -930,14 +919,10 @@ export function CommunityScreen({
   }
 
   const modeTabs = isFeed && !isTopic ? (
-    <View style={localStyles.stickyModes} onLayout={({ nativeEvent }) => setModesHeight(nativeEvent.layout.height)}>
-      {modesHeight > 0 && <ProgressiveBlurEdge edge="top" visible={modesPinned}
-        opaqueTop={modesHeight - FEED_CARD_GUTTER} height={modesHeight + CHROME.gridGap}
-        style={localStyles.modesFade} />}
-      <View style={localStyles.modesControls}>
-        <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { opacity: headerCompactAnim }]}>
-          <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
-        </Animated.View>
+    <View style={localStyles.stickyModes}>
+      <ProgressiveBlurEdge edge="top" visible={modesPinned} topOpacity={1}
+        height={CHROME.gridGap} style={localStyles.modesFade} />
+      {renderFeedHeader?.(
         <View accessibilityRole="tablist" style={localStyles.underlineTabsRow}>
           {FEED_MODES.map(tab => {
             const active = mode === tab.key;
@@ -961,7 +946,7 @@ export function CommunityScreen({
                 contentStyle={localStyles.underlineTabInner}
               >
                 <Text
-                  numberOfLines={1}
+                  numberOfLines={1} adjustsFontSizeToFit
                   style={[
                     localStyles.underlineTabLabel,
                     { color: active ? ui.ink : ui.muted, fontWeight: active ? "700" : "500" },
@@ -974,14 +959,7 @@ export function CommunityScreen({
             );
           })}
         </View>
-        {(onOpenCreationPlaza || onOpenSkillHall) && (
-          <PressableScale haptic="selection" accessibilityRole="button" accessibilityLabel={onOpenCreationPlaza ? "创作广场" : "技能广场"}
-            onPress={onOpenCreationPlaza ?? onOpenSkillHall} style={localStyles.skillInlineBtn} contentStyle={localStyles.skillInlineInner}>
-            <Text numberOfLines={1} style={localStyles.skillTitle}>{onOpenCreationPlaza ? "创作" : "技能广场"}</Text>
-            <Ionicons name="chevron-forward" size={14} color={ui.secondaryIcon} />
-          </PressableScale>
-        )}
-      </View>
+      )}
     </View>
   ) : undefined;
   async function savePostImages(post: CommunityPost) {
@@ -1673,27 +1651,13 @@ const createLocalStyles = (ui: UiPalette) => StyleSheet.create({
   profileWidth: { width: "100%", alignSelf: "stretch", minWidth: 0 },
   profileAmbientSection: { paddingVertical: 6, backgroundColor: "transparent" },
   feedContent: { width: "100%", maxWidth: FEED_MAX_WIDTH, alignSelf: "center", paddingHorizontal: 0, gap: 0 },
-  skillTitle: { color: ui.accentInk, fontSize: 13, fontWeight: "700", flexShrink: 0 },
-  stickyModes: { backgroundColor: "transparent", paddingHorizontal: CHROME.screenInset },
-  modesFade: { zIndex: 0 },
-  modesControls: {
-    zIndex: 1,
-    flexDirection: "row",
-    flexWrap: "nowrap",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: SPACING.concentricPadding,
-    paddingHorizontal: SPACING.concentricPadding,
-    paddingVertical: 2,
-  },
-  underlineTabsRow: { flexDirection: "row", alignItems: "center", gap: 20, flex: 1, minWidth: 0 },
-  underlineTab: { minHeight: 44, justifyContent: "center" },
+  stickyModes: { backgroundColor: ui.background[0] },
+  modesFade: { zIndex: 0, top: "100%" },
+  underlineTabsRow: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: CHROME.gridGap, flex: 1, minWidth: 0 },
+  underlineTab: { minHeight: 44, minWidth: 44, flexShrink: 1, justifyContent: "center" },
   underlineTabInner: { alignItems: "center", justifyContent: "center", paddingVertical: 6, gap: 5 },
-  underlineTabLabel: { fontSize: 14.5 },
+  underlineTabLabel: { fontSize: 16 },
   underlineBar: { height: 2, width: 18, borderRadius: 1 },
-  skillInlineBtn: { minHeight: 44, flexShrink: 0, justifyContent: "center" },
-  skillInlineInner: { flexDirection: "row", flexWrap: "nowrap", flexShrink: 0, alignItems: "center",
-    justifyContent: "center", gap: 3, minHeight: 38, paddingHorizontal: 4 },
   fullWidthPost: { paddingBottom: 0 },
   statusStack: { gap: FEED_CARD_GUTTER },
   feedStatus: { gap: FEED_CARD_GUTTER, paddingHorizontal: CHROME.screenInset, paddingBottom: FEED_CARD_GUTTER },

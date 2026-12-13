@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import type { HomeWeek } from "../../contracts/chat.ts";
 import { createChatClient } from "../src/chat/client.ts";
-import { hasWeekActivity, recapIsVisible } from "../src/home/recap.ts";
+import { relationshipChanges, homeChangeLabel, hasWeekActivity, recapIsVisible } from "../src/home/recap.ts";
 import { initialNavigationState, popRoute, pushRoute, selectTab } from "../src/state/navigation.ts";
 
 const week: HomeWeek = {
@@ -81,4 +81,22 @@ test("自动纪念日可隐藏、恢复，保留未知类型且损坏时拒绝�
   assert.deepEqual(old, ["FUTURE"]);
   assert.deepEqual(setFirstHidden(hidden, "FIRST_MESSAGE", true), hidden);
   assert.deepEqual(setFirstHidden(readHiddenFirsts(JSON.stringify(hidden)), "FIRST_MESSAGE", false), old);
+});
+
+test("小家近况与周回顾只展示关系动态", () => {
+  assert.equal(homeChangeLabel({ kind: "DRAFTS", count: 14 }), undefined);
+  assert.equal(homeChangeLabel({ kind: "POSTS", count: 1, postId: "p" }), undefined);
+  assert.equal(homeChangeLabel({ kind: "REACTIONS", likes: 1, comments: 2 }), undefined);
+  assert.equal(hasWeekActivity({ ...week, posts: 1, likesReceived: 1, commentsReceived: 1 }), false);
+  assert.ok(homeChangeLabel({ kind: "MESSAGES", count: 1, chatId: "c" }));
+  assert.ok(homeChangeLabel({ kind: "DIARY", count: 1, entryId: "d" }));
+  assert.ok(homeChangeLabel({ kind: "MEMORIES", count: 1 }));
+});
+
+test("审核提醒不占用日记入口或增加小家待阅数", () => {
+  const diary = { kind: "DIARY", count: 1, entryId: "d" } as const;
+  assert.deepEqual(relationshipChanges([
+    { kind: "DRAFTS", count: 14 }, diary, { kind: "MESSAGES", count: 2, chatId: "" },
+    { kind: "MEMORIES", count: 0 }, { kind: "POSTS", postId: "p", count: 3 },
+  ]), [diary]);
 });

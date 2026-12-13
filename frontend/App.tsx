@@ -120,7 +120,6 @@ import { DewdropLoader } from "./src/components/DewdropLoader";
 import { TabDepthTransition } from "./src/components/TabDepthTransition";
 import { hapticImpactMedium } from "./src/utils/haptics";
 import { ModalDepthProvider, SpatialDepthStage } from "./src/state/modalDepth";
-import { PressableScale } from "./src/components/PressableScale";
 import { PrivateHomeScreen } from "./src/home/PrivateHomeScreen";
 import { MessagesHeaderActions, MessagesScreen } from "./src/messages/MessagesScreen";
 import { UnifiedNotices } from "./src/messages/UnifiedNotices";
@@ -1134,12 +1133,8 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
         break;
       case "MEMORIES": openFromTab("home", { type: "home-memories", companionId }); break;
       case "DRAFTS":
-        if (homeCompanion.socialReady) openFromTab("home", { type: "agent-drafts", companionId });
-        break;
       case "POSTS":
-        if (change.postId) openFromTab("home", { type: "community-target", target: { type: "detail", id: change.postId } });
-        break;
-      case "REACTIONS": openFromTab("home", { type: "community-target", target: { type: "profile", companionId } }); break;
+      case "REACTIONS": return;
     }
   }
 
@@ -1217,7 +1212,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
           scope={{ ownerId, companionId: screenshotTarget.companionId }}
           name={screenshotTarget.displayName} onDismiss={dismissCapture} />}
 
-      {shellHeader(route, isMoment, Boolean(homeVisible && ownerId && (isMockMode || (homeSelectionLoaded && homeScope)))) && (
+      {!(worldVisible && viewer && client.api.community) && shellHeader(route, isMoment, Boolean(homeVisible && ownerId && (isMockMode || (homeSelectionLoaded && homeScope)))) && (
         <AppHeader
           routeIsRoot={route.type === "root"}
           rootTab={nav.rootTab}
@@ -1230,48 +1225,6 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
               setMessagesHeaderMode(mode => mode === "search" ? undefined : "search");
             }}
             onStart={canUseChat ? () => { Keyboard.dismiss(); setMessagesHeaderMode("start"); } : undefined} /> : undefined}
-          worldAccessory={worldVisible && client.api.community ? (
-            <>
-              {authenticatedOwner && !isMockMode && (
-                <PressableScale
-                  variant="capsule"
-                  haptic="selection"
-                  accessibilityRole="button"
-                  accessibilityLabel="搜索社区"
-                  onPress={() => openFromTab("world", { type: "community-search" })}
-                  style={[
-                    styles.headerIconBtn,
-                    {
-                      borderWidth: 0.5,
-                      borderColor: skin.isDark ? "rgba(255,255,255,0.22)" : "rgba(255,255,255,0.86)",
-                    },
-                  ]}
-                  contentStyle={styles.headerIconInner}
-                >
-                  <LiquidGlassSurface glass variant="capsule" borderRadius={20} style={StyleSheet.absoluteFill} />
-                  <Ionicons name="search-outline" size={18} color={ui.ink} />
-                </PressableScale>
-              )}
-              <PressableScale
-                variant="capsule"
-                haptic="impactLight"
-                accessibilityRole="button"
-                accessibilityLabel="发动态"
-                onPress={() => openFromTab("world", { type: "compose-post" })}
-                style={[
-                  styles.headerIconBtn,
-                  {
-                    backgroundColor: ui.primaryFill,
-                    borderWidth: 0.5,
-                    borderColor: ui.primaryBorder,
-                  },
-                ]}
-                contentStyle={styles.headerIconInner}
-              >
-                <Ionicons name="add" size={21} color={ui.primaryInk} />
-              </PressableScale>
-            </>
-          ) : undefined}
           identityTitle={identityLabel(identityValue, ownerNickname)}
           avatarIdentityKey={identityScopeKey}
           isSampleCompanion={isSampleCompanion}
@@ -1279,7 +1232,6 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
           identityLoading={identity.kind === "loading"}
           onBack={route.type === "local-agent" ? () => localAgentBack.current ? localAgentBack.current() : goBack() : goBack}
           onIdentity={() => showSheet("identity")}
-          onOpenAppearance={() => setNav(current => pushRoute(current, { type: "settings", appearance: true }))}
           onOpenSettings={() => setNav(current => pushRoute(current, { type: "settings" }))}
         />
       )}
@@ -1306,9 +1258,14 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
               onShareToPerson={dmsEnabled ? share => setNav(current => pushRoute(current, { type: "dm-inbox", share })) : undefined}
               onOwnProfileChange={syncCommunityAuthor}
               onTopicPress={authenticatedOwner && !isMockMode ? openTopicSearch : undefined}
-              onOpenCreationPlaza={viewer ? () => openFromTab("world", { type: "creation-plaza" }) : undefined}
-              onOpenSkillHall={skillHallClient
-                ? () => openFromTab("world", { type: "skill-hall", companionId: homeCompanion?.companionId }) : undefined}
+              renderFeedHeader={tabs => <AppHeader routeIsRoot rootTab="world" worldTabs={tabs}
+                identityTitle={identityLabel(identityValue, ownerNickname)} avatarIdentityKey={identityScopeKey}
+                isSampleCompanion={isSampleCompanion} avatar={composeAvatar} identityLoading={identity.kind === "loading"}
+                onIdentity={() => showSheet("identity")} onBack={goBack}
+                onSearch={authenticatedOwner && !isMockMode ? () => openFromTab("world", { type: "community-search" }) : undefined}
+                onCompose={() => openFromTab("world", { type: "compose-post" })}
+                onPlaza={() => openFromTab("world", { type: "creation-plaza" })} />}
+              onOpenCreationPlaza={() => openFromTab("world", { type: "creation-plaza" })}
               onNavigate={openCommunity} onFollowList={openFollows} onBack={goBack}
               revision={communityRevision} onChanged={invalidateCommunity}
               initialScrollY={offsets.current[scrollKey(identityId, "world")] ?? 0}
@@ -1726,7 +1683,6 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
           isSampleCompanion={isSampleCompanion}
           companionName={companionDisplayName}
           companions={rosterForSetup.length ? { kind: "success", value: { items: rosterForSetup } } : ownerCompanions}
-          companionModes={companionModes}
           homeCompanionId={homeCompanion?.companionId}
           visible={route.type === "root" && route.tab === "my"}
           onOpenCompanionHome={item => {
