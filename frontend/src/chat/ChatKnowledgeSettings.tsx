@@ -99,11 +99,11 @@ export function ChatKnowledgeSettings({ client, companionId, world, skills, kind
     )) : catalog && <>
       <GlassSettingsGroup title={tally ? `已开启 ${tally.enabled} / ${tally.total}` : undefined}>
         {[
-          ...catalog.official.map(skill => <GlassSettingsRow key={skill.id} label={skill.title} subtitle={skill.summary}>
+          ...catalog.official.map(skill => <GlassSettingsRow kind="content" key={skill.id} label={skill.title} subtitle={skill.summary}>
             <ElasticSwitch value={skill.enabled} disabled={busy} accessibilityLabel={skill.title}
               onValueChange={enabled => void run(async () => skills.setData(await client.toggleOfficialSkill!(companionId, skill.id, enabled)))} />
           </GlassSettingsRow>),
-          ...(catalog.shared ?? []).map(skill => <GlassSettingsRow key={`shared:${skill.id}`} label={skill.title} subtitle="技能广场">
+          ...(catalog.shared ?? []).map(skill => <GlassSettingsRow kind="content" key={`shared:${skill.id}`} label={skill.title} subtitle="技能广场">
             <CommunityButton label="停用" disabled={busy} onPress={() => void run(async () =>
               skills.setData(await client.toggleOfficialSkill!(companionId, skill.id, false)))} />
           </GlassSettingsRow>),
@@ -175,7 +175,7 @@ export function KnowledgeEditor({ client, companionId, world, skills, edit, onCl
       <WellTextInput accessibilityLabel={isWorld ? "世界书正文" : "技能正文"} value={body} onChangeText={setBody}
         editable={!busy} multiline scrollEnabled style={[styles.input, styles.body, { color: ui.ink }]} />
       <Text style={{ color: bodyCount > max ? ui.danger : ui.muted, alignSelf: "flex-end" }}>{bodyCount} / {max}</Text>
-      <GlassSettingsGroup><GlassSettingsRow label="启用">
+      <GlassSettingsGroup><GlassSettingsRow kind="content" label="启用">
         <ElasticSwitch accessibilityLabel="启用条目" value={enabled} onValueChange={setEnabled} disabled={busy} />
       </GlassSettingsRow></GlassSettingsGroup>
     </>}

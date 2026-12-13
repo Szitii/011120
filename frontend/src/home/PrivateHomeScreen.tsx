@@ -258,11 +258,11 @@ export function PrivateHomeScreen({
                 {active && <Ionicons name="checkmark-circle" size={20} color={ui.accent} />}
               </Pressable>;
             })}
-            {moodEnabled && mood && <GlassSettingsRow label="家机心情" icon="heart-outline"
+            {moodEnabled && mood && <GlassSettingsRow kind="content" label="家机心情" icon="heart-outline"
               detail={(mood.strength === 1 ? "有点" : mood.strength === 3 ? "很" : "") + mood.mood} />}
-            {onOpenLife && <GlassSettingsRow label="生活记录" icon="time-outline" onPress={() => dismiss(onOpenLife)} />}
-            {onProfile && <GlassSettingsRow label="当前家机主页" icon="person-outline" onPress={() => dismiss(onProfile)} />}
-            <GlassSettingsRow label="切换账号" icon="swap-horizontal-outline" onPress={() => dismiss(onIdentity)} />
+            {onOpenLife && <GlassSettingsRow kind="link" label="生活记录" icon="time-outline" onPress={() => dismiss(onOpenLife)} />}
+            {onProfile && <GlassSettingsRow kind="link" label="当前家机主页" icon="person-outline" onPress={() => dismiss(onProfile)} />}
+            <GlassSettingsRow kind="action" label="切换账号" icon="swap-horizontal-outline" onPress={() => dismiss(onIdentity)} />
           </GlassSettingsGroup>
         </View>}
       </BottomSheet>

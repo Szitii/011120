@@ -34,6 +34,7 @@ export type ShelfMeta = {
   hasMore: boolean;
   latestAt?: string;
   loading?: boolean;
+  failed?: boolean;
 };
 
 type ShelfCompanionItem = {
@@ -58,6 +59,7 @@ function coverYear(iso?: string): string {
 }
 
 function shelfSubtitle(meta?: ShelfMeta): string {
+  if (meta?.failed) return "暂时无法读取日记数量";
   if (!meta || meta.loading) return "轻触封面翻开日记";
   const latest = shortDate(meta.latestAt);
   if (meta.count === 0) return "共 0 篇 · 还没写下日记";

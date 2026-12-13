@@ -44,7 +44,7 @@ export function VoicePicker({ sample, voices, selected, onSelect, disabled }: {
   }
 
   return <>
-    <GlassSettingsGroup><GlassSettingsRow label="只打字" subtitle="开启后只发文字，不发语音">
+    <GlassSettingsGroup><GlassSettingsRow kind="content" label="只打字" subtitle="开启后只发文字，不发语音">
       <ElasticSwitch accessibilityLabel="只打字" value={textOnly} disabled={disabled || (textOnly && !voices.length)} onValueChange={toggleTextOnly} />
     </GlassSettingsRow></GlassSettingsGroup>
     <Animated.View style={[styles.groups, { opacity }]}>
@@ -54,7 +54,7 @@ export function VoicePicker({ sample, voices, selected, onSelect, disabled }: {
           const playing = preview === "playing" || preview === "loading";
           return <View key={voice.id} style={styles.row}>
             <View style={styles.voice}>
-              <GlassSettingsRow label={voice.name} subtitle={voice.description} selected={voice.id === selected}
+              <GlassSettingsRow kind="choice" label={voice.name} subtitle={voice.description} selected={voice.id === selected}
                 disabled={disabled} onPress={() => { stop(); onSelect(voice.id); }} />
             </View>
             {sample && <Pressable accessibilityRole="button" accessibilityLabel={`${playing ? "停止试听" : "试听"} ${voice.name}`}

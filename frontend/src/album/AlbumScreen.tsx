@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { FlatList, Platform, Share, StyleSheet, Text, View } from "react-native";
+import { useWindowDimensions, FlatList, Platform, Share, StyleSheet, Text, View } from "react-native";
 import { DewdropLoader } from "../components/DewdropLoader";
 import { setStringAsync } from "expo-clipboard";
 import { Image } from "expo-image";
@@ -33,11 +33,11 @@ interface InlineFeedback {
   isError: boolean;
 }
 
-function albumRows(items: AlbumEntry[]): AlbumEntry[][] {
+function albumRows(items: AlbumEntry[], singleColumn: boolean): AlbumEntry[][] {
   const rows: AlbumEntry[][] = [];
   for (const entry of items) {
     const last = rows.at(-1);
-    if (entry.kind !== "chat_quote" && last?.length === 1 && last[0]?.kind !== "chat_quote") last.push(entry);
+    if (!singleColumn && entry.kind !== "chat_quote" && last?.length === 1 && last[0]?.kind !== "chat_quote") last.push(entry);
     else rows.push([entry]);
   }
   return rows;
@@ -49,8 +49,10 @@ export function AlbumScreen({ scope, onBack }: { scope: HomeScope; onBack?: () =
   const [items, setItems] = useState<AlbumEntry[]>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [confirmId, setConfirmId] = useState<string>();
-  const [menuEntryId, setMenuEntryId] = useState<string>();
+  const [overlay, setOverlay] = useState<{ kind: "menu" | "confirm"; id: string }>();
+  const { width, fontScale } = useWindowDimensions();
+  const singleColumn = width < 360 || fontScale > 1.25;
+  const request = useRef(0);
   const [quoteActionKey, setQuoteActionKey] = useState<string>();
   const [quoteFeedback, setQuoteFeedback] = useState<InlineFeedback>();
   const pending = useRef(false);
@@ -59,16 +61,23 @@ export function AlbumScreen({ scope, onBack }: { scope: HomeScope; onBack?: () =
   const canShareQuote = Platform.OS !== "web" || canUseWebShare();
 
   async function refresh() {
+    const version = ++request.current;
     try {
       const entries = await listAlbum(scope);
-      if (active.current) setItems(entries);
+      if (active.current && request.current === version) {
+        setItems(entries);
+        setError("");
+      }
     } catch {
-      if (active.current) setError("相册暂时读不到。");
+      if (active.current && request.current === version) setError("相册暂时读不到。");
     }
   }
 
   useEffect(() => {
     active.current = true;
+    setItems(undefined);
+    setError("");
+    setOverlay(undefined);
     void refresh();
     return () => { active.current = false; };
   }, [scope.ownerId, scope.companionId]);
@@ -81,7 +90,7 @@ export function AlbumScreen({ scope, onBack }: { scope: HomeScope; onBack?: () =
     try {
       await operation();
       if (active.current) {
-        setConfirmId(undefined);
+        setOverlay(prev => prev?.kind === "confirm" ? undefined : prev);
         await refresh();
       }
     } catch {
@@ -153,7 +162,7 @@ export function AlbumScreen({ scope, onBack }: { scope: HomeScope; onBack?: () =
   }
 
   const quoteBusy = quoteActionKey !== undefined;
-  const rows = useMemo(() => albumRows(items ?? []), [items]);
+  const rows = useMemo(() => albumRows(items ?? [], singleColumn), [items, singleColumn]);
 
   return (
     <FlatList
@@ -211,7 +220,7 @@ export function AlbumScreen({ scope, onBack }: { scope: HomeScope; onBack?: () =
             icon: "trash-outline",
             destructive: true,
             disabled: busy || quoteBusy,
-            onPress: () => setConfirmId(item.id),
+            onPress: () => setOverlay({ kind: "confirm", id: item.id }),
           });
 
           return (
@@ -219,12 +228,12 @@ export function AlbumScreen({ scope, onBack }: { scope: HomeScope; onBack?: () =
               {item.kind === "chat_quote" ? (
                 <View style={styles.quoteWrap}>
                   <View style={styles.polaroidMetaRow}>
-                    <Text style={s.author}>{cardTitle}</Text>
+                    <Text style={[s.author, { flexShrink: 1 }]}>{cardTitle}</Text>
                     <PressableScale
                       haptic="selection"
                       accessibilityRole="button"
                       accessibilityLabel="更多操作"
-                      onPress={() => setMenuEntryId(item.id)}
+                      onPress={() => setOverlay({ kind: "menu", id: item.id })}
                       style={styles.moreBtn}
                       contentStyle={styles.moreBtnInner}
                     >
@@ -241,7 +250,7 @@ export function AlbumScreen({ scope, onBack }: { scope: HomeScope; onBack?: () =
                     createdAt={item.createdAt}
                     kind={item.kind}
                     path={item.localPath}
-                    onDeleteRequest={() => setConfirmId(item.id)}
+                    onDeleteRequest={() => setOverlay({ kind: "confirm", id: item.id })}
                   />
                   <View style={styles.polaroidFooter}>
                     <View style={styles.polaroidCopy}>
@@ -252,7 +261,7 @@ export function AlbumScreen({ scope, onBack }: { scope: HomeScope; onBack?: () =
                       haptic="selection"
                       accessibilityRole="button"
                       accessibilityLabel="更多操作"
-                      onPress={() => setMenuEntryId(item.id)}
+                      onPress={() => setOverlay({ kind: "menu", id: item.id })}
                       style={styles.moreBtn}
                       contentStyle={styles.moreBtnInner}
                     >
@@ -262,15 +271,15 @@ export function AlbumScreen({ scope, onBack }: { scope: HomeScope; onBack?: () =
                 </>
               )}
               <GlassPopover
-                visible={menuEntryId === item.id}
-                onClose={() => setMenuEntryId(undefined)}
+                visible={overlay?.kind === "menu" && overlay.id === item.id}
+                onClose={() => setOverlay(prev => prev?.kind === "menu" ? undefined : prev)}
                 items={popoverItems}
               />
-              {confirmId === item.id && (
+              {overlay?.kind === "confirm" && overlay.id === item.id && (
                 <View style={s.row}>
                   <CommunityButton label="确认删除" disabled={busy || quoteBusy}
                     onPress={() => void change(() => deleteAlbumEntry(scope, item.id), "这条留念没能删除。")} />
-                  <CommunityButton label="取消" disabled={busy || quoteBusy} onPress={() => setConfirmId(undefined)} />
+                  <CommunityButton label="取消" disabled={busy || quoteBusy} onPress={() => setOverlay(prev => prev?.kind === "confirm" ? undefined : prev)} />
                 </View>
               )}
               {item.kind === "chat_quote" && quoteFeedback?.id === item.id && (
@@ -285,7 +294,7 @@ export function AlbumScreen({ scope, onBack }: { scope: HomeScope; onBack?: () =
             </View>
           );
         })}
-        {row.length === 1 && row[0]?.kind !== "chat_quote" && <View style={styles.emptyColumn} />}
+        {!singleColumn && row.length === 1 && row[0]?.kind !== "chat_quote" && <View style={styles.emptyColumn} />}
       </View>}
     />
   );

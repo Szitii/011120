@@ -223,7 +223,7 @@ export function AgentKeySettings({ companionId, list, create, revoke, rotate, up
   const group = { padding: SPACING.gridGap, gap: SPACING.concentricPadding };
   const locked = !items || busy || !!confirm || status === "expired";
   const permission = ([scope, label]: readonly [AgentScope, string]) =>
-    <GlassSettingsRow key={scope} label={label}>
+    <GlassSettingsRow kind="content" key={scope} label={label}>
       <ElasticSwitch accessibilityLabel={label} value={enabled.includes(scope)} disabled={locked}
         onValueChange={value => change(scope, value)} />
     </GlassSettingsRow>;
@@ -241,7 +241,7 @@ export function AgentKeySettings({ companionId, list, create, revoke, rotate, up
         <Text style={s.meta}>原连接方式 · {companionModeLabel({ base: baseMode })}{wizard.step ? `  ·  第 ${wizard.step} 步` : ""}</Text>
         <Text style={s.body}>{items ? wizard.hint : busy ? "正在读取连接状态和权限…" : "请刷新连接状态以读取权限。"}</Text>
       </View>
-      <GlassSettingsRow icon="refresh-outline" label="刷新连接状态" disabled={busy} onPress={() => void load(true)}>
+      <GlassSettingsRow kind="action" icon="refresh-outline" label="刷新连接状态" disabled={busy} onPress={() => void load(true)}>
         {busy && !confirm && <DewdropLoader size="sm" accessibilityLabel="正在更新连接状态" />}
       </GlassSettingsRow>
     </GlassSettingsGroup>
@@ -250,7 +250,7 @@ export function AgentKeySettings({ companionId, list, create, revoke, rotate, up
       {chatPermissions.map(permission)}
     </GlassSettingsGroup>
     <GlassSettingsGroup>
-      <GlassSettingsRow label="社区互动权限" detail={items ? `${wizard.communityCount} / ${communityPermissions.length}` : "—"}
+      <GlassSettingsRow kind="action" label="社区互动权限" detail={items ? `${wizard.communityCount} / ${communityPermissions.length}` : "—"}
         icon={expanded ? "chevron-up" : "chevron-down"} onPress={() => setExpanded(value => !value)} />
       {expanded && communityPermissions.map(permission)}
       {expanded && <View style={group}><Text style={s.meta}>社区操作仍受家机自治设置和审核限制。</Text></View>}
@@ -269,7 +269,7 @@ export function AgentKeySettings({ companionId, list, create, revoke, rotate, up
           <Text style={s.meta}>密钥只显示一次，请妥善保存。运行指令后按终端提示粘贴。</Text>
           <Text selectable style={s.body}>{token}</Text>
           <CommunityButton primary label="复制密钥" onPress={() => void copy(token, "已复制密钥。")} />
-          <GlassSettingsRow label="隐藏密钥" onPress={() => setSecretKey(undefined)} />
+          <GlassSettingsRow kind="action" label="隐藏密钥" onPress={() => setSecretKey(undefined)} />
         </> : reusable && <Text style={s.meta}>修改权限不会更换密钥。原文无法再次查看，请使用已保存的密钥。</Text>}
         <LiquidSegmentedControl items={connectors} selected={agentType} onSelect={setAgentType} />
         <Text style={s.body}>{guide.instruction}</Text>
@@ -289,8 +289,8 @@ export function AgentKeySettings({ companionId, list, create, revoke, rotate, up
       </View>
     </GlassSettingsGroup>
     {binding && <GlassSettingsGroup title="管理连接">
-      <GlassSettingsRow label="重新生成密钥" icon="key-outline" danger disabled={busy || dirty} onPress={() => setConfirm("rotate")} />
-      <GlassSettingsRow label="断开连接" icon="unlink-outline" danger disabled={busy || dirty} onPress={() => setConfirm("disconnect")} />
+      <GlassSettingsRow kind="danger" label="重新生成密钥" icon="key-outline" disabled={busy || dirty} onPress={() => setConfirm("rotate")} />
+      <GlassSettingsRow kind="danger" label="断开连接" icon="unlink-outline" disabled={busy || dirty} onPress={() => setConfirm("disconnect")} />
     </GlassSettingsGroup>}
       <GlassConfirmSheet visible={!!confirm}
         title={confirm === "exit" ? "权限尚未保存" : confirm === "apply" ? "确认启用本地私聊"

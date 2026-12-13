@@ -174,7 +174,7 @@ export function ConnectionSettings({
   return <>
       {companionName && <Text style={{ color: ui.muted }}>配置对象 · {companionName}</Text>}
       {!mode && (loading ? <DewdropLoader size="sm" accessibilityLabel="正在读取连接方式" />
-        : <GlassSettingsGroup><GlassSettingsRow label="当前连接" detail={`${kindLabel}${connection?.keyHint ? ` · ••••${connection.keyHint}` : ""}`} /></GlassSettingsGroup>)}
+        : <GlassSettingsGroup><GlassSettingsRow kind="content" label="当前连接" detail={`${kindLabel}${connection?.keyHint ? ` · ••••${connection.keyHint}` : ""}`} /></GlassSettingsGroup>)}
       {!!notice && <Text accessibilityRole="alert" style={s.notice}>{notice}</Text>}
 
       {mode ? (
@@ -210,8 +210,8 @@ export function ConnectionSettings({
         <View style={s.bodyWrap}>
           {enabled ? (
             <GlassSettingsGroup>
-              <GlassSettingsRow label="配置自带 API Key" disabled={revoking || copyBusy} onPress={() => onModeChange("key")} />
-              <GlassSettingsRow label="配置外部 HTTPS 服务" disabled={revoking || copyBusy} onPress={() => onModeChange("external")} />
+              <GlassSettingsRow kind="link" label="配置自带 API Key" disabled={revoking || copyBusy} onPress={() => onModeChange("key")} />
+              <GlassSettingsRow kind="link" label="配置外部 HTTPS 服务" disabled={revoking || copyBusy} onPress={() => onModeChange("external")} />
               {reusable.length > 0 && (
                 <>
                   <Pressable

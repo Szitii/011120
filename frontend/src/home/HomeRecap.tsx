@@ -46,8 +46,8 @@ export function HomeRecap({ changes, client, id, active, inHomeStack, viewport, 
   if (!items.length && !week) return null;
   return <View onLayout={event => setBox(event.nativeEvent.layout)}>
     <GlassSettingsGroup title="回来时的变化">
-      {items.map(item => <GlassSettingsRow key={item.kind} label={homeChangeLabel(item)!} onPress={() => onChange(item)} />)}
-      {week && <GlassSettingsRow label="查看上周小结" onPress={() => onWeek(week)} />}
+      {items.map(item => <GlassSettingsRow kind="link" key={item.kind} label={homeChangeLabel(item)!} onPress={() => onChange(item)} />)}
+      {week && <GlassSettingsRow kind="link" label="查看上周小结" onPress={() => onWeek(week)} />}
     </GlassSettingsGroup>
   </View>;
 }
@@ -57,8 +57,9 @@ export function HomeWeekDetail({ week }: { week: HomeWeek }) {
   return <View style={s.card}>
     <Text accessibilityRole="header" style={s.author}>每周小结</Text>
     <Text style={s.meta}>{week.from} – {week.to}</Text>
-    {weekMetrics(week).map(([label, count]) => <Text key={label} style={s.body}>{label} · {count}</Text>)}
+    {!!week.diaryOpening && <Text selectable style={s.body}>{week.diaryOpening}</Text>}
     {week.togetherDays !== null && <Text style={s.body}>相伴第 {week.togetherDays} 天</Text>}
-    {!!week.diaryOpening && <Text style={s.body}>{week.diaryOpening}</Text>}
+    {weekMetrics(week).filter(([, count]) => count > 0).map(([label, count]) =>
+      <Text key={label} style={s.meta}>{label} · {count}</Text>)}
   </View>;
 }

@@ -387,11 +387,11 @@ export function ChatSettingsScreen({
         const usableModels = (models?.items ?? []).filter(item => item.available);
         return <>
           <Group title="模型与连接">
-            {companionId && client.saveConnection && <SettingsRow label={PAGES.connection} detail={connectionLabel}
+            {companionId && client.saveConnection && <SettingsRow kind="link" label={PAGES.connection} detail={connectionLabel}
               subtitle={companionMode?.local ? "原连接用于其余对话场景" : "选择平台托管、自带 API 或外部 HTTPS"} onPress={open("connection")} />}
-            {form ? <SettingsRow label="聊天模型 · 使用平台默认" subtitle="由平台为日常聊天选择模型"
+            {form ? <SettingsRow kind="choice" label="聊天模型 · 使用平台默认" subtitle="由平台为日常聊天选择模型"
               disabled={saving} selected={form.model === null} onPress={() => void save({ model: null })} /> : pendingView}
-            {form && usableModels.map(item => <SettingsRow key={item.id} label={item.name} subtitle={TIER[item.tier]} disabled={saving}
+            {form && usableModels.map(item => <SettingsRow kind="choice" key={item.id} label={item.name} subtitle={TIER[item.tier]} disabled={saving}
               selected={form.model === item.id} onPress={() => void save({ model: item.id })} />)}
             {modelError && <View style={s.padded}><Text style={s.meta}>暂时无法读取模型列表。</Text></View>}
             {!modelError && models && form?.model && !usableModels.some(item => item.id === form.model)
@@ -401,11 +401,11 @@ export function ChatSettingsScreen({
           </Group>
           <Group title="进阶玩法与接入">
             {ownerId && ownerCompanion && companionId && client.companionSecret && client.saveCompanionSecret &&
-              <SettingsRow label={PAGES.secret} subtitle="设置你和家机之间的暗号" onPress={open("secret")} />}
-            {rulesDraft && <SettingsRow label={PAGES.rules} subtitle="按规则替换或删掉回复里的文字" onPress={open("rules")} />}
+              <SettingsRow kind="link" label={PAGES.secret} subtitle="设置你和家机之间的暗号" onPress={open("secret")} />}
+            {rulesDraft && <SettingsRow kind="link" label={PAGES.rules} subtitle="按规则替换或删掉回复里的文字" onPress={open("rules")} />}
             {ownerId && ownerCompanion && companionId && client.listAgentKeys && client.createAgentKey && client.revokeAgentKey
               && client.rotateAgentKey && client.updateAgentKey &&
-              <SettingsRow label={PAGES.agent} subtitle="连接外部助手并决定它能做什么" onPress={open("agent")} />}
+              <SettingsRow kind="link" label={PAGES.agent} subtitle="连接外部助手并决定它能做什么" onPress={open("agent")} />}
             {form && groupSendEnabled && <View style={s.padded}>
               <Text style={s.sectionTitle}>群聊活跃度</Text>
               <View style={s.options}>{ACTIVITY.map(([value, label]) => <CommunityButton key={value} label={label} disabled={saving}
@@ -420,35 +420,35 @@ export function ChatSettingsScreen({
       default:
         return <>
           <Group title="聊天">
-            {onOpenHistory && <SettingsRow label="查找聊天记录" icon="search-outline" onPress={onOpenHistory} />}
-            {chatId && ownerId && <SettingsRow label={PAGES.appearance} icon="color-palette-outline"
+            {onOpenHistory && <SettingsRow kind="link" label="查找聊天记录" icon="search-outline" onPress={onOpenHistory} />}
+            {chatId && ownerId && <SettingsRow kind="link" label={PAGES.appearance} icon="color-palette-outline"
               detail={BUBBLE_SKINS.find(item => item.id === themePref?.bubbleSkin)?.label} onPress={open("appearance")} />}
-            {chatId && ownerId && <SettingsRow label="置顶会话" icon="pin-outline"><ElasticSwitch accessibilityLabel="置顶会话" value={pref?.pinned === true}
+            {chatId && ownerId && <SettingsRow kind="content" label="置顶会话" icon="pin-outline"><ElasticSwitch accessibilityLabel="置顶会话" value={pref?.pinned === true}
               disabled={!preferences.ready || preferences.busy} onValueChange={value => updatePreference("pinned", value)} /></SettingsRow>}
-            {chatId && ownerId && <SettingsRow label="消息免打扰" icon="notifications-off-outline"><ElasticSwitch accessibilityLabel="消息免打扰" value={pref?.muted === true}
+            {chatId && ownerId && <SettingsRow kind="content" label="消息免打扰" icon="notifications-off-outline"><ElasticSwitch accessibilityLabel="消息免打扰" value={pref?.muted === true}
               disabled={!preferences.ready || preferences.busy} onValueChange={value => updatePreference("muted", value)} /></SettingsRow>}
             {chatId && ownerId && preferences.failed && <CommunityButton label="重试读取会话设置" onPress={preferences.retry} />}
           </Group>
           {companionId && <>
             <Group title="TA 的设定与陪伴">
-              <SettingsRow label={PAGES.title} icon="chatbubble-outline" detail={form ? form.preferredUserTitle || "未设置" : undefined} onPress={open("title")} />
-              {client.getPersona && client.savePersona && <SettingsRow label={PAGES.persona} icon="person-outline" detail={personaSummary(persona.data)} onPress={open("persona")} />}
-              {client.listVoices && <SettingsRow label={PAGES.voice} detail={form ? voiceName : undefined} icon="volume-medium-outline" onPress={open("voice")} />}
-              {companionReachEnabled && <SettingsRow label={PAGES.proactive} icon="notifications-outline"
+              <SettingsRow kind="link" label={PAGES.title} icon="chatbubble-outline" detail={form ? form.preferredUserTitle || "未设置" : undefined} onPress={open("title")} />
+              {client.getPersona && client.savePersona && <SettingsRow kind="link" label={PAGES.persona} icon="person-outline" detail={personaSummary(persona.data)} onPress={open("persona")} />}
+              {client.listVoices && <SettingsRow kind="link" label={PAGES.voice} detail={form ? voiceName : undefined} icon="volume-medium-outline" onPress={open("voice")} />}
+              {companionReachEnabled && <SettingsRow kind="link" label={PAGES.proactive} icon="notifications-outline"
                 detail={form && frequencyLabel(form.proactive ?? "OFF")} onPress={open("proactive")} />}
-              <SettingsRow label={PAGES.memory} icon="albums-outline"
+              <SettingsRow kind="link" label={PAGES.memory} icon="albums-outline"
                 detail={form && memorySummary(form.autoMemory ?? "SOMETIMES", memory.data?.items.length)} onPress={open("memory")} />
-              {worldSupported && <SettingsRow label={PAGES.world} icon="book-outline" detail={countSummary(world.data?.items.length)} onPress={open("world")} />}
-              {skillsSupported && <SettingsRow label={PAGES.skills} icon="grid-outline"
+              {worldSupported && <SettingsRow kind="link" label={PAGES.world} icon="book-outline" detail={countSummary(world.data?.items.length)} onPress={open("world")} />}
+              {skillsSupported && <SettingsRow kind="link" label={PAGES.skills} icon="grid-outline"
                 detail={skillCounts && `${skillCounts.enabled} / ${skillCounts.total}`} onPress={open("skills")} />}
-              {client.listReminders && client.cancelReminder && <SettingsRow label={PAGES.reminders} icon="time-outline"
+              {client.listReminders && client.cancelReminder && <SettingsRow kind="link" label={PAGES.reminders} icon="time-outline"
                 detail={countSummary(reminders.data?.items.length, "无")} onPress={open("reminders")} />}
             </Group>
-            <Group><SettingsRow label={PAGES.advanced} icon="options-outline" onPress={open("advanced")} /></Group>
+            <Group><SettingsRow kind="link" label={PAGES.advanced} icon="options-outline" onPress={open("advanced")} /></Group>
           </>}
           {(onConversationDeleted || onDeleteCompanion) && <Group>
-            {onConversationDeleted && <SettingsRow label="删除会话" danger icon="trash-outline" onPress={() => setDeleteTarget("conversation")} />}
-            {onDeleteCompanion && <SettingsRow label="删除这位家机" danger icon="person-remove-outline" onPress={() => setDeleteTarget("companion")} />}
+            {onConversationDeleted && <SettingsRow kind="danger" label="删除会话" icon="trash-outline" onPress={() => setDeleteTarget("conversation")} />}
+            {onDeleteCompanion && <SettingsRow kind="danger" label="删除这位家机" icon="person-remove-outline" onPress={() => setDeleteTarget("companion")} />}
           </Group>}
         </>;
     }

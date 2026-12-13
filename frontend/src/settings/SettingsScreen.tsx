@@ -1,13 +1,14 @@
+import { GlassSettingsRow } from "../components/GlassSettingsGroup";
 import type { PushStatus } from "../push/usePush";
 import { PressableScale } from "../components/PressableScale";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { WellTextInput } from "../components/NeumorphicWell";
-import React, { useCallback, useEffect, useRef, useState, type ComponentProps } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Animated, Easing, Keyboard, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Pressable } from "../components/TouchTarget";
 import { LinearGradient } from "expo-linear-gradient";
-import { hapticImpactMedium, hapticSelection } from "../utils/haptics";
+import { hapticImpactMedium } from "../utils/haptics";
 import { opticalCapsulePadding } from "../components/OpticalCapsule";
 import Constants, { ExecutionEnvironment } from "expo-constants";
 import appConfig from "../../app.json";
@@ -88,11 +89,12 @@ export function SettingsScreen({
 }) {
   const { skin, ui, textSize, setTextSize } = useSkin();
   const reducedMotion = useReducedMotion();
-  const [cityOpen, setCityOpen] = useState(false);
-  const [splashPreview, setSplashPreview] = useState(false);
-  const [signOutSheetOpen, setSignOutSheetOpen] = useState(false);
-  const [skinSheetOpen, setSkinSheetOpen] = useState(false);
-  const closeSplashPreview = useCallback(() => setSplashPreview(false), []);
+  type Overlay = "city" | "preview" | "signOut" | "skin" | "privacy" | "password" | "delete" | "cache";
+  const [overlay, setOverlay] = useState<Overlay>();
+  const closeOverlay = useCallback((kind: Overlay) => {
+    setOverlay(current => current === kind ? undefined : current);
+  }, []);
+  const closeSplashPreview = useCallback(() => closeOverlay("preview"), [closeOverlay]);
   const styles = useThemedStyles(createStyles);
   const appearanceFade = useRef(new Animated.Value(1)).current;
   const skinMistAnim = useRef(new Animated.Value(0)).current;
@@ -131,9 +133,6 @@ export function SettingsScreen({
     appearanceFade.stopAnimation();
     skinMistAnim.stopAnimation();
   }, [appearanceFade, skinMistAnim]);
-  const [privacyOpen, setPrivacyOpen] = useState(false);
-  const [passwordSheetOpen, setPasswordSheetOpen] = useState(false);
-  const [deleteInfoOpen, setDeleteInfoOpen] = useState(false);
   const [deletionPassword, setDeletionPassword] = useState("");
   const [deletionError, setDeletionError] = useState("");
   const [deletingAccount, setDeletingAccount] = useState(false);
@@ -170,7 +169,6 @@ export function SettingsScreen({
     }
   }
 
-  const [cacheSheetOpen, setCacheSheetOpen] = useState(false);
   const [clearingCache, setClearingCache] = useState(false);
   const [cacheDone, setCacheDone] = useState(false);
   const [cacheBytes, setCacheBytes] = useState<number>();
@@ -187,7 +185,7 @@ export function SettingsScreen({
     if (!webCache) setCacheBytes(readPlaybackCacheBytes());
     setCacheDone(false);
     setCacheNotice("");
-    setCacheSheetOpen(true);
+    setOverlay("cache");
   }
 
   async function confirmCacheClear() {
@@ -244,7 +242,7 @@ export function SettingsScreen({
   function closeDeletionSheet() {
     if (deletionPending.current) return;
     Keyboard.dismiss();
-    setDeleteInfoOpen(false);
+    closeOverlay("delete");
     setDeletionPassword("");
     setDeletionError("");
   }
@@ -271,13 +269,13 @@ export function SettingsScreen({
     setConfirmPassword("");
     setPasswordVisible(false);
     setPasswordResult(undefined);
-    setPasswordSheetOpen(true);
+    setOverlay("password");
   }
 
   function closePasswordSheet() {
     if (passwordPendingRef.current) return;
     Keyboard.dismiss();
-    setPasswordSheetOpen(false);
+    closeOverlay("password");
     setNewPassword("");
     setConfirmPassword("");
     setPasswordVisible(false);
@@ -365,7 +363,7 @@ export function SettingsScreen({
             haptic="selection"
             accessibilityRole="button"
             accessibilityLabel="主题皮肤"
-            onPress={() => setSkinSheetOpen(true)}
+            onPress={() => setOverlay("skin")}
             style={[styles.controlCard, glassCardBorder]}
             contentStyle={styles.controlCardInner}
           >
@@ -392,20 +390,20 @@ export function SettingsScreen({
 
         {(communityPrivacy || onBlocks || onOpenFeedback || canOpenCity) && (
           <View style={styles.card}>
-            {canOpenCity && <SettingRow icon="location-outline" label="所在城市" onPress={() => setCityOpen(true)}
+            {canOpenCity && <GlassSettingsRow kind="action" icon="location-outline" label="所在城市" onPress={() => setOverlay("city")}
               last={!communityPrivacy && !onBlocks && !onOpenFeedback} />}
-            {communityPrivacy && <SettingRow icon="lock-closed-outline" label="隐私设置"
-              onPress={() => setPrivacyOpen(true)} last={!onBlocks && !onOpenFeedback} />}
-            {onBlocks && <SettingRow icon="shield-checkmark-outline" label="屏蔽管理" onPress={onBlocks} last={!onOpenFeedback} />}
-            {onOpenFeedback && <SettingRow icon="chatbubble-ellipses-outline" label="意见反馈" onPress={onOpenFeedback}
-              valueText={feedbackUnread > 0 ? `${feedbackUnread > 99 ? "99+" : feedbackUnread} 条未读` : undefined} last />}
+            {communityPrivacy && <GlassSettingsRow kind="action" icon="lock-closed-outline" label="隐私设置"
+              onPress={() => setOverlay("privacy")} last={!onBlocks && !onOpenFeedback} />}
+            {onBlocks && <GlassSettingsRow kind="link" icon="shield-checkmark-outline" label="屏蔽管理" onPress={onBlocks} last={!onOpenFeedback} />}
+            {onOpenFeedback && <GlassSettingsRow kind="link" icon="chatbubble-ellipses-outline" label="意见反馈" onPress={onOpenFeedback}
+              detail={feedbackUnread > 0 ? `${feedbackUnread > 99 ? "99+" : feedbackUnread} 条未读` : undefined} last />}
           </View>
         )}
 
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>账号与安全</Text>
           <View style={styles.card}>
-            {onBirthday && <SettingRow icon="calendar-outline" label="生日" onPress={onBirthday} />}
+            {onBirthday && <GlassSettingsRow kind="action" icon="calendar-outline" label="生日" last={false} onPress={onBirthday} />}
             {pushStatus && <View style={styles.row}>
               <View style={styles.rowLeft}>
                 <Ionicons name="notifications-outline" size={18} color={ui.accentInk} />
@@ -426,10 +424,10 @@ export function SettingsScreen({
               </Text>
             </View>
             <View style={[styles.insetDivider, styles.insetDividerWithIcon]} />
-            <SettingRow
+            <GlassSettingsRow kind="action"
               icon="key-outline"
               label="修改密码"
-              valueText={canUpdatePassword ? undefined : "需当前登录会话"}
+              detail={canUpdatePassword ? undefined : "需当前登录会话"}
               onPress={openPasswordSheet}
             />
             {exportAccount && (
@@ -446,13 +444,12 @@ export function SettingsScreen({
                 <View style={[styles.insetDivider, styles.insetDividerWithIcon]} />
               </>
             )}
-            <SettingRow
+            <GlassSettingsRow kind="danger"
               icon="trash-outline"
               label="注销账号"
-              valueText={closeAccount ? undefined : isCompanion ? "需切回用户身份" : "需邮箱登录"}
-              danger={!!closeAccount}
+              detail={closeAccount ? undefined : isCompanion ? "需切回用户身份" : "需邮箱登录"}
               last
-              onPress={() => setDeleteInfoOpen(true)}
+              onPress={() => setOverlay("delete")}
             />
           </View>
         </View>
@@ -467,10 +464,10 @@ export function SettingsScreen({
             <Text style={styles.sectionTitle}>陪伴</Text>
             <View style={styles.card}>
               {onBringCompanion && (
-                <SettingRow icon="person-add-outline" label="添加陪伴成员" onPress={onBringCompanion} last={!onAgentSettings} />
+                <GlassSettingsRow kind="link" icon="person-add-outline" label="添加陪伴成员" onPress={onBringCompanion} last={!onAgentSettings} />
               )}
               {onAgentSettings && (
-                <SettingRow icon="options-outline" label="互动与活动设置" onPress={onAgentSettings} last />
+                <GlassSettingsRow kind="link" icon="options-outline" label="互动与活动设置" onPress={onAgentSettings} last />
               )}
             </View>
           </View>
@@ -505,7 +502,7 @@ export function SettingsScreen({
           <Text style={styles.sectionTitle}>存储</Text>
           <View style={styles.card}>
             {webCache ? (
-              <SettingRow icon="trash-outline" label="清除缓存" valueText="由浏览器管理" onPress={openCacheSheet} last />
+              <GlassSettingsRow kind="action" icon="trash-outline" label="清除缓存" detail="由浏览器管理" onPress={openCacheSheet} last />
             ) : (
               <LiquidProgressButton
                 icon="trash-outline"
@@ -524,13 +521,13 @@ export function SettingsScreen({
           <View style={styles.section}>
             <Text style={styles.sectionTitle}>协议与条款</Text>
             <View style={styles.card}>
-              {onOpenCovenant && <SettingRow icon="document-text-outline" label="社区约定" onPress={onOpenCovenant} />}
-              <SettingRow
+              {onOpenCovenant && <GlassSettingsRow kind="link" icon="document-text-outline" label="社区约定" last={false} onPress={onOpenCovenant} />}
+              <GlassSettingsRow kind="link"
                 icon="document-text-outline"
-                label="用户协议"
+                last={false} label="用户协议"
                 onPress={() => onOpenLegal("terms")}
               />
-              <SettingRow
+              <GlassSettingsRow kind="link"
                 icon="lock-closed-outline"
                 label="隐私政策"
                 last
@@ -574,19 +571,18 @@ export function SettingsScreen({
 
         {account && (
           <View style={styles.card}>
-            <SettingRow
+            <GlassSettingsRow kind="danger"
               icon="log-out-outline"
               label="退出登录"
-              danger
               last
-              onPress={() => setSignOutSheetOpen(true)}
+              onPress={() => setOverlay("signOut")}
             />
           </View>
         )}
 
         <Text style={styles.footnote}>外观设置只在这台设备生效。</Text>
       </ScrollView>
-      {cityOpen && cityApi && <CitySettings {...cityApi} enabled={companionWeather} onClose={() => setCityOpen(false)} />}
+      {overlay === "city" && cityApi && <CitySettings {...cityApi} enabled={companionWeather} onClose={() => closeOverlay("city")} />}
       <ProgressiveBlurEdge edge="top" height={28} visible style={{ position: "absolute", top: 0, left: 0, right: 0 }} />
 
       <Animated.View
@@ -601,17 +597,14 @@ export function SettingsScreen({
         ]}
       />
 
-      <BottomSheet visible={skinSheetOpen} title="主题皮肤" onClose={() => setSkinSheetOpen(false)}>
-        <View style={{ gap: 12, paddingBottom: 8 }}>
+      <BottomSheet visible={overlay === "skin"} title="主题皮肤" onClose={() => closeOverlay("skin")}>
+        {dismiss => <View style={{ gap: 12, paddingBottom: 8 }}>
           <LiquidColorSliders />
           <PressableScale
             accessibilityRole="button"
             accessibilityLabel="预览开屏"
             haptic="selection"
-            onPress={() => {
-              setSkinSheetOpen(false);
-              setSplashPreview(true);
-            }}
+            onPress={() => dismiss(() => setOverlay("preview"))}
             style={styles.splashPreview}
             contentStyle={styles.splashPreviewContent}
           >
@@ -619,30 +612,30 @@ export function SettingsScreen({
             <Ionicons name="water-outline" size={16} color={ui.accentInk} />
             <Text style={styles.splashPreviewLabel}>预览开屏</Text>
           </PressableScale>
-        </View>
+        </View>}
       </BottomSheet>
-      {splashPreview && <DreamcoreGlassSplash preview onDismiss={closeSplashPreview} />}
+      {overlay === "preview" && <DreamcoreGlassSplash preview onDismiss={closeSplashPreview} />}
 
       {account && (
         <GlassConfirmSheet
-          visible={signOutSheetOpen}
+          visible={overlay === "signOut"}
           title="退出登录"
           message="退出当前账号后，将返回登录页，本机未同步的草稿不会丢失。"
           confirmLabel="确认退出"
           cancelLabel="取消"
           danger
-          onClose={() => setSignOutSheetOpen(false)}
+          onClose={() => closeOverlay("signOut")}
           onConfirm={() => {
-            setSignOutSheetOpen(false);
+            closeOverlay("signOut");
             account.signOut();
           }}
         />
       )}
 
-      {communityPrivacy && privacyOpen && <PrivacySheet privacy={communityPrivacy} onClose={() => setPrivacyOpen(false)} />}
+      {communityPrivacy && overlay === "privacy" && <PrivacySheet privacy={communityPrivacy} onClose={() => closeOverlay("privacy")} />}
 
-      <BottomSheet visible={cacheSheetOpen} title="清除缓存"
-        onClose={() => { if (!cachePending.current) setCacheSheetOpen(false); }}>
+      <BottomSheet visible={overlay === "cache"} title="清除缓存"
+        onClose={() => { if (!cachePending.current) closeOverlay("cache"); }}>
         <View style={styles.sheetBody}>
           {webCache ? <Text style={styles.sheetDescription}>网页缓存由浏览器管理，请使用浏览器的缓存设置。</Text> : <>
             <Text style={styles.sheetDescription}>清除应用的图片缓存和可重新下载的语音回放文件。登录状态、草稿和偏好设置会保留。</Text>
@@ -660,7 +653,7 @@ export function SettingsScreen({
         </View>
       </BottomSheet>
 
-      <BottomSheet visible={passwordSheetOpen} title="修改密码"
+      <BottomSheet visible={overlay === "password"} title="修改密码"
         actions={canUpdatePassword && !passwordResult?.ok ? (
               <Pressable
                 accessibilityRole="button"
@@ -756,7 +749,7 @@ export function SettingsScreen({
       </BottomSheet>
 
       <BottomSheet
-        visible={deleteInfoOpen}
+        visible={overlay === "delete"}
         title="注销账号"
         actions={closeAccount && <Pressable
             accessibilityRole="button"
@@ -877,7 +870,11 @@ function NotificationSettings() {
     const next = { ...preferences, [key]: value };
     const write = pendingNotificationWrite.then(() => AsyncStorage.setItem(notificationStorageKey, JSON.stringify(next)));
     pendingNotificationWrite = write.catch(() => undefined);
-    void write.then(() => setPreferences(next), () => setFailure("write")).finally(() => {
+    setPreferences(next);
+    void write.catch(() => {
+      setPreferences(preferences);
+      setFailure("write");
+    }).finally(() => {
       savingRef.current = false;
       setSaving(false);
     });
@@ -885,9 +882,8 @@ function NotificationSettings() {
 
   return (
     <View style={styles.section}>
-      <Text accessibilityRole="header" style={styles.sectionTitle}>通知</Text>
-      {preferences ? (
-        <View style={styles.card}>
+      <Text accessibilityRole="header" style={styles.sectionTitle}>本机通知偏好</Text>
+      <View style={styles.card} accessibilityState={{ busy: !preferences && !failure }}>
           {notificationOptions.map(({ key, label }, index) => (
             <View key={key} style={[styles.row, index < notificationOptions.length - 1 && styles.rowDivider]}>
               <View style={styles.rowLeft}>
@@ -898,7 +894,7 @@ function NotificationSettings() {
                 </Animated.View>
                 <Text style={styles.rowLabel}>{label}</Text>
               </View>
-              <ElasticSwitch accessibilityLabel={label} value={preferences[key]} disabled={saving}
+              <ElasticSwitch accessibilityLabel={preferences ? label : label + "，偏好未读取"} value={preferences?.[key] ?? false} disabled={!preferences || saving}
                 onValueChange={value => {
                   if (!reducedMotion) {
                     bellSwing.stopAnimation();
@@ -915,15 +911,9 @@ function NotificationSettings() {
             </View>
           ))}
         </View>
-      ) : failure === "read" ? (
-        <View style={styles.card}>
-          <SettingRow label="通知偏好读取失败，重试" last onPress={() => setLoadAttempt(value => value + 1)} />
-        </View>
-      ) : (
-        <Text accessibilityLiveRegion="polite" style={styles.subLabel}>正在读取通知偏好…</Text>
-      )}
+      {failure === "read" && <GlassSettingsRow kind="action" label="读取偏好失败，点此重试" onPress={() => setLoadAttempt(value => value + 1)} />}
       {failure === "write" && <Text accessibilityRole="alert" style={styles.subLabel}>保存失败，请重新切换开关。</Text>}
-      <Text style={styles.subLabel}>偏好仅保存在此设备，系统推送尚未接入。</Text>
+      <Text style={styles.subLabel}>这些偏好仅保存在本机，不会更改系统推送或通知权限。</Text>
     </View>
   );
 }
@@ -953,7 +943,7 @@ function PrivacySheet({ privacy, onClose }: { privacy: ReturnType<typeof useComm
   return (
     <BottomSheet visible title="隐私设置" onClose={() => { if (!pending.current) onClose(); }}>
       <View style={styles.sheetBody}>
-        {!value ? <Text style={styles.sheetDescription}>正在读取隐私设置…</Text> : <>
+        <View accessibilityState={{ busy: !value }}>
           {privacy.readError && <Text accessibilityRole="alert" style={styles.sheetHint}>
             本机偏好读取失败，已暂用私密范围。可重新保存设置。
           </Text>}
@@ -961,69 +951,26 @@ function PrivacySheet({ privacy, onClose }: { privacy: ReturnType<typeof useComm
           <Text style={styles.sheetDescription}>发布时可单独调整。已发布动态保留各自的可见范围。</Text>
           {POST_VISIBILITIES.map(defaultVisibility => (
             <CommunityButton key={defaultVisibility} label={POST_VISIBILITY_LABELS[defaultVisibility]}
-              selected={value.defaultVisibility === defaultVisibility} disabled={saving}
+              selected={value?.defaultVisibility === defaultVisibility} disabled={!value || saving}
               onPress={() => void update({ defaultVisibility })} />
           ))}
           <View style={styles.card}>
             <View style={[styles.row, styles.rowDivider]}>
               <Text style={styles.rowLabel}>在我的页显示收藏</Text>
-              <ElasticSwitch accessibilityLabel="在我的页显示收藏" value={value.showBookmarks} disabled={saving}
+              <ElasticSwitch accessibilityLabel="在我的页显示收藏" value={value?.showBookmarks ?? false} disabled={!value || saving}
                 onValueChange={showBookmarks => void update({ showBookmarks })} />
             </View>
             <View style={styles.row}>
               <Text style={styles.rowLabel}>在我的页显示赞过</Text>
-              <ElasticSwitch accessibilityLabel="在我的页显示赞过" value={value.showLikes} disabled={saving}
+              <ElasticSwitch accessibilityLabel="在我的页显示赞过" value={value?.showLikes ?? false} disabled={!value || saving}
                 onValueChange={showLikes => void update({ showLikes })} />
             </View>
           </View>
           <Text style={styles.sheetDescription}>列表开关只影响本机的本人页。收藏仍为私有，单条动态的点赞名单继续遵循社区规则。</Text>
           {error && <Text accessibilityRole="alert" style={styles.sheetHint}>隐私设置未保存，请重试。</Text>}
-        </>}
+        </View>
       </View>
     </BottomSheet>
-  );
-}
-
-function SettingRow({ icon, label, valueText, danger, last, disabled = false, onPress }: {
-  icon?: ComponentProps<typeof Ionicons>["name"];
-  label: string;
-  valueText?: string;
-  danger?: boolean;
-  last?: boolean;
-  disabled?: boolean;
-  onPress: () => void;
-}) {
-  const { ui } = useSkin();
-  const styles = useThemedStyles(createStyles);
-  return (
-    <>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={label}
-        accessibilityValue={valueText ? { text: valueText } : undefined}
-        disabled={disabled}
-        onPress={() => {
-          hapticSelection();
-          onPress();
-        }}
-        style={({ pressed }) => [
-          styles.row,
-          pressed && { backgroundColor: ui.accentWash, transform: [{ scale: 0.985 }] },
-        ]}
-      >
-        <View style={styles.rowLeft}>
-          {icon ? <Ionicons name={icon} size={18} color={danger ? ui.danger : ui.accentInk} /> : null}
-          <Text style={[styles.rowLabel, danger && styles.rowLabelDanger]}>{label}</Text>
-        </View>
-        {!danger && (
-          <View style={styles.rowRight}>
-            {valueText ? <Text style={styles.rowValue}>{valueText}</Text> : null}
-            <Ionicons name="chevron-forward" size={15} color={ui.muted} />
-          </View>
-        )}
-      </Pressable>
-      {!last && <View style={[styles.insetDivider, icon && styles.insetDividerWithIcon]} />}
-    </>
   );
 }
 

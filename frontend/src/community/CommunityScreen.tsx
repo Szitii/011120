@@ -288,6 +288,7 @@ export function CommunityScreen({
     return () => cancelAnimationFrame(frame);
   }, [visible]);
   const active = useRef(true);
+  const profileScope = useRef<{ client: typeof client; key: string } | undefined>(undefined);
   const visibleProfile = useRef<CommunityProfile | undefined>(undefined);
   const managedId = ownedCompanion?.companionId;
   const managedReady = ownedCompanion?.socialReady === true;
@@ -458,7 +459,8 @@ export function CommunityScreen({
             store.reset();
             clearPostMedia();
           }
-          setData(previous => profileReady && previous?.type === "profile"
+          visibleProfile.current = undefined;
+          setData(previous => profileReady && e.status !== 401 && previous?.type === "profile"
             ? { ...previous, value: { items: [], nextCursor: null } } : undefined);
         }
         setFailedRead({ cursor });
@@ -473,13 +475,18 @@ export function CommunityScreen({
 
   useEffect(() => {
     feedPages.current = 0;
+    const profileKey = page.type === "profile" ? JSON.stringify([viewer.kind, viewer.id,
+      page.id, page.companionId, managedId, managedReady]) : undefined;
+    const retainProfile = profileKey && profileScope.current?.client === client && profileScope.current?.key === profileKey;
+    profileScope.current = profileKey ? { key: profileKey, client } : undefined;
+    if (!retainProfile) visibleProfile.current = undefined;
     const snapshot = page.type === "detail" ? store.snapshot(page.id) : undefined;
     if (snapshot && page.type === "detail") {
       setDetailCommentsReady(false);
       setData({ type: "detail", value: { post: snapshot, comments: { items: [], nextCursor: null } } });
     } else {
       setDetailCommentsReady(true);
-      setData(undefined);
+      if (!retainProfile) setData(undefined);
     }
     void load();
     return () => scope.invalidate();

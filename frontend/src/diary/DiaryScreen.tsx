@@ -228,7 +228,7 @@ export function DiaryScreen({
   onSelectCompanion?: (companion: OwnerCompanionSummary) => void;
   onBack?: () => void;
 }) {
-  const { width: windowWidth } = useWindowDimensions();
+  const { width: windowWidth, fontScale } = useWindowDimensions();
   const s = useCommunityStyles();
   const { skin, ui, typography } = useSkin();
   const ds = useMemo(() => createStyles(ui, skin.isDark), [ui, skin.isDark]);
@@ -303,6 +303,7 @@ export function DiaryScreen({
   const [notice, setNotice] = useState("");
   const [confirmId, setConfirmId] = useState<string>();
   const [deleting, setDeleting] = useState(false);
+  const [shelfRetry, setShelfRetry] = useState(0);
   const [shelfMetaMap, setShelfMetaMap] = useState<Record<string, ShelfMeta>>({});
   const session = useRef(0);
   const write = useRef<Promise<DiaryWriteResult> | undefined>(undefined);
@@ -473,14 +474,13 @@ export function DiaryScreen({
       setShelfMetaMap(prev => ({ ...prev, [companionId]: nextMeta }));
     }).catch(() => {
       if (!active) return;
-      setShelfMetaMap(prev => (
-        prev[companionId] && !prev[companionId].loading
-          ? prev
-          : { ...prev, [companionId]: { count: 0, hasMore: false, loading: false } }
-      ));
+      setShelfMetaMap(prev => ({
+        ...prev,
+        [companionId]: { ...prev[companionId], loading: false, failed: true },
+      }));
     });
     return () => { active = false; };
-  }, [bookOpen, client, companionId]);
+  }, [bookOpen, client, companionId, shelfRetry]);
 
   useEffect(() => {
     if (!bookOpen) return;
@@ -1121,6 +1121,10 @@ ${entry.body}`;
     return (
       <View style={ds.screen}>
         <SubPageHeader title="日记" onBack={onBack} serifTitle />
+        {currentCachedMeta?.failed && <CommunityButton label="重新读取书架" onPress={() => {
+          setShelfMetaMap(prev => ({ ...prev, [companionId]: { ...prev[companionId], loading: true, failed: false } }));
+          setShelfRetry(attempt => attempt + 1);
+        }} />}
         <View style={ds.shelfBody}>
           <Animated.View style={{ width: "100%", alignItems: "center", transform: [{ scale: transition }] }}>
             <DiaryShelf
@@ -1153,7 +1157,7 @@ ${entry.body}`;
             <Ionicons name="chevron-back" size={20} color={headerInk} />
           </LiquidGlassSurface>
         </Pressable>
-        <Text accessibilityRole="header" numberOfLines={1} style={[typography.magazineTitle, ds.topTitle]}>{companionName}的日记</Text>
+        <Text accessibilityRole="header" numberOfLines={windowWidth < 360 || fontScale > 1.25 ? 2 : 1} style={[typography.magazineTitle, ds.topTitle]}>{companionName}的日记</Text>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="更多日记操作"

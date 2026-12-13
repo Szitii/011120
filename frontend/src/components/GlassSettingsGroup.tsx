@@ -1,6 +1,7 @@
+import { hapticSelection } from "../utils/haptics";
 import { opticalIcon } from "./optical-icon";
 import { Children, type ComponentProps, type ReactNode } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { Pressable } from "./TouchTarget";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { RADIUS, SPACING } from "../theme/layoutTokens";
@@ -23,34 +24,46 @@ export function GlassSettingsGroup({ title, children }: { title?: string; childr
   </View>;
 }
 
-export function GlassSettingsRow({ label, icon, detail, subtitle, onPress, danger, selected, disabled, children }: {
+type Row = {
   label: string;
   icon?: ComponentProps<typeof Ionicons>["name"];
   detail?: string;
   subtitle?: string;
-  onPress?: () => void;
-  danger?: boolean;
-  selected?: boolean;
   disabled?: boolean;
-  children?: ReactNode;
-}) {
+  last?: boolean;
+} & (
+  | { kind: "link" | "danger"; onPress: () => void; selected?: never; children?: never }
+  | { kind: "action"; onPress: () => void; selected?: never; children?: ReactNode }
+  | { kind: "choice"; onPress: () => void; selected: boolean; children?: never }
+  | { kind: "content"; children?: ReactNode; onPress?: never; selected?: never }
+);
+
+export function GlassSettingsRow(props: Row) {
+  const { label, icon, detail, subtitle, onPress, selected, disabled, children, kind } = props;
   const { ui } = useSkin();
   const s = useThemedStyles(createStyles);
+  const { width, fontScale } = useWindowDimensions();
+  const stacked = width < 360 || fontScale > 1.25;
+  const danger = kind === "danger";
   const copy = <>
     {icon && <Ionicons size={18} name={icon} color={danger ? ui.danger : ui.secondaryIcon} />}
     <View style={s.copy}>
-      <Text numberOfLines={1} style={[s.label, danger && s.danger]}>{label}</Text>
-      {!!subtitle && <Text numberOfLines={1} style={s.subtitle}>{subtitle}</Text>}
+      <Text style={[s.label, danger && s.danger]}>{label}</Text>
+      {!!subtitle && <Text style={s.subtitle}>{subtitle}</Text>}
+      {stacked && !!detail && <Text style={s.subtitle}>{detail}</Text>}
     </View>
-    {!!detail && <Text numberOfLines={1} style={s.detail}>{detail}</Text>}
+    {!stacked && !!detail && <Text style={s.detail}>{detail}</Text>}
     {selected ? <Ionicons size={17} name="checkmark" color={ui.accentInk} />
-      : onPress && selected === undefined && !danger && <Ionicons size={15} name="chevron-forward" style={opticalIcon("chevron-forward", 15)} color={ui.secondaryIcon} />}
+      : kind === "link" && <Ionicons size={15} name="chevron-forward" style={opticalIcon("chevron-forward", 15)} color={ui.secondaryIcon} />}
     {children}
   </>;
-  return onPress
-    ? <Pressable accessibilityRole="button" accessibilityState={{ selected, disabled }} disabled={disabled}
-      style={({ pressed }) => [s.row, selected && s.selected, pressed && s.pressed]} onPress={onPress}>{copy}</Pressable>
-    : <View style={s.row}>{copy}</View>;
+  if (!onPress) return <View style={s.row}>{copy}</View>;
+  return <>
+    <Pressable accessibilityRole="button" accessibilityState={{ selected, disabled }} disabled={disabled}
+      style={({ pressed }) => [s.row, selected && s.selected, pressed && s.pressed]}
+      onPress={() => { hapticSelection(); onPress(); }}>{copy}</Pressable>
+    {props.last === false && <View style={s.divider} />}
+  </>;
 }
 
 export function GlassHeaderAction({ label, icon, onPress, disabled }: {

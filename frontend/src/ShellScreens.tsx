@@ -595,7 +595,7 @@ export function MyScreen({
             || (contentTab === "likes" && communityPrivacy?.showLikes === false))
             ? <Text style={styles.myContentNote}>已在本机隐藏，可在设置中的「隐私设置」恢复显示。</Text>
             : ((contentTab === "posts" && ownProfile) || (contentTab !== "posts" && communityPrivacy)) && (
-              <MyCommunityContent key={contentTab} client={community} actorKind={actorKind} actorId={actorId}
+              <MyCommunityContent key={JSON.stringify([actorKind, actorId, ownProfile?.id, contentTab])} client={community} actorKind={actorKind} actorId={actorId}
                 authorId={contentTab === "posts" ? ownProfile?.id : undefined}
                 tab={contentTab} revision={communityRevision} refreshTick={manualRefreshTick} onOpenPost={onOpenPostDetail} />
             )}
@@ -645,7 +645,6 @@ function MyCommunityContent({ client, actorKind, actorId, authorId, tab, revisio
     const viewer = { kind: actorKind, id: actorId };
     setLoading(true);
     setFailed(undefined);
-    if (!cursor) setPage(undefined);
     try {
       const result = tab === "bookmarks"
         ? await client.bookmarks!(viewer, cursor)
@@ -659,7 +658,7 @@ function MyCommunityContent({ client, actorKind, actorId, authorId, tab, revisio
       }));
     } catch (error) {
       if (!current()) return;
-      if (error instanceof ApiProblemError && (error.status === 401 || error.status === 403)) setPage(undefined);
+      if (error instanceof ApiProblemError && (error.status === 401 || error.status === 403 || error.status === 404)) setPage(undefined);
       setFailed({ message: safeClientMessage(error).title, cursor });
     } finally {
       if (current()) setLoading(false);

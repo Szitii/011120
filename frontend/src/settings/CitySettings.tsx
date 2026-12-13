@@ -132,8 +132,8 @@ export function CitySettings({ load, save, search, features, enabled, onClose }:
             onAction={() => { setLoadFailed(false); setRetry(value => value + 1); }} compact />
           : <DewdropLoader size="sm" accessibilityLabel="正在读取所在城市" />
           : <GlassSettingsGroup>
-            <GlassSettingsRow label="当前城市" detail={city?.name ?? "未设置"} />
-            {!!city && <GlassSettingsRow label="清除城市" danger disabled={saving} onPress={() => {
+            <GlassSettingsRow kind="content" label="当前城市" detail={city?.name ?? "未设置"} />
+            {!!city && <GlassSettingsRow kind="danger" label="清除城市" disabled={saving} onPress={() => {
               Keyboard.dismiss();
               setConfirm(true);
             }} />}
@@ -154,7 +154,7 @@ export function CitySettings({ load, save, search, features, enabled, onClose }:
               : results === undefined ? <DewdropLoader size="sm" accessibilityLabel="正在搜索城市" />
                 : results.length === 0 ? <GlassEmptyState icon="search-outline" title="没有匹配的城市" subtitle="可换个名称试试。" compact /> : null)}
           {!!results?.length && <GlassSettingsGroup>
-            {results.map(place => <GlassSettingsRow key={JSON.stringify([place.name, place.latitude, place.longitude, place.timeZone])}
+            {results.map(place => <GlassSettingsRow kind="choice" key={JSON.stringify([place.name, place.latitude, place.longitude, place.timeZone])}
               label={place.name} subtitle={[place.admin1, place.country].filter(Boolean).join(" · ")}
               selected={selected === place} disabled={saving} onPress={() => { Keyboard.dismiss(); setSelected(place); }} />)}
           </GlassSettingsGroup>}
