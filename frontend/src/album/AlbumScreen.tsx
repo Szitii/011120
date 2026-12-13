@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { FlatList, Platform, StyleSheet, Text, View } from "react-native";
+import { FlatList, Platform, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { Image } from "expo-image";
 import * as ImagePicker from "expo-image-picker";
 import Ionicons from "@expo/vector-icons/Ionicons";
@@ -13,7 +13,7 @@ import { PressableScale } from "../components/PressableScale";
 import { StableAvatar } from "../components/StableAvatar";
 import { SubPageHeader } from "../components/SubPageHeader";
 import type { HomeScope } from "../home/keys";
-import { CHROME, RADIUS } from "../theme/layoutTokens";
+import { CHROME, RADIUS, SPACING } from "../theme/layoutTokens";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
 import {
@@ -24,9 +24,8 @@ import {
 import {
   formatAlbumDateTime,
   formatAlbumDotDate,
-  groupPhotosByMonth,
+  albumRows,
   resolveAlbumAttribution,
-  type AlbumMonthGroup,
   type AlbumPhotoEntry,
 } from "./album-layout";
 import { exportMedia, findMedia, shareMedia } from "./mediaFiles";
@@ -100,10 +99,8 @@ function ScopedAlbum({ scope, onBack }: AlbumProps) {
     await addAlbumPhoto(scope, "local_photo", asset.uri, extension);
   }
 
-  const monthGroups = useMemo<AlbumMonthGroup[]>(
-    () => groupPhotosByMonth(items ?? [], 3),
-    [items],
-  );
+  const { width, fontScale } = useWindowDimensions();
+  const rows = useMemo(() => albumRows(items ?? [], width, fontScale), [items, width, fontScale]);
 
   const headerNode = (
     <View style={styles.headerBlock}>
@@ -136,7 +133,7 @@ function ScopedAlbum({ scope, onBack }: AlbumProps) {
     </View>
   );
 
-  const footerNode = items && monthGroups.length > 0
+  const footerNode = items && rows.length > 0
     ? <Text style={styles.deviceFootnote}>仅保存于当前设备</Text>
     : undefined;
 
@@ -145,16 +142,18 @@ function ScopedAlbum({ scope, onBack }: AlbumProps) {
       <FlatList
         style={s.page}
         contentContainerStyle={styles.listContent}
-        data={monthGroups}
-        keyExtractor={group => group.monthKey}
+        data={rows}
+        keyExtractor={row => row.key}
         ListHeaderComponent={headerNode}
         ListFooterComponent={footerNode}
         ListEmptyComponent={error ? undefined : items ? (
           <View style={styles.emptyPad}>
             <GlassEmptyState
               icon="images-outline"
-              title="暂无照片"
-              actionLabel="+ 添加照片"
+              title="还没有照片"
+              subtitle="从手机添加照片，也可以在聊天截图后存入这里。"
+              actionLabel="添加照片"
+              actionIcon="add-outline"
               onAction={() => void change(importPhoto, "照片没保存成功，请再试一次。")}
             />
           </View>
@@ -163,28 +162,20 @@ function ScopedAlbum({ scope, onBack }: AlbumProps) {
             <DewdropLoader size="sm" accessibilityLabel="正在读取相册" />
           </View>
         )}
-        renderItem={({ item: group }) => (
-          <View style={styles.monthSection}>
-            <View style={styles.monthHeader}>
-              <Text style={styles.monthTitle}>{group.monthKey}</Text>
-              <Text style={styles.monthCount}>{group.count}</Text>
-            </View>
-            <View style={styles.gridWrap}>
-              {group.rows.map((row, rowIdx) => (
-                <View key={`${group.monthKey}:${rowIdx}`} style={styles.gridRow}>
-                  {row.map(photo => (
-                    <View key={photo.id} style={styles.gridCell}>
-                      <AlbumPhotoCell
-                        entry={photo}
-                        onDeleteRequest={() => setDeleteTargetId(photo.id)}
-                      />
-                    </View>
-                  ))}
-                  {row.length < 3 && Array.from({ length: 3 - row.length }).map((_, emptyIdx) => (
-                    <View key={`pad:${emptyIdx}`} style={styles.gridCell} />
-                  ))}
+        renderItem={({ item: row }) => (
+          <View>
+            {row.month && <View style={styles.monthHeader}>
+              <Text accessibilityRole="header" style={styles.monthTitle}>{row.month}</Text>
+              <Text style={styles.monthCount}>{row.count} 张</Text>
+            </View>}
+            <View style={styles.gridRow}>
+              {row.photos.map(photo => (
+                <View key={photo.id} style={[styles.gridCell, row.tracks === 1 && styles.solo]}>
+                  <AlbumPhotoCell entry={photo} onDeleteRequest={() => setDeleteTargetId(photo.id)} />
                 </View>
               ))}
+              {Array.from({ length: row.tracks - row.photos.length }, (_, i) =>
+                <View key={i} style={styles.gridCell} />)}
             </View>
           </View>
         )}
@@ -490,20 +481,24 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   errorBox: { paddingHorizontal: CHROME.screenInset, gap: 8 },
   emptyPad: { paddingHorizontal: CHROME.screenInset, paddingTop: 48 },
   centerLoader: { paddingVertical: 40, alignItems: "center", justifyContent: "center" },
-  monthSection: { marginBottom: 14 },
   monthHeader: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     paddingHorizontal: CHROME.screenInset,
-    paddingVertical: 8,
+    flexWrap: "wrap",
+    paddingTop: SPACING.sectionGap,
+    paddingBottom: SPACING.gridGap,
   },
-  monthTitle: { fontSize: 13.5, fontWeight: "600", color: ui.ink, fontVariant: ["tabular-nums"] },
+  monthTitle: { fontSize: 17, fontWeight: "600", color: ui.ink, fontVariant: ["tabular-nums"] },
   monthCount: { fontSize: 12.5, color: ui.muted, fontVariant: ["tabular-nums"] },
-  gridWrap: { gap: 2 },
-  gridRow: { flexDirection: "row", gap: 2 },
+  gridRow: {
+    flexDirection: "row", gap: SPACING.concentricPadding,
+    paddingHorizontal: CHROME.screenInset, paddingBottom: SPACING.concentricPadding,
+  },
+  solo: { aspectRatio: 4 / 3 },
   gridCell: { flex: 1, aspectRatio: 1 },
-  squareTile: { width: "100%", height: "100%", borderRadius: 2, overflow: "hidden" },
+  squareTile: { width: "100%", height: "100%", borderRadius: RADIUS.control, overflow: "hidden" },
   squareTileInner: { width: "100%", height: "100%" },
   tileImage: { width: "100%", height: "100%" },
   tilePlaceholder: { backgroundColor: ui.accentWash },

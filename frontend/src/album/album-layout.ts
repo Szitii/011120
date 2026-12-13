@@ -70,3 +70,17 @@ export function groupPhotosByMonth(entries: readonly AlbumEntry[], columns = 3):
   }
   return groups;
 }
+
+export function albumRows(entries: readonly AlbumEntry[], width: number, fontScale: number) {
+  const columns = width / Math.max(1, fontScale) < 345 ? 2 : 3;
+  return groupPhotosByMonth(entries, columns).flatMap(group => {
+    const tracks = Math.min(group.count, columns);
+    return group.rows.map((photos, index) => ({
+      key: group.monthKey + ":" + photos[0]!.id,
+      month: index === 0 ? group.monthKey.replace(/^(\d+)\.(\d+)$/, (_, year, month) => year + "年" + Number(month) + "月") : undefined,
+      count: group.count,
+      tracks,
+      photos,
+    }));
+  });
+}

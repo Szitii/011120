@@ -7,3 +7,9 @@ export function matchingScreenshot<T extends Photo>(photos: readonly T[], at: nu
     && Math.abs(photo.creationTime - at) <= CAPTURE_WINDOW_MS);
   return matches.length === 1 ? matches[0] : undefined;
 }
+
+// A resized Android window may already exclude the keyboard.
+export function captureBottom(viewHeight: number, keyboardTop: number | undefined, clearance: number, pillHeight: number) {
+  const overlap = Math.max(0, viewHeight - (keyboardTop ?? viewHeight));
+  return Math.min(overlap + clearance, Math.max(0, viewHeight - pillHeight));
+}

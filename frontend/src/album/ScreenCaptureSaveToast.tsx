@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Animated, Keyboard, PanResponder, Platform, StyleSheet, Text, View } from "react-native";
+import { Animated, Keyboard, PanResponder, Platform, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import * as Library from "expo-media-library/legacy";
 import * as Picker from "expo-image-picker";
 import Ionicons from "@expo/vector-icons/Ionicons";
@@ -10,7 +10,7 @@ import { CHROME, RADIUS, SPACING } from "../theme/layoutTokens";
 import { useReducedMotion } from "../theme/motionTokens";
 import { useSkin } from "../theme/SkinProvider";
 import { addAlbumPhoto } from "./store";
-import { matchingScreenshot, CAPTURE_WINDOW_MS } from "./screenshot";
+import { captureBottom, matchingScreenshot, CAPTURE_WINDOW_MS } from "./screenshot";
 
 async function findCapture(at: number) {
   if (Platform.OS !== "ios") return;
@@ -34,7 +34,9 @@ export function ScreenCaptureSaveToast({ scope, capturedAt, name, forcePicker, o
   const { ui, skin } = useSkin();
   const reduced = useReducedMotion();
   const [status, setStatus] = useState<Status>("ask");
-  const [height, setHeight] = useState(Keyboard.metrics()?.height ?? 0);
+  const { height } = useWindowDimensions();
+  const [keyboardTop, setKeyboardTop] = useState(Keyboard.metrics()?.screenY);
+  const [pillHeight, setPillHeight] = useState(0);
   const [opacity] = useState(() => new Animated.Value(1));
   const live = useRef(true);
   const locked = useRef(false);
@@ -48,10 +50,13 @@ export function ScreenCaptureSaveToast({ scope, capturedAt, name, forcePicker, o
 
   useEffect(() => {
     live.current = true;
-    const show = Keyboard.addListener("keyboardDidShow", event => setHeight(event.endCoordinates.height));
-    const hide = Keyboard.addListener("keyboardDidHide", () => setHeight(0));
+    const show = Keyboard.addListener(Platform.OS === "ios" ? "keyboardWillChangeFrame" : "keyboardDidShow", event => {
+      if (!reduced) Keyboard.scheduleLayoutAnimation(event);
+      setKeyboardTop(event.endCoordinates.screenY);
+    });
+    const hide = Keyboard.addListener("keyboardDidHide", () => setKeyboardTop(undefined));
     return () => { live.current = false; show.remove(); hide.remove(); opacity.stopAnimation(); };
-  }, [opacity]);
+  }, [opacity, reduced]);
   useEffect(() => {
     if (status === "saving") return;
     const timer = setTimeout(dismiss, status === "saved" ? 1200 : 4500);
@@ -82,18 +87,19 @@ export function ScreenCaptureSaveToast({ scope, capturedAt, name, forcePicker, o
     }
   }
 
-  const label = { ask: "存入小家相册？", saving: "正在存入…", saved: "已存入相册", failed: "保存失败，点此重试" }[status];
-  return <Animated.View {...swipe.panHandlers} style={[styles.wrap, {
-    opacity, bottom: Math.max(CHROME.scrollBottomClearance, height + SPACING.gridGap),
+  const label = { ask: "存入相册？", saving: "正在存入…", saved: "已存入相册", failed: "保存失败，点此重试" }[status];
+  return <Animated.View {...swipe.panHandlers} onLayout={event => setPillHeight(event.nativeEvent.layout.height)}
+    style={[styles.wrap, {
+    opacity, bottom: captureBottom(height, keyboardTop, CHROME.scrollBottomClearance, pillHeight),
   }]}>
-    <PressableScale accessibilityRole="button" accessibilityLabel={label + name} haptic="selection"
-      disabled={status === "saving" || status === "saved"} onPress={() => void save()} contentStyle={styles.pill}>
+    <PressableScale accessibilityRole="button" accessibilityLabel={name + "，" + label} haptic="selection"
+      disabled={status === "saving" || status === "saved"} onPress={() => void save()} contentStyle={[styles.pill, { backgroundColor: ui.background[0] }]}>
       <LiquidGlassSurface glass tint={skin.isDark ? "dark" : "light"} variant="capsule"
         borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
       <Ionicons name={status === "saved" ? "checkmark" : "images-outline"} size={18} color={ui.accentInk} />
       <View style={styles.copy} accessibilityLiveRegion="polite">
+        <Text numberOfLines={1} style={[styles.name, { color: ui.muted }]}>{name}的小家</Text>
         <Text style={[styles.label, { color: ui.ink }]}>{label}</Text>
-        <Text numberOfLines={1} style={[styles.name, { color: ui.muted }]}>{name}</Text>
       </View>
     </PressableScale>
   </Animated.View>;
@@ -101,9 +107,9 @@ export function ScreenCaptureSaveToast({ scope, capturedAt, name, forcePicker, o
 
 const styles = StyleSheet.create({
   wrap: { position: "absolute", right: SPACING.screenInset, maxWidth: "80%", zIndex: 45 },
-  pill: { minHeight: 44, paddingHorizontal: SPACING.screenInset, paddingVertical: SPACING.concentricPadding,
+  pill: { overflow: "hidden", minHeight: 44, paddingHorizontal: SPACING.screenInset, paddingVertical: SPACING.concentricPadding,
     flexDirection: "row", gap: SPACING.concentricPadding, alignItems: "center", borderRadius: RADIUS.pill },
-  copy: { flexShrink: 1 },
+  copy: { flexShrink: 1, minWidth: 0 },
   label: { fontSize: 14, fontWeight: "600" },
   name: { fontSize: 12 },
 });
