@@ -223,6 +223,27 @@ export function createChatClient(send: SendFn, getAudio?: (path: string) => Prom
     }
   }
   const companion = (id: string) => `/v0/companions/${encodeURIComponent(id)}`;
+  let inbox: Promise<{ items: Chat[] }> | undefined;
+  const invalidated = new Map<string, number>();
+  function invalidateHistory(id: string) {
+    history.delete(id);
+    invalidated.set(id, ++readSequence);
+    inbox = undefined;
+  }
+  async function readInbox() {
+    const sequence = ++readSequence;
+    const { items } = await send<{ items: Chat[] }>("GET", "/v0/chats");
+    return { items: items.filter(chat => sequence > (invalidated.get(chat.id) ?? 0)).map(chat => {
+      const head = chat.lastMessage;
+      if (!head) return chat;
+      const recalledHead = rememberRecall(head);
+      const changedShare = noteShare(head, sequence);
+      const message = projectRead(head);
+      if ((recalledHead || changedShare) && history.has(chat.id)) cachePage(chat.id, [message]);
+      return message === head ? chat : { ...chat, lastMessage: message };
+    }) };
+  }
+
   return {
     deleteCompanion: id => send("DELETE", companion(id)),
     saveAvatar: (id, avatar) => send("PUT", id === null ? "/v0/owner/avatar" : `${companion(id)}/avatar`, { avatar }),
@@ -315,18 +336,12 @@ export function createChatClient(send: SendFn, getAudio?: (path: string) => Prom
       ? send("PUT", `${companion(id)}/own-skills/${encodeURIComponent(skillId)}`, input)
       : send("POST", `${companion(id)}/own-skills`, input),
     deleteOwnSkill: (id, skillId) => send("DELETE", `${companion(id)}/own-skills/${encodeURIComponent(skillId)}`),
-    async listChats() {
-      const sequence = ++readSequence;
-      const { items } = await send<{ items: Chat[] }>("GET", "/v0/chats");
-      return { items: items.map(chat => {
-        const head = chat.lastMessage;
-        if (!head) return chat;
-        const recalledHead = rememberRecall(head);
-        const changedShare = noteShare(head, sequence);
-        const message = projectRead(head);
-        if ((recalledHead || changedShare) && history.has(chat.id)) cachePage(chat.id, [message]);
-        return message === head ? chat : { ...chat, lastMessage: message };
-      }) };
+    listChats() {
+      if (!inbox) {
+        const request = readInbox().finally(() => { if (inbox === request) inbox = undefined; });
+        inbox = request;
+      }
+      return inbox;
     },
     openChat(companionIds: string[], title?: string, key?: string) {
       return send(
@@ -342,7 +357,11 @@ export function createChatClient(send: SendFn, getAudio?: (path: string) => Prom
     async getChat(chatId: string, cursor?: string) {
       const sequence = ++readSequence;
       const q = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
-      const page = await send<ChatPage>("GET", `/v0/chats/${encodeURIComponent(chatId)}${q}`);
+      const page = await send<ChatPage>("GET", `/v0/chats/${encodeURIComponent(chatId)}${q}`).catch(error => {
+        if ([401, 403, 404].includes(error?.status)) invalidateHistory(chatId);
+        throw error;
+      });
+      if (sequence < (invalidated.get(chatId) ?? 0)) throw new Error("Stale conversation read");
       const head = page.chat.lastMessage;
       rememberRecall(head);
       noteShare(head, sequence);
@@ -366,7 +385,7 @@ export function createChatClient(send: SendFn, getAudio?: (path: string) => Prom
     },
     async deleteChat(chatId: string) {
       const result = await send<Awaited<ReturnType<ChatClient["deleteChat"]>>>("DELETE", `/v0/chats/${encodeURIComponent(chatId)}`);
-      history.delete(chatId);
+      invalidateHistory(chatId);
       return result;
     },
     imageStorage,

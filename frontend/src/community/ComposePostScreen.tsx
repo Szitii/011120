@@ -300,7 +300,7 @@ export function ComposePostScreen({
   onPublished: (post: CommunityPost) => void;
   onOptimisticPublish?: (optimisticPost: CommunityPost, runPublish: () => Promise<CommunityPost>) => void;
 }) {
-  const { skin, ui } = useSkin();
+  const { ui } = useSkin();
   const s = useThemedStyles(createStyles);
   const storageKey = `companion:post-draft:v1:${ownerId}:${viewer.kind}:${viewer.id}`;
   const boxKey = `companion:post-drafts:v2:${ownerId}:${viewer.kind}:${viewer.id}`;
@@ -1206,11 +1206,6 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   },
   noticeText: { fontSize: 12.5, color: ui.accentInk, paddingHorizontal: 4 },
   errorText: { fontSize: 12.5, color: ui.danger, paddingHorizontal: 4 },
-  topicChipRow: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 8,
-  },
   dock: {
     marginHorizontal: CHROME.screenInset,
     marginBottom: 4,

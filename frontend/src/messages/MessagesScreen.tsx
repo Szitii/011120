@@ -32,7 +32,7 @@ import type { ClientApi, LifeEventInboxItem, OwnerCompanionSummary } from "../co
 import type { CommunityTarget } from "../state/navigation";
 import { useAppIsActive } from "../state/useAppIsActive";
 import { CHROME, RADIUS } from "../theme/layoutTokens";
-import { useReducedMotion } from "../theme/motionTokens";
+import { MOTION_SPRING, resistedDrag, useReducedMotion } from "../theme/motionTokens";
 import { hapticImpactLight } from "../utils/haptics";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
@@ -541,7 +541,7 @@ function ConversationSwipeRow({ id, children, isPinned, isMuted, glassTint, pref
     const toValue = open ? -SWIPE_WIDTH : 0;
     if (reducedMotion) translateX.setValue(toValue);
     else Animated.spring(translateX, {
-      toValue, speed: 25, bounciness: 0, useNativeDriver: Platform.OS !== "web", isInteraction: false,
+      toValue, ...MOTION_SPRING.snappy, useNativeDriver: Platform.OS !== "web", isInteraction: false,
     }).start();
   }, [id, reducedMotion, releaseSwipe, translateX]);
 
@@ -562,7 +562,7 @@ function ConversationSwipeRow({ id, children, isPinned, isMuted, glassTint, pref
     onPanResponderMove: (_, { dx }) => {
       const gesture = drag.current;
       if (!gesture) return;
-      const value = Math.max(-SWIPE_WIDTH, Math.min(0, gesture.start + dx));
+      const value = -resistedDrag(-gesture.start - dx, SWIPE_WIDTH);
       translateX.setValue(value);
       if (value <= -SWIPE_WIDTH / 2 && !gesture.crossed) {
         gesture.crossed = true;
@@ -697,7 +697,6 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     alignItems: "center", justifyContent: "center" },
   officialBadge: { fontSize: 10, color: ui.accentInk, backgroundColor: ui.accentWash,
     borderRadius: RADIUS.pill, paddingHorizontal: 6, paddingVertical: 2 },
-  chatMainPressed: { opacity: 0.72 },
   unreadDot: {
     position: "absolute",
     top: -1,
@@ -759,5 +758,4 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   unreadCountMuted: { color: ui.muted },
   menuList: { gap: 8 },
   menuFootnote: { fontSize: 12, color: ui.muted, textAlign: "center", paddingTop: 2 },
-  errorText: { fontSize: 13, color: ui.danger, textAlign: "center" },
 });

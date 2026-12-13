@@ -16,7 +16,8 @@ function tick() {
   for (const [run, job] of jobs) {
     if (job.due > now) continue;
     job.due = Infinity;
-    void run().finally(() => {
+    // Screens surface their own errors. A failed tick must not stop the scheduler.
+    void Promise.resolve().then(() => jobs.get(run) === job ? run() : undefined).catch(() => undefined).finally(() => {
       if (jobs.get(run) !== job) return;
       job.due = Date.now() + job.interval;
       schedule();

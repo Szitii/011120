@@ -120,3 +120,37 @@ test("增量合并在重复、乱序和撤回交叠时仍保持稳定顺序", ()
     for (const row of rows) assert.equal(row.body === null, removed.has(row.id));
   }
 });
+
+test("撤权或删除后旧页无法重新填入聊天快照", async () => {
+  for (const status of [401, 403, 404, 0]) {
+    let resolve!: (page: ChatPage) => void;
+    let revoked = false;
+    const page: ChatPage = { chat, items: [original], nextCursor: null };
+    const client = createChatClient(async <T>(method: string, path: string) => {
+      if (method === "DELETE") return { deleted: true } as T;
+      if (path.includes("cursor")) return new Promise<ChatPage>(done => { resolve = done; }) as Promise<T>;
+      if (revoked) throw { status };
+      return page as T;
+    });
+    await client.getChat(chat.id);
+    const late = client.getChat(chat.id, "older");
+    revoked = true;
+    if (status) await assert.rejects(client.getChat(chat.id));
+    else await client.deleteChat(chat.id);
+    resolve(page);
+    await assert.rejects(late);
+    assert.equal(client.localHistory?.().has(chat.id), false);
+  }
+});
+
+test("同会话并发收件箱刷新合并，下一轮重新获取", async () => {
+  let calls = 0;
+  const client = createChatClient(async <T>() => {
+    calls++;
+    return { items: [chat] } as T;
+  });
+  await Promise.all(Array.from({ length: 100 }, () => client.listChats()));
+  assert.equal(calls, 1);
+  await client.listChats();
+  assert.equal(calls, 2);
+});

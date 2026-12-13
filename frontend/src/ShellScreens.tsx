@@ -4,9 +4,11 @@ import { useThemedStyles } from "./theme/SkinProvider";
 import type { UiPalette } from "./theme/skinTokens";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
-  Animated, Image, Platform,
-
-  RefreshControl, ScrollView,
+  Animated,
+  Image,
+  Platform,
+  RefreshControl,
+  ScrollView,
   StyleSheet,
   Text,
   View

@@ -72,10 +72,7 @@ export function useReducedMotion(initialValue = false): boolean {
   return useSyncExternalStore(subscribeMotion, snapshot, snapshot);
 }
 
-export function resistedDrag(distance: number, limit = 96) {
-  const extra = Math.max(0, distance - limit);
-  return Math.min(limit, Math.max(0, distance)) + extra / (1 + extra / limit);
-}
+export { resistedDrag } from "./interaction";
 
 export function animateWithMotion(
   value: Animated.Value,

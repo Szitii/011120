@@ -88,7 +88,7 @@ export function BottomSheet({
     onMoveShouldSetPanResponder: (_, g) => g.dy > 6 && Math.abs(g.dy) > Math.abs(g.dx),
     onPanResponderGrant: () => dragY.stopAnimation(),
     onPanResponderMove: (_, g) => {
-      const { settled, reducedMotion } = gestures.current;
+      const { reducedMotion } = gestures.current;
       if (!reducedMotion) dragY.setValue(resistedDrag(g.dy));
     },
     onPanResponderRelease: (_, g) => {

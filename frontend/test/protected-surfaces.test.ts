@@ -87,3 +87,41 @@ test("业务 UI 不使用系统弹窗、加载圈、旧头像或旧称谓", () =
     visit(tree);
   }
 });
+
+test("业务按钮统一补偿触控范围，开屏和弱动效只有一个入口", () => {
+  const sources = ["App.tsx", ...readdirSync(new URL("../src/", import.meta.url), { recursive: true, encoding: "utf8" })
+    .filter(path => /\.tsx?$/.test(path)).map(path => "src/" + path)];
+  const subscriptions: string[] = [];
+  const scenes: string[] = [];
+  for (const file of sources) {
+    const source = read(file);
+    if (source.includes("reduceMotionChanged")) subscriptions.push(file);
+    if (/<SplashScene\b/.test(source)) scenes.push(file);
+    if (file.endsWith("TouchTarget.tsx") || file in frozen) continue;
+    assert.doesNotMatch(source, /import\s*\{[^}]*\bPressable\b[^}]*\}\s*from\s*["']react-native["']/, file);
+    assert.doesNotMatch(source, /useNativeDriver:\s*false|\bsetInterval\(/, file);
+  }
+  assert.deepEqual(subscriptions, ["src/theme/motionTokens.ts"]);
+  assert.deepEqual(scenes, ["src/components/splash/DreamcoreGlassSplash.tsx"]);
+  assert.match(read("src/components/TouchTarget.tsx"), /touchInset\(width\)[\s\S]*touchInset\(height\)/);
+});
+
+test("聊天键盘锚点、倒序列表和本地快照保持连接", () => {
+  const chat = read("src/chat/ChatScreen.tsx");
+  assert.match(chat, /useChatKeyboard\(screenRef, inputRef, latestOffset, jump, anchorKeyboard, reducedMotion\)/);
+  assert.match(chat, /maintainVisibleContentPosition=\{KEEP_VISIBLE_MESSAGE\}/);
+  assert.match(chat, /\binverted\s+keyExtractor=\{timelineKey\}/);
+  assert.match(chat, /client\.localHistory\?\.\(\)\.get\(initialChatId\)/);
+  assert.match(read("src/messages/MessagesScreen.tsx"), /<FlatList\s+data=\{rows\}/);
+});
+
+test("壳层滚动只写 ref，玻璃抽屉保留单层遮罩，设置箭头仅用于导航", () => {
+  const shell = read("App.tsx");
+  assert.doesNotMatch(shell, /setNav\([^\n]*saveScroll/);
+  assert.match(shell, /offsets\.current\[scrollKey\(identityId, "world"\)\] = y/);
+  const sheet = read("src/components/BottomSheet.tsx");
+  assert.equal(sheet.match(/ui\.scrim/g)?.length, 1);
+  assert.match(sheet, /backgroundColor: glass \? "transparent"/);
+  assert.match(read("src/components/GlassSettingsGroup.tsx"), /kind === "link" && <Ionicons[^>]*chevron-forward/);
+  assert.match(read("src/home/PrivateHomeScreen.tsx"), /<HomeRecordCards[\s\S]+change && onHomeChange && <PressableScale/);
+});

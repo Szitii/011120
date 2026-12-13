@@ -23,7 +23,6 @@ export type BodyMentionActor = {
   handle?: string;
 };
 
-const GENERIC_MENTION_RE = /(?:^|(?<=[\s,，。！？；：、()（）「」『』\[\]]))@([^\s#@,，。！？；：、()（）「」『』\[\]]{1,40})/gu;
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

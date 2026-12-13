@@ -298,7 +298,7 @@ export function ChatScreen({
       Animated.sequence([
         Animated.timing(avatarTilt, { toValue: -1, duration: 80, useNativeDriver: native }),
         Animated.timing(avatarTilt, { toValue: 1, duration: 100, useNativeDriver: native }),
-        Animated.spring(avatarTilt, { toValue: 0, speed: 24, bounciness: 10, useNativeDriver: native }),
+        Animated.spring(avatarTilt, { toValue: 0, ...MOTION_SPRING.snappy, useNativeDriver: native }),
       ]),
       Animated.timing(avatarRipple, { toValue: 1, duration: 460, useNativeDriver: native }),
     ]).start();
@@ -352,8 +352,7 @@ export function ChatScreen({
     }
     Animated.spring(plusRotateAnim, {
       toValue: target,
-      speed: 24,
-      bounciness: 8,
+      ...MOTION_SPRING.snappy,
       useNativeDriver: Platform.OS !== "web",
     }).start();
   }, [tray, plusRotateAnim, reducedMotion]);
@@ -981,8 +980,8 @@ export function ChatScreen({
   useEffect(() => {
     if (appActive === false || !localCompanionId || !client.listAgentKeys) return;
     let active = true;
-    let next: ReturnType<typeof setTimeout> | undefined;
-    async function check(id: string) {
+    const id = localCompanionId;
+    const stop = poll(async () => {
       let local = baseLocalStatus;
       try {
         const keys = await client.listAgentKeys!(id);
@@ -991,10 +990,9 @@ export function ChatScreen({
         local = status === "unbound" ? undefined : status;
         setBindingSnapshot({ id, status: local });
       } catch { /* Keep the last known state during a transient network failure. */ }
-      if (active && local) next = setTimeout(() => void check(id), 15_000);
-    }
-    void check(localCompanionId);
-    return () => { active = false; clearTimeout(next); };
+      if (!local) stop();
+    }, 15_000);
+    return () => { active = false; stop(); };
   }, [appActive, client, localCompanionId, baseLocalStatus]);
   const localStatus = bindingSnapshot?.id === localCompanionId && bindingSnapshot
     ? bindingSnapshot.status : baseLocalStatus;
@@ -2202,7 +2200,7 @@ export function ChatScreen({
                       sendPlaneAnim.setValue(0);
                       Animated.sequence([
                         Animated.timing(sendPlaneAnim, { toValue: 1, duration: 100, useNativeDriver: Platform.OS !== "web" }),
-                        Animated.spring(sendPlaneAnim, { toValue: 0, speed: 24, bounciness: 6, useNativeDriver: Platform.OS !== "web" }),
+                        Animated.spring(sendPlaneAnim, { toValue: 0, ...MOTION_SPRING.snappy, useNativeDriver: Platform.OS !== "web" }),
                       ]).start();
                     }
                     void handleSend();

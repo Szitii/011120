@@ -52,7 +52,7 @@ import type { CommunityTarget } from "../state/navigation";
 import { CommentThread } from "./CommentThread";
 import { findSharedCommentRoot } from "./shared-comment";
 import { CommunityRequestScope } from "./request-scope.ts";
-import { clearPostMedia, ActorLine, CommunityButton as Button, ContentCard, communityIdentityLabel, ReactionIcon, useCommunityStyles } from "./components.tsx";
+import { clearPostMedia, ActorLine, CommunityButton as Button, ContentCard, communityIdentityLabel, useCommunityStyles } from "./components.tsx";
 import { MentionChips, MentionPicker, type Mention } from "./MentionPicker";
 import { useInlineComposer } from "./InlineComposerSuggestions";
 import { ProfileContentHeader } from "../components/ProfileContentHeader";
@@ -60,11 +60,8 @@ import { UnifiedProfileView, type ProfileAction } from "../components/UnifiedPro
 import { ReportForm } from "./ReportForm.tsx";
 import { BottomSheet } from "../components/BottomSheet.tsx";
 import { ProgressiveBlurEdge } from "../components/ProgressiveBlurEdge";
-import { LiquidSegmentedControl } from "../components/LiquidSegmentedControl";
 import { AmbientBackdrop } from "../components/AmbientBackdrop";
-import { WellTextInput } from "../components/NeumorphicWell";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
-import { opticalCapsulePadding } from "../components/OpticalCapsule";
 import { GlassActionGroups, type GlassAction } from "../components/GlassActionGroups";
 import { postMenuActions, type PostMenuAction } from "./post-menu";
 import { File, Paths } from "expo-file-system";
@@ -77,7 +74,7 @@ import { PressableScale } from "../components/PressableScale";
 import { useSkin } from "../theme/SkinProvider";
 import { CHROME, RADIUS, SOFT_SURFACE_SHADOW, SPACING } from "../theme/layoutTokens";
 import { MOTION_SPRING, REDUCED_MOTION_FADE_MS, useReducedMotion } from "../theme/motionTokens";
-import { hapticImpactLight, hapticImpactMedium, hapticSelection } from "../utils/haptics";
+import { hapticImpactLight, hapticImpactMedium } from "../utils/haptics";
 import type { CompanionProfile, OwnerCompanionSummary } from "../contracts";
 
 import { PublicBadgeWall } from "./BadgeWall";
@@ -134,9 +131,7 @@ export function CommunityScreen({
   viewer,
   initialScrollY = 0,
   visible = true,
-  onPublish,
   onOwnProfileChange,
-  onSearch,
   onTopicPress,
   onOpenSkillHall,
   onNavigate,
@@ -164,9 +159,7 @@ export function CommunityScreen({
   viewer: ActorContext;
   initialScrollY?: number;
   visible?: boolean;
-  onPublish?: () => void;
   onOwnProfileChange?: (profile?: CommunityProfile) => void;
-  onSearch?: () => void;
   onTopicPress?: (topic: string) => void;
   onOpenSkillHall?: () => void;
   onNavigate: (target: CommunityTarget) => void;
@@ -232,7 +225,6 @@ export function CommunityScreen({
   const [resolvedComment, setResolvedComment] = useState<{ id: string; rootId?: string }>();
   const [latestSentCommentId, setLatestSentCommentId] = useState<string>();
   const composerInput = useRef<ComponentRef<typeof TextInput>>(null);
-  const composerY = useRef(0);
   const [commentMentions, setCommentMentions] = useState<Mention[]>([]);
   const commentComposer = useInlineComposer(composerInput, commentDraft, text => {
     setCommentDraft(text);
@@ -1346,7 +1338,6 @@ export function CommunityScreen({
 
       {client && data?.type === "detail" && showComposer && (
         <PostDetailFloatingComposer
-          post={data.value.post}
           keyboardVisible={keyboardVisible}
           composerInput={composerInput}
           commentDraft={commentDraft}
@@ -1359,9 +1350,6 @@ export function CommunityScreen({
           draftLength={draftLength}
           draftLimit={draftLimit}
           canMention={Boolean(own)}
-          canLike={Boolean(client.like)}
-          canBookmark={Boolean(client.bookmark)}
-          onShare={data.value.post.visibility === "PUBLIC" ? () => openShareSheet(data.value.post) : undefined}
           onFocus={() => { setComposerFocused(true); commentComposer.setFocused(true); }}
           onBlur={() => { setComposerFocused(false); commentComposer.setFocused(false); }}
           selection={commentComposer.selection}
@@ -1378,8 +1366,6 @@ export function CommunityScreen({
           onCancelReply={() => selectReply()}
           onRemoveMention={(id) => editCommentMentions(commentMentions.filter(mention => mention.id !== id))}
           onOpenMention={() => { setCommentDraft(commentComposer.insert("@")); commentKey.current = communityRequestKey(); }}
-          onLike={() => toggleLike(data.value.post)}
-          onBookmark={() => toggleBookmark(data.value.post)}
           onSubmit={() => {
             if (!canCompose || !canSubmit || loading) return;
             hapticImpactLight();
@@ -1674,22 +1660,7 @@ const createLocalStyles = (ui: UiPalette) => StyleSheet.create({
   profileWidth: { width: "100%", alignSelf: "stretch", minWidth: 0 },
   profileAmbientSection: { paddingVertical: 6, backgroundColor: "transparent" },
   feedContent: { width: "100%", maxWidth: FEED_MAX_WIDTH, alignSelf: "center", paddingHorizontal: 0, gap: 0 },
-  feedHeader: { gap: FEED_CARD_GUTTER, paddingBottom: FEED_CARD_GUTTER },
-  feedHeaderRow: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    columnGap: 8,
-    rowGap: 8,
-    alignItems: "center",
-    justifyContent: "space-between",
-  },
-  feedTitle: { color: ui.ink, fontSize: 34, fontWeight: "700", letterSpacing: -0.8 },
-  headerActions: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8 },
-  searchButton: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
-  pressed: { opacity: 0.75 },
   skillTitle: { color: ui.accentInk, fontSize: 13, fontWeight: "700", flexShrink: 0 },
-  searchButtonInner: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
-  composePillInner: { flexDirection: "row", alignItems: "center", gap: 6 },
   stickyModes: { backgroundColor: "transparent", paddingHorizontal: CHROME.screenInset },
   modesFade: { zIndex: 0 },
   modesControls: {
@@ -1707,7 +1678,6 @@ const createLocalStyles = (ui: UiPalette) => StyleSheet.create({
   underlineTabInner: { alignItems: "center", justifyContent: "center", paddingVertical: 6, gap: 5 },
   underlineTabLabel: { fontSize: 14.5 },
   underlineBar: { height: 2, width: 18, borderRadius: 1 },
-  modeTabs: { flex: 1, minWidth: 0 },
   skillInlineBtn: { minHeight: 38, flexShrink: 0, justifyContent: "center" },
   skillInlineInner: { flexDirection: "row", flexWrap: "nowrap", flexShrink: 0, alignItems: "center",
     justifyContent: "center", gap: 3, minHeight: 38, paddingHorizontal: 4 },
@@ -1738,34 +1708,6 @@ const createLocalStyles = (ui: UiPalette) => StyleSheet.create({
   glassGroupDivider: { height: StyleSheet.hairlineWidth, marginLeft: 45 },
   profilePrompt: { minHeight: 44, justifyContent: "center" },
   profilePromptText: { fontSize: 13, color: ui.accentInk, textAlign: "center" },
-  composePill: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    minHeight: 44,
-    paddingVertical: 8,
-    paddingHorizontal: CHROME.screenInset,
-    borderRadius: RADIUS.pill,
-    backgroundColor: ui.primaryFill,
-    borderWidth: 1,
-    borderColor: ui.primaryBorder,
-    overflow: "hidden",
-  },
-  composePillText: {
-    color: ui.primaryInk,
-    fontSize: 13,
-    fontWeight: "600",
-  },
-  compactComposePill: {
-    flexDirection: "row",
-    alignItems: "center",
-    minHeight: 34,
-    paddingVertical: 5,
-    paddingHorizontal: 11,
-    borderRadius: RADIUS.pill,
-    borderWidth: 0.5,
-    overflow: "hidden",
-  },
   refreshBanner: {
     alignItems: "center",
     justifyContent: "center",
@@ -1776,8 +1718,6 @@ const createLocalStyles = (ui: UiPalette) => StyleSheet.create({
     paddingHorizontal: CHROME.screenInset, paddingBottom: SPACING.concentricPadding },
   detailHeaderButtonWrap: { width: 44, height: 44, borderRadius: RADIUS.pill, overflow: "hidden" },
   detailHeaderButton: { width: 44, height: 44, borderRadius: RADIUS.pill, alignItems: "center", justifyContent: "center" },
-  likersEntry: { minHeight: 44, flexDirection: "row", alignItems: "center", gap: SPACING.concentricPadding },
-  commentDelete: { minHeight: 44, justifyContent: "center", alignItems: "center" },
   subHeader: {
     flexDirection: "row",
     alignItems: "center",
@@ -1815,7 +1755,6 @@ const createLocalStyles = (ui: UiPalette) => StyleSheet.create({
 });
 
 function PostDetailFloatingComposer({
-  post,
   keyboardVisible = false,
   composerInput,
   commentDraft,
@@ -1828,8 +1767,6 @@ function PostDetailFloatingComposer({
   draftLength,
   draftLimit,
   canMention,
-  canLike,
-  canBookmark,
   onFocus,
   onBlur,
   onChangeText,
@@ -1839,12 +1776,8 @@ function PostDetailFloatingComposer({
   onCancelReply,
   onRemoveMention,
   onOpenMention,
-  onLike,
-  onBookmark,
-  onShare,
   onSubmit,
 }: {
-  post: CommunityPost;
   keyboardVisible?: boolean;
   composerInput: RefObject<ComponentRef<typeof TextInput> | null>;
   commentDraft: string;
@@ -1857,8 +1790,6 @@ function PostDetailFloatingComposer({
   draftLength: number;
   draftLimit: number;
   canMention: boolean;
-  canLike: boolean;
-  canBookmark: boolean;
   onFocus: () => void;
   onBlur: () => void;
   onChangeText: (text: string) => void;
@@ -1868,9 +1799,6 @@ function PostDetailFloatingComposer({
   onCancelReply: () => void;
   onRemoveMention: (id: string) => void;
   onOpenMention: () => void;
-  onLike: () => void;
-  onBookmark: () => void;
-  onShare?: () => void;
   onSubmit: () => void;
 }) {
   const { skin, ui } = useSkin();
@@ -2083,21 +2011,4 @@ const floatingComposerStyles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  reactionsWrap: {
-    flexDirection: "row",
-    alignItems: "center",
-    overflow: "hidden",
-    gap: 4,
-    height: 44,
-  },
-  reactionBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    minWidth: 38,
-    height: 44,
-    paddingHorizontal: 6,
-    justifyContent: "center",
-  },
-  shareArrow: { transform: [{ rotate: "45deg" }] },
 });

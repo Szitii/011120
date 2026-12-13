@@ -3,7 +3,7 @@ import type { PushStatus } from "../push/usePush";
 import { PressableScale } from "../components/PressableScale";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { WellTextInput } from "../components/NeumorphicWell";
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Animated, Easing, Keyboard, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Pressable } from "../components/TouchTarget";
@@ -29,7 +29,7 @@ import type { LegalDocKind } from "../state/navigation";
 import { useSkin, useThemedStyles, TEXT_SIZES } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
 import { CHROME, RADIUS, SOFT_SURFACE_SHADOW } from "../theme/layoutTokens";
-import { useReducedMotion } from "../theme/motionTokens";
+import { MOTION_SPRING, useReducedMotion } from "../theme/motionTokens";
 import { WalletBalance } from "../wallet/WalletBalance";
 import { clearAppCache, formatCacheBytes, readPlaybackCacheBytes } from "./cache-management";
 
@@ -903,7 +903,7 @@ function NotificationSettings() {
                     Animated.sequence([
                       Animated.timing(bellSwing, { toValue: -1, duration: 70, useNativeDriver: native }),
                       Animated.timing(bellSwing, { toValue: 1, duration: 90, useNativeDriver: native }),
-                      Animated.spring(bellSwing, { toValue: 0, speed: 22, bounciness: 10, useNativeDriver: native }),
+                      Animated.spring(bellSwing, { toValue: 0, ...MOTION_SPRING.snappy, useNativeDriver: native }),
                     ]).start();
                   }
                   void updatePreference(key, value);
@@ -1061,7 +1061,6 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     marginLeft: CHROME.screenInset + 28,
   },
   rowLeft: { flexDirection: "row", alignItems: "center", gap: 10, flexShrink: 1, minWidth: 0 },
-  rowRight: { flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 1, maxWidth: "60%" },
   rowLabel: { fontSize: 15, fontWeight: "600", color: ui.ink, flexShrink: 1 },
   rowLabelDanger: { color: ui.danger },
   rowValue: { fontSize: 13, color: ui.muted, flexShrink: 1, textAlign: "right" },

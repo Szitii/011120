@@ -1,3 +1,4 @@
+import { poll } from "../state/polling";
 import { ElasticSwitch } from "../components/ElasticSwitch";
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { setStringAsync } from "expo-clipboard";
@@ -113,12 +114,10 @@ export function AgentKeySettings({ companionId, list, create, revoke, rotate, up
   useEffect(() => {
     if (!canPoll) return;
     let stopped = false;
-    let inFlight = false;
-    const timer = setInterval(async () => {
+    const stop = poll(async () => {
       if (stopped || AppState.currentState !== "active") return;
       setNow(Date.now());
-      if (inFlight || pending.current) return;
-      inFlight = true;
+      if (pending.current) return;
       const revision = refreshRevision.current;
       try {
         const result = await list(companionId);
@@ -128,11 +127,9 @@ export function AgentKeySettings({ companionId, list, create, revoke, rotate, up
         }
       } catch {
         // Keep the last status during transient polling failures. Manual refresh surfaces errors.
-      } finally {
-        inFlight = false;
       }
-    }, 3000);
-    return () => { stopped = true; clearInterval(timer); };
+    }, 3000, false);
+    return () => { stopped = true; stop(); };
   }, [canPoll, companionId, list]);
 
   function remember(key: AgentKey) {

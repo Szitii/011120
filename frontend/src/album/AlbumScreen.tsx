@@ -45,7 +45,7 @@ function albumRows(items: AlbumEntry[], singleColumn: boolean): AlbumEntry[][] {
 
 export function AlbumScreen({ scope, onBack }: { scope: HomeScope; onBack?: () => void }) {
   const s = useCommunityStyles();
-  const { ui, typography } = useSkin();
+  const { ui } = useSkin();
   const [items, setItems] = useState<AlbumEntry[]>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -549,8 +549,6 @@ const styles = StyleSheet.create({
   photo: { width: "100%", aspectRatio: 1, borderRadius: RADIUS.cardInner },
   empty: { alignItems: "center", paddingVertical: 24 },
   emptyIcon: { width: 52, height: 50 },
-  preview: { flex: 1 },
-  previewBar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10, paddingHorizontal: 16, paddingVertical: 10 },
   previewCapsule: { borderRadius: RADIUS.pill },
   previewActions: { flexDirection: "row", alignItems: "center", paddingHorizontal: 6, minHeight: 40 },
   capsuleAction: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 10, minHeight: 40 },

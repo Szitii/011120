@@ -6,7 +6,6 @@ import Ionicons from "@expo/vector-icons/Ionicons";
 import { LiquidGlassSurface } from "./LiquidGlassSurface";
 import { concentricRadius, opticalCapsulePadding } from "./OpticalCapsule";
 import { PressableScale } from "./PressableScale";
-import { PixelAvatar } from "./PixelAvatar";
 import { StableAvatar } from "./StableAvatar";
 import { CHROME, RADIUS } from "../theme/layoutTokens";
 import { motionTokens, useReducedMotion } from "../theme/motionTokens";

@@ -6,7 +6,6 @@ import Ionicons from "@expo/vector-icons/Ionicons";
 import { hapticImpactLight, hapticSelection } from "../utils/haptics";
 import { ElasticSwitch } from "../components/ElasticSwitch";
 import { PressableScale } from "../components/PressableScale";
-import type { OwnerCompanionSummary } from "../contracts";
 import type { Badge, BadgeWall } from "../../../contracts/chat";
 import type { ActorContext, CommunityBadges } from "../../../contracts/community";
 import { safeClientMessage } from "../adapters/real-api";
@@ -174,47 +173,6 @@ const createGridStyles = (ui: UiPalette) => StyleSheet.create({
 });
 
 const width = { width: "100%", alignSelf: "stretch" } as const;
-
-export function CompanionBadgeDisplay({ client, companion, refreshTick, visible, onAddCompanion }: {
-  client?: ChatClient; companion?: OwnerCompanionSummary; refreshTick: number; visible: boolean; onAddCompanion: () => void;
-}) {
-  const s = useCommunityStyles();
-  const { ui } = useSkin();
-  const id = companion?.companionId;
-  const [wall, setWall] = useState<BadgeWall>();
-  const [error, setError] = useState("");
-  const [retry, setRetry] = useState(0);
-  const [rules, setRules] = useState(false);
-  useEffect(() => {
-    if (!visible || !id || !client?.companionBadges) return;
-    let active = true;
-    setError("");
-    void client.companionBadges(id).then(next => { if (active) setWall(next); })
-      .catch(problem => { if (active) setError(safeClientMessage(problem).title); });
-    return () => { active = false; };
-  }, [client, id, refreshTick, retry, visible]);
-  const anyEarned = wall?.items.some(item => item.earnedAt);
-  return <View style={[s.card, width]}>
-    <Text accessibilityRole="header" style={s.author}>{companion ? `${companion.displayName}的徽章陈列` : "家机徽章陈列"}</Text>
-    {wall?.items.length ? <BadgeItems items={wall.items} embedded /> : null}
-    {error !== "" && <><Text accessibilityRole="alert" style={s.error}>{error}</Text>
-      <CommunityButton label="重试徽章" onPress={() => setRetry(value => value + 1)} /></>}
-    {companion && client?.companionBadges && !wall && !error && <Text style={s.meta}>正在读取徽章…</Text>}
-    {(!companion || (wall && !wall.items.length)) && <View style={{ alignSelf: "flex-start" }}>
-      <Ionicons name="lock-closed-outline" size={22} color={ui.muted} />
-    </View>}
-    {!companion ? <CommunityButton label="添加家机" onPress={onAddCompanion} /> : !client?.companionBadges
-      ? <Text style={s.meta}>当前无法读取这台家机的徽章。</Text> : wall && !anyEarned
-        ? <CommunityButton label="查看解锁条件" onPress={() => setRules(true)} /> : null}
-    <BottomSheet visible={rules} title="徽章解锁条件" onClose={() => setRules(false)}>
-      {wall?.items.length ? wall.items.map(item => <View key={item.id} style={s.card}>
-        <Text style={s.author}>{item.title}</Text>
-        {!!item.description && <Text style={s.meta}>{item.description}</Text>}
-        {!!item.progress && <Text style={s.meta}>{item.progress.now} / {item.progress.target}</Text>}
-      </View>) : <Text style={s.meta}>当前没有可解锁的徽章。</Text>}
-    </BottomSheet>
-  </View>;
-}
 
 export function PublicBadgeWall({ client, viewer, id }: { client: CommunityClient; viewer: ActorContext; id: string }) {
   const [wall, setWall] = useState<CommunityBadges>();

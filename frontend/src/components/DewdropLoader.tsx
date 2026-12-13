@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from "react";
+import { useEffect, useRef } from "react";
 import { Animated, Easing, Platform, StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
 import { useSkin } from "../theme/SkinProvider";
 import { useReducedMotion } from "../theme/motionTokens";

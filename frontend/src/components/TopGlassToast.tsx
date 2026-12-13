@@ -3,7 +3,7 @@ import { Animated, Easing, Platform, StyleSheet, Text, View } from "react-native
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useSkin } from "../theme/SkinProvider";
 import { RADIUS } from "../theme/layoutTokens";
-import { useReducedMotion } from "../theme/motionTokens";
+import { MOTION_SPRING, useReducedMotion } from "../theme/motionTokens";
 import { LiquidGlassSurface } from "./LiquidGlassSurface";
 import { opticalCapsulePadding } from "./OpticalCapsule";
 
@@ -42,8 +42,7 @@ export function TopGlassToast({
       anim.setValue(0);
       Animated.spring(anim, {
         toValue: 1,
-        tension: 260,
-        friction: 24,
+        ...MOTION_SPRING.snappy,
         useNativeDriver: native,
       }).start();
     }

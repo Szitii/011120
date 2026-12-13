@@ -218,8 +218,6 @@ export function ReactionIcon({
 
 type MediaSource = { uri: string; headers: Record<string, string> };
 type MediaResolver = (path: string) => Promise<MediaSource | undefined>;
-const LIGHTBOX_SWIPE_DISTANCE = 40;
-const POST_ACTION_ICON_SIZE = 16;
 
 const resolvedMediaCache = new Map<string, MediaSource & { cacheKey: string }>();
 let mediaEpoch = 0;
@@ -1045,14 +1043,10 @@ export const createCommunityStyles = (ui: UiPalette) => StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: ui.line,
   },
-  cardFooterLeft: { flexDirection: "row", flexWrap: "nowrap", alignItems: "center", gap: 24, flexShrink: 0 },
-  shareArrow: { transform: [{ rotate: "45deg" }] },
   commentActionCard: { paddingVertical: SPACING.concentricPadding / 2 },
-  cardFooterRight: { marginLeft: "auto", flexDirection: "row", flexWrap: "nowrap", alignItems: "center", gap: 10, flexShrink: 0 },
   shareActionSlot: { flexShrink: 0, alignItems: "flex-end", justifyContent: "center" },
   sharePlaceholder: { width: 26, flexShrink: 0 },
   feedCardFooter: { columnGap: 8, marginTop: 0, paddingTop: 4, borderTopWidth: 0 },
-  feedCardActions: { gap: 24, flexWrap: "nowrap", alignItems: "center" },
   actionGroup: { flexDirection: "row", alignItems: "center", minWidth: 38, flexShrink: 0 },
   actionItem: { minWidth: 38, minHeight: 34, flexShrink: 0, flexDirection: "row", alignItems: "center", paddingHorizontal: 2 },
   countSlot: { minWidth: 16 },

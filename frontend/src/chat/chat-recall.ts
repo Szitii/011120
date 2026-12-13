@@ -54,7 +54,7 @@ export function mergeChatMessages(
   const recalled = new Set<string>();
   const privateShares = new Set<string>();
   const stable: ChatMessage[] = [];
-  const ids = new Set<string>();
+  const positions = new Map<string, number>();
   let ordered = true;
   for (const item of incoming) delta.set(item.id, item);
   for (const batch of [existing, incoming]) {
@@ -65,13 +65,13 @@ export function mergeChatMessages(
   }
   for (const item of existing) {
     if (delta.has(item.id)) continue;
-    if (ids.has(item.id)) {
-      // Older clients can supply duplicate history pages. Last occurrence wins.
-      const unique = new Map(existing.map(row => [row.id, row]));
-      return mergeChatMessages([], [...existing.filter(row => row.status === "RECALLED" || row.share?.available === false),
-        ...unique.values(), ...incoming], known, hiddenShare);
+    const index = positions.get(item.id);
+    if (index !== undefined) {
+      stable[index] = item;
+      ordered = false;
+      continue;
     }
-    ids.add(item.id);
+    positions.set(item.id, stable.length);
     if (stable.length && compareChatMessages(stable[stable.length - 1], item) > 0) ordered = false;
     stable.push(item);
   }

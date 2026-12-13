@@ -1,3 +1,4 @@
+import { poll } from "../state/polling";
 import { GlassActionGroups } from "../components/GlassActionGroups";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef } from "react";
 import { DewdropLoader } from "../components/DewdropLoader";
@@ -25,7 +26,7 @@ import { useWebHorizontalSwipe } from "../components/useWebHorizontalSwipe";
 import { BottomSheet } from "../components/BottomSheet";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { SubPageHeader } from "../components/SubPageHeader";
-import { CommunityButton, useCommunityStyles } from "../community/components";
+import { CommunityButton } from "../community/components";
 import { DiaryShelf, type ShelfMeta } from "./DiaryShelf";
 import type { OwnerCompanionSummary } from "../contracts";
 import { useAppIsActive } from "../state/useAppIsActive";
@@ -229,7 +230,6 @@ export function DiaryScreen({
   onBack?: () => void;
 }) {
   const { width: windowWidth, fontScale } = useWindowDimensions();
-  const s = useCommunityStyles();
   const { skin, ui, typography } = useSkin();
   const ds = useMemo(() => createStyles(ui, skin.isDark), [ui, skin.isDark]);
   const [bookOpen, setBookOpen] = useState(Boolean(entryId));
@@ -517,17 +517,15 @@ export function DiaryScreen({
     if (!appActive || generating || !writingElsewhere) return;
     let active = true;
     let remaining = 60;
-    let timer: ReturnType<typeof setTimeout>;
-    const tick = async () => {
+    const stop = poll(async () => {
       await read(undefined, "background");
-      if (active && --remaining > 0) timer = setTimeout(() => void tick(), 3000);
-      else if (active) {
+      if (active && --remaining === 0) {
+        stop();
         setWritingElsewhere(false);
         setNotice("日记暂时还未写完，稍后再打开看看。");
       }
-    };
-    timer = setTimeout(() => void tick(), 3000);
-    return () => { active = false; clearTimeout(timer); };
+    }, 3000, false);
+    return () => { active = false; stop(); };
   }, [appActive, generating, read, writingElsewhere]);
 
   async function remove(id: string) {
@@ -1448,10 +1446,6 @@ const createStyles = (ui: UiPalette, dark: boolean) => {
         alignItems: "center",
         justifyContent: "center",
       },
-      circleSpacer: {
-        width: 40,
-        height: 40,
-      },
       pressed: {
         opacity: 0.78,
         transform: [{ scale: 0.96 }],
@@ -1514,13 +1508,6 @@ const createStyles = (ui: UiPalette, dark: boolean) => {
         flex: 1,
         alignItems: "center",
         justifyContent: "center",
-      },
-      emptyText: {
-        fontSize: 14,
-        color: mutedInk,
-      },
-      errorCard: {
-        marginVertical: 12,
       },
       bookStage: {
         flex: 1,

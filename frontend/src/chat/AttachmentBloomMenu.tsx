@@ -4,7 +4,7 @@ import Ionicons from "@expo/vector-icons/Ionicons";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { PressableScale } from "../components/PressableScale";
 import { RADIUS } from "../theme/layoutTokens";
-import { useReducedMotion } from "../theme/motionTokens";
+import { MOTION_SPRING, useReducedMotion } from "../theme/motionTokens";
 import { useSkin } from "../theme/SkinProvider";
 
 export interface BloomActionItem {
@@ -43,7 +43,7 @@ export function AttachmentBloomMenu({
     const animations = anims.map((anim, index) =>
       Animated.sequence([
         Animated.delay(index * 45),
-        Animated.spring(anim, { toValue: 1, speed: 24, bounciness: 8, useNativeDriver: native }),
+        Animated.spring(anim, { toValue: 1, ...MOTION_SPRING.snappy, useNativeDriver: native }),
       ]),
     );
     const parallel = Animated.parallel(animations);

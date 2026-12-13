@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { deriveDynamicSkin, themePalette } from "../src/theme/skinTokens.ts";
+import { BUILTIN_SKINS, deriveDynamicSkin, themePalette } from "../src/theme/skinTokens.ts";
 
 function luminance(hex: string) {
   const [r, g, b] = hex.slice(1).match(/../g)!.map(pair => {
@@ -22,5 +22,17 @@ test("动态皮肤三个背景端点和强调色文字达到 AA", () => {
       for (const fg of [ui.ink, ui.muted, ui.placeholder, ui.accentInk, skin.colors.inkMute]) check(fg, bg);
     }
     check(ui.onAccent, ui.accent);
+  }
+});
+
+test("内置皮肤正文、次要文字、占位文字和标签在各背景端点达到 AA", () => {
+  for (const skin of Object.values(BUILTIN_SKINS)) {
+    const ui = themePalette(skin);
+    for (const bg of skin.background) {
+      for (const fg of [ui.ink, ui.muted, ui.placeholder, ui.accentInk, skin.colors.inkMute, skin.colors.tabActive]) {
+        const [low, high] = [luminance(bg), luminance(fg)].sort((a, b) => a - b);
+        assert.ok((high + 0.05) / (low + 0.05) >= 4.5, [skin.id, fg, bg].join(" "));
+      }
+    }
   }
 });

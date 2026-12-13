@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { Pressable } from "../components/TouchTarget";
 import Ionicons from "@expo/vector-icons/Ionicons";
@@ -670,8 +670,6 @@ export function SkillHallScreen({
 
 const createStyles = (ui: UiPalette) => StyleSheet.create({
   content: { paddingHorizontal: CHROME.screenInset, paddingTop: 4, gap: 10 },
-  titleRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
-  title: { color: ui.ink, fontSize: 19, fontWeight: "700", flexShrink: 1 },
   headerRight: { flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 0 },
   headerCompanionPill: {
     maxWidth: 108,

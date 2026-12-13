@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, type ReactNode } from "react";
 import { Animated, PanResponder, Platform, StyleSheet, View } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { SpecularSweep } from "../components/SpecularSweep";
-import { motionTokens, useReducedMotion } from "../theme/motionTokens";
+import { motionTokens, MOTION_SPRING, resistedDrag, useReducedMotion } from "../theme/motionTokens";
 import { useSkin } from "../theme/SkinProvider";
 import { hapticImpactLight } from "../utils/haptics";
 
@@ -100,8 +100,8 @@ export function ChatBubbleMotionRow({
     if (!reducedMotion) {
       pressScale.stopAnimation();
       Animated.sequence([
-        Animated.spring(pressScale, { toValue: 1.045, speed: 30, bounciness: 10, useNativeDriver: native }),
-        Animated.spring(pressScale, { toValue: 1, speed: 24, bounciness: 8, useNativeDriver: native }),
+        Animated.spring(pressScale, { toValue: 1.045, ...MOTION_SPRING.snappy, useNativeDriver: native }),
+        Animated.spring(pressScale, { toValue: 1, ...MOTION_SPRING.snappy, useNativeDriver: native }),
       ]).start();
     }
     return () => clearTimeout(timer);
@@ -116,11 +116,12 @@ export function ChatBubbleMotionRow({
           return directional && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.4;
         },
         onPanResponderGrant: () => {
+          swipeX.stopAnimation();
           crossed.current = false;
         },
         onPanResponderMove: (_evt, gesture) => {
           const raw = isMine ? -gesture.dx : gesture.dx;
-          const clamped = Math.max(0, Math.min(MAX_SWIPE_DISTANCE, raw * 0.65));
+          const clamped = resistedDrag(raw * 0.65, MAX_SWIPE_DISTANCE);
           swipeX.setValue(isMine ? -clamped : clamped);
           if (clamped >= SWIPE_THRESHOLD && !crossed.current) {
             crossed.current = true;
@@ -134,14 +135,16 @@ export function ChatBubbleMotionRow({
             swipeCb.current?.();
           }
           crossed.current = false;
-          Animated.spring(swipeX, { toValue: 0, speed: 24, bounciness: 5, useNativeDriver: native }).start();
+          if (reducedMotion) return swipeX.setValue(0);
+          Animated.spring(swipeX, { toValue: 0, ...MOTION_SPRING.snappy, useNativeDriver: native }).start();
         },
         onPanResponderTerminate: () => {
           crossed.current = false;
-          Animated.spring(swipeX, { toValue: 0, speed: 24, bounciness: 5, useNativeDriver: native }).start();
+          if (reducedMotion) return swipeX.setValue(0);
+          Animated.spring(swipeX, { toValue: 0, ...MOTION_SPRING.snappy, useNativeDriver: native }).start();
         },
       }),
-    [isMine, native, swipeX],
+    [isMine, native, reducedMotion, swipeX],
   );
 
   const hintOpacity = swipeX.interpolate({

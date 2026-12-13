@@ -33,14 +33,16 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import {
   BackHandler,
   Animated,
-  Easing, Keyboard,
+  Easing,
+  Keyboard,
   KeyboardAvoidingView,
-  Platform, SafeAreaView,
+  Platform,
+  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
   View,
-useColorScheme
+  useColorScheme,
 } from "react-native";
 import { Pressable } from "./src/components/TouchTarget";
 import { StatusBar } from "expo-status-bar";
@@ -91,10 +93,10 @@ import {
   shellHeader,
   scrollKey,
   selectTab,
-type NavigationState,
-type RootTab,
-type Route,
-type CommunityTarget,
+  type NavigationState,
+  type RootTab,
+  type Route,
+  type CommunityTarget,
 } from "./src/state/navigation";
 import { SkinProvider, useSkin } from "./src/theme/SkinProvider";
 import { CHROME } from "./src/theme/layoutTokens";
@@ -283,7 +285,17 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady 
   const [identitySwitchPending, setIdentitySwitchPending] = useState(false);
   const identitySwitchBusy = useRef(false);
   const [identitySwitchError, setIdentitySwitchError] = useState<string>();
-  const [switcherOpen, setSwitcherOpen] = useState(false);
+  type Sheet = "identity" | "home" | "birthday";
+  const [sheets, setSheets] = useState<Sheet[]>([]);
+  const showSheet = useCallback((sheet: Sheet) => {
+    setSheets(queue => queue.includes(sheet) ? queue : [...queue, sheet]);
+  }, []);
+  const hideSheet = useCallback((sheet: Sheet) => {
+    setSheets(queue => queue.includes(sheet) ? queue.filter(item => item !== sheet) : queue);
+  }, []);
+  const switcherOpen = sheets[0] === "identity";
+  const homeSwitcherOpen = sheets[0] === "home";
+  const birthSheet = sheets[0] === "birthday";
   const [identityMistVisible, setIdentityMistVisible] = useState(false);
   const identityMistAnim = useRef(new Animated.Value(0)).current;
   const [companionDisplayName, setCompanionDisplayName] = useState("我的家机");
@@ -293,6 +305,9 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady 
   const localAgentBack = useRef<(() => void) | null>(null);
   const bringConnectionBack = useRef<(() => void) | null>(null);
   const offsets = useRef<Record<string, number>>({});
+  const [frameHeight, setFrameHeight] = useState(0);
+  const [safeBottomY, setSafeBottomY] = useState(0);
+  const bottomInset = safeBottomY ? Math.max(0, frameHeight - safeBottomY) : 0;
   const [dockHeight, setDockHeight] = useState(0);
   const clearance = Math.max(CHROME.scrollBottomClearance, dockHeight + CHROME.floatingDockBottom + CHROME.sectionGap);
   const [createdHome, setCreatedHome] = useState<OwnerCompanionSummary>();
@@ -419,9 +434,8 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady 
         .start(() => setSwitchingHome(false));
     });
   };
-  const [homeSwitcherOpen, setHomeSwitcherOpen] = useState(false);
   useEffect(() => {
-    setHomeSwitcherOpen(false);
+    hideSheet("home");
   }, [homeVisible, homeScope?.ownerId, homeScope?.companionId]);
   const appActive = useAppIsActive();
   const rosterForSetup = useMemo(() => {
@@ -533,9 +547,8 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady 
   });
   const birth = useBirthDate(account ? client.api.chat : undefined, appActive && !!authenticatedOwner,
     account?.pendingBirthDate, account?.clearPendingBirthDate);
-  const [birthSheet, setBirthSheet] = useState(false);
   const openBirthday = ownerId && account && client.api.chat?.ownerBirthDate && client.api.chat?.saveOwnerBirthDate
-    ? () => setBirthSheet(true) : undefined;
+    ? () => showSheet("birthday") : undefined;
 
   const groupCreateEnabled = features?.groupChatCreate === true;
   const groupSendEnabled = features?.groupChatSend === true;
@@ -882,7 +895,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady 
     const previousIdentity = identityValue;
     const previousName = companionDisplayName;
 
-    setSwitcherOpen(false);
+    setSheets([]);
     setIdentityMistVisible(true);
     const native = Platform.OS !== "web";
     if (!reducedMotion) {
@@ -943,7 +956,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady 
           setCompanionDisplayName(previousName);
           setIdentity({ kind: "success", value: restored });
           setIdentitySwitchError(`切换身份失败。${safe.title}`);
-          setSwitcherOpen(true);
+          showSheet("identity");
         } catch {
           if (epoch === cache.epoch) setIdentity({ kind: "error", ...safe });
         }
@@ -1173,17 +1186,18 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady 
     <AvatarReadContext.Provider value={avatarReader}>
     <AmbientBackdrop />
     {homeVisible && <RoomBackdrop night={roomNight} />}
-    <SafeAreaView style={styles.safe}>
-    <View style={[styles.content, route.type === "root" && { paddingBottom: clearance - CHROME.scrollBottomClearance }]}>
+    <SafeAreaView style={styles.safe} onLayout={event => setFrameHeight(event.nativeEvent.layout.height)}>
+    <View onLayout={({ nativeEvent: { layout } }) => setSafeBottomY(layout.y + layout.height)}
+      style={[styles.content, route.type === "root" && { paddingBottom: clearance - CHROME.scrollBottomClearance }]}>
       <StatusBar style={skin.isDark ? "light" : "dark"} />
       <ConnectionBanner active={appActive} />
-      {banner?.lastMessage && <NewMessageBanner key={`${banner.id}:${banner.lastMessage.id}`} chat={banner} onDismiss={inbox.clearIncoming}
+      {!sheets.length && !identityMistVisible && banner?.lastMessage && <NewMessageBanner key={`${banner.id}:${banner.lastMessage.id}`} chat={banner} onDismiss={inbox.clearIncoming}
         onOpen={chat => setNav(current => pushRoute(current, {
           type: "chat", chatId: chat.id, companionId: chat.direct ? chat.members[0]?.companionId : undefined,
           companionName: chat.title ?? chat.members.map(member => member.displayName).join("、"),
           fromTab: current.rootTab,
         }))} />}
-      {notice && !banner?.lastMessage && !identityMistVisible && <TopGlassToast key={notice.id}
+      {!sheets.length && notice && !banner?.lastMessage && !identityMistVisible && <TopGlassToast key={notice.id}
         message={notice.message} topOffset={CHROME.screenInset} onHide={nextNotice} />}
 
       {shellHeader(route, isMoment, Boolean(homeVisible && ownerId && (isMockMode || (homeSelectionLoaded && homeScope)))) && (
@@ -1247,7 +1261,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady 
           avatar={worldVisible ? composeAvatar : activeAvatar}
           identityLoading={identity.kind === "loading"}
           onBack={route.type === "local-agent" ? () => localAgentBack.current ? localAgentBack.current() : goBack() : goBack}
-          onIdentity={() => setSwitcherOpen(true)}
+          onIdentity={() => showSheet("identity")}
           onOpenAppearance={() => setNav(current => pushRoute(current, { type: "settings" }))}
           onOpenSettings={() => setNav(current => pushRoute(current, { type: "settings" }))}
         />
@@ -1273,10 +1287,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady 
               shareChatClient={canUseChat ? client.api.chat : undefined} groupSendEnabled={groupSendEnabled}
               onMessagePerson={dmsEnabled ? recipient => setNav(current => pushRoute(current, { type: "dm-thread", recipient })) : undefined}
               onShareToPerson={dmsEnabled ? share => setNav(current => pushRoute(current, { type: "dm-inbox", share })) : undefined}
-              onPublish={() => openFromTab("world", { type: "compose-post" })}
               onOwnProfileChange={syncCommunityAuthor}
-              onSearch={authenticatedOwner && !isMockMode
-                ? () => openFromTab("world", { type: "community-search" }) : undefined}
               onTopicPress={authenticatedOwner && !isMockMode ? openTopicSearch : undefined}
               onOpenSkillHall={skillHallClient
                 ? () => openFromTab("world", { type: "skill-hall", companionId: homeCompanion?.companionId }) : undefined}
@@ -1336,12 +1347,12 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady 
           onNightChange={setRoomNight}
           chromeOpacity={homeOpacity}
           onSelectCompanion={switchHome}
-          onIdentity={() => setSwitcherOpen(true)}
+          onIdentity={() => showSheet("identity")}
           onProfile={homeCompanion ? () => openProfile(homeCompanion.companionId) : undefined}
-          onSwitch={() => setHomeSwitcherOpen(true)}
+          onSwitch={() => showSheet("home")}
           switcherOpen={homeSwitcherOpen}
           companionModes={companionModes}
-          onCloseSwitcher={() => setHomeSwitcherOpen(false)}
+          onCloseSwitcher={() => hideSheet("home")}
           onOpenChat={canUseChat && homeCompanion ? () => openFromTab("home", {
             type: "chat", companionId: homeCompanion.companionId, companionName: homeCompanion.displayName, fromTab: "home",
           }) : undefined}
@@ -1852,7 +1863,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady 
       )}
 
       {!isMoment && route.type === "root" && (
-        <FloatingGlassTabs clearance={clearance} onHeight={setDockHeight}
+        <FloatingGlassTabs bottomInset={bottomInset} clearance={clearance} onHeight={setDockHeight}
           current={nav.rootTab}
           unread={unread}
           myBadge={feedbackUnread}
@@ -1871,13 +1882,13 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady 
         error={identitySwitchError}
         modes={companionModes}
         onRetryCompanions={() => { void loadOwnerCompanions(true); refreshModes(); }}
-        onClose={() => { setSwitcherOpen(false); setIdentitySwitchError(undefined); }}
+        onClose={() => { hideSheet("identity"); setIdentitySwitchError(undefined); }}
         onOwner={() => void switchIdentity({ kind: "OWNER" })}
         onCompanion={(item) => void switchCompanionFromUi(item)}
       />
 
       {birthSheet && openBirthday && <BirthDateSheet value={birth.value} reload={birth.reload}
-        onSave={birth.save} onClose={() => setBirthSheet(false)} />}
+        onSave={birth.save} onClose={() => hideSheet("birthday")} />}
 
       {route.type === "settings" && (
         <SettingsScreen
@@ -1894,7 +1905,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady 
           onBirthday={openBirthday}
           serverVersion={features?.version}
           minAppVersion={features?.minAppVersion}
-          onSwitchIdentity={() => setSwitcherOpen(true)}
+          onSwitchIdentity={() => showSheet("identity")}
           onBlocks={viewer && client.api.community ? () => openCommunity({ type: "blocks" }) : undefined}
           onBringCompanion={isSampleCompanion
             ? undefined

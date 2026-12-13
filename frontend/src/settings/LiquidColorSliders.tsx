@@ -62,11 +62,11 @@ export function LiquidColorSliders() {
     liveTone.current = skinTone;
     if (!draggingHue.current) {
       if (reducedMotion) hueAnim.setValue(skinHue / 360);
-      else Animated.spring(hueAnim, { toValue: skinHue / 360, speed: 22, bounciness: 6, useNativeDriver: Platform.OS !== "web" }).start();
+      else Animated.spring(hueAnim, { toValue: skinHue / 360, ...MOTION_SPRING.snappy, useNativeDriver: Platform.OS !== "web" }).start();
     }
     if (!draggingTone.current) {
       if (reducedMotion) toneAnim.setValue(skinTone);
-      else Animated.spring(toneAnim, { toValue: skinTone, speed: 22, bounciness: 6, useNativeDriver: Platform.OS !== "web" }).start();
+      else Animated.spring(toneAnim, { toValue: skinTone, ...MOTION_SPRING.snappy, useNativeDriver: Platform.OS !== "web" }).start();
     }
   }, [hueAnim, reducedMotion, skinHue, skinTone, toneAnim]);
 
@@ -77,8 +77,7 @@ export function LiquidColorSliders() {
     }
     Animated.spring(sunMoonAnim, {
       toValue: skin.isDark ? 1 : 0,
-      speed: 20,
-      bounciness: 8,
+      ...MOTION_SPRING.snappy,
       useNativeDriver: Platform.OS !== "web",
     }).start();
   }, [reducedMotion, skin.isDark, sunMoonAnim]);
@@ -120,8 +119,7 @@ export function LiquidColorSliders() {
       if (reducedMotion) return;
       Animated.spring(anim, {
         toValue: active ? 1.18 : 1,
-        speed: 26,
-        bounciness: 8,
+        ...MOTION_SPRING.snappy,
         useNativeDriver: Platform.OS !== "web",
       }).start();
     },

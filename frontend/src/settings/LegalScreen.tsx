@@ -1,4 +1,3 @@
-import React from "react";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
 import type { LegalDocKind } from "../state/navigation";
 import { CHROME, RADIUS } from "../theme/layoutTokens";

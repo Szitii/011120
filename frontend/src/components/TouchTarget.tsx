@@ -1,7 +1,7 @@
 import { forwardRef, type ComponentRef, useCallback, useState } from "react";
 import { Pressable as NativePressable, type PressableProps } from "react-native";
 
-const minimum = 44;
+import { touchInset } from "../theme/interaction";
 
 // Preserve visual dimensions and any larger caller-provided insets.
 export const Pressable = forwardRef<ComponentRef<typeof NativePressable>, PressableProps>(function TouchTarget(
@@ -11,8 +11,8 @@ export const Pressable = forwardRef<ComponentRef<typeof NativePressable>, Pressa
   const measure = useCallback<NonNullable<PressableProps["onLayout"]>>(event => {
     onLayout?.(event);
     const { width, height } = event.nativeEvent.layout;
-    const x = Math.max(0, (minimum - width) / 2);
-    const y = Math.max(0, (minimum - height) / 2);
+    const x = touchInset(width);
+    const y = touchInset(height);
     setExtra(prev => x || y ? prev?.x === x && prev.y === y ? prev : { x, y } : undefined);
   }, [onLayout]);
   const inset = (side: "top" | "bottom" | "left" | "right", needed: number) =>

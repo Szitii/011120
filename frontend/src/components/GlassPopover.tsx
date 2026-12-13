@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Animated, Modal, StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
 import { Pressable } from "./TouchTarget";
 import Ionicons from "@expo/vector-icons/Ionicons";
