@@ -1,4 +1,3 @@
-import { useLayoutEffect } from "react";
 import { useThemedStyles, useSkin } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ComponentRef, type ReactNode } from "react";
@@ -35,9 +34,8 @@ const BUTTON_HEIGHT = 48;
 const STAGGER_MS = 70;
 const FORM_RETREAT_MS = 280;
 
-export function AccountGate({ config, children, onAuth }: {
+export function AccountGate({ config, children }: {
   config: AuthenticatedClientConfig;
-  onAuth: (showingForm: boolean) => void;
   children: (account: AccountBinding, onSignOut: () => void) => ReactNode;
 }) {
   const [auth] = useState(() => createSupabaseAccount(config));
@@ -45,11 +43,12 @@ export function AccountGate({ config, children, onAuth }: {
   const { ui } = useSkin();
   useEffect(auth.observe, [auth]);
   const showingForm = state.kind !== "signed-in" && state.kind !== "restoring";
-  useLayoutEffect(() => onAuth(showingForm), [onAuth, showingForm]);
 
   const signOut = () => { void auth.session.signOut(); };
   if (state.kind === "signed-in") return children(state.account, signOut);
-  if (!showingForm) return null;
+  if (!showingForm) return <View style={{ flex: 1, justifyContent: "center" }}>
+    <DewdropLoader size="sm" accessibilityLabel="正在恢复登录" />
+  </View>;
   return (
     <View style={gateStyles.root}>
       <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: ui.background[1], opacity: 0.52 }]} />

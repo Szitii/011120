@@ -29,7 +29,6 @@ import { useCompanionModes } from "./src/onboarding/useCompanionModes";
 import { clearLocalAgentDraft, readLocalAgentDraft } from "./src/onboarding/localAgentDraft";
 import { BringCompanionScreen } from "./src/onboarding/BringCompanionScreen";
 import { useThemedStyles } from "./src/theme/SkinProvider";
-import { DreamcoreGlassSplash, preloadJellyfishArtwork, SPLASH_FIRST_FRAME } from "./src/components/splash";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   BackHandler,
@@ -43,7 +42,6 @@ import {
   StyleSheet,
   Text,
   View,
-  useColorScheme,
 } from "react-native";
 import { Pressable } from "./src/components/TouchTarget";
 import { StatusBar } from "expo-status-bar";
@@ -141,43 +139,13 @@ export default function App() {
 
 function StartupShell() {
   const { skinHydrated, skin } = useSkin();
-  const systemDark = useColorScheme() === "dark";
-  const [ready, setReady] = useState(false);
-  const [splashVisible, setSplashVisible] = useState(true);
-  const [splashLeaving, setSplashLeaving] = useState(false);
-  const [authBackdrop, setAuthBackdrop] = useState(false);
-  const showAuth = useCallback((visible: boolean) => {
-    setAuthBackdrop(visible);
-    setReady(false);
-    setSplashVisible(true);
-    setSplashLeaving(false);
-  }, []);
-  const splashBlocksApp = splashVisible && !splashLeaving && !authBackdrop;
-  const startSplashExit = useCallback(() => setSplashLeaving(true), []);
-  const onStartupReady = useCallback(() => setReady(true), []);
-  const closeSplash = useCallback(() => setSplashVisible(false), []);
-  const shellColor = skinHydrated ? skin.background[0] : SPLASH_FIRST_FRAME;
-
-  useEffect(() => {
-    void preloadJellyfishArtwork().catch(() => undefined);
-  }, []);
-
-  return <View style={[startupStyles.root, { backgroundColor: shellColor }]}>
-    <View style={[startupStyles.root, authBackdrop && { zIndex: 1000 }, !skinHydrated && startupStyles.hidden]}
-      pointerEvents={splashBlocksApp ? "none" : "auto"}
-      accessibilityElementsHidden={splashBlocksApp}
-      importantForAccessibility={splashBlocksApp ? "no-hide-descendants" : "auto"}
-      aria-hidden={splashBlocksApp}>
-      <AppShell onAuth={showAuth} onStartupReady={onStartupReady} />
-    </View>
-    {splashVisible && <StatusBar style={(skinHydrated ? skin.isDark : systemDark) ? "light" : "dark"} />}
-    {skinHydrated && splashVisible && <DreamcoreGlassSplash backdrop={authBackdrop} ready={ready && !authBackdrop} onExitStart={startSplashExit} onDismiss={closeSplash} />}
+  return <View style={{ flex: 1, backgroundColor: skin.background[0] }}>
+    <StatusBar style={skin.isDark ? "light" : "dark"} />
+    {skinHydrated && <AppShell />}
   </View>;
 }
 
-const startupStyles = StyleSheet.create({ root: { flex: 1 }, hidden: { opacity: 0 } });
-
-function AppShell({ onAuth, onStartupReady }: { onAuth: (auth: boolean) => void; onStartupReady: () => void }) {
+function AppShell() {
   const bootstrap = useMemo(() => {
     try {
       return { value: createClientBootstrap() } as const;
@@ -188,28 +156,25 @@ function AppShell({ onAuth, onStartupReady }: { onAuth: (auth: boolean) => void;
     }
   }, []);
 
-  useEffect(() => { if ("error" in bootstrap) onStartupReady(); }, [bootstrap, onStartupReady]);
-
   if ("error" in bootstrap) {
     return <Centered title="Client configuration required" body={bootstrap.error} />;
   }
   const config = bootstrap.value;
-  if (config.dataMode !== "real") return <WorldApp client={config} onStartupReady={onStartupReady} isMockMode={config.dataMode === "mock"} />;
+  if (config.dataMode !== "real") return <WorldApp client={config} isMockMode={config.dataMode === "mock"} />;
 
-  return <AccountGate config={config} onAuth={onAuth}>
+  return <AccountGate config={config}>
     {(account, onSignOut) => <SignedInWorld key={account.generation}
       baseUrl={config.baseUrl} supabaseUrl={config.supabaseUrl} publishableKey={config.publishableKey}
-      account={account} onSignOut={onSignOut} onStartupReady={onStartupReady} />}
+      account={account} onSignOut={onSignOut} />}
   </AccountGate>;
 }
 
-function SignedInWorld({ baseUrl, supabaseUrl, publishableKey, account, onSignOut, onStartupReady }: {
+function SignedInWorld({ baseUrl, supabaseUrl, publishableKey, account, onSignOut }: {
   baseUrl: string;
   supabaseUrl: string;
   publishableKey: string;
   account: AccountBinding;
   onSignOut: () => void;
-  onStartupReady: () => void;
 }) {
   const [covenant, setCovenant] = useState<"write" | "read">();
   const client = useMemo(
@@ -220,7 +185,6 @@ function SignedInWorld({ baseUrl, supabaseUrl, publishableKey, account, onSignOu
   return <>
     <WorldApp
       client={client}
-      onStartupReady={onStartupReady}
 
       onOpenCovenant={() => setCovenant("read")}
       isMockMode={false}
@@ -251,8 +215,7 @@ function RoomBackdrop({ night }: { night: boolean }) {
   </Animated.View>;
 }
 
-function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady }: {
-  onStartupReady: () => void;
+function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
   onOpenCovenant?: () => void;
   client: ClientBootstrap;
   isMockMode: boolean;
@@ -321,9 +284,6 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady 
     type: "root" as const,
     tab: "world" as const,
   };
-  useEffect(() => {
-    if (landingResolved || identity.kind === "error") onStartupReady();
-  }, [identity.kind, landingResolved, onStartupReady]);
   const identityValue = identity.kind === "success" ? identity.value : undefined;
   const identityId = identityValue?.activeSubject.id ?? "anonymous";
   const subject = identityValue?.activeSubject;
@@ -1180,8 +1140,10 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, onStartupReady 
     );
   }
 
-  if (!identityValue) {
-    return <View style={{ flex: 1, backgroundColor: "transparent" }} />;
+  if (!identityValue || !landingResolved) {
+    return <View style={{ flex: 1, justifyContent: "center" }}>
+      <DewdropLoader size="sm" accessibilityLabel="正在恢复上次登录" />
+    </View>;
   }
 
   return (

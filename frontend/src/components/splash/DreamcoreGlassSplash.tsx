@@ -133,7 +133,7 @@ export function DreamcoreGlassSplash({ backdrop = false, ready = false, preview 
         <View style={[StyleSheet.absoluteFill, Platform.OS === "web" && styles.webTouch]} {...pan.panHandlers} />
         <SafeAreaView pointerEvents={leaving ? "none" : "box-none"} style={styles.hud}>
           <View pointerEvents={leaving ? "none" : "box-none"} style={styles.hudRow}>
-            <Text style={styles.status}>{"开屏预览"}</Text>
+            <Text style={styles.status}>{"水母预览"}</Text>
             <Pressable accessibilityRole="button" disabled={leaving} onPress={dismiss}
               style={({ pressed }) => [styles.enter, { opacity: pressed ? 0.78 : 1 }]}>
               <Text style={styles.enterText}>关闭预览</Text>

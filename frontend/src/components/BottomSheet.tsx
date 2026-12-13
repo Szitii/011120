@@ -71,7 +71,13 @@ export function BottomSheet({
     else hapticSoft();
     if (reducedMotion) return finish();
     Animated.spring(slideProgress, { ...settledSpring, toValue: 0 }).start(({ finished }) => {
+      if (!closing.current) return;
       if (finished) finish();
+      else {
+        closing.current = false;
+        dragY.setValue(0);
+        slideProgress.setValue(1);
+      }
     });
   };
   const close = () => dismiss();
@@ -110,7 +116,10 @@ export function BottomSheet({
       ? Animated.spring(slideProgress, { ...settledSpring, toValue: 1 })
       : animateWithMotion(slideProgress, 1, "smooth", reducedMotion);
     entrance.start();
-    return () => slideProgress.stopAnimation();
+    return () => {
+      closing.current = false;
+      slideProgress.stopAnimation();
+    };
   }, [visible, dragY, slideProgress, reducedMotion, settled]);
 
   useEffect(() => {
@@ -142,7 +151,8 @@ export function BottomSheet({
   return (
     <Modal visible={visible} transparent animationType={reducedMotion && !settled ? "fade" : "none"}
       onRequestClose={close} onDismiss={() => { afterDismiss(); onDismiss?.(); }}>
-      <SafeAreaView style={[styles.safe, { backgroundColor: ui.scrim }]}>
+      <SafeAreaView style={styles.safe}>
+        <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: ui.scrim, opacity: slideProgress }]} />
         <Backdrop
           behavior={Backdrop === KeyboardAvoidingView ? "padding" : undefined}
           style={[styles.backdrop, avoidKeyboard && keyboardInset > 0 ? { paddingBottom: keyboardInset } : undefined]}

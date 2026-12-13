@@ -59,10 +59,9 @@
 ## 3. 核心模块专属避坑约束（防回归）
 
 ### 3.1 开屏与登录（`src/auth/AccountGate.tsx` & `src/components/splash/`）
-- 保持根级 WebGL2 / Skia `SplashScene`（`pureJellyfish` 模式）从登录表单 → 登录提交 → 刷新恢复 → 首屏并行预拉取 → 溶散进主页全程**单实例不销毁重建**。
-- 放行门控对齐 `identity` + `CommunityScreen` 首屏动态拉取（最短 `600ms`，最长兜底 `2500ms`），**严禁**退回双白圆或空白加载页。
-- `splashPaletteForSkin(skin, selectedPreset)` 必须同步适配所有内置预设（含 `titanium` 暗色）及 `自定义流光` 动态色板。
-- 确认退出登录时平滑溶回根级水母层，再浮现登录玻璃舱。
+- 冷启动、恢复会话和退出登录沿用当前皮肤，禁止日常挂载或预加载水母场景。仅设置中的「水母预览」允许挂载单个 SplashScene。
+- 登录恢复与落点选择必须提供可感知的等待状态，不设置装饰性最短停留时间。
+- 创作广场作为社区栈内独立页面，只承载外观、技能与角色模板。晒小家、教程、求助归社区话题。功能图标用具体物件，避免四角星等泛化符号。
 
 ### 3.2 小家（`src/components/PearlInteractiveRoom.tsx` & `src/home/PrivateHomeScreen.tsx`）
 - **严禁**在像素房间画布上叠加空气柔雾滤镜或 2.5D 视差偏移破坏像素清晰度。

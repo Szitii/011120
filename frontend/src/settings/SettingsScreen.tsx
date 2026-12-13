@@ -620,7 +620,7 @@ export function SettingsScreen({
           <LiquidColorSliders />
           <PressableScale
             accessibilityRole="button"
-            accessibilityLabel="预览开屏"
+            accessibilityLabel="水母预览"
             haptic="selection"
             onPress={() => dismiss(() => setOverlay("preview"))}
             style={styles.splashPreview}
@@ -628,7 +628,7 @@ export function SettingsScreen({
           >
             <LiquidGlassSurface glass blur={false} style={StyleSheet.absoluteFill} />
             <Ionicons name="water-outline" size={16} color={ui.accentInk} />
-            <Text style={styles.splashPreviewLabel}>预览开屏</Text>
+            <Text style={styles.splashPreviewLabel}>水母预览</Text>
           </PressableScale>
         </View>}
       </BottomSheet>
