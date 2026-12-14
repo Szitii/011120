@@ -8,6 +8,7 @@
  * voice messages (the dev host speaks silence and "hears" a fixed sentence instead, so the app can
  * be built without a key).
  */
+import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -50,9 +51,26 @@ export class SpeechError extends Error {
   }
 }
 
+/** What a speaker needs to know of a voice: the provider's id of it. A voice of the catalog, or one cloned for an Owner. */
+export type SpokenVoice = Pick<VoiceEntry, "id" | "providerVoice">;
+
 /** Something that can say a text in a voice. `signal` aborts when it takes too long: pass it on. */
 export interface Speaker {
-  speak(text: string, voice: VoiceEntry, emotion: Emotion | null, signal: AbortSignal): Promise<Clip>;
+  speak(text: string, voice: SpokenVoice, emotion: Emotion | null, signal: AbortSignal): Promise<Clip>;
+}
+
+/** Recordings a voice can be cloned from, by type. */
+export const SAMPLE_TYPES = { "audio/mp4": "m4a", "audio/mpeg": "mp3", "audio/wav": "wav" } as const;
+export type SampleType = keyof typeof SAMPLE_TYPES;
+
+/**
+ * Something that can make a voice out of a recording of someone speaking, and take it back.
+ * `clone` answers the provider's id of the new voice: the Speaker of the same provider says things
+ * in it when given that id as `providerVoice`. `forget` deletes the voice at the provider.
+ */
+export interface Cloner {
+  clone(sample: Uint8Array, type: SampleType, signal: AbortSignal): Promise<string>;
+  forget(providerVoice: string, signal: AbortSignal): Promise<void>;
 }
 
 /** Recordings the Owner may send, by type; the speech recognition takes all of them. */
@@ -66,6 +84,9 @@ export interface Heard { readonly text: string; readonly durationMs: number }
 export interface Transcriber {
   transcribe(bytes: Uint8Array, type: RecordingType, signal: AbortSignal): Promise<Heard>;
 }
+
+/** The id of a voice cloned for an Owner (the database makes it): never one of the catalog. */
+export const OWN_VOICE = /^own-[a-f0-9]{12}$/;
 
 const DEFAULT_FILE = fileURLToPath(new URL("../../config/voices.json", import.meta.url));
 const ID = /^[a-z0-9][a-z0-9-]{0,39}$/; // the database checks the same
@@ -137,7 +158,7 @@ export class MiniMaxSpeaker implements Speaker {
     this.#fetch = fetchImpl;
   }
 
-  async speak(text: string, voice: VoiceEntry, emotion: Emotion | null, signal: AbortSignal): Promise<Clip> {
+  async speak(text: string, voice: SpokenVoice, emotion: Emotion | null, signal: AbortSignal): Promise<Clip> {
     const response = await this.#fetch(this.#url, {
       method: "POST", signal,
       headers: { authorization: `Bearer ${this.#key}`, "content-type": "application/json" },
@@ -197,6 +218,73 @@ export class MiniMaxTranscriber implements Transcriber {
   }
 }
 
+/**
+ * MiniMax voice cloning: the recording is uploaded (POST /v1/files/upload, purpose voice_clone), a
+ * voice is made of it under an id we choose (POST /v1/voice_clone), and deleted again with
+ * POST /v1/delete_voice. The provider takes mp3, m4a and wav of 10 seconds to 5 minutes, 20 MB at most.
+ *
+ * Written from the provider's documentation as read on 2026-12-13 and tried only against a stand-in:
+ * a cloned voice is paid for (per voice, the first time it speaks, not when it is cloned), and one
+ * that does not speak within 7 days is deleted by the provider. So nothing here has met the real
+ * service yet; backend/scripts/voice-clone-try.ts is the way to try it once, on purpose.
+ */
+export class MiniMaxCloner implements Cloner {
+  readonly #base: string;
+  readonly #key: string;
+  readonly #fetch: Fetch;
+  readonly #id: () => string;
+
+  /** `id`: the provider wants 8 to 256 letters, digits, - or _, starting with a letter and unique in the account. */
+  constructor(provider: VoiceFile["provider"], apiKey: string, fetchImpl: Fetch = globalThis.fetch, id: () => string = () => `own${randomBytes(12).toString("hex")}`) {
+    this.#base = provider.baseUrl.replace(/\/$/, "");
+    this.#key = apiKey;
+    this.#fetch = fetchImpl;
+    this.#id = id;
+  }
+
+  async clone(sample: Uint8Array, type: SampleType, signal: AbortSignal): Promise<string> {
+    const form = new FormData();
+    form.set("purpose", "voice_clone");
+    form.set("file", new Blob([sample], { type }), `sample.${SAMPLE_TYPES[type]}`);
+    const uploaded = await this.#post("/v1/files/upload", form, signal) as { file?: { file_id?: unknown } };
+    const fileId = uploaded.file?.file_id;
+    if (typeof fileId !== "number" && (typeof fileId !== "string" || fileId === "")) {
+      throw new SpeechError("BAD_ANSWER", "voice cloning answered the upload in an unexpected shape");
+    }
+    const voiceId = this.#id();
+    await this.#post("/v1/voice_clone", { file_id: fileId, voice_id: voiceId }, signal);
+    return voiceId;
+  }
+
+  async forget(providerVoice: string, signal: AbortSignal): Promise<void> {
+    await this.#post("/v1/delete_voice", { voice_type: "voice_cloning", voice_id: providerVoice }, signal);
+  }
+
+  /** One call: a form as it is, anything else as JSON. The answer, once the provider says it went well. */
+  async #post(path: string, body: FormData | Record<string, unknown>, signal: AbortSignal): Promise<Record<string, unknown>> {
+    const form = body instanceof FormData;
+    const response = await this.#fetch(`${this.#base}${path}`, {
+      method: "POST", signal,
+      headers: { authorization: `Bearer ${this.#key}`, ...(form ? {} : { "content-type": "application/json" }) },
+      body: form ? body : JSON.stringify(body),
+    });
+    if (!response.ok) throw new SpeechError(`HTTP_${response.status}`, `voice cloning answered HTTP ${response.status}`);
+    const payload = await response.json() as { base_resp?: { status_code?: unknown; status_msg?: unknown } } | null;
+    const status = payload?.base_resp?.status_code;
+    if (status !== 0) {
+      throw new SpeechError(typeof status === "number" ? `REFUSED_${status}` : "REFUSED",
+        `voice cloning refused: ${String(status)} ${String(payload?.base_resp?.status_msg ?? "")}`.trim());
+    }
+    return payload as Record<string, unknown>;
+  }
+}
+
+/** Development only: every recording "becomes" a voice of its own that the dev speaker says in silence. */
+export const devCloner: Cloner = {
+  async clone() { return `dev${randomBytes(6).toString("hex")}`; },
+  async forget() { /* nothing was made */ },
+};
+
 /** Development only: every recording "says" the same sentence. */
 export const devTranscriber: Transcriber = {
   async transcribe() { return { text: "（开发环境假转写）这是一条语音", durationMs: 0 }; },
@@ -221,12 +309,14 @@ export class Voices {
   readonly catalog: VoiceCatalog;
   readonly #speaker: Speaker | undefined;
   readonly #transcriber: Transcriber | undefined;
+  readonly #cloner: Cloner | undefined;
   readonly #samples = new Map<string, Promise<Clip>>();
 
-  constructor(catalog: VoiceCatalog, speaker?: Speaker, transcriber?: Transcriber) {
+  constructor(catalog: VoiceCatalog, speaker?: Speaker, transcriber?: Transcriber, cloner?: Cloner) {
     this.catalog = catalog;
     this.#speaker = speaker;
     this.#transcriber = transcriber;
+    this.#cloner = cloner;
   }
 
   /** With the provider's key, MiniMax; without it, the dev host fakes both and the Supabase host has no voice messages. */
@@ -234,9 +324,10 @@ export class Voices {
     const catalog = VoiceCatalog.load(env);
     const key = catalog.apiKey();
     if (key !== undefined) {
-      return new Voices(catalog, new MiniMaxSpeaker(catalog.provider, key), new MiniMaxTranscriber(catalog.provider, key));
+      return new Voices(catalog, new MiniMaxSpeaker(catalog.provider, key), new MiniMaxTranscriber(catalog.provider, key),
+        new MiniMaxCloner(catalog.provider, key));
     }
-    return mode === "stage1-mobile-dev" ? new Voices(catalog, devSpeaker, devTranscriber) : new Voices(catalog);
+    return mode === "stage1-mobile-dev" ? new Voices(catalog, devSpeaker, devTranscriber, devCloner) : new Voices(catalog);
   }
 
   /** Companions can answer with voice messages. */
@@ -250,12 +341,27 @@ export class Voices {
     return this.#transcriber.transcribe(bytes, type, signal);
   }
 
+  /** A voice can be made from a recording, and said: there is a provider for both. */
+  get cloning(): boolean { return this.#cloner !== undefined && this.#speaker !== undefined; }
+
+  /** The provider's id of a new voice made from the recording. */
+  clone(sample: Uint8Array, type: SampleType, signal: AbortSignal): Promise<string> {
+    if (this.#cloner === undefined) return Promise.reject(new Error("no voice cloning"));
+    return this.#cloner.clone(sample, type, signal);
+  }
+
+  /** Deletes a cloned voice at the provider. */
+  forget(providerVoice: string, signal: AbortSignal): Promise<void> {
+    if (this.#cloner === undefined) return Promise.reject(new Error("no voice cloning"));
+    return this.#cloner.forget(providerVoice, signal);
+  }
+
   /** The voice a Companion speaks with: its chosen one, if voice messages can be made now. */
   pick(id: string | null | undefined): VoiceEntry | undefined {
     return this.#speaker === undefined ? undefined : this.catalog.find(id ?? null);
   }
 
-  speak(text: string, voice: VoiceEntry, emotion: Emotion | null, signal: AbortSignal): Promise<Clip> {
+  speak(text: string, voice: SpokenVoice, emotion: Emotion | null, signal: AbortSignal): Promise<Clip> {
     if (this.#speaker === undefined) return Promise.reject(new Error("no speech provider"));
     return this.#speaker.speak(text, voice, emotion, signal);
   }
@@ -264,7 +370,7 @@ export class Voices {
    * The voice saying the sample text, made on first request and kept (a failure is not kept).
    * `made` hears of each sample actually made, before its caller does: making one is paid for.
    */
-  sample(voice: VoiceEntry, made?: (clip: Clip) => void): Promise<Clip> {
+  sample(voice: SpokenVoice, made?: (clip: Clip) => void): Promise<Clip> {
     let clip = this.#samples.get(voice.id);
     if (clip === undefined) {
       clip = this.speak(this.catalog.sampleText, voice, "happy", AbortSignal.timeout(30_000));
@@ -273,4 +379,7 @@ export class Voices {
     }
     return clip;
   }
+
+  /** A voice that is gone needs no sample kept. */
+  dropSample(id: string): void { this.#samples.delete(id); }
 }

@@ -16,7 +16,9 @@
  *   GET    /v0/chats/{id}/messages/{messageId}/audio   a voice message's audio (supports Range)
  *   GET|PUT /v0/companions/{id}/chat-settings          how a Companion takes part, its model and its voice
  *   GET    /v0/chat-models                             the models an Owner can pick
- *   GET    /v0/voices                                  the voices an Owner can pick
+ *   GET    /v0/voices                                  the voices an Owner can pick, their own among them
+ *   POST   /v0/voices                                  a voice of their own, cloned from a recording
+ *   DELETE /v0/voices/{id}                             delete one of their own
  *   GET    /v0/voices/{id}/sample                      hear one
  *   POST   /v0/companions/{id}/actions                 { action }  a home-room action, kept in the one-to-one chat
  *   GET    /v0/companions/{id}/diary?cursor=           the Companion's diary, newest first
@@ -100,7 +102,7 @@ import { OLD_PERSONA_KEYS, PERSONA_KEYS, SKILL_CHARS, personaLimit, personaTexts
 import { checkRules } from "./reply-rules.ts";
 import { AGENT_SCOPES, type AgentScope, type ChatPort } from "./port.ts";
 import type { ChatReplies } from "./replies.ts";
-import { RECORDING_TYPES, type Heard, type RecordingType, type Voices } from "./voices.ts";
+import { OWN_VOICE, RECORDING_TYPES, SAMPLE_TYPES, SpeechError, type Heard, type RecordingType, type SampleType, type Voices } from "./voices.ts";
 import { minAppVersion, VERSION } from "../version.ts";
 import { MAX_CITY_CHARS, MAX_QUERY_CHARS, knownZone } from "./weather.ts";
 import { SafetyPipeline } from "./safety.ts";
@@ -284,7 +286,8 @@ function settings(request: MvpHttpRequest, catalog: ChatCatalog | undefined, voi
   if (!["QUIET", "NORMAL", "ACTIVE"].includes(groupActivity as string)
     || !["NONE", "RARE", "NORMAL", "LIVELY"].includes(companionInteraction as string)
     || !(model === null || (typeof model === "string" && catalog?.has(model)))
-    || !(voice === undefined || voice === null || (typeof voice === "string" && voices?.catalog.find(voice) !== undefined))
+    // One of the catalog, or one cloned for an Owner: whose it is, is asked when the Companion speaks (somebody else's is never said).
+    || !(voice === undefined || voice === null || (typeof voice === "string" && (voices?.catalog.find(voice) !== undefined || OWN_VOICE.test(voice))))
     || !(title === undefined || title === null || (typeof title === "string" && Array.from(title.trim()).length <= 20
       && !/[\p{Cc}\u2028\u2029]/u.test(title.trim())))
     || !(autoMemory === undefined || ["OFF", "SOMETIMES", "OFTEN"].includes(autoMemory as string))
@@ -325,11 +328,36 @@ async function hears(voices: Voices | undefined, port: ChatPort): Promise<boolea
 }
 
 async function voiceList(voices: Voices | undefined, port: ChatPort): Promise<VoiceList> {
+  // The Owner's own voices; none when they cannot be read (a database not yet migrated) or no voice message can be made.
+  const own = voices?.available === true ? await port.ownVoices().catch(() => undefined) : undefined;
   return {
     items: (voices?.catalog.voices ?? []).map(v => ({ id: v.id, name: v.name, gender: v.gender, description: v.description })),
     available: voices?.available === true,
     input: await hears(voices, port),
+    own: own?.items ?? [],
+    cloning: { available: own?.cloning === true && voices?.cloning === true, limit: own?.limit ?? 0 },
   };
+}
+
+/** The recording a voice is cloned from: what the provider takes (mp3, m4a, wav; ten seconds to five minutes), within what one request may carry. */
+const MIN_SAMPLE_MS = 10_000;
+const MAX_SAMPLE_MS = 5 * 60_000;
+const MAX_SAMPLE_BYTES = 700 * 1024;
+/** Uploading the recording and making the voice of it: within what a request through the proxy in front of the server may take. */
+const CLONE_TIMEOUT_MS = 50_000;
+
+/**
+ * POST /v0/voices: { name, audio (base64), mime, durationMs, consent: true }. `consent` is the Owner
+ * declaring that they may use the voice in the recording; it has to be said, each time.
+ */
+function sample(request: MvpHttpRequest): { name: string; mime: SampleType; bytes: Uint8Array } {
+  const { name, audio, mime, durationMs, consent } = body(request, ["name", "audio", "mime", "durationMs", "consent"]);
+  const called = typeof name === "string" ? name.trim() : "";
+  if (consent !== true || Array.from(called).length < 1 || Array.from(called).length > 20 || /[\p{Cc}\u2028\u2029]/u.test(called)
+    || typeof audio !== "string" || audio.length === 0 || !BASE64.test(audio) || typeof mime !== "string" || !Object.hasOwn(SAMPLE_TYPES, mime)
+    || !Number.isInteger(durationMs) || (durationMs as number) < MIN_SAMPLE_MS || (durationMs as number) > MAX_SAMPLE_MS) return invalid();
+  const bytes = Buffer.from(audio, "base64");
+  return bytes.length <= MAX_SAMPLE_BYTES ? { name: called, mime: mime as SampleType, bytes } : invalid();
 }
 
 /** The recording in POST .../voice: a known type, real base64, at most a minute and 700 KB. */
@@ -651,16 +679,68 @@ async function featuresRoute(call: Call): Promise<MvpHttpResponse> {
   // Tools: the operators' switch, on a server that can seal an Owner's token for a tool server.
   const oldest = minAppVersion();
   return response(200, { ...switches, voiceInput: switches.voiceInput === true && replies.voices?.listening === true,
+    voiceClone: switches.voiceClone === true && replies.voices?.cloning === true,
     companionTools: switches.companionTools === true && tools !== undefined,
     companionWeather: switches.companionWeather === true && replies.weather !== undefined,
     connections: connections !== undefined, version: VERSION, ...(oldest === undefined ? {} : { minAppVersion: oldest }) } satisfies PlatformFeatures);
 }
 
+/** A voice of the Owner's own, as its provider knows it; none when it is not theirs, or was made by a provider this server does not speak through. */
+async function ownVoice(voices: Voices, port: ChatPort, voiceId: string) {
+  const own = OWN_VOICE.test(voiceId) ? await port.ownVoice(voiceId) : null;
+  return own !== null && own.provider === voices.catalog.provider.kind ? { id: voiceId, providerVoice: own.providerVoice } : undefined;
+}
+
+/** POST /v0/voices: the provider makes a voice of the recording; the database keeps whose it is. The recording is not kept. */
+async function cloneVoice(call: Call): Promise<MvpHttpResponse> {
+  const { request, port, replies, response } = call;
+  const voices = replies.voices;
+  const { name, mime, bytes } = sample(request);
+  const own = voices?.cloning === true ? await port.ownVoices() : undefined;
+  if (voices === undefined || own === undefined || !own.cloning) return response(503, { code: "VOICE_CLONE_UNAVAILABLE" });
+  if (own.items.length >= own.limit) return response(409, { code: "OWN_VOICE_LIMIT" });
+  // The place is taken first (the database decides, also between two requests at once): only then is the provider asked, and paid.
+  const { id: voiceId } = await port.voiceCloneBegin(name, true);
+  let providerVoice: string;
+  try {
+    providerVoice = await voices.clone(bytes, mime, AbortSignal.timeout(CLONE_TIMEOUT_MS));
+  } catch (error) {
+    await port.voiceCloneFail(voiceId).catch(() => undefined);
+    // Why, for the log: a status of the provider's, never its words or the recording.
+    console.error(JSON.stringify({ event: "voice_clone", outcome: "FAILED", reason: error instanceof SpeechError ? error.code : "ERROR" }));
+    return response(503, { code: "VOICE_CLONE_FAILED" });
+  }
+  try {
+    return response(201, await port.voiceCloneFinish(voiceId, voices.catalog.provider.kind, providerVoice));
+  } catch (error) {
+    // Made but not kept: nobody could ever use or delete it, so it is taken back at the provider.
+    await voices.forget(providerVoice, AbortSignal.timeout(30_000)).catch(() => undefined);
+    throw error;
+  }
+}
+
+/** DELETE /v0/voices/{id}: gone for the Owner at once; then deleted at the provider, and when that worked, here too. */
+async function deleteVoice(call: Call, voiceId: string): Promise<MvpHttpResponse> {
+  const { port, replies, response } = call;
+  if (!OWN_VOICE.test(voiceId)) return notFound();
+  const gone = await port.ownVoiceRemove(voiceId);
+  const voices = replies.voices;
+  voices?.dropSample(voiceId);
+  if (voices?.cloning === true && gone.provider === voices.catalog.provider.kind) {
+    // A voice the provider could not be told to delete stays marked in the database, to be deleted there later.
+    await voices.forget(gone.providerVoice, AbortSignal.timeout(30_000)).then(() => port.ownVoiceForgotten(voiceId)).catch(() => undefined);
+  }
+  return response(200, { id: voiceId, deleted: true });
+}
+
 async function voicesRoute(call: Call): Promise<MvpHttpResponse> {
   const { request, port, path, method, traceId, replies, response } = call;
+  if (path.length === 2 && method === "POST") return cloneVoice(call);
+  if (path.length === 3 && method === "DELETE") return deleteVoice(call, path[2]!);
   if (method !== "GET") return notFound();
   if (path.length === 2) return response(200, await voiceList(replies.voices, port));
-  const voice = replies.voices?.available ? replies.voices.catalog.find(path[2]!) : undefined;
+  if (path.length !== 4) return notFound();
+  const voice = !replies.voices?.available ? undefined : replies.voices.catalog.find(path[2]!) ?? await ownVoice(replies.voices, port, path[2]!);
   if (voice === undefined) return notFound();
   // A sample made now (not one kept from before) used MiniMax points: book them like a voice message.
   let made: number | undefined;
@@ -1165,7 +1245,7 @@ const ROUTES: readonly (readonly [path: RegExp, route: (call: Call) => Promise<M
   [at("owner/city|cities"), cityRoute],
   [at("owner/birth-date"), birthDateRoute],
   [at("chat-models"), modelsRoute],
-  [at("voices(/:id/sample)?"), voicesRoute],
+  [at("voices(/:id(/sample)?)?"), voicesRoute],
   [at("features"), featuresRoute],
   [at("wallet"), walletRoute],
   [at("feedback(/:id/(messages|read))?"), feedbackRoute],

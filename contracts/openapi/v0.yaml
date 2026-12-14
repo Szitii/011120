@@ -90,6 +90,8 @@ paths:
     $ref: ./chat.yaml#/paths/~1chats~1{chatId}~1voice
   /voices:
     $ref: ./chat.yaml#/paths/~1voices
+  /voices/{voiceId}:
+    $ref: ./chat.yaml#/paths/~1voices~1{voiceId}
   /voices/{voiceId}/sample:
     $ref: ./chat.yaml#/paths/~1voices~1{voiceId}~1sample
   /wallet:

@@ -497,6 +497,23 @@ export interface ChatPort {
    * `sample`: a voice's sample, which costs like a voice message but is none of the day's.
    */
   voiceUsed(kind: "SPEAK" | "HEAR", amount: number, sample?: boolean): Promise<void>;
+  /** The Owner's own (cloned) voices, how many they may have, and whether the operators have switched cloning on. */
+  ownVoices(): Promise<{ items: { id: string; name: string; createdAt: string }[]; limit: number; cloning: boolean }>;
+  /**
+   * Server only: takes the place for one more voice before the speech provider is asked. INVALID_STATE
+   * when cloning is switched off ("voice cloning is off") or the Owner has as many as allowed ("voice limit reached").
+   */
+  voiceCloneBegin(name: string, consent: boolean): Promise<{ id: string }>;
+  /** Server only: the provider made the voice; the voice as the Owner's list shows it. */
+  voiceCloneFinish(id: string, provider: string, providerVoice: string): Promise<unknown>;
+  /** Server only: the provider did not make it; the place is given back. */
+  voiceCloneFail(id: string): Promise<void>;
+  /** Server only: what the provider calls one of the Owner's voices; null when it is not theirs or not usable. */
+  ownVoice(id: string): Promise<{ provider: string; providerVoice: string } | null>;
+  /** The Owner deletes a voice (NOT_FOUND when it is not theirs): what the provider is to delete. */
+  ownVoiceRemove(id: string): Promise<{ provider: string; providerVoice: string }>;
+  /** Server only: the provider deleted it. */
+  ownVoiceForgotten(id: string): Promise<void>;
   /** The audio of a shown voice message in the Owner's chat (NOT_FOUND otherwise). */
   audio(chatId: string, messageId: string): Promise<{ mime: string; bytes: Uint8Array }>;
   /** Server only: book a model call and mark it started. */

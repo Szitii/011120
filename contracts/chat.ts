@@ -321,6 +321,8 @@ export interface PlatformFeatures {
   connections: boolean;
   /** The Owner's voice messages (POST /v0/chats/{id}/voice); the same as `input` in GET /v0/voices. Off: 503. */
   voiceInput?: boolean;
+  /** Making a voice of one's own from a recording (POST /v0/voices); the same as `cloning.available` in GET /v0/voices. Off: 503. */
+  voiceClone?: boolean;
   /**
    * Companions writing first: on their own (ChatSettings.proactive) and reminders. Off: nothing is
    * sent or set, whatever the setting says, so hide the setting. Optional here for older app code.
@@ -973,6 +975,37 @@ export interface VoiceList {
   available: boolean;
   /** true: the Owner can send voice messages (POST /v0/chats/{id}/voice); false: hide the hold-to-talk button. */
   input?: boolean;
+  /** The Owner's own voices, newest first: picked for a Companion like any other (ChatSettings.voice), heard at the same sample path. */
+  own?: OwnVoice[];
+  /** `available` false: hide "clone a voice" (switched off, or no provider). `limit`: how many an Owner may have. */
+  cloning?: { available: boolean; limit: number };
+}
+
+/** A voice cloned for the Owner from a recording. Only its Owner sees it and only their Companions speak with it. */
+export interface OwnVoice {
+  /** "own-" and twelve hex digits. */
+  id: string;
+  name: string;
+  createdAt: string;
+}
+
+/**
+ * POST /v0/voices: a voice of the Owner's own, cloned from a recording of one person speaking
+ * (10 seconds to 5 minutes, no music). Answers 201 with the OwnVoice; the recording is not kept.
+ * 409 OWN_VOICE_LIMIT: delete one first (DELETE /v0/voices/{id}). 503 VOICE_CLONE_UNAVAILABLE: cloning
+ * is switched off. 503 VOICE_CLONE_FAILED: the provider could not make a voice of it (too short,
+ * too noisy, or it failed); nothing was kept, try again with another recording.
+ */
+export interface VoiceCloneInput {
+  /** 1 to 20 characters. */
+  name: string;
+  /** The recording, base64. At most 700 KB before encoding. */
+  audio: string;
+  mime: "audio/mp4" | "audio/mpeg" | "audio/wav";
+  /** How long the recording is, as the recorder measured it (10000 to 300000). */
+  durationMs: number;
+  /** Must be true: the Owner declares that they may use the voice in the recording. */
+  consent: true;
 }
 
 /**

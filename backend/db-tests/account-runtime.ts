@@ -240,8 +240,13 @@ try {
     const taken = async (email: string) => (await pool.query(`select (select count(*)::int from auth.identities where email = lower($1))
       + (select count(*)::int from auth.users where lower(email) = lower($1)) as n`, [email])).rows[0].n;
     assert.equal(await taken(address), 2, "while the account is open its address is taken: by the user and by its identity");
+    // Voices cloned for this Owner (0133): one usable, one whose cloning never finished.
+    await pool.query(`insert into companion_private.owner_voices(id, owner_id, name, status, provider, provider_voice, consented_at) values
+      ('own-aaaaaaaaaaaa', $1, '我的声音', 'READY', 'minimax', 'pv-ready', now()), ('own-bbbbbbbbbbbb', $1, '没做完的', 'CLONING', null, null, now())`, [closing]);
     const closed = await call<{ closed: boolean }>(fresh, "account", "DELETE");
     assert.deepEqual([closed.status, closed.data], [200, { closed: true }]);
+    assert.deepEqual((await pool.query("select id, status, removed_at is not null as dated from companion_private.owner_voices where owner_id = $1", [closing])).rows,
+      [{ id: "own-aaaaaaaaaaaa", status: "REMOVED", dated: true }], "its voices are left marked, to be deleted at the provider; an unfinished one had made nothing there");
     const after = (await pool.query(`select o.status, o.closed_at is not null as dated, u.banned_until > now() + interval '99 years' as banned,
         (select count(*)::int from auth.sessions s where s.user_id = u.id) as sessions,
         (select count(*)::int from companion_private.companion_connections x where x.companion_id = $2) as connections,

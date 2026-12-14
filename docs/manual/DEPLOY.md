@@ -50,6 +50,16 @@ ADMIN_DB="$(grep -m1 '^postgres' ~/.011120-password)" BACKUP_DIR=~/GE/011120-bac
 
 **加语音密钥**：`fly secrets set -a companion-social-api MINIMAX_API_KEY=...`（MiniMax 国际版 platform.minimax.io 的 key）。没有它时 `GET /v0/voices` 返回 `available: false`，家机只打字。主人发语音要用 MiniMax 的语音转文字，它不在 Starter 包月里，要在 MiniMax 充按量付费的余额。语音的每日条数和保存天数在 `companion_private.chat_quota`（`daily_voice`、`daily_owner_voice`、`voice_keep_days`）。
 
+**音色克隆（开关 `VOICE_CLONE`，默认关）**：底座已经在了（迁移 0133、`POST /v0/voices`），但克隆那一段是照 MiniMax 的文档写的，**还没对着真的服务跑过**。打开开关之前按顺序做：
+
+1. 先试一次（会花钱：每个克隆出来的音色在第一次开口时收一次费，写这段时是 1.5 美元，另加念的字数）。准备一段 10 秒到 5 分钟、一个人说话、没有音乐的录音，在仓库根目录运行 `MINIMAX_API_KEY=... npm run voice:try -- ~/Desktop/me.m4a`。它会克隆、用这个音色念十句带情绪的话、把 mp3 存在录音旁边的 `me.m4a.clone/` 里，念完把音色从服务商那边删掉。想留着继续比较就加 `--keep`，以后用 `--forget <编号>` 删。
+2. 看它打印的内容：克隆有没有成功。文档里有一个"没有克隆权限，请检查账号认证"的错误（2038），包月套餐能不能克隆要以这一步为准。
+3. 听一下像不像、情绪对不对。现在只接了 MiniMax；盲听榜上有比它更像的（字节 Seed TTS、阿里 Qwen-Audio、Fish Audio），换服务商要再写一个适配。
+4. 想清楚谁付这 1.5 美元：现在**没有记到主人头上，也没有进账本**。每人最多几个在 `companion_private.chat_quota.own_voices`（默认 2）；服务商账号能放的音色个数也有上限（MiniMax Starter 是 10 个）。
+5. 都没问题再到管理台打开 `VOICE_CLONE`。
+
+没删干净的音色：主人删除音色或注销账号时，服务商那边删除失败的，会留在 `companion_private.owner_voices` 里，`status` 是 `REMOVED`。隔一阵看一眼 `select id, provider_voice, removed_at from companion_private.owner_voices where status = 'REMOVED'`，用 `npm run voice:try -- --forget <provider_voice>` 在服务商那边删掉，再把这一行删了。
+
 **系统推送**：API 服务器每 5 秒看一次有没有要发的通知，经 Expo 的推送服务（`exp.host`）发出去，不需要密钥。管理后台的"系统推送"开关关着时什么都不发。两个可选的环境变量：`PUSH_SCHEDULER_SECONDS`（几秒看一次，`0` 是不发）；`EXPO_ACCESS_TOKEN`（只有在 Expo 项目里打开了"enhanced push security"才需要，用 `fly secrets set` 设）。日志里只有 `Push request failed`、`Push refused by Expo` 这类一行字，没有手机令牌和通知内容。
 
 ## 备份和恢复

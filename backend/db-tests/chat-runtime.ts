@@ -119,7 +119,7 @@ try {
 
   // ---- group chats are paused at launch (feature switches, migration 0050) ----
   const setFeature = (key: string, on: boolean) => pool.query("update companion_private.feature_switches set enabled = $2 where key = $1", [key, on]);
-  assert.deepEqual((await call(0, "features")).data, { groupChatCreate: false, groupChatSend: false, voiceInput: true, companionReach: true, companionTools: false, push: false, companionMood: false, covenantRequired: false, companionWeather: false, userDms: false, connections: false, version: VERSION });
+  assert.deepEqual((await call(0, "features")).data, { groupChatCreate: false, groupChatSend: false, voiceInput: true, companionReach: true, companionTools: false, push: false, companionMood: false, covenantRequired: false, companionWeather: false, userDms: false, voiceClone: false, connections: false, version: VERSION });
   assert.equal((await call(0, "chats", "POST", { companionIds: [A.companion, second] }, "group-key-paused-001")).status, 409);
   assert.equal((await call(0, "chats", "POST", { companionIds: [A.companion] })).status, 200, "one-to-one chats are not paused");
   await setFeature("GROUP_CHAT_CREATE", true);
@@ -132,7 +132,7 @@ try {
   assert.equal((await call(0, `chats/${paused.id}/messages`, "POST", { body: "有人吗" })).status, 201);
   await settle(paused.id);
   assert.equal((await call(0, `chats/${paused.id}`, "DELETE")).status, 200);
-  assert.deepEqual((await call(0, "features")).data, { groupChatCreate: true, groupChatSend: true, voiceInput: true, companionReach: true, companionTools: false, push: false, companionMood: false, covenantRequired: false, companionWeather: false, userDms: false, connections: false, version: VERSION });
+  assert.deepEqual((await call(0, "features")).data, { groupChatCreate: true, groupChatSend: true, voiceInput: true, companionReach: true, companionTools: false, push: false, companionMood: false, covenantRequired: false, companionWeather: false, userDms: false, voiceClone: false, connections: false, version: VERSION });
   passed("group chats paused by switch: no new group, no sending in an old one; one-to-one chats unaffected");
 
   const group = await call<Chat>(0, "chats", "POST", { companionIds: [A.companion, second], title: "一家人" }, "group-key-0000000001");
@@ -898,6 +898,60 @@ try {
   assert.deepEqual((await call(0, `chats/${talk}/voice`, "POST", recording)).data, { code: "VOICE_LIMIT" });
   await pool.query("update companion_private.chat_quota set daily_owner_voice = 100");
   passed("voice messages: the Owner sends one, it is recognised, kept with its audio, and Companions see it was spoken");
+
+  // A voice of the Owner's own. The dev host "clones" without a provider, so the whole path runs here. The switch starts off.
+  type OwnList = { own: { id: string; name: string }[]; cloning: { available: boolean; limit: number } };
+  const count = async (from: string, values: unknown[]): Promise<number> =>
+    (await pool.query<{ n: number }>(`select count(*)::int as n from ${from}`, values)).rows[0]!.n;
+  const ownRecording = { name: "我的声音", audio: Buffer.from("not really audio").toString("base64"), mime: "audio/mp4", durationMs: 30_000, consent: true };
+  assert.deepEqual([(await call<OwnList>(0, "voices")).data.own, (await call<OwnList>(0, "voices")).data.cloning], [[], { available: false, limit: 2 }]);
+  const offNow = await call<{ code: string }>(0, "voices", "POST", ownRecording);
+  assert.deepEqual([offNow.status, offNow.data.code], [503, "VOICE_CLONE_UNAVAILABLE"]);
+  await setFeature("VOICE_CLONE", true);
+  assert.deepEqual([(await call<OwnList>(0, "voices")).data.cloning, (await call<{ voiceClone: boolean }>(0, "features")).data.voiceClone], [{ available: true, limit: 2 }, true]);
+  assert.equal((await call(0, "voices", "POST", { ...ownRecording, consent: false })).status, 400, "not without the Owner's word that they may use the voice");
+  const cloned = await call<{ id: string; name: string; createdAt: string }>(0, "voices", "POST", ownRecording);
+  assert.deepEqual([cloned.status, cloned.data.name, /^own-[a-f0-9]{12}$/.test(cloned.data.id)], [201, "我的声音", true]);
+  const ownId = cloned.data.id;
+  assert.deepEqual((await call<OwnList>(0, "voices")).data.own.map(v => [v.id, v.name]), [[ownId, "我的声音"]]);
+  assert.deepEqual((await call<OwnList>(1, "voices")).data.own, [], "another Owner does not see it");
+  assert.equal(await count("companion_private.owner_voices where id = $1 and status = 'READY' and provider = 'minimax' and provider_voice ~ '^dev' and consented_at is not null", [ownId]), 1);
+  // Heard and picked like a voice of the catalog, by its Owner only.
+  const ownSample = await fetch(`${bases[0]}/v0/voices/${ownId}/sample`, { headers: auth });
+  assert.deepEqual([ownSample.status, ownSample.headers.get("content-type")], [200, "audio/wav"]);
+  assert.equal((await fetch(`${bases[1]}/v0/voices/${ownId}/sample`, { headers: { Authorization: "Bearer chat-1" } })).status, 404);
+  assert.equal((await putSettings(A.companion, { voice: ownId })).data.voice, ownId);
+  // The message the dev host marks as spoken (the reply written by hand above sorts in among these, so it is found by what it says).
+  const devSpoken = async (body: string) => (await voiceReply(body)).find(m => m.body === "（开发环境假回复）我是SampleCompanion");
+  const inOwnVoice = await devSpoken("用你的新声音说句话");
+  assert.ok(inOwnVoice!.audio && inOwnVoice!.audio.durationMs > 0, JSON.stringify(inOwnVoice));
+  // The limit is the Owner's, and counted by the database.
+  assert.equal((await call(0, "voices", "POST", { ...ownRecording, name: "第二个" })).status, 201);
+  const third = await call<{ code: string }>(0, "voices", "POST", { ...ownRecording, name: "第三个" });
+  assert.deepEqual([third.status, third.data.code], [409, "OWN_VOICE_LIMIT"]);
+  await pool.query("update companion_private.chat_quota set own_voices = 3");
+  assert.equal((await call(1, "voices", "POST", ownRecording)).status, 201, "another Owner has places of their own");
+  await pool.query("update companion_private.chat_quota set own_voices = 2");
+  // Deleted: gone at once; the Companion set to it writes instead of speaking. Nobody else can delete it.
+  assert.equal((await call(1, `voices/${ownId}`, "DELETE")).status, 404);
+  const removed = await call<{ id: string; deleted: boolean }>(0, `voices/${ownId}`, "DELETE");
+  assert.deepEqual([removed.status, removed.data], [200, { id: ownId, deleted: true }]);
+  assert.equal(await count("companion_private.owner_voices where id = $1", [ownId]), 0, "the dev provider forgot it, so nothing is left");
+  assert.equal((await call(0, `voices/${ownId}`, "DELETE")).status, 404);
+  assert.equal((await fetch(`${bases[0]}/v0/voices/${ownId}/sample`, { headers: auth })).status, 404);
+  const afterDelete = await devSpoken("声音没了以后");
+  assert.deepEqual([afterDelete !== undefined, afterDelete?.audio], [true, null], "a Companion whose voice is gone writes");
+  assert.equal((await putSettings(A.companion, { voice: voiceId })).data.voice, voiceId);
+  // Switched off again: no new voice, but the ones made stay and can be deleted.
+  await setFeature("VOICE_CLONE", false);
+  assert.equal((await call(0, "voices", "POST", { ...ownRecording, name: "关了以后" })).status, 503);
+  assert.equal((await call<OwnList>(0, "voices")).data.own.length, 1);
+  for (const who of [0, 1] as const) {
+    for (const voice of (await call<OwnList>(who, "voices")).data.own) assert.equal((await call(who, `voices/${voice.id}`, "DELETE")).status, 200);
+  }
+  // Of these two Owners: the account suite, which runs before this one, leaves a closed account's voice marked REMOVED.
+  assert.equal(await count("companion_private.owner_voices where owner_id = any($1)", [[A.owner, B.owner]]), 0);
+  passed("a voice of one's own: behind the switch and the Owner's word, two at most, heard and spoken by its Owner's Companions only, deleted for good");
 
   // The day's voice messages are the calls that were paid for (migration 0129), not the messages still in the
   // chats: deleting the chat gives none back (before, all of them). Tried here and taken back.
