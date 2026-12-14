@@ -157,6 +157,13 @@ function fakePort(turns: ChatClaim[] = [], replying = false) {
     memoryFinish: async (...args) => { calls.push(["memoryFinish", ...args]); return { accepted: true, added: 0, replaced: 0 }; },
     voiceLeft: async () => ({ companion: 0, owner: 0 }),
     voiceSent: async () => null,
+    ownVoices: async () => ({ items: [], limit: 2, cloning: false }),
+    voiceCloneBegin: async (...args) => { calls.push(["voiceCloneBegin", ...args]); return { id: "own-000000000001" }; },
+    voiceCloneFinish: async (...args) => { calls.push(["voiceCloneFinish", ...args]); return {}; },
+    voiceCloneFail: async (...args) => { calls.push(["voiceCloneFail", ...args]); },
+    ownVoice: async () => null,
+    ownVoiceRemove: async (...args) => { calls.push(["ownVoiceRemove", ...args]); return { provider: "minimax", providerVoice: "x" }; },
+    ownVoiceForgotten: async (...args) => { calls.push(["ownVoiceForgotten", ...args]); },
     voiceUsed: async (...args) => { calls.push(["voiceUsed", ...args]); },
     sendVoice: async (...args) => { calls.push(["sendVoice", ...args]); return { message: {}, typing: [], replying }; },
     audio: async (...args) => { calls.push(["audio", ...args]); return { mime: "audio/mpeg", bytes: new Uint8Array([1, 2, 3, 4, 5]) }; },
@@ -267,9 +274,9 @@ it("reads the one product version and an optional oldest App version", () => {
 it("tells the app which features it may offer", async () => {
   const { port, calls } = fakePort();
   const off = await handleChatRequest(request("features"), session(port), "trace", replies);
-  assert.deepEqual(off?.body, { groupChatCreate: false, groupChatSend: true, voiceInput: false, companionTools: false, companionWeather: false, connections: false, version: VERSION });
+  assert.deepEqual(off?.body, { groupChatCreate: false, groupChatSend: true, voiceInput: false, voiceClone: false, companionTools: false, companionWeather: false, connections: false, version: VERSION });
   const on = await handleChatRequest(request("features"), session(port), "trace", replies, undefined, {} as Connections);
-  assert.deepEqual(on?.body, { groupChatCreate: false, groupChatSend: true, voiceInput: false, companionTools: false, companionWeather: false, connections: true, version: VERSION });
+  assert.deepEqual(on?.body, { groupChatCreate: false, groupChatSend: true, voiceInput: false, voiceClone: false, companionTools: false, companionWeather: false, connections: true, version: VERSION });
   assert.equal(await refusal(port, request("features", "POST")), "NOT_FOUND");
   assert.deepEqual(calls, [["features"], ["features"]]);
   // Tools: the operators' switch, and a server that can keep an Owner's token for a tool server. Either one missing: off.

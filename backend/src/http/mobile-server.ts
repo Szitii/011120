@@ -6,7 +6,7 @@ import { MAX_CHAT_LOG_BYTES } from "../chat-log/parse.ts";
 import { MAX_VOICE_REQUEST_BYTES } from "../chat/http.ts";
 import type { ChatCatalog } from "../chat/models.ts";
 import { ChatReplies, devChatModel } from "../chat/replies.ts";
-import { devSpeaker, devTranscriber, VoiceCatalog, Voices } from "../chat/voices.ts";
+import { devCloner, devSpeaker, devTranscriber, VoiceCatalog, Voices } from "../chat/voices.ts";
 import { MvpApiBoundary } from "./mvp-api.ts";
 import { VERSION } from "../version.ts";
 import type { databaseHealth } from "./health.ts";
@@ -102,7 +102,7 @@ export const createMobileHttpServer = (
   sessions: OwnerSessionResolver,
   mode: "stage1-mobile-dev" | "supabase-auth",
   chat: { readonly replies: ChatReplies; readonly catalog?: ChatCatalog; readonly connections?: Connections; readonly tools?: Tools } =
-    { replies: mode === "stage1-mobile-dev" ? new ChatReplies(devChatModel, undefined, new Voices(VoiceCatalog.load(), devSpeaker, devTranscriber)) : new ChatReplies() },
+    { replies: mode === "stage1-mobile-dev" ? new ChatReplies(devChatModel, undefined, new Voices(VoiceCatalog.load(), devSpeaker, devTranscriber, devCloner)) : new ChatReplies() },
   /** Whether the database answers (databaseHealth); without it /healthz only says that the server is up. */
   health?: ReturnType<typeof databaseHealth>,
 ) => {

@@ -387,6 +387,7 @@ it("lists voices, plays samples and serves voice messages with ranges", async ()
     settings: async () => ({ voice: "warm" }),
     saveSettings: async (_id: string, value: unknown) => { saved.push(value); return value; },
     voiceUsed: async (...args: unknown[]) => { booked.push(args); },
+    ownVoices: async () => ({ items: [], limit: 2, cloning: false }),
   } as unknown as ChatPort;
   let failSample = false;
   const voices = new Voices(catalog, { speak: async text => { if (failSample) throw new Error("down"); return clip(text); } });
@@ -395,8 +396,8 @@ it("lists voices, plays samples and serves voice messages with ranges", async ()
 
   assert.deepEqual((await call(get("voices")))!.body, { available: true, input: false, items: [
     { id: "warm", name: "暖暖", gender: "FEMALE", description: "温暖" }, { id: "calm-boy", name: "阿静", gender: "MALE", description: "安静" },
-  ] });
-  assert.deepEqual((await call(get("voices"), new ChatReplies()))!.body, { available: false, input: false, items: [] });
+  ], own: [], cloning: { available: false, limit: 2 } });
+  assert.deepEqual((await call(get("voices"), new ChatReplies()))!.body, { available: false, input: false, items: [], own: [], cloning: { available: false, limit: 0 } });
   const sample = (await call(get("voices/warm/sample")))!;
   assert.equal(sample.status, 200);
   assert.equal(sample.headers["content-type"], "audio/mpeg");
@@ -405,7 +406,8 @@ it("lists voices, plays samples and serves voice messages with ranges", async ()
   assert.deepEqual(booked, [["SPEAK", 2, true]], "a sample made is paid for and booked once, as a sample; a kept one is free");
   await assert.rejects(call(get("voices/ghost/sample")), { code: "NOT_FOUND" });
   await assert.rejects(call(get("voices/warm/sample"), new ChatReplies(undefined, undefined, new Voices(catalog))), { code: "NOT_FOUND" });
-  await assert.rejects(call(get("voices", {}, "POST")), { code: "NOT_FOUND" });
+  await assert.rejects(call(get("voices", {}, "PUT")), { code: "NOT_FOUND" });
+  await assert.rejects(call(get("voices/warm")), { code: "NOT_FOUND" });
   failSample = true;
   await assert.rejects(call(get("voices/calm-boy/sample")), { code: "DATABASE_UNAVAILABLE" });
 
@@ -439,6 +441,180 @@ it("lists voices, plays samples and serves voice messages with ranges", async ()
   assert.deepEqual(saved, [{ ...put, voice: "calm-boy" }, { ...put, voice: null }, { ...put, voice: "warm" }]);
   await assert.rejects(call(get(settingsPath, {}, "PUT", { ...put, voice: "ghost" })), { code: "INVALID_INPUT" });
   await assert.rejects(call(get(settingsPath, {}, "PUT", { ...put, voice: "warm" }), new ChatReplies()), { code: "INVALID_INPUT" });
+});
+
+it("gives an Owner voices of their own: cloned from a recording, listed, heard, spoken, deleted", async () => {
+  const mine = "own-0123456789ab", theirs = "own-ffffffffffff", elsewhere = "own-aaaaaaaaaaaa";
+  const calls: unknown[][] = [], booked: unknown[][] = [], saved: unknown[] = [];
+  const state = { cloning: true, limit: 2, items: [] as { id: string; name: string; createdAt: string }[], finish: true };
+  const port = {
+    ownVoices: async () => ({ items: state.items, limit: state.limit, cloning: state.cloning }),
+    voiceCloneBegin: async (...args: unknown[]) => { calls.push(["begin", ...args]); return { id: mine }; },
+    voiceCloneFinish: async (id: string, provider: string, providerVoice: string) => {
+      calls.push(["finish", id, provider, providerVoice]);
+      if (!state.finish) throw new Error("db down");
+      return { id, name: "我的声音", createdAt: "2026-12-14T00:00:00Z" };
+    },
+    voiceCloneFail: async (...args: unknown[]) => { calls.push(["fail", ...args]); },
+    ownVoice: async (id: string) => (id === mine ? { provider: "minimax", providerVoice: "pv-1" } : id === elsewhere ? { provider: "other", providerVoice: "pv-2" } : null),
+    ownVoiceRemove: async (id: string) => {
+      calls.push(["remove", id]);
+      if (id === theirs) throw Object.assign(new Error("voice not found"), { code: "NOT_FOUND" });
+      return { provider: id === elsewhere ? "other" : "minimax", providerVoice: "pv-1" };
+    },
+    ownVoiceForgotten: async (...args: unknown[]) => { calls.push(["forgotten", ...args]); },
+    voiceUsed: async (...args: unknown[]) => { booked.push(args); },
+    settings: async () => ({ voice: "warm" }),
+    saveSettings: async (_id: string, value: unknown) => { saved.push(value); return value; },
+  } as unknown as ChatPort;
+  const provider = { fail: false };
+  const said: [string, string][] = [];
+  const speaker: Speaker = { speak: async (text, voice) => { said.push([text, voice.providerVoice]); return clip(text); } };
+  const cloner = {
+    clone: async (bytes: Uint8Array, type: string) => { calls.push(["clone", bytes.length, type]); if (provider.fail) throw new SpeechError("REFUSED_2038", "no"); return "pv-1"; },
+    forget: async (voice: string) => { calls.push(["forget", voice]); if (provider.fail) throw new Error("down"); },
+  };
+  const replies = new ChatReplies(undefined, undefined, new Voices(catalog, speaker, undefined, cloner));
+  const call = (req: MvpHttpRequest, using = replies) => handleChatRequest(req, session(port), "trace", using);
+  const recording = { name: " 我的声音 ", audio: Buffer.from([1, 2, 3, 4]).toString("base64"), mime: "audio/mp4", durationMs: 30_000, consent: true };
+  const logged: string[] = [], log = console.error;
+
+  // The list says whether a voice can be made now: the operators' switch, and a provider that clones.
+  assert.deepEqual(((await call(get("voices")))!.body as { own: unknown; cloning: unknown }), { ...(await call(get("voices")))!.body as object, own: [], cloning: { available: true, limit: 2 } });
+  assert.deepEqual((((await call(get("voices"), new ChatReplies(undefined, undefined, new Voices(catalog, speaker))))!.body) as { cloning: unknown }).cloning, { available: false, limit: 2 });
+  const features = async (using = replies) => ((await handleChatRequest(get("features"), session({ ...port, features: async () => ({ voiceClone: true }) } as unknown as ChatPort), "trace", using))!.body as { voiceClone: boolean }).voiceClone;
+  assert.deepEqual([await features(), await features(new ChatReplies())], [true, false]);
+
+  // Made: the place is taken, the provider clones, the database keeps which voice it is. The recording goes nowhere else.
+  const made = (await call(get("voices", {}, "POST", recording)))!;
+  assert.deepEqual([made.status, made.body], [201, { id: mine, name: "我的声音", createdAt: "2026-12-14T00:00:00Z" }]);
+  assert.deepEqual(calls, [["begin", "我的声音", true], ["clone", 4, "audio/mp4"], ["finish", mine, "minimax", "pv-1"]]);
+
+  // What is refused before anything is asked of the database or the provider.
+  calls.length = 0;
+  for (const bad of [{ ...recording, consent: false }, { ...recording, consent: undefined }, { ...recording, name: "  " }, { ...recording, name: "名".repeat(21) },
+    { ...recording, name: "a\nb" }, { ...recording, mime: "audio/ogg" }, { ...recording, durationMs: 9_999 }, { ...recording, durationMs: 300_001 },
+    { ...recording, durationMs: 30.5 }, { ...recording, audio: "" }, { ...recording, audio: "not base64!" }, { ...recording, audio: 7 },
+    { ...recording, audio: Buffer.alloc(700 * 1024 + 1).toString("base64") }, { ...recording, extra: 1 }]) {
+    await assert.rejects(call(get("voices", {}, "POST", bad)), { code: "INVALID_INPUT" }, JSON.stringify(bad).slice(0, 80));
+  }
+  assert.deepEqual(calls, []);
+
+  // Switched off, no provider that clones, or as many voices as allowed: nothing is made.
+  state.cloning = false;
+  assert.deepEqual([(await call(get("voices", {}, "POST", recording)))!.status, (await call(get("voices", {}, "POST", recording)))!.body], [503, { code: "VOICE_CLONE_UNAVAILABLE" }]);
+  state.cloning = true;
+  assert.deepEqual((await call(get("voices", {}, "POST", recording), new ChatReplies(undefined, undefined, new Voices(catalog, speaker))))!.body, { code: "VOICE_CLONE_UNAVAILABLE" });
+  assert.deepEqual((await call(get("voices", {}, "POST", recording), new ChatReplies()))!.body, { code: "VOICE_CLONE_UNAVAILABLE" });
+  state.items = [{ id: mine, name: "a", createdAt: "x" }, { id: elsewhere, name: "b", createdAt: "y" }];
+  const full = (await call(get("voices", {}, "POST", recording)))!;
+  assert.deepEqual([full.status, full.body], [409, { code: "OWN_VOICE_LIMIT" }]);
+  assert.deepEqual(calls, []);
+  state.items = [];
+
+  // The provider cannot: the place is given back, and the log says why without the provider's words.
+  provider.fail = true;
+  console.error = (line: string) => { logged.push(line); };
+  try {
+    const failed = (await call(get("voices", {}, "POST", recording)))!;
+    assert.deepEqual([failed.status, failed.body], [503, { code: "VOICE_CLONE_FAILED" }]);
+    cloner.clone = async () => { throw new Error("socket hang up"); };
+    assert.equal((await call(get("voices", {}, "POST", recording)))!.status, 503);
+  } finally {
+    console.error = log;
+  }
+  assert.deepEqual(calls, [["begin", "我的声音", true], ["clone", 4, "audio/mp4"], ["fail", mine], ["begin", "我的声音", true], ["fail", mine]]);
+  assert.deepEqual(logged.map(line => JSON.parse(line) as unknown), [{ event: "voice_clone", outcome: "FAILED", reason: "REFUSED_2038" }, { event: "voice_clone", outcome: "FAILED", reason: "ERROR" }]);
+
+  // Made at the provider but not kept here: it is taken back there, since nobody could use or delete it.
+  provider.fail = false;
+  cloner.clone = async () => "pv-9";
+  state.finish = false;
+  calls.length = 0;
+  await assert.rejects(call(get("voices", {}, "POST", recording)), /db down/);
+  assert.deepEqual(calls, [["begin", "我的声音", true], ["finish", mine, "minimax", "pv-9"], ["forget", "pv-9"]]);
+  state.finish = true;
+
+  // Heard like a voice of the catalog, in the provider's voice; somebody else's, or one of another provider, is not there.
+  const heard = (await call(get(`voices/${mine}/sample`)))!;
+  assert.deepEqual([heard.status, said.at(-1), booked], [200, ["你好呀", "pv-1"], [["SPEAK", 2, true]]]);
+  await assert.rejects(call(get(`voices/${theirs}/sample`)), { code: "NOT_FOUND" });
+  await assert.rejects(call(get(`voices/${elsewhere}/sample`)), { code: "NOT_FOUND" });
+
+  // Picked for a Companion like any voice.
+  const put = { groupActivity: "NORMAL", companionInteraction: "NORMAL", model: null, revision: 3 };
+  await call(get(`companions/${companion}/chat-settings`, {}, "PUT", { ...put, voice: mine }));
+  assert.deepEqual(saved, [{ ...put, voice: mine }]);
+  await assert.rejects(call(get(`companions/${companion}/chat-settings`, {}, "PUT", { ...put, voice: "own-xyz" })), { code: "INVALID_INPUT" });
+
+  // Spoken by the Companion: the Owner's voice by the provider's id; one that is gone, somebody else's, or unreadable is text.
+  const speaks = async (voice: string, using: ChatPort["ownVoice"] = port.ownVoice) => {
+    const { port: turnPort, finished } = replyPort(turn(voice));
+    (turnPort as unknown as { ownVoice: ChatPort["ownVoice"] }).ownVoice = using;
+    said.length = 0;
+    await new ChatReplies(says("[语音]在呢"), undefined, new Voices(catalog, speaker)).drain(chatId, turnPort);
+    return [said.map(([, providerVoice]) => providerVoice), finished[0]![2]?.[0] === null || finished[0]![2] === undefined ? "text" : "voice"];
+  };
+  assert.deepEqual(await speaks(mine), [["pv-1"], "voice"]);
+  assert.deepEqual(await speaks(theirs), [[], "text"]);
+  assert.deepEqual(await speaks(elsewhere), [[], "text"]);
+  assert.deepEqual(await speaks(mine, async () => { throw new Error("db down"); }), [[], "text"]);
+  // No speech provider at all: nothing is asked.
+  const quiet = replyPort(turn(mine));
+  await new ChatReplies(says("在呢"), undefined, new Voices(catalog)).drain(chatId, quiet.port);
+  assert.deepEqual(quiet.finished[0]![1], ["在呢"]);
+
+  // Deleted: gone for the Owner, then at the provider, then here. When the provider cannot be told, it stays marked.
+  calls.length = 0;
+  const deleted = (await call(get(`voices/${mine}`, {}, "DELETE")))!;
+  assert.deepEqual([deleted.status, deleted.body, calls], [200, { id: mine, deleted: true }, [["remove", mine], ["forget", "pv-1"], ["forgotten", mine]]]);
+  calls.length = 0;
+  provider.fail = true;
+  assert.equal((await call(get(`voices/${mine}`, {}, "DELETE")))!.status, 200);
+  assert.deepEqual(calls, [["remove", mine], ["forget", "pv-1"]]);
+  // A voice another provider made, or a server without cloning: marked, for later.
+  calls.length = 0;
+  assert.equal((await call(get(`voices/${elsewhere}`, {}, "DELETE")))!.status, 200);
+  assert.equal((await call(get(`voices/${mine}`, {}, "DELETE"), new ChatReplies()))!.status, 200);
+  assert.deepEqual(calls, [["remove", elsewhere], ["remove", mine]]);
+  await assert.rejects(call(get(`voices/${theirs}`, {}, "DELETE")), { code: "NOT_FOUND" });
+  await assert.rejects(call(get("voices/warm", {}, "DELETE")), { code: "NOT_FOUND" });
+});
+
+it("keeps and reads an Owner's own voices through the database", async () => {
+  const seen: [string, readonly unknown[]][] = [];
+  let rows: Record<string, unknown>[] = [];
+  const executor: SqlExecutor = { query: async (sql, values) => { seen.push([sql, values]); return { rows } as never; } };
+  const adapter = new PostgresChatAdapter(executor);
+  const asked = () => seen.at(-1)!;
+
+  rows = [{ payload: { items: [{ id: "own-0123456789ab", name: "我的声音", createdAt: "2026-12-14T00:00:00Z" }], limit: 2, cloning: true } }];
+  assert.deepEqual(await adapter.ownVoices(), { items: [{ id: "own-0123456789ab", name: "我的声音", createdAt: "2026-12-14T00:00:00Z" }], limit: 2, cloning: true });
+  assert.deepEqual(asked(), ["select public.own_voices() as payload", []]);
+  // A database that answers less than expected: no voices, none allowed, cloning off.
+  rows = [{ payload: {} }];
+  assert.deepEqual(await adapter.ownVoices(), { items: [], limit: 0, cloning: false });
+
+  rows = [{ payload: { id: "own-0123456789ab" } }];
+  assert.deepEqual(await adapter.voiceCloneBegin("我的声音", true), { id: "own-0123456789ab" });
+  assert.deepEqual(asked(), ["select public.voice_clone_begin($1,$2) as payload", ["我的声音", true]]);
+  rows = [{ payload: { id: "own-0123456789ab", name: "我的声音", createdAt: "x" } }];
+  assert.deepEqual(await adapter.voiceCloneFinish("own-0123456789ab", "minimax", "pv-1"), { id: "own-0123456789ab", name: "我的声音", createdAt: "x" });
+  assert.deepEqual(asked(), ["select public.voice_clone_finish($1,$2,$3) as payload", ["own-0123456789ab", "minimax", "pv-1"]]);
+
+  rows = [{ payload: { provider: "minimax", providerVoice: "pv-1" } }];
+  assert.deepEqual(await adapter.ownVoice("own-0123456789ab"), { provider: "minimax", providerVoice: "pv-1" });
+  assert.deepEqual(asked(), ["select public.own_voice($1) as payload", ["own-0123456789ab"]]);
+  assert.deepEqual(await adapter.ownVoiceRemove("own-0123456789ab"), { provider: "minimax", providerVoice: "pv-1" });
+  assert.deepEqual(asked(), ["select public.own_voice_remove($1) as payload", ["own-0123456789ab"]]);
+
+  // Not theirs, or gone: no voice. The three that answer nothing.
+  rows = [{ payload: null }];
+  assert.equal(await adapter.ownVoice("own-ffffffffffff"), null);
+  await adapter.voiceCloneFail("own-0123456789ab");
+  assert.deepEqual(asked(), ["select public.voice_clone_fail($1) as payload", ["own-0123456789ab"]]);
+  await adapter.ownVoiceForgotten("own-0123456789ab");
+  assert.deepEqual(asked(), ["select public.own_voice_forgotten($1) as payload", ["own-0123456789ab"]]);
 });
 
 it("stores clips with the reply and reads audio back through the database", async () => {

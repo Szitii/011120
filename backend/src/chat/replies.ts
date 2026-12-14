@@ -31,7 +31,7 @@ import type {
 import type { Pictures } from "./pictures.ts";
 import { ProviderError } from "./providers.ts";
 import type { Toolbox } from "../tools/box.ts";
-import { SpeechError, type Clip, type Emotion, type Voices } from "./voices.ts";
+import { OWN_VOICE, SpeechError, type Clip, type Emotion, type SpokenVoice, type Voices } from "./voices.ts";
 import type { Weather } from "./weather.ts";
 
 /**
@@ -272,9 +272,26 @@ type Answered = [outcome: ChatOutcome, bodies: string[] | null, clips?: (Clip | 
 /** What a reminder says when the model has no words of its own for it: the reminder is delivered all the same. */
 const plainReminder = (note: string): string => `提醒你：${note}`;
 
+/**
+ * The voice a Companion can speak with now: its chosen one of the catalog, or the one cloned for its
+ * Owner (as the provider that made it knows it). None when voice messages cannot be made, or the
+ * Owner's voice is gone or was made by a provider this server does not speak through.
+ */
+async function voiceOf(voices: Voices | undefined, port: ChatPort, id: string | null | undefined): Promise<SpokenVoice | undefined> {
+  if (voices === undefined || !id) return undefined;
+  if (!OWN_VOICE.test(id)) return voices.pick(id);
+  if (!voices.available) return undefined;
+  try {
+    const own = await port.ownVoice(id);
+    return own !== null && own.provider === voices.catalog.provider.kind ? { id, providerVoice: own.providerVoice } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** The turn as the model should see it: without a voice when voice messages cannot be made now. */
-const speakable = (turn: ChatClaim, voices: Voices | undefined): ChatClaim =>
-  !turn.companion.settings.voice || voices?.pick(turn.companion.settings.voice) !== undefined ? turn
+const speakable = (turn: ChatClaim, voice: SpokenVoice | undefined): ChatClaim =>
+  !turn.companion.settings.voice || voice !== undefined ? turn
     : { ...turn, companion: { ...turn.companion, settings: { ...turn.companion.settings, voice: null } } };
 
 export class ChatReplies {
@@ -347,7 +364,7 @@ export class ChatReplies {
       for (let claim = await port.claim(chatId); claim !== null; claim = await port.claim(chatId)) {
         // The weather in the Owner's city (only sent while the switch is on): asked at most once in 45 minutes, 2 seconds at most.
         const weather = claim.city && this.#weather ? await this.#weather.now(claim.city) : null;
-        const spoken = speakable(claim, this.#voices);
+        const spoken = speakable(claim, await voiceOf(this.#voices, port, claim.companion.settings.voice));
         const turn = weather === null ? spoken : { ...spoken, weather };
         const trace: ReplyTrace = {
           event: "chat_reply", chatId: turn.chatId, replyId: turn.replyId, companionId: turn.companion.companionId, replyTo: turn.replyTo,
@@ -615,8 +632,8 @@ export class ChatReplies {
   async #speak(turn: ChatClaim, port: ChatPort, texts: readonly string[], tones: readonly (Emotion | null)[],
     results: (VoiceResult | null)[], trace: ReplyTrace) {
     const voices = this.#voices;
-    const voice = voices?.pick(turn.companion.settings.voice);
-    if (voices === undefined || voice === undefined || !results.includes(null)) return undefined;
+    const voice = results.includes(null) ? await voiceOf(voices, port, turn.companion.settings.voice) : undefined;
+    if (voices === undefined || voice === undefined) return undefined;
     const started = Date.now();
     let left = await port.voiceLeft().then(left => left.companion, () => null);
     const signal = AbortSignal.timeout(this.#speechTimeoutMs);

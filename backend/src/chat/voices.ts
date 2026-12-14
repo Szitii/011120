@@ -85,6 +85,9 @@ export interface Transcriber {
   transcribe(bytes: Uint8Array, type: RecordingType, signal: AbortSignal): Promise<Heard>;
 }
 
+/** The id of a voice cloned for an Owner (the database makes it): never one of the catalog. */
+export const OWN_VOICE = /^own-[a-f0-9]{12}$/;
+
 const DEFAULT_FILE = fileURLToPath(new URL("../../config/voices.json", import.meta.url));
 const ID = /^[a-z0-9][a-z0-9-]{0,39}$/; // the database checks the same
 
@@ -367,7 +370,7 @@ export class Voices {
    * The voice saying the sample text, made on first request and kept (a failure is not kept).
    * `made` hears of each sample actually made, before its caller does: making one is paid for.
    */
-  sample(voice: VoiceEntry, made?: (clip: Clip) => void): Promise<Clip> {
+  sample(voice: SpokenVoice, made?: (clip: Clip) => void): Promise<Clip> {
     let clip = this.#samples.get(voice.id);
     if (clip === undefined) {
       clip = this.speak(this.catalog.sampleText, voice, "happy", AbortSignal.timeout(30_000));
@@ -376,4 +379,7 @@ export class Voices {
     }
     return clip;
   }
+
+  /** A voice that is gone needs no sample kept. */
+  dropSample(id: string): void { this.#samples.delete(id); }
 }
