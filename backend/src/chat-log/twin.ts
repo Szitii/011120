@@ -26,14 +26,14 @@ export const MIN_TWIN_MESSAGES = 30;
 /** Messages of one person less than this apart were sent in one go. */
 const BURST_MS = 2 * 60_000;
 /** An answer later than this is the start of another conversation, not an answer. */
-const ANSWER_MS = 30 * 60_000;
+export const ANSWER_MS = 30 * 60_000;
 /** A line of an example: longer ones are not how a chat goes, and crowd the others out. */
 const EXAMPLE_LINE_CHARS = 60;
 /** Catchphrases are counted on this many messages of each side at most, spread over the whole export. */
 const PHRASE_MESSAGES = 12_000;
 const PHRASES = 14;
 
-interface Turn { readonly speaker: string; readonly at: number; readonly lines: readonly string[] }
+export interface Turn { readonly speaker: string; readonly at: number; readonly lines: readonly string[] }
 interface Exchange { readonly before: readonly string[]; readonly reply: readonly string[]; readonly chars: number }
 
 const chars = (text: string): number => Array.from(text).length;
@@ -48,11 +48,11 @@ const spread = <T>(list: readonly T[], count: number): T[] =>
   list.length <= count ? [...list] : Array.from({ length: count }, (_, n) => list[Math.floor((n + 0.5) * list.length / count)]!);
 
 /** What may be shown to a model and kept: no credential, private number or address, instruction or link. */
-const clean = (text: string): boolean => !hasCredential(text) && !hasPii(text) && !hasPromptInjection(text) && !hasActiveContent(text)
+export const clean = (text: string): boolean => !hasCredential(text) && !hasPii(text) && !hasPromptInjection(text) && !hasActiveContent(text)
   && !/\{\{|<START>|<BOT>|<USER>/i.test(text);
 
 /** Messages in a row by one person, sent in one go (when the export says when), are one turn of several lines. */
-function turnsOf(log: ChatLog): Turn[] {
+export function turnsOf(log: ChatLog): Turn[] {
   const turns: { speaker: string; at: number; last: number; lines: string[] }[] = [];
   for (const message of log.messages) {
     const open = turns.at(-1), line = message.text.replace(/\s*\n\s*/g, " ");

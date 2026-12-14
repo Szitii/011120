@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { parseChatLog, type ChatLog } from "../src/chat-log/parse.ts";
+import { trainingExamples, trainingSystem } from "../src/chat-log/train.ts";
 import { MIN_TWIN_MESSAGES, twinOf } from "../src/chat-log/twin.ts";
 import { ImportPolicyError } from "../src/companion-import/errors.ts";
 import { parseCharacterCard } from "../src/companion-import/parser.ts";
@@ -305,6 +306,45 @@ describe("a twin from a chat export", () => {
       { sender: "我", text: `一${n}`, time: T0 + n * 3600_000 + 1000 }, { sender: "我", text: `二${n}`, time: T0 + n * 3600_000 + 2000 },
       { sender: "我", text: `三${n}`, time: T0 + n * 3600_000 + 3000 }, { sender: "阿青", text: `答${n}`, time: T0 + n * 3600_000 + 9000 }]).flat()));
     assert.match(twinOf(asked, "阿青").card.data.mes_example!, /^主人：二0\n主人：三0\n阿青：答0\n\n/);
+  });
+});
+
+describe("the training file of a fine-tuned twin", () => {
+  it("shows each answer with the conversation before it, and keeps the newest answers out for testing", () => {
+    const { train, test } = trainingExamples(chat(60), "阿青", "阿青", 10);
+    assert.deepEqual([train.length, test.length], [50, 10]);
+    const system = { role: "system", content: trainingSystem("阿青") };
+    // Conversations an hour apart: each example is one exchange, bursts as lines of one answer.
+    assert.deepEqual(train[0], { messages: [system, { role: "user", content: "今天怎么样0。" }, { role: "assistant", content: "第0次了\n笑死" }] });
+    assert.deepEqual(test.at(-1)!.messages.at(-1), { role: "assistant", content: "第59次了\n行吧" });
+    // A fifth of the examples at most are kept out; none when asked for none.
+    assert.deepEqual([trainingExamples(chat(40), "阿青", "阿青").test.length, trainingExamples(chat(40), "阿青", "阿青", 0).test.length], [8, 0]);
+  });
+
+  it("carries the turns of one conversation, starting with the other side, and stops at a long silence", () => {
+    const quick = parseChatLog(JSON.stringify(Array.from({ length: 80 }, (_, n) => ({ sender: n % 2 === 0 ? "我" : "阿青", text: `话${n}`, time: T0 + n * 60_000 }))));
+    const { train } = trainingExamples(quick, "阿青", "青", 0);
+    assert.equal(train.length, 40);
+    assert.deepEqual(train[0]!.messages.map(m => [m.role, m.content]), [["system", trainingSystem("青")], ["user", "话0"], ["assistant", "话1"]]);
+    // Six turns before the answer at most; the first shown is the other side's.
+    assert.deepEqual(train[5]!.messages.slice(1).map(m => m.content), ["话6", "话7", "话8", "话9", "话10", "话11"]);
+    assert.deepEqual(train[5]!.messages.slice(1).map(m => m.role), ["user", "assistant", "user", "assistant", "user", "assistant"]);
+    // The same chat with an hour between exchanges: nothing is carried over the silence.
+    assert.equal(trainingExamples(chat(40), "阿青", "阿青", 0).train[7]!.messages.length, 3);
+    // Without times, the turns before are simply the turns before.
+    const untimed = parseChatLog(Array.from({ length: 40 }, (_, n) => `我：问${n}\n阿青：答${n}`).join("\n"));
+    assert.deepEqual(trainingExamples(untimed, "阿青", "阿青", 0).train[2]!.messages.slice(1).map(m => m.content), ["问0", "答0", "问1", "答1", "问2", "答2"]);
+  });
+
+  it("leaves out what may not be kept, an answer that came much later, and refuses too little", () => {
+    const log = chat(80, n => [n % 2 === 0 ? `看这个 https://example.com/${n}` : `好的${n}`]);
+    const { train, test } = trainingExamples(log, "阿青", "阿青", 0);
+    assert.deepEqual([train.length, test.length], [40, 0]);
+    assert.ok(train.every(example => example.messages.every(message => !message.content.includes("http"))));
+    const late = parseChatLog(JSON.stringify(Array.from({ length: 80 }, (_, n) => ({ sender: n % 2 === 0 ? "我" : "阿青", text: `话${n}`, time: T0 + n * 3600_000 }))));
+    assert.throws(() => trainingExamples(late, "阿青", "阿青"), refused("CHAT_LOG_TOO_SHORT"));
+    assert.throws(() => trainingExamples(chat(10), "阿青", "阿青"), refused("CHAT_LOG_TOO_SHORT"));
+    assert.throws(() => trainingExamples(chat(40), "谁", "谁"), refused("CHAT_LOG_SPEAKER_UNKNOWN"));
   });
 });
 
