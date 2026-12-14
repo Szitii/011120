@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
   findNearestUpcomingKey,
   formatAnniversaryScale,
@@ -86,4 +87,13 @@ test("shouldListenForScreenshots enables listener only when signed in and outsid
   assert.equal(shouldListenForScreenshots("album", true), false);
   assert.equal(shouldListenForScreenshots("root", false), false);
   assert.equal(shouldListenForScreenshots(undefined, true), false);
+});
+
+test("FloatingGlassTabs isolates glass background overflow and avoids clipping tab badges", () => {
+  const dock = readFileSync(new URL("../src/components/FloatingGlassTabs.tsx", import.meta.url), "utf8");
+  const seg = readFileSync(new URL("../src/components/LiquidSegmentedControl.tsx", import.meta.url), "utf8");
+  assert.match(dock, /<LiquidGlassSurface[\s\S]*style=\{StyleSheet\.absoluteFill\}/);
+  assert.match(dock, /dock:\s*\{[^}]*overflow:\s*"visible"/);
+  assert.match(dock, /iconBox:\s*\{[^}]*overflow:\s*"visible"/);
+  assert.match(seg, /tabContent:\s*\{[^}]*flex:\s*1/);
 });

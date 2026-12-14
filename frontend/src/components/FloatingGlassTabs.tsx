@@ -64,10 +64,7 @@ export function FloatingGlassTabs({
           },
         ]}
       >
-        <LiquidGlassSurface
-          glass
-          variant="chrome"
-          borderRadius={RADIUS.chip}
+        <View
           style={[
             styles.dock,
             {
@@ -76,24 +73,38 @@ export function FloatingGlassTabs({
             },
           ]}
         >
+          <LiquidGlassSurface
+            glass
+            variant="chrome"
+            borderRadius={RADIUS.chip}
+            style={StyleSheet.absoluteFill}
+          />
           <LiquidSegmentedControl items={tabs} selected={current} onSelect={onSelect} subtleRim gap={5} tabStyle={styles.tab}
             renderContent={(key, active) => {
               const item = TAB_ITEMS[key];
               const color = active ? skin.colors.tabActive : ui.secondaryIcon;
               const count = badges[key];
+              const badgeLabel = count > 99 ? "99+" : String(count);
+              const badgeOffset = badgeLabel.length > 2 ? -13 : badgeLabel.length === 2 ? -10 : -8;
               return <>
                 <View style={styles.iconBox}>
                   <Ionicons name={active ? item.activeIcon : item.icon} size={18} color={color} />
                   {count > 0 && (
-                    <Text style={[styles.badge, { color: ui.white, backgroundColor: ui.danger }]}>
-                      {count > 99 ? "99+" : count}
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.badge,
+                        { right: badgeOffset, color: ui.white, backgroundColor: ui.danger },
+                      ]}
+                    >
+                      {badgeLabel}
                     </Text>
                   )}
                 </View>
                 <Text style={[styles.label, { color, fontWeight: active ? "700" : "600" }]}>{item.label}</Text>
               </>;
             }} />
-        </LiquidGlassSurface>
+        </View>
       </View>
     </>
   );
@@ -103,25 +114,29 @@ const createStyles = () => StyleSheet.create({
   blurEdge: { zIndex: 25 },
   iconBox: {
     position: "relative",
-    width: 24,
-    height: 22,
+    width: 26,
+    height: 24,
+    paddingTop: 2,
     alignItems: "center",
     justifyContent: "center",
+    overflow: "visible",
   },
   badge: {
     position: "absolute",
-    top: -4,
-    right: -10,
+    top: -2,
     minWidth: 16,
+    height: 16,
+    lineHeight: 16,
     textAlign: "center",
-    borderRadius: RADIUS.chip,
+    borderRadius: 8,
     overflow: "hidden",
     paddingHorizontal: 4,
     fontSize: 10,
     fontWeight: "700",
+    fontVariant: ["tabular-nums"],
   },
   wrapper: { position: "absolute", zIndex: 30 },
-  dock: { padding: 5 },
-  tab: { minHeight: 50 },
+  dock: { padding: 5, borderRadius: RADIUS.chip, overflow: "visible" },
+  tab: { minHeight: 54 },
   label: { fontSize: 10.5, marginTop: 2 },
 });

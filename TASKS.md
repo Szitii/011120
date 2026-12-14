@@ -827,3 +827,8 @@
   2. 修复底部「消息」Tab 与消息铃铛角标被裁切（`FloatingGlassTabs.tsx` / `MessagesScreen.tsx`）：将未读角标/红点改为锚定在图标外包容器（`iconBox` / `bellBox`）右上角，避开外层胶囊 `overflow: "hidden"` 边缘裁切；
   3. 「我的」头像旁 `⇄` 切换钮收拢（`ProfileIdentityMotion.tsx`）：将 `switchBtn` 相对头像自身容器（`avatarAnchor`）定位在 `right: -44, top: 12`（`34×34` 圆形玻璃钮），消除与昵称宽度联动导致的悬空感。
   校验：`npx tsc --noEmit`、`npm test`（411/411）、`git diff --check` 与 8086 iOS 200 通过；待真机 Reload 验收。
+
+- [x] 2026-12-14 23:37 ｜ W57（根治底栏「消息」未读角标被水平裁切 Bug）：
+  1. 根因定位与结构分离（`LiquidSegmentedControl.tsx` / `FloatingGlassTabs.tsx`）：`PressableScale` 在检测到 `tab` 的 `borderRadius` 时会给内层 `Animated.View`（`tabContent`）强制加 `overflow: "hidden"`，而原 `tabContent` 缺 `flex: 1` 仅按内容高度（~37pt）收缩，导致 `top: -4` 的角标被顶边水平切掉；同时将 `FloatingGlassTabs` 中的 `LiquidGlassSurface` 抽离为底层 `StyleSheet.absoluteFill`，前景 `dock` 与 `iconBox` 强制 `overflow: "visible"`、`tabContent` 补回 `flex: 1` 撑满 `54pt` 高度；
+  2. 全量角标兼容与防回归单测（`FloatingGlassTabs.tsx` / `test/polish-step2.test.ts`）：角标固定 `height: 16, lineHeight: 16, borderRadius: 8`，按位数自适应 `right`（1 位 `-8`、2 位 `-10`、`99+` `-13`）并启用 `tabular-nums`；复核铃铛 `bellDot` 与头像 `unreadDot` 均无裁切隐患，并补充结构防裁切单测。
+  校验：`npx tsc --noEmit`、`npm test`（412/412）、`git diff --check` 与 8086 iOS 200 通过；待真机 Reload 验收。

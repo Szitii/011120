@@ -90,6 +90,6 @@ const styles = StyleSheet.create({
     position: "absolute", left: INDICATOR_INSET, top: 0, bottom: 0, borderRadius: RADIUS.chip,
   },
   tab: { backgroundColor: "transparent", flex: 1, minWidth: 0, minHeight: 44, justifyContent: "center", borderRadius: RADIUS.chip },
-  tabContent: { alignItems: "center", justifyContent: "center", minWidth: 0 },
+  tabContent: { flex: 1, alignItems: "center", justifyContent: "center", minWidth: 0 },
   label: { fontSize: 13, textAlign: "center", flexShrink: 1, paddingVertical: 4 },
 });
