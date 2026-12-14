@@ -837,3 +837,5 @@
   1. 强弱分级纯函数与接入（`src/state/badges.ts` / `App.tsx` / `FloatingGlassTabs.tsx`）：抽离 `resolveMessagesTabBadge(chatUnread, noticeUnread)`，当未读聊天数 `> 0` 时仅显示未读聊天数字（不混入未读通知），当未读聊天数为 `0` 且未读通知数 `> 0` 时降级为 `8×8` 小红点（`dotBadge`），两者皆 `0` 时隐藏；消息顶栏铃铛 `🔔` 保持未读通知红点；
   2. 单元测试与结构防裁切（`test/polish-step2.test.ts`）：补充 `resolveMessagesTabBadge` 边界单测，并保持 `LiquidGlassSurface` 底层裁切与前景 `overflow: "visible"` 分离。
   校验：`npx tsc --noEmit`、`npm test`（413/413）、`git diff --check` 与 8086 iOS 200 通过；待真机 Reload 验收。
+
+- [x] 2026-12-14 23:43 ｜ 真机验收通过（B+ 晶透精致全站精修收口）：W52–W58（4-Tab 顶栏精简、「我的」全面去框、小家切换入口合并至房间左上角、底栏「消息」角标方案 A 与防裁切根治）已真机验收通过，由 `feat/chat-glass-precision` 合并推送至 `origin/main`。
