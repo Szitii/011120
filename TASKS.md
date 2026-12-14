@@ -851,3 +851,12 @@
   1. **按 `feedMode` 分桶缓存列表数据**：在 `feed-scroll.ts` 抽离 `FeedBucketStore`（`createFeedBucketStore` / `syncFeedBucketIdentity` / `updateFeedBucket` / `recordBucketScrollOffset` / `shouldFetchFeedBucket`），将 `RECOMMENDED` 与 `FOLLOWING` 的列表数据、分页游标、页数、加载态与报错按当前 `identityKey` 隔离缓存；切 Tab 时若目标分桶已有缓存立即同步渲染且不重拉、不闪骨架屏，切身份时自动隔离重置；
   2. **双 `FlatList` 常驻保活**：在 `CommunityScreen.tsx` 为 `RECOMMENDED` 与 `FOLLOWING` 各自保留独立的 `<FlatList>` 实例（通过 `display: "flex" | "none"` 切换，不卸载重建），并配对独立 `feedScopes` 与 `onScroll` 激活态门控，彻底消除切换时的重排与回顶跳动，同时保留从详情/他人主页返回时的原阅读位置；
   3. **单测与校验**：在 `test/community-reliability.test.ts` 补充双分桶缓存隔离、切 Tab 免重拉与切身份重置单测，在 `frontend/` 通过 `npx tsc --noEmit`、`npm test`（417/417）、`git diff --check` 与 8086 iOS bundle HTTP 200；待真机 Reload 复测。
+
+## 长期方案归档 ｜ 2026-12-15 01:00（北京时间）
+
+- [x] 已将旧会话可见讨论与仓库记录归档至 [产品、体验与工程长期路线图](docs/PRODUCT_ROADMAP.md)。覆盖社区优先、三条参与路径、创作资产与双方授权共创、聊天截图分享、视觉精修、安全成本、商业化和代码瘦身，附 R01–R14 优先级、路径、验收证据与后端核对入口。
+- W52–W58 沿用 2026-12-14 23:43 的真机验收记录。W59–W60 保留待真机状态。旧设计文档中顶栏身份入口与 W53 布局已被后续实现替代，后续按最新交接核对，避免恢复旧布局。
+- 本次仅新增归档与任务索引。保留既有 AGENTS.md、PRODUCT_DIRECTION.md 未提交修改。后端与 GitHub Issue 状态未重新联网核验，截图分享模式仍属待核提案，不能与现有截图存相册混记完成。
+- 检查已通过文档引用、状态标记、git diff --check 和双份任务一致性。原任务记录备份至桌面 _backup/011120-roadmap-20261215-010025。未运行代码测试，本次无业务代码改动。
+
+- [x] 2026-12-15 01:33 ｜ 真机验收通过（社区主链路可靠性与体验缺口补齐，W59–W60）：社区主链路可靠性（持续发言身份提示、切身份防旧请求覆盖、图文草稿恢复与断网/防连点容错）与体验缺口补齐（推荐/关注分桶缓存与独立阅读位置记忆、技能广场投稿空态、我赞过的范围说明）已真机验收通过，由 `feat/community-reliability` 合并推送至 `origin/main`。
