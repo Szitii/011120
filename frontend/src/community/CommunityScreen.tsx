@@ -51,8 +51,16 @@ import { communityRequestKey, type CommunityClient } from "./client.ts";
 import type { CommunityTarget } from "../state/navigation";
 import { CommentThread } from "./CommentThread";
 import { findSharedCommentRoot } from "./shared-comment";
-import { CommunityRequestScope, IdentityRequestGuard } from "./request-scope.ts";
-import { createFeedScrollState, recordFeedScrollOffset, switchFeedTabScroll } from "./feed-scroll.ts";
+import { CommunityRequestScope, IdentityRequestGuard, formatIdentityKey } from "./request-scope.ts";
+import {
+  createFeedBucketStore,
+  recordBucketScrollOffset,
+  shouldFetchFeedBucket,
+  syncFeedBucketIdentity,
+  updateFeedBucket,
+  type FeedBucket,
+  type FeedBucketStore,
+} from "./feed-scroll.ts";
 import { StableAvatar } from "../components/StableAvatar";
 import { clearPostMedia, ActorLine, CommunityButton as Button, ContentCard, communityIdentityLabel, useCommunityStyles } from "./components.tsx";
 import { MentionChips, MentionPicker, type Mention } from "./MentionPicker";
@@ -243,10 +251,30 @@ export function CommunityScreen({
   const [shareNotice, setShareNotice] = useState("");
   const scope = useMemo(() => new CommunityRequestScope(), []);
   const identityGuard = useMemo(() => new IdentityRequestGuard(viewer), []);
+  const feedScopes = useRef<Record<FeedTab, CommunityRequestScope>>({
+    RECOMMENDED: new CommunityRequestScope(),
+    FOLLOWING: new CommunityRequestScope(),
+  });
   const scroll = useRef<FlatList<CommunityCell>>(null);
+  const recommendedScroll = useRef<FlatList<CommunityCell>>(null);
+  const followingScroll = useRef<FlatList<CommunityCell>>(null);
+  const getFeedScrollRef = useCallback((tab: FeedTab) => (
+    tab === "RECOMMENDED" ? recommendedScroll : followingScroll
+  ), []);
   const commentCursors = useRef(new Set<string>());
   const positionedComment = useRef<string | undefined>(undefined);
-  const feedScrollRef = useRef(createFeedScrollState<Data>(initialScrollY));
+  const [feedBuckets, setFeedBuckets] = useState<FeedBucketStore<CommunityPage<CommunityPost>>>(() =>
+    createFeedBucketStore<CommunityPage<CommunityPost>>(formatIdentityKey(viewer), initialScrollY),
+  );
+  const feedBucketsRef = useRef(feedBuckets);
+  const updateFeedBuckets = useCallback((
+    updater: (prev: FeedBucketStore<CommunityPage<CommunityPost>>) => FeedBucketStore<CommunityPage<CommunityPost>>,
+  ) => {
+    const next = updater(feedBucketsRef.current);
+    if (next === feedBucketsRef.current) return;
+    feedBucketsRef.current = next;
+    setFeedBuckets(next);
+  }, []);
   const feedY = useRef(initialScrollY);
   const lastFeedSave = useRef(0);
   const [modesPinned, setModesPinned] = useState(() => compactModes(initialScrollY, false));
@@ -269,11 +297,15 @@ export function CommunityScreen({
     }
     if (!wasHidden.current) return;
     const frame = requestAnimationFrame(() => {
-      scroll.current?.scrollToOffset({ offset: feedY.current, animated: false });
+      const targetOffset = page.type === "feed"
+        ? feedBucketsRef.current.buckets[mode].scrollOffset
+        : feedY.current;
+      const targetScroll = page.type === "feed" ? getFeedScrollRef(mode).current : scroll.current;
+      targetScroll?.scrollToOffset({ offset: targetOffset, animated: false });
       wasHidden.current = false;
     });
     return () => cancelAnimationFrame(frame);
-  }, [visible]);
+  }, [visible, page.type, mode, getFeedScrollRef]);
   const active = useRef(true);
   const profileScope = useRef<{ client: typeof client; key: string } | undefined>(undefined);
   const visibleProfile = useRef<CommunityProfile | undefined>(undefined);
@@ -282,9 +314,12 @@ export function CommunityScreen({
 
   useEffect(() => {
     active.current = true;
+    const scopes = feedScopes.current;
     return () => {
       active.current = false;
       scope.invalidate();
+      scopes.RECOMMENDED.invalidate();
+      scopes.FOLLOWING.invalidate();
       identityGuard.invalidate();
     };
   }, [scope, identityGuard]);
@@ -292,10 +327,12 @@ export function CommunityScreen({
   useEffect(() => {
     if (identityGuard.syncIdentity(viewer)) {
       scope.invalidate();
-      feedScrollRef.current = createFeedScrollState<Data>(0);
+      feedScopes.current.RECOMMENDED.invalidate();
+      feedScopes.current.FOLLOWING.invalidate();
+      updateFeedBuckets(prev => syncFeedBucketIdentity(prev, formatIdentityKey(viewer)));
       feedY.current = 0;
     }
-  }, [identityGuard, scope, viewer.kind, viewer.id]);
+  }, [identityGuard, scope, updateFeedBuckets, viewer.kind, viewer.id]);
 
   const load = useCallback(async (cursor?: string, retainFeedDepth = false) => {
     let started = store.version();
@@ -470,7 +507,97 @@ export function CommunityScreen({
     }
   }, [client, store, viewer.kind, viewer.id, page, mode, scope, managedId, managedReady]);
 
+  const loadFeedBucket = useCallback(async (targetMode: FeedTab, cursor?: string, retainFeedDepth = false) => {
+    if (!client) return;
+    const started = store.version();
+    const current = feedScopes.current[targetMode].begin();
+    const isCurrentIdentity = identityGuard.capture();
+    updateFeedBuckets(prev => updateFeedBucket(prev, targetMode, bucket => ({
+      ...bucket,
+      loading: true,
+      error: "",
+      failedCursor: undefined,
+    })));
+    if (!cursor) {
+      social.warm(client, viewer);
+      void client.profile(viewer).then(
+        profile => {
+          if (isCurrentIdentity() && active.current) {
+            social.own = profile;
+            setOwn(profile);
+            setOwnUnavailable(false);
+          }
+        },
+        () => {
+          if (isCurrentIdentity() && active.current) {
+            social.own = undefined;
+            setOwn(undefined);
+            setOwnUnavailable(true);
+          }
+        },
+      );
+    }
+    try {
+      const apiMode: CommunityFeedMode = targetMode === "RECOMMENDED" ? "LATEST" : targetMode;
+      const readFeed = (nextCursor?: string) => client.feed(viewer, { mode: apiMode, filter: "ALL", cursor: nextCursor });
+      let value = await readFeed(cursor);
+      const currentBucket = feedBucketsRef.current.buckets[targetMode];
+      let pages = cursor ? currentBucket.pages + 1 : 1;
+      const cursors = new Set(cursor ? [cursor] : []);
+      const depth = retainFeedDepth && !cursor ? Math.max(1, currentBucket.pages) : pages;
+      while (current() && isCurrentIdentity() && pages < depth && value.nextCursor && !cursors.has(value.nextCursor)) {
+        cursors.add(value.nextCursor);
+        const following = await readFeed(value.nextCursor);
+        value = { ...following, items: mergeRows(value.items, following.items) };
+        pages++;
+      }
+      if (!current() || !isCurrentIdentity() || !store.validRead(started)) return;
+      const rows = store.remember(value.items, started);
+      const batch = targetMode === "RECOMMENDED" ? sortRecommendedPosts(rows) : rows;
+      const items = targetMode === "RECOMMENDED" && !cursor ? mergeRows(store.prepended(), batch) : batch;
+      const nextCursor = cursors.has(value.nextCursor ?? "") ? null : value.nextCursor;
+      updateFeedBuckets(prev => updateFeedBucket(prev, targetMode, bucket => ({
+        ...bucket,
+        data: {
+          items: cursor && bucket.data ? mergeRows(bucket.data.items, items) : items,
+          nextCursor,
+        },
+        loaded: true,
+        loading: false,
+        error: "",
+        failedCursor: undefined,
+        pages,
+      })));
+    } catch (e) {
+      if (!current() || !isCurrentIdentity() || !store.validRead(started)) return;
+      if (e instanceof ApiProblemError && (e.status === 401 || e.status === 403 || e.status === 404)) {
+        store.reset();
+        clearPostMedia();
+      }
+      const message = safeClientMessage(e).title;
+      updateFeedBuckets(prev => updateFeedBucket(prev, targetMode, bucket => ({
+        ...bucket,
+        loading: false,
+        error: message,
+        failedCursor: cursor,
+      })));
+    } finally {
+      if (current() && isCurrentIdentity()) {
+        updateFeedBuckets(prev => updateFeedBucket(prev, targetMode, bucket => (
+          bucket.loading ? { ...bucket, loading: false } : bucket
+        )));
+      }
+    }
+  }, [client, identityGuard, social, store, updateFeedBuckets, viewer.kind, viewer.id]);
+
   useEffect(() => {
+    if (page.type === "feed") {
+      setLoading(false);
+      if (shouldFetchFeedBucket(feedBucketsRef.current, mode)) {
+        void loadFeedBucket(mode);
+      }
+      return;
+    }
     feedPages.current = 0;
     const profileKey = page.type === "profile" ? JSON.stringify([viewer.kind, viewer.id,
       page.id, page.companionId, managedId, managedReady]) : undefined;
@@ -487,7 +614,7 @@ export function CommunityScreen({
     }
     void load();
     return () => scope.invalidate();
-  }, [load, page, scope, viewer.kind, viewer.id]);
+  }, [load, loadFeedBucket, mode, page, scope, viewer.kind, viewer.id]);
 
   useEffect(() => {
     const showEvent = Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
@@ -504,37 +631,48 @@ export function CommunityScreen({
     const currentViewerKey = `${viewer.kind}:${viewer.id}`;
     return subscribePrependedPosts((viewerKey, event) => {
       if (viewerKey !== currentViewerKey) return;
+      if (page.type === "feed") {
+        updateFeedBuckets(prev => {
+          let next = prev;
+          for (const tabKey of ["RECOMMENDED", "FOLLOWING"] as const) {
+            if (tabKey === "FOLLOWING" && event.type !== "remove") continue;
+            next = updateFeedBucket(next, tabKey, bucket => {
+              if (!bucket.data) return bucket;
+              const currentItems = bucket.data.items;
+              let items: CommunityPost[];
+              if (event.type === "prepend") {
+                items = [event.post, ...currentItems.filter(item => item.id !== event.post.id)];
+              } else if (event.type === "replace") {
+                const hasTemp = currentItems.some(item => item.id === event.tempId);
+                items = hasTemp
+                  ? currentItems.filter(item => item.id !== event.post.id).map(item => (item.id === event.tempId ? event.post : item))
+                  : [event.post, ...currentItems.filter(item => item.id !== event.post.id)];
+              } else {
+                items = currentItems.filter(item => item.id !== event.tempId);
+              }
+              return { ...bucket, data: { ...bucket.data, items } };
+            });
+          }
+          return next;
+        });
+        return;
+      }
       setData(previous => {
         if (event.type === "remove" && (previous?.type === "profile" || previous?.type === "bookmarks")) {
           return { ...previous, value: { ...previous.value, items: previous.value.items.filter(item => item.id !== event.tempId) } };
         }
-        if (previous?.type !== "feed" || page.type !== "feed") return previous;
-        if (mode === "FOLLOWING" && event.type !== "remove") return previous;
-        if (event.type === "prepend") {
-          const merged = [event.post, ...previous.value.items.filter(item => item.id !== event.post.id)];
-          return { ...previous, value: { ...previous.value, items: merged } };
-        }
-        if (event.type === "replace") {
-          const hasTemp = previous.value.items.some(item => item.id === event.tempId);
-          const items = hasTemp
-            ? previous.value.items.filter(item => item.id !== event.post.id).map(item => (item.id === event.tempId ? event.post : item))
-            : [event.post, ...previous.value.items.filter(item => item.id !== event.post.id)];
-          return { ...previous, value: { ...previous.value, items } };
-        }
-        return {
-          ...previous,
-          value: { ...previous.value, items: previous.value.items.filter(item => item.id !== event.tempId) },
-        };
+        return previous;
       });
     });
-  }, [store, page.type, mode, viewer.kind, viewer.id]);
+  }, [store, page.type, updateFeedBuckets, viewer.kind, viewer.id]);
 
   const seenRevision = useRef(revision);
   useEffect(() => {
     if (seenRevision.current === revision) return;
     seenRevision.current = revision;
-    void load(undefined, true);
-  }, [load, revision]);
+    if (page.type === "feed") void loadFeedBucket(mode, undefined, true);
+    else void load(undefined, true);
+  }, [load, loadFeedBucket, mode, page.type, revision]);
 
   async function mutate<T>(action: () => Promise<T>, options: {
     success?: (result: T) => void;
@@ -570,6 +708,18 @@ export function CommunityScreen({
     return subscribePostReactions((viewerKey, postId, changes) => {
       if (viewerKey !== currentViewerKey) return;
       const update = (item: CommunityPost) => item.id === postId ? { ...item, ...changes } : item;
+      if (page.type === "feed") {
+        updateFeedBuckets(prev => {
+          let next = prev;
+          for (const tabKey of ["RECOMMENDED", "FOLLOWING"] as const) {
+            next = updateFeedBucket(next, tabKey, bucket => {
+              if (!bucket.data || !bucket.data.items.some(item => item.id === postId)) return bucket;
+              return { ...bucket, data: { ...bucket.data, items: bucket.data.items.map(update) } };
+            });
+          }
+          return next;
+        });
+      }
       setData(previous => {
         if (previous?.type === "detail" && previous.value.post.id === postId) {
           return { ...previous, value: { ...previous.value, post: update(previous.value.post) } };
@@ -582,7 +732,7 @@ export function CommunityScreen({
         return previous;
       });
     });
-  }, [store, viewer.kind, viewer.id]);
+  }, [store, page.type, updateFeedBuckets, viewer.kind, viewer.id]);
 
   function reactionFailed(error: unknown, id: string, action: Parameters<typeof reactionErrorMessage>[2]) {
     if (error instanceof ApiProblemError && (error.status === 404 || error.status === 401)) {
@@ -634,12 +784,18 @@ export function CommunityScreen({
   }
 
   async function refresh() {
-    if (busyRef.current || loading || refreshing) return;
+    const isCurrentLoading = page.type === "feed" ? feedBucketsRef.current.buckets[mode].loading : loading;
+    if (busyRef.current || isCurrentLoading || refreshing) return;
     setRefreshing(true);
     const inFlight = reactionInflight.current;
     setCommentLikeState(state => Object.fromEntries(Object.entries(state).filter(([key]) => inFlight.has(key))));
     refreshThreads(value => value + 1);
-    try { await load(); } finally { if (active.current) setRefreshing(false); }
+    try {
+      if (page.type === "feed") await loadFeedBucket(mode, undefined, false);
+      else await load();
+    } finally {
+      if (active.current) setRefreshing(false);
+    }
   }
 
   function remove(kind: "posts" | "comments", id: string) {
@@ -648,9 +804,21 @@ export function CommunityScreen({
   }
 
   const isTopic = page.type === "topic";
-  const isFeed = page.type === "feed" || isTopic;
-  const rawPosts = data?.type === "feed" || data?.type === "profile" || data?.type === "bookmarks" ? data.value.items : EMPTY_POSTS;
+  const isMainFeed = page.type === "feed";
+  const isFeed = isMainFeed || isTopic;
+  const activeFeedBucket = feedBuckets.buckets[mode];
+  const rawPosts = isMainFeed
+    ? (activeFeedBucket.data?.items ?? EMPTY_POSTS)
+    : (data?.type === "feed" || data?.type === "profile" || data?.type === "bookmarks" ? data.value.items : EMPTY_POSTS);
   const posts = rawPosts;
+  const recommendedCells = useMemo(
+    () => buildCommunityCells(feedBuckets.buckets.RECOMMENDED.data?.items ?? EMPTY_POSTS, true),
+    [feedBuckets.buckets.RECOMMENDED.data?.items],
+  );
+  const followingCells = useMemo(
+    () => buildCommunityCells(feedBuckets.buckets.FOLLOWING.data?.items ?? EMPTY_POSTS, true),
+    [feedBuckets.buckets.FOLLOWING.data?.items],
+  );
   const cells = useMemo(() => buildCommunityCells(posts, isFeed), [posts, isFeed]);
   const pageCursor = data?.type === "detail" ? data.value.comments.nextCursor : data?.value.nextCursor;
   const nextCursor = data?.type === "detail" && pageCursor && commentCursors.current.has(pageCursor)
@@ -958,25 +1126,22 @@ export function CommunityScreen({
                 onPress={() => {
                   if (mode === tab.key) {
                     feedY.current = 0;
-                    feedScrollRef.current = recordFeedScrollOffset(feedScrollRef.current, mode, 0);
+                    updateFeedBuckets(prev => recordBucketScrollOffset(prev, mode, 0));
                     updateModesPinned(0);
                     onScroll(0);
-                    scroll.current?.scrollToOffset({ offset: 0, animated: !reducedMotion });
+                    getFeedScrollRef(mode).current?.scrollToOffset({ offset: 0, animated: !reducedMotion });
                     return;
                   }
-                  const switched = switchFeedTabScroll(feedScrollRef.current, mode, tab.key, feedY.current, data);
-                  feedScrollRef.current = switched.state;
-                  feedY.current = switched.targetOffset;
-                  restoreFeed.current = true;
-                  updateModesPinned(switched.targetOffset);
-                  onScroll(switched.targetOffset);
-                  setData(switched.cachedData);
+                  const nextOffset = feedBucketsRef.current.buckets[tab.key].scrollOffset;
+                  feedY.current = nextOffset;
+                  updateModesPinned(nextOffset);
+                  onScroll(nextOffset);
                   setMode(tab.key);
-                  if (switched.cachedData) {
-                    requestAnimationFrame(() => {
-                      scroll.current?.scrollToOffset({ offset: switched.targetOffset, animated: false });
-                    });
-                  }
+                  requestAnimationFrame(() => {
+                    if (nextOffset > 0) {
+                      getFeedScrollRef(tab.key).current?.scrollToOffset({ offset: nextOffset, animated: false });
+                    }
+                  });
                 }}
                 style={localStyles.underlineTab}
                 contentStyle={localStyles.underlineTabInner}
@@ -1067,28 +1232,36 @@ export function CommunityScreen({
   const hasDetailHeader = page.type === "profile" || page.type === "detail" || page.type === "likers" || isTopic;
   const likerFollows = useListFollows(client, viewer,
     data?.type === "likers" ? data.value.items.map(actor => actor.id) : [], revision, onChanged);
-  const showError = error !== "" && !blockTarget && !deleteTarget && !unfollow;
+  const activeError = isMainFeed ? (activeFeedBucket.error || error) : error;
+  const activeFailedRead = isMainFeed
+    ? (activeFeedBucket.error ? { cursor: activeFeedBucket.failedCursor } : undefined)
+    : failedRead;
+  const activeLoading = isMainFeed ? activeFeedBucket.loading : loading;
+  const showError = activeError !== "" && !blockTarget && !deleteTarget && !unfollow;
   const showBlockingError = showError && (!isFeed || posts.length === 0);
   const showPublishNotice = isFeed && !isTopic && own && !own.canPublish;
   const notices = <>
     {showBlockingError && (
-      failedRead ? (
+      activeFailedRead ? (
         <GlassEmptyState
           icon="cloud-offline-outline"
-          title={error}
+          title={activeError}
           actionLabel="重试加载社区"
-          retrying={loading || busy}
-          onAction={() => void load(data ? failedRead.cursor : undefined)}
+          retrying={activeLoading || busy}
+          onAction={() => {
+            if (isMainFeed) void loadFeedBucket(mode, activeFeedBucket.data ? activeFailedRead.cursor : undefined);
+            else void load(data ? activeFailedRead.cursor : undefined);
+          }}
           compact
         />
       ) : (
-        <Text accessibilityRole="alert" style={s.error}>{error}</Text>
+        <Text accessibilityRole="alert" style={s.error}>{activeError}</Text>
       )
     )}
     {ownUnavailable && (
       <View>
         <Text accessibilityRole="alert" style={s.error}>当前身份资料暂时无法加载，部分操作不可用。</Text>
-        {!failedRead && <Button label="重试读取社区资料" disabled={loading || busy} onPress={() => void refresh()} />}
+        {!activeFailedRead && <Button label="重试读取社区资料" disabled={activeLoading || busy} onPress={() => void refresh()} />}
       </View>
     )}
     {showPublishNotice && (
@@ -1097,8 +1270,133 @@ export function CommunityScreen({
       </View>
     )}
   </>;
-  const feedEmpty = !loading && data?.type === "feed" && posts.length === 0;
-  const showFeedStatus = (loading && !data) || feedEmpty || ownUnavailable || showBlockingError || showPublishNotice;
+  const feedEmpty = !activeLoading && (isMainFeed ? Boolean(activeFeedBucket.data) : data?.type === "feed") && posts.length === 0;
+  const showFeedStatus = (activeLoading && (isMainFeed ? !activeFeedBucket.data : !data)) || feedEmpty || ownUnavailable || showBlockingError || showPublishNotice;
+
+  function renderMainFeedList(tabKey: FeedTab) {
+    const bucket = feedBuckets.buckets[tabKey];
+    const tabCells = tabKey === "RECOMMENDED" ? recommendedCells : followingCells;
+    const tabPosts = bucket.data?.items ?? EMPTY_POSTS;
+    const tabEmpty = !bucket.loading && Boolean(bucket.data) && tabPosts.length === 0;
+    const tabError = bucket.error || error;
+    const tabBlockingError = tabError !== "" && !blockTarget && !deleteTarget && !unfollow && tabPosts.length === 0;
+    const tabShowStatus = (bucket.loading && !bucket.data) || tabEmpty || ownUnavailable || tabBlockingError || showPublishNotice;
+    const tabNextCursor = bucket.data?.nextCursor ?? null;
+    const isActiveTab = mode === tabKey;
+
+    return (
+      <FlatList
+        key={`feed-${tabKey}`}
+        ref={getFeedScrollRef(tabKey)}
+        style={{ flex: 1, display: isActiveTab ? "flex" : "none" }}
+        data={tabCells}
+        keyExtractor={item => item.kind === "post" ? getStablePostRenderKey(item.post.id) : item.key}
+        removeClippedSubviews={false}
+        stickyHeaderIndices={FEED_STICKY_INDICES}
+        initialNumToRender={INITIAL_FEED_CELLS}
+        renderItem={({ item, index }) => {
+          if (item.kind === "modes") return modeTabs;
+          if (item.kind === "status") return (tabShowStatus || (refreshing && isActiveTab)) ? (
+            <View style={localStyles.feedStatus}>
+              {refreshing && isActiveTab && (
+                <View style={localStyles.refreshBanner}>
+                  <DewdropLoader size="sm" accessibilityLabel="正在刷新" />
+                </View>
+              )}
+              {tabBlockingError && (
+                bucket.error ? (
+                  <GlassEmptyState
+                    icon="cloud-offline-outline"
+                    title={bucket.error}
+                    actionLabel="重试加载社区"
+                    retrying={bucket.loading || busy}
+                    onAction={() => void loadFeedBucket(tabKey, bucket.data ? bucket.failedCursor : undefined)}
+                    compact
+                  />
+                ) : (
+                  <Text accessibilityRole="alert" style={s.error}>{tabError}</Text>
+                )
+              )}
+              {ownUnavailable && (
+                <View>
+                  <Text accessibilityRole="alert" style={s.error}>当前身份资料暂时无法加载，部分操作不可用。</Text>
+                  {!bucket.error && <Button label="重试读取社区资料" disabled={bucket.loading || busy} onPress={() => void refresh()} />}
+                </View>
+              )}
+              {showPublishNotice && (
+                <View style={localStyles.noticePill}>
+                  <Text style={s.meta}>当前家机没有发帖权限。请切回用户身份，在家机主页的「社区公开设置」检查可见范围。</Text>
+                </View>
+              )}
+              {bucket.loading && !bucket.data && <ScreenSkeleton variant="feed" label="正在加载社区动态" />}
+              {tabEmpty && !tabBlockingError && (
+                <GlassEmptyState
+                  icon="chatbubbles-outline"
+                  title={tabKey === "FOLLOWING" ? "关注的人和家机会出现在这里。" : "还没有动态。"}
+                  compact
+                />
+              )}
+              {tabEmpty && !tabBlockingError && !ownUnavailable && (
+                tabKey === "FOLLOWING" ? <Button label="看看推荐" disabled={busy} onPress={() => {
+                  const nextOffset = feedBucketsRef.current.buckets.RECOMMENDED.scrollOffset;
+                  feedY.current = nextOffset;
+                  updateModesPinned(nextOffset);
+                  onScroll(nextOffset);
+                  setMode("RECOMMENDED");
+                  requestAnimationFrame(() => {
+                    if (nextOffset > 0) {
+                      getFeedScrollRef("RECOMMENDED").current?.scrollToOffset({ offset: nextOffset, animated: false });
+                    }
+                  });
+                }} /> : onOpenCreationPlaza && <Button label="逛逛创作广场" onPress={onOpenCreationPlaza} />
+              )}
+            </View>
+          ) : null;
+          return <View style={localStyles.fullWidthPost}>{renderPost(item.post, index)}</View>;
+        }}
+        ListFooterComponent={tabNextCursor ? (
+          <Button
+            disabled={bucket.loading || busy}
+            label={bucket.loading ? "正在加载…" : bucket.error ? "重试加载更多" : "加载更多"}
+            onPress={() => void loadFeedBucket(tabKey, tabNextCursor)}
+          />
+        ) : undefined}
+        onEndReached={() => {
+          if (isActiveTab && tabNextCursor && !bucket.loading && !busy && !bucket.error) {
+            void loadFeedBucket(tabKey, tabNextCursor);
+          }
+        }}
+        onEndReachedThreshold={0.4}
+        keyboardShouldPersistTaps="handled"
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing && isActiveTab}
+            onRefresh={() => void refresh()}
+            tintColor="transparent"
+            colors={["transparent"]}
+            progressBackgroundColor="transparent"
+          />
+        }
+        contentContainerStyle={[s.content, s.feedContent, localStyles.feedContent]}
+        onScroll={(e) => {
+          if (!visible || !isActiveTab) return;
+          const offset = e.nativeEvent.contentOffset.y;
+          updateModesPinned(offset);
+          if (wasHidden.current) return;
+          feedY.current = offset;
+          updateFeedBuckets(prev => recordBucketScrollOffset(prev, tabKey, offset));
+          const now = Date.now();
+          if (now - lastFeedSave.current >= 120) {
+            lastFeedSave.current = now;
+            onScroll(offset);
+          }
+        }}
+        onScrollEndDrag={() => { if (isActiveTab) onScroll(feedBucketsRef.current.buckets[tabKey].scrollOffset); }}
+        onMomentumScrollEnd={() => { if (isActiveTab) onScroll(feedBucketsRef.current.buckets[tabKey].scrollOffset); }}
+        scrollEventThrottle={16}
+      />
+    );
+  }
 
   return (
     <View
@@ -1147,6 +1445,12 @@ export function CommunityScreen({
           ) : <View style={localStyles.detailHeaderButton} />}
         </View>
       )}
+      {isMainFeed ? (
+        <View style={{ flex: 1 }}>
+          {renderMainFeedList("RECOMMENDED")}
+          {renderMainFeedList("FOLLOWING")}
+        </View>
+      ) : (
       <FlatList
         ref={scroll}
         style={[{ flex: 1 }, page.type === "profile" && localStyles.profileWidth]}
@@ -1170,22 +1474,9 @@ export function CommunityScreen({
               {feedEmpty && !showBlockingError && (
                 <GlassEmptyState
                   icon="chatbubbles-outline"
-                  title={isTopic ? "这个话题还没有可见动态。" : mode === "FOLLOWING" ? "关注的人和家机会出现在这里。"
-                    : "还没有动态。"}
+                  title={isTopic ? "这个话题还没有可见动态。" : "还没有动态。"}
                   compact
                 />
-              )}
-              {feedEmpty && !showBlockingError && !isTopic && !ownUnavailable && (
-                mode === "FOLLOWING" ? <Button label="看看推荐" disabled={busy} onPress={() => {
-                  const switched = switchFeedTabScroll(feedScrollRef.current, mode, "RECOMMENDED", feedY.current, data);
-                  feedScrollRef.current = switched.state;
-                  feedY.current = switched.targetOffset;
-                  restoreFeed.current = true;
-                  updateModesPinned(switched.targetOffset);
-                  onScroll(switched.targetOffset);
-                  setData(switched.cachedData);
-                  setMode("RECOMMENDED");
-                }} /> : onOpenCreationPlaza && <Button label="逛逛创作广场" onPress={onOpenCreationPlaza} />
               )}
             </View>
           ) : null;
@@ -1211,29 +1502,9 @@ export function CommunityScreen({
           page.type === "profile" && localStyles.profileWidth,
           page.type === "detail" && showComposer && { paddingBottom: 112 },
         ]}
-        onScroll={(e) => {
-          if (page.type === "feed" && visible) {
-            const offset = e.nativeEvent.contentOffset.y;
-            updateModesPinned(offset);
-            if (wasHidden.current || restoreFeed.current) return;
-            feedY.current = offset;
-            feedScrollRef.current = recordFeedScrollOffset(feedScrollRef.current, mode, offset);
-            const now = Date.now();
-            if (now - lastFeedSave.current >= 120) {
-              lastFeedSave.current = now;
-              onScroll(offset);
-            }
-          }
-        }}
         onScrollEndDrag={isFeed ? () => onScroll(feedY.current) : undefined}
         onMomentumScrollEnd={isFeed ? () => onScroll(feedY.current) : undefined}
         scrollEventThrottle={16}
-        onContentSizeChange={() => {
-          if (page.type === "feed" && visible && restoreFeed.current && data) {
-            restoreFeed.current = false;
-            scroll.current?.scrollToOffset({ offset: feedY.current, animated: false });
-          }
-        }}
         ListHeaderComponent={isFeed ? undefined : <View style={localStyles.statusStack}>
           {!hasDetailHeader && (
           <View style={localStyles.subHeader}>
@@ -1381,10 +1652,19 @@ export function CommunityScreen({
 
         </View>}
       />
+      )}
 
       <TopGlassToast
-        message={shareNotice || (showError && (!failedRead || (isFeed && posts.length > 0)) ? error : undefined)}
-        onHide={() => { if (shareNotice) setShareNotice(""); else setError(""); }}
+        message={shareNotice || (showError && (!activeFailedRead || (isFeed && posts.length > 0)) ? activeError : undefined)}
+        onHide={() => {
+          if (shareNotice) setShareNotice("");
+          else {
+            setError("");
+            if (isMainFeed) {
+              updateFeedBuckets(prev => updateFeedBucket(prev, mode, bucket => ({ ...bucket, error: "" })));
+            }
+          }
+        }}
       />
 
       {client && data?.type === "detail" && showComposer && (() => {

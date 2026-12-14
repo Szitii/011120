@@ -8,9 +8,14 @@ import {
   type SavedPostDraft,
 } from "../src/community/draftBox.ts";
 import {
+  createFeedBucketStore,
   createFeedScrollState,
+  recordBucketScrollOffset,
   recordFeedScrollOffset,
+  shouldFetchFeedBucket,
   switchFeedTabScroll,
+  syncFeedBucketIdentity,
+  updateFeedBucket,
 } from "../src/community/feed-scroll.ts";
 import {
   formatIdentityKey,
@@ -90,6 +95,59 @@ test("feed scroll state preserves independent offsets and caches for RECOMMENDED
   assert.equal(state.offsets.RECOMMENDED, 0);
   state = recordFeedScrollOffset(state, "RECOMMENDED", Number.NaN);
   assert.equal(state.offsets.RECOMMENDED, 0);
+});
+
+test("feed bucket store isolates RECOMMENDED and FOLLOWING caches, offsets, and identity switches", () => {
+  type Page = { items: string[]; nextCursor: string | null };
+  let store = createFeedBucketStore<Page>("OWNER:user-1", 150);
+
+  assert.equal(store.identityKey, "OWNER:user-1");
+  assert.equal(store.buckets.RECOMMENDED.scrollOffset, 150);
+  assert.equal(store.buckets.FOLLOWING.scrollOffset, 0);
+  assert.equal(shouldFetchFeedBucket(store, "RECOMMENDED"), true);
+  assert.equal(shouldFetchFeedBucket(store, "FOLLOWING"), true);
+
+  // Load RECOMMENDED (2 pages) and scroll to 820
+  store = updateFeedBucket(store, "RECOMMENDED", b => ({
+    ...b,
+    data: { items: ["r1", "r2", "r3"], nextCursor: "c2" },
+    loaded: true,
+    loading: false,
+    pages: 2,
+  }));
+  store = recordBucketScrollOffset(store, "RECOMMENDED", 820);
+
+  // Switching to FOLLOWING should still need initial fetch for FOLLOWING, without touching RECOMMENDED
+  assert.equal(shouldFetchFeedBucket(store, "FOLLOWING"), true);
+  assert.equal(shouldFetchFeedBucket(store, "RECOMMENDED"), false);
+
+  // Load FOLLOWING and scroll to 340
+  store = updateFeedBucket(store, "FOLLOWING", b => ({
+    ...b,
+    data: { items: ["f1"], nextCursor: null },
+    loaded: true,
+    loading: false,
+    pages: 1,
+  }));
+  store = recordBucketScrollOffset(store, "FOLLOWING", 340);
+
+  // Switching back to RECOMMENDED: already loaded -> no re-fetch, no skeleton, exact offset & pages preserved
+  assert.equal(shouldFetchFeedBucket(store, "RECOMMENDED"), false);
+  assert.deepEqual(store.buckets.RECOMMENDED.data, { items: ["r1", "r2", "r3"], nextCursor: "c2" });
+  assert.equal(store.buckets.RECOMMENDED.pages, 2);
+  assert.equal(store.buckets.RECOMMENDED.scrollOffset, 820);
+  assert.equal(store.buckets.FOLLOWING.scrollOffset, 340);
+
+  // Switching identity resets both buckets to prevent cross-account leakage
+  store = syncFeedBucketIdentity(store, "COMPANION:comp-1");
+  assert.equal(store.identityKey, "COMPANION:comp-1");
+  assert.equal(store.buckets.RECOMMENDED.data, undefined);
+  assert.equal(store.buckets.RECOMMENDED.loaded, false);
+  assert.equal(store.buckets.RECOMMENDED.scrollOffset, 0);
+  assert.equal(store.buckets.FOLLOWING.data, undefined);
+  assert.equal(store.buckets.FOLLOWING.loaded, false);
+  assert.equal(store.buckets.FOLLOWING.scrollOffset, 0);
+  assert.equal(shouldFetchFeedBucket(store, "RECOMMENDED"), true);
 });
 
 test("mergeLegacyDraftIntoBox updates existing draft in place without duplication and preserves photos", async () => {

@@ -846,3 +846,8 @@
   3. **图文草稿恢复与断网/连点容错**：在 `draftBox.ts` 抽离 `mergeLegacyDraftIntoBox` 与 `partitionRestorablePhotos`，修复编辑旧草稿时 `legacyKey` 迁移重复建稿的问题，保留文字与本地图片；为 `CommunityShareSheet.tsx` 的复制与系统分享补齐 `inFlight` 防连点锁，断网/失败保留草稿与评论输入并通过 `TopGlassToast` 中文提示；
   4. **双列表阅读位置与空态/范围说明**：抽离 `feed-scroll.ts`（`createFeedScrollState` / `recordFeedScrollOffset` / `switchFeedTabScroll`），为 `CommunityScreen.tsx` 的「推荐」「关注」分别保留独立滚动偏移量与列表快照，切分段或从详情/主页返回不跳顶；修正 `SkillHallScreen.tsx`「我的投稿」在 `!mine` 时也稳定展示 `GlassEmptyState` +「去投稿」主按钮；更新 `ShellScreens.tsx`「我赞过的」无边框轻提示文案（`基于当前可见社区流筛选，暂不包含较早或不可见记录。`）；
   5. **单测与本地校验**：新增 `frontend/test/community-reliability.test.ts`，在 `frontend/` 通过 `npx tsc --noEmit`、`npm test`（416/416）、`git diff --check` 与 8086 iOS bundle HTTP 200；待真机 Reload 验收。
+
+- [x] 2026-12-15 00:51 ｜ W60（根治「推荐 / 关注」切换闪骨架屏 + 阅读位置跳顶，分支 `feat/community-reliability`）：
+  1. **按 `feedMode` 分桶缓存列表数据**：在 `feed-scroll.ts` 抽离 `FeedBucketStore`（`createFeedBucketStore` / `syncFeedBucketIdentity` / `updateFeedBucket` / `recordBucketScrollOffset` / `shouldFetchFeedBucket`），将 `RECOMMENDED` 与 `FOLLOWING` 的列表数据、分页游标、页数、加载态与报错按当前 `identityKey` 隔离缓存；切 Tab 时若目标分桶已有缓存立即同步渲染且不重拉、不闪骨架屏，切身份时自动隔离重置；
+  2. **双 `FlatList` 常驻保活**：在 `CommunityScreen.tsx` 为 `RECOMMENDED` 与 `FOLLOWING` 各自保留独立的 `<FlatList>` 实例（通过 `display: "flex" | "none"` 切换，不卸载重建），并配对独立 `feedScopes` 与 `onScroll` 激活态门控，彻底消除切换时的重排与回顶跳动，同时保留从详情/他人主页返回时的原阅读位置；
+  3. **单测与校验**：在 `test/community-reliability.test.ts` 补充双分桶缓存隔离、切 Tab 免重拉与切身份重置单测，在 `frontend/` 通过 `npx tsc --noEmit`、`npm test`（417/417）、`git diff --check` 与 8086 iOS bundle HTTP 200；待真机 Reload 复测。
