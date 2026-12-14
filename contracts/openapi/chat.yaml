@@ -1307,6 +1307,68 @@ paths:
               schema: {$ref: '#/components/schemas/VoiceList'}
         '401': *problem
         '403': *problem
+    post:
+      operationId: cloneVoice
+      summary: A voice of the Owner's own, cloned from a recording of one person speaking
+      description: |
+        The speech provider makes a voice of the recording (10 seconds to 5 minutes, no music); the
+        recording itself is not kept. Only its Owner sees the voice and only their Companions speak
+        with it: set it as `voice` in the chat settings like one of the catalog. Behind the operators'
+        switch (`cloning.available` in GET /voices, `voiceClone` in GET /features).
+        409 `OWN_VOICE_LIMIT`: the Owner has as many as allowed, delete one first.
+        503 `VOICE_CLONE_UNAVAILABLE`: switched off, or no provider. 503 `VOICE_CLONE_FAILED`: the
+        provider could not make a voice of this recording; nothing was kept.
+      x-capability-status: implemented
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [name, audio, mime, durationMs, consent]
+              properties:
+                name: {type: string, minLength: 1, maxLength: 20}
+                audio: {type: string, description: 'The recording, base64. At most 700 KB before encoding.'}
+                mime: {type: string, enum: [audio/mp4, audio/mpeg, audio/wav]}
+                durationMs: {type: integer, minimum: 10000, maximum: 300000}
+                consent: {const: true, description: The Owner declares that they may use the voice in the recording.}
+      responses:
+        '201':
+          description: The new voice
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/OwnVoice'}
+        '400': *problem
+        '401': *problem
+        '403': *problem
+        '409': *problem
+        '503': *problem
+  /voices/{voiceId}:
+    parameters:
+    - name: voiceId
+      in: path
+      required: true
+      schema: {type: string, pattern: '^own-[a-f0-9]{12}$'}
+    delete:
+      operationId: deleteOwnVoice
+      summary: Delete one of the Owner's own voices
+      description: Gone at once; a Companion still set to it writes instead of speaking. The voice is deleted at the provider too.
+      x-capability-status: implemented
+      responses:
+        '200':
+          description: Deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, deleted]
+                properties:
+                  id: {type: string}
+                  deleted: {const: true}
+        '401': *problem
+        '403': *problem
+        '404': *problem
   /voices/{voiceId}/sample:
     parameters:
     - name: voiceId
@@ -3696,6 +3758,20 @@ components:
         items: {type: array, items: {$ref: '#/components/schemas/VoiceInfo'}}
         available: {type: boolean, description: false - Companions cannot answer with voice messages on this server.}
         input: {type: boolean, description: 'true - the Owner can send voice messages (POST /chats/{chatId}/voice).'}
+        own: {type: array, description: 'The Owner''s own voices, newest first.', items: {$ref: '#/components/schemas/OwnVoice'}}
+        cloning:
+          type: object
+          required: [available, limit]
+          properties:
+            available: {type: boolean, description: 'false - hide "clone a voice" (switched off, or no provider).'}
+            limit: {type: integer, description: How many voices of their own an Owner may have.}
+    OwnVoice:
+      type: object
+      required: [id, name, createdAt]
+      properties:
+        id: {type: string, pattern: '^own-[a-f0-9]{12}$'}
+        name: {type: string}
+        createdAt: {type: string, format: date-time}
     ChatModelInfo:
       type: object
       required: [id, name, provider, tier, inputPerMTok, outputPerMTok, available]

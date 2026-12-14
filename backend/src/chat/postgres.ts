@@ -477,6 +477,37 @@ export class PostgresChatAdapter implements ChatPort {
     await this.#payload("select public.voice_usage_add($1,$2,$3) as payload", [kind, Math.max(0, Math.round(amount)), sample]);
   }
 
+  async ownVoices(): Promise<{ items: { id: string; name: string; createdAt: string }[]; limit: number; cloning: boolean }> {
+    const payload = await this.#object("select public.own_voices() as payload", []) as { items?: unknown; limit?: unknown; cloning?: unknown };
+    return { items: Array.isArray(payload.items) ? payload.items as { id: string; name: string; createdAt: string }[] : [],
+      limit: typeof payload.limit === "number" ? payload.limit : 0, cloning: payload.cloning === true };
+  }
+
+  async voiceCloneBegin(name: string, consent: boolean): Promise<{ id: string }> {
+    return await this.#object("select public.voice_clone_begin($1,$2) as payload", [name, consent]) as { id: string };
+  }
+
+  voiceCloneFinish(id: string, provider: string, providerVoice: string): Promise<unknown> {
+    return this.#object("select public.voice_clone_finish($1,$2,$3) as payload", [id, provider, providerVoice]);
+  }
+
+  async voiceCloneFail(id: string): Promise<void> {
+    await this.#payload("select public.voice_clone_fail($1) as payload", [id]);
+  }
+
+  async ownVoice(id: string): Promise<{ provider: string; providerVoice: string } | null> {
+    const payload = await this.#payload("select public.own_voice($1) as payload", [id]);
+    return payload === null ? null : this.#check(payload) as { provider: string; providerVoice: string };
+  }
+
+  async ownVoiceRemove(id: string): Promise<{ provider: string; providerVoice: string }> {
+    return await this.#object("select public.own_voice_remove($1) as payload", [id]) as { provider: string; providerVoice: string };
+  }
+
+  async ownVoiceForgotten(id: string): Promise<void> {
+    await this.#payload("select public.own_voice_forgotten($1) as payload", [id]);
+  }
+
   async voiceSent(chatId: string, keyHash: string): Promise<unknown> {
     const payload = await this.#payload("select public.chat_voice_sent($1,$2) as payload", [chatId, keyHash]);
     return payload === null ? null : this.#check(payload);
