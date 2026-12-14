@@ -15,6 +15,7 @@ import {
   MAX_IMPORT_BYTES,
   MAX_MEMORIES,
   MAX_MEMORY_LENGTH,
+  MAX_PERSONA_LENGTH,
   MAX_WORLD_BODY_LENGTH,
   MAX_WORLD_ENTRIES,
   MAX_WORLD_KEY_LENGTH,
@@ -241,7 +242,7 @@ export function parseCharacterCard(payload: Uint8Array): ParseResult {
     }
 
     const isIdentityCandidateSource = field === "name" || field === "description" || field === "personality" || field === "memories"
-      || field === "mes_example";
+      || field === "mes_example" || field === "persona";
     // The world book is scanned entry by entry below: only an entry's own words block that entry.
     if (field !== "character_book") scanStrings(value, path, isIdentityCandidateSource ? "CANDIDATE_BLOCKED" : "EXCLUDED");
     if (field === "name" && typeof value === "string" && value.trim().length > MAX_DISPLAY_NAME_LENGTH) {
@@ -350,6 +351,16 @@ export function parseCharacterCard(payload: Uint8Array): ParseResult {
 
   if (!candidates.some((entry) => entry.field === "displayName")) {
     throw new ImportPolicyError("IMPORT_NAME_REQUIRED", "A non-empty character name is required.");
+  }
+  // Our own `persona` field: the whole persona as one text, offered as the Companion's 人设 (body), cut to what the models are told.
+  const persona = data.persona;
+  if (typeof persona === "string" && persona.trim() !== "") {
+    const path = `${prefix}.persona`;
+    const kept = cutTo(persona.trim(), MAX_PERSONA_LENGTH);
+    if (kept !== persona.trim()) {
+      addFinding(path, "FIELD_CONSTRAINT", "INFO", "OWNER_REVIEW", persona, `Cut to ${MAX_PERSONA_LENGTH} characters`);
+    }
+    candidates.push(candidate("candidate-body", "body", kept, path, (findingIdsByPath.get(path) ?? []).filter((id) => blockingIds.has(id))));
   }
   // The card's example dialogue (`mes_example`): offered as the persona's 示例对话, cut to what the models are told.
   const example = data.mes_example;

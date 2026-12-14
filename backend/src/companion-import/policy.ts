@@ -12,6 +12,8 @@ export const MAX_DISPLAY_NAME_LENGTH = 200;
 /** Memories offered by a card (our `memories` field): at most this many, each at most this many characters. */
 export const MAX_MEMORIES = 50;
 export const MAX_MEMORY_LENGTH = 500;
+/** The one persona text (our `persona` field, the Companion's `body`) is offered cut to this many characters: what the models are told of it. */
+export const MAX_PERSONA_LENGTH = 3000;
 /** A card's example dialogue (`mes_example`) is offered cut to this many characters. */
 export const MAX_EXAMPLE_LENGTH = 1500;
 /**
@@ -41,6 +43,7 @@ export const KNOWN_CARD_FIELDS = new Set([
   "character_version",
   "tags",
   "memories",
+  "persona",
   "mes_example",
   "character_book",
   ...PROMPT_ONLY_FIELDS,

@@ -383,6 +383,55 @@ describe("server-only MVP HTTP/API boundary", () => {
     assert.equal(approval.companionId, id("3"));
   });
 
+  it("names the speakers of a chat export and makes a twin of one of them as an import review", async () => {
+    const { api, owner } = harness();
+    const text = Array.from({ length: 40 }, (_, n) => `我：在吗${n}\n阿青：在的${n}`).join("\n");
+    const speakers = await api.handle(request("POST", "/v0/chat-logs/speakers", { text }));
+    assert.equal(speakers.status, 200);
+    assert.deepEqual(speakers.body, { format: "PLAIN_TEXT", messages: 80, speakers: [
+      { id: "我", name: "我", messages: 40, self: false }, { id: "阿青", name: "阿青", messages: 40, self: false }] });
+    // Looking at an export keeps nothing.
+    assert.equal(owner.calls.length, 0);
+
+    const created = await api.handle(request("POST", "/v0/companion-imports/chat-log", { text, speaker: "阿青", name: "青青" }, { "idempotency-key": "chat-log-key-00001" }));
+    assert.equal(created.status, 201);
+    const review = created.body as { status: string; parserVersion: string; sourceFormat: string; draft: { candidates: { field: string; approvable: boolean }[] }; findings: unknown[];
+      chatLog: { format: string; messages: number; examples: number } };
+    assert.deepEqual([review.status, review.parserVersion, review.sourceFormat], ["REVIEWABLE", "chat-log/0.1.0", "CHARACTER_CARD_JSON_V2"]);
+    assert.deepEqual(review.draft.candidates.map(candidate => [candidate.field, candidate.approvable]), [["displayName", true], ["body", true], ["dialogueExamples", true]]);
+    assert.deepEqual(review.findings, []);
+    assert.deepEqual([review.chatLog.format, review.chatLog.messages], ["PLAIN_TEXT", 40]);
+    assert.ok(review.chatLog.examples >= 20);
+    // What is handed on to be kept is the card made of the export, not the export.
+    const kept = owner.calls.at(-1)!.input as { rawPayload: string; byteLength: number; parserVersion: string };
+    const card = JSON.parse(kept.rawPayload) as { spec: string; data: { name: string; persona: string; mes_example: string } };
+    assert.deepEqual([card.spec, card.data.name, Object.keys(card.data).sort()], ["chara_card_v2", "青青", ["mes_example", "name", "persona"]]);
+    assert.match(card.data.mes_example, /^主人：在吗\d+\n青青：在的\d+/);
+    assert.equal(kept.byteLength, Buffer.byteLength(kept.rawPayload));
+    // The Companion is called what the export calls the person when no name is given.
+    const named = await api.handle(request("POST", "/v0/companion-imports/chat-log", { text, speaker: "阿青" }, { "idempotency-key": "chat-log-key-00002" }));
+    assert.equal((JSON.parse((owner.calls.at(-1)!.input as { rawPayload: string }).rawPayload) as { data: { name: string } }).data.name, "阿青");
+    assert.equal(named.status, 201);
+
+    const calls = owner.calls.length;
+    const refused = async (path: string, body: unknown, headers: Record<string, string> = { "idempotency-key": "chat-log-key-00003" }) => {
+      const response = await api.handle(request("POST", path, body, headers));
+      return [response.status, (response.body as { code: string }).code];
+    };
+    assert.deepEqual(await refused("/v0/companion-imports/chat-log", { text, speaker: "阿青" }, {}), [400, "IDEMPOTENCY_KEY_REQUIRED"]);
+    assert.deepEqual(await refused("/v0/companion-imports/chat-log", { text, speaker: "阿青", extra: 1 }), [400, "INVALID_REQUEST"]);
+    assert.deepEqual(await refused("/v0/companion-imports/chat-log", { text: 5, speaker: "阿青" }), [400, "INVALID_REQUEST"]);
+    assert.deepEqual(await refused("/v0/companion-imports/chat-log", { text, speaker: "阿青", name: "" }), [400, "INVALID_REQUEST"]);
+    assert.deepEqual(await refused("/v0/companion-imports/chat-log", { text }), [400, "INVALID_REQUEST"]);
+    assert.deepEqual(await refused("/v0/companion-imports/chat-log", { text: "nothing to read", speaker: "阿青" }), [400, "CHAT_LOG_UNREADABLE"]);
+    assert.deepEqual(await refused("/v0/companion-imports/chat-log", { text, speaker: "谁" }), [400, "CHAT_LOG_SPEAKER_UNKNOWN"]);
+    assert.deepEqual(await refused("/v0/companion-imports/chat-log", { text: "我：在吗\n阿青：在\n我：好\n阿青：嗯", speaker: "阿青" }), [400, "CHAT_LOG_TOO_SHORT"]);
+    assert.deepEqual(await refused("/v0/chat-logs/speakers", { text: "" }), [400, "INVALID_REQUEST"]);
+    assert.deepEqual(await refused("/v0/chat-logs/speakers", { text, speaker: "阿青" }), [400, "INVALID_REQUEST"]);
+    assert.deepEqual(await refused("/v0/chat-logs/speakers", { text: "nothing to read" }), [400, "CHAT_LOG_UNREADABLE"]);
+    assert.equal(owner.calls.length, calls);
+  });
+
   it("rejects array values for enumerated fields instead of coercing them to strings", async () => {
     const { api, owner } = harness();
     const controls = await api.handle(request(

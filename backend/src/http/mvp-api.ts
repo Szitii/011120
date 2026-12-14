@@ -10,6 +10,8 @@ import { handleCommunityRequest, readBefore } from "../community/http.ts";
 import { canonicalJson, contentHash, sha256 } from "../companion-import/canonical.ts";
 import { parseCharacterCard, parserMetadata } from "../companion-import/parser.ts";
 import { ImportPolicyError } from "../companion-import/errors.ts";
+import { MAX_CHAT_LOG_BYTES, parseChatLog } from "../chat-log/parse.ts";
+import { CHAT_LOG_PARSER_VERSION, twinOf } from "../chat-log/twin.ts";
 import { PostgresPersistenceError } from "../persistence/postgres/types.ts";
 import {
   ApiAuthenticationError,
@@ -369,11 +371,11 @@ const acknowledgeLifeEvent: Handler = async ({ params, session }) =>
 const readLifeEventInbox: Handler = async ({ request, session }) =>
   [200, await session.owner.readLifeEventInbox(readBefore(request))];
 
-const createCompanionImport: Handler = async (context) => {
-  const idempotencyKeyHash = idempotencyHash(context, "companion-import");
+/** A character card through the import firewall, kept as a review the Owner ticks and approves. */
+const importCard = async (context: RouteContext, card: ObjectValue, parserVersion: string, idempotencyKeyHash: string) => {
   let rawPayload: string;
   try {
-    rawPayload = canonicalJson(requireAnyObject(context.request));
+    rawPayload = canonicalJson(card);
   } catch (error) {
     // Nested thousands deep: the walk runs out of stack before the parser's own depth check is reached.
     if (error instanceof RangeError) throw new ImportPolicyError("IMPORT_MAX_DEPTH_EXCEEDED", "Import nesting exceeds the parser limit.");
@@ -382,18 +384,50 @@ const createCompanionImport: Handler = async (context) => {
   const bytes = new TextEncoder().encode(rawPayload);
   const parsed = parseCharacterCard(bytes);
   const originalSha256 = sha256(bytes);
-  return [201, await context.session.owner.createCompanionImport({
+  return context.session.owner.createCompanionImport({
     rawPayload,
     originalSha256,
     byteLength: bytes.byteLength,
-    parserVersion: parserMetadata.parserVersion,
+    parserVersion,
     policyVersion: parserMetadata.policyVersion,
     sourceFormat: parsed.sourceFormat,
     draft: parsed.draft,
     findings: parsed.findings,
     idempotencyKeyHash,
     requestHash: contentHash({ originalSha256, sourceFormat: parsed.sourceFormat }),
-  })];
+  });
+};
+
+const createCompanionImport: Handler = async (context) => {
+  const idempotencyKeyHash = idempotencyHash(context, "companion-import");
+  return [201, await importCard(context, requireAnyObject(context.request), parserMetadata.parserVersion, idempotencyKeyHash)];
+};
+
+/** A chat export as the request carries it: the file's text, whole. */
+const chatLogText = (value: unknown): string => requireString(value, "text", 1, MAX_CHAT_LOG_BYTES);
+
+/**
+ * POST /v0/chat-logs/speakers: who is in a chat export and how much each of them wrote, so the Owner
+ * can say whose twin to make. Nothing is kept: the app sends the export again with its choice.
+ */
+const readChatLogSpeakers: Handler = async ({ request }) => {
+  const log = parseChatLog(chatLogText(requireObject(request, ["text"]).text));
+  return [200, { format: log.format, messages: log.messages.length, speakers: log.speakers }];
+};
+
+/**
+ * POST /v0/companion-imports/chat-log: a Companion that talks like one person of a chat export.
+ * The export is read here and not kept; what is made of it (a name, a persona text of counted
+ * habits, real exchanges as the example dialogue) is a character card and goes through the same
+ * review as one the Owner uploads. The answer is that review, with what it was made from.
+ */
+const createChatLogImport: Handler = async (context) => {
+  const idempotencyKeyHash = idempotencyHash(context, "companion-import");
+  const body = requireObject(context.request, ["text", "speaker", "name"]);
+  const log = parseChatLog(chatLogText(body.text));
+  const twin = twinOf(log, requireString(body.speaker, "speaker", 1, 200), body.name === undefined ? undefined : requireString(body.name, "name", 1, 200));
+  const review = await importCard(context, twin.card, CHAT_LOG_PARSER_VERSION, idempotencyKeyHash);
+  return [201, { ...review, chatLog: { format: log.format, messages: twin.messages, examples: twin.examples } }];
 };
 
 const getCompanionImportReview: Handler = async ({ params, session }) =>
@@ -469,6 +503,8 @@ const ROUTES: readonly (readonly [method: string, path: RegExp, handler: Handler
   ["PUT", /^\/v0\/life-event-inbox\/read$/, readLifeEventInbox],
   ["PUT", /^\/v0\/life-event-inbox\/([^/]+)\/read$/, acknowledgeLifeEvent],
   ["POST", /^\/v0\/companion-imports$/, createCompanionImport],
+  ["POST", /^\/v0\/companion-imports\/chat-log$/, createChatLogImport],
+  ["POST", /^\/v0\/chat-logs\/speakers$/, readChatLogSpeakers],
   ["GET", /^\/v0\/companion-imports\/([^/]+)$/, getCompanionImportReview],
   ["POST", /^\/v0\/companion-imports\/([^/]+)\/approve$/, approveCompanionImport],
   ["GET", /^\/v0\/controls$/, getControls],

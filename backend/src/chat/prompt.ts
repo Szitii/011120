@@ -11,7 +11,7 @@
  * The rules about how to talk and what to write can be reworded by the operators (prompt-texts.ts,
  * passed in as `texts`); the lines written out here cannot.
  */
-import { MAX_EXAMPLE_LENGTH, maskCredentials } from "../companion-import/policy.ts";
+import { MAX_EXAMPLE_LENGTH, MAX_PERSONA_LENGTH, maskCredentials } from "../companion-import/policy.ts";
 import type { CompanionAction } from "../../../contracts/companion-actions.ts";
 import type { CompanionMood, MoodWord } from "../../../contracts/chat.ts";
 import type { ChatClaim, DiaryJob, FollowUp, FollowUpNote, HistoryImage, HistoryShare, LifeJob, MemoryJob, MemoryNote, MoodChange, PostJob, Remembered, ReminderChange, SkillNote, WorldNote } from "./port.ts";
@@ -454,7 +454,7 @@ function describe(value: unknown): string {
 export const PERSONA_CHARS = 600;
 
 /** How long the one persona text (body) may be, in characters. */
-export const PERSONA_BODY_CHARS = 3000;
+export const PERSONA_BODY_CHARS = MAX_PERSONA_LENGTH;
 
 /** A multi-line text as the models are told it: credentials masked, at most one blank line in a row, cut at `max`. */
 const block = (value: unknown, max: number): string => typeof value !== "string" ? ""
