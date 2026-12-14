@@ -832,3 +832,8 @@
   1. 根因定位与结构分离（`LiquidSegmentedControl.tsx` / `FloatingGlassTabs.tsx`）：`PressableScale` 在检测到 `tab` 的 `borderRadius` 时会给内层 `Animated.View`（`tabContent`）强制加 `overflow: "hidden"`，而原 `tabContent` 缺 `flex: 1` 仅按内容高度（~37pt）收缩，导致 `top: -4` 的角标被顶边水平切掉；同时将 `FloatingGlassTabs` 中的 `LiquidGlassSurface` 抽离为底层 `StyleSheet.absoluteFill`，前景 `dock` 与 `iconBox` 强制 `overflow: "visible"`、`tabContent` 补回 `flex: 1` 撑满 `54pt` 高度；
   2. 全量角标兼容与防回归单测（`FloatingGlassTabs.tsx` / `test/polish-step2.test.ts`）：角标固定 `height: 16, lineHeight: 16, borderRadius: 8`，按位数自适应 `right`（1 位 `-8`、2 位 `-10`、`99+` `-13`）并启用 `tabular-nums`；复核铃铛 `bellDot` 与头像 `unreadDot` 均无裁切隐患，并补充结构防裁切单测。
   校验：`npx tsc --noEmit`、`npm test`（412/412）、`git diff --check` 与 8086 iOS 200 通过；待真机 Reload 验收。
+
+- [x] 2026-12-14 23:40 ｜ W58（底栏「消息」角标强弱分级方案 A）：
+  1. 强弱分级纯函数与接入（`src/state/badges.ts` / `App.tsx` / `FloatingGlassTabs.tsx`）：抽离 `resolveMessagesTabBadge(chatUnread, noticeUnread)`，当未读聊天数 `> 0` 时仅显示未读聊天数字（不混入未读通知），当未读聊天数为 `0` 且未读通知数 `> 0` 时降级为 `8×8` 小红点（`dotBadge`），两者皆 `0` 时隐藏；消息顶栏铃铛 `🔔` 保持未读通知红点；
+  2. 单元测试与结构防裁切（`test/polish-step2.test.ts`）：补充 `resolveMessagesTabBadge` 边界单测，并保持 `LiquidGlassSurface` 底层裁切与前景 `overflow: "visible"` 分离。
+  校验：`npx tsc --noEmit`、`npm test`（413/413）、`git diff --check` 与 8086 iOS 200 通过；待真机 Reload 验收。

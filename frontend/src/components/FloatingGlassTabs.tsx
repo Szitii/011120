@@ -6,6 +6,7 @@ import { ProgressiveBlurEdge } from "./ProgressiveBlurEdge";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import { CHROME, RADIUS } from "../theme/layoutTokens";
 import { ROOT_TABS, type RootTab } from "../state/navigation";
+import type { TabBadgeState } from "../state/badges";
 
 const TAB_ITEMS = {
   world: { label: "社区", icon: "people-outline", activeIcon: "people" },
@@ -21,6 +22,7 @@ export function FloatingGlassTabs({
   current,
   onSelect,
   unread = 0,
+  messagesBadge,
   myBadge = 0,
   showEdgeFade = true,
 }: {
@@ -29,18 +31,28 @@ export function FloatingGlassTabs({
   onHeight: (height: number) => void;
   current: RootTab;
   unread?: number;
+  messagesBadge?: TabBadgeState;
   myBadge?: number;
   showEdgeFade?: boolean;
   onSelect: (tab: RootTab) => void;
 }) {
   const { skin, ui } = useSkin();
   const styles = useThemedStyles(createStyles);
-  const badges = { world: 0, home: 0, messages: unread, my: myBadge };
-  const tabs = ROOT_TABS.map(key => ({
-    key,
-    label: TAB_ITEMS[key].label,
-    accessibilityHint: badges[key] ? `${badges[key]} 条未读` : undefined,
-  }));
+  const resolvedMessagesBadge: TabBadgeState = messagesBadge ?? (unread > 0 ? { kind: "count", count: unread } : { kind: "none" });
+  const badges: Record<RootTab, TabBadgeState> = {
+    world: { kind: "none" },
+    home: { kind: "none" },
+    messages: resolvedMessagesBadge,
+    my: myBadge > 0 ? { kind: "count", count: myBadge } : { kind: "none" },
+  };
+  const tabs = ROOT_TABS.map(key => {
+    const badge = badges[key];
+    return {
+      key,
+      label: TAB_ITEMS[key].label,
+      accessibilityHint: badge.kind === "count" ? `${badge.count} 条未读` : badge.kind === "dot" ? "有未读通知" : undefined,
+    };
+  });
 
   return (
     <>
@@ -83,13 +95,13 @@ export function FloatingGlassTabs({
             renderContent={(key, active) => {
               const item = TAB_ITEMS[key];
               const color = active ? skin.colors.tabActive : ui.secondaryIcon;
-              const count = badges[key];
-              const badgeLabel = count > 99 ? "99+" : String(count);
+              const badge = badges[key];
+              const badgeLabel = badge.kind === "count" ? (badge.count > 99 ? "99+" : String(badge.count)) : "";
               const badgeOffset = badgeLabel.length > 2 ? -13 : badgeLabel.length === 2 ? -10 : -8;
               return <>
                 <View style={styles.iconBox}>
                   <Ionicons name={active ? item.activeIcon : item.icon} size={18} color={color} />
-                  {count > 0 && (
+                  {badge.kind === "count" && (
                     <Text
                       numberOfLines={1}
                       style={[
@@ -99,6 +111,9 @@ export function FloatingGlassTabs({
                     >
                       {badgeLabel}
                     </Text>
+                  )}
+                  {badge.kind === "dot" && (
+                    <View style={[styles.dotBadge, { backgroundColor: ui.danger }]} />
                   )}
                 </View>
                 <Text style={[styles.label, { color, fontWeight: active ? "700" : "600" }]}>{item.label}</Text>
@@ -134,6 +149,14 @@ const createStyles = () => StyleSheet.create({
     fontSize: 10,
     fontWeight: "700",
     fontVariant: ["tabular-nums"],
+  },
+  dotBadge: {
+    position: "absolute",
+    top: 0,
+    right: -2,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
   },
   wrapper: { position: "absolute", zIndex: 30 },
   dock: { padding: 5, borderRadius: RADIUS.chip, overflow: "visible" },

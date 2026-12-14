@@ -10,7 +10,7 @@ import { useBirthDate } from "./src/auth/useBirthDate";
 import { DmInbox, DmThread } from "./src/dms/DmScreens";
 import { createSocialPreview } from "./src/adapters/social-preview";
 import { dmEnabled, privateUnreadCount } from "./src/dms/permission";
-import { mergeBadgeState, unreadFor } from "./src/state/badges";
+import { mergeBadgeState, resolveMessagesTabBadge, unreadFor } from "./src/state/badges";
 import { openPushDestination, pushDestination } from "./src/push/destination";
 import { usePreferences } from "./src/push/usePreferences";
 import { usePushRegistration, usePushResponses } from "./src/push/usePush";
@@ -639,7 +639,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
   const supportClient = supportsSupport(client.api.chat) ? client.api.chat : undefined;
   const feedbackUnread = ownerId ? (badgeData?.support ?? 0) : 0;
   const privateUnread = privateUnreadCount(dmsEnabled, badgeData);
-  const unread = communityUnread + chatsUnread + ownerInboxUnread + feedbackUnread + privateUnread;
+  const messagesBadge = resolveMessagesTabBadge(chatsUnread + privateUnread + feedbackUnread, communityUnread + ownerInboxUnread);
   const profileKey = profileId ? `${viewerKey}:${profileId}` : undefined;
   const encounterKey = encounterId ? `${viewerKey}:${encounterId}` : undefined;
   const detailScope = useRef({ profileKey, encounterKey, profileRequest: 0, encounterRequest: 0 });
@@ -1893,7 +1893,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
       {!isMoment && route.type === "root" && (
         <FloatingGlassTabs bottomInset={bottomInset} clearance={clearance} onHeight={setDockHeight}
           current={nav.rootTab}
-          unread={unread}
+          messagesBadge={messagesBadge}
           myBadge={feedbackUnread}
           showEdgeFade={nav.rootTab !== "home"}
           onSelect={(tab) => setNav((state) => selectTab(state, tab))}

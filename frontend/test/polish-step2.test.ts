@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { resolveMessagesTabBadge } from "../src/state/badges.ts";
 import {
   findNearestUpcomingKey,
   formatAnniversaryScale,
@@ -96,4 +97,11 @@ test("FloatingGlassTabs isolates glass background overflow and avoids clipping t
   assert.match(dock, /dock:\s*\{[^}]*overflow:\s*"visible"/);
   assert.match(dock, /iconBox:\s*\{[^}]*overflow:\s*"visible"/);
   assert.match(seg, /tabContent:\s*\{[^}]*flex:\s*1/);
+});
+
+test("resolveMessagesTabBadge distinguishes unread chats from notice-only dots", () => {
+  assert.deepEqual(resolveMessagesTabBadge(4, 10), { kind: "count", count: 4 });
+  assert.deepEqual(resolveMessagesTabBadge(0, 7), { kind: "dot" });
+  assert.deepEqual(resolveMessagesTabBadge(0, 0), { kind: "none" });
+  assert.deepEqual(resolveMessagesTabBadge(-2, Number.NaN), { kind: "none" });
 });
