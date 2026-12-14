@@ -35,9 +35,7 @@ export function AppHeader({
     <View style={styles.container}>
       <View style={[styles.topBar, feed && styles.feedBar]}>
         {routeIsRoot ? (
-          feed ? (
-            <View style={styles.feedLeftSlot} />
-          ) : rootTab === "messages" ? (
+          feed ? null : rootTab === "messages" ? (
             <Text accessibilityRole="header" style={[styles.pageTitle, { color: ink }]}>消息</Text>
           ) : (
             <View style={styles.headerIconBtn} />
@@ -113,7 +111,6 @@ const createStyles = () => StyleSheet.create({
     justifyContent: "space-between",
   },
   feedBar: { minHeight: 54, paddingTop: 4 },
-  feedLeftSlot: { minWidth: 96, alignItems: "flex-start", justifyContent: "center" },
   feedIcon: { width: 44, height: 44, borderRadius: RADIUS.pill, alignItems: "center", justifyContent: "center" },
   pageTitle: { fontSize: 22, fontWeight: "700", letterSpacing: -0.3 },
   headerRight: {

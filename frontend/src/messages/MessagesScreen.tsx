@@ -94,8 +94,10 @@ export function MessagesHeaderActions({ onSearch, onStart, onOpenNotices, notice
         <PressableScale variant="capsule" haptic="selection" accessibilityRole="button" accessibilityLabel={unreadLabel("互动与系统通知", noticesUnread)}
           onPress={onOpenNotices} style={styles.composeBtnWrap} contentStyle={styles.composeBtnInner}>
           <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
-          <Ionicons name="notifications-outline" size={19} color={ui.ink} />
-          {noticesUnread > 0 && <View style={styles.unreadDot} />}
+          <View style={styles.bellBox}>
+            <Ionicons name="notifications-outline" size={19} color={ui.ink} />
+            {noticesUnread > 0 && <View style={styles.bellDot} />}
+          </View>
         </PressableScale>
       )}
       {onStart && (
@@ -759,6 +761,22 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     flex: 1,
     alignItems: "center",
     justifyContent: "center",
+  },
+  bellBox: {
+    position: "relative",
+    width: 22,
+    height: 22,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  bellDot: {
+    position: "absolute",
+    top: 0,
+    right: 0,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: ui.danger,
   },
   swipeContainer: {
     position: "relative",

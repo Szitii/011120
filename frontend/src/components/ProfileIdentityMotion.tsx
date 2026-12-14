@@ -70,29 +70,32 @@ export function ProfileIdentityMotion({ name, identity, onSwitchIdentity, childr
       ] }]}>
         <LinearGradient colors={[CLEAR, ui.iceBlue, SILVER, CLEAR]} style={StyleSheet.absoluteFill} />
       </Animated.View>}
-      <View style={styles.identityWrap}>
-        <Pressable accessibilityRole="button" accessibilityLabel={`查看 ${name} 的身份铭牌`} onPress={open} onLongPress={open}
-          style={styles.identityTrigger}>
-          <Animated.View style={!reduced && { transform: [{ scale: lift }] }}>
-            {!reduced && <Animated.View pointerEvents="none" style={[styles.ring, { opacity: pull, borderColor: SILVER }]} />}
-            {children}
-          </Animated.View>
+      <View style={styles.identityTrigger}>
+        <View style={styles.avatarAnchor}>
+          <Pressable accessibilityRole="button" accessibilityLabel={`查看 ${name} 的身份铭牌`} onPress={open} onLongPress={open}>
+            <Animated.View style={!reduced && { transform: [{ scale: lift }] }}>
+              {!reduced && <Animated.View pointerEvents="none" style={[styles.ring, { opacity: pull, borderColor: SILVER }]} />}
+              {children}
+            </Animated.View>
+          </Pressable>
+          {onSwitchIdentity && (
+            <PressableScale
+              variant="capsule"
+              haptic="selection"
+              accessibilityRole="button"
+              accessibilityLabel="切换社区身份"
+              onPress={onSwitchIdentity}
+              style={[styles.switchBtn, { borderColor: capsuleRim }]}
+              contentStyle={styles.switchBtnInner}
+            >
+              <LiquidGlassSurface glass variant="capsule" borderRadius={17} style={StyleSheet.absoluteFill} />
+              <Ionicons name="swap-horizontal" size={17} color={ui.ink} />
+            </PressableScale>
+          )}
+        </View>
+        <Pressable accessibilityRole="button" accessibilityLabel={`查看 ${name} 的身份铭牌`} onPress={open} onLongPress={open}>
           <Text accessibilityRole="header" style={[styles.name, { color: ui.ink }]}>{name}</Text>
         </Pressable>
-        {onSwitchIdentity && (
-          <PressableScale
-            variant="capsule"
-            haptic="selection"
-            accessibilityRole="button"
-            accessibilityLabel="切换社区身份"
-            onPress={onSwitchIdentity}
-            style={[styles.switchBtn, { borderColor: capsuleRim }]}
-            contentStyle={styles.switchBtnInner}
-          >
-            <LiquidGlassSurface glass variant="capsule" borderRadius={18} style={StyleSheet.absoluteFill} />
-            <Ionicons name="swap-horizontal" size={17} color={ui.ink} />
-          </PressableScale>
-        )}
       </View>
     </View>
     {opened && <Modal visible transparent animationType={reduced ? "none" : "fade"} onRequestClose={() => setOpened(false)}>
@@ -118,10 +121,10 @@ export function ProfileIdentityMotion({ name, identity, onSwitchIdentity, childr
 }
 
 const styles = StyleSheet.create({
-  identityWrap: { position: "relative", alignItems: "center", justifyContent: "center" },
   identityTrigger: { backgroundColor: "transparent", alignItems: "center", gap: 7 },
-  switchBtn: { position: "absolute", right: -52, top: 12, width: 36, height: 36, borderRadius: 18, borderWidth: 0.5, overflow: "hidden", backgroundColor: "transparent" },
-  switchBtnInner: { width: 36, height: 36, alignItems: "center", justifyContent: "center" },
+  avatarAnchor: { position: "relative", alignItems: "center", justifyContent: "center" },
+  switchBtn: { position: "absolute", right: -44, top: 12, width: 34, height: 34, borderRadius: 17, borderWidth: 0.5, overflow: "hidden", backgroundColor: "transparent" },
+  switchBtnInner: { width: 34, height: 34, alignItems: "center", justifyContent: "center" },
   transparent: { backgroundColor: "transparent" },
   hero: { alignItems: "center", justifyContent: "center", width: "100%", backgroundColor: "transparent" },
   curtain: { position: "absolute", top: -18, width: "100%", height: 136, borderRadius: RADIUS.cardOuter, overflow: "hidden" },

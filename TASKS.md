@@ -821,3 +821,9 @@
   1. 移除全站左上角身份切换并收归「我的」头像右侧（`AppHeader.tsx` / `App.tsx` / `ShellScreens.tsx` / `UnifiedProfileView.tsx` / `ProfileIdentityMotion.tsx`）：社区、消息、我的 3 个 Tab 删掉左上角 `[头像 ⌄]`；社区保持单行 `推荐   关注   创作` 居中与右侧 `🔍 / +`；消息左上角恢复「消息」标题；「我的」顶栏仅留右上角 `⚙️`，并在居中大头像右侧新增圆形玻璃 `⇄` 切换图标按钮唤起身份切换抽屉；
   2. 小家删掉「在房间里」并把家机名切换放进该位置（`PrivateHomeScreen.tsx` / `PearlInteractiveRoom.tsx` / `test/protected-surfaces.test.ts`）：移除房间画布上方孤立的 `[林屿 ⌄]` 顶栏胶囊使画布自然上移贴合顶部安全区；仅在 `PearlInteractiveRoom.tsx` 外围 `styles.tools` 移除 `在房间里` 状态胶囊（画布内部 `renderActor` 与像素渲染零改动），并在该左上角槽位放置与右上角相机/昼夜对齐的轻玻璃 `[家机头像 家机名 ⌄]` 切换胶囊。
   校验：`npx tsc --noEmit`、`npm test`（411/411）、`git diff --check` 与 8086 iOS 200 通过；待真机 Reload 验收。
+
+- [x] 2026-12-14 23:27 ｜ W56（合并前最后 3 处细节收口）：
+  1. 社区顶栏左对齐（`CommunityScreen.tsx` / `AppHeader.tsx`）：移除 `AppHeader` 左侧空占位槽，`underlineTabsRow` 改为 `justifyContent: "flex-start", gap: 18`，使 `推荐   关注   创作` 与下方 16pt 左边距对齐，与右侧 `🔍 / +` 平衡；
+  2. 修复底部「消息」Tab 与消息铃铛角标被裁切（`FloatingGlassTabs.tsx` / `MessagesScreen.tsx`）：将未读角标/红点改为锚定在图标外包容器（`iconBox` / `bellBox`）右上角，避开外层胶囊 `overflow: "hidden"` 边缘裁切；
+  3. 「我的」头像旁 `⇄` 切换钮收拢（`ProfileIdentityMotion.tsx`）：将 `switchBtn` 相对头像自身容器（`avatarAnchor`）定位在 `right: -44, top: 12`（`34×34` 圆形玻璃钮），消除与昵称宽度联动导致的悬空感。
+  校验：`npx tsc --noEmit`、`npm test`（411/411）、`git diff --check` 与 8086 iOS 200 通过；待真机 Reload 验收。

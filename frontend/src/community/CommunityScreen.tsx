@@ -1672,7 +1672,7 @@ const createLocalStyles = (ui: UiPalette) => StyleSheet.create({
   feedContent: { width: "100%", maxWidth: FEED_MAX_WIDTH, alignSelf: "center", paddingHorizontal: 0, gap: 0 },
   stickyModes: { backgroundColor: ui.background[0] },
   modesFade: { zIndex: 0, top: "100%" },
-  underlineTabsRow: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 14, flex: 1, minWidth: 0 },
+  underlineTabsRow: { flexDirection: "row", alignItems: "center", justifyContent: "flex-start", gap: 18, flex: 1, minWidth: 0 },
   underlineTab: { minHeight: 44, minWidth: 44, flexShrink: 1, justifyContent: "center" },
   underlineTabInner: { alignItems: "center", justifyContent: "center", minHeight: 44, paddingHorizontal: 4, position: "relative" },
   underlineTabLabel: { fontSize: 16, lineHeight: 20 },

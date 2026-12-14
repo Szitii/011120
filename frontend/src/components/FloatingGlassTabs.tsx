@@ -82,12 +82,14 @@ export function FloatingGlassTabs({
               const color = active ? skin.colors.tabActive : ui.secondaryIcon;
               const count = badges[key];
               return <>
-                <Ionicons name={active ? item.activeIcon : item.icon} size={18} color={color} />
-                {count > 0 && (
-                  <Text style={[styles.badge, { color: ui.white, backgroundColor: ui.danger }]}>
-                    {count > 99 ? "99+" : count}
-                  </Text>
-                )}
+                <View style={styles.iconBox}>
+                  <Ionicons name={active ? item.activeIcon : item.icon} size={18} color={color} />
+                  {count > 0 && (
+                    <Text style={[styles.badge, { color: ui.white, backgroundColor: ui.danger }]}>
+                      {count > 99 ? "99+" : count}
+                    </Text>
+                  )}
+                </View>
                 <Text style={[styles.label, { color, fontWeight: active ? "700" : "600" }]}>{item.label}</Text>
               </>;
             }} />
@@ -99,13 +101,22 @@ export function FloatingGlassTabs({
 
 const createStyles = () => StyleSheet.create({
   blurEdge: { zIndex: 25 },
+  iconBox: {
+    position: "relative",
+    width: 24,
+    height: 22,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   badge: {
     position: "absolute",
-    top: -3,
-    right: -13,
+    top: -4,
+    right: -10,
+    minWidth: 16,
+    textAlign: "center",
     borderRadius: RADIUS.chip,
     overflow: "hidden",
-    paddingHorizontal: 5,
+    paddingHorizontal: 4,
     fontSize: 10,
     fontWeight: "700",
   },
