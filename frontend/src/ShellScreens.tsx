@@ -669,6 +669,9 @@ function MyCommunityContent({ client, actorKind, actorId, authorId, tab, revisio
 
   const available = tab !== "bookmarks" || !!client.bookmarks;
   useEffect(() => {
+    setPage(undefined);
+  }, [actorKind, actorId, authorId, tab]);
+  useEffect(() => {
     if (!available) return;
     void load();
     const requests = scope.current;
@@ -683,7 +686,7 @@ function MyCommunityContent({ client, actorKind, actorId, authorId, tab, revisio
   return (
     <View style={styles.privateHomeRecordList}>
       {tab === "bookmarks" && <Text style={styles.myContentNote}>收藏列表仅自己可见。</Text>}
-      {tab === "likes" && <Text style={styles.myContentNote}>仅显示当前能查到的点赞，可能缺少较早的记录。</Text>}
+      {tab === "likes" && <Text style={styles.myContentNote}>基于当前可见社区流筛选，暂不包含较早或不可见记录。</Text>}
       {page?.items.map((post, index) => {
         const images = post.media?.filter(item => item.kind === "IMAGE") ?? [];
         const firstImage = images[0];

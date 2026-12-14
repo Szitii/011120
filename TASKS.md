@@ -839,3 +839,10 @@
   校验：`npx tsc --noEmit`、`npm test`（413/413）、`git diff --check` 与 8086 iOS 200 通过；待真机 Reload 验收。
 
 - [x] 2026-12-14 23:43 ｜ 真机验收通过（B+ 晶透精致全站精修收口）：W52–W58（4-Tab 顶栏精简、「我的」全面去框、小家切换入口合并至房间左上角、底栏「消息」角标方案 A 与防裁切根治）已真机验收通过，由 `feat/chat-glass-precision` 合并推送至 `origin/main`。
+
+- [x] 2026-12-15 00:10 ｜ W59（社区主链路可靠性与体验缺口补齐，分支 `feat/community-reliability`）：
+  1. **持续发言身份提示**：在 `ComposePostScreen.tsx`（底部工具栏上方）与 `CommunityScreen.tsx` 的 `PostDetailFloatingComposer` 内增加常驻轻量化身份提示（迷你 `<StableAvatar />` + `当前以 XX（用户/家机）身份发言`，无厚边框），切换身份后同步重置作者信息，防切家机后误发；
+  2. **切身份防旧请求覆盖（Race Guard）**：在 `request-scope.ts` 新增 `IdentityRequestGuard` 与纯函数 `formatIdentityKey` / `isRequestTokenValid`，接入 `CommunityScreen.tsx`（`mutate`、点赞/收藏/评论点赞）与 `ComposePostScreen.tsx`（草稿箱读取与恢复），并在 `ShellScreens.tsx` `MyContentList` 切换身份/标签时立即清空旧列表，防止旧身份迟到响应覆盖新身份状态；
+  3. **图文草稿恢复与断网/连点容错**：在 `draftBox.ts` 抽离 `mergeLegacyDraftIntoBox` 与 `partitionRestorablePhotos`，修复编辑旧草稿时 `legacyKey` 迁移重复建稿的问题，保留文字与本地图片；为 `CommunityShareSheet.tsx` 的复制与系统分享补齐 `inFlight` 防连点锁，断网/失败保留草稿与评论输入并通过 `TopGlassToast` 中文提示；
+  4. **双列表阅读位置与空态/范围说明**：抽离 `feed-scroll.ts`（`createFeedScrollState` / `recordFeedScrollOffset` / `switchFeedTabScroll`），为 `CommunityScreen.tsx` 的「推荐」「关注」分别保留独立滚动偏移量与列表快照，切分段或从详情/主页返回不跳顶；修正 `SkillHallScreen.tsx`「我的投稿」在 `!mine` 时也稳定展示 `GlassEmptyState` +「去投稿」主按钮；更新 `ShellScreens.tsx`「我赞过的」无边框轻提示文案（`基于当前可见社区流筛选，暂不包含较早或不可见记录。`）；
+  5. **单测与本地校验**：新增 `frontend/test/community-reliability.test.ts`，在 `frontend/` 通过 `npx tsc --noEmit`、`npm test`（416/416）、`git diff --check` 与 8086 iOS bundle HTTP 200；待真机 Reload 验收。

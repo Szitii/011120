@@ -575,7 +575,7 @@ export function SkillHallScreen({
               onAction={() => void loadMine()}
             />
           )}
-          {!mineError && mine?.items.length === 0 && (
+          {!mineError && (!mine || mine.items.length === 0) && (
             <GlassEmptyState
               icon="layers-outline"
               title="还没有投稿"

@@ -125,18 +125,24 @@ export function CommunityShareSheet({ target, permalink, inAppOnly, client, owne
   }
 
   async function copy() {
+    if (inFlight.current) return;
+    inFlight.current = true;
     try {
       if (!await setStringAsync(content)) throw new Error();
       if (active.current) { onNotice("已复制内容"); onClose(); }
     } catch {
       if (active.current) setError("复制未完成，请重试。");
+    } finally {
+      inFlight.current = false;
     }
   }
 
   async function systemShare() {
+    if (inFlight.current) return;
+    inFlight.current = true;
     try {
       if (Platform.OS === "web") {
-        if (typeof navigator.share !== "function") { await copy(); return; }
+        if (typeof navigator.share !== "function") { inFlight.current = false; await copy(); return; }
         await navigator.share({ text: content });
       } else {
         const result = await Share.share({ message: content });
@@ -147,6 +153,8 @@ export function CommunityShareSheet({ target, permalink, inAppOnly, client, owne
       if (active.current && (!(problem instanceof Error) || problem.name !== "AbortError")) {
         setError("无法打开更多分享，请重试。");
       }
+    } finally {
+      inFlight.current = false;
     }
   }
 

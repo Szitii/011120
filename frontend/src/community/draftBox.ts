@@ -73,6 +73,40 @@ function enqueue<T>(owner: string, work: () => Promise<T>): Promise<T> {
   return result;
 }
 
+export function partitionRestorablePhotos(
+  photos: readonly DraftPhoto[],
+  existsByPath: ReadonlyMap<string, boolean>,
+): { valid: DraftPhoto[]; missingCount: number } {
+  const valid: DraftPhoto[] = [];
+  let missingCount = 0;
+  for (const photo of photos) {
+    if (existsByPath.get(photo.localPath) === false) {
+      missingCount += 1;
+    } else {
+      valid.push(photo);
+    }
+  }
+  return { valid, missingCount };
+}
+
+export function mergeLegacyDraftIntoBox(
+  rows: readonly SavedPostDraft[],
+  legacy: Draft | undefined,
+  decode: (row: Draft, id: string) => SavedPostDraft,
+): { rows: SavedPostDraft[]; changed: boolean } {
+  if (!legacy) return { rows: [...rows], changed: false };
+  if (rows.some(row => row.key === legacy.key)) {
+    return { rows: [...rows], changed: false };
+  }
+  const existingById = legacy.id ? rows.find(row => row.id === legacy.id) : undefined;
+  const migrated = decode(legacy, existingById ? existingById.id : "legacy-" + legacy.key);
+  if (!migrated.text.trim() && !migrated.photos.length && !migrated.mentions.length) {
+    return { rows: [...rows], changed: false };
+  }
+  const next = [migrated, ...rows.filter(row => row.id !== migrated.id)];
+  return { rows: next, changed: true };
+}
+
 export function draftRepository(storage: Storage, owner: string, boxKey: string, legacyKey: string) {
   const run = <T>(work: () => Promise<T>) => enqueue(owner, work);
   async function read(): Promise<SavedPostDraft[]> {
@@ -95,7 +129,7 @@ export function draftRepository(storage: Storage, owner: string, boxKey: string,
   };
   function loadDraftBox(options: Decoder) {
     return run(async () => {
-      const rows = await read();
+      let rows = await read();
       const legacy = await active();
       const decode = (row: Draft, id: string): SavedPostDraft => ({
         ...row, id, photos: sanitizeDraftPhotos(options.readPhotos(row.photos)),
@@ -104,14 +138,16 @@ export function draftRepository(storage: Storage, owner: string, boxKey: string,
         accountLabel: options.defaultAccountLabel, updatedAt: new Date().toISOString(),
       });
       if (legacy) {
-        if (!rows.some(row => row.key === legacy.key)) {
-          const migrated = decode(legacy, "legacy-" + legacy.key);
-          if (migrated.text.trim() || migrated.photos.length || migrated.mentions.length) {
-            rows.unshift(migrated);
-            await write(rows);
-          } else return sortDraftsDesc(rows);
+        const merged = mergeLegacyDraftIntoBox(rows, legacy, decode);
+        rows = merged.rows;
+        if (merged.changed) {
+          await write(rows);
         }
-        await storage.removeItem(legacyKey);
+        if (merged.changed || rows.some(row => row.key === legacy.key)) {
+          await storage.removeItem(legacyKey);
+        } else {
+          return sortDraftsDesc(rows);
+        }
       }
       return sortDraftsDesc(rows.map(row => ({
         ...decode(row, row.id), updatedAt: row.updatedAt, accountLabel: row.accountLabel || options.defaultAccountLabel,

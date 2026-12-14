@@ -51,7 +51,9 @@ import { communityRequestKey, type CommunityClient } from "./client.ts";
 import type { CommunityTarget } from "../state/navigation";
 import { CommentThread } from "./CommentThread";
 import { findSharedCommentRoot } from "./shared-comment";
-import { CommunityRequestScope } from "./request-scope.ts";
+import { CommunityRequestScope, IdentityRequestGuard } from "./request-scope.ts";
+import { createFeedScrollState, recordFeedScrollOffset, switchFeedTabScroll } from "./feed-scroll.ts";
+import { StableAvatar } from "../components/StableAvatar";
 import { clearPostMedia, ActorLine, CommunityButton as Button, ContentCard, communityIdentityLabel, useCommunityStyles } from "./components.tsx";
 import { MentionChips, MentionPicker, type Mention } from "./MentionPicker";
 import { useInlineComposer } from "./InlineComposerSuggestions";
@@ -240,9 +242,11 @@ export function CommunityScreen({
   const afterActionSheet = useRef<{ kind: "comment" | "post" | "profile"; run: () => void } | undefined>(undefined);
   const [shareNotice, setShareNotice] = useState("");
   const scope = useMemo(() => new CommunityRequestScope(), []);
+  const identityGuard = useMemo(() => new IdentityRequestGuard(viewer), []);
   const scroll = useRef<FlatList<CommunityCell>>(null);
   const commentCursors = useRef(new Set<string>());
   const positionedComment = useRef<string | undefined>(undefined);
+  const feedScrollRef = useRef(createFeedScrollState<Data>(initialScrollY));
   const feedY = useRef(initialScrollY);
   const lastFeedSave = useRef(0);
   const [modesPinned, setModesPinned] = useState(() => compactModes(initialScrollY, false));
@@ -281,8 +285,17 @@ export function CommunityScreen({
     return () => {
       active.current = false;
       scope.invalidate();
+      identityGuard.invalidate();
     };
-  }, [scope]);
+  }, [scope, identityGuard]);
+
+  useEffect(() => {
+    if (identityGuard.syncIdentity(viewer)) {
+      scope.invalidate();
+      feedScrollRef.current = createFeedScrollState<Data>(0);
+      feedY.current = 0;
+    }
+  }, [identityGuard, scope, viewer.kind, viewer.id]);
 
   const load = useCallback(async (cursor?: string, retainFeedDepth = false) => {
     let started = store.version();
@@ -531,19 +544,20 @@ export function CommunityScreen({
   } = {}) {
     if (busyRef.current) return false;
     busyRef.current = true;
+    const isCurrentIdentity = identityGuard.capture();
     setFailedRead(undefined);
     setBusy(true);
     setError("");
     try {
       const result = await action();
-      if (!active.current) return false;
+      if (!active.current || !isCurrentIdentity()) return false;
       options.success?.(result);
       if (options.nextPage || options.refreshCommunity) onChanged();
       if (options.nextPage) navigate(options.nextPage, true);
       else if (!options.refreshCommunity) await load();
       return true;
     } catch (e) {
-      if (active.current) setError(communityWriteMessage(e, viewer.kind, options.write));
+      if (active.current && isCurrentIdentity()) setError(communityWriteMessage(e, viewer.kind, options.write));
       return false;
     } finally {
       busyRef.current = false;
@@ -584,14 +598,17 @@ export function CommunityScreen({
     if (!client?.bookmark || loading) return;
     const tx = store.begin(post, "pendingBookmark");
     if (!tx) return;
+    const isCurrentIdentity = identityGuard.capture();
     setError("");
     void client.bookmark(viewer, post.id, tx.value).then(result => {
+      if (!isCurrentIdentity()) return;
       if (tx.settle(result) && !result.bookmarked && active.current) {
         setData(previous => previous?.type === "bookmarks"
           ? { ...previous, value: { ...previous.value, items: previous.value.items.filter(item => item.id !== post.id) } }
           : previous);
       }
     }).catch(e => {
+      if (!isCurrentIdentity()) return;
       if (tx.settle()) reactionFailed(e, post.id, tx.value ? "收藏" : "取消收藏");
     });
   }
@@ -600,8 +617,12 @@ export function CommunityScreen({
     if (!client?.like || loading) return;
     const tx = store.begin(post, "pendingLike");
     if (!tx) return;
+    const isCurrentIdentity = identityGuard.capture();
     setError("");
-    void client.like(viewer, post.id, tx.value).then(result => tx.settle(result)).catch(e => {
+    void client.like(viewer, post.id, tx.value).then(result => {
+      if (isCurrentIdentity()) tx.settle(result);
+    }).catch(e => {
+      if (!isCurrentIdentity()) return;
       if (tx.settle()) reactionFailed(e, post.id, tx.value ? "点赞" : "取消点赞");
     });
   }
@@ -703,6 +724,7 @@ export function CommunityScreen({
     const key = `comment-like:${viewer.kind}:${viewer.id}:${comment.id}`;
     if (reactionInflight.current.has(key)) return;
     reactionInflight.current.add(key);
+    const isCurrentIdentity = identityGuard.capture();
     const previous = commentLikeState[key];
     const current = previous ?? { liked: comment.likedByMe === true, likeCount: comment.likeCount ?? 0 };
     const liked = !current.liked;
@@ -712,9 +734,9 @@ export function CommunityScreen({
     }));
     try {
       const result = await client.commentLike(viewer, comment.id, liked);
-      if (active.current) setCommentLikeState(state => ({ ...state, [key]: result }));
+      if (active.current && isCurrentIdentity()) setCommentLikeState(state => ({ ...state, [key]: result }));
     } catch (error) {
-      if (!active.current) return;
+      if (!active.current || !isCurrentIdentity()) return;
       setCommentLikeState(state => {
         if (previous) return { ...state, [key]: previous };
         const next = { ...state };
@@ -935,12 +957,26 @@ export function CommunityScreen({
                 accessibilityState={{ selected: active, disabled: busy }}
                 onPress={() => {
                   if (mode === tab.key) {
+                    feedY.current = 0;
+                    feedScrollRef.current = recordFeedScrollOffset(feedScrollRef.current, mode, 0);
+                    updateModesPinned(0);
+                    onScroll(0);
                     scroll.current?.scrollToOffset({ offset: 0, animated: !reducedMotion });
                     return;
                   }
-                  scroll.current?.scrollToOffset({ offset: 0, animated: false });
-                  setData(undefined);
+                  const switched = switchFeedTabScroll(feedScrollRef.current, mode, tab.key, feedY.current, data);
+                  feedScrollRef.current = switched.state;
+                  feedY.current = switched.targetOffset;
+                  restoreFeed.current = true;
+                  updateModesPinned(switched.targetOffset);
+                  onScroll(switched.targetOffset);
+                  setData(switched.cachedData);
                   setMode(tab.key);
+                  if (switched.cachedData) {
+                    requestAnimationFrame(() => {
+                      scroll.current?.scrollToOffset({ offset: switched.targetOffset, animated: false });
+                    });
+                  }
                 }}
                 style={localStyles.underlineTab}
                 contentStyle={localStyles.underlineTabInner}
@@ -1141,7 +1177,13 @@ export function CommunityScreen({
               )}
               {feedEmpty && !showBlockingError && !isTopic && !ownUnavailable && (
                 mode === "FOLLOWING" ? <Button label="看看推荐" disabled={busy} onPress={() => {
-                  setData(undefined);
+                  const switched = switchFeedTabScroll(feedScrollRef.current, mode, "RECOMMENDED", feedY.current, data);
+                  feedScrollRef.current = switched.state;
+                  feedY.current = switched.targetOffset;
+                  restoreFeed.current = true;
+                  updateModesPinned(switched.targetOffset);
+                  onScroll(switched.targetOffset);
+                  setData(switched.cachedData);
                   setMode("RECOMMENDED");
                 }} /> : onOpenCreationPlaza && <Button label="逛逛创作广场" onPress={onOpenCreationPlaza} />
               )}
@@ -1175,6 +1217,7 @@ export function CommunityScreen({
             updateModesPinned(offset);
             if (wasHidden.current || restoreFeed.current) return;
             feedY.current = offset;
+            feedScrollRef.current = recordFeedScrollOffset(feedScrollRef.current, mode, offset);
             const now = Date.now();
             if (now - lastFeedSave.current >= 120) {
               lastFeedSave.current = now;
@@ -1344,7 +1387,15 @@ export function CommunityScreen({
         onHide={() => { if (shareNotice) setShareNotice(""); else setError(""); }}
       />
 
-      {client && data?.type === "detail" && showComposer && (
+      {client && data?.type === "detail" && showComposer && (() => {
+        const matchedCompanion = viewer.kind !== "OWNER"
+          ? ownedCompanions?.find(c => c.companionId === viewer.id || c.identityId === viewer.id || c.socialTwinId === viewer.id)
+          : undefined;
+        const speakerName = own?.displayName || matchedCompanion?.displayName;
+        const speakerRole = viewer.kind === "OWNER" ? "用户" : "家机";
+        const speakerAvatar = own?.avatar ?? matchedCompanion?.avatar;
+        const speakerEntityId = own?.id ?? matchedCompanion?.socialTwinId ?? viewer.id;
+        return (
         <PostDetailFloatingComposer
           keyboardVisible={keyboardVisible}
           composerInput={composerInput}
@@ -1359,6 +1410,11 @@ export function CommunityScreen({
           draftLength={draftLength}
           draftLimit={draftLimit}
           canMention={Boolean(own)}
+          speakerKind={viewer.kind}
+          speakerName={speakerName}
+          speakerRole={speakerRole}
+          speakerAvatar={speakerAvatar}
+          speakerEntityId={speakerEntityId}
           onFocus={() => { setComposerFocused(true); commentComposer.setFocused(true); }}
           onBlur={() => { setComposerFocused(false); commentComposer.setFocused(false); }}
           selection={commentComposer.selection}
@@ -1416,7 +1472,8 @@ export function CommunityScreen({
             );
           }}
         />
-      )}
+        );
+      })()}
 
       {shareTarget && (
         <CommunityShareSheet target={shareTarget} inAppOnly={shareTarget.inAppOnly}
@@ -1764,6 +1821,11 @@ function PostDetailFloatingComposer({
   draftLength,
   draftLimit,
   canMention,
+  speakerKind,
+  speakerName,
+  speakerRole,
+  speakerAvatar,
+  speakerEntityId,
   onFocus,
   onBlur,
   onChangeText,
@@ -1788,6 +1850,11 @@ function PostDetailFloatingComposer({
   draftLength: number;
   draftLimit: number;
   canMention: boolean;
+  speakerKind: ActorContext["kind"];
+  speakerName?: string;
+  speakerRole: string;
+  speakerAvatar?: string | null;
+  speakerEntityId: string;
   onFocus: () => void;
   onBlur: () => void;
   onChangeText: (text: string) => void;
@@ -1847,6 +1914,19 @@ function PostDetailFloatingComposer({
           ]}
         >
           <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.roomFrame} style={StyleSheet.absoluteFill} />
+
+          <View style={floatingComposerStyles.identityHintRow}>
+            <StableAvatar
+              entityId={speakerEntityId}
+              name={speakerName ?? speakerRole}
+              role={speakerKind === "OWNER" ? "owner" : "companion"}
+              uri={speakerAvatar}
+              size={15}
+            />
+            <Text style={[floatingComposerStyles.identityHintText, { color: ui.muted }]} numberOfLines={1}>
+              {speakerName ? `当前以 ${speakerName}（${speakerRole}）身份发言` : `当前以${speakerRole}身份发言`}
+            </Text>
+          </View>
 
           {replyTarget ? (
             <View style={floatingComposerStyles.replyHeader}>
@@ -1961,6 +2041,19 @@ const floatingComposerStyles = StyleSheet.create({
     minWidth: 0,
     borderRadius: RADIUS.roomFrame,
     overflow: "hidden",
+  },
+  identityHintRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 14,
+    paddingTop: 7,
+    paddingBottom: 1,
+  },
+  identityHintText: {
+    flexShrink: 1,
+    fontSize: 11,
+    fontWeight: "500",
   },
   replyHeader: {
     flexDirection: "row",

@@ -26,11 +26,13 @@ import type { UiPalette } from "../theme/skinTokens";
 import { communityRequestKey, type CommunityClient } from "./client";
 import {
   draftRepository,
+  partitionRestorablePhotos,
   sanitizeDraftPhotos,
   type DraftPhoto,
   type SavedPostDraft,
   DraftCapacityError,
 } from "./draftBox";
+import { IdentityRequestGuard } from "./request-scope";
 import { POST_VISIBILITIES } from "./privacy-preferences";
 import { APPEARANCE_TOPIC, appearanceHint, creationOutline, untouchedOutline } from "./creation";
 import { CommunityButton, POST_VISIBILITY_LABELS } from "./components";
@@ -321,6 +323,7 @@ export function ComposePostScreen({
   const [permission, setPermission] = useState<"checking" | "ready" | "failed">("checking");
   useEffect(() => {
     let current = true;
+    setAuthor(initialAuthor?.id === viewer.id ? initialAuthor : undefined);
     setPermission("checking");
     void client.profile({ kind: viewer.kind, id: viewer.id }).then(value => {
       if (!current) return;
@@ -328,7 +331,7 @@ export function ComposePostScreen({
       setPermission("ready");
     }).catch(() => { if (current) setPermission("failed"); });
     return () => { current = false; };
-  }, [client, viewer.kind, viewer.id, profileAttempt]);
+  }, [client, viewer.kind, viewer.id, profileAttempt, initialAuthor]);
   const [isUploadingMedia, setIsUploadingMedia] = useState(false);
   const [uploadingPaths, setUploadingPaths] = useState<string[]>([]);
   const [isPublishing, setIsPublishing] = useState(false);
@@ -348,7 +351,8 @@ export function ComposePostScreen({
   const textInputRef = useRef<ComponentRef<typeof TextInput>>(null);
   const composer = useInlineComposer(textInputRef, draft?.text ?? "", text => edit({ text }));
   const didAutoFocus = useRef(false);
-  const initialized = useRef(false);
+  const initializedScopeRef = useRef<string | undefined>(undefined);
+  const draftGuard = useRef(new IdentityRequestGuard(viewer));
   const keyboardAvoidRef = useRef<ComponentRef<typeof View>>(null);
   const [keyboardOffset, setKeyboardOffset] = useState(Platform.OS === "ios" ? 96 : 0);
   const [keyboardVisible, setKeyboardVisible] = useState(false);
@@ -384,8 +388,18 @@ export function ComposePostScreen({
 
   useEffect(() => {
     alive.current = true;
-    let current = true;
-    if (initialized.current) return () => { alive.current = false; current = false; };
+    const scopeKey = `${ownerId}:${viewer.kind}:${viewer.id}`;
+    const identityChanged = draftGuard.current.syncIdentity(viewer);
+    if (initializedScopeRef.current === scopeKey && !identityChanged && !loadFailed) {
+      return () => { alive.current = false; };
+    }
+    const current = draftGuard.current.begin(viewer);
+    if (identityChanged) {
+      setDraft(undefined);
+      setDraftBox([]);
+      setDraftSheetOpen(false);
+      setPendingSwitchDraft(undefined);
+    }
     setLoadFailed(false);
     const empty = (): Draft => ({
       id: `draft-${communityRequestKey()}`,
@@ -395,7 +409,8 @@ export function ComposePostScreen({
       visibility: defaultVisibility,
       mentions: [],
     });
-    const fallbackLabel = initialAuthor?.displayName || (viewer.kind === "OWNER" ? "我的账号" : "我的家机");
+    const fallbackLabel = (initialAuthor?.id === viewer.id ? initialAuthor.displayName : undefined)
+      || (viewer.kind === "OWNER" ? "用户" : "家机");
 
     setDirty(false);
     void repo.loadDraftBox({
@@ -404,19 +419,19 @@ export function ComposePostScreen({
       allowedVisibilities: POST_VISIBILITIES,
       defaultAccountLabel: fallbackLabel,
     }).then(loaded => {
-      if (!current) return;
-      initialized.current = true;
+      if (!alive.current || !current()) return;
+      initializedScopeRef.current = scopeKey;
       setDraftBox(loaded);
       setDraft(empty());
     }).catch(() => {
-      if (current) setLoadFailed(true);
+      if (alive.current && current()) setLoadFailed(true);
     });
     void loadRecentTopics(ownerId).then(loaded => {
-      if (current) setRecentTopics(loaded);
+      if (alive.current && current()) setRecentTopics(loaded);
     });
 
-    return () => { alive.current = false; current = false; };
-  }, [loadAttempt, boxKey, storageKey, client, viewer.kind, viewer.id, defaultVisibility]);
+    return () => { alive.current = false; draftGuard.current.invalidate(); };
+  }, [loadAttempt, boxKey, storageKey, client, ownerId, viewer.kind, viewer.id, defaultVisibility]);
 
   useEffect(() => {
     const back = BackHandler.addEventListener("hardwareBackPress", () => {
@@ -589,23 +604,29 @@ export function ComposePostScreen({
   }
 
   async function applySavedDraft(entry: SavedPostDraft) {
-    const validPhotos: DraftPhoto[] = [];
-    let cleanedCount = 0;
+    const current = draftGuard.current.begin(viewer);
+    const existsByPath = new Map<string, boolean>();
+    const sessionUris = new Map<string, string>();
     for (const photo of entry.photos) {
       try {
         const found = await findMedia(photo.localPath);
         if (Platform.OS === "web" && found) URL.revokeObjectURL(found);
-        if (found) validPhotos.push(photo);
-        else cleanedCount++;
+        existsByPath.set(photo.localPath, Boolean(found));
+        if (Platform.OS !== "web" && found) sessionUris.set(photo.localPath, found);
       } catch {
-        validPhotos.push(photo);
+        existsByPath.set(photo.localPath, true);
       }
     }
-    if (!alive.current) return;
+    if (!alive.current || !current()) return false;
+    const { valid, missingCount } = partitionRestorablePhotos(entry.photos, existsByPath);
+    const validPhotos = valid.map(photo => {
+      const uri = sessionUris.get(photo.localPath);
+      return uri ? { ...photo, sessionUri: uri } : photo;
+    });
     const nextDraft: Draft = {
       id: entry.id,
       text: entry.text,
-      key: cleanedCount ? communityRequestKey() : entry.key,
+      key: missingCount ? communityRequestKey() : entry.key,
       photos: validPhotos,
       visibility: entry.visibility,
       mentions: entry.mentions,
@@ -614,17 +635,19 @@ export function ComposePostScreen({
     setDirty(false);
     setDraftSheetOpen(false);
     setPendingSwitchDraft(undefined);
-    if (cleanedCount > 0) {
-      const updated = await repo.saveDraftToBox({ ...entry, key: nextDraft.key, photos: validPhotos }).catch(() => undefined);
-      if (alive.current && !updated) {
+    if (missingCount > 0) {
+      const updated = await repo.saveDraftToBox({ ...entry, key: nextDraft.key, photos: sanitizeDraftPhotos(validPhotos) }).catch(() => undefined);
+      if (!alive.current || !current()) return false;
+      if (!updated) {
         setDirty(true);
         setToastMessage("失效图片已跳过，请重新保存草稿");
         return false;
-      } else if (alive.current && updated) {
+      } else {
         setDraftBox(updated);
         setToastMessage("已自动清理失效的草稿图片");
       }
     }
+    return true;
   }
 
   function requestSwitchDraft(entry: SavedPostDraft) {
@@ -694,6 +717,13 @@ export function ComposePostScreen({
   const outline = initialTopic && draft?.text.trim() === "#" + initialTopic ? creationOutline(initialTopic) : undefined;
   const placement = draft && appearanceHint(draft.text, draft.visibility ?? defaultVisibility, photos.length, initialTopic === APPEARANCE_TOPIC);
   const hasBodyOrMedia = photos.length > 0 || (length >= 1 && !untouchedOutline(draft?.text ?? "") && (!initialTopic || draft?.text.trim() !== "#" + initialTopic));
+  const matchedCompanion = viewer.kind !== "OWNER"
+    ? ownedCompanions?.find(c => c.companionId === viewer.id || c.identityId === viewer.id || c.socialTwinId === viewer.id)
+    : undefined;
+  const speakerName = author?.displayName || (initialAuthor?.id === viewer.id ? initialAuthor.displayName : undefined) || matchedCompanion?.displayName;
+  const speakerRole = viewer.kind === "OWNER" ? "用户" : "家机";
+  const speakerAvatar = avatar ?? author?.avatar ?? matchedCompanion?.avatar;
+  const identityHintLabel = speakerName ? `当前以 ${speakerName}（${speakerRole}）身份发言` : `当前以${speakerRole}身份发言`;
   const publishingAs = (viewer.kind === "OWNER" ? "本人" : "代发") + (author ? " · " + author.displayName : "");
   const audience = POST_VISIBILITY_LABELS[draft?.visibility ?? defaultVisibility];
   const canPublish = permission === "ready" && author?.canPublish === true && !busy && !isUploadingMedia && !closing && !mediaUnsupported && hasBodyOrMedia && length <= 4000;
@@ -1003,6 +1033,19 @@ export function ComposePostScreen({
                 mentions, ...(inserted && { text: composer.insert(`@${inserted.displayName}`, true) }),
               })} />}
 
+            <View style={s.identityHintRow}>
+              <StableAvatar
+                entityId={avatarIdentityKey}
+                name={speakerName ?? speakerRole}
+                role={viewer.kind === "OWNER" ? "owner" : "companion"}
+                uri={speakerAvatar}
+                size={16}
+              />
+              <Text style={s.identityHintText} numberOfLines={1}>
+                {identityHintLabel}
+              </Text>
+            </View>
+
             <View style={s.toolbar}>
               <View style={s.toolbarLeft}>
                 {client.uploadPostMedia && <>
@@ -1272,7 +1315,20 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     paddingHorizontal: CHROME.gridGap,
-    paddingTop: 8,
+    paddingTop: 4,
+  },
+  identityHintRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: CHROME.gridGap + 2,
+    paddingTop: 7,
+    paddingBottom: 2,
+  },
+  identityHintText: {
+    flexShrink: 1,
+    fontSize: 11.5,
+    color: ui.muted,
   },
   toolbarLeft: { flexDirection: "row", alignItems: "center", gap: 8 },
   toolBtn: { padding: 4 },
