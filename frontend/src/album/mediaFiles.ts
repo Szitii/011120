@@ -1,3 +1,4 @@
+import { copyAlbumFile } from "./mediaCopy";
 import { Platform } from "react-native";
 import { Directory, File, Paths } from "expo-file-system";
 import {
@@ -68,18 +69,12 @@ export async function keepMedia(path: string, uri: string): Promise<void> {
   if (dest.exists) {
     try { dest.delete(); } catch { /* ignore */ }
   }
-  try {
-    new File(uri).copy(dest);
-    if (dest.exists) return;
-  } catch {
-    // Fallback to legacy copyAsync for iOS temp/ph:// or Android content:// URIs.
-  }
-  const legacy = await import("expo-file-system/legacy").catch(() => undefined);
-  if (legacy?.copyAsync) {
-    await legacy.copyAsync({ from: uri, to: dest.uri });
-    if (dest.exists) return;
-  }
-  throw new Error("无法保存所选图片到本地草稿目录。");
+  const from = uri.startsWith("/") ? "file://" + uri : uri;
+  const source = from.startsWith("file://") ? new File(from) : undefined;
+  await copyAlbumFile(dest, () => (source ?? new File(from)).copy(dest), async () => {
+    const legacy = await import("expo-file-system/legacy");
+    await legacy.copyAsync({ from, to: dest.uri });
+  }, source?.size);
 }
 
 export async function findMedia(path: string): Promise<string | undefined> {

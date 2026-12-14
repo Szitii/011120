@@ -27,3 +27,16 @@ export function pushDestination(data: unknown, features: Pick<PlatformFeatures, 
 export function openPushDestination(state: NavigationState, destination: PushDestination): NavigationState {
   return pushRoute(selectTab(state, destination.tab), destination.route);
 }
+
+// Opening a notification resets the stack. Let the editor's own exit flow finish first.
+export function deferPushNavigation(stack: NavigationState["stack"]) {
+  return stack.some(route => {
+    switch (route.type) {
+      case "compose-post": case "edit-human-profile": case "bring-companion": case "bring-connection":
+      case "chat-settings": case "local-agent": case "agent-settings": case "agent-drafts":
+      case "feedback": case "important-days": case "diary": case "avatar-settings": case "create-group":
+        return true;
+      default: return false;
+    }
+  });
+}

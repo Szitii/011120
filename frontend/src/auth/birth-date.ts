@@ -28,3 +28,24 @@ export function checkBirthDate(value: string, now = new Date()): "invalid" | "mi
 
 export const INVALID_BIRTH_DATE = "请输入有效的出生日期（年、月、日）。";
 export const ADULTS_ONLY = "注册暂面向年满 18 周岁的用户。感谢你的理解。";
+
+// Registration may stage a date before the first authenticated identity request.
+export async function resumeRegistration(
+  current: () => boolean,
+  pending?: () => Promise<string | null>,
+  save?: (date: string) => Promise<unknown>,
+  clear?: () => Promise<void>,
+): Promise<boolean> {
+  if (!current() || !pending || !save) return false;
+  const date = await pending().catch(() => null);
+  if (!current() || !date || checkBirthDate(date) !== "adult") return false;
+  try {
+    await save(date);
+  } catch (error) {
+    // A second device may already have supplied the authoritative date.
+    if ((error as { code?: string } | null)?.code !== "BIRTH_DATE_SET") throw error;
+  }
+  if (!current()) return false;
+  await clear?.().catch(() => undefined);
+  return current();
+}

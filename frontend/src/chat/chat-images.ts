@@ -10,6 +10,7 @@ export function chatImageMime(path: string) {
 }
 
 export interface ChatImageStorage {
+  previews?: Pick<ReturnType<typeof import("./photoCache.ts").photoCache>, "peek" | "load" | "forget">;
   upload(path: string, bytes: ArrayBuffer, mime: string): Promise<void>;
   remove(path: string): Promise<void>;
   read(path: string, signal: AbortSignal): Promise<Blob>;

@@ -19,12 +19,12 @@ import { CommunityButton } from "./components";
 import { ApiProblemError } from "../adapters/real-api";
 import { structuredShareInput, formatCommunityShare, SHARE_NOTE_LIMIT, type CommunityShare, type CommunityShareTarget } from "./share-message";
 
-type Recipient = { key: string; name: string; avatar?: string | null; chatId?: string; companionId?: string };
+export type Recipient = { dmId?: string; key: string; name: string; avatar?: string | null; chatId?: string; companionId?: string };
 
 type ShareChat = Pick<Chat, "id" | "title" | "direct" | "members" | "activeAt">;
 const recentByClient = new WeakMap<ChatClient, ShareChat[]>();
 
-function recipients(owned: readonly OwnerCompanionSummary[], chats: readonly ShareChat[], groupSendEnabled: boolean) {
+export function recipients(owned: readonly OwnerCompanionSummary[], chats: readonly ShareChat[], groupSendEnabled: boolean) {
   const ownedIds = new Set(owned.map(item => item.companionId));
   const direct = new Map<string, ShareChat>();
   const recent: Recipient[] = [];
@@ -169,41 +169,8 @@ export function CommunityShareSheet({ target, permalink, inAppOnly, client, owne
     setError("");
   }
 
-  function renderRecipients(title: string, items: Recipient[]) {
-    if (!items.length) return null;
-    return <View style={styles.group}>
-      <LiquidGlassSurface glass borderRadius={RADIUS.cardInner} style={StyleSheet.absoluteFill} />
-      <Text style={{ color: ui.muted, fontSize: 12.5, fontWeight: "500" }}>{title}</Text>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-        <View style={styles.row}>
-          {items.map(item => {
-            const isSelected = selected?.key === item.key;
-            return (
-              <Pressable key={item.key} accessibilityRole="button" accessibilityLabel={item.name}
-                accessibilityState={{ selected: isSelected }} disabled={busy}
-                onPress={() => selectRecipient(item)}
-                style={({ pressed }) => [styles.person, pressed && { opacity: 0.78 }]}>
-                <View style={[
-                  styles.avatarRing,
-                  { borderColor: isSelected ? ui.topicInk : "transparent" },
-                ]}>
-                  <StableAvatar neutralFrame entityId={item.key} name={item.name} uri={item.avatar} role="companion" size={44} />
-                  {isSelected && (
-                    <View style={[styles.checkBadge, { backgroundColor: ui.topicInk, borderColor: ui.white }]}>
-                      <Ionicons name="checkmark" size={10} color={ui.onDark} />
-                    </View>
-                  )}
-                </View>
-                <Text numberOfLines={1} style={[styles.personName, { color: isSelected ? ui.topicInk : ui.ink }]}>
-                  {item.name}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-      </ScrollView>
-    </View>;
-  }
+  const renderRecipients = (title: string, items: Recipient[]) =>
+    <RecipientStrip title={title} items={items} selected={selected} busy={busy} selectRecipient={selectRecipient} />;
 
   return (
     <BottomSheet visible glass grouped avoidKeyboard title="分享" onClose={() => { if (!inFlight.current) onClose(); }}>
@@ -232,6 +199,45 @@ export function CommunityShareSheet({ target, permalink, inAppOnly, client, owne
     </BottomSheet>
   );
 }
+
+export function RecipientStrip({ title, items, selected, busy, selectRecipient }: {
+  title: string; items: Recipient[]; selected?: Recipient; busy: boolean; selectRecipient: (item: Recipient) => void;
+}) {
+    const { ui } = useSkin();
+    if (!items.length) return null;
+    return <View style={styles.group}>
+      <LiquidGlassSurface glass borderRadius={RADIUS.cardInner} style={StyleSheet.absoluteFill} />
+      <Text style={{ color: ui.muted, fontSize: 12.5, fontWeight: "500" }}>{title}</Text>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+        <View style={styles.row}>
+          {items.map(item => {
+            const isSelected = selected?.key === item.key;
+            return (
+              <Pressable key={item.key} accessibilityRole="button" accessibilityLabel={item.name}
+                accessibilityState={{ selected: isSelected }} disabled={busy}
+                onPress={() => selectRecipient(item)}
+                style={({ pressed }) => [styles.person, pressed && { opacity: 0.78 }]}>
+                <View style={[
+                  styles.avatarRing,
+                  { borderColor: isSelected ? ui.topicInk : "transparent" },
+                ]}>
+                  <StableAvatar neutralFrame entityId={item.key} name={item.name} uri={item.avatar} role={item.dmId ? "owner" : "companion"} size={44} />
+                  {isSelected && (
+                    <View style={[styles.checkBadge, { backgroundColor: ui.topicInk, borderColor: ui.white }]}>
+                      <Ionicons name="checkmark" size={10} color={ui.onDark} />
+                    </View>
+                  )}
+                </View>
+                <Text numberOfLines={1} style={[styles.personName, { color: isSelected ? ui.topicInk : ui.ink }]}>
+                  {item.name}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      </ScrollView>
+    </View>;
+  }
 
 const styles = StyleSheet.create({
   content: { gap: SPACING.sectionGap, paddingBottom: 8 },

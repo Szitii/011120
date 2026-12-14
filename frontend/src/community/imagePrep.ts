@@ -124,7 +124,7 @@ async function compressNativeImage(asset: ImagePickerAsset): Promise<PreparedPos
   const { ImageManipulator, SaveFormat } = await import("expo-image-manipulator").catch(() => {
     throw new Error("当前版本无法处理这张图片，请更新应用或选择另一张图片。");
   });
-  const context = ImageManipulator.manipulate(asset.uri);
+  const context = ImageManipulator.manipulate(asset.uri, { maxWidth: MAX_LONG_EDGE, maxHeight: MAX_LONG_EDGE });
   let image: Awaited<ReturnType<typeof context.renderAsync>> | undefined;
   try {
     image = await context.renderAsync();
@@ -152,8 +152,7 @@ async function compressNativeImage(asset: ImagePickerAsset): Promise<PreparedPos
       removeTemporaryImage(file);
     }
   } finally {
-    image?.release();
-    context.release();
+    try { image?.release(); } finally { context.release(); }
   }
 
   throw new Error("单张图片压缩后仍超过 1 MB，请换一张小一点的图片。");

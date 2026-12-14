@@ -11,8 +11,7 @@ import {
   setAudioModeAsync, useAudioRecorder,
 } from "expo-audio";
 import { File } from "expo-file-system";
-import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
-import { CommunityButton, useCommunityStyles } from "../community/components";
+import { useCommunityStyles } from "../community/components";
 import { useAppIsActive } from "../state/useAppIsActive";
 import type { ChatVoiceInput } from "../../../contracts/chat";
 import { makeIdempotencyKey } from "./client";
@@ -26,16 +25,6 @@ function deleteRecording(uri: string | null) {
     const file = new File(uri);
     if (file.exists) file.delete();
   } catch { /* The OS can reclaim its cache. */ }
-}
-
-function voiceError(error: unknown): { text: string; retry: boolean } {
-  if (error instanceof ApiProblemError) {
-    if (error.code === "VOICE_NOT_UNDERSTOOD") return { text: "没听清，请再说一次。", retry: false };
-    if (error.code === "VOICE_LIMIT") return { text: "今天的语音额度用完了，请改用打字。", retry: false };
-    if (error.code === "VOICE_UNAVAILABLE") return { text: "语音转文字暂不可用，请稍后再试或打字。", retry: true };
-    return { text: safeClientMessage(error).title, retry: error.status >= 500 };
-  }
-  return { text: "语音未发送，可以重试。", retry: true };
 }
 
 export function VoiceComposer({ disabled, onRecord, onChange, onSend }: {
@@ -55,7 +44,6 @@ export function VoiceComposer({ disabled, onRecord, onChange, onSend }: {
   const cancelRef = useRef(false);
   const waveAnim = useRef(new Animated.Value(0)).current;
   const [notice, setNotice] = useState("");
-  const [failed, setFailed] = useState<{ input: ChatVoiceInput; key: string }>();
   const alive = useRef(true);
   const held = useRef(false);
   const session = useRef(0);
@@ -95,13 +83,8 @@ export function VoiceComposer({ disabled, onRecord, onChange, onSend }: {
     setNotice("");
     try {
       await onSend(input, key);
-      if (alive.current) setFailed(undefined);
-    } catch (error) {
-      if (alive.current) {
-        const failure = voiceError(error);
-        setNotice(failure.text);
-        setFailed(failure.retry ? { input, key } : undefined);
-      }
+    } catch {
+      if (alive.current) setNotice("暂时无法发送语音。");
     } finally { idle(); }
   }
 
@@ -155,7 +138,6 @@ export function VoiceComposer({ disabled, onRecord, onChange, onSend }: {
     const version = ++session.current;
     onBusy.current(true);
     setNotice("");
-    setFailed(undefined);
     setPhase("preparing");
     try {
       let permission = await getRecordingPermissionsAsync();
@@ -291,11 +273,5 @@ export function VoiceComposer({ disabled, onRecord, onChange, onSend }: {
       </Pressable>
     </View>
     {!!notice && <Text accessibilityRole="alert" style={s.meta}>{notice}</Text>}
-    {failed && <CommunityButton label="重发语音" disabled={disabled || phase !== "idle"} onPress={() => {
-      if (busy.current) return;
-      busy.current = true;
-      onBusy.current(true);
-      void send(failed.input, failed.key);
-    }} />}
   </View>;
 }

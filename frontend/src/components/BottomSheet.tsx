@@ -20,6 +20,8 @@ export function BottomSheet({
   visible,
   title,
   badge,
+  overlay,
+  headerContent,
   glass = true,
   grouped = false,
   settled = false,
@@ -33,6 +35,8 @@ export function BottomSheet({
   visible: boolean;
   title?: string;
   badge?: string;
+  overlay?: React.ReactNode;
+  headerContent?: React.ReactNode;
   glass?: boolean;
   grouped?: boolean;
   settled?: boolean;
@@ -189,6 +193,7 @@ export function BottomSheet({
               <View style={[styles.handle, { backgroundColor: skin.colors.border }]} />
               <View style={styles.header}>
                 <View style={styles.headerTitleWrap}>
+                  {headerContent}
                   {title ? (
                     <Text accessibilityRole="header" style={[typography.title, styles.title, { color: skin.colors.ink }]}>{title}</Text>
                   ) : null}
@@ -226,6 +231,7 @@ export function BottomSheet({
             ) : <View style={{ height: 12 }} />}
           </Animated.View>
         </Backdrop>
+        {overlay}
       </SafeAreaView>
     </Modal>
   );

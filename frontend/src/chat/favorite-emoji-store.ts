@@ -150,7 +150,7 @@ export async function saveChatImageFavorite(ownerId: string, image: ChatImage, s
   const temporary = new File(Paths.cache, `chat-favorite-${randomUuidLower()}.${ext}`);
   try {
     temporary.create();
-    temporary.write(new Uint8Array(bytes));
+    await temporary.write(new Uint8Array(bytes));
     return await saveFavoriteEmoji(ownerId, { ...metadata, previewUri: temporary.uri }, signal);
   } finally {
     try { if (temporary.exists) temporary.delete(); } catch { /* The cache is temporary. */ }

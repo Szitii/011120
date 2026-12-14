@@ -1,3 +1,4 @@
+import { useConnectionIssue } from "../state/ConnectionBanner";
 import { FollowActorRow, useListFollows } from "./useListFollows";
 import { ActionCapsule } from "./FollowCapsule";
 import { isOtherHuman } from "../dms/permission";
@@ -806,6 +807,7 @@ export function CommunityScreen({
   const isTopic = page.type === "topic";
   const isMainFeed = page.type === "feed";
   const isFeed = isMainFeed || isTopic;
+  const connectionIssue = useConnectionIssue();
   const activeFeedBucket = feedBuckets.buckets[mode];
   const rawPosts = isMainFeed
     ? (activeFeedBucket.data?.items ?? EMPTY_POSTS)
@@ -1238,7 +1240,7 @@ export function CommunityScreen({
     : failedRead;
   const activeLoading = isMainFeed ? activeFeedBucket.loading : loading;
   const showError = activeError !== "" && !blockTarget && !deleteTarget && !unfollow;
-  const showBlockingError = showError && (!isFeed || posts.length === 0);
+  const showBlockingError = showError && (!isFeed || posts.length === 0) && !(connectionIssue && activeFailedRead && data);
   const showPublishNotice = isFeed && !isTopic && own && !own.canPublish;
   const notices = <>
     {showBlockingError && (
@@ -1258,7 +1260,7 @@ export function CommunityScreen({
         <Text accessibilityRole="alert" style={s.error}>{activeError}</Text>
       )
     )}
-    {ownUnavailable && (
+    {ownUnavailable && !connectionIssue && !showBlockingError && (
       <View>
         <Text accessibilityRole="alert" style={s.error}>当前身份资料暂时无法加载，部分操作不可用。</Text>
         {!activeFailedRead && <Button label="重试读取社区资料" disabled={activeLoading || busy} onPress={() => void refresh()} />}
@@ -1280,7 +1282,7 @@ export function CommunityScreen({
     const tabEmpty = !bucket.loading && Boolean(bucket.data) && tabPosts.length === 0;
     const tabError = bucket.error || error;
     const tabBlockingError = tabError !== "" && !blockTarget && !deleteTarget && !unfollow && tabPosts.length === 0;
-    const tabShowStatus = (bucket.loading && !bucket.data) || tabEmpty || ownUnavailable || tabBlockingError || showPublishNotice;
+    const tabShowStatus = (bucket.loading && !bucket.data) || tabEmpty || (ownUnavailable && !connectionIssue) || tabBlockingError || showPublishNotice;
     const tabNextCursor = bucket.data?.nextCursor ?? null;
     const isActiveTab = mode === tabKey;
 
@@ -1317,7 +1319,7 @@ export function CommunityScreen({
                   <Text accessibilityRole="alert" style={s.error}>{tabError}</Text>
                 )
               )}
-              {ownUnavailable && (
+              {ownUnavailable && !connectionIssue && !tabBlockingError && (
                 <View>
                   <Text accessibilityRole="alert" style={s.error}>当前身份资料暂时无法加载，部分操作不可用。</Text>
                   {!bucket.error && <Button label="重试读取社区资料" disabled={bucket.loading || busy} onPress={() => void refresh()} />}

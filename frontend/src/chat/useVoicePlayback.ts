@@ -9,7 +9,7 @@ import { retainPlaybackCacheFile } from "./playback-cache";
 
 type Source = { uri: string; dispose: () => void };
 
-function makeSource(audio: AudioClip): Source {
+async function makeSource(audio: AudioClip): Promise<Source> {
   if (Platform.OS === "web") {
     const uri = URL.createObjectURL(new Blob([audio.bytes], { type: audio.mime }));
     return { uri, dispose: () => URL.revokeObjectURL(uri) };
@@ -24,7 +24,7 @@ function makeSource(audio: AudioClip): Source {
   };
   try {
     file.create();
-    file.write(new Uint8Array(audio.bytes));
+    await file.write(new Uint8Array(audio.bytes));
   } catch (error) {
     dispose();
     throw error;
@@ -113,7 +113,9 @@ export function useVoicePlayback() {
       if (version !== request.current) return;
       await setAudioModeAsync({ playsInSilentMode: true, shouldPlayInBackground: false });
       if (version !== request.current) return;
-      source.current = makeSource(audio);
+      const next = await makeSource(audio);
+      if (version !== request.current) { next.dispose(); return; }
+      source.current = next;
       player.replace(source.current.uri);
       playing.current = true;
       setPlayback({ id, status: "playing" });

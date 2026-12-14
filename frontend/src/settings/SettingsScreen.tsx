@@ -541,7 +541,7 @@ export function SettingsScreen({
           visible={overlay === "signOut"}
           title="退出登录"
           message={hasUnsent
-            ? "还有文字消息未确认送达。退出会清除待发队列和聊天草稿，已发出的请求仍可能送达。建议先返回会话检查。"
+            ? "还有消息或附件未确认送达。退出会清除待发队列和聊天草稿，已发出的请求仍可能送达。建议先返回会话检查。"
             : "退出会清除临时聊天草稿。请先保存需要保留的文字。"}
           confirmLabel={hasUnsent ? "仍然退出" : "确认退出"}
           cancelLabel="取消"

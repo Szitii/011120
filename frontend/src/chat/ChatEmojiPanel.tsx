@@ -47,7 +47,7 @@ type SendFavorite = (item: FavoriteEmoji, image: NonNullable<Awaited<ReturnType<
 export function ChatEmojiPanel({ ownerId, onInsert, onSendFavorite, onFavoriteToast, sendingDisabled }: {
   ownerId: string;
   onInsert: (emoji: string) => boolean;
-  onSendFavorite: SendFavorite;
+  onSendFavorite?: SendFavorite;
   onFavoriteToast: (message: string) => void;
   sendingDisabled: boolean;
 }) {
@@ -86,7 +86,7 @@ export function ChatEmojiPanel({ ownerId, onInsert, onSendFavorite, onFavoriteTo
   const items = group === "recent" ? recent ?? [] : EMOJI_GROUPS.find(item => item.id === group)?.items ?? [];
   const gridHeight = Math.max(TOUCH_TARGET, Math.min(MAX_GRID_HEIGHT, height * SCREEN_HEIGHT_SHARE));
   return <View style={styles.panel}>
-    {tab === "emoji" ? <>
+    {tab === "emoji" || !onSendFavorite ? <>
       <ScrollView horizontal keyboardShouldPersistTaps="handled" showsHorizontalScrollIndicator={false}
         contentContainerStyle={styles.tabs}>
         {TABS.map(tab => <CommunityButton key={tab.id} label={tab.title} selected={tab.id === group}
@@ -108,7 +108,7 @@ export function ChatEmojiPanel({ ownerId, onInsert, onSendFavorite, onFavoriteTo
     </> : <FavoriteGrid ownerId={ownerId} maxHeight={Math.max(156, gridHeight)}
       onSend={onSendFavorite} onToast={onFavoriteToast} sendingDisabled={sendingDisabled}
       selection={selection} setSelection={setSelection} />}
-    {!selection && <View accessibilityRole="tablist" style={styles.switcher}>
+    {onSendFavorite && !selection && <View accessibilityRole="tablist" style={styles.switcher}>
       {(["emoji", "favorites"] as const).map(key => (
         <Pressable key={key} accessibilityRole="tab" accessibilityState={{ selected: tab === key }}
           onPress={() => setTab(key)} style={styles.segment}>

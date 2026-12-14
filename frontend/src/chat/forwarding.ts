@@ -1,0 +1,47 @@
+import type { ChatMessage, ChatShareInput } from "../../../contracts/chat.ts";
+import { structuredShareInput } from "../community/share-message.ts";
+import { decodeRecord, displayChatContent, FAVORITE_STICKER_BODY, RECORD_PREFIX } from "./chat-content.ts";
+
+export type ForwardMode = "each" | "merged";
+export type ForwardPayload = { body: string; share?: ChatShareInput };
+export type ForwardSource = { message: ChatMessage; speaker: string };
+
+export function forwardPayloads(source: ForwardSource[], ids: string[], mode: ForwardMode, limit: number) {
+  if (!ids.length || ids.length !== new Set(ids).size) throw Error("请重新选择消息。");
+  const byId = new Map(source.map(entry => [entry.message.id, entry]));
+  const lines: [string, string][] = [];
+  const payloads: ForwardPayload[] = [];
+  for (const id of ids) {
+    const entry = byId.get(id);
+    if (!entry || entry.message.status !== "SENT") throw Error("消息已失效，请重新选择。");
+    const m = entry.message;
+    if (m.action || m.audio || m.images?.length || m.body === FAVORITE_STICKER_BODY) {
+      throw Error("暂不支持转发图片、表情包、语音或互动消息，请取消选择后再试。");
+    }
+    const { text, forwarded, record } = displayChatContent(m.body, m.share);
+    if (forwarded) {
+      if (!forwarded.available) throw Error("动态已失效。");
+      if (mode === "merged") throw Error("动态卡片请使用逐条转发。");
+      const { share } = structuredShareInput(forwarded.share, forwarded.note);
+      payloads.push({ body: forwarded.note, share });
+    } else {
+      if (!text.trim() || text.includes("[011120")) throw Error("所选内容暂不可转发。");
+      if (record && mode === "merged") throw Error("已有聊天记录请逐条转发。");
+      payloads.push({ body: record ? m.body! : text });
+      lines.push([Array.from(entry.speaker.replace(/\s+/g, " ").trim() || "用户").slice(0, 40).join(""), text]);
+    }
+  }
+  const result = mode === "each" ? payloads : [{ body: RECORD_PREFIX + JSON.stringify(lines) }];
+  if (result.some(item => Array.from(item.body).length > limit)) throw Error(`超出目标会话 ${limit} 字限制，请减少选择或改用逐条转发。`);
+  if (mode === "merged" && !decodeRecord(result[0].body)) throw Error("无法生成聊天记录，请检查所选内容。");
+  return result;
+}
+
+export async function sendInOrder(payloads: ForwardPayload[], attempt: { keys: string[]; next: number },
+  send: (payload: ForwardPayload, key: string) => Promise<void>, valid: () => boolean) {
+  while (attempt.next < payloads.length) {
+    if (!valid()) throw Error("消息或会话已变化。");
+    await send(payloads[attempt.next], attempt.keys[attempt.next]);
+    attempt.next++;
+  }
+}

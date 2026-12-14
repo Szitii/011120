@@ -50,9 +50,9 @@ export function ChatPhotoActions({ uri, path, available }: {
           const comma = uri.indexOf(",");
           if (comma < 0 || !uri.slice(0, comma).endsWith(";base64")) throw new Error("Invalid image");
           file.create();
-          file.write(uri.slice(comma + 1), { encoding: "base64" });
+          await file.write(uri.slice(comma + 1), { encoding: "base64" });
         } else if (uri.startsWith("file:")) {
-          new File(uri).copy(file);
+          await new File(uri).copy(file);
         } else {
           throw new Error("Missing local image");
         }

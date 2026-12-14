@@ -34,7 +34,7 @@ export async function saveAccountExport(download: () => Promise<string>): Promis
   directory.create();
   try {
     const file = new File(directory, filename);
-    file.write(body);
+    await file.write(body);
     const result = await Share.share({ url: file.uri });
     return result.action === Share.sharedAction;
   } finally {

@@ -99,6 +99,27 @@ export function unavailableShareReply(reply: ChatReply | undefined, isUnavailabl
     ? { ...reply, speaker: "", excerpt: SHARE_UNAVAILABLE } : reply;
 }
 
+export const RECORD_PREFIX = "[011120 聊天记录 v1] ";
+export type RecordLine = [speaker: string, text: string];
+
+export function decodeRecord(body?: string | null) {
+  if (!body?.startsWith(RECORD_PREFIX) || Array.from(body).length > MAX_CHAT_BODY) return;
+  try {
+    const rows: unknown = JSON.parse(body.slice(RECORD_PREFIX.length));
+    if (!Array.isArray(rows) || !rows.length) return;
+    const lines: RecordLine[] = [];
+    for (const row of rows) {
+      if (!Array.isArray(row) || row.length !== 2 || typeof row[0] !== "string" || typeof row[1] !== "string"
+        || !row[0].trim() || Array.from(row[0]).length > 40 || /[\r\n]/.test(row[0])
+        || !row[1].trim() || row[1].includes("[011120") || row.some(value => stripChatToolMarkup(value) !== value)) return;
+      lines.push([row[0], row[1]]);
+    }
+    const names = [...new Set(lines.map(([speaker]) => speaker))];
+    const title = names.slice(0, 2).join(" 与 ") + (names.length > 2 ? "等" : "") + "的聊天记录";
+    return { title, lines };
+  } catch { return; }
+}
+
 export function displayChatContent(body?: string | null, card?: ChatShare | null) {
   const { text: raw, reply } = decodeChatContent(body);
   const legacy = parseCommunityShare(raw);
@@ -110,11 +131,12 @@ export function displayChatContent(body?: string | null, card?: ChatShare | null
     share: { ...decoded.share, author: stripChatToolMarkup(decoded.share.author) || "用户", excerpt: stripChatToolMarkup(decoded.share.excerpt) },
     note: stripChatToolMarkup(decoded.note),
   } : decoded;
-  const text = !forwarded ? stripChatToolMarkup(raw) : forwarded.available
+  const record = !forwarded ? decodeRecord(raw) : undefined;
+  const text = record ? record.title : !forwarded ? stripChatToolMarkup(raw) : forwarded.available
     ? formatCommunityShare(forwarded.share, forwarded.note) : SHARE_UNAVAILABLE;
   const excerpt = reply && stripChatToolMarkup(reply.excerpt);
   return {
-    text, forwarded, toolOnly: !text && raw !== text,
+    text, forwarded, ...(record ? { record } : {}), toolOnly: !text && raw !== text,
     reply: reply && (excerpt || reply.messageId) ? {
       ...reply, speaker: stripChatToolMarkup(reply.speaker), excerpt: excerpt || "消息",
     } : undefined,

@@ -88,10 +88,12 @@ export function PresetAvatarPicker({ current, name, role, storage, onboarding, o
       const cleaned = await writeAvatar({
         previous: current,
         storage,
-        bind: avatar => {
+        bind: async avatar => {
           if (!mounted.current) throw new Error("Avatar settings closed.");
           const path = avatarObjectPath(avatar);
-          if (reader && path && preview?.dataUri) rememberAvatar(`${reader.scope}:${path}`, preview.dataUri);
+          const localAvatar = preview?.dataUri ?? preview?.uri;
+          if (reader && path && localAvatar) await rememberAvatar(`${reader.scope}:${path}`, localAvatar);
+          if (!mounted.current) throw new Error("Avatar settings closed.");
           return onSave(avatar);
         },
       }, custom ?? selection);

@@ -1,3 +1,4 @@
+import { createMediaOutbox } from "./mediaOutbox.ts";
 import { createTextOutbox } from "./textOutbox.ts";
 
 export type ChatDraft = {
@@ -12,6 +13,7 @@ export type ChatDraft = {
  */
 export interface ChatDraftStore {
   outbox: ReturnType<typeof createTextOutbox>;
+  mediaOutbox: ReturnType<typeof createMediaOutbox>;
   read(key: string | undefined): ChatDraft;
   /**
    * Read-only lookup by accountId and chatId without changing existing key-based APIs.
@@ -81,8 +83,29 @@ export function createChatDraftStore(): ChatDraftStore {
     if (setEntry(key, draft)) notify();
   };
 
+  const textOutbox = createTextOutbox();
+  const mediaOutbox = createMediaOutbox();
+  const outbox: ChatDraftStore["outbox"] = {
+    ...textOutbox,
+    hasUnsent: () => textOutbox.hasUnsent() || mediaOutbox.hasUnsent(),
+    status: id => textOutbox.status(id) ?? (mediaOutbox.list(id).some(row => row.state === "failed") ? "发送失败"
+      : mediaOutbox.read(id) ? "发送中" : undefined),
+    clear(id) { textOutbox.clear(id); mediaOutbox.clear(id); },
+    clearAll() { textOutbox.clearAll(); mediaOutbox.clearAll(); },
+    subscribe(listener) {
+      const text = textOutbox.subscribe(listener);
+      const media = mediaOutbox.subscribe(listener);
+      return () => { text(); media(); };
+    },
+    onSent(listener) {
+      const text = textOutbox.onSent(listener);
+      const media = mediaOutbox.onSent(listener);
+      return () => { text(); media(); };
+    },
+  };
   return {
-    outbox: createTextOutbox(),
+    outbox,
+    mediaOutbox,
     read,
     readByChatId,
     write,

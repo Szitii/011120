@@ -1,3 +1,18 @@
+import { useChatKeyboard } from "../chat/useChatKeyboard";
+import { insertChatEmoji, type ComposerSelection } from "../chat/emoji";
+import { setStringAsync } from "expo-clipboard";
+import { ChatBackdrop, ChatHeader, ChatHeaderFade, ChatInputPill, chatStyles, isPureEmojiMessage,
+  CHAT_HEADER_HEIGHT, CHAT_BUBBLE_WIDTH_FRACTION } from "../chat/ChatSurface";
+import { ForwardSheet, RecordCard, type ForwardTargets } from "../chat/ForwardSheet";
+import { ChatEmojiPanel } from "../chat/ChatEmojiPanel";
+import { PressableScale } from "../components/PressableScale";
+import { resolveChatThemeStyles } from "../theme/chatThemes";
+import { bubbleCorners } from "../theme/chatBubbles";
+import type { ChatMessage } from "../../../contracts/chat";
+import type { withLocalDms } from "../chat/localMessages";
+import { MessageSelectionBar } from "../chat/MessageSelectionBar";
+import { ChatExcerptSheet } from "../chat/ChatExcerptSheet";
+import { screenshotContent } from "../chat/excerpt";
 import { BottomSheet } from "../components/BottomSheet";
 import { GlassActionGroups, type GlassAction } from "../components/GlassActionGroups";
 import { ReportFields } from "../community/ReportForm";
@@ -6,13 +21,13 @@ import { findConversation } from "./client";
 import { poll } from "../state/polling";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useCallback, useEffect, useRef, useState, type ComponentRef, type ReactNode } from "react";
-import { FlatList, Keyboard, KeyboardAvoidingView, Platform, StyleSheet, Text, TextInput, View } from "react-native";
+import { useWindowDimensions, FlatList, Keyboard, Platform, StyleSheet, Text, TextInput, View } from "react-native";
 import { Pressable } from "../components/TouchTarget";
 import type { ActorContext, CommunityActor } from "../../../contracts/community";
 import type { DmConversation, DmList, DmMessage, DmPage } from "../../../contracts/dms";
 import { ApiProblemError, createCommandKey } from "../adapters/real-api";
 import { CommunityShareCard, type ResolveSharedImage } from "../chat/CommunityShareCard";
-import { displayChatContent, HIDDEN_CHAT_TOOL_CONTENT, stripChatToolMarkup } from "../chat/chat-content";
+import { decodeRecord, displayChatContent, HIDDEN_CHAT_TOOL_CONTENT, stripChatToolMarkup } from "../chat/chat-content";
 import { CommunityButton } from "../community/components";
 import type { CommunityClient } from "../community/client";
 import { searchQuery } from "../community/search";
@@ -67,9 +82,9 @@ function PersonRow({ person, subtitle, onPress }: { person: CommunityActor; subt
 
 function displayDm(message: DmMessage) {
   const body = message.body ?? "";
-  if (message.share) return displayChatContent(body, message.share);
+  if (message.share || decodeRecord(body)) return displayChatContent(body, message.share);
   const text = stripChatToolMarkup(body);
-  return { text: text || (body !== text ? HIDDEN_CHAT_TOOL_CONTENT : ""), forwarded: undefined };
+  return { record: undefined, text: text || (body !== text ? HIDDEN_CHAT_TOOL_CONTENT : ""), forwarded: undefined };
 }
 
 function preview(item: DmConversation): string {
@@ -162,7 +177,7 @@ export function DmInbox({ client, community, viewer, enabled, share, onBack, onT
           data={items?.items.filter(item => !share || dmPermission(enabled, item).canWrite) ?? []} keyExtractor={item => item.id}
           refreshing={loading && !!items} onRefresh={() => void load()}
           renderItem={({ item }) => <PersonRow person={item.other} subtitle={preview(item)} onPress={() => onThread(item.id)} />}
-          ListHeaderComponent={error ? <GlassEmptyState icon="cloud-offline-outline" title={error}
+          ListHeaderComponent={error && !items?.items.length ? <GlassEmptyState icon="cloud-offline-outline" title={error}
             actionLabel={shouldOfferBirthdayEntry(errorCode, !onOpenBirthday) ? "补填生日" : "重试"}
             onAction={shouldOfferBirthdayEntry(errorCode, !onOpenBirthday) ? onOpenBirthday : () => void load()} compact /> : undefined}
           ListEmptyComponent={loading ? <DewdropLoader size="sm" /> : error ? undefined
@@ -172,21 +187,36 @@ export function DmInbox({ client, community, viewer, enabled, share, onBack, onT
   </View>;
 }
 
-export function DmThread({ client, community, viewer, route, enabled, active, onBack, onSent, onBadgeRefresh, onOpenBirthday, openShare, resolveImage }: {
-  client: DmClient; community?: CommunityClient; viewer?: ActorContext;
+export function DmThread({ forwardTargets, ownerName, ownerAvatar, client, community, viewer, route, enabled, active, onBack, onSent, onBadgeRefresh, onOpenBirthday, openShare, resolveImage }: {
+  forwardTargets: ForwardTargets; ownerName: string; ownerAvatar?: string | null;
+  client: ReturnType<typeof withLocalDms>; community?: CommunityClient; viewer?: ActorContext;
   route: Extract<Route, { type: "dm-thread" }>; enabled: boolean; active: boolean;
   onBack: () => void; onSent: (conversationId: string) => void;
   onBadgeRefresh?: () => void; onOpenBirthday?: () => void;
   openShare: (target: CommunityShareTarget) => void; resolveImage?: ResolveSharedImage;
 }) {
   const s = useThemedStyles(styles);
-  const { ui } = useSkin();
+  const { ui, skin } = useSkin();
+  const surface = useThemedStyles(chatStyles);
+  const { width } = useWindowDimensions();
+  const theme = resolveChatThemeStyles({ bubbleSkin: "auto", background: "auto" }, ui, skin.isDark);
+  const [emoji, setEmoji] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const field = useRef<ComponentRef<typeof TextInput>>(null);
+  const [menuId, setMenuId] = useState<string>();
+  const [forwardIds, setForwardIds] = useState<string[]>();
   const reduceMotion = useReducedMotion();
   const keyboardAvoidRef = useRef<ComponentRef<typeof View>>(null);
-  const [keyboardOffset, setKeyboardOffset] = useState(Platform.OS === "ios" ? 59 : 0);
-  const [id, setId] = useState(route.conversationId);
-  const [conversation, setConversation] = useState<DmConversation>();
-  const [messages, setMessages] = useState<DmMessage[]>([]);
+  const draftSelection = useRef<ComposerSelection | undefined>(undefined);
+  const [caret, setCaret] = useState<ComposerSelection>();
+  const offset = useRef(0);
+  const jump = useRef(false);
+  const [seed] = useState(() => enabled ? client.cachedDm(route.conversationId, route.recipient?.id) : undefined);
+  const [id, setId] = useState(route.conversationId ?? seed?.conversation.id);
+  const [verified, setVerified] = useState(false);
+  const [offline, setOffline] = useState(false);
+  const [conversation, setConversation] = useState<DmConversation | undefined>(seed?.conversation);
+  const [messages, setMessages] = useState<DmMessage[]>(seed?.items ?? []);
   const [cursor, setCursor] = useState<DmPage["next"]>(null);
   const [loading, setLoading] = useState(true);
   const [lookupAttempt, retryLookup] = useState(0);
@@ -205,32 +235,37 @@ export function DmThread({ client, community, viewer, route, enabled, active, on
   const [actionsOpen, setActionsOpen] = useState(false);
   const [blockConfirm, setBlockConfirm] = useState(false);
   const version = useRef(0);
+  const cursorLoaded = useRef(false);
+  const allowSnapshot = useRef(true);
   const readPending = useRef(false);
   const writePending = useRef(false);
   const mounted = useRef(true);
   const lastRead = useRef<string | undefined>(undefined);
   const attempt = useRef<{ signature: string; key: string } | undefined>(undefined);
   const list = useRef<FlatList<DmMessage>>(null);
+  const anchor = useCallback(() => list.current?.scrollToOffset({ offset: 0, animated: false }), []);
+  const keyboard = useChatKeyboard(keyboardAvoidRef, field, offset, jump, anchor, reduceMotion);
   const jumped = useRef(false);
+  jump.current = !!route.messageId && !jumped.current;
   const canLoad = enabled && active && !!id;
   const permission = dmPermission(enabled, conversation);
-  const canWrite = permission.canWrite && !(permission.canRespond && share) && !loading && (id ? !!conversation : !failed && !!route.recipient);
+  const canWrite = (!id || verified) && !offline && permission.canWrite && !(permission.canRespond && share) && (id ? !!conversation : !loading && !failed && !!route.recipient);
   const recipientId = route.recipient?.id;
   useEffect(() => {
     if (!enabled || !active || id || !recipientId) return;
     let current = true;
     setLoading(true);
     setFailed("");
-    void findConversation(client, recipientId, () => current).then(match => {
+    void client.dmIdFor(recipientId).then(cachedId => cachedId ? { id: cachedId } :
+      findConversation(client, recipientId, () => current)).then(match => {
       if (!current) return;
       if (match) {
-        setConversation(match);
         setId(match.id);
       } else setLoading(false);
     }).catch(() => {
       if (!current) return;
       setLoading(false);
-      setFailed("暂时无法确认你们的私信记录。");
+      setFailed("联网后可查看这段私信。");
     });
     return () => { current = false; };
   }, [client, recipientId, enabled, active, id, lookupAttempt]);
@@ -267,16 +302,25 @@ export function DmThread({ client, community, viewer, route, enabled, active, on
     try {
       const page = await client.read(id, next);
       if (request !== version.current) return;
+      setFailed("");
+      setOffline(false);
+      setVerified(true);
+      allowSnapshot.current = false;
+      setFailedCode(undefined);
       setConversation(prev => prev && JSON.stringify(prev) === JSON.stringify(page.conversation) ? prev : page.conversation);
       setMessages(previous => {
         const merged = [...new Map([...previous, ...page.items].map(item => [item.id, item])).values()]
           .sort((a, b) => Date.parse(b.sentAt) - Date.parse(a.sentAt) || b.id.localeCompare(a.id));
-        if (merged.length === previous.length && merged.every((item, idx) => item.id === previous[idx]?.id && item.sentAt === previous[idx]?.sentAt && item.body === previous[idx]?.body)) {
+        if (merged.length === previous.length && merged.every((item, idx) => item === previous[idx] ||
+          JSON.stringify(item) === JSON.stringify(previous[idx]))) {
           return previous;
         }
         return merged;
       });
-      if (next || !silent) setCursor(next?.at === page.next?.at && next?.id === page.next?.id ? null : page.next);
+      if (next || !silent || !cursorLoaded.current) {
+        cursorLoaded.current = true;
+        setCursor(next?.at === page.next?.at && next?.id === page.next?.id ? null : page.next);
+      }
       if (!next && page.conversation.unread > 0 && page.items[0] && lastRead.current !== page.items[0].id) {
         const latest = page.items[0].id;
         lastRead.current = latest;
@@ -287,11 +331,20 @@ export function DmThread({ client, community, viewer, route, enabled, active, on
     } catch (failure) {
       if (request !== version.current) return;
       const fatal = failure instanceof ApiProblemError && [401, 403, 404].includes(failure.status);
-      if (!silent || fatal) {
+      if (fatal) {
         setFailed(errorText(failure));
-        setFailedCode(failure instanceof ApiProblemError ? failure.code : undefined);
-      }
-      if (fatal) { setReportId(undefined); setConversation(undefined); setMessages([]); setCursor(null); }
+        setFailedCode(failure.code);
+        setOffline(false);
+        setVerified(false);
+        allowSnapshot.current = false;
+        cursorLoaded.current = false;
+        cancelSelection();
+        setReportId(undefined);
+        setConversation(undefined);
+        setMessages([]);
+        setCursor(null);
+      } else if (!next) setOffline(true);
+      else if (!silent) setToast("暂时无法读取更早的私信");
     } finally {
       if (request === version.current) {
         readPending.current = false;
@@ -302,10 +355,18 @@ export function DmThread({ client, community, viewer, route, enabled, active, on
 
   useEffect(() => {
     if (!canLoad) return;
+    let current = true;
     void load();
+    const hydration = version.current;
+    if (allowSnapshot.current) void client.restoreDm(id!).catch(() => undefined).then(page => {
+      if (!current || !page || hydration !== version.current || !allowSnapshot.current) return;
+      setConversation(previous => previous ?? page.conversation);
+      setMessages(previous => previous.length > 1 ? previous :
+        [...previous, ...page.items.filter(item => !previous.some(row => row.id === item.id))]);
+    });
     const stop = poll(() => load(undefined, true), DM_POLL_MS, false);
-    return () => { stop(); version.current++; readPending.current = false; };
-  }, [canLoad, load]);
+    return () => { current = false; stop(); version.current++; readPending.current = false; };
+  }, [canLoad, load, client, id]);
 
   const targetIndex = messages.findIndex(item => item.id === route.messageId);
   const targetPages = useRef(0);
@@ -339,10 +400,13 @@ export function DmThread({ client, community, viewer, route, enabled, active, on
       const result = id ? await client.send(id, input, attempt.current.key)
         : await client.start({ ...input, recipientId: route.recipient!.id }, attempt.current.key);
       if (!mounted.current) return;
+      setVerified(true);
       setId(result.conversation.id);
       setConversation(result.conversation);
       setMessages(items => [result.message, ...items.filter(item => item.id !== result.message.id)]);
       setDraft("");
+      draftSelection.current = undefined;
+      setCaret(undefined);
       setShare(undefined);
       attempt.current = undefined;
       list.current?.scrollToOffset({ offset: 0, animated: !reduceMotion });
@@ -385,6 +449,7 @@ export function DmThread({ client, community, viewer, route, enabled, active, on
     setBusy(true);
     try {
       await community.block(viewer, person.id, true, createCommandKey("dm-block"));
+      if (id) await client.forgetDm(id);
       if (mounted.current) {
         onBadgeRefresh?.();
         setBlockConfirm(false);
@@ -400,9 +465,41 @@ export function DmThread({ client, community, viewer, route, enabled, active, on
   }
 
   const person = conversation?.other ?? route.recipient;
+  const waiting = (!!id || loading) && !verified && !failed;
+  const [selection, setSelection] = useState<string[]>();
+  const [previewIds, setPreviewIds] = useState<string[]>();
+  const [removing, setRemoving] = useState(false);
+  const menu = messages.find(item => item.id === menuId);
+  const asChat = (message: DmMessage): ChatMessage => ({
+    id: message.id, companionId: message.mine ? null : message.senderId, body: message.body,
+    status: "SENT", sentAt: message.sentAt, failure: null, retryable: false, mentions: [], share: message.share,
+  });
+  const selected = messages.filter(message => selection?.includes(message.id)).reverse().map(asChat);
+  const canCapture = !!selected.length && selected.every(item => screenshotContent(item));
+  function cancelSelection() {
+    setMenuId(undefined);
+    setForwardIds(undefined);
+    setSelection(undefined);
+    setPreviewIds(undefined);
+    setRemoving(false);
+  }
+  async function deleteSelected() {
+    if (!id || busy || !selection?.length) return;
+    setBusy(true);
+    try {
+      await client.deleteLocalMessages(id, selection);
+      setMessages(items => items.filter(item => !selection.includes(item.id)));
+      cancelSelection();
+    } catch {
+      setRemoving(false);
+      setToast("未能保存删除记录，请重试。");
+    } finally { setBusy(false); }
+  }
   const canReportInThread = Boolean(enabled && client.report && messages.some(item => !item.mine));
   const canBlockInThread = Boolean(enabled && community && viewer && person);
   const threadMainActions: GlassAction[] = [
+    ...(messages.length ? [{ key: "select", label: "多选消息", icon: "checkmark-circle-outline" as const,
+      onPress: () => { Keyboard.dismiss(); setActionsOpen(false); setChoosingReport(false); setEmoji(false); setSelection([]); } }] : []),
     ...(canReportInThread ? [{
       key: "report",
       label: choosingReport ? "取消选择举报消息" : "举报私信",
@@ -425,42 +522,53 @@ export function DmThread({ client, community, viewer, route, enabled, active, on
     }] : []),
   ];
 
-  return <View
-    ref={keyboardAvoidRef}
-    style={s.flex}
-    onLayout={() => {
-      keyboardAvoidRef.current?.measureInWindow((_x, y) => {
-        if (Platform.OS === "ios" && Number.isFinite(y) && y >= 0) {
-          setKeyboardOffset(y);
-        }
-      });
-    }}
-  >
-    <KeyboardAvoidingView
-      style={s.page}
-      behavior={Platform.OS === "ios" ? "padding" : "height"}
-      keyboardVerticalOffset={Platform.OS === "ios" ? keyboardOffset : 0}
-    >
-    <DmHeader title={person?.displayName ?? "私信"} onBack={onBack}
-      extra={canReportInThread || canBlockInThread ? (
-        <Pressable accessibilityRole="button" accessibilityLabel="更多操作"
-          style={s.back} onPress={() => setActionsOpen(true)}>
-          <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
-          <Ionicons name="ellipsis-horizontal" color={ui.ink} size={18} />
-        </Pressable>
-      ) : undefined} />
+  function messageRow(item: ChatMessage, content: ReactNode, text: string, before?: string | null,
+    after?: string | null, anonymous = false, preview = false) {
+    const mine = item.companionId === null;
+    const name = mine ? ownerName : person?.displayName ?? "用户";
+    const pure = isPureEmojiMessage(text);
+    return <View style={[surface.msgRow, mine && surface.msgRowMine, after === item.companionId && surface.msgRowGrouped]}>
+      {anonymous ? <View style={[surface.maskedFace, { backgroundColor: ui.accentWash }]}>
+        <Ionicons name="person-outline" color={ui.muted} size={16} /></View> :
+        <StableAvatar entityId={mine ? viewer?.id ?? name : item.companionId!} name={name}
+          uri={mine ? ownerAvatar : person?.avatar} role="owner" size={32} />}
+      <View style={[surface.bubbleWrap, mine && surface.bubbleWrapMine, { maxWidth: width * CHAT_BUBBLE_WIDTH_FRACTION }]}>
+        {preview && !anonymous && <Text style={surface.senderLabel}>{name}</Text>}
+        <View style={[surface.bubble, pure ? surface.emojiOnlyBubble : { backgroundColor: mine ? theme.mineBg : theme.otherBg,
+          ...bubbleCorners(mine, before === item.companionId, after === item.companionId) },
+          !preview && item.id === route.messageId && s.highlight]}>
+          {content ?? <Text style={[surface.msgText, mine && !pure && { color: theme.mineText }, pure && surface.emojiOnlyText]}>{text}</Text>}
+        </View>
+      </View>
+    </View>;
+  }
+
+  return <View ref={keyboardAvoidRef} collapsable={false} onLayout={keyboard.measure} style={s.flex}>
+    <ChatBackdrop theme={theme} />
+    <ChatHeaderFade theme={theme} top={keyboard.top} />
+    <ChatHeader label="返回消息" onBack={selection ? cancelSelection : onBack}
+      onMore={!selection && (canReportInThread || canBlockInThread) ? () => setActionsOpen(true) : undefined}>
+      <View style={surface.titleBlock}>
+        {person && <StableAvatar entityId={person.id} name={person.displayName} uri={person.avatar} role="owner" size={30} />}
+        <Text numberOfLines={1} style={[surface.titleCopy, surface.titleText]}>{person?.displayName ?? "私信"}</Text>
+      </View>
+    </ChatHeader>
+    <View style={[s.flex, keyboard.overlap > 0 && { paddingBottom: keyboard.overlap }]}>
+    {(choosingReport || !enabled || !!failed || (loading && !messages.length && !conversation)) && <View style={{ height: CHAT_HEADER_HEIGHT + SPACING.gridGap }} />}
     {choosingReport && enabled && <Text style={s.muted}>请选择要举报的对方消息。</Text>}
     {!enabled ? <GlassEmptyState icon="chatbubble-outline" title="私信暂未开放。" /> : <>
       {failed ? <GlassEmptyState icon="cloud-offline-outline" title={failed}
         actionLabel={shouldOfferBirthdayEntry(failedCode, !onOpenBirthday) ? "补填生日" : "重试"}
         onAction={shouldOfferBirthdayEntry(failedCode, !onOpenBirthday) ? onOpenBirthday : () => id ? void load() : retryLookup(n => n + 1)} compact /> : null}
-      {loading && !messages.length ? <DewdropLoader size="sm" /> : null}
+      {loading && !messages.length && !conversation ? <DewdropLoader size="sm" /> : null}
       <FlatList ref={list} style={s.flex} inverted data={messages} keyExtractor={item => item.id}
         keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"} keyboardShouldPersistTaps="handled"
-        contentContainerStyle={s.timeline}
+        onScroll={event => { offset.current = event.nativeEvent.contentOffset.y; }}
+        contentContainerStyle={surface.listContent}
+        ListEmptyComponent={offline ? <Text style={s.notice}>本机暂无这段记录，联网后自动更新</Text> : undefined}
         onScrollToIndexFailed={({ index, averageItemLength }) => list.current?.scrollToOffset({ offset: index * averageItemLength, animated: !reduceMotion })}
         ListFooterComponent={cursor ? <CommunityButton label="加载更多" disabled={loading || busy} onPress={() => void load(cursor)} /> : undefined}
-        renderItem={({ item }) => {
+        renderItem={({ item, index }) => {
           const content = displayDm(item);
           const card = content.forwarded;
           const report = !item.mine && client.report ? () => {
@@ -470,33 +578,116 @@ export function DmThread({ client, community, viewer, route, enabled, active, on
             setChoosingReport(false);
             setReportId(item.id);
           } : undefined;
-          return <View style={[s.bubble, item.mine ? s.mine : s.other, item.id === route.messageId && s.highlight]}>
-            {card ? <Pressable accessibilityRole="button" onLongPress={report} onPress={() => {
+          const checked = selection?.includes(item.id) === true;
+          const begin = () => {
+            if (busy) return;
+            Keyboard.dismiss();
+            setChoosingReport(false);
+            setEmoji(false);
+            setMenuId(item.id);
+          };
+          const hold = choosingReport ? report : begin;
+          const neighbor = (other?: DmMessage) => other && Math.abs(Date.parse(item.sentAt) - Date.parse(other.sentAt)) <= 180000
+            ? other.mine ? null : other.senderId : undefined;
+          const bubble = <View pointerEvents={selection ? "none" : "auto"}>
+            <Pressable onLongPress={hold} onPress={choosingReport ? report : card ? () => {
               if (card.available) openShare(card.share); else setToast(SHARE_UNAVAILABLE);
-            }}><CommunityShareCard share={card} resolveImage={resolveImage} /></Pressable>
-              : <Text onLongPress={report} style={s.body}>{content.text}</Text>}
-            {choosingReport && report && <Pressable accessibilityRole="button" accessibilityLabel="举报这条私信"
-              onPress={report} disabled={busy} style={s.report}><Ionicons name="flag-outline" color={ui.muted} size={16} /></Pressable>}
+            } : undefined}>
+              {messageRow(asChat(item), card ? <CommunityShareCard share={card} resolveImage={resolveImage} /> :
+                content.record ? <RecordCard record={content.record} color={item.mine ? theme.mineText : ui.ink} onLongPress={hold} /> : null,
+                content.text, neighbor(messages[index + 1]), neighbor(messages[index - 1]))}
+            </Pressable>
           </View>;
+          if (!selection) return bubble;
+          return <Pressable accessibilityRole="checkbox" accessibilityState={{ checked }}
+            style={s.selectionRow} onPress={() => setSelection(checked ? selection.filter(key => key !== item.id) : [...selection, item.id])}>
+            <Ionicons name={checked ? "checkmark-circle" : "ellipse-outline"} size={22} color={checked ? ui.accentInk : ui.muted} />
+            <View style={s.flex}>{bubble}</View>
+          </Pressable>;
         }} />
+      {selection ? <View style={surface.composerWrap}>
+        <MessageSelectionBar onForward={() => setForwardIds(selection)} count={selected.length} canCapture={canCapture} endSelection={cancelSelection}
+          onCapture={() => setPreviewIds(selected.map(item => item.id))} onDelete={() => setRemoving(true)} />
+        {!canCapture && !!selected.length && <Text style={s.muted}>生成截图前，请取消选择动态卡片或失效消息。</Text>}
+        {!busy && selection.length === 1 && client.report && messages.some(m => m.id === selection[0] && !m.mine) &&
+          <CommunityButton label="举报这条私信" onPress={() => {
+            setReportReason("HARASSMENT"); setReportDetails(""); setReportError("");
+            setReportId(selection[0]); cancelSelection();
+          }} />}
+        <GlassConfirmSheet visible={removing} busy={busy} title={`删除 ${selected.length} 条私信？`} danger
+          message="仅从本机删除，其他设备和对方仍可看到。" confirmLabel="删除"
+          onConfirm={() => void deleteSelected()} onClose={() => setRemoving(false)} />
+        {previewIds && <ChatExcerptSheet messages={selected} ids={previewIds} unavailable={() => !enabled || !conversation}
+          onClose={() => setPreviewIds(undefined)} renderChat={(items, texts, anonymous) => (
+            <View style={surface.captureContent}>
+              <ChatBackdrop theme={theme} />
+              {items.map((item, index) => <View key={item.id}>{messageRow(item, null, texts.get(item.id) ?? "",
+                items[index - 1]?.companionId, items[index + 1]?.companionId, anonymous, true)}</View>)}
+            </View>
+          )} />}
+      </View> : <>
       {permission.canRespond && canWrite && <Text style={s.muted}>回复后，对话会移入消息列表。</Text>}
-      {permission.canRespond && <View style={s.actions}>
+      {verified && !offline && permission.canRespond && <View style={s.actions}>
         <CommunityButton label="接受请求" disabled={busy} onPress={() => void respond("accept")} />
         <CommunityButton label="拒绝" disabled={busy} onPress={() => setDecline(true)} />
       </View>}
-      {canWrite ? <View style={s.composer}>
+      {canWrite || waiting || (offline && permission.canWrite) ? <View style={surface.composerWrap}>
         {share && <View style={s.actions}><Text style={s.muted}>附带社区内容</Text>
           <CommunityButton label="移除" disabled={busy} onPress={() => setShare(undefined)} /></View>}
-        <View style={s.actions}>
-          <NeumorphicWell borderRadius={RADIUS.control} style={s.flex}>
-            <TextInput accessibilityLabel="私信正文" placeholder="写条私信…" placeholderTextColor={ui.muted}
-              value={draft} onChangeText={setDraft} multiline editable={!busy} style={s.wellInput} />
-          </NeumorphicWell>
-          {busy ? <DewdropLoader size="sm" /> : <CommunityButton primary label="发送"
-            disabled={!draft.trim() && !share} onPress={() => void send()} />}
+        <View style={surface.composerRow}>
+          {!!id && <PressableScale accessibilityRole="button" accessibilityLabel="更多消息操作" disabled={busy || !messages.length}
+            style={surface.composerButtonWrap} contentStyle={surface.composerButtonInner}
+            onPress={() => { Keyboard.dismiss(); setEmoji(false); setActionsOpen(true); }}>
+            <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
+            <Ionicons name="add" size={21} color={ui.accentInk} />
+          </PressableScale>}
+          <ChatInputPill focused={focused}>
+            <TextInput ref={field} accessibilityLabel="私信正文" placeholder={offline ? "联网后可发送" : "发消息…"} placeholderTextColor={ui.muted}
+              onFocus={() => { setCaret(undefined); setEmoji(false); setFocused(true); }} onBlur={() => setFocused(false)}
+              value={draft} selection={caret} onChangeText={text => { setCaret(undefined); setDraft(text); }}
+              onSelectionChange={event => { if (focused) draftSelection.current = event.nativeEvent.selection; }} multiline editable={!busy && canWrite} style={surface.input} />
+          </ChatInputPill>
+          <PressableScale accessibilityRole="button" accessibilityLabel={emoji ? "切换到键盘" : "表情"} disabled={busy || !canWrite}
+            style={surface.composerButtonWrap} contentStyle={[surface.composerButtonInner, emoji && surface.composerButtonActive]}
+            onPress={() => { if (emoji) field.current?.focus(); else Keyboard.dismiss(); setEmoji(!emoji); }}>
+            <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
+            <Ionicons name={emoji ? "keypad-outline" : "happy-outline"} size={20} color={ui.accentInk} />
+          </PressableScale>
+          {(!!draft.trim() || !!share) && <PressableScale accessibilityRole="button" accessibilityLabel="发送消息" disabled={busy || !canWrite}
+            style={surface.sendBtnWrap} contentStyle={surface.sendBtn} onPress={() => void send()}>
+            {busy ? <DewdropLoader size="sm" /> : <Ionicons name="paper-plane-outline" size={16} color={ui.onAccent} />}
+          </PressableScale>}
         </View>
+        {emoji && <ChatEmojiPanel ownerId={viewer?.id ?? ownerName} onFavoriteToast={setToast} sendingDisabled={busy}
+          onInsert={value => {
+            const inserted = insertChatEmoji(draft, value, draftSelection.current, DM_LIMIT);
+            if (!inserted) { setToast("已达到私信字数上限"); return false; }
+            draftSelection.current = inserted.selection;
+            setDraft(inserted.text);
+            setCaret(inserted.selection);
+            return true;
+          }} />}
       </View> : permission.reason && <Text style={s.notice}>{permission.reason}</Text>}
+      </>}
     </>}
+    <BottomSheet visible={enabled && !!menu} glass title="消息操作" onClose={() => setMenuId(undefined)}>
+      {dismiss => menu && <View style={s.menu}>
+        {!menu.share && <CommunityButton glass label="复制文字" onPress={() => dismiss(() => {
+          void setStringAsync(displayDm(menu).text).catch(() => false)
+            .then(ok => setToast(ok ? "已复制到剪贴板" : "复制失败"));
+        })} />}
+        <CommunityButton glass label="转发" onPress={() => dismiss(() => setForwardIds([menu.id]))} />
+        <CommunityButton glass label="多选" onPress={() => dismiss(() => setSelection([menu.id]))} />
+        {!menu.mine && !!client.report && <CommunityButton glass label="举报私信" onPress={() => dismiss(() => {
+          setReportReason("HARASSMENT"); setReportDetails(""); setReportError(""); setReportId(menu.id);
+        })} />}
+      </View>}
+    </BottomSheet>
+    {enabled && forwardIds && <ForwardSheet targets={forwardTargets} chooseMode={!!selection} ids={forwardIds}
+      source={messages.filter(item => forwardIds.includes(item.id)).map(item => ({
+        message: asChat(item), speaker: item.mine ? ownerName : person?.displayName ?? "用户",
+      }))} onClose={() => setForwardIds(undefined)} onSent={name => { cancelSelection(); setToast(`已转发给 ${name}`); }} />}
+    </View>
     <TopGlassToast message={toast || undefined} onHide={clearToast} />
     <BottomSheet visible={enabled && !!reportId} avoidKeyboard title="举报私信" onClose={() => { if (!busy) setReportId(undefined); }}>
       <Text style={s.muted}>平台将查看这条私信，必要时核查上下文。处理结果会通过官方对话通知你。重复举报保留首次提交。</Text>
@@ -510,14 +701,13 @@ export function DmThread({ client, community, viewer, route, enabled, active, on
       message="屏蔽后将不再收到对方的私信与消息请求。" confirmLabel="屏蔽"
       onClose={() => setBlockConfirm(false)} onConfirm={() => { void blockUser(); }} />
     <BottomSheet glass visible={actionsOpen} onClose={() => setActionsOpen(false)} title="私信操作">
-      <GlassActionGroups main={threadMainActions} danger={threadDangerActions} />
+      {dismiss => <GlassActionGroups main={threadMainActions}
+        danger={threadDangerActions.map(action => ({ ...action, onPress: () => dismiss(action.onPress) }))} />}
     </BottomSheet>
-  </KeyboardAvoidingView>
   </View>;
 }
 
 const styles = (ui: UiPalette) => StyleSheet.create({
-  report: { alignSelf: "flex-end", alignItems: "center", justifyContent: "center", minHeight: 44, minWidth: 44 },
   page: { flex: 1, paddingHorizontal: CHROME.screenInset, paddingBottom: SPACING.gridGap, gap: SPACING.gridGap },
   flex: { flex: 1, minWidth: 0 },
   header: { flexDirection: "row", alignItems: "center", gap: SPACING.gridGap, minHeight: 48 },
@@ -538,11 +728,8 @@ const styles = (ui: UiPalette) => StyleSheet.create({
     paddingVertical: SPACING.concentricPadding,
   },
   actions: { flexDirection: "row", alignItems: "center", gap: SPACING.concentricPadding },
-  composer: { gap: SPACING.concentricPadding },
-  timeline: { gap: SPACING.concentricPadding, paddingVertical: SPACING.gridGap },
-  bubble: { maxWidth: "78%", padding: SPACING.concentricPadding, borderRadius: RADIUS.cardInner, backgroundColor: ui.accentWash },
-  mine: { alignSelf: "flex-end" }, other: { alignSelf: "flex-start", backgroundColor: ui.white },
+  menu: { gap: SPACING.concentricPadding },
+  selectionRow: { flexDirection: "row", alignItems: "center", gap: SPACING.gridGap, minHeight: 44 },
   highlight: { borderColor: ui.accentInk, borderWidth: StyleSheet.hairlineWidth },
-  body: { color: ui.ink, fontSize: 15, lineHeight: 22 },
   notice: { color: ui.muted, textAlign: "center", paddingVertical: SPACING.gridGap },
 });

@@ -39,7 +39,10 @@ export const CommunityShareCard = memo(function CommunityShareCard({ share, reso
           </Text>
           <Ionicons name="chevron-forward" size={16} color={ui.secondaryIcon} />
         </View>
-        {thumbnail && <Image source={thumbnail} style={styles.image} contentFit="cover" transition={0} cachePolicy="none" />}
+        {imagePath && <View style={[styles.image, { backgroundColor: ui.accentWash }]}>
+          {thumbnail ? <Image source={thumbnail} style={StyleSheet.absoluteFill} contentFit="cover" transition={0} cachePolicy="memory" />
+            : <Ionicons name="image-outline" size={18} color={ui.muted} />}
+        </View>}
         {share.share.excerpt ? <Text numberOfLines={3} style={[styles.excerpt, { color: ui.ink }]}>{share.share.excerpt}</Text> : null}
         {share.note !== "" && <Text numberOfLines={2} style={[styles.note, { color: ui.muted }]}>{share.note}</Text>}
         <View style={[styles.source, { borderColor: ui.line }]}>
@@ -56,7 +59,7 @@ const styles = StyleSheet.create({
     padding: SPACING.concentricPadding, gap: 5, overflow: "hidden" },
   heading: { flexDirection: "row", alignItems: "center", gap: SPACING.concentricPadding },
   title: { fontWeight: "600", flex: 1 },
-  image: { width: "100%", aspectRatio: 16 / 9, borderRadius: RADIUS.micro },
+  image: { width: "100%", aspectRatio: 16 / 9, borderRadius: RADIUS.micro, overflow: "hidden", alignItems: "center", justifyContent: "center" },
   excerpt: { fontSize: 13, lineHeight: 18 },
   note: { fontSize: 12, lineHeight: 17 },
   source: { flexDirection: "row", alignItems: "center", gap: 5,

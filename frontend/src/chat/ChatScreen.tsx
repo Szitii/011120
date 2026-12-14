@@ -1,5 +1,4 @@
-import { useReducer, useSyncExternalStore } from "react";
-import { delivery } from "./delivery";
+import { useSyncExternalStore } from "react";
 import { poll } from "../state/polling";
 import { opticalIcon } from "../components/optical-icon";
 import { localBinding, type CompanionModes } from "../onboarding/companion-setup";
@@ -13,7 +12,7 @@ import { Image as ExpoImage } from "expo-image";
 import { preparePostImage, randomUuidLower, readMediaBytes } from "../community/imagePrep";
 import { ChatReportForm, MAX_CHAT_REPORT_MESSAGES } from "./ChatReportForm";
 import { ChatHistoryImage } from "./ChatHistoryImage";
-import { chatImageMime, discardChatImages, MAX_CHAT_IMAGES, stageChatImages, type ChatImageDraft } from "./chat-images";
+import { chatImageMime, discardChatImages, MAX_CHAT_IMAGES, type ChatImageDraft } from "./chat-images";
 import { useThemedStyles, useSkin } from "../theme/SkinProvider";
 import { ScreenSkeleton } from "../theme/ScreenSkeleton";
 import type { UiPalette } from "../theme/skinTokens";
@@ -40,8 +39,9 @@ import {
 import { Pressable } from "../components/TouchTarget";
 import { setStringAsync } from "expo-clipboard";
 import { BlurView } from "expo-blur";
-import { LinearGradient } from "expo-linear-gradient";
-import { AmbientBackdrop } from "../components/AmbientBackdrop";
+import { isPureEmojiMessage, chatStyles, ChatHeader, ChatInputPill, ChatBackdrop, ChatHeaderFade,
+  CHAT_BUBBLE_WIDTH_FRACTION, CHAT_HEADER_HEIGHT, INPUT_MIN_HEIGHT, INPUT_RADIUS } from "./ChatSurface";
+import { ForwardSheet, RecordCard, type ForwardTargets } from "./ForwardSheet";
 import { DewdropLoader } from "../components/DewdropLoader";
 import { GlassEmptyState } from "../components/GlassEmptyState";
 import { MOTION_SPRING, motionTokens, REDUCED_MOTION_FADE_MS, useReducedMotion } from "../theme/motionTokens";
@@ -56,7 +56,9 @@ import { formatChatAction } from "./actions";
 import { chatTimeDivider } from "./message-time";
 import { compareChatMessages, firstUnreadMessageId, incomingChatMessages, visibleUnreadMessageId } from "./unread";
 import type { HistorySelection } from "./history-search";
-import { makeIdempotencyKey, type ChatClient } from "./client";
+import { prepareBatch } from "./photoBatch";
+import { RequestTimeoutError, withRequestDeadline } from "../state/request-deadline";
+import { makeIdempotencyKey } from "./client";
 import { chatDraftKey, type ChatDraftStore } from "./draftStore";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { MediaLightbox } from "../components/MediaLightbox";
@@ -73,6 +75,12 @@ import { ChatBubbleMotionRow } from "./ChatBubbleMotionRow";
 import { AttachmentBloomMenu } from "./AttachmentBloomMenu";
 import type { FavoriteEmoji } from "./favorite-emoji-index";
 import { saveChatImageFavorite } from "./favorite-emoji-store";
+import { voiceAvailability, type withLocalMessages } from "./localMessages";
+import { GlassConfirmSheet } from "../components/GlassConfirmSheet";
+import { BottomSheet } from "../components/BottomSheet";
+import { MessageSelectionBar } from "./MessageSelectionBar";
+import { ChatExcerptSheet } from "./ChatExcerptSheet";
+import { selectedMessages, screenshotAlbum, screenshotContent } from "./excerpt";
 import { displayChatContent, encodeChatReply, FAVORITE_STICKER_BODY, HIDDEN_CHAT_TOOL_CONTENT, isFavoriteSticker, MAX_CHAT_BODY, unavailableShareReply, type ChatReply } from "./chat-content";
 import { floatingDateDuringScroll } from "./chat-viewport";
 import { useChatKeyboard } from "./useChatKeyboard";
@@ -80,6 +88,7 @@ import { ChatEmojiPanel } from "./ChatEmojiPanel";
 import { insertChatEmoji, type ComposerSelection } from "./emoji";
 import { quotaMessage } from "../wallet/wallet";
 import { useVoicePlayback } from "./useVoicePlayback";
+import { hasConnectionIssue } from "../state/connection-status";
 import { useAppIsActive } from "../state/useAppIsActive";
 import {
   loadChatTheme,
@@ -109,17 +118,9 @@ type FavoriteSend = { image: ChatImageDraft; key: string; sentAt: string };
 type FavoriteDelivery = { send: FavoriteSend; status: FavoriteDeliveryStatus };
 const favoritePath = (message: ChatMessage) => isFavoriteSticker(message) ? message.images?.[0]?.path : undefined;
 const timelineKey = (message: ChatMessage) => favoritePath(message) ?? message.id;
-const INPUT_RADIUS = 22;
-const INPUT_MIN_HEIGHT = 44;
-const INPUT_MAX_HEIGHT = 108;
-const CHAT_BUBBLE_WIDTH_FRACTION = 0.72;
 const webInputSizing = Platform.OS === "web" ? { fieldSizing: "content" } as TextStyle : undefined;
-const CHAT_HEADER_HEIGHT = 54;
-const CHAT_HEADER_BUTTON = 38;
-const CHAT_HEADER_FADE = 40;
-
 export function ChatScreen({
-  client,
+  client, forwardTargets, voiceFeature, albumCompanionId, onLocalDelete,
   initialChatId,
   initialHistorySelection,
   onHistoryApplied,
@@ -143,7 +144,11 @@ export function ChatScreen({
   onAvailabilityChanged,
   draftStore,
 }: {
-  client: ChatClient;
+  client: ReturnType<typeof withLocalMessages>;
+  forwardTargets: ForwardTargets;
+  voiceFeature?: boolean;
+  albumCompanionId?: string;
+  onLocalDelete: () => void;
   draftStore: ChatDraftStore;
   initialChatId?: string;
   initialHistorySelection?: HistorySelection;
@@ -193,13 +198,21 @@ export function ChatScreen({
   const avatarRipple = useRef(new Animated.Value(0)).current;
   const appActive = useAppIsActive();
   const wasActive = useRef(appActive);
-  const [chat, setChat] = useState<Chat | null>(null);
+  const summary = useCallback(() => client.summary(initialChatId, companionId) ??
+    (initialChatId ? client.cachedChat(initialChatId) : undefined), [client, initialChatId, companionId]);
+  const [chat, setChat] = useState<Chat | null>(() => summary() ?? null);
+  const mediaQueue = draftStore.mediaOutbox;
+  const readMedia = () => mediaQueue.list(chat?.id ?? initialChatId ?? "");
+  const mediaRows = useSyncExternalStore(mediaQueue.subscribe, readMedia, readMedia);
   const isGroup = chat?.direct === false;
   const groupReadOnly = isGroup && !groupSendEnabled;
   const readSnapshot = useCallback(() => {
-    const cached = initialChatId && client.localHistory?.().get(initialChatId);
-    return cached ? mergeChatMessages([], cached, client.isMessageRecalled, client.isShareUnavailable).slice(0, 40) : [];
-  }, [client, initialChatId]);
+    const seed = summary();
+    const cached = initialChatId ? client.localHistory?.().get(initialChatId)
+      : seed ? client.localHistory?.().get(seed.id) : undefined;
+    return mergeChatMessages(cached ?? [], seed?.lastMessage ? [seed.lastMessage] : [],
+      client.isMessageRecalled, client.isShareUnavailable).slice(0, 40);
+  }, [client, initialChatId, summary]);
   const [messages, setMessages] = useState<ChatMessage[]>(readSnapshot);
   const recalledIds = useMemo(() => new Set(messages.filter(item => item.status === "RECALLED").map(item => item.id)), [messages]);
   const isRecalled = useCallback((id: string) => recalledIds.has(id)
@@ -210,9 +223,33 @@ export function ChatScreen({
   useEffect(() => {
     if (playback?.id && isRecalled(playback.id)) stopPlayback();
   }, [isRecalled, playback?.id, stopPlayback]);
-  const [favoriteDelivery, setFavoriteDelivery] = useState<FavoriteDelivery>();
-  const favoriteRetryRef = useRef<FavoriteSend | undefined>(undefined);
-  const confirmedStickerPreviews = useRef(new Map<string, ChatImageDraft>());
+  const confirmedStickers = useRef(new Map<string, ChatImageDraft>());
+  const [fadingSticker, setFadingSticker] = useState<string>();
+  const finishFavoriteDelivery = useCallback((path: string) => {
+    setFadingSticker(value => value === path ? undefined : value);
+  }, []);
+  useEffect(() => {
+    if (!chat?.id) return;
+    const stickers = confirmedStickers.current;
+    const stop = mediaQueue.onFavoritePreview(chat.id, image => {
+      stickers.set(image.input.path, image);
+      setFadingSticker(image.input.path);
+    });
+    return () => {
+      stop();
+      for (const image of stickers.values()) image.revokePreview?.();
+      stickers.clear();
+    };
+  }, [chat?.id, mediaQueue]);
+  const favorites = useMemo(() => mediaRows.flatMap<FavoriteDelivery>(row => {
+    if (row.request.kind !== "favorite") return [];
+    const { images, key, sentAt } = row.request;
+    return [{ send: { image: images[0], key, sentAt }, status: row.state }];
+  }), [mediaRows]);
+  const unavailableGroup = isGroup && mediaRows.some(row => row.invalidState);
+  useEffect(() => {
+    if (unavailableGroup) onAvailabilityChanged();
+  }, [unavailableGroup]);
   const latestFetched = useRef<ChatMessage | undefined>(undefined);
   const [unreadDivider, setUnreadDivider] = useState<string>();
   const [newMessageCount, setNewMessageCount] = useState(0);
@@ -240,24 +277,18 @@ export function ChatScreen({
       const newer = messages[index - 1];
       return !(newer?.action && newer.companionId === null);
     });
-    const send = favoriteDelivery?.send;
-    if (!send || messages.some(message => favoritePath(message) === send.image.input.path)) return visible;
-    const { path, width, height } = send.image.input;
-    const pending: ChatMessage = {
-      id: send.key, companionId: null, sentAt: send.sentAt, body: FAVORITE_STICKER_BODY,
-      mentions: [], status: "SENT", failure: null, retryable: false,
-      images: [{ path, width: width ?? null, height: height ?? null, seen: null }],
-    };
-    return [pending, ...visible];
-  }, [favoriteDelivery, messages]);
+    const pending = favorites.flatMap<ChatMessage>(({ send }) => {
+      if (messages.some(message => favoritePath(message) === send.image.input.path)) return [];
+      const { path, width, height } = send.image.input;
+      return [{ id: send.key, companionId: null, sentAt: send.sentAt, body: FAVORITE_STICKER_BODY,
+        mentions: [], status: "SENT", failure: null, retryable: false,
+        images: [{ path, width: width ?? null, height: height ?? null, seen: null }] }];
+    });
+    return [...pending, ...visible];
+  }, [favorites, messages]);
   useEffect(() => {
-    if (favoriteDelivery?.status !== "failed") return;
-    const retry = favoriteDelivery.send;
-    if (!messages.some(message => favoritePath(message) === retry.image.input.path)) return;
-    confirmedStickerPreviews.current.set(retry.image.input.path, retry.image);
-    favoriteRetryRef.current = undefined;
-    setFavoriteDelivery({ send: retry, status: "sent" });
-  }, [favoriteDelivery, messages]);
+    if (chat && mediaRows.some(row => row.state === "failed")) mediaQueue.reconcile(chat.id, messages);
+  }, [chat, mediaQueue, mediaRows, messages]);
 
   const renderedMessages = useRef(visibleMessages);
   renderedMessages.current = visibleMessages;
@@ -332,19 +363,23 @@ export function ChatScreen({
     scroller.scrollTop += anchor.top - row.getBoundingClientRect().top;
   }, [messages]);
 
-  const [outbox, dispatch] = useReducer(delivery, { phase: "idle" });
-  const pending = outbox.phase === "sending" ? outbox.payload : undefined;
+  const pending = mediaRows.some(row => row.state === "sending" && row.request.kind !== "favorite");
+  const [failureKey, setFailureKey] = useState<string>();
   const textQueue = draftStore.outbox;
   const textRows = useSyncExternalStore(textQueue.subscribe, () => textQueue.read(chat?.id ?? ""), () => textQueue.read(""));
   const textBusy = textRows.some(row => row.state !== "failed");
-  const sending = textBusy || !!pending && pending.kind !== "voice";
+  const sending = textBusy || pending;
   const [error, setError] = useState<string | null>(null);
-  const [voiceInput, setVoiceInput] = useState(false);
+  const [voiceCapability, setVoiceStatus] = useState<boolean>();
+  const offline = useRef(false);
+  const [readFailed, setReadFailed] = useState(false);
+  const checkingVoice = useRef(false);
+  const voiceInput = Platform.OS !== "web" && !!client.sendVoice;
+  const voiceEnabled = voiceAvailability(voiceCapability, voiceFeature);
   const [voiceMode, setVoiceMode] = useState(false);
   const [voiceBusy, setVoiceBusy] = useState(false);
   const [tray, setTray] = useState<"none" | "emoji" | "attachments">("none");
   const [themePref, setThemePref] = useState<ChatThemePreference>({ bubbleSkin: "auto", background: "auto" });
-  const [attachNotice, setAttachNotice] = useState("");
 
   useEffect(() => {
     const target = tray === "attachments" ? 1 : 0;
@@ -360,13 +395,15 @@ export function ChatScreen({
   }, [tray, plusRotateAnim, reducedMotion]);
 
   useEffect(() => {
-    if (Platform.OS === "web" || !appActive || !client.sendVoice) { setVoiceInput(false); return; }
+    if (!voiceInput || !appActive) return;
     let current = true;
     void client.listVoices?.().then(result => {
-      if (current) setVoiceInput(result.input === true);
-    }).catch(() => { if (current) setVoiceInput(false); });
+      if (current) { offline.current = false; setVoiceStatus(result.input); }
+    }).catch(error => {
+      if (current && (error instanceof TypeError || error instanceof RequestTimeoutError)) offline.current = true;
+    });
     return () => { current = false; };
-  }, [appActive, client]);
+  }, [appActive, client, voiceInput]);
 
   useEffect(() => {
     const id = chat?.id ?? initialChatId;
@@ -385,6 +422,22 @@ export function ChatScreen({
   const [mentions, setMentions] = useState<string[]>(() => draftStore.read(initialDraftKey).mentions);
   const [mentionOpen, setMentionOpen] = useState(false);
   const [expandedVoiceIds, setExpandedVoiceIds] = useState<Record<string, boolean>>({});
+  const [forwardIds, setForwardIds] = useState<string[]>();
+  const [multi, setMulti] = useState<string[]>();
+  const [previewIds, setPreviewIds] = useState<string[]>();
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
+  const selectedItems = useMemo(() => selectedMessages(messages, multi ?? []), [messages, multi]);
+  const canCapture = selectedItems.length > 0 && selectedItems.every(item =>
+    !isRecalled(item.id) && !isUnavailableShare(item.id) && screenshotContent(item));
+  function endSelection() {
+    setMulti(undefined);
+    setForwardIds(undefined);
+    setPreviewIds(undefined);
+    setConfirmDelete(false);
+    setReportSelection(undefined);
+  }
   const [focusedMessage, setFocusedMessage] = useState<MessageFocus>();
   const activeFocus = focusedMessage && !isRecalled(focusedMessage.messageId) ? focusedMessage : undefined;
   const { quote: focusedQuote, voice: voiceMenuMsg, image: menuImage } = activeFocus ?? {};
@@ -395,7 +448,7 @@ export function ChatScreen({
   const [reportSelection, setReportSelection] = useState<string[]>();
   const [reportFormOpen, setReportFormOpen] = useState(false);
   const [reportNotice, setReportNotice] = useState("");
-  const selectingReport = reportSelection !== undefined;
+  const selecting = reportSelection !== undefined || multi !== undefined;
   const [reply, setReply] = useState<ChatReply>();
   const recallPending = useRef<{ session: number } | undefined>(undefined);
   const [recallDraft, setRecallDraft] = useState<{ id: string; text: string }>();
@@ -444,23 +497,21 @@ export function ChatScreen({
     if (tray === "none") return;
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
       setTray("none");
-      setAttachNotice("");
       return true;
     });
     return () => subscription.remove();
   }, [tray]);
   useEffect(() => {
-    if (!selectingReport || reportFormOpen) return;
+    if (!selecting || reportFormOpen || previewIds || confirmDelete) return;
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
-      setReportSelection(undefined);
+      endSelection();
       return true;
     });
     return () => subscription.remove();
-  }, [selectingReport, reportFormOpen]);
+  }, [selecting, reportFormOpen, previewIds, confirmDelete]);
 
   const chatIdRef = useRef<string | undefined>(initialChatId);
   const sessionRef = useRef(0);
-  const sendingRef = useRef(false);
   const loadingOlderRef = useRef(false);
   const retryingRef = useRef(new Set<string>());
   const [retrying, setRetrying] = useState<ReadonlySet<string>>(new Set());
@@ -471,8 +522,6 @@ export function ChatScreen({
   const photoDraft = useRef<ChatImageDraft[]>([]);
   const [pickingPhotos, setPickingPhotos] = useState(false);
   const pickingPhotosRef = useRef(false);
-  const [imageRetry, setImageRetry] = useState(false);
-  const pendingSendRef = useRef<{ text: string; key: string } | null>(null);
   const draftKeyRef = useRef<string | undefined>(initialDraftKey);
   const draftRef = useRef(draft);
   draftRef.current = draft;
@@ -563,6 +612,8 @@ export function ChatScreen({
     try {
       const page = await client.getChat(targetChatId);
       if (!current()) return;
+      offline.current = false;
+      setReadFailed(false);
       const previousHead = silent ? latestFetched.current : undefined;
       let items = page.items;
       let cursor = page.nextCursor;
@@ -629,15 +680,27 @@ export function ChatScreen({
       setChat(projectChatHead(page.chat, id => !!client.isMessageRecalled?.(id)));
       setMessages(previous => mergeChatMessages(silent ? previous : [], items,
         client.isMessageRecalled, client.isShareUnavailable));
-      if (!silent) setError(null);
+      setError(null);
       return true;
     } catch (e) {
+      if (current()) setReadFailed(true);
+      if (current() && (e instanceof TypeError || e instanceof RequestTimeoutError)) offline.current = true;
       if (current() && e instanceof ApiProblemError && [401, 403, 404].includes(e.status)) {
+        endSelection();
+        setFailureKey(undefined);
         draftStore.outbox.clear(targetChatId);
         setMessages([]);
         setChat(null);
         setError(safeClientMessage(e).title);
-      } else if (!silent && current()) setError(safeClientMessage(e).title);
+      } else if (!silent && current()) {
+        const cached = client.summary(targetChatId) ?? client.cachedChat(targetChatId) ?? (await client.restoreChat(targetChatId).catch(() => undefined))?.chat;
+        if (!current()) return;
+        if (cached) {
+          setChat(previous => previous ?? cached);
+          if (!offline.current) setToast("刷新暂未完成，已保留本机记录。");
+        } else if (offline.current) { setError("当前无网络，请联网后重试。"); }
+        else setError(safeClientMessage(e).title);
+      }
     } finally {
       if (silent) pollInFlightRef.current = false;
       else if (current()) setLoading(false);
@@ -656,22 +719,17 @@ export function ChatScreen({
       setUnreadDivider(undefined);
       setNewMessageCount(0);
       setViewedIds(new Set());
-      setChat(null);
+      setChat(summary() ?? null);
       setMessages(readSnapshot());
-      dispatch({ phase: "reset" });
-      sendingRef.current = false;
-      setReportSelection(undefined);
       setReportFormOpen(false);
+      endSelection();
+      setFailureKey(undefined);
       setFocusedMessage(undefined);
       setReportNotice("");
       setPhotos([]);
-      setImageRetry(false);
-      setFavoriteDelivery(undefined);
       setReply(undefined);
       setRecallDraft(undefined);
       setLightboxPhoto(undefined);
-      setAttachNotice("");
-      pendingSendRef.current = null;
       latestFetched.current = undefined;
       latestOffset.current = 0;
       waitingForUnread.current = undefined;
@@ -683,7 +741,8 @@ export function ChatScreen({
       lastRead.current = undefined;
       setError(null);
       try {
-        let targetId = initialChatId;
+        let targetId = initialChatId ?? summary()?.id ?? (companionId ? await client.directChatId(companionId) : undefined);
+        if (!active) return;
         if (!targetId) {
           const list = await client.listChats();
           if (!active) return;
@@ -706,6 +765,12 @@ export function ChatScreen({
         chatIdRef.current = targetId;
         adoptDraftKey(targetId);
         const selection = historySelectionRef.current;
+        const snapshot = await client.restoreChat(targetId).catch(() => undefined);
+        if (!active) return;
+        if (snapshot) {
+          setChat(previous => previous ?? snapshot.chat);
+          setMessages(previous => mergeChatMessages(snapshot.items, previous, client.isMessageRecalled, client.isShareUnavailable));
+        }
         const loaded = await loadLatest(targetId, false, selection);
         if (active && loaded && selection) {
           historySelectionRef.current = undefined;
@@ -727,15 +792,9 @@ export function ChatScreen({
       sessionRef.current++;
       const abandoned = photoDraft.current;
       photoDraft.current = [];
-      if (!sendingRef.current) void discardChatImages(client.imageStorage, abandoned);
+      void discardChatImages(client.imageStorage, abandoned);
       savingImage.current?.abort();
       savingImage.current = undefined;
-      for (const image of confirmedStickerPreviews.current.values()) image.revokePreview?.();
-      confirmedStickerPreviews.current.clear();
-      if (favoriteRetryRef.current) {
-        void discardChatImages(client.imageStorage, [favoriteRetryRef.current.image]);
-        favoriteRetryRef.current = undefined;
-      }
       reqVersionRef.current++;
       chatIdRef.current = undefined;
       loadingOlderRef.current = false;
@@ -770,7 +829,12 @@ export function ChatScreen({
   }, [appActive, loading, loadLatest]);
 
   function sendFailure(err: unknown) {
-    if (err instanceof ApiProblemError && err.status === 409 && err.code === "INVALID_STATE") {
+    if (err instanceof ApiProblemError && err.code === "VOICE_UNAVAILABLE") return "语音转文字暂不可用，请稍后再试。";
+    if (!(err instanceof ApiProblemError) || err.status >= 500) return "未确认发送结果，请核对后重试。";
+    if (err.code === "VOICE_NOT_UNDERSTOOD") return "没听清，请再说一次。";
+    if (err.code === "VOICE_LIMIT") return "今天的语音额度用完了，请改用打字。";
+    if (err.code === "IMAGE_LIMIT") return "图片额度已用完，请稍后再试。";
+    if (err.status === 409 && err.code === "INVALID_STATE") {
       return isGroup ? "群聊暂不可发送，或已达到近一小时 300 条消息的上限。请稍后再试。"
         : "暂时无法发送。请检查近一小时是否已发送 300 条消息，或稍后再试。";
     }
@@ -786,77 +850,64 @@ export function ChatScreen({
   }
 
   async function pickPhotos(source: "library" | "camera") {
-    if (!client.imageStorage || pickingPhotosRef.current || sendingRef.current || imageRetry) return;
+    if (!client.imageStorage || pickingPhotosRef.current || pending) return;
     const remaining = MAX_CHAT_IMAGES - photoDraft.current.length;
     if (remaining <= 0) return;
     const session = sessionRef.current;
     pickingPhotosRef.current = true;
     setPickingPhotos(true);
-    setAttachNotice("");
     try {
       const camera = source === "camera";
       if (camera && Platform.OS !== "web") {
         const permission = await ImagePicker.requestCameraPermissionsAsync();
         if (session !== sessionRef.current) return;
         if (!permission.granted) {
-          setAttachNotice("相机权限未开启，可在系统设置中允许拍摄，或从相册选图。");
+          setToast("相机权限未开启，可在系统设置中允许拍摄，或从相册选图。");
           return;
         }
       }
       const options: ImagePicker.ImagePickerOptions = {
         mediaTypes: ["images"], quality: 1,
-        preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible,
+        base64: false, exif: false,
+        preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Current,
       };
       const result = camera
         ? await ImagePicker.launchCameraAsync(options)
         : await ImagePicker.launchImageLibraryAsync({ ...options, allowsMultipleSelection: true, selectionLimit: remaining });
       if (result.canceled || session !== sessionRef.current) return;
-      let rejected = result.assets.length > remaining;
-      for (const asset of result.assets.slice(0, remaining)) {
-        try {
-          const image = await preparePostImage(asset);
-          if (session !== sessionRef.current) {
-            image.revokePreview?.();
-            return;
-          }
-          const next = [...photoDraft.current, {
-            ...image, input: { path: `chat/${randomUuidLower()}.${image.ext}`, width: image.width, height: image.height },
-          }];
-          photoDraft.current = next;
-          setPhotos(next);
-        } catch {
-          rejected = true;
-        }
-      }
-      if (rejected && session === sessionRef.current) {
-        setAttachNotice("部分图片未加入。每条最多 4 张，单张须能处理为 1 MB 内的 JPG、PNG 或 WebP。");
-      }
+      const batch = await prepareBatch(result.assets, remaining, async asset => {
+        const id = randomUuidLower();
+        const image = await preparePostImage(asset);
+        return { ...image, input: { path: `chat/${id}.${image.ext}`, width: image.width, height: image.height } };
+      }, () => session === sessionRef.current);
+      if (!batch) return;
+      photoDraft.current = [...photoDraft.current, ...batch.images];
+      setPhotos(photoDraft.current);
+      if (batch.rejected) setToast("部分图片未加入，每条最多 4 张，单张压缩后需在 1 MB 内。");
     } catch {
       if (session === sessionRef.current) {
-        setAttachNotice(source === "camera" ? "无法打开相机，可检查权限或从相册选图。" : "无法打开系统相册，请检查相册权限后重试。");
+        setToast(source === "camera" ? "无法打开相机，可检查权限或从相册选图。" : "无法打开系统相册，请检查相册权限后重试。");
       }
     } finally {
       pickingPhotosRef.current = false;
-      if (session === sessionRef.current) setPickingPhotos(false);
+      setPickingPhotos(false);
     }
   }
 
   function removePhotos(removed: ChatImageDraft[]) {
-    if (sendingRef.current || pickingPhotosRef.current) return;
+    if (pickingPhotosRef.current) return;
     const session = sessionRef.current;
     const next = photoDraft.current.filter(photo => !removed.includes(photo));
     photoDraft.current = next;
     setPhotos(next);
-    if (!next.length) setImageRetry(false);
-    setAttachNotice("");
     void discardChatImages(client.imageStorage, removed).then(cleaned => {
-      if (!cleaned && session === sessionRef.current) setAttachNotice("部分已上传的图片未能清理。");
+      if (!cleaned && session === sessionRef.current) setToast("部分已上传的图片未能清理。");
     });
   }
 
   function sendFavorite(item: FavoriteEmoji, source: { uri: string; release?: () => void }) {
-    if (!chatIdRef.current || !client.imageStorage || groupReadOnly || voiceBusy || imageRetry
-      || pickingPhotosRef.current || sendingRef.current || favoriteRetryRef.current) return false;
+    if (!chatIdRef.current || !client.imageStorage || groupReadOnly || voiceBusy
+      || pickingPhotosRef.current) return false;
     const path = `chat/${randomUuidLower()}.${item.ext}`;
     const contentType = chatImageMime(path);
     if (!contentType) return false;
@@ -868,19 +919,6 @@ export function ChatScreen({
       },
     });
     return true;
-  }
-
-  const finishFavoriteDelivery = useCallback((path: string) => {
-    setFavoriteDelivery(current => current?.status === "sent" && current.send.image.input.path === path ? undefined : current);
-  }, []);
-
-  function cancelFavoriteRetry() {
-    const retry = favoriteRetryRef.current;
-    if (!retry || sendingRef.current) return;
-    favoriteRetryRef.current = undefined;
-    setFavoriteDelivery(undefined);
-    setAttachNotice("");
-    void discardChatImages(client.imageStorage, [retry.image]);
   }
 
   function sendText(id: string, message: import("./textOutbox").TextEnvelope) {
@@ -906,9 +944,7 @@ export function ChatScreen({
     }
     const storage = client.imageStorage;
     if (groupReadOnly || voiceBusy || (!text && !selected.length) || (selected.length && !storage)
-        || Array.from(text).length > MAX_MESSAGE_LENGTH || !targetId || sendingRef.current || pickingPhotosRef.current) return;
-    const session = sessionRef.current;
-    const current = () => session === sessionRef.current;
+        || Array.from(text).length > MAX_MESSAGE_LENGTH || !targetId || pickingPhotosRef.current) return;
     if (!selected.length) {
       sendText(targetId, {
         key: makeIdempotencyKey("chat-msg"), body: text, text: plainText,
@@ -921,86 +957,34 @@ export function ChatScreen({
       setReply(undefined);
       setMentionOpen(false);
       setTray("none");
-      setAttachNotice("");
       if (latestOffset.current > LATEST_SCROLL_DISTANCE) anchorKeyboard();
       return;
     }
-    if (textBusy) return;
-    sendingRef.current = true;
-    setAttachNotice("");
-    if (favorite) {
-      favoriteRetryRef.current = undefined;
-      setFavoriteDelivery({ send: favorite, status: "sending" });
-      if (latestOffset.current > LATEST_SCROLL_DISTANCE) anchorKeyboard();
-    } else {
+    if (!favorite && (textBusy || pending)) return;
+    const key = favorite?.key ?? makeIdempotencyKey("chat-msg");
+    const request = {
+      kind: favorite ? "favorite" as const : "message" as const,
+      key, body: text, text: plainText, images: [...selected],
+      mentions: !favorite && chat?.direct === false ? [...mentionsRef.current] : [],
+      replyId: activeReply?.messageId, sentAt: favorite?.sentAt ?? new Date().toISOString(),
+    };
+    const completion = mediaQueue.send(targetId, request, client, readMediaBytes, sendFailure);
+    if (!favorite) {
       draftSelection.current = undefined;
       setEmojiCaret(undefined);
+      photoDraft.current = [];
+      setPhotos([]);
+      updateDraft("");
+      updateMentions(() => []);
+      setReply(undefined);
       setTray("none");
+      setMentionOpen(false);
     }
-    const recipients = !favorite && chat?.direct === false ? mentions : [];
-    const signature = JSON.stringify([text, recipients, selected.map(photo => photo.input.path)]);
-    const key = favorite?.key ?? (pendingSendRef.current?.text === signature
-      ? pendingSendRef.current.key : makeIdempotencyKey("chat-msg"));
-    dispatch({ phase: "sending", key, payload: favorite ? { kind: "favorite" }
-      : { kind: "message", text: plainText, previews: selected.map(photo => photo.previewUri) } });
-    if (!favorite) pendingSendRef.current = { text: signature, key };
-    let sendingMessage = false;
-    let confirmed = false;
-
+    if (latestOffset.current > LATEST_SCROLL_DISTANCE) anchorKeyboard();
     try {
-      const images = selected.length && storage ? await stageChatImages(storage, selected, readMediaBytes, current) : undefined;
-      if (!current()) return;
-      if (images && !favorite) {
-        setImageRetry(true);
-        setMentionOpen(false);
-      }
-      sendingMessage = true;
-      const res = await client.sendMessage(targetId, text, recipients, key, images);
-      confirmed = true;
-      if (!current()) {
-        selected.forEach(photo => photo.revokePreview?.());
-        return;
-      }
-      if (favorite) {
-        confirmedStickerPreviews.current.set(favorite.image.input.path, favorite.image);
-        setFavoriteDelivery({ send: favorite, status: "sent" });
-      } else {
-        selected.forEach(photo => photo.revokePreview?.());
-        pendingSendRef.current = null;
-        if (activeReply) setReply(undefined);
-        if (selected.length) {
-          photoDraft.current = [];
-          setPhotos([]);
-          setImageRetry(false);
-          updateDraft("");
-        }
-        updateMentions(() => []);
-        setMentionOpen(false);
-      }
-      acceptSent(res, targetId);
-    } catch (error) {
-      if (!current()) return;
-      if (favorite) {
-        favoriteRetryRef.current = favorite;
-        setFavoriteDelivery({ send: favorite, status: "failed" });
-        const atLimit = error instanceof ApiProblemError && error.code === "IMAGE_LIMIT";
-        setToast(atLimit ? "今天发送图片已达上限（30 张，按 UTC 日期计算）。"
-          : sendingMessage ? writeError(error) : "收藏表情上传失败，请检查网络后重试。");
-      } else if (!sendingMessage) {
-        setAttachNotice("图片上传失败，请检查网络或存储权限后重试。");
-      } else if (error instanceof ApiProblemError && error.code === "IMAGE_LIMIT") {
-        setAttachNotice("今天发送图片已达上限（30 张，按 UTC 日期计算）。");
-      } else {
-        setAttachNotice(`${writeError(error)} 可重新发送原消息，或取消这批图片。`);
-      }
-    } finally {
-      if (current()) {
-        sendingRef.current = false;
-        dispatch({ phase: confirmed ? "sent" : "failed", key });
-      } else {
-        if (!confirmed) void discardChatImages(storage, selected);
-        if (favorite) void discardChatImages(storage, draftImages);
-      }
+      await completion;
+    } catch {
+      // The account-owned queue retains the payload and its original key for retry.
     }
   }
 
@@ -1070,7 +1054,9 @@ export function ChatScreen({
   }
 
   useEffect(() => textQueue.onSent((id, result) => {
-    if (chatIdRef.current === id && chat?.id === id) acceptSent(result, id);
+    if (chatIdRef.current === id && chat?.id === id) {
+      acceptSent(result, id);
+    }
   }), [textQueue, chat?.id, localReplyState]);
 
   async function recallMessage(item: ChatMessage) {
@@ -1094,13 +1080,12 @@ export function ChatScreen({
       setReply(current => recalledReply(current, id => id === item.id));
       setMessages(previous => mergeChatMessages(previous, [result.message], client.isMessageRecalled, client.isShareUnavailable));
       setChat(previous => previous ? applyChatRecall(previous, result) : previous);
-      if (editingText) setRecallDraft({ id: item.id, text: editingText });
-      const sticker = favoritePath(item);
-      if (sticker) {
-        confirmedStickerPreviews.current.get(sticker)?.revokePreview?.();
-        confirmedStickerPreviews.current.delete(sticker);
-        setFavoriteDelivery(current => current?.send.image.input.path === sticker ? undefined : current);
+      const path = favoritePath(item);
+      if (path) {
+        confirmedStickers.current.get(path)?.revokePreview?.();
+        confirmedStickers.current.delete(path);
       }
+      if (editingText) setRecallDraft({ id: item.id, text: editingText });
       setToast("");
     } catch (error) {
       if (session === sessionRef.current) setToast(error instanceof ApiProblemError
@@ -1111,7 +1096,7 @@ export function ChatScreen({
   }
 
   function reeditRecalledMessage() {
-    if (!recallDraft || groupReadOnly || sendingRef.current || imageRetry || voiceBusy) return;
+    if (!recallDraft || groupReadOnly || pending || voiceBusy) return;
     const text = draftRef.current ? `${draftRef.current}\n${recallDraft.text}` : recallDraft.text;
     updateDraft(text);
     setRecallDraft(undefined);
@@ -1122,29 +1107,35 @@ export function ChatScreen({
     } else inputRef.current?.focus();
   }
 
+  async function checkVoice() {
+    if (checkingVoice.current) return;
+    if (!client.listVoices) { setToast("语音输入暂不可用。"); return; }
+    checkingVoice.current = true;
+    const session = sessionRef.current;
+    try {
+      const result = await withRequestDeadline(() => client.listVoices!(), 1800);
+      if (session !== sessionRef.current) return;
+      offline.current = false;
+      setVoiceStatus(result.input);
+      if (voiceAvailability(result.input, voiceFeature)) {
+        Keyboard.dismiss();
+        setVoiceMode(true);
+      } else setToast("语音输入暂未开放。");
+    } catch (error) {
+      if (session !== sessionRef.current) return;
+      offline.current = error instanceof TypeError || error instanceof RequestTimeoutError;
+      setToast(offline.current ? "当前无网络，联网后可发送语音。" : "语音输入暂不可用。");
+    } finally { checkingVoice.current = false; }
+  }
+
   async function sendVoice(input: ChatVoiceInput, key: string) {
     const targetId = chatIdRef.current;
-    if (!targetId || !client.sendVoice || groupReadOnly || sendingRef.current) {
+    if (!targetId || !client.sendVoice || groupReadOnly || pending || textBusy) {
       throw new ApiProblemError(409, "INVALID_STATE", "CONFLICT", "DO_NOT_RETRY", "local");
     }
-    const session = sessionRef.current;
-    sendingRef.current = true;
-    dispatch({ phase: "sending", key, payload: { kind: "voice", durationMs: input.durationMs } });
-    try {
-      const response = await client.sendVoice(targetId, input, key);
-      if (session === sessionRef.current) {
-        dispatch({ phase: "sent", key });
-        acceptSent(response, targetId);
-      }
-    } catch (err) {
-      if (session === sessionRef.current) dispatch({ phase: "failed", key });
-      if (session === sessionRef.current && isGroup && err instanceof ApiProblemError && err.status === 409) {
-        onAvailabilityChanged();
-      }
-      throw err;
-    } finally {
-      if (session === sessionRef.current) sendingRef.current = false;
-    }
+    // Transport errors already have a retry row. Only preflight errors go back to the recorder.
+    await mediaQueue.send(targetId, { kind: "voice", input, key }, client, readMediaBytes, sendFailure)
+      .catch(() => undefined);
   }
 
   async function handleRetry(messageId: string) {
@@ -1236,9 +1227,8 @@ export function ChatScreen({
   }
 
   function startReply(target: QuoteInput, fromMenu = false) {
-    if (groupReadOnly || voiceBusy || imageRetry || sendingRef.current) return;
+    if (groupReadOnly || voiceBusy || sending) return;
     setFocusedMessage(undefined);
-    setAttachNotice("");
     setTray("none");
     setVoiceMode(false);
     setReply({ messageId: target.messageId, speaker: target.speaker, excerpt: target.text });
@@ -1269,16 +1259,15 @@ export function ChatScreen({
   }
 
   function insertEmoji(emoji: string): boolean {
-    if (!chat || groupReadOnly || voiceBusy || sendingRef.current) return false;
+    if (!chat || groupReadOnly || voiceBusy || sending) return false;
     const next = insertChatEmoji(draftRef.current, emoji, draftSelection.current, MAX_MESSAGE_LENGTH);
     if (!next) {
-      setAttachNotice(`消息最多 ${MAX_MESSAGE_LENGTH} 字，请删减后再插入表情。`);
+      setToast(`消息最多 ${MAX_MESSAGE_LENGTH} 字，请删减后再插入表情。`);
       return false;
     }
     draftSelection.current = next.selection;
     setEmojiCaret(next.selection);
     updateDraft(next.text);
-    setAttachNotice("");
     return true;
   }
 
@@ -1288,8 +1277,8 @@ export function ChatScreen({
   const suppressLocalPresence = localReplyState === "offline" || localReplyState === "timed-out"
     || Boolean(localStatus && pendingTurnId && timedOutId === pendingTurnId);
   const hasPresence = !suppressLocalPresence && (speakingIds.length > 0 || !!chat?.typing.length);
-  const showVoiceComposer = !photos.length && voiceMode && voiceInput && !!chat && mentions.length === 0;
-  const canAddPhoto = !voiceBusy && !sending && !pickingPhotos && !!chat && !imageRetry && photos.length < MAX_CHAT_IMAGES;
+  const showVoiceComposer = !photos.length && voiceMode && voiceInput && voiceEnabled === true && !!chat && mentions.length === 0;
+  const canAddPhoto = !voiceBusy && !sending && !pickingPhotos && !!chat && photos.length < MAX_CHAT_IMAGES;
   const hasDraft = Boolean(draft.trim() || photos.length) && !showVoiceComposer;
 
   useEffect(() => {
@@ -1326,45 +1315,103 @@ export function ChatScreen({
     setReportSelection([id]);
   }
 
+  async function deleteSelected() {
+    if (deleting || !chat || !selectedItems.length) return;
+    setDeleting(true);
+    const ids = selectedItems.map(item => item.id);
+    const session = sessionRef.current;
+    try {
+      await client.deleteLocalMessages(chat.id, ids);
+      if (session !== sessionRef.current) return;
+      reqVersionRef.current++;
+      setMessages(previous => previous.filter(item => !ids.includes(item.id)));
+      if (reply?.messageId && ids.includes(reply.messageId)) setReply(undefined);
+      if (playback && ids.includes(playback.id)) stopPlayback();
+      if (chat.lastMessage && ids.includes(chat.lastMessage.id)) setChat({ ...chat, lastMessage: null });
+      endSelection();
+      onLocalDelete();
+    } catch {
+      if (session === sessionRef.current) setDeleteError("未能保存删除记录，请重试。");
+    } finally { setDeleting(false); }
+  }
+
   function selectionControl(item: ChatMessage) {
-    if (!selectingReport || item.status !== "SENT" || favoriteDelivery?.send.key === item.id) return null;
-    const checked = reportSelection?.includes(item.id) === true;
-    const atLimit = (reportSelection?.length ?? 0) >= MAX_CHAT_REPORT_MESSAGES;
+    if (!selecting || item.status !== "SENT" || favorites.some(entry => entry.send.key === item.id)) return null;
+    const checked = (multi ?? reportSelection)?.includes(item.id) === true;
+    const atLimit = !multi && (reportSelection?.length ?? 0) >= MAX_CHAT_REPORT_MESSAGES;
     return <Pressable accessibilityRole="checkbox" accessibilityLabel={checked ? "取消选中此消息" : "选中此消息"}
       accessibilityState={{ checked, disabled: atLimit && !checked }} disabled={atLimit && !checked}
-      style={[StyleSheet.absoluteFill, styles.reportSelect, item.companionId === null && styles.reportSelectMine]}
-      onPress={() => setReportSelection(current => {
+      style={[StyleSheet.absoluteFill, styles.reportSelect, !multi && item.companionId === null && styles.reportSelectMine]}
+      onPress={() => (multi ? setMulti : setReportSelection)(current => {
         if (!current) return current;
         if (current.includes(item.id)) return current.filter(id => id !== item.id);
-        return current.length < MAX_CHAT_REPORT_MESSAGES ? [...current, item.id] : current;
+        return multi || current.length < MAX_CHAT_REPORT_MESSAGES ? [...current, item.id] : current;
       })}>
       <Ionicons name={checked ? "checkmark-circle" : "ellipse-outline"} size={22} color={checked ? ui.accentInk : ui.muted} />
     </Pressable>;
   }
 
-  const headerBottom = keyboard.top + CHAT_HEADER_HEIGHT;
+  const failedText = textRows.find(row => row.key === failureKey && row.state === "failed");
+  const failedMedia = mediaRows.find(row => row.request.key === failureKey && row.state === "failed");
+  const expired = failedText?.replyId && (isRecalled(failedText.replyId) || isUnavailableShare(failedText.replyId));
+  function failureButton(key: string) {
+    return <Pressable accessibilityRole="button" accessibilityLabel="处理发送失败的消息"
+      style={styles.failureAction} onPress={() => setFailureKey(key)}>
+      <Ionicons name="alert-circle" size={21} color={ui.danger} />
+    </Pressable>;
+  }
+
+  const chatBackground = <ChatBackdrop theme={theme} />;
+
+  function renderScreenshot(items: ChatMessage[], texts: Map<string, string>, anonymous: boolean, ready: (path: string) => void) {
+    return <View style={styles.captureContent}>
+      {chatBackground}
+      {items.map((item, index) => {
+        const mine = item.companionId === null;
+        const member = chat?.members.find(entry => entry.companionId === item.companionId);
+        const name = mine ? ownerName : member?.displayName ?? title;
+        const prev = items[index - 1], next = items[index + 1];
+        const follows = sameMessageGroup(item, prev) && !chatTimeDivider(item.sentAt, prev?.sentAt);
+        const grouped = sameMessageGroup(next, item) && !chatTimeDivider(next?.sentAt, item.sentAt);
+        const text = texts.get(item.id) ?? "";
+        const sticker = isFavoriteSticker(item);
+        const emoji = !item.images?.length && !item.audio && isPureEmojiMessage(text);
+        const seconds = item.audio ? Math.max(1, Math.ceil(item.audio.durationMs / 1000)) : 0;
+        return <View key={item.id} style={[styles.msgRow, grouped && styles.msgRowGrouped, mine && styles.msgRowMine]}>
+          {anonymous ? <View style={[styles.maskedFace, { backgroundColor: ui.accentWash }]}>
+            <Ionicons name="person" size={18} color={ui.muted} />
+          </View> : <ChatAvatar entityId={item.companionId ?? ownerId} name={name} owner={mine} avatar={mine ? ownerAvatar : member?.avatar} size={32} />}
+          <View style={[styles.bubbleWrap, { maxWidth: maxBubbleWidth }, mine && styles.bubbleWrapMine]}>
+            {!anonymous && !follows && <Text style={styles.senderLabel}>{name}</Text>}
+            <View style={[styles.bubble, emoji || sticker ? styles.emojiOnlyBubble :
+              { backgroundColor: mine ? theme.mineBg : theme.otherBg, ...bubbleCorners(mine, follows, grouped) }]}>
+              {!!item.images?.length && <View style={[styles.photoStack, mine && styles.photoStackMine]}>
+              {item.images.map(image => <ChatHistoryImage key={image.path} image={image} storage={client.imageStorage}
+                sticker={sticker} onReady={() => ready(image.path)} />)}
+              </View>}
+              {seconds > 0 && <View style={[styles.voiceBubble, { minWidth: Math.min(208, 146 + seconds * 3) },
+                mine && styles.msgRowMine]}>
+                <VoiceTriggerCircle status={undefined} iconColor={mine ? theme.mineText : ui.accentInk} isMine={mine} isDark={skin.isDark} />
+                <VoiceWaveLine active={false} isMine={mine} seed={item.id} />
+                <Text style={[styles.voiceDuration, mine && { color: theme.mineText }]}>{seconds}"</Text>
+              </View>}
+              {!!text && <Text style={[styles.msgText, mine && !emoji && { color: theme.mineText }, emoji && styles.emojiOnlyText]}>{text}</Text>}
+            </View>
+          </View>
+        </View>;
+      })}
+    </View>;
+  }
+
+
 
   return (
     <View ref={screenRef} collapsable={false} onLayout={keyboard.measure} style={styles.root}>
     <View style={[styles.root, keyboard.overlap > 0 && { paddingBottom: keyboard.overlap }]}>
-      <AmbientBackdrop colors={theme.background} />
-      <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.orbLayer]}>
-        <ExpoImage source={{ uri: theme.orbs[0] }} cachePolicy="memory" contentFit="contain" style={styles.orbTopLeft} />
-        <ExpoImage source={{ uri: theme.orbs[1] }} cachePolicy="memory" contentFit="contain" style={styles.orbMidRight} />
-        <ExpoImage source={{ uri: theme.orbs[2] }} cachePolicy="memory" contentFit="contain" style={styles.orbBottomLeft} />
-      </View>
-      <View style={styles.header}>
-        <Pressable
-          onPress={selectingReport ? () => setReportSelection(undefined) : onBackToHome}
-          style={({ pressed }) => [styles.backCircle, { zIndex: 2 }, pressed && { opacity: 0.78 }]}
-          accessibilityRole="button"
-          accessibilityLabel={selectingReport ? "取消举报多选" : backLabel}
-        >
-          <LiquidGlassSurface glass tint={glassTint} borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
-          <Ionicons name="chevron-back" size={20} style={opticalIcon("chevron-back", 20)} color={ui.ink} />
-        </Pressable>
-
-        <View pointerEvents="box-none" style={styles.titleCenterOverlay}>
+      {chatBackground}
+      <ChatHeader onBack={selecting ? endSelection : onBackToHome} label={selecting ? "取消多选" : backLabel}
+        onMore={chat ? () => { Keyboard.dismiss(); onOpenSettings(chat.id, directMember?.companionId); } : undefined}
+        disabled={sending || voiceBusy || loading}>
           <Pressable
             disabled={!profileId}
             accessibilityRole={profileId ? "button" : undefined}
@@ -1389,7 +1436,7 @@ export function ChatScreen({
               <Animated.View style={{
                 transform: [{ rotate: avatarTilt.interpolate({ inputRange: [-1, 0, 1], outputRange: ["-6deg", "0deg", "6deg"] }) }],
               }}>
-                <ChatAvatar name={title} avatar={directMember?.avatar} size={30} />
+                <ChatAvatar entityId={directMember?.companionId} name={title} avatar={directMember?.avatar} size={30} />
               </Animated.View>
             </View>
             <View style={styles.titleCopy}>
@@ -1403,23 +1450,7 @@ export function ChatScreen({
               />
             </View>
           </Pressable>
-        </View>
-
-        {chat ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="聊天设置"
-            style={({ pressed }) => [styles.backCircle, { zIndex: 2 }, pressed && { opacity: 0.78 }]}
-            disabled={sending || voiceBusy || loading}
-            onPress={() => { Keyboard.dismiss(); onOpenSettings(chat.id, directMember?.companionId); }}
-          >
-            <LiquidGlassSurface glass tint={glassTint} borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
-            <Ionicons name="ellipsis-horizontal" size={19} color={ui.ink} />
-          </Pressable>
-        ) : (
-          <View style={styles.headerSpacer} />
-        )}
-      </View>
+      </ChatHeader>
 
       {error ? (
         <View style={styles.errorBanner}>
@@ -1498,41 +1529,41 @@ export function ChatScreen({
           onEndReached={() => { if (!olderError) void handleLoadOlder(); }}
           onEndReachedThreshold={0.2}
           ListHeaderComponent={<>
-            {chat && textRows.map(row => {
-              const expired = row.replyId && (isRecalled(row.replyId) || isUnavailableShare(row.replyId));
-              return <View key={row.key} style={[styles.msgRow, styles.msgRowMine]} accessibilityLiveRegion="polite">
+            {chat && textRows.map(row => (
+              <View key={row.key} style={[styles.msgRow, styles.msgRowMine]} accessibilityLiveRegion="polite">
                 <View style={[styles.bubbleWrapMine, { maxWidth: maxBubbleWidth }]}>
                   <View style={[styles.bubble, { backgroundColor: theme.mineBg }]}>
                     <Text selectable style={[styles.msgText, { color: theme.mineText }]}>{row.text}</Text>
                   </View>
-                  {row.state === "failed" ? <>
-                    <Text style={styles.errorText}>{expired ? "引用已失效，请复制正文重新发送。" : row.reason}</Text>
-                    {!expired && <CommunityButton label="重试发送" disabled={groupReadOnly || !!pending || voiceBusy}
-                      onPress={() => {
-                        const failed = textQueue.removeFailed(chat.id, row.key);
-                        if (failed) sendText(chat.id, failed);
-                      }} />}
-                    <CommunityButton label="移除失败消息" onPress={() => textQueue.removeFailed(chat.id, row.key)} />
-                  </> : <Text style={styles.senderLabel}>{row.state === "queued" ? "等待发送" : "发送中"}</Text>}
+                  {row.state !== "failed" && <Text style={styles.senderLabel}>{row.state === "queued" ? "等待发送" : "发送中"}</Text>}
                 </View>
+                {row.state === "failed" && failureButton(row.key)}
+              </View>
+            ))}
+            {chat && mediaRows.map(row => {
+              const request = row.request;
+              if (request.kind === "favorite") return null;
+              return <View key={request.key} style={[styles.msgRow, styles.msgRowMine]} accessibilityLiveRegion="polite">
+                <View style={[styles.bubbleWrapMine, { maxWidth: maxBubbleWidth }]}>
+                  <View style={[styles.bubble, { backgroundColor: theme.mineBg }]}>
+                    {request.kind === "message" && <View style={[styles.photoStack, styles.photoStackMine]}>
+                      {request.images.map(({ input, previewUri }) => <ChatHistoryImage key={input.path}
+                        previewUri={previewUri}
+                        image={{ path: input.path, width: input.width ?? null, height: input.height ?? null, seen: null }} />)}
+                    </View>}
+                    {(request.kind === "voice" || !!request.text) &&
+                      <Text selectable style={[styles.msgText, { color: theme.mineText }]}>
+                        {request.kind === "voice" ? "语音 · " + Math.ceil(request.input.durationMs / 1000) + " 秒" : request.text}
+                      </Text>}
+                  </View>
+                  {row.state === "sending" && <Text style={styles.senderLabel}>发送中</Text>}
+                </View>
+                {row.state === "failed" && failureButton(request.key)}
               </View>;
             })}
-            {pending && pending.kind !== "favorite" ? (
-            <View style={[styles.msgRow, styles.msgRowMine]} accessibilityLiveRegion="polite">
-              <View style={[styles.bubbleWrapMine, { maxWidth: maxBubbleWidth }]}>
-                <View style={[styles.bubble, { backgroundColor: theme.mineBg }]}>
-                  {pending.kind === "message" && pending.previews.map(uri =>
-                    <ExpoImage key={uri} source={{ uri }} style={styles.photoThumb} cachePolicy="none" transition={0} />)}
-                  <Text style={[styles.msgText, { color: theme.mineText }]}>
-                    {pending.kind === "voice" ? "语音 · " + Math.ceil(pending.durationMs / 1000) + " 秒" : pending.text}
-                  </Text>
-                </View>
-                <Text style={styles.senderLabel}>发送中</Text>
-              </View>
-            </View>
-          ) : null}
           </>}
-          ListEmptyComponent={pending || textRows.length ? undefined :
+          ListEmptyComponent={!chat || loading || error || mediaRows.length || textRows.length ? undefined :
+            readFailed ? <Text style={styles.quoteResult}>本机暂无这段记录，联网后自动更新</Text> :
             <GlassEmptyState
               icon="chatbubble-ellipses-outline"
               title={groupReadOnly ? "还没有群聊消息。" : `和小家里的 ${title} 说第一句话吧。`}
@@ -1568,7 +1599,7 @@ export function ChatScreen({
                 <View style={styles.recallRow}>
                   <Text style={styles.recallText}>{item.companionId === null ? "你撤回了一条消息" : "对方撤回了一条消息"}</Text>
                   {recallDraft?.id === item.id && !groupReadOnly &&
-                    <Pressable accessibilityRole="button" onPress={reeditRecalledMessage} disabled={sending || imageRetry || voiceBusy}
+                    <Pressable accessibilityRole="button" onPress={reeditRecalledMessage} disabled={sending || voiceBusy}
                       hitSlop={SPACING.concentricPadding}>
                       <Text style={styles.reeditText}>重新编辑</Text>
                     </Pressable>}
@@ -1577,7 +1608,7 @@ export function ChatScreen({
             );
             const canReport = Boolean(chat && client.reportChat && item.status === "SENT");
             const canRecall = Boolean(chat && client.recallMessage && canRecallMessage(item, Date.now()));
-            const selected = reportSelection?.includes(item.id) === true;
+            const selected = (multi ?? reportSelection)?.includes(item.id) === true;
             const echoed = !item.images?.length && !item.audio ? normalizeBracketedOwnerAction(item.body) : undefined;
             const echoedAction = echoed?.label;
             const adjacentForAction = [visibleMessages[index + 1], visibleMessages[index - 1]];
@@ -1592,10 +1623,10 @@ export function ChatScreen({
             if (isDuplicateEchoedAction) return labels ? <View nativeID={messageAnchorId(item.id)}>{labels}</View> : null;
             if (item.action || echoedAction) return <View nativeID={messageAnchorId(item.id)}>{labels}
               <View style={selected ? styles.highlightedMessage : undefined}>
-                <Pressable disabled={(!canReport && !canRecall) || selectingReport} onLongPress={() => {
+                <Pressable disabled={(!canReport && !canRecall) || selecting} onLongPress={() => {
                   setFocusedMessage({ messageId: item.id, reportable: canReport });
                 }}
-                  accessibilityActions={canReport && !selectingReport ? [{ name: "report", label: "举报" }] : undefined}
+                  accessibilityActions={canReport && !selecting ? [{ name: "report", label: "举报" }] : undefined}
                   onAccessibilityAction={event => { if (event.nativeEvent.actionName === "report") beginReport(item.id); }}>
                   <View style={styles.dividerRow}>
                     <View style={styles.microDash} />
@@ -1623,13 +1654,12 @@ export function ChatScreen({
             const voiceLabel = voiceStatus === "loading" ? "取消加载"
               : voiceStatus === "playing" ? "停止播放" : voiceStatus === "expired" ? "语音已过期" : "播放语音";
             const sticker = isFavoriteSticker(item);
-            const delivery = favoriteDelivery && (favoriteDelivery.send.key === item.id
-              || (favoriteDelivery.status !== "failed" && favoriteDelivery.send.image.input.path === favoritePath(item)))
-              ? favoriteDelivery : undefined;
+            const delivery = favorites.find(entry => entry.send.key === item.id
+              || entry.send.image.input.path === favoritePath(item));
             const unconfirmed = delivery && delivery.status !== "sent";
             const stickerPath = favoritePath(item);
-            const localSticker = stickerPath && (favoriteDelivery?.send.image.input.path === stickerPath
-              ? favoriteDelivery.send.image : confirmedStickerPreviews.current.get(stickerPath));
+            const localSticker = stickerPath && (delivery?.send.image.input.path === stickerPath
+              ? delivery.send.image : confirmedStickers.current.get(stickerPath));
             const display = displayChatContent(item.body, item.share);
             const content = { ...display, reply: recalledReply(unavailableShareReply(display.reply, isUnavailableShare), isRecalled) };
             if (content.toolOnly && !item.audio && !item.images?.length && !content.reply && item.status === "SENT") return (
@@ -1700,17 +1730,17 @@ export function ChatScreen({
                 floatIn={isRecentMessage}
                 pulseKey={longPressPulse?.id === item.id ? longPressPulse.seq : 0}
                 heartKey={heartPulse?.id === item.id ? heartPulse.seq : 0}
-                onSwipeQuote={canQuoteToInput && !selectingReport && quotePayload ? () => startReply(quotePayload) : undefined}
+                onSwipeQuote={canQuoteToInput && !selecting && quotePayload ? () => startReply(quotePayload) : undefined}
               >
-              <View pointerEvents={selectingReport ? "none" : "auto"} accessibilityElementsHidden={selectingReport}
-                importantForAccessibility={selectingReport ? "no-hide-descendants" : "auto"}
+              <View pointerEvents={selecting ? "none" : "auto"} accessibilityElementsHidden={selecting}
+                importantForAccessibility={selecting ? "no-hide-descendants" : "auto"}
                 style={[
                   styles.msgRow,
                   groupedWithNext && styles.msgRowGrouped,
                   isMine && styles.msgRowMine,
-                  selectingReport && (isMine ? styles.reportInsetMine : styles.reportInset),
+                  selecting && (isMine && !multi ? styles.reportInsetMine : styles.reportInset),
                 ]}>
-                <ChatAvatar name={senderName} owner={isMine} avatar={isMine ? ownerAvatar : sender?.avatar} size={32}
+                <ChatAvatar entityId={item.companionId ?? ownerId} name={senderName} owner={isMine} avatar={isMine ? ownerAvatar : sender?.avatar} size={32}
                   onPress={() => onOpenProfile(item.companionId, chat?.direct ? chat.id : undefined)} />
                 <View style={[styles.bubbleWrap, { maxWidth: maxBubbleWidth }, isMine && styles.bubbleWrapMine]}>
                   {!isMine && !chat?.direct && !groupedWithPrev ? (
@@ -1782,13 +1812,12 @@ export function ChatScreen({
                             <CommunityShareCard share={forwarded} resolveImage={resolveSharedImage} />
                           </Pressable>
                         )}
-                        {item.images?.map(image => (
+                        {!!item.images?.length && <View style={[styles.photoStack, isMine && styles.photoStackMine]}>
+                        {item.images.map(image => (
                           <ChatHistoryImage key={image.path} image={image} storage={client.imageStorage}
-                            sticker={sticker} delivery={delivery?.status}
-                            onRetry={delivery?.status === "failed" && !sending && !voiceBusy && !pickingPhotos && !imageRetry
-                              ? () => void handleSend(delivery.send) : undefined}
-                            onCancelRetry={delivery?.status === "failed" && !sending ? cancelFavoriteRetry : undefined}
-                            onDeliveryShown={delivery?.status === "sent" ? finishFavoriteDelivery : undefined}
+                            sticker={sticker} delivery={delivery?.status ?? (image.path === fadingSticker ? "sent" : undefined)}
+                            onDeliveryShown={finishFavoriteDelivery}
+                            onRetry={delivery?.status === "failed" ? () => setFailureKey(delivery.send.key) : undefined}
                             previewUri={localSticker ? localSticker.previewUri : undefined}
                             onOpen={unconfirmed ? undefined : uri => setLightboxPhoto({ messageId: item.id, uri, path: image.path })}
                             onLongPress={unconfirmed ? undefined : triggerBubbleMenu(() => {
@@ -1796,6 +1825,7 @@ export function ChatScreen({
                               setFocusedMessage({ messageId: item.id, image, quote: quotePayload, reportable: canReport });
                             })} />
                         ))}
+                        </View>}
                         {audioLength > 0 ? (
                           <View style={{ gap: 6 }}>
                             <Pressable
@@ -1856,6 +1886,8 @@ export function ChatScreen({
                             )}
                           </View>
                         ) : (
+                          content.record ? <RecordCard record={content.record} onLongPress={openMessageMenu}
+                            color={isMine ? theme.mineText : ui.ink} /> :
                           forwarded || imageOnly || (content.reply && !content.text) ? null : <Pressable
                             onPress={handleBubbleTap}
                             onLongPress={openMessageMenu}
@@ -1929,15 +1961,55 @@ export function ChatScreen({
         />
         </View>
       )}
-      <View pointerEvents="none" style={[styles.headerFeather, { top: -keyboard.top, height: headerBottom + CHAT_HEADER_FADE }]}>
-        <LinearGradient
-          colors={[theme.background[0], theme.background[0], withAlpha(theme.background[0], 0)]}
-          locations={[0, headerBottom / (headerBottom + CHAT_HEADER_FADE), 1]}
-          style={StyleSheet.absoluteFill}
-        />
-      </View>
+      <ChatHeaderFade theme={theme} top={keyboard.top} />
 
+      <BottomSheet visible={!!chat && !!(failedText || failedMedia)} title="发送未完成" onClose={() => setFailureKey(undefined)}>
+        <Text style={styles.mutedText}>{expired ? "引用已失效，请复制正文重新发送。" :
+          failedText?.state === "failed" ? failedText.reason : failedMedia?.reason}</Text>
+        {!expired && failedMedia?.retryable !== false && <CommunityButton label="重新发送" primary
+          disabled={groupReadOnly || voiceBusy} onPress={() => {
+            if (!chat || !failureKey) return;
+            setFailureKey(undefined);
+            if (failedMedia) void mediaQueue.retry(chat.id, failureKey).catch(() => undefined);
+            else {
+              const row = textQueue.removeFailed(chat.id, failureKey);
+              if (row) sendText(chat.id, row);
+            }
+          }} />}
+        <CommunityButton label="删除" onPress={() => {
+          if (!chat || !failureKey) return;
+          if (failedMedia) mediaQueue.clear(chat.id, failureKey);
+          else textQueue.removeFailed(chat.id, failureKey);
+          setFailureKey(undefined);
+        }} />
+      </BottomSheet>
+      {previewIds && chat && <ChatExcerptSheet key={chat.id} messages={selectedItems} ids={previewIds}
+        albumName={directMember?.displayName} album={screenshotAlbum(ownerId, chat.direct, directMember?.companionId, albumCompanionId)}
+        renderChat={renderScreenshot} unavailable={id => isRecalled(id) || isUnavailableShare(id)}
+        onClose={() => setPreviewIds(undefined)} />}
+      <GlassConfirmSheet visible={confirmDelete} title={`删除 ${selectedItems.length} 条消息？`}
+        message={deleteError || "只从本机聊天记录中删除，其他设备和对方仍可看到。"} danger busy={deleting}
+        confirmLabel="删除" onConfirm={() => void deleteSelected()} onClose={() => setConfirmDelete(false)} />
+      {forwardIds && chat && <ForwardSheet chooseMode={!!multi} ids={forwardIds} targets={forwardTargets}
+        source={messages.filter(item => forwardIds.includes(item.id) && !isRecalled(item.id) && !isUnavailableShare(item.id))
+          .map(message => ({ message, speaker: message.companionId === null ? ownerName :
+            chat.members.find(member => member.companionId === message.companionId)?.displayName ?? title }))}
+        onClose={() => setForwardIds(undefined)} onSent={name => { endSelection(); setToast(`已转发给 ${name}`); }} />}
       <ChatDepthFocusMenu
+        onForward={focusTarget?.status === "SENT" && !voiceBusy && !focusTarget.action && !focusTarget.audio && !focusTarget.images?.length ? () => {
+          const open = () => setForwardIds([focusTarget.id]);
+          if (Platform.OS === "ios") quoteFocusOnDismiss.current = open;
+          else open();
+          setFocusedMessage(undefined);
+          Keyboard.dismiss();
+        } : undefined}
+        onMultiSelect={focusTarget?.status === "SENT" && !voiceBusy && !pickingPhotos ? () => {
+          setFocusedMessage(undefined);
+          setTray("none");
+          setMentionOpen(false);
+          Keyboard.dismiss();
+          setMulti([focusTarget.id]);
+        } : undefined}
         visible={Boolean(activeFocus)}
         onRecall={focusTarget && client.recallMessage && canRecallMessage(focusTarget, Date.now()) ? () => {
           setFocusedMessage(undefined);
@@ -1983,7 +2055,7 @@ export function ChatScreen({
         onReport={(id) => beginReport(id)}
       />
 
-      {!selectingReport && isGroup && !groupReadOnly && !imageRetry && (mentionOpen || mentions.length > 0) && (
+      {!selecting && isGroup && !groupReadOnly && (mentionOpen || mentions.length > 0) && (
         <View style={styles.mentionsBar}>
           {chat.members.map(member => (
             <CommunityButton
@@ -1998,6 +2070,12 @@ export function ChatScreen({
         </View>
       )}
 
+      {multi && chat && <View style={styles.composerWrap}>
+        <MessageSelectionBar count={selectedItems.length} onForward={() => setForwardIds(multi)} canCapture={canCapture} endSelection={endSelection}
+          onCapture={() => setPreviewIds(selectedItems.map(item => item.id))}
+          onDelete={() => { setDeleteError(""); setConfirmDelete(true); }} />
+        {!!selectedItems.length && !canCapture && <Text style={styles.mutedText}>请取消选择动态卡片、互动或失效消息后再生成截图。</Text>}
+      </View>}
       {reportSelection && chat && client.reportChat && (
         <>
           <View style={styles.composerWrap}>
@@ -2017,27 +2095,25 @@ export function ChatScreen({
         </>
       )}
 
-      {!selectingReport && (groupReadOnly ? (
+      {!selecting && (groupReadOnly ? (
         <View>
           <Text style={styles.quoteResult}>{featureLoadNotice ?? "群聊暂未开放发言，可以查看记录或删除会话。"}</Text>
           {retryFeatures && <CommunityButton label="重试读取功能状态" onPress={retryFeatures} />}
         </View>
       ) : (
         <View style={styles.composerWrap}>
-          {!!attachNotice && <Text accessibilityLiveRegion="polite" style={styles.attachNotice}>{attachNotice}</Text>}
-          {visibleReply && <ComposerReplyStrip reply={visibleReply} reducedMotion={reducedMotion} disabled={sending || imageRetry} onRemove={() => setReply(undefined)} />}
+          {visibleReply && <ComposerReplyStrip reply={visibleReply} reducedMotion={reducedMotion} disabled={sending} onRemove={() => setReply(undefined)} />}
           {photos.length > 0 && (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled"
               style={styles.photoStrip} contentContainerStyle={styles.photoDraft}>
               {photos.map((photo, index) => <View key={photo.input.path} style={styles.photoTile}>
                 <ExpoImage source={{ uri: photo.previewUri }} style={styles.photoThumb} cachePolicy="none"
                   accessibilityLabel={`待发送图片 ${index + 1}`} contentFit="cover" />
-                {!imageRetry && <Pressable accessibilityRole="button" accessibilityLabel={`删除图片 ${index + 1}`}
+                <Pressable accessibilityRole="button" accessibilityLabel={`删除图片 ${index + 1}`}
                   style={styles.photoRemove} hitSlop={9} disabled={sending || pickingPhotos} onPress={() => removePhotos([photo])}>
                   <Ionicons name="close" size={14} color={ui.ink} />
-                </Pressable>}
+                </Pressable>
               </View>)}
-              {imageRetry && !sending && <CommunityButton label="取消这批图片" onPress={() => removePhotos(photos)} />}
             </ScrollView>
           )}
           <View style={styles.composerRow}>
@@ -2048,8 +2124,10 @@ export function ChatScreen({
                 accessibilityLabel={voiceMode ? "切换打字" : "切换语音"}
                 disabled={voiceBusy || sending}
                 onPress={() => {
-                  setAttachNotice("");
                   setTray("none");
+                  if (!voiceMode && (offline.current || hasConnectionIssue())) { setToast("当前无网络，联网后可发送语音。"); return; }
+                  if (!voiceMode && mentions.length) { setToast("请先移除提及，再切换语音。"); return; }
+                  if (!voiceMode && (client.listVoices || voiceEnabled !== true)) { void checkVoice(); return; }
                   if (voiceMode) {
                     focusAfterPanel.current = true;
                     setVoiceMode(false);
@@ -2073,7 +2151,7 @@ export function ChatScreen({
                 accessibilityRole="button"
                 accessibilityLabel="附件"
                 accessibilityState={{ expanded: attachmentsOpen }}
-                disabled={voiceBusy || sending || pickingPhotos || !chat || imageRetry}
+                disabled={voiceBusy || sending || pickingPhotos || !chat}
                 style={styles.composerButtonWrap}
                 contentStyle={[styles.composerButtonInner, attachmentsOpen && styles.composerButtonActive]}
                 onPress={() => {
@@ -2100,10 +2178,8 @@ export function ChatScreen({
                 <VoiceComposer disabled={sending} onRecord={stopPlayback} onChange={setVoiceBusy} onSend={sendVoice} />
               </View>
             ) : (
-              <View style={styles.inputPill}>
-                <LiquidGlassSurface glass tint={glassTint} variant="capsule" borderRadius={INPUT_RADIUS} style={StyleSheet.absoluteFill} />
-                <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.inputSheen, inputFocusedState && styles.inputSheenFocused]} />
-                {chat?.direct === false && !imageRetry && (
+              <ChatInputPill focused={inputFocusedState}>
+                {chat?.direct === false && (
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel="提及家机"
@@ -2119,17 +2195,15 @@ export function ChatScreen({
                   value={draft}
                   onChangeText={value => {
                     if (Array.from(value).length > MAX_MESSAGE_LENGTH) {
-                      setAttachNotice(`消息最多 ${MAX_MESSAGE_LENGTH} 字，请删减后再输入。`);
+                      setToast(`消息最多 ${MAX_MESSAGE_LENGTH} 字，请删减后再输入。`);
                       return;
                     }
                     setEmojiCaret(undefined);
                     updateDraft(value);
-                    setAttachNotice("");
                   }}
                   onFocus={() => {
                     inputFocused.current = true;
                     setInputFocusedState(true);
-                    if (tray !== "none") setAttachNotice("");
                     setTray("none");
                   }}
                   onBlur={() => {
@@ -2147,20 +2221,19 @@ export function ChatScreen({
                   scrollEnabled
                   submitBehavior="newline"
                   multiline
-                  editable={!!chat && !voiceBusy && !(photos.length > 0 && (sending || imageRetry))}
+                  editable={!!chat && !voiceBusy && !(photos.length > 0 && sending)}
                   returnKeyType="default"
                 />
-              </View>
+              </ChatInputPill>
             )}
 
             <PressableScale
               haptic="impactLight"
               accessibilityRole="button"
               accessibilityLabel={tray === "emoji" ? "切换到键盘" : "表情"}
-              disabled={voiceBusy || sending || !chat}
+              disabled={voiceBusy || !chat}
               onPress={() => {
                 setVoiceMode(false);
-                setAttachNotice("");
                 if (tray === "emoji") {
                   setTray("none");
                   inputRef.current?.focus();
@@ -2216,9 +2289,9 @@ export function ChatScreen({
             ) : null}
           </View>
 
-          {tray === "emoji" && !imageRetry && <ChatEmojiPanel key={ownerId} ownerId={ownerId} onInsert={insertEmoji}
+          {tray === "emoji" && <ChatEmojiPanel key={ownerId} ownerId={ownerId} onInsert={insertEmoji}
             onSendFavorite={sendFavorite} onFavoriteToast={setToast}
-            sendingDisabled={!client.imageStorage || pickingPhotos || voiceBusy || sending || favoriteDelivery?.status === "failed"} />}
+            sendingDisabled={!client.imageStorage || pickingPhotos || voiceBusy || groupReadOnly || !chat} />}
           {attachmentsOpen && !keyboard.visible && (
             <AttachmentBloomMenu
               items={[
@@ -2248,7 +2321,7 @@ export function ChatScreen({
 
         </View>
       ))}
-      <TopGlassToast message={toast || undefined} onHide={clearToast} />
+      <TopGlassToast topOffset={SPACING.concentricPadding} message={toast || undefined} onHide={clearToast} />
       <MediaLightbox
         visible={Boolean(lightboxUri)}
         footer={lightboxUri && lightboxPhoto ? (
@@ -2264,13 +2337,6 @@ export function ChatScreen({
     </View>
     </View>
   );
-}
-
-function withAlpha(color: string, alpha: number): string {
-  const hex = /^#([a-f0-9]{6})$/i.exec(color)?.[1];
-  if (!hex) return alpha === 0 ? "transparent" : color;
-  const value = Number.parseInt(hex, 16);
-  return `rgba(${value >> 16},${(value >> 8) & 255},${value & 255},${alpha})`;
 }
 
 const BRACKETED_OWNER_ACTIONS: Record<string, { action: string; label: string }> = {
@@ -2299,12 +2365,6 @@ function sameMessageGroup(a?: ChatMessage, b?: ChatMessage): boolean {
   const tb = Date.parse(b.sentAt);
   if (Number.isNaN(ta) || Number.isNaN(tb)) return false;
   return Math.abs(ta - tb) <= 3 * 60_000;
-}
-
-function isPureEmojiMessage(text?: string | null): boolean {
-  const trimmed = text?.trim() ?? "";
-  if (!trimmed || /\d/.test(trimmed)) return false;
-  return /^(\p{Extended_Pictographic}|\uFE0F|\u200D|\p{Emoji_Modifier}){1,3}$/u.test(trimmed);
 }
 
 function VoiceTriggerCircle({
@@ -2382,19 +2442,21 @@ function VoiceTriggerCircle({
   );
 }
 
-function ChatAvatar({ name, owner, avatar, size, onPress }: {
+function ChatAvatar({ entityId, name, owner, avatar, size, onPress }: {
+  entityId?: string;
   name: string;
   owner?: boolean;
   avatar?: string | null;
   size: number;
   onPress?: () => void;
 }) {
-  const face = <StableAvatar entityId={name} name={name} role={owner ? "owner" : "companion"} uri={avatar} size={size} />;
+  const face = <StableAvatar entityId={entityId ?? name} name={name} role={owner ? "owner" : "companion"} uri={avatar} size={size} />;
   return onPress ? <Pressable accessibilityRole="button" accessibilityLabel={`查看 ${name} 的主页`}
     hitSlop={6} onPress={onPress}>{face}</Pressable> : face;
 }
 
 const createStyles = (ui: UiPalette) => StyleSheet.create({
+  ...chatStyles(ui),
   voiceBubble: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 9, paddingVertical: 1 },
   voiceDuration: { fontSize: 13.5, fontWeight: "600", color: ui.ink, fontVariant: ["tabular-nums"], minWidth: 22, textAlign: "right" },
   voiceTranscript: { fontSize: 13.5, lineHeight: 20, color: ui.ink, paddingTop: 6, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: ui.line },
@@ -2402,30 +2464,7 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   voiceMeta: { fontSize: 12, color: ui.accentInk },
   mentionsBar: { flexDirection: "row", flexWrap: "wrap", paddingHorizontal: 14, gap: 6, paddingBottom: 6 },
   root: { flex: 1, position: "relative" },
-  orbLayer: { overflow: "hidden" },
-  orbTopLeft: { position: "absolute", top: -110, left: -90, width: 380, height: 380 },
-  orbMidRight: { position: "absolute", top: "24%", right: -120, width: 420, height: 420 },
-  orbBottomLeft: { position: "absolute", bottom: -100, left: -80, width: 360, height: 360 },
   timeline: { flex: 1, position: "relative", zIndex: 1 },
-  headerFeather: { position: "absolute", left: 0, right: 0, zIndex: 10 },
-  dividerRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-    paddingVertical: 7,
-  },
-  microDash: {
-    width: 18,
-    height: StyleSheet.hairlineWidth,
-    backgroundColor: ui.line,
-  },
-  timeDivider: {
-    color: ui.muted,
-    fontSize: 11,
-    letterSpacing: 0.6,
-    fontVariant: ["tabular-nums"],
-  },
   floatingDateWrap: {
     position: "absolute",
     top: CHAT_HEADER_HEIGHT + 6,
@@ -2449,45 +2488,6 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   historyError: { alignItems: "center", gap: 8, padding: CHROME.screenInset },
   historySpinner: { marginVertical: 12 },
   quoteResult: { color: ui.muted, textAlign: "center", paddingVertical: 8 },
-  header: {
-    position: "absolute",
-    top: 0,
-    left: 0,
-    right: 0,
-    zIndex: 12,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: CHROME.screenInset,
-    paddingTop: 6,
-    paddingBottom: 10,
-    gap: 10,
-    backgroundColor: "transparent",
-  },
-  backCircle: {
-    width: CHAT_HEADER_BUTTON,
-    height: CHAT_HEADER_BUTTON,
-    borderRadius: RADIUS.pill,
-    backgroundColor: "transparent",
-    overflow: "hidden",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  headerSpacer: { width: CHAT_HEADER_BUTTON },
-  highlightedMessage: { backgroundColor: ui.accentWash, borderRadius: RADIUS.bubble },
-  titleCenterOverlay: {
-    position: "absolute",
-    top: 6,
-    bottom: 10,
-    left: 0,
-    right: 0,
-    paddingHorizontal: CHROME.screenInset + CHAT_HEADER_BUTTON + 4,
-    alignItems: "center",
-    justifyContent: "center",
-    zIndex: 1,
-  },
-  titleBlock: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, maxWidth: "100%",
-    minHeight: 44, paddingHorizontal: 4, paddingVertical: 2, backgroundColor: "transparent" },
   headerAvatarWrap: { position: "relative", alignItems: "center", justifyContent: "center" },
   avatarRippleRing: {
     position: "absolute",
@@ -2496,9 +2496,8 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     borderRadius: 16,
     borderWidth: 1.5,
   },
-  titleCopy: { flexShrink: 1, minWidth: 0 },
-  titleText: { fontSize: 16, fontWeight: "600", color: ui.ink },
   errorBanner: {
+    marginTop: CHAT_HEADER_HEIGHT + SPACING.gridGap,
     marginHorizontal: CHROME.screenInset,
     marginBottom: 8,
     paddingHorizontal: 14,
@@ -2510,13 +2509,10 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   },
   errorText: { fontSize: 12.5, color: ui.danger },
   mutedText: { fontSize: 13.5, color: ui.muted },
-  listContent: { paddingHorizontal: CHROME.screenInset, paddingTop: 26, paddingBottom: 88, gap: 0 },
   recallRow: { paddingVertical: SPACING.concentricPadding, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: SPACING.concentricPadding },
   recallText: { color: ui.muted, fontSize: 12 },
   reeditText: { color: ui.accentInk, fontSize: 12 },
   actionEvent: { textAlign: "center", color: ui.muted, fontSize: 11, letterSpacing: 0.6 },
-  msgRow: { flexDirection: "row", alignItems: "flex-start", gap: 8, marginBottom: 12 },
-  msgRowGrouped: { marginBottom: 5 },
   heartBadge: {
     marginTop: -10,
     width: 22,
@@ -2533,33 +2529,13 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   },
   heartBadgeMine: { alignSelf: "flex-end", marginRight: 6 },
   heartBadgeOther: { alignSelf: "flex-start", marginLeft: 6 },
-  msgRowMine: { flexDirection: "row-reverse" },
+  failureAction: { minHeight: 44, minWidth: 44, alignSelf: "center", alignItems: "center", justifyContent: "center" },
   reportInset: { paddingLeft: 30 },
   reportInsetMine: { paddingRight: 30 },
   reportSelect: { alignItems: "flex-start", justifyContent: "center", zIndex: 1 },
   reportSelectMine: { alignItems: "flex-end" },
   reportButtons: { flexDirection: "row", gap: 8, justifyContent: "space-between" },
-  bubbleWrap: { flexShrink: 1, minWidth: 0 },
-  bubbleWrapMine: { alignItems: "flex-end" },
-  senderLabel: { fontSize: 11, color: ui.muted, marginBottom: 3, marginLeft: 4 },
   activityLabel: { color: ui.muted, fontSize: 11, marginBottom: 3 },
-  bubble: {
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: RADIUS.bubble,
-    borderCurve: "continuous",
-    overflow: "hidden",
-  },
-  emojiOnlyBubble: {
-    backgroundColor: "transparent",
-    paddingHorizontal: 4,
-    paddingVertical: 2,
-  },
-  emojiOnlyText: {
-    fontSize: 32,
-    lineHeight: 38,
-  },
-  msgText: { fontSize: 17, lineHeight: 25, color: ui.ink },
   failedWrap: { flexDirection: "row", alignItems: "center", gap: 8 },
   connectionFailureWrap: { alignItems: "flex-start", gap: 8 },
   failedText: { fontSize: 13, color: ui.danger },
@@ -2570,49 +2546,16 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     backgroundColor: ui.accentWash,
   },
   retryText: { fontSize: 12, fontWeight: "600", color: ui.accentInk },
-  composerWrap: {
-    marginHorizontal: CHROME.screenInset,
-    paddingHorizontal: 4,
-    paddingTop: 8,
-    paddingBottom: Platform.OS === "ios" ? 20 : 12,
-    gap: 10,
-    backgroundColor: "transparent",
-    zIndex: 12,
-  },
   photoStrip: { flexGrow: 0 },
   photoDraft: { alignItems: "center", gap: 12, paddingTop: 4, paddingRight: 4 },
+  photoStack: { alignItems: "flex-start", gap: SPACING.concentricPadding },
+  photoStackMine: { alignItems: "flex-end" },
   photoTile: { position: "relative" },
   photoThumb: { width: 42, height: 42, borderRadius: RADIUS.bubbleTail },
   photoRemove: { position: "absolute", top: -4, right: -4, width: 24, height: 24,
     alignItems: "center", justifyContent: "center", borderRadius: RADIUS.pill,
     borderWidth: StyleSheet.hairlineWidth, borderColor: ui.line, backgroundColor: ui.background[0] },
   attachmentHint: { color: ui.muted, fontSize: 10, lineHeight: 14, textAlign: "center" },
-  attachNotice: { fontSize: 12, color: ui.accentInk, textAlign: "center" },
-  composerRow: { flexDirection: "row", alignItems: "flex-end", gap: 6 },
-  composerButtonWrap: {
-    width: 44, height: 44, borderRadius: RADIUS.pill,
-    backgroundColor: "transparent",
-    overflow: "hidden",
-  },
-  composerButtonInner: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  composerButtonActive: { backgroundColor: ui.accentWash },
-  inputPill: {
-    flex: 1, minWidth: 0, minHeight: INPUT_MIN_HEIGHT,
-    flexDirection: "row", alignItems: "flex-end",
-    paddingHorizontal: 10, gap: 4,
-    borderRadius: INPUT_RADIUS,
-    backgroundColor: "transparent",
-    position: "relative",
-  },
-  inputSheen: {
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderRadius: INPUT_RADIUS, borderColor: ui.highlight, opacity: 0.48,
-  },
-  inputSheenFocused: { borderColor: ui.accent, opacity: 0.68 },
   replyStrip: { flexDirection: "row", alignItems: "center", minHeight: 38, gap: 8, paddingLeft: 12, paddingRight: 5 },
   replyStripText: { flex: 1, minWidth: 0, color: ui.muted, fontSize: 12 },
   replyRemove: { width: 32, height: 32, alignItems: "center", justifyContent: "center" },
@@ -2623,33 +2566,6 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     minHeight: INPUT_MIN_HEIGHT,
     justifyContent: "center",
     zIndex: 2,
-  },
-  input: {
-    flex: 1,
-    minHeight: INPUT_MIN_HEIGHT,
-    maxHeight: INPUT_MAX_HEIGHT,
-    fontSize: 16,
-    lineHeight: 22,
-    color: ui.ink,
-    paddingVertical: 11,
-    textAlignVertical: "top",
-    includeFontPadding: false,
-    backgroundColor: "transparent",
-    zIndex: 2,
-  },
-  sendBtnWrap: {
-    width: 44,
-    height: 44,
-    borderRadius: RADIUS.pill,
-    backgroundColor: "transparent",
-    overflow: "hidden",
-  },
-  sendBtn: {
-    flex: 1,
-    borderRadius: RADIUS.pill,
-    backgroundColor: ui.accent,
-    alignItems: "center",
-    justifyContent: "center",
   },
 
 });
@@ -2681,6 +2597,8 @@ function ChatDepthFocusMenu({
   visible,
   image,
   onFavoriteImage,
+  onMultiSelect,
+  onForward,
   quote,
   voiceMenuMsg,
   reportMenuId,
@@ -2700,6 +2618,8 @@ function ChatDepthFocusMenu({
 }: {
   visible: boolean;
   image?: ChatImage;
+  onMultiSelect?: () => void;
+  onForward?: () => void;
   onFavoriteImage?: (image: ChatImage) => void;
   quote?: QuoteInput;
   voiceMenuMsg?: ChatMessage;
@@ -2793,6 +2713,8 @@ function ChatDepthFocusMenu({
           >
             <LiquidGlassSurface glass tint={glassTint} variant="popover" borderRadius={RADIUS.cardOuter} style={StyleSheet.absoluteFill} />
             <View style={focusStyles.actionList}>
+              {onForward && <FocusMenuAction icon="arrow-redo-outline" label="转发" color={ui.ink} onPress={onForward} />}
+              {onMultiSelect && <FocusMenuAction icon="checkmark-circle-outline" label="多选" color={ui.ink} onPress={onMultiSelect} />}
               {image && onFavoriteImage && <FocusMenuAction icon="happy-outline" label="添加到表情"
                 color={ui.accentInk} onPress={() => onFavoriteImage(image)} />}
               {quote && (

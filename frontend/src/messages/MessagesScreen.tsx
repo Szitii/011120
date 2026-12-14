@@ -1,3 +1,4 @@
+import { useConnectionIssue } from "../state/ConnectionBanner";
 import { GlassActionGroups } from "../components/GlassActionGroups";
 import { GlobalChatSearch } from "./GlobalChatSearch";
 import type { HistorySelection } from "../chat/history-search";
@@ -10,7 +11,7 @@ import type { Chat, SupportMessage } from "../../../contracts/chat";
 import type { ActorContext } from "../../../contracts/community";
 import { useDmPages } from "./useDmPages";
 import { safeClientMessage } from "../adapters/real-api";
-import { stripChatToolMarkup } from "../chat/chat-content";
+import { decodeRecord, stripChatToolMarkup } from "../chat/chat-content";
 import type { DmClient } from "../dms/client";
 import { mergeMixedInboxRows, splitPendingDmRequests, type MixedMessageRow } from "./mixed-inbox";
 import { officialConversationIndex } from "../feedback/support";
@@ -222,6 +223,7 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
   const styles = useThemedStyles(createStyles);
   const { items, error, refreshing, refresh, forget } = inbox;
   const requestsPage = useDmPages(dmsEnabled ? dmClient : undefined, ownerId, active, "requests");
+  const connectionIssue = useConnectionIssue();
   const dmInbox = inboxPage.items;
   const dmRequests = useMemo(() => {
     const accepted = new Set(dmInbox.map(row => row.id));
@@ -332,8 +334,6 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
         refreshControl={<RefreshControl refreshing={refreshing} tintColor={ui.accent}
           onRefresh={() => { closeSwipe(); void refresh(true); void inboxPage.refresh(); void requestsPage.refresh(); }} />}
         ListHeaderComponent={<>
-        {inboxPage.failed && <Button label="私信未更新，重试" onPress={() => void inboxPage.refresh()} />}
-        {requestsPage.failed && <Button label="消息请求未更新，重试" onPress={() => void requestsPage.refresh()} />}
         {(dmRequests.length > 0 || !!requestsPage.next) && (
           <View style={styles.requestBannerWrap}>
             <PressableScale
@@ -354,7 +354,7 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
             {requestsExpanded && (
               <View style={styles.requestExpandedList}>
                 {dmRequests.map(req => {
-                  const lastText = req.lastMessage?.body ? stripChatToolMarkup(req.lastMessage.body).replace(/\s+/g, " ") : "发送了一条消息请求";
+                  const lastText = req.lastMessage?.body ? decodeRecord(req.lastMessage.body)?.title ?? stripChatToolMarkup(req.lastMessage.body).replace(/\s+/g, " ") : "发送了一条消息请求";
                   return (
                     <PressableScale
                       key={req.id}
@@ -383,9 +383,10 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
             )}
           </View>
         )}
-        {error && !items && <GlassEmptyState icon="cloud-offline-outline" title={error} actionLabel="重试"
-          onAction={() => void refresh(true)} compact />}
-        {!items && !error && <DewdropLoader size="sm" label="正在读取会话" />}
+        {(error || inboxPage.failed || requestsPage.failed) && !items?.length && !dmInbox.length && !dmRequests.length &&
+          <GlassEmptyState icon="cloud-offline-outline" title={connectionIssue ? "本机暂无会话记录" : "暂时无法更新会话"} actionLabel="重试"
+            onAction={() => { void refresh(true); void inboxPage.refresh(); void requestsPage.refresh(); }} compact />}
+        {!items && !error && !dmInbox.length && !inboxPage.failed && !requestsPage.failed && <DewdropLoader size="sm" label="正在读取会话" />}
 
         </>}
         renderItem={({ item: row }) => {
@@ -422,7 +423,7 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
               );
               if (row.kind === "dm") {
                 const dm = row.dm;
-                const lastText = dm.lastMessage?.body ? stripChatToolMarkup(dm.lastMessage.body).replace(/\s+/g, " ") : "点击查看消息";
+                const lastText = dm.lastMessage?.body ? decodeRecord(dm.lastMessage.body)?.title ?? stripChatToolMarkup(dm.lastMessage.body).replace(/\s+/g, " ") : "点击查看消息";
                 const dmUnread = dm.unread ?? 0;
                 return (
                   <PressableScale
@@ -567,7 +568,7 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
                 </ConversationSwipeRow>
               );
         }}
-        ListEmptyComponent={items?.length === 0 && !dmRequests.length && !inboxPage.failed && !requestsPage.failed ? (
+        ListEmptyComponent={items?.length === 0 && !error && !dmRequests.length && !inboxPage.failed && !requestsPage.failed ? (
           <GlassEmptyState
             icon="chatbubbles-outline"
             title="还没有会话"
@@ -575,6 +576,8 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
           />
         ) : undefined}
         ListFooterComponent={<>
+          {!connectionIssue && (inboxPage.failed || requestsPage.failed) && (!!items?.length || dmInbox.length > 0 || dmRequests.length > 0) &&
+            <Button label="重试更新私信" onPress={() => { void inboxPage.refresh(); void requestsPage.refresh(); }} />}
           {!!inboxPage.next && <Button label="更早的私信" disabled={inboxPage.busy} onPress={() => void inboxPage.more()} />}
           <Pressable accessible={false} style={styles.listSpacer} onPress={() => closeSwipe()} />
         </>}

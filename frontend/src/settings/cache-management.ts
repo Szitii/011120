@@ -1,3 +1,5 @@
+import { clearAvatarImages } from "../components/PixelAvatar";
+import { clearChatPhotos } from "../chat/photoStorage";
 import { File, Paths } from "expo-file-system";
 import { Image } from "expo-image";
 import { clearPlaybackCache, playbackCacheBytes } from "../chat/playback-cache";
@@ -16,6 +18,8 @@ export function readPlaybackCacheBytes(): number | undefined {
 
 export async function clearAppCache(): Promise<{ failed: boolean; inUse: boolean }> {
   const images = await Promise.allSettled([
+    Promise.resolve().then(clearChatPhotos).then(() => true),
+    clearAvatarImages().then(() => true),
     Image.clearDiskCache(),
     Image.clearMemoryCache(),
   ]);

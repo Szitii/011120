@@ -69,3 +69,9 @@ export function searchDmInbox(items: readonly DmConversation[], query: string) {
       || historyKeyword(item.lastMessage?.body ?? "").includes(keyword);
   });
 }
+
+// Backgrounding pauses reads. Only an authoritative change may drop the DM half of the list.
+export function retainedDmFlag(previous: boolean | undefined, next: boolean | undefined, sameScope: boolean, status?: number) {
+  if (status === 401 || status === 403) return false;
+  return next ?? (sameScope ? previous : undefined);
+}
