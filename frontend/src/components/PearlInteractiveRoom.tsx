@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useRef, useState, type ComponentRef } from "react";
+import { memo, useCallback, useEffect, useRef, useState, type ComponentRef, type ReactNode } from "react";
 import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { Image } from "expo-image";
 import Ionicons from "@expo/vector-icons/Ionicons";
@@ -7,7 +7,6 @@ import { BED_QUILT_OVERLAY, BOY_SPRITES, DUO_COMPANION_PAT_SPRITES, DUO_SPRITES,
 import { BED_FLOOR_EDGE, DUO_SLOT, SOFA_SLOT, type ActorId } from "../room/geometry";
 import { RoomEngine, type ActorFrame } from "../room/roomEngine";
 import { useAppIsActive } from "../state/useAppIsActive";
-import { roomActivityLabel } from "../home/roomActivity";
 import { RADIUS, SPACING } from "../theme/layoutTokens";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import { BUILTIN_SKINS, type UiPalette } from "../theme/skinTokens";
@@ -92,7 +91,7 @@ function spriteFor(frame: ActorFrame): CharacterAction {
   return frame.wave ? "wave" : "idle";
 }
 
-export function PearlInteractiveRoom({ onNightChange, companionName, isActive = true, externalAction, companionSpeech, onAction, onOpenDiary, diaryLifted = false, onOpenChat, onCapture, capturing = false, onRetryLoad }: {
+export function PearlInteractiveRoom({ onNightChange, companionName, isActive = true, externalAction, companionSpeech, onAction, onOpenDiary, diaryLifted = false, onOpenChat, onCapture, capturing = false, onRetryLoad, topLeftAccessory }: {
   onNightChange?: (night: boolean) => void;
   companionName: string;
   isActive?: boolean;
@@ -105,6 +104,7 @@ export function PearlInteractiveRoom({ onNightChange, companionName, isActive = 
   onCapture?: (scene: ComponentRef<typeof View>) => void;
   capturing?: boolean;
   onRetryLoad: () => void;
+  topLeftAccessory?: ReactNode;
 }) {
   const { skin, ui } = useSkin();
   const themed = useThemedStyles(createThemedStyles);
@@ -192,7 +192,6 @@ export function PearlInteractiveRoom({ onNightChange, companionName, isActive = 
 
   const companion = frame.actors.companion.point;
   const labelColor = night ? ui.onDark : BUILTIN_SKINS.default.colors.ink;
-  const activity = roomActivityLabel(frame.actors.companion);
   const lightGlow = night ? ui.roomLightGlow.night : ui.roomLightGlow.day;
   return <View style={[styles.frame, { borderColor: skin.colors.border, backgroundColor: skin.colors.canvas }]}
     onLayout={event => {
@@ -281,29 +280,7 @@ export function PearlInteractiveRoom({ onNightChange, companionName, isActive = 
     )}
 
     {ready && <View style={styles.tools} pointerEvents="box-none">
-      {sleeping ? (
-        <PressableScale
-          haptic="selection"
-          accessibilityRole="button"
-          accessibilityLabel={`${companionName}，${activity}，轻点起身`}
-          onPress={() => {
-            setMenu(false);
-            engine.wake();
-          }}
-          style={styles.activity}
-          contentStyle={styles.activity}
-        >
-          <LiquidGlassSurface glass tint={night ? "dark" : "light"} style={styles.activityGlass}>
-            <Text style={[themed.activity, { color: labelColor }]}>{activity}</Text>
-          </LiquidGlassSurface>
-        </PressableScale>
-      ) : (
-        <View accessible accessibilityLabel={`${companionName}，${activity}`} style={styles.activity} pointerEvents="none">
-          <LiquidGlassSurface glass tint={night ? "dark" : "light"} style={styles.activityGlass}>
-            <Text style={[themed.activity, { color: labelColor }]}>{activity}</Text>
-          </LiquidGlassSurface>
-        </View>
-      )}
+      {topLeftAccessory ?? <View />}
       <View style={styles.toolActions} pointerEvents="box-none">
         {onCapture && <PressableScale haptic="impactLight" accessibilityRole="button" accessibilityLabel="拍一张小家照片"
           disabled={!awake || capturing} onPress={() => { if (scene.current) onCapture(scene.current); }}

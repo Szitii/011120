@@ -23,7 +23,7 @@ export type ProfileAction = CapsuleAction;
 
 type Stats = Pick<CommunityProfile, "postsCount" | "followersCount" | "followingCount">;
 
-export function UnifiedProfileView({ name, entityId, role, avatar, bio, subtitle, handle: rawHandle, compact = false, interactive, afterBio, stats, onFollowList, scrollY, primaryAction, secondaryAction }: {
+export function UnifiedProfileView({ name, entityId, role, avatar, bio, subtitle, handle: rawHandle, compact = false, interactive, afterBio, stats, onFollowList, scrollY, primaryAction, secondaryAction, onSwitchIdentity }: {
   name: string;
   role: "owner" | "companion";
   entityId?: string;
@@ -39,6 +39,7 @@ export function UnifiedProfileView({ name, entityId, role, avatar, bio, subtitle
   scrollY?: Animated.Value;
   primaryAction?: ProfileAction;
   secondaryAction?: ProfileAction;
+  onSwitchIdentity?: () => void;
 }) {
   const { skin, ui } = useSkin();
   const s = useThemedStyles(createStyles);
@@ -79,7 +80,7 @@ export function UnifiedProfileView({ name, entityId, role, avatar, bio, subtitle
 
   const avatarControl = (
     <Animated.View style={avatarScrollStyle}>
-      {interactive ? <ProfileIdentityMotion name={name} identity={role === "owner" ? "用户身份" : "AI 家机"}>{avatarNode}</ProfileIdentityMotion> : avatarNode}
+      {interactive ? <ProfileIdentityMotion name={name} identity={role === "owner" ? "用户身份" : "AI 家机"} onSwitchIdentity={onSwitchIdentity}>{avatarNode}</ProfileIdentityMotion> : avatarNode}
     </Animated.View>
   );
 

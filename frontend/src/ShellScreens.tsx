@@ -442,6 +442,7 @@ export function MyScreen({
   onRefresh,
   communityRevision,
   onEditHumanProfile,
+  onSwitchIdentity,
 }: {
   community?: CommunityClient;
   identity: LoadState<ActiveIdentityContext>;
@@ -464,6 +465,7 @@ export function MyScreen({
   onOpenPostDetail: (postId: string) => void;
   onRefresh: () => void;
   onEditHumanProfile?: () => void;
+  onSwitchIdentity?: () => void;
 }) {
   const styles = useThemedStyles(createStyles);
   const { skin, ui } = useSkin();
@@ -567,7 +569,8 @@ export function MyScreen({
           avatar={avatar === undefined ? ownProfile?.avatar : avatar} bio={bio}
           compact interactive handle={ownProfile?.handle ?? (isSampleCompanion && selfProfile.kind === "success" ? selfProfile.value.handle : undefined)}
           stats={ownProfile} onFollowList={onFollowList} scrollY={scrollY}
-          primaryAction={onEditHumanProfile ? { label: "编辑资料", onPress: onEditHumanProfile } : undefined} />
+          primaryAction={onEditHumanProfile ? { label: "编辑资料", onPress: onEditHumanProfile } : undefined}
+          onSwitchIdentity={onSwitchIdentity} />
 
       {!isSampleCompanion && (companions.kind === "success" || companions.kind === "empty") && (
         <View style={{ gap: 8 }}>

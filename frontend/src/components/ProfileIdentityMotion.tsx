@@ -1,3 +1,4 @@
+import Ionicons from "@expo/vector-icons/Ionicons";
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import { Animated, Modal, PanResponder, Platform, StyleSheet, Text, View, type ViewStyle } from "react-native";
 import { Pressable } from "./TouchTarget";
@@ -13,10 +14,11 @@ const CLEAR = "rgba(220,232,255,0)";
 const SILVER = "rgba(242,248,255,0.7)";
 const NO_TOUCH_SCROLL = Platform.OS === "web" ? ({ touchAction: "none" } as ViewStyle) : undefined;
 
-export function ProfileIdentityMotion({ name, identity, children }: {
-  name: string; identity: string; children: ReactNode;
+export function ProfileIdentityMotion({ name, identity, onSwitchIdentity, children }: {
+  name: string; identity: string; onSwitchIdentity?: () => void; children: ReactNode;
 }) {
-  const { ui } = useSkin();
+  const { skin, ui } = useSkin();
+  const capsuleRim = skin.isDark ? "rgba(255,255,255,0.20)" : "rgba(255,255,255,0.86)";
   const reduced = useReducedMotion();
   const [opened, setOpened] = useState(false);
   const pull = useRef(new Animated.Value(0)).current;
@@ -68,14 +70,30 @@ export function ProfileIdentityMotion({ name, identity, children }: {
       ] }]}>
         <LinearGradient colors={[CLEAR, ui.iceBlue, SILVER, CLEAR]} style={StyleSheet.absoluteFill} />
       </Animated.View>}
-      <Pressable accessibilityRole="button" accessibilityLabel={`查看 ${name} 的身份铭牌`} onPress={open} onLongPress={open}
-        style={styles.identityTrigger}>
-        <Animated.View style={!reduced && { transform: [{ scale: lift }] }}>
-          {!reduced && <Animated.View pointerEvents="none" style={[styles.ring, { opacity: pull, borderColor: SILVER }]} />}
-          {children}
-        </Animated.View>
-        <Text accessibilityRole="header" style={[styles.name, { color: ui.ink }]}>{name}</Text>
-      </Pressable>
+      <View style={styles.identityWrap}>
+        <Pressable accessibilityRole="button" accessibilityLabel={`查看 ${name} 的身份铭牌`} onPress={open} onLongPress={open}
+          style={styles.identityTrigger}>
+          <Animated.View style={!reduced && { transform: [{ scale: lift }] }}>
+            {!reduced && <Animated.View pointerEvents="none" style={[styles.ring, { opacity: pull, borderColor: SILVER }]} />}
+            {children}
+          </Animated.View>
+          <Text accessibilityRole="header" style={[styles.name, { color: ui.ink }]}>{name}</Text>
+        </Pressable>
+        {onSwitchIdentity && (
+          <PressableScale
+            variant="capsule"
+            haptic="selection"
+            accessibilityRole="button"
+            accessibilityLabel="切换社区身份"
+            onPress={onSwitchIdentity}
+            style={[styles.switchBtn, { borderColor: capsuleRim }]}
+            contentStyle={styles.switchBtnInner}
+          >
+            <LiquidGlassSurface glass variant="capsule" borderRadius={18} style={StyleSheet.absoluteFill} />
+            <Ionicons name="swap-horizontal" size={17} color={ui.ink} />
+          </PressableScale>
+        )}
+      </View>
     </View>
     {opened && <Modal visible transparent animationType={reduced ? "none" : "fade"} onRequestClose={() => setOpened(false)}>
       <View style={[styles.overlay, { backgroundColor: ui.scrim }]} accessibilityViewIsModal>
@@ -100,7 +118,10 @@ export function ProfileIdentityMotion({ name, identity, children }: {
 }
 
 const styles = StyleSheet.create({
+  identityWrap: { position: "relative", alignItems: "center", justifyContent: "center" },
   identityTrigger: { backgroundColor: "transparent", alignItems: "center", gap: 7 },
+  switchBtn: { position: "absolute", right: -52, top: 12, width: 36, height: 36, borderRadius: 18, borderWidth: 0.5, overflow: "hidden", backgroundColor: "transparent" },
+  switchBtnInner: { width: 36, height: 36, alignItems: "center", justifyContent: "center" },
   transparent: { backgroundColor: "transparent" },
   hero: { alignItems: "center", justifyContent: "center", width: "100%", backgroundColor: "transparent" },
   curtain: { position: "absolute", top: -18, width: "100%", height: 136, borderRadius: RADIUS.cardOuter, overflow: "hidden" },

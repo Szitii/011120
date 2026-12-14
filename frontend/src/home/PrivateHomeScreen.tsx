@@ -185,17 +185,6 @@ export function PrivateHomeScreen({
 
   return (
     <View ref={screenRef} collapsable={false} style={styles.root}>
-      <Animated.View style={[styles.brow, { opacity: chromeOpacity }]}>
-        <PressableScale accessibilityRole="button" accessibilityLabel={companionName + "，切换小家家机"}
-          variant="capsule" onPress={onSwitch}
-          style={[styles.switchProfile, { borderWidth: 0.5, borderColor: capsuleRim }]} contentStyle={styles.switchPill}>
-          <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
-          <StableAvatar entityId={companionId ?? companionName} name={companionName}
-            role="companion" uri={companion?.avatar} size={28} />
-          <Text style={styles.switchText} numberOfLines={1}>{companionName}</Text>
-          <Ionicons name="chevron-down" size={16} color={ui.secondaryIcon} />
-        </PressableScale>
-      </Animated.View>
       <ScrollView style={styles.scroll} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <PearlInteractiveRoom
           key={roomAttempt}
@@ -205,6 +194,17 @@ export function PrivateHomeScreen({
           externalAction={externalAction}
           companionSpeech={companionSpeech}
           diaryLifted={!!diaryFrame}
+          topLeftAccessory={
+            <PressableScale accessibilityRole="button" accessibilityLabel={companionName + "，切换小家家机"}
+              variant="capsule" onPress={onSwitch}
+              style={styles.switchProfile} contentStyle={styles.switchPill}>
+              <LiquidGlassSurface glass borderRadius={RADIUS.chip} style={StyleSheet.absoluteFill} />
+              <StableAvatar entityId={companionId ?? companionName} name={companionName}
+                role="companion" uri={companion?.avatar} size={24} />
+              <Text style={styles.switchText} numberOfLines={1}>{companionName}</Text>
+              <Ionicons name="chevron-down" size={14} color={ui.secondaryIcon} />
+            </PressableScale>
+          }
           onOpenDiary={onOpenDiary ? frame => {
             if (!roomActive.current || liftingDiary.current || frame.width <= 0 || frame.height <= 0) return;
             liftingDiary.current = true;
@@ -303,9 +303,7 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   scroll: { flex: 1 },
   content: { width: "100%", maxWidth: HOME_MAX_WIDTH, alignSelf: "center", paddingHorizontal: 8,
     flexGrow: 1, justifyContent: "center", paddingTop: 8, paddingBottom: CHROME.scrollBottomClearance },
-  brow: { minHeight: 54, flexDirection: "row", alignItems: "center", justifyContent: "flex-start",
-    paddingHorizontal: CHROME.screenInset, paddingTop: 4, alignSelf: "center", width: "100%", maxWidth: HOME_MAX_WIDTH },
-  switchProfile: { minWidth: 0, flexShrink: 1, borderRadius: RADIUS.pill },
+  switchProfile: { minWidth: 0, flexShrink: 1, borderRadius: RADIUS.chip, overflow: "hidden" },
   switchPill: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 44, paddingHorizontal: 10 },
   groups: { gap: 12 },
   notice: { textAlign: "center", color: ui.ink, marginTop: 8, fontSize: 13 },

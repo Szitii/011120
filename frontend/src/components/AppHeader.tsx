@@ -1,13 +1,10 @@
 import { opticalIcon } from "./optical-icon";
-import React, { useEffect, useRef } from "react";
-import { Animated, Platform, StyleSheet, Text, View } from "react-native";
-import { DewdropLoader } from "./DewdropLoader";
+import React from "react";
+import { StyleSheet, Text, View } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { LiquidGlassSurface } from "./LiquidGlassSurface";
 import { PressableScale } from "./PressableScale";
-import { StableAvatar } from "./StableAvatar";
 import { CHROME, RADIUS } from "../theme/layoutTokens";
-import { motionTokens, useReducedMotion } from "../theme/motionTokens";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import type { RootTab } from "../state/navigation";
 
@@ -16,13 +13,7 @@ export function AppHeader({
   worldTabs, onSearch, onCompose,
   messagesAccessory,
   rootTab,
-  identityTitle,
-  avatarIdentityKey,
-  isSampleCompanion,
-  avatar,
-  identityLoading,
   onBack,
-  onIdentity,
   onOpenSettings,
 }: {
   routeIsRoot: boolean;
@@ -31,90 +22,39 @@ export function AppHeader({
   onCompose?: () => void;
   messagesAccessory?: React.ReactNode;
   rootTab: RootTab;
-  identityTitle: string;
-  avatarIdentityKey: string;
-  isSampleCompanion: boolean;
-  avatar?: string | null;
-  identityLoading: boolean;
   onBack: () => void;
-  onIdentity: () => void;
   onOpenSettings?: () => void;
 }) {
   const styles = useThemedStyles(createStyles);
   const feed = !!worldTabs;
-  const { skin, ui, typography } = useSkin();
-  const reducedMotion = useReducedMotion();
+  const { skin, ui } = useSkin();
   const ink = skin.id === "default" ? ui.ink : skin.colors.ink;
-  const avatarScale = useRef(new Animated.Value(1)).current;
-  const identityKey = `${isSampleCompanion ? "c" : "o"}:${identityTitle}`;
-  const prevIdentityKey = useRef(identityKey);
   const capsuleRim = skin.isDark ? "rgba(255,255,255,0.16)" : "rgba(255,255,255,0.72)";
-
-  const pulseAvatar = () => {
-    if (reducedMotion) return;
-    avatarScale.stopAnimation();
-    avatarScale.setValue(0.94);
-    Animated.spring(avatarScale, {
-      toValue: 1,
-      stiffness: motionTokens.cardSpring.stiffness,
-      damping: motionTokens.cardSpring.damping,
-      mass: motionTokens.cardSpring.mass,
-      useNativeDriver: Platform.OS !== "web",
-    }).start();
-  };
-
-  useEffect(() => {
-    if (prevIdentityKey.current === identityKey) return;
-    prevIdentityKey.current = identityKey;
-    pulseAvatar();
-  }, [identityKey, reducedMotion]);
-
-  useEffect(() => () => avatarScale.stopAnimation(), [avatarScale]);
 
   return (
     <View style={styles.container}>
       <View style={[styles.topBar, feed && styles.feedBar]}>
-        <View style={feed ? styles.feedLeftSlot : undefined}>
-          {routeIsRoot ? (
-            <PressableScale
-              variant="capsule"
-              haptic="selection"
-              onPress={() => {
-                pulseAvatar();
-                onIdentity();
-              }}
-              style={[
-                styles.identityTriggerWrap,
-                {
-                  borderWidth: 0.5,
-                  borderColor: capsuleRim,
-                },
-              ]}
-              contentStyle={styles.identityTrigger}
-              accessibilityRole="button"
-              accessibilityLabel={`切换账号，当前为${identityTitle}`}
-              accessibilityHint={isSampleCompanion ? "当前为家机账号" : "当前为我的账号"}
-            >
-              <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
-              <Animated.View style={{ transform: [{ scale: avatarScale }], borderRadius: 14, overflow: "hidden" }}>
-                <StableAvatar entityId={avatarIdentityKey} name={identityTitle} role={isSampleCompanion ? "companion" : "owner"} uri={avatar} size={28} />
-              </Animated.View>
-              <Text style={[styles.chevron, { color: ui.secondaryIcon }]}>⌄</Text>
-            </PressableScale>
+        {routeIsRoot ? (
+          feed ? (
+            <View style={styles.feedLeftSlot} />
+          ) : rootTab === "messages" ? (
+            <Text accessibilityRole="header" style={[styles.pageTitle, { color: ink }]}>消息</Text>
           ) : (
-            <PressableScale
-              haptic="selection"
-              onPress={onBack}
-              style={styles.headerIconBtn}
-              contentStyle={styles.headerIconInner}
-              accessibilityRole="button"
-              accessibilityLabel="返回"
-            >
-              <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.chip} style={StyleSheet.absoluteFill} />
-              <Ionicons name="chevron-back" size={19} style={opticalIcon("chevron-back", 19)} color={ink} />
-            </PressableScale>
-          )}
-        </View>
+            <View style={styles.headerIconBtn} />
+          )
+        ) : (
+          <PressableScale
+            haptic="selection"
+            onPress={onBack}
+            style={styles.headerIconBtn}
+            contentStyle={styles.headerIconInner}
+            accessibilityRole="button"
+            accessibilityLabel="返回"
+          >
+            <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.chip} style={StyleSheet.absoluteFill} />
+            <Ionicons name="chevron-back" size={19} style={opticalIcon("chevron-back", 19)} color={ink} />
+          </PressableScale>
+        )}
 
         {worldTabs}
         <View style={styles.headerRight}>
@@ -152,7 +92,6 @@ export function AppHeader({
               <Ionicons name="settings-outline" size={18} color={ink} />
             </PressableScale>
           )}
-          {!feed && identityLoading && <DewdropLoader size="sm" />}
         </View>
       </View>
     </View>
@@ -176,31 +115,7 @@ const createStyles = () => StyleSheet.create({
   feedBar: { minHeight: 54, paddingTop: 4 },
   feedLeftSlot: { minWidth: 96, alignItems: "flex-start", justifyContent: "center" },
   feedIcon: { width: 44, height: 44, borderRadius: RADIUS.pill, alignItems: "center", justifyContent: "center" },
-  identityTriggerWrap: {
-    minWidth: 0,
-    flexShrink: 0,
-    borderRadius: RADIUS.pill,
-    backgroundColor: "transparent",
-  },
-  identityTrigger: {
-    minWidth: 0,
-    minHeight: 44,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 10,
-    borderRadius: RADIUS.pill,
-    backgroundColor: "transparent",
-  },
-  brand: {
-    flexShrink: 1,
-    fontWeight: "700",
-    letterSpacing: -0.2,
-  },
-  chevron: {
-    fontSize: 15,
-    marginTop: -3,
-  },
+  pageTitle: { fontSize: 22, fontWeight: "700", letterSpacing: -0.3 },
   headerRight: {
     maxWidth: "50%",
     minWidth: 0,

@@ -1225,13 +1225,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
               setMessagesHeaderMode(mode => mode === "search" ? undefined : "search");
             }}
             onStart={canUseChat ? () => { Keyboard.dismiss(); setMessagesHeaderMode("start"); } : undefined} /> : undefined}
-          identityTitle={identityLabel(identityValue, ownerNickname)}
-          avatarIdentityKey={identityScopeKey}
-          isSampleCompanion={isSampleCompanion}
-          avatar={worldVisible ? composeAvatar : activeAvatar}
-          identityLoading={identity.kind === "loading"}
           onBack={route.type === "local-agent" ? () => localAgentBack.current ? localAgentBack.current() : goBack() : goBack}
-          onIdentity={() => showSheet("identity")}
           onOpenSettings={() => setNav(current => pushRoute(current, { type: "settings" }))}
         />
       )}
@@ -1259,9 +1253,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
               onOwnProfileChange={syncCommunityAuthor}
               onTopicPress={authenticatedOwner && !isMockMode ? openTopicSearch : undefined}
               renderFeedHeader={tabs => <AppHeader routeIsRoot rootTab="world" worldTabs={tabs}
-                identityTitle={identityLabel(identityValue, ownerNickname)} avatarIdentityKey={identityScopeKey}
-                isSampleCompanion={isSampleCompanion} avatar={composeAvatar} identityLoading={identity.kind === "loading"}
-                onIdentity={() => showSheet("identity")} onBack={goBack}
+                onBack={goBack}
                 onSearch={authenticatedOwner && !isMockMode ? () => openFromTab("world", { type: "community-search" }) : undefined}
                 onCompose={() => openFromTab("world", { type: "compose-post" })} />}
               onOpenCreationPlaza={() => openFromTab("world", { type: "creation-plaza" })}
@@ -1706,6 +1698,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
           }}
           communityRevision={communityRevision}
           onEditHumanProfile={ownerId && client.api.community ? openHumanProfileEditor : undefined}
+          onSwitchIdentity={() => showSheet("identity")}
         />
         </TabDepthTransition>
         </View>
