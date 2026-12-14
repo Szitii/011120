@@ -949,7 +949,8 @@ try {
   for (const who of [0, 1] as const) {
     for (const voice of (await call<OwnList>(who, "voices")).data.own) assert.equal((await call(who, `voices/${voice.id}`, "DELETE")).status, 200);
   }
-  assert.equal(await count("companion_private.owner_voices", []), 0);
+  // Of these two Owners: the account suite, which runs before this one, leaves a closed account's voice marked REMOVED.
+  assert.equal(await count("companion_private.owner_voices where owner_id = any($1)", [[A.owner, B.owner]]), 0);
   passed("a voice of one's own: behind the switch and the Owner's word, two at most, heard and spoken by its Owner's Companions only, deleted for good");
 
   // The day's voice messages are the calls that were paid for (migration 0129), not the messages still in the
