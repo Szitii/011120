@@ -1,7 +1,7 @@
-import { StyleSheet, Text } from "react-native";
-import { LiquidSegmentedControl } from "./LiquidSegmentedControl";
+import { StyleSheet, Text, View } from "react-native";
+import { PressableScale } from "./PressableScale";
 import { CHROME } from "../theme/layoutTokens";
-import { useThemedStyles } from "../theme/SkinProvider";
+import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
 
 const PERSONAL_TABS = [
@@ -17,10 +17,40 @@ type ProfileContentHeaderProps =
   | { kind: "personal"; selected: ProfileContentTab; onSelect: (tab: ProfileContentTab) => void };
 
 export function ProfileContentHeader(props: ProfileContentHeaderProps) {
+  const { ui } = useSkin();
   const styles = useThemedStyles(createStyles);
-  return props.kind === "personal"
-    ? <LiquidSegmentedControl items={PERSONAL_TABS} selected={props.selected} onSelect={props.onSelect} />
-    : <Text accessibilityRole="header" style={styles.title}>动态</Text>;
+  if (props.kind !== "personal") {
+    return <Text accessibilityRole="header" style={styles.title}>动态</Text>;
+  }
+  return (
+    <View accessibilityRole="tablist" style={styles.tabBar}>
+      {PERSONAL_TABS.map(tab => {
+        const active = props.selected === tab.key;
+        return (
+          <PressableScale
+            key={tab.key}
+            haptic={active ? "none" : "selection"}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: active }}
+            onPress={() => props.onSelect(tab.key)}
+            style={styles.tab}
+            contentStyle={styles.tabInner}
+          >
+            <Text
+              numberOfLines={1}
+              style={[
+                styles.tabLabel,
+                { color: active ? ui.ink : ui.muted, fontWeight: active ? "700" : "500" },
+              ]}
+            >
+              {tab.label}
+            </Text>
+            <View style={[styles.tabBarLine, { backgroundColor: active ? ui.ink : "transparent" }]} />
+          </PressableScale>
+        );
+      })}
+    </View>
+  );
 }
 
 const createStyles = (ui: UiPalette) => StyleSheet.create({
@@ -30,5 +60,32 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     color: ui.ink,
     fontSize: 15,
     fontWeight: "600",
+  },
+  tabBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: ui.line,
+  },
+  tab: {
+    flex: 1,
+    minHeight: 42,
+    justifyContent: "center",
+  },
+  tabInner: {
+    alignItems: "center",
+    justifyContent: "center",
+    minHeight: 42,
+    position: "relative",
+  },
+  tabLabel: {
+    fontSize: 14.5,
+  },
+  tabBarLine: {
+    position: "absolute",
+    bottom: 0,
+    height: 2,
+    width: 22,
+    borderRadius: 1,
   },
 });

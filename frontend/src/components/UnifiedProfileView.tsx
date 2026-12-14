@@ -79,10 +79,7 @@ export function UnifiedProfileView({ name, entityId, role, avatar, bio, subtitle
 
   const avatarControl = (
     <Animated.View style={avatarScrollStyle}>
-      {interactive ? <ProfileIdentityMotion name={name} identity={role === "owner" ? "用户身份" : "AI 家机"}>{avatarNode}</ProfileIdentityMotion> : <View style={s.avatarHaloWrap}>
-        <View pointerEvents="none" style={[s.avatarHalo, { backgroundColor: ui.accentWash }]} />
-        {avatarNode}
-      </View>}
+      {interactive ? <ProfileIdentityMotion name={name} identity={role === "owner" ? "用户身份" : "AI 家机"}>{avatarNode}</ProfileIdentityMotion> : avatarNode}
     </Animated.View>
   );
 
@@ -192,8 +189,6 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   editProfileWrap: { borderRadius: RADIUS.pill, borderWidth: 0.5, overflow: "hidden", backgroundColor: "transparent" },
   editProfile: { minHeight: 40, justifyContent: "center", paddingHorizontal: CHROME.screenInset, borderRadius: RADIUS.pill, backgroundColor: "transparent" },
   editLabel: { fontSize: 13.5, fontWeight: "600", color: ui.ink },
-  avatarHaloWrap: { position: "relative", alignItems: "center", justifyContent: "center" },
-  avatarHalo: { position: "absolute", width: 96, height: 96, borderRadius: 48, opacity: 0.45 },
   name: { fontSize: 22, fontWeight: "700", textAlign: "center", color: ui.ink },
   handle: { maxWidth: "90%", backgroundColor: "transparent" },
   handleContent: { paddingHorizontal: 8, minHeight: 24, justifyContent: "center" },

@@ -4,7 +4,6 @@ import { Animated, Platform, StyleSheet, Text, View } from "react-native";
 import { DewdropLoader } from "./DewdropLoader";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { LiquidGlassSurface } from "./LiquidGlassSurface";
-import { concentricRadius, opticalCapsulePadding } from "./OpticalCapsule";
 import { PressableScale } from "./PressableScale";
 import { StableAvatar } from "./StableAvatar";
 import { CHROME, RADIUS } from "../theme/layoutTokens";
@@ -50,8 +49,6 @@ export function AppHeader({
   const identityKey = `${isSampleCompanion ? "c" : "o"}:${identityTitle}`;
   const prevIdentityKey = useRef(identityKey);
   const capsuleRim = skin.isDark ? "rgba(255,255,255,0.16)" : "rgba(255,255,255,0.72)";
-  const identityPad = opticalCapsulePadding("trailingChevron", 12);
-  const avatarBoxRadius = concentricRadius(RADIUS.chip, 4);
 
   const pulseAvatar = () => {
     if (reducedMotion) return;
@@ -88,24 +85,20 @@ export function AppHeader({
               }}
               style={[
                 styles.identityTriggerWrap,
-                feed && styles.feedIdentity,
                 {
                   borderWidth: 0.5,
                   borderColor: capsuleRim,
                 },
               ]}
-              contentStyle={[styles.identityTrigger, feed ? styles.feedPadding : identityPad]}
+              contentStyle={styles.identityTrigger}
               accessibilityRole="button"
-              accessibilityLabel={feed ? `切换账号，当前为${identityTitle}` : "切换账号"}
+              accessibilityLabel={`切换账号，当前为${identityTitle}`}
               accessibilityHint={isSampleCompanion ? "当前为家机账号" : "当前为我的账号"}
             >
-              <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.chip} style={StyleSheet.absoluteFill} />
-              <Animated.View style={{ transform: [{ scale: avatarScale }], borderRadius: avatarBoxRadius, overflow: "hidden" }}>
+              <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
+              <Animated.View style={{ transform: [{ scale: avatarScale }], borderRadius: 14, overflow: "hidden" }}>
                 <StableAvatar entityId={avatarIdentityKey} name={identityTitle} role={isSampleCompanion ? "companion" : "owner"} uri={avatar} size={28} />
               </Animated.View>
-              {!feed && <Text style={[typography.caption, styles.brand, { color: ink }]} numberOfLines={1}>
-                {identityTitle}
-              </Text>}
               <Text style={[styles.chevron, { color: ui.secondaryIcon }]}>⌄</Text>
             </PressableScale>
           ) : (
@@ -173,23 +166,20 @@ const createStyles = () => StyleSheet.create({
   },
   topBar: {
     zIndex: 1,
-    minHeight: 58,
+    minHeight: 54,
     paddingTop: 4,
     paddingHorizontal: CHROME.screenInset,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
   },
-  feedBar: { minHeight: 54, paddingTop: 0 },
+  feedBar: { minHeight: 54, paddingTop: 4 },
   feedLeftSlot: { minWidth: 96, alignItems: "flex-start", justifyContent: "center" },
-  feedIdentity: { marginRight: 0, flexShrink: 0 },
-  feedPadding: { paddingHorizontal: 8, gap: 4 },
   feedIcon: { width: 44, height: 44, borderRadius: RADIUS.pill, alignItems: "center", justifyContent: "center" },
   identityTriggerWrap: {
     minWidth: 0,
-    flexShrink: 1,
-    marginRight: 12,
-    borderRadius: RADIUS.chip,
+    flexShrink: 0,
+    borderRadius: RADIUS.pill,
     backgroundColor: "transparent",
   },
   identityTrigger: {
@@ -197,9 +187,9 @@ const createStyles = () => StyleSheet.create({
     minHeight: 44,
     flexDirection: "row",
     alignItems: "center",
-    gap: 7,
+    gap: 6,
     paddingHorizontal: 10,
-    borderRadius: RADIUS.chip,
+    borderRadius: RADIUS.pill,
     backgroundColor: "transparent",
   },
   brand: {

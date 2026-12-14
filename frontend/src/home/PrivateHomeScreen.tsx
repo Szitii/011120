@@ -75,8 +75,9 @@ export function PrivateHomeScreen({
   onHomeWeek?: () => void;
   onOpenImportantDays?: () => void;
 }) {
-  const { ui } = useSkin();
+  const { skin, ui } = useSkin();
   const styles = useThemedStyles(createStyles);
+  const capsuleRim = skin.isDark ? "rgba(255,255,255,0.16)" : "rgba(255,255,255,0.72)";
   const [externalAction, setExternalAction] = useState<{ key: number; action: CompanionAction } | null>(null);
   const [companionSpeech, setCompanionSpeech] = useState<string | null>(null);
   const speechTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -186,8 +187,9 @@ export function PrivateHomeScreen({
     <View ref={screenRef} collapsable={false} style={styles.root}>
       <Animated.View style={[styles.brow, { opacity: chromeOpacity }]}>
         <PressableScale accessibilityRole="button" accessibilityLabel={companionName + "，切换小家家机"}
-          variant="capsule" onPress={onSwitch} style={styles.switchProfile} contentStyle={styles.switchPill}>
-          <LiquidGlassSurface glass variant="capsule" style={StyleSheet.absoluteFill} />
+          variant="capsule" onPress={onSwitch}
+          style={[styles.switchProfile, { borderWidth: 0.5, borderColor: capsuleRim }]} contentStyle={styles.switchPill}>
+          <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
           <StableAvatar entityId={companionId ?? companionName} name={companionName}
             role="companion" uri={companion?.avatar} size={28} />
           <Text style={styles.switchText} numberOfLines={1}>{companionName}</Text>
@@ -301,10 +303,10 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   scroll: { flex: 1 },
   content: { width: "100%", maxWidth: HOME_MAX_WIDTH, alignSelf: "center", paddingHorizontal: 8,
     flexGrow: 1, justifyContent: "center", paddingTop: 8, paddingBottom: CHROME.scrollBottomClearance },
-  brow: { flexDirection: "row", alignItems: "center", justifyContent: "flex-start",
-    paddingHorizontal: CHROME.screenInset, paddingTop: 8, alignSelf: "center", width: "100%", maxWidth: HOME_MAX_WIDTH },
+  brow: { minHeight: 54, flexDirection: "row", alignItems: "center", justifyContent: "flex-start",
+    paddingHorizontal: CHROME.screenInset, paddingTop: 4, alignSelf: "center", width: "100%", maxWidth: HOME_MAX_WIDTH },
   switchProfile: { minWidth: 0, flexShrink: 1, borderRadius: RADIUS.pill },
-  switchPill: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 44, paddingHorizontal: 12 },
+  switchPill: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 44, paddingHorizontal: 10 },
   groups: { gap: 12 },
   notice: { textAlign: "center", color: ui.ink, marginTop: 8, fontSize: 13 },
   switchText: { flexShrink: 1, fontSize: 14, fontWeight: "600", color: ui.ink },

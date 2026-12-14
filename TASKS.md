@@ -808,3 +808,11 @@
   3. 设置页左侧图标垂直对齐（`GlassSettingsGroup.tsx` / `LiquidProgressButton.tsx` / `SettingsScreen.tsx`）：所有行左侧图标统一包入 `width: 24` 居中容器，确保图标中心线与右侧文字起始列严格对齐；
   4. 隐私弹窗选项间距修复与全仓扫描（`SettingsScreen.tsx`）：`PrivacySheet` 选项容器补回 `style={styles.sheetBody}`（`gap: 10`）消除 `所有人可见 / 仅粉丝可见 / 仅当前账号可见` 紧贴；全仓核查 `BottomSheet` 选项组（`ComposePostScreen` 已有 `gap: 10`，其余弹层均无紧贴）。
   校验：`npx tsc --noEmit`、`npm test`（411/411）、`git diff --check` 与 8086 iOS 200 通过；待真机 Reload 验收。
+
+- [x] 2026-12-14 22:21 ｜ W54（「我的」页面全面去框减重 + 4-Tab 左上角胶囊统一）：
+  1. 「我的」页面去框减重（`ProfileIdentityMotion.tsx` / `UnifiedProfileView.tsx` / `ProfileCompanionRail.tsx` / `ProfileContentHeader.tsx` / `ShellScreens.tsx`）：移除大头像外层巨大浅灰底框与光环；「我的家机」去长方框改为横向圆形头像列（`48px` `<StableAvatar />` + 活跃小圆点 + 下方名字 + 圆形 `+`）；「我的动态 / 收藏 / 我赞过的」去掉厚灰白大胶囊，改为极简文字 + 底部细下划线 + `0.5px` 通栏分割线；动态列表去掉独立白卡与阴影，改为 `0.5px` 细分割线通栏平铺；
+  2. 4-Tab 左上角胶囊规范统一（`AppHeader.tsx` / `PrivateHomeScreen.tsx`）：社区、消息、我的 3 个 Tab 左上角统一为紧凑 `[头像 ⌄]`（隐藏昵称文字，消除宽度跳变），统一 `44pt` 高度、`RADIUS.pill` 圆角、`paddingHorizontal: 10` 与 `0.5px` 玻璃描边；小家保留 `[家机头像 家机名 ⌄]` 并对齐同一套顶栏高度、内边距与玻璃材质规范。
+  校验：`npx tsc --noEmit`、`npm test`（411/411）、`git diff --check` 与 8086 iOS 200 通过；待真机 Reload 验收。
+
+- [x] 2026-12-14 06:54（北京时间）｜协作规则整理（基于 W53 3407cb3，仅文档）。分三批校准产品与页面事实、收敛协作检查、独立调整风格措辞。社区「创作」进入创作广场，「＋」直发动态。四个底栏和「用户代发」以当前实现为准。按任务查阅规范，迭代按影响验证，前端代码提交或交付前保留完整检查。保留安全、权限、存储、像素、协作与历史记录约束。
+  已在改动前备份三份规则与双份任务记录。SHA-256、引用、关键约束、差异和三批补丁在临时副本逆向还原检查通过。未改业务代码、全局配置或第三方技能。W53 真机验收仍待用户确认。

@@ -62,7 +62,6 @@ export function ProfileIdentityMotion({ name, identity, children }: {
 
   return <>
     <View style={[styles.hero, reduced ? undefined : NO_TOUCH_SCROLL]} {...pullGesture.panHandlers}>
-      <View pointerEvents="none" style={[styles.halo, { backgroundColor: ui.accentWash, boxShadow: `0px 0px 36px ${ui.highlight}` }]} />
       {!reduced && <Animated.View pointerEvents="none" style={[styles.curtain, { opacity: pull, transform: [
         { translateY: pull.interpolate({ inputRange: [0, 1], outputRange: [-38, 8] }) },
         { scaleY: pull.interpolate({ inputRange: [0, 1], outputRange: [0.35, 1] }) },
@@ -103,8 +102,7 @@ export function ProfileIdentityMotion({ name, identity, children }: {
 const styles = StyleSheet.create({
   identityTrigger: { backgroundColor: "transparent", alignItems: "center", gap: 7 },
   transparent: { backgroundColor: "transparent" },
-  hero: { alignItems: "center", justifyContent: "center", minHeight: 90, width: "100%", backgroundColor: "transparent" },
-  halo: { position: "absolute", width: 112, height: 90, top: 0, borderRadius: RADIUS.chip, opacity: 0.46 },
+  hero: { alignItems: "center", justifyContent: "center", width: "100%", backgroundColor: "transparent" },
   curtain: { position: "absolute", top: -18, width: "100%", height: 136, borderRadius: RADIUS.cardOuter, overflow: "hidden" },
   ring: { ...StyleSheet.absoluteFill, margin: -4, borderRadius: RADIUS.chip, borderWidth: 2 },
   overlay: { flex: 1, justifyContent: "center", alignItems: "center", padding: 24 },
