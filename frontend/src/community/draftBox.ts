@@ -182,14 +182,15 @@ export function draftRepository(storage: Storage, owner: string, boxKey: string,
   const cleanup = (photos: DraftPhoto[], remove: (path: string) => Promise<void>) =>
     run(async () => clean(await read(), photos, remove));
 
-  function deleteDraftFromBox(id: string, extra: DraftPhoto[], remove: (path: string) => Promise<void>) {
+  function deleteDraftFromBox(target: Pick<SavedPostDraft, "id" | "key">, extra: DraftPhoto[], remove: (path: string) => Promise<void>) {
     return run(async () => {
       const rows = await read();
-      const next = rows.filter(row => row.id !== id);
+      const match = rows.find(row => row.id === target.id && row.key === target.key);
+      if (!match) return { rows, deleted: false };
+      const next = rows.filter(row => row !== match);
       await write(next);
-      const photos = rows.find(row => row.id === id)?.photos ?? [];
-      await clean(next, photos.filter(p => !extra.some(e => e.localPath === p.localPath)), remove).catch(() => undefined);
-      return next;
+      await clean(next, match.photos.filter(p => !extra.some(e => e.localPath === p.localPath)), remove).catch(() => undefined);
+      return { rows: next, deleted: true };
     });
   }
 

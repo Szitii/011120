@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createDiaryClient } from "../src/diary/client.ts";
+import { createDiaryClient, mergeDiaryEntries } from "../src/diary/client.ts";
 
 test("diary requests use owner routes, opaque cursors, and a bodyless generation request", async () => {
   const calls: unknown[][] = [];
@@ -34,4 +34,14 @@ test("saving background diary keeps the existing frequency and sends the revisio
   assert.deepEqual(calls, [["PUT", "/v0/companions/home/diary-settings", values]]);
   assert.equal(settings.autoWrite, false);
   assert.equal(settings.revision, 8);
+});
+
+test("日记分页与生成结果合并时隔离家机，迟到页不复活已删除正文", () => {
+  const entry = { id: "a", companionId: "one", writtenAt: "2026-12-01", body: "第一篇" };
+  const latest = { ...entry, id: "b", writtenAt: "2026-12-02" };
+  const foreign = { ...entry, companionId: "two" };
+  const removed = new Set(["c"]);
+  const incoming = [latest, foreign, { ...entry, id: "c" }];
+  assert.deepEqual(mergeDiaryEntries("one", [entry, latest], incoming, removed), [latest, entry]);
+  assert.deepEqual(mergeDiaryEntries("one", [foreign], incoming, removed), [latest]);
 });

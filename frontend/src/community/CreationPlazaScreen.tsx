@@ -1,4 +1,4 @@
-import { APPEARANCE_TOPIC, isAppearanceWork, mergePlazaPage, type PlazaPage, type PlazaResults } from "./creation";
+import { APPEARANCE_TOPIC, isAppearanceWork, mergePlazaPage, singleColumnPlaza, type PlazaPage, type PlazaResults } from "./creation";
 import { isExplicitOwnerProxy } from "./postSource";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
@@ -6,9 +6,7 @@ import Ionicons from "@expo/vector-icons/Ionicons";
 import type { PersonaTemplate } from "../../../contracts/chat";
 import type { ActorContext, CommunityPost } from "../../../contracts/community";
 import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
-import { BottomSheet } from "../components/BottomSheet";
 import { DewdropLoader } from "../components/DewdropLoader";
-import { GlassActionGroups, type GlassAction } from "../components/GlassActionGroups";
 import { GlassEmptyState } from "../components/GlassEmptyState";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { LiquidSegmentedControl } from "../components/LiquidSegmentedControl";
@@ -92,12 +90,13 @@ export function CreationPlazaScreen({
   const matches = (...parts: string[]) => parts.join(" ").normalize("NFKC").toLowerCase().includes(keyword);
   const templates = !keyword ? roles.items : roles.items.filter(t => matches(t.title, t.summary));
   const appearancePosts = !keyword ? covers.items : covers.items.filter(t => matches(t.body, t.author.displayName));
-  const appearanceColumns: CommunityPost[][] = width / fontScale < 345 ? [[]] : [[], []];
+  const appearanceColumns: CommunityPost[][] = singleColumnPlaza(width, fontScale) ? [[]] : [[], []];
   appearancePosts.forEach((post, index) => appearanceColumns[index % appearanceColumns.length].push(post));
   const templatesLoading = roles.loading;
   const templatesError = roles.error;
   const appearanceLoading = covers.loading;
-  const showHeaderPlus = (tab === "appearance" && !!onCompose) || (tab === "skills" && !!skillHallClient);
+  const showHeaderPlus = (tab === "appearance" && !!onCompose) || (tab === "skills" && !!skillHallClient && companions.length > 0);
+  const canSearch = tab === "skills" ? !!skillHallClient : tab === "characters" ? !!listPersonaTemplates : !!readPosts;
   const searchLabel = tab === "appearance" ? "搜索已加载的外观和作者"
     : tab === "characters" ? "搜索公开角色模板" : "搜索技能";
 
@@ -136,7 +135,7 @@ export function CreationPlazaScreen({
           onBack={onBack}
           right={
             <View style={styles.headerRight}>
-              <PressableScale
+              {canSearch && <PressableScale
                 haptic="selection"
                 accessibilityRole="button"
                 accessibilityLabel={searching ? "关闭搜索" : searchLabel}
@@ -146,7 +145,7 @@ export function CreationPlazaScreen({
               >
                 <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
                 <Ionicons name={searching ? "close" : "search-outline"} size={18} color={ui.ink} />
-              </PressableScale>
+              </PressableScale>}
               {tab === "skills" && skillHallClient && (
                 <PressableScale
                   haptic="selection"
@@ -181,7 +180,7 @@ export function CreationPlazaScreen({
         <LiquidSegmentedControl items={PLAZA_TABS} selected={tab} onSelect={next => { if (tab !== next) selectTab(next); }} />
       </View>
 
-      {searching && tab !== "skills" && (
+      {canSearch && searching && tab !== "skills" && (
         <NeumorphicWell borderRadius={RADIUS.control} style={styles.searchWell}>
           <TextInput autoFocus accessibilityLabel={searchLabel}
             placeholder={searchLabel} placeholderTextColor={ui.placeholder} value={query} onChangeText={setQuery}
@@ -211,7 +210,7 @@ export function CreationPlazaScreen({
             <GlassEmptyState
               icon="layers-outline"
               title="当前模式暂不支持技能广场"
-              subtitle="登录后可浏览公开技能"
+              subtitle={viewer?.kind === "COMPANION" ? "请切换到用户身份后再试。" : undefined}
             />
           </View>
         )
@@ -227,7 +226,9 @@ export function CreationPlazaScreen({
           )}
           {tab === "appearance" && (
             <View style={styles.section}>
-              {appearanceLoading && appearancePosts.length === 0 ? (
+              {!readPosts ? (
+                <GlassEmptyState icon="color-palette-outline" title="当前模式暂不支持浏览外观分享" />
+              ) : appearanceLoading && appearancePosts.length === 0 ? (
                 <View style={styles.centerLoader}>
                   <DewdropLoader size="md" accessibilityLabel="正在加载外观分享" />
                 </View>
@@ -300,7 +301,10 @@ export function CreationPlazaScreen({
               {!!templatesError && templates.length > 0 && (
                 <GlassEmptyState compact icon="cloud-offline-outline" title="角色模板未更新" actionLabel="重试" onAction={roles.retry} />
               )}
-              {templatesLoading && templates.length === 0 ? (
+              {!listPersonaTemplates ? (
+                <GlassEmptyState icon="people-outline" title="当前模式暂不支持浏览角色模板"
+                  actionLabel={onOpenBringCompanion ? "去创建家机" : undefined} onAction={onOpenBringCompanion ? () => onOpenBringCompanion() : undefined} />
+              ) : templatesLoading && templates.length === 0 ? (
                 <View style={styles.centerLoader}>
                   <DewdropLoader size="md" accessibilityLabel="正在加载角色模板" />
                 </View>

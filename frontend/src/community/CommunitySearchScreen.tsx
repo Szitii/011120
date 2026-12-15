@@ -85,10 +85,10 @@ export function CommunitySearchScreen({
   const [savingHistory, setSavingHistory] = useState(false);
   const request = useRef<AbortController | undefined>(undefined);
   const query = searchQuery(input);
-  const hasInput = input.trim().length > 0;
+  const hasInput = input.trim().replace(/^@+/, "").trim().length > 0;
   const hotTopics = useTopicSuggestions(readTopics, viewer, "", visible && !hasInput);
   const key = JSON.stringify([viewer.kind, viewer.id, query, category]);
-  const invalidQuery = !query && input.replace(/^\s*@*/, "").trim() !== "";
+  const invalidQuery = !query && hasInput;
   const visibleResult = results?.key === key ? results : undefined;
   const historyKey = recentSearchKey(ownerId);
   const { kind: viewerKind, id: viewerId } = viewer;
@@ -274,7 +274,7 @@ export function CommunitySearchScreen({
             maxLength={SEARCH_QUERY_LIMIT * 2}
             onChangeText={text => changeInput(text)}
             onSubmitEditing={() => rememberQuery()}
-            placeholder="搜索昵称、@账号、#话题或动态"
+            placeholder="搜索昵称、@账号、#话题或公开动态"
             placeholderTextColor={ui.placeholder}
             returnKeyType="search"
             style={ls.searchInput}
@@ -394,8 +394,8 @@ export function CommunitySearchScreen({
             invalidQuery ? (
               <GlassEmptyState
                 icon="alert-circle-outline"
-                title="搜索词过长"
-                subtitle={`请输入不超过 ${SEARCH_QUERY_LIMIT} 个字的搜索词。`}
+                title="请调整搜索词"
+                subtitle={`限 ${SEARCH_QUERY_LIMIT} 个字，请去掉换行或控制字符。`}
               />
             ) : query && (!visibleResult || visibleResult.loading) ? (
               <View style={ls.loadingWrap}>
@@ -408,7 +408,7 @@ export function CommunitySearchScreen({
                 actionLabel="重试"
                 onAction={() => void run(visibleResult.error?.cursor)}
               />
-            ) : query ? (
+            ) : query && !visibleResult?.nextCursor ? (
               <GlassEmptyState
                 icon="search-outline"
                 title="没有找到相关内容"
@@ -417,7 +417,10 @@ export function CommunitySearchScreen({
             ) : undefined
           }
           ListFooterComponent={
-            !!query && visibleResult?.nextCursor && !visibleResult.error ? (
+            visibleResult?.error && visibleResult.items.length > 0 ? (
+              <GlassEmptyState compact icon="cloud-offline-outline" title={visibleResult.error.title}
+                actionLabel="重试" onAction={() => void run(visibleResult.error?.cursor)} />
+            ) : !!query && visibleResult?.nextCursor && !visibleResult.error && (!visibleResult.loading || visibleResult.items.length > 0) ? (
               <CommunityButton
                 label={visibleResult.loading ? "正在加载…" : "加载更多"}
                 disabled={visibleResult.loading}

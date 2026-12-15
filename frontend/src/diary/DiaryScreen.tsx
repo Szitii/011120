@@ -1,3 +1,4 @@
+import { advanceCursor } from "../state/page-cursor";
 import { poll } from "../state/polling";
 import { GlassActionGroups } from "../components/GlassActionGroups";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef } from "react";
@@ -21,7 +22,7 @@ import Ionicons from "@expo/vector-icons/Ionicons";
 import { setStringAsync } from "expo-clipboard";
 import { LinearGradient } from "expo-linear-gradient";
 import type { DiaryEntry, DiaryWriteResult } from "../../../contracts/chat.ts";
-import { safeClientMessage } from "../adapters/real-api";
+import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
 import { useWebHorizontalSwipe } from "../components/useWebHorizontalSwipe";
 import { BottomSheet } from "../components/BottomSheet";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
@@ -36,7 +37,7 @@ import { CHROME, RADIUS } from "../theme/layoutTokens";
 import { useSkin } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
 import { DiaryFrequency } from "./DiaryFrequency";
-import type { DiaryClient } from "./client";
+import { mergeDiaryEntries, type DiaryClient } from "./client";
 
 const PAGE_TURN_VELOCITY = 0.18;
 const PAGE_TURN_MIN_PROGRESS = 0.14;
@@ -284,7 +285,9 @@ export function DiaryScreen({
   const [bodyCanScroll, setBodyCanScroll] = useState(false);
   const gestureAxisRef = useRef<"none" | "horizontal" | "vertical" | "back">("none");
   const isAnimatingTurnRef = useRef(false);
+  const pendingTurn = useRef<string | undefined>(undefined);
   const lookupCursors = useRef(new Set<string>());
+  const writeVersion = useRef(0);
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -296,7 +299,6 @@ export function DiaryScreen({
   const [sharedNotice, setSharedNotice] = useState<{ id: string; message: string }>();
   const sharing = useRef(false);
   const [generating, setGenerating] = useState(true);
-  const [writeRevision, requestWrite] = useState(0);
   const announceWrite = useRef(false);
   const [writingElsewhere, setWritingElsewhere] = useState(false);
   const [readError, setReadError] = useState<{ title: string; cursor?: string }>();
@@ -409,13 +411,23 @@ export function DiaryScreen({
     });
   }, []);
 
-  const merge = useCallback((incoming: DiaryEntry[]) => {
-    const entries = incoming.filter(entry => entry.companionId === companionId);
-    setItems(previous => {
-      const byId = new Map([...previous, ...entries].map(entry => [entry.id, entry]));
-      return [...byId.values()].filter(entry => !removed.current.has(entry.id))
-        .sort((a, b) => b.writtenAt.localeCompare(a.writtenAt) || b.id.localeCompare(a.id));
-    });
+  const dropDeniedDiary = useCallback((error: unknown) => {
+    if (!(error instanceof ApiProblemError) || ![401, 403, 404].includes(error.status)) return false;
+    write.current = undefined;
+    announceWrite.current = false;
+    setGenerating(false);
+    setWritingElsewhere(false);
+    setItems([]);
+    setCursor(null);
+    setShelfMetaMap({});
+    setMenuOpen(false);
+    setConfirmId(undefined);
+    setNotice("");
+    return true;
+  }, []);
+
+  const merge = useCallback((incoming: DiaryEntry[], complete = false) => {
+    setItems(previous => mergeDiaryEntries(companionId, complete ? [] : previous, incoming, removed.current));
   }, [companionId]);
 
   const read = useCallback(async (older?: string, mode: "load" | "background" | "refresh" = "load") => {
@@ -423,6 +435,7 @@ export function DiaryScreen({
     const pending = background ? polling : reading;
     if (pending.current || (background && reading.current)) return;
     const scope = session.current;
+    const observedWrite = writeVersion.current;
     const readRevision = background ? foregroundRead.current : ++foregroundRead.current;
     pending.current = true;
     if (!background) {
@@ -434,11 +447,13 @@ export function DiaryScreen({
     try {
       const page = await client.list(companionId, older);
       if (scope !== session.current || readRevision !== foregroundRead.current) return;
-      merge(page.items);
-      if (!background) setCursor(page.nextCursor);
-      if (!older) setWritingElsewhere(page.writing);
+      merge(page.items, !older && !page.nextCursor && observedWrite === writeVersion.current);
+      if (!background || (!older && !page.nextCursor)) setCursor(advanceCursor(lookupCursors.current, older, page.nextCursor));
+      if (!older && observedWrite === writeVersion.current) setWritingElsewhere(page.writing);
     } catch (error) {
-      if (scope === session.current && !background) setReadError({ title: safeClientMessage(error).title, cursor: older });
+      if (scope !== session.current || readRevision !== foregroundRead.current) return;
+      const denied = dropDeniedDiary(error);
+      if (denied || !background) setReadError({ title: safeClientMessage(error).title, cursor: denied ? undefined : older });
     } finally {
       if (scope === session.current) {
         pending.current = false;
@@ -449,7 +464,7 @@ export function DiaryScreen({
         }
       }
     }
-  }, [client, companionId, merge]);
+  }, [client, companionId, merge, dropDeniedDiary]);
 
   // Read-only shelf metadata with per-companion cache so swiping between diaries never flashes loading text.
   useEffect(() => {
@@ -472,27 +487,43 @@ export function DiaryScreen({
         loading: false,
       };
       setShelfMetaMap(prev => ({ ...prev, [companionId]: nextMeta }));
-    }).catch(() => {
+    }).catch(error => {
       if (!active) return;
+      dropDeniedDiary(error);
       setShelfMetaMap(prev => ({
         ...prev,
-        [companionId]: { ...prev[companionId], loading: false, failed: true },
+        [companionId]: { ...(prev[companionId] ?? { count: 0, hasMore: false }), loading: false, failed: true },
       }));
     });
     return () => { active = false; };
-  }, [bookOpen, client, companionId, shelfRetry]);
+  }, [bookOpen, client, companionId, shelfRetry, dropDeniedDiary]);
 
   useEffect(() => {
     if (!bookOpen) return;
-    const scope = ++session.current;
+    session.current++;
+    setLoadingOlder(false);
+    setRefreshing(false);
     void read();
+    return () => {
+      session.current++;
+      reading.current = false;
+      polling.current = false;
+      pendingTurn.current = undefined;
+    };
+  }, [bookOpen, read]);
+
+  // A generation check must not restart a page read or reset the reader's position.
+  useEffect(() => {
+    if (!bookOpen || !generating) return;
+    let current = true;
     const userRequested = announceWrite.current;
-    announceWrite.current = false;
-    write.current ??= client.writeIfDue(companionId);
-    void write.current.then(result => {
-      if (scope !== session.current) return;
+    const request = write.current ?? client.writeIfDue(companionId);
+    write.current = request;
+    void request.then(result => {
+      if (!current || write.current !== request) return;
+      writeVersion.current++;
+      setWritingElsewhere(result.status === "WRITING");
       if (result.status === "WRITTEN" && result.entry) merge([result.entry]);
-      if (result.status === "WRITING") setWritingElsewhere(true);
       if (userRequested && result.status === "NOT_DUE") setNotice("还没到写下一篇日记的时间。");
       if (userRequested && result.status === "NOTHING_NEW") setNotice("上篇之后暂时没有新的日记素材。");
       if (result.status === "OFF") setNotice("日记已关闭，可以在家机设置里开启。");
@@ -502,19 +533,19 @@ export function DiaryScreen({
       if (result.failure === "BLOCKED") setNotice("本次日记未通过内容审核。");
       if (result.failure === "ERROR") setNotice("本次日记没能生成。已有日记仍可阅读。");
     }).catch(() => {
-      if (scope === session.current) setNotice("暂时无法确认日记是否写好，已有日记仍可阅读。");
+      if (current && write.current === request) setNotice("暂时无法确认日记是否写好，已有日记仍可阅读。");
     }).finally(() => {
-      if (scope === session.current) setGenerating(false);
+      if (current && write.current === request) {
+        write.current = undefined;
+        announceWrite.current = false;
+        setGenerating(false);
+      }
     });
-    return () => {
-      session.current++;
-      reading.current = false;
-      polling.current = false;
-    };
-  }, [bookOpen, client, companionId, merge, read, writeRevision]);
+    return () => { current = false; };
+  }, [bookOpen, client, companionId, merge, generating]);
 
   useEffect(() => {
-    if (!appActive || generating || !writingElsewhere) return;
+    if (!bookOpen || !appActive || generating || !writingElsewhere) return;
     let active = true;
     let remaining = 60;
     const stop = poll(async () => {
@@ -526,7 +557,7 @@ export function DiaryScreen({
       }
     }, 3000, false);
     return () => { active = false; stop(); };
-  }, [appActive, generating, read, writingElsewhere]);
+  }, [bookOpen, appActive, generating, read, writingElsewhere]);
 
   async function remove(id: string) {
     if (removing.current) return;
@@ -536,9 +567,9 @@ export function DiaryScreen({
     setNotice("");
     try {
       await client.remove(companionId, id);
-      if (scope !== session.current) return;
       removed.current.add(id);
       setItems(previous => previous.filter(entry => entry.id !== id));
+      if (scope !== session.current) return;
       setConfirmId(undefined);
       setMenuOpen(false);
     } catch (error) {
@@ -583,7 +614,6 @@ ${entry.body}`;
   const entry = items[pageIndex];
   const nextEntry = items[pageIndex + 1];
   const prevEntry = pageIndex > 0 ? items[pageIndex - 1] : undefined;
-  const pendingTurn = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (!pendingTurn.current || loadingOlder || curl) return;
     const from = items.findIndex(item => item.id === pendingTurn.current);
@@ -594,7 +624,6 @@ ${entry.body}`;
   useEffect(() => {
     if (!bookOpen || !seeking || loading || loadingOlder || readError || !cursor
       || lookupCursors.current.has(cursor) || lookupCursors.current.size >= 10) return;
-    lookupCursors.current.add(cursor);
     void read(cursor);
   }, [bookOpen, cursor, loading, loadingOlder, read, readError, seeking]);
 
@@ -624,6 +653,7 @@ ${entry.body}`;
     setSettingsOpen(false);
     setConfirmId(undefined);
     setBookOpen(false);
+    setDeleting(false);
   }, [readerOpacity, resetCurlState, transition]);
 
   const requestOlderPage = useCallback(() => {
@@ -1374,11 +1404,9 @@ ${entry.body}`;
               if (writing || announceWrite.current) return;
               announceWrite.current = true;
               hapticImpactLight();
-              write.current = undefined;
               setGenerating(true);
               setNotice("");
               setMenuOpen(false);
-              requestWrite(value => value + 1);
             } },
             { key: "settings", label: settingsOpen ? "收起日记设置" : "日记设置", icon: "settings-outline",
               onPress: () => setSettingsOpen(open => !open) },

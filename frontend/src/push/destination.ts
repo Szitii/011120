@@ -29,8 +29,8 @@ export function openPushDestination(state: NavigationState, destination: PushDes
 }
 
 // Opening a notification resets the stack. Let the editor's own exit flow finish first.
-export function deferPushNavigation(stack: NavigationState["stack"]) {
-  return stack.some(route => {
+export function deferPushNavigation(stack: NavigationState["stack"], overlayOpen = false) {
+  return overlayOpen || stack.some(route => {
     switch (route.type) {
       case "compose-post": case "edit-human-profile": case "bring-companion": case "bring-connection":
       case "chat-settings": case "local-agent": case "agent-settings": case "agent-drafts":

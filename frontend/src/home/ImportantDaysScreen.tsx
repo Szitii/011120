@@ -1,4 +1,5 @@
 import {
+  applyDayChange,
   CUSTOM_LIMIT,
   readHiddenFirsts,
   setFirstHidden,
@@ -16,8 +17,8 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
-import type { CompanionDays } from "../../../contracts/chat.ts";
-import { safeClientMessage } from "../adapters/real-api";
+import type { CompanionDay, CompanionDays } from "../../../contracts/chat.ts";
+import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
 import { makeIdempotencyKey, type ChatClient } from "../chat/client";
 import { CommunityButton as Button, useCommunityStyles } from "../community/components";
 import { BottomSheet } from "../components/BottomSheet";
@@ -106,7 +107,11 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
     let current = true;
     setLoadError("");
     void client.companionDays?.(id).then(value => { if (current) setData(value); })
-      .catch(problem => { if (current) setLoadError(safeClientMessage(problem).title); });
+      .catch(problem => {
+        if (!current) return;
+        if (problem instanceof ApiProblemError && [401, 403, 404].includes(problem.status)) setData(undefined);
+        setLoadError(safeClientMessage(problem).title);
+      });
     return () => { current = false; };
   }, [client, id, revision]);
 
@@ -176,6 +181,7 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
     pending.current = true;
     setBusy(true);
     setError("");
+    let saved: CompanionDay | undefined;
     try {
       switch (form.kind) {
         case "first": {
@@ -189,23 +195,27 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
           return;
         }
         case "add":
-          command.current ??= makeIdempotencyKey("day");
-          await client.addCompanionDay?.(id, { title: title.trim(), date }, command.current);
-          break;
         case "edit": {
-          if (!form.editable || !client.addCompanionDay || !client.deleteCompanionDay) return;
+          if (!client.addCompanionDay || (form.kind === "edit" && (!form.editable || !client.deleteCompanionDay))) return;
           command.current ??= makeIdempotencyKey("day");
-          const created = await client.addCompanionDay(id, { title: title.trim(), date }, command.current);
-          if (created.id !== form.id) {
-            if (alive.current) setForm({ kind: "cleanup", id: form.id });
-            await client.deleteCompanionDay(id, form.id);
+          saved = await client.addCompanionDay(id, { title: title.trim(), date }, command.current);
+          if (form.kind === "edit" && saved.id !== form.id) {
+            if (alive.current) {
+              setData({ ...data, items: applyDayChange(data.items, undefined, saved) });
+              setForm({ kind: "cleanup", id: form.id });
+            }
+            await client.deleteCompanionDay!(id, form.id);
           }
           break;
         }
         case "cleanup":
-        case "delete": await client.deleteCompanionDay?.(id, form.id); break;
+        case "delete":
+          if (!client.deleteCompanionDay) return;
+          await client.deleteCompanionDay(id, form.id);
+          break;
       }
       if (!alive.current) return;
+      setData({ ...data, items: applyDayChange(data.items, form.kind === "add" ? undefined : form.id, saved) });
       setForm(undefined);
       reload(value => value + 1);
     } catch (problem) {
@@ -296,7 +306,7 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
           <Button label={showHidden ? "收起已隐藏的记录" : `查看已隐藏的记录（${hiddenCount}）`}
             onPress={() => setShowHidden(value => !value)} />
         )}
-        {loadError ? (
+        {!!loadError && (
           <View style={styles.glassGroup}>
             <LiquidGlassSurface glass variant="sheet" borderRadius={RADIUS.cardOuter} style={StyleSheet.absoluteFill} />
             <View style={styles.emptyBox}>
@@ -304,7 +314,8 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
               <Button label="重试" onPress={() => reload(value => value + 1)} />
             </View>
           </View>
-        ) : !data || !preferencesReady ? (
+        )}
+        {!data && loadError ? null : !data || !preferencesReady ? (
           <View style={styles.centerLoader}>
             <DewdropLoader size="sm" accessibilityLabel="正在读取纪念日" />
           </View>
@@ -321,7 +332,7 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
             {countdownRows.map((row, index) => {
               const highlight = row.key === nearestUpcomingKey;
               const attr = row.attribution;
-              const interactive = row.first ? !preferenceError : row.deletable;
+              const interactive = !loadError && (row.first ? !preferenceError : row.deletable);
               const editable = row.deletable && Boolean(client.addCompanionDay);
               return (
                 <PressableScale
@@ -451,7 +462,7 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
                 haptic="selection"
                 accessibilityRole="button"
                 accessibilityState={{ expanded: datePickerExpanded }}
-                disabled={form.kind === "edit" && !form.editable}
+                disabled={busy || (form.kind === "edit" && !form.editable)}
                 onPress={() => setDatePickerExpanded(v => !v)}
                 style={styles.sheetDateTrigger}
                 contentStyle={styles.sheetDateTriggerInner}

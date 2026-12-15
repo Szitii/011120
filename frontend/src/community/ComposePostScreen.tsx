@@ -313,6 +313,8 @@ export function ComposePostScreen({
   const [draftBox, setDraftBox] = useState<SavedPostDraft[]>([]);
   const [dirty, setDirty] = useState(false);
   const [draftSheetOpen, setDraftSheetOpen] = useState(false);
+  const reopenDrafts = useRef(false);
+  const [deleteTarget, setDeleteTarget] = useState<SavedPostDraft>();
   const [pendingSwitchDraft, setPendingSwitchDraft] = useState<SavedPostDraft>();
   const [previewIndex, setPreviewIndex] = useState<number>();
   const photos = draft?.photos ?? [];
@@ -397,6 +399,8 @@ export function ComposePostScreen({
     if (identityChanged) {
       setDraft(undefined);
       setDraftBox([]);
+      reopenDrafts.current = false;
+      setDeleteTarget(undefined);
       setDraftSheetOpen(false);
       setPendingSwitchDraft(undefined);
     }
@@ -436,7 +440,8 @@ export function ComposePostScreen({
   useEffect(() => {
     const back = BackHandler.addEventListener("hardwareBackPress", () => {
       if (!pending.current && !picking.current) {
-        if (pendingSwitchDraft) setPendingSwitchDraft(undefined);
+        if (deleteTarget) cancelDelete();
+        else if (pendingSwitchDraft) setPendingSwitchDraft(undefined);
         else if (draftSheetOpen) setDraftSheetOpen(false);
         else if (closing) setClosing(false);
         else if (hasContent && dirty) { Keyboard.dismiss(); setClosing(true); }
@@ -445,7 +450,7 @@ export function ComposePostScreen({
       return true;
     });
     return () => back.remove();
-  }, [hasContent, dirty, closing, draftSheetOpen, pendingSwitchDraft, onBack]);
+  }, [hasContent, dirty, closing, draftSheetOpen, pendingSwitchDraft, deleteTarget, onBack]);
 
   useEffect(() => store.subscribePrependedPosts((_, event) => {
     if (event.type === "replace") {
@@ -694,21 +699,36 @@ export function ComposePostScreen({
     }
   }
 
-  async function handleDeleteDraft(draftId: string) {
-    const target = draftBox.find(item => item.id === draftId);
-    if (target && store.isOptimisticPostPending("optimistic-" + target.key)) {
+  function cancelDelete() {
+    if (pending.current) return;
+    setDeleteTarget(undefined);
+    if (Platform.OS === "ios") reopenDrafts.current = true;
+    else setDraftSheetOpen(true);
+  }
+
+  async function handleDeleteDraft() {
+    if (!deleteTarget || pending.current || picking.current) return;
+    if (store.isOptimisticPostPending("optimistic-" + deleteTarget.key)) {
+      setDeleteTarget(undefined);
       setToastMessage("这篇动态正在发布。");
       return;
     }
-    if (pending.current || picking.current) return;
+    const current = store.ticket();
     pending.current = true;
+    setIsExiting(true);
     try {
-      const next = await repo.deleteDraftFromBox(draftId, draft?.photos ?? [], removeMedia);
-      if (alive.current) setDraftBox(next);
+      const result = await repo.deleteDraftFromBox(deleteTarget, draft?.photos ?? [], removeMedia);
+      if (!alive.current || !current()) return;
+      setDraftBox(result.rows);
+      if (!result.deleted) setToastMessage("草稿已变更，未执行删除。");
     } catch {
-      if (alive.current) setToastMessage("草稿删除失败，请重试");
+      if (alive.current && current()) setToastMessage("草稿删除失败，请重试");
     } finally {
       pending.current = false;
+      if (alive.current) {
+        setIsExiting(false);
+        setDeleteTarget(undefined);
+      }
     }
   }
 
@@ -1154,13 +1174,28 @@ export function ComposePostScreen({
         }}
       />
 
+      <GlassConfirmSheet
+        visible={!!deleteTarget}
+        title="删除这篇草稿？"
+        message={deleteTarget ? "「" + Array.from(firstDraftLine(deleteTarget.text)).slice(0, 24).join("") + "」删除后无法恢复。" : ""}
+        confirmLabel="删除草稿"
+        danger
+        busy={busy}
+        onConfirm={() => void handleDeleteDraft()}
+        onClose={cancelDelete}
+        onDismiss={() => {
+          if (reopenDrafts.current) setDraftSheetOpen(true);
+          reopenDrafts.current = false;
+        }}
+      />
+
       <BottomSheet
         visible={draftSheetOpen}
         title="草稿箱"
         badge={draftBox.length > 0 ? `${draftBox.length}` : undefined}
         onClose={() => setDraftSheetOpen(false)}
       >
-        {draftBox.length === 0 ? (
+        {dismiss => draftBox.length === 0 ? (
           <GlassEmptyState
             icon="document-text-outline"
             title="还没有草稿"
@@ -1197,7 +1232,9 @@ export function ComposePostScreen({
                   hitSlop={8}
                   onPress={event => {
                     event.stopPropagation?.();
-                    void handleDeleteDraft(item.id);
+                    if (pending.current || picking.current) return;
+                    const current = store.ticket();
+                    dismiss(() => { if (alive.current && current()) setDeleteTarget(item); });
                   }}
                   style={({ pressed }) => [s.draftDeleteBtn, pressed && { opacity: 0.6 }]}
                 >

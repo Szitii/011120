@@ -44,17 +44,25 @@ export function mergeMixedInboxRows(
   return rows;
 }
 
-type DmPages = DmList & { boundary?: DmList["next"]; firstSize?: number };
+type DmPages = DmList & { boundary?: DmList["next"]; firstSize?: number; visited?: string[] };
 
 export function mergeDmPages(before: DmPages, result: DmList, more: boolean): DmPages {
   // A changed first-page cursor can leave a gap. Restart pagination at that boundary.
   const stable = !more && result.next && result.next.id === before.boundary?.id
     && result.next.at === before.boundary.at;
-  const rows = more ? [...before.items, ...result.items]
-    : stable ? [...result.items, ...before.items.slice(before.firstSize ?? result.items.length)] : result.items;
+  // A page overlap must not replace a fresh inbox preview with an older copy.
+  const tail = stable ? before.items.slice(before.firstSize ?? result.items.length) : [];
+  const unique = new Map<string, DmConversation>();
+  for (const item of more ? [...before.items, ...result.items] : [...result.items, ...tail]) {
+    if (!unique.has(item.id)) unique.set(item.id, item);
+  }
+  const visited = more || stable ? [...(before.visited ?? [])] : [];
+  if (more && before.next) visited.push(JSON.stringify([before.next.at, before.next.id]));
+  const next = stable ? before.next : result.next;
   return {
-    items: Array.from(new Map(rows.map(item => [item.id, item])).values()),
-    next: stable ? before.next : result.next,
+    items: [...unique.values()],
+    visited,
+    next: next && visited.includes(JSON.stringify([next.at, next.id])) ? null : next,
     boundary: more ? before.boundary : result.next,
     firstSize: more ? before.firstSize : result.items.length,
   };

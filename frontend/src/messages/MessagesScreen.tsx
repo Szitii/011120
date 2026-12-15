@@ -473,6 +473,7 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
               const member = chat.direct ? chat.members[0] : undefined;
               const openChat = () => { closeSwipe(); onChat(chat); };
               const openMenu = () => { closeSwipe(); Keyboard.dismiss(); setMenuChat(chat); };
+              const requestDelete = () => { closeSwipe(); Keyboard.dismiss(); setDeleteChat(chat); };
               const openProfile = member && onOpenCompanionProfile
                 ? () => { closeSwipe(); onOpenCompanionProfile(member.companionId, chat.id); }
                 : undefined;
@@ -489,12 +490,17 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
                   ownSwipe={ownSwipe}
                   releaseSwipe={releaseSwipe}
                   closeOther={closeSwipe}
-                  onDelete={() => { Keyboard.dismiss(); setDeleteChat(chat); }}
+                  onDelete={requestDelete}
                 >
                   <PressableScale
                     haptic="selection"
                     accessibilityRole="button"
                     accessibilityLabel={`打开 ${title} 的会话`}
+                    accessibilityActions={[{ name: "menu", label: "会话设置" }, { name: "delete", label: "删除会话" }]}
+                    onAccessibilityAction={({ nativeEvent }) => {
+                      if (nativeEvent.actionName === "menu") openMenu();
+                      if (nativeEvent.actionName === "delete") requestDelete();
+                    }}
                     onPress={openChat}
                     onLongPress={openMenu}
                     delayLongPress={320}
@@ -646,6 +652,7 @@ function ConversationSwipeRow({ id, children, isPinned, isMuted, glassTint, pref
   const settledOpen = useRef(false);
   const drag = useRef<{ start: number; crossed: boolean } | null>(null);
   const [exposed, setExposed] = useState(false);
+  const [showActions, setShowActions] = useState(false);
 
   const snap = useCallback((open: boolean) => {
     drag.current = null;
@@ -653,10 +660,15 @@ function ConversationSwipeRow({ id, children, isPinned, isMuted, glassTint, pref
     setExposed(open);
     if (!open) releaseSwipe(id);
     const toValue = open ? -SWIPE_WIDTH : 0;
-    if (reducedMotion) translateX.setValue(toValue);
+    if (reducedMotion) {
+      translateX.setValue(toValue);
+      setShowActions(open);
+    }
     else Animated.spring(translateX, {
       toValue, ...MOTION_SPRING.snappy, useNativeDriver: Platform.OS !== "web", isInteraction: false,
-    }).start();
+    }).start(({ finished }) => {
+      if (finished && !open && !drag.current && !settledOpen.current) setShowActions(false);
+    });
   }, [id, reducedMotion, releaseSwipe, translateX]);
 
   useEffect(() => () => { releaseSwipe(id); translateX.stopAnimation(); }, [id, releaseSwipe, translateX]);
@@ -668,6 +680,7 @@ function ConversationSwipeRow({ id, children, isPinned, isMuted, glassTint, pref
     onPanResponderGrant: () => {
       const gesture = { start: settledOpen.current ? -SWIPE_WIDTH : 0, crossed: false };
       drag.current = gesture;
+      setShowActions(true);
       ownSwipe({ id, close: () => snap(false) });
       translateX.stopAnimation(value => {
         if (drag.current === gesture) gesture.start = value;
@@ -699,19 +712,19 @@ function ConversationSwipeRow({ id, children, isPinned, isMuted, glassTint, pref
   ] as const;
   return (
     <View style={styles.swipeContainer} onTouchStart={() => closeOther(id)}>
-      <Animated.View pointerEvents={exposed ? "auto" : "none"} accessibilityElementsHidden={!exposed}
+      {showActions && <Animated.View pointerEvents={exposed ? "auto" : "none"} accessibilityElementsHidden={!exposed}
         importantForAccessibility={exposed ? "auto" : "no-hide-descendants"}
         style={[styles.swipeActions, { opacity: actionsOpacity, transform: [{ translateX: actionsOffset }] }]}>
         {actions.map(action => (
           <PressableScale key={action.icon} haptic="selection" accessibilityRole="button" accessibilityLabel={action.label}
             disabled={"disabled" in action && action.disabled}
             onPress={() => { snap(false); action.onPress(); }} style={styles.swipeOrbWrap} contentStyle={styles.swipeOrbInner}>
-            <LiquidGlassSurface glass tint={glassTint} variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
+            <LiquidGlassSurface glass blur={false} tint={glassTint} variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
             <Ionicons name={action.icon} size={16} color={"danger" in action ? ui.danger : ui.accentInk} />
-            <Text style={[styles.swipeLabel, "danger" in action && styles.danger]} numberOfLines={1}>{action.label}</Text>
+            <Text style={[styles.swipeLabel, "danger" in action && styles.danger]} numberOfLines={1} adjustsFontSizeToFit>{action.label}</Text>
           </PressableScale>
         ))}
-      </Animated.View>
+      </Animated.View>}
       <Animated.View style={{ transform: [{ translateX }] }} {...pan.panHandlers}>
         {children}
       </Animated.View>

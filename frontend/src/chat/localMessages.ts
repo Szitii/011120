@@ -1,8 +1,9 @@
-import type { DmConversation, DmPage, DmSendResult } from "../../../contracts/dms.ts";
+import type { DmConversation, DmList, DmPage, DmSendResult } from "../../../contracts/dms.ts";
 import type { DmClient } from "../dms/client.ts";
 import type { Chat, ChatMessage, ChatSendResult } from "../../../contracts/chat.ts";
 import type { ChatClient } from "./client.ts";
 
+import { projectChatMessage } from "./chat-recall.ts";
 import { accessLost, chatSnapshot, dmSnapshot, offlineKey, offlinePages, type LocalStorage as Storage } from "./offline.ts";
 
 // Only IDs are persisted. Local deletion must never call the server's recall/delete APIs.
@@ -54,6 +55,7 @@ export function withLocalMessages(client: ChatClient, owner: string, storage: St
   // Reuse only known conversations while their authorized history is still in memory.
   const known = new Map<string, Chat>();
   const summaries = new Map<string, Chat>();
+  const sanitize = (item: ChatMessage) => projectChatMessage(item, client.isMessageRecalled ?? (() => false), client.isShareUnavailable);
   const pages = offlinePages(storage, offlineKey(owner, "chat"), chatSnapshot, signal);
   const versions = new Map<string, number>();
   async function forget(id: string) {
@@ -62,9 +64,8 @@ export function withLocalMessages(client: ChatClient, owner: string, storage: St
     summaries.delete(id);
     await pages.remove(id);
   }
-  async function rememberSent(id: string, result: ChatSendResult) {
-    const page = await pages.read(id);
-    if (page) void pages.put(id, { ...page, items: visible(id, [result.message, ...page.items.filter(m => m.id !== result.message.id)]) });
+  function rememberSent(id: string, result: ChatSendResult) {
+    void pages.update(id, page => ({ ...page, items: visible(id, [result.message, ...page.items.filter(m => m.id !== result.message.id)]) }));
     return result;
   }
   return {
@@ -73,7 +74,7 @@ export function withLocalMessages(client: ChatClient, owner: string, storage: St
       if (signal?.aborted) return;
       const chat = id ? summaries.get(id) : companionId ? [...summaries.values()].find(item =>
         item.direct && item.members.some(member => member.companionId === companionId)) : undefined;
-      return chat && project(chat);
+      return chat && project(chat.lastMessage ? { ...chat, lastMessage: sanitize(chat.lastMessage) } : chat);
     },
     async directChatId(companionId: string) {
       return (await pages.find(page => page.chat.direct && page.chat.members.some(m => m.companionId === companionId)))?.chat.id;
@@ -86,12 +87,11 @@ export function withLocalMessages(client: ChatClient, owner: string, storage: St
     async restoreChat(id: string) {
       const [page] = await Promise.all([pages.read(id), load()]);
       if (!page) return;
-      return { ...page, items: visible(id, page.items) };
+      return { ...page, items: visible(id, page.items).map(sanitize) };
     },
     async deleteLocalMessages(id: string, ids: string[]) {
       await deleteLocalMessages(id, ids);
-      const page = await pages.read(id);
-      if (page) await pages.put(id, { ...page, items: visible(id, page.items) });
+      await pages.update(id, page => ({ ...page, items: visible(id, page.items) }));
     },
     async deleteChat(id: string) {
       const result = await client.deleteChat(id);
@@ -101,8 +101,7 @@ export function withLocalMessages(client: ChatClient, owner: string, storage: St
     recallMessage: client.recallMessage && (async (id: string, messageId: string) => {
       const result = await client.recallMessage!(id, messageId);
       versions.set(id, (versions.get(id) ?? 0) + 1);
-      const page = await pages.read(id);
-      if (page) await pages.put(id, { ...page, items: page.items.map(item => item.id === messageId ? result.message : item) });
+      await pages.update(id, page => ({ ...page, items: page.items.map(item => item.id === messageId ? result.message : item) }));
       return result;
     }),
     cachedChat(id: string) {
@@ -112,7 +111,16 @@ export function withLocalMessages(client: ChatClient, owner: string, storage: St
     async listChats() {
       const [result] = await Promise.all([client.listChats(), load()]);
       summaries.clear();
-      for (const chat of result.items) summaries.set(chat.id, chat);
+      for (const chat of result.items) {
+        summaries.set(chat.id, chat);
+        const head = chat.lastMessage;
+        // A list refresh can be the only time we learn of a recall on another device.
+        if (head?.status === "RECALLED" || head?.share?.available === false) {
+          void pages.update(chat.id, page => ({ ...page, items: page.items.map(item =>
+            projectChatMessage(item, id => id === head.id && head.status === "RECALLED",
+              id => id === head.id && head.share?.available === false)) }));
+        }
+      }
       return { ...result, items: result.items.map(project) };
     },
     async getChat(id: string, cursor?: string) {
@@ -129,7 +137,7 @@ export function withLocalMessages(client: ChatClient, owner: string, storage: St
         if (history?.has(id)) known.set(id, { ...page.chat, lastMessage: null, typing: [], recording: [] });
       }
       const result = { ...page, chat: project(page.chat), items: visible(id, page.items) };
-      if (!cursor) void pages.put(id, result);
+      if (!cursor) void pages.put(id, { ...result, items: result.items.map(sanitize) });
       return result;
     },
     localHistory() {
@@ -147,7 +155,23 @@ export function withLocalDms(client: DmClient, owner: string, storage: Storage, 
   // Live previews stay in this session. Only the redacted snapshot reaches disk.
   const warm = new Map<string, DmPage>();
   const people = new Map<string, DmConversation>();
+  // Only share transport work within this owner/client, never a completed page.
+  const lists = new Map<string, Promise<DmList>>();
+  function listPage(box: "requests" | "inbox", cursor?: DmList["next"]) {
+    const key = JSON.stringify([box, cursor?.at, cursor?.id]);
+    const hit = lists.get(key);
+    if (hit) return hit;
+    const request = client.list(box, cursor ?? undefined).finally(() => {
+      if (lists.get(key) === request) lists.delete(key);
+    });
+    lists.set(key, request);
+    return request;
+  }
   const revisions = new Map<string, number>();
+  // A list or start request can predate a block even before we know its thread ID.
+  let epoch = 0;
+  const revoked = new Map<string, number>();
+  const stale = (id: string, started: number) => signal?.aborted || (revoked.get(id) ?? 0) > started;
   function remember(page: DmPage) {
     if (signal?.aborted) return;
     const id = page.conversation.id;
@@ -169,14 +193,20 @@ export function withLocalDms(client: DmClient, owner: string, storage: Storage, 
   }
   async function forget(id: string) {
     revisions.set(id, (revisions.get(id) ?? 0) + 1);
+    lists.clear();
+    revoked.set(id, ++epoch);
     people.delete(id);
     warm.delete(id);
     await pages.remove(id);
   }
-  async function rememberSent(result: DmSendResult) {
+  async function rememberSent(started: number, result: DmSendResult) {
     const { conversation, message } = result;
+    if (stale(conversation.id, started)) return result;
+    lists.clear();
     revisions.set(conversation.id, (revisions.get(conversation.id) ?? 0) + 1);
-    const page = warm.get(conversation.id) ?? await pages.read(conversation.id);
+    const saved = warm.has(conversation.id) ? undefined : await pages.read(conversation.id);
+    const page = warm.get(conversation.id) ?? saved;
+    if (stale(conversation.id, started)) return result;
     const items = [message, ...(page?.items ?? []).filter(m => m.id !== message.id)];
     remember({ conversation: { ...conversation, lastMessage: message }, items: visible(conversation.id, items), next: null });
     return result;
@@ -186,13 +216,20 @@ export function withLocalDms(client: DmClient, owner: string, storage: Storage, 
     cachedDm,
     forgetDm: forget,
     async respond(...args: Parameters<DmClient["respond"]>) {
+      const started = epoch;
       const conversation = await client.respond(...args);
+      lists.clear();
       if (args[1] === "decline") await forget(args[0]);
-      else people.set(args[0], conversation);
+      else if (!stale(args[0], started)) people.set(args[0], conversation);
       return conversation;
     },
-    async send(...args: Parameters<DmClient["send"]>) { return rememberSent(await client.send(...args)); },
-    async start(...args: Parameters<DmClient["start"]>) { return rememberSent(await client.start(...args)); },
+    async markRead(...args: Parameters<DmClient["markRead"]>) {
+      const result = await client.markRead(...args);
+      lists.clear();
+      return result;
+    },
+    async send(...args: Parameters<DmClient["send"]>) { return rememberSent(epoch, await client.send(...args)); },
+    async start(...args: Parameters<DmClient["start"]>) { return rememberSent(epoch, await client.start(...args)); },
     async dmIdFor(recipientId: string) {
       return (await pages.find(page => page.conversation.other.id === recipientId))?.conversation.id;
     },
@@ -202,20 +239,23 @@ export function withLocalDms(client: DmClient, owner: string, storage: Storage, 
     },
     async deleteLocalMessages(id: string, ids: string[]) {
       await deleteLocalMessages(id, ids);
-      const page = await pages.read(id);
-      if (page) await pages.put(id, { ...page, items: visible(id, page.items) });
+      await pages.update(id, page => ({ ...page, items: visible(id, page.items) }));
     },
     async list(...args: Parameters<DmClient["list"]>) {
-      const [page] = await Promise.all([client.list(...args), load()]);
-      for (const item of page.items) people.set(item.id, item);
-      return { ...page, items: page.items.map(project) };
+      const started = epoch;
+      const [page] = await Promise.all([listPage(...args), load()]);
+      const items = page.items.filter(item => !stale(item.id, started));
+      for (const item of items) people.set(item.id, item);
+      return { ...page, items: items.map(project) };
     },
     async read(...args: Parameters<DmClient["read"]>) {
+      const started = epoch;
       const revision = revisions.get(args[0]);
       const [page] = await Promise.all([client.read(...args), load()]).catch(async error => {
         if (accessLost(error) && revision === revisions.get(args[0])) await forget(args[0]);
         throw error;
       });
+      if (stale(args[0], started)) throw new Error("私信已更新");
       const result = { ...page, conversation: project(page.conversation), items: visible(args[0], page.items) };
       if (!args[1] && revision === revisions.get(args[0])) remember(result);
       return result;

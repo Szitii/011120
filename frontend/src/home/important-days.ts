@@ -1,3 +1,5 @@
+import type { CompanionDay } from "../../../contracts/chat.ts";
+
 const DAY_MS = 86_400_000;
 export const CUSTOM_LIMIT = 20;
 
@@ -91,4 +93,11 @@ export function setFirstHidden(current: readonly string[], kind: string, hidden:
   if (hidden) next.add(kind);
   else next.delete(kind);
   return [...next];
+}
+
+// Reflect confirmed server writes even if the follow-up list request fails.
+export function applyDayChange(items: CompanionDay[], removedId?: string, saved?: CompanionDay) {
+  const next = items.filter(day => day.id !== removedId && day.id !== saved?.id);
+  if (saved) next.push(saved);
+  return next.sort((a, b) => a.date.localeCompare(b.date));
 }

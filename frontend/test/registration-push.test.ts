@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { resumeRegistration } from "../src/auth/birth-date.ts";
+import { reconcileBirthDate, resumeRegistration } from "../src/auth/birth-date.ts";
 import { deferPushNavigation } from "../src/push/destination.ts";
 
 test("registration resumes only with a valid date scoped to a current session", async () => {
@@ -32,4 +32,18 @@ test("another device setting the date allows rechecking identity, other failures
 test("push waits for the editor even when another screen is on top", () => {
   assert.equal(deferPushNavigation([{ type: "compose-post" }, { type: "legal", doc: "privacy" }]), true);
   assert.equal(deferPushNavigation([{ type: "root", tab: "world" }]), false);
+});
+
+test("a push waits while a sheet or identity transition covers the current tab", () => {
+  assert.equal(deferPushNavigation([{ type: "root", tab: "messages" }], true), true);
+  assert.equal(deferPushNavigation([{ type: "root", tab: "messages" }], false), false);
+});
+
+test("an old empty read cannot undo a confirmed date, server corrections still apply", () => {
+  const empty = { birthDate: null, minor: false };
+  const saved = { birthDate: "1990-01-01", minor: false };
+  const correction = { birthDate: "2015-01-01", minor: true };
+  assert.equal(reconcileBirthDate(undefined, empty), empty);
+  assert.equal(reconcileBirthDate(saved, empty), saved);
+  assert.equal(reconcileBirthDate(saved, correction), correction);
 });

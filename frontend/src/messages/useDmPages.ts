@@ -7,6 +7,7 @@ import { poll } from "../state/polling";
 type Snapshot = DmList & {
   client?: DmClient;
   owner?: string;
+  box?: "inbox" | "requests";
   boundary?: DmList["next"];
   failed?: boolean;
   busy?: boolean;
@@ -19,11 +20,11 @@ export function useDmPages(client: DmClient | undefined, owner: string | undefin
   const cache = useRef(empty);
 
   useEffect(() => {
-    if (!client || cache.current.client !== client || cache.current.owner !== owner) {
+    if (!client || cache.current.client !== client || cache.current.owner !== owner || cache.current.box !== box) {
       cache.current = empty;
       setPage(empty);
     }
-    if (!active || !client) return;
+    if (!active || !client) { setPage(cache.current); return; }
     let live = true;
     let pending = false;
     async function read(more: boolean) {
@@ -35,11 +36,11 @@ export function useDmPages(client: DmClient | undefined, owner: string | undefin
       try {
         const result = await client.list(box, more ? before.next ?? undefined : undefined);
         if (!live) return;
-        cache.current = { ...mergeDmPages(before, result, more), client, owner };
+        cache.current = { ...mergeDmPages(before, result, more), client, owner, box };
       } catch (error) {
         if (!live) return;
         const status = (error as { status?: number } | null)?.status;
-        cache.current = { ...(status === 401 || status === 403 ? empty : before), client, owner, failed: true };
+        cache.current = { ...(status === 401 || status === 403 ? empty : before), client, owner, box, failed: true };
       } finally {
         pending = false;
         if (live) setPage(cache.current);
@@ -55,7 +56,7 @@ export function useDmPages(client: DmClient | undefined, owner: string | undefin
   }, [active, client, owner, box]);
 
   return {
-    ...(client && page.client === client && page.owner === owner ? page : empty),
+    ...(client && page.client === client && page.owner === owner && page.box === box ? page : empty),
     refresh: () => load.current?.(false),
     more: () => load.current?.(true),
   };

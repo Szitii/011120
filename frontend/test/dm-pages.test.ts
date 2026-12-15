@@ -28,3 +28,16 @@ test("搜索已加载的私信昵称和末条正文，排除待接收与已拒�
   assert.deepEqual(searchDmInbox(inbox, "散步"), [dm]);
   assert.deepEqual(searchDmInbox(inbox, "  "), []);
 });
+
+test("私信跨页重复不覆盖首屏，循环游标停止，首屏边界改变后可继续", () => {
+  const newest = { ...row("a"), unread: 4 };
+  const head = mergeDmPages(empty, { ...first, items: [newest, row("b")] }, false);
+  const next = { at: "2", id: "c" };
+  const second = mergeDmPages(head, { items: [row("a"), row("c")], next }, true);
+  assert.equal(second.items[0].unread, 4);
+  const cycled = mergeDmPages(second, { items: [row("d")], next: first.next }, true);
+  assert.equal(cycled.next, null);
+  assert.deepEqual(cycled.items.map(item => item.id), ["a", "b", "c", "d"]);
+  assert.equal(mergeDmPages(cycled, first, false).next, null);
+  assert.deepEqual(mergeDmPages(cycled, { ...first, next }, false).next, next);
+});

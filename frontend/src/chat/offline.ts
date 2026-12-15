@@ -54,10 +54,15 @@ export function offlinePages<T extends ChatPage | DmPage>(storage: LocalStorage,
       }
     }).catch(() => undefined);
   }
-  function put(id: string, page?: T) {
+  function put(id: string, page?: T, update?: (current: T) => T) {
     pending = pending.then(async () => {
       await init();
       if (signal?.aborted) return;
+      if (update) {
+        const current = pages.get(id);
+        if (!current) return;
+        page = update(current);
+      }
       const value = page && project(page);
       if (value && JSON.stringify(pages.get(id)) === JSON.stringify(value)) return;
       pages.delete(id);
@@ -83,6 +88,7 @@ export function offlinePages<T extends ChatPage | DmPage>(storage: LocalStorage,
   else signal?.addEventListener("abort", clear, { once: true });
   return {
     put,
+    update: (id: string, change: (current: T) => T) => put(id, undefined, change),
     async find(match: (page: T) => boolean) { await init(); await pending; return [...pages.values()].reverse().find(match); },
     async read(id: string) { await init(); await pending; return pages.get(id); },
     async remove(id: string) { await put(id); },

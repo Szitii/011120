@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { appearanceHint, isAppearanceWork } from "../src/community/creation.ts";
+import { appearanceHint, isAppearanceWork, singleColumnPlaza } from "../src/community/creation.ts";
 import type { PostMedia } from "../../contracts/community.ts";
 
 test("广场只收公开、含封面且话题匹配的外观，帖子话题以服务端为准", () => {
@@ -68,4 +68,11 @@ test("后页收回同一作品的公开权限时立即移除旧封面", async ()
     first, { items: [{ ...work, visibility: "PRIVATE" }] }, isAppearanceWork);
   assert.equal(first.items.length, 1);
   assert.equal(second.items.length, 0);
+});
+
+test("创作广场与独立技能页在窄屏和大字号下使用同一单列阈值", () => {
+  assert.equal(singleColumnPlaza(320, 1), true);
+  assert.equal(singleColumnPlaza(390, 1.3), true);
+  assert.equal(singleColumnPlaza(345, 1), false);
+  assert.equal(singleColumnPlaza(430, 1), false);
 });

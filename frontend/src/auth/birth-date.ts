@@ -1,3 +1,5 @@
+import type { OwnerBirthDate } from "../../../contracts/chat.ts";
+
 const MIN_YEAR = 1900;
 const DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 const shanghaiDate = new Intl.DateTimeFormat("en-CA", {
@@ -48,4 +50,10 @@ export async function resumeRegistration(
   if (!current()) return false;
   await clear?.().catch(() => undefined);
   return current();
+}
+
+// Birth dates are write-once. A read started before a save may return an empty
+// record later. Keep the confirmed value until the account binding changes.
+export function reconcileBirthDate(previous: OwnerBirthDate | undefined, next: OwnerBirthDate) {
+  return previous?.birthDate && !next.birthDate ? previous : next;
 }

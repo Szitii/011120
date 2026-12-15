@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { dayIssue, normalizeDay, offsetDay } from "../src/home/important-days.ts";
+import { applyDayChange, dayIssue, normalizeDay, offsetDay } from "../src/home/important-days.ts";
 
 test("重要日子兼容八位输入和粘贴，拒绝溢出日期", () => {
   for (const date of ["20240229", "2024/02/29", "2024-02-29"]) {
@@ -20,4 +20,15 @@ test("按服务端今天跨年，登记与自定义容量独立", () => {
   assert.ok(dayIssue("marry", "2025-01-02", today, 0));
   assert.equal(dayIssue("add", offsetDay(today, 3650), today, 0), "");
   assert.ok(dayIssue("add", offsetDay(today, 3651), today, 0));
+});
+
+test("纪念日编辑按已确认的步骤显示，删除失败保留两个记录，重试不重复新建", () => {
+  const old = { kind: "CUSTOM" as const, id: "a", title: "原记录", date: "2026-10-01", endedOn: null, createdAt: "2026-09-01" };
+  const saved = { ...old, id: "b", title: "新记录", date: "2026-09-10" };
+  const partial = applyDayChange([old], undefined, saved);
+  assert.deepEqual(partial, [saved, old]);
+  assert.deepEqual(applyDayChange(partial, old.id), [saved]);
+  assert.deepEqual(applyDayChange(partial, old.id, saved), [saved]);
+  assert.deepEqual(applyDayChange([old], old.id, { ...saved, id: old.id }), [{ ...saved, id: old.id }]);
+  assert.deepEqual(partial, [saved, old]);
 });
