@@ -40,6 +40,12 @@ test("deduplicates mixed results, retains self-authored public posts, and exclud
   assert.deepEqual(searchResultTarget(publicPost), { type: "detail", id: publicPost.id });
 });
 
+test("a later private result removes the earlier public excerpt without dropping other rows", () => {
+  const next = { ...publicPost, id: "next" };
+  const hidden = { ...publicPost, visibility: "PRIVATE" } as unknown as CommunitySearchItem;
+  assert.deepEqual(mergeSearchResults([publicPost, next], [hidden]), [next]);
+});
+
 test("search uses authenticated queries, opaque cursors, and the real category names", async t => {
   const calls: { method: string | undefined; path: string; query: Record<string, string> }[] = [];
   t.mock.method(globalThis, "fetch", async (input: string, init: RequestInit) => {

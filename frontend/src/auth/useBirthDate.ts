@@ -1,35 +1,38 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { OwnerBirthDate } from "../../../contracts/chat";
 import type { ChatClient } from "../chat/client";
 import { ApiProblemError } from "../adapters/real-api";
-import { checkBirthDate } from "./birth-date";
+import { checkBirthDate, reconcileBirthDate } from "./birth-date";
 
 export function useBirthDate(
   client: ChatClient | undefined, active: boolean,
   pending?: () => Promise<string | null>, clearPending?: () => Promise<void>,
 ) {
   const [value, setValue] = useState<OwnerBirthDate>();
+  const manualWrites = useRef(0);
   const setBirthDate = client?.saveOwnerBirthDate;
   const readBirthDate = client?.ownerBirthDate;
   useEffect(() => {
     if (!active || !readBirthDate || !setBirthDate) return;
     let current = true;
+    const version = manualWrites.current;
+    const isCurrent = () => current && version === manualWrites.current;
     void (async () => {
       const staged = await pending?.().catch(() => null);
-      if (!current) return;
+      if (!isCurrent()) return;
       let result = await readBirthDate();
-      if (!current) return;
+      if (!isCurrent()) return;
       if (!result.birthDate && staged && checkBirthDate(staged) === "adult") {
         try {
           result = await setBirthDate(staged);
         } catch (error) {
           if (!(error instanceof ApiProblemError && error.code === "BIRTH_DATE_SET")) throw error;
-          if (!current) return;
+          if (!isCurrent()) return;
           result = await readBirthDate();
         }
       }
-      if (!current) return;
-      setValue(result);
+      if (!isCurrent()) return;
+      setValue(previous => reconcileBirthDate(previous, result));
       if (staged && result.birthDate) await clearPending?.().catch(() => undefined);
     })().catch(() => undefined);
     return () => { current = false; };
@@ -37,11 +40,13 @@ export function useBirthDate(
 
   const reload = useCallback(async () => {
     const next = await readBirthDate?.();
-    if (next) setValue(next);
+    if (next) setValue(previous => reconcileBirthDate(previous, next));
   }, [readBirthDate]);
   const save = useCallback(async (date: string) => {
-    if (!setBirthDate) return;
+    if (!setBirthDate) throw new Error("暂时无法保存生日");
+    manualWrites.current++;
     const next = await setBirthDate(date);
+    if (!next.birthDate) throw new Error("生日尚未确认");
     setValue(next);
     await clearPending?.().catch(() => undefined);
   }, [clearPending, setBirthDate]);

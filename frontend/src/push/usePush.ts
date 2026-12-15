@@ -76,7 +76,7 @@ export function usePushResponses(ready: boolean, onResponse: (data: unknown) => 
     void import("expo-notifications").then(notifications => {
       if (!current) return;
       const handle = (response: ReturnType<typeof notifications.getLastNotificationResponse>) => {
-        if (!response || response.actionIdentifier !== notifications.DEFAULT_ACTION_IDENTIFIER) return;
+        if (!current || !response || response.actionIdentifier !== notifications.DEFAULT_ACTION_IDENTIFIER) return;
         const request = response.notification.request;
         if (seen.has(request.identifier)) return;
         seen.add(request.identifier);

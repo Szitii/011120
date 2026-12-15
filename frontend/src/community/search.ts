@@ -61,6 +61,8 @@ export function mergeSearchResults(
   for (const item of incoming) {
     if (item.type === "ACTOR" || (item.type === "POST" && item.visibility === "PUBLIC")) {
       rows.set(searchResultKey(item), item);
+    } else if (item.type === "POST") {
+      rows.delete(searchResultKey(item));
     }
   }
   return [...rows.values()];

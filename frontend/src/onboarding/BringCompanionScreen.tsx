@@ -23,7 +23,7 @@ import type { ClientApi, CompanionIdentity, ImportReview, OwnerCompanionSummary 
 import { useCommandKeys } from "../state/useCommandKeys";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import { BringButton, BringField, Check, Choice, GlassCard, GlassIcon, createStyles } from "./BringControls";
-import { formatCandidatePreview, importCardName, normalizeImportCard } from "./import-card";
+import { CARD_SIZE_LIMIT, formatCandidatePreview, importCardName, oversizedCard, prepareImportCard } from "./import-card";
 import { clearLocalAgentDraft, readLocalAgentDraft, saveLocalAgentDraft, type LocalAgentDraft } from "./localAgentDraft";
 import { connectionMessage, extendedImportAvailability, validateExternal } from "./connection-client";
 
@@ -68,7 +68,7 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
   const s = useThemedStyles(createStyles);
   const { ui } = useSkin();
   const [agentDraft, setAgentDraft] = useState<LocalAgentDraft>();
-  const [confirm, setConfirm] = useState<{ kind: "exit" } | { kind: "partial"; value: string } | { kind: "bind"; companionId: string }>();
+  const [confirm, setConfirm] = useState<{ kind: "exit" } | { kind: "partial"; card: Record<string, unknown>; message: string } | { kind: "bind"; companionId: string }>();
   const bindTarget = confirm?.kind === "bind" ? resolveOwnedCompanion(companions, confirm.companionId) : undefined;
   const resumedTarget = agentDraft && "companionId" in agentDraft ? resolveOwnedCompanion(companions, agentDraft.companionId) : undefined;
   const [agentName, setAgentName] = useState("");
@@ -251,7 +251,11 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
     }
   }
 
-  async function inspect(value: string, allowPartial = false) {
+  async function inspect(value: string) {
+    if (oversizedCard(value)) {
+      setMessage("请使用不超过 256 KB 的 JSON 角色卡。");
+      return;
+    }
     const normalized = value.replace(/^\uFEFF/, "").trim();
     let payload: unknown;
     try {
@@ -262,11 +266,8 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
         : extendedImportAvailability().message);
       return;
     }
-    if (!allowPartial && payload && typeof payload === "object" && "spec" in payload && payload.spec === "chara_card_v3") {
-      setConfirm({ kind: "partial", value });
-      return;
-    }
-    const card = normalizeImportCard(payload, method === "card" ? importName : "");
+    const prepared = prepareImportCard(payload, method === "card" ? importName : "");
+    const card = prepared?.card;
     if (!card) {
       setMessage("请选择包含一位家机资料的 JSON 文件。");
       return;
@@ -274,6 +275,10 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
     if (!importCardName(card)) {
       setMissingName(true);
       setMessage("请在上方补填家机名字，再核对资料。");
+      return;
+    }
+    if (prepared?.partial) {
+      setConfirm({ kind: "partial", card, message: prepared.partial });
       return;
     }
     await submitCard(card, "details");
@@ -400,13 +405,13 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
         setMessage(extendedImportAvailability().message);
         return;
       }
-      if (!filename.endsWith(".json") || (item.size ?? 0) > 256 * 1024) {
+      if (!filename.endsWith(".json") || (item.size ?? 0) > CARD_SIZE_LIMIT) {
         setMessage("请选择不超过 256 KB 的 .json 角色卡。");
         return;
       }
       const localFile = item.file ?? new File(item.uri);
       const size = item.size ?? localFile.size;
-      if (size > 256 * 1024) {
+      if (size > CARD_SIZE_LIMIT) {
         setMessage("请选择不超过 256 KB 的 .json 角色卡。");
         return;
       }
@@ -642,7 +647,7 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
               setMessage("");
             }} />
           </View> : <BringField label="粘贴角色卡" placeholder="粘贴角色卡内容" value={raw}
-            onChangeText={value => { setRaw(value); setMessage(""); }}
+            onChangeText={value => { setRaw(value); setMessage(""); setImportName(""); setMissingName(false); }}
             editable={!busy} multiline scrollEnabled style={s.pasteInput} autoCapitalize="none" autoCorrect={false} />}
           <BringButton label="核对角色卡" disabled={busy || !(file?.text ?? raw).trim()}
             onPress={() => { Keyboard.dismiss(); void run(() => inspect(file?.text ?? raw)); }} />
@@ -705,8 +710,8 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
         ))}
       </ScrollView>
     </BottomSheet>
-    <GlassConfirmSheet visible={!!confirm} title={confirm?.kind === "partial" ? "仅导入基础资料？" : confirm?.kind === "bind" ? "确认接入对象" : "有未保存的更改"}
-      message={confirm?.kind === "partial" ? "这张 V3 卡只提取名字、描述、性格和公开兴趣。世界书、示例对话等不会导入。原文件会保留。" : confirm?.kind === "bind"
+    <GlassConfirmSheet visible={!!confirm} title={confirm?.kind === "partial" ? "核对导入范围" : confirm?.kind === "bind" ? "确认接入对象" : "有未保存的更改"}
+      message={confirm?.kind === "partial" ? confirm.message : confirm?.kind === "bind"
         ? bindTarget ? `将为「${bindTarget.displayName}」打开本地 Agent 配置。保存完整私聊权限后，新私聊会由该连接器接收。` : "这位家机已不在列表中，请返回重新选择。"
         : createdExternal ? "家机已保存。离开会放弃未启用的外部连接配置，家机会保留在列表中。"
           : "离开会放弃本次编辑。你也可以留在此页继续填写。"}
@@ -716,7 +721,7 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
       onClose={() => setConfirm(undefined)}
       onConfirm={() => {
         setConfirm(undefined);
-        if (confirm?.kind === "partial") void run(() => inspect(confirm.value, true));
+        if (confirm?.kind === "partial") void run(() => submitCard(confirm.card, "details"));
         else if (confirm?.kind === "exit") { if (saveFromExit) saveFromExit(); else leaveStep(true); }
         else if (bindTarget) onConnectAgent?.(bindTarget.companionId);
       }} />

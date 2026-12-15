@@ -129,3 +129,67 @@ test("each chat photo fits its own native ratio regardless of batch position or 
   assert.equal(chatPhotoFrame(null, null).aspectRatio, 1);
   assert.equal(chatPhotoFrame(0, 100).aspectRatio, 1);
 });
+
+test("a blocked DM cannot return through pending inbox, detail or send responses", async () => {
+  const conversation = { id: "blocked", other: { id: "peer" }, lastMessage: head };
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  const remote = {
+    list: async () => { await wait; return { items: [conversation, { ...conversation, id: "other" }] }; },
+    read: async () => { await wait; return { conversation, items: [head], next: null }; },
+    send: async () => { await wait; return { conversation, message: head }; },
+  } as unknown as DmClient;
+  const local = withLocalDms(remote, "owner", storage());
+  const inbox = local.list("inbox");
+  const read = local.read("blocked");
+  const send = local.send("blocked", { body: "test" }, "key");
+  await local.forgetDm("blocked");
+  release();
+  await assert.rejects(read);
+  await send;
+  assert.deepEqual((await inbox).items.map(item => item.id), ["other"]);
+  assert.equal(local.cachedDm("blocked"), undefined);
+  assert.equal(await local.restoreDm("blocked"), undefined);
+  await local.read("blocked");
+  assert.equal(local.cachedDm("blocked")?.items[0].id, head.id);
+});
+
+test("inbox-only recall scrubs offline text and images before reopening after restart", async () => {
+  const store = storage();
+  const original = { ...head, status: "SENT", images: [{ path: "photo" }] };
+  const chat = { id: "c", members: [], typing: [], lastMessage: original };
+  const remote = {
+    getChat: async () => ({ chat, items: [original], nextCursor: null }),
+    listChats: async () => ({ items: [{ ...chat, lastMessage: { ...original, status: "RECALLED" } }] }),
+  } as unknown as ChatClient;
+  const local = withLocalMessages(remote, "owner", store);
+  await local.getChat("c");
+  assert.equal((await local.restoreChat("c"))?.items[0].body, head.body);
+  const cold = withLocalMessages({ ...remote, isMessageRecalled: id => id === head.id }, "owner", store);
+  await cold.listChats();
+  assert.equal((await cold.restoreChat("c"))?.items[0].body, null);
+  const restored = await withLocalMessages(remote, "owner", store).restoreChat("c");
+  assert.equal(restored?.items[0].status, "RECALLED");
+  assert.deepEqual(restored?.items[0].images, []);
+});
+
+test("私信只合并同账号同分箱同页的在途请求，失败和屏蔽后重新读取", async () => {
+  let calls = 0;
+  let fail = true;
+  const remote = { list: async () => {
+    calls++;
+    if (fail) throw Error("offline");
+    return { items: [], next: null };
+  } } as unknown as DmClient;
+  const local = withLocalDms(remote, "owner", storage());
+  await Promise.all([assert.rejects(local.list("inbox")), assert.rejects(local.list("inbox"))]);
+  assert.equal(calls, 1);
+  fail = false;
+  const cursor = { at: "later", id: "2" };
+  await Promise.all([local.list("inbox"), local.list("requests"), local.list("inbox", cursor),
+    local.list("inbox", { ...cursor }), withLocalDms(remote, "other", storage()).list("inbox")]);
+  assert.equal(calls, 5);
+  const old = local.list("inbox");
+  await Promise.all([old, local.forgetDm("removed"), local.list("inbox")]);
+  assert.equal(calls, 7);
+});

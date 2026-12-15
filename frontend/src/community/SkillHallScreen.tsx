@@ -1,5 +1,5 @@
 import { useEffect, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { Pressable } from "../components/TouchTarget";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import type { CompanionSkills, SharedSkill, SharedSkillMine, SharedSkillReportInput, SharedSkillSubmission } from "../../../contracts/chat";
@@ -22,6 +22,8 @@ import type { UiPalette } from "../theme/skinTokens";
 import { hapticSelection } from "../utils/haptics";
 import { ActorLine, CommunityButton as Button, useCommunityStyles } from "./components";
 import { ReportFields } from "./ReportForm";
+import { singleColumnPlaza } from "./creation";
+import { advanceCursor } from "../state/page-cursor";
 import { CommunityRequestScope } from "./request-scope";
 import {
   mergeSharedSkills, SKILL_SEARCH_LIMIT, SKILL_SUMMARY_LIMIT, skillSubmissionLabels, skillSubmissionLimit,
@@ -49,7 +51,7 @@ const MAX_ENABLED_SKILLS_PER_COMPANION = 5;
 const CONTROL_ICON_SIZE = 17;
 
 export function SkillHallScreen({
-  client, companions, initialCompanionId, initialSkillId, visible, communityRevision, embedded, singleColumn, initialSharedSkill, embeddedSearch, submitTrigger, mineTrigger, onBack, onOpenAuthor, onOpenCompanionSkills,
+  client, companions, initialCompanionId, initialSkillId, visible, communityRevision, embedded, singleColumn: forceSingleColumn, initialSharedSkill, embeddedSearch, submitTrigger, mineTrigger, onBack, onOpenAuthor, onOpenCompanionSkills,
 }: {
   client: SkillHallClient;
   companions: OwnerCompanionSummary[];
@@ -67,6 +69,8 @@ export function SkillHallScreen({
   onOpenAuthor: (actorId: string) => void;
   onOpenCompanionSkills?: (companionId: string) => void;
 }) {
+  const { width, fontScale } = useWindowDimensions();
+  const singleColumn = forceSingleColumn || singleColumnPlaza(width, fontScale);
   const s = useCommunityStyles();
   const styles = useThemedStyles(createStyles);
   const { ui } = useSkin();
@@ -97,12 +101,14 @@ export function SkillHallScreen({
   const [notice, setNotice] = useState("");
   const [toastMessage, setToastMessage] = useState("");
   const readScope = useRef(new CommunityRequestScope());
+  const ownScope = useRef(new CommunityRequestScope());
   const mineScope = useRef(new CommunityRequestScope());
   const alive = useRef(false);
   const mutating = useRef(false);
+  const visited = useRef(new Set<string>());
   const pendingPage = useRef(false);
   const searchLimitReached = skillTextLength(searchText.trim()) > SKILL_SEARCH_LIMIT;
-  const submissionLimit = skillSubmissionLimit(mine);
+  const submissionLimit = mineError || mineLoading ? undefined : skillSubmissionLimit(mine);
 
   useLayoutEffect(() => {
     alive.current = true;
@@ -141,15 +147,18 @@ export function SkillHallScreen({
     try {
       const result = await client.listSharedSkills({ companionId, q: query, cursor });
       if (!current()) return;
+      const nextCursor = advanceCursor(visited.current, cursor, result.nextCursor);
       setShelf(previous => ({
         key: shelfKey,
         items: mergeSharedSkills(cursor && previous?.key === shelfKey ? previous.items : [], result.items),
-        nextCursor: result.nextCursor === cursor ? null : result.nextCursor,
+        nextCursor,
         loading: false,
       }));
     } catch (problem) {
       const revoked = problem instanceof ApiProblemError && [401, 403, 404].includes(problem.status);
-      if (current()) setShelf(previous => previous?.key === shelfKey
+      if (!current()) return;
+      if (revoked) setPanel(previous => previous && "skill" in previous ? undefined : previous);
+      setShelf(previous => previous?.key === shelfKey
         ? { ...previous, items: revoked ? [] : previous.items, nextCursor: revoked ? null : previous.nextCursor,
           error: safeClientMessage(problem).title, loading: false } : previous);
     } finally {
@@ -165,13 +174,13 @@ export function SkillHallScreen({
 
   useLayoutEffect(() => {
     if (!visible || !companionId) return;
-    let current = true;
+    const current = ownScope.current.begin();
     void client.listSkills(companionId).then(skills => {
-      if (current) setOwn({ companionId, skills });
+      if (current()) setOwn({ companionId, skills });
     }).catch(problem => {
-      if (current) setOwn({ companionId, error: safeClientMessage(problem).title });
+      if (current()) setOwn({ companionId, error: safeClientMessage(problem).title });
     });
-    return () => { current = false; };
+    return () => ownScope.current.invalidate();
   }, [client, companionId, ownRevision, visible]);
 
   const loadMine = useCallback(async () => {
@@ -182,7 +191,12 @@ export function SkillHallScreen({
       const result = await client.listOwnSubmissions();
       if (current()) setMine(result);
     } catch (problem) {
-      if (current()) setMineError(safeClientMessage(problem).title);
+      if (!current()) return;
+      if (problem instanceof ApiProblemError && [401, 403, 404].includes(problem.status)) {
+        setMine(undefined);
+        setPanel(previous => previous?.type === "withdraw" ? undefined : previous);
+      }
+      setMineError(safeClientMessage(problem).title);
     } finally {
       if (current()) setMineLoading(false);
     }
@@ -277,6 +291,7 @@ export function SkillHallScreen({
     void mutate("toggle", async () => {
       const result = await client.toggleOfficialSkill(companionId, skill.id, !enabled);
       if (!alive.current) return;
+      ownScope.current.invalidate();
       setOwn({ companionId, skills: result });
       const activeSkill = result.shared.find(item => item.id === skill.id);
       const updated = activeSkill ?? { ...skill, enabled: false };
@@ -386,13 +401,13 @@ export function SkillHallScreen({
         variant="card"
         haptic="selection"
         accessibilityRole="button"
-        accessibilityLabel={`查看技能 ${skill.title}`}
+        accessibilityLabel={`查看技能 ${skill.title}，${skill.summary}，${skill.usedBy} 个家机在用${isOn ? "，已启用" : ""}`}
         onPress={() => openPanel({ type: "detail", skill })}
         style={singleColumn ? styles.singleColumnPress : undefined}
         contentStyle={[singleColumn ? styles.singleColumnCard : [s.card, styles.skillCard]]}
       >
         {singleColumn && (
-          <LiquidGlassSurface glass variant="sheet" borderRadius={RADIUS.cardOuter} style={StyleSheet.absoluteFill} />
+          <LiquidGlassSurface glass blur={false} variant="sheet" borderRadius={RADIUS.cardOuter} style={StyleSheet.absoluteFill} />
         )}
         <View style={styles.cardBadgeRow}>
           <Text style={styles.cardTag}>{skill.mine ? "我的创作" : "广场技能"}</Text>
@@ -401,11 +416,11 @@ export function SkillHallScreen({
         <Text style={styles.skillTitle} numberOfLines={singleColumn ? 1 : 2}>{skill.title}</Text>
         <Text style={styles.summary} numberOfLines={singleColumn ? 2 : 3}>{skill.summary}</Text>
         <View style={styles.singleCardFooter}>
-          <Text style={s.meta} numberOfLines={1}>
+          <Text style={[s.meta, styles.byline]} numberOfLines={1}>
             {skill.author?.displayName ?? "匿名"} · {skill.usedBy} 个家机在用
           </Text>
           {singleColumn && (
-            <Text style={styles.actionHint}>{isOn ? "管理" : "查看与启用"}</Text>
+            <Text style={styles.actionHint}>{isOn ? "管理" : companions.length ? "查看与启用" : "查看"}</Text>
           )}
         </View>
       </PressableScale>
@@ -423,7 +438,7 @@ export function SkillHallScreen({
             right={
               <View style={styles.headerRight}>
                 {companionSelector}
-                <Button label="投稿" primary onPress={openSubmission} />
+                {companions.length > 0 && <Button label="投稿" primary onPress={openSubmission} />}
               </View>
             }
           />
@@ -542,10 +557,10 @@ export function SkillHallScreen({
               <GlassEmptyState
                 icon="layers-outline"
                 title="广场还没有上架技能"
-                subtitle="把你的自写技能投稿到广场，大家都能一起用"
-                actionLabel="去投稿"
+                subtitle={companions.length ? "把你的自写技能投稿到广场，大家都能一起用" : "添加家机后，可以投稿自写技能。"}
+                actionLabel={companions.length ? "去投稿" : undefined}
                 actionIcon="add-outline"
-                onAction={openSubmission}
+                onAction={companions.length ? openSubmission : undefined}
               />
             )
           ) : null
@@ -579,10 +594,10 @@ export function SkillHallScreen({
             <GlassEmptyState
               icon="layers-outline"
               title="还没有投稿"
-              subtitle="投稿审核通过后，会展示在技能广场中"
-              actionLabel="去投稿"
+              subtitle={companions.length ? "投稿审核通过后，会展示在技能广场中" : "添加家机后，可以投稿自写技能。"}
+              actionLabel={companions.length ? "去投稿" : undefined}
               actionIcon="add-outline"
-              onAction={openSubmission}
+              onAction={companions.length ? openSubmission : undefined}
             />
           )}
           {!mineError && (mine?.items.length ?? 0) > 0 && (
@@ -713,7 +728,7 @@ export function SkillHallScreen({
                 disabled={busy || currentShelf?.loading} onValueChange={() => toggle(panel.skill)} />
             </View>
           ) : (
-            <Text style={s.meta}>{companion ? "家机技能尚未读取。" : "请先选择家机，再启用技能。"}</Text>
+            <Text style={s.meta}>{companion ? "家机技能尚未读取。" : companions.length ? "请先选择家机，再启用技能。" : "添加家机后，可以启用这项技能。"}</Text>
           )}
           {!!currentSkills?.error && <Button label="重试读取家机技能" onPress={() => refreshOwn(value => value + 1)} />}
           {!panel.skill.mine && <Button label="举报" disabled={busy} onPress={() => {
@@ -856,9 +871,10 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     gap: 8,
     overflow: "hidden",
   },
-  singleCardFooter: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
+  byline: { flexShrink: 1, minWidth: 0 },
+  singleCardFooter: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 8 },
   actionHint: { fontSize: 12.5, fontWeight: "600", color: ui.accentInk },
-  cardBadgeRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6 },
+  cardBadgeRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 6 },
   cardTag: {
     fontSize: 11, fontWeight: "600", color: ui.muted, backgroundColor: ui.accentWash,
     borderRadius: RADIUS.cardInner, paddingHorizontal: 8, paddingVertical: 3, overflow: "hidden",

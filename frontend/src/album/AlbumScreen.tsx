@@ -84,7 +84,10 @@ function ScopedAlbum({ scope, onBack }: AlbumProps) {
         await refresh();
       }
     } catch {
-      if (active.current) setError(failure);
+      if (active.current) {
+        setDeleteTargetId(undefined);
+        setError(failure);
+      }
     } finally {
       pending.current = false;
       if (active.current) setBusy(false);
@@ -186,6 +189,8 @@ function ScopedAlbum({ scope, onBack }: AlbumProps) {
         title="确认删除？"
         message="删除后仅从当前设备移除，无法恢复。"
         confirmLabel="删除"
+        danger
+        busy={busy}
         onClose={() => { if (!busy) setDeleteTargetId(undefined); }}
         onConfirm={() => {
           if (deleteTargetId) {
@@ -306,7 +311,11 @@ function AlbumPhotoCell({
   return (
     <>
       {failed ? (
-        <PressableScale haptic="selection" accessibilityRole="button" accessibilityLabel="重试加载照片" onPress={retryPhoto} style={styles.squareTile} contentStyle={styles.tileFallback}>
+        <PressableScale haptic="selection" accessibilityRole="button" accessibilityLabel="重试加载照片"
+          accessibilityHint="长按可移除这条相册记录" onLongPress={onDeleteRequest}
+          accessibilityActions={[{ name: "delete", label: "删除照片" }]}
+          onAccessibilityAction={event => { if (event.nativeEvent.actionName === "delete") onDeleteRequest(); }}
+          onPress={retryPhoto} style={styles.squareTile} contentStyle={styles.tileFallback}>
           <Ionicons name="refresh-outline" size={18} color={ui.muted} />
         </PressableScale>
       ) : uri ? (
@@ -423,7 +432,8 @@ function AlbumPhotoCell({
               accessibilityLabel="删除照片"
               disabled={photoBusy}
               onPress={() => {
-                if (!actionPending.current) setPreview(false);
+                if (actionPending.current) return;
+                setPreview(false);
                 onDeleteRequest();
               }}
               style={styles.lightboxDeleteBtn}

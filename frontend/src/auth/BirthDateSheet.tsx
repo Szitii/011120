@@ -9,7 +9,8 @@ import { useSkin } from "../theme/SkinProvider";
 import { BirthDateField } from "./BirthDateField";
 import { checkBirthDate, INVALID_BIRTH_DATE } from "./birth-date";
 
-export function BirthDateSheet({ value, reload, onSave, onClose }: {
+export function BirthDateSheet({ value, reload, onSave, onClose, onAlreadySet }: {
+  onAlreadySet?: () => void;
   value?: OwnerBirthDate; reload: () => Promise<void>; onSave: (date: string) => Promise<void>; onClose: () => void;
 }) {
   const { ui } = useSkin();
@@ -18,12 +19,14 @@ export function BirthDateSheet({ value, reload, onSave, onClose }: {
   const [error, setError] = useState("");
   const pending = useRef(false);
   const [confirming, setConfirming] = useState(false);
+  const [attempt, retry] = useState(0);
   useEffect(() => {
     if (value) return;
+    setError("");
     let current = true;
     void reload().catch(() => { if (current) setError("暂时无法读取生日，可以稍后再试。"); });
     return () => { current = false; };
-  }, [reload, value]);
+  }, [reload, value, attempt]);
   async function save() {
     if (!value || value.birthDate || pending.current) return;
     if (checkBirthDate(date) === "invalid") { setError(INVALID_BIRTH_DATE); return; }
@@ -41,6 +44,7 @@ export function BirthDateSheet({ value, reload, onSave, onClose }: {
       onClose();
     } catch (failure) {
       if (failure instanceof ApiProblemError && failure.code === "BIRTH_DATE_SET") {
+        if (onAlreadySet) { onAlreadySet(); return; }
         setError("生日已经设置。如需更正，请联系官方支持。");
         void reload().catch(() => undefined);
       } else if (failure instanceof ApiProblemError && failure.code === "UNDERAGE") {
@@ -59,7 +63,7 @@ export function BirthDateSheet({ value, reload, onSave, onClose }: {
         <BirthDateField value={date} editable={!saving} onChange={next => { setDate(next); setConfirming(false); setError(""); }} />
         {confirming && <Text accessibilityRole="alert" style={{ color: ui.ink }}>请核对生日 {date}，确认后不能自行修改。</Text>}
         {saving ? <DewdropLoader size="sm" /> : <CommunityButton label={confirming ? "确认保存生日" : "下一步"} primary onPress={() => void save()} />}
-      </> : error ? <CommunityButton label="重试" onPress={() => void reload().catch(() => undefined)} /> : <DewdropLoader size="sm" />}
+      </> : error ? <CommunityButton label="重试" onPress={() => retry(n => n + 1)} /> : <DewdropLoader size="sm" />}
     {error !== "" && <Text accessibilityRole="alert" style={{ color: ui.danger }}>{error}</Text>}
   </BottomSheet>;
 }

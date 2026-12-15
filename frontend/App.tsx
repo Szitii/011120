@@ -1103,17 +1103,20 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
     if (!pendingPush || !features || !appActive || !viewer || identitySwitchPending) return;
     const destination = pushDestination(pendingPush, features);
     if (!destination) { setPendingPush(undefined); return; }
-    if (deferPushNavigation(nav.stack)) return;
+    if (deferPushNavigation(nav.stack, sheets.length > 0 || identityMistVisible)) return;
     if (destination.tab === "messages" && viewer.kind !== "OWNER") {
       if (!requestedPushOwner.current) {
         requestedPushOwner.current = true;
         void switchIdentity({ kind: "OWNER" });
+      } else {
+        // The requested switch finished without an owner. Do not reopen this tap later.
+        setPendingPush(undefined);
       }
       return;
     }
     setPendingPush(undefined);
     setNav(current => openPushDestination(current, destination));
-  }, [pendingPush, features, appActive, viewer?.kind, identitySwitchPending, nav.stack]);
+  }, [pendingPush, features, appActive, viewer?.kind, identitySwitchPending, nav.stack, sheets.length, identityMistVisible]);
 
   function openCommunity(target: CommunityTarget) {
     setNav(current => pushRoute(current, { type: "community-target", target }));

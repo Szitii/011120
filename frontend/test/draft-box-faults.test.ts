@@ -40,7 +40,7 @@ test("固定种子 1200 组迁移、读取、删除和图片故障，失败不�
     let removed = false;
     const remove = async () => { removed = true; };
     await assert.rejects(repo.saveDraftToBox(draft("new")));
-    await assert.rejects(repo.deleteDraftFromBox("old", [], remove));
+    await assert.rejects(repo.deleteDraftFromBox(draft("old"), [], remove));
     await assert.rejects(repo.checkpoint(draft("old"), true, remove));
     await assert.rejects(repo.cleanup(draft("old").photos, remove));
     assert.equal(removed, false);
@@ -81,9 +81,9 @@ test("损坏的草稿箱禁止读改写，最后一个引用解除后才清理",
   const remove = async (path: string) => { paths.push(path); };
   await repo.saveDraftToBox(draft("a"));
   await repo.saveDraftToBox(draft("b"));
-  await repo.deleteDraftFromBox("a", [], remove);
+  await repo.deleteDraftFromBox(draft("a"), [], remove);
   assert.deepEqual(paths, []);
-  await repo.deleteDraftFromBox("b", [], remove);
+  await repo.deleteDraftFromBox(draft("b"), [], remove);
   assert.deepEqual(paths, ["shared"]);
 });
 
@@ -116,7 +116,7 @@ test("迁移中途退出再进只生成一篇，清理时 v1 不可读则保留�
   assert.deepEqual(a, b);
   inject("read:legacy");
   let deleted = false;
-  await repo.deleteDraftFromBox(a[0].id, [], async () => { deleted = true; });
+  await repo.deleteDraftFromBox(a[0], [], async () => { deleted = true; });
   assert.equal(deleted, false);
 });
 
@@ -131,4 +131,22 @@ test("满箱不覆盖旧稿或活动稿，仍可更新原稿", async () => {
   const next = await repo.saveDraftToBox({ ...rows[0], text: "修改" });
   assert.equal(next.length, rows.length);
   assert.equal(next[0].text, "修改");
+});
+
+test("确认删除期间同一篇草稿已更新，保留新版本及图片", async () => {
+  const { repo, open, disk } = setup();
+  const old = draft("first");
+  await repo.saveDraftToBox(old);
+  const newer = { ...old, text: "新内容", key: "revised" };
+  await open().saveDraftToBox(newer);
+  const before = disk.get("box");
+  const removed: string[] = [];
+  const remove = async (path: string) => { removed.push(path); };
+  const result = await repo.deleteDraftFromBox(old, [], remove);
+  assert.equal(result.deleted, false);
+  assert.equal(result.rows[0].text, newer.text);
+  assert.equal(disk.get("box"), before);
+  assert.deepEqual(removed, []);
+  assert.equal((await repo.deleteDraftFromBox(newer, [], remove)).deleted, true);
+  assert.deepEqual(removed, ["shared"]);
 });

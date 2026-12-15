@@ -69,7 +69,7 @@ export function AgeAccessScreen({ gate, client, clearPending, onRetry, onSignOut
     {closeAccount && <CommunityButton disabled={busy} label="注销账号" onPress={() => setPage("delete")} />}
     {closeAccount && <AccountDeletionSheet visible={page === "delete"} onClose={() => setPage("access")}
       email={email} closeAccount={closeAccount} canExport={!!download} />}
-    {canFill && page === "birthday" && <BirthDateSheet value={birth.value} reload={birth.reload}
+    {canFill && page === "birthday" && <BirthDateSheet value={birth.value} reload={birth.reload} onAlreadySet={onRetry}
       onSave={async date => { await birth.save(date); onRetry(); }} onClose={() => setPage("access")} />}
   </ScrollView>;
 }

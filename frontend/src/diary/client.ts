@@ -1,4 +1,4 @@
-import type { DiaryPage, DiarySettings, DiaryWriteResult } from "../../../contracts/chat.ts";
+import type { DiaryEntry, DiaryPage, DiarySettings, DiaryWriteResult } from "../../../contracts/chat.ts";
 
 export interface DiaryClient {
   list(companionId: string, cursor?: string): Promise<DiaryPage>;
@@ -17,4 +17,12 @@ export function createDiaryClient(send: <T>(method: "GET" | "POST" | "DELETE" | 
     getSettings: id => send("GET", `${companion(id)}/diary-settings`),
     saveSettings: (id, settings) => send("PUT", `${companion(id)}/diary-settings`, settings),
   };
+}
+
+export function mergeDiaryEntries(companionId: string, previous: DiaryEntry[], incoming: DiaryEntry[], removed: ReadonlySet<string>) {
+  const entries = new Map<string, DiaryEntry>();
+  for (const item of [...previous, ...incoming]) {
+    if (item.companionId === companionId && !removed.has(item.id)) entries.set(item.id, item);
+  }
+  return [...entries.values()].sort((a, b) => b.writtenAt.localeCompare(a.writtenAt) || b.id.localeCompare(a.id));
 }

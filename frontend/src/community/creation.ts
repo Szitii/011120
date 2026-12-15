@@ -1,6 +1,11 @@
 import type { CommunityPost, PostVisibility } from "../../../contracts/community.ts";
 import { extractTopics } from "./topic-text.ts";
 
+// Below this effective width, badges and author names compete for one line.
+export function singleColumnPlaza(width: number, fontScale: number) {
+  return width / fontScale < 345;
+}
+
 export const APPEARANCE_TOPIC = "外观分享";
 
 export function isAppearanceWork(post: Pick<CommunityPost, "topics" | "visibility" | "media" | "body">) {
