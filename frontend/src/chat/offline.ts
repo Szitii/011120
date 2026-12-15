@@ -73,8 +73,23 @@ export function offlinePages<T extends ChatPage | DmPage>(storage: LocalStorage,
       if (value && JSON.stringify(pages.get(id)) === JSON.stringify(value)) return;
       pages.delete(id);
       if (value) pages.set(id, value);
+      while (pages.size > MAX_CHATS) pages.delete(pages.keys().next().value!);
       let raw = JSON.stringify([...pages.values()]);
-      while (pages.size && (pages.size > MAX_CHATS || raw.length > MAX_CHARS)) {
+      if (raw.length > MAX_CHARS) {
+        // Trim the oldest rows of the largest snapshots before evicting entire conversations.
+        // Both endpoints list newest first. Keep at least one intact row per conversation.
+        let excess = raw.length - MAX_CHARS;
+        const largest = [...pages].map(([key, page]) => ({ key, page, size: JSON.stringify(page).length }))
+          .sort((a, b) => b.size - a.size);
+        for (const { key, page } of largest) {
+          let keep = page.items.length;
+          while (keep > 1 && excess > 0) excess -= JSON.stringify(page.items[--keep]).length + 1;
+          if (keep < page.items.length) pages.set(key, { ...page, items: page.items.slice(0, keep) });
+          if (excess <= 0) break;
+        }
+        raw = JSON.stringify([...pages.values()]);
+      }
+      while (pages.size && raw.length > MAX_CHARS) {
         pages.delete(pages.keys().next().value!);
         raw = JSON.stringify([...pages.values()]);
       }

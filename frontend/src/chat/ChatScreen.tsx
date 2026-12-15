@@ -41,6 +41,8 @@ import { setStringAsync } from "expo-clipboard";
 import { BlurView } from "expo-blur";
 import { isPureEmojiMessage, chatStyles, ChatHeader, ChatInputPill, ChatBackdrop, ChatHeaderFade,
   CHAT_BUBBLE_WIDTH_FRACTION, CHAT_HEADER_HEIGHT, INPUT_MIN_HEIGHT, INPUT_RADIUS } from "./ChatSurface";
+import { MessageReader } from "./MessageReader";
+import { longMessageLength, readableMessage, PREVIEW_LINES } from "./longMessage";
 import { ForwardSheet, RecordCard, type ForwardTargets } from "./ForwardSheet";
 import { DewdropLoader } from "../components/DewdropLoader";
 import { GlassEmptyState } from "../components/GlassEmptyState";
@@ -104,6 +106,7 @@ const replyFailureMessages = {
 };
 
 const MAX_MESSAGE_LENGTH = MAX_CHAT_BODY;
+const COUNT_THRESHOLD = Math.floor(MAX_MESSAGE_LENGTH * 0.9);
 const RETURN_TO_LATEST_SCROLL_DISTANCE = 360;
 const LATEST_SCROLL_DISTANCE = 24;
 const REPLY_POLL_MS = 1_500;
@@ -419,8 +422,19 @@ export function ChatScreen({
       ? chatDraftKey(ownerId, { companionId })
       : undefined;
   const [draft, setDraft] = useState(() => draftStore.read(initialDraftKey).text);
+  const draftLength = useMemo(() => draft.length >= COUNT_THRESHOLD ? Array.from(draft).length : 0, [draft]);
   const [mentions, setMentions] = useState<string[]>(() => draftStore.read(initialDraftKey).mentions);
   const [mentionOpen, setMentionOpen] = useState(false);
+  const [readingId, setReadingId] = useState<string>();
+  const readingProgress = useRef(new Map<string, { fraction: number; size: number }>());
+  const reading = useMemo(() => readingId && !isRecalled(readingId)
+    ? readableMessage(messages.find(item => item.id === readingId)) : undefined, [messages, readingId, isRecalled]);
+  useEffect(() => {
+    if (readingId && !reading) {
+      readingProgress.current.delete(readingId);
+      setReadingId(undefined);
+    }
+  }, [readingId, reading]);
   const [expandedVoiceIds, setExpandedVoiceIds] = useState<Record<string, boolean>>({});
   const [forwardIds, setForwardIds] = useState<string[]>();
   const [multi, setMulti] = useState<string[]>();
@@ -725,6 +739,8 @@ export function ChatScreen({
       endSelection();
       setFailureKey(undefined);
       setFocusedMessage(undefined);
+      setReadingId(undefined);
+      readingProgress.current.clear();
       setReportNotice("");
       setPhotos([]);
       setReply(undefined);
@@ -942,9 +958,13 @@ export function ChatScreen({
       setToast("回复太长，请缩短文字或移除引用。");
       return;
     }
+    if (Array.from(text).length > MAX_MESSAGE_LENGTH) {
+      setToast(`消息最多 ${MAX_MESSAGE_LENGTH} 字，请分段发送。`);
+      return;
+    }
     const storage = client.imageStorage;
     if (groupReadOnly || voiceBusy || (!text && !selected.length) || (selected.length && !storage)
-        || Array.from(text).length > MAX_MESSAGE_LENGTH || !targetId || pickingPhotosRef.current) return;
+        || !targetId || pickingPhotosRef.current) return;
     if (!selected.length) {
       sendText(targetId, {
         key: makeIdempotencyKey("chat-msg"), body: text, text: plainText,
@@ -1757,6 +1777,8 @@ export function ChatScreen({
                       && !item.images?.length
                       && audioLength <= 0
                       && !content.reply && isPureEmojiMessage(content.text);
+                    const fullLength = item.status === "SENT" && !item.audio && !forwarded && !content.record && !item.action
+                      ? longMessageLength(content.text) : undefined;
                     const borderless = isPureEmoji || sticker;
                     return (
                   <View
@@ -1892,7 +1914,8 @@ export function ChatScreen({
                         ) : (
                           content.record ? <RecordCard record={content.record} onLongPress={openMessageMenu}
                             color={isMine ? theme.mineText : ui.ink} /> :
-                          forwarded || imageOnly || (content.reply && !content.text) ? null : <Pressable
+                          forwarded || imageOnly || (content.reply && !content.text) ? null : <>
+                          <Pressable
                             onPress={handleBubbleTap}
                             onLongPress={openMessageMenu}
                             accessibilityActions={textA11yActions}
@@ -1909,10 +1932,20 @@ export function ChatScreen({
                               }
                             }}
                           >
-                            <Text style={[styles.msgText, isMine && !isPureEmoji && { color: theme.mineText }, isPureEmoji && styles.emojiOnlyText]}>
+                            <Text numberOfLines={fullLength ? PREVIEW_LINES : undefined} style={[styles.msgText, isMine && !isPureEmoji && { color: theme.mineText }, isPureEmoji && styles.emojiOnlyText]}>
                               {content.text || (content.toolOnly ? HIDDEN_CHAT_TOOL_CONTENT : "（消息暂不可显示）")}
                             </Text>
                           </Pressable>
+                          {!!fullLength && <Pressable accessibilityRole="button" accessibilityLabel={`阅读全文，共 ${fullLength} 字`}
+                            style={[readerStyles.open, { borderTopColor: ui.line }]} onPress={() => {
+                              Keyboard.dismiss();
+                              if (!readingProgress.current.has(item.id)) readingProgress.current.set(item.id, { fraction: 0, size: 0 });
+                              setReadingId(item.id);
+                            }}>
+                            <Text style={[readerStyles.link, { color: isMine ? theme.mineText : ui.accentInk }]}>阅读全文</Text>
+                            <Text style={[readerStyles.count, { color: isMine ? theme.mineText : ui.muted }]}>{fullLength} 字</Text>
+                          </Pressable>}
+                          </>
                         )}
                       </>
                     )}
@@ -1987,6 +2020,8 @@ export function ChatScreen({
           setFailureKey(undefined);
         }} />
       </BottomSheet>
+      {reading && readingId && <MessageReader key={readingId} {...reading}
+        progress={readingProgress.current.get(readingId)!} onClose={() => setReadingId(undefined)} />}
       {previewIds && chat && <ChatExcerptSheet key={chat.id} messages={selectedItems} ids={previewIds}
         albumName={directMember?.displayName} album={screenshotAlbum(ownerId, chat.direct, directMember?.companionId, albumCompanionId)}
         renderChat={renderScreenshot} unavailable={id => isRecalled(id) || isUnavailableShare(id)}
@@ -2106,6 +2141,9 @@ export function ChatScreen({
         </View>
       ) : (
         <View style={styles.composerWrap}>
+          {!showVoiceComposer && draftLength >= COUNT_THRESHOLD && <Text style={[readerStyles.limit, { color: ui.muted }]}>
+            {draftLength} / {MAX_MESSAGE_LENGTH}
+          </Text>}
           {visibleReply && <ComposerReplyStrip reply={visibleReply} reducedMotion={reducedMotion} disabled={sending} onRemove={() => setReply(undefined)} />}
           {photos.length > 0 && (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled"
@@ -3029,4 +3067,13 @@ const returnPillStyles = StyleSheet.create({
     fontWeight: "600",
     fontVariant: ["tabular-nums"],
   },
+});
+
+
+const readerStyles = StyleSheet.create({
+  open: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between",
+    minHeight: 44, alignContent: "center", columnGap: SPACING.gridGap, marginTop: SPACING.concentricPadding, borderTopWidth: StyleSheet.hairlineWidth },
+  limit: { fontVariant: ["tabular-nums"], fontSize: 12, textAlign: "right", paddingHorizontal: SPACING.screenInset },
+  link: { fontSize: 15, fontWeight: "600" },
+  count: { fontSize: 13, fontVariant: ["tabular-nums"] },
 });
