@@ -1531,6 +1531,8 @@ export function ChatScreen({
           ListHeaderComponent={<>
             {chat && textRows.map(row => (
               <View key={row.key} style={[styles.msgRow, styles.msgRowMine]} accessibilityLiveRegion="polite">
+                <ChatAvatar entityId={ownerId} name={ownerName} owner avatar={ownerAvatar} size={32}
+                  onPress={() => onOpenProfile(null, chat?.direct ? chat.id : undefined)} />
                 <View style={[styles.bubbleWrapMine, { maxWidth: maxBubbleWidth }]}>
                   <View style={[styles.bubble, { backgroundColor: theme.mineBg }]}>
                     <Text selectable style={[styles.msgText, { color: theme.mineText }]}>{row.text}</Text>
@@ -1544,6 +1546,8 @@ export function ChatScreen({
               const request = row.request;
               if (request.kind === "favorite") return null;
               return <View key={request.key} style={[styles.msgRow, styles.msgRowMine]} accessibilityLiveRegion="polite">
+                <ChatAvatar entityId={ownerId} name={ownerName} owner avatar={ownerAvatar} size={32}
+                  onPress={() => onOpenProfile(null, chat?.direct ? chat.id : undefined)} />
                 <View style={[styles.bubbleWrapMine, { maxWidth: maxBubbleWidth }]}>
                   <View style={[styles.bubble, { backgroundColor: theme.mineBg }]}>
                     {request.kind === "message" && <View style={[styles.photoStack, styles.photoStackMine]}>

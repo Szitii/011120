@@ -983,3 +983,17 @@
 - [x] **P1 胶囊与 UI 质感总检**：修复 `ComposePostScreen.tsx` 发布按钮禁用态浅底（`ui.accentWash`）配白字（`ui.onAccent`）的低对比度问题（改为 `ui.muted` + 0.5px 描边）；统一 `ConnectionForm.tsx` 与 `ShellScreens.tsx`（`lifeContinuityCard` / `timelineCard`）为 `0.5px` 细描边（`StyleSheet.hairlineWidth`），核验设置页危险操作行均无 `>` 跳转箭头。
 - [x] 在 `frontend/` 下通过 `npx tsc --noEmit`、`npm test`（475/475）、`git diff --check` 与 8086 iOS bundle HTTP 200；改动保留在本地，暂不推 `origin/main`。
 - [x] 真机验收通过（2026-12-16 00:01）：发帖页禁用态「发布」按钮对比度、长截图/相册分享面板文案、法律条款页与预览模式标题已验，由 `feat/community-reliability` 合并推送至 `origin/main`。
+
+### 2026-12-16 00:09（北京时间）｜W70 跨冷启动 Outbox 持久化与登出推送解绑补偿（本地待验）
+
+- [x] **跨冷启动待发消息与附件恢复**：新增 `chat/outboxPersistence.ts`（按 `ownerId` 隔离持久化，覆盖家机聊天文字/引用/图片/收藏表情/语音及真人私信），接入 `textOutbox.ts`、`mediaOutbox.ts`、`draftStore.ts`、`DmScreens.tsx` 与 `App.tsx`；进程重启后所有未确认条目均恢复为 `failed` 待重发态（严禁启动自动盲发），恢复附件前先校验本地文件是否存在，失效时安全降级为不可重试并提示「本地文件已失效，请重新选择」，确认送达/删除/401/403 同步清理持久化条目。
+- [x] **登出推送解绑失败补偿**：新增 `push/unbindCompensation.ts` 并接入 `push/device.ts` 与 `push/usePush.ts`（`usePushUnbindCompensation`）；退出登录解绑失败/超时时先清除用户会话并写入轻量补偿队列（不含访问令牌），在冷启动、回前台与网络恢复时按指数退避（最多 5 次）静默重试；若同一设备在补偿前重新登录并成功绑定推送归属，`registerPushInstallation` 自动清理/覆盖旧补偿条目，防止误解绑新登录账号。
+- [x] **单测与校验**：新增 `frontend/test/offline-reliability-p2.test.ts`，在 `frontend/` 下通过 `npx tsc --noEmit`、`npm test`（477/477）、`git diff --check` 与 8086 iOS bundle HTTP 200；改动保留在本地待手机 Reload 验收，暂不推 `origin/main`。
+- [ ] 待真机 Reload 验收：家机聊天与真人私信发送失败后杀进程重进恢复为感叹号待重发/删除、附件文件失效降级提示、断网登出后恢复联网/回前台自动补偿解绑及重新登录防误解绑。
+
+### 2026-12-16 02:56（北京时间）｜W71 离线/失败己方气泡头像补齐与飞行模式发图待发队列（代码完成待统一真机验收）
+
+- [x] **离线/待发/发送失败己方气泡头像补齐**：在 `frontend/src/chat/ChatScreen.tsx` 的 `ListHeaderComponent`（`textRows` 与 `mediaRows`）补齐与正常已发消息一致的己方 `<ChatAvatar entityId={ownerId} name={ownerName} owner avatar={ownerAvatar} size={32} ... />`，确保离线及发送失败气泡稳定命中 `<StableAvatar />` 本地头像缓存且不引发多余重渲染。
+- [x] **飞行模式发图队列与单测**：核验并覆盖 `mediaOutbox` + `ChatScreen` 离线选图发送路径：立即入本地待发队列并展示本地图片预览气泡与左侧失败感叹号，联网后一键重发沿用原幂等键，杀进程重启按 W70 恢复（本地文件失效时降级不可重试并提示重选）。新增 `frontend/test/chat-offline-media-avatar.test.ts`。
+- [x] **自动化校验**：在 `frontend/` 下通过 `npx tsc --noEmit`、全量 `npm test`（479/479）、`git diff --check` 与 8086 iOS bundle HTTP 200。
+- [ ] 待统一真机验收：飞行模式下发文字/图片气泡己方头像命中缓存、本地图片预览与左侧感叹号展示、联网重发及杀进程重启恢复/失效重选提示。
