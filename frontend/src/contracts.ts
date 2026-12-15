@@ -120,6 +120,8 @@ export interface ClientApi {
   listPersonaTemplates?(): Promise<import("../../contracts/chat.ts").PersonaTemplateList>;
   getCompanionImport?(id: string): Promise<ImportReview>;
   createCompanionImport(payload: Record<string, unknown>, idempotencyKey?: string): Promise<ImportReview>;
+  inspectChatLogSpeakers?(text: string): Promise<ChatLogSpeakersResult>;
+  createChatLogImport?(input: { text: string; speaker: string; name?: string }, idempotencyKey?: string): Promise<ImportReview>;
   approveCompanionImport(importId: string, approvedCandidateIds: string[], companionId?: string, idempotencyKey?: string): Promise<CompanionIdentity>;
   projectSocialPersona(
     companionId: string,
@@ -173,6 +175,28 @@ interface IdentityCandidate {
   blockedByFindingIds: string[];
 }
 
+export type ChatLogFormat =
+  | "WEFLOW_JSON"
+  | "WEFLOW_CHATLAB"
+  | "WECHATMSG_CSV"
+  | "QQ_EXPORTER"
+  | "TELEGRAM_JSON"
+  | "WHATSAPP_TEXT"
+  | "PLAIN_TEXT";
+
+export interface ChatLogSpeaker {
+  id: string;
+  name: string;
+  messages: number;
+  self: boolean;
+}
+
+export interface ChatLogSpeakersResult {
+  format: ChatLogFormat;
+  messages: number;
+  speakers: ChatLogSpeaker[];
+}
+
 export interface ImportReview {
   id: string;
   status: "UPLOADED" | "QUARANTINED" | "REVIEWABLE" | "APPROVED" | "REJECTED";
@@ -185,6 +209,11 @@ export interface ImportReview {
   draft?: {
     candidates?: IdentityCandidate[];
     excludedLegacyMetadataPaths?: string[];
+  };
+  chatLog?: {
+    format: ChatLogFormat;
+    messages: number;
+    examples: number;
   };
   findings: ImportFinding[];
   rejectionCode?: string;

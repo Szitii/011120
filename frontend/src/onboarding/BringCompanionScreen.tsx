@@ -19,7 +19,13 @@ import { StableAvatar } from "../components/StableAvatar";
 import { GlassConfirmSheet } from "../components/GlassConfirmSheet";
 import { companionModeLabel, hasSetupChanges, resolveOwnedCompanion, setupExit, type CompanionModes } from "./companion-setup";
 import { DewdropLoader } from "../components/DewdropLoader";
-import type { ClientApi, CompanionIdentity, ImportReview, OwnerCompanionSummary } from "../contracts";
+import type { ChatLogSpeakersResult, ClientApi, CompanionIdentity, ImportReview, OwnerCompanionSummary } from "../contracts";
+import {
+  chatLogErrorMessage,
+  formatChatLogFormatLabel,
+  isOversizedChatLog,
+  pickDefaultChatLogSpeaker,
+} from "./chat-log-import";
 import { useCommandKeys } from "../state/useCommandKeys";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import { BringButton, BringField, Check, Choice, GlassCard, GlassIcon, createStyles } from "./BringControls";
@@ -28,7 +34,16 @@ import { clearLocalAgentDraft, readLocalAgentDraft, saveLocalAgentDraft, type Lo
 import { connectionMessage, extendedImportAvailability, validateExternal } from "./connection-client";
 
 type Step = "templates" | "entry" | "details" | "review" | "reply" | "external" | "agent-choice" | "agent-identity";
-type Method = "card" | "manual";
+type Method = "card" | "manual" | "chat-log";
+
+const chatLogOption = {
+  id: "chat-log",
+  icon: "chatbubbles-outline",
+  title: "从聊天记录生成",
+  description: "导入微信、QQ、Telegram 或 WhatsApp 导出记录",
+  tags: "JSON / CSV / TXT",
+  help: "上传或粘贴你与 TA 的聊天记录，系统仅统计说话习惯与真实对话示例，不保存原始聊天记录。",
+} as const;
 
 const options = [
   { id: "card", icon: "document-text-outline", title: "导入人设与记忆",
@@ -93,6 +108,11 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
   const [createdExternal, setCreatedExternal] = useState<CompanionIdentity>();
   const [raw, setRaw] = useState("");
   const [file, setFile] = useState<{ name: string; size: number; text: string }>();
+  const [chatLogText, setChatLogText] = useState("");
+  const [chatLogFile, setChatLogFile] = useState<{ name: string; size: number; text: string }>();
+  const [chatLogSpeakers, setChatLogSpeakers] = useState<ChatLogSpeakersResult>();
+  const [selectedSpeakerId, setSelectedSpeakerId] = useState("");
+  const [chatLogName, setChatLogName] = useState("");
   const [missingName, setMissingName] = useState(false);
   const [importName, setImportName] = useState("");
   const [savedImportId, setSavedImportId] = useState<string>();
@@ -182,6 +202,8 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
         if (discard) {
           setName(""); setDescription(""); setPersonality("");
           setRaw(""); setFile(undefined); setImportName(""); setMissingName(false);
+          setChatLogText(""); setChatLogFile(undefined); setChatLogSpeakers(undefined);
+          setSelectedSpeakerId(""); setChatLogName("");
           void clearSavedReview();
         }
         setStep("entry");
@@ -198,7 +220,9 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
 
   const dirty = step === "agent-identity" ? hasSetupChanges(agentName)
     : step === "external" ? hasSetupChanges(createdExternal ? undefined : extName, extEndpoint, extToken, extConsent)
-    : step === "details" ? hasSetupChanges(name, description, personality, raw, !!file, importName)
+    : step === "details" ? (method === "chat-log"
+      ? hasSetupChanges(chatLogText, !!chatLogFile, chatLogName)
+      : hasSetupChanges(name, description, personality, raw, !!file, importName))
     : step === "templates" ? templates?.some(item => templateNames[item.id] !== undefined && templateNames[item.id] !== importCardName(item.card)) ?? false
     : false;
 
@@ -229,7 +253,7 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
   const candidates = review?.draft?.candidates ?? [];
   const required = candidates.find(item => item.field === "displayName" && item.approvable && item.value != null);
   const labels: Record<string, string> = { displayName: "名字", speakingStyle: "说话方式", values: "价值观", boundaries: "边界",
-    aspirations: "愿望", body: "正文", description: "描述", personality: "性格", identitySummary: "简介", personaTraits: "性格", memory: "记忆", dialogueExamples: "示例对话", worldEntry: "世界书条目" };
+    aspirations: "愿望", body: "人设", description: "描述", personality: "性格", identitySummary: "简介", personaTraits: "性格", memory: "记忆", dialogueExamples: "示例对话", worldEntry: "世界书条目" };
 
   async function run(work: () => Promise<void>) {
     if (pending.current) return;
@@ -423,6 +447,89 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
     });
   }
 
+  const chatLogSourceText = (chatLogFile?.text ?? chatLogText).replace(/^\uFEFF/, "");
+  const supportsChatLogImport = Boolean(api.inspectChatLogSpeakers && api.createChatLogImport);
+
+  function pickChatLogFile() {
+    Keyboard.dismiss();
+    void run(async () => {
+      const pick = await DocumentPicker.getDocumentAsync({
+        type: ["application/json", "text/plain", "text/csv", "text/comma-separated-values", "application/octet-stream"],
+      });
+      if (pick.canceled || !mounted.current) return;
+      const item = pick.assets[0];
+      const localFile = item.file ?? new File(item.uri);
+      const size = item.size ?? localFile.size;
+      if (isOversizedChatLog("", size)) {
+        setMessage("聊天记录超过 4.5 MB 或 419 万字上限，请截取近期对话后再试。");
+        return;
+      }
+      const value = await localFile.text();
+      if (!mounted.current) return;
+      if (isOversizedChatLog(value, size)) {
+        setMessage("聊天记录超过 4.5 MB 或 419 万字上限，请截取近期对话后再试。");
+        return;
+      }
+      setChatLogFile({ name: item.name, size, text: value });
+      setChatLogSpeakers(undefined);
+      setSelectedSpeakerId("");
+    });
+  }
+
+  function identifyChatLogSpeakers() {
+    if (!api.inspectChatLogSpeakers) return;
+    Keyboard.dismiss();
+    const source = chatLogSourceText;
+    if (!source.trim()) {
+      setMessage("请先选择聊天记录文件或粘贴记录内容。");
+      return;
+    }
+    if (isOversizedChatLog(source, chatLogFile?.size)) {
+      setMessage("聊天记录超过 4.5 MB 或 419 万字上限，请截取近期对话后再试。");
+      return;
+    }
+    const inspectSpeakers = api.inspectChatLogSpeakers.bind(api);
+    void run(async () => {
+      const result = await inspectSpeakers(source);
+      if (!mounted.current) return;
+      if (!result.speakers.length) {
+        setMessage("未在聊天记录中识别到说话人，请检查导出内容。");
+        return;
+      }
+      setChatLogSpeakers(result);
+      setSelectedSpeakerId(pickDefaultChatLogSpeaker(result.speakers)?.id ?? result.speakers[0].id);
+    });
+  }
+
+  function submitChatLogImport() {
+    if (!api.createChatLogImport || !selectedSpeakerId) return;
+    Keyboard.dismiss();
+    const source = chatLogSourceText;
+    if (isOversizedChatLog(source, chatLogFile?.size)) {
+      setMessage("聊天记录超过 4.5 MB 或 419 万字上限，请截取近期对话后再试。");
+      return;
+    }
+    const createFromLog = api.createChatLogImport.bind(api);
+    const trimmedName = chatLogName.trim();
+    const payload = {
+      text: source,
+      speaker: selectedSpeakerId,
+      ...(trimmedName ? { name: trimmedName } : {}),
+    };
+    void run(async () => {
+      reviewBackStep.current = "details";
+      const result = await createFromLog(payload, keys.forRequest("chat-log-import", payload));
+      if (!mounted.current) return;
+      keys.complete("chat-log-import");
+      if (reviewKey && result.status === "REVIEWABLE") {
+        await AsyncStorage.setItem(reviewKey, result.id).catch(() => undefined);
+        if (!mounted.current) return;
+        setSavedImportId(result.id);
+      }
+      showReview(result);
+    });
+  }
+
   function approve(kind?: "key") {
     if (!review || !required) return;
     const ids = [...selected].sort();
@@ -464,7 +571,7 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
     : step === "external" ? "连接外部 HTTPS 服务"
     : step === "agent-choice" ? "选择平台身份"
     : step === "agent-identity" ? "新建本地家机"
-    : step === "details" ? (method === "manual" ? (existingCompanionId ? "填写家机资料" : "从零创建") : "导入人设与记忆")
+    : step === "details" ? (method === "manual" ? (existingCompanionId ? "填写家机资料" : "从零创建") : method === "chat-log" ? "从聊天记录生成" : "导入人设与记忆")
     : step === "review" ? "核对家机资料"
     : "选择 TA 的回复方式";
   const subtitle = {
@@ -566,6 +673,16 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
           }} />
       ))}
 
+      {step === "entry" && supportsChatLogImport && (existingCompanionId || (path === "import" && !atLimit)) && (
+        <Choice pending={!existingCompanionId && !rosterReady} icon={chatLogOption.icon} title={chatLogOption.title}
+          description={chatLogOption.description} note={chatLogOption.tags} onPress={() => {
+            setMessage("");
+            setConnectionKind(undefined);
+            setMethod("chat-log");
+            setStep("details");
+          }} />
+      )}
+
       {step === "entry" && !existingCompanionId && !atLimit && path === "import" && (canConfigureConnection || connectionPending) && options
         .filter(option => option.id === "external").map(option => (
           <Choice key={option.id} icon={option.icon} title={option.title} description={option.description} note={option.tags}
@@ -630,6 +747,62 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
           <BringField label="性格（选填）" value={personality} onChangeText={setPersonality} editable={!busy} multiline />
           <BringButton label="预览资料" disabled={busy || !name.trim()}
             onPress={() => void run(() => inspect(JSON.stringify({ name: name.trim(), description, personality })))} />
+        </> : method === "chat-log" ? <>
+          <BringButton label="选择聊天记录文件" secondary disabled={busy} onPress={pickChatLogFile} />
+          <Text style={s.body}>支持 WeFlow JSON/ChatLab、留痕 CSV、QQChatExporter、Telegram JSON、WhatsApp txt 或纯文本（4.5 MB 以内）。仅统计说话习惯与对话示例，不会保存原始聊天记录。</Text>
+          {chatLogFile ? <View style={s.fileRow}>
+            <View style={s.flex}>
+              <Text numberOfLines={1} style={s.label}>{chatLogFile.name}</Text>
+              <Text style={s.note}>{chatLogFile.size < 1024 ? `${chatLogFile.size} B` : `${(chatLogFile.size / 1024).toFixed(1)} KB`}</Text>
+            </View>
+            <GlassIcon icon="close" label="清除已选聊天记录" disabled={busy} onPress={() => {
+              setChatLogFile(undefined);
+              setChatLogSpeakers(undefined);
+              setSelectedSpeakerId("");
+              setMessage("");
+            }} />
+          </View> : <BringField label="粘贴聊天记录" placeholder="粘贴导出文件内容或聊天记录文本" value={chatLogText}
+            onChangeText={value => {
+              setChatLogText(value);
+              setChatLogSpeakers(undefined);
+              setSelectedSpeakerId("");
+              setMessage("");
+            }}
+            editable={!busy} multiline scrollEnabled style={s.pasteInput} autoCapitalize="none" autoCorrect={false} />}
+          {!chatLogSpeakers ? (
+            <BringButton label="识别说话人" disabled={busy || !chatLogSourceText.trim()} onPress={identifyChatLogSpeakers} />
+          ) : <>
+            <Text style={s.label}>
+              已识别 {formatChatLogFormatLabel(chatLogSpeakers.format)} · 共 {chatLogSpeakers.messages} 条消息
+            </Text>
+            <Text style={s.hint}>选择要生成家机的说话人：</Text>
+            {chatLogSpeakers.speakers.map(speaker => (
+              <Choice
+                key={speaker.id}
+                icon="person-outline"
+                title={speaker.name}
+                badge={speaker.self ? "导出者本人" : undefined}
+                description={`${speaker.messages} 条消息`}
+                selected={selectedSpeakerId === speaker.id}
+                onPress={() => {
+                  if (!pending.current) setSelectedSpeakerId(speaker.id);
+                }}
+              />
+            ))}
+            <BringField
+              label="家机名字（选填）"
+              placeholder={`默认使用「${chatLogSpeakers.speakers.find(item => item.id === selectedSpeakerId)?.name ?? "记录中的名字"}」`}
+              value={chatLogName}
+              onChangeText={setChatLogName}
+              editable={!busy}
+              maxLength={200}
+            />
+            <BringButton
+              label="生成家机资料"
+              disabled={busy || !selectedSpeakerId}
+              onPress={submitChatLogImport}
+            />
+          </>}
         </> : <>
           <BringButton label="选择角色卡文件" secondary disabled={busy} onPress={pickFile} />
           <Text style={s.body}>目前支持 JSON 角色卡。私密记忆库不会导入。请先移除密码、密钥和私人聊天记录。</Text>
@@ -655,6 +828,9 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
       </GlassCard>}
 
       {step === "review" && <>
+        {review?.chatLog && <Text style={s.body}>
+          已从 {formatChatLogFormatLabel(review.chatLog.format)} 中整理 {review.chatLog.messages} 条消息、{review.chatLog.examples} 组真实对话。
+        </Text>}
         {existingCompanionId && <Text style={s.body}>
           名字会随本次导入更新。勾选的人设项会替换原内容，未勾选的保持不变。
         </Text>}
@@ -702,6 +878,10 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
           <Text accessibilityRole="header" style={s.helpTitle}>本地 Agent 接入</Text>
           <Text style={s.helpBody}>适合已经使用 OpenClaw 或其他自建 Agent 的用户。平台身份用于接收私聊。</Text>
         </View>}
+        {supportsChatLogImport && <View style={s.helpItem}>
+          <Text accessibilityRole="header" style={s.helpTitle}>{chatLogOption.title}</Text>
+          <Text style={s.helpBody}>{chatLogOption.help}</Text>
+        </View>}
         {options.filter(option => option.id !== "external" || (!existingCompanionId && canConfigureConnection)).map(option => (
           <View key={option.id} style={s.helpItem}>
             <Text accessibilityRole="header" style={s.helpTitle}>{option.title}</Text>
@@ -731,9 +911,14 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
 function importMessage(error: unknown, updating = false): string {
   if (error instanceof ApiProblemError) {
     if (error.code === "COMPANION_LIMIT") return COMPANION_LIMIT_MESSAGE;
+    if (error.code === "CHAT_LOG_UNREADABLE" || error.code === "CHAT_LOG_SPEAKER_UNKNOWN" || error.code === "CHAT_LOG_TOO_SHORT") {
+      return chatLogErrorMessage(error, COMPANION_LIMIT_MESSAGE);
+    }
     if (error.code === "IMPORT_NAME_REQUIRED") return "请先给家机填一个名字。";
-    if (error.status === 413) return "角色卡超过 256 KB，请删减后再试。";
-    if (error.status === 415 || error.status === 400) return "这份资料无法读取，请检查名字与角色卡格式。";
+    if (error.status === 413) return error.message.includes("4.5") || error.message.includes("4194304")
+      ? chatLogErrorMessage(error, COMPANION_LIMIT_MESSAGE)
+      : "角色卡超过 256 KB，请删减后再试。";
+    if (error.status === 415 || error.status === 400) return "这份资料无法读取，请检查名字与内容格式。";
     if (error.status === 404) return "这次审核已不可用，请返回重新核对资料。";
     if (updating && error.status === 409 && error.code === "INVALID_STATE") {
       return "更新未完成。请检查审核状态或减少勾选的记忆、世界书条目后再试。";

@@ -7,6 +7,7 @@ import { InvalidIdentityContextError, validateIdentityContext } from "./identity
 import type { SessionTokenSource } from "../auth/account-session.ts";
 import type {
   ActiveIdentityContext,
+  ChatLogSpeakersResult,
   ClientApi,
   CompanionIdentity,
   CompanionProfile,
@@ -191,6 +192,20 @@ export class RealApiAdapter implements ClientApi {
   }
   createCompanionImport(payload: Record<string, unknown>, idempotencyKey?: string): Promise<ImportReview> {
     return this.send("POST", "/v0/companion-imports", payload, { "Idempotency-Key": idempotencyKey ?? createCommandKey("import") });
+  }
+  inspectChatLogSpeakers(text: string): Promise<ChatLogSpeakersResult> {
+    return this.send("POST", "/v0/chat-logs/speakers", { text });
+  }
+  createChatLogImport(
+    input: { text: string; speaker: string; name?: string },
+    idempotencyKey?: string,
+  ): Promise<ImportReview> {
+    return this.send(
+      "POST",
+      "/v0/companion-imports/chat-log",
+      { text: input.text, speaker: input.speaker, ...(input.name ? { name: input.name } : {}) },
+      { "Idempotency-Key": idempotencyKey ?? createCommandKey("chat-log-import") },
+    );
   }
   approveCompanionImport(importId: string, approvedCandidateIds: string[], companionId?: string, idempotencyKey?: string): Promise<CompanionIdentity> {
     return this.send(

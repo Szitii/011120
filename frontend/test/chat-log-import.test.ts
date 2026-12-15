@@ -1,0 +1,100 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { ApiProblemError, RealApiAdapter } from "../src/adapters/real-api.ts";
+import {
+  CHAT_LOG_BYTE_LIMIT,
+  CHAT_LOG_CHAR_LIMIT,
+  chatLogErrorMessage,
+  formatChatLogFormatLabel,
+  isOversizedChatLog,
+  pickDefaultChatLogSpeaker,
+} from "../src/onboarding/chat-log-import.ts";
+
+test("RealApiAdapter sends chat-log speakers and import requests with Idempotency-Key", async t => {
+  const api = new RealApiAdapter({ baseUrl: "https://chatlog.test", bearerToken: "fixture" });
+  const calls: Array<{ url: string; method: string; headers: Record<string, string>; body: unknown }> = [];
+
+  t.mock.method(globalThis, "fetch", async (url: string | URL | Request, init?: RequestInit) => {
+    const rawHeaders = (init?.headers ?? {}) as Record<string, string>;
+    calls.push({
+      url: String(url),
+      method: String(init?.method ?? "GET"),
+      headers: rawHeaders,
+      body: init?.body ? JSON.parse(String(init.body)) : undefined,
+    });
+    if (String(url).endsWith("/v0/chat-logs/speakers")) {
+      return Response.json({
+        format: "WEFLOW_JSON",
+        messages: 120,
+        speakers: [
+          { id: "wx_me", name: "我", messages: 70, self: true },
+          { id: "wx_peer", name: "阿青", messages: 50, self: false },
+        ],
+      });
+    }
+    return Response.json({
+      id: "imp-1",
+      status: "REVIEWABLE",
+      statusHistory: ["REVIEWABLE"],
+      originalSha256: "abc",
+      byteLength: 1024,
+      parserVersion: "1",
+      policyVersion: "1",
+      sourceFormat: "UNKNOWN",
+      findings: [],
+      chatLog: { format: "WEFLOW_JSON", messages: 50, examples: 12 },
+      draft: {
+        candidates: [
+          { id: "c1", field: "displayName", value: "阿青", sourcePath: "$.name", sourceTrust: "EXTERNAL_UNTRUSTED", approvable: true, blockedByFindingIds: [] },
+          { id: "c2", field: "body", value: "说话简短", sourcePath: "$.body", sourceTrust: "EXTERNAL_UNTRUSTED", approvable: true, blockedByFindingIds: [] },
+        ],
+      },
+    }, { status: 201 });
+  });
+
+  const speakers = await api.inspectChatLogSpeakers("raw-chat-log");
+  assert.equal(speakers.format, "WEFLOW_JSON");
+  assert.equal(speakers.speakers.length, 2);
+
+  const review = await api.createChatLogImport(
+    { text: "raw-chat-log", speaker: "wx_peer", name: "阿青分身" },
+    "idem-chat-log-1",
+  );
+  assert.equal(review.id, "imp-1");
+  assert.equal(review.chatLog?.examples, 12);
+
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].method, "POST");
+  assert.equal(calls[0].url, "https://chatlog.test/v0/chat-logs/speakers");
+  assert.deepEqual(calls[0].body, { text: "raw-chat-log" });
+
+  assert.equal(calls[1].method, "POST");
+  assert.equal(calls[1].url, "https://chatlog.test/v0/companion-imports/chat-log");
+  assert.equal(calls[1].headers["Idempotency-Key"], "idem-chat-log-1");
+  assert.deepEqual(calls[1].body, { text: "raw-chat-log", speaker: "wx_peer", name: "阿青分身" });
+});
+
+test("pickDefaultChatLogSpeaker prefers highest-volume non-self speaker and handles size & error mapping", () => {
+  const picked = pickDefaultChatLogSpeaker([
+    { id: "me", name: "我", messages: 500, self: true },
+    { id: "a", name: "小甲", messages: 40, self: false },
+    { id: "b", name: "小乙", messages: 120, self: false },
+  ]);
+  assert.equal(picked?.id, "b");
+
+  const fallback = pickDefaultChatLogSpeaker([
+    { id: "me", name: "我", messages: 500, self: true },
+  ]);
+  assert.equal(fallback?.id, "me");
+  assert.equal(pickDefaultChatLogSpeaker([]), undefined);
+
+  assert.equal(isOversizedChatLog("abc", CHAT_LOG_BYTE_LIMIT + 1), true);
+  assert.equal(isOversizedChatLog("a".repeat(CHAT_LOG_CHAR_LIMIT + 1)), true);
+  assert.equal(isOversizedChatLog("a".repeat(100), 100), false);
+
+  assert.equal(formatChatLogFormatLabel("WECHATMSG_CSV"), "留痕 CSV");
+  assert.match(chatLogErrorMessage(new ApiProblemError(400, "CHAT_LOG_TOO_SHORT", "VALIDATION", "DO_NOT_RETRY", "short"), "limit"), /30 条/);
+  assert.match(chatLogErrorMessage(new ApiProblemError(400, "CHAT_LOG_UNREADABLE", "VALIDATION", "DO_NOT_RETRY", "bad"), "limit"), /无法识别/);
+  assert.match(chatLogErrorMessage(new ApiProblemError(400, "CHAT_LOG_SPEAKER_UNKNOWN", "VALIDATION", "DO_NOT_RETRY", "who"), "limit"), /说话人/);
+  assert.match(chatLogErrorMessage(new ApiProblemError(413, "PAYLOAD_TOO_LARGE", "VALIDATION", "DO_NOT_RETRY", "big"), "limit"), /4\.5 MB/);
+});

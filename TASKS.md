@@ -956,3 +956,10 @@
 
 - [x] 核查 PR #252（`登录后统一处理成年门禁并隔离过期请求`，commit `727d5f6`）：远端 CI（`domain`、`postgres-contract`）全绿，本地 `npx tsc --noEmit`、`npm test`（473/473）、`git diff --check` 全绿，已合并推送至 `origin/main` 并同步 `origin/feat/community-reliability`。
 - [x] 只读核查 `docs/FRONTEND_HANDOFF.md` 第 66.1 / 67 节、`contracts/openapi/v0.yaml` 与 `frontend/src/adapters/real-api.ts`：确认后端已上线 `POST /v0/chat-logs/speakers` 与 `POST /v0/companion-imports/chat-log`（支持 WeFlow JSON/ChatLab、WeChatMsg CSV、QQChatExporter、Telegram JSON、WhatsApp txt，返回 `ImportReview` + `chatLog` 并接入现有 `POST /v0/companion-imports/{importId}/approve` 审核流）；前端尚未接入这两个新端点及 `body` 整段人设候选项，待用户确认后排期实现。
+
+### 2026-12-15 22:10（北京时间）｜W67 聊天记录导入家机页面与客户端接入
+
+- [x] 在 `contracts.ts`、`real-api.ts` 接入 `POST /v0/chat-logs/speakers` 与 `POST /v0/companion-imports/chat-log`（带 `Idempotency-Key`），新增 `onboarding/chat-log-import.ts` 处理格式名称（WeFlow JSON/ChatLab、留痕 CSV、QQChatExporter、Telegram JSON、WhatsApp txt、纯文本）、4.5 MB / 419 万字上限、非本人默认说话人挑选及 `CHAT_LOG_TOO_SHORT` / `CHAT_LOG_UNREADABLE` / `CHAT_LOG_SPEAKER_UNKNOWN` 异常反馈。
+- [x] 在 `BringCompanionScreen.tsx` 新增「从聊天记录生成」入口（支持文件选择或文本粘贴、说话人识别与点选、可选自定义名字），复用既有 `ImportReview` 审核流并更新 `body` 候选项标签为「人设」，更新已有家机时未勾选项保持原样。
+- [x] 新增 `frontend/test/chat-log-import.test.ts`，在 `frontend/` 下通过 `npx tsc --noEmit`、`npm test`（475/475）、`git diff --check` 与 8086 iOS bundle HTTP 200，已合并推送 `origin/main`。
+- [ ] 待真机统一验收：从聊天记录导入新建家机、更新已有家机（未勾选项保留）、不足 30 条与超大文件异常提示。
