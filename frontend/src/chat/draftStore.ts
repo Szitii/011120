@@ -164,7 +164,7 @@ export function createChatDraftStore(options?: {
       "chat",
       id,
       toPersistedChatEntries(id, textOutbox.read(id), mediaOutbox.list(id)),
-    );
+    ).catch(() => undefined);
   };
 
   const persistDm = (id: string, rows: readonly DmOutboxRow[]) => {
@@ -183,7 +183,7 @@ export function createChatDraftStore(options?: {
         ...(row.recipientId ? { recipientId: row.recipientId } : {}),
       },
     }));
-    void persistence.saveConversation("dm", id, entries);
+    void persistence.saveConversation("dm", id, entries).catch(() => undefined);
   };
 
   const read = (key: string | undefined): ChatDraft => {
@@ -241,7 +241,7 @@ export function createChatDraftStore(options?: {
     },
     clear(id) {
       if (dmRows.delete(id)) notifyDm();
-      void persistence?.clearConversation("dm", id);
+      void persistence?.clearConversation("dm", id).catch(() => undefined);
     },
     subscribe(listener) {
       dmListeners.add(listener);
@@ -281,7 +281,13 @@ export function createChatDraftStore(options?: {
   ): Promise<void> {
     if (!persistence || restoredOnce) return;
     restoredOnce = true;
-    const restored: RestoredOutboxEntry[] = await persistence.loadRestored().catch(() => []);
+    let restored: RestoredOutboxEntry[];
+    try {
+      restored = await persistence.loadRestored();
+    } catch {
+      restoredOnce = false;
+      return;
+    }
     if (!restored.length) return;
     const chatTexts = new Map<string, TextOutboxRow[]>();
     const chatMedias = new Map<string, MediaRow[]>();
