@@ -76,7 +76,7 @@ export function CreateGroupScreen({ client, companions, enabled, featureLoadNoti
         <>
           <Text style={s.meta}>从自己的家机中选 2–8 位。已选 {ids.length} 位</Text>
           <View style={styles.glassCard}>
-            <LiquidGlassSurface glass borderRadius={RADIUS.cardOuter} style={StyleSheet.absoluteFill} />
+            <LiquidGlassSurface glass blur={false} borderRadius={RADIUS.cardOuter} style={StyleSheet.absoluteFill} />
             <WellTextInput accessibilityLabel="群聊名称" placeholder="群聊名称（可选）" value={title} onChangeText={value => { setTitle(value); setError(""); }} editable={!busy} style={s.input} />
             {count > 40 && <Text style={s.error}>群聊名称最多 40 字。</Text>}
           </View>
@@ -86,7 +86,7 @@ export function CreateGroupScreen({ client, companions, enabled, featureLoadNoti
             <>
               {ids.length === 8 && <Text style={s.meta}>已选满，取消一位后可更换。</Text>}
               <View style={styles.glassCard}>
-                <LiquidGlassSurface glass borderRadius={RADIUS.cardOuter} style={StyleSheet.absoluteFill} />
+                <LiquidGlassSurface glass blur={false} borderRadius={RADIUS.cardOuter} style={StyleSheet.absoluteFill} />
                 {companions.map(item => {
                   const checked = ids.includes(item.companionId);
                   const disabled = busy || (!checked && ids.length >= 8);
@@ -119,7 +119,7 @@ export function CreateGroupScreen({ client, companions, enabled, featureLoadNoti
 
 const createStyles = (ui: UiPalette) => StyleSheet.create({
   member: { flexDirection: "row", alignItems: "center", minHeight: 48, gap: 12 },
-  name: { flex: 1 },
+  name: { flex: 1, minWidth: 0 },
   glassCard: {
     borderRadius: RADIUS.cardOuter,
     overflow: "hidden",

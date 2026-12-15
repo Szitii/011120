@@ -308,7 +308,7 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
         )}
         {!!loadError && (
           <View style={styles.glassGroup}>
-            <LiquidGlassSurface glass variant="sheet" borderRadius={RADIUS.cardOuter} style={StyleSheet.absoluteFill} />
+            <LiquidGlassSurface glass blur={false} variant="sheet" borderRadius={RADIUS.cardOuter} style={StyleSheet.absoluteFill} />
             <View style={styles.emptyBox}>
               <Text accessibilityRole="alert" style={s.error}>{loadError}</Text>
               <Button label="重试" onPress={() => reload(value => value + 1)} />
@@ -321,14 +321,14 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
           </View>
         ) : countdownRows.length === 0 ? (
           <View style={styles.glassGroup}>
-            <LiquidGlassSurface glass variant="sheet" borderRadius={RADIUS.cardOuter} style={StyleSheet.absoluteFill} />
+            <LiquidGlassSurface glass blur={false} variant="sheet" borderRadius={RADIUS.cardOuter} style={StyleSheet.absoluteFill} />
             <View style={styles.emptyBox}>
               <Text style={s.meta}>{canCreateAny ? "点击右上角 + 记录重要日子" : "暂无其他纪念日"}</Text>
             </View>
           </View>
         ) : (
           <View style={styles.glassGroup}>
-            <LiquidGlassSurface glass variant="sheet" borderRadius={RADIUS.cardOuter} style={StyleSheet.absoluteFill} />
+            <LiquidGlassSurface glass blur={false} variant="sheet" borderRadius={RADIUS.cardOuter} style={StyleSheet.absoluteFill} />
             {countdownRows.map((row, index) => {
               const highlight = row.key === nearestUpcomingKey;
               const attr = row.attribution;
@@ -350,7 +350,7 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
                   contentStyle={styles.listRow}
                 >
                   <View style={styles.rowLeft}>
-                    <Text style={styles.rowTitle} numberOfLines={1}>{row.title}</Text>
+                    <Text style={styles.rowTitle} numberOfLines={2}>{row.title}</Text>
                     <View style={styles.rowMetaLine}>
                       <Text style={styles.rowDate}>{formatDayDotDate(row.date)}</Text>
                       {row.first && <Text style={styles.rowDate}>{row.hidden ? " · 已隐藏" : " · 自动记录"}</Text>}

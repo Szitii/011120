@@ -13,7 +13,7 @@ type Icon = React.ComponentProps<typeof Ionicons>["name"];
 
 export function GlassCard({ children }: { children: React.ReactNode }) {
   const s = useThemedStyles(createStyles);
-  return <LiquidGlassSurface glass borderRadius={RADIUS.cardOuter}><View style={s.card}>{children}</View></LiquidGlassSurface>;
+  return <LiquidGlassSurface glass blur={false} borderRadius={RADIUS.cardOuter}><View style={s.card}>{children}</View></LiquidGlassSurface>;
 }
 
 export function GlassIcon({ label, icon, onPress, disabled }: { label: string; icon: Icon; onPress: () => void; disabled?: boolean }) {
@@ -34,7 +34,7 @@ export function Choice({ title, description, note, icon, leading, badge, quote, 
   const s = useThemedStyles(createStyles);
   const { ui } = useSkin();
   const radio = selected !== undefined;
-  return <LiquidGlassSurface glass borderRadius={24}>
+  return <LiquidGlassSurface glass blur={false} borderRadius={24}>
     <Pressable accessibilityRole={radio ? "radio" : "button"}
       accessibilityState={{ checked: selected }} disabled={pending} accessible={!pending} accessibilityElementsHidden={pending}
       importantForAccessibility={pending ? "no-hide-descendants" : "auto"}
@@ -90,7 +90,7 @@ export function Check({ label, checked, onPress, disabled }: {
 
 export function createStyles(ui: UiPalette) {
   return StyleSheet.create({
-    flex: { flex: 1 },
+    flex: { flex: 1, minWidth: 0 },
     bar: { paddingHorizontal: 20, paddingTop: 8, flexDirection: "row", justifyContent: "space-between" },
     icon: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
     page: { paddingHorizontal: 20, paddingTop: SPACING.gridGap, paddingBottom: 30, gap: SPACING.gridGap, flexGrow: 1, width: "100%", maxWidth: 560, alignSelf: "center" },
@@ -106,7 +106,7 @@ export function createStyles(ui: UiPalette) {
     pendingChoice: { opacity: 0 },
     pendingSlot: { alignItems: "center", justifyContent: "center" },
     choiceSelected: { borderColor: ui.accent, backgroundColor: ui.accentWash },
-    choiceTop: { flexDirection: "row", alignItems: "center", gap: 10 },
+    choiceTop: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 10 },
     choiceTitle: { color: ui.ink, fontSize: 17, fontWeight: "700" },
     iconTile: { width: 38, height: 38, borderRadius: 14, backgroundColor: ui.accentWash, alignItems: "center", justifyContent: "center" },
     quote: { color: ui.ink, fontSize: 14, lineHeight: 20, paddingTop: SPACING.concentricPadding, borderTopWidth: 0.5, borderTopColor: ui.line },

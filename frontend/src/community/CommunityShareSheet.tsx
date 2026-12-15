@@ -206,7 +206,7 @@ export function RecipientStrip({ title, items, selected, busy, selectRecipient }
     const { ui } = useSkin();
     if (!items.length) return null;
     return <View style={styles.group}>
-      <LiquidGlassSurface glass borderRadius={RADIUS.cardInner} style={StyleSheet.absoluteFill} />
+      <LiquidGlassSurface glass blur={false} borderRadius={RADIUS.cardInner} style={StyleSheet.absoluteFill} />
       <Text style={{ color: ui.muted, fontSize: 12.5, fontWeight: "500" }}>{title}</Text>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled">
         <View style={styles.row}>

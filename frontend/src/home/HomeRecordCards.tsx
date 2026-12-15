@@ -35,7 +35,7 @@ function RecordCard({ kind, label, subtitle, onPress, disabled }: {
     accessibilityLabel={[label, subtitle].filter(Boolean).join("，")} onPress={onPress}
     onPressIn={() => lift(1)} onPressOut={() => lift(0)}
     disabled={disabled || !onPress} style={styles.card} contentStyle={styles.inner}>
-    <LiquidGlassSurface glass borderRadius={RADIUS.cardInner} style={StyleSheet.absoluteFill} />
+    <LiquidGlassSurface glass blur={false} borderRadius={RADIUS.cardInner} style={StyleSheet.absoluteFill} />
     <HomeRecordIcon kind={kind} motion={motion} />
     <View style={styles.copy}>
       <Text numberOfLines={1} adjustsFontSizeToFit maxFontSizeMultiplier={1.5} style={[styles.label, { color: ui.ink }]}>{label}</Text>

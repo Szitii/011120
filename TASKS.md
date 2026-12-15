@@ -963,3 +963,10 @@
 - [x] 在 `BringCompanionScreen.tsx` 新增「从聊天记录生成」入口（支持文件选择或文本粘贴、说话人识别与点选、可选自定义名字），复用既有 `ImportReview` 审核流并更新 `body` 候选项标签为「人设」，更新已有家机时未勾选项保持原样。
 - [x] 新增 `frontend/test/chat-log-import.test.ts`，在 `frontend/` 下通过 `npx tsc --noEmit`、`npm test`（475/475）、`git diff --check` 与 8086 iOS bundle HTTP 200，已合并推送 `origin/main`。
 - [ ] 待真机统一验收：从聊天记录导入新建家机、更新已有家机（未勾选项保留）、不足 30 条与超大文件异常提示。
+
+### 2026-12-15 22:12（北京时间）｜W68 R10/R11 其余列表性能与视觉巡检
+
+- [x] 巡检并移除列表与高频分组容器上的逐行实时模糊（`blur={false}`），保留玻璃描边与主题材质：`HomeRecordCards.tsx`、`ImportantDaysScreen.tsx`、`CreateGroupScreen.tsx`、`BringControls.tsx`（`GlassCard` / `Choice`）、`CommunityShareSheet.tsx`（接收人列表行）。
+- [x] 补齐窄屏换行与大字适配：`ImportantDaysScreen.tsx` 纪念日标题支持 2 行显示避免大字截断；`CreateGroupScreen.tsx` 成员名补充 `minWidth: 0`；`BringControls.tsx` `Choice` 标题行补充 `flexWrap: "wrap"` 与 `minWidth: 0` 防止长标题与角标挤压。
+- [x] 在 `frontend/` 下通过 `npx tsc --noEmit`、`npm test`（475/475）、`git diff --check` 与 8086 iOS bundle HTTP 200，已合并推送 `origin/main`。
+- [ ] 待真机统一验收：小家记录卡片、纪念日列表、新建群聊、带入家机选项与分享面板的窄屏/大字换行及滚动流畅度。
