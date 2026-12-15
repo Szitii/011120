@@ -15,7 +15,9 @@ import { mergeBadgeState, resolveMessagesTabBadge, unreadFor } from "./src/state
 import { resumeRegistration } from "./src/auth/birth-date";
 import { deferPushNavigation, openPushDestination, pushDestination } from "./src/push/destination";
 import { usePreferences } from "./src/push/usePreferences";
-import { usePushRegistration, usePushResponses } from "./src/push/usePush";
+import { File as ExpoFile } from "expo-file-system";
+import { readMediaBytes } from "./src/community/imagePrep";
+import { usePushRegistration, usePushResponses, usePushUnbindCompensation } from "./src/push/usePush";
 import { SubPageHeader } from "./src/components/SubPageHeader";
 import type { BeginNoticeRead, NoticeReadSource } from "./src/messages/notice-read";
 import { AgentKeySettings } from "./src/chat/AgentKeySettings";
@@ -199,7 +201,8 @@ function SignedInWorld({ baseUrl, supabaseUrl, publishableKey, account, onSignOu
       onOpenCovenant={() => setCovenant("read")}
       isMockMode={false}
       account={{ signal: account.tokens.signal, generation: account.generation, email: account.email, signOut: onSignOut, updatePassword: account.updatePassword, closeAccount: account.closeAccount,
-        pendingBirthDate: account.pendingBirthDate, clearPendingBirthDate: account.clearPendingBirthDate }}
+        pendingBirthDate: account.pendingBirthDate, clearPendingBirthDate: account.clearPendingBirthDate,
+        accessToken: account.tokens.getToken }}
     />
     {covenant && <CovenantSheet api={client.api} requireAcceptance={covenant === "write"}
       onClose={() => setCovenant(undefined)} />}
@@ -238,13 +241,12 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
     closeAccount?: AccountBinding["closeAccount"];
     pendingBirthDate?: AccountBinding["pendingBirthDate"];
     clearPendingBirthDate?: AccountBinding["clearPendingBirthDate"];
+    accessToken?: () => Promise<string>;
   };
 }) {
   const styles = useThemedStyles(createStyles);
   const { skin, ui } = useSkin();
   const [cache] = useState(() => new ViewerSensitiveCache());
-  const [chatDrafts] = useState(() => createChatDraftStore());
-  useEffect(() => () => chatDrafts.outbox.clearAll(), [chatDrafts]);
   const [initialNav] = useState(initialNavigationState);
   const [nav, setNav] = useState<NavigationState>(initialNav);
   const [landingResolved, resolveLanding] = useState(false);
@@ -424,6 +426,30 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
   const connectionTarget = route.type === "bring-connection" ? resolveOwnedCompanion(rosterForSetup, route.companionId) : undefined;
 
   const authenticatedOwner = identityValue?.viewer.ownerId;
+  const checkOutboxFile = useCallback(async (uri: string) => {
+    if (!uri) return false;
+    if (Platform.OS === "web") {
+      if (uri.startsWith("data:")) return true;
+      try {
+        const res = await fetch(uri);
+        return res.ok;
+      } catch {
+        return false;
+      }
+    }
+    try {
+      const file = new ExpoFile(uri);
+      return file.exists && file.size > 0;
+    } catch {
+      return false;
+    }
+  }, []);
+  const chatDrafts = useMemo(() => createChatDraftStore(
+    authenticatedOwner
+      ? { ownerId: authenticatedOwner, storage: AsyncStorage, fileExists: checkOutboxFile }
+      : undefined,
+  ), [authenticatedOwner, checkOutboxFile]);
+  useEffect(() => () => chatDrafts.outbox.clearAll(), [chatDrafts]);
   const posts = useMemo(() => createPostStore(
     JSON.stringify([authenticatedOwner, viewerKey, account?.generation]), viewerKey,
   ), [authenticatedOwner, viewerKey, account?.generation, client.api]);
@@ -502,6 +528,10 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
   const dmsEnabled = Boolean(dms && dmEnabled(dmFlag, viewer?.kind, isMockMode) && !identitySwitchPending);
   const notifications = usePreferences(authenticatedOwner);
   const pushStatus = usePushRegistration(account ? client.api.chat : undefined, features?.push, appActive, notifications.value);
+  usePushUnbindCompensation(appActive, async () => {
+    if (!account?.accessToken) return undefined;
+    return account.accessToken().catch(() => undefined);
+  });
   const [pendingPush, setPendingPush] = useState<unknown>();
   useLayoutEffect(() => {
     if (landingResolved || !identityValue) return;
@@ -572,6 +602,10 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
   const forwardTargets = { chat: localChat, dms: dmsEnabled ? dms : undefined,
     owned: availableCompanions, groups: groupSendEnabled };
   const inbox = useConversationInbox(localChat, ownerId, appActive, currentConversation, isChatMuted);
+  useEffect(() => {
+    if (!localChat || !authenticatedOwner) return;
+    void chatDrafts.restoreOutbox(localChat, readMediaBytes, error => safeClientMessage(error).title);
+  }, [chatDrafts, localChat, authenticatedOwner]);
   const banner = inbox.incoming && (!inbox.incoming.direct || notifications.value?.messages) && !isCurrentConversation(inbox.incoming, currentConversation) ? inbox.incoming : undefined;
   const chatCount = useMemo(() => inbox.items ? chatUnreadTotal(inbox.items) : undefined, [inbox.items]);
   const [badgeRevision, setBadgeRevision] = useState(0);
@@ -1610,6 +1644,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
         <DmThread forwardTargets={forwardTargets} key={JSON.stringify([viewerKey, route.conversationId, route.recipient?.id, route.messageId])}
           ownerName={identityLabel(identityValue, ownerNickname)} ownerAvatar={ownerAvatar}
           client={dms} community={targetCommunity} viewer={viewer} route={route} enabled={dmsEnabled} active={appActive}
+          draftStore={chatDrafts}
           onBack={goBack} onBadgeRefresh={refreshBadges} onOpenBirthday={!birth.value?.birthDate ? openBirthday : undefined}
           onSent={conversationId => setNav(current => current.stack.at(-1) === route
             ? { ...current, stack: [...current.stack.slice(0, -1), { type: "dm-thread", conversationId }] } : current)}

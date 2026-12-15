@@ -3,8 +3,9 @@ import type { PushPreferences } from "../../../contracts/chat";
 import type { DevicePushToken } from "expo-notifications";
 import { Platform } from "react-native";
 import type { ChatClient } from "../chat/client";
+import { hasConnectionIssue, subscribeToConnectionStatus } from "../state/connection-status";
 import { withRequestDeadline } from "../state/request-deadline";
-import { installationId, pushProjectId, registerPushInstallation } from "./device";
+import { flushPushUnbindCompensation, installationId, pushProjectId, registerPushInstallation } from "./device";
 
 export type PushStatus = "pending" | "off" | "unsupported" | "denied" | "on";
 
@@ -88,4 +89,25 @@ export function usePushResponses(ready: boolean, onResponse: (data: unknown) => 
     }).catch(() => undefined);
     return () => { current = false; subscription?.remove(); };
   }, [ready]);
+}
+
+export function usePushUnbindCompensation(active: boolean, getAccessToken: () => Promise<string | undefined>) {
+  const tokenRef = useRef(getAccessToken);
+  tokenRef.current = getAccessToken;
+
+  useEffect(() => {
+    let mounted = true;
+    const run = () => {
+      if (!mounted || hasConnectionIssue()) return;
+      void flushPushUnbindCompensation(() => tokenRef.current());
+    };
+    run();
+    const unsubscribe = subscribeToConnectionStatus(() => {
+      if (!hasConnectionIssue()) run();
+    });
+    return () => {
+      mounted = false;
+      unsubscribe();
+    };
+  }, [active]);
 }

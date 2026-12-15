@@ -7,22 +7,24 @@ export type TextEnvelope = {
   mentions: string[];
   replyId?: string;
 };
-type Row = TextEnvelope & (
+export type TextOutboxRow = TextEnvelope & (
   | { state: "queued" | "sending" }
   | { state: "failed"; reason: string }
 );
+type Row = TextOutboxRow;
 type Send = (message: TextEnvelope) => Promise<ChatSendResult>;
 const empty: readonly Row[] = [];
 
 // One instance per signed-in world. No screen references are retained by pending work.
-export function createTextOutbox() {
+export function createTextOutbox(onChange?: (id: string, rows: readonly Row[]) => void) {
   const chats = new Map<string, readonly Row[]>();
   const listeners = new Set<() => void>();
   const receipts = new Set<(id: string, result: ChatSendResult) => void>();
   const read = (id: string) => chats.get(id) ?? empty;
-  function write(id: string, rows: readonly Row[]) {
+  function write(id: string, rows: readonly Row[], persist = true) {
     if (rows.length) chats.set(id, rows);
     else chats.delete(id);
+    if (persist) onChange?.(id, rows);
     for (const listener of listeners) listener();
   }
   async function drain(id: string, send: Send, describe: (err: unknown) => string) {
@@ -59,8 +61,25 @@ export function createTextOutbox() {
     if (row) write(id, read(id).filter(entry => entry !== row));
     return row;
   }
+  function restore(id: string, restoredRows: readonly Row[]) {
+    if (!restoredRows.length) return;
+    const existing = read(id);
+    const seen = new Set(existing.map(row => row.key));
+    const merged = [
+      ...existing,
+      ...restoredRows
+        .filter(row => !seen.has(row.key))
+        .map(row => ({
+          ...row,
+          mentions: [...row.mentions],
+          state: "failed" as const,
+          reason: row.state === "failed" ? row.reason : "上次未能确认发送，轻触重试或删除。",
+        })),
+    ];
+    if (merged.length !== existing.length) write(id, merged, false);
+  }
   return {
-    read, enqueue, removeFailed,
+    read, enqueue, removeFailed, restore,
     hasUnsent: () => chats.size > 0,
     status(id: string) {
       const rows = read(id);

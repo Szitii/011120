@@ -1,19 +1,47 @@
-import { createMediaOutbox } from "./mediaOutbox.ts";
-import { createTextOutbox } from "./textOutbox.ts";
+import type { ChatClient } from "./client.ts";
+import { createMediaOutbox, type MediaRow } from "./mediaOutbox.ts";
+import {
+  createOutboxPersistence,
+  type OutboxFileCheck,
+  type OutboxPersistence,
+  type OutboxStorage,
+  type PersistedOutboxEntry,
+  type RestoredOutboxEntry,
+} from "./outboxPersistence.ts";
+import { createTextOutbox, type TextOutboxRow } from "./textOutbox.ts";
+import type { CommunityShareTarget } from "../community/share-message.ts";
+
+export type DmOutboxRow = {
+  key: string;
+  body: string;
+  share?: CommunityShareTarget;
+  recipientId?: string;
+  createdAt: string;
+  state: "sending" | "failed";
+  reason: string;
+};
 
 export type ChatDraft = {
   text: string;
   mentions: string[];
 };
 
-/**
- * In-memory drafts for chat composer input. One store lives inside the signed-in
- * world scope, so signing out (or switching accounts) drops every draft with the
- * component tree. Nothing here touches AsyncStorage.
- */
 export interface ChatDraftStore {
   outbox: ReturnType<typeof createTextOutbox>;
   mediaOutbox: ReturnType<typeof createMediaOutbox>;
+  dmOutbox: {
+    list(id: string): readonly DmOutboxRow[];
+    upsert(id: string, row: DmOutboxRow): void;
+    remove(id: string, key: string): void;
+    clear(id: string): void;
+    subscribe(listener: () => void): () => void;
+  };
+  restoreOutbox(
+    client: ChatClient,
+    readBytes: (uri: string) => Promise<ArrayBuffer>,
+    describe: (error: unknown) => string,
+  ): Promise<void>;
+  clearPersistedOutbox(): Promise<void>;
   read(key: string | undefined): ChatDraft;
   /**
    * Read-only lookup by accountId and chatId without changing existing key-based APIs.
@@ -42,12 +70,120 @@ export function chatDraftKey(
   return undefined;
 }
 
-export function createChatDraftStore(): ChatDraftStore {
+export function createChatDraftStore(options?: {
+  ownerId?: string;
+  storage?: OutboxStorage;
+  fileExists?: OutboxFileCheck;
+  persistence?: OutboxPersistence;
+}): ChatDraftStore {
   const drafts = new Map<string, ChatDraft>();
   const listeners = new Set<() => void>();
+  const dmRows = new Map<string, readonly DmOutboxRow[]>();
+  const dmListeners = new Set<() => void>();
+  const persistence = options?.persistence ?? (
+    options?.ownerId && options?.storage
+      ? createOutboxPersistence(options.storage, options.ownerId, options.fileExists ?? (async () => true))
+      : undefined
+  );
+  let restoredOnce = false;
 
   const notify = () => {
     for (const listener of listeners) listener();
+  };
+  const notifyDm = () => {
+    for (const listener of dmListeners) listener();
+  };
+
+  const toPersistedChatEntries = (
+    id: string,
+    tRows: readonly TextOutboxRow[],
+    mRows: readonly MediaRow[],
+  ): PersistedOutboxEntry[] => {
+    const now = new Date().toISOString();
+    const out: PersistedOutboxEntry[] = [];
+    for (const row of tRows) {
+      out.push({
+        key: row.key,
+        channel: "chat",
+        conversationId: id,
+        createdAt: now,
+        state: row.state,
+        reason: row.state === "failed" ? row.reason : undefined,
+        payload: { kind: "text", body: row.body, text: row.text, mentions: [...row.mentions], replyId: row.replyId },
+      });
+    }
+    for (const row of mRows) {
+      if (row.request.kind === "voice") {
+        out.push({
+          key: row.request.key,
+          channel: "chat",
+          conversationId: id,
+          createdAt: now,
+          state: row.state,
+          reason: row.reason,
+          dispatched: row.dispatched,
+          retryable: row.retryable,
+          invalidState: row.invalidState,
+          payload: { kind: "voice", input: row.request.input },
+        });
+      } else {
+        out.push({
+          key: row.request.key,
+          channel: "chat",
+          conversationId: id,
+          createdAt: row.request.sentAt || now,
+          state: row.state,
+          reason: row.reason,
+          dispatched: row.dispatched,
+          retryable: row.retryable,
+          invalidState: row.invalidState,
+          payload: {
+            kind: row.request.kind,
+            body: row.request.body,
+            text: row.request.text,
+            mentions: [...row.request.mentions],
+            replyId: row.request.replyId,
+            sentAt: row.request.sentAt,
+            images: row.request.images.map(img => ({
+              previewUri: img.previewUri,
+              width: img.input.width,
+              height: img.input.height,
+              path: img.input.path,
+              contentType: img.contentType,
+            })),
+          },
+        });
+      }
+    }
+    return out;
+  };
+
+  const persistChat = (id: string) => {
+    if (!persistence) return;
+    void persistence.saveConversation(
+      "chat",
+      id,
+      toPersistedChatEntries(id, textOutbox.read(id), mediaOutbox.list(id)),
+    );
+  };
+
+  const persistDm = (id: string, rows: readonly DmOutboxRow[]) => {
+    if (!persistence) return;
+    const entries: PersistedOutboxEntry[] = rows.map(row => ({
+      key: row.key,
+      channel: "dm",
+      conversationId: id,
+      createdAt: row.createdAt,
+      state: row.state,
+      reason: row.reason,
+      payload: {
+        kind: "dm",
+        body: row.body,
+        ...(row.share ? { share: row.share } : {}),
+        ...(row.recipientId ? { recipientId: row.recipientId } : {}),
+      },
+    }));
+    void persistence.saveConversation("dm", id, entries);
   };
 
   const read = (key: string | undefined): ChatDraft => {
@@ -83,15 +219,42 @@ export function createChatDraftStore(): ChatDraftStore {
     if (setEntry(key, draft)) notify();
   };
 
-  const textOutbox = createTextOutbox();
-  const mediaOutbox = createMediaOutbox();
+  const textOutbox = createTextOutbox(id => persistChat(id));
+  const mediaOutbox = createMediaOutbox(id => persistChat(id));
+  const emptyDm: readonly DmOutboxRow[] = [];
+  const dmOutbox: ChatDraftStore["dmOutbox"] = {
+    list: id => dmRows.get(id) ?? emptyDm,
+    upsert(id, row) {
+      const current = dmRows.get(id) ?? emptyDm;
+      const next = [row, ...current.filter(item => item.key !== row.key)];
+      dmRows.set(id, next);
+      persistDm(id, next);
+      notifyDm();
+    },
+    remove(id, key) {
+      const current = dmRows.get(id) ?? emptyDm;
+      const next = current.filter(item => item.key !== key);
+      if (next.length) dmRows.set(id, next);
+      else dmRows.delete(id);
+      persistDm(id, next);
+      notifyDm();
+    },
+    clear(id) {
+      if (dmRows.delete(id)) notifyDm();
+      void persistence?.clearConversation("dm", id);
+    },
+    subscribe(listener) {
+      dmListeners.add(listener);
+      return () => { dmListeners.delete(listener); };
+    },
+  };
   const outbox: ChatDraftStore["outbox"] = {
     ...textOutbox,
-    hasUnsent: () => textOutbox.hasUnsent() || mediaOutbox.hasUnsent(),
+    hasUnsent: () => textOutbox.hasUnsent() || mediaOutbox.hasUnsent() || dmRows.size > 0,
     status: id => textOutbox.status(id) ?? (mediaOutbox.list(id).some(row => row.state === "failed") ? "发送失败"
       : mediaOutbox.read(id) ? "发送中" : undefined),
     clear(id) { textOutbox.clear(id); mediaOutbox.clear(id); },
-    clearAll() { textOutbox.clearAll(); mediaOutbox.clearAll(); },
+    clearAll() { textOutbox.clearAll(); mediaOutbox.clearAll(); dmRows.clear(); notifyDm(); },
     subscribe(listener) {
       const text = textOutbox.subscribe(listener);
       const media = mediaOutbox.subscribe(listener);
@@ -103,9 +266,102 @@ export function createChatDraftStore(): ChatDraftStore {
       return () => { text(); media(); };
     },
   };
+
+  async function restoreOutbox(
+    client: ChatClient,
+    readBytes: (uri: string) => Promise<ArrayBuffer>,
+    describe: (error: unknown) => string,
+  ): Promise<void> {
+    if (!persistence || restoredOnce) return;
+    restoredOnce = true;
+    const restored: RestoredOutboxEntry[] = await persistence.loadRestored().catch(() => []);
+    if (!restored.length) return;
+    const chatTexts = new Map<string, TextOutboxRow[]>();
+    const chatMedias = new Map<string, MediaRow[]>();
+    const dms = new Map<string, DmOutboxRow[]>();
+    for (const entry of restored) {
+      if (entry.channel === "dm" && entry.payload.kind === "dm") {
+        const list = dms.get(entry.conversationId) ?? [];
+        list.push({
+          key: entry.key,
+          body: entry.payload.body,
+          share: entry.payload.share,
+          recipientId: entry.payload.recipientId,
+          createdAt: entry.createdAt,
+          state: "failed",
+          reason: entry.reason,
+        });
+        dms.set(entry.conversationId, list);
+      } else if (entry.channel === "chat" && entry.payload.kind === "text") {
+        const list = chatTexts.get(entry.conversationId) ?? [];
+        list.push({
+          key: entry.key,
+          body: entry.payload.body,
+          text: entry.payload.text,
+          mentions: [...entry.payload.mentions],
+          replyId: entry.payload.replyId,
+          state: "failed",
+          reason: entry.reason,
+        });
+        chatTexts.set(entry.conversationId, list);
+      } else if (entry.channel === "chat" && entry.payload.kind === "voice") {
+        const list = chatMedias.get(entry.conversationId) ?? [];
+        list.push({
+          request: { kind: "voice", key: entry.key, input: entry.payload.input },
+          state: "failed",
+          reason: entry.reason,
+          retryable: entry.retryable,
+          invalidState: entry.invalidState,
+          dispatched: entry.dispatched,
+        });
+        chatMedias.set(entry.conversationId, list);
+      } else if (entry.channel === "chat" && (entry.payload.kind === "message" || entry.payload.kind === "favorite")) {
+        const list = chatMedias.get(entry.conversationId) ?? [];
+        list.push({
+          request: {
+            kind: entry.payload.kind,
+            key: entry.key,
+            body: entry.payload.body,
+            text: entry.payload.text,
+            mentions: [...entry.payload.mentions],
+            replyId: entry.payload.replyId,
+            sentAt: entry.payload.sentAt,
+            images: entry.payload.images.map(img => ({
+              previewUri: img.previewUri,
+              contentType: img.contentType as "image/jpeg" | "image/png" | "image/webp" | "image/gif",
+              input: {
+                path: img.path,
+                ...(img.width ? { width: img.width } : {}),
+                ...(img.height ? { height: img.height } : {}),
+              },
+            })),
+          },
+          state: "failed",
+          reason: entry.reason,
+          retryable: entry.retryable,
+          invalidState: entry.invalidState,
+          dispatched: entry.dispatched,
+        });
+        chatMedias.set(entry.conversationId, list);
+      }
+    }
+    for (const [id, list] of chatTexts) textOutbox.restore(id, list);
+    for (const [id, list] of chatMedias) mediaOutbox.restore(id, list, client, readBytes, describe);
+    for (const [id, list] of dms) {
+      dmRows.set(id, list);
+    }
+    if (dms.size) notifyDm();
+  }
+
   return {
     outbox,
     mediaOutbox,
+    dmOutbox,
+    restoreOutbox,
+    clearPersistedOutbox: async () => {
+      outbox.clearAll();
+      await persistence?.clearAll();
+    },
     read,
     readByChatId,
     write,

@@ -22,7 +22,8 @@ import type { ReportReason } from "../../../contracts/community";
 import { findConversation } from "./client";
 import { poll } from "../state/polling";
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { useCallback, useEffect, useRef, useState, type ComponentRef, type ReactNode } from "react";
+import type { ChatDraftStore, DmOutboxRow } from "../chat/draftStore";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ComponentRef, type ReactNode } from "react";
 import { useWindowDimensions, FlatList, Keyboard, Platform, StyleSheet, Text, TextInput, View } from "react-native";
 import { Pressable } from "../components/TouchTarget";
 import type { ActorContext, CommunityActor } from "../../../contracts/community";
@@ -187,10 +188,11 @@ export function DmInbox({ client, community, viewer, enabled, share, onBack, onT
   </View>;
 }
 
-export function DmThread({ forwardTargets, ownerName, ownerAvatar, client, community, viewer, route, enabled, active, onBack, onSent, onBadgeRefresh, onOpenBirthday, openShare, resolveImage }: {
+export function DmThread({ forwardTargets, ownerName, ownerAvatar, client, community, viewer, route, enabled, active, draftStore, onBack, onSent, onBadgeRefresh, onOpenBirthday, openShare, resolveImage }: {
   forwardTargets: ForwardTargets; ownerName: string; ownerAvatar?: string | null;
   client: ReturnType<typeof withLocalDms>; community?: CommunityClient; viewer?: ActorContext;
   route: Extract<Route, { type: "dm-thread" }>; enabled: boolean; active: boolean;
+  draftStore?: ChatDraftStore;
   onBack: () => void; onSent: (conversationId: string) => void;
   onBadgeRefresh?: () => void; onOpenBirthday?: () => void;
   openShare: (target: CommunityShareTarget) => void; resolveImage?: ResolveSharedImage;
@@ -233,6 +235,16 @@ export function DmThread({ forwardTargets, ownerName, ownerAvatar, client, commu
   const [failedCode, setFailedCode] = useState<string>();
   const [decline, setDecline] = useState(false);
   const [actionsOpen, setActionsOpen] = useState(false);
+  const [failedKey, setFailedKey] = useState<string>();
+  const dmOutbox = draftStore?.dmOutbox;
+  const dmOutboxKey = id ?? (route.recipient?.id ? `recipient:${route.recipient.id}` : "");
+  const emptyDmRows: readonly DmOutboxRow[] = [];
+  const dmRows = useSyncExternalStore(
+    useCallback(listener => (dmOutbox ? dmOutbox.subscribe(listener) : () => {}), [dmOutbox]),
+    () => (dmOutbox && dmOutboxKey ? dmOutbox.list(dmOutboxKey) : emptyDmRows),
+    () => emptyDmRows,
+  );
+  const failedDmRow = dmRows.find(row => row.key === failedKey);
   const [blockConfirm, setBlockConfirm] = useState(false);
   const version = useRef(0);
   const cursorLoaded = useRef(false);
@@ -332,6 +344,7 @@ export function DmThread({ forwardTargets, ownerName, ownerAvatar, client, commu
       if (request !== version.current) return;
       const fatal = failure instanceof ApiProblemError && [401, 403, 404].includes(failure.status);
       if (fatal) {
+        if (dmOutbox && dmOutboxKey) dmOutbox.clear(dmOutboxKey);
         setFailed(errorText(failure));
         setFailedCode(failure.code);
         setOffline(false);
@@ -385,34 +398,58 @@ export function DmThread({ forwardTargets, ownerName, ownerAvatar, client, commu
     return () => cancelAnimationFrame(frame);
   }, [targetIndex, route.messageId, reduceMotion]);
 
-  async function send() {
-    const body = draft.trim();
-    if (!canWrite || writePending.current || (!body && !share)) return;
-    if (Array.from(body).length > DM_LIMIT) { setToast(`私信最多 ${DM_LIMIT} 字。`); return; }
-    const input = share ? structuredShareInput(share, body) : { body };
+  async function send(retryRow?: DmOutboxRow) {
+    const body = retryRow ? retryRow.body : draft.trim();
+    const rowShare = retryRow ? retryRow.share : share;
+    if (!canWrite || writePending.current || (!body && !rowShare)) return;
+    if (!retryRow && Array.from(body).length > DM_LIMIT) { setToast(`私信最多 ${DM_LIMIT} 字。`); return; }
+    const input = rowShare ? structuredShareInput(rowShare, body) : { body };
     const signature = JSON.stringify(input);
-    if (attempt.current?.signature !== signature) attempt.current = { signature, key: createCommandKey("dm-send") };
+    const key = retryRow ? retryRow.key : (
+      attempt.current?.signature === signature ? attempt.current.key : createCommandKey("dm-send")
+    );
+    if (!retryRow) attempt.current = { signature, key };
     writePending.current = true;
     version.current++;
     readPending.current = false;
     setBusy(true);
     try {
-      const result = id ? await client.send(id, input, attempt.current.key)
-        : await client.start({ ...input, recipientId: route.recipient!.id }, attempt.current.key);
+      const targetRecipient = retryRow?.recipientId ?? route.recipient?.id;
+      const result = id ? await client.send(id, input, key)
+        : await client.start({ ...input, recipientId: targetRecipient! }, key);
       if (!mounted.current) return;
+      if (dmOutbox) {
+        if (dmOutboxKey) dmOutbox.remove(dmOutboxKey, key);
+        dmOutbox.remove(result.conversation.id, key);
+      }
       setVerified(true);
       setId(result.conversation.id);
       setConversation(result.conversation);
       setMessages(items => [result.message, ...items.filter(item => item.id !== result.message.id)]);
-      setDraft("");
-      draftSelection.current = undefined;
-      setCaret(undefined);
-      setShare(undefined);
-      attempt.current = undefined;
+      if (!retryRow) {
+        setDraft("");
+        draftSelection.current = undefined;
+        setCaret(undefined);
+        setShare(undefined);
+        attempt.current = undefined;
+      }
       list.current?.scrollToOffset({ offset: 0, animated: !reduceMotion });
       if (!route.conversationId || route.share) onSent(result.conversation.id);
     } catch (failure) {
-      if (mounted.current) setToast(errorText(failure));
+      const reason = errorText(failure);
+      if (dmOutbox && dmOutboxKey) {
+        if (inboxAccessDenied(failure)) dmOutbox.clear(dmOutboxKey);
+        else dmOutbox.upsert(dmOutboxKey, {
+          key,
+          body,
+          share: rowShare,
+          recipientId: retryRow?.recipientId ?? route.recipient?.id,
+          createdAt: retryRow?.createdAt ?? new Date().toISOString(),
+          state: "failed",
+          reason,
+        });
+      }
+      if (mounted.current) setToast(reason);
     } finally {
       writePending.current = false;
       if (mounted.current) setBusy(false);
@@ -540,7 +577,19 @@ export function DmThread({ forwardTargets, ownerName, ownerAvatar, client, commu
           {content ?? <Text style={[surface.msgText, mine && !pure && { color: theme.mineText }, pure && surface.emojiOnlyText]}>{text}</Text>}
         </View>
       </View>
-    </View>;
+      <BottomSheet visible={!!failedDmRow} title="发送未完成" onClose={() => setFailedKey(undefined)}>
+      <Text style={s.muted}>{failedDmRow?.reason}</Text>
+      <CommunityButton label="重新发送" primary disabled={busy || !canWrite} onPress={() => {
+        const target = failedDmRow;
+        setFailedKey(undefined);
+        if (target) void send(target);
+      }} />
+      <CommunityButton label="删除" onPress={() => {
+        if (failedDmRow && dmOutbox && dmOutboxKey) dmOutbox.remove(dmOutboxKey, failedDmRow.key);
+        setFailedKey(undefined);
+      }} />
+    </BottomSheet>
+  </View>;
   }
 
   return <View ref={keyboardAvoidRef} collapsable={false} onLayout={keyboard.measure} style={s.flex}>
@@ -565,7 +614,24 @@ export function DmThread({ forwardTargets, ownerName, ownerAvatar, client, commu
         keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"} keyboardShouldPersistTaps="handled"
         onScroll={event => { offset.current = event.nativeEvent.contentOffset.y; }}
         contentContainerStyle={surface.listContent}
-        ListEmptyComponent={offline ? <Text style={s.notice}>本机暂无这段记录，联网后自动更新</Text> : undefined}
+        ListEmptyComponent={offline && !dmRows.length ? <Text style={s.notice}>本机暂无这段记录，联网后自动更新</Text> : undefined}
+        ListHeaderComponent={dmRows.length ? <View style={{ gap: 6 }}>
+          {dmRows.map(row => (
+            <View key={row.key} style={[surface.msgRow, surface.msgRowMine]}>
+              <Pressable accessibilityRole="button" accessibilityLabel="处理发送失败的私信"
+                onPress={() => setFailedKey(row.key)}
+                style={{ width: 32, minHeight: 44, alignItems: "center", justifyContent: "center" }} hitSlop={12}>
+                <Ionicons name="alert-circle" size={21} color={ui.danger} />
+              </Pressable>
+              <View style={[surface.bubbleWrap, surface.bubbleWrapMine, { maxWidth: Math.round(width * CHAT_BUBBLE_WIDTH_FRACTION) }]}>
+                <View style={[surface.bubble, { backgroundColor: theme.mineBg, ...bubbleCorners(true, false, false) }]}>
+                  {!!row.body && <Text style={[surface.msgText, { color: theme.mineText }]}>{row.body}</Text>}
+                  {!row.body && row.share && <Text style={[surface.msgText, { color: theme.mineText }]}>转发内容</Text>}
+                </View>
+              </View>
+            </View>
+          ))}
+        </View> : undefined}
         onScrollToIndexFailed={({ index, averageItemLength }) => list.current?.scrollToOffset({ offset: index * averageItemLength, animated: !reduceMotion })}
         ListFooterComponent={cursor ? <CommunityButton label="加载更多" disabled={loading || busy} onPress={() => void load(cursor)} /> : undefined}
         renderItem={({ item, index }) => {
@@ -597,7 +663,19 @@ export function DmThread({ forwardTargets, ownerName, ownerAvatar, client, commu
                 content.record ? <RecordCard record={content.record} color={item.mine ? theme.mineText : ui.ink} onLongPress={hold} /> : null,
                 content.text, neighbor(messages[index + 1]), neighbor(messages[index - 1]))}
             </Pressable>
-          </View>;
+            <BottomSheet visible={!!failedDmRow} title="发送未完成" onClose={() => setFailedKey(undefined)}>
+      <Text style={s.muted}>{failedDmRow?.reason}</Text>
+      <CommunityButton label="重新发送" primary disabled={busy || !canWrite} onPress={() => {
+        const target = failedDmRow;
+        setFailedKey(undefined);
+        if (target) void send(target);
+      }} />
+      <CommunityButton label="删除" onPress={() => {
+        if (failedDmRow && dmOutbox && dmOutboxKey) dmOutbox.remove(dmOutboxKey, failedDmRow.key);
+        setFailedKey(undefined);
+      }} />
+    </BottomSheet>
+  </View>;
           if (!selection) return bubble;
           return <Pressable accessibilityRole="checkbox" accessibilityState={{ checked }}
             style={s.selectionRow} onPress={() => setSelection(checked ? selection.filter(key => key !== item.id) : [...selection, item.id])}>
@@ -703,6 +781,18 @@ export function DmThread({ forwardTargets, ownerName, ownerAvatar, client, commu
     <BottomSheet glass visible={actionsOpen} onClose={() => setActionsOpen(false)} title="私信操作">
       {dismiss => <GlassActionGroups main={threadMainActions}
         danger={threadDangerActions.map(action => ({ ...action, onPress: () => dismiss(action.onPress) }))} />}
+    </BottomSheet>
+    <BottomSheet visible={!!failedDmRow} title="发送未完成" onClose={() => setFailedKey(undefined)}>
+      <Text style={s.muted}>{failedDmRow?.reason}</Text>
+      <CommunityButton label="重新发送" primary disabled={busy || !canWrite} onPress={() => {
+        const target = failedDmRow;
+        setFailedKey(undefined);
+        if (target) void send(target);
+      }} />
+      <CommunityButton label="删除" onPress={() => {
+        if (failedDmRow && dmOutbox && dmOutboxKey) dmOutbox.remove(dmOutboxKey, failedDmRow.key);
+        setFailedKey(undefined);
+      }} />
     </BottomSheet>
   </View>;
 }

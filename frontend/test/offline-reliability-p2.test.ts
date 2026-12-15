@@ -1,0 +1,198 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { ChatClient } from "../src/chat/client.ts";
+import { createChatDraftStore } from "../src/chat/draftStore.ts";
+import {
+  createOutboxPersistence,
+  MISSING_ATTACHMENT_REASON,
+  outboxStorageKey,
+  restorePersistedOutboxEntries,
+  type OutboxStorage,
+} from "../src/chat/outboxPersistence.ts";
+import {
+  createPushUnbindCompensation,
+  MAX_PUSH_UNBIND_RETRIES,
+  PUSH_UNBIND_COMPENSATION_KEY,
+  unbindBackoffMs,
+} from "../src/push/unbindCompensation.ts";
+
+function memoryStorage(): OutboxStorage & { data: Map<string, string> } {
+  const data = new Map<string, string>();
+  return {
+    data,
+    async getItem(key: string) { return data.get(key) ?? null; },
+    async setItem(key: string, value: string) { data.set(key, value); },
+    async removeItem(key: string) { data.delete(key); },
+  };
+}
+
+test("cross-restart outbox restores text, reply, DM, and valid/missing attachments without auto-sending", async () => {
+  const storage = memoryStorage();
+  const validFiles = new Set(["file:///valid-photo.jpg", "file:///valid-voice.m4a"]);
+  const fileExists = async (uri: string) => validFiles.has(uri);
+
+  // Simulate previous session writing queued/sending/failed entries across chat & dm
+  const persistence = createOutboxPersistence(storage, "owner-1", fileExists);
+  await persistence.saveConversation("chat", "chat-1", [
+    {
+      key: "k-text",
+      channel: "chat",
+      conversationId: "chat-1",
+      createdAt: "2026-12-16T00:00:00.000Z",
+      state: "sending",
+      payload: { kind: "text", body: "你好", text: "你好", mentions: [], replyId: "m0" },
+    },
+    {
+      key: "k-photo-ok",
+      channel: "chat",
+      conversationId: "chat-1",
+      createdAt: "2026-12-16T00:00:01.000Z",
+      state: "failed",
+      payload: {
+        kind: "message",
+        body: "",
+        text: "",
+        mentions: [],
+        sentAt: "2026-12-16T00:00:01.000Z",
+        images: [{ previewUri: "file:///valid-photo.jpg", path: "p1.jpg", contentType: "image/jpeg" }],
+      },
+    },
+    {
+      key: "k-photo-missing",
+      channel: "chat",
+      conversationId: "chat-1",
+      createdAt: "2026-12-16T00:00:02.000Z",
+      state: "sending",
+      payload: {
+        kind: "favorite",
+        body: "[011120 收藏表情 v1]",
+        text: "",
+        mentions: [],
+        sentAt: "2026-12-16T00:00:02.000Z",
+        images: [{ previewUri: "file:///expired-sticker.png", path: "s1.png", contentType: "image/png" }],
+      },
+    },
+    {
+      key: "k-voice-missing",
+      channel: "chat",
+      conversationId: "chat-1",
+      createdAt: "2026-12-16T00:00:03.000Z",
+      state: "sending",
+      payload: { kind: "voice", input: { audio: "", durationMs: 2500, mime: "audio/mp4" } },
+    },
+  ]);
+  await persistence.saveConversation("dm", "dm-1", [
+    {
+      key: "k-dm",
+      channel: "dm",
+      conversationId: "dm-1",
+      createdAt: "2026-12-16T00:00:04.000Z",
+      state: "failed",
+      reason: "网络未连接",
+      payload: { kind: "dm", body: "私信重发" },
+    },
+  ]);
+
+  let sendCalls = 0;
+  const fakeClient = {
+    sendMessage: async () => { sendCalls += 1; throw new Error("must not auto-send"); },
+    sendVoice: async () => { sendCalls += 1; throw new Error("must not auto-send"); },
+  } as unknown as ChatClient;
+
+  // Cold restart into owner-1
+  const store = createChatDraftStore({ ownerId: "owner-1", storage, fileExists });
+  await store.restoreOutbox(fakeClient, async () => new ArrayBuffer(0), () => "err");
+
+  // Must NEVER auto-send on startup
+  assert.equal(sendCalls, 0);
+
+  const textRows = store.outbox.read("chat-1");
+  assert.equal(textRows.length, 1);
+  assert.equal(textRows[0].state, "failed");
+  assert.equal(textRows[0].replyId, "m0");
+
+  const mediaRows = store.mediaOutbox.list("chat-1");
+  assert.equal(mediaRows.length, 3);
+  const okPhoto = mediaRows.find(r => r.request.key === "k-photo-ok");
+  const missingPhoto = mediaRows.find(r => r.request.key === "k-photo-missing");
+  const missingVoice = mediaRows.find(r => r.request.key === "k-voice-missing");
+  assert.equal(okPhoto?.state, "failed");
+  assert.equal(okPhoto?.retryable, true);
+  assert.equal(missingPhoto?.state, "failed");
+  assert.equal(missingPhoto?.retryable, false);
+  assert.equal(missingPhoto?.reason, MISSING_ATTACHMENT_REASON);
+  assert.equal(missingVoice?.state, "failed");
+  assert.equal(missingVoice?.retryable, false);
+  assert.equal(missingVoice?.reason, MISSING_ATTACHMENT_REASON);
+
+  const dmRows = store.dmOutbox.list("dm-1");
+  assert.equal(dmRows.length, 1);
+  assert.equal(dmRows[0].state, "failed");
+  assert.equal(dmRows[0].body, "私信重发");
+
+  // Account isolation: owner-2 sees nothing from owner-1
+  const otherStore = createChatDraftStore({ ownerId: "owner-2", storage, fileExists });
+  await otherStore.restoreOutbox(fakeClient, async () => new ArrayBuffer(0), () => "err");
+  assert.equal(otherStore.outbox.read("chat-1").length, 0);
+  assert.equal(otherStore.mediaOutbox.list("chat-1").length, 0);
+  assert.equal(otherStore.dmOutbox.list("dm-1").length, 0);
+
+  // Removing / clearing cleans up persisted storage
+  store.outbox.removeFailed("chat-1", "k-text");
+  store.dmOutbox.remove("dm-1", "k-dm");
+  await store.clearPersistedOutbox();
+  assert.equal(storage.data.has(outboxStorageKey("owner-1")), false);
+
+  // Direct pure check on restorePersistedOutboxEntries
+  const direct = await restorePersistedOutboxEntries([
+    {
+      key: "v-ok",
+      channel: "chat",
+      conversationId: "c2",
+      createdAt: "2026-12-16T00:00:00.000Z",
+      state: "sending",
+      payload: { kind: "voice", input: { audio: "UklGRg==", durationMs: 1200, mime: "audio/mp4" } },
+    },
+  ], fileExists);
+  assert.equal(direct[0].state, "failed");
+  assert.equal(direct[0].retryable, true);
+});
+
+test("push unbind compensation retries with backoff, drops after max retries, and prevents mis-unbind after re-login", async () => {
+  const storage = memoryStorage();
+  const comp = createPushUnbindCompensation(storage);
+
+  // 1. Logout unbind fails -> records lightweight entry without accessToken
+  const t0 = Date.parse("2026-12-16T00:00:00.000Z");
+  await comp.recordFailure({ installationId: "inst-1", baseUrl: "https://api.test/" }, t0);
+  const raw = storage.data.get(PUSH_UNBIND_COMPENSATION_KEY) ?? "";
+  assert.equal(raw.includes("Bearer"), false);
+  assert.equal((await comp.listPending()).length, 1);
+
+  // 2. Before backoff elapses, non-forced flush skips execution
+  let attempts = 0;
+  const early = await comp.flush(async () => { attempts += 1; return "done"; }, { nowMs: t0 + 1000 });
+  assert.equal(attempts, 0);
+  assert.equal(early.remaining, 1);
+
+  // 3. After backoff elapses, retry failure increments retryCount
+  const t1 = t0 + unbindBackoffMs(0) + 1;
+  const retried = await comp.flush(async () => { attempts += 1; return "retry"; }, { nowMs: t1 });
+  assert.equal(attempts, 1);
+  assert.equal(retried.remaining, 1);
+  assert.equal((await comp.listPending())[0].retryCount, 1);
+
+  // 4. Anti-mis-unbind: if a new login binds the same installationId, pending unbind is cancelled
+  await comp.markDeviceBound("inst-1", t1 + 500);
+  assert.equal((await comp.listPending()).length, 0);
+  const afterRelogin = await comp.flush(async () => { attempts += 1; return "done"; }, { nowMs: t1 + 100_000, force: true });
+  assert.equal(attempts, 1);
+  assert.equal(afterRelogin.remaining, 0);
+
+  // 5. Max retries exhaustion drops entry cleanly
+  await comp.recordFailure({ installationId: "inst-2", baseUrl: "https://api.test" }, t0);
+  for (let i = 0; i < MAX_PUSH_UNBIND_RETRIES; i++) {
+    await comp.flush(async () => "retry", { nowMs: t0 + 1_000_000 * (i + 1), force: true });
+  }
+  assert.equal((await comp.listPending()).length, 0);
+});

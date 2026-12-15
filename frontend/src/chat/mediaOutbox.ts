@@ -6,7 +6,14 @@ export type MediaRequest =
   | { kind: "voice"; key: string; input: ChatVoiceInput }
   | { kind: "message" | "favorite"; key: string; body: string; text: string;
       mentions: string[]; images: ChatImageDraft[]; replyId?: string; sentAt: string };
-export type MediaRow = { request: MediaRequest; state: "sending" | "failed"; reason?: string; retryable?: boolean; invalidState?: boolean };
+export type MediaRow = {
+  request: MediaRequest;
+  state: "sending" | "failed";
+  reason?: string;
+  retryable?: boolean;
+  invalidState?: boolean;
+  dispatched?: boolean;
+};
 type Task = {
   row: MediaRow;
   client: ChatClient;
@@ -18,7 +25,7 @@ type Task = {
 };
 
 // Owned by the signed-in world, so requests can settle while their screen is absent.
-export function createMediaOutbox() {
+export function createMediaOutbox(onChange?: (id: string, rows: readonly MediaRow[]) => void) {
   const tasks = new Map<string, Map<string, Task>>();
   const rows = new Map<string, readonly MediaRow[]>();
   const empty: readonly MediaRow[] = [];
@@ -26,10 +33,11 @@ export function createMediaOutbox() {
   const previews = new Map<string, (image: ChatImageDraft) => void>();
   const listeners = new Set<() => void>();
   const receipts = new Set<(id: string, result: ChatSendResult) => void>();
-  function notify(id: string) {
+  function notify(id: string, persist = true) {
     const batch = tasks.get(id);
     if (batch?.size) rows.set(id, Array.from(batch.values(), task => task.row).reverse());
     else { tasks.delete(id); rows.delete(id); }
+    if (persist) onChange?.(id, list(id));
     for (const listener of listeners) listener();
   }
   function release(task: Task) {
@@ -81,6 +89,7 @@ export function createMediaOutbox() {
           const code = (error as { code?: string } | null)?.code;
           const expired = invalidReply();
           task.row = { request, state: "failed",
+            dispatched: task.dispatched,
             invalidState: code === "INVALID_STATE",
             retryable: !expired && code !== "VOICE_LIMIT" && code !== "VOICE_NOT_UNDERSTOOD",
             reason: expired ? "引用已失效，请移除此消息后重新编辑。"
@@ -144,6 +153,32 @@ export function createMediaOutbox() {
       }
     },
     clear,
+    restore(
+      id: string,
+      restoredRows: readonly MediaRow[],
+      client: ChatClient,
+      readBytes: Task["readBytes"],
+      describe: Task["describe"],
+    ) {
+      if (!restoredRows.length) return;
+      const batch = tasks.get(id) ?? new Map<string, Task>();
+      let changed = false;
+      for (const row of restoredRows) {
+        if (batch.has(row.request.key)) continue;
+        batch.set(row.request.key, {
+          row: { ...row, state: "failed" },
+          client,
+          readBytes,
+          describe,
+          dispatched: Boolean(row.dispatched),
+        });
+        changed = true;
+      }
+      if (changed) {
+        tasks.set(id, batch);
+        notify(id, false);
+      }
+    },
     clearAll() { for (const id of tasks.keys()) clear(id); },
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     onSent(listener: (id: string, result: ChatSendResult) => void) {
