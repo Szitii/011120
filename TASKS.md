@@ -951,3 +951,8 @@
 - [x] [#251](https://github.com/Szitii/011120/issues/251) 已 @yl17148 请求自建纪念日满 20 条原子编辑，待后端契约。家机自主修改继续暂缓。
 - [x] 已登录后收到服务端明确的缺生日或未满龄 403，进入现有受限页，失效旧身份缓存和家机列表请求。保留注册补录流程，隔离旧请求与并发拦截。frontend 下 npx tsc --noEmit、npm test（473/473）、git diff --check 通过，8086 iOS bundle HTTP 200。
 - [ ] 真机待验已登录切回前台后触发门禁、跨设备补录后重新检查、受限页支持与导出。原生推送待安装包，不以 Expo Go 替代。
+
+### 2026-12-15 22:02（北京时间）｜W66 PR #252 合并与聊天记录导入只读核查（Antigravity 接手）
+
+- [x] 核查 PR #252（`登录后统一处理成年门禁并隔离过期请求`，commit `727d5f6`）：远端 CI（`domain`、`postgres-contract`）全绿，本地 `npx tsc --noEmit`、`npm test`（473/473）、`git diff --check` 全绿，已合并推送至 `origin/main` 并同步 `origin/feat/community-reliability`。
+- [x] 只读核查 `docs/FRONTEND_HANDOFF.md` 第 66.1 / 67 节、`contracts/openapi/v0.yaml` 与 `frontend/src/adapters/real-api.ts`：确认后端已上线 `POST /v0/chat-logs/speakers` 与 `POST /v0/companion-imports/chat-log`（支持 WeFlow JSON/ChatLab、WeChatMsg CSV、QQChatExporter、Telegram JSON、WhatsApp txt，返回 `ImportReview` + `chatLog` 并接入现有 `POST /v0/companion-imports/{importId}/approve` 审核流）；前端尚未接入这两个新端点及 `body` 整段人设候选项，待用户确认后排期实现。
