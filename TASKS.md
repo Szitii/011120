@@ -1011,3 +1011,7 @@
 - [x] **聊天页顶部轻提示定位调整**：将 `frontend/src/chat/ChatScreen.tsx` 的 `<TopGlassToast topOffset={CHAT_HEADER_HEIGHT + SPACING.gridGap} ... />` 下移至 54px 顶栏下方，避免离线或操作轻提示遮挡顶栏对方头像与昵称。
 - [x] **单测与校验**：新增 `frontend/test/chat-offline-snapshot-toast.test.ts`，在 `frontend/` 下通过 `npx tsc --noEmit`、全量 `npm test`（483/483）、`git diff --check` 与 8086 iOS bundle HTTP 200。
 - [ ] 待统一真机验收：联网浏览多条聊天记录后杀进程断网重进，确认完整保留多条历史记录且顶部轻提示不遮挡顶栏对方头像与昵称。
+
+### 2026-12-16 03:22（北京时间）｜聊天记录导入修复
+- [x] 上传前明确确认，真实对话示例默认不选，所选说话人不足 30 条禁止提交，按 JSON 转义后的请求字节数校验。类型检查、486 项测试及差异检查通过。
+- [ ] 真机复验上传确认与审核勾选交互。

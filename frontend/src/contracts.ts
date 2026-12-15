@@ -182,6 +182,7 @@ export type ChatLogFormat =
   | "QQ_EXPORTER"
   | "TELEGRAM_JSON"
   | "WHATSAPP_TEXT"
+  | "PLAIN_JSON"
   | "PLAIN_TEXT";
 
 export interface ChatLogSpeaker {

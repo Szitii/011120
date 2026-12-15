@@ -4,8 +4,10 @@ import { ApiProblemError, RealApiAdapter } from "../src/adapters/real-api.ts";
 import {
   CHAT_LOG_BYTE_LIMIT,
   CHAT_LOG_CHAR_LIMIT,
+  canSubmitChatLog,
   chatLogErrorMessage,
   formatChatLogFormatLabel,
+  fromChatLog,
   isOversizedChatLog,
   pickDefaultChatLogSpeaker,
 } from "../src/onboarding/chat-log-import.ts";
@@ -97,4 +99,31 @@ test("pickDefaultChatLogSpeaker prefers highest-volume non-self speaker and hand
   assert.match(chatLogErrorMessage(new ApiProblemError(400, "CHAT_LOG_UNREADABLE", "VALIDATION", "DO_NOT_RETRY", "bad"), "limit"), /无法识别/);
   assert.match(chatLogErrorMessage(new ApiProblemError(400, "CHAT_LOG_SPEAKER_UNKNOWN", "VALIDATION", "DO_NOT_RETRY", "who"), "limit"), /说话人/);
   assert.match(chatLogErrorMessage(new ApiProblemError(413, "PAYLOAD_TOO_LARGE", "VALIDATION", "DO_NOT_RETRY", "big"), "limit"), /4\.5 MB/);
+});
+
+test("speaker eligibility starts at 30 messages per speaker", () => {
+  const peer = { id: "peer", name: "甲", messages: 29, self: false };
+  assert.equal(canSubmitChatLog(true), false);
+  assert.equal(canSubmitChatLog(true, peer), false);
+  assert.equal(canSubmitChatLog(false, { ...peer, messages: 30 }), false);
+  assert.equal(canSubmitChatLog(true, { ...peer, messages: 30 }), true);
+  assert.equal(pickDefaultChatLogSpeaker([peer, { ...peer, id: "other" }]), undefined);
+  assert.equal(pickDefaultChatLogSpeaker([{ ...peer, messages: 30 }])?.id, peer.id);
+});
+
+test("escaped JSON body includes the envelope, speaker and UTF-8 name", () => {
+  const fields = { speaker: 'a"b', name: "小甲" };
+  for (const extra of [undefined, fields]) {
+    const space = CHAT_LOG_BYTE_LIMIT - Buffer.byteLength(JSON.stringify({ text: "", ...extra }));
+    const text = "\0".repeat(Math.floor(space / 6)) + "a".repeat(space % 6);
+    assert.equal(isOversizedChatLog(text, undefined, extra), false);
+    assert.equal(isOversizedChatLog(text + "a", undefined, extra), true);
+  }
+  assert.equal(isOversizedChatLog('"\\\n'.repeat(800_000)), true);
+});
+
+test("chat review detection covers restored reviews without chatLog metadata", () => {
+  assert.equal(fromChatLog({ parserVersion: "1", chatLog: { format: "PLAIN_JSON", messages: 30, examples: 1 } }), true);
+  assert.equal(fromChatLog({ parserVersion: "chat-log/1" }), true);
+  assert.equal(fromChatLog({ parserVersion: "card/1" }), false);
 });
