@@ -179,3 +179,22 @@ test("回复重试失败保留原气泡，确认后清缓存且迟到页不能�
   assert.deepEqual(client.localHistory!().get(chat.id), [original]);
   assert.equal((await client.getChat(chat.id)).items[0].status, "FAILED");
 });
+
+test("列表权限撤销后旧会话请求不得重新填充搜索历史", async () => {
+  const page: ChatPage = { chat, items: [original], nextCursor: null };
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  const client = createChatClient(async <T>(_method: string, path: string) => {
+    if (path === "/v0/chats") throw { status: 403 };
+    if (path.includes("?cursor=")) await wait;
+    return page as T;
+  });
+  await client.getChat(chat.id);
+  const late = client.getChat(chat.id, "older");
+  await assert.rejects(client.listChats());
+  release();
+  await assert.rejects(late);
+  assert.equal(client.localHistory!().size, 0);
+  await client.getChat(chat.id);
+  assert.equal(client.localHistory!().size, 1);
+});
