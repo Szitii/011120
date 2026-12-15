@@ -74,7 +74,7 @@ export function ChatExcerptSheet({ messages, ids, unavailable, album, albumName,
         setNotice("已请求下载图片。");
       } else if (target === "share") {
         const sharing = await import("expo-sharing");
-        if (!await sharing.isAvailableAsync()) { setNotice("系统分享不可用，可以先保存图片。"); return; }
+        if (!await sharing.isAvailableAsync()) { setNotice("当前无法打开分享面板，可以先保存图片。"); return; }
         if (current()) await sharing.shareAsync(uri, { mimeType: "image/png", UTI: "public.png" });
       } else {
         const result = await exportImageToLibrary(() => current() ? uri : undefined);
@@ -102,7 +102,7 @@ export function ChatExcerptSheet({ messages, ids, unavailable, album, albumName,
       {album && <CommunityButton label={saved.current ? "已保存" : busy === "home" ? "保存中…" : "存到小家相册"} disabled={disabled || saved.current}
         onPress={() => void output("home")} />}
       <CommunityButton label={Platform.OS === "web" ? "下载" : "存到手机"} disabled={disabled} onPress={() => void output("phone")} />
-      {Platform.OS !== "web" && <CommunityButton label="系统分享" primary disabled={disabled} onPress={() => void output("share")} />}
+      {Platform.OS !== "web" && <CommunityButton label="分享图片" primary disabled={disabled} onPress={() => void output("share")} />}
     </View>}>
     {reviewed && !imagesReady && <Text style={{ color: ui.muted }}>图片加载完成后可保存或分享。</Text>}
     {reviewed ? <View ref={capture} collapsable={false} onLayout={({ nativeEvent }) => {

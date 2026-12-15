@@ -929,7 +929,7 @@ export function ComposePostScreen({
               pressed && canPublish && { opacity: 0.85 },
             ]}
           >
-            <Text style={s.publishText}>{isPublishing ? "发布中" : "发布"}</Text>
+            <Text style={[s.publishText, !canPublish && s.publishTextDisabled]}>{isPublishing ? "发布中" : "发布"}</Text>
           </Pressable>
         </View>
       </View>
@@ -1290,8 +1290,9 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     borderRadius: RADIUS.pill,
     backgroundColor: ui.accent,
   },
-  publishBtnDisabled: { backgroundColor: ui.accentWash },
+  publishBtnDisabled: { backgroundColor: ui.accentWash, borderWidth: StyleSheet.hairlineWidth, borderColor: ui.line },
   publishText: { fontSize: 14, fontWeight: "700", color: ui.onAccent },
+  publishTextDisabled: { color: ui.muted },
   scroll: { flex: 1 },
   content: {
     paddingHorizontal: CHROME.screenInset,

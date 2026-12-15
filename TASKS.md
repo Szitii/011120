@@ -976,3 +976,10 @@
 - [x] W62–W68 前端真机待验项已全部验收通过并销项；`#206` 原生锁屏推送安装包复测与 `#251` 自建纪念日满 20 条后端原子编辑保持待后端/原生包状态。
 - [ ] #206 原生锁屏推送真实安装包配置与真机联调（待原生安装包与测试环境 PUSH 开关）。
 - [ ] #251 自建纪念日满 20 条后端原子编辑接口联调（待后端契约）。
+
+### 2026-12-15 23:41（北京时间）｜W69 第 4 波 P1 全站文案与质感总检（本地待验）
+
+- [x] **P1 文案总审**：清除 `ChatExcerptSheet.tsx`、`album/actions.ts`、`AlbumScreen.tsx` 中的「系统分享」旧文案（统一改为「分享图片」/「当前无法打开分享面板」）；移除 `ShellScreens.tsx` 的「演示数据」（改为「社区动态 · 预览」）与 `LegalScreen.tsx` 的「结构占位文本（待法务确认）」开发/内部说明，复核全站用户可见文案零残留「主人」。
+- [x] **P1 胶囊与 UI 质感总检**：修复 `ComposePostScreen.tsx` 发布按钮禁用态浅底（`ui.accentWash`）配白字（`ui.onAccent`）的低对比度问题（改为 `ui.muted` + 0.5px 描边）；统一 `ConnectionForm.tsx` 与 `ShellScreens.tsx`（`lifeContinuityCard` / `timelineCard`）为 `0.5px` 细描边（`StyleSheet.hairlineWidth`），核验设置页危险操作行均无 `>` 跳转箭头。
+- [x] 在 `frontend/` 下通过 `npx tsc --noEmit`、`npm test`（475/475）、`git diff --check` 与 8086 iOS bundle HTTP 200；改动保留在本地，暂不推 `origin/main`。
+- [x] 真机验收通过（2026-12-16 00:01）：发帖页禁用态「发布」按钮对比度、长截图/相册分享面板文案、法律条款页与预览模式标题已验，由 `feat/community-reliability` 合并推送至 `origin/main`。

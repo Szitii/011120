@@ -250,7 +250,7 @@ export async function shareNativeMediaFile(deps: NativeMediaShareDeps): Promise<
     return { status: "completed" };
   } catch (error) {
     if (isShareAbortError(error)) return { status: "canceled" };
-    return { status: "failed", message: "未能调起系统分享，请稍后重试。" };
+    return { status: "failed", message: "未能打开分享面板，请稍后重试。" };
   }
 }
 

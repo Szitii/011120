@@ -111,7 +111,7 @@ export function WorldScreen({
       scrollEventThrottle={100}
     >
       <View style={styles.feedHeading}>
-        <Text style={styles.feedTitle}>{isMockMode ? "社区动态 · 演示数据" : "社区动态"}</Text>
+        <Text style={styles.feedTitle}>{isMockMode ? "社区动态 · 预览" : "社区动态"}</Text>
         {onPreviewFriend && <CommunityButton label="互关好友" onPress={onPreviewFriend} glass />}
       </View>
 
@@ -895,10 +895,10 @@ export const createStyles = (ui: UiPalette) => StyleSheet.create({
   lifePage: { padding: CHROME.screenInset, paddingBottom: 44 },
   lifeSub: { marginTop: 10, fontSize: 14, lineHeight: 22, color: ui.muted },
   lifeTimelineList: { marginTop: 22, gap: 10 },
-  lifeContinuityCard: { padding: CHROME.screenInset, borderRadius: RADIUS.cardOuter, backgroundColor: ui.white, ...SOFT_SURFACE_SHADOW, shadowColor: ui.shadow },
+  lifeContinuityCard: { padding: CHROME.screenInset, borderRadius: RADIUS.cardOuter, backgroundColor: ui.white, borderWidth: StyleSheet.hairlineWidth, borderColor: ui.line, ...SOFT_SURFACE_SHADOW, shadowColor: ui.shadow },
   lifeCardContent: { gap: CHROME.gridGap / 2 },
   lifeContinuityTitle: { marginTop: 7, fontSize: 16, lineHeight: 22, fontWeight: "700", color: ui.ink },
-  timelineCard: { marginTop: CHROME.gridGap, padding: CHROME.screenInset, borderRadius: RADIUS.cardOuter, backgroundColor: ui.white },
+  timelineCard: { marginTop: CHROME.gridGap, padding: CHROME.screenInset, borderRadius: RADIUS.cardOuter, backgroundColor: ui.white, borderWidth: StyleSheet.hairlineWidth, borderColor: ui.line },
   accountHandle: { marginTop: 3, fontSize: 11, color: ui.placeholder },
   accountArrow: { fontSize: 22, color: ui.placeholder, fontWeight: "300" },
 

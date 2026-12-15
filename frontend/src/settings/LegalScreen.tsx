@@ -20,7 +20,7 @@ export const LEGAL_DOCUMENTS: Record<LegalDocKind, LegalDocumentContent> = {
   terms: {
     title: "用户协议",
     statusBadge: "待法务确认",
-    notice: "当前页面为协议结构占位文本（待法务确认），正式条款以运营主体最终审定并公布的版本为准。",
+    notice: "正式服务条款以公布版本为准，如有更新将在本页同步展示。",
     sections: [
       {
         heading: "1. 适用范围与主体说明（待法务确认）",
@@ -43,7 +43,7 @@ export const LEGAL_DOCUMENTS: Record<LegalDocKind, LegalDocumentContent> = {
   privacy: {
     title: "隐私政策",
     statusBadge: "待法务确认",
-    notice: "当前页面为隐私政策结构占位文本（待法务确认），正式数据处理规则以运营主体最终审定并公布的版本为准。",
+    notice: "正式隐私政策以公布版本为准，如有更新将在本页同步展示。",
     sections: [
       {
         heading: "1. 收集的信息范围（待法务确认）",

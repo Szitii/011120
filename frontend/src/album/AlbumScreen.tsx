@@ -297,7 +297,7 @@ function AlbumPhotoCell({
       setExportFeedback(getShareFeedback(result));
     } catch {
       if (mounted.current) {
-        setExportFeedback({ message: "未能调起系统分享，请稍后重试。", isError: true });
+        setExportFeedback({ message: "未能打开分享面板，请稍后重试。", isError: true });
       }
     } finally {
       actionPending.current = false;
