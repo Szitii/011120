@@ -9,6 +9,7 @@ export type MediaRequest =
 export type MediaRow = {
   request: MediaRequest;
   state: "sending" | "failed";
+  createdAt?: string;
   reason?: string;
   retryable?: boolean;
   invalidState?: boolean;
@@ -49,7 +50,8 @@ export function createMediaOutbox(onChange?: (id: string, rows: readonly MediaRo
   }
   function run(id: string, task: Task): Promise<ChatSendResult> {
     if (task.promise) return task.promise;
-    task.row = { request: task.row.request, state: "sending" };
+    const createdAt = task.row.createdAt ?? (task.row.request.kind === "voice" ? undefined : task.row.request.sentAt || undefined);
+    task.row = { request: task.row.request, state: "sending", ...(createdAt ? { createdAt } : {}) };
     const current = () => tasks.get(id)?.get(task.row.request.key) === task;
     const execute = async () => {
       const request = task.row.request;
@@ -89,6 +91,7 @@ export function createMediaOutbox(onChange?: (id: string, rows: readonly MediaRo
           const code = (error as { code?: string } | null)?.code;
           const expired = invalidReply();
           task.row = { request, state: "failed",
+            ...(createdAt ? { createdAt } : {}),
             dispatched: task.dispatched,
             invalidState: code === "INVALID_STATE",
             retryable: !expired && code !== "VOICE_LIMIT" && code !== "VOICE_NOT_UNDERSTOOD",
@@ -124,6 +127,20 @@ export function createMediaOutbox(onChange?: (id: string, rows: readonly MediaRo
     },
     list,
     read: (id: string) => list(id)[0],
+    latestAt(id: string) {
+      let latestIso: string | undefined;
+      let latestMs = -Infinity;
+      for (const row of list(id)) {
+        const candidate = row.createdAt ?? (row.request.kind !== "voice" ? row.request.sentAt : undefined);
+        if (!candidate) continue;
+        const ms = Date.parse(candidate);
+        if (Number.isFinite(ms) && ms > latestMs) {
+          latestMs = ms;
+          latestIso = candidate;
+        }
+      }
+      return latestIso;
+    },
     hasUnsent: () => tasks.size > 0,
     send(id: string, request: MediaRequest, client: ChatClient,
       readBytes: Task["readBytes"], describe: Task["describe"]) {
@@ -133,7 +150,10 @@ export function createMediaOutbox(onChange?: (id: string, rows: readonly MediaRo
         if (existing.row.request.key === request.key && existing.row.retryable !== false) return run(id, existing);
         return Promise.reject(new Error("请先处理上一条附件消息。"));
       }
-      const task: Task = { row: { request, state: "sending" }, client, readBytes, describe, dispatched: false };
+      const createdAt = request.kind === "voice"
+        ? new Date().toISOString()
+        : (request.sentAt || new Date().toISOString());
+      const task: Task = { row: { request, state: "sending", createdAt }, client, readBytes, describe, dispatched: false };
       batch.set(request.key, task);
       tasks.set(id, batch);
       return run(id, task);

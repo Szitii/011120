@@ -106,7 +106,7 @@ export function createChatDraftStore(options?: {
         key: row.key,
         channel: "chat",
         conversationId: id,
-        createdAt: now,
+        createdAt: row.createdAt ?? now,
         state: row.state,
         reason: row.state === "failed" ? row.reason : undefined,
         payload: { kind: "text", body: row.body, text: row.text, mentions: [...row.mentions], replyId: row.replyId },
@@ -118,7 +118,7 @@ export function createChatDraftStore(options?: {
           key: row.request.key,
           channel: "chat",
           conversationId: id,
-          createdAt: now,
+          createdAt: row.createdAt ?? now,
           state: row.state,
           reason: row.reason,
           dispatched: row.dispatched,
@@ -131,7 +131,7 @@ export function createChatDraftStore(options?: {
           key: row.request.key,
           channel: "chat",
           conversationId: id,
-          createdAt: row.request.sentAt || now,
+          createdAt: row.createdAt ?? (row.request.sentAt || now),
           state: row.state,
           reason: row.reason,
           dispatched: row.dispatched,
@@ -253,6 +253,13 @@ export function createChatDraftStore(options?: {
     hasUnsent: () => textOutbox.hasUnsent() || mediaOutbox.hasUnsent() || dmRows.size > 0,
     status: id => textOutbox.status(id) ?? (mediaOutbox.list(id).some(row => row.state === "failed") ? "发送失败"
       : mediaOutbox.read(id) ? "发送中" : undefined),
+    latestAt: id => {
+      const t = textOutbox.latestAt(id);
+      const m = mediaOutbox.latestAt(id);
+      if (!t) return m;
+      if (!m) return t;
+      return (Date.parse(m) || 0) > (Date.parse(t) || 0) ? m : t;
+    },
     clear(id) { textOutbox.clear(id); mediaOutbox.clear(id); },
     clearAll() { textOutbox.clearAll(); mediaOutbox.clearAll(); dmRows.clear(); notifyDm(); },
     subscribe(listener) {
@@ -300,6 +307,7 @@ export function createChatDraftStore(options?: {
           text: entry.payload.text,
           mentions: [...entry.payload.mentions],
           replyId: entry.payload.replyId,
+          createdAt: entry.createdAt,
           state: "failed",
           reason: entry.reason,
         });
@@ -308,6 +316,7 @@ export function createChatDraftStore(options?: {
         const list = chatMedias.get(entry.conversationId) ?? [];
         list.push({
           request: { kind: "voice", key: entry.key, input: entry.payload.input },
+          createdAt: entry.createdAt,
           state: "failed",
           reason: entry.reason,
           retryable: entry.retryable,
@@ -336,6 +345,7 @@ export function createChatDraftStore(options?: {
               },
             })),
           },
+          createdAt: entry.createdAt,
           state: "failed",
           reason: entry.reason,
           retryable: entry.retryable,

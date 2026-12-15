@@ -13,7 +13,7 @@ import { useDmPages } from "./useDmPages";
 import { safeClientMessage } from "../adapters/real-api";
 import { decodeRecord, stripChatToolMarkup } from "../chat/chat-content";
 import type { DmClient } from "../dms/client";
-import { mergeMixedInboxRows, splitPendingDmRequests, type MixedMessageRow } from "./mixed-inbox";
+import { effectiveConversationTime, mergeMixedInboxRows, splitPendingDmRequests, type MixedMessageRow } from "./mixed-inbox";
 import { officialConversationIndex } from "../feedback/support";
 import type { ChatClient } from "../chat/client";
 import type { ChatDraftStore } from "../chat/draftStore";
@@ -239,7 +239,7 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
   const deletionPending = useRef(false);
   const [toast, setToast] = useState("");
   const swipeRow = useRef<OpenSwipeRow | undefined>(undefined);
-  const [, bumpDraftRevision] = useState(0);
+  const [draftRevision, bumpDraftRevision] = useState(0);
   const closeSwipe = useCallback((except?: string) => {
     const open = swipeRow.current;
     if (open && open.id !== except) {
@@ -285,8 +285,9 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
     const refresh = () => bumpDraftRevision(value => value + 1);
     const drafts = draftStore.subscribe(refresh);
     const queue = draftStore.outbox.subscribe(refresh);
+    const dmQueue = draftStore.dmOutbox.subscribe(refresh);
     refresh();
-    return () => { drafts(); queue(); };
+    return () => { drafts(); queue(); dmQueue(); };
   }, [active, draftStore]);
 
   function updateChatPref(id: string, patch: ChatLocalPreference) {
@@ -312,8 +313,29 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
     [onOpenSupport, visibleChats, supportLatest, prefs],
   );
   const rows: MixedMessageRow[] = useMemo(
-    () => mergeMixedInboxRows(visibleChats ?? [], dmsEnabled ? dmInbox : [], prefs, supportIndex),
-    [visibleChats, dmsEnabled, dmInbox, prefs, supportIndex],
+    () => mergeMixedInboxRows(
+      visibleChats ?? [],
+      dmsEnabled ? dmInbox : [],
+      prefs,
+      supportIndex,
+      draftStore
+        ? (kind, id) => {
+            if (kind === "chat") return draftStore.outbox.latestAt(id);
+            const dmRows = draftStore.dmOutbox.list(id);
+            let latestIso: string | undefined;
+            let latestMs = -Infinity;
+            for (const item of dmRows) {
+              const ms = Date.parse(item.createdAt);
+              if (Number.isFinite(ms) && ms > latestMs) {
+                latestMs = ms;
+                latestIso = item.createdAt;
+              }
+            }
+            return latestIso;
+          }
+        : undefined,
+    ),
+    [visibleChats, dmsEnabled, dmInbox, prefs, supportIndex, draftStore, draftRevision],
   );
   const menuTitle = menuChat
     ? menuChat.title ?? (menuChat.members.map(member => member.displayName).join("、") || "会话")
@@ -423,6 +445,15 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
               );
               if (row.kind === "dm") {
                 const dm = row.dm;
+                const dmLocalRows = draftStore?.dmOutbox.list(dm.id) ?? [];
+                const dmFailed = dmLocalRows.some(item => item.state === "failed");
+                const dmSending = !dmFailed && dmLocalRows.length > 0;
+                const dmLatestAt = dmLocalRows.reduce<string | undefined>((latest, item) => {
+                  const ms = Date.parse(item.createdAt);
+                  const latestMs = latest ? Date.parse(latest) : -Infinity;
+                  return Number.isFinite(ms) && ms > latestMs ? item.createdAt : latest;
+                }, undefined);
+                const dmTimeStr = formatShortTime(effectiveConversationTime(dm.lastMessage?.sentAt, dmLatestAt));
                 const lastText = dm.lastMessage?.body ? decodeRecord(dm.lastMessage.body)?.title ?? stripChatToolMarkup(dm.lastMessage.body).replace(/\s+/g, " ") : "点击查看消息";
                 const dmUnread = dm.unread ?? 0;
                 return (
@@ -445,13 +476,31 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
                           <Text style={styles.chatTitle} numberOfLines={1}>{dm.other.displayName}</Text>
                           <Text style={styles.officialBadge}>用户</Text>
                         </View>
-                        {dm.lastMessage && <Text style={styles.chatTime}>{formatShortTime(dm.lastMessage.sentAt)}</Text>}
+                        {!!dmTimeStr && <Text style={styles.chatTime}>{dmTimeStr}</Text>}
                       </View>
                       <View style={styles.chatFooterRow}>
-                        <Text style={styles.chatPreview} numberOfLines={1}>{lastText}</Text>
-                        {dmUnread > 0 && <View style={styles.unreadPill}>
-                          <Text style={styles.unreadCount}>{dmUnread > 99 ? "99+" : dmUnread}</Text>
-                        </View>}
+                        {dmFailed || dmSending ? (
+                          <Text style={styles.chatPreview} numberOfLines={1}>
+                            <Text style={styles.draftTag}>[{dmFailed ? "发送失败" : "发送中"}] </Text>
+                            {dmFailed ? "打开会话重试" : ""}
+                          </Text>
+                        ) : (
+                          <Text style={styles.chatPreview} numberOfLines={1}>{lastText}</Text>
+                        )}
+                        <View style={styles.chatFooterRight}>
+                          {dmFailed && (
+                            <Ionicons
+                              name="alert-circle"
+                              size={15}
+                              color={ui.danger}
+                              style={styles.failedStatusIcon}
+                              accessibilityLabel="存在发送失败的消息"
+                            />
+                          )}
+                          {dmUnread > 0 && <View style={styles.unreadPill}>
+                            <Text style={styles.unreadCount}>{dmUnread > 99 ? "99+" : dmUnread}</Text>
+                          </View>}
+                        </View>
                       </View>
                     </View>
                   </PressableScale>
@@ -465,7 +514,8 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
               const draftPreviewText = draft ? draft.text.replace(/\s+/g, " ").trim() : "";
               const hasDraft = Boolean(draft && (draftPreviewText !== "" || draft.mentions.length > 0));
               const fallbackPreview = conversationSummary(last);
-              const timeStr = formatShortTime(last?.sentAt ?? chat.activeAt);
+              const localAt = draftStore?.outbox.latestAt(chat.id);
+              const timeStr = formatShortTime(effectiveConversationTime(last?.sentAt ?? chat.activeAt, localAt));
               const pref = prefs[chat.id];
               const isPinned = pref?.pinned === true;
               const isMuted = pref?.muted === true;
@@ -552,6 +602,15 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
                           <Text style={styles.chatPreview} numberOfLines={1}>{fallbackPreview}</Text>
                         )}
                         <View style={styles.chatFooterRight}>
+                          {deliveryStatus === "发送失败" && (
+                            <Ionicons
+                              name="alert-circle"
+                              size={15}
+                              color={ui.danger}
+                              style={styles.failedStatusIcon}
+                              accessibilityLabel="存在发送失败的消息"
+                            />
+                          )}
                           {isMuted && (
                             <Ionicons
                               name="notifications-off-outline"
@@ -882,6 +941,9 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
+  },
+  failedStatusIcon: {
+    opacity: 0.78,
   },
   chatPreview: { fontSize: 13.5, color: ui.muted, flex: 1 },
   draftTag: { color: ui.accentInk, fontWeight: "600" },

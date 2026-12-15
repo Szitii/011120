@@ -6,6 +6,7 @@ export type TextEnvelope = {
   text: string;
   mentions: string[];
   replyId?: string;
+  createdAt?: string;
 };
 export type TextOutboxRow = TextEnvelope & (
   | { state: "queued" | "sending" }
@@ -53,7 +54,8 @@ export function createTextOutbox(onChange?: (id: string, rows: readonly Row[]) =
   }
   function enqueue(id: string, item: TextEnvelope, send: Send, describe: (err: unknown) => string) {
     if (read(id).some(row => row.key === item.key)) return;
-    write(id, [...read(id), { ...item, mentions: [...item.mentions], state: "queued" }]);
+    const createdAt = item.createdAt ?? new Date().toISOString();
+    write(id, [...read(id), { ...item, createdAt, mentions: [...item.mentions], state: "queued" }]);
     void drain(id, send, describe);
   }
   function removeFailed(id: string, key: string) {
@@ -85,6 +87,19 @@ export function createTextOutbox(onChange?: (id: string, rows: readonly Row[]) =
       const rows = read(id);
       if (rows.some(row => row.state === "failed")) return "发送失败";
       return rows.length ? "发送中" : undefined;
+    },
+    latestAt(id: string) {
+      let latestIso: string | undefined;
+      let latestMs = -Infinity;
+      for (const row of read(id)) {
+        if (!row.createdAt) continue;
+        const ms = Date.parse(row.createdAt);
+        if (Number.isFinite(ms) && ms > latestMs) {
+          latestMs = ms;
+          latestIso = row.createdAt;
+        }
+      }
+      return latestIso;
     },
     clearAll() { chats.clear(); },
     clear(id: string) { if (chats.has(id)) write(id, empty); },

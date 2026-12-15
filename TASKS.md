@@ -997,3 +997,10 @@
 - [x] **飞行模式发图队列与单测**：核验并覆盖 `mediaOutbox` + `ChatScreen` 离线选图发送路径：立即入本地待发队列并展示本地图片预览气泡与左侧失败感叹号，联网后一键重发沿用原幂等键，杀进程重启按 W70 恢复（本地文件失效时降级不可重试并提示重选）。新增 `frontend/test/chat-offline-media-avatar.test.ts`。
 - [x] **自动化校验**：在 `frontend/` 下通过 `npx tsc --noEmit`、全量 `npm test`（479/479）、`git diff --check` 与 8086 iOS bundle HTTP 200。
 - [ ] 待统一真机验收：飞行模式下发文字/图片气泡己方头像命中缓存、本地图片预览与左侧感叹号展示、联网重发及杀进程重启恢复/失效重选提示。
+
+### 2026-12-16 03:00（北京时间）｜W72 会话列表本地待发/失败消息排序置顶、显示时间与克制失败标识（代码完成待统一真机验收）
+
+- [x] **本地待发/失败消息时间追踪与列表排序**：在 `textOutbox.ts`、`mediaOutbox.ts` 与 `draftStore.ts` 记录并持久化最新本地消息时间 `latestAt`；在 `mixed-inbox.ts` 新增纯函数 `effectiveConversationTime` 并接入 `mergeMixedInboxRows`，当会话存在更新的本地待发或失败消息时，消息列表排序权重与右侧显示时间均取最新本地消息时间，使刚失败的会话立即顶到最新位置，重发成功或删除后自动恢复。
+- [x] **会话行克制失败标识**：在 `MessagesScreen.tsx` 订阅 `outbox` 与 `dmOutbox` 变更刷新列表排序与时间，并在存在失败消息的会话行右侧补齐低饱和危险感叹号图标（`alert-circle`、`opacity: 0.78`），重发成功或删除后自动消失。
+- [x] **纯函数单测与校验**：新增 `frontend/test/messages-outbox-sort.test.ts`，在 `frontend/` 下通过 `npx tsc --noEmit`、全量 `npm test`（481/481）、`git diff --check` 与 8086 iOS bundle HTTP 200。
+- [ ] 待统一真机验收：断网在旧会话发消息失败后返回消息列表，确认该会话立即顶至最新位置、右侧显示最新时间与低饱和危险感叹号，重发成功或删除失败消息后自动恢复正常。

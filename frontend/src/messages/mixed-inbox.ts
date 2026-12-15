@@ -12,17 +12,31 @@ export function splitPendingDmRequests(requests: readonly DmConversation[]): DmC
   return requests.filter(item => item.state === "REQUEST" && !item.requestedByMe);
 }
 
+export function effectiveConversationTime(
+  baseIso?: string | null,
+  localIso?: string | null,
+): string | undefined {
+  const baseMs = baseIso ? Date.parse(baseIso) : NaN;
+  const localMs = localIso ? Date.parse(localIso) : NaN;
+  if (Number.isFinite(localMs) && (!Number.isFinite(baseMs) || localMs > baseMs)) {
+    return localIso ?? undefined;
+  }
+  return baseIso ?? undefined;
+}
+
 export function mergeMixedInboxRows(
   chats: readonly Chat[],
   dms: readonly DmConversation[],
   prefs: ChatPreferenceMap,
   supportIndex: number | undefined,
+  localActivityAt?: (kind: "chat" | "dm", id: string) => string | undefined,
 ): MixedMessageRow[] {
   const pinned: MixedMessageRow[] = [];
   const unpinned: (MixedMessageRow & { sortAt: number })[] = [];
 
   for (const chat of chats) {
-    const sortAt = Date.parse(chat.lastMessage?.sentAt ?? chat.activeAt ?? "") || 0;
+    const displayAt = effectiveConversationTime(chat.lastMessage?.sentAt ?? chat.activeAt, localActivityAt?.("chat", chat.id));
+    const sortAt = Date.parse(displayAt ?? "") || 0;
     const isPinned = prefs[chat.id]?.pinned === true;
     const row: MixedMessageRow & { sortAt: number } = { kind: "chat", chat, sortAt, pinned: isPinned };
     if (isPinned) pinned.push(row);
@@ -31,7 +45,8 @@ export function mergeMixedInboxRows(
 
   for (const dm of dms) {
     if (dm.state === "REQUEST" && !dm.requestedByMe) continue;
-    const sortAt = Date.parse(dm.lastMessage?.sentAt ?? "") || 0;
+    const displayAt = effectiveConversationTime(dm.lastMessage?.sentAt, localActivityAt?.("dm", dm.id));
+    const sortAt = Date.parse(displayAt ?? "") || 0;
     unpinned.push({ kind: "dm", dm, sortAt });
   }
 
