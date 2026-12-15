@@ -193,3 +193,61 @@ test("私信只合并同账号同分箱同页的在途请求，失败和屏蔽�
   await Promise.all([old, local.forgetDm("removed"), local.list("inbox")]);
   assert.equal(calls, 7);
 });
+
+test("收件箱断网保留快照，明确失权只清当前渠道，旧回包不能回填", async () => {
+  const store = storage();
+  const conversation = { id: "dm", other: { id: "peer" }, lastMessage: head };
+  let failure: unknown;
+  let wait: Promise<void> | undefined;
+  const remote = {
+    list: async () => {
+      if (failure) throw failure;
+      return { items: [conversation], next: null };
+    },
+    read: async () => { await wait; return { conversation, items: [head], next: null }; },
+  } as unknown as DmClient;
+  const chat = { id: "room", members: [], typing: [] };
+  const other = withLocalMessages({ getChat: async () => ({ chat, items: [head] }) } as unknown as ChatClient, "owner", store);
+  const dm = withLocalDms(remote, "owner", store);
+  await other.getChat(chat.id);
+  await dm.read("dm");
+  for (failure of [new TypeError("offline"), { status: 500 }, { status: 404 }]) {
+    await assert.rejects(dm.list("inbox"));
+    assert.equal((await dm.restoreDm("dm"))?.items[0].body, head.body);
+  }
+  let release!: () => void;
+  wait = new Promise<void>(resolve => { release = resolve; });
+  const late = dm.read("dm");
+  failure = { status: 403 };
+  await assert.rejects(dm.list("inbox"));
+  release();
+  await assert.rejects(late);
+  assert.equal(dm.cachedDm("dm"), undefined);
+  assert.equal(await withLocalDms(remote, "owner", store).restoreDm("dm"), undefined);
+  assert.equal((await other.restoreChat(chat.id))?.items[0].id, head.id);
+  await dm.read("dm");
+  assert.ok(dm.cachedDm("dm"));
+});
+
+test("家机列表拒绝访问后清除摘要和未预热磁盘页，恢复权限可重新加载", async () => {
+  const store = storage();
+  const chat = { id: "room", members: [], typing: [], lastMessage: head };
+  let denied = false;
+  const remote = {
+    listChats: async () => { if (denied) throw { status: 401 }; return { items: [chat] }; },
+    getChat: async () => ({ chat, items: [head] }),
+  } as unknown as ChatClient;
+  const client = withLocalMessages(remote, "owner", store);
+  await client.getChat(chat.id);
+  assert.ok(await client.restoreChat(chat.id));
+  const cold = withLocalMessages(remote, "owner", { ...store, removeItem: async () => { throw Error("remove failed"); } });
+  await cold.listChats();
+  assert.ok(cold.summary(chat.id));
+  denied = true;
+  await assert.rejects(cold.listChats());
+  assert.equal(cold.summary(chat.id), undefined);
+  assert.equal(await withLocalMessages(remote, "owner", store).restoreChat(chat.id), undefined);
+  denied = false;
+  await cold.getChat(chat.id);
+  assert.ok(await cold.restoreChat(chat.id));
+});

@@ -14,6 +14,12 @@ const MAX_CHARS = 320_000;
 export const offlineKey = (owner: string, channel: "chat" | "dm") =>
   `companion:offline:${channel}:v1:${encodeURIComponent(owner)}`;
 
+// A missing list endpoint is not evidence that every conversation was revoked.
+export function inboxAccessDenied(error: unknown) {
+  const status = (error as { status?: number } | null)?.status;
+  return status === 401 || status === 403;
+}
+
 export function accessLost(error: unknown) {
   return [401, 403, 404].includes((error as { status?: number } | null)?.status ?? 0);
 }
@@ -78,16 +84,21 @@ export function offlinePages<T extends ChatPage | DmPage>(storage: LocalStorage,
     return pending;
   }
   function clear() {
-    pages.clear();
     pending = pending.then(async () => {
-      if (storage.removeItem) await storage.removeItem(key);
-      else await storage.setItem(key, "[]");
+      if (initialized) await initialized;
+      initialized = Promise.resolve();
+      pages.clear();
+      if (storage.removeItem) {
+        try { await storage.removeItem(key); return; } catch { /* Replace the old snapshot instead. */ }
+      }
+      await storage.setItem(key, "[]");
     }).catch(() => undefined);
+    return pending;
   }
   if (signal?.aborted) clear();
   else signal?.addEventListener("abort", clear, { once: true });
   return {
-    put,
+    put, clear,
     update: (id: string, change: (current: T) => T) => put(id, undefined, change),
     async find(match: (page: T) => boolean) { await init(); await pending; return [...pages.values()].reverse().find(match); },
     async read(id: string) { await init(); await pending; return pages.get(id); },

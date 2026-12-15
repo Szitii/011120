@@ -1,3 +1,4 @@
+import { inboxAccessDenied } from "../chat/offline";
 import { useEffect, useRef, useState } from "react";
 import type { DmList } from "../../../contracts/dms";
 import type { DmClient } from "../dms/client";
@@ -39,8 +40,7 @@ export function useDmPages(client: DmClient | undefined, owner: string | undefin
         cache.current = { ...mergeDmPages(before, result, more), client, owner, box };
       } catch (error) {
         if (!live) return;
-        const status = (error as { status?: number } | null)?.status;
-        cache.current = { ...(status === 401 || status === 403 ? empty : before), client, owner, box, failed: true };
+        cache.current = { ...(inboxAccessDenied(error) ? empty : before), client, owner, box, failed: true };
       } finally {
         pending = false;
         if (live) setPage(cache.current);

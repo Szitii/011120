@@ -4,7 +4,7 @@ import type { Chat, ChatMessage, ChatSendResult } from "../../../contracts/chat.
 import type { ChatClient } from "./client.ts";
 
 import { projectChatMessage } from "./chat-recall.ts";
-import { accessLost, chatSnapshot, dmSnapshot, offlineKey, offlinePages, type LocalStorage as Storage } from "./offline.ts";
+import { accessLost, inboxAccessDenied, chatSnapshot, dmSnapshot, offlineKey, offlinePages, type LocalStorage as Storage } from "./offline.ts";
 
 // Only IDs are persisted. Local deletion must never call the server's recall/delete APIs.
 function deletionIndex(key: string, storage: Storage) {
@@ -58,6 +58,7 @@ export function withLocalMessages(client: ChatClient, owner: string, storage: St
   const sanitize = (item: ChatMessage) => projectChatMessage(item, client.isMessageRecalled ?? (() => false), client.isShareUnavailable);
   const pages = offlinePages(storage, offlineKey(owner, "chat"), chatSnapshot, signal);
   const versions = new Map<string, number>();
+  let accessRevision = 0;
   async function forget(id: string) {
     versions.set(id, (versions.get(id) ?? 0) + 1);
     known.delete(id);
@@ -109,7 +110,17 @@ export function withLocalMessages(client: ChatClient, owner: string, storage: St
       return chat && client.localHistory?.().has(id) ? chat : undefined;
     },
     async listChats() {
-      const [result] = await Promise.all([client.listChats(), load()]);
+      const started = accessRevision;
+      const [result] = await Promise.all([client.listChats(), load()]).catch(async error => {
+        if (started === accessRevision && inboxAccessDenied(error)) {
+          accessRevision++;
+          known.clear();
+          summaries.clear();
+          await pages.clear();
+        }
+        throw error;
+      });
+      if (started !== accessRevision || signal?.aborted) throw new Error("会话已更新");
       summaries.clear();
       for (const chat of result.items) {
         summaries.set(chat.id, chat);
@@ -124,12 +135,13 @@ export function withLocalMessages(client: ChatClient, owner: string, storage: St
       return { ...result, items: result.items.map(project) };
     },
     async getChat(id: string, cursor?: string) {
+      const started = accessRevision;
       const version = versions.get(id);
       const [page] = await Promise.all([client.getChat(id, cursor), load()]).catch(async error => {
         if (accessLost(error)) await forget(id);
         throw error;
       });
-      if (version !== versions.get(id)) throw new Error("会话已更新");
+      if (started !== accessRevision || version !== versions.get(id) || signal?.aborted) throw new Error("会话已更新");
       if (!cursor) {
         summaries.set(id, page.chat);
         const history = client.localHistory?.();
@@ -170,8 +182,9 @@ export function withLocalDms(client: DmClient, owner: string, storage: Storage, 
   const revisions = new Map<string, number>();
   // A list or start request can predate a block even before we know its thread ID.
   let epoch = 0;
+  let deniedAt = 0;
   const revoked = new Map<string, number>();
-  const stale = (id: string, started: number) => signal?.aborted || (revoked.get(id) ?? 0) > started;
+  const stale = (id: string, started: number) => signal?.aborted || started < deniedAt || (revoked.get(id) ?? 0) > started;
   function remember(page: DmPage) {
     if (signal?.aborted) return;
     const id = page.conversation.id;
@@ -243,7 +256,16 @@ export function withLocalDms(client: DmClient, owner: string, storage: Storage, 
     },
     async list(...args: Parameters<DmClient["list"]>) {
       const started = epoch;
-      const [page] = await Promise.all([listPage(...args), load()]);
+      const [page] = await Promise.all([listPage(...args), load()]).catch(async error => {
+        if (started >= deniedAt && inboxAccessDenied(error)) {
+          deniedAt = ++epoch;
+          lists.clear();
+          warm.clear();
+          people.clear();
+          await pages.clear();
+        }
+        throw error;
+      });
       const items = page.items.filter(item => !stale(item.id, started));
       for (const item of items) people.set(item.id, item);
       return { ...page, items: items.map(project) };

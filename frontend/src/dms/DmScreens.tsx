@@ -1,3 +1,5 @@
+import { inboxAccessDenied } from "../chat/offline";
+import { mergeDmPages } from "../messages/mixed-inbox";
 import { useChatKeyboard } from "../chat/useChatKeyboard";
 import { insertChatEmoji, type ComposerSelection } from "../chat/emoji";
 import { setStringAsync } from "expo-clipboard";
@@ -121,14 +123,12 @@ export function DmInbox({ client, community, viewer, enabled, share, onBack, onT
     try {
       const result = await client.list(box, next);
       if (request === sequence.current) {
-        setItems(previous => ({
-          items: [...new Map([...(next ? previous?.items ?? [] : []), ...result.items].map(item => [item.id, item])).values()],
-          next: next?.at === result.next?.at && next?.id === result.next?.id ? null : result.next,
-        }));
+        setItems(previous => mergeDmPages(previous ?? { items: [], next: null }, result, !!next));
         onBadgeRefresh?.();
       }
     } catch (failure) {
       if (request === sequence.current) {
+        if (inboxAccessDenied(failure)) setItems(undefined);
         setError(errorText(failure));
         setErrorCode(failure instanceof ApiProblemError ? failure.code : undefined);
       }

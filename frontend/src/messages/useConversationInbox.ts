@@ -1,3 +1,4 @@
+import { inboxAccessDenied } from "../chat/offline";
 import { poll } from "../state/polling";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Chat, ChatMessage } from "../../../contracts/chat";
@@ -53,10 +54,12 @@ export function useConversationInbox(
     } catch (error) {
       if (request.current === id && context.current.active && context.current.client === client && context.current.owner === owner) {
         const previous = latest.current;
-        const next = previous?.owner === owner && previous.client === client
+        const denied = inboxAccessDenied(error);
+        if (denied) setIncoming(undefined);
+        const next = !denied && previous?.owner === owner && previous.client === client
           ? { ...previous, error: safeClientMessage(error).title }
           : { owner, client, error: safeClientMessage(error).title };
-        if (next.error !== previous?.error || next.owner !== previous.owner || next.client !== previous.client) {
+        if (next.items !== previous?.items || next.error !== previous?.error || next.owner !== previous.owner || next.client !== previous.client) {
           latest.current = next;
           setSnapshot(next);
         }

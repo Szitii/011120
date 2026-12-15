@@ -1,3 +1,4 @@
+import { inboxAccessDenied } from "./offline.ts";
 import { mergeChatMessages, projectChatMessage } from "./chat-recall.ts";
 import type { ChatImageStorage } from "./chat-images.ts";
 import type {
@@ -190,6 +191,7 @@ export function createChatClient(send: SendFn, getAudio?: (path: string) => Prom
   const isRecalled = (id: string) => recalled.has(id);
   // A late history response must not revive a card after a newer read hid it.
   let readSequence = 0;
+  let deniedAt = 0;
   const shareReads = new Map<string, { sequence: number; hidden?: ChatShare }>();
   const isShareUnavailable = (id: string) => shareReads.get(id)?.hidden !== undefined;
   function noteShare(message: ChatMessage | null, sequence: number) {
@@ -351,7 +353,13 @@ export function createChatClient(send: SendFn, getAudio?: (path: string) => Prom
     deleteOwnSkill: (id, skillId) => send("DELETE", `${companion(id)}/own-skills/${encodeURIComponent(skillId)}`),
     listChats() {
       if (!inbox) {
-        const request = readInbox().finally(() => { if (inbox === request) inbox = undefined; });
+        const request = readInbox().catch(error => {
+          if (inbox === request && inboxAccessDenied(error)) {
+            history.clear();
+            deniedAt = ++readSequence;
+          }
+          throw error;
+        }).finally(() => { if (inbox === request) inbox = undefined; });
         inbox = request;
       }
       return inbox;
@@ -374,7 +382,7 @@ export function createChatClient(send: SendFn, getAudio?: (path: string) => Prom
         if ([401, 403, 404].includes(error?.status)) invalidateHistory(chatId);
         throw error;
       });
-      if (sequence < (invalidated.get(chatId) ?? 0)) throw new Error("Stale conversation read");
+      if (sequence < deniedAt || sequence < (invalidated.get(chatId) ?? 0)) throw new Error("Stale conversation read");
       const head = page.chat.lastMessage && !stale(page.chat.lastMessage) ? page.chat.lastMessage : null;
       rememberRecall(head);
       noteShare(head, sequence);
