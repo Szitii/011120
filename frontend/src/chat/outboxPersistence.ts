@@ -90,6 +90,7 @@ function parseEntry(value: unknown): PersistedOutboxEntry | undefined {
     return undefined;
   }
   const payload = value.payload;
+  if ((value.channel === "dm") !== (payload.kind === "dm")) return undefined;
   if (payload.kind === "text") {
     if (typeof payload.body !== "string" || typeof payload.text !== "string" || !Array.isArray(payload.mentions)) {
       return undefined;
@@ -99,7 +100,10 @@ function parseEntry(value: unknown): PersistedOutboxEntry | undefined {
       typeof payload.body !== "string" ||
       typeof payload.text !== "string" ||
       !Array.isArray(payload.mentions) ||
-      !Array.isArray(payload.images)
+      typeof payload.sentAt !== "string" ||
+      !Array.isArray(payload.images) ||
+      !payload.images.every(image => isRecord(image) && typeof image.previewUri === "string" &&
+        typeof image.path === "string" && typeof image.contentType === "string")
     ) {
       return undefined;
     }
@@ -152,7 +156,7 @@ export async function restorePersistedOutboxEntries(
         ...entry,
         state: "failed",
         retryable: entry.retryable !== false,
-        reason: entry.reason?.trim() ? entry.reason : RESTORED_FAILED_REASON,
+        reason: typeof entry.reason === "string" && entry.reason.trim() ? entry.reason : RESTORED_FAILED_REASON,
       });
     }
   }
@@ -176,10 +180,11 @@ export function createOutboxPersistence(
   const storageKey = outboxStorageKey(ownerId);
 
   async function readRaw(): Promise<PersistedOutboxEntry[]> {
-    const raw = await storage.getItem(storageKey);
-    if (!raw) return [];
+    // All conversations share one snapshot. Only a missing key means an empty queue.
+    const raw = await storage.getItem(storageKey).catch(() => storage.getItem(storageKey));
+    if (raw === null) return [];
     const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
+    if (!Array.isArray(parsed)) throw new Error("Invalid outbox snapshot");
     const valid: PersistedOutboxEntry[] = [];
     for (const item of parsed) {
       const entry = parseEntry(item);
@@ -199,7 +204,7 @@ export function createOutboxPersistence(
   return {
     async loadRestored(): Promise<RestoredOutboxEntry[]> {
       return enqueueWork(storageKey, async () => {
-        const raw = await readRaw().catch(() => []);
+        const raw = await readRaw();
         if (!raw.length) return [];
         const restored = await restorePersistedOutboxEntries(raw, fileExists);
         await writeRaw(restored).catch(() => undefined);
@@ -208,14 +213,14 @@ export function createOutboxPersistence(
     },
     saveConversation(channel: OutboxChannel, conversationId: string, entries: readonly PersistedOutboxEntry[]) {
       return enqueueWork(storageKey, async () => {
-        const existing = await readRaw().catch(() => []);
+        const existing = await readRaw();
         const kept = existing.filter(item => !(item.channel === channel && item.conversationId === conversationId));
         await writeRaw([...kept, ...entries]);
       });
     },
     removeEntry(channel: OutboxChannel, conversationId: string, key: string) {
       return enqueueWork(storageKey, async () => {
-        const existing = await readRaw().catch(() => []);
+        const existing = await readRaw();
         const next = existing.filter(
           item => !(item.channel === channel && item.conversationId === conversationId && item.key === key),
         );
@@ -224,7 +229,7 @@ export function createOutboxPersistence(
     },
     clearConversation(channel: OutboxChannel, conversationId: string) {
       return enqueueWork(storageKey, async () => {
-        const existing = await readRaw().catch(() => []);
+        const existing = await readRaw();
         const next = existing.filter(
           item => !(item.channel === channel && item.conversationId === conversationId),
         );
@@ -233,7 +238,7 @@ export function createOutboxPersistence(
     },
     clearChannel(channel: OutboxChannel) {
       return enqueueWork(storageKey, async () => {
-        const existing = await readRaw().catch(() => []);
+        const existing = await readRaw();
         const next = existing.filter(item => item.channel !== channel);
         await writeRaw(next);
       });

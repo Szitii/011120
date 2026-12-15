@@ -196,3 +196,71 @@ test("push unbind compensation retries with backoff, drops after max retries, an
   }
   assert.equal((await comp.listPending()).length, 0);
 });
+
+const savedDm = {
+  key: "dm-key", channel: "dm", conversationId: "dm-1", state: "sending",
+  createdAt: "2026-12-16T00:00:00.000Z", payload: { kind: "dm", body: "待确认" },
+} as const;
+
+test("unreadable owner snapshots cannot be replaced by a partial conversation write", async () => {
+  const storage = memoryStorage();
+  const key = outboxStorageKey("owner");
+  const original = JSON.stringify([savedDm]);
+  storage.data.set(key, original);
+  const persistence = createOutboxPersistence(storage, "owner", async () => true);
+  const read = storage.getItem;
+  storage.getItem = async () => { throw new Error("read failed"); };
+  for (const mutate of [
+    () => persistence.saveConversation("chat", "chat-1", []),
+    () => persistence.removeEntry("chat", "chat-1", "k"),
+    () => persistence.clearConversation("chat", "chat-1"),
+    () => persistence.clearChannel("chat"),
+  ]) {
+    await assert.rejects(mutate, /read failed/);
+    assert.equal(storage.data.get(key), original);
+  }
+  storage.getItem = read;
+  for (const invalid of ["[", "{}", ""]) {
+    storage.data.set(key, invalid);
+    await assert.rejects(() => persistence.clearChannel("chat"));
+    assert.equal(storage.data.get(key), invalid);
+  }
+  storage.data.set(key, original);
+  await persistence.clearChannel("chat");
+  assert.equal((await persistence.loadRestored())[0]?.key, savedDm.key);
+});
+
+test("bad image and failure metadata do not block valid rows or a second restore after a read failure", async () => {
+  const storage = memoryStorage();
+  const key = outboxStorageKey("owner");
+  const image = {
+    ...savedDm, key: "bad-image", channel: "chat", conversationId: "chat-1",
+    payload: { kind: "message", body: "", text: "", mentions: [], images: [null], sentAt: savedDm.createdAt },
+  };
+  storage.data.set(key, JSON.stringify([image, { ...savedDm, key: "bad-reason", reason: 123 }, savedDm]));
+  const read = storage.getItem;
+  storage.getItem = async () => { throw new Error("unavailable"); };
+  const store = createChatDraftStore({ storage, ownerId: "owner" });
+  const restore = () => store.restoreOutbox({} as ChatClient, async () => new ArrayBuffer(0), () => "err");
+  await restore();
+  assert.equal(store.dmOutbox.list("dm-1").length, 0);
+  storage.getItem = read;
+  await restore();
+  assert.equal(store.mediaOutbox.list("chat-1").length, 0);
+  assert.deepEqual(store.dmOutbox.list("dm-1").map(row => row.key), ["bad-reason", savedDm.key]);
+});
+
+test("a transient read failure retries once and preserves both conversations", async () => {
+  const storage = memoryStorage();
+  storage.data.set(outboxStorageKey("owner"), JSON.stringify([savedDm]));
+  const read = storage.getItem;
+  let attempts = 0;
+  storage.getItem = async key => {
+    if (++attempts === 1) throw new Error("temporary");
+    return read(key);
+  };
+  const persistence = createOutboxPersistence(storage, "owner", async () => true);
+  await persistence.saveConversation("dm", "dm-2", [{ ...savedDm, conversationId: "dm-2", key: "second" }]);
+  assert.equal(attempts, 2);
+  assert.deepEqual((await persistence.loadRestored()).map(row => row.key), [savedDm.key, "second"]);
+});
