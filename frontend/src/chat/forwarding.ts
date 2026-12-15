@@ -32,7 +32,12 @@ export function forwardPayloads(source: ForwardSource[], ids: string[], mode: Fo
     }
   }
   const result = mode === "each" ? payloads : [{ body: RECORD_PREFIX + JSON.stringify(lines) }];
-  if (result.some(item => Array.from(item.body).length > limit)) throw Error(`超出目标会话 ${limit} 字限制，请减少选择或改用逐条转发。`);
+  if (payloads.some(item => Array.from(item.body).length > limit)) {
+    throw Error(`单条消息超过目标会话的 ${limit} 字上限，请取消选择该条，或复制后分段发送。`);
+  }
+  if (mode === "merged" && Array.from(result[0].body).length > limit) {
+    throw Error(`合并后超过目标会话的 ${limit} 字上限，请减少选择或改用逐条转发。`);
+  }
   if (mode === "merged" && !decodeRecord(result[0].body)) throw Error("无法生成聊天记录，请检查所选内容。");
   return result;
 }

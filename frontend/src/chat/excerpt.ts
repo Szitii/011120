@@ -45,3 +45,35 @@ export function excerptLines(messages: ChatMessage[], ids: string[], unavailable
     return [{ id, text }];
   });
 }
+
+// Only retain indices into the live, revalidated selection. Never snapshot recalled text.
+export type CapturePage = { from: number; to: number; start?: number; end?: number };
+
+export function splitCapturePage(page: CapturePage, body: string): CapturePage[] | undefined {
+  const { from, to, start = 0, end = body.length } = page;
+  if (to - from > 1) {
+    const middle = Math.floor((from + to) / 2);
+    return [{ from, to: middle }, { from: middle, to }];
+  }
+  const part = body.slice(start, end);
+  const middle = Math.floor(part.length / 2);
+  if (!middle) return;
+  // Prefer a paragraph break; never divide a surrogate pair or a joined emoji.
+  let cut = 0;
+  let offset = 0;
+  let previous = "";
+  let regionalCount = 0;
+  for (const point of part) {
+    const regional = /\p{Regional_Indicator}/u.test(point);
+    if (offset && !/[\u200d\r]/u.test(previous) && !/[\u200d\p{M}\p{Emoji_Modifier}]/u.test(point)
+      && !(regional && regionalCount % 2)) {
+      if (!cut || Math.abs(offset - middle) < Math.abs(cut - middle)) cut = offset;
+      if (previous === "\n" && Math.abs(offset - middle) < middle / 3) { cut = offset; break; }
+    }
+    regionalCount = regional ? regionalCount + 1 : 0;
+    previous = point;
+    offset += point.length;
+  }
+  if (!cut) return;
+  return [{ from, to, start, end: start + cut }, { from, to, start: start + cut, end }];
+}
