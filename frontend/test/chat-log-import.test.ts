@@ -8,6 +8,7 @@ import {
   chatLogErrorMessage,
   formatChatLogFormatLabel,
   fromChatLog,
+  importReviewDefaults,
   isOversizedChatLog,
   pickDefaultChatLogSpeaker,
 } from "../src/onboarding/chat-log-import.ts";
@@ -126,4 +127,34 @@ test("chat review detection covers restored reviews without chatLog metadata", (
   assert.equal(fromChatLog({ parserVersion: "1", chatLog: { format: "PLAIN_JSON", messages: 30, examples: 1 } }), true);
   assert.equal(fromChatLog({ parserVersion: "chat-log/1" }), true);
   assert.equal(fromChatLog({ parserVersion: "card/1" }), false);
+});
+
+test("review notice and defaults agree for direct imports, restored drafts and cards", () => {
+  const candidates = ["displayName", "body", "dialogueExamples", "dialogueExamples", "memory"].map((field, i) => ({
+    id: String(i), field, value: "示例", sourcePath: "$", sourceTrust: "EXTERNAL_UNTRUSTED" as const,
+    approvable: true, blockedByFindingIds: [],
+  }));
+  const review = { parserVersion: "1", sourceFormat: "UNKNOWN" as const, draft: { candidates: [
+    ...candidates, { ...candidates[1], id: "blocked", approvable: false },
+    { ...candidates[1], id: "empty", value: null },
+  ] } };
+  const expected = { confirmExamples: true, selected: ["0", "1"] };
+  assert.deepEqual(importReviewDefaults(review, false, "chat-log"), expected);
+  assert.deepEqual(importReviewDefaults(review, false, "resume"), expected);
+  for (const sourceFormat of ["CHARACTER_CARD_JSON_V2", "LEGACY_CHARACTER_JSON"] as const) {
+    assert.deepEqual(importReviewDefaults({ ...review, sourceFormat }, false, "resume"),
+      importReviewDefaults(review, false, "card"));
+  }
+  assert.deepEqual(importReviewDefaults({ ...review, parserVersion: "chat-log/1" }, false, "resume"), expected);
+  assert.deepEqual(importReviewDefaults(review, false, "card"), { confirmExamples: false, selected: ["0", "1", "2", "3"] });
+  assert.deepEqual(importReviewDefaults(review, true, "chat-log"), { confirmExamples: true, selected: ["0"] });
+});
+
+test("chunked JSON sizing matches the wire body across emoji and lone surrogates", () => {
+  const fields = { speaker: "甲", name: "名字" };
+  const prefix = "a".repeat(65535) + "😀" + "\ud800\n\udc00";
+  const free = CHAT_LOG_BYTE_LIMIT - Buffer.byteLength(JSON.stringify({ text: prefix, ...fields }));
+  const text = prefix + "中".repeat(Math.floor(free / 3)) + "a".repeat(free % 3);
+  assert.equal(isOversizedChatLog(text, undefined, fields), false);
+  assert.equal(isOversizedChatLog(text + "a", undefined, fields), true);
 });

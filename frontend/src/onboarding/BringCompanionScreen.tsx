@@ -21,7 +21,8 @@ import { companionModeLabel, hasSetupChanges, resolveOwnedCompanion, setupExit, 
 import { DewdropLoader } from "../components/DewdropLoader";
 import type { ChatLogSpeakersResult, ClientApi, CompanionIdentity, ImportReview, OwnerCompanionSummary } from "../contracts";
 import {
-  CHAT_LOG_MIN_MESSAGES, CHAT_LOG_SIZE_MESSAGE, canSubmitChatLog, fromChatLog, chatLogErrorMessage,
+  CHAT_LOG_MIN_MESSAGES, CHAT_LOG_SIZE_MESSAGE, canSubmitChatLog, importReviewDefaults, chatLogErrorMessage,
+  type ImportReviewSource,
   formatChatLogFormatLabel,
   isOversizedChatLog,
   pickDefaultChatLogSpeaker,
@@ -118,7 +119,7 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
   const [importName, setImportName] = useState("");
   const [savedImportId, setSavedImportId] = useState<string>();
   const reviewKey = ownerId ? `companion:import-review:v1:${ownerId}:${existingCompanionId ?? "new"}` : undefined;
-  const [review, setReview] = useState<ImportReview>();
+  const [review, setReview] = useState<ImportReview & { confirmExamples: boolean }>();
   const [selected, setSelected] = useState<string[]>([]);
   const [connectionKind, setConnectionKind] = useState<"key">();
   const [busy, setBusy] = useState(false);
@@ -148,16 +149,10 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
     return () => { current = false; };
   }, [api, reviewKey]);
 
-  function showReview(result: ImportReview, chatLog = fromChatLog(result)) {
-    setReview(result);
-    setSelected((result.draft?.candidates ?? []).filter(item => item.approvable && item.value != null &&
-      !(item.field === "dialogueExamples" && chatLog) && (
-      item.field === "displayName" || (!existingCompanionId && [
-        "body", "identitySummary", "personaTraits", "speakingStyle",
-        "values", "boundaries", "aspirations", "dialogueExamples",
-        "description", "personality",
-      ].includes(item.field))
-    )).map(item => item.id));
+  function showReview(result: ImportReview, source: ImportReviewSource) {
+    const defaults = importReviewDefaults(result, !!existingCompanionId, source);
+    setReview({ ...result, confirmExamples: defaults.confirmExamples });
+    setSelected(defaults.selected);
     setStep("review");
   }
 
@@ -173,7 +168,7 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
       try {
         const result = await api.getCompanionImport!(id);
         if (!mounted.current) return;
-        if (result.status === "REVIEWABLE") showReview(result);
+        if (result.status === "REVIEWABLE") showReview(result, "resume");
         else {
           await clearSavedReview();
           if (mounted.current) setMessage("这次审核已结束，可以重新导入。");
@@ -320,7 +315,7 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
       if (!mounted.current) return;
       setSavedImportId(result.id);
     }
-    showReview(result);
+    showReview(result, "card");
   }
 
   async function createNamedIdentity(name: string, operation: string) {
@@ -536,7 +531,7 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
         if (!mounted.current) return;
         setSavedImportId(result.id);
       }
-      showReview(result, true);
+      showReview(result, "chat-log");
     });
   }
 
@@ -835,7 +830,7 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
       </GlassCard>}
 
       {step === "review" && <>
-        {review && fromChatLog(review) && <Text style={s.body}>示例可能含真实对话，请核对后再勾选。未勾选的示例不会写入家机。</Text>}
+        {review?.confirmExamples && <Text style={s.body}>示例可能含真实对话，请核对后再勾选。未勾选的示例不会写入家机。</Text>}
         {review?.chatLog && <Text style={s.body}>
           已从 {formatChatLogFormatLabel(review.chatLog.format)} 中整理 {review.chatLog.messages} 条消息、{review.chatLog.examples} 组真实对话。
         </Text>}
