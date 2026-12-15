@@ -77,6 +77,16 @@ export function createCommandKey(prefix: string): string {
 
 export class RealApiAdapter implements ClientApi {
   private readonly config: RealApiConfig;
+  private ageRestriction?: (error: ApiProblemError, gate: AgeGate) => void;
+
+  // Only an established identity should escalate a denial beyond the current request.
+  watchAgeRestriction(listener: (error: ApiProblemError, gate: AgeGate) => void) {
+    this.ageRestriction = listener;
+    return () => {
+      if (this.ageRestriction === listener) this.ageRestriction = undefined;
+    };
+  }
+
   readonly community: CommunityClient;
   readonly chat: ChatClient;
   readonly diary: DiaryClient;
@@ -375,6 +385,7 @@ export class RealApiAdapter implements ClientApi {
     requestSignal?: AbortSignal, timeoutSignal?: AbortSignal,
   ): Promise<T> {
     const session = "session" in this.config ? this.config.session : undefined;
+    const restriction = this.ageRestriction;
     const signal = timeoutSignal ?? session?.signal;
     const ensureCurrent = () => {
       if (session?.signal.aborted) throw new Error("Account session changed.");
@@ -422,7 +433,7 @@ export class RealApiAdapter implements ClientApi {
         && !session?.signal.aborted && result.response.status === 403 && result.payload?.code === "COVENANT_REQUIRED") {
         this.config.onCovenantRequired?.();
       }
-      throw new ApiProblemError(
+      const problem = new ApiProblemError(
         result.response.status,
         String(result.payload?.code ?? "HTTP_ERROR"),
         String(result.payload?.messageClass ?? "INTERNAL"),
@@ -431,6 +442,12 @@ export class RealApiAdapter implements ClientApi {
         typeof result.payload?.field === "string" ? result.payload.field : undefined,
         typeof result.payload?.reason === "string" ? result.payload.reason : undefined,
       );
+      const gate = ageGateFor(problem);
+      if (gate && restriction && restriction === this.ageRestriction) {
+        this.ageRestriction = undefined;
+        restriction(problem, gate);
+      }
+      throw problem;
     }
     return read ? result.data as T : result.payload as T;
   }

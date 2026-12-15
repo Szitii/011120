@@ -670,9 +670,18 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
 
   useEffect(() => {
     let active = true;
-    void loadIdentityOwner(() => active);
+    let stopWatching: (() => void) | undefined;
+    void loadIdentityOwner(() => active, () => {
+      if (!(client.api instanceof RealApiAdapter)) return;
+      stopWatching = client.api.watchAgeRestriction((error, ageGate) => {
+        cache.purgeViewerSensitive();
+        ownerCompanionsRequest.current++;
+        setIdentity({ kind: "error", ...safeClientMessage(error), ageGate });
+      });
+    });
     return () => {
       active = false;
+      stopWatching?.();
       ownerCompanionsRequest.current++;
       cache.purgeViewerSensitive();
     };
@@ -759,7 +768,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
     void AsyncStorage.removeItem(`companion:import-review:v1:${ownerId}:${companionId}`).catch(() => undefined);
   }
 
-  async function loadIdentityOwner(current: () => boolean) {
+  async function loadIdentityOwner(current: () => boolean, onReady: () => void) {
     setIdentity({ kind: "loading" });
     try {
       const value = await client.api.identityContext().catch(async error => {
@@ -769,6 +778,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
         return client.api.identityContext();
       });
       if (!current()) return;
+      onReady();
       setIdentity({ kind: "success", value });
       void loadOwnerCompanions();
       if (client.sample_companionCompanionId) {
