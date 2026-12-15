@@ -2325,7 +2325,7 @@ export function ChatScreen({
 
         </View>
       ))}
-      <TopGlassToast topOffset={SPACING.concentricPadding} message={toast || undefined} onHide={clearToast} />
+      <TopGlassToast topOffset={CHAT_HEADER_HEIGHT + SPACING.gridGap} message={toast || undefined} onHide={clearToast} />
       <MediaLightbox
         visible={Boolean(lightboxUri)}
         footer={lightboxUri && lightboxPhoto ? (

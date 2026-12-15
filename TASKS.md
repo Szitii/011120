@@ -1004,3 +1004,10 @@
 - [x] **会话行克制失败标识**：在 `MessagesScreen.tsx` 订阅 `outbox` 与 `dmOutbox` 变更刷新列表排序与时间，并在存在失败消息的会话行右侧补齐低饱和危险感叹号图标（`alert-circle`、`opacity: 0.78`），重发成功或删除后自动消失。
 - [x] **纯函数单测与校验**：新增 `frontend/test/messages-outbox-sort.test.ts`，在 `frontend/` 下通过 `npx tsc --noEmit`、全量 `npm test`（481/481）、`git diff --check` 与 8086 iOS bundle HTTP 200。
 - [ ] 待统一真机验收：断网在旧会话发消息失败后返回消息列表，确认该会话立即顶至最新位置、右侧显示最新时间与低饱和危险感叹号，重发成功或删除失败消息后自动恢复正常。
+
+### 2026-12-16 03:05（北京时间）｜W73 聊天离线快照核验与顶部轻提示定位调整（代码完成待统一真机验收）
+
+- [x] **离线历史快照落盘与冷启动读出核验**：核查 `localMessages.ts`（`withLocalMessages` / `restoreChat`）与 `offline.ts`（`offlinePages` / `chatSnapshot`），确认联网浏览的会话历史快照在冷启动离线时完整读出（最多 40 条）且不会被 `listChats()` 单条摘要覆盖，并补充冷启动跨重启单测覆盖。
+- [x] **聊天页顶部轻提示定位调整**：将 `frontend/src/chat/ChatScreen.tsx` 的 `<TopGlassToast topOffset={CHAT_HEADER_HEIGHT + SPACING.gridGap} ... />` 下移至 54px 顶栏下方，避免离线或操作轻提示遮挡顶栏对方头像与昵称。
+- [x] **单测与校验**：新增 `frontend/test/chat-offline-snapshot-toast.test.ts`，在 `frontend/` 下通过 `npx tsc --noEmit`、全量 `npm test`（483/483）、`git diff --check` 与 8086 iOS bundle HTTP 200。
+- [ ] 待统一真机验收：联网浏览多条聊天记录后杀进程断网重进，确认完整保留多条历史记录且顶部轻提示不遮挡顶栏对方头像与昵称。
