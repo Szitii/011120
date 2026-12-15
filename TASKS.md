@@ -121,6 +121,7 @@
 - [x] **家机自定义头像（2）**。前后端已实现，用户可以为家机选图、1:1 裁剪、上传、更新或清除，已有方形裁剪和两类头像绑定测试。使用 `media` 桶 `avatar/<file>` 与 `PUT /v0/companions/{id}/avatar` 的 `upload:<file>`。共享 schema、TypeScript 和迁移支持上传；OpenAPI 端点摘要和聊天成员头像字段的说明还只写预设，待补文档，无新增实现接口依赖。[裁剪与保存](frontend/src/components/PresetAvatarPicker.tsx#L45) · [头像路由接线](frontend/App.tsx#L1721) · [后端迁移](backend/supabase/migrations/202611280082_avatar_upload.sql#L6) · [OpenAPI 摘要](contracts/openapi/chat.yaml#L2466)
 - [~] **本地 Agent 离线卡住输入状态（6）**。2026-12-12 20:00 前端已完成，真机待验。聊天已复用绑定心跳与权限，离线／未接管不展示正在输入，在线发送等待 60 秒后收起状态并轻提示，仍接收迟到回复。真机验断开、未认领、恢复连接和迟到回复。服务端未认领回合终态与租约结果仍待 #193 / #222 联调。[回复状态](frontend/src/chat/local-agent.ts)
 - [ ] **内部语音标记源头收口（13）**，新增 2026-12-12 19:43。后端 Prompt 转录仍拼接角色名和 `（语音）`。托管回复按当前家机名清理前缀，本地 Agent 调用解析时未传名字；两路径都未专门拦截回显的用户角色语音前缀。待后端统一入库前过滤并提供托管、自带 Key、Agent 回归样例，与前端展示兜底配合。[转录](backend/src/chat/prompt.ts#L741) · [回复解析](backend/src/chat/prompt.ts#L1038) · [Agent 回复](backend/src/agent/private-chat.ts#L68)
+- [ ] 家机按需发送超长消息（小作文：Prompt 默认短聊按需放行 + `[[LONG]]` 单气泡标记 + 350 字兜底不拆碎 + 放宽至 6000 字），新增 2026-12-16 03:54（待 `@yl17148` 确认排期，关联 [#254](https://github.com/Szitii/011120/issues/254)）。
 
 ## 发版前真机总验清单
 
