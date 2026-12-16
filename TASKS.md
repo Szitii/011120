@@ -6,7 +6,7 @@
 
 **2026-12-16 北京时间 · 功能基线 [main 456d077](https://github.com/Szitii/011120/commit/456d077ac895b05840243ff88dfd4fceb8c9ffdd)**
 
-手机端 Codex 从 GitHub 最新 `main` 开始。先读本节、[长期路线图](docs/PRODUCT_ROADMAP.md)、[仓库规则](AGENTS.md)。工作树由云端提供，不需要原电脑、桌面副本、旧聊天、开发服务器或模拟登录。首项建议 **W75 私信恢复竞态**。本次交接到文档合并为止，后续开发需新任务。
+手机端 Codex 从 GitHub 最新 `main` 开始。先读本节、[长期路线图](docs/PRODUCT_ROADMAP.md)、[仓库规则](AGENTS.md)。工作树由云端提供，不需要原电脑、桌面副本、旧聊天、开发服务器或模拟登录。W75 已在分支修复，W76 已处理离页回执，见下方巡检记录。本次交接到文档合并为止，后续开发需新任务。
 
 这里维护执行状态、证据和下一步。路线图维护长期目标、方案取舍和依赖。下方旧账本完整保留，早期未勾选项、端口、路径、交接指令及开关快照按当时记录理解。冲突时以较新的明确验收记录为准。已合并、真机通过、线上开关可用和已上架分别记录。
 
@@ -31,7 +31,7 @@
 
 ### 待开发与待核查
 
-W75 已复现。W76–W85 为历史讨论的巡检计划，未确认缺陷前先复测，已有实现不重复开发。路径相对 `frontend/`。
+W75 已复现并在分支修复。W76–W85 为历史讨论的巡检计划，未确认缺陷前先复测，已有实现不重复开发。路径相对 `frontend/`。
 
 | 编号 | 优先级与任务 | 着手位置与通过标准 |
 |---|---|---|
@@ -46,6 +46,25 @@ W75 已复现。W76–W85 为历史讨论的巡检计划，未确认缺陷前先
 | W83 | P1 无障碍与主题 | `src/theme/`、`src/components/`。320/375 宽度、深浅、大字、读屏、减少动态效果、对比度与 44pt 热区，复核关注切态触觉。 |
 | W84 | P1 首次使用 | `src/auth/`、`src/onboarding/`。新账号、已有家机、纯社区三路径；模板、人设、角色卡、聊天导入、取消和返回。评估空白人设灵感入口。 |
 | W85 | 发版前置 | `src/settings/LegalScreen.tsx`、账号、举报、权限和导出。核实正式文案、隐私披露、模型接收方、注销与申诉、审核配置、签名构建及审核材料。待专业审核与发行验证。 |
+
+### 2026-12-16 云端巡检（基线 d5b2548，分支待合并）
+
+- [x] 自动化自检。两轮前端类型检查和 npm test 通过，最终 97 个测试文件通过，git diff --check 通过。下表为 frontend/test 中分组复跑的用例数，使用合成数据。
+- [ ] 真机与用户验收。未连接设备，以下保留未覆盖范围。
+
+| 任务 | 分支改动或已有测试证据 | 待验 |
+|---|---|---|
+| W75 | 41c3b26，src/chat/draftStore.ts、outboxPersistence.ts。延迟读取时新增、同键更新、删除、清会话、登出五例先失败后通过。按键写入，恢复跳过已删除项并保留新状态。offline-reliability-p2 最终 11 项含二次冷启、换号、无自动投递和 W76 回执 | 弱网杀进程再启动，核对失败列表 |
+| W76 | 634132c，src/dms/DmScreens.tsx、receipt.ts。修复离页后跳过成功清理，验证乱序成功只移除原键，超时项仍在。delivery、media-outbox、chat-recovery 21 项通过 | 连点、离页重进、原输入与新输入、真实超时对账 |
+| W77 | account-session、registration-push、avatar-cache 28 项通过 | 切换身份及撤权后正文、索引、图片与推送隔离 |
+| W78 | chat-images、chat-log-import、screenshot 13 项通过，仅验证逻辑 | 2/3/4 张高像素图、长导入与分页截图的前后台峰值及文件释放 |
+| W79 | draft-box-faults、chat-drafts 14 项通过，含迁移故障和并发发布 | 系统强杀与重启恢复 |
+| W80 | chat-history-search、chat-unread、chat-selection 15 项通过 | 键盘、手势、锚点与返回 |
+| W81 | community-reliability、page-cursor 6 项通过 | 分身份保位与刷新闪动 |
+| W82 | connection-failure、login-recovery 13 项通过 | 逐页异常、文案及输入保留 |
+| W83 | skin-tokens 7 项通过 | 多宽度、大字、读屏、动效与触觉 |
+| W84 | agent-wizard、onboarding-connections、import-card 16 项通过 | 三路径完整体验与灵感入口评估 |
+| W85 | release-config、account-export、chat-report 3 项通过 | 隐私、法务、签名与发行审核 |
 
 <a id="long-message-plan"></a>
 
