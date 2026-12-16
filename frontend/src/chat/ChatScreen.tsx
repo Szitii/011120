@@ -40,9 +40,10 @@ import { Pressable } from "../components/TouchTarget";
 import { setStringAsync } from "expo-clipboard";
 import { BlurView } from "expo-blur";
 import { isPureEmojiMessage, chatStyles, ChatHeader, ChatInputPill, ChatBackdrop, ChatHeaderFade,
-  CHAT_BUBBLE_WIDTH_FRACTION, CHAT_HEADER_HEIGHT, INPUT_MIN_HEIGHT, INPUT_RADIUS } from "./ChatSurface";
-import { MessageReader } from "./MessageReader";
-import { longMessageLength, readableMessage, PREVIEW_LINES } from "./longMessage";
+  CHAT_BUBBLE_WIDTH_FRACTION, CHAT_HEADER_HEIGHT, INPUT_MIN_HEIGHT, INPUT_MAX_HEIGHT, INPUT_RADIUS, COMPOSER_TOOL_STEP } from "./ChatSurface";
+import { mergePendingTimeline, pendingTimelineMessage } from "./pending-timeline";
+import type { TextOutboxRow } from "./textOutbox";
+import type { MediaRow } from "./mediaOutbox";
 import { ForwardSheet, RecordCard, type ForwardTargets } from "./ForwardSheet";
 import { DewdropLoader } from "../components/DewdropLoader";
 import { GlassEmptyState } from "../components/GlassEmptyState";
@@ -106,7 +107,8 @@ const replyFailureMessages = {
 };
 
 const MAX_MESSAGE_LENGTH = MAX_CHAT_BODY;
-const COUNT_THRESHOLD = Math.floor(MAX_MESSAGE_LENGTH * 0.9);
+// Narrow inline composers should make room before text turns into a tall column.
+const EXPANDED_DRAFT_CHARS = 24;
 const RETURN_TO_LATEST_SCROLL_DISTANCE = 360;
 const LATEST_SCROLL_DISTANCE = 24;
 const REPLY_POLL_MS = 1_500;
@@ -274,6 +276,22 @@ export function ChatScreen({
   const [highlightedMessage, setHighlightedMessage] = useState<string>();
   const jump = useRef<{ id: string; attempts: number; kind: "search" | "unread" } | undefined>(undefined);
   const jumpTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const textQueue = draftStore.outbox;
+  const textRows = useSyncExternalStore(textQueue.subscribe, () => textQueue.read(chat?.id ?? ""), () => textQueue.read(""));
+  const localDeliveries = useMemo(() => {
+    const rows = new Map<string, { kind: "text"; row: TextOutboxRow } | { kind: "media"; row: MediaRow }>();
+    if (!chat?.id) return rows;
+    const confirmed = new Set(messages.map(item => item.id));
+    for (const row of textRows) {
+      if (!confirmed.has(row.key)) rows.set(row.key, { kind: "text", row });
+    }
+    for (const row of mediaRows) {
+      if (row.request.kind !== "favorite" && !confirmed.has(row.request.key)) {
+        rows.set(row.request.key, { kind: "media", row });
+      }
+    }
+    return rows;
+  }, [chat?.id, messages, textRows, mediaRows]);
   const visibleMessages = useMemo(() => {
     const visible = messages.filter((item, index) => {
       if (!item.action || item.companionId !== null) return true;
@@ -287,8 +305,13 @@ export function ChatScreen({
         mentions: [], status: "SENT", failure: null, retryable: false,
         images: [{ path, width: width ?? null, height: height ?? null, seen: null }] }];
     });
-    return [...pending, ...visible];
-  }, [favorites, messages]);
+    for (const [key, entry] of localDeliveries) {
+      const createdAt = entry.kind === "text" ? entry.row.createdAt :
+        entry.row.createdAt ?? (entry.row.request.kind === "voice" ? undefined : entry.row.request.sentAt);
+      pending.push(pendingTimelineMessage(key, createdAt));
+    }
+    return mergePendingTimeline(visible, pending);
+  }, [favorites, messages, localDeliveries]);
   useEffect(() => {
     if (chat && mediaRows.some(row => row.state === "failed")) mediaQueue.reconcile(chat.id, messages);
   }, [chat, mediaQueue, mediaRows, messages]);
@@ -368,8 +391,6 @@ export function ChatScreen({
 
   const pending = mediaRows.some(row => row.state === "sending" && row.request.kind !== "favorite");
   const [failureKey, setFailureKey] = useState<string>();
-  const textQueue = draftStore.outbox;
-  const textRows = useSyncExternalStore(textQueue.subscribe, () => textQueue.read(chat?.id ?? ""), () => textQueue.read(""));
   const textBusy = textRows.some(row => row.state !== "failed");
   const sending = textBusy || pending;
   const [error, setError] = useState<string | null>(null);
@@ -422,19 +443,12 @@ export function ChatScreen({
       ? chatDraftKey(ownerId, { companionId })
       : undefined;
   const [draft, setDraft] = useState(() => draftStore.read(initialDraftKey).text);
-  const draftLength = useMemo(() => draft.length >= COUNT_THRESHOLD ? Array.from(draft).length : 0, [draft]);
+  const [inputContentHeight, setInputContentHeight] = useState(INPUT_MIN_HEIGHT);
+  useEffect(() => {
+    if (!draft) setInputContentHeight(INPUT_MIN_HEIGHT);
+  }, [draft]);
   const [mentions, setMentions] = useState<string[]>(() => draftStore.read(initialDraftKey).mentions);
   const [mentionOpen, setMentionOpen] = useState(false);
-  const [readingId, setReadingId] = useState<string>();
-  const readingProgress = useRef(new Map<string, { fraction: number; size: number }>());
-  const reading = useMemo(() => readingId && !isRecalled(readingId)
-    ? readableMessage(messages.find(item => item.id === readingId)) : undefined, [messages, readingId, isRecalled]);
-  useEffect(() => {
-    if (readingId && !reading) {
-      readingProgress.current.delete(readingId);
-      setReadingId(undefined);
-    }
-  }, [readingId, reading]);
   const [expandedVoiceIds, setExpandedVoiceIds] = useState<Record<string, boolean>>({});
   const [forwardIds, setForwardIds] = useState<string[]>();
   const [multi, setMulti] = useState<string[]>();
@@ -739,8 +753,6 @@ export function ChatScreen({
       endSelection();
       setFailureKey(undefined);
       setFocusedMessage(undefined);
-      setReadingId(undefined);
-      readingProgress.current.clear();
       setReportNotice("");
       setPhotos([]);
       setReply(undefined);
@@ -1300,6 +1312,9 @@ export function ChatScreen({
   const showVoiceComposer = !photos.length && voiceMode && voiceInput && voiceEnabled === true && !!chat && mentions.length === 0;
   const canAddPhoto = !voiceBusy && !sending && !pickingPhotos && !!chat && photos.length < MAX_CHAT_IMAGES;
   const hasDraft = Boolean(draft.trim() || photos.length) && !showVoiceComposer;
+  // A long draft gets the whole row; the same input stays mounted while editing.
+  const expandedComposer = !showVoiceComposer && (draft.includes("\n") || draft.length >= EXPANDED_DRAFT_CHARS);
+  const inputHeight = draft ? Math.max(INPUT_MIN_HEIGHT, Math.min(INPUT_MAX_HEIGHT, inputContentHeight)) : INPUT_MIN_HEIGHT;
 
   useEffect(() => {
     const native = Platform.OS !== "web";
@@ -1548,44 +1563,6 @@ export function ChatScreen({
           contentContainerStyle={styles.listContent}
           onEndReached={() => { if (!olderError) void handleLoadOlder(); }}
           onEndReachedThreshold={0.2}
-          ListHeaderComponent={<>
-            {chat && textRows.map(row => (
-              <View key={row.key} style={[styles.msgRow, styles.msgRowMine]} accessibilityLiveRegion="polite">
-                <ChatAvatar entityId={ownerId} name={ownerName} owner avatar={ownerAvatar} size={32}
-                  onPress={() => onOpenProfile(null, chat?.direct ? chat.id : undefined)} />
-                <View style={[styles.bubbleWrapMine, { maxWidth: maxBubbleWidth }]}>
-                  <View style={[styles.bubble, { backgroundColor: theme.mineBg }]}>
-                    <Text selectable style={[styles.msgText, { color: theme.mineText }]}>{row.text}</Text>
-                  </View>
-                  {row.state !== "failed" && <Text style={styles.senderLabel}>{row.state === "queued" ? "等待发送" : "发送中"}</Text>}
-                </View>
-                {row.state === "failed" && failureButton(row.key)}
-              </View>
-            ))}
-            {chat && mediaRows.map(row => {
-              const request = row.request;
-              if (request.kind === "favorite") return null;
-              return <View key={request.key} style={[styles.msgRow, styles.msgRowMine]} accessibilityLiveRegion="polite">
-                <ChatAvatar entityId={ownerId} name={ownerName} owner avatar={ownerAvatar} size={32}
-                  onPress={() => onOpenProfile(null, chat?.direct ? chat.id : undefined)} />
-                <View style={[styles.bubbleWrapMine, { maxWidth: maxBubbleWidth }]}>
-                  <View style={[styles.bubble, { backgroundColor: theme.mineBg }]}>
-                    {request.kind === "message" && <View style={[styles.photoStack, styles.photoStackMine]}>
-                      {request.images.map(({ input, previewUri }) => <ChatHistoryImage key={input.path}
-                        previewUri={previewUri}
-                        image={{ path: input.path, width: input.width ?? null, height: input.height ?? null, seen: null }} />)}
-                    </View>}
-                    {(request.kind === "voice" || !!request.text) &&
-                      <Text selectable style={[styles.msgText, { color: theme.mineText }]}>
-                        {request.kind === "voice" ? "语音 · " + Math.ceil(request.input.durationMs / 1000) + " 秒" : request.text}
-                      </Text>}
-                  </View>
-                  {row.state === "sending" && <Text style={styles.senderLabel}>发送中</Text>}
-                </View>
-                {row.state === "failed" && failureButton(request.key)}
-              </View>;
-            })}
-          </>}
           ListEmptyComponent={!chat || loading || error || mediaRows.length || textRows.length ? undefined :
             readFailed ? <Text style={styles.quoteResult}>本机暂无这段记录，联网后自动更新</Text> :
             <GlassEmptyState
@@ -1617,6 +1594,34 @@ export function ChatScreen({
                 </View>
               )}
             </>;
+            const local = localDeliveries.get(item.id);
+            if (local) {
+              const row = local.row;
+              const request = local.kind === "media" ? local.row.request : undefined;
+              return <View nativeID={messageAnchorId(item.id)}>
+                {labels}
+                <View style={[styles.msgRow, styles.msgRowMine]} accessibilityLiveRegion="polite">
+                  <ChatAvatar entityId={ownerId} name={ownerName} owner avatar={ownerAvatar} size={32}
+                    onPress={() => onOpenProfile(null, chat?.direct ? chat.id : undefined)} />
+                  <View style={[styles.bubbleWrapMine, { maxWidth: maxBubbleWidth }]}>
+                    <View style={[styles.bubble, { backgroundColor: theme.mineBg }]}>
+                      {request?.kind === "message" && <View style={[styles.photoStack, styles.photoStackMine]}>
+                        {request.images.map(({ input, previewUri }) => <ChatHistoryImage key={input.path}
+                          previewUri={previewUri}
+                          image={{ path: input.path, width: input.width ?? null, height: input.height ?? null, seen: null }} />)}
+                      </View>}
+                      {local.kind === "text" ? <Text selectable style={[styles.msgText, { color: theme.mineText }]}>{local.row.text}</Text>
+                        : request && (request.kind === "voice" || !!request.text) &&
+                          <Text selectable style={[styles.msgText, { color: theme.mineText }]}>
+                            {request.kind === "voice" ? "语音 · " + Math.ceil(request.input.durationMs / 1000) + " 秒" : request.text}
+                          </Text>}
+                    </View>
+                    {row.state !== "failed" && <Text style={styles.senderLabel}>{row.state === "queued" ? "等待发送" : "发送中"}</Text>}
+                  </View>
+                  {row.state === "failed" && failureButton(item.id)}
+                </View>
+              </View>;
+            }
             if (item.status === "RECALLED") return (
               <View nativeID={messageAnchorId(item.id)} style={highlightedMessage === item.id ? styles.highlightedMessage : undefined}>
                 {labels}
@@ -1663,8 +1668,8 @@ export function ChatScreen({
             </View>;
             const prevMsg = visibleMessages[index + 1];
             const nextMsg = visibleMessages[index - 1];
-            const groupedWithPrev = sameMessageGroup(item, prevMsg) && !time && unreadDivider !== item.id;
-            const groupedWithNext = sameMessageGroup(nextMsg, item) && !chatTimeDivider(nextMsg?.sentAt, item.sentAt) && unreadDivider !== nextMsg?.id;
+            const groupedWithPrev = !localDeliveries.has(prevMsg?.id ?? "") && sameMessageGroup(item, prevMsg) && !time && unreadDivider !== item.id;
+            const groupedWithNext = !localDeliveries.has(nextMsg?.id ?? "") && sameMessageGroup(nextMsg, item) && !chatTimeDivider(nextMsg?.sentAt, item.sentAt) && unreadDivider !== nextMsg?.id;
             const isMine = item.companionId === null;
             const activityFeedback = isMine ? undefined : chatActivityFeedback(item.activities);
             const reminderLabel = !isMine && chat?.direct ? chatReminderLabel(item) : undefined;
@@ -1777,8 +1782,6 @@ export function ChatScreen({
                       && !item.images?.length
                       && audioLength <= 0
                       && !content.reply && isPureEmojiMessage(content.text);
-                    const fullLength = item.status === "SENT" && !item.audio && !forwarded && !content.record && !item.action
-                      ? longMessageLength(content.text) : undefined;
                     const borderless = isPureEmoji || sticker;
                     return (
                   <View
@@ -1932,19 +1935,10 @@ export function ChatScreen({
                               }
                             }}
                           >
-                            <Text numberOfLines={fullLength ? PREVIEW_LINES : undefined} style={[styles.msgText, isMine && !isPureEmoji && { color: theme.mineText }, isPureEmoji && styles.emojiOnlyText]}>
+                            <Text style={[styles.msgText, isMine && !isPureEmoji && { color: theme.mineText }, isPureEmoji && styles.emojiOnlyText]}>
                               {content.text || (content.toolOnly ? HIDDEN_CHAT_TOOL_CONTENT : "（消息暂不可显示）")}
                             </Text>
                           </Pressable>
-                          {!!fullLength && <Pressable accessibilityRole="button" accessibilityLabel={`阅读全文，共 ${fullLength} 字`}
-                            style={[readerStyles.open, { borderTopColor: ui.line }]} onPress={() => {
-                              Keyboard.dismiss();
-                              if (!readingProgress.current.has(item.id)) readingProgress.current.set(item.id, { fraction: 0, size: 0 });
-                              setReadingId(item.id);
-                            }}>
-                            <Text style={[readerStyles.link, { color: isMine ? theme.mineText : ui.accentInk }]}>阅读全文</Text>
-                            <Text style={[readerStyles.count, { color: isMine ? theme.mineText : ui.muted }]}>{fullLength} 字</Text>
-                          </Pressable>}
                           </>
                         )}
                       </>
@@ -2020,8 +2014,6 @@ export function ChatScreen({
           setFailureKey(undefined);
         }} />
       </BottomSheet>
-      {reading && readingId && <MessageReader key={readingId} {...reading}
-        progress={readingProgress.current.get(readingId)!} onClose={() => setReadingId(undefined)} />}
       {previewIds && chat && <ChatExcerptSheet key={chat.id} messages={selectedItems} ids={previewIds}
         albumName={directMember?.displayName} album={screenshotAlbum(ownerId, chat.direct, directMember?.companionId, albumCompanionId)}
         renderChat={renderScreenshot} unavailable={id => isRecalled(id) || isUnavailableShare(id)}
@@ -2141,9 +2133,6 @@ export function ChatScreen({
         </View>
       ) : (
         <View style={styles.composerWrap}>
-          {!showVoiceComposer && draftLength >= COUNT_THRESHOLD && <Text style={[readerStyles.limit, { color: ui.muted }]}>
-            {draftLength} / {MAX_MESSAGE_LENGTH}
-          </Text>}
           {visibleReply && <ComposerReplyStrip reply={visibleReply} reducedMotion={reducedMotion} disabled={sending} onRemove={() => setReply(undefined)} />}
           {photos.length > 0 && (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled"
@@ -2158,7 +2147,7 @@ export function ChatScreen({
               </View>)}
             </ScrollView>
           )}
-          <View style={styles.composerRow}>
+          <View style={[styles.composerRow, expandedComposer && styles.composerRowExpanded]}>
             {voiceInput && !photos.length && !pickingPhotos && (
               <PressableScale
                 haptic="impactLight"
@@ -2179,7 +2168,7 @@ export function ChatScreen({
                     setVoiceMode(true);
                   }
                 }}
-                style={styles.composerButtonWrap}
+                style={[styles.composerButtonWrap, expandedComposer && styles.expandedToolLeft]}
                 contentStyle={styles.composerButtonInner}
               >
                 <LiquidGlassSurface glass tint={glassTint} variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
@@ -2194,7 +2183,8 @@ export function ChatScreen({
                 accessibilityLabel="附件"
                 accessibilityState={{ expanded: attachmentsOpen }}
                 disabled={voiceBusy || sending || pickingPhotos || !chat}
-                style={styles.composerButtonWrap}
+                style={[styles.composerButtonWrap, expandedComposer && styles.expandedToolLeft,
+                  expandedComposer && voiceInput && !photos.length && !pickingPhotos && { left: COMPOSER_TOOL_STEP }]}
                 contentStyle={[styles.composerButtonInner, attachmentsOpen && styles.composerButtonActive]}
                 onPress={() => {
                   setVoiceMode(false);
@@ -2220,7 +2210,7 @@ export function ChatScreen({
                 <VoiceComposer disabled={sending} onRecord={stopPlayback} onChange={setVoiceBusy} onSend={sendVoice} />
               </View>
             ) : (
-              <ChatInputPill focused={inputFocusedState}>
+              <ChatInputPill focused={inputFocusedState} expanded={expandedComposer}>
                 {chat?.direct === false && (
                   <Pressable
                     accessibilityRole="button"
@@ -2258,7 +2248,10 @@ export function ChatScreen({
                   selection={emojiCaret}
                   placeholder="发消息…"
                   placeholderTextColor={ui.muted}
-                  style={[styles.input, webInputSizing]}
+                  onContentSizeChange={({ nativeEvent }) => {
+                    if (draft) setInputContentHeight(Math.ceil(nativeEvent.contentSize.height));
+                  }}
+                  style={[styles.input, webInputSizing, Platform.OS !== "web" || !draft ? { height: inputHeight } : undefined]}
                   numberOfLines={Platform.OS === "web" ? 1 : undefined}
                   scrollEnabled
                   submitBehavior="newline"
@@ -2285,7 +2278,8 @@ export function ChatScreen({
                   setTray("emoji");
                 }
               }}
-              style={styles.composerButtonWrap}
+              style={[styles.composerButtonWrap, expandedComposer && styles.expandedToolRight,
+                expandedComposer && hasDraft && { right: COMPOSER_TOOL_STEP }]}
               contentStyle={[styles.composerButtonInner, tray === "emoji" && styles.composerButtonActive]}
             >
               <LiquidGlassSurface glass tint={glassTint} variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
@@ -2293,7 +2287,7 @@ export function ChatScreen({
             </PressableScale>
 
             {hasDraft ? (
-              <Animated.View style={{ opacity: sendBtnScale, transform: [{ scale: sendBtnScale }] }}>
+              <Animated.View style={[expandedComposer && styles.expandedToolRight, { opacity: sendBtnScale, transform: [{ scale: sendBtnScale }] }]}>
                 <PressableScale
                   haptic="impactLight"
                   onPress={() => {
@@ -3067,13 +3061,4 @@ const returnPillStyles = StyleSheet.create({
     fontWeight: "600",
     fontVariant: ["tabular-nums"],
   },
-});
-
-
-const readerStyles = StyleSheet.create({
-  open: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between",
-    minHeight: 44, alignContent: "center", columnGap: SPACING.gridGap, marginTop: SPACING.concentricPadding, borderTopWidth: StyleSheet.hairlineWidth },
-  limit: { fontVariant: ["tabular-nums"], fontSize: 12, textAlign: "right", paddingHorizontal: SPACING.screenInset },
-  link: { fontSize: 15, fontWeight: "600" },
-  count: { fontSize: 13, fontVariant: ["tabular-nums"] },
 });
