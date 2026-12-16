@@ -1,3 +1,4 @@
+import { useRecentChats } from "../messages/ConversationPreview";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { Pressable } from "../components/TouchTarget";
@@ -79,7 +80,7 @@ export function MentionPicker({
 }) {
   const [matches, setMatches] = useState<{ key: string; items?: CommunityActor[]; error?: string }>();
   const [items, setItems] = useState<CommunityActor[]>([]);
-  const [chats, setChats] = useState<Chat[]>([]);
+  const { items: chats = [] } = useRecentChats(listChats);
   const [cursor, setCursor] = useState<string | null>(null);
   const [next, setNext] = useState<string>();
   const scope = useRef(new CommunityRequestScope());
@@ -119,17 +120,6 @@ export function MentionPicker({
     }).catch(() => undefined);
     return () => request.invalidate();
   }, [client, viewer.kind, viewer.id, next]);
-
-  useEffect(() => {
-    if (!listChats) return;
-    let active = true;
-    void listChats()
-      .then(res => {
-        if (active && Array.isArray(res?.items)) setChats(res.items);
-      })
-      .catch(() => undefined);
-    return () => { active = false; };
-  }, [listChats]);
 
   const myCompanionActors = useMemo<CommunityActor[]>(() => {
     const out: CommunityActor[] = [];

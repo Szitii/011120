@@ -708,13 +708,13 @@ function MyCommunityContent({ client, actorKind, actorId, authorId, tab, revisio
           </Pressable></ProfilePostEntrance>
         );
       })}
-      {!loading && !failed && page?.items.length === 0 && <GlassEmptyState icon="albums-outline" title={empty} compact />}
-      {loading && <DewdropLoader size="sm" accessibilityLabel="正在加载个人内容" />}
+      {!failed && page?.items.length === 0 && <GlassEmptyState icon="albums-outline" title={empty} compact />}
+      {loading && !page && <DewdropLoader size="sm" accessibilityLabel="正在加载个人内容" />}
       {failed && <>
         <Text accessibilityRole="alert" style={styles.myContentNote}>{failed.message}</Text>
         <CommunityButton label="重试" onPress={() => void load(failed.cursor)} />
       </>}
-      {!loading && !failed && next && <CommunityButton label={tab === "likes" ? "继续查找" : "加载更多"} onPress={() => void load(next)} />}
+      {!failed && next && <CommunityButton disabled={loading} label={loading ? "正在加载…" : tab === "likes" ? "继续查找" : "加载更多"} onPress={() => void load(next)} />}
     </View>
   );
 }

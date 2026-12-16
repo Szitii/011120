@@ -4,6 +4,7 @@ type Send = <T>(method: "GET" | "POST" | "PUT", path: string, body?: unknown, ke
 type Cursor = NonNullable<DmList["next"]>;
 
 export interface DmClient {
+  cachedList?(box: "inbox" | "requests"): DmList | undefined;
   list(box: "inbox" | "requests", cursor?: Cursor): Promise<DmList>;
   read(id: string, cursor?: Cursor): Promise<DmPage>;
   start(input: DmStartInput, key: string): Promise<DmSendResult>;

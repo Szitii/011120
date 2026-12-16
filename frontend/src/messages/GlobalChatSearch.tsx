@@ -78,11 +78,11 @@ export function GlobalChatSearch({ chats, dms, onDmThread, moreDms, loadingDms, 
   if (!chats && rows.length === 0 && error) {
     return <GlassEmptyState icon="cloud-offline-outline" title={error} actionLabel="重试" onAction={onRefresh} compact />;
   }
-  if (!chats && rows.length === 0) return <DewdropLoader size="sm" accessibilityLabel="正在读取会话" />;
+  if ((!chats || loadingDms) && rows.length === 0) return <DewdropLoader size="sm" accessibilityLabel="正在读取会话" />;
   return <FlatList data={rows} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}
     ListFooterComponent={dmFailure ? <CommunityButton label="私信未更新，重试" onPress={retryDms} />
       : moreDms ? <CommunityButton label="继续查找更早的私信会话" disabled={loadingDms} onPress={moreDms} /> : undefined}
-    ListEmptyComponent={<GlassEmptyState icon="search-outline" title="会话和已加载的记录中没有匹配结果" subtitle="私信仅搜索已加载的联系人和最近一条消息。更早的家机消息可在聊天设置中查找。" compact />}
+    ListEmptyComponent={dmFailure ? undefined : <GlassEmptyState icon="search-outline" title="会话和已加载的记录中没有匹配结果" subtitle="私信仅搜索已加载的联系人和最近一条消息。更早的家机消息可在聊天设置中查找。" compact />}
     renderItem={({ item }) => "heading" in item ? (
       <Text accessibilityRole="header" style={styles.heading}>{item.heading}</Text>
     ) : "dm" in item ? (

@@ -1,12 +1,13 @@
+import { useRecentChats } from "../messages/ConversationPreview";
 import { useEffect, useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { Pressable } from "../components/TouchTarget";
 import { BottomSheet } from "../components/BottomSheet";
-import { DewdropLoader } from "../components/DewdropLoader";
 import { CommunityButton } from "../community/components";
 import { recipients, RecipientStrip, type Recipient } from "../community/CommunityShareSheet";
 import type { OwnerCompanionSummary } from "../contracts";
 import type { DmClient } from "../dms/client";
+import { useAppIsActive } from "../state/useAppIsActive";
 import { useDmPages } from "../messages/useDmPages";
 import { dmPermission } from "../dms/permission";
 import { useSkin } from "../theme/SkinProvider";
@@ -14,7 +15,6 @@ import { SPACING } from "../theme/layoutTokens";
 import { makeIdempotencyKey, type ChatClient } from "./client";
 import { decodeRecord, MAX_CHAT_BODY } from "./chat-content";
 import { forwardPayloads, sendInOrder, type ForwardMode, type ForwardSource } from "./forwarding";
-import type { Chat } from "../../../contracts/chat";
 
 export type ForwardTargets = {
   chat?: ChatClient;
@@ -30,33 +30,25 @@ export function ForwardSheet({ targets, source, ids, chooseMode, onClose, onSent
   const { ui } = useSkin();
   const { chat, dms, owned, groups } = targets;
   const [mode, setMode] = useState<ForwardMode | undefined>(chooseMode ? undefined : "each");
-  const [chats, setChats] = useState<Chat[]>([]);
-  const inbox = useDmPages(dms, undefined, !!mode, "inbox");
+  const { items: chats, error: chatError } = useRecentChats(chat?.listChats);
+  const loading = Boolean(chat && !chats && !chatError);
+  const activeSession = useAppIsActive();
+  const inbox = useDmPages(dms, undefined, activeSession, "inbox");
   const people: Recipient[] = inbox.items.flatMap(item =>
     item.state === "OPEN" && dmPermission(true, item).canWrite
       ? [{ key: "dm:" + item.id, name: item.other.displayName, avatar: item.other.avatar, dmId: item.id }] : []);
   const [selected, select] = useState<Recipient>();
-  const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const active = useRef(true);
   const lock = useRef(false);
   const attempt = useRef<{ signature: string; keys: string[]; next: number; openKey: string; id?: string } | undefined>(undefined);
   useEffect(() => {
-    let current = true;
     active.current = true;
-    setLoading(true);
-    setChats([]);
     select(undefined);
-    if (!chat) setLoading(false);
-    else void chat.listChats().then(page => {
-      if (current) setChats(page.items);
-    }).catch(() => {
-      if (current) setError("最近会话读取失败，请检查网络。");
-    }).finally(() => { if (current) setLoading(false); });
-    return () => { current = false; active.current = false; };
+    return () => { active.current = false; };
   }, [chat, dms]);
-  const { own, recent } = recipients(chat ? owned : [], chat ? chats : [], groups);
+  const { own, recent } = recipients(chat ? owned : [], chats ?? [], groups);
   const target: Recipient | undefined = [...own, ...recent, ...people].find(item => item.key === selected?.key);
   const signature = JSON.stringify([mode, ids, source.map(({ message, speaker }) =>
     [message.id, message.status, message.body, message.share, speaker]), target?.key, groups, !!dms]);
@@ -98,7 +90,7 @@ export function ForwardSheet({ targets, source, ids, chooseMode, onClose, onSent
     }
   }
 
-  const strip = (title: string, items: Recipient[]) => <RecipientStrip title={title} items={items}
+  const strip = (title: string, items: Recipient[], pending = false) => <RecipientStrip pending={pending} title={title} items={items}
     selected={target} busy={busy} selectRecipient={item => { select(item); setError(""); }} />;
   return <BottomSheet visible glass title={mode ? "转发给" : "转发方式"}
     onClose={() => { if (!lock.current) onClose(); }}>
@@ -108,13 +100,14 @@ export function ForwardSheet({ targets, source, ids, chooseMode, onClose, onSent
         <CommunityButton glass label="合并转发" onPress={() => setMode("merged")} />
       </> : <>
         {strip("我的家机", own)}
-        {strip("真人私信", people)}
+        {strip("真人私信", people, inbox.initializing)}
         {inbox.failed ? <CommunityButton label="重试读取私信" disabled={busy} onPress={() => void inbox.refresh()} />
           : inbox.next && <CommunityButton glass label="更多私信联系人" disabled={busy || inbox.busy} onPress={() => void inbox.more()} />}
-        {strip("最近会话", recent)}
-        {loading ? <DewdropLoader size="sm" /> : !own.length && !recent.length && !people.length &&
+        {strip("最近会话", recent, loading)}
+        {!loading && !inbox.initializing && !inbox.failed && !chatError && !own.length && !recent.length && !people.length &&
           <Text style={{ color: ui.muted }}>暂时没有可发送的会话。</Text>}
         <Text style={{ color: ui.muted }}>{mode === "merged" ? "将附带昵称和原文，请确认可以分享。" : "仅转发选中内容，不附带引用原文。"}</Text>
+        {!!chatError && <Text accessibilityRole="alert" style={{ color: ui.danger }}>最近会话读取失败，请检查网络。</Text>}
         {!!error && <Text accessibilityRole="alert" style={{ color: ui.danger }}>{error}</Text>}
         <CommunityButton primary label={busy ? "发送中…" : target ? `发送给 ${target.name}` : "请选择接收方"}
           disabled={!target || busy || (loading && !target.dmId)} onPress={() => void send()} />

@@ -251,3 +251,37 @@ test("家机列表拒绝访问后清除摘要和未预热磁盘页，恢复权�
   await cold.getChat(chat.id);
   assert.ok(await cold.restoreChat(chat.id));
 });
+
+test("私信首屏复用同账号同分箱的顺序，分页和本地删除不会带回旧预览", async () => {
+  const conversation = { id: "dm", other: { id: "peer" }, lastMessage: head };
+  const next = { at: head.sentAt, id: "dm" };
+  let calls = 0;
+  let denied = false;
+  const remote = { list: async (box: string, cursor?: unknown) => {
+    calls++;
+    if (denied) throw { status: 403 };
+    if (box === "requests" || cursor) return { items: [], next: null };
+    return { items: [conversation], next };
+  } } as unknown as DmClient;
+  const session = new AbortController();
+  const dm = withLocalDms(remote, "owner", storage(), session.signal);
+  assert.equal(dm.cachedList("inbox"), undefined);
+  await dm.list("inbox");
+  await dm.list("inbox", next);
+  await dm.list("requests");
+  assert.deepEqual(dm.cachedList("inbox"), { items: [conversation], next });
+  assert.deepEqual(dm.cachedList("requests"), { items: [], next: null });
+  assert.equal(withLocalDms(remote, "other", storage()).cachedList("inbox"), undefined);
+  assert.equal(calls, 3);
+  await dm.deleteLocalMessages("dm", [head.id]);
+  assert.equal(dm.cachedList("inbox")?.items[0].lastMessage, null);
+  await dm.forgetDm("dm");
+  assert.deepEqual(dm.cachedList("inbox")?.items, []);
+  denied = true;
+  await assert.rejects(dm.list("requests"));
+  assert.equal(dm.cachedList("inbox"), undefined);
+  denied = false;
+  await dm.list("inbox");
+  session.abort();
+  assert.equal(dm.cachedList("inbox"), undefined);
+});

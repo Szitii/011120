@@ -167,7 +167,19 @@ export function withLocalDms(client: DmClient, owner: string, storage: Storage, 
   // Live previews stay in this session. Only the redacted snapshot reaches disk.
   const warm = new Map<string, DmPage>();
   const people = new Map<string, DmConversation>();
-  // Only share transport work within this owner/client, never a completed page.
+  // Keep only first-page order in this session. Resolve previews through the
+  // existing owner-scoped index so a local deletion also affects the next mount.
+  const firstPages = new Map<string, { ids: string[]; next: DmList["next"] }>();
+  const latestPage = new Map<string, symbol>();
+  function cachedList(box: "inbox" | "requests") {
+    const page = firstPages.get(box);
+    if (!page || signal?.aborted) return;
+    const items = page.ids.flatMap(id => {
+      const item = people.get(id);
+      return item ? [project(item)] : [];
+    });
+    return { items, next: page.next };
+  }
   const lists = new Map<string, Promise<DmList>>();
   function listPage(box: "requests" | "inbox", cursor?: DmList["next"]) {
     const key = JSON.stringify([box, cursor?.at, cursor?.id]);
@@ -208,6 +220,7 @@ export function withLocalDms(client: DmClient, owner: string, storage: Storage, 
     revisions.set(id, (revisions.get(id) ?? 0) + 1);
     lists.clear();
     revoked.set(id, ++epoch);
+    latestPage.clear();
     people.delete(id);
     warm.delete(id);
     await pages.remove(id);
@@ -216,6 +229,7 @@ export function withLocalDms(client: DmClient, owner: string, storage: Storage, 
     const { conversation, message } = result;
     if (stale(conversation.id, started)) return result;
     lists.clear();
+    latestPage.clear();
     revisions.set(conversation.id, (revisions.get(conversation.id) ?? 0) + 1);
     const saved = warm.has(conversation.id) ? undefined : await pages.read(conversation.id);
     const page = warm.get(conversation.id) ?? saved;
@@ -227,18 +241,26 @@ export function withLocalDms(client: DmClient, owner: string, storage: Storage, 
   return {
     ...client,
     cachedDm,
+    cachedList,
     forgetDm: forget,
     async respond(...args: Parameters<DmClient["respond"]>) {
       const started = epoch;
       const conversation = await client.respond(...args);
       lists.clear();
+      firstPages.clear();
+      latestPage.clear();
       if (args[1] === "decline") await forget(args[0]);
       else if (!stale(args[0], started)) people.set(args[0], conversation);
       return conversation;
     },
     async markRead(...args: Parameters<DmClient["markRead"]>) {
+      const started = epoch;
+      const previous = people.get(args[0]);
       const result = await client.markRead(...args);
       lists.clear();
+      if (previous && !stale(args[0], started) && people.get(args[0]) === previous) {
+        people.set(args[0], { ...previous, unread: result.unread });
+      }
       return result;
     },
     async send(...args: Parameters<DmClient["send"]>) { return rememberSent(epoch, await client.send(...args)); },
@@ -256,18 +278,28 @@ export function withLocalDms(client: DmClient, owner: string, storage: Storage, 
     },
     async list(...args: Parameters<DmClient["list"]>) {
       const started = epoch;
+      const [box, cursor] = args;
+      const token = Symbol();
+      if (!cursor) latestPage.set(box, token);
       const [page] = await Promise.all([listPage(...args), load()]).catch(async error => {
         if (started >= deniedAt && inboxAccessDenied(error)) {
           deniedAt = ++epoch;
           lists.clear();
           warm.clear();
           people.clear();
+          firstPages.clear();
+          latestPage.clear();
           await pages.clear();
         }
         throw error;
       });
       const items = page.items.filter(item => !stale(item.id, started));
-      for (const item of items) people.set(item.id, item);
+      if (!cursor && latestPage.get(box) === token && !signal?.aborted) {
+        firstPages.set(box, { ids: items.map(item => item.id), next: page.next });
+      }
+      for (const item of items) {
+        if (cursor ? !people.has(item.id) : latestPage.get(box) === token) people.set(item.id, item);
+      }
       return { ...page, items: items.map(project) };
     },
     async read(...args: Parameters<DmClient["read"]>) {

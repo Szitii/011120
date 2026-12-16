@@ -24,7 +24,7 @@ import { poll } from "../state/polling";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { confirmDm } from "./receipt";
 import type { ChatDraftStore, DmOutboxRow } from "../chat/draftStore";
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ComponentRef, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentRef, type ReactNode } from "react";
 import { useWindowDimensions, FlatList, Keyboard, Platform, StyleSheet, Text, TextInput, View } from "react-native";
 import { Pressable } from "../components/TouchTarget";
 import type { ActorContext, CommunityActor } from "../../../contracts/community";
@@ -105,7 +105,7 @@ export function DmInbox({ client, community, viewer, enabled, share, onBack, onT
   const s = useThemedStyles(styles);
   const { ui } = useSkin();
   const [box, setBox] = useState<"inbox" | "requests">("inbox");
-  const [items, setItems] = useState<DmList>();
+  const [items, setItems] = useState<DmList | undefined>(() => enabled ? client.cachedList?.(box) : undefined);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [errorCode, setErrorCode] = useState<string>();
@@ -138,8 +138,8 @@ export function DmInbox({ client, community, viewer, enabled, share, onBack, onT
       if (request === sequence.current) setLoading(false);
     }
   }, [box, client, enabled]);
-  useEffect(() => {
-    setItems(undefined);
+  useLayoutEffect(() => {
+    setItems(enabled ? client.cachedList?.(box) : undefined);
     void load();
     return () => { sequence.current++; };
   }, [load]);

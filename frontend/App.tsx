@@ -132,6 +132,7 @@ import { NewMessageBanner } from "./src/messages/NewMessageBanner";
 import { chatUnreadTotal, isCurrentConversation } from "./src/messages/conversation-summary";
 import { withLocalMessages, withLocalDms } from "./src/chat/localMessages";
 import { retainedDmFlag } from "./src/messages/mixed-inbox";
+import { ConversationPreview } from "./src/messages/ConversationPreview";
 import { useConversationInbox } from "./src/messages/useConversationInbox";
 import { AlbumScreen } from "./src/album/AlbumScreen";
 import { DiaryScreen } from "./src/diary/DiaryScreen";
@@ -602,6 +603,9 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
   const forwardTargets = { chat: localChat, dms: dmsEnabled ? dms : undefined,
     owned: availableCompanions, groups: groupSendEnabled };
   const inbox = useConversationInbox(localChat, ownerId, appActive, currentConversation, isChatMuted);
+  const conversationPreview = useMemo(() => localChat
+    ? { items: inbox.items, error: inbox.error, read: localChat.listChats } : undefined,
+    [localChat, inbox.items, inbox.error]);
   useEffect(() => {
     if (!localChat || !authenticatedOwner) return;
     void chatDrafts.restoreOutbox(localChat, readMediaBytes, error => safeClientMessage(error).title);
@@ -1256,6 +1260,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
   return (
     <ModalDepthProvider>
     <SpatialDepthStage>
+    <ConversationPreview.Provider value={conversationPreview}>
     <AvatarReadContext.Provider value={avatarReader}>
     <AmbientBackdrop />
     {homeVisible && <RoomBackdrop night={roomNight} />}
@@ -2050,6 +2055,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
     </View>
     </SafeAreaView>
     </AvatarReadContext.Provider>
+    </ConversationPreview.Provider>
     </SpatialDepthStage>
     </ModalDepthProvider>
   );

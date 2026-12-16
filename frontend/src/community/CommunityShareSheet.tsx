@@ -1,5 +1,6 @@
+import { useRecentChats } from "../messages/ConversationPreview";
 import { GlassActionGroups } from "../components/GlassActionGroups";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { LayoutAnimation, Platform, ScrollView, Share, StyleSheet, Text, TextInput, UIManager, View } from "react-native";
 import { Pressable } from "../components/TouchTarget";
 import Ionicons from "@expo/vector-icons/Ionicons";
@@ -22,7 +23,7 @@ import { structuredShareInput, formatCommunityShare, SHARE_NOTE_LIMIT, type Comm
 export type Recipient = { dmId?: string; key: string; name: string; avatar?: string | null; chatId?: string; companionId?: string };
 
 type ShareChat = Pick<Chat, "id" | "title" | "direct" | "members" | "activeAt">;
-const recentByClient = new WeakMap<ChatClient, ShareChat[]>();
+
 
 export function recipients(owned: readonly OwnerCompanionSummary[], chats: readonly ShareChat[], groupSendEnabled: boolean) {
   const ownedIds = new Set(owned.map(item => item.companionId));
@@ -59,9 +60,12 @@ export function CommunityShareSheet({ target, permalink, inAppOnly, client, owne
 }) {
   const { ui } = useSkin();
   const reducedMotion = useReducedMotion();
-  const [chats, setChats] = useState(() => client && recentByClient.get(client));
-  const [loading, setLoading] = useState(Boolean(client && !chats));
-  const [selected, setSelected] = useState<Recipient>();
+  const { items, error: chatError } = useRecentChats(client?.listChats);
+  const loading = Boolean(client && !items && !chatError);
+  const chats = useMemo(() => (items ?? []).map(({ id, title, direct, members, lastMessage, activeAt }) =>
+    ({ id, title, direct, members, activeAt: lastMessage?.sentAt ?? activeAt }))
+    .sort((a, b) => Date.parse(b.activeAt) - Date.parse(a.activeAt)), [items]);
+  const [selectedKey, setSelectedKey] = useState<string>();
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -70,23 +74,10 @@ export function CommunityShareSheet({ target, permalink, inAppOnly, client, owne
   const retry = useRef<{ fingerprint: string; recipient: string; key: string; openKey: string; chatId?: string } | undefined>(undefined);
   useEffect(() => {
     active.current = true;
-    if (client) {
-      void client.listChats().then(value => {
-        if (!active.current) return;
-        const next = value.items.map(({ id, title, direct, members, lastMessage, activeAt }) =>
-          ({ id, title, direct, members: members.slice(0, 1), activeAt: lastMessage?.sentAt ?? activeAt }))
-          .sort((a, b) => Date.parse(b.activeAt) - Date.parse(a.activeAt));
-        recentByClient.set(client, next);
-        setChats(next);
-      }).catch(() => {
-        if (active.current) setError("暂时无法读取最近会话。");
-      }).finally(() => {
-        if (active.current) setLoading(false);
-      });
-    }
     return () => { active.current = false; };
   }, [client]);
-  const { own, recent } = recipients(owned, chats ?? [], groupSendEnabled);
+  const { own, recent } = recipients(owned, chats, groupSendEnabled);
+  const selected = [...own, ...recent].find(item => item.key === selectedKey);
   const content = [formatCommunityShare(target), permalink].filter(Boolean).join("\n");
 
   async function send() {
@@ -165,12 +156,12 @@ export function CommunityShareSheet({ target, permalink, inAppOnly, client, owne
       }
       LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
     }
-    setSelected(prev => (prev?.key === item.key ? undefined : item));
+    setSelectedKey(prev => prev === item.key ? undefined : item.key);
     setError("");
   }
 
-  const renderRecipients = (title: string, items: Recipient[]) =>
-    <RecipientStrip title={title} items={items} selected={selected} busy={busy} selectRecipient={selectRecipient} />;
+  const renderRecipients = (title: string, items: Recipient[], pending = false) =>
+    <RecipientStrip pending={pending} title={title} items={items} selected={selected} busy={busy} selectRecipient={selectRecipient} />;
 
   return (
     <BottomSheet visible glass grouped avoidKeyboard title="分享" onClose={() => { if (!inFlight.current) onClose(); }}>
@@ -181,9 +172,9 @@ export function CommunityShareSheet({ target, permalink, inAppOnly, client, owne
           onShareToPerson({ kind, postId, commentId, parentCommentId });
         }} />}
         {client && renderRecipients("我的家机", own)}
-        {client && renderRecipients("最近聊过的人", recent)}
-        {loading && <DewdropLoader size="sm" accessibilityLabel="正在读取会话" />}
-        {client && !loading && !own.length && !recent.length && <Text style={{ color: ui.muted }}>还没有可转发的会话。</Text>}
+        {client && renderRecipients("最近聊过的人", recent, loading)}
+        {!!chatError && <Text accessibilityRole="alert" style={{ color: ui.danger }}>暂时无法读取最近会话。</Text>}
+        {client && !loading && !chatError && !own.length && !recent.length && <Text style={{ color: ui.muted }}>还没有可转发的会话。</Text>}
         {selected && <View style={styles.row}>
           <TextInput accessibilityLabel="转发留言" placeholder="附一句留言" placeholderTextColor={ui.placeholder}
             value={note} editable={!busy} maxLength={SHARE_NOTE_LIMIT} onChangeText={setNote}
@@ -200,16 +191,22 @@ export function CommunityShareSheet({ target, permalink, inAppOnly, client, owne
   );
 }
 
-export function RecipientStrip({ title, items, selected, busy, selectRecipient }: {
-  title: string; items: Recipient[]; selected?: Recipient; busy: boolean; selectRecipient: (item: Recipient) => void;
+export function RecipientStrip({ title, items, pending, selected, busy, selectRecipient }: {
+  pending?: boolean; title: string; items: Recipient[]; selected?: Recipient; busy: boolean; selectRecipient: (item: Recipient) => void;
 }) {
     const { ui } = useSkin();
-    if (!items.length) return null;
+    if (!pending && !items.length) return null;
     return <View style={styles.group}>
       <LiquidGlassSurface glass blur={false} borderRadius={RADIUS.cardInner} style={StyleSheet.absoluteFill} />
       <Text style={{ color: ui.muted, fontSize: 12.5, fontWeight: "500" }}>{title}</Text>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled">
         <View style={styles.row}>
+          {pending && <View style={styles.person}>
+            <View style={[styles.avatarRing, { justifyContent: "center", borderColor: "transparent" }]}>
+              <DewdropLoader size="sm" accessibilityLabel={`正在读取${title}`} />
+            </View>
+            <Text style={styles.personName}> </Text>
+          </View>}
           {items.map(item => {
             const isSelected = selected?.key === item.key;
             return (
