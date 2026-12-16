@@ -64,6 +64,7 @@ export function useConversationInbox(
           setSnapshot(next);
         }
       }
+      return false;
     } finally {
       if (loading.current === id) {
         loading.current = undefined;

@@ -176,10 +176,22 @@ export function createOutboxPersistence(
   storage: OutboxStorage,
   ownerId: string,
   fileExists: OutboxFileCheck,
+  onWriteFailure?: () => void,
 ) {
   const storageKey = outboxStorageKey(ownerId);
+  let reportedFailure = false;
+  function reportFailure() {
+    if (reportedFailure) return;
+    reportedFailure = true;
+    onWriteFailure?.();
+  }
 
   async function readRaw(): Promise<PersistedOutboxEntry[]> {
+    try { return await readSnapshot(); }
+    catch (error) { reportFailure(); throw error; }
+  }
+
+  async function readSnapshot(): Promise<PersistedOutboxEntry[]> {
     // All conversations share one snapshot. Only a missing key means an empty queue.
     const raw = await storage.getItem(storageKey).catch(() => storage.getItem(storageKey));
     if (raw === null) return [];
@@ -194,11 +206,16 @@ export function createOutboxPersistence(
   }
 
   async function writeRaw(entries: readonly PersistedOutboxEntry[]): Promise<void> {
-    if (entries.length === 0) {
-      await storage.removeItem(storageKey);
-      return;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        if (entries.length === 0) await storage.removeItem(storageKey);
+        else await storage.setItem(storageKey, JSON.stringify(entries));
+        reportedFailure = false;
+        return;
+      } catch (error) {
+        if (attempt === 1) { reportFailure(); throw error; }
+      }
     }
-    await storage.setItem(storageKey, JSON.stringify(entries));
   }
 
   return {
@@ -211,10 +228,12 @@ export function createOutboxPersistence(
         return restored;
       });
     },
-    saveConversation(channel: OutboxChannel, conversationId: string, entries: readonly PersistedOutboxEntry[]) {
+    saveConversation(channel: OutboxChannel, conversationId: string, entries: readonly PersistedOutboxEntry[],
+      replaceKeys?: ReadonlySet<string>) {
       return enqueueWork(storageKey, async () => {
         const existing = await readRaw();
-        const kept = existing.filter(item => !(item.channel === channel && item.conversationId === conversationId));
+        const kept = existing.filter(item => item.channel !== channel || item.conversationId !== conversationId
+          || (replaceKeys && !replaceKeys.has(item.key)));
         await writeRaw([...kept, ...entries]);
       });
     },
@@ -252,7 +271,7 @@ export function createOutboxPersistence(
       });
     },
     clearAll() {
-      return enqueueWork(storageKey, () => storage.removeItem(storageKey));
+      return enqueueWork(storageKey, () => writeRaw([]));
     },
   };
 }

@@ -620,7 +620,7 @@ export function SkillHallScreen({
               if (targetId && onOpenCompanionSkills) {
                 onOpenCompanionSkills(targetId);
               } else {
-                setToastMessage("请前往该家机聊天页右上角「设置 → 技能」创建");
+                setToastMessage("请先在聊天设置的「技能」里创建一个技能。");
               }
             }}
           />
@@ -745,7 +745,7 @@ export function SkillHallScreen({
             : !ownSkills ? <Text style={s.meta}>正在读取自写技能…</Text>
             : ownSkills.length ? <View style={s.row}>{ownSkills.map(skill => <Button key={skill.id} label={skill.title}
               selected={skillId === skill.id} disabled={busy} onPress={() => { setSkillId(skill.id); setError(""); }} />)}</View>
-            : <Text style={s.meta}>当前家机还没有自写技能。请先前往该家机聊天页的技能设置中创建，再回来投稿。</Text>}
+            : <Text style={s.meta}>还没有可以投稿的技能。请先在聊天设置的「技能」里创建一个。</Text>}
           {hasReadyOwnSkills && <>
             {selectedSkill && <Text selectable style={s.body}>{selectedSkill.body}</Text>}
             <WellTextInput accessibilityLabel="投稿介绍" placeholder="一句话介绍" placeholderTextColor={ui.muted}

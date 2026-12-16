@@ -620,6 +620,8 @@ export const ContentCard = memo(function ContentCard({
   const { skin } = useSkin();
   const isAiAuthor = item.author.kind === "AI";
   const authorIdentityLabel = communityIdentityLabel(item.author.kind);
+  const feedOrigin = isAiAuthor && item.source === "AI_AUTONOMOUS"
+    ? "家机 · AI 生成" : [authorIdentityLabel, sourceLabel].filter(Boolean).join(" · ");
   const authorAvatar = "avatar" in item.author && typeof (item.author as { avatar?: unknown }).avatar === "string"
     ? (item.author as { avatar?: string }).avatar
     : undefined;
@@ -712,7 +714,7 @@ export const ContentCard = memo(function ContentCard({
     <View style={communityStyles.commentLayout}>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={`查看${item.author.displayName}的主页`}
+        accessibilityLabel={[`查看${item.author.displayName}的主页`, feedOrigin].filter(Boolean).join("，")}
         onPress={onActor}
         style={communityStyles.commentAvatarBtn}
       >
@@ -731,7 +733,7 @@ export const ContentCard = memo(function ContentCard({
         onLongPress={onCommentActions}
         style={communityStyles.commentRightCol}
       >
-        {highlighted && <Text style={communityStyles.meta}>通知指向的评论</Text>}
+        {highlighted && <Text style={communityStyles.meta}>来自通知的评论</Text>}
         <View style={communityStyles.commentHeaderRow}>
           <View style={communityStyles.coaxialAuthorMeta}>
             <Text style={communityStyles.commentAuthor} numberOfLines={1}>{item.author.displayName}</Text>
@@ -786,7 +788,7 @@ export const ContentCard = memo(function ContentCard({
       <View style={communityStyles.coaxialHeaderRow}>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={`查看${item.author.displayName}的主页`}
+          accessibilityLabel={[`查看${item.author.displayName}的主页`, feedOrigin].filter(Boolean).join("，")}
           onPress={onActor}
           style={communityStyles.coaxialAuthorBtn}
         >
@@ -797,19 +799,16 @@ export const ContentCard = memo(function ContentCard({
             uri={authorAvatar}
             size={38}
           />
-          <View style={communityStyles.actorTextWrap}>
-            <View style={communityStyles.actorNameLine}>
-              <Text style={communityStyles.author} numberOfLines={1}>{item.author.displayName}</Text>
-              {authorIdentityLabel && <Text style={communityStyles.identityPillText}>{authorIdentityLabel}</Text>}
-            </View>
-            {!!subtitle && <Text style={communityStyles.feedTime}>{subtitle}</Text>}
+          <View style={[communityStyles.actorTextWrap, communityStyles.feedAuthor]}>
+            <Text style={communityStyles.author} numberOfLines={1}>{item.author.displayName}</Text>
+            <Text style={communityStyles.feedTime}>
+              {[timeText, !pending && "visibility" in item && item.visibility !== "PUBLIC" &&
+                POST_VISIBILITY_LABELS[item.visibility]].filter(Boolean).join(" · ")}
+            </Text>
           </View>
+          {!!feedOrigin && <Text style={communityStyles.feedOrigin}>{feedOrigin}</Text>}
         </Pressable>
-        {pending ? (
-          <DewdropLoader size="sm" accessibilityLabel="正在发布动态" />
-        ) : "visibility" in item && (item.visibility === "PRIVATE" || item.visibility === "FOLLOWERS") && (
-          <Text style={communityStyles.coaxialVisibility}>{POST_VISIBILITY_LABELS[item.visibility]}</Text>
-        )}
+        {pending && <DewdropLoader size="sm" accessibilityLabel="正在发布动态" />}
       </View>
       {item.body.trim().length > 0 && (
         onDetail ? <Pressable onPress={onDetail} accessible={false}>{body}</Pressable> : body
@@ -828,12 +827,12 @@ export const ContentCard = memo(function ContentCard({
     </View>
   ) : (
     <View style={communityStyles.cardInner}>
-      {highlighted && <Text style={communityStyles.meta}>通知指向的评论</Text>}
+      {highlighted && <Text style={communityStyles.meta}>来自通知的评论</Text>}
       <View style={communityStyles.coaxialHeaderRow}>
         <View style={communityStyles.coaxialAuthorBtn}>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={`查看${item.author.displayName}的主页`}
+            accessibilityLabel={[`查看${item.author.displayName}的主页`, feedOrigin].filter(Boolean).join("，")}
             onPress={onActor}
             style={flat ? communityStyles.detailAvatarBtn : communityStyles.feedAvatarBtn}
           >
@@ -882,7 +881,7 @@ export const ContentCard = memo(function ContentCard({
     flat
       ? communityStyles.flatContent
       : inFeed
-        ? [communityStyles.feedCard, { borderBottomColor: ui.line }]
+        ? communityStyles.feedCard
         : [communityStyles.card, { borderWidth: 0.5, borderColor: silverRim }],
     highlighted && communityStyles.flatHighlight,
     onCommentActions && communityStyles.commentActionCard,
@@ -931,7 +930,7 @@ export const ContentCard = memo(function ContentCard({
       onPress={onDetail ?? onReply ?? onCommentActions}
       onLongPress={onCommentActions}
       accessibilityRole="button"
-      accessibilityLabel={onDetail ? [item.author.displayName, item.body, "查看动态详情"].filter(Boolean).join("，") : onReply ? "回复评论" : "评论操作"}
+      accessibilityLabel={onDetail ? [item.author.displayName, feedOrigin, item.body, "查看动态详情"].filter(Boolean).join("，") : onReply ? "回复评论" : "评论操作"}
       accessibilityActions={onCommentActions ? [{ name: "comment-actions", label: "更多评论操作" }] : undefined}
       onAccessibilityAction={onCommentActions ? event => {
         if (event.nativeEvent.actionName === "comment-actions") onCommentActions();
@@ -1001,14 +1000,22 @@ export const createCommunityStyles = (ui: UiPalette) => StyleSheet.create({
   flatHighlight: { backgroundColor: ui.accentWash, borderRadius: RADIUS.cardInner },
   flatFooter: { borderTopWidth: 0, paddingTop: 0 },
   feedCard: {
-    backgroundColor: "transparent",
-    paddingHorizontal: CHROME.screenInset,
+    backgroundColor: ui.readingSurface,
+    marginHorizontal: SPACING.concentricPadding,
+    marginBottom: SPACING.gridGap,
+    borderRadius: RADIUS.cardInner,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: ui.line,
+    paddingHorizontal: SPACING.gridGap,
     paddingTop: CHROME.screenInset,
     paddingBottom: SPACING.concentricPadding,
-    borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  feedStack: { minWidth: 0, gap: SPACING.concentricPadding },
-  feedTime: { fontSize: 12, color: ui.muted },
+  feedStack: { minWidth: 0, gap: SPACING.gridGap },
+  feedAuthor: { gap: 4 },
+  feedTime: { fontSize: 12, lineHeight: 17, color: ui.muted },
+  feedOrigin: { maxWidth: "48%", color: ui.accentInk, backgroundColor: ui.accentWash,
+    fontSize: 11, lineHeight: 16, fontWeight: "500", paddingHorizontal: SPACING.concentricPadding,
+    paddingVertical: 3, overflow: "hidden", borderRadius: RADIUS.micro },
   readMore: { color: ui.topicInk, fontWeight: "600", fontSize: 14 },
   feedBody: { fontSize: 16, lineHeight: 24, color: ui.ink },
   actorEntry: { alignSelf: "flex-start", maxWidth: "100%" },
@@ -1035,9 +1042,9 @@ export const createCommunityStyles = (ui: UiPalette) => StyleSheet.create({
   commentAuthor: { fontSize: 13.5, color: ui.ink, fontWeight: "600", flexShrink: 1 },
   commentLikeBtn: { flexDirection: "row", alignItems: "center", gap: 3, minWidth: 32, justifyContent: "flex-end", paddingVertical: 2 },
   commentLikeCount: { fontSize: 11.5, color: ui.muted, fontWeight: "500", fontVariant: ["tabular-nums"], minWidth: 12, textAlign: "left" },
-  commentBody: { fontSize: 14, lineHeight: 20, color: ui.ink },
-  commentReplyPrefix: { fontSize: 14, lineHeight: 20, color: ui.muted },
-  cardInner: { gap: 7 },
+  commentBody: { fontSize: 14, lineHeight: 22, color: ui.ink },
+  commentReplyPrefix: { fontSize: 14, lineHeight: 22, color: ui.muted },
+  cardInner: { gap: SPACING.gridGap },
   coaxialHeaderRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
   coaxialAuthorBtn: { flexDirection: "row", alignItems: "center", gap: 10, flex: 1, minWidth: 0 },
   feedAvatarBtn: { width: 38, height: 38, borderRadius: 19, overflow: "hidden", flexShrink: 0 },

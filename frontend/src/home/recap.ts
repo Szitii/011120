@@ -11,10 +11,12 @@ export function relationshipChanges(items: readonly HomeChange[]) {
   });
 }
 
-export function homeChangeLabel(item: HomeChange): string | undefined {
+export function homeChangeLabel(item: HomeChange, name?: string): string | undefined {
   switch (item.kind) {
-    case "MESSAGES": return `收到 ${item.count} 条家机消息`;
-    case "DIARY": return `${item.count} 篇新日记`;
+    case "MESSAGES": return name
+      ? (item.count === 1 ? `${name}给你发了消息` : `${name}给你发了 ${item.count} 条消息`)
+      : `收到 ${item.count} 条消息`;
+    case "DIARY": return name ? `${name}写了 ${item.count} 篇日记` : `${item.count} 篇新日记`;
     case "MEMORIES": return `${item.count} 条新记忆`;
     case "DRAFTS":
     case "POSTS":
@@ -22,15 +24,17 @@ export function homeChangeLabel(item: HomeChange): string | undefined {
   }
 }
 
-export function weekMetrics(week: HomeWeek) {
-  return [
-    ["聊天天数", week.chatDays], ["你发出的消息", week.ownerMessages], ["新日记", week.diaryEntries],
-    ["新记忆", week.memoriesAdded],
-  ] as const;
+export function weekSummary(week: HomeWeek) {
+  const lines: string[] = [];
+  if (week.chatDays) lines.push(`这周你们聊了 ${week.chatDays} 天`);
+  if (week.ownerMessages) lines.push(`你发了 ${week.ownerMessages} 条消息`);
+  if (week.diaryEntries) lines.push(`小家多了 ${week.diaryEntries} 篇日记`);
+  if (week.memoriesAdded) lines.push(`新增了 ${week.memoriesAdded} 条记忆`);
+  return lines.length ? lines.join("，") + "。" : "";
 }
 
 export function hasWeekActivity(week: HomeWeek): boolean {
-  return weekMetrics(week).some(([, count]) => count > 0) || Boolean(week.diaryOpening);
+  return Boolean(week.diaryOpening || weekSummary(week));
 }
 
 export function recapIsVisible(top: number, height: number, offset: number, viewport: number): boolean {

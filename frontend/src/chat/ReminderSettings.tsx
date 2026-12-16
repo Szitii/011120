@@ -59,8 +59,8 @@ export function ReminderSettings({ client, companionId, resource }: {
         </View>
         <CommunityButton label="取消提醒" accessibilityLabel={`取消提醒：${item.note}`} disabled={busy} onPress={() => setConfirmId(item.id)} />
       </View>
-    ))}</GlassSettingsGroup> : <GlassEmptyState icon="alarm-outline" title="还没有待提醒"
-      subtitle="在私聊里直接说「明天 8 点提醒我吃药」，TA 会自动记在这里" style={styles.empty} />}
+    ))}</GlassSettingsGroup> : <GlassEmptyState icon="alarm-outline" title="还没有提醒事项"
+      subtitle="试着在私聊里说「明早 8 点提醒我带伞」。设好后，提醒会出现在这里。" style={styles.empty} />}
     <GlassConfirmSheet visible={!!confirmId} title="取消这条提醒？" message="取消后，这条提醒将不会发送。"
       confirmLabel="取消提醒" cancelLabel="保留提醒" danger busy={busy}
       onClose={() => setConfirmId(undefined)} onConfirm={() => void cancel()} />

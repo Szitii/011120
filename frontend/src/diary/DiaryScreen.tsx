@@ -525,7 +525,7 @@ export function DiaryScreen({
       setWritingElsewhere(result.status === "WRITING");
       if (result.status === "WRITTEN" && result.entry) merge([result.entry]);
       if (userRequested && result.status === "NOT_DUE") setNotice("还没到写下一篇日记的时间。");
-      if (userRequested && result.status === "NOTHING_NEW") setNotice("上篇之后暂时没有新的日记素材。");
+      if (userRequested && result.status === "NOTHING_NEW") setNotice("从上一篇到现在，还没有新内容可写。");
       if (result.status === "OFF") setNotice("日记已关闭，可以在家机设置里开启。");
       if (result.failure === "UNAVAILABLE") setNotice("当前没有可用模型，暂时无法写日记。已有日记仍可阅读。");
       if (result.failure === "DISABLED") setNotice("日记生成暂未开放。已有日记仍可阅读。");
@@ -1235,11 +1235,11 @@ ${entry.body}`;
           )}
 
           {!loading && !writing && !readError && items.length === 0 && (
-            <GlassEmptyState icon="book-outline" title="这里还没有日记。" compact />
+            <GlassEmptyState icon="book-outline" title="还没有日记" compact />
           )}
 
           {seeking && !canSeek && !loading && !loadingOlder && !readError && (
-            <Text accessibilityLiveRegion="polite" style={ds.statusText}>暂未找到该篇日记，可继续阅读已有日记。</Text>
+            <Text accessibilityLiveRegion="polite" style={ds.statusText}>没找到这篇日记，可以先看看其他几篇。</Text>
           )}
 
           {entry && topEntry && (

@@ -8,13 +8,13 @@ import { PressableScale } from "../components/PressableScale";
 import { useSkin } from "../theme/SkinProvider";
 import { RADIUS } from "../theme/layoutTokens";
 import { AnniversaryPill } from "./AnniversaryPill";
-import { countdown, localCountdown, upcomingDays } from "./home-countdown";
+import { localCountdown, nextOccasion } from "./home-countdown";
 import type { HomeScope } from "./keys";
 
 type Action = () => void;
 
-function RecordCard({ kind, label, subtitle, onPress, disabled }: {
-  kind: HomeRecordKind; label: string; subtitle?: string;
+function RecordCard({ kind, label, subtitle, occasion, onPress, disabled }: {
+  kind: HomeRecordKind; label: string; subtitle?: string; occasion?: string;
   onPress?: Action; disabled?: boolean;
 }) {
   const { ui } = useSkin();
@@ -32,13 +32,14 @@ function RecordCard({ kind, label, subtitle, onPress, disabled }: {
   }
 
   return <PressableScale variant="card" haptic="selection" accessibilityRole="button"
-    accessibilityLabel={[label, subtitle].filter(Boolean).join("，")} onPress={onPress}
+    accessibilityLabel={[label, occasion, subtitle].filter(Boolean).join("，")} onPress={onPress}
     onPressIn={() => lift(1)} onPressOut={() => lift(0)}
     disabled={disabled || !onPress} style={styles.card} contentStyle={styles.inner}>
     <LiquidGlassSurface glass blur={false} borderRadius={RADIUS.cardInner} style={StyleSheet.absoluteFill} />
     <HomeRecordIcon kind={kind} motion={motion} />
     <View style={styles.copy}>
       <Text numberOfLines={1} adjustsFontSizeToFit maxFontSizeMultiplier={1.5} style={[styles.label, { color: ui.ink }]}>{label}</Text>
+      {!!occasion && <Text numberOfLines={1} maxFontSizeMultiplier={1.4} style={[styles.detail, { color: ui.ink }]}>{occasion}</Text>}
       {!!subtitle && <Text numberOfLines={1} adjustsFontSizeToFit maxFontSizeMultiplier={1.5}
         style={[styles.detail, { color: ui.muted }]}>{subtitle}</Text>}
     </View>
@@ -49,20 +50,20 @@ export function HomeRecordCards({ active, scope, client, capturing, onDays, onDi
   active: boolean; scope: HomeScope; client?: ChatClient; capturing: boolean;
   onDays?: Action; onDiary?: Action; onAlbum?: Action;
 }) {
-  const [subtitle, setSubtitle] = useState("");
+  const [occasion, setOccasion] = useState<ReturnType<typeof nextOccasion>>();
   const remote = !!onDays;
   const id = scope.companionId;
   useEffect(() => {
     if (!active || !remote || !client?.companionDays) return;
     let current = true;
     void client.companionDays(id).then(data => {
-      if (current) setSubtitle(countdown(upcomingDays(data)[0]));
-    }).catch(() => { if (current) setSubtitle(""); });
+      if (current) setOccasion(nextOccasion(data));
+    }).catch(() => { if (current) setOccasion(undefined); });
     return () => { current = false; };
   }, [active, remote, id, client]);
 
   return <View style={styles.row}>
-    {onDays ? <RecordCard label="纪念日" kind="anniversary" subtitle={subtitle} onPress={onDays} />
+    {onDays ? <RecordCard label="纪念日" kind="anniversary" occasion={occasion?.name} subtitle={occasion?.countdown} onPress={onDays} />
       : <AnniversaryPill scope={scope} client={client} active={active}
           renderTrigger={({ onPress, disabled, days, startDate }) =>
             <RecordCard label="纪念日" kind="anniversary" subtitle={localCountdown(startDate, days)}
@@ -75,7 +76,7 @@ export function HomeRecordCards({ active, scope, client, capturing, onDays, onDi
 const styles = StyleSheet.create({
   row: { flexDirection: "row", gap: 8, marginTop: 12 },
   card: { flex: 1, minWidth: 0, borderRadius: RADIUS.cardInner },
-  inner: { height: 60, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, paddingHorizontal: 4 },
+  inner: { minHeight: 68, paddingVertical: 5, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, paddingHorizontal: 4 },
   copy: { flexShrink: 1, minWidth: 0, justifyContent: "center", gap: 2 },
   label: { fontSize: 14, fontWeight: "600", textAlign: "center" },
   detail: { fontSize: 11, fontVariant: ["tabular-nums"], textAlign: "center" },

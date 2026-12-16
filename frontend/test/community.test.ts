@@ -199,9 +199,9 @@ it("explains AI write denials without mislabeling ordinary permission or version
     }
   }
   assert.match(communityWriteMessage(denied, "COMPANION", "发帖"), /直接发布/);
-  assert.equal(communityWriteMessage(denied, "OWNER", "发帖"), "这里不能进。");
-  assert.equal(communityWriteMessage(denied, "COMPANION"), "这里不能进。");
-  assert.equal(communityWriteMessage(conflict, "COMPANION", "评论"), "东西变了。");
+  assert.equal(communityWriteMessage(denied, "OWNER", "发帖"), "当前身份没有权限。");
+  assert.equal(communityWriteMessage(denied, "COMPANION"), "当前身份没有权限。");
+  assert.equal(communityWriteMessage(conflict, "COMPANION", "评论"), "内容已变化，请刷新后再试。");
 });
 
 it("persists bookmarks by identity and passes the actual bookmarks and likers cursors to the API", async () => {

@@ -75,6 +75,7 @@ export function createChatDraftStore(options?: {
   storage?: OutboxStorage;
   fileExists?: OutboxFileCheck;
   persistence?: OutboxPersistence;
+  onPersistenceError?: () => void;
 }): ChatDraftStore {
   const drafts = new Map<string, ChatDraft>();
   const listeners = new Set<() => void>();
@@ -82,12 +83,12 @@ export function createChatDraftStore(options?: {
   const dmListeners = new Set<() => void>();
   const persistence = options?.persistence ?? (
     options?.ownerId && options?.storage
-      ? createOutboxPersistence(options.storage, options.ownerId, options.fileExists ?? (async () => true))
+      ? createOutboxPersistence(options.storage, options.ownerId, options.fileExists ?? (async () => true), options.onPersistenceError)
       : undefined
   );
   let restoredOnce = false;
   // Only track deletions while a stale snapshot can still arrive.
-  let restoring: { removed: Map<string, Set<string>>; cleared: Set<string> } | undefined;
+  let restoring: { removed: Map<string, Set<string>>; cleared: Set<string>; clearedChats: Set<string> } | undefined;
 
   const notify = () => {
     for (const listener of listeners) listener();
@@ -160,13 +161,20 @@ export function createChatDraftStore(options?: {
     return out;
   };
 
+  // Until the initial read succeeds, this store only owns the rows it has seen.
+  // Preserve other keys in the same conversation, even when a new send completes.
+  let partialKeys: Map<string, Set<string>> | undefined = new Map();
   const persistChat = (id: string) => {
     if (!persistence) return;
-    void persistence.saveConversation(
-      "chat",
-      id,
-      toPersistedChatEntries(id, textOutbox.read(id), mediaOutbox.list(id)),
-    ).catch(() => undefined);
+    const entries = toPersistedChatEntries(id, textOutbox.read(id), mediaOutbox.list(id));
+    let replaceKeys: Set<string> | undefined;
+    if (partialKeys) {
+      const keys = new Set(entries.map(entry => entry.key));
+      replaceKeys = new Set([...(partialKeys.get(id) ?? []), ...keys]);
+      if (keys.size) partialKeys.set(id, keys);
+      else partialKeys.delete(id);
+    }
+    void persistence.saveConversation("chat", id, entries, replaceKeys).catch(() => undefined);
   };
 
   const persistDm = (id: string, row: DmOutboxRow) => {
@@ -267,7 +275,14 @@ export function createChatDraftStore(options?: {
       if (!m) return t;
       return (Date.parse(m) || 0) > (Date.parse(t) || 0) ? m : t;
     },
-    clear(id) { textOutbox.clear(id); mediaOutbox.clear(id); },
+    clear(id) {
+      restoring?.clearedChats.add(id);
+      const hasRows = textOutbox.read(id).length || mediaOutbox.list(id).length;
+      textOutbox.clear(id);
+      mediaOutbox.clear(id);
+      // An empty in-memory outbox can still have rows on disk during hydration.
+      if (!hasRows || partialKeys) void persistence?.clearConversation("chat", id).catch(() => undefined);
+    },
     clearAll() { restoring = undefined; textOutbox.clearAll(); mediaOutbox.clearAll(); dmRows.clear(); notifyDm(); },
     subscribe(listener) {
       const text = textOutbox.subscribe(listener);
@@ -288,7 +303,7 @@ export function createChatDraftStore(options?: {
   ): Promise<void> {
     if (!persistence || restoredOnce) return;
     restoredOnce = true;
-    restoring = { removed: new Map(), cleared: new Set() };
+    restoring = { removed: new Map(), cleared: new Set(), clearedChats: new Set() };
     let restored: RestoredOutboxEntry[];
     try {
       restored = await persistence.loadRestored();
@@ -299,11 +314,14 @@ export function createChatDraftStore(options?: {
     }
     const changes = restoring;
     restoring = undefined;
-    if (!changes || !restored.length) return;
+    if (!changes) return;
+    partialKeys = undefined;
+    if (!restored.length) return;
     const chatTexts = new Map<string, TextOutboxRow[]>();
     const chatMedias = new Map<string, MediaRow[]>();
     const dms = new Map<string, DmOutboxRow[]>();
     for (const entry of restored) {
+      if (entry.channel === "chat" && changes.clearedChats.has(entry.conversationId)) continue;
       if (entry.channel === "dm" && entry.payload.kind === "dm") {
         const id = entry.conversationId;
         if (changes.cleared.has(id) || changes.removed.get(id)?.has(entry.key)) continue;

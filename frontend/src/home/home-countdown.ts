@@ -5,13 +5,14 @@ function dateValue(iso: string) {
   return Number.isFinite(value) && new Date(value).toISOString().slice(0, 10) === iso ? value : NaN;
 }
 
-export function upcomingDays(data?: CompanionDays) {
+function occasions(data?: CompanionDays) {
   if (!data) return [];
   const today = dateValue(data.today);
   if (!Number.isFinite(today)) return [];
-  const entries = data.items.filter(item => !item.endedOn).map(item => item.date);
-  if (data.together) entries.push(data.together);
-  return entries.flatMap(date => {
+  const entries = data.items.filter(item => !item.endedOn && item.kind === "CUSTOM")
+    .map(item => ({ date: item.date, title: item.title?.trim() || "纪念日" }));
+  if (data.together) entries.push({ date: data.together, title: "相伴纪念日" });
+  return entries.flatMap(({ date, title }) => {
     if (!Number.isFinite(dateValue(date))) return [];
     let target = date;
     if (date < data.today) {
@@ -22,8 +23,19 @@ export function upcomingDays(data?: CompanionDays) {
       // 2 月 29 日在平年按当月最后一天纪念。
       if (suffix === "-02-29" && !Number.isFinite(dateValue(target))) target = year + "-02-28";
     }
-    return [(dateValue(target) - today) / 86400000];
-  }).sort((a, b) => a - b);
+    return [{ title, days: (dateValue(target) - today) / 86400000 }];
+  }).sort((a, b) => a.days - b.days);
+}
+
+export function upcomingDays(data?: CompanionDays) {
+  return occasions(data).map(item => item.days);
+}
+
+export function nextOccasion(data: CompanionDays) {
+  const [first, second] = occasions(data);
+  if (!first) return;
+  const name = second?.days === first.days ? first.title + "等" : first.title;
+  return { name, countdown: countdown(first.days) };
 }
 
 export function countdown(days?: number) {

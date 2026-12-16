@@ -330,20 +330,20 @@ export function SettingsScreen({
                 <Text style={styles.rowLabel}>登录邮箱</Text>
               </View>
               <Text style={styles.rowValue}>
-                {account?.email ?? "未登录邮箱会话"}
+                {account?.email ?? "未使用邮箱登录"}
               </Text>
             </View>
             <View style={[styles.insetDivider, styles.insetDividerWithIcon]} />
             <GlassSettingsRow kind="link"
               icon="key-outline" last={false}
               label="修改密码"
-              detail={canUpdatePassword ? undefined : "需当前登录会话"}
+              detail={canUpdatePassword ? undefined : "需要先登录"}
               onPress={openPasswordSheet}
             />
             <GlassSettingsRow kind="danger"
               icon="trash-outline"
               label="注销账号"
-              detail={closeAccount ? undefined : isCompanion ? "需切回用户身份" : "需邮箱登录"}
+              detail={closeAccount ? undefined : isCompanion ? "请先切回本人" : "需要用邮箱登录"}
               last
               onPress={() => setOverlay("delete")}
             />
@@ -375,8 +375,8 @@ export function SettingsScreen({
                 <Text style={styles.rowLabel}>系统通知</Text>
               </View>
               <Text style={styles.rowValue}>{{
-                off: "平台暂未开启", on: "此设备已登记", denied: "系统权限未开启",
-                unsupported: "当前安装包不可用", pending: "等待设备登记",
+                off: "平台暂未开启", on: "此设备已连接", denied: "未获通知权限",
+                unsupported: "此版本不支持推送", pending: "推送尚未就绪",
               }[pushStatus]}</Text>
             </View>}
             {notifications && <GlassSettingsRow kind="content" icon="chatbubble-outline" label="一对一消息">
@@ -385,8 +385,8 @@ export function SettingsScreen({
             </GlassSettingsRow>}
           </View>
           {!!notifications?.error && <GlassSettingsRow kind="action" label={notifications.error} onPress={notifications.retry} />}
-          <Text style={styles.subLabel}>{pushStatus === "on" ? "控制本账号在这台设备上的家机消息横幅与推送。" :
-            "控制本账号在这台设备上的家机消息横幅。系统推送需设备登记成功后生效。"}</Text>
+          <Text style={styles.subLabel}>{pushStatus === "on" ? "在这台设备上接收家机消息横幅和系统推送。" :
+            pushStatus === "denied" ? "如需系统推送，请在系统设置中允许通知。" : "开启后，在应用内显示消息横幅。"}</Text>
         </View>}
 
         <View style={styles.section}>
@@ -664,7 +664,7 @@ export function SettingsScreen({
         ) : (
           <View style={styles.sheetBody}>
             <Text style={styles.sheetDescription}>
-              修改密码需要有效的邮箱登录会话。当前为本地或开发演示模式，无法调用账号密码更新。
+              请使用邮箱账号登录后再修改密码。
             </Text>
           </View>
         )}
@@ -932,7 +932,7 @@ export function AccountDeletionSheet({ visible, onClose, closeAccount, email, is
 
         </View> : <View style={styles.sheetBody}>
           <Text style={styles.sheetDescription}>
-            {isCompanion ? "请切回用户身份，再验证邮箱账号密码办理注销。" : "注销需要有效的邮箱登录会话。"}
+            {isCompanion ? "请先切回本人，再输入密码注销账号。" : "请先用邮箱登录，再注销账号。"}
           </Text>
           <Text style={styles.sheetDescription}>
             如需了解账号注销和数据清理的办理方式，可通过「意见反馈」咨询。请勿提供密码或验证码。

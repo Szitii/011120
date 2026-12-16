@@ -485,22 +485,22 @@ export function safeClientMessage(error: unknown): { title: string; retry: boole
   if (gate === "UNDERAGE") return { title: "此服务仅向年满 18 周岁的用户开放。", retry: false };
   if (isCovenantRequired(error)) return { title: "请阅读社区约定后，再确认提交。", retry: false };
   if (error instanceof RequestTimeoutError) return { title: "请求超时，请重试。", retry: true };
-  if (error instanceof InvalidCommunityPayloadError) return { title: "社区数据未完整返回，请重试。", retry: true };
+  if (error instanceof InvalidCommunityPayloadError) return { title: "社区内容没加载完整，请重试。", retry: true };
   if (error instanceof InvalidIdentityContextError) return { title: "身份资料不完整，暂时无法进入社区。", retry: true };
-  if (!(error instanceof ApiProblemError)) return { title: "没连上。", retry: true };
+  if (!(error instanceof ApiProblemError)) return { title: "操作未完成，请稍后再试。", retry: true };
   switch (error.status) {
-    case 401: return { title: "会话过期了。", retry: false };
-    case 403: return { title: "这里不能进。", retry: false };
-    case 404: return { title: "这条已经不在这儿。", retry: false };
-    case 409: return { title: "东西变了。", retry: true };
+    case 401: return { title: "登录已过期，请重新登录。", retry: false };
+    case 403: return { title: "当前身份没有权限。", retry: false };
+    case 404: return { title: "找不到这项内容，可能已被删除。", retry: false };
+    case 409: return { title: "内容已变化，请刷新后再试。", retry: true };
     case 429: {
       if (error.code === "REPORT_LIMIT") return { title: "举报次数已达上限，请稍后再试。", retry: false };
       if (error.code === "TOO_MANY_TESTS") return { title: "测试连接过于频繁，请稍后再试。", retry: false };
-      return { title: "请求过于频繁或已达使用上限，请稍后再试。", retry: false };
+      return { title: "操作太频繁或次数已用完，请稍后再试。", retry: false };
     }
-    case 501: return { title: "这个还没开。", retry: false };
-    case 503: return { title: "现在没连上。", retry: true };
-    default: return { title: "没连上。", retry: error.retryHint !== "DO_NOT_RETRY" };
+    case 501: return { title: "这项功能暂未开放。", retry: false };
+    case 503: return { title: "服务暂时不可用，请稍后再试。", retry: true };
+    default: return { title: "操作未完成，请稍后再试。", retry: error.retryHint !== "DO_NOT_RETRY" };
   }
 }
 

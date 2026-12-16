@@ -165,12 +165,12 @@ describe("real API adapter boundary", () => {
 
   it("maps required safe public errors without exposing server internals", () => {
     for (const [status, expected] of [
-      [401, { title: "会话过期了。", retry: false }],
-      [403, { title: "这里不能进。", retry: false }],
-      [404, { title: "这条已经不在这儿。", retry: false }],
-      [409, { title: "东西变了。", retry: true }],
-      [501, { title: "这个还没开。", retry: false }],
-      [503, { title: "现在没连上。", retry: true }],
+      [401, { title: "登录已过期，请重新登录。", retry: false }],
+      [403, { title: "当前身份没有权限。", retry: false }],
+      [404, { title: "找不到这项内容，可能已被删除。", retry: false }],
+      [409, { title: "内容已变化，请刷新后再试。", retry: true }],
+      [501, { title: "这项功能暂未开放。", retry: false }],
+      [503, { title: "服务暂时不可用，请稍后再试。", retry: true }],
     ] as const) {
       assert.deepEqual(
         safeClientMessage(new ApiProblemError(status, "SAFE", "INTERNAL", status === 409 ? "REFRESH_AND_RETRY" : "DO_NOT_RETRY", "trace")),

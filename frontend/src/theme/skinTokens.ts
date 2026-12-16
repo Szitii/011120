@@ -280,6 +280,7 @@ export function themePalette(skin: SkinTheme) {
     accent: tokens.accent,
     accentInk: tokens.accentSoftFg,
     accentWash: tokens.accentSoft,
+    readingSurface: skin.isDark ? tokens.surface : neutral ? "rgba(255,255,255,0.56)" : "rgba(255,255,255,0.76)",
     iceBlue: neutral ? "#B8C2D0" : skin.id === "default" ? PEARL_UI.iceBlue : tokens.accentSoft,
     line: tokens.border,
     onAccent: tokens.accentFg,

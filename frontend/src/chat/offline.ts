@@ -11,6 +11,8 @@ export type LocalStorage = {
 const MAX_ROWS = 40;
 const MAX_CHATS = 32;
 const MAX_CHARS = 320_000;
+type Queue = { pending: Promise<void>; generation: number; revision: number; denied: boolean };
+const queues = new WeakMap<LocalStorage, Map<string, Queue>>();
 export const offlineKey = (owner: string, channel: "chat" | "dm") =>
   `companion:offline:${channel}:v1:${encodeURIComponent(owner)}`;
 
@@ -41,14 +43,34 @@ export function dmSnapshot(page: DmPage): DmPage {
 }
 
 export function offlinePages<T extends ChatPage | DmPage>(storage: LocalStorage, key: string, project: (page: T) => T, signal?: AbortSignal) {
-  let pending = Promise.resolve();
+  // React can mount a replacement client while its predecessor is still writing.
+  // Serialize the entire read/modify/write cycle by storage, owner and channel.
+  const byKey = queues.get(storage) ?? new Map<string, Queue>();
+  queues.set(storage, byKey);
+  const queue: Queue = byKey.get(key) ?? { pending: Promise.resolve(), generation: 0, revision: 0, denied: false };
+  byKey.set(key, queue);
+  const marker = key + ":revoked";
+  let revision = queue.revision;
   const pages = new Map<string, T>();
   let initialized: Promise<void> | undefined;
   function init() {
-    return initialized ??= storage.getItem(key).then(raw => {
-      if (signal?.aborted || !raw || raw.length > MAX_CHARS) return;
+    if (revision !== queue.revision) {
+      pages.clear();
+      initialized = undefined;
+      revision = queue.revision;
+    }
+    const reading = revision;
+    return initialized ??= (async () => {
+      if (signal?.aborted || queue.denied) return;
+      const revoked = await storage.getItem(marker);
+      if (reading !== queue.revision || signal?.aborted) return;
+      if (revoked) { queue.denied = true; return; }
+      const raw = await storage.getItem(key);
+      if (signal?.aborted || queue.denied || reading !== queue.revision) return;
+      if (raw === null) return;
+      if (raw.length > MAX_CHARS) throw new Error("Offline snapshot exceeds limit");
       const parsed = JSON.parse(raw);
-      if (!Array.isArray(parsed)) return;
+      if (!Array.isArray(parsed)) throw new Error("Invalid offline snapshot");
       for (const page of parsed) {
         const thread = page?.chat ?? page?.conversation;
         if (typeof thread?.id !== "string" || !Array.isArray(page.items)
@@ -58,12 +80,23 @@ export function offlinePages<T extends ChatPage | DmPage>(storage: LocalStorage,
         if (!page.items.every((item: { body?: unknown }) => item.body == null || typeof item.body === "string")) continue;
         pages.set(thread.id, project(page));
       }
-    }).catch(() => undefined);
+    })().catch(error => { if (reading === revision) initialized = undefined; throw error; });
   }
   function put(id: string, page?: T, update?: (current: T) => T) {
-    pending = pending.then(async () => {
+    const started = queue.generation;
+    queue.pending = queue.pending.then(async () => {
       await init();
-      if (signal?.aborted) return;
+      if (signal?.aborted || started !== queue.generation) return;
+      if (queue.denied) {
+        if (!page) return;
+        // A fresh authorized response may replace revoked data only after the
+        // previous snapshot has been erased. The marker survives process death.
+        await storage.setItem(key, "[]");
+        await storage.setItem(marker, "");
+        pages.clear();
+        if (signal?.aborted || started !== queue.generation) return;
+        queue.denied = false;
+      }
       if (update) {
         const current = pages.get(id);
         if (!current) return;
@@ -93,30 +126,52 @@ export function offlinePages<T extends ChatPage | DmPage>(storage: LocalStorage,
         pages.delete(pages.keys().next().value!);
         raw = JSON.stringify([...pages.values()]);
       }
-      if (!pages.size && storage.removeItem) await storage.removeItem(key);
-      else await storage.setItem(key, raw);
-    }).catch(() => undefined);
-    return pending;
+      if (!pages.size && storage.removeItem) {
+        try { await storage.removeItem(key); }
+        catch { await storage.setItem(key, "[]"); }
+      } else await storage.setItem(key, raw);
+      revision = ++queue.revision;
+    }).catch(async () => {
+      // A failed write must not make the identical next response a cache hit.
+      initialized = undefined;
+      pages.clear();
+      if (!page && !update && started === queue.generation) {
+        // Never recover a revoked thread from a stale multi-thread snapshot.
+        invalidate();
+        await erase();
+      }
+    });
+    return queue.pending;
+  }
+  function invalidate() {
+    queue.generation++;
+    queue.revision++;
+    queue.denied = true;
+    pages.clear();
+  }
+  async function erase() {
+    await storage.setItem(marker, "1").catch(() => undefined);
+    try {
+      if (storage.removeItem) await storage.removeItem(key);
+      else await storage.setItem(key, "[]");
+    } catch {
+      try { await storage.setItem(key, "[]"); }
+      catch { return; } // Keep the marker until erasure succeeds.
+    }
+    await storage.removeItem?.(marker).catch(() => undefined);
   }
   function clear() {
-    pending = pending.then(async () => {
-      if (initialized) await initialized;
-      initialized = Promise.resolve();
-      pages.clear();
-      if (storage.removeItem) {
-        try { await storage.removeItem(key); return; } catch { /* Replace the old snapshot instead. */ }
-      }
-      await storage.setItem(key, "[]");
-    }).catch(() => undefined);
-    return pending;
+    invalidate();
+    queue.pending = queue.pending.then(erase);
+    return queue.pending;
   }
   if (signal?.aborted) clear();
   else signal?.addEventListener("abort", clear, { once: true });
   return {
     put, clear,
     update: (id: string, change: (current: T) => T) => put(id, undefined, change),
-    async find(match: (page: T) => boolean) { await init(); await pending; return [...pages.values()].reverse().find(match); },
-    async read(id: string) { await init(); await pending; return pages.get(id); },
+    async find(match: (page: T) => boolean) { try { await queue.pending; await init(); } catch { return; } return !signal?.aborted && !queue.denied && revision === queue.revision ? [...pages.values()].reverse().find(match) : undefined; },
+    async read(id: string) { try { await queue.pending; await init(); } catch { return; } return !signal?.aborted && !queue.denied && revision === queue.revision ? pages.get(id) : undefined; },
     async remove(id: string) { await put(id); },
   };
 }

@@ -1152,12 +1152,12 @@ export function CommunityScreen({
                   numberOfLines={1} adjustsFontSizeToFit
                   style={[
                     localStyles.underlineTabLabel,
-                    { color: active ? ui.ink : ui.muted, fontWeight: active ? "700" : "500" },
+                    { color: active ? ui.accentInk : ui.muted, fontWeight: active ? "700" : "500" },
                   ]}
                 >
                   {tab.label}
                 </Text>
-                <View style={[localStyles.underlineBar, { backgroundColor: active ? ui.ink : "transparent" }]} />
+                <View style={[localStyles.underlineBar, { backgroundColor: active ? ui.accentInk : "transparent" }]} />
               </PressableScale>
             );
           })}

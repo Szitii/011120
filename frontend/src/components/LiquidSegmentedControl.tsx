@@ -67,7 +67,7 @@ export function LiquidSegmentedControl<Key extends string>({
         return (
           <PressableScale key={item.key} accessibilityRole="tab"
             accessibilityLabel={item.accessibilityLabel ?? item.label} accessibilityHint={item.accessibilityHint}
-            accessibilityState={{ selected: active, disabled }}
+            accessibilityState={{ selected: active, disabled }} aria-selected={active}
             haptic={active ? "none" : "selection"} disabled={disabled} onPress={() => onSelect(item.key)}
             style={[styles.tab, tabStyle, Platform.OS === "web" && { outlineColor: ui.secondaryIcon }]}
             contentStyle={styles.tabContent}>

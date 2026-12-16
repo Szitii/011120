@@ -4,6 +4,8 @@ import { DewdropLoader } from "../components/DewdropLoader";
 import type { Covenant } from "../../../contracts/chat";
 import { ApiProblemError, safeClientMessage, type RealApiAdapter } from "../adapters/real-api";
 import { BottomSheet } from "../components/BottomSheet";
+import { useSkin } from "../theme/SkinProvider";
+import { SPACING } from "../theme/layoutTokens";
 import { CommunityButton, useCommunityStyles } from "./components";
 
 export function CovenantSheet({ api, requireAcceptance, onClose }: {
@@ -12,6 +14,7 @@ export function CovenantSheet({ api, requireAcceptance, onClose }: {
   onClose: () => void;
 }) {
   const styles = useCommunityStyles();
+  const { ui } = useSkin();
   const [rules, setRules] = useState<Covenant>();
   const [error, setError] = useState("");
   const [updated, setUpdated] = useState(false);
@@ -60,21 +63,24 @@ export function CovenantSheet({ api, requireAcceptance, onClose }: {
 
   return (
     <BottomSheet visible title="社区约定" onClose={() => { if (!pending.current) onClose(); }}>
-      <View style={styles.card}>
+      <View style={{ gap: SPACING.screenInset, paddingBottom: SPACING.sectionGap }}>
         {loading && <DewdropLoader size="sm" accessibilityLabel="正在读取社区约定" />}
         {updated && <Text accessibilityLiveRegion="polite" style={styles.meta}>社区约定已更新，请重新阅读。</Text>}
         {error !== "" && <Text accessibilityRole="alert" style={styles.error}>{error}</Text>}
-        {!loading && !rules && <CommunityButton label="重试读取" onPress={() => retry(value => value + 1)} />}
+        {!loading && !rules && <CommunityButton label="重新加载" onPress={() => retry(value => value + 1)} />}
         {!loading && rules && <>
-          <Text style={styles.meta}>第 {rules.version} 版</Text>
-          <Text selectable style={styles.body}>{rules.body}</Text>
+          <Text style={{ color: ui.muted, fontSize: 13 }}>第 {rules.version} 版</Text>
+          <View style={[styles.card, { backgroundColor: ui.readingSurface, gap: SPACING.screenInset }]}>
+            {rules.body.split(/\r?\n(?:[ \t]*\r?\n)+/).map((paragraph, index) =>
+              <Text key={index} selectable style={[styles.body, { lineHeight: 25 }]}>{paragraph}</Text>)}
+          </View>
           {requireAcceptance && (rules.acceptedVersion ?? 0) < rules.version && <>
             <CommunityButton label={accepting ? "正在提交…" : "同意并返回"} primary disabled={accepting}
               onPress={() => void accept()} />
             <CommunityButton label="暂不同意" disabled={accepting} onPress={onClose} />
           </>}
           {requireAcceptance && (rules.acceptedVersion ?? 0) >= rules.version &&
-            <CommunityButton label="返回原任务" onPress={onClose} />}
+            <CommunityButton label="返回" onPress={onClose} />}
         </>}
       </View>
     </BottomSheet>

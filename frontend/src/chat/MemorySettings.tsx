@@ -19,7 +19,7 @@ import { SettingsEditPage } from "./SettingsEditPage";
 import { useSettingsResource, type SettingsResource } from "./useSettingsResource";
 import { SubPageHeader } from "../components/SubPageHeader";
 
-const SOURCE_LABELS = { IMPORT: "从角色卡导入", OWNER: "手动添加", AUTO: "TA 自己记的" };
+const SOURCE_LABELS = { IMPORT: "从角色卡导入", OWNER: "手动添加", AUTO: "自动记录" };
 
 export function MemorySettings({ client, companionId, resource }: {
   client: ChatClient; companionId: string; resource: SettingsResource<MemoryList>;
@@ -53,7 +53,7 @@ export function MemorySettings({ client, companionId, resource }: {
     ? <GlassEmptyState icon="cloud-offline-outline" title={resource.error} actionLabel="重试" onAction={resource.retry} compact />
     : <DewdropLoader size="sm" accessibilityLabel="正在读取记忆" />;
   if (!items.length) return <GlassEmptyState icon="albums-outline" title="还没有长期记忆"
-    subtitle="点右上角的加号，记下一件想让 TA 记住的事。" style={styles.empty} />;
+    subtitle="可以从一句小事开始，比如「我喝咖啡不加糖」。" style={styles.empty} />;
   return <>
     <GlassSettingsGroup title={knowledgeCapacity("memory", items.length)}>
       {items.map(item => <View key={item.id} style={styles.entry}>
@@ -94,15 +94,15 @@ export function MemoryEditor({ client, companionId, resource, onClose }: {
   const addMemory = client.addMemory;
   return <SettingsEditPage title="新增长期记忆"
     errorMessage={error => error instanceof ApiProblemError && error.status === 409 && error.code === "INVALID_STATE"
-      ? "记忆列表可能已变化或已满。请先复制正文，再返回检查容量。" : safeClientMessage(error).title}
+      ? "记忆有更新或已满。请先复制这段话，再返回查看。" : safeClientMessage(error).title}
     onClose={onClose} onSave={value && addMemory ? async () => {
     const item = await addMemory(companionId, value, keys.forRequest("memory", value));
     keys.complete("memory");
     resource.setData(current => ({ items: [item, ...(current?.items ?? []).filter(previous => previous.id !== item.id)] }));
   } : undefined}>
     {busy => <>
-      <Text style={{ color: ui.muted }}>写下一件想让 TA 记住的事。</Text>
-      <WellTextInput accessibilityLabel="记忆正文" placeholder="例如，我们第一次见面的地方" placeholderTextColor={ui.placeholder}
+      <Text style={{ color: ui.muted }}>写下希望家机以后还记得的事。</Text>
+      <WellTextInput accessibilityLabel="记忆正文" placeholder="例如，我家那只橘猫叫年糕。" placeholderTextColor={ui.placeholder}
         value={draft} onChangeText={setDraft} editable={!busy} multiline scrollEnabled
         style={[styles.input, { color: ui.ink }]} />
       <Text style={{ alignSelf: "flex-end", color: count > MEMORY_TEXT_LIMIT ? ui.danger : ui.muted }}>{count} / {MEMORY_TEXT_LIMIT}</Text>

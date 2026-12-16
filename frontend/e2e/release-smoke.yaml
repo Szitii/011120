@@ -1,0 +1,31 @@
+appId: ${APP_ID}
+name: 四个主入口和聊天草稿
+---
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible: "消息"
+    timeout: 15000
+- repeat:
+    times: 3
+    commands:
+      - tapOn: "社区"
+      - tapOn: "我的"
+      - tapOn: "小家"
+      - tapOn: "消息"
+      - assertVisible: "搜索消息"
+- tapOn: "打开 ${FIXTURE_NAME} 的会话"
+- assertVisible:
+    id: "chat-composer"
+- tapOn:
+    id: "chat-composer"
+- inputText: "release-smoke-0123456789-abcdefghijklmnopqrstuvwxyz-0123456789-abcdefghijklmnopqrstuvwxyz-0123456789-abcdefghijklmnopqrstuvwxyz"
+- assertVisible: "发送消息"
+- hideKeyboard
+- assertVisible:
+    id: "chat-composer"
+- tapOn:
+    id: "chat-composer"
+- eraseText: 150
+- hideKeyboard
+- assertNotVisible: "发送消息"

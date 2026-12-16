@@ -1,12 +1,14 @@
-import { useEffect, useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
+import type { ChatMessage } from "../../../contracts/chat.ts";
 import type { CompanionAction } from "../../../contracts/companion-actions.ts";
+import { roomReplies, roomSpeech } from "./homeReplies";
 import { ApiProblemError } from "../adapters/real-api";
 import { useAppIsActive } from "../state/useAppIsActive";
 import { makeIdempotencyKey, type ChatClient } from "./client";
 
 export interface HomeActionCallbacks {
   onCompanionAction?: (action: CompanionAction) => void;
-  onCompanionSpeech?: (body: string) => void;
+  onCompanionSpeech?: (body: string | null) => void;
 }
 
 export function useHomeAction(
@@ -20,8 +22,9 @@ export function useHomeAction(
   const callbacksRef = useRef(callbacks);
   callbacksRef.current = callbacks;
 
-  useEffect(() => {
-    if (!client || !companionId) return;
+  useLayoutEffect(() => {
+    if (!client || !companionId || !isActive || !appActive) return;
+    const speech = roomSpeech(text => callbacksRef.current?.onCompanionSpeech?.(text));
     let active = true;
     const retries = new Set<ReturnType<typeof setTimeout>>();
     const seenIds = new Set<string>();
@@ -35,7 +38,7 @@ export function useHomeAction(
       }
     };
 
-    const pollReplies = (chatId: string, sinceIso: string, epoch: number, attempt = 0) => {
+    const pollReplies = (chatId: string, since: ChatMessage, epoch: number, attempt = 0) => {
       if (!active || epoch !== pollEpoch || attempt >= 20) return;
       clearPoll();
       pollTimer = setTimeout(async () => {
@@ -44,16 +47,21 @@ export function useHomeAction(
         try {
           const page = await client.getChat(chatId);
           if (!active || epoch !== pollEpoch) return;
-          for (const item of [...page.items].reverse()) {
-            if (item.companionId !== companionId || item.status !== "SENT") continue;
-            if (item.sentAt < sinceIso || seenIds.has(item.id)) continue;
+          for (const item of page.items) {
+            if (item.status === "RECALLED") speech.remove(item.id);
+          }
+          for (const item of roomReplies(page.items, companionId, since, seenIds)) {
             seenIds.add(item.id);
             if (item.action) callbacksRef.current?.onCompanionAction?.(item.action);
-            if (item.body) callbacksRef.current?.onCompanionSpeech?.(item.body);
+            speech.push(item.id, item.text);
           }
-          if (page.chat.replying) pollReplies(chatId, sinceIso, epoch, attempt + 1);
-        } catch {
-          // Best-effort room sync; the chat screen remains authoritative.
+          if (page.chat.replying) pollReplies(chatId, since, epoch, attempt + 1);
+        } catch (error) {
+          if (!active || epoch !== pollEpoch) return;
+          if (error instanceof ApiProblemError && [401, 403, 404].includes(error.status)) speech.stop();
+          if (attempt < 2 && !(error instanceof ApiProblemError && error.status < 500)) {
+            pollReplies(chatId, since, epoch, attempt + 1);
+          }
         }
       }, 1500);
     };
@@ -64,10 +72,9 @@ export function useHomeAction(
         try {
           const result = await client.sendAction(companionId, action, key);
           if (!active) return;
-          seenIds.add(result.message.id);
           if (result.replying) {
             pollEpoch++;
-            pollReplies(result.chatId, result.message.sentAt, pollEpoch);
+            pollReplies(result.chatId, result.message, pollEpoch);
           }
         } catch (error) {
           if (!active || attempt === 2 || (error instanceof ApiProblemError && error.status < 500)) return;
@@ -82,11 +89,12 @@ export function useHomeAction(
     };
     return () => {
       active = false;
+      speech.stop();
       dispatch.current = undefined;
       clearPoll();
       retries.forEach(timer => clearTimeout(timer));
     };
-  }, [client, companionId]);
+  }, [client, companionId, isActive, appActive]);
 
   return (action: CompanionAction) => {
     if (isActive && appActive) dispatch.current?.(action);
