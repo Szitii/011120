@@ -218,6 +218,14 @@ export function createOutboxPersistence(
         await writeRaw([...kept, ...entries]);
       });
     },
+    upsertDm(entry: PersistedOutboxEntry) {
+      return enqueueWork(storageKey, async () => {
+        const existing = await readRaw();
+        const kept = existing.filter(item => item.channel !== "dm" ||
+          item.conversationId !== entry.conversationId || item.key !== entry.key);
+        await writeRaw([entry, ...kept]);
+      });
+    },
     removeEntry(channel: OutboxChannel, conversationId: string, key: string) {
       return enqueueWork(storageKey, async () => {
         const existing = await readRaw();

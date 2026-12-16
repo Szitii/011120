@@ -22,6 +22,7 @@ import type { ReportReason } from "../../../contracts/community";
 import { findConversation } from "./client";
 import { poll } from "../state/polling";
 import Ionicons from "@expo/vector-icons/Ionicons";
+import { confirmDm } from "./receipt";
 import type { ChatDraftStore, DmOutboxRow } from "../chat/draftStore";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ComponentRef, type ReactNode } from "react";
 import { useWindowDimensions, FlatList, Keyboard, Platform, StyleSheet, Text, TextInput, View } from "react-native";
@@ -415,13 +416,10 @@ export function DmThread({ forwardTargets, ownerName, ownerAvatar, client, commu
     setBusy(true);
     try {
       const targetRecipient = retryRow?.recipientId ?? route.recipient?.id;
-      const result = id ? await client.send(id, input, key)
-        : await client.start({ ...input, recipientId: targetRecipient! }, key);
+      const request = id ? client.send(id, input, key)
+        : client.start({ ...input, recipientId: targetRecipient! }, key);
+      const result = await confirmDm(request, dmOutbox, dmOutboxKey, key);
       if (!mounted.current) return;
-      if (dmOutbox) {
-        if (dmOutboxKey) dmOutbox.remove(dmOutboxKey, key);
-        dmOutbox.remove(result.conversation.id, key);
-      }
       setVerified(true);
       setId(result.conversation.id);
       setConversation(result.conversation);

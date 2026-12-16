@@ -1,3 +1,4 @@
+import { confirmDm } from "../src/dms/receipt.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { ChatClient } from "../src/chat/client.ts";
@@ -263,4 +264,75 @@ test("a transient read failure retries once and preserves both conversations", a
   await persistence.saveConversation("dm", "dm-2", [{ ...savedDm, conversationId: "dm-2", key: "second" }]);
   assert.equal(attempts, 2);
   assert.deepEqual((await persistence.loadRestored()).map(row => row.key), [savedDm.key, "second"]);
+});
+
+for (const action of ["add", "update", "remove", "clear", "logout"] as const) {
+  test(`DM recovery preserves concurrent changes: ${action}`, async () => {
+    const storage = memoryStorage();
+    const id = savedDm.conversationId;
+    const a = { ...savedDm, state: "failed" };
+    storage.data.set(outboxStorageKey("one"), JSON.stringify([a, { ...a, key: "old" }]));
+    const started = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
+    const read = storage.getItem;
+    storage.getItem = async key => {
+      started.resolve();
+      await gate.promise;
+      return read(key);
+    };
+    const open = (ownerId = "one") => createChatDraftStore({ storage, ownerId });
+    const restore = (store: ReturnType<typeof open>) =>
+      store.restoreOutbox({} as ChatClient, async () => new ArrayBuffer(0), String);
+    const store = open();
+    const pending = restore(store);
+    await started.promise;
+    const row = { key: "B", body: "新消息", createdAt: savedDm.createdAt, state: "failed", reason: "离线" } as const;
+    store.dmOutbox.upsert(id, row);
+    if (action === "update") store.dmOutbox.upsert(id, { ...row, key: a.key, state: "sending" });
+    if (action === "remove") store.dmOutbox.remove(id, a.key);
+    if (action === "clear") store.dmOutbox.clear(id);
+    const cleared = action === "logout" ? store.clearPersistedOutbox() : undefined;
+    gate.resolve();
+    await Promise.all([pending, cleared]);
+    const reopened = open();
+    const other = open("two");
+    await Promise.all([restore(reopened), restore(other)]);
+    assert.deepEqual(other.dmOutbox.list(id), []);
+    const expected = action === "clear" || action === "logout" ? [] :
+      action === "remove" ? ["B", "old"] : ["B", a.key, "old"];
+    for (const current of [store, reopened]) {
+      const rows = current.dmOutbox.list(id);
+      assert.deepEqual(rows.map(item => item.key).sort(), expected);
+      if (action === "update") {
+        const updated = rows.find(item => item.key === a.key);
+        assert.equal(updated?.body, row.body);
+        assert.equal(updated?.state, current === store ? "sending" : "failed");
+      }
+    }
+  });
+}
+
+test("离页后私信回执按原键清理，乱序成功不清除其他失败项", async () => {
+  const storage = memoryStorage();
+  const open = () => createChatDraftStore({ storage, ownerId: "late" });
+  const { dmOutbox } = open();
+  const pending = "recipient:test";
+  const id = "dm";
+  const row = { body: "测试", createdAt: savedDm.createdAt, state: "failed", reason: "超时" } as const;
+  for (const scope of [pending, id]) {
+    for (const key of ["A", "B", "C"]) dmOutbox.upsert(scope, { ...row, key });
+  }
+  const receipt = { conversation: { id } };
+  const late = Promise.withResolvers<typeof receipt>();
+  const first = confirmDm(late.promise, dmOutbox, pending, "A");
+  await confirmDm(Promise.resolve(receipt), dmOutbox, pending, "B");
+  await assert.rejects(confirmDm(Promise.reject(new Error("超时")), dmOutbox, pending, "C"));
+  assert.deepEqual(dmOutbox.list(id).map(row => row.key), ["C", "A"]);
+  late.resolve(receipt);
+  await first;
+  const reopened = open();
+  await reopened.restoreOutbox({} as ChatClient, async () => new ArrayBuffer(0), String);
+  for (const scope of [pending, id]) {
+    assert.deepEqual(reopened.dmOutbox.list(scope).map(row => row.key), ["C"]);
+  }
 });
