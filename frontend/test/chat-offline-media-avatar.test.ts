@@ -22,18 +22,20 @@ function memoryStorage(): OutboxStorage {
   };
 }
 
-test("ChatScreen renders owner ChatAvatar for pending/failed textRows and mediaRows", () => {
+test("ChatScreen renders pending/failed text and media in the chronological timeline with owner avatar", () => {
   const source = readFileSync(resolve(import.meta.dirname, "../src/chat/ChatScreen.tsx"), "utf8");
-  const headerStart = source.indexOf("ListHeaderComponent={<>");
-  const emptyStart = source.indexOf("ListEmptyComponent=");
-  assert.ok(headerStart > 0 && emptyStart > headerStart, "ListHeaderComponent block should exist");
-  const headerBlock = source.slice(headerStart, emptyStart);
+  assert.ok(source.includes("return mergePendingTimeline(visible, pending)"), "local deliveries must share the message timeline");
+  assert.ok(!source.includes("ListHeaderComponent={<>"), "pending deliveries must not be pinned to the newest position");
+  const rowStart = source.indexOf("const local = localDeliveries.get(item.id);");
+  const rowEnd = source.indexOf('if (item.status === "RECALLED")', rowStart);
+  assert.ok(rowStart > 0 && rowEnd > rowStart, "local delivery renderer should exist");
+  const rowBlock = source.slice(rowStart, rowEnd);
 
-  const avatarMatches = headerBlock.match(/<ChatAvatar\s+entityId=\{ownerId\}\s+name=\{ownerName\}\s+owner\s+avatar=\{ownerAvatar\}\s+size=\{32\}/g);
-  assert.equal(avatarMatches?.length, 2, "both textRows and mediaRows must render owner ChatAvatar");
-  assert.ok(headerBlock.includes("failureButton(row.key)"), "textRows must render left failure button");
-  assert.ok(headerBlock.includes("failureButton(request.key)"), "mediaRows must render left failure button");
-  assert.ok(headerBlock.includes("previewUri={previewUri}"), "mediaRows must render local previewUri");
+  assert.match(rowBlock, /<ChatAvatar\s+entityId=\{ownerId\}\s+name=\{ownerName\}\s+owner\s+avatar=\{ownerAvatar\}\s+size=\{32\}/, "shared local row must render owner ChatAvatar");
+  assert.ok(rowBlock.includes('local.kind === "text"'), "text deliveries must render their text");
+  assert.ok(rowBlock.includes('request?.kind === "message"'), "media deliveries must render their image preview");
+  assert.ok(rowBlock.includes('row.state === "failed" && failureButton(item.id)'), "failed local deliveries must retain the retry/delete button");
+  assert.ok(rowBlock.includes("previewUri={previewUri}"), "media deliveries must render the local previewUri");
 });
 
 test("offline photo send enters mediaOutbox immediately, retries online, and restores across restart", async () => {
