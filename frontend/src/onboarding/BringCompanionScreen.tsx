@@ -43,7 +43,7 @@ const chatLogOption = {
   title: "从聊天记录生成",
   description: "导入微信、QQ、Telegram 或 WhatsApp 导出记录",
   tags: "JSON / CSV / TXT",
-  help: "上传或粘贴你与 TA 的聊天记录，系统仅统计说话习惯与真实对话示例，不保存原始聊天记录。",
+  help: "平台会读取整份记录，提取说话习惯和对话示例。请先移除敏感信息，再核对生成的资料。",
 } as const;
 
 const options = [
@@ -52,13 +52,13 @@ const options = [
     tags: "JSON 角色卡",
     help: "导入前请先移除密钥和私人聊天记录。你可以在审核页选择要保留的资料。" },
   { id: "external", icon: "link-outline", title: "连接外部 HTTPS 服务",
-    description: "已有公网接口，填入完整 HTTPS 地址",
-    tags: "HTTPS 端点 · 独立驱动",
-    help: "自己搭建了独立运行的 Agent 或私有后台，人设、记忆与模型均由自有服务管理，填入 HTTPS 接口即可直接连通。" },
+    description: "填写已有服务的 HTTPS 地址",
+    tags: "需要公网地址",
+    help: "自己搭建了独立运行的 Agent 或私有后台，人设、记忆与模型均由自有服务管理，填好 HTTPS 地址后可以测试连接。" },
   { id: "manual", icon: "person-add-outline", title: "从零创建",
-    description: "还没有现成资料？写下名字和性格，记忆可以以后慢慢攒",
+    description: "填写名字，再写几句平时的说话习惯",
     tags: "名字必填，性格选填",
-    help: "第一次来、还没有现成资料，直接填写名字和性格就能开始，记忆可以在日常相处里慢慢积累。" },
+    help: "只填名字也能开始。想让对话更像你熟悉的样子，可以加一两句口头禅。" },
 ] as const;
 
 const COMPANION_LIMIT = 10;
@@ -171,7 +171,7 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
         if (result.status === "REVIEWABLE") showReview(result, "resume");
         else {
           await clearSavedReview();
-          if (mounted.current) setMessage("这次审核已结束，可以重新导入。");
+          if (mounted.current) setMessage("上次的资料已无法继续编辑，请重新导入。");
         }
       } catch (error) {
         if (error instanceof ApiProblemError && error.status === 404) await clearSavedReview();
@@ -558,6 +558,13 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
     loadTemplates();
   }, [initialTemplateId, canCreate, api]);
 
+  function beginDetails(next: "card" | "manual" | "chat-log") {
+    setMessage("");
+    setConnectionKind(undefined);
+    setMethod(next);
+    setStep("details");
+  }
+
   function loadTemplates() {
     if (!api.listPersonaTemplates) return;
     const list = api.listPersonaTemplates.bind(api);
@@ -571,22 +578,22 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
     });
   }
 
-  const heading = step === "entry" ? (existingCompanionId ? "更新家机资料" : path === "new" ? "新建家机" : path === "import" ? "带入已有家机" : "第一次见面")
+  const heading = step === "entry" ? (existingCompanionId ? "更新家机资料" : path === "new" ? "新建家机" : path === "import" ? "带入已有家机" : "添加家机")
     : step === "templates" ? "挑一个人设模板"
     : step === "external" ? "连接外部 HTTPS 服务"
     : step === "agent-choice" ? "选择平台身份"
     : step === "agent-identity" ? "新建本地家机"
     : step === "details" ? (method === "manual" ? (existingCompanionId ? "填写家机资料" : "从零创建") : method === "chat-log" ? "从聊天记录生成" : "导入人设与记忆")
     : step === "review" ? "核对家机资料"
-    : "选择 TA 的回复方式";
+    : "选择回复方式";
   const subtitle = {
-    entry: existingCompanionId ? "选择这次更新资料的方式" : path === "new" ? "从模板开始，或自己填写资料" : path === "import" ? "选一种方式带入已有资料或服务" : "你已经有家机了吗？",
+    entry: existingCompanionId ? "选择这次更新资料的方式" : path === "new" ? "从模板开始，或自己填写资料" : path === "import" ? "选择要导入的资料或连接方式" : atLimit ? "家机数量已达上限" : "你想从哪里开始？",
     external: "由平台访问你配置的公网 HTTPS 服务。",
     "agent-choice": "选择要接收私聊的已有家机，或为本地 Agent 新建一位家机。",
     "agent-identity": "保存后会在家机列表显示这位家机，接着可以生成连接密钥。",
-    templates: "选一个喜欢的说话方式，再调整名字和人设。",
-    details: method === "manual" ? "从名字和性格开始，记忆可以慢慢积累" : "先核对资料，再决定带入哪些内容",
-    review: "这些资料默认只留在你的小家",
+    templates: "选好后，可以修改名字和人设。",
+    details: method === "manual" ? "只需填写名字，其他内容随时可以改" : "先核对资料，再决定带入哪些内容",
+    review: "确认名字和要保留的资料",
     reply: "随时可在聊天设置里切换",
   }[step];
 
@@ -607,7 +614,7 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
     <KeyboardSafeFormView key={step} contentContainerStyle={s.page} header={
     <View style={s.bar}>
       <GlassIcon label="返回" icon="chevron-back" onPress={back} disabled={busy} />
-      {step === "entry" && <GlassIcon label="接入方式帮助" icon="information-circle-outline" onPress={() => setHelp(true)} />}
+      {step === "entry" && <GlassIcon label="添加家机的方式" icon="information-circle-outline" onPress={() => setHelp(true)} />}
     </View>}>
       {step !== "entry" && step !== "external" && step !== "templates" && step !== "agent-identity" && step !== "agent-choice" && !existingCompanionId && <View style={s.progress} accessible
         accessibilityLabel={step === "details" || step === "review" ? "第 1 步，共 2 步" : "第 2 步，共 2 步"}>
@@ -620,9 +627,15 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
       </Pressable>
 
       {step === "entry" && !path && !existingCompanionId && !atLimit && <>
-        <Choice icon="person-add-outline" title="新建家机" description="自己填写名字和性格，或从模板开始"
-          onPress={() => setPath("new")} />
-        <Choice icon="folder-open-outline" title="带入已有家机" description="导入人设与记忆，或连接已有服务"
+        <Choice icon="person-add-outline" title="新建家机" pending={!rosterReady && !api.listPersonaTemplates}
+          description={api.listPersonaTemplates ? "自己填写名字和性格，或从模板开始" : "起个名字，写写平时怎么相处"}
+          onPress={() => {
+            if (api.listPersonaTemplates) setPath("new");
+            else if (canCreate) beginDetails("manual");
+          }} />
+        <Choice icon="folder-open-outline" title="带入已有家机"
+          description={canConfigureConnection || onConnectAgent ? "导入人设与记忆，或连接已有服务"
+            : supportsChatLogImport ? "导入角色卡或聊天记录" : "导入角色卡中的人设和记忆"}
           onPress={() => setPath("import")} />
       </>}
       {step === "entry" && (path === "import" || atLimit) && !existingCompanionId && onConnectAgent && (
@@ -670,22 +683,13 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
       </>}
       {step === "entry" && (existingCompanionId || !atLimit) && options.filter(option => existingCompanionId ? option.id !== "external" : path === "new" ? option.id === "manual" : path === "import" && option.id === "card").map(option => (
         <Choice key={option.id} pending={!existingCompanionId && !rosterReady} icon={option.icon} title={existingCompanionId && option.id === "manual" ? "手动填写" : option.title}
-          description={option.description} note={option.tags} onPress={() => {
-            setMessage("");
-            setConnectionKind(undefined);
-            setMethod(option.id === "card" ? "card" : "manual");
-            setStep("details");
-          }} />
+          description={option.description} note={option.id === "manual" ? undefined : option.tags}
+          onPress={() => beginDetails(option.id === "card" ? "card" : "manual")} />
       ))}
 
       {step === "entry" && supportsChatLogImport && (existingCompanionId || (path === "import" && !atLimit)) && (
         <Choice pending={!existingCompanionId && !rosterReady} icon={chatLogOption.icon} title={chatLogOption.title}
-          description={chatLogOption.description} note={chatLogOption.tags} onPress={() => {
-            setMessage("");
-            setConnectionKind(undefined);
-            setMethod("chat-log");
-            setStep("details");
-          }} />
+          description={chatLogOption.description} note={chatLogOption.tags} onPress={() => beginDetails("chat-log")} />
       )}
 
       {step === "entry" && !existingCompanionId && !atLimit && path === "import" && (canConfigureConnection || connectionPending) && options
@@ -694,7 +698,7 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
             pending={!rosterReady || !canConfigureConnection} onPress={() => { setMessage(""); setStep("external"); }} />
         ))}
 
-      {step === "entry" && (existingCompanionId || canCreate) && savedImportId && <BringButton label="继续上次审核" secondary disabled={busy} onPress={resumeReview} />}
+      {step === "entry" && (existingCompanionId || canCreate) && savedImportId && <BringButton label="继续核对资料" secondary disabled={busy} onPress={resumeReview} />}
 
       {step === "agent-choice" && <>
         {!pendingAgentCreation && !atLimit && <Text style={s.label}>新建身份</Text>}
@@ -741,15 +745,15 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
           onPress={submitExternal} />
         {createdExternal && <Text style={s.hint}>「{createdExternal.displayName}」已保存，外部连接还未启用。</Text>}
         {createdExternal && (
-          <BringButton label="保留已保存的家机，稍后配置" secondary disabled={busy} onPress={back} />
+          <BringButton label="保留家机，稍后再连接" secondary disabled={busy} onPress={back} />
         )}
       </>}
 
       {step === "details" && <GlassCard>
         {method === "manual" ? <>
-          <BringField label="名字" placeholder="怎么称呼 TA？" value={name} onChangeText={setName} editable={!busy} maxLength={200} />
-          <BringField label="简介（选填）" value={description} onChangeText={setDescription} editable={!busy} multiline />
-          <BringField label="性格（选填）" value={personality} onChangeText={setPersonality} editable={!busy} multiline />
+          <BringField label="名字" placeholder="平时怎么称呼对方？" value={name} onChangeText={setName} editable={!busy} maxLength={200} />
+          <BringField label="简介（选填）" placeholder="例如，我们在大学摄影社认识，周末常去拍照。" value={description} onChangeText={setDescription} editable={!busy} multiline />
+          <BringField label="性格（选填）" placeholder="例如，平时爱开玩笑，我说正事时会先听完。" value={personality} onChangeText={setPersonality} editable={!busy} multiline />
           <BringButton label="预览资料" disabled={busy || !name.trim()}
             onPress={() => void run(() => inspect(JSON.stringify({ name: name.trim(), description, personality })))} />
         </> : method === "chat-log" ? <>

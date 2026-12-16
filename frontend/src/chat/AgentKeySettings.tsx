@@ -126,7 +126,7 @@ export function AgentKeySettings({ companionId, list, create, revoke, rotate, up
           setItems(result.items);
         }
       } catch {
-        // Keep the last status during transient polling failures. Manual refresh surfaces errors.
+        return false; // Keep the last status. Manual refresh still surfaces errors.
       }
     }, 3000, false);
     return () => { stopped = true; stop(); };

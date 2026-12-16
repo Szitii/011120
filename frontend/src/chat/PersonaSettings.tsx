@@ -27,8 +27,8 @@ type SaveFailure = { message: string; version?: number };
 type Field = readonly [key: PersonaField, label: string, placeholder: string];
 
 const FIELDS: readonly Field[] = [
-  ["body", "人设正文", "写下 TA 的个性、说话风格和你们的相处方式…"],
-  ["dialogueExamples", "示例对话", "写几句你说的话和 TA 可能的回应…"],
+  ["body", "人设正文", "比如，平时话少，聊起电影就停不下来。我们意见不同时，会直接说自己的看法。"],
+  ["dialogueExamples", "示例对话", "例如：\n我：今天又错过末班车了。\n你：又是那班差两分钟的？"],
 ];
 
 const PERSONA_WARNING_FRACTION = 0.9;
@@ -107,7 +107,7 @@ export function PersonaSettings({ client, companionId, resource, isExternal = fa
           <PersonaCounter label={label} count={personaCount(value)} limit={personaLimit(key)} />
           <Ionicons name="chevron-forward" size={15} color={ui.secondaryIcon} />
         </View>
-        <Text numberOfLines={3} style={hasText ? s.previewText : s.previewMuted}>{hasText ? value : "尚未填写"}</Text>
+        <Text numberOfLines={3} style={hasText ? s.previewText : s.previewMuted}>{hasText ? value : "点这里填写"}</Text>
       </Pressable>;
     })}
     {field && <PersonaFieldEditor key={field[0]} field={field} initialValue={text[field[0]]} initialVersion={persona.version}

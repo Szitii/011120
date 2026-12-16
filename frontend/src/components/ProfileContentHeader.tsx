@@ -40,12 +40,12 @@ export function ProfileContentHeader(props: ProfileContentHeaderProps) {
               numberOfLines={1}
               style={[
                 styles.tabLabel,
-                { color: active ? ui.ink : ui.muted, fontWeight: active ? "700" : "500" },
+                { color: active ? ui.accentInk : ui.muted, fontWeight: active ? "700" : "500" },
               ]}
             >
               {tab.label}
             </Text>
-            <View style={[styles.tabBarLine, { backgroundColor: active ? ui.ink : "transparent" }]} />
+            <View style={[styles.tabBarLine, { backgroundColor: active ? ui.accentInk : "transparent" }]} />
           </PressableScale>
         );
       })}

@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { Keyboard, Text } from "react-native";
+import { Keyboard, Text, View } from "react-native";
 import type { OwnerBirthDate } from "../../../contracts/chat";
 import { ApiProblemError } from "../adapters/real-api";
 import { CommunityButton } from "../community/components";
 import { BottomSheet } from "../components/BottomSheet";
 import { DewdropLoader } from "../components/DewdropLoader";
+import { SPACING } from "../theme/layoutTokens";
 import { useSkin } from "../theme/SkinProvider";
 import { BirthDateField } from "./BirthDateField";
 import { checkBirthDate, INVALID_BIRTH_DATE } from "./birth-date";
@@ -57,13 +58,15 @@ export function BirthDateSheet({ value, reload, onSave, onClose, onAlreadySet }:
     }
   }
   return <BottomSheet visible glass avoidKeyboard title="生日" onClose={() => { if (!saving) onClose(); }}>
-    {value?.birthDate ? <Text style={{ color: ui.ink }}>{value.birthDate} · 如需更正，请联系官方支持。</Text>
-      : value ? <>
-        <Text style={{ color: ui.muted }}>生日用于年龄核验和私信保护，保存后可通过官方支持更正。</Text>
-        <BirthDateField value={date} editable={!saving} onChange={next => { setDate(next); setConfirming(false); setError(""); }} />
-        {confirming && <Text accessibilityRole="alert" style={{ color: ui.ink }}>请核对生日 {date}，确认后不能自行修改。</Text>}
-        {saving ? <DewdropLoader size="sm" /> : <CommunityButton label={confirming ? "确认保存生日" : "下一步"} primary onPress={() => void save()} />}
-      </> : error ? <CommunityButton label="重试" onPress={() => retry(n => n + 1)} /> : <DewdropLoader size="sm" />}
-    {error !== "" && <Text accessibilityRole="alert" style={{ color: ui.danger }}>{error}</Text>}
+    <View style={{ gap: SPACING.screenInset }}>
+      {value?.birthDate ? <Text style={{ color: ui.ink }}>{value.birthDate} · 如需更正，请联系官方支持。</Text>
+        : value ? <>
+          <Text style={{ color: ui.muted, lineHeight: 22 }}>生日用于确认你是否年满 18 周岁，也会用于私信保护。</Text>
+          <BirthDateField value={date} editable={!saving} onChange={next => { setDate(next); setConfirming(false); setError(""); }} />
+          {confirming && <Text accessibilityRole="alert" style={{ color: ui.ink, lineHeight: 22 }}>你的生日是 {date} 吗？保存后无法自行修改，如需更正请联系官方支持。</Text>}
+          {saving ? <DewdropLoader size="sm" /> : <CommunityButton label={confirming ? "确认保存" : "下一步"} primary onPress={() => void save()} />}
+        </> : error ? <CommunityButton label="重试" onPress={() => retry(n => n + 1)} /> : <DewdropLoader size="sm" />}
+      {error !== "" && <Text accessibilityRole="alert" style={{ color: ui.danger }}>{error}</Text>}
+    </View>
   </BottomSheet>;
 }

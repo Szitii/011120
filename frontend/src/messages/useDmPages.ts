@@ -21,7 +21,7 @@ export function useDmPages(client: DmClient | undefined, owner: string | undefin
     return seed ? { ...mergeDmPages(empty, seed, false), client, owner, box } : empty;
   }
   const [page, setPage] = useState(initialPage);
-  const load = useRef<(more: boolean) => Promise<void>>(undefined);
+  const load = useRef<(more: boolean) => Promise<boolean | void>>(undefined);
   const cache = useRef(page);
 
   useLayoutEffect(() => {
@@ -45,6 +45,7 @@ export function useDmPages(client: DmClient | undefined, owner: string | undefin
       } catch (error) {
         if (!live) return;
         cache.current = { ...(inboxAccessDenied(error) ? empty : before), client, owner, box, failed: true };
+        return false;
       } finally {
         pending = false;
         if (live) setPage(cache.current);

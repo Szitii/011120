@@ -359,6 +359,7 @@ export function DmThread({ forwardTargets, ownerName, ownerAvatar, client, commu
         setCursor(null);
       } else if (!next) setOffline(true);
       else if (!silent) setToast("暂时无法读取更早的私信");
+      return false;
     } finally {
       if (request === version.current) {
         readPending.current = false;

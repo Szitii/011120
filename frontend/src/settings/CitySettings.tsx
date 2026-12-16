@@ -7,7 +7,7 @@ import { DewdropLoader } from "../components/DewdropLoader";
 import { GlassConfirmSheet } from "../components/GlassConfirmSheet";
 import { GlassEmptyState } from "../components/GlassEmptyState";
 import { GlassHeaderAction, GlassSettingsGroup, GlassSettingsRow } from "../components/GlassSettingsGroup";
-import { KeyboardSafeFormView, useKeyboardSafeFormFocus } from "../components/KeyboardSafeFormView";
+import { KeyboardSafeFormView } from "../components/KeyboardSafeFormView";
 import { WellTextInput } from "../components/NeumorphicWell";
 import { SubPageHeader } from "../components/SubPageHeader";
 import { TopGlassToast } from "../components/TopGlassToast";
@@ -19,9 +19,8 @@ const MAX_CITY_QUERY = 40;
 const CITY_DEBOUNCE_MS = 500;
 
 function CitySearchInput({ value, onChange }: { value: string; onChange: (value: string) => void }) {
-  const focus = useKeyboardSafeFormFocus();
   return <WellTextInput value={value} onChangeText={onChange} accessibilityLabel="城市名称" placeholder="输入城市名称"
-    autoCorrect={false} returnKeyType="search" onFocus={focus} />;
+    autoCorrect={false} returnKeyType="search" clearButtonMode="while-editing" />;
 }
 
 export function CitySettings({ load, save, search, features, enabled, onClose }: {
@@ -139,6 +138,7 @@ export function CitySettings({ load, save, search, features, enabled, onClose }:
             }} />}
           </GlassSettingsGroup>}
         {canSearch ? <>
+          <Text style={{ color: ui.muted, lineHeight: 21 }}>保存后，家机就能在聊天时了解你所在城市的天气。</Text>
           <CitySearchInput value={query} onChange={value => {
             if (value.trim() !== effectiveQuery || selected) {
               setResults(undefined);

@@ -3,6 +3,7 @@ import { ScrollView, StyleSheet, Text } from "react-native";
 import type { AgeGate } from "../adapters/real-api";
 import { safeClientMessage } from "../adapters/real-api";
 import type { ChatClient } from "../chat/client";
+import { GlassSettingsGroup, GlassSettingsRow } from "../components/GlassSettingsGroup";
 import { CommunityButton } from "../community/components";
 import { SubPageHeader } from "../components/SubPageHeader";
 import { FeedbackScreen } from "../feedback/FeedbackScreen";
@@ -57,16 +58,20 @@ export function AgeAccessScreen({ gate, client, clearPending, onRetry, onSignOut
     <Text accessibilityRole="header" style={[styles.title, { color: ui.ink }]}>
       {missing ? "请确认生日" : "当前账号暂不能使用"}
     </Text>
-    <Text style={{ color: ui.muted }}>{missing
-      ? "这项服务仅向年满 18 周岁的用户开放。请填写真实生日。若已在其他设备完成，请重新检查。"
-      : "按已登记的生日，账号尚未满 18 周岁。如信息有误，请联系官方支持。"}</Text>
+    <Text style={{ color: ui.muted, lineHeight: 22 }}>{missing
+      ? "年满 18 周岁才能使用。请填写真实生日。如果已在其他设备填写，点「重新检查」即可。"
+      : "根据已填写的生日，你还未满 18 周岁。如果生日填错了，请联系官方支持。"}</Text>
     {canFill && <CommunityButton primary disabled={busy} label="填写生日" onPress={() => setPage("birthday")} />}
-    <CommunityButton disabled={busy} label="重新检查" onPress={onRetry} />
-    {supportsSupport(client) && <CommunityButton disabled={busy} label="联系官方支持" onPress={() => setPage("support")} />}
-    {download && <CommunityButton disabled={busy} label={busy ? "正在导出…" : "导出我的数据"} onPress={() => void exportCopy()} />}
-    {!!notice && <Text accessibilityLiveRegion="polite" style={{ color: ui.ink }}>{notice}</Text>}
-    <CommunityButton disabled={busy} label="退出登录" onPress={onSignOut} />
-    {closeAccount && <CommunityButton disabled={busy} label="注销账号" onPress={() => setPage("delete")} />}
+    <GlassSettingsGroup>
+      <GlassSettingsRow kind="action" disabled={busy} label="重新检查" onPress={onRetry} />
+      {supportsSupport(client) && <GlassSettingsRow kind="link" disabled={busy} label="联系官方支持" onPress={() => setPage("support")} />}
+    </GlassSettingsGroup>
+    <GlassSettingsGroup title="账号与数据">
+      {download && <GlassSettingsRow kind="action" disabled={busy} label={busy ? "正在导出…" : "导出我的数据"} onPress={() => void exportCopy()} />}
+      {!!notice && <Text accessibilityLiveRegion="polite" style={{ color: ui.ink }}>{notice}</Text>}
+      <GlassSettingsRow kind="action" disabled={busy} label="退出登录" onPress={onSignOut} />
+      {closeAccount && <GlassSettingsRow kind="danger" disabled={busy} label="注销账号" onPress={() => setPage("delete")} />}
+    </GlassSettingsGroup>
     {closeAccount && <AccountDeletionSheet visible={page === "delete"} onClose={() => setPage("access")}
       email={email} closeAccount={closeAccount} canExport={!!download} />}
     {canFill && page === "birthday" && <BirthDateSheet value={birth.value} reload={birth.reload} onAlreadySet={onRetry}

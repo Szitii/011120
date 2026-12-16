@@ -3,7 +3,7 @@ import { poll } from "../state/polling";
 import { opticalIcon } from "../components/optical-icon";
 import { localBinding, type CompanionModes } from "../onboarding/companion-setup";
 import { getLocalAgentStatus, LOCAL_AGENT_OFFLINE_NOTICE, LOCAL_AGENT_REPLY_TIMEOUT_MS, LOCAL_AGENT_TIMEOUT_NOTICE, localAgentReplyState } from "./local-agent";
-import { applyChatRecall, canRecallMessage, mergeChatMessages, projectChatHead, recallEditingText, recalledReply, recallErrorMessage } from "./chat-recall";
+import { applyChatRecall, canRecallMessage, mergeChatMessages, retainUnchangedTimeline, projectChatHead, recallEditingText, recalledReply, recallErrorMessage } from "./chat-recall";
 import type { FavoriteDeliveryStatus } from "./favorite-delivery";
 import { CommunityShareCard, type ResolveSharedImage } from "./CommunityShareCard";
 import { SHARE_UNAVAILABLE, type CommunityShareTarget } from "../community/share-message";
@@ -705,9 +705,12 @@ export function ChatScreen({
         if (!cursorExhaustedRef.current) setNextCursor(previous => previous ?? cursor);
       }
       latestFetched.current = page.items[0];
-      setChat(projectChatHead(page.chat, id => !!client.isMessageRecalled?.(id)));
-      setMessages(previous => mergeChatMessages(silent ? previous : [], items,
-        client.isMessageRecalled, client.isShareUnavailable));
+      const head = projectChatHead(page.chat, id => !!client.isMessageRecalled?.(id));
+      setChat(previous => silent && JSON.stringify(previous) === JSON.stringify(head) ? previous : head);
+      setMessages(previous => {
+        const next = mergeChatMessages(silent ? previous : [], items, client.isMessageRecalled, client.isShareUnavailable);
+        return silent ? retainUnchangedTimeline(previous, next) : next;
+      });
       setError(null);
       return true;
     } catch (e) {
@@ -725,10 +728,11 @@ export function ChatScreen({
         if (!current()) return;
         if (cached) {
           setChat(previous => previous ?? cached);
-          if (!offline.current) setToast("刷新暂未完成，已保留本机记录。");
+          if (!offline.current) setToast("没能更新，先显示本机的聊天记录。");
         } else if (offline.current) { setError("当前无网络，请联网后重试。"); }
         else setError(safeClientMessage(e).title);
       }
+      return false;
     } finally {
       if (silent) pollInFlightRef.current = false;
       else if (current()) setLoading(false);
@@ -1035,7 +1039,7 @@ export function ChatScreen({
         if (!active) return;
         local = status === "unbound" ? undefined : status;
         setBindingSnapshot({ id, status: local });
-      } catch { /* Keep the last known state during a transient network failure. */ }
+      } catch { return false; }
       if (!local) stop();
     }, 15_000);
     return () => { active = false; stop(); };
@@ -1478,7 +1482,7 @@ export function ChatScreen({
               <HeaderTitleSwap
                 title={title}
                 replying={hasPresence}
-                statusText={speakingIds.length > 0 ? "对方正在说话..." : "对方正在输入..."}
+                statusText={speakingIds.length > 0 ? "正在说话…" : "正在输入…"}
                 reducedMotion={reducedMotion}
                 titleStyle={styles.titleText}
                 typingColor={ui.accentInk}
@@ -1567,7 +1571,7 @@ export function ChatScreen({
             readFailed ? <Text style={styles.quoteResult}>本机暂无这段记录，联网后自动更新</Text> :
             <GlassEmptyState
               icon="chatbubble-ellipses-outline"
-              title={groupReadOnly ? "还没有群聊消息。" : `和小家里的 ${title} 说第一句话吧。`}
+              title={groupReadOnly ? "还没有群聊消息。" : `和${title}打个招呼吧`}
               compact
             />
           }
@@ -2224,6 +2228,8 @@ export function ChatScreen({
                 )}
                 <TextInput
                   ref={inputRef}
+                  accessibilityLabel="聊天消息输入框"
+                  testID="chat-composer"
                   value={draft}
                   onChangeText={value => {
                     if (Array.from(value).length > MAX_MESSAGE_LENGTH) {

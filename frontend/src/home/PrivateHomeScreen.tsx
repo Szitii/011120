@@ -3,6 +3,7 @@ import { useThemedStyles, useSkin } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
 import { useEffect, useRef, useState, type ComponentRef } from "react";
 import { Animated, ScrollView, StyleSheet, Text, View } from "react-native";
+import { TopGlassToast } from "../components/TopGlassToast";
 import { Pressable } from "../components/TouchTarget";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import type { CompanionMood, HomeChange, HomeChanges } from "../../../contracts/chat";
@@ -25,7 +26,7 @@ import type { OwnerCompanionSummary } from "../contracts";
 import { useReducedMotion } from "../theme/motionTokens";
 import { hapticImpactLight } from "../utils/haptics";
 import { RoomDiaryTransition } from "./RoomDiaryTransition";
-import { CHROME, RADIUS } from "../theme/layoutTokens";
+import { CHROME, RADIUS, SPACING } from "../theme/layoutTokens";
 import type { HomeScope } from "./keys";
 
 const HOME_MAX_WIDTH = 560;
@@ -80,24 +81,13 @@ export function PrivateHomeScreen({
   const capsuleRim = skin.isDark ? "rgba(255,255,255,0.16)" : "rgba(255,255,255,0.72)";
   const [externalAction, setExternalAction] = useState<{ key: number; action: CompanionAction } | null>(null);
   const [companionSpeech, setCompanionSpeech] = useState<string | null>(null);
-  const speechTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  useEffect(() => () => { if (speechTimer.current) clearTimeout(speechTimer.current); }, []);
   const submitAction = useHomeAction(chatClient, scope?.companionId, isActive, {
     onCompanionAction: action => setExternalAction(prev => ({ key: (prev?.key ?? 0) + 1, action })),
-    onCompanionSpeech: body => {
-      setCompanionSpeech(body);
-      if (speechTimer.current) clearTimeout(speechTimer.current);
-      speechTimer.current = setTimeout(() => setCompanionSpeech(null), 4500);
-    },
+    onCompanionSpeech: setCompanionSpeech,
   });
   const pendingCapture = useRef(false);
   const [capturing, setCapturing] = useState(false);
   const [notice, setNotice] = useState("");
-  useEffect(() => {
-    if (!notice) return;
-    const timer = setTimeout(() => setNotice(""), 3200);
-    return () => clearTimeout(timer);
-  }, [notice]);
   const [mood, setMood] = useState<CompanionMood | null>(null);
   const foreground = useAppIsActive();
   const companionId = scope?.companionId;
@@ -131,6 +121,8 @@ export function PrivateHomeScreen({
   useEffect(() => {
     if (!isActive || switcherOpen || !foreground || recapId !== companionId) setRecapId(undefined);
   }, [isActive, switcherOpen, foreground, recapId, companionId]);
+  const moodLabel = moodEnabled && mood
+    ? (mood.strength === 1 ? "有点" : mood.strength === 3 ? "很" : "") + mood.mood : undefined;
   const updates = relationshipChanges(changes?.items ?? []);
   const actionable = updates.filter(item =>
     (item.kind !== "DIARY" || !!onOpenDiary) && (item.kind !== "MESSAGES" || !!onOpenChat)
@@ -195,7 +187,7 @@ export function PrivateHomeScreen({
           companionSpeech={companionSpeech}
           diaryLifted={!!diaryFrame}
           topLeftAccessory={
-            <PressableScale accessibilityRole="button" accessibilityLabel={companionName + "，切换小家家机"}
+            <PressableScale accessibilityRole="button" accessibilityLabel={companionName + "，切换家机"}
               variant="capsule" onPress={onSwitch}
               style={styles.switchProfile} contentStyle={styles.switchPill}>
               <LiquidGlassSurface glass borderRadius={RADIUS.chip} style={StyleSheet.absoluteFill} />
@@ -232,27 +224,32 @@ export function PrivateHomeScreen({
         {scope && <Animated.View style={{ opacity: chromeOpacity }}>
           <HomeRecordCards active={isActive && foreground} scope={scope} client={chatClient}
             capturing={capturing} onDays={onOpenImportantDays} onDiary={onOpenDiary} onAlbum={onOpenAlbum} />
-          <View style={{ flexDirection: "row", justifyContent: "center", alignItems: "center" }}>
-          {change && onHomeChange && <PressableScale style={{ flexShrink: 1 }} accessibilityRole="button" haptic="selection"
+          <View style={[styles.updates, !!(change || showSummary || moodLabel) && styles.updateSurface]}>
+          {!change && !weekly && moodLabel && <Text numberOfLines={1} style={styles.mood}>
+            {companionName}的心情 · {moodLabel}
+          </Text>}
+          {change && onHomeChange && <PressableScale style={{ flex: 1 }} accessibilityRole="button" haptic="selection"
             onPress={() => {
               if (!showSummary && companionId && updates.length === 1) {
                 void chatClient?.markHomeChangesSeen?.(companionId).catch(() => {});
               }
               onHomeChange(change);
             }} contentStyle={styles.change}>
-            <Text numberOfLines={1} style={{ flexShrink: 1, color: ui.ink }}>{homeChangeLabel(change)}</Text>
+            <Ionicons name={change.kind === "MESSAGES" ? "chatbubble-outline" : change.kind === "DIARY" ? "book-outline" : "heart-outline"}
+              size={18} color={ui.accentInk} />
+            <Text numberOfLines={2} style={styles.updateLabel}>{homeChangeLabel(change, companionName)}</Text>
             <Ionicons name="chevron-forward" size={15} color={ui.secondaryIcon} />
           </PressableScale>}
           {showSummary && companionId && onHomeWeek && onHomeChange && <PressableScale
             haptic="selection" accessibilityRole="button" onPress={() => setRecapId(companionId)}
             contentStyle={styles.change}>
-            <Text style={{ color: ui.accentInk }}>{change ? "全部变化" : "上周小结"}</Text>
+            <Text style={{ color: ui.accentInk }}>{change ? "查看近况" : "上周小结"}</Text>
             <Ionicons name="chevron-forward" size={15} color={ui.secondaryIcon} />
           </PressableScale>}
           </View>
         </Animated.View>}
-        {!!notice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{notice}</Text>}
       </ScrollView>
+      <TopGlassToast icon={notice === "已存入相册。" ? "checkmark-circle-outline" : "alert-circle-outline"} message={notice || undefined} onHide={() => setNotice("")} />
       <BottomSheet settled visible={!!recapId && recapId === companionId && isActive && !switcherOpen}
         title="小家近况" onViewport={setViewport} onClose={() => setRecapId(undefined)}>
         {dismiss => recapId && recapId === companionId && changes && chatClient && onHomeChange && onHomeWeek ?
@@ -277,7 +274,7 @@ export function PrivateHomeScreen({
               </Pressable>;
             })}
             {moodEnabled && mood && <GlassSettingsRow kind="content" label="家机心情" icon="heart-outline"
-              detail={(mood.strength === 1 ? "有点" : mood.strength === 3 ? "很" : "") + mood.mood} />}
+              detail={moodLabel} />}
             {onHomeWeek && <GlassSettingsRow kind="link" label="每周小结" icon="calendar-outline" onPress={() => dismiss(onHomeWeek)} />}
             {onOpenLife && <GlassSettingsRow kind="link" label="生活记录" icon="time-outline" onPress={() => dismiss(onOpenLife)} />}
             {onProfile && <GlassSettingsRow kind="link" label="当前家机主页" icon="person-outline" onPress={() => dismiss(onProfile)} />}
@@ -298,7 +295,12 @@ export function PrivateHomeScreen({
 }
 
 const createStyles = (ui: UiPalette) => StyleSheet.create({
-  change: { minHeight: 44, paddingHorizontal: 8, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 },
+  updateSurface: { backgroundColor: ui.readingSurface, borderColor: ui.line, borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: RADIUS.cardInner },
+  updateLabel: { flex: 1, color: ui.ink, fontSize: 14, lineHeight: 20 },
+  updates: { minHeight: 48, marginTop: SPACING.gridGap, flexDirection: "row", justifyContent: "center", alignItems: "center" },
+  mood: { color: ui.muted, fontSize: 14, flexShrink: 1 },
+  change: { minHeight: 48, paddingHorizontal: SPACING.gridGap, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 },
   root: { flex: 1, position: "relative" },
   scroll: { flex: 1 },
   content: { width: "100%", maxWidth: HOME_MAX_WIDTH, alignSelf: "center", paddingHorizontal: 8,
@@ -306,7 +308,6 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   switchProfile: { minWidth: 0, flexShrink: 1, borderRadius: RADIUS.chip, overflow: "hidden" },
   switchPill: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 44, paddingHorizontal: 10 },
   groups: { gap: 12 },
-  notice: { textAlign: "center", color: ui.ink, marginTop: 8, fontSize: 13 },
   switchText: { flexShrink: 1, fontSize: 14, fontWeight: "600", color: ui.ink },
   sheetItem: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 16, paddingVertical: 12 },
   sheetItemActive: { backgroundColor: ui.accentWash },

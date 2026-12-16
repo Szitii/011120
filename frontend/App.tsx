@@ -445,9 +445,16 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
       return false;
     }
   }, []);
+  const persistenceNotice = useRef({ owner: authenticatedOwner, enqueue });
+  useLayoutEffect(() => { persistenceNotice.current = { owner: authenticatedOwner, enqueue }; }, [authenticatedOwner, enqueue]);
   const chatDrafts = useMemo(() => createChatDraftStore(
     authenticatedOwner
-      ? { ownerId: authenticatedOwner, storage: AsyncStorage, fileExists: checkOutboxFile }
+      ? { ownerId: authenticatedOwner, storage: AsyncStorage, fileExists: checkOutboxFile,
+          onPersistenceError: () => {
+            if (persistenceNotice.current.owner === authenticatedOwner) {
+              persistenceNotice.current.enqueue("本机未能保存待发消息，重启后可能丢失。请保留原文并检查存储空间。");
+            }
+          } }
       : undefined,
   ), [authenticatedOwner, checkOutboxFile]);
   useEffect(() => () => chatDrafts.outbox.clearAll(), [chatDrafts]);
@@ -607,9 +614,9 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
     ? { items: inbox.items, error: inbox.error, read: localChat.listChats } : undefined,
     [localChat, inbox.items, inbox.error]);
   useEffect(() => {
-    if (!localChat || !authenticatedOwner) return;
+    if (!appActive || !localChat || !authenticatedOwner) return;
     void chatDrafts.restoreOutbox(localChat, readMediaBytes, error => safeClientMessage(error).title);
-  }, [chatDrafts, localChat, authenticatedOwner]);
+  }, [appActive, chatDrafts, localChat, authenticatedOwner]);
   const banner = inbox.incoming && (!inbox.incoming.direct || notifications.value?.messages) && !isCurrentConversation(inbox.incoming, currentConversation) ? inbox.incoming : undefined;
   const chatCount = useMemo(() => inbox.items ? chatUnreadTotal(inbox.items) : undefined, [inbox.items]);
   const [badgeRevision, setBadgeRevision] = useState(0);
@@ -671,7 +678,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
       try {
         const data = await badges();
         if (isCurrent()) setBadgeState(prev => mergeBadgeState(prev, identityScopeKey, data));
-      } catch { /* Keep the last count during a transient failure. */ }
+      } catch { return false; }
       finally { polling = false; }
     }
     const stop = poll(loadBadges, 12000);

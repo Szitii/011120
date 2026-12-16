@@ -154,7 +154,7 @@ function ScopedAlbum({ scope, onBack }: AlbumProps) {
             <GlassEmptyState
               icon="images-outline"
               title="还没有照片"
-              subtitle="从手机添加照片，也可以在聊天截图后存入这里。"
+              subtitle="可以从手机选照片，也可以在小家里拍一张。"
               actionLabel="添加照片"
               actionIcon="add-outline"
               onAction={() => void change(importPhoto, "照片没保存成功，请再试一次。")}

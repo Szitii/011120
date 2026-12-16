@@ -11,7 +11,8 @@ import { StableAvatar } from "./StableAvatar";
 import { PressableScale } from "./PressableScale";
 import { hapticImpactLight } from "../utils/haptics";
 
-const ITEM_WIDTH = 68;
+const MAX_ITEM_WIDTH = 68;
+const VISIBLE_SLOTS = 5;
 const AVATAR_SIZE = 48;
 
 
@@ -27,12 +28,18 @@ export function ProfileCompanionRail({ items, currentId, visible, onAdd, onProfi
   const { ui } = useSkin();
   const viewport = useWindowDimensions();
   const reduced = useReducedMotion();
-  const step = ITEM_WIDTH + CHROME.gridGap;
+  const [railWidth, setRailWidth] = useState(0);
+  const available = railWidth || viewport.width - CHROME.screenInset * 2;
+  const slots = Math.min(items.length + 1, VISIBLE_SLOTS);
+  const itemWidth = Math.max(AVATAR_SIZE, Math.min(MAX_ITEM_WIDTH,
+    Math.floor((available - (slots - 1) * CHROME.gridGap) / slots)));
+  const step = itemWidth + CHROME.gridGap;
+  const maxOffset = Math.max(0, step * (items.length + 1) - CHROME.gridGap - available);
   const rail = useRef<ComponentRef<typeof ScrollView>>(null);
   const activeIndex = items.findIndex(item => item.companionId === currentId);
   useEffect(() => {
-    if (visible && activeIndex >= 0) rail.current?.scrollTo({ x: activeIndex * step, animated: !reduced });
-  }, [activeIndex, reduced, step, visible]);
+    if (visible && activeIndex >= 0) rail.current?.scrollTo({ x: Math.min(activeIndex * step, maxOffset), animated: !reduced });
+  }, [activeIndex, reduced, step, visible, maxOffset]);
   const [menuAnchor, setMenu] = useState<{ id: string; x?: number; y?: number }>();
   const menu = items.find(item => item.companionId === menuAnchor?.id);
   const anchorStyle = menuAnchor?.x !== undefined && menuAnchor.y !== undefined ? {
@@ -46,6 +53,7 @@ export function ProfileCompanionRail({ items, currentId, visible, onAdd, onProfi
 
   return <>
     <ScrollView ref={rail} horizontal showsHorizontalScrollIndicator={false}
+      onLayout={event => setRailWidth(event.nativeEvent.layout.width)}
       contentContainerStyle={styles.row}>
       {items.map(item => {
         const active = currentId === item.companionId;
@@ -63,7 +71,7 @@ export function ProfileCompanionRail({ items, currentId, visible, onAdd, onProfi
               hapticImpactLight();
               setMenu({ id: item.companionId, x: event.nativeEvent.pageX, y: event.nativeEvent.pageY });
             }}
-            style={styles.item}
+            style={{ width: itemWidth }}
             contentStyle={styles.itemInner}
           >
             <View style={styles.avatarBox}>
@@ -81,7 +89,7 @@ export function ProfileCompanionRail({ items, currentId, visible, onAdd, onProfi
         accessibilityRole="button"
         accessibilityLabel="添加家机"
         onPress={onAdd}
-        style={styles.item}
+        style={{ width: itemWidth }}
         contentStyle={styles.itemInner}
       >
         <View style={styles.addCircle}>
@@ -101,7 +109,6 @@ export function ProfileCompanionRail({ items, currentId, visible, onAdd, onProfi
 
 const styles = StyleSheet.create({
   row: { gap: CHROME.gridGap, paddingVertical: 4 },
-  item: { width: ITEM_WIDTH, backgroundColor: "transparent" },
   itemInner: { alignItems: "center", gap: 6 },
   avatarBox: { position: "relative", width: AVATAR_SIZE, height: AVATAR_SIZE },
   activeDot: {
@@ -113,7 +120,7 @@ const styles = StyleSheet.create({
     borderRadius: 6,
     borderWidth: 1.5,
   },
-  name: { fontSize: 12, textAlign: "center", maxWidth: ITEM_WIDTH },
+  name: { fontSize: 12, textAlign: "center", maxWidth: "100%" },
   addCircle: {
     width: AVATAR_SIZE,
     height: AVATAR_SIZE,

@@ -543,94 +543,98 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
                   closeOther={closeSwipe}
                   onDelete={requestDelete}
                 >
-                  <PressableScale
-                    haptic="selection"
-                    accessibilityRole="button"
-                    accessibilityLabel={`打开 ${title} 的会话`}
-                    accessibilityActions={[{ name: "menu", label: "会话设置" }, { name: "delete", label: "删除会话" }]}
-                    onAccessibilityAction={({ nativeEvent }) => {
-                      if (nativeEvent.actionName === "menu") openMenu();
-                      if (nativeEvent.actionName === "delete") requestDelete();
-                    }}
-                    onPress={openChat}
-                    onLongPress={openMenu}
-                    delayLongPress={320}
-                    style={[styles.chatCard, isPinned && styles.chatRowPinned]}
-                    contentStyle={styles.chatRow}
-                  >
+                  <View style={[styles.chatCard, styles.threadRow, isPinned && styles.chatRowPinned]}>
                     <Pressable
+                      accessible={!!openProfile}
                       accessibilityRole="button"
                       accessibilityLabel={openProfile ? `查看 ${title} 的主页` : `打开 ${title} 的会话`}
                       onPress={openProfile ?? openChat}
                       onLongPress={openMenu}
                       delayLongPress={320}
-                      style={styles.avatarWrap}
-                      hitSlop={4}
+                      style={styles.threadAvatar}
                     >
-                      <StableAvatar entityId={member?.companionId ?? chat.id} name={title} role="companion" uri={member?.avatar} size={46} />
-                      {hasUnread && <View style={[styles.unreadDot, isMuted && styles.unreadDotMuted]} />}
+                      <View style={styles.avatarWrap}>
+                        <StableAvatar entityId={member?.companionId ?? chat.id} name={title} role="companion" uri={member?.avatar} size={46} />
+                        {hasUnread && <View style={[styles.unreadDot, isMuted && styles.unreadDotMuted]} />}
+                      </View>
                     </Pressable>
-                    <View style={styles.chatMain}>
-                      <View style={styles.chatHeaderRow}>
-                        <View style={styles.chatTitleWrap}>
-                          {isPinned && (
-                            <Ionicons
-                              name="pin-outline"
-                              size={13}
-                              color={ui.accentInk}
-                              accessibilityLabel="已置顶"
-                              style={styles.pinIcon}
-                            />
-                          )}
-                          <Text style={styles.chatTitle} numberOfLines={1}>
-                            {title}{chat.direct ? "" : " · 群聊"}
-                          </Text>
+                    <PressableScale
+                      haptic="selection"
+                      accessibilityRole="button"
+                      accessibilityLabel={`打开 ${title} 的会话`}
+                      accessibilityActions={[{ name: "menu", label: "会话设置" }, { name: "delete", label: "删除会话" }]}
+                      onAccessibilityAction={({ nativeEvent }) => {
+                        if (nativeEvent.actionName === "menu") openMenu();
+                        if (nativeEvent.actionName === "delete") requestDelete();
+                      }}
+                      onPress={openChat}
+                      onLongPress={openMenu}
+                      delayLongPress={320}
+                      style={styles.threadButton}
+                      contentStyle={styles.threadContent}
+                    >
+                      <View style={styles.chatMain}>
+                        <View style={styles.chatHeaderRow}>
+                          <View style={styles.chatTitleWrap}>
+                            {isPinned && (
+                              <Ionicons
+                                name="pin-outline"
+                                size={13}
+                                color={ui.accentInk}
+                                accessibilityLabel="已置顶"
+                                style={styles.pinIcon}
+                              />
+                            )}
+                            <Text style={styles.chatTitle} numberOfLines={1}>
+                              {title}{chat.direct ? "" : " · 群聊"}
+                            </Text>
+                          </View>
+                          {!!timeStr && <Text style={styles.chatTime}>{timeStr}</Text>}
                         </View>
-                        {!!timeStr && <Text style={styles.chatTime}>{timeStr}</Text>}
-                      </View>
-                      <View style={styles.chatFooterRow}>
-                        {deliveryStatus ? (
-                          <Text style={styles.chatPreview} numberOfLines={1}>
-                            <Text style={styles.draftTag}>[{deliveryStatus}] </Text>
-                            {hasDraft ? "另有草稿" : deliveryStatus === "发送失败" ? "打开会话重试" : ""}
-                          </Text>
-                        ) : hasDraft ? (
-                          <Text style={styles.chatPreview} numberOfLines={1}>
-                            <Text style={styles.draftTag}>[草稿] </Text>
-                            {draftPreviewText || "已提及成员"}
-                          </Text>
-                        ) : (
-                          <Text style={styles.chatPreview} numberOfLines={1}>{fallbackPreview}</Text>
-                        )}
-                        <View style={styles.chatFooterRight}>
-                          {deliveryStatus === "发送失败" && (
-                            <Ionicons
-                              name="alert-circle"
-                              size={15}
-                              color={ui.danger}
-                              style={styles.failedStatusIcon}
-                              accessibilityLabel="存在发送失败的消息"
-                            />
+                        <View style={styles.chatFooterRow}>
+                          {deliveryStatus ? (
+                            <Text style={styles.chatPreview} numberOfLines={1}>
+                              <Text style={styles.draftTag}>[{deliveryStatus}] </Text>
+                              {hasDraft ? "另有草稿" : deliveryStatus === "发送失败" ? "打开会话重试" : ""}
+                            </Text>
+                          ) : hasDraft ? (
+                            <Text style={styles.chatPreview} numberOfLines={1}>
+                              <Text style={styles.draftTag}>[草稿] </Text>
+                              {draftPreviewText || "已提及成员"}
+                            </Text>
+                          ) : (
+                            <Text style={styles.chatPreview} numberOfLines={1}>{fallbackPreview}</Text>
                           )}
-                          {isMuted && (
-                            <Ionicons
-                              name="notifications-off-outline"
-                              size={14}
-                              color={ui.muted}
-                              accessibilityLabel="已免打扰"
-                            />
-                          )}
-                          {hasUnread && (
-                            <View style={[styles.unreadPill, isMuted && styles.unreadPillMuted]}>
-                              <Text style={[styles.unreadCount, isMuted && styles.unreadCountMuted]}>
-                                {(chat.unreadCount ?? 0) > 99 ? "99+" : chat.unreadCount}
-                              </Text>
-                            </View>
-                          )}
+                          <View style={styles.chatFooterRight}>
+                            {deliveryStatus === "发送失败" && (
+                              <Ionicons
+                                name="alert-circle"
+                                size={15}
+                                color={ui.danger}
+                                style={styles.failedStatusIcon}
+                                accessibilityLabel="存在发送失败的消息"
+                              />
+                            )}
+                            {isMuted && (
+                              <Ionicons
+                                name="notifications-off-outline"
+                                size={14}
+                                color={ui.muted}
+                                accessibilityLabel="已免打扰"
+                              />
+                            )}
+                            {hasUnread && (
+                              <View style={[styles.unreadPill, isMuted && styles.unreadPillMuted]}>
+                                <Text style={[styles.unreadCount, isMuted && styles.unreadCountMuted]}>
+                                  {(chat.unreadCount ?? 0) > 99 ? "99+" : chat.unreadCount}
+                                </Text>
+                              </View>
+                            )}
+                          </View>
                         </View>
                       </View>
-                    </View>
-                  </PressableScale>
+                    </PressableScale>
+                  </View>
                 </ConversationSwipeRow>
               );
         }}
@@ -892,6 +896,10 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     paddingVertical: 11,
     gap: 12,
   },
+  threadRow: { flexDirection: "row", alignItems: "stretch" },
+  threadAvatar: { paddingLeft: CHROME.screenInset, paddingVertical: 11, justifyContent: "center" },
+  threadButton: { flex: 1, justifyContent: "center" },
+  threadContent: { flexDirection: "row", paddingLeft: 12, paddingRight: CHROME.screenInset, paddingVertical: 11 },
   chatRowPinned: {
     backgroundColor: ui.background[0],
   },

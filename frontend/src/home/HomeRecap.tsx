@@ -6,7 +6,7 @@ import { GlassSettingsGroup, GlassSettingsRow } from "../components/GlassSetting
 import { offsetDay } from "./important-days";
 import { CommunityButton, useCommunityStyles } from "../community/components";
 import { useAppIsActive } from "../state/useAppIsActive";
-import { recapIsVisible, hasWeekActivity, homeChangeLabel, weekMetrics } from "./recap";
+import { recapIsVisible, hasWeekActivity, homeChangeLabel, weekSummary } from "./recap";
 
 export function HomeRecap({ changes, client, id, active, inHomeStack, viewport, onChange, onWeek }: {
   changes?: HomeChanges; client: ChatClient; id: string; active: boolean; inHomeStack: boolean; viewport: { offset: number; height: number };
@@ -18,7 +18,7 @@ export function HomeRecap({ changes, client, id, active, inHomeStack, viewport, 
   const attempted = useRef<string | null>(null);
   const weekly = !!changes?.weeklyDue && !!client.homeWeek;
 
-  const items = (changes?.items ?? []).filter(homeChangeLabel);
+  const items = (changes?.items ?? []).filter(item => homeChangeLabel(item));
   const since = changes?.since;
   useEffect(() => {
     if (!active || !inHomeStack || !foreground || !visible || !since || (!items.length && !weekly) || attempted.current === since || !client.markHomeChangesSeen) return;
@@ -62,19 +62,19 @@ export function HomeWeekDetail({ id, initial, read }: { id: string; initial?: Ho
   }, [read, id, load]);
 
   const next = week && offsetDay(week.from, 7);
+  const summary = week && weekSummary(week);
   return <View style={s.card}>
     <Text accessibilityRole="header" style={s.author}>每周小结</Text>
     {!read ? <Text style={s.meta}>暂时无法读取小结。</Text>
-      : load.status === "loading" ? <Text style={s.meta}>正在读取{load.from ?? "上周"}的小结…</Text>
-      : load.status === "failed" && <CommunityButton label="读取失败，点此重试"
+      : load.status === "loading" ? <Text style={s.meta}>正在加载小结…</Text>
+      : load.status === "failed" && <CommunityButton label="重新加载"
           onPress={() => setLoad({ status: "loading", from: load.from })} />}
     {week && <>
       <Text style={s.meta}>{week.from} – {week.to}</Text>
       {!hasWeekActivity(week) && <Text style={s.body}>这一周没有新记录。</Text>}
       {!!week.diaryOpening && <Text selectable style={s.body}>{week.diaryOpening}</Text>}
-      {week.togetherDays !== null && <Text style={s.body}>相伴第 {week.togetherDays} 天</Text>}
-      {weekMetrics(week).filter(([, count]) => count > 0).map(([label, count]) =>
-        <Text key={label} style={s.meta}>{label} · {count}</Text>)}
+      {week.togetherDays !== null && <Text style={s.body}>到这周结束时，已相伴 {week.togetherDays} 天</Text>}
+      {!!summary && <Text style={s.body}>{summary}</Text>}
       {read && <View style={s.row}>
         <CommunityButton label="前一周" disabled={load.status === "loading"}
           onPress={() => setLoad({ status: "loading", from: offsetDay(week.from, -7) })} />

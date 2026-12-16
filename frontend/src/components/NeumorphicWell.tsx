@@ -1,7 +1,7 @@
 import { forwardRef, type ComponentRef, type ReactNode } from "react";
 import { StyleSheet, TextInput, View, type StyleProp, type TextInputProps, type ViewStyle } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
-import { RADIUS } from "../theme/layoutTokens";
+import { RADIUS, SPACING } from "../theme/layoutTokens";
 import { GLASS_MATERIAL } from "../theme/skinTokens";
 import { useKeyboardSafeFormFocus } from "./KeyboardSafeFormView";
 import { useSkin } from "../theme/SkinProvider";
@@ -32,10 +32,11 @@ export const WellTextInput = forwardRef<ComponentRef<typeof TextInput>, TextInpu
   containerStyle?: StyleProp<ViewStyle>;
   borderRadius?: number;
 }>(function WellTextInput({ containerStyle, borderRadius, style, onFocus, ...props }, ref) {
+  const { ui } = useSkin();
   const reveal = useKeyboardSafeFormFocus();
   return (
     <NeumorphicWell style={containerStyle} borderRadius={borderRadius}>
-      <TextInput ref={ref} {...props} onFocus={event => { onFocus?.(event); reveal?.(); }} style={[style, styles.input]} />
+      <TextInput ref={ref} placeholderTextColor={ui.placeholder} {...props} onFocus={event => { onFocus?.(event); reveal?.(); }} style={[styles.field, { color: ui.ink }, style, styles.input]} />
     </NeumorphicWell>
   );
 });
@@ -44,5 +45,6 @@ const styles = StyleSheet.create({
   inset: { overflow: "hidden" },
   innerShadow: { position: "absolute", top: 0, left: 0, right: 0, height: INNER_SHADOW_HEIGHT },
   lowerEdge: { position: "absolute", bottom: 0, left: 0, right: 0, height: LOWER_EDGE_HEIGHT },
+  field: { minHeight: 44, paddingHorizontal: SPACING.gridGap },
   input: { backgroundColor: "transparent", borderWidth: 0 },
 });

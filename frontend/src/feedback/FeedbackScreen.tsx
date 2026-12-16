@@ -86,6 +86,7 @@ export function FeedbackScreen({ client, onRead }: { client: SupportClient; onRe
       }
     } catch (problem) {
       if (live.current) setError({ text: safeClientMessage(problem).title, cursor: older });
+      return false;
     } finally {
       reading.current = false;
       if (live.current) setLoading(false);

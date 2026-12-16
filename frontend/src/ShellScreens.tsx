@@ -116,7 +116,7 @@ export function WorldScreen({
       </View>
 
       {items.length === 0 && (
-        <View style={styles.feedEnd}><Text style={styles.tinyMuted}>当前加载的记录里没有这一类内容。</Text></View>
+        <View style={styles.feedEnd}><Text style={styles.tinyMuted}>已加载的记录中没有匹配内容。</Text></View>
       )}
 
       {items.map((item) => (
@@ -678,15 +678,15 @@ function MyCommunityContent({ client, actorKind, actorId, authorId, tab, revisio
     return () => requests.invalidate();
   }, [available, load, revision, refreshTick]);
 
-  if (!available) return <Text style={styles.myContentNote}>当前版本暂不支持读取收藏。</Text>;
+  if (!available) return <Text style={styles.myContentNote}>此版本还不能查看收藏。</Text>;
   const next = page?.nextCursor;
   const empty = tab === "posts" ? "暂无动态" : tab === "bookmarks" ? "暂无收藏"
-    : next ? "已查看的动态中暂无赞过的内容。" : "当前可查询的社区动态中暂无赞过的内容。";
+    : next ? "已加载的动态里还没找到你赞过的内容。" : "没找到你赞过的动态。";
 
   return (
     <View style={styles.privateHomeRecordList}>
-      {tab === "bookmarks" && <Text style={styles.myContentNote}>收藏列表仅自己可见。</Text>}
-      {tab === "likes" && <Text style={styles.myContentNote}>基于当前可见社区流筛选，暂不包含较早或不可见记录。</Text>}
+      {tab === "bookmarks" && <Text style={styles.myContentNote}>只有你能看到自己的收藏。</Text>}
+      {tab === "likes" && <Text style={styles.myContentNote}>这里只显示近期还能看到的动态。</Text>}
       {page?.items.map((post, index) => {
         const images = post.media?.filter(item => item.kind === "IMAGE") ?? [];
         const firstImage = images[0];
@@ -694,8 +694,14 @@ function MyCommunityContent({ client, actorKind, actorId, authorId, tab, revisio
           <ProfilePostEntrance key={post.id} index={index} reduced={reducedMotion}><Pressable accessibilityRole="button" onPress={() => onOpenPost(post.id)}
             style={({ pressed }) => [styles.privateHomeRecordRow, pressed && styles.myRowPressed]}>
             <View style={styles.privateHomeRecordText}>
-              <Text style={styles.privateHomeRecordTitle} numberOfLines={3}>{post.body}</Text>
-              <Text style={styles.privateHomeRecordCaption}>{formatDate(post.createdAt)}</Text>
+              {tab !== "posts" && <Text numberOfLines={1} style={styles.recordAuthor}>{post.author.displayName}</Text>}
+              <Text style={styles.privateHomeRecordTitle} numberOfLines={3}>
+                {post.body.trim() || (images.length ? `${images.length} 张照片` : "查看动态")}
+              </Text>
+              <Text style={styles.privateHomeRecordCaption}>
+                {[formatDate(post.createdAt), post.likeCount > 0 && `${post.likeCount} 个赞`,
+                  post.commentsCount > 0 && `${post.commentsCount} 条评论`].filter(Boolean).join("  ·  ")}
+              </Text>
             </View>
             {firstImage && (
               <View style={styles.myThumbnail}>
@@ -774,27 +780,28 @@ export const createStyles = (ui: UiPalette) => StyleSheet.create({
   contentNotice: { paddingHorizontal: CHROME.screenInset, gap: 4, alignItems: "flex-start" },
   inactiveRoot: { position: "absolute", top: 0, right: 0, bottom: 0, left: 0, opacity: 0, zIndex: -1 },
   privateHomeSectionTitle: { marginTop: CHROME.gridGap, fontSize: 16, fontWeight: "700", color: ui.ink },
-  privateHomeRecordList: { marginTop: 0, gap: 0 },
+  privateHomeRecordList: { marginTop: CHROME.gridGap, gap: CHROME.gridGap },
   privateHomeRecordRow: {
-    minHeight: 68,
-    paddingVertical: 14,
-    backgroundColor: "transparent",
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: ui.line,
+    padding: CHROME.gridGap,
+    borderRadius: RADIUS.cardInner,
+    backgroundColor: ui.readingSurface,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: ui.line,
     flexDirection: "row",
     alignItems: "center",
     gap: CHROME.gridGap,
   },
   myRowPressed: { opacity: 0.8 },
-  myThumbnail: { width: 56, height: 56, overflow: "hidden", borderRadius: RADIUS.micro, backgroundColor: ui.accentWash },
+  myThumbnail: { width: 68, height: 68, overflow: "hidden", borderRadius: RADIUS.micro, backgroundColor: ui.accentWash },
   myThumbnailCount: { position: "absolute", right: 4, bottom: 4, overflow: "hidden", backgroundColor: ui.accent,
     color: ui.onAccent, borderRadius: RADIUS.pill, paddingHorizontal: 5, paddingVertical: 1, fontSize: 10, fontWeight: "700" },
   myContents: { marginTop: CHROME.gridGap },
   myContentNote: { color: ui.muted, fontSize: 13, lineHeight: 20, paddingVertical: 8 },
 
-  privateHomeRecordText: { flex: 1 },
-  privateHomeRecordTitle: { fontSize: 14, fontWeight: "600", color: ui.ink },
-  privateHomeRecordCaption: { marginTop: 5, fontSize: 11, color: ui.muted },
+  privateHomeRecordText: { flex: 1, gap: 6 },
+  recordAuthor: { fontSize: 13, fontWeight: "600", color: ui.accentInk },
+  privateHomeRecordTitle: { fontSize: 15, lineHeight: 22, color: ui.ink },
+  privateHomeRecordCaption: { fontSize: 12, lineHeight: 17, color: ui.muted },
 
   feed: { paddingBottom: 26 },
   feedHeading: { paddingHorizontal: 16, paddingTop: 14, paddingBottom: 8 },

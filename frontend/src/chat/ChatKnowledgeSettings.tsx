@@ -71,7 +71,7 @@ export function ChatKnowledgeSettings({ client, companionId, world, skills, kind
   const worldItems = world.data?.items ?? [];
   const catalog = skills.data;
   if (isWorld && !worldItems.length) return <GlassEmptyState icon="book-outline" title="世界书还是空的"
-    subtitle="记下共同朋友、宠物或专属梗，聊到关键词时 TA 会自动想起来" style={styles.empty} />;
+    subtitle="可以写下朋友的昵称、宠物的名字，或只有你们懂的玩笑。聊到关键词时，家机可以参考这些内容。" style={styles.empty} />;
   const tally = skillSummary(catalog);
   const text = { color: ui.ink };
   const muted = { color: ui.muted, lineHeight: 19 };

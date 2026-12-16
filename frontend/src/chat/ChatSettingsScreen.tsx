@@ -40,18 +40,18 @@ import { useSettingsResource } from "./useSettingsResource";
 const ACTIVITY = [["QUIET", "安静"], ["NORMAL", "适中"], ["ACTIVE", "活跃"]] as const;
 const INTERACTION = [["NONE", "不互动"], ["RARE", "偶尔"], ["NORMAL", "适中"], ["LIVELY", "热络"]] as const;
 const TIER = { ECONOMY: "回复更轻快，适合日常短聊", STANDARD: "兼顾回复速度与内容细节", PREMIUM: "适合需要更多细节的长对话" };
-const REACH_COPY = { OFF: "TA 会等你先开口。", SOMETIMES: "一段时间没聊天时，TA 偶尔会发消息。", OFTEN: "一段时间没聊天时，TA 会更常发消息，夜里会保持安静。" };
-const MEMORY_COPY = { OFF: "TA 不会自动记录，你仍可手动添加。", SOMETIMES: "TA 大约每聊 50 句整理一次长期记忆。", OFTEN: "TA 大约每聊 10 句整理一次长期记忆。" };
+const REACH_COPY = { OFF: "关闭后，家机不会主动发起闲聊。", SOMETIMES: "一阵子没聊时，家机偶尔会来打个招呼。", OFTEN: "一阵子没聊时，家机会更常主动联系你，夜间不会打扰。" };
+const MEMORY_COPY = { OFF: "只保留已有记忆和你手动添加的内容。", SOMETIMES: "大约每聊 50 句整理一次长期记忆。", OFTEN: "大约每聊 10 句整理一次长期记忆。" };
 
 const PAGES = {
   appearance: "气泡皮肤与聊天背景",
-  title: "TA 怎么称呼你",
-  persona: "家机说明（人设）",
+  title: "你的称呼",
+  persona: "人设与示例对话",
   proactive: "主动找你",
   memory: "记忆管理",
   world: "世界书",
   skills: "技能",
-  reminders: "待提醒",
+  reminders: "提醒事项",
   voice: "家机声音",
   advanced: "高级设置",
   connection: "家机连接方式",
@@ -325,7 +325,7 @@ export function ChatSettingsScreen({
       case "title":
         return form ? <Group>
           <Text style={s.meta}>留空时使用你的社区名字，私聊和日记都会按此称呼你。</Text>
-          <WellTextInput accessibilityLabel="TA 怎么称呼你" maxLength={40} editable={!saving} value={titleDraft}
+          <WellTextInput accessibilityLabel="你的称呼" maxLength={40} editable={!saving} value={titleDraft}
             placeholder="填写昵称或称呼" placeholderTextColor={ui.placeholder}
             onChangeText={value => setTitleDraft(Array.from(value.replace(/[\r\n]+/g, "")).slice(0, 20).join(""))}
             onBlur={() => void save({ preferredUserTitle: preferredTitle(titleDraft) })}
@@ -389,7 +389,7 @@ export function ChatSettingsScreen({
           <Group title="模型与连接">
             {companionId && client.saveConnection && <SettingsRow kind="link" label={PAGES.connection} detail={connectionLabel}
               subtitle={companionMode?.local ? "原连接用于其余对话场景" : "选择平台托管、自带 API 或外部 HTTPS"} onPress={open("connection")} />}
-            {form ? <SettingsRow kind="choice" label="聊天模型 · 使用平台默认" subtitle="由平台为日常聊天选择模型"
+            {form ? <SettingsRow kind="choice" label="使用默认模型" subtitle="由平台为日常聊天选择模型"
               disabled={saving} selected={form.model === null} onPress={() => void save({ model: null })} /> : pendingView}
             {form && usableModels.map(item => <SettingsRow kind="choice" key={item.id} label={item.name} subtitle={TIER[item.tier]} disabled={saving}
               selected={form.model === item.id} onPress={() => void save({ model: item.id })} />)}
@@ -399,7 +399,7 @@ export function ChatSettingsScreen({
             {!modelError && models && !models.defaultModel
               && <View style={s.padded}><Text style={s.meta}>平台默认模型暂不可用。</Text></View>}
           </Group>
-          <Group title="进阶玩法与接入">
+          <Group title="高级功能与连接">
             {ownerId && ownerCompanion && companionId && client.companionSecret && client.saveCompanionSecret &&
               <SettingsRow kind="link" label={PAGES.secret} subtitle="设置你和家机之间的暗号" onPress={open("secret")} />}
             {rulesDraft && <SettingsRow kind="link" label={PAGES.rules} subtitle="按规则替换或删掉回复里的文字" onPress={open("rules")} />}
@@ -430,7 +430,7 @@ export function ChatSettingsScreen({
             {chatId && ownerId && preferences.failed && <CommunityButton label="重试读取会话设置" onPress={preferences.retry} />}
           </Group>
           {companionId && <>
-            <Group title="TA 的设定与陪伴">
+            <Group title="相处方式">
               <SettingsRow kind="link" label={PAGES.title} icon="chatbubble-outline" detail={form ? form.preferredUserTitle || "未设置" : undefined} onPress={open("title")} />
               {client.getPersona && client.savePersona && <SettingsRow kind="link" label={PAGES.persona} icon="person-outline" detail={personaSummary(persona.data)} onPress={open("persona")} />}
               {client.listVoices && <SettingsRow kind="link" label={PAGES.voice} detail={form ? voiceName : undefined} icon="volume-medium-outline" onPress={open("voice")} />}
@@ -476,7 +476,7 @@ export function ChatSettingsScreen({
       world={world} skills={skills} edit={edit} onClose={() => setEdit(undefined)} />}
     <GlassConfirmSheet visible={!!deleteTarget} title={deleteTarget === "conversation" ? "删除会话？" : "删除这位家机？"}
       message={deleteTarget === "conversation" ? "删除后，这段会话将从消息列表移除。"
-        : "删除后，该家机的聊天、日记和记忆无法恢复，社区动态也会撤下。"}
+        : "删除后，这位家机的聊天、日记和记忆无法恢复，社区动态也会撤下。"}
       danger busy={deleting} confirmLabel="确认删除" onClose={() => setDeleteTarget(undefined)} onConfirm={() => void confirmDelete()} />
     <TopGlassToast message={toast || undefined} onHide={clearToast} />
   </View>;
