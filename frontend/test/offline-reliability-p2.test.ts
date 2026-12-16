@@ -264,3 +264,49 @@ test("a transient read failure retries once and preserves both conversations", a
   assert.equal(attempts, 2);
   assert.deepEqual((await persistence.loadRestored()).map(row => row.key), [savedDm.key, "second"]);
 });
+
+for (const action of ["add", "update", "remove", "clear", "logout"] as const) {
+  test(`DM recovery preserves concurrent changes: ${action}`, async () => {
+    const storage = memoryStorage();
+    const id = savedDm.conversationId;
+    const a = { ...savedDm, state: "failed" };
+    storage.data.set(outboxStorageKey("one"), JSON.stringify([a, { ...a, key: "old" }]));
+    const started = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
+    const read = storage.getItem;
+    storage.getItem = async key => {
+      started.resolve();
+      await gate.promise;
+      return read(key);
+    };
+    const open = (ownerId = "one") => createChatDraftStore({ storage, ownerId });
+    const restore = (store: ReturnType<typeof open>) =>
+      store.restoreOutbox({} as ChatClient, async () => new ArrayBuffer(0), String);
+    const store = open();
+    const pending = restore(store);
+    await started.promise;
+    const row = { key: "B", body: "新消息", createdAt: savedDm.createdAt, state: "failed", reason: "离线" } as const;
+    store.dmOutbox.upsert(id, row);
+    if (action === "update") store.dmOutbox.upsert(id, { ...row, key: a.key, state: "sending" });
+    if (action === "remove") store.dmOutbox.remove(id, a.key);
+    if (action === "clear") store.dmOutbox.clear(id);
+    const cleared = action === "logout" ? store.clearPersistedOutbox() : undefined;
+    gate.resolve();
+    await Promise.all([pending, cleared]);
+    const reopened = open();
+    const other = open("two");
+    await Promise.all([restore(reopened), restore(other)]);
+    assert.deepEqual(other.dmOutbox.list(id), []);
+    const expected = action === "clear" || action === "logout" ? [] :
+      action === "remove" ? ["B", "old"] : ["B", a.key, "old"];
+    for (const current of [store, reopened]) {
+      const rows = current.dmOutbox.list(id);
+      assert.deepEqual(rows.map(item => item.key).sort(), expected);
+      if (action === "update") {
+        const updated = rows.find(item => item.key === a.key);
+        assert.equal(updated?.body, row.body);
+        assert.equal(updated?.state, current === store ? "sending" : "failed");
+      }
+    }
+  });
+}

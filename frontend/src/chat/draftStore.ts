@@ -86,6 +86,8 @@ export function createChatDraftStore(options?: {
       : undefined
   );
   let restoredOnce = false;
+  // Only track deletions while a stale snapshot can still arrive.
+  let restoring: { removed: Map<string, Set<string>>; cleared: Set<string> } | undefined;
 
   const notify = () => {
     for (const listener of listeners) listener();
@@ -167,9 +169,9 @@ export function createChatDraftStore(options?: {
     ).catch(() => undefined);
   };
 
-  const persistDm = (id: string, rows: readonly DmOutboxRow[]) => {
+  const persistDm = (id: string, row: DmOutboxRow) => {
     if (!persistence) return;
-    const entries: PersistedOutboxEntry[] = rows.map(row => ({
+    void persistence.upsertDm({
       key: row.key,
       channel: "dm",
       conversationId: id,
@@ -182,8 +184,7 @@ export function createChatDraftStore(options?: {
         ...(row.share ? { share: row.share } : {}),
         ...(row.recipientId ? { recipientId: row.recipientId } : {}),
       },
-    }));
-    void persistence.saveConversation("dm", id, entries).catch(() => undefined);
+    }).catch(() => undefined);
   };
 
   const read = (key: string | undefined): ChatDraft => {
@@ -228,7 +229,7 @@ export function createChatDraftStore(options?: {
       const current = dmRows.get(id) ?? emptyDm;
       const next = [row, ...current.filter(item => item.key !== row.key)];
       dmRows.set(id, next);
-      persistDm(id, next);
+      persistDm(id, row);
       notifyDm();
     },
     remove(id, key) {
@@ -236,12 +237,18 @@ export function createChatDraftStore(options?: {
       const next = current.filter(item => item.key !== key);
       if (next.length) dmRows.set(id, next);
       else dmRows.delete(id);
-      persistDm(id, next);
+      if (restoring) {
+        const keys = restoring.removed.get(id) ?? new Set<string>();
+        keys.add(key);
+        restoring.removed.set(id, keys);
+      }
+      void persistence?.removeEntry("dm", id, key).catch(() => undefined);
       notifyDm();
     },
     clear(id) {
-      if (dmRows.delete(id)) notifyDm();
+      restoring?.cleared.add(id);
       void persistence?.clearConversation("dm", id).catch(() => undefined);
+      if (dmRows.delete(id)) notifyDm();
     },
     subscribe(listener) {
       dmListeners.add(listener);
@@ -261,7 +268,7 @@ export function createChatDraftStore(options?: {
       return (Date.parse(m) || 0) > (Date.parse(t) || 0) ? m : t;
     },
     clear(id) { textOutbox.clear(id); mediaOutbox.clear(id); },
-    clearAll() { textOutbox.clearAll(); mediaOutbox.clearAll(); dmRows.clear(); notifyDm(); },
+    clearAll() { restoring = undefined; textOutbox.clearAll(); mediaOutbox.clearAll(); dmRows.clear(); notifyDm(); },
     subscribe(listener) {
       const text = textOutbox.subscribe(listener);
       const media = mediaOutbox.subscribe(listener);
@@ -281,20 +288,27 @@ export function createChatDraftStore(options?: {
   ): Promise<void> {
     if (!persistence || restoredOnce) return;
     restoredOnce = true;
+    restoring = { removed: new Map(), cleared: new Set() };
     let restored: RestoredOutboxEntry[];
     try {
       restored = await persistence.loadRestored();
     } catch {
+      restoring = undefined;
       restoredOnce = false;
       return;
     }
-    if (!restored.length) return;
+    const changes = restoring;
+    restoring = undefined;
+    if (!changes || !restored.length) return;
     const chatTexts = new Map<string, TextOutboxRow[]>();
     const chatMedias = new Map<string, MediaRow[]>();
     const dms = new Map<string, DmOutboxRow[]>();
     for (const entry of restored) {
       if (entry.channel === "dm" && entry.payload.kind === "dm") {
-        const list = dms.get(entry.conversationId) ?? [];
+        const id = entry.conversationId;
+        if (changes.cleared.has(id) || changes.removed.get(id)?.has(entry.key)) continue;
+        const list = dms.get(id) ?? [...dmOutbox.list(id)];
+        if (list.some(row => row.key === entry.key)) continue;
         list.push({
           key: entry.key,
           body: entry.payload.body,
@@ -304,7 +318,7 @@ export function createChatDraftStore(options?: {
           state: "failed",
           reason: entry.reason,
         });
-        dms.set(entry.conversationId, list);
+        dms.set(id, list);
       } else if (entry.channel === "chat" && entry.payload.kind === "text") {
         const list = chatTexts.get(entry.conversationId) ?? [];
         list.push({
@@ -361,11 +375,11 @@ export function createChatDraftStore(options?: {
         chatMedias.set(entry.conversationId, list);
       }
     }
-    for (const [id, list] of chatTexts) textOutbox.restore(id, list);
-    for (const [id, list] of chatMedias) mediaOutbox.restore(id, list, client, readBytes, describe);
     for (const [id, list] of dms) {
       dmRows.set(id, list);
     }
+    for (const [id, list] of chatTexts) textOutbox.restore(id, list);
+    for (const [id, list] of chatMedias) mediaOutbox.restore(id, list, client, readBytes, describe);
     if (dms.size) notifyDm();
   }
 
