@@ -150,7 +150,7 @@ export function HumanProfileEditor({ client, viewer, avatar, visible, onChangeAv
         {onChangeAvatar && <Text style={s.avatarHint}>更换预设头像</Text>}
       </Pressable>
 
-      {loading && <DewdropLoader size="sm" accessibilityLabel="正在加载资料" style={{ marginVertical: 16 }} />}
+      {loading && !settings && <DewdropLoader size="sm" accessibilityLabel="正在加载资料" style={{ marginVertical: 16 }} />}
 
       {settings && (
         <GlassSettingsGroup><View style={s.fields}>

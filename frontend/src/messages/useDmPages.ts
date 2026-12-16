@@ -1,5 +1,5 @@
 import { inboxAccessDenied } from "../chat/offline";
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { DmList } from "../../../contracts/dms";
 import type { DmClient } from "../dms/client";
 import { mergeDmPages } from "./mixed-inbox";
@@ -16,14 +16,18 @@ type Snapshot = DmList & {
 const empty: Snapshot = { items: [], next: null };
 
 export function useDmPages(client: DmClient | undefined, owner: string | undefined, active: boolean, box: "inbox" | "requests") {
-  const [page, setPage] = useState(empty);
+  function initialPage(): Snapshot {
+    const seed = client?.cachedList?.(box);
+    return seed ? { ...mergeDmPages(empty, seed, false), client, owner, box } : empty;
+  }
+  const [page, setPage] = useState(initialPage);
   const load = useRef<(more: boolean) => Promise<void>>(undefined);
-  const cache = useRef(empty);
+  const cache = useRef(page);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!client || cache.current.client !== client || cache.current.owner !== owner || cache.current.box !== box) {
-      cache.current = empty;
-      setPage(empty);
+      cache.current = initialPage();
+      setPage(cache.current);
     }
     if (!active || !client) { setPage(cache.current); return; }
     let live = true;
@@ -47,7 +51,8 @@ export function useDmPages(client: DmClient | undefined, owner: string | undefin
       }
     }
     load.current = read;
-    const stop = poll(() => read(false), 10000);
+    void read(false);
+    const stop = poll(() => read(false), 10000, false);
     return () => {
       live = false;
       load.current = undefined;
@@ -55,8 +60,10 @@ export function useDmPages(client: DmClient | undefined, owner: string | undefin
     };
   }, [active, client, owner, box]);
 
+  const visible = client && page.client === client && page.owner === owner && page.box === box ? page : empty;
   return {
-    ...(client && page.client === client && page.owner === owner && page.box === box ? page : empty),
+    ...visible,
+    initializing: Boolean(client && active && visible === empty),
     refresh: () => load.current?.(false),
     more: () => load.current?.(true),
   };

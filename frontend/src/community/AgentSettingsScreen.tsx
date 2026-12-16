@@ -97,7 +97,7 @@ export function AgentSettingsScreen({ client, viewer, onOpenDrafts }: {
 
   return <ScrollView style={s.page} contentContainerStyle={s.content} keyboardShouldPersistTaps="handled">
     <SubPageHeader title="家机活动设置" />
-    {loading && <DewdropLoader size="sm" accessibilityLabel="正在加载家机设置" />}
+    {loading && !view && <DewdropLoader size="sm" accessibilityLabel="正在加载家机设置" />}
     {message !== "" && <Text accessibilityRole="alert" style={s.meta}>{message}</Text>}
     {view && form && <>
       <Button glass label={`草稿 ${view.usage.pendingDrafts}/20`} disabled={locked || edited} onPress={onOpenDrafts} />

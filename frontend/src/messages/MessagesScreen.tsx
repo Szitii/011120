@@ -180,7 +180,7 @@ export function MessagesScreen({
             </View>
             {searchChats && <GlobalChatSearch chats={inbox.items} dms={inboxPage.items} onDmThread={onDmThread}
               dmFailure={inboxPage.failed} retryDms={inboxPage.refresh}
-              moreDms={inboxPage.next ? inboxPage.more : undefined} loadingDms={inboxPage.busy}
+              moreDms={inboxPage.next ? inboxPage.more : undefined} loadingDms={inboxPage.initializing || inboxPage.busy}
               error={inbox.error} onRefresh={() => void inbox.refresh(true)}
               client={chatClient} query={query} onChat={onChat} onOpenSupport={onOpenSupport} />}
           </>
@@ -225,6 +225,7 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
   const requestsPage = useDmPages(dmsEnabled ? dmClient : undefined, ownerId, active, "requests");
   const connectionIssue = useConnectionIssue();
   const dmInbox = inboxPage.items;
+  const initializing = (!items && !error) || inboxPage.initializing || requestsPage.initializing;
   const dmRequests = useMemo(() => {
     const accepted = new Set(dmInbox.map(row => row.id));
     return splitPendingDmRequests(requestsPage.items).filter(row => !accepted.has(row.id));
@@ -405,10 +406,10 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
             )}
           </View>
         )}
-        {(error || inboxPage.failed || requestsPage.failed) && !items?.length && !dmInbox.length && !dmRequests.length &&
+        {!initializing && (error || inboxPage.failed || requestsPage.failed) && !items?.length && !dmInbox.length && !dmRequests.length &&
           <GlassEmptyState icon="cloud-offline-outline" title={connectionIssue ? "本机暂无会话记录" : "暂时无法更新会话"} actionLabel="重试"
             onAction={() => { void refresh(true); void inboxPage.refresh(); void requestsPage.refresh(); }} compact />}
-        {!items && !error && !dmInbox.length && !inboxPage.failed && !requestsPage.failed && <DewdropLoader size="sm" label="正在读取会话" />}
+        {initializing && !items?.length && !dmInbox.length && !dmRequests.length && <DewdropLoader size="sm" label="正在读取会话" />}
 
         </>}
         renderItem={({ item: row }) => {
@@ -633,7 +634,7 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
                 </ConversationSwipeRow>
               );
         }}
-        ListEmptyComponent={items?.length === 0 && !error && !dmRequests.length && !inboxPage.failed && !requestsPage.failed ? (
+        ListEmptyComponent={!initializing && items?.length === 0 && !error && !dmRequests.length && !inboxPage.failed && !requestsPage.failed ? (
           <GlassEmptyState
             icon="chatbubbles-outline"
             title="还没有会话"

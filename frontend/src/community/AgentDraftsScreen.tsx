@@ -58,8 +58,8 @@ export function AgentDraftsScreen({ client, viewer, draftId, publisherId, compan
       const { items: next } = await client.agentDrafts(viewer);
       if (!current()) return;
       setItems(next);
-      setPreviews({});
       const ids = new Set(next.flatMap(draft => draft.kind === "COMMENT" && draft.postId ? [draft.postId] : []));
+      setPreviews(previous => Object.fromEntries(Object.entries(previous).filter(([id]) => ids.has(id))));
       for (const id of ids) {
         void client.detail(viewer, id).then(detail => detail.post, () => null).then(post => {
           if (current()) setPreviews(previous => ({ ...previous, [id]: post }));
@@ -153,9 +153,9 @@ export function AgentDraftsScreen({ client, viewer, draftId, publisherId, compan
       refreshControl={<RefreshControl refreshing={loading && items !== undefined} onRefresh={refresh}
         tintColor="transparent" colors={["transparent"]} progressBackgroundColor="transparent" />}>
       <SubPageHeader title="草稿箱" />
-      {busy && <DewdropLoader size="sm" accessibilityLabel={loading ? "正在加载草稿" : "正在处理草稿"} />}
+      {loading && !items && <DewdropLoader size="sm" accessibilityLabel="正在加载草稿" />}
       {!busy && !items && <GlassEmptyState icon="cloud-offline-outline" title="暂时无法读取草稿" actionLabel="重试" onAction={refresh} compact />}
-      {!busy && items?.length === 0 && <GlassEmptyState icon="document-text-outline" title="暂无待审核草稿" compact />}
+      {items?.length === 0 && <GlassEmptyState icon="document-text-outline" title="暂无待审核草稿" compact />}
       {items?.slice().sort((a, b) => Number(b.id === draftId) - Number(a.id === draftId)).map(draft => {
         const post = draft.postId ? previews[draft.postId] : null;
         const edited = edits[draft.id];
@@ -164,15 +164,17 @@ export function AgentDraftsScreen({ client, viewer, draftId, publisherId, compan
         return <View key={draft.id} style={s.card}>
           <DraftAuthorLine author={resolveDraftAuthor(draft, authors, viewer.id)} draftId={draft.id}
             time={relativeMessageTime(draft.createdAt)} />
-          {draft.kind === "COMMENT" && post && (
-            <Text style={s.meta} numberOfLines={1}>原帖 · {post.author.displayName}　{post.body}</Text>
+          {draft.kind === "COMMENT" && draft.postId && (
+            <Text style={s.meta} numberOfLines={1}>
+              {post ? `原帖 · ${post.author.displayName}　${post.body}` : post === null ? "原帖暂不可用" : "正在读取原帖…"}
+            </Text>
           )}
           <Pressable accessibilityRole="button" accessibilityHint="打开草稿编辑" onPress={edit}
             disabled={busy || cleanup || !publisherId}>
             <Text style={s.body}>{edited ?? draft.body}</Text>
           </Pressable>
           <View style={s.row}>
-            <Button primary label={cleanup ? "重试清理原稿" : edited === undefined ? "发布" : "以用户身份发布"}
+            <Button primary label={actingOn === draft.id ? "处理中…" : cleanup ? "重试清理原稿" : edited === undefined ? "发布" : "以用户身份发布"}
               disabled={busy} onPress={() => void decide(draft, true)} />
             {!cleanup && <Pressable accessibilityRole="button" disabled={busy} onPress={() => setDiscarding(draft)}
               style={[s.button, busy && { opacity: 0.45 }]}>
@@ -181,6 +183,7 @@ export function AgentDraftsScreen({ client, viewer, draftId, publisherId, compan
           </View>
         </View>;
       })}
+      {loading && !!items && <DewdropLoader size="sm" accessibilityLabel="正在更新草稿" />}
     </ScrollView>
     <BottomSheet visible={!!editing} title="编辑草稿" glass avoidKeyboard onClose={() => setEditing(undefined)}
       actions={<Button primary label="完成编辑" disabled={!editorText.trim()} onPress={() => {
