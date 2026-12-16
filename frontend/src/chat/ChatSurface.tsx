@@ -15,7 +15,10 @@ import type { resolveChatThemeStyles } from "../theme/chatThemes";
 type Theme = ReturnType<typeof resolveChatThemeStyles>;
 export const INPUT_RADIUS = 22;
 export const INPUT_MIN_HEIGHT = 44;
-const INPUT_MAX_HEIGHT = 108;
+export const INPUT_MAX_HEIGHT = 108;
+const COMPOSER_TOOL_SIZE = 44;
+const COMPOSER_TOOL_GAP = 6;
+export const COMPOSER_TOOL_STEP = COMPOSER_TOOL_SIZE + COMPOSER_TOOL_GAP;
 const BUBBLE_INSET = 14;
 export const CHAT_BUBBLE_WIDTH_FRACTION = 0.72;
 export const CHAT_HEADER_HEIGHT = 54;
@@ -95,14 +98,16 @@ export function ChatHeader({ label, onBack, onMore, disabled, children }: {
   );
 }
 
-export function ChatInputPill({ children, focused }: { children: ReactNode; focused: boolean }) {
+export function ChatInputPill({ children, focused, expanded = false }: { children: ReactNode; focused: boolean; expanded?: boolean }) {
   const { skin } = useSkin();
   const glassTint = skin.isDark ? "dark" : "light";
   const styles = useThemedStyles(chatStyles);
   return (
-    <View style={styles.inputPill}>
-      <LiquidGlassSurface glass tint={glassTint} variant="capsule" borderRadius={INPUT_RADIUS} style={StyleSheet.absoluteFill} />
-      <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.inputSheen, focused && styles.inputSheenFocused]} />
+    <View style={[styles.inputPill, expanded && styles.inputPillExpanded]}>
+      {!expanded && <>
+        <LiquidGlassSurface glass tint={glassTint} variant="capsule" borderRadius={INPUT_RADIUS} style={StyleSheet.absoluteFill} />
+        <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.inputSheen, focused && styles.inputSheenFocused]} />
+      </>}
       {children}
     </View>
   );
@@ -188,9 +193,12 @@ export const chatStyles = (ui: UiPalette) => StyleSheet.create({
     backgroundColor: "transparent",
     zIndex: 12,
   },
-  composerRow: { flexDirection: "row", alignItems: "flex-end", gap: 6 },
+  composerRow: { flexDirection: "row", alignItems: "flex-end", gap: COMPOSER_TOOL_GAP },
+  composerRowExpanded: { paddingBottom: COMPOSER_TOOL_SIZE + SPACING.concentricPadding },
+  expandedToolLeft: { position: "absolute", bottom: 0, left: 0 },
+  expandedToolRight: { position: "absolute", bottom: 0, right: 0 },
   composerButtonWrap: {
-    width: 44, height: 44, borderRadius: RADIUS.pill,
+    width: COMPOSER_TOOL_SIZE, height: COMPOSER_TOOL_SIZE, borderRadius: RADIUS.pill,
     backgroundColor: "transparent",
     overflow: "hidden",
   },
@@ -207,6 +215,11 @@ export const chatStyles = (ui: UiPalette) => StyleSheet.create({
     borderRadius: INPUT_RADIUS,
     backgroundColor: "transparent",
     position: "relative",
+  },
+  inputPillExpanded: {
+    borderRadius: RADIUS.cardInner, backgroundColor: ui.white,
+    borderWidth: StyleSheet.hairlineWidth, borderColor: ui.line,
+    paddingHorizontal: SPACING.gridGap,
   },
   inputSheen: {
     borderTopWidth: StyleSheet.hairlineWidth,
@@ -227,8 +240,8 @@ export const chatStyles = (ui: UiPalette) => StyleSheet.create({
     zIndex: 2,
   },
   sendBtnWrap: {
-    width: 44,
-    height: 44,
+    width: COMPOSER_TOOL_SIZE,
+    height: COMPOSER_TOOL_SIZE,
     borderRadius: RADIUS.pill,
     backgroundColor: "transparent",
     overflow: "hidden",
