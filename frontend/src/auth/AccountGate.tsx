@@ -13,10 +13,11 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from "react-native";
 import { Pressable } from "../components/TouchTarget";
-import { WellTextInput } from "../components/NeumorphicWell";
+import { NeumorphicWell, WellTextInput } from "../components/NeumorphicWell";
 import { DewdropLoader } from "../components/DewdropLoader";
 import { SpecularSweep } from "../components/SpecularSweep";
 import { StatusBar } from "expo-status-bar";
@@ -615,6 +616,7 @@ function AccountScreen({ state, onSignIn, onRegister, onRecover, onCompleteRecov
                         reducedMotion={reducedMotion}
                       >
                         <WellTextInput
+                          borderRadius={RADIUS.cardInner}
                           accessibilityLabel="邮箱"
                           autoCapitalize="none"
                           autoCorrect={false}
@@ -643,6 +645,7 @@ function AccountScreen({ state, onSignIn, onRegister, onRecover, onCompleteRecov
                           >
                             <WellTextInput
                               ref={otpInput}
+                              borderRadius={RADIUS.cardInner}
                               accessibilityLabel="邮箱验证码"
                               keyboardType="number-pad"
                               autoCapitalize="none"
@@ -719,7 +722,7 @@ function AccountScreen({ state, onSignIn, onRegister, onRecover, onCompleteRecov
                     <Animated.View
                       style={[styles.submitRow, buttonEntrance]}
                     >
-                      <Animated.View style={{ transform: [{ translateX: btnShakeAnim }], alignItems: "center" }}>
+                      <Animated.View style={{ width: "100%", transform: [{ translateX: btnShakeAnim }], alignItems: "center" }}>
                         <Animated.View
                           pointerEvents="none"
                           style={[
@@ -852,8 +855,8 @@ function PasswordField({
     <>
       <Text style={styles.label}>{label}</Text>
       <FocusDepthField focused={focused} dimmed={dimmed} reducedMotion={reducedMotion}>
-        <View style={styles.passwordRow}>
-          <WellTextInput
+        <NeumorphicWell borderRadius={RADIUS.cardInner} style={styles.passwordRow}>
+          <TextInput
             ref={inputRef}
             returnKeyType={next ? "next" : "done"}
             accessibilityLabel={label}
@@ -862,7 +865,7 @@ function PasswordField({
             autoComplete={newPassword ? "new-password" : "current-password"}
             textContentType={newPassword ? "newPassword" : "password"}
             placeholder={`输入${label}`}
-            placeholderTextColor={ui.muted}
+            placeholderTextColor={ui.placeholder}
             secureTextEntry={!visible}
             editable={editable}
             onFocus={onFocus}
@@ -870,7 +873,6 @@ function PasswordField({
             onSubmitEditing={onSubmit}
             value={value}
             onChangeText={onChangeText}
-            containerStyle={styles.passwordInputWrap}
             style={[styles.input, styles.passwordInput]}
           />
           <Pressable
@@ -887,7 +889,7 @@ function PasswordField({
           >
             <Ionicons name={visible ? "eye-off-outline" : "eye-outline"} size={19} color={ui.muted} />
           </Pressable>
-        </View>
+        </NeumorphicWell>
       </FocusDepthField>
     </>
   );
@@ -949,10 +951,10 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     borderRadius: RADIUS.cardInner,
-    backgroundColor: ui.background[0],
   },
-  passwordInputWrap: { flex: 1, minWidth: 0 },
   passwordInput: {
+    flex: 1,
+    minWidth: 0,
     borderWidth: 0,
     borderRadius: 0,
     backgroundColor: "transparent",

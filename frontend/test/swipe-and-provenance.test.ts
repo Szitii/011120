@@ -153,3 +153,9 @@ test("forward and share sheets use 用户私信, remove 真人 copy, and format 
   assert.equal(formatChineseShortDate(earlierSameYear, now), "12月10日");
   assert.equal(formatChineseShortDate(lastYear, now), "2025年11月3日");
 });
+
+test("auth screen keeps full-width submit wrapper and unified password well", () => {
+  const accountGate = fs.readFileSync(path.resolve("src/auth/AccountGate.tsx"), "utf8");
+  assert.match(accountGate, /width:\s*"100%",\s*transform:\s*\[\{\s*translateX:\s*btnShakeAnim\s*\}\]/);
+  assert.match(accountGate, /<NeumorphicWell borderRadius=\{RADIUS\.cardInner\} style=\{styles\.passwordRow\}>/);
+});
