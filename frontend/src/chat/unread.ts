@@ -33,7 +33,7 @@ export function visibleUnreadMessageId(
 }
 
 /** Same newest-first ordering as the server, including ties within the same instant. */
-export function compareChatMessages(a: ChatMessage, b: ChatMessage): number {
+export function compareChatMessages(a: Pick<ChatMessage, "id" | "sentAt">, b: Pick<ChatMessage, "id" | "sentAt">): number {
   const time = Date.parse(b.sentAt) - Date.parse(a.sentAt);
   if (time) return time;
   // PostgreSQL can return microseconds, which Date.parse truncates.

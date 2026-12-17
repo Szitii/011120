@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import {
   applyPendingReadToChats,
   applyPendingReadToDms,
-  applyPendingReadToSupportUnread,
   createReadReceiptStore,
   type ReadReceiptStorage,
 } from "../src/chat/readReceiptCompensation.ts";
@@ -107,7 +106,6 @@ test("readReceiptCompensation persists across restart, flushes online, drops 404
       markRead: async () => {
         throw new TypeError("Network request failed");
       },
-      readSupport: async () => ({ unread: 0 }),
     },
     dmClient: {
       markRead: async () => makeDm("d1", 0, "dm5", "2026-12-18T01:11:00.000Z"),
@@ -124,10 +122,6 @@ test("readReceiptCompensation persists across restart, flushes online, drops 404
         calls.push(`chat:${id}`);
         throw Object.assign(new Error("Not found"), { status: 404 });
       },
-      readSupport: async () => {
-        calls.push("support");
-        return { unread: 0 };
-      },
     },
     dmClient: {
       markRead: async (id, msgId) => {
@@ -136,9 +130,9 @@ test("readReceiptCompensation persists across restart, flushes online, drops 404
       },
     },
   });
-  assert.deepEqual(calls, ["chat:c1", "dm:d1:dm5", "support"]);
+  assert.deepEqual(calls, ["chat:c1", "dm:d1:dm5"]);
   assert.equal(secondFlush.has("dm"), true);
-  assert.equal(secondFlush.has("support"), true);
+  assert.equal(secondFlush.has("support"), false);
   assert.equal((await store2.list()).length, 0);
 
   // Account isolation: owner-2 has its own separate queue.
@@ -172,6 +166,45 @@ test("pending read projections clear covered unread counts and keep newly arrive
   assert.equal(applyPendingReadToDms([makeDm("d1", 2, "dm2", "2026-12-18T01:02:00.000Z")], dmMap)[0]?.unread, 0);
   assert.equal(applyPendingReadToDms([makeDm("d1", 1, "dm3", "2026-12-18T01:03:00.000Z")], dmMap)[0]?.unread, 1);
 
-  assert.equal(applyPendingReadToSupportUnread(4, true), 0);
-  assert.equal(applyPendingReadToSupportUnread(4, false), 4);
+});
+
+test("read receipts distinguish sub-millisecond arrivals and do not hide unread without a known head", async () => {
+  const store = createReadReceiptStore(memoryStorage(), "owner");
+  const sentAt = "2026-12-18T01:02:00.000100Z";
+  await store.record({ kind: "chat", conversationId: "c", messageId: "b", sentAt });
+  await store.record({ kind: "chat", conversationId: "c", messageId: "a", sentAt });
+  await store.clearIfCovered("chat", "c", sentAt, "a");
+  const [pending] = await store.list();
+  assert.equal(pending?.messageId, "b");
+  const map = new Map([["c", pending!]]);
+  const newer = makeChat("c", 2, "c", "2026-12-18T01:02:00.000200Z");
+  assert.equal(applyPendingReadToChats([newer], map)[0].unreadCount, 2);
+  assert.equal(applyPendingReadToChats([{ ...newer, lastMessage: null }], map)[0].unreadCount, 2);
+  assert.equal(applyPendingReadToChats([makeChat("c", 2, "c", sentAt)], map)[0].unreadCount, 2);
+});
+
+test("a rejected old receipt does not discard a newer queued read", async () => {
+  const store = createReadReceiptStore(memoryStorage(), "owner");
+  await store.record({ kind: "chat", conversationId: "c", messageId: "old", sentAt: "2026-12-18T01:02:01Z" });
+  await store.flush({
+    chatClient: { markRead: async () => {
+      await store.record({ kind: "chat", conversationId: "c", messageId: "new", sentAt: "2026-12-18T01:02:02Z" });
+      throw Object.assign(new Error("old message no longer exists"), { status: 404 });
+    } },
+  });
+  assert.equal((await store.list())[0]?.messageId, "new");
+});
+
+test("a storage read failure cannot overwrite pending receipts from another conversation", async () => {
+  const backing = memoryStorage();
+  let unavailable = false;
+  const store = createReadReceiptStore({
+    ...backing,
+    getItem: key => unavailable ? Promise.reject(new Error("storage busy")) : backing.getItem(key),
+  }, "owner");
+  await store.record({ kind: "chat", conversationId: "c1", messageId: "m1" });
+  unavailable = true;
+  await store.record({ kind: "chat", conversationId: "c2", messageId: "m2" });
+  unavailable = false;
+  assert.deepEqual((await store.list()).map(receipt => receipt.conversationId), ["c1"]);
 });
