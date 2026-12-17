@@ -1979,7 +1979,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
           current={nav.rootTab}
           messagesBadge={messagesBadge}
           myBadge={feedbackUnread}
-          showEdgeFade={nav.rootTab !== "home"}
+          showEdgeFade={nav.rootTab !== "home" && nav.rootTab !== "world"}
           onSelect={(tab) => setNav((state) => selectTab(state, tab))}
         />
       )}
