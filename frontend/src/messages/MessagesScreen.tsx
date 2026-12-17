@@ -17,6 +17,7 @@ import type { DmClient } from "../dms/client";
 import { effectiveConversationTime, mergeMixedInboxRows, splitPendingDmRequests, type MixedMessageRow } from "./mixed-inbox";
 import { officialConversationIndex } from "../feedback/support";
 import { chatReadTarget, type ChatClient } from "../chat/client";
+import { applyPendingReadToDms, type PendingReadReceipt, type ReadReceiptStore } from "../chat/readReceiptCompensation";
 import type { ChatDraftStore } from "../chat/draftStore";
 import { CommunityButton as Button } from "../community/components";
 import { StableAvatar } from "../components/StableAvatar";
@@ -114,7 +115,7 @@ export function MessagesHeaderActions({ onSearch, onStart, onOpenNotices, notice
 }
 
 export function MessagesScreen({
-  api, viewer, chatClient, dmClient, dmsEnabled = false, ownerId, draftStore, inbox, unread, companions, visible, onChat, onDmThread, onStartChat,
+  api, viewer, chatClient, dmClient, dmsEnabled = false, ownerId, draftStore, readReceipts, pendingDmReads, inbox, unread, companions, visible, onChat, onDmThread, onStartChat,
   onOpenCompanionProfile, onCreateGroup, onCommunityTarget, onLife, onRead, supportUnread = 0, onOpenSupport,
   headerMode, onCloseHeaderMode, onPreferences, onOptimisticRead,
 }: {
@@ -125,6 +126,8 @@ export function MessagesScreen({
   dmsEnabled?: boolean;
   ownerId?: string;
   draftStore?: ChatDraftStore;
+  readReceipts?: ReadReceiptStore;
+  pendingDmReads?: ReadonlyMap<string, PendingReadReceipt>;
   inbox: ConversationInbox;
   unread: { chats: number; community: number; owner: number };
   companions: OwnerCompanionSummary[];
@@ -175,6 +178,7 @@ export function MessagesScreen({
           <>
             <View style={[styles.listViewport, searchChats && styles.hiddenPane]}>
               <ConversationList inboxPage={inboxPage} client={chatClient} dmClient={dmClient} dmsEnabled={dmsEnabled} ownerId={ownerId} draftStore={draftStore}
+                readReceipts={readReceipts} pendingDmReads={pendingDmReads}
                 active={active && !searchChats} onChat={onChat} onDmThread={onDmThread} onOpenSupport={onOpenSupport}
                 supportUnread={supportUnread} onOpenCompanionProfile={onOpenCompanionProfile}
                 inbox={inbox} onPreferences={onPreferences} onRead={onRead} />
@@ -201,7 +205,7 @@ export function MessagesScreen({
 
 type OpenSwipeRow = { id: string; close: () => void };
 
-function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, draftStore, active, onChat, onDmThread, onOpenCompanionProfile, onOpenSupport, supportUnread,
+function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, draftStore, readReceipts, pendingDmReads, active, onChat, onDmThread, onOpenCompanionProfile, onOpenSupport, supportUnread,
   inbox, onPreferences, onRead }: {
   client: ChatClient;
   inboxPage: ReturnType<typeof useDmPages>;
@@ -209,6 +213,8 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
   dmsEnabled: boolean;
   ownerId?: string;
   draftStore?: ChatDraftStore;
+  readReceipts?: ReadReceiptStore;
+  pendingDmReads?: ReadonlyMap<string, PendingReadReceipt>;
   active: boolean;
   onChat: (chat: Chat) => void;
   onDmThread?: (conversationId: string) => void;
@@ -225,7 +231,10 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
   const { items, error, refreshing, refresh, forget } = inbox;
   const requestsPage = useDmPages(dmsEnabled ? dmClient : undefined, ownerId, active, "requests");
   const connectionIssue = useConnectionIssue();
-  const dmInbox = inboxPage.items;
+  const dmInbox = useMemo(
+    () => (pendingDmReads?.size ? applyPendingReadToDms(inboxPage.items, pendingDmReads) : inboxPage.items),
+    [inboxPage.items, pendingDmReads],
+  );
   const initializing = (!items && !error) || inboxPage.initializing || requestsPage.initializing;
   const dmRequests = useMemo(() => {
     const accepted = new Set(dmInbox.map(row => row.id));
@@ -272,6 +281,7 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
     try {
       await client.deleteChat(id);
       draftStore?.outbox.clear(id);
+      void readReceipts?.remove("chat", id);
       forget(id);
       setDeleteChat(null);
       onRead();
@@ -314,11 +324,19 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
     setReadingChat(chat.id);
     try {
       await client.markRead(chat.id, target);
+      void readReceipts?.clearIfCovered("chat", chat.id, chat.lastMessage?.sentAt, target);
       onRead();
       void refresh();
       if (reminder) await writePrefs(chat.id, { unreadReminder: false });
-    } catch {
-      setToast("未能完成标为已读，请重试。");
+    } catch (failure) {
+      const status = (failure as { status?: unknown } | null)?.status;
+      if (readReceipts && typeof status !== "number") {
+        await readReceipts.record({ kind: "chat", conversationId: chat.id, messageId: target, sentAt: chat.lastMessage?.sentAt });
+        if (reminder) await writePrefs(chat.id, { unreadReminder: false });
+        onRead();
+      } else {
+        setToast("未能完成标为已读，请重试。");
+      }
     } finally {
       readInFlight.current = false;
       setReadingChat(undefined);

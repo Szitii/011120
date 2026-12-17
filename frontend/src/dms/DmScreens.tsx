@@ -23,6 +23,7 @@ import { findConversation } from "./client";
 import { poll } from "../state/polling";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { confirmDm } from "./receipt";
+import type { ReadReceiptStore } from "../chat/readReceiptCompensation";
 import type { ChatDraftStore, DmOutboxRow } from "../chat/draftStore";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentRef, type ReactNode } from "react";
 import { useWindowDimensions, FlatList, Keyboard, Platform, StyleSheet, Text, TextInput, View } from "react-native";
@@ -169,11 +170,12 @@ export function DmInbox({ client, community, viewer, enabled, share, onBack, onT
   </View>;
 }
 
-export function DmThread({ forwardTargets, ownerName, ownerAvatar, client, community, viewer, route, enabled, active, draftStore, onBack, onSent, onBadgeRefresh, onOpenBirthday, openShare, resolveImage }: {
+export function DmThread({ forwardTargets, ownerName, ownerAvatar, client, community, viewer, route, enabled, active, draftStore, readReceipts, onBack, onSent, onBadgeRefresh, onOpenBirthday, openShare, resolveImage }: {
   forwardTargets: ForwardTargets; ownerName: string; ownerAvatar?: string | null;
   client: ReturnType<typeof withLocalDms>; community?: CommunityClient; viewer?: ActorContext;
   route: Extract<Route, { type: "dm-thread" }>; enabled: boolean; active: boolean;
   draftStore?: ChatDraftStore;
+  readReceipts?: ReadReceiptStore;
   onBack: () => void; onSent: (conversationId: string) => void;
   onBadgeRefresh?: () => void; onOpenBirthday?: () => void;
   openShare: (target: CommunityShareTarget) => void; resolveImage?: ResolveSharedImage;
@@ -316,10 +318,19 @@ export function DmThread({ forwardTargets, ownerName, ownerAvatar, client, commu
       }
       if (!next && page.conversation.unread > 0 && page.items[0] && lastRead.current !== page.items[0].id) {
         const latest = page.items[0].id;
+        const latestSentAt = page.items[0].sentAt;
         lastRead.current = latest;
         void client.markRead(id, latest).then(() => {
+          void readReceipts?.clearIfCovered("dm", id, latestSentAt, latest);
           onBadgeRefresh?.();
-        }).catch(() => { if (lastRead.current === latest) lastRead.current = undefined; });
+        }).catch(failure => {
+          if (failure instanceof ApiProblemError && [401, 403, 404].includes(failure.status)) {
+            if (lastRead.current === latest) lastRead.current = undefined;
+            return;
+          }
+          void readReceipts?.record({ kind: "dm", conversationId: id, messageId: latest, sentAt: latestSentAt });
+          onBadgeRefresh?.();
+        });
       }
     } catch (failure) {
       if (request !== version.current) return;
@@ -362,6 +373,15 @@ export function DmThread({ forwardTargets, ownerName, ownerAvatar, client, commu
     const stop = poll(() => load(undefined, true), DM_POLL_MS, false);
     return () => { current = false; stop(); version.current++; readPending.current = false; };
   }, [canLoad, load, client, id]);
+
+  useEffect(() => {
+    if (!offline || !id || !conversation || conversation.unread <= 0 || !messages[0] || !readReceipts) return;
+    const latest = messages[0];
+    if (lastRead.current === latest.id) return;
+    lastRead.current = latest.id;
+    void readReceipts.record({ kind: "dm", conversationId: id, messageId: latest.id, sentAt: latest.sentAt });
+    onBadgeRefresh?.();
+  }, [offline, id, conversation, messages, readReceipts, onBadgeRefresh]);
 
   const targetIndex = messages.findIndex(item => item.id === route.messageId);
   const targetPages = useRef(0);
