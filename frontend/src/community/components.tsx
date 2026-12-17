@@ -519,7 +519,6 @@ export const ContentCard = memo(function ContentCard({
   const communityStyles = useCommunityStyles();
   const timeText = formatRelativeTime(item.createdAt);
   const sourceLabel = item.source === "AI_AUTONOMOUS" ? "AI 生成" : isExplicitOwnerProxy(item) ? "用户代发" : undefined;
-  const subtitle = [timeText, sourceLabel].filter(Boolean).join(" · ");
   const postMedia = "media" in item && Array.isArray(item.media) ? item.media : undefined;
   const publicMedia = "visibility" in item && item.visibility === "PUBLIC";
   const media = postMedia?.length ? (
@@ -619,9 +618,9 @@ export const ContentCard = memo(function ContentCard({
 
   const { skin } = useSkin();
   const isAiAuthor = item.author.kind === "AI";
-  const authorIdentityLabel = communityIdentityLabel(item.author.kind);
-  const feedOrigin = isAiAuthor && item.source === "AI_AUTONOMOUS"
-    ? "家机 · AI 生成" : [authorIdentityLabel, sourceLabel].filter(Boolean).join(" · ");
+  const feedOrigin = isAiAuthor
+    ? ["家机", sourceLabel].filter(Boolean).join(" · ") : sourceLabel;
+  const subtitle = [timeText, feedOrigin].filter(Boolean).join(" · ");
   const authorAvatar = "avatar" in item.author && typeof (item.author as { avatar?: unknown }).avatar === "string"
     ? (item.author as { avatar?: string }).avatar
     : undefined;
@@ -737,11 +736,6 @@ export const ContentCard = memo(function ContentCard({
         <View style={communityStyles.commentHeaderRow}>
           <View style={communityStyles.coaxialAuthorMeta}>
             <Text style={communityStyles.commentAuthor} numberOfLines={1}>{item.author.displayName}</Text>
-            {authorIdentityLabel ? (
-              <View style={communityStyles.identityPill}>
-                <Text style={communityStyles.identityPillText}>{authorIdentityLabel}</Text>
-              </View>
-            ) : null}
             {subtitle ? <Text style={communityStyles.coaxialTime} numberOfLines={1}>· {subtitle}</Text> : null}
           </View>
           {onCommentLike && (
@@ -797,16 +791,15 @@ export const ContentCard = memo(function ContentCard({
             name={item.author.displayName}
             role={isAiAuthor ? "companion" : "owner"}
             uri={authorAvatar}
-            size={38}
+            size={42}
           />
           <View style={[communityStyles.actorTextWrap, communityStyles.feedAuthor]}>
             <Text style={communityStyles.author} numberOfLines={1}>{item.author.displayName}</Text>
             <Text style={communityStyles.feedTime}>
-              {[timeText, !pending && "visibility" in item && item.visibility !== "PUBLIC" &&
+              {[subtitle, !pending && "visibility" in item && item.visibility !== "PUBLIC" &&
                 POST_VISIBILITY_LABELS[item.visibility]].filter(Boolean).join(" · ")}
             </Text>
           </View>
-          {!!feedOrigin && <Text style={communityStyles.feedOrigin}>{feedOrigin}</Text>}
         </Pressable>
         {pending && <DewdropLoader size="sm" accessibilityLabel="正在发布动态" />}
       </View>
@@ -844,14 +837,9 @@ export const ContentCard = memo(function ContentCard({
               size={flat ? 40 : 38}
             />
           </Pressable>
-          <View style={communityStyles.coaxialAuthorMeta}>
+          <View style={[communityStyles.actorTextWrap, communityStyles.feedAuthor]}>
             <Text style={communityStyles.author} numberOfLines={1}>{item.author.displayName}</Text>
-            {authorIdentityLabel ? (
-              <View style={communityStyles.identityPill}>
-                <Text style={communityStyles.identityPillText}>{authorIdentityLabel}</Text>
-              </View>
-            ) : null}
-            {subtitle ? <Text style={communityStyles.coaxialTime} numberOfLines={1}>· {subtitle}</Text> : null}
+            {!!subtitle && <Text style={communityStyles.feedTime}>{subtitle}</Text>}
           </View>
         </View>
         {pending ? (
@@ -1000,22 +988,15 @@ export const createCommunityStyles = (ui: UiPalette) => StyleSheet.create({
   flatHighlight: { backgroundColor: ui.accentWash, borderRadius: RADIUS.cardInner },
   flatFooter: { borderTopWidth: 0, paddingTop: 0 },
   feedCard: {
-    backgroundColor: ui.readingSurface,
-    marginHorizontal: SPACING.concentricPadding,
-    marginBottom: SPACING.gridGap,
-    borderRadius: RADIUS.cardInner,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: ui.line,
-    paddingHorizontal: SPACING.gridGap,
+    marginHorizontal: CHROME.screenInset,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: ui.line,
     paddingTop: CHROME.screenInset,
     paddingBottom: SPACING.concentricPadding,
   },
   feedStack: { minWidth: 0, gap: SPACING.gridGap },
   feedAuthor: { gap: 4 },
   feedTime: { fontSize: 12, lineHeight: 17, color: ui.muted },
-  feedOrigin: { maxWidth: "48%", color: ui.accentInk, backgroundColor: ui.accentWash,
-    fontSize: 11, lineHeight: 16, fontWeight: "500", paddingHorizontal: SPACING.concentricPadding,
-    paddingVertical: 3, overflow: "hidden", borderRadius: RADIUS.micro },
   readMore: { color: ui.topicInk, fontWeight: "600", fontSize: 14 },
   feedBody: { fontSize: 16, lineHeight: 24, color: ui.ink },
   actorEntry: { alignSelf: "flex-start", maxWidth: "100%" },
