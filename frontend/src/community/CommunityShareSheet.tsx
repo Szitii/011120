@@ -6,6 +6,11 @@ import { Pressable } from "../components/TouchTarget";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { setStringAsync } from "expo-clipboard";
 import type { Chat } from "../../../contracts/chat.ts";
+import type { DmClient } from "../dms/client";
+import { dmErrorMessage, dmPermission } from "../dms/permission";
+import { useDmPages } from "../messages/useDmPages";
+import { useAppIsActive } from "../state/useAppIsActive";
+import type { DmConversation } from "../../../contracts/dms";
 import type { ChatClient } from "../chat/client";
 import type { OwnerCompanionSummary } from "../contracts";
 import { BottomSheet } from "../components/BottomSheet";
@@ -21,6 +26,11 @@ import { ApiProblemError } from "../adapters/real-api";
 import { structuredShareInput, formatCommunityShare, SHARE_NOTE_LIMIT, type CommunityShare, type CommunityShareTarget } from "./share-message";
 
 export type Recipient = { dmId?: string; key: string; name: string; avatar?: string | null; chatId?: string; companionId?: string };
+
+export function dmRecipients(conversations: readonly DmConversation[]): Recipient[] {
+  return conversations.flatMap(item => item.state === "OPEN" && dmPermission(true, item).canWrite
+    ? [{ key: `dm:${item.id}`, name: item.other.displayName, avatar: item.other.avatar, dmId: item.id }] : []);
+}
 
 type ShareChat = Pick<Chat, "id" | "title" | "direct" | "members" | "activeAt">;
 
@@ -47,11 +57,12 @@ export function recipients(owned: readonly OwnerCompanionSummary[], chats: reado
   };
 }
 
-export function CommunityShareSheet({ target, permalink, inAppOnly, client, owned, groupSendEnabled, onShareToPerson, onClose, onNotice }: {
+export function CommunityShareSheet({ target, permalink, inAppOnly, client, dms, owned, groupSendEnabled, onShareToPerson, onClose, onNotice }: {
   target: CommunityShare;
   permalink?: string;
   inAppOnly?: boolean;
   client?: ChatClient;
+  dms?: DmClient;
   owned: readonly OwnerCompanionSummary[];
   groupSendEnabled: boolean;
   onShareToPerson?: (share: CommunityShareTarget) => void;
@@ -60,6 +71,8 @@ export function CommunityShareSheet({ target, permalink, inAppOnly, client, owne
 }) {
   const { ui } = useSkin();
   const reducedMotion = useReducedMotion();
+  const dmInbox = useDmPages(dms, undefined, useAppIsActive(), "inbox");
+  const people = dmRecipients(dmInbox.items);
   const { items, error: chatError } = useRecentChats(client?.listChats);
   const loading = Boolean(client && !items && !chatError);
   const chats = useMemo(() => (items ?? []).map(({ id, title, direct, members, lastMessage, activeAt }) =>
@@ -75,13 +88,13 @@ export function CommunityShareSheet({ target, permalink, inAppOnly, client, owne
   useEffect(() => {
     active.current = true;
     return () => { active.current = false; };
-  }, [client]);
+  }, [client, dms]);
   const { own, recent } = recipients(owned, chats, groupSendEnabled);
-  const selected = [...own, ...recent].find(item => item.key === selectedKey);
+  const selected: Recipient | undefined = [...own, ...recent, ...people].find(item => item.key === selectedKey);
   const content = [formatCommunityShare(target), permalink].filter(Boolean).join("\n");
 
   async function send() {
-    if (!client || !selected || inFlight.current) return;
+    if (!selected || inFlight.current) return;
     inFlight.current = true;
     setBusy(true);
     setError("");
@@ -93,22 +106,29 @@ export function CommunityShareSheet({ target, permalink, inAppOnly, client, owne
     }
     const attempt = retry.current;
     try {
-      const chatId = attempt.chatId ?? selected.chatId ?? (selected.companionId
-        ? (await client.openChat([selected.companionId], undefined, attempt.openKey)).id : undefined);
-      if (!chatId) throw new Error();
-      attempt.chatId = chatId;
-      const result = await client.sendMessage(chatId, input.body ?? "", undefined, attempt.key, undefined, input.share);
-      if (result.message.status !== "SENT") {
-        retry.current = undefined;
-        if (active.current) setError("这条转发未能发送。");
-        return;
+      if (selected.dmId && dms) {
+        await dms.send(selected.dmId, input, attempt.key);
+      } else if (client) {
+        const chatId = attempt.chatId ?? selected.chatId ?? (selected.companionId
+          ? (await client.openChat([selected.companionId], undefined, attempt.openKey)).id : undefined);
+        if (!chatId) throw new Error();
+        attempt.chatId = chatId;
+        const result = await client.sendMessage(chatId, input.body ?? "", undefined, attempt.key, undefined, input.share);
+        if (result.message.status !== "SENT") {
+          retry.current = undefined;
+          if (active.current) setError("这条转发未能发送。");
+          return;
+        }
+      } else {
+        throw new Error();
       }
       if (!active.current) return;
       onNotice(`已转发给 ${selected.name}`);
       onClose();
     } catch (failure) {
       if (active.current) setError(failure instanceof ApiProblemError && failure.status === 404 && failure.code === "SHARE_UNAVAILABLE"
-        ? "原内容已不可见，转发未发送。" : "转发未完成，请重试。");
+        ? "原内容已不可见，转发未发送。"
+        : selected.dmId && failure instanceof ApiProblemError ? dmErrorMessage(failure.code) : "转发未完成，请重试。");
     } finally {
       inFlight.current = false;
       if (active.current) setBusy(false);
@@ -166,20 +186,22 @@ export function CommunityShareSheet({ target, permalink, inAppOnly, client, owne
   return (
     <BottomSheet visible glass grouped avoidKeyboard title="分享" onClose={() => { if (!inFlight.current) onClose(); }}>
       <View style={styles.content}>
-        {onShareToPerson && <CommunityButton glass label="转发到私信" disabled={busy} onPress={() => {
+        {dms && renderRecipients("最近私信", people, dmInbox.initializing)}
+        {client && renderRecipients("最近会话", recent, loading)}
+        {client && renderRecipients("我的家机", own)}
+        {dmInbox.failed && <CommunityButton label="重试读取私信" disabled={busy} onPress={() => void dmInbox.refresh()} />}
+        {onShareToPerson && <CommunityButton glass label="查找其他用户" disabled={busy} onPress={() => {
           const { kind, postId, commentId, parentCommentId } = target;
           onClose();
           onShareToPerson({ kind, postId, commentId, parentCommentId });
         }} />}
-        {client && renderRecipients("我的家机", own)}
-        {client && renderRecipients("最近聊过的人", recent, loading)}
         {!!chatError && <Text accessibilityRole="alert" style={{ color: ui.danger }}>暂时无法读取最近会话。</Text>}
-        {client && !loading && !chatError && !own.length && !recent.length && <Text style={{ color: ui.muted }}>还没有可转发的会话。</Text>}
+        {client && !loading && !chatError && !own.length && !recent.length && !people.length && !dmInbox.initializing && <Text style={{ color: ui.muted }}>还没有可转发的会话。</Text>}
         {selected && <View style={styles.row}>
           <TextInput accessibilityLabel="转发留言" placeholder="附一句留言" placeholderTextColor={ui.placeholder}
             value={note} editable={!busy} maxLength={SHARE_NOTE_LIMIT} onChangeText={setNote}
             style={[styles.note, { color: ui.ink, borderColor: ui.line, backgroundColor: ui.accentWash }]} />
-          {busy ? <DewdropLoader size="sm" accessibilityLabel="正在转发" /> : <CommunityButton primary label="发送" onPress={() => void send()} />}
+          {busy ? <DewdropLoader size="sm" accessibilityLabel="正在转发" /> : <CommunityButton primary label={`发送给 ${selected.name}`} onPress={() => void send()} />}
         </View>}
         {error !== "" && <Text accessibilityRole="alert" style={{ color: ui.danger, fontSize: 12.5 }}>{error}</Text>}
         {!inAppOnly && <GlassActionGroups main={[
