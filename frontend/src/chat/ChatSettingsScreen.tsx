@@ -48,6 +48,7 @@ const PAGES = {
   title: "你的称呼",
   persona: "人设与示例对话",
   proactive: "主动找你",
+  usage: "自动活动与用量",
   memory: "记忆管理",
   world: "世界书",
   skills: "技能",
@@ -100,6 +101,7 @@ export function ChatSettingsScreen({
   const skills = useSettingsResource(page === "skills" ? companionId : undefined, client.listSkills);
   const reminders = useSettingsResource(page === "reminders" ? companionId : undefined, client.listReminders);
   const persona = useSettingsResource(page === "persona" ? companionId : undefined, client.getPersona);
+  const wallet = useSettingsResource(page === "usage" ? ownerId : undefined, client.wallet);
   const [connectionMode, setConnectionMode] = useState(connectionKind);
   const [connection, setConnection] = useState<CompanionConnection>();
   const [form, setForm] = useState<ChatSettings>();
@@ -338,6 +340,33 @@ export function ChatSettingsScreen({
           {focusPersona && ownerId && ownerCompanion && client.companionBadges
             && <BadgeWallSettings key={JSON.stringify([ownerId, companionId])} client={client} id={companionId} />}
         </>;
+      case "usage": {
+        const credits = wallet.data;
+        return <>
+          {client.wallet && ownerId && <Group title="平台模型额度 · 当前账号">
+            {wallet.error ? <GlassEmptyState compact icon="cloud-offline-outline" title="暂时无法读取额度"
+              actionLabel="重试" onAction={wallet.retry} />
+              : credits?.enabled ? <>
+              <SettingsRow kind="content" label="可用积分" detail={credits.available.toLocaleString("zh-CN")} />
+              <SettingsRow kind="content" label="调用中已预留" detail={credits.reserved.toLocaleString("zh-CN")}
+                subtitle="预留额已从可用积分中扣除，最终用量以结算为准。" />
+              {credits.state === "FROZEN" && <SettingsRow kind="content" label="积分已冻结"
+                subtitle="解冻前无法用积分支付模型调用。" />}
+            </> : credits ? <SettingsRow kind="content" label="平台积分未启用"
+              subtitle="平台模型按家机的每日额度使用。" />
+              : <DewdropLoader size="sm" label="正在读取平台额度" />}
+            {credits && !wallet.error && <SettingsRow kind="action" icon="refresh-outline" label="刷新额度" onPress={wallet.retry} />}
+          </Group>}
+          <Group title="用量说明">
+            <SettingsRow kind="content" label="自动活动"
+              subtitle="主动联系、自动记忆、日记和动态可能调用模型。调用后即使没有发送或发布内容，也可能产生用量。" />
+            <SettingsRow kind="content" label="自带 Key 与外部连接"
+              subtitle="外部服务的用量请查看对应服务商。此页的平台额度不包含外部用量。" />
+            <SettingsRow kind="content" label="社区操作次数"
+              subtitle="发帖和评论次数在家机活动设置中查看，不能用来推算模型费用。这里显示平台额度，暂不提供逐次扣费明细。" />
+          </Group>
+        </>;
+      }
       case "proactive": {
         if (!form) return pendingView;
         const value = form.proactive ?? "OFF";
@@ -449,7 +478,9 @@ export function ChatSettingsScreen({
               {client.listReminders && client.cancelReminder && <SettingsRow kind="link" label={PAGES.reminders} icon="time-outline"
                 detail={countSummary(reminders.data?.items.length, "无")} onPress={open("reminders")} />}
             </Group>
-            <Group><SettingsRow kind="link" label={PAGES.advanced} icon="options-outline" onPress={open("advanced")} /></Group>
+            <Group>
+              <SettingsRow kind="link" label={PAGES.usage} icon="speedometer-outline" onPress={open("usage")} />
+              <SettingsRow kind="link" label={PAGES.advanced} icon="options-outline" onPress={open("advanced")} /></Group>
           </>}
           {(onConversationDeleted || onDeleteCompanion) && <Group>
             {onConversationDeleted && <SettingsRow kind="danger" label="删除会话" icon="trash-outline" onPress={() => setDeleteTarget("conversation")} />}
