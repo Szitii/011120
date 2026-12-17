@@ -339,3 +339,32 @@ test("私信已读回包乱序与退出账号不会发布旧的已读位置", as
   assert.equal(receipts, 1);
   assert.equal(client.cachedList("inbox"), undefined);
 });
+
+test("家机聊天已读回执更新快照，旧列表和详情不能恢复同一末条的未读数", async () => {
+  const chat = { id: "c", members: [], typing: [], lastMessage: head, unreadCount: 3, readUpTo: "older" };
+  const accepted = { ...chat, unreadCount: 0, readUpTo: head.id };
+  let listItem = chat;
+  let wait = Promise.resolve();
+  const client = withLocalMessages({
+    listChats: async () => { const current = listItem; await wait; return { items: [current] }; },
+    getChat: async () => { await wait; return { chat, items: [head], nextCursor: null }; },
+    markRead: async () => accepted,
+  } as unknown as ChatClient, "owner", storage());
+  await client.getChat(chat.id);
+  await client.listChats();
+  let release!: () => void;
+  wait = new Promise<void>(resolve => { release = resolve; });
+  const oldList = client.listChats();
+  const oldDetail = client.getChat(chat.id);
+  await client.markRead!(chat.id, head.id);
+  assert.equal(client.summary(chat.id)?.unreadCount, 0);
+  release();
+  assert.equal((await oldList).items[0].unreadCount, 0);
+  assert.equal((await oldDetail).chat.readUpTo, head.id);
+  assert.equal((await client.restoreChat(chat.id))?.chat.unreadCount, 0);
+
+  listItem = { ...chat, lastMessage: { ...head, id: "new" }, unreadCount: 1 };
+  await client.listChats();
+  await client.markRead!(chat.id, head.id);
+  assert.equal(client.summary(chat.id)?.unreadCount, 1);
+});

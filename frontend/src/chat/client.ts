@@ -304,7 +304,11 @@ export function createChatClient(send: SendFn, getAudio?: (path: string) => Prom
     createFeedback: (input, key) => send("POST", "/v0/feedback", input, key),
     replyFeedback: (id, body, key) => send("POST", `/v0/feedback/${encodeURIComponent(id)}/messages`, { body }, key),
     markFeedbackRead: id => send("PUT", `/v0/feedback/${encodeURIComponent(id)}/read`),
-    markRead: (id, messageId) => send("PUT", `/v0/chats/${encodeURIComponent(id)}/read`, { messageId }),
+    async markRead(id, messageId) {
+      const updated = await send<Chat>("PUT", `/v0/chats/${encodeURIComponent(id)}/read`, { messageId });
+      inbox = undefined;
+      return updated;
+    },
     homeChanges: id => send("GET", `${companion(id)}/home-changes`),
     markHomeChangesSeen: id => send("PUT", `${companion(id)}/home-changes/seen`),
     homeWeek: (id, from) => send("GET", `${companion(id)}/week${from ? `?from=${encodeURIComponent(from)}` : ""}`),
