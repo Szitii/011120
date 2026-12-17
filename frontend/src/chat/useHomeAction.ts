@@ -9,6 +9,7 @@ import { makeIdempotencyKey, type ChatClient } from "./client";
 export interface HomeActionCallbacks {
   onCompanionAction?: (action: CompanionAction) => void;
   onCompanionSpeech?: (body: string | null) => void;
+  onReplyComplete?: () => void;
 }
 
 export function useHomeAction(
@@ -56,6 +57,7 @@ export function useHomeAction(
             speech.push(item.id, item.text);
           }
           if (page.chat.replying) pollReplies(chatId, since, epoch, attempt + 1);
+          else callbacksRef.current?.onReplyComplete?.();
         } catch (error) {
           if (!active || epoch !== pollEpoch) return;
           if (error instanceof ApiProblemError && [401, 403, 404].includes(error.status)) speech.stop();
