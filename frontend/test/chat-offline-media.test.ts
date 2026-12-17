@@ -285,3 +285,57 @@ test("私信首屏复用同账号同分箱的顺序，分页和本地删除不�
   session.abort();
   assert.equal(dm.cachedList("inbox"), undefined);
 });
+
+test("私信已读成功后，同一末条的迟到列表不能恢复未读，也不会清掉新消息", async () => {
+  const conversation = { id: "dm", other: { id: "peer" }, lastMessage: head, unread: 3 };
+  const newer = { ...conversation, lastMessage: { ...head, id: "new" }, unread: 1 };
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  let page = { items: [conversation], next: null };
+  const client = withLocalDms({
+    list: async () => { const current = page; await wait; return current; },
+    markRead: async () => ({ ...conversation, unread: 0 }),
+  } as unknown as DmClient, "owner", storage());
+  let receipts = 0;
+  const unsubscribe = client.subscribeRead(() => receipts++);
+  const stale = client.list("inbox");
+  await client.markRead("dm", head.id);
+  assert.equal(receipts, 1);
+  release();
+  assert.equal((await stale).items[0].unread, 0);
+  assert.equal(client.cachedList("inbox")?.items[0].unread, 0);
+
+  page = { items: [newer], next: null };
+  assert.equal((await client.list("inbox")).items[0].unread, 1);
+  unsubscribe();
+  await client.markRead("dm", head.id);
+  assert.equal(client.cachedList("inbox")?.items[0].unread, 1);
+  assert.equal(receipts, 1);
+});
+
+test("私信已读回包乱序与退出账号不会发布旧的已读位置", async () => {
+  const conversation = { id: "dm", other: { id: "peer" }, lastMessage: head, unread: 2 };
+  const session = new AbortController();
+  const replies: Array<(value: typeof conversation) => void> = [];
+  const client = withLocalDms({
+    list: async () => ({ items: [conversation], next: null }),
+    markRead: () => new Promise(resolve => { replies.push(resolve); }),
+  } as unknown as DmClient, "owner", storage(), session.signal);
+  await client.list("inbox");
+  let receipts = 0;
+  client.subscribeRead(() => receipts++);
+  const earlier = client.markRead("dm", "older");
+  const latest = client.markRead("dm", head.id);
+  replies[1]({ ...conversation, unread: 0 });
+  await latest;
+  replies[0]({ ...conversation, unread: 1 });
+  await earlier;
+  assert.equal(client.cachedList("inbox")?.items[0].unread, 0);
+  assert.equal(receipts, 1);
+  const pending = client.markRead("dm", head.id);
+  session.abort();
+  replies[2]({ ...conversation, unread: 0 });
+  await pending;
+  assert.equal(receipts, 1);
+  assert.equal(client.cachedList("inbox"), undefined);
+});
