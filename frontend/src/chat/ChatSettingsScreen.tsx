@@ -40,7 +40,7 @@ import { useSettingsResource } from "./useSettingsResource";
 const ACTIVITY = [["QUIET", "安静"], ["NORMAL", "适中"], ["ACTIVE", "活跃"]] as const;
 const INTERACTION = [["NONE", "不互动"], ["RARE", "偶尔"], ["NORMAL", "适中"], ["LIVELY", "热络"]] as const;
 const TIER = { ECONOMY: "回复更轻快，适合日常短聊", STANDARD: "兼顾回复速度与内容细节", PREMIUM: "适合需要更多细节的长对话" };
-const REACH_COPY = { OFF: "关闭后，家机不会主动发起闲聊。", SOMETIMES: "一阵子没聊时，家机偶尔会来打个招呼。", OFTEN: "一阵子没聊时，家机会更常主动联系你，夜间不会打扰。" };
+const REACH_COPY = { OFF: "关闭后，家机不会主动发起闲聊。", SOMETIMES: "至少 8 小时没聊时，家机可能主动联系你，每天最多发 1 次。", OFTEN: "至少 3 小时没聊时，家机可能主动联系你，每天最多发 2 次。" };
 const MEMORY_COPY = { OFF: "只保留已有记忆和你手动添加的内容。", SOMETIMES: "大约每聊 50 句整理一次长期记忆。", OFTEN: "大约每聊 10 句整理一次长期记忆。" };
 
 const PAGES = {
@@ -344,6 +344,10 @@ export function ChatSettingsScreen({
         return <Group><View style={s.padded}>
           <GlassSegmentedControl options={FREQUENCY_OPTIONS} value={value} disabled={saving} onChange={proactive => void save({ proactive })} />
           <Text style={s.meta}>{REACH_COPY[value]}</Text>
+          {value !== "OFF" && <>
+            <Text style={s.meta}>当地时间 23:00–08:00 免打扰，早晨可能延后。上一次主动消息未获回复，或超过 7 天没有聊天时，家机会暂停主动联系。</Text>
+            <Text style={s.meta}>主动联系可能调用模型，即使这次没有发出消息。用量和费用取决于连接及模型，发送上限不能用来计算费用。</Text>
+          </>}
         </View></Group>;
       }
       case "memory": {
