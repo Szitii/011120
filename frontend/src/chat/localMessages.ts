@@ -191,6 +191,14 @@ export function withLocalDms(client: DmClient, owner: string, storage: Storage, 
     lists.set(key, request);
     return request;
   }
+  const readListeners = new Set<() => void>();
+  let readRequest = 0;
+  const confirmedReads = new Map<string, { request: number; at: number; head: string | undefined; unread: number }>();
+  function reconcileUnread(conversation: DmConversation, started: number) {
+    const read = confirmedReads.get(conversation.id);
+    return read && started < read.at && conversation.lastMessage?.id === read.head
+      ? { ...conversation, unread: read.unread } : conversation;
+  }
   const revisions = new Map<string, number>();
   // A list or start request can predate a block even before we know its thread ID.
   let epoch = 0;
@@ -222,6 +230,7 @@ export function withLocalDms(client: DmClient, owner: string, storage: Storage, 
     revoked.set(id, ++epoch);
     latestPage.clear();
     people.delete(id);
+    confirmedReads.delete(id);
     warm.delete(id);
     await pages.remove(id);
   }
@@ -242,6 +251,10 @@ export function withLocalDms(client: DmClient, owner: string, storage: Storage, 
     ...client,
     cachedDm,
     cachedList,
+    subscribeRead(listener: () => void) {
+      readListeners.add(listener);
+      return () => { readListeners.delete(listener); };
+    },
     forgetDm: forget,
     async respond(...args: Parameters<DmClient["respond"]>) {
       const started = epoch;
@@ -255,12 +268,27 @@ export function withLocalDms(client: DmClient, owner: string, storage: Storage, 
     },
     async markRead(...args: Parameters<DmClient["markRead"]>) {
       const started = epoch;
-      const previous = people.get(args[0]);
+      const id = args[0];
+      const request = ++readRequest;
       const result = await client.markRead(...args);
+      if (stale(id, started) || (confirmedReads.get(id)?.request ?? 0) > request) return result;
+      const head = result.lastMessage?.id;
+      const at = ++epoch;
+      confirmedReads.set(id, { request, at, head, unread: result.unread });
       lists.clear();
-      if (previous && !stale(args[0], started) && people.get(args[0]) === previous) {
-        people.set(args[0], { ...previous, unread: result.unread });
+      const previous = people.get(id);
+      if (previous && previous.lastMessage?.id === head) {
+        people.set(id, { ...previous, unread: result.unread });
       }
+      const page = warm.get(id);
+      if (page && page.conversation.lastMessage?.id === head) {
+        warm.set(id, { ...page, conversation: { ...page.conversation, unread: result.unread } });
+      }
+      void pages.update(id, saved => ({
+        ...saved,
+        conversation: reconcileUnread(saved.conversation, at - 1),
+      }));
+      readListeners.forEach(listener => listener());
       return result;
     },
     async send(...args: Parameters<DmClient["send"]>) { return rememberSent(epoch, await client.send(...args)); },
@@ -287,13 +315,14 @@ export function withLocalDms(client: DmClient, owner: string, storage: Storage, 
           lists.clear();
           warm.clear();
           people.clear();
+          confirmedReads.clear();
           firstPages.clear();
           latestPage.clear();
           await pages.clear();
         }
         throw error;
       });
-      const items = page.items.filter(item => !stale(item.id, started));
+      const items = page.items.filter(item => !stale(item.id, started)).map(item => reconcileUnread(item, started));
       if (!cursor && latestPage.get(box) === token && !signal?.aborted) {
         firstPages.set(box, { ids: items.map(item => item.id), next: page.next });
       }
@@ -310,7 +339,7 @@ export function withLocalDms(client: DmClient, owner: string, storage: Storage, 
         throw error;
       });
       if (stale(args[0], started)) throw new Error("私信已更新");
-      const result = { ...page, conversation: project(page.conversation), items: visible(args[0], page.items) };
+      const result = { ...page, conversation: project(reconcileUnread(page.conversation, started)), items: visible(args[0], page.items) };
       if (!args[1] && revision === revisions.get(args[0])) remember(result);
       return result;
     },

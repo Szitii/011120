@@ -32,6 +32,7 @@ export function useDmPages(client: DmClient | undefined, owner: string | undefin
     if (!active || !client) { setPage(cache.current); return; }
     let live = true;
     let pending = false;
+    let readRefreshPending = false;
     async function read(more: boolean) {
       if (!live || pending || !client) return;
       const before = cache.current;
@@ -48,9 +49,20 @@ export function useDmPages(client: DmClient | undefined, owner: string | undefin
         return false;
       } finally {
         pending = false;
-        if (live) setPage(cache.current);
+        if (live) {
+          setPage(cache.current);
+          if (readRefreshPending) {
+            readRefreshPending = false;
+            void read(false);
+          }
+        }
       }
     }
+    const unsubscribe = client.subscribeRead?.(() => {
+      if (!live) return;
+      if (pending) readRefreshPending = true;
+      else void read(false);
+    });
     load.current = read;
     void read(false);
     const stop = poll(() => read(false), 10000, false);
@@ -58,6 +70,7 @@ export function useDmPages(client: DmClient | undefined, owner: string | undefin
       live = false;
       load.current = undefined;
       stop();
+      unsubscribe?.();
     };
   }, [active, client, owner, box]);
 
