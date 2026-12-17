@@ -615,12 +615,12 @@ export function ChatScreen({
     const session = sessionRef.current;
 
     void client.markRead(chatId, messageToRead).then(updated => {
+      onRead?.();
       if (session !== sessionRef.current) return;
       sendingRead.current = undefined;
       lastRead.current = key;
       setChat(current => current?.id === chatId
         ? { ...current, readUpTo: updated.readUpTo, unreadCount: updated.unreadCount } : current);
-      onRead?.();
     }).catch(() => {
       // The next successful refresh can retry the same visible read position.
       if (session === sessionRef.current) sendingRead.current = undefined;
