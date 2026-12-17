@@ -29,6 +29,13 @@ import { CommunityTransition } from "./src/community/CommunityTransition";
 import { CovenantSheet } from "./src/community/CovenantSheet";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { CommunityRequestScope } from "./src/community/request-scope";
+import {
+  applyPendingReadToChats,
+  applyPendingReadToSupportUnread,
+  createReadReceiptStore,
+  type PendingReadReceipt,
+} from "./src/chat/readReceiptCompensation";
+import { hasConnectionIssue, subscribeToConnectionStatus } from "./src/state/connection-status";
 import { createChatDraftStore } from "./src/chat/draftStore";
 import type { Badges, PlatformFeatures } from "../contracts/chat";
 import { useAppIsActive } from "./src/state/useAppIsActive";
@@ -607,9 +614,54 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
     if (local.imageStorage) local.imageStorage = cachedPhotoStorage(local.imageStorage, ownerId, account?.signal);
     return local;
   }, [client.api.chat, ownerId, account?.signal]);
+  const readReceipts = useMemo(() => (ownerId ? createReadReceiptStore(AsyncStorage, ownerId) : undefined), [ownerId]);
+  const [pendingReadsState, setPendingReadsState] = useState<{ owner?: string; items: readonly PendingReadReceipt[] }>({ items: [] });
+  useLayoutEffect(() => {
+    if (!readReceipts || !ownerId) {
+      setPendingReadsState({ owner: ownerId, items: [] });
+      return;
+    }
+    let mounted = true;
+    const unsubscribe = readReceipts.subscribe(items => {
+      if (mounted) setPendingReadsState({ owner: ownerId, items });
+    });
+    void readReceipts.list().then(items => {
+      if (mounted) setPendingReadsState({ owner: ownerId, items });
+    });
+    return () => {
+      mounted = false;
+      unsubscribe();
+    };
+  }, [ownerId, readReceipts]);
+  const pendingReads = useMemo(
+    () => (pendingReadsState.owner === ownerId ? pendingReadsState.items : []),
+    [ownerId, pendingReadsState],
+  );
+  const pendingChatReadMap = useMemo(() => {
+    const map = new Map<string, PendingReadReceipt>();
+    for (const item of pendingReads) if (item.kind === "chat") map.set(item.conversationId, item);
+    return map;
+  }, [pendingReads]);
+  const pendingDmReadMap = useMemo(() => {
+    const map = new Map<string, PendingReadReceipt>();
+    for (const item of pendingReads) if (item.kind === "dm") map.set(item.conversationId, item);
+    return map;
+  }, [pendingReads]);
+  const hasPendingSupportRead = useMemo(
+    () => pendingReads.some(item => item.kind === "support"),
+    [pendingReads],
+  );
   const forwardTargets = { chat: localChat, dms: dmsEnabled ? dms : undefined,
     owned: availableCompanions, groups: groupSendEnabled };
-  const inbox = useConversationInbox(localChat, ownerId, appActive, currentConversation, isChatMuted);
+  const rawInbox = useConversationInbox(localChat, ownerId, appActive, currentConversation, isChatMuted);
+  const displayedInboxItems = useMemo(
+    () => (rawInbox.items ? applyPendingReadToChats(rawInbox.items, pendingChatReadMap) : undefined),
+    [rawInbox.items, pendingChatReadMap],
+  );
+  const inbox = useMemo(
+    () => ({ ...rawInbox, items: displayedInboxItems }),
+    [rawInbox, displayedInboxItems],
+  );
   const conversationPreview = useMemo(() => localChat
     ? { items: inbox.items, error: inbox.error, read: localChat.listChats } : undefined,
     [localChat, inbox.items, inbox.error]);
@@ -694,9 +746,37 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
   const chatsUnread = ownerId ? (chatCount ?? badgeData?.chats ?? 0) : 0;
   const ownerInboxUnread = ownerId ? Math.max(0, (badgeData?.ownerInbox ?? 0) - (pendingNotices?.ownerInbox ?? 0)) : 0;
   const supportClient = supportsSupport(client.api.chat) ? client.api.chat : undefined;
-  const feedbackUnread = ownerId ? (badgeData?.support ?? 0) : 0;
+  const feedbackUnread = applyPendingReadToSupportUnread(ownerId ? (badgeData?.support ?? 0) : 0, hasPendingSupportRead);
   const privateUnread = privateUnreadCount(dmsEnabled, badgeData);
   const messagesBadge = resolveMessagesTabBadge(chatsUnread + privateUnread + feedbackUnread, communityUnread + ownerInboxUnread);
+  useEffect(() => {
+    if (!appActive || !readReceipts || !authenticatedOwner) return;
+    let mounted = true;
+    let flushing = false;
+    const flushNow = () => {
+      if (!mounted || flushing || hasConnectionIssue() || account?.signal.aborted) return;
+      flushing = true;
+      void readReceipts.flush({
+        signal: account?.signal,
+        chatClient: localChat ?? client.api.chat,
+        dmClient: dmsEnabled ? dms : undefined,
+      }).then(kinds => {
+        if (!mounted || !kinds.size) return;
+        if (kinds.has("chat")) refreshChatBadges();
+        else refreshBadges();
+      }).finally(() => {
+        flushing = false;
+      });
+    };
+    flushNow();
+    const unsubscribe = subscribeToConnectionStatus(() => {
+      if (!hasConnectionIssue()) flushNow();
+    });
+    return () => {
+      mounted = false;
+      unsubscribe();
+    };
+  }, [appActive, authenticatedOwner, account?.signal, client.api.chat, dms, dmsEnabled, localChat, readReceipts, refreshBadges, refreshChatBadges]);
   const profileKey = profileId ? `${viewerKey}:${profileId}` : undefined;
   const encounterKey = encounterId ? `${viewerKey}:${encounterId}` : undefined;
   const detailScope = useRef({ profileKey, encounterKey, profileRequest: 0, encounterRequest: 0 });
@@ -1438,6 +1518,8 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
             onDmThread={conversationId => openFromTab("messages", { type: "dm-thread", conversationId })}
             ownerId={ownerId}
             draftStore={canUseChat ? chatDrafts : undefined}
+            readReceipts={readReceipts}
+            pendingDmReads={pendingDmReadMap}
             unread={{ chats: chatsUnread, community: communityUnread, owner: ownerInboxUnread }}
             supportUnread={feedbackUnread}
             onOpenSupport={ownerId && supportClient ? () => openFromTab("messages", { type: "feedback" }) : undefined}
@@ -1580,7 +1662,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
       )}
 
       {route.type === "feedback" && ownerId && supportClient && (
-        <FeedbackScreen key={viewerKey} client={supportClient} onRead={refreshNoticeBadges.refresh} />
+        <FeedbackScreen key={viewerKey} client={supportClient} readReceipts={readReceipts} onRead={refreshNoticeBadges.refresh} />
       )}
 
       {route.type === "album" && homeScope && route.companionId === homeScope.companionId && (
@@ -1611,6 +1693,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
             setNav(current => pushRoute(current, { type: "skill-hall", companionId: route.companionId, skillId })) : undefined}
           onConversationDeleted={route.chatId ? () => {
             chatDrafts.outbox.clear(route.chatId!);
+            void readReceipts?.remove("chat", route.chatId!);
             refreshBadges();
             setNav(current => {
               if (current.stack.at(-1) !== route) return current;
@@ -1663,6 +1746,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
           ownerName={identityLabel(identityValue, ownerNickname)} ownerAvatar={ownerAvatar}
           client={dms} community={targetCommunity} viewer={viewer} route={route} enabled={dmsEnabled} active={appActive}
           draftStore={chatDrafts}
+          readReceipts={readReceipts}
           onBack={goBack} onBadgeRefresh={refreshBadges} onOpenBirthday={!birth.value?.birthDate ? openBirthday : undefined}
           onSent={conversationId => setNav(current => current.stack.at(-1) === route
             ? { ...current, stack: [...current.stack.slice(0, -1), { type: "dm-thread", conversationId }] } : current)}
@@ -1678,6 +1762,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
           albumCompanionId={screenshotId}
           onLocalDelete={() => void inbox.refresh()}
           draftStore={chatDrafts}
+          readReceipts={readReceipts}
           initialChatId={route.chatId}
           initialHistorySelection={route.historySelection}
           onHistoryApplied={route.historySelection ? () => setNav(current => {

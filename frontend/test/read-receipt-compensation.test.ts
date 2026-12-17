@@ -1,0 +1,177 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  applyPendingReadToChats,
+  applyPendingReadToDms,
+  applyPendingReadToSupportUnread,
+  createReadReceiptStore,
+  type ReadReceiptStorage,
+} from "../src/chat/readReceiptCompensation.ts";
+import type { Chat } from "../../contracts/chat.ts";
+import type { DmConversation } from "../../contracts/dms.ts";
+
+function memoryStorage(): ReadReceiptStorage {
+  const map = new Map<string, string>();
+  return {
+    async getItem(key) {
+      return map.get(key) ?? null;
+    },
+    async setItem(key, value) {
+      map.set(key, value);
+    },
+    async removeItem(key) {
+      map.delete(key);
+    },
+  };
+}
+
+function makeChat(id: string, unreadCount: number, msgId: string, sentAt: string): Chat {
+  return {
+    id,
+    direct: true,
+    title: id,
+    members: [],
+    activeAt: sentAt,
+    typing: [],
+    recording: [],
+    replying: false,
+    unreadCount,
+    lastMessage: {
+      id: msgId,
+      companionId: "comp-1",
+      sentAt,
+      body: "hello",
+      mentions: [],
+      status: "SENT",
+      failure: null,
+      retryable: false,
+    },
+  };
+}
+
+function makeDm(id: string, unread: number, msgId: string, sentAt: string): DmConversation {
+  return {
+    id,
+    state: "OPEN",
+    requestedByMe: true,
+    canSend: true,
+    unread,
+    createdAt: sentAt,
+    updatedAt: sentAt,
+    other: { id: "u-1", kind: "HUMAN", displayName: "好友", handle: "", avatar: null, bio: "", closed: false },
+    lastMessage: {
+      id: msgId,
+      conversationId: id,
+      senderId: "u-1",
+      mine: false,
+      body: "hi",
+      share: null,
+      sentAt,
+    },
+  };
+}
+
+test("readReceiptCompensation never downgrades newer read position and preserves newer offline reads", async () => {
+  const storage = memoryStorage();
+  const store = createReadReceiptStore(storage, "owner-1");
+
+  await store.record({ kind: "chat", conversationId: "c1", messageId: "m2", sentAt: "2026-12-18T01:02:00.000Z" });
+  await store.record({ kind: "chat", conversationId: "c1", messageId: "m1", sentAt: "2026-12-18T01:01:00.000Z" });
+
+  let list = await store.list();
+  assert.equal(list.length, 1);
+  assert.equal(list[0]?.messageId, "m2");
+
+  // Confirming an older message must not clear the newer offline read receipt.
+  await store.clearIfCovered("chat", "c1", "2026-12-18T01:01:00.000Z", "m1");
+  list = await store.list();
+  assert.equal(list.length, 1);
+  assert.equal(list[0]?.messageId, "m2");
+
+  // Confirming the covered message clears it.
+  await store.clearIfCovered("chat", "c1", "2026-12-18T01:02:00.000Z", "m2");
+  assert.equal((await store.list()).length, 0);
+});
+
+test("readReceiptCompensation persists across restart, flushes online, drops 404, and stops on abort or transient failure", async () => {
+  const storage = memoryStorage();
+  const store1 = createReadReceiptStore(storage, "owner-1");
+  await store1.record({ kind: "chat", conversationId: "c1", messageId: "m10", sentAt: "2026-12-18T01:10:00.000Z" });
+  await store1.record({ kind: "dm", conversationId: "d1", messageId: "dm5", sentAt: "2026-12-18T01:11:00.000Z" });
+  await store1.record({ kind: "support", conversationId: "support" });
+
+  // Simulated restart + transient offline failure stops without losing entries.
+  const store2 = createReadReceiptStore(storage, "owner-1");
+  const firstFlush = await store2.flush({
+    chatClient: {
+      markRead: async () => {
+        throw new TypeError("Network request failed");
+      },
+      readSupport: async () => ({ unread: 0 }),
+    },
+    dmClient: {
+      markRead: async () => makeDm("d1", 0, "dm5", "2026-12-18T01:11:00.000Z"),
+    },
+  });
+  assert.equal(firstFlush.size, 0);
+  assert.equal((await store2.list()).length, 3);
+
+  // Back online: c1 throws 404 (dropped), d1 and support succeed (cleared).
+  const calls: string[] = [];
+  const secondFlush = await store2.flush({
+    chatClient: {
+      markRead: async id => {
+        calls.push(`chat:${id}`);
+        throw Object.assign(new Error("Not found"), { status: 404 });
+      },
+      readSupport: async () => {
+        calls.push("support");
+        return { unread: 0 };
+      },
+    },
+    dmClient: {
+      markRead: async (id, msgId) => {
+        calls.push(`dm:${id}:${msgId}`);
+        return makeDm(id, 0, msgId, "2026-12-18T01:11:00.000Z");
+      },
+    },
+  });
+  assert.deepEqual(calls, ["chat:c1", "dm:d1:dm5", "support"]);
+  assert.equal(secondFlush.has("dm"), true);
+  assert.equal(secondFlush.has("support"), true);
+  assert.equal((await store2.list()).length, 0);
+
+  // Account isolation: owner-2 has its own separate queue.
+  const other = createReadReceiptStore(storage, "owner-2");
+  await other.record({ kind: "chat", conversationId: "c2", messageId: "m1", sentAt: "2026-12-18T01:00:00.000Z" });
+  const ac = new AbortController();
+  ac.abort();
+  await other.flush({
+    signal: ac.signal,
+    chatClient: {
+      markRead: async () => {
+        throw new Error("must not run after abort");
+      },
+    },
+  });
+  assert.equal((await other.list()).length, 1);
+});
+
+test("pending read projections clear covered unread counts and keep newly arrived messages unread", () => {
+  const chatMap = new Map([
+    ["c1", { kind: "chat" as const, conversationId: "c1", messageId: "m2", sentAt: "2026-12-18T01:02:00.000Z", updatedAt: "2026-12-18T01:02:01.000Z" }],
+  ]);
+  const coveredChat = makeChat("c1", 3, "m2", "2026-12-18T01:02:00.000Z");
+  const newerChat = makeChat("c1", 1, "m3", "2026-12-18T01:03:00.000Z");
+  assert.equal(applyPendingReadToChats([coveredChat], chatMap)[0]?.unreadCount, 0);
+  assert.equal(applyPendingReadToChats([newerChat], chatMap)[0]?.unreadCount, 1);
+
+  const dmMap = new Map([
+    ["d1", { kind: "dm" as const, conversationId: "d1", messageId: "dm2", sentAt: "2026-12-18T01:02:00.000Z", updatedAt: "2026-12-18T01:02:01.000Z" }],
+  ]);
+  assert.equal(applyPendingReadToDms([makeDm("d1", 2, "dm2", "2026-12-18T01:02:00.000Z")], dmMap)[0]?.unread, 0);
+  assert.equal(applyPendingReadToDms([makeDm("d1", 1, "dm3", "2026-12-18T01:03:00.000Z")], dmMap)[0]?.unread, 1);
+
+  assert.equal(applyPendingReadToSupportUnread(4, true), 0);
+  assert.equal(applyPendingReadToSupportUnread(4, false), 4);
+});

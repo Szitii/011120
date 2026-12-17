@@ -63,6 +63,7 @@ import type { HistorySelection } from "./history-search";
 import { prepareBatch } from "./photoBatch";
 import { RequestTimeoutError, withRequestDeadline } from "../state/request-deadline";
 import { makeIdempotencyKey } from "./client";
+import type { ReadReceiptStore } from "./readReceiptCompensation";
 import { chatDraftKey, type ChatDraftStore } from "./draftStore";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { MediaLightbox } from "../components/MediaLightbox";
@@ -149,6 +150,7 @@ export function ChatScreen({
   retryFeatures,
   onAvailabilityChanged,
   draftStore,
+  readReceipts,
 }: {
   client: ReturnType<typeof withLocalMessages>;
   forwardTargets: ForwardTargets;
@@ -156,6 +158,7 @@ export function ChatScreen({
   albumCompanionId?: string;
   onLocalDelete: () => void;
   draftStore: ChatDraftStore;
+  readReceipts?: ReadReceiptStore;
   initialChatId?: string;
   initialHistorySelection?: HistorySelection;
   onHistoryApplied?: () => void;
@@ -618,19 +621,26 @@ export function ChatScreen({
     if (sendingRead.current || lastRead.current === key) return;
     sendingRead.current = key;
     const session = sessionRef.current;
+    const readSentAt = messages.find(item => item.id === messageToRead)?.sentAt;
 
     void client.markRead(chatId, messageToRead).then(updated => {
+      void readReceipts?.clearIfCovered("chat", chatId, readSentAt, messageToRead);
       onRead?.();
       if (session !== sessionRef.current) return;
       sendingRead.current = undefined;
       lastRead.current = key;
       setChat(current => current?.id === chatId && current.lastMessage?.id === updated.lastMessage?.id
         ? { ...current, readUpTo: updated.readUpTo, unreadCount: updated.unreadCount } : current);
-    }).catch(() => {
-      // The next successful refresh can retry the same visible read position.
-      if (session === sessionRef.current) sendingRead.current = undefined;
+    }).catch(failure => {
+      if (session !== sessionRef.current) return;
+      sendingRead.current = undefined;
+      if (!(failure instanceof ApiProblemError && [401, 403, 404].includes(failure.status))) {
+        lastRead.current = key;
+        void readReceipts?.record({ kind: "chat", conversationId: chatId, messageId: messageToRead, sentAt: readSentAt });
+        onRead?.();
+      }
     });
-  }, [client, appActive, loading, chat, messageToRead, onRead]);
+  }, [client, appActive, loading, chat, messageToRead, messages, onRead, readReceipts]);
 
   const loadLatest = useCallback(async (targetChatId: string, silent = false, selection?: HistorySelection) => {
     if (silent && pollInFlightRef.current) return;
