@@ -18,6 +18,20 @@ const minimal = (extra: Record<string, unknown> = {}) => ({
 const one = (extra: Record<string, unknown> = {}): Case => validateCases(minimal(extra)).cases[0]!;
 const typed = (...texts: string[]): Bubble[] => texts.map(text => ({ text, voice: false }));
 
+describe("连续相处补充用例", () => {
+  it("preserves corrections and the latest request in the actual model prompt", () => {
+    const file = loadCases("backend/eval/aliveness/continuity.json");
+    assert.deepEqual(file.cases.map(item => item.id), ["cancelled-interview", "corrected-cat", "no-advice", "return-new-topic", "film-opinion-xiaoman", "film-opinion-amo"]);
+    for (const item of file.cases) {
+      const { turn, memories, now } = claimOf(file, item, "m");
+      const prompt = replyPrompt(turn, memories, {}, now);
+      const combined = `${prompt.system}\n${prompt.user}`;
+      for (const message of item.turns) assert.ok(combined.includes(message.text), `${item.id}: ${message.text}`);
+      assert.ok(prompt.system.includes(file.personas[item.persona]!.summary));
+    }
+  });
+});
+
 describe("活人感用例文件", () => {
   it("the shipped cases load, cover the asked situations, and each fits the production prompt", () => {
     const file = loadCases();

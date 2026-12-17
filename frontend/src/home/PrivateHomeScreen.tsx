@@ -81,9 +81,11 @@ export function PrivateHomeScreen({
   const capsuleRim = skin.isDark ? "rgba(255,255,255,0.16)" : "rgba(255,255,255,0.72)";
   const [externalAction, setExternalAction] = useState<{ key: number; action: CompanionAction } | null>(null);
   const [companionSpeech, setCompanionSpeech] = useState<string | null>(null);
+  const [homeRevision, setHomeRevision] = useState(0);
   const submitAction = useHomeAction(chatClient, scope?.companionId, isActive, {
     onCompanionAction: action => setExternalAction(prev => ({ key: (prev?.key ?? 0) + 1, action })),
     onCompanionSpeech: setCompanionSpeech,
+    onReplyComplete: () => setHomeRevision(value => value + 1),
   });
   const pendingCapture = useRef(false);
   const [capturing, setCapturing] = useState(false);
@@ -116,7 +118,7 @@ export function PrivateHomeScreen({
       if (current) setRecap({ client: chatClient, id: companionId, data });
     }).catch(() => { if (current) setRecap(undefined); });
     return () => { current = false; };
-  }, [chatClient, companionId, foreground, isActive]);
+  }, [chatClient, companionId, foreground, isActive, homeRevision]);
   const [recapId, setRecapId] = useState<string>();
   useEffect(() => {
     if (!isActive || switcherOpen || !foreground || recapId !== companionId) setRecapId(undefined);
