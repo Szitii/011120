@@ -10,7 +10,10 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  View
+  View,
+  useWindowDimensions,
+  type StyleProp,
+  type ViewStyle,
 } from "react-native";
 import { Pressable } from "./components/TouchTarget";
 import { ApiProblemError, safeClientMessage, type AgeGate } from "./adapters/real-api";
@@ -609,7 +612,7 @@ export function MyScreen({
   );
 }
 
-function ProfilePostEntrance({ index, reduced, children }: { index: number; reduced: boolean; children: React.ReactNode }) {
+function ProfilePostEntrance({ index, reduced, children, style }: { index: number; reduced: boolean; children: React.ReactNode; style?: StyleProp<ViewStyle> }) {
   const progress = useRef(new Animated.Value(0)).current;
   useEffect(() => {
     if (reduced) return;
@@ -619,10 +622,10 @@ function ProfilePostEntrance({ index, reduced, children }: { index: number; redu
     animation.start();
     return () => animation.stop();
   }, [index, progress, reduced]);
-  return <Animated.View style={!reduced && {
+  return <Animated.View style={[style, !reduced && {
     opacity: progress,
     transform: [{ translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [18, 0] }) }],
-  }}>{children}</Animated.View>;
+  }]}>{children}</Animated.View>;
 }
 
 function MyCommunityContent({ client, actorKind, actorId, authorId, tab, revision, refreshTick, onOpenPost }: {
@@ -637,6 +640,10 @@ function MyCommunityContent({ client, actorKind, actorId, authorId, tab, revisio
 }) {
   const styles = useThemedStyles(createStyles);
   const reducedMotion = useReducedMotion();
+  const { fontScale } = useWindowDimensions();
+  const [contentWidth, setContentWidth] = useState(0);
+  const tileWidth = (contentWidth - CHROME.gridGap) / 2;
+  const twoColumns = tab !== "posts" && tileWidth >= 140 && fontScale < 1.35;
   const scope = useRef(new CommunityRequestScope());
   const [page, setPage] = useState<{ items: CommunityPost[]; nextCursor: string | null }>();
   const [loading, setLoading] = useState(true);
@@ -687,33 +694,40 @@ function MyCommunityContent({ client, actorKind, actorId, authorId, tab, revisio
     <View style={styles.privateHomeRecordList}>
       {tab === "bookmarks" && <Text style={styles.myContentNote}>只有你能看到自己的收藏。</Text>}
       {tab === "likes" && <Text style={styles.myContentNote}>这里只显示近期还能看到的动态。</Text>}
-      {page?.items.map((post, index) => {
-        const images = post.media?.filter(item => item.kind === "IMAGE") ?? [];
-        const firstImage = images[0];
-        return (
-          <ProfilePostEntrance key={post.id} index={index} reduced={reducedMotion}><Pressable accessibilityRole="button" onPress={() => onOpenPost(post.id)}
-            style={({ pressed }) => [styles.privateHomeRecordRow, pressed && styles.myRowPressed]}>
-            <View style={styles.privateHomeRecordText}>
-              {tab !== "posts" && <Text numberOfLines={1} style={styles.recordAuthor}>{post.author.displayName}</Text>}
-              <Text style={styles.privateHomeRecordTitle} numberOfLines={3}>
-                {post.body.trim() || (images.length ? `${images.length} 张照片` : "查看动态")}
-              </Text>
-              <Text style={styles.privateHomeRecordCaption}>
-                {[formatDate(post.createdAt), post.likeCount > 0 && `${post.likeCount} 个赞`,
-                  post.commentsCount > 0 && `${post.commentsCount} 条评论`].filter(Boolean).join("  ·  ")}
-              </Text>
+      <View onLayout={event => setContentWidth(event.nativeEvent.layout.width)}
+        style={twoColumns ? styles.myContentGrid : styles.privateHomeRecordList}>
+        {page?.items.map((post, index) => {
+          const images = post.media?.filter(item => item.kind === "IMAGE") ?? [];
+          const firstImage = images[0];
+          const artwork = firstImage && (
+            <View style={[styles.myThumbnail, twoColumns && styles.myGridCover]}>
+              <AuthPostImage path={firstImage.path} alt={firstImage.alt} postId={post.id}
+                publicMedia={post.visibility === "PUBLIC"} resolveMedia={client.postMediaSource}
+                cacheScope={`${actorKind}:${actorId}`} style={StyleSheet.absoluteFill} />
+              {images.length > 1 && <Text style={styles.myThumbnailCount}>+{images.length - 1}</Text>}
             </View>
-            {firstImage && (
-              <View style={styles.myThumbnail}>
-                <AuthPostImage path={firstImage.path} alt={firstImage.alt} postId={post.id}
-                  publicMedia={post.visibility === "PUBLIC"} resolveMedia={client.postMediaSource}
-                  cacheScope={`${actorKind}:${actorId}`} style={StyleSheet.absoluteFill} />
-                {images.length > 1 && <Text style={styles.myThumbnailCount}>+{images.length - 1}</Text>}
-              </View>
-            )}
-          </Pressable></ProfilePostEntrance>
-        );
-      })}
+          );
+          return (
+            <ProfilePostEntrance key={post.id} index={index} reduced={reducedMotion} style={twoColumns ? { width: tileWidth } : undefined}>
+              <Pressable accessibilityRole="button" onPress={() => onOpenPost(post.id)}
+                style={({ pressed }) => [styles.privateHomeRecordRow, twoColumns && styles.myGridCard, pressed && styles.myRowPressed]}>
+                {twoColumns && artwork}
+                <View style={twoColumns ? styles.myGridText : styles.privateHomeRecordText}>
+                  {tab !== "posts" && <Text numberOfLines={1} style={styles.recordAuthor}>{post.author.displayName}</Text>}
+                  <Text style={styles.privateHomeRecordTitle} numberOfLines={twoColumns && !firstImage ? 5 : 3}>
+                    {post.body.trim() || (images.length ? `${images.length} 张照片` : "查看动态")}
+                  </Text>
+                  <Text style={styles.privateHomeRecordCaption}>
+                    {[formatDate(post.createdAt), post.likeCount > 0 && `${post.likeCount} 个赞`,
+                      post.commentsCount > 0 && `${post.commentsCount} 条评论`].filter(Boolean).join("  ·  ")}
+                  </Text>
+                </View>
+                {!twoColumns && artwork}
+              </Pressable>
+            </ProfilePostEntrance>
+          );
+        })}
+      </View>
       {!failed && page?.items.length === 0 && <GlassEmptyState icon="albums-outline" title={empty} compact />}
       {loading && !page && <DewdropLoader size="sm" accessibilityLabel="正在加载个人内容" />}
       {failed && <>
@@ -791,6 +805,10 @@ export const createStyles = (ui: UiPalette) => StyleSheet.create({
     alignItems: "center",
     gap: CHROME.gridGap,
   },
+  myContentGrid: { flexDirection: "row", flexWrap: "wrap", gap: CHROME.gridGap, alignItems: "flex-start" },
+  myGridCard: { flexDirection: "column", alignItems: "stretch" },
+  myGridCover: { width: "100%", height: undefined, aspectRatio: 4 / 3 },
+  myGridText: { gap: 6 },
   myRowPressed: { opacity: 0.8 },
   myThumbnail: { width: 68, height: 68, overflow: "hidden", borderRadius: RADIUS.micro, backgroundColor: ui.accentWash },
   myThumbnailCount: { position: "absolute", right: 4, bottom: 4, overflow: "hidden", backgroundColor: ui.accent,

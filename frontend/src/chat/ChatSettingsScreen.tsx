@@ -41,7 +41,7 @@ const ACTIVITY = [["QUIET", "安静"], ["NORMAL", "适中"], ["ACTIVE", "活跃"
 const INTERACTION = [["NONE", "不互动"], ["RARE", "偶尔"], ["NORMAL", "适中"], ["LIVELY", "热络"]] as const;
 const TIER = { ECONOMY: "回复更轻快，适合日常短聊", STANDARD: "兼顾回复速度与内容细节", PREMIUM: "适合需要更多细节的长对话" };
 const REACH_COPY = { OFF: "关闭后，家机不会主动发起闲聊。", SOMETIMES: "至少 8 小时没聊时，家机可能主动联系你，每天最多发 1 次。", OFTEN: "至少 3 小时没聊时，家机可能主动联系你，每天最多发 2 次。" };
-const MEMORY_COPY = { OFF: "只保留已有记忆和你手动添加的内容。", SOMETIMES: "大约每聊 50 句整理一次长期记忆。", OFTEN: "大约每聊 10 句整理一次长期记忆。" };
+const MEMORY_COPY = { OFF: "只保留已有记忆和你手动添加的内容。", SOMETIMES: "大约每收到 50 条用户消息整理一次长期记忆。", OFTEN: "大约每收到 10 条用户消息整理一次长期记忆。" };
 
 const PAGES = {
   appearance: "气泡皮肤与聊天背景",
@@ -356,6 +356,7 @@ export function ChatSettingsScreen({
           {form ? <Group title="自动记忆"><View style={s.padded}>
             <GlassSegmentedControl options={FREQUENCY_OPTIONS} value={value} disabled={saving} onChange={autoMemory => void save({ autoMemory })} />
             <Text style={s.meta}>{MEMORY_COPY[value]}</Text>
+            {value !== "OFF" && <Text style={s.meta}>整理时可能调用模型，用量取决于当前连接。达到条数后，家机也可能没有新的长期记忆可保存。</Text>}
           </View></Group> : pendingView}
           {companionId && client.listMemories && <MemorySettings client={client} companionId={companionId} resource={memory} />}
         </>;
