@@ -56,10 +56,10 @@ export function AgeAccessScreen({ gate, client, clearPending, onRetry, onSignOut
   const busy = page === "export";
   return <ScrollView contentContainerStyle={styles.content}>
     <Text accessibilityRole="header" style={[styles.title, { color: ui.ink }]}>
-      {missing ? "请确认生日" : "当前账号暂不能使用"}
+      {missing ? "确认你的年龄" : "当前账号暂不能使用"}
     </Text>
     <Text style={{ color: ui.muted, lineHeight: 22 }}>{missing
-      ? "年满 18 周岁才能使用。请填写真实生日。如果已在其他设备填写，点「重新检查」即可。"
+      ? "本应用仅向年满 18 周岁的用户开放。请填写真实出生日期。如果已在其他设备填写，点「重新检查」即可。"
       : "根据已填写的生日，你还未满 18 周岁。如果生日填错了，请联系官方支持。"}</Text>
     {canFill && <CommunityButton primary disabled={busy} label="填写生日" onPress={() => setPage("birthday")} />}
     <GlassSettingsGroup>

@@ -1,3 +1,4 @@
+import { formatChineseDateTime } from "../utils/dateFormat";
 import { poll } from "../state/polling";
 import { GlassEmptyState } from "../components/GlassEmptyState";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
@@ -183,7 +184,7 @@ export function FeedbackScreen({ client, readReceipts, onRead }: {
                 {label && <Text style={styles.label}>{label}</Text>}
                 <Text selectable style={[styles.body, item.kind === "ANNOUNCEMENT" && styles.announcement]}>{item.body}</Text>
                 {item.kind === "NOTICE" && <Text style={styles.meta}>如需申诉，请直接在此对话中回复。</Text>}
-                <Text style={styles.meta}>{new Date(item.createdAt).toLocaleString()}</Text>
+                <Text style={styles.meta}>{formatChineseDateTime(item.createdAt)}</Text>
               </View>;
             }}
             ListEmptyComponent={!error ? <GlassEmptyState compact icon="chatbubble-ellipses-outline" title="还没有消息" subtitle="有问题可以直接发给人工客服。" /> : undefined}

@@ -1,5 +1,6 @@
 import type { Chat, ChatMessage } from "../../../contracts/chat.ts";
-import { displayChatContent, HIDDEN_CHAT_TOOL_CONTENT, isFavoriteSticker } from "../chat/chat-content.ts";
+import type { DmMessage } from "../../../contracts/dms.ts";
+import { decodeRecord, displayChatContent, HIDDEN_CHAT_TOOL_CONTENT, isFavoriteSticker, stripChatToolMarkup } from "../chat/chat-content.ts";
 import { formatChatAction } from "../chat/actions.ts";
 import { compareChatMessages } from "../chat/unread.ts";
 
@@ -21,6 +22,18 @@ export function conversationSummary(message: ChatMessage | null): string {
   if (message.images?.length && (!text || text === "[图片]")) return "图片";
   if (toolOnly) return HIDDEN_CHAT_TOOL_CONTENT;
   return text.replace(/\s+/g, " ").trim() || "轻点开始聊聊";
+}
+
+export function dmConversationSummary(message: DmMessage | null | undefined): string {
+  if (!message) return "轻点开始聊聊";
+  if (message.body) {
+    const preview = decodeRecord(message.body)?.title ?? stripChatToolMarkup(message.body).replace(/\s+/g, " ").trim();
+    if (preview) return preview;
+  }
+  if (message.share) {
+    return message.share.kind === "COMMENT" ? "分享了一条评论" : "分享了一条动态";
+  }
+  return "轻点开始聊聊";
 }
 
 export function chatUnreadTotal(chats: readonly Chat[]): number | undefined {

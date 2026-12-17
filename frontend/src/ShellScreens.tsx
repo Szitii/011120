@@ -1,3 +1,4 @@
+import { formatChineseRelativeDate } from "./utils/dateFormat";
 import { CommunityRequestScope } from "./community/request-scope";
 import { useThemedStyles } from "./theme/SkinProvider";
 import type { UiPalette } from "./theme/skinTokens";
@@ -57,12 +58,7 @@ const LOCAL_PREVIEW_IMAGES: Record<string, number> = {
 };
 
 function formatDate(value: string): string {
-  const diffMin = Math.max(0, Math.floor((Date.now() - new Date(value).getTime()) / 60000));
-  if (diffMin < 1) return "刚刚";
-  if (diffMin < 60) return `${diffMin} 分钟前`;
-  const diffHr = Math.floor(diffMin / 60);
-  if (diffHr < 24) return `${diffHr} 小时前`;
-  return new Date(value).toLocaleString([], { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  return formatChineseRelativeDate(value);
 }
 
 export function identityLabel(identity?: ActiveIdentityContext, ownerNickname?: string): string {

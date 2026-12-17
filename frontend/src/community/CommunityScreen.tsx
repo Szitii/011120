@@ -1609,9 +1609,11 @@ export function CommunityScreen({
               onCommentPress={canCompose ? () => composerInput.current?.focus() : undefined}
               likeDisabled={busy}
             />
-            <Text accessibilityRole="header" style={localStyles.detailCommentsHeading}>
-              评论（{data.value.post.commentsCount}）
-            </Text>
+            {(placeholder !== "empty" || data.value.post.commentsCount > 0 || data.value.comments.items.length > 0) && (
+              <Text accessibilityRole="header" style={localStyles.detailCommentsHeading}>
+                评论（{data.value.post.commentsCount}）
+              </Text>
+            )}
             {targetCommentId && !targetCommentFound && !loading && !error && (!nextCursor || lookupLimitReached) && (
               <Text accessibilityLiveRegion="polite" style={s.meta}>
                 {locateNested && resolvedComment?.id !== notificationTargetCommentId ? "正在定位这条评论…"
@@ -2212,7 +2214,7 @@ function PostDetailFloatingComposer({
               size={15}
             />
             <Text style={[floatingComposerStyles.identityHintText, { color: ui.muted }]} numberOfLines={1}>
-              {speakerName ? `当前以 ${speakerName}（${speakerRole}）身份发言` : `当前以${speakerRole}身份发言`}
+              {speakerName ? `${speakerName} · ${speakerRole}` : speakerRole}
             </Text>
           </View>
 
