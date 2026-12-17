@@ -425,7 +425,7 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
                 >
                   <View style={styles.avatarWrap}>
                     <View style={styles.officialAvatar}><Ionicons name="shield-checkmark" size={22} color={ui.accentInk} /></View>
-                    {supportUnread > 0 && <View style={styles.unreadDot} />}
+                    {supportUnread > 0 && <View style={[styles.unreadPill, styles.avatarBadge]}><Text style={styles.unreadCount}>{supportUnread > 99 ? "99+" : supportUnread}</Text></View>}
                   </View>
                   <View style={styles.chatMain}>
                     <View style={styles.chatHeaderRow}>
@@ -437,9 +437,6 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
                     </View>
                     <View style={styles.chatFooterRow}>
                       <Text style={styles.chatPreview} numberOfLines={1}>{supportLatest?.body ?? "人工客服、系统通知与公告"}</Text>
-                      {supportUnread > 0 && <View style={styles.unreadPill}>
-                        <Text style={styles.unreadCount}>{supportUnread > 99 ? "99+" : supportUnread}</Text>
-                      </View>}
                     </View>
                   </View>
                 </PressableScale>
@@ -469,7 +466,7 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
                   >
                     <View style={styles.avatarWrap}>
                       <StableAvatar entityId={dm.other.id} name={dm.other.displayName} role="owner" uri={dm.other.avatar} size={46} />
-                      {dmUnread > 0 && <View style={styles.unreadDot} />}
+                      {dmUnread > 0 && <View style={[styles.unreadPill, styles.avatarBadge]}><Text style={styles.unreadCount}>{dmUnread > 99 ? "99+" : dmUnread}</Text></View>}
                     </View>
                     <View style={styles.chatMain}>
                       <View style={styles.chatHeaderRow}>
@@ -498,9 +495,6 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
                               accessibilityLabel="存在发送失败的消息"
                             />
                           )}
-                          {dmUnread > 0 && <View style={styles.unreadPill}>
-                            <Text style={styles.unreadCount}>{dmUnread > 99 ? "99+" : dmUnread}</Text>
-                          </View>}
                         </View>
                       </View>
                     </View>
@@ -555,7 +549,7 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
                     >
                       <View style={styles.avatarWrap}>
                         <StableAvatar entityId={member?.companionId ?? chat.id} name={title} role="companion" uri={member?.avatar} size={46} />
-                        {hasUnread && <View style={[styles.unreadDot, isMuted && styles.unreadDotMuted]} />}
+                        {hasUnread && (isMuted ? <View style={[styles.unreadDot, styles.unreadDotMuted]} /> : <View style={[styles.unreadPill, styles.avatarBadge]}><Text style={styles.unreadCount}>{(chat.unreadCount ?? 0) > 99 ? "99+" : chat.unreadCount}</Text></View>)}
                       </View>
                     </Pressable>
                     <PressableScale
@@ -622,13 +616,6 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
                                 color={ui.muted}
                                 accessibilityLabel="已免打扰"
                               />
-                            )}
-                            {hasUnread && (
-                              <View style={[styles.unreadPill, isMuted && styles.unreadPillMuted]}>
-                                <Text style={[styles.unreadCount, isMuted && styles.unreadCountMuted]}>
-                                  {(chat.unreadCount ?? 0) > 99 ? "99+" : chat.unreadCount}
-                                </Text>
-                              </View>
                             )}
                           </View>
                         </View>
@@ -965,11 +952,8 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  unreadPillMuted: {
-    backgroundColor: ui.accentWash,
-  },
+  avatarBadge: { position: "absolute", top: -5, right: -7 },
   unreadCount: { fontSize: 10.5, fontWeight: "700", color: ui.onAccent },
-  unreadCountMuted: { color: ui.muted },
   menuList: { gap: 8 },
   menuFootnote: { fontSize: 12, color: ui.muted, textAlign: "center", paddingTop: 2 },
   requestBannerWrap: {

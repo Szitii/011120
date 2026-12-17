@@ -24,6 +24,7 @@ export function useConversationInbox(
   const latest = useRef<Snapshot | undefined>(undefined);
   const request = useRef(0);
   const loading = useRef<number | undefined>(undefined);
+  const pendingRefresh = useRef(false);
   const context = useRef({ client, owner, active, current, isMuted });
   useLayoutEffect(() => {
     context.current = { client, owner, active, current, isMuted };
@@ -69,6 +70,10 @@ export function useConversationInbox(
       if (loading.current === id) {
         loading.current = undefined;
         if (manual) setRefreshing(false);
+        if (pendingRefresh.current) {
+          pendingRefresh.current = false;
+          void load();
+        }
       }
     }
   }, [client, owner]);
@@ -84,10 +89,22 @@ export function useConversationInbox(
       stop();
       request.current++;
       loading.current = undefined;
+      pendingRefresh.current = false;
       setRefreshing(false);
       setIncoming(undefined);
     };
   }, [active, client, owner, load]);
+
+  const refresh = useCallback((manual = false) => {
+    const scope = context.current;
+    if (!scope.active || scope.client !== client || scope.owner !== owner) return;
+    if (loading.current !== undefined) {
+      pendingRefresh.current = true;
+      request.current++;
+      return;
+    }
+    return load(manual);
+  }, [load]);
 
   const forget = useCallback((id: string) => {
     const previous = latest.current;
@@ -127,7 +144,7 @@ export function useConversationInbox(
     items: currentSnapshot?.items,
     error: currentSnapshot?.error,
     refreshing: active && refreshing,
-    refresh: load,
+    refresh,
     forget,
     applyRecall,
     incoming: active && incoming?.owner === owner && incoming?.client === client ? incoming?.chat : undefined,
