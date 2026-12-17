@@ -1,3 +1,4 @@
+import { clearChatUnreadReminder } from "../messages/chat-preferences";
 import { useSyncExternalStore } from "react";
 import { poll } from "../state/polling";
 import { opticalIcon } from "../components/optical-icon";
@@ -206,6 +207,10 @@ export function ChatScreen({
   const summary = useCallback(() => client.summary(initialChatId, companionId) ??
     (initialChatId ? client.cachedChat(initialChatId) : undefined), [client, initialChatId, companionId]);
   const [chat, setChat] = useState<Chat | null>(() => summary() ?? null);
+  const reminderChatId = chat?.id ?? initialChatId;
+  useEffect(() => {
+    if (reminderChatId) void clearChatUnreadReminder(ownerId, reminderChatId).catch(() => undefined);
+  }, [ownerId, reminderChatId]);
   const mediaQueue = draftStore.mediaOutbox;
   const readMedia = () => mediaQueue.list(chat?.id ?? initialChatId ?? "");
   const mediaRows = useSyncExternalStore(mediaQueue.subscribe, readMedia, readMedia);

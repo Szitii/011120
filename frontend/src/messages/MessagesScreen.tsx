@@ -16,7 +16,7 @@ import { decodeRecord, stripChatToolMarkup } from "../chat/chat-content";
 import type { DmClient } from "../dms/client";
 import { effectiveConversationTime, mergeMixedInboxRows, splitPendingDmRequests, type MixedMessageRow } from "./mixed-inbox";
 import { officialConversationIndex } from "../feedback/support";
-import type { ChatClient } from "../chat/client";
+import { chatReadTarget, type ChatClient } from "../chat/client";
 import type { ChatDraftStore } from "../chat/draftStore";
 import { CommunityButton as Button } from "../community/components";
 import { StableAvatar } from "../components/StableAvatar";
@@ -235,6 +235,8 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
   const [supportLatest, setSupportLatest] = useState<SupportMessage>();
   const support = onOpenSupport ? client.support : undefined;
   const { prefs, ready: prefsReady, failed: prefsReadFailed, busy: prefsBusy, retry: retryPrefs, update: writePrefs } = useChatPreferences(ownerId);
+  const [readingChat, setReadingChat] = useState<string>();
+  const readInFlight = useRef(false);
   const [menuChat, setMenuChat] = useState<Chat | null>(null);
   const [deleteChat, setDeleteChat] = useState<Chat | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -296,6 +298,33 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
     void writePrefs(id, patch).catch(() => setToast("会话设置未保存，请重试。"));
   }
 
+  async function toggleUnread(chat: Chat) {
+    if (readInFlight.current) return;
+    const reminder = prefs[chat.id]?.unreadReminder === true;
+    if (!chat.unreadCount) {
+      updateChatPref(chat.id, { unreadReminder: !reminder });
+      return;
+    }
+    const target = chatReadTarget(chat, chat.lastMessage ?? undefined);
+    if (!client.markRead || !target) {
+      setToast("暂时无法标为已读，请打开会话查看。");
+      return;
+    }
+    readInFlight.current = true;
+    setReadingChat(chat.id);
+    try {
+      await client.markRead(chat.id, target);
+      onRead();
+      void refresh();
+      if (reminder) await writePrefs(chat.id, { unreadReminder: false });
+    } catch {
+      setToast("未能完成标为已读，请重试。");
+    } finally {
+      readInFlight.current = false;
+      setReadingChat(undefined);
+    }
+  }
+
   useEffect(() => {
     if (!active || !support) return;
     let current = true;
@@ -343,6 +372,8 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
     ? menuChat.title ?? (menuChat.members.map(member => member.displayName).join("、") || "会话")
     : "";
   const menuPref = menuChat ? prefs[menuChat.id] : undefined;
+  const currentMenuChat = menuChat && (items?.find(item => item.id === menuChat.id) ?? menuChat);
+  const menuUnread = Boolean(currentMenuChat?.unreadCount || menuPref?.unreadReminder);
 
   return (
     <View style={styles.listViewport}>
@@ -516,6 +547,8 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
               const isPinned = pref?.pinned === true;
               const isMuted = pref?.muted === true;
               const hasUnread = Boolean(chat.unreadCount && chat.unreadCount > 0);
+              const manualUnread = pref?.unreadReminder === true;
+              const readLabel = hasUnread || manualUnread ? "标为已读" : "标为未读";
               const member = chat.direct ? chat.members[0] : undefined;
               const openChat = () => { closeSwipe(); onChat(chat); };
               const openMenu = () => { closeSwipe(); Keyboard.dismiss(); setMenuChat(chat); };
@@ -526,12 +559,11 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
               return (
                 <ConversationSwipeRow
                   key={chat.id}
-                  isPinned={isPinned}
-                  isMuted={isMuted}
                   glassTint={glassTint}
-                  preferencesDisabled={!prefsReady || prefsBusy}
-                  onTogglePin={() => updateChatPref(chat.id, { pinned: !isPinned })}
-                  onToggleMute={() => updateChatPref(chat.id, { muted: !isMuted })}
+                  readLabel={readLabel}
+                  readDisabled={!prefsReady || prefsBusy || !!readingChat}
+                  onToggleUnread={() => void toggleUnread(chat)}
+                  onMore={openMenu}
                   id={chat.id}
                   ownSwipe={ownSwipe}
                   releaseSwipe={releaseSwipe}
@@ -550,13 +582,15 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
                     >
                       <View style={styles.avatarWrap}>
                         <StableAvatar entityId={member?.companionId ?? chat.id} name={title} role="companion" uri={member?.avatar} size={46} />
-                        {hasUnread && (isMuted ? <View style={[styles.unreadDot, styles.unreadDotMuted]} /> : <UnreadCountBadge count={chat.unreadCount ?? 0} style={styles.avatarBadge} />)}
+                        {hasUnread && !isMuted
+                          ? <UnreadCountBadge count={chat.unreadCount ?? 0} style={styles.avatarBadge} />
+                          : (hasUnread || manualUnread) && <View style={[styles.unreadDot, isMuted && styles.unreadDotMuted]} />}
                       </View>
                     </Pressable>
                     <PressableScale
                       haptic="selection"
                       accessibilityRole="button"
-                      accessibilityLabel={unreadLabel(`打开 ${title} 的会话`, chat.unreadCount ?? 0)}
+                      accessibilityLabel={unreadLabel(`打开 ${title} 的会话${manualUnread ? "，已标为未读" : ""}`, chat.unreadCount ?? 0)}
                       accessibilityActions={[{ name: "menu", label: "会话设置" }, { name: "delete", label: "删除会话" }]}
                       onAccessibilityAction={({ nativeEvent }) => {
                         if (nativeEvent.actionName === "menu") openMenu();
@@ -654,6 +688,11 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
         {menuChat && prefsReady && (
           <View style={styles.menuList}>
             <GlassActionGroups main={[
+              { key: "unread", label: menuUnread ? "标为已读" : "标为未读", icon: menuUnread ? "mail-open-outline" : "mail-unread-outline",
+                disabled: prefsBusy || !!readingChat, onPress: () => {
+                  if (currentMenuChat) void toggleUnread(currentMenuChat);
+                  setMenuChat(null);
+                } },
               { key: "pin", label: menuPref?.pinned ? "取消置顶" : "置顶会话", icon: "pin-outline",
                 disabled: prefsBusy, onPress: () => {
                   updateChatPref(menuChat.id, { pinned: !menuPref?.pinned });
@@ -682,16 +721,15 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
 const SWIPE_WIDTH = 174;
 const BACK_EDGE_WIDTH = 24;
 
-function ConversationSwipeRow({ id, children, isPinned, isMuted, glassTint, preferencesDisabled, onTogglePin, onToggleMute, onDelete,
+function ConversationSwipeRow({ id, children, glassTint, readLabel, readDisabled, onToggleUnread, onMore, onDelete,
   ownSwipe, releaseSwipe, closeOther }: {
   id: string;
   children: ReactNode;
-  isPinned: boolean;
-  isMuted: boolean;
   glassTint: "light" | "dark";
-  preferencesDisabled: boolean;
-  onTogglePin: () => void;
-  onToggleMute: () => void;
+  readLabel: string;
+  readDisabled: boolean;
+  onToggleUnread: () => void;
+  onMore: () => void;
   onDelete: () => void;
   ownSwipe: (row: OpenSwipeRow) => void;
   releaseSwipe: (id: string) => void;
@@ -758,8 +796,8 @@ function ConversationSwipeRow({ id, children, isPinned, isMuted, glassTint, pref
   const actionsOpacity = translateX.interpolate({ inputRange: [-SWIPE_WIDTH, -16, 0], outputRange: [1, 0.35, 0], extrapolate: "clamp" });
   const actionsOffset = useMemo(() => Animated.add(translateX, SWIPE_WIDTH), [translateX]);
   const actions = [
-    { label: isPinned ? "取消置顶" : "置顶", icon: isPinned ? "pin" : "pin-outline", onPress: onTogglePin, disabled: preferencesDisabled },
-    { label: isMuted ? "取消免打扰" : "免打扰", icon: isMuted ? "notifications-outline" : "notifications-off-outline", onPress: onToggleMute, disabled: preferencesDisabled },
+    { label: readLabel, icon: "mail-outline", onPress: onToggleUnread, disabled: readDisabled },
+    { label: "更多", icon: "ellipsis-horizontal", onPress: onMore },
     { label: "删除", icon: "trash-outline", onPress: onDelete, danger: true },
   ] as const;
   return (
