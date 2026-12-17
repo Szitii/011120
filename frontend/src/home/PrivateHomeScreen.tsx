@@ -21,6 +21,7 @@ import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { PearlInteractiveRoom, type RoomBookFrame } from "../components/PearlInteractiveRoom";
 import { PressableScale } from "../components/PressableScale";
 import { StableAvatar } from "../components/StableAvatar";
+import { formatCompactSourceTag, resolveCompanionProvenance, type CompanionProvenanceMap } from "../onboarding/companion-provenance";
 import { companionModeLabel, type CompanionModes } from "../onboarding/companion-setup";
 import type { OwnerCompanionSummary } from "../contracts";
 import { useReducedMotion } from "../theme/motionTokens";
@@ -40,6 +41,7 @@ export function PrivateHomeScreen({
   onSelectCompanion,
   switcherOpen,
   companionModes,
+  provenances,
   onCloseSwitcher,
   onOpenChat,
   isActive,
@@ -64,6 +66,7 @@ export function PrivateHomeScreen({
   onSelectCompanion?: (companionId: string) => void;
   switcherOpen: boolean;
   companionModes: CompanionModes;
+  provenances?: CompanionProvenanceMap;
   onCloseSwitcher: () => void;
   onOpenChat?: () => void;
   isActive: boolean;
@@ -264,13 +267,15 @@ export function PrivateHomeScreen({
           <GlassSettingsGroup>
             {companions.map(item => {
               const active = item.companionId === companionId;
+              const modeLabel = companionModeLabel(companionModes[item.companionId]);
+              const sourceTag = formatCompactSourceTag(resolveCompanionProvenance(provenances?.[item.companionId], companionModes[item.companionId]));
               return <Pressable key={item.companionId} accessibilityRole="button" aria-pressed={active}
                 onPress={() => dismiss(() => onSelectCompanion?.(item.companionId))}
                 style={[styles.sheetItem, active && styles.sheetItemActive]}>
                 <StableAvatar entityId={item.companionId} name={item.displayName} role="companion" uri={item.avatar} size={34} />
                 <View style={styles.sheetIdentity}>
                   <Text style={[styles.sheetName, active && styles.sheetNameActive]}>{item.displayName}</Text>
-                  <Text style={styles.sheetMode}>{companionModeLabel(companionModes[item.companionId])}</Text>
+                  <Text style={styles.sheetMode}>{sourceTag ? `${modeLabel} · ${sourceTag}` : modeLabel}</Text>
                 </View>
                 {active && <Ionicons name="checkmark-circle" size={20} color={ui.accent} />}
               </Pressable>;

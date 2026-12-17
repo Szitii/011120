@@ -5,8 +5,9 @@ import {
   ScrollView, StyleSheet, Text, TextInput, View,
 } from "react-native";
 import { Pressable } from "../components/TouchTarget";
-import type { CompanionPersona } from "../../../contracts/chat";
+import type { CompanionPersona, PersonaTemplate, PersonaTemplateList } from "../../../contracts/chat";
 import { ApiProblemError } from "../adapters/real-api";
+import { BottomSheet } from "../components/BottomSheet";
 import { CommunityButton } from "../community/components";
 import { DewdropLoader } from "../components/DewdropLoader";
 import { GlassConfirmSheet } from "../components/GlassConfirmSheet";
@@ -15,6 +16,13 @@ import { GlassEmptyState } from "../components/GlassEmptyState";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { TopGlassToast } from "../components/TopGlassToast";
 import { PressableScale } from "../components/PressableScale";
+import {
+  buildTemplatePersonaPayload,
+  formatCreationSourceLabel,
+  resolveCompanionProvenance,
+  type CompanionProvenanceRecord,
+} from "../onboarding/companion-provenance";
+import type { CompanionMode } from "../onboarding/companion-setup";
 import { CHROME, RADIUS, SPACING } from "../theme/layoutTokens";
 import { useReducedMotion } from "../theme/motionTokens";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
@@ -43,15 +51,36 @@ function personaRefusalMessage(reason?: string): string {
   }
 }
 
-export function PersonaSettings({ client, companionId, resource, isExternal = false }: {
+export function PersonaSettings({
+  client,
+  companionId,
+  resource,
+  isExternal = false,
+  provenance,
+  companionMode,
+  listTemplates,
+  onTemplateApplied,
+}: {
   client: ChatClient;
   companionId: string;
   resource: SettingsResource<CompanionPersona>;
   isExternal?: boolean;
+  provenance?: CompanionProvenanceRecord;
+  companionMode?: CompanionMode;
+  listTemplates?: () => Promise<PersonaTemplateList>;
+  onTemplateApplied?: (template: PersonaTemplate, payload: { body: string; dialogueExamples: string }) => Promise<void> | void;
 }) {
-  const { ui } = useSkin();
+  const { skin, ui } = useSkin();
   const s = useThemedStyles(createStyles);
   const [field, setField] = useState<Field>();
+  const [templateSheet, setTemplateSheet] = useState(false);
+  const [templates, setTemplates] = useState<PersonaTemplate[]>();
+  const [loadingTemplates, setLoadingTemplates] = useState(false);
+  const [templatesError, setTemplatesError] = useState("");
+  const [selectedTemplate, setSelectedTemplate] = useState<PersonaTemplate>();
+  const [confirmOverwrite, setConfirmOverwrite] = useState<{ title: string; body: string; dialogueExamples: string; template?: PersonaTemplate }>();
+  const [applyingTemplate, setApplyingTemplate] = useState(false);
+  const [toast, setToast] = useState("");
   const { data: persona, setData: setPersona } = resource;
   const { getPersona, savePersona } = client;
 
@@ -86,6 +115,74 @@ export function PersonaSettings({ client, companionId, resource, isExternal = fa
     }
   }
 
+  async function loadTemplatesList() {
+    if (!listTemplates || loadingTemplates) return;
+    setLoadingTemplates(true);
+    setTemplatesError("");
+    try {
+      const result = await listTemplates();
+      setTemplates(result.items);
+      if (provenance?.templateId) {
+        const matched = result.items.find(item => item.id === provenance.templateId);
+        if (matched) setSelectedTemplate(matched);
+      } else if (result.items.length === 1) {
+        setSelectedTemplate(result.items[0]);
+      }
+    } catch {
+      setTemplatesError("暂时无法读取平台模板，请稍后重试。");
+    } finally {
+      setLoadingTemplates(false);
+    }
+  }
+
+  function openTemplatePicker() {
+    setTemplateSheet(true);
+    if (!templates && listTemplates) void loadTemplatesList();
+  }
+
+  async function applyTemplateValues(target: { title: string; body: string; dialogueExamples: string; template?: PersonaTemplate }) {
+    if (!savePersona || !getPersona || !persona || applyingTemplate) return;
+    const body = target.body.trim();
+    const dialogueExamples = target.dialogueExamples.trim();
+    if (!body && !dialogueExamples) return;
+    setApplyingTemplate(true);
+    try {
+      let current = persona;
+      const submit = (version: number) => savePersona(companionId, {
+        version,
+        ...(body ? { body } : {}),
+        ...(dialogueExamples ? { dialogueExamples } : {}),
+      });
+      let updated: CompanionPersona;
+      try {
+        updated = await submit(current.version);
+      } catch (error) {
+        if (error instanceof ApiProblemError && error.status === 409) {
+          current = await getPersona(companionId);
+          setPersona(current);
+          updated = await submit(current.version);
+        } else {
+          throw error;
+        }
+      }
+      setPersona(updated);
+      if (target.template) {
+        await onTemplateApplied?.(target.template, { body, dialogueExamples });
+      }
+      setTemplateSheet(false);
+      setConfirmOverwrite(undefined);
+      setToast(`已填入模板「${target.title}」人设`);
+    } catch (error) {
+      if (error instanceof ApiProblemError && error.status === 422 && error.code === "PERSONA_REFUSED") {
+        setToast(personaRefusalMessage(error.reason));
+      } else {
+        setToast("暂时无法写入人设，请重试。");
+      }
+    } finally {
+      setApplyingTemplate(false);
+    }
+  }
+
   if (!persona) {
     return resource.error
       ? <GlassEmptyState icon="cloud-offline-outline" title={resource.error} actionLabel="重试" onAction={resource.retry} compact />
@@ -94,9 +191,69 @@ export function PersonaSettings({ client, companionId, resource, isExternal = fa
 
   const text = readPersonaText(persona);
   const allEmpty = !text.body.trim() && !text.dialogueExamples.trim();
+  const resolvedProvenance = resolveCompanionProvenance(provenance, companionMode);
+  const sourceLabel = formatCreationSourceLabel(resolvedProvenance);
+  const savedTemplateBody = provenance?.kind === "template" ? (provenance.templateBody ?? "") : "";
+  const savedTemplateExamples = provenance?.kind === "template" ? (provenance.templateDialogueExamples ?? "") : "";
+  const hasSavedTemplate = provenance?.kind === "template" && Boolean(savedTemplateBody.trim() || savedTemplateExamples.trim());
+  const matchesSavedTemplate = hasSavedTemplate
+    && text.body.trim() === savedTemplateBody.trim()
+    && text.dialogueExamples.trim() === savedTemplateExamples.trim();
+  const templateStatusNote = !hasSavedTemplate
+    ? (!provenance ? "老版本创建时未记录来源；如果是模板创建但人设为空，可直接从下方套用模板。" : undefined)
+    : allEmpty
+      ? "当前人设为空，可一键恢复模板初始内容。"
+      : matchesSavedTemplate
+        ? "当前内容与模板初始设定一致。"
+        : "你已在此模板基础上自定义修改。";
+
+  function requestApplyTemplate(target: { title: string; body: string; dialogueExamples: string; template?: PersonaTemplate }) {
+    if (allEmpty) void applyTemplateValues(target);
+    else setConfirmOverwrite(target);
+  }
+
   return <View style={s.previews}>
-    {isExternal && <Text style={s.previewMuted}>家机使用外部连接时，此处的人设用于平台模型写日记和动态。外部家机的对话人设由你的连接决定。</Text>}
-    {allEmpty && <Text style={s.previewMuted}>还没有填写人设，写下性格和说话方式，让回应更贴近你的期待。</Text>}
+    <View style={s.provenanceCard}>
+      <LiquidGlassSurface glass blur={false} tint={skin.isDark ? "dark" : "light"} variant="capsule" borderRadius={RADIUS.cardInner} style={StyleSheet.absoluteFill} />
+      <View style={s.provenanceHeader}>
+        <View style={s.provenanceBadge}>
+          <Ionicons name="person-circle-outline" size={15} color={ui.accentInk} />
+          <Text style={s.provenanceTitle}>创建方式 · {sourceLabel}</Text>
+        </View>
+        {(hasSavedTemplate || listTemplates) && (
+          <Pressable accessibilityRole="button" onPress={openTemplatePicker} hitSlop={8}>
+            <Text style={s.provenanceLink}>{hasSavedTemplate ? "查看原模板" : allEmpty ? "选择模板" : "套用模板"}</Text>
+          </Pressable>
+        )}
+      </View>
+      {!!templateStatusNote && <Text style={s.previewMuted}>{templateStatusNote}</Text>}
+      {isExternal && <Text style={s.previewMuted}>家机使用外部连接时，此处的人设用于平台模型写日记和动态。外部家机的对话人设由你的连接决定。</Text>}
+      {allEmpty && (hasSavedTemplate || listTemplates) && (
+        <View style={s.provenanceActions}>
+          {hasSavedTemplate && provenance?.templateTitle && (
+            <CommunityButton
+              primary
+              disabled={applyingTemplate}
+              label={applyingTemplate ? "正在填入…" : `恢复「${provenance.templateTitle}」人设`}
+              onPress={() => void applyTemplateValues({
+                title: provenance.templateTitle!,
+                body: savedTemplateBody,
+                dialogueExamples: savedTemplateExamples,
+              })}
+            />
+          )}
+          {listTemplates && (
+            <CommunityButton
+              primary={!hasSavedTemplate}
+              disabled={applyingTemplate}
+              label="从平台模板填入人设"
+              onPress={openTemplatePicker}
+            />
+          )}
+        </View>
+      )}
+    </View>
+    {allEmpty && <Text style={s.previewMuted}>还没有填写人设，可以直接编辑下方内容，或从平台模板填入。</Text>}
     {FIELDS.map(item => {
       const [key, label] = item;
       const value = text[key];
@@ -114,6 +271,85 @@ export function PersonaSettings({ client, companionId, resource, isExternal = fa
     })}
     {field && <PersonaFieldEditor key={field[0]} field={field} initialValue={text[field[0]]} initialVersion={persona.version}
       onClose={() => setField(undefined)} onSave={(value, version) => saveField(field[0], value, version)} />}
+    <BottomSheet
+      visible={templateSheet}
+      glass
+      title={hasSavedTemplate && provenance?.templateTitle ? `模板 · ${provenance.templateTitle}` : "选择平台人设模板"}
+      onClose={() => { if (!applyingTemplate) setTemplateSheet(false); }}
+    >
+      <ScrollView style={s.templateScroll} contentContainerStyle={s.templateList}>
+        {hasSavedTemplate && provenance?.templateTitle && (
+          <View style={s.templateSection}>
+            <Text style={s.templateSectionTitle}>创建时使用的原模板</Text>
+            {!!savedTemplateBody.trim() && <Text style={s.previewText}>{savedTemplateBody.trim()}</Text>}
+            {!!savedTemplateExamples.trim() && <Text style={s.previewMuted}>{savedTemplateExamples.trim()}</Text>}
+            {!matchesSavedTemplate && (
+              <CommunityButton
+                primary
+                disabled={applyingTemplate}
+                label={applyingTemplate ? "正在填入…" : `恢复「${provenance.templateTitle}」`}
+                onPress={() => requestApplyTemplate({
+                  title: provenance.templateTitle!,
+                  body: savedTemplateBody,
+                  dialogueExamples: savedTemplateExamples,
+                })}
+              />
+            )}
+          </View>
+        )}
+        {listTemplates && (
+          <View style={s.templateSection}>
+            <Text style={s.templateSectionTitle}>{hasSavedTemplate ? "全部平台模板" : "点击模板可预览并填入"}</Text>
+            {loadingTemplates && !templates && <DewdropLoader size="sm" label="正在读取平台模板" />}
+            {!!templatesError && <Text accessibilityRole="alert" style={s.error}>{templatesError}</Text>}
+            {!!templatesError && <CommunityButton label="重试读取模板" onPress={() => void loadTemplatesList()} />}
+            {templates?.map(tpl => {
+              const chosen = selectedTemplate?.id === tpl.id;
+              const preview = buildTemplatePersonaPayload(tpl, persona.displayName);
+              return (
+                <View key={tpl.id} style={s.templateOptionCard}>
+                  <Pressable accessibilityRole="button" onPress={() => setSelectedTemplate(chosen ? undefined : tpl)} style={s.templateOptionHead}>
+                    <View style={s.templateOptionMeta}>
+                      <Text style={s.previewTitle}>{tpl.title}</Text>
+                      <Text style={s.previewMuted}>{tpl.summary}</Text>
+                    </View>
+                    <Ionicons name={chosen ? "chevron-up" : "chevron-down"} size={16} color={ui.secondaryIcon} />
+                  </Pressable>
+                  {chosen && (
+                    <View style={s.templatePreviewBox}>
+                      {!!preview.body && <Text style={s.previewText}>{preview.body}</Text>}
+                      {!!preview.dialogueExamples && <Text style={s.previewMuted}>{preview.dialogueExamples}</Text>}
+                      <CommunityButton
+                        primary
+                        disabled={applyingTemplate}
+                        label={applyingTemplate ? "正在填入…" : `使用「${tpl.title}」填入`}
+                        onPress={() => requestApplyTemplate({
+                          title: tpl.title,
+                          body: preview.body,
+                          dialogueExamples: preview.dialogueExamples,
+                          template: tpl,
+                        })}
+                      />
+                    </View>
+                  )}
+                </View>
+              );
+            })}
+          </View>
+        )}
+      </ScrollView>
+    </BottomSheet>
+    <GlassConfirmSheet
+      visible={!!confirmOverwrite}
+      busy={applyingTemplate}
+      danger
+      title="替换为模板人设？"
+      message={confirmOverwrite ? `将用模板「${confirmOverwrite.title}」的正文和示例对话替换当前已填写的人设内容。` : ""}
+      confirmLabel="确认替换"
+      onClose={() => setConfirmOverwrite(undefined)}
+      onConfirm={() => { if (confirmOverwrite) void applyTemplateValues(confirmOverwrite); }}
+    />
+    <TopGlassToast message={toast || undefined} onHide={() => setToast("")} />
   </View>;
 }
 
@@ -231,6 +467,20 @@ function PersonaCounter({ label, count, limit }: { label: string; count: number;
 
 const createStyles = (ui: UiPalette) => StyleSheet.create({
   previews: { gap: SPACING.gridGap },
+  provenanceCard: { padding: SPACING.gridGap, gap: SPACING.concentricPadding, overflow: "hidden" },
+  provenanceHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
+  provenanceBadge: { flexDirection: "row", alignItems: "center", gap: 6, flex: 1, minWidth: 0 },
+  provenanceTitle: { color: ui.ink, fontSize: 13.5, fontWeight: "600", flexShrink: 1 },
+  provenanceLink: { color: ui.accentInk, fontSize: 13, fontWeight: "600" },
+  provenanceActions: { gap: 8, paddingTop: 2 },
+  templateScroll: { maxHeight: 420 },
+  templateList: { gap: 14, paddingBottom: 10 },
+  templateSection: { gap: 10 },
+  templateSectionTitle: { color: ui.muted, fontSize: 12.5, fontWeight: "600" },
+  templateOptionCard: { borderWidth: StyleSheet.hairlineWidth, borderColor: ui.line, borderRadius: RADIUS.cardInner, padding: 12, gap: 10, backgroundColor: ui.accentWash },
+  templateOptionHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
+  templateOptionMeta: { flex: 1, minWidth: 0, gap: 2 },
+  templatePreviewBox: { gap: 8, paddingTop: 6, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: ui.line },
   previewCard: { padding: SPACING.gridGap, gap: SPACING.concentricPadding },
   pressed: { opacity: 0.75 },
   previewHeader: { flexDirection: "row", alignItems: "center", gap: SPACING.concentricPadding },

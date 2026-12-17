@@ -9,6 +9,8 @@ import { DewdropLoader } from "../components/DewdropLoader";
 import type { SupportMessage } from "../../../contracts/chat";
 import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
 import type { ReadReceiptStore } from "../chat/readReceiptCompensation";
+import { SUPPORT_PREFERENCE_KEY } from "../messages/chat-preference-model";
+import { clearChatUnreadReminder } from "../messages/chat-preferences";
 import { makeIdempotencyKey } from "../chat/client";
 import { CommunityButton } from "../community/components";
 import { ScreenSkeleton } from "../theme/ScreenSkeleton";
@@ -23,8 +25,9 @@ const MAX_BODY_CHARS = 2000;
 const SUPPORT_POLL_MS = 15_000;
 const platform = Platform.OS === "ios" ? "IOS" : Platform.OS === "android" ? "ANDROID" : "WEB";
 
-export function FeedbackScreen({ client, readReceipts, onRead }: {
+export function FeedbackScreen({ client, ownerId, readReceipts, onRead }: {
   client: SupportClient;
+  ownerId?: string;
   readReceipts?: ReadReceiptStore;
   onRead?: () => void;
 }) {
@@ -59,8 +62,9 @@ export function FeedbackScreen({ client, readReceipts, onRead }: {
   }, [onRead, readReceipts, active]);
   useEffect(() => {
     live.current = true;
+    if (ownerId) void clearChatUnreadReminder(ownerId, SUPPORT_PREFERENCE_KEY).catch(() => undefined);
     return () => { live.current = false; };
-  }, []);
+  }, [ownerId]);
 
   const load = useCallback(async (older?: string) => {
     if (reading.current) return;

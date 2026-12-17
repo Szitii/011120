@@ -18,6 +18,7 @@ import { ApiProblemError, createCommandKey, safeClientMessage } from "../adapter
 import { StableAvatar } from "../components/StableAvatar";
 import { GlassConfirmSheet } from "../components/GlassConfirmSheet";
 import { companionModeLabel, hasSetupChanges, resolveOwnedCompanion, setupExit, type CompanionModes } from "./companion-setup";
+import { buildTemplatePersonaPayload, saveCompanionProvenance, type CompanionProvenanceRecord } from "./companion-provenance";
 import { DewdropLoader } from "../components/DewdropLoader";
 import type { ChatLogSpeakersResult, ClientApi, CompanionIdentity, ImportReview, OwnerCompanionSummary } from "../contracts";
 import {
@@ -94,8 +95,15 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
   const [help, setHelp] = useState(false);
   const [templates, setTemplates] = useState<PersonaTemplate[]>();
   const [template, setTemplate] = useState<PersonaTemplate>();
-  const [imported, setImported] = useState<{ identity: CompanionIdentity; fields: string[]; kind?: "key" }>();
+  const [imported, setImported] = useState<{
+    identity: CompanionIdentity;
+    fields: string[];
+    kind?: "key";
+    provenance?: CompanionProvenanceRecord;
+    templatePayload?: { body: string; dialogueExamples: string };
+  }>();
   const persona = useSettingsResource(imported?.identity.companionId, api.chat?.getPersona);
+  const autoHydratedRef = useRef<string | undefined>(undefined);
   const [templateNames, setTemplateNames] = useState<Record<string, string>>({});
   const templateName = template ? templateNames[template.id] ?? importCardName(template.card) : "";
   const reviewBackStep = useRef<Step>("details");
@@ -344,6 +352,10 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
       return;
     }
     const identity = await api.approveCompanionImport(draft.id, [candidate.id], undefined, approvalKey);
+    await saveCompanionProvenance(ownerId, identity.companionId, {
+      kind: "local-agent",
+      createdAt: new Date().toISOString(),
+    }).catch(() => undefined);
     await saveLocalAgentDraft(ownerId, { companionId: identity.companionId }).catch(() => undefined);
     if (mounted.current) onCreated(identity, ["displayName"], "local-agent");
   }
@@ -398,6 +410,12 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
       if (!identity) {
         identity = await createNamedIdentity(extName, "ext");
         if (!identity) return;
+        if (ownerId) {
+          await saveCompanionProvenance(ownerId, identity.companionId, {
+            kind: "external",
+            createdAt: new Date().toISOString(),
+          }).catch(() => undefined);
+        }
         if (!mounted.current) return;
         setCreatedExternal(identity);
       }
@@ -535,6 +553,31 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
     });
   }
 
+  useEffect(() => {
+    const targetId = imported?.identity.companionId;
+    const templatePayload = imported?.templatePayload;
+    const current = persona.data;
+    const savePersona = api.chat?.savePersona;
+    if (!targetId || !templatePayload || !current || !savePersona) return;
+    if (autoHydratedRef.current === targetId) return;
+    const hasBody = Boolean(current.body?.trim() || current.identitySummary?.trim() || current.personaTraits?.trim()
+      || current.speakingStyle?.trim() || current.values?.trim() || current.boundaries?.trim() || current.aspirations?.trim());
+    const hasExamples = Boolean(current.dialogueExamples?.trim());
+    if (hasBody || hasExamples) {
+      autoHydratedRef.current = targetId;
+      return;
+    }
+    if (!templatePayload.body.trim() && !templatePayload.dialogueExamples.trim()) return;
+    autoHydratedRef.current = targetId;
+    void savePersona(targetId, {
+      version: current.version,
+      ...(templatePayload.body.trim() ? { body: templatePayload.body.trim() } : {}),
+      ...(templatePayload.dialogueExamples.trim() ? { dialogueExamples: templatePayload.dialogueExamples.trim() } : {}),
+    }).then(updated => {
+      if (mounted.current) persona.setData(updated);
+    }).catch(() => undefined);
+  }, [api.chat, imported, persona]);
+
   function approve(kind?: "key") {
     if (!review || !required) return;
     const ids = [...selected].sort();
@@ -544,8 +587,38 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
       await clearSavedReview();
       if (!mounted.current) return;
       const fields = candidates.filter(item => ids.includes(item.id)).map(item => item.field);
+      const isTemplate = !existingCompanionId && reviewBackStep.current === "templates" && !!template;
+      const templatePayload = isTemplate && template
+        ? buildTemplatePersonaPayload(template, identity.displayName)
+        : undefined;
+      let savedProvenance: CompanionProvenanceRecord | undefined;
+      if (!existingCompanionId) {
+        savedProvenance = isTemplate && template
+          ? {
+              kind: "template",
+              createdAt: new Date().toISOString(),
+              templateId: template.id,
+              templateTitle: template.title,
+              templateSummary: template.summary,
+              ...(templatePayload?.body ? { templateBody: templatePayload.body } : {}),
+              ...(templatePayload?.dialogueExamples ? { templateDialogueExamples: templatePayload.dialogueExamples } : {}),
+            }
+          : method === "chat-log" || Boolean(review.chatLog)
+            ? {
+                kind: "chat-log",
+                createdAt: new Date().toISOString(),
+                ...(review.chatLog?.format ? { chatLogFormatLabel: formatChatLogFormatLabel(review.chatLog.format) } : {}),
+              }
+            : {
+                kind: method === "manual" ? "manual" : "card",
+                createdAt: new Date().toISOString(),
+              };
+        if (ownerId) {
+          await saveCompanionProvenance(ownerId, identity.companionId, savedProvenance).catch(() => undefined);
+        }
+      }
       if (reviewBackStep.current === "templates" && api.chat?.getPersona && api.chat.savePersona) {
-        setImported({ identity, fields, kind });
+        setImported({ identity, fields, kind, provenance: savedProvenance, templatePayload });
       } else onCreated(identity, fields, kind);
     });
   }
@@ -606,7 +679,13 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
   if (imported && api.chat) return <ScrollView contentContainerStyle={s.page}>
     <Text accessibilityRole="header" style={s.title}>{imported.identity.displayName} 的人设</Text>
     <Text style={s.body}>家机已创建。点开正文或示例对话可以继续编辑。</Text>
-    <PersonaSettings client={api.chat} companionId={imported.identity.companionId} resource={persona} />
+    <PersonaSettings
+      client={api.chat}
+      companionId={imported.identity.companionId}
+      resource={persona}
+      provenance={imported.provenance}
+      listTemplates={api.listPersonaTemplates?.bind(api)}
+    />
     <BringButton label="继续" onPress={finishImport} />
   </ScrollView>;
 

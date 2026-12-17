@@ -2,11 +2,12 @@ import { historyKeyword } from "../chat/history-search.ts";
 import type { Chat } from "../../../contracts/chat.ts";
 import type { DmConversation, DmList } from "../../../contracts/dms.ts";
 import type { ChatPreferenceMap } from "./chat-preferences.ts";
+import { dmPreferenceKey, isConversationHidden, SUPPORT_PREFERENCE_KEY } from "./chat-preference-model.ts";
 
 export type MixedMessageRow =
   | { kind: "support" }
   | { kind: "chat"; chat: Chat; sortAt: number; pinned: boolean }
-  | { kind: "dm"; dm: DmConversation; sortAt: number };
+  | { kind: "dm"; dm: DmConversation; sortAt: number; pinned: boolean };
 
 export function splitPendingDmRequests(requests: readonly DmConversation[]): DmConversation[] {
   return requests.filter(item => item.state === "REQUEST" && !item.requestedByMe);
@@ -30,8 +31,9 @@ export function mergeMixedInboxRows(
   prefs: ChatPreferenceMap,
   supportIndex: number | undefined,
   localActivityAt?: (kind: "chat" | "dm", id: string) => string | undefined,
+  supportState?: { latestAt?: string | null; unread?: number },
 ): MixedMessageRow[] {
-  const pinned: MixedMessageRow[] = [];
+  const pinned: (MixedMessageRow & { sortAt: number })[] = [];
   const unpinned: (MixedMessageRow & { sortAt: number })[] = [];
 
   for (const chat of chats) {
@@ -45,16 +47,28 @@ export function mergeMixedInboxRows(
 
   for (const dm of dms) {
     if (dm.state === "REQUEST" && !dm.requestedByMe) continue;
+    const pref = prefs[dmPreferenceKey(dm.id)];
     const displayAt = effectiveConversationTime(dm.lastMessage?.sentAt, localActivityAt?.("dm", dm.id));
+    if (isConversationHidden(pref, displayAt ?? dm.updatedAt, dm.unread ?? 0)) continue;
     const sortAt = Date.parse(displayAt ?? "") || 0;
-    unpinned.push({ kind: "dm", dm, sortAt });
+    const isPinned = pref?.pinned === true;
+    const row: MixedMessageRow & { sortAt: number } = { kind: "dm", dm, sortAt, pinned: isPinned };
+    if (isPinned) pinned.push(row);
+    else unpinned.push(row);
   }
 
+  pinned.sort((a, b) => b.sortAt - a.sortAt);
   unpinned.sort((a, b) => b.sortAt - a.sortAt);
   const rows: MixedMessageRow[] = [...pinned, ...unpinned];
-  if (supportIndex !== undefined) {
-    const pos = Math.min(rows.length, Math.max(0, supportIndex));
-    rows.splice(pos, 0, { kind: "support" });
+  const supportPref = prefs[SUPPORT_PREFERENCE_KEY];
+  const hideSupport = isConversationHidden(supportPref, supportState?.latestAt, supportState?.unread ?? 0);
+  if (supportIndex !== undefined && !hideSupport) {
+    if (supportPref?.pinned) {
+      rows.unshift({ kind: "support" });
+    } else {
+      const pos = Math.min(rows.length, Math.max(0, supportIndex));
+      rows.splice(pos, 0, { kind: "support" });
+    }
   }
   return rows;
 }
