@@ -1,4 +1,5 @@
 import type { Chat } from "../../../contracts/chat.ts";
+import { compareChatMessages } from "./unread.ts";
 import type { DmConversation } from "../../../contracts/dms.ts";
 import type { ChatClient } from "./client.ts";
 import type { DmClient } from "../dms/client.ts";
@@ -36,31 +37,14 @@ function isValidReceipt(value: unknown): value is PendingReadReceipt {
   return true;
 }
 
-function isNewerIso(candidate?: string, current?: string): boolean {
-  if (!candidate) return false;
-  if (!current) return true;
-  const candMs = Date.parse(candidate);
-  const currMs = Date.parse(current);
-  if (!Number.isFinite(candMs)) return false;
-  if (!Number.isFinite(currMs)) return true;
-  return candMs > currMs;
-}
-
 export function isMessageCoveredByPendingRead(
   message: { id: string; sentAt: string } | null | undefined,
   pending: PendingReadReceipt | undefined,
 ): boolean {
-  if (!pending) return false;
-  if (!message) return true;
-  if (pending.messageId && message.id === pending.messageId) return true;
-  if (pending.sentAt) {
-    const msgMs = Date.parse(message.sentAt);
-    const pendMs = Date.parse(pending.sentAt);
-    if (Number.isFinite(msgMs) && Number.isFinite(pendMs)) {
-      return msgMs <= pendMs;
-    }
-  }
-  return false;
+  if (!pending || !message || !pending.messageId) return false;
+  if (message.id === pending.messageId) return true;
+  if (!pending.sentAt || !Number.isFinite(Date.parse(message.sentAt)) || !Number.isFinite(Date.parse(pending.sentAt))) return false;
+  return compareChatMessages(message, { id: pending.messageId, sentAt: pending.sentAt }) >= 0;
 }
 
 export function applyPendingReadToChats(
@@ -95,10 +79,6 @@ export function applyPendingReadToDms(
   return changed ? next : [...dms];
 }
 
-export function applyPendingReadToSupportUnread(unread: number, hasPendingSupport: boolean): number {
-  return hasPendingSupport ? 0 : unread;
-}
-
 function isFatalReadError(error: unknown): boolean {
   const status = (error as { status?: unknown } | null)?.status;
   return status === 401 || status === 403 || status === 404;
@@ -118,15 +98,16 @@ export function createReadReceiptStore(storage: ReadReceiptStorage, ownerId: str
   const listeners = new Set<(items: readonly PendingReadReceipt[]) => void>();
   let cached: PendingReadReceipt[] | undefined;
 
-  async function readRaw(): Promise<PendingReadReceipt[]> {
-    const raw = await storage.getItem(storageKey).catch(() => null);
+  async function readRaw(): Promise<PendingReadReceipt[] | undefined> {
+    const raw = await storage.getItem(storageKey).catch(() => storage.getItem(storageKey).catch(() => undefined));
+    if (raw === undefined) return;
     if (!raw) return [];
     try {
       const parsed: unknown = JSON.parse(raw);
-      if (!Array.isArray(parsed)) return [];
+      if (!Array.isArray(parsed)) return;
       return parsed.filter(isValidReceipt);
     } catch {
-      return [];
+      return;
     }
   }
 
@@ -147,6 +128,7 @@ export function createReadReceiptStore(storage: ReadReceiptStorage, ownerId: str
   async function list(): Promise<PendingReadReceipt[]> {
     return serialized(storageKey, async () => {
       const items = await readRaw();
+      if (!items) return cached ?? [];
       cached = items;
       return items;
     });
@@ -157,13 +139,16 @@ export function createReadReceiptStore(storage: ReadReceiptStorage, ownerId: str
   ): Promise<PendingReadReceipt[]> {
     return serialized(storageKey, async () => {
       const items = await readRaw();
+      if (!items) return cached ?? [];
       const idx = items.findIndex(
         row => row.kind === entry.kind && row.conversationId === entry.conversationId,
       );
       if (idx >= 0) {
         const existing = items[idx]!;
         // Never downgrade a newer read position to an older message.
-        if (existing.sentAt && entry.sentAt && isNewerIso(existing.sentAt, entry.sentAt)) {
+        if (existing.sentAt && existing.messageId && !isMessageCoveredByPendingRead(
+          { id: existing.messageId, sentAt: existing.sentAt }, { ...entry, updatedAt: existing.updatedAt },
+        )) {
           cached = items;
           return items;
         }
@@ -185,6 +170,7 @@ export function createReadReceiptStore(storage: ReadReceiptStorage, ownerId: str
   ): Promise<PendingReadReceipt[]> {
     return serialized(storageKey, async () => {
       const items = await readRaw();
+      if (!items) return cached ?? [];
       const existing = items.find(
         row => row.kind === kind && row.conversationId === conversationId,
       );
@@ -192,15 +178,11 @@ export function createReadReceiptStore(storage: ReadReceiptStorage, ownerId: str
         cached = items;
         return items;
       }
-      if (kind !== "support") {
-        const sameId = Boolean(confirmedMessageId && existing.messageId === confirmedMessageId);
-        const newerOrEqual = Boolean(
-          confirmedSentAt && existing.sentAt && !isNewerIso(existing.sentAt, confirmedSentAt),
-        );
-        if (!sameId && !newerOrEqual) {
-          cached = items;
-          return items;
-        }
+      if (!existing.messageId || !isMessageCoveredByPendingRead({
+        id: existing.messageId, sentAt: existing.sentAt ?? "",
+      }, { kind, conversationId, messageId: confirmedMessageId, sentAt: confirmedSentAt, updatedAt: existing.updatedAt })) {
+        cached = items;
+        return items;
       }
       return writeRaw(
         items.filter(row => !(row.kind === kind && row.conversationId === conversationId)),
@@ -211,6 +193,7 @@ export function createReadReceiptStore(storage: ReadReceiptStorage, ownerId: str
   async function remove(kind: ReadReceiptKind, conversationId: string): Promise<PendingReadReceipt[]> {
     return serialized(storageKey, async () => {
       const items = await readRaw();
+      if (!items) return cached ?? [];
       const next = items.filter(
         row => !(row.kind === kind && row.conversationId === conversationId),
       );
@@ -228,7 +211,7 @@ export function createReadReceiptStore(storage: ReadReceiptStorage, ownerId: str
     dmClient,
   }: {
     signal?: AbortSignal;
-    chatClient?: Pick<ChatClient, "markRead" | "readSupport">;
+    chatClient?: Pick<ChatClient, "markRead">;
     dmClient?: Pick<DmClient, "markRead">;
   }): Promise<Set<ReadReceiptKind>> {
     const flushedKinds = new Set<ReadReceiptKind>();
@@ -248,18 +231,14 @@ export function createReadReceiptStore(storage: ReadReceiptStorage, ownerId: str
           if (signal?.aborted) break;
           await clearIfCovered("dm", entry.conversationId, entry.sentAt, entry.messageId);
           flushedKinds.add("dm");
-        } else if (entry.kind === "support") {
-          if (!chatClient?.readSupport) continue;
-          const res = await chatClient.readSupport();
-          if (res.unread !== 0) throw new Error("Unconfirmed support read.");
-          if (signal?.aborted) break;
-          await remove("support", "support");
-          flushedKinds.add("support");
+        } else {
+          // The support endpoint cannot mark a specific message. Drop old unbounded receipts.
+          await remove("support", entry.conversationId);
         }
       } catch (error) {
         if (signal?.aborted) break;
         if (isFatalReadError(error)) {
-          await remove(entry.kind, entry.conversationId);
+          await clearIfCovered(entry.kind, entry.conversationId, entry.sentAt, entry.messageId);
         } else {
           // Stop on transient transport error to preserve battery and avoid hammering offline sockets.
           break;

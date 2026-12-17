@@ -100,10 +100,8 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
     fields: string[];
     kind?: "key";
     provenance?: CompanionProvenanceRecord;
-    templatePayload?: { body: string; dialogueExamples: string };
   }>();
   const persona = useSettingsResource(imported?.identity.companionId, api.chat?.getPersona);
-  const autoHydratedRef = useRef<string | undefined>(undefined);
   const [templateNames, setTemplateNames] = useState<Record<string, string>>({});
   const templateName = template ? templateNames[template.id] ?? importCardName(template.card) : "";
   const reviewBackStep = useRef<Step>("details");
@@ -553,31 +551,6 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
     });
   }
 
-  useEffect(() => {
-    const targetId = imported?.identity.companionId;
-    const templatePayload = imported?.templatePayload;
-    const current = persona.data;
-    const savePersona = api.chat?.savePersona;
-    if (!targetId || !templatePayload || !current || !savePersona) return;
-    if (autoHydratedRef.current === targetId) return;
-    const hasBody = Boolean(current.body?.trim() || current.identitySummary?.trim() || current.personaTraits?.trim()
-      || current.speakingStyle?.trim() || current.values?.trim() || current.boundaries?.trim() || current.aspirations?.trim());
-    const hasExamples = Boolean(current.dialogueExamples?.trim());
-    if (hasBody || hasExamples) {
-      autoHydratedRef.current = targetId;
-      return;
-    }
-    if (!templatePayload.body.trim() && !templatePayload.dialogueExamples.trim()) return;
-    autoHydratedRef.current = targetId;
-    void savePersona(targetId, {
-      version: current.version,
-      ...(templatePayload.body.trim() ? { body: templatePayload.body.trim() } : {}),
-      ...(templatePayload.dialogueExamples.trim() ? { dialogueExamples: templatePayload.dialogueExamples.trim() } : {}),
-    }).then(updated => {
-      if (mounted.current) persona.setData(updated);
-    }).catch(() => undefined);
-  }, [api.chat, imported, persona]);
-
   function approve(kind?: "key") {
     if (!review || !required) return;
     const ids = [...selected].sort();
@@ -618,7 +591,7 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
         }
       }
       if (reviewBackStep.current === "templates" && api.chat?.getPersona && api.chat.savePersona) {
-        setImported({ identity, fields, kind, provenance: savedProvenance, templatePayload });
+        setImported({ identity, fields, kind, provenance: savedProvenance });
       } else onCreated(identity, fields, kind);
     });
   }

@@ -400,19 +400,12 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
     readInFlight.current = true;
     setReadingChat(SUPPORT_PREFERENCE_KEY);
     try {
-      await client.readSupport();
-      void readReceipts?.clearIfCovered("support", "support");
+      const receipt = await client.readSupport();
+      if (receipt.unread !== 0) throw new Error("Unconfirmed support read.");
       onRead();
       if (reminder) await writePrefs(SUPPORT_PREFERENCE_KEY, { unreadReminder: false });
-    } catch (failure) {
-      const status = (failure as { status?: unknown } | null)?.status;
-      if (readReceipts && typeof status !== "number") {
-        await readReceipts.record({ kind: "support", conversationId: "support" });
-        if (reminder) await writePrefs(SUPPORT_PREFERENCE_KEY, { unreadReminder: false });
-        onRead();
-      } else {
-        setToast("未能完成标为已读，请重试。");
-      }
+    } catch {
+      setToast("未能标为已读，联网后请重试。");
     } finally {
       readInFlight.current = false;
       setReadingChat(undefined);

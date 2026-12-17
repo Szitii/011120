@@ -66,7 +66,7 @@ type SettingsPage = keyof typeof PAGES;
 export function ChatSettingsScreen({
   client, companionId, companions = [], connectionKind, connectionsEnabled, groupSendEnabled, companionReachEnabled,
   featureLoadNotice, retryFeatures, onAvailabilityChanged, onBack, chatId, ownerId, onDeleteCompanion,
-  companionName, companionMode, provenance, listTemplates, onTemplateApplied, onConnectionUpdated,
+  companionName, companionMode, provenance, listTemplates, onConnectionUpdated,
   onConversationDeleted, onOpenSkillHall, onOpenHistory, focusPersona = false, focusConnection,
 }: {
   client: ChatClient;
@@ -85,7 +85,6 @@ export function ChatSettingsScreen({
   companionMode?: CompanionMode;
   provenance?: CompanionProvenanceRecord;
   listTemplates?: () => Promise<PersonaTemplateList>;
-  onTemplateApplied?: (template: PersonaTemplate, payload: { body: string; dialogueExamples: string }) => Promise<void> | void;
   onConnectionUpdated?: () => void;
   onBack?: () => void;
   onDeleteCompanion?: () => Promise<void>;
@@ -353,7 +352,6 @@ export function ChatSettingsScreen({
             provenance={provenance}
             companionMode={companionMode}
             listTemplates={listTemplates}
-            onTemplateApplied={onTemplateApplied}
           />
           {focusPersona && ownerId && ownerCompanion && client.companionBadges
             && <BadgeWallSettings key={JSON.stringify([ownerId, companionId])} client={client} id={companionId} />}

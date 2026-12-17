@@ -31,7 +31,6 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { CommunityRequestScope } from "./src/community/request-scope";
 import {
   applyPendingReadToChats,
-  applyPendingReadToSupportUnread,
   createReadReceiptStore,
   type PendingReadReceipt,
 } from "./src/chat/readReceiptCompensation";
@@ -649,10 +648,6 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
     for (const item of pendingReads) if (item.kind === "dm") map.set(item.conversationId, item);
     return map;
   }, [pendingReads]);
-  const hasPendingSupportRead = useMemo(
-    () => pendingReads.some(item => item.kind === "support"),
-    [pendingReads],
-  );
   const forwardTargets = { chat: localChat, dms: dmsEnabled ? dms : undefined,
     directory: dmsEnabled ? client.api.community : undefined,
     viewer,
@@ -750,7 +745,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
   const chatsUnread = ownerId ? (chatCount ?? badgeData?.chats ?? 0) : 0;
   const ownerInboxUnread = ownerId ? Math.max(0, (badgeData?.ownerInbox ?? 0) - (pendingNotices?.ownerInbox ?? 0)) : 0;
   const supportClient = supportsSupport(client.api.chat) ? client.api.chat : undefined;
-  const feedbackUnread = applyPendingReadToSupportUnread(ownerId ? (badgeData?.support ?? 0) : 0, hasPendingSupportRead);
+  const feedbackUnread = ownerId ? (badgeData?.support ?? 0) : 0;
   const privateUnread = privateUnreadCount(dmsEnabled, badgeData);
   const messagesBadge = resolveMessagesTabBadge(chatsUnread + privateUnread + feedbackUnread, communityUnread + ownerInboxUnread);
   useEffect(() => {
@@ -1668,7 +1663,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
       )}
 
       {route.type === "feedback" && ownerId && supportClient && (
-        <FeedbackScreen key={viewerKey} ownerId={ownerId} client={supportClient} readReceipts={readReceipts} onRead={refreshNoticeBadges.refresh} />
+        <FeedbackScreen key={viewerKey} ownerId={ownerId} client={supportClient} onRead={refreshNoticeBadges.refresh} />
       )}
 
       {route.type === "album" && homeScope && route.companionId === homeScope.companionId && (
@@ -1694,17 +1689,6 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
           companionMode={route.companionId ? companionModes[route.companionId] : undefined}
           provenance={route.companionId ? companionProvenance.items[route.companionId] : undefined}
           listTemplates={listTemplates}
-          onTemplateApplied={route.companionId ? async (tpl, payload) => {
-            await companionProvenance.save(route.companionId!, {
-              kind: "template",
-              createdAt: new Date().toISOString(),
-              templateId: tpl.id,
-              templateTitle: tpl.title,
-              templateSummary: tpl.summary,
-              ...(payload.body ? { templateBody: payload.body } : {}),
-              ...(payload.dialogueExamples ? { templateDialogueExamples: payload.dialogueExamples } : {}),
-            });
-          } : undefined}
           onConnectionUpdated={refreshModes}
           onOpenHistory={route.chatId ? () => setNav(current => current.stack.at(-1) === route
             ? pushRoute(current, { type: "chat-history", chatId: route.chatId!, companionId: route.companionId })

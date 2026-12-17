@@ -8,7 +8,6 @@ import { FlatList, KeyboardAvoidingView, Platform, StyleSheet, Text, View } from
 import { DewdropLoader } from "../components/DewdropLoader";
 import type { SupportMessage } from "../../../contracts/chat";
 import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
-import type { ReadReceiptStore } from "../chat/readReceiptCompensation";
 import { SUPPORT_PREFERENCE_KEY } from "../messages/chat-preference-model";
 import { clearChatUnreadReminder } from "../messages/chat-preferences";
 import { makeIdempotencyKey } from "../chat/client";
@@ -25,10 +24,9 @@ const MAX_BODY_CHARS = 2000;
 const SUPPORT_POLL_MS = 15_000;
 const platform = Platform.OS === "ios" ? "IOS" : Platform.OS === "android" ? "ANDROID" : "WEB";
 
-export function FeedbackScreen({ client, ownerId, readReceipts, onRead }: {
+export function FeedbackScreen({ client, ownerId, onRead }: {
   client: SupportClient;
   ownerId?: string;
-  readReceipts?: ReadReceiptStore;
   onRead?: () => void;
 }) {
   const { ui } = useSkin();
@@ -53,13 +51,11 @@ export function FeedbackScreen({ client, ownerId, readReceipts, onRead }: {
   const cursors = useRef(new Set<string>());
   const attempts = useRef(new Map<string, string>());
   const onReadRef = useRef(onRead);
-  const readReceiptsRef = useRef(readReceipts);
   const list = useRef<FlatList<SupportMessage>>(null);
   useLayoutEffect(() => {
     onReadRef.current = onRead;
-    readReceiptsRef.current = readReceipts;
     foreground.current = active;
-  }, [onRead, readReceipts, active]);
+  }, [onRead, active]);
   useEffect(() => {
     live.current = true;
     if (ownerId) void clearChatUnreadReminder(ownerId, SUPPORT_PREFERENCE_KEY).catch(() => undefined);
@@ -92,25 +88,16 @@ export function FeedbackScreen({ client, ownerId, readReceipts, onRead }: {
           if (receipt.unread !== 0) throw new Error("Unconfirmed support read.");
           confirmedRead.current = true;
           setReadError("");
-          void readReceiptsRef.current?.clearIfCovered("support", "support");
           onReadRef.current?.();
         } catch (problem) {
           if (!live.current) return;
           confirmedRead.current = false;
           setReadError(`未能标为已读。${safeClientMessage(problem).title}`);
-          if (!(problem instanceof ApiProblemError && [401, 403, 404].includes(problem.status))) {
-            void readReceiptsRef.current?.record({ kind: "support", conversationId: "support" });
-            onReadRef.current?.();
-          }
         }
       }
     } catch (problem) {
       if (live.current) {
         setError({ text: safeClientMessage(problem).title, cursor: older });
-        if (older === undefined && foreground.current && !(problem instanceof ApiProblemError && [401, 403, 404].includes(problem.status))) {
-          void readReceiptsRef.current?.record({ kind: "support", conversationId: "support" });
-          onReadRef.current?.();
-        }
       }
       return false;
     } finally {

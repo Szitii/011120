@@ -31,6 +31,8 @@ import type { ChatClient } from "./client";
 import { personaConflict, personaCount, personaLimit, personaPatch, readPersonaText, type PersonaField } from "./persona-content";
 import type { SettingsResource } from "./useSettingsResource";
 
+type TemplateFill = { title: string; body: string; dialogueExamples: string };
+
 type SaveFailure = { message: string; version?: number };
 type Field = readonly [key: PersonaField, label: string, placeholder: string];
 
@@ -59,7 +61,6 @@ export function PersonaSettings({
   provenance,
   companionMode,
   listTemplates,
-  onTemplateApplied,
 }: {
   client: ChatClient;
   companionId: string;
@@ -68,7 +69,6 @@ export function PersonaSettings({
   provenance?: CompanionProvenanceRecord;
   companionMode?: CompanionMode;
   listTemplates?: () => Promise<PersonaTemplateList>;
-  onTemplateApplied?: (template: PersonaTemplate, payload: { body: string; dialogueExamples: string }) => Promise<void> | void;
 }) {
   const { skin, ui } = useSkin();
   const s = useThemedStyles(createStyles);
@@ -78,7 +78,7 @@ export function PersonaSettings({
   const [loadingTemplates, setLoadingTemplates] = useState(false);
   const [templatesError, setTemplatesError] = useState("");
   const [selectedTemplate, setSelectedTemplate] = useState<PersonaTemplate>();
-  const [confirmOverwrite, setConfirmOverwrite] = useState<{ title: string; body: string; dialogueExamples: string; template?: PersonaTemplate }>();
+  const [confirmOverwrite, setConfirmOverwrite] = useState<(TemplateFill & { version: number })>();
   const [applyingTemplate, setApplyingTemplate] = useState(false);
   const [toast, setToast] = useState("");
   const { data: persona, setData: setPersona } = resource;
@@ -140,40 +140,34 @@ export function PersonaSettings({
     if (!templates && listTemplates) void loadTemplatesList();
   }
 
-  async function applyTemplateValues(target: { title: string; body: string; dialogueExamples: string; template?: PersonaTemplate }) {
+  async function applyTemplateValues(target: TemplateFill, version: number) {
     if (!savePersona || !getPersona || !persona || applyingTemplate) return;
     const body = target.body.trim();
     const dialogueExamples = target.dialogueExamples.trim();
     if (!body && !dialogueExamples) return;
     setApplyingTemplate(true);
     try {
-      let current = persona;
-      const submit = (version: number) => savePersona(companionId, {
+      const updated = await savePersona(companionId, {
         version,
         ...(body ? { body } : {}),
         ...(dialogueExamples ? { dialogueExamples } : {}),
       });
-      let updated: CompanionPersona;
-      try {
-        updated = await submit(current.version);
-      } catch (error) {
-        if (error instanceof ApiProblemError && error.status === 409) {
-          current = await getPersona(companionId);
-          setPersona(current);
-          updated = await submit(current.version);
-        } else {
-          throw error;
-        }
-      }
       setPersona(updated);
-      if (target.template) {
-        await onTemplateApplied?.(target.template, { body, dialogueExamples });
-      }
       setTemplateSheet(false);
       setConfirmOverwrite(undefined);
       setToast(`已填入模板「${target.title}」人设`);
     } catch (error) {
-      if (error instanceof ApiProblemError && error.status === 422 && error.code === "PERSONA_REFUSED") {
+      if (error instanceof ApiProblemError && error.status === 409) {
+        setConfirmOverwrite(undefined);
+        setTemplateSheet(false);
+        try {
+          setPersona(await getPersona(companionId));
+          setToast("人设已在别处更新。请查看最新内容后，再选择是否套用模板。");
+        } catch {
+          resource.retry();
+          setToast("人设已在别处更新，暂时无法读取，请稍后重试。");
+        }
+      } else if (error instanceof ApiProblemError && error.status === 422 && error.code === "PERSONA_REFUSED") {
         setToast(personaRefusalMessage(error.reason));
       } else {
         setToast("暂时无法写入人设，请重试。");
@@ -207,9 +201,10 @@ export function PersonaSettings({
         ? "当前内容与模板初始设定一致。"
         : "你已在此模板基础上自定义修改。";
 
-  function requestApplyTemplate(target: { title: string; body: string; dialogueExamples: string; template?: PersonaTemplate }) {
-    if (allEmpty) void applyTemplateValues(target);
-    else setConfirmOverwrite(target);
+  const personaVersion = persona.version;
+  function requestApplyTemplate(target: TemplateFill) {
+    if (allEmpty) void applyTemplateValues(target, personaVersion);
+    else setConfirmOverwrite({ ...target, version: personaVersion });
   }
 
   return <View style={s.previews}>
@@ -235,7 +230,7 @@ export function PersonaSettings({
               primary
               disabled={applyingTemplate}
               label={applyingTemplate ? "正在填入…" : `恢复「${provenance.templateTitle}」人设`}
-              onPress={() => void applyTemplateValues({
+              onPress={() => requestApplyTemplate({
                 title: provenance.templateTitle!,
                 body: savedTemplateBody,
                 dialogueExamples: savedTemplateExamples,
@@ -327,7 +322,6 @@ export function PersonaSettings({
                           title: tpl.title,
                           body: preview.body,
                           dialogueExamples: preview.dialogueExamples,
-                          template: tpl,
                         })}
                       />
                     </View>
@@ -347,7 +341,7 @@ export function PersonaSettings({
       message={confirmOverwrite ? `将用模板「${confirmOverwrite.title}」的正文和示例对话替换当前已填写的人设内容。` : ""}
       confirmLabel="确认替换"
       onClose={() => setConfirmOverwrite(undefined)}
-      onConfirm={() => { if (confirmOverwrite) void applyTemplateValues(confirmOverwrite); }}
+      onConfirm={() => { if (confirmOverwrite) void applyTemplateValues(confirmOverwrite, confirmOverwrite.version); }}
     />
     <TopGlassToast message={toast || undefined} onHide={() => setToast("")} />
   </View>;
