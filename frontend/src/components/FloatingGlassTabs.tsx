@@ -1,3 +1,4 @@
+import { UnreadCountBadge } from "./UnreadCountBadge";
 import { StyleSheet, Text, View } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { LiquidGlassSurface } from "./LiquidGlassSurface";
@@ -96,22 +97,10 @@ export function FloatingGlassTabs({
               const item = TAB_ITEMS[key];
               const color = active ? skin.colors.tabActive : ui.secondaryIcon;
               const badge = badges[key];
-              const badgeLabel = badge.kind === "count" ? (badge.count > 99 ? "99+" : String(badge.count)) : "";
-              const badgeOffset = badgeLabel.length > 2 ? -13 : badgeLabel.length === 2 ? -10 : -8;
               return <>
                 <View style={styles.iconBox}>
                   <Ionicons name={active ? item.activeIcon : item.icon} size={18} color={color} />
-                  {badge.kind === "count" && (
-                    <Text
-                      numberOfLines={1}
-                      style={[
-                        styles.badge,
-                        { right: badgeOffset, color: ui.white, backgroundColor: ui.danger },
-                      ]}
-                    >
-                      {badgeLabel}
-                    </Text>
-                  )}
+                  {badge.kind === "count" && <UnreadCountBadge count={badge.count} style={styles.badge} />}
                   {badge.kind === "dot" && (
                     <View style={[styles.dotBadge, { backgroundColor: ui.danger }]} />
                   )}
@@ -136,20 +125,7 @@ const createStyles = () => StyleSheet.create({
     justifyContent: "center",
     overflow: "visible",
   },
-  badge: {
-    position: "absolute",
-    top: -2,
-    minWidth: 16,
-    height: 16,
-    lineHeight: 16,
-    textAlign: "center",
-    borderRadius: 8,
-    overflow: "hidden",
-    paddingHorizontal: 4,
-    fontSize: 10,
-    fontWeight: "700",
-    fontVariant: ["tabular-nums"],
-  },
+  badge: { position: "absolute", top: -2, left: "75%" },
   dotBadge: {
     position: "absolute",
     top: 0,
