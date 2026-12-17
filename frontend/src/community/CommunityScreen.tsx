@@ -79,7 +79,7 @@ import { File, Paths } from "expo-file-system";
 import { exportImageToLibrary } from "../album/mediaFiles";
 import { GlassConfirmSheet } from "../components/GlassConfirmSheet";
 import { CommunityShareSheet } from "./CommunityShareSheet";
-import type { CommunityShare, CommunityShareTarget } from "./share-message";
+import type { CommunityShare } from "./share-message";
 import type { DmClient } from "../dms/client";
 import type { ChatClient } from "../chat/client";
 import { PressableScale } from "../components/PressableScale";
@@ -160,7 +160,6 @@ export function CommunityScreen({
   listChats,
   shareChatClient,
   onMessagePerson,
-  onShareToPerson,
   shareDmClient,
   groupSendEnabled = false,
   getManagedActions,
@@ -192,7 +191,6 @@ export function CommunityScreen({
   shareChatClient?: ChatClient;
   onMessagePerson?: (person: CommunityActor) => void;
   shareDmClient?: DmClient;
-  onShareToPerson?: (share: CommunityShareTarget) => void;
   groupSendEnabled?: boolean;
   getManagedActions?: (companion: OwnerCompanionSummary) => ManagedProfileActions;
   onEditHumanProfile?: () => void;
@@ -1045,7 +1043,7 @@ export function CommunityScreen({
 
   function openShareSheet(post: CommunityPost, comment?: CommunityComment) {
     const inAppOnly = post.visibility !== "PUBLIC";
-    if (inAppOnly && !(shareChatClient || onShareToPerson)) return;
+    if (inAppOnly && !(shareChatClient || shareDmClient)) return;
     Keyboard.dismiss();
     setShareNotice("");
     setShareTarget({
@@ -1217,7 +1215,7 @@ export function CommunityScreen({
   }
 
   const postMenu = detailPost ? postMenuActions({
-    isOwn: postIsOwn, canShare: detailPost.visibility === "PUBLIC" || Boolean(shareChatClient || onShareToPerson), hasBody: Boolean(detailPost.body.trim()),
+    isOwn: postIsOwn, canShare: detailPost.visibility === "PUBLIC" || Boolean(shareChatClient || shareDmClient), hasBody: Boolean(detailPost.body.trim()),
     canSaveImage: Platform.OS !== "web" && Boolean(client?.postMediaSource && detailPost.media?.some(item => item.kind === "IMAGE")),
     canShowLikers: Boolean(client?.likers && detailPost.likeCount > 0),
     canReport: Boolean(own), canDelete: detailPost.canDelete,
@@ -1768,7 +1766,7 @@ export function CommunityScreen({
       {shareTarget && (
         <CommunityShareSheet target={shareTarget} inAppOnly={shareTarget.inAppOnly}
           permalink={shareTarget.inAppOnly ? undefined : buildPostShareUrl(shareTarget.postId)}
-          client={shareChatClient} dms={shareDmClient} onShareToPerson={onShareToPerson} owned={ownedCompanions ?? EMPTY_OWNED_COMPANIONS}
+          client={shareChatClient} dms={shareDmClient} directoryClient={client} viewer={viewer} owned={ownedCompanions ?? EMPTY_OWNED_COMPANIONS}
           groupSendEnabled={groupSendEnabled} onClose={() => setShareTarget(undefined)} onNotice={setShareNotice} />
       )}
 

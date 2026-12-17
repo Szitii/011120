@@ -1333,7 +1333,6 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
               shareChatClient={canUseChat ? client.api.chat : undefined} groupSendEnabled={groupSendEnabled}
               onMessagePerson={dmsEnabled ? recipient => setNav(current => pushRoute(current, { type: "dm-thread", recipient })) : undefined}
               shareDmClient={dmsEnabled ? dms : undefined}
-              onShareToPerson={dmsEnabled ? share => setNav(current => pushRoute(current, { type: "dm-inbox", share })) : undefined}
               onOwnProfileChange={syncCommunityAuthor}
               onTopicPress={authenticatedOwner && !isMockMode ? openTopicSearch : undefined}
               renderFeedHeader={tabs => <AppHeader routeIsRoot rootTab="world" worldTabs={tabs}
@@ -1546,7 +1545,6 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
             shareChatClient={canUseChat ? client.api.chat : undefined} groupSendEnabled={groupSendEnabled}
               onMessagePerson={dmsEnabled ? recipient => setNav(current => pushRoute(current, { type: "dm-thread", recipient })) : undefined}
               shareDmClient={dmsEnabled ? dms : undefined}
-              onShareToPerson={dmsEnabled ? share => setNav(current => pushRoute(current, { type: "dm-inbox", share })) : undefined}
             getManagedActions={ownerId ? companionProfileActions : undefined}
             onEditHumanProfile={ownerId && client.api.community ? openHumanProfileEditor : undefined}
             legacyProfile={profileTarget?.companionId && profile.kind === "success" ? profile.value : undefined}

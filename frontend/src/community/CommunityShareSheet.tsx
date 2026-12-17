@@ -6,7 +6,9 @@ import { Pressable } from "../components/TouchTarget";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { setStringAsync } from "expo-clipboard";
 import type { Chat } from "../../../contracts/chat.ts";
-import type { DmClient } from "../dms/client";
+import { findConversation, type DmClient } from "../dms/client";
+import { useDmDirectory } from "../dms/useDmDirectory";
+import type { ActorContext } from "../../../contracts/community";
 import { dmErrorMessage, dmPermission } from "../dms/permission";
 import { useDmPages } from "../messages/useDmPages";
 import { useAppIsActive } from "../state/useAppIsActive";
@@ -20,22 +22,22 @@ import { StableAvatar } from "../components/StableAvatar";
 import { useSkin } from "../theme/SkinProvider";
 import { useReducedMotion } from "../theme/motionTokens";
 import { RADIUS, SPACING } from "../theme/layoutTokens";
-import { communityRequestKey } from "./client";
+import { communityRequestKey, type CommunityClient } from "./client";
 import { CommunityButton } from "./components";
 import { ApiProblemError } from "../adapters/real-api";
-import { structuredShareInput, formatCommunityShare, SHARE_NOTE_LIMIT, type CommunityShare, type CommunityShareTarget } from "./share-message";
+import { structuredShareInput, formatCommunityShare, SHARE_NOTE_LIMIT, type CommunityShare } from "./share-message";
 
-export type Recipient = { dmId?: string; key: string; name: string; avatar?: string | null; chatId?: string; companionId?: string };
+export type Recipient = { dmId?: string; personId?: string; key: string; name: string; avatar?: string | null; chatId?: string; companionId?: string };
 
 export function dmRecipients(conversations: readonly DmConversation[]): Recipient[] {
   return conversations.flatMap(item => item.state === "OPEN" && dmPermission(true, item).canWrite
-    ? [{ key: `dm:${item.id}`, name: item.other.displayName, avatar: item.other.avatar, dmId: item.id }] : []);
+    ? [{ key: `dm:${item.id}`, name: item.other.displayName, avatar: item.other.avatar, dmId: item.id, personId: item.other.id }] : []);
 }
 
 type ShareChat = Pick<Chat, "id" | "title" | "direct" | "members" | "activeAt">;
 
 
-export function recipients(owned: readonly OwnerCompanionSummary[], chats: readonly ShareChat[], groupSendEnabled: boolean) {
+export function recipients(owned: readonly OwnerCompanionSummary[], chats: readonly ShareChat[], groupSendEnabled: boolean): { own: Recipient[]; recent: Recipient[] } {
   const ownedIds = new Set(owned.map(item => item.companionId));
   const direct = new Map<string, ShareChat>();
   const recent: Recipient[] = [];
@@ -57,15 +59,16 @@ export function recipients(owned: readonly OwnerCompanionSummary[], chats: reado
   };
 }
 
-export function CommunityShareSheet({ target, permalink, inAppOnly, client, dms, owned, groupSendEnabled, onShareToPerson, onClose, onNotice }: {
+export function CommunityShareSheet({ target, permalink, inAppOnly, client, dms, directoryClient, viewer, owned, groupSendEnabled, onClose, onNotice }: {
   target: CommunityShare;
   permalink?: string;
   inAppOnly?: boolean;
   client?: ChatClient;
   dms?: DmClient;
+  directoryClient?: CommunityClient;
+  viewer: ActorContext;
   owned: readonly OwnerCompanionSummary[];
   groupSendEnabled: boolean;
-  onShareToPerson?: (share: CommunityShareTarget) => void;
   onClose: () => void;
   onNotice: (message: string) => void;
 }) {
@@ -79,19 +82,34 @@ export function CommunityShareSheet({ target, permalink, inAppOnly, client, dms,
     ({ id, title, direct, members, activeAt: lastMessage?.sentAt ?? activeAt }))
     .sort((a, b) => Date.parse(b.activeAt) - Date.parse(a.activeAt)), [items]);
   const [recipientQuery, setRecipientQuery] = useState("");
-  const [selectedKey, setSelectedKey] = useState<string>();
+  const [selectedItem, setSelectedItem] = useState<Recipient>();
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const inFlight = useRef(false);
   const active = useRef(true);
-  const retry = useRef<{ fingerprint: string; recipient: string; key: string; openKey: string; chatId?: string } | undefined>(undefined);
+  const shareScope = useRef<object>(undefined);
+  const retry = useRef<{ fingerprint: string; recipient: string; key: string; openKey: string; chatId?: string; dmTarget?: { id?: string } } | undefined>(undefined);
   useEffect(() => {
     active.current = true;
-    return () => { active.current = false; };
-  }, [client, dms]);
+    shareScope.current = {};
+    setSelectedItem(undefined);
+    setNote("");
+    setBusy(false);
+    setError("");
+    retry.current = undefined;
+    return () => {
+      active.current = false;
+      shareScope.current = undefined;
+    };
+  }, [client, dms, viewer.kind, viewer.id]);
   const { own, recent } = recipients(owned, chats, groupSendEnabled);
-  const selected: Recipient | undefined = [...own, ...recent, ...people].find(item => item.key === selectedKey);
+  const directory = useDmDirectory(directoryClient, viewer, Boolean(dms), recipientQuery);
+  const directoryPeople: Recipient[] = directory.people
+    .filter(person => !people.some(item => item.personId === person.id))
+    .map(person => ({ key: `person:${person.id}`, name: person.displayName, avatar: person.avatar, personId: person.id }));
+  const selected = [...own, ...recent, ...people].find(item => item.key === selectedItem?.key)
+    ?? (dms && selectedItem?.personId && !selectedItem.dmId ? selectedItem : undefined);
   const matchingPeople = filterRecipients(people, recipientQuery);
   const matchingRecent = filterRecipients(recent, recipientQuery);
   const matchingOwn = filterRecipients(own, recipientQuery);
@@ -99,7 +117,9 @@ export function CommunityShareSheet({ target, permalink, inAppOnly, client, dms,
   const content = [formatCommunityShare(target), permalink].filter(Boolean).join("\n");
 
   async function send() {
-    if (!selected || inFlight.current) return;
+    const scope = shareScope.current;
+    if (!selected || !scope || inFlight.current) return;
+    const current = () => shareScope.current === scope;
     inFlight.current = true;
     setBusy(true);
     setError("");
@@ -113,6 +133,19 @@ export function CommunityShareSheet({ target, permalink, inAppOnly, client, dms,
     try {
       if (selected.dmId && dms) {
         await dms.send(selected.dmId, input, attempt.key);
+      } else if (selected.personId && dms) {
+        if (!attempt.dmTarget) {
+          const thread = await findConversation(dms, selected.personId, current);
+          if (!current()) return;
+          const permission = dmPermission(true, thread);
+          if (!permission.canWrite || permission.canRespond) {
+            setError(permission.reason ?? "请先在消息里接受该用户的私信请求。");
+            return;
+          }
+          attempt.dmTarget = { id: thread?.id };
+        }
+        if (attempt.dmTarget.id) await dms.send(attempt.dmTarget.id, input, attempt.key);
+        else await dms.start({ ...input, recipientId: selected.personId }, attempt.key);
       } else if (client) {
         const chatId = attempt.chatId ?? selected.chatId ?? (selected.companionId
           ? (await client.openChat([selected.companionId], undefined, attempt.openKey)).id : undefined);
@@ -121,22 +154,22 @@ export function CommunityShareSheet({ target, permalink, inAppOnly, client, dms,
         const result = await client.sendMessage(chatId, input.body ?? "", undefined, attempt.key, undefined, input.share);
         if (result.message.status !== "SENT") {
           retry.current = undefined;
-          if (active.current) setError("这条转发未能发送。");
+          if (current()) setError("这条转发未能发送。");
           return;
         }
       } else {
         throw new Error();
       }
-      if (!active.current) return;
+      if (!current()) return;
       onNotice(`已转发给 ${selected.name}`);
       onClose();
     } catch (failure) {
-      if (active.current) setError(failure instanceof ApiProblemError && failure.status === 404 && failure.code === "SHARE_UNAVAILABLE"
+      if (current()) setError(failure instanceof ApiProblemError && failure.status === 404 && failure.code === "SHARE_UNAVAILABLE"
         ? "原内容已不可见，转发未发送。"
-        : selected.dmId && failure instanceof ApiProblemError ? dmErrorMessage(failure.code) : "转发未完成，请重试。");
+        : selected.personId && failure instanceof ApiProblemError ? dmErrorMessage(failure.code) : "转发未完成，请重试。");
     } finally {
       inFlight.current = false;
-      if (active.current) setBusy(false);
+      if (current()) setBusy(false);
     }
   }
 
@@ -181,7 +214,7 @@ export function CommunityShareSheet({ target, permalink, inAppOnly, client, dms,
       }
       LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
     }
-    setSelectedKey(prev => prev === item.key ? undefined : item.key);
+    setSelectedItem(prev => prev?.key === item.key ? undefined : item);
     setError("");
   }
 
@@ -191,19 +224,16 @@ export function CommunityShareSheet({ target, permalink, inAppOnly, client, dms,
   return (
     <BottomSheet visible glass grouped avoidKeyboard title="分享" onClose={() => { if (!inFlight.current) onClose(); }}>
       <View style={styles.content}>
-        {(dms || client) && <RecipientSearch value={recipientQuery} onChange={setRecipientQuery} disabled={busy} />}
+        {(dms || client) && <RecipientSearch value={recipientQuery} onChange={setRecipientQuery} disabled={busy} directory={Boolean(dms && directoryClient)} />}
         {dms && renderRecipients("最近私信", matchingPeople, dmInbox.initializing)}
         {client && renderRecipients("最近会话", matchingRecent, loading)}
         {client && renderRecipients("我的家机", matchingOwn)}
-        {!!recipientQuery.trim() && !hasMatch && !loading && !dmInbox.initializing &&
-          <Text style={{ color: ui.muted }}>已加载的会话和家机中没有匹配项。</Text>}
+        {dms && renderRecipients("搜索到的用户", directoryPeople, directory.loading)}
+        {!!directory.error && <Text accessibilityRole="alert" style={{ color: ui.danger }}>{directory.error}</Text>}
+        {!!recipientQuery.trim() && !hasMatch && !directoryPeople.length && !directory.loading && !directory.error && !loading && !dmInbox.initializing &&
+          <Text style={{ color: ui.muted }}>没有找到匹配的收件人。</Text>}
         {dmInbox.failed ? <CommunityButton label="重试读取私信" disabled={busy} onPress={() => void dmInbox.refresh()} />
           : dmInbox.next && <CommunityButton label="加载更多私信联系人" disabled={busy || dmInbox.busy} onPress={() => void dmInbox.more()} />}
-        {onShareToPerson && <CommunityButton glass label="查找其他用户" disabled={busy} onPress={() => {
-          const { kind, postId, commentId, parentCommentId } = target;
-          onClose();
-          onShareToPerson({ kind, postId, commentId, parentCommentId });
-        }} />}
         {!!chatError && <Text accessibilityRole="alert" style={{ color: ui.danger }}>暂时无法读取最近会话。</Text>}
         {client && !recipientQuery.trim() && !loading && !chatError && !own.length && !recent.length && !people.length && !dmInbox.initializing && <Text style={{ color: ui.muted }}>还没有可转发的会话。</Text>}
         {selected && <View style={styles.row}>
@@ -227,13 +257,14 @@ export function filterRecipients(items: Recipient[], value: string) {
   return query ? items.filter(item => item.name.normalize("NFKC").toLowerCase().includes(query)) : items;
 }
 
-export function RecipientSearch({ value, onChange, disabled }: {
-  value: string; onChange: (value: string) => void; disabled: boolean;
+export function RecipientSearch({ value, onChange, disabled, directory = false }: {
+  value: string; onChange: (value: string) => void; disabled: boolean; directory?: boolean;
 }) {
   const { ui } = useSkin();
+  const label = directory ? "搜索用户或家机" : "筛选最近会话和家机";
   return <View style={[styles.search, { borderColor: ui.line, backgroundColor: ui.accentWash }]}>
     <Ionicons name="search-outline" size={17} color={ui.muted} />
-    <TextInput accessibilityLabel="筛选最近会话和家机" placeholder="筛选最近会话和家机"
+    <TextInput accessibilityLabel={label} placeholder={label}
       placeholderTextColor={ui.placeholder} value={value} onChangeText={onChange}
       editable={!disabled} maxLength={64} autoCorrect={false} returnKeyType="search"
       style={[styles.searchInput, { color: ui.ink }]} />
@@ -267,7 +298,7 @@ export function RecipientStrip({ title, items, pending, selected, busy, selectRe
                   styles.avatarRing,
                   { borderColor: isSelected ? ui.topicInk : "transparent" },
                 ]}>
-                  <StableAvatar neutralFrame entityId={item.key} name={item.name} uri={item.avatar} role={item.dmId ? "owner" : "companion"} size={44} />
+                  <StableAvatar neutralFrame entityId={item.key} name={item.name} uri={item.avatar} role={item.personId ? "owner" : "companion"} size={44} />
                   {isSelected && (
                     <View style={[styles.checkBadge, { backgroundColor: ui.topicInk, borderColor: ui.white }]}>
                       <Ionicons name="checkmark" size={10} color={ui.onDark} />
