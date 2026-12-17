@@ -4,7 +4,7 @@ import { StyleSheet, Text, View } from "react-native";
 import { Pressable } from "../components/TouchTarget";
 import { BottomSheet } from "../components/BottomSheet";
 import { CommunityButton } from "../community/components";
-import { dmRecipients, recipients, RecipientStrip, type Recipient } from "../community/CommunityShareSheet";
+import { dmRecipients, filterRecipients, recipients, RecipientSearch, RecipientStrip, type Recipient } from "../community/CommunityShareSheet";
 import type { OwnerCompanionSummary } from "../contracts";
 import type { DmClient } from "../dms/client";
 import { useAppIsActive } from "../state/useAppIsActive";
@@ -34,6 +34,7 @@ export function ForwardSheet({ targets, source, ids, chooseMode, onClose, onSent
   const activeSession = useAppIsActive();
   const inbox = useDmPages(dms, undefined, activeSession, "inbox");
   const people = dmRecipients(inbox.items);
+  const [recipientQuery, setRecipientQuery] = useState("");
   const [selected, select] = useState<Recipient>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -47,6 +48,9 @@ export function ForwardSheet({ targets, source, ids, chooseMode, onClose, onSent
   }, [chat, dms]);
   const { own, recent } = recipients(chat ? owned : [], chats ?? [], groups);
   const target: Recipient | undefined = [...own, ...recent, ...people].find(item => item.key === selected?.key);
+  const visiblePeople = filterRecipients(people, recipientQuery);
+  const visibleRecent = filterRecipients(recent, recipientQuery);
+  const visibleOwned = filterRecipients(own, recipientQuery);
   const signature = JSON.stringify([mode, ids, source.map(({ message, speaker }) =>
     [message.id, message.status, message.body, message.share, speaker]), target?.key, groups, !!dms]);
   const latest = useRef(signature);
@@ -89,19 +93,22 @@ export function ForwardSheet({ targets, source, ids, chooseMode, onClose, onSent
 
   const strip = (title: string, items: Recipient[], pending = false) => <RecipientStrip pending={pending} title={title} items={items}
     selected={target} busy={busy} selectRecipient={item => { select(item); setError(""); }} />;
-  return <BottomSheet visible glass title={mode ? "转发给" : "转发方式"}
+  return <BottomSheet visible glass avoidKeyboard title={mode ? "转发给" : "转发方式"}
     onClose={() => { if (!lock.current) onClose(); }}>
     <View style={styles.group}>
       {!mode ? <>
         <CommunityButton glass label="逐条转发" onPress={() => setMode("each")} />
         <CommunityButton glass label="合并转发" onPress={() => setMode("merged")} />
       </> : <>
-        {strip("我的家机", own)}
-        {strip("真人私信", people, inbox.initializing)}
+        <RecipientSearch value={recipientQuery} onChange={setRecipientQuery} disabled={busy} />
+        {strip("真人私信", visiblePeople, inbox.initializing)}
         {inbox.failed ? <CommunityButton label="重试读取私信" disabled={busy} onPress={() => void inbox.refresh()} />
           : inbox.next && <CommunityButton glass label="更多私信联系人" disabled={busy || inbox.busy} onPress={() => void inbox.more()} />}
-        {strip("最近会话", recent, loading)}
-        {!loading && !inbox.initializing && !inbox.failed && !chatError && !own.length && !recent.length && !people.length &&
+        {strip("最近会话", visibleRecent, loading)}
+        {strip("我的家机", visibleOwned)}
+        {!!recipientQuery.trim() && !loading && !inbox.initializing && !visiblePeople.length && !visibleRecent.length && !visibleOwned.length &&
+          <Text style={{ color: ui.muted }}>已加载的会话和家机中没有匹配项。</Text>}
+        {!loading && !inbox.initializing && !inbox.failed && !chatError && !recipientQuery.trim() && !own.length && !recent.length && !people.length &&
           <Text style={{ color: ui.muted }}>暂时没有可发送的会话。</Text>}
         <Text style={{ color: ui.muted }}>{mode === "merged" ? "将附带昵称和原文，请确认可以分享。" : "仅转发选中内容，不附带引用原文。"}</Text>
         {!!chatError && <Text accessibilityRole="alert" style={{ color: ui.danger }}>最近会话读取失败，请检查网络。</Text>}

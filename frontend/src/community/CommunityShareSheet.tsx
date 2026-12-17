@@ -78,6 +78,7 @@ export function CommunityShareSheet({ target, permalink, inAppOnly, client, dms,
   const chats = useMemo(() => (items ?? []).map(({ id, title, direct, members, lastMessage, activeAt }) =>
     ({ id, title, direct, members, activeAt: lastMessage?.sentAt ?? activeAt }))
     .sort((a, b) => Date.parse(b.activeAt) - Date.parse(a.activeAt)), [items]);
+  const [recipientQuery, setRecipientQuery] = useState("");
   const [selectedKey, setSelectedKey] = useState<string>();
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
@@ -91,6 +92,10 @@ export function CommunityShareSheet({ target, permalink, inAppOnly, client, dms,
   }, [client, dms]);
   const { own, recent } = recipients(owned, chats, groupSendEnabled);
   const selected: Recipient | undefined = [...own, ...recent, ...people].find(item => item.key === selectedKey);
+  const matchingPeople = filterRecipients(people, recipientQuery);
+  const matchingRecent = filterRecipients(recent, recipientQuery);
+  const matchingOwn = filterRecipients(own, recipientQuery);
+  const hasMatch = matchingPeople.length > 0 || matchingRecent.length > 0 || matchingOwn.length > 0;
   const content = [formatCommunityShare(target), permalink].filter(Boolean).join("\n");
 
   async function send() {
@@ -186,17 +191,21 @@ export function CommunityShareSheet({ target, permalink, inAppOnly, client, dms,
   return (
     <BottomSheet visible glass grouped avoidKeyboard title="分享" onClose={() => { if (!inFlight.current) onClose(); }}>
       <View style={styles.content}>
-        {dms && renderRecipients("最近私信", people, dmInbox.initializing)}
-        {client && renderRecipients("最近会话", recent, loading)}
-        {client && renderRecipients("我的家机", own)}
-        {dmInbox.failed && <CommunityButton label="重试读取私信" disabled={busy} onPress={() => void dmInbox.refresh()} />}
+        {(dms || client) && <RecipientSearch value={recipientQuery} onChange={setRecipientQuery} disabled={busy} />}
+        {dms && renderRecipients("最近私信", matchingPeople, dmInbox.initializing)}
+        {client && renderRecipients("最近会话", matchingRecent, loading)}
+        {client && renderRecipients("我的家机", matchingOwn)}
+        {!!recipientQuery.trim() && !hasMatch && !loading && !dmInbox.initializing &&
+          <Text style={{ color: ui.muted }}>已加载的会话和家机中没有匹配项。</Text>}
+        {dmInbox.failed ? <CommunityButton label="重试读取私信" disabled={busy} onPress={() => void dmInbox.refresh()} />
+          : dmInbox.next && <CommunityButton label="加载更多私信联系人" disabled={busy || dmInbox.busy} onPress={() => void dmInbox.more()} />}
         {onShareToPerson && <CommunityButton glass label="查找其他用户" disabled={busy} onPress={() => {
           const { kind, postId, commentId, parentCommentId } = target;
           onClose();
           onShareToPerson({ kind, postId, commentId, parentCommentId });
         }} />}
         {!!chatError && <Text accessibilityRole="alert" style={{ color: ui.danger }}>暂时无法读取最近会话。</Text>}
-        {client && !loading && !chatError && !own.length && !recent.length && !people.length && !dmInbox.initializing && <Text style={{ color: ui.muted }}>还没有可转发的会话。</Text>}
+        {client && !recipientQuery.trim() && !loading && !chatError && !own.length && !recent.length && !people.length && !dmInbox.initializing && <Text style={{ color: ui.muted }}>还没有可转发的会话。</Text>}
         {selected && <View style={styles.row}>
           <TextInput accessibilityLabel="转发留言" placeholder="附一句留言" placeholderTextColor={ui.placeholder}
             value={note} editable={!busy} maxLength={SHARE_NOTE_LIMIT} onChangeText={setNote}
@@ -211,6 +220,24 @@ export function CommunityShareSheet({ target, permalink, inAppOnly, client, dms,
       </View>
     </BottomSheet>
   );
+}
+
+export function filterRecipients(items: Recipient[], value: string) {
+  const query = value.trim().normalize("NFKC").toLowerCase();
+  return query ? items.filter(item => item.name.normalize("NFKC").toLowerCase().includes(query)) : items;
+}
+
+export function RecipientSearch({ value, onChange, disabled }: {
+  value: string; onChange: (value: string) => void; disabled: boolean;
+}) {
+  const { ui } = useSkin();
+  return <View style={[styles.search, { borderColor: ui.line, backgroundColor: ui.accentWash }]}>
+    <Ionicons name="search-outline" size={17} color={ui.muted} />
+    <TextInput accessibilityLabel="筛选最近会话和家机" placeholder="筛选最近会话和家机"
+      placeholderTextColor={ui.placeholder} value={value} onChangeText={onChange}
+      editable={!disabled} maxLength={64} autoCorrect={false} returnKeyType="search"
+      style={[styles.searchInput, { color: ui.ink }]} />
+  </View>;
 }
 
 export function RecipientStrip({ title, items, pending, selected, busy, selectRecipient }: {
@@ -289,6 +316,9 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   personName: { fontSize: 12, fontWeight: "500" },
+  search: { flexDirection: "row", alignItems: "center", gap: SPACING.concentricPadding,
+    minHeight: 44, paddingHorizontal: SPACING.gridGap, borderWidth: StyleSheet.hairlineWidth, borderRadius: RADIUS.pill },
+  searchInput: { flex: 1, minWidth: 0, minHeight: 44 },
   note: { flex: 1, minWidth: 0, minHeight: 42, borderWidth: StyleSheet.hairlineWidth,
     borderRadius: RADIUS.pill, paddingHorizontal: 14 },
 });

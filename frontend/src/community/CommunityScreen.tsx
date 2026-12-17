@@ -1114,8 +1114,8 @@ export function CommunityScreen({
   }
 
   const modeTabs = isFeed && !isTopic ? (
-    <View style={localStyles.stickyModes}>
-      <ProgressiveBlurEdge edge="top" visible={modesPinned} topOpacity={1}
+    <View style={modesPinned ? localStyles.stickyModes : undefined}>
+      <ProgressiveBlurEdge edge="top" visible={modesPinned}
         height={CHROME.gridGap} style={localStyles.modesFade} />
       {renderFeedHeader?.(
         <View accessibilityRole="tablist" style={localStyles.underlineTabsRow}>
