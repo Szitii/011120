@@ -7,6 +7,13 @@ import { CommunityButton, useCommunityStyles } from "../community/components";
 import type { DiarySettings } from "../../../contracts/chat";
 import type { DiaryClient } from "./client";
 
+const diaryInterval: Record<Exclude<DiarySettings["frequency"], "OFF">, string> = {
+  RARE: "72 小时",
+  DAILY: "20 小时",
+  OFTEN: "6 小时",
+};
+const usage = "写日记会使用当前连接的额度。平台托管使用平台额度或积分，自带 Key 使用服务商额度，自建家机使用你配置的服务。";
+
 const options = [["OFF", "不写"], ["RARE", "偶尔"], ["DAILY", "每天"], ["OFTEN", "常写"]] as const;
 
 export function DiaryFrequency({ client, companionId }: { client: DiaryClient; companionId: string }) {
@@ -62,13 +69,13 @@ export function DiaryFrequency({ client, companionId }: { client: DiaryClient; c
   const autoWriteSupported = typeof settings?.autoWrite === "boolean";
   const autoWriteEnabled = settings?.autoWrite === true;
   const noDiary = settings?.frequency === "OFF";
-  const description = noDiary ? "当前已关闭日记写作。"
-    : autoWriteEnabled ? "到期且有新内容时，TA 也能在后台写日记。"
-    : "打开日记本时，TA 才会看看有没有新的事可写。";
+  const frequency = settings?.frequency;
+  const description = frequency === "OFF" ? "当前已关闭日记写作。"
+    : frequency && `距上篇至少 ${diaryInterval[frequency]}，有新内容时才可能写一篇。`;
 
   return <View style={s.card}>
     <Text accessibilityRole="header" style={s.author}>日记频率</Text>
-    <Text style={s.meta}>{description}</Text>
+    {!!description && <Text style={s.meta}>{description}</Text>}
     {message !== "" && <Text accessibilityLiveRegion="polite" style={s.meta}>{message}</Text>}
     {settings ? <>
       <View style={[s.row, { flexWrap: "wrap" }]}>
@@ -76,6 +83,10 @@ export function DiaryFrequency({ client, companionId }: { client: DiaryClient; c
           selected={settings.frequency === value} disabled={busy || confirming || settings.frequency === value}
           onPress={() => void update({ frequency: value })} />)}
       </View>
+      {!noDiary && <>
+        <Text style={s.meta}>{autoWriteEnabled ? "打开日记本时会检查，后台也会检查。" : "打开日记本时才会检查。"}</Text>
+        {!confirming && <Text style={s.meta}>{usage}</Text>}
+      </>}
       {autoWriteSupported && <>
         <View style={[s.row, { justifyContent: "space-between", alignItems: "center" }]}>
           <Text style={s.author}>不打开也写日记</Text>
@@ -87,7 +98,7 @@ export function DiaryFrequency({ client, companionId }: { client: DiaryClient; c
             }} />
         </View>
         {confirming && <>
-          <Text style={s.body}>后台写日记也会用到额度。平台托管使用平台额度或积分，自带 Key 使用服务商额度，自建家机使用你配置的服务。</Text>
+          <Text style={s.body}>{usage}</Text>
           <View style={s.row}>
             <CommunityButton label="取消" onPress={() => setConfirming(false)} />
             <CommunityButton label="确认开启" primary onPress={() => {
