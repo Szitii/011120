@@ -34,7 +34,7 @@ import { CommunityShareCard, type ResolveSharedImage } from "../chat/CommunitySh
 import { decodeRecord, displayChatContent, HIDDEN_CHAT_TOOL_CONTENT, stripChatToolMarkup } from "../chat/chat-content";
 import { CommunityButton } from "../community/components";
 import type { CommunityClient } from "../community/client";
-import { searchQuery } from "../community/search";
+import { useDmDirectory } from "./useDmDirectory";
 import { SHARE_UNAVAILABLE, structuredShareInput, type CommunityShareTarget } from "../community/share-message";
 import { DewdropLoader } from "../components/DewdropLoader";
 import { GlassConfirmSheet } from "../components/GlassConfirmSheet";
@@ -50,7 +50,7 @@ import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
 import type { Route } from "../state/navigation";
 import type { DmClient } from "./client";
-import { dmErrorMessage, dmPermission, dmRecipientAllowed, shouldOfferBirthdayEntry } from "./permission";
+import { dmErrorMessage, dmPermission, shouldOfferBirthdayEntry } from "./permission";
 
 const DM_INBOX_TABS = [{ key: "inbox", label: "会话" }, { key: "requests", label: "消息请求" }] as const;
 const DM_LIMIT = 1000;
@@ -111,10 +111,7 @@ export function DmInbox({ client, community, viewer, enabled, share, onBack, onT
   const [errorCode, setErrorCode] = useState<string>();
   const sequence = useRef(0);
   const [lookup, setLookup] = useState("");
-  const [matches, setMatches] = useState<CommunityActor[]>([]);
-  const [searching, setSearching] = useState(false);
-  const query = searchQuery(lookup);
-  const { id: viewerId, kind } = viewer;
+  const { query, people: matches, loading: searching, error: directoryError } = useDmDirectory(community, viewer, enabled, lookup);
   const cursor = items?.next;
   const load = useCallback(async (next?: NonNullable<DmList["next"]>) => {
     if (!enabled) return;
@@ -144,23 +141,6 @@ export function DmInbox({ client, community, viewer, enabled, share, onBack, onT
     return () => { sequence.current++; };
   }, [load]);
 
-  useEffect(() => {
-    setMatches([]);
-    if (!query || !enabled || !community) { setSearching(false); return; }
-    const controller = new AbortController();
-    setSearching(true);
-    const timer = setTimeout(() => {
-      const viewer = { id: viewerId, kind };
-      void Promise.all([community.profile(viewer), community.search(viewer, { query, category: "HUMAN" }, controller.signal)])
-        .then(([self, page]) => {
-          if (!controller.signal.aborted) setMatches(page.items.flatMap(item =>
-            item.type === "ACTOR" && dmRecipientAllowed(enabled, item.actor, self.id) ? [item.actor] : []));
-        }).catch(() => undefined)
-        .finally(() => { if (!controller.signal.aborted) setSearching(false); });
-    }, 250);
-    return () => { clearTimeout(timer); controller.abort(); };
-  }, [community, enabled, kind, query, viewerId]);
-
   return <View style={s.page}>
     <DmHeader title={share ? "转发到私信" : "私信"} onBack={onBack} />
     {!enabled ? <GlassEmptyState icon="chatbubble-outline" title="私信暂未开放。" /> : <>
@@ -173,7 +153,7 @@ export function DmInbox({ client, community, viewer, enabled, share, onBack, onT
         keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
         data={matches} keyExtractor={item => item.id}
         renderItem={({ item }) => <PersonRow person={item} onPress={() => { Keyboard.dismiss(); onPerson(item); }} />}
-        ListEmptyComponent={searching ? <DewdropLoader size="sm" /> : <GlassEmptyState icon="search-outline" title="未找到可选用户" compact />} />
+        ListEmptyComponent={searching ? <DewdropLoader size="sm" /> : <GlassEmptyState icon="search-outline" title={directoryError ?? "未找到可选用户"} compact />} />
         : <FlatList key={box} keyboardShouldPersistTaps="handled"
           keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
           data={items?.items.filter(item => !share || dmPermission(enabled, item).canWrite) ?? []} keyExtractor={item => item.id}
