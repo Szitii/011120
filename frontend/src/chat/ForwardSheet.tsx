@@ -2,24 +2,31 @@ import { useRecentChats } from "../messages/ConversationPreview";
 import { useEffect, useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { Pressable } from "../components/TouchTarget";
+import type { ActorContext } from "../../../contracts/community";
+import { ApiProblemError } from "../adapters/real-api";
 import { BottomSheet } from "../components/BottomSheet";
 import { CommunityButton } from "../community/components";
+import type { CommunityClient } from "../community/client";
 import { dmRecipients, filterRecipients, recipients, RecipientSearch, RecipientStrip, type Recipient } from "../community/CommunityShareSheet";
 import type { OwnerCompanionSummary } from "../contracts";
-import type { DmClient } from "../dms/client";
+import { findConversation, type DmClient } from "../dms/client";
+import { dmErrorMessage, dmPermission } from "../dms/permission";
+import { useDmDirectory } from "../dms/useDmDirectory";
 import { useAppIsActive } from "../state/useAppIsActive";
 import { useDmPages } from "../messages/useDmPages";
 import { useSkin } from "../theme/SkinProvider";
 import { SPACING } from "../theme/layoutTokens";
 import { makeIdempotencyKey, type ChatClient } from "./client";
 import { decodeRecord, MAX_CHAT_BODY } from "./chat-content";
-import { forwardPayloads, sendInOrder, type ForwardMode, type ForwardSource } from "./forwarding";
+import { excludeLoadedDirectoryPeople, forwardPayloads, resolveForwardTarget, sendInOrder, type ForwardMode, type ForwardSource } from "./forwarding";
 
 export type ForwardTargets = {
   chat?: ChatClient;
   owned: readonly OwnerCompanionSummary[];
   groups: boolean;
   dms?: DmClient;
+  directory?: CommunityClient;
+  viewer?: ActorContext;
 };
 
 export function ForwardSheet({ targets, source, ids, chooseMode, onClose, onSent }: {
@@ -27,7 +34,7 @@ export function ForwardSheet({ targets, source, ids, chooseMode, onClose, onSent
   onClose: () => void; onSent: (name: string) => void;
 }) {
   const { ui } = useSkin();
-  const { chat, dms, owned, groups } = targets;
+  const { chat, dms, directory, viewer, owned, groups } = targets;
   const [mode, setMode] = useState<ForwardMode | undefined>(chooseMode ? undefined : "each");
   const { items: chats, error: chatError } = useRecentChats(chat?.listChats);
   const loading = Boolean(chat && !chats && !chatError);
@@ -40,14 +47,21 @@ export function ForwardSheet({ targets, source, ids, chooseMode, onClose, onSent
   const [error, setError] = useState("");
   const active = useRef(true);
   const lock = useRef(false);
-  const attempt = useRef<{ signature: string; keys: string[]; next: number; openKey: string; id?: string } | undefined>(undefined);
+  const attempt = useRef<{ signature: string; keys: string[]; next: number; openKey: string; id?: string; checkedDm?: boolean } | undefined>(undefined);
   useEffect(() => {
     active.current = true;
     select(undefined);
     return () => { active.current = false; };
   }, [chat, dms]);
   const { own, recent } = recipients(chat ? owned : [], chats ?? [], groups);
-  const target: Recipient | undefined = [...own, ...recent, ...people].find(item => item.key === selected?.key);
+  const directoryState = useDmDirectory(
+    directory,
+    viewer ?? { kind: "OWNER", id: "" },
+    Boolean(dms && directory && viewer),
+    recipientQuery,
+  );
+  const directoryPeople = excludeLoadedDirectoryPeople(people, directoryState.people);
+  const target: Recipient | undefined = resolveForwardTarget([...own, ...recent, ...people], selected, Boolean(dms));
   const visiblePeople = filterRecipients(people, recipientQuery);
   const visibleRecent = filterRecipients(recent, recipientQuery);
   const visibleOwned = filterRecipients(own, recipientQuery);
@@ -59,9 +73,10 @@ export function ForwardSheet({ targets, source, ids, chooseMode, onClose, onSent
   async function send() {
     if (lock.current || !target || !mode) return;
     const current = () => active.current && latest.current === signature;
+    const isDmTarget = Boolean(target.dmId || target.personId);
     let payloads;
     try {
-      payloads = forwardPayloads(source, ids, mode, target.dmId ? 1000 : MAX_CHAT_BODY);
+      payloads = forwardPayloads(source, ids, mode, isDmTarget ? 1000 : MAX_CHAT_BODY);
     } catch (e) { setError((e as Error).message); return; }
     lock.current = true;
     setBusy(true);
@@ -72,19 +87,40 @@ export function ForwardSheet({ targets, source, ids, chooseMode, onClose, onSent
     };
     const batch = attempt.current;
     try {
+      if (!batch.id && target.personId && dms && !batch.checkedDm) {
+        const thread = await findConversation(dms, target.personId, current);
+        if (!current()) return;
+        const permission = dmPermission(true, thread);
+        if (!permission.canWrite || permission.canRespond) {
+          setError(permission.reason ?? "请先在消息里接受该用户的私信请求。");
+          return;
+        }
+        batch.checkedDm = true;
+        if (thread) batch.id = thread.id;
+      }
       if (!batch.id && target.companionId && chat) batch.id = (await chat.openChat([target.companionId], undefined, batch.openKey)).id;
-      const id = batch.id;
-      if (!id) throw Error();
+      if (!batch.id && !target.personId) throw Error();
       await sendInOrder(payloads, batch, async (item, key) => {
-        if (target.dmId && dms) await dms.send(id, item, key);
-        else if (!target.dmId && chat) {
-          const result = await chat.sendMessage(id, item.body, undefined, key, undefined, item.share);
+        if (isDmTarget && dms) {
+          if (batch.id) await dms.send(batch.id, item, key);
+          else if (target.personId) {
+            const started = await dms.start({ ...item, recipientId: target.personId }, key);
+            batch.id = started.conversation.id;
+          } else throw Error();
+        } else if (!isDmTarget && chat && batch.id) {
+          const result = await chat.sendMessage(batch.id, item.body, undefined, key, undefined, item.share);
           if (result.message.status !== "SENT") throw Error();
         } else throw Error();
       }, current);
       if (current()) onSent(target.name);
-    } catch {
-      if (active.current) setError(`已确认 ${batch.next}/${payloads.length} 条，重试将从未确认的消息继续。`);
+    } catch (failure) {
+      if (active.current) {
+        if (batch.next === 0 && target.personId && failure instanceof ApiProblemError) {
+          setError(dmErrorMessage(failure.code));
+        } else {
+          setError(`已确认 ${batch.next}/${payloads.length} 条，重试将从未确认的消息继续。`);
+        }
+      }
     } finally {
       lock.current = false;
       if (active.current) setBusy(false);
@@ -100,25 +136,32 @@ export function ForwardSheet({ targets, source, ids, chooseMode, onClose, onSent
         <CommunityButton glass label="逐条转发" onPress={() => setMode("each")} />
         <CommunityButton glass label="合并转发" onPress={() => setMode("merged")} />
       </> : <>
-        <RecipientSearch value={recipientQuery} onChange={setRecipientQuery} disabled={busy} />
+        <RecipientSearch value={recipientQuery} onChange={setRecipientQuery} disabled={busy} directory={Boolean(dms && directory && viewer)} />
         {strip("真人私信", visiblePeople, inbox.initializing)}
+        {dms && strip("搜索到的用户", directoryPeople, directoryState.loading)}
+        {!!directoryState.error && <Text accessibilityRole="alert" style={{ color: ui.danger }}>{directoryState.error}</Text>}
         {inbox.failed ? <CommunityButton label="重试读取私信" disabled={busy} onPress={() => void inbox.refresh()} />
           : inbox.next && <CommunityButton glass label="更多私信联系人" disabled={busy || inbox.busy} onPress={() => void inbox.more()} />}
         {strip("最近会话", visibleRecent, loading)}
         {strip("我的家机", visibleOwned)}
-        {!!recipientQuery.trim() && !loading && !inbox.initializing && !visiblePeople.length && !visibleRecent.length && !visibleOwned.length &&
-          <Text style={{ color: ui.muted }}>已加载的会话和家机中没有匹配项。</Text>}
+        {!!recipientQuery.trim() && !loading && !inbox.initializing && !directoryState.loading && !directoryState.error
+          && !visiblePeople.length && !visibleRecent.length && !visibleOwned.length && !directoryPeople.length &&
+          <Text style={{ color: ui.muted }}>没有找到匹配的会话或用户。</Text>}
         {!loading && !inbox.initializing && !inbox.failed && !chatError && !recipientQuery.trim() && !own.length && !recent.length && !people.length &&
           <Text style={{ color: ui.muted }}>暂时没有可发送的会话。</Text>}
         <Text style={{ color: ui.muted }}>{mode === "merged" ? "将附带昵称和原文，请确认可以分享。" : "仅转发选中内容，不附带引用原文。"}</Text>
         {!!chatError && <Text accessibilityRole="alert" style={{ color: ui.danger }}>最近会话读取失败，请检查网络。</Text>}
         {!!error && <Text accessibilityRole="alert" style={{ color: ui.danger }}>{error}</Text>}
         <CommunityButton primary label={busy ? "发送中…" : target ? `发送给 ${target.name}` : "请选择接收方"}
-          disabled={!target || busy || (loading && !target.dmId)} onPress={() => void send()} />
+          disabled={!target || busy || (loading && !isDmSelection(target))} onPress={() => void send()} />
         {chooseMode && !attempt.current && <CommunityButton label="更换转发方式" onPress={() => { setMode(undefined); setError(""); }} />}
       </>}
     </View>
   </BottomSheet>;
+}
+
+function isDmSelection(target: Recipient): boolean {
+  return Boolean(target.dmId || target.personId);
 }
 
 export function RecordCard({ record, color, onLongPress }: {

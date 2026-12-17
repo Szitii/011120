@@ -9,6 +9,7 @@ import { Animated, Keyboard, PanResponder, Platform, RefreshControl, FlatList, S
 import { Pressable } from "../components/TouchTarget";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import type { Chat, SupportMessage } from "../../../contracts/chat";
+import type { DmConversation } from "../../../contracts/dms";
 import type { ActorContext } from "../../../contracts/community";
 import { useDmPages } from "./useDmPages";
 import { safeClientMessage } from "../adapters/real-api";
@@ -33,6 +34,7 @@ import { StartChatSheet } from "./StartChatSheet";
 import { UnifiedNotices } from "./UnifiedNotices";
 import { conversationSummary } from "./conversation-summary";
 import { useChatPreferences, type ChatLocalPreference, type ChatPreferenceMap } from "./chat-preferences";
+import { dmPreferenceKey } from "./chat-preference-model";
 import type { useConversationInbox } from "./useConversationInbox";
 import { GlassEmptyState } from "../components/GlassEmptyState";
 import type { ClientApi, LifeEventInboxItem, OwnerCompanionSummary } from "../contracts";
@@ -247,6 +249,7 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
   const [readingChat, setReadingChat] = useState<string>();
   const readInFlight = useRef(false);
   const [menuChat, setMenuChat] = useState<Chat | null>(null);
+  const [menuDm, setMenuDm] = useState<DmConversation | null>(null);
   const [deleteChat, setDeleteChat] = useState<Chat | null>(null);
   const [deleting, setDeleting] = useState(false);
   const deletionPending = useRef(false);
@@ -333,6 +336,42 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
       if (readReceipts && typeof status !== "number") {
         await readReceipts.record({ kind: "chat", conversationId: chat.id, messageId: target, sentAt: chat.lastMessage?.sentAt });
         if (reminder) await writePrefs(chat.id, { unreadReminder: false });
+        onRead();
+      } else {
+        setToast("未能完成标为已读，请重试。");
+      }
+    } finally {
+      readInFlight.current = false;
+      setReadingChat(undefined);
+    }
+  }
+
+  async function toggleDmUnread(dm: DmConversation) {
+    if (readInFlight.current) return;
+    const prefKey = dmPreferenceKey(dm.id);
+    const reminder = prefs[prefKey]?.unreadReminder === true;
+    if (!dm.unread) {
+      updateChatPref(prefKey, { unreadReminder: !reminder });
+      return;
+    }
+    const target = dm.lastMessage?.id;
+    if (!dmClient?.markRead || !target) {
+      setToast("暂时无法标为已读，请打开会话查看。");
+      return;
+    }
+    readInFlight.current = true;
+    setReadingChat(prefKey);
+    try {
+      await dmClient.markRead(dm.id, target);
+      void readReceipts?.clearIfCovered("dm", dm.id, dm.lastMessage?.sentAt, target);
+      onRead();
+      void inboxPage.refresh();
+      if (reminder) await writePrefs(prefKey, { unreadReminder: false });
+    } catch (failure) {
+      const status = (failure as { status?: unknown } | null)?.status;
+      if (readReceipts && typeof status !== "number") {
+        await readReceipts.record({ kind: "dm", conversationId: dm.id, messageId: target, sentAt: dm.lastMessage?.sentAt });
+        if (reminder) await writePrefs(prefKey, { unreadReminder: false });
         onRead();
       } else {
         setToast("未能完成标为已读，请重试。");
@@ -493,6 +532,8 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
               );
               if (row.kind === "dm") {
                 const dm = row.dm;
+                const dmPrefKey = dmPreferenceKey(dm.id);
+                const dmManualUnread = prefs[dmPrefKey]?.unreadReminder === true;
                 const dmLocalRows = draftStore?.dmOutbox.list(dm.id) ?? [];
                 const dmFailed = dmLocalRows.some(item => item.state === "failed");
                 const dmSending = !dmFailed && dmLocalRows.length > 0;
@@ -504,51 +545,72 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
                 const dmTimeStr = formatShortTime(effectiveConversationTime(dm.lastMessage?.sentAt, dmLatestAt));
                 const lastText = dm.lastMessage?.body ? decodeRecord(dm.lastMessage.body)?.title ?? stripChatToolMarkup(dm.lastMessage.body).replace(/\s+/g, " ") : "点击查看消息";
                 const dmUnread = dm.unread ?? 0;
+                const dmReadLabel = dmUnread > 0 || dmManualUnread ? "标为已读" : "标为未读";
                 return (
-                  <PressableScale
+                  <ConversationSwipeRow
                     key={"dm:" + dm.id}
-                    haptic="selection"
-                    accessibilityRole="button"
-                    accessibilityLabel={unreadLabel(dm.other.displayName, dmUnread)}
-                    onPress={() => { closeSwipe(); onDmThread?.(dm.id); }}
-                    style={styles.chatCard}
-                    contentStyle={styles.chatRow}
+                    glassTint={glassTint}
+                    readLabel={dmReadLabel}
+                    readDisabled={!prefsReady || prefsBusy || !!readingChat}
+                    onToggleUnread={() => void toggleDmUnread(dm)}
+                    onMore={() => { closeSwipe(); Keyboard.dismiss(); setMenuDm(dm); }}
+                    id={dmPrefKey}
+                    ownSwipe={ownSwipe}
+                    releaseSwipe={releaseSwipe}
+                    closeOther={closeSwipe}
                   >
-                    <View style={styles.avatarWrap}>
-                      <StableAvatar entityId={dm.other.id} name={dm.other.displayName} role="owner" uri={dm.other.avatar} size={46} />
-                      {dmUnread > 0 && <UnreadCountBadge count={dmUnread} style={styles.avatarBadge} />}
-                    </View>
-                    <View style={styles.chatMain}>
-                      <View style={styles.chatHeaderRow}>
-                        <View style={styles.chatTitleWrap}>
-                          <Text style={styles.chatTitle} numberOfLines={1}>{dm.other.displayName}</Text>
-                          <Text style={styles.officialBadge}>用户</Text>
-                        </View>
-                        {!!dmTimeStr && <Text style={styles.chatTime}>{dmTimeStr}</Text>}
+                    <PressableScale
+                      haptic="selection"
+                      accessibilityRole="button"
+                      accessibilityLabel={unreadLabel(`${dm.other.displayName}${dmManualUnread ? "，已标为未读" : ""}`, dmUnread)}
+                      accessibilityActions={[{ name: "menu", label: "私信选项" }]}
+                      onAccessibilityAction={({ nativeEvent }) => {
+                        if (nativeEvent.actionName === "menu") { closeSwipe(); Keyboard.dismiss(); setMenuDm(dm); }
+                      }}
+                      onPress={() => { closeSwipe(); onDmThread?.(dm.id); }}
+                      onLongPress={() => { closeSwipe(); Keyboard.dismiss(); setMenuDm(dm); }}
+                      delayLongPress={320}
+                      style={styles.chatCard}
+                      contentStyle={styles.chatRow}
+                    >
+                      <View style={styles.avatarWrap}>
+                        <StableAvatar entityId={dm.other.id} name={dm.other.displayName} role="owner" uri={dm.other.avatar} size={46} />
+                        {dmUnread > 0
+                          ? <UnreadCountBadge count={dmUnread} style={styles.avatarBadge} />
+                          : dmManualUnread && <View style={styles.unreadDot} />}
                       </View>
-                      <View style={styles.chatFooterRow}>
-                        {dmFailed || dmSending ? (
-                          <Text style={styles.chatPreview} numberOfLines={1}>
-                            <Text style={styles.draftTag}>[{dmFailed ? "发送失败" : "发送中"}] </Text>
-                            {dmFailed ? "打开会话重试" : ""}
-                          </Text>
-                        ) : (
-                          <Text style={styles.chatPreview} numberOfLines={1}>{lastText}</Text>
-                        )}
-                        <View style={styles.chatFooterRight}>
-                          {dmFailed && (
-                            <Ionicons
-                              name="alert-circle"
-                              size={15}
-                              color={ui.danger}
-                              style={styles.failedStatusIcon}
-                              accessibilityLabel="存在发送失败的消息"
-                            />
+                      <View style={styles.chatMain}>
+                        <View style={styles.chatHeaderRow}>
+                          <View style={styles.chatTitleWrap}>
+                            <Text style={styles.chatTitle} numberOfLines={1}>{dm.other.displayName}</Text>
+                            <Text style={styles.officialBadge}>用户</Text>
+                          </View>
+                          {!!dmTimeStr && <Text style={styles.chatTime}>{dmTimeStr}</Text>}
+                        </View>
+                        <View style={styles.chatFooterRow}>
+                          {dmFailed || dmSending ? (
+                            <Text style={styles.chatPreview} numberOfLines={1}>
+                              <Text style={styles.draftTag}>[{dmFailed ? "发送失败" : "发送中"}] </Text>
+                              {dmFailed ? "打开会话重试" : ""}
+                            </Text>
+                          ) : (
+                            <Text style={styles.chatPreview} numberOfLines={1}>{lastText}</Text>
                           )}
+                          <View style={styles.chatFooterRight}>
+                            {dmFailed && (
+                              <Ionicons
+                                name="alert-circle"
+                                size={15}
+                                color={ui.danger}
+                                style={styles.failedStatusIcon}
+                                accessibilityLabel="存在发送失败的消息"
+                              />
+                            )}
+                          </View>
                         </View>
                       </View>
-                    </View>
-                  </PressableScale>
+                    </PressableScale>
+                  </ConversationSwipeRow>
                 );
               }
               const chat = row.chat;
@@ -728,6 +790,34 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
         )}
       </BottomSheet>
 
+      <BottomSheet
+        visible={menuDm !== null}
+        title={menuDm?.other.displayName ?? ""}
+        onClose={() => setMenuDm(null)}
+      >
+        {menuDm && !prefsReady && (
+          prefsReadFailed
+            ? <Button label="重新加载会话偏好" onPress={retryPrefs} />
+            : <Text style={styles.menuFootnote}>{ownerId ? "正在读取会话偏好…" : "当前账号无法保存会话偏好。"}</Text>
+        )}
+        {menuDm && prefsReady && (() => {
+          const currentDm = dmInbox.find(item => item.id === menuDm.id) ?? menuDm;
+          const dmMenuUnread = Boolean(currentDm.unread || prefs[dmPreferenceKey(menuDm.id)]?.unreadReminder);
+          return (
+            <View style={styles.menuList}>
+              <GlassActionGroups main={[
+                { key: "unread", label: dmMenuUnread ? "标为已读" : "标为未读", icon: dmMenuUnread ? "mail-open-outline" : "mail-unread-outline",
+                  disabled: prefsBusy || !!readingChat, onPress: () => {
+                    void toggleDmUnread(currentDm);
+                    setMenuDm(null);
+                  } },
+              ]} />
+              <Text style={styles.menuFootnote}>标为未读仅保存在当前设备，打开私信后自动清除，不会回退对方已读位置。</Text>
+            </View>
+          );
+        })()}
+      </BottomSheet>
+
       <GlassConfirmSheet visible={deleteChat !== null} busy={deleting} danger title="删除会话"
         message="删除后无法恢复这段聊天记录。" confirmLabel="删除"
         onClose={() => setDeleteChat(null)} onConfirm={() => void confirmDelete()} />
@@ -748,7 +838,7 @@ function ConversationSwipeRow({ id, children, glassTint, readLabel, readDisabled
   readDisabled: boolean;
   onToggleUnread: () => void;
   onMore: () => void;
-  onDelete: () => void;
+  onDelete?: () => void;
   ownSwipe: (row: OpenSwipeRow) => void;
   releaseSwipe: (id: string) => void;
   closeOther: (id: string) => void;
@@ -756,6 +846,7 @@ function ConversationSwipeRow({ id, children, glassTint, readLabel, readDisabled
   const { ui } = useSkin();
   const reducedMotion = useReducedMotion();
   const styles = useThemedStyles(createStyles);
+  const swipeWidth = onDelete ? SWIPE_WIDTH : 118;
   const translateX = useRef(new Animated.Value(0)).current;
   const settledOpen = useRef(false);
   const drag = useRef<{ start: number; crossed: boolean } | null>(null);
@@ -767,7 +858,7 @@ function ConversationSwipeRow({ id, children, glassTint, readLabel, readDisabled
     settledOpen.current = open;
     setExposed(open);
     if (!open) releaseSwipe(id);
-    const toValue = open ? -SWIPE_WIDTH : 0;
+    const toValue = open ? -swipeWidth : 0;
     if (reducedMotion) {
       translateX.setValue(toValue);
       setShowActions(open);
@@ -777,7 +868,7 @@ function ConversationSwipeRow({ id, children, glassTint, readLabel, readDisabled
     }).start(({ finished }) => {
       if (finished && !open && !drag.current && !settledOpen.current) setShowActions(false);
     });
-  }, [id, reducedMotion, releaseSwipe, translateX]);
+  }, [id, reducedMotion, releaseSwipe, swipeWidth, translateX]);
 
   useEffect(() => () => { releaseSwipe(id); translateX.stopAnimation(); }, [id, releaseSwipe, translateX]);
 
@@ -786,7 +877,7 @@ function ConversationSwipeRow({ id, children, glassTint, readLabel, readDisabled
       Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.6
       && (dx < 0 || (settledOpen.current && moveX - dx > BACK_EDGE_WIDTH)),
     onPanResponderGrant: () => {
-      const gesture = { start: settledOpen.current ? -SWIPE_WIDTH : 0, crossed: false };
+      const gesture = { start: settledOpen.current ? -swipeWidth : 0, crossed: false };
       drag.current = gesture;
       setShowActions(true);
       ownSwipe({ id, close: () => snap(false) });
@@ -797,27 +888,27 @@ function ConversationSwipeRow({ id, children, glassTint, readLabel, readDisabled
     onPanResponderMove: (_, { dx }) => {
       const gesture = drag.current;
       if (!gesture) return;
-      const value = -resistedDrag(-gesture.start - dx, SWIPE_WIDTH);
+      const value = -resistedDrag(-gesture.start - dx, swipeWidth);
       translateX.setValue(value);
-      if (value <= -SWIPE_WIDTH / 2 && !gesture.crossed) {
+      if (value <= -swipeWidth / 2 && !gesture.crossed) {
         gesture.crossed = true;
         if (!settledOpen.current) hapticImpactLight();
       }
     },
     onPanResponderRelease: (_, { dx, vx }) => {
       const gesture = drag.current;
-      if (gesture) snap(vx < -0.45 || (vx <= 0.45 && gesture.start + dx < -SWIPE_WIDTH / 2));
+      if (gesture) snap(vx < -0.45 || (vx <= 0.45 && gesture.start + dx < -swipeWidth / 2));
     },
     onPanResponderTerminate: () => { if (drag.current) snap(false); },
-  }), [id, ownSwipe, snap, translateX]);
+  }), [id, ownSwipe, snap, swipeWidth, translateX]);
 
-  const actionsOpacity = translateX.interpolate({ inputRange: [-SWIPE_WIDTH, -16, 0], outputRange: [1, 0.35, 0], extrapolate: "clamp" });
-  const actionsOffset = useMemo(() => Animated.add(translateX, SWIPE_WIDTH), [translateX]);
+  const actionsOpacity = translateX.interpolate({ inputRange: [-swipeWidth, -16, 0], outputRange: [1, 0.35, 0], extrapolate: "clamp" });
+  const actionsOffset = useMemo(() => Animated.add(translateX, swipeWidth), [swipeWidth, translateX]);
   const actions = [
-    { label: readLabel, icon: "mail-outline", onPress: onToggleUnread, disabled: readDisabled },
-    { label: "更多", icon: "ellipsis-horizontal", onPress: onMore },
-    { label: "删除", icon: "trash-outline", onPress: onDelete, danger: true },
-  ] as const;
+    { label: readLabel, icon: "mail-outline" as const, onPress: onToggleUnread, disabled: readDisabled },
+    { label: "更多", icon: "ellipsis-horizontal" as const, onPress: onMore },
+    ...(onDelete ? [{ label: "删除", icon: "trash-outline" as const, onPress: onDelete, danger: true }] : []),
+  ];
   return (
     <View style={styles.swipeContainer} onTouchStart={() => closeOther(id)}>
       {showActions && <Animated.View pointerEvents={exposed ? "auto" : "none"} accessibilityElementsHidden={!exposed}

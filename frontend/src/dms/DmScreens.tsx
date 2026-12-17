@@ -23,6 +23,8 @@ import { findConversation } from "./client";
 import { poll } from "../state/polling";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { confirmDm } from "./receipt";
+import { clearChatUnreadReminder } from "../messages/chat-preferences";
+import { dmPreferenceKey } from "../messages/chat-preference-model";
 import type { ReadReceiptStore } from "../chat/readReceiptCompensation";
 import type { ChatDraftStore, DmOutboxRow } from "../chat/draftStore";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentRef, type ReactNode } from "react";
@@ -170,8 +172,8 @@ export function DmInbox({ client, community, viewer, enabled, share, onBack, onT
   </View>;
 }
 
-export function DmThread({ forwardTargets, ownerName, ownerAvatar, client, community, viewer, route, enabled, active, draftStore, readReceipts, onBack, onSent, onBadgeRefresh, onOpenBirthday, openShare, resolveImage }: {
-  forwardTargets: ForwardTargets; ownerName: string; ownerAvatar?: string | null;
+export function DmThread({ forwardTargets, ownerId, ownerName, ownerAvatar, client, community, viewer, route, enabled, active, draftStore, readReceipts, onBack, onSent, onBadgeRefresh, onOpenBirthday, openShare, resolveImage }: {
+  forwardTargets: ForwardTargets; ownerId?: string; ownerName: string; ownerAvatar?: string | null;
   client: ReturnType<typeof withLocalDms>; community?: CommunityClient; viewer?: ActorContext;
   route: Extract<Route, { type: "dm-thread" }>; enabled: boolean; active: boolean;
   draftStore?: ChatDraftStore;
@@ -373,6 +375,11 @@ export function DmThread({ forwardTargets, ownerName, ownerAvatar, client, commu
     const stop = poll(() => load(undefined, true), DM_POLL_MS, false);
     return () => { current = false; stop(); version.current++; readPending.current = false; };
   }, [canLoad, load, client, id]);
+
+  useEffect(() => {
+    if (!id || !ownerId || !active) return;
+    void clearChatUnreadReminder(ownerId, dmPreferenceKey(id)).catch(() => undefined);
+  }, [active, id, ownerId]);
 
   useEffect(() => {
     if (!offline || !id || !conversation || conversation.unread <= 0 || !messages[0] || !readReceipts) return;

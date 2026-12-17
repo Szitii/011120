@@ -652,6 +652,8 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
     [pendingReads],
   );
   const forwardTargets = { chat: localChat, dms: dmsEnabled ? dms : undefined,
+    directory: dmsEnabled ? client.api.community : undefined,
+    viewer,
     owned: availableCompanions, groups: groupSendEnabled };
   const rawInbox = useConversationInbox(localChat, ownerId, appActive, currentConversation, isChatMuted);
   const displayedInboxItems = useMemo(
@@ -1743,6 +1745,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
       )}
       {route.type === "dm-thread" && dms && viewer && (
         <DmThread forwardTargets={forwardTargets} key={JSON.stringify([viewerKey, route.conversationId, route.recipient?.id, route.messageId])}
+          ownerId={ownerId}
           ownerName={identityLabel(identityValue, ownerNickname)} ownerAvatar={ownerAvatar}
           client={dms} community={targetCommunity} viewer={viewer} route={route} enabled={dmsEnabled} active={appActive}
           draftStore={chatDrafts}

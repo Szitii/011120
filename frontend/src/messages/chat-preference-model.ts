@@ -10,6 +10,10 @@ export function chatPrefsStorageKey(ownerId: string): string {
   return `companion:chat-prefs:v1:${ownerId}`;
 }
 
+export function dmPreferenceKey(dmId: string): string {
+  return `dm:${dmId}`;
+}
+
 export function parseChatPreferences(raw: string | null): ChatPreferenceMap {
   if (!raw) return {};
   try {

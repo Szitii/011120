@@ -1,6 +1,41 @@
 import type { ChatMessage, ChatShareInput } from "../../../contracts/chat.ts";
+import type { CommunityActor } from "../../../contracts/community.ts";
 import { structuredShareInput } from "../community/share-message.ts";
 import { decodeRecord, displayChatContent, FAVORITE_STICKER_BODY, RECORD_PREFIX } from "./chat-content.ts";
+
+export type ForwardRecipient = {
+  dmId?: string;
+  personId?: string;
+  key: string;
+  name: string;
+  avatar?: string | null;
+  chatId?: string;
+  companionId?: string;
+};
+
+export function excludeLoadedDirectoryPeople(
+  loaded: readonly ForwardRecipient[],
+  directoryPeople: readonly CommunityActor[],
+): ForwardRecipient[] {
+  return directoryPeople
+    .filter(person => !loaded.some(item => item.personId === person.id))
+    .map(person => ({
+      key: `person:${person.id}`,
+      name: person.displayName,
+      avatar: person.avatar,
+      personId: person.id,
+    }));
+}
+
+export function resolveForwardTarget(
+  known: readonly ForwardRecipient[],
+  selected: ForwardRecipient | undefined,
+  allowDirectoryDm: boolean,
+): ForwardRecipient | undefined {
+  if (!selected) return undefined;
+  return known.find(item => item.key === selected.key)
+    ?? (allowDirectoryDm && selected.personId && !selected.dmId ? selected : undefined);
+}
 
 export type ForwardMode = "each" | "merged";
 export type ForwardPayload = { body: string; share?: ChatShareInput };
