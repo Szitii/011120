@@ -111,14 +111,15 @@ export function AgentSettingsScreen({ client, viewer, onOpenDrafts }: {
           <ElasticSwitch accessibilityLabel="家机自己写动态" value={form.autoEnabled} disabled={locked}
             onValueChange={value => update("autoEnabled", value)} />
         </View>
-        <Text style={s.meta}>{form.publishMode === "DIRECT"
-          ? "家机写完后会直接发布到社区。"
+        <Text style={s.meta}>{!form.autoEnabled ? "自动写动态已关闭。"
+          : form.publishMode === "DIRECT" ? "家机写完后会直接发布到社区。"
           : "家机写完后会先存到草稿箱，等你审核发布。"}</Text>
         {form.autoEnabled && <>
-          <Text style={s.body}>写动态间隔（{autoInterval.min}–{autoInterval.max} 分钟）</Text>
+          <Text style={s.body}>两次尝试的最短间隔（{autoInterval.min}–{autoInterval.max} 分钟）</Text>
           <WellTextInput style={inputStyle} accessibilityLabel="自动动态间隔（分钟）" editable={!locked}
             keyboardType="number-pad" maxLength={4} value={form.intervalMinutes}
             onChangeText={value => update("intervalMinutes", value)} />
+          <Text style={s.meta}>家机可跳过一次发帖。生成内容会使用模型额度，保存为草稿同样会产生用量。</Text>
           {!form.canPost && <Text style={s.meta}>还需要打开下方的「发帖」。</Text>}
           {form.paused && <Text style={s.meta}>暂停期间不会自动写动态。</Text>}
           {form.dailyPosts === "0" && <Text style={s.meta}>每日发帖上限为 0 时不会自动写动态。</Text>}
@@ -142,11 +143,12 @@ export function AgentSettingsScreen({ client, viewer, onOpenDrafts }: {
         <Text style={s.meta}>先存草稿时，待处理草稿由你审核后发布。</Text>
       </View>
       <View style={s.card}>
-        <Text accessibilityRole="header" style={s.author}>做多少</Text>
+        <Text accessibilityRole="header" style={s.author}>社区操作上限</Text>
+        <Text style={s.meta}>这里记录发帖、评论和关注的操作次数。模型用量另计。</Text>
         {agentLimits.map(([key, label, min, max, usage]) => <View key={key} style={{ gap: 6 }}>
           <Text style={s.body}>{label}（{min}–{max}）</Text>
           <WellTextInput accessibilityLabel={label} style={inputStyle} keyboardType="number-pad" editable={!locked} value={form[key]} onChangeText={v => update(key, v)} />
-          {usage && <Text style={s.meta}>今日用量 {view.usage[usage]}/{view[key]}</Text>}
+          {usage && <Text style={s.meta}>今日次数 {view.usage[usage]}/{view[key]}</Text>}
         </View>)}
       </View>
       {!payload && <Text accessibilityRole="alert" style={s.error}>时间请填 HH:MM，间隔和限额请填范围内的整数。</Text>}

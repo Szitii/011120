@@ -94,7 +94,7 @@ export function PersonaSettings({ client, companionId, resource, isExternal = fa
 
   const text = readPersonaText(persona);
   return <View style={s.previews}>
-    {isExternal && <Text style={s.previewMuted}>此处人设仅在使用平台模型写日记和发动态时参考。</Text>}
+    {isExternal && <Text style={s.previewMuted}>家机使用外部连接时，此处的人设用于平台模型写日记和动态。外部家机的对话人设由你的连接决定。</Text>}
     {FIELDS.map(item => {
       const [key, label] = item;
       const value = text[key];
@@ -107,7 +107,7 @@ export function PersonaSettings({ client, companionId, resource, isExternal = fa
           <PersonaCounter label={label} count={personaCount(value)} limit={personaLimit(key)} />
           <Ionicons name="chevron-forward" size={15} color={ui.secondaryIcon} />
         </View>
-        <Text numberOfLines={3} style={hasText ? s.previewText : s.previewMuted}>{hasText ? value : "点这里填写"}</Text>
+        <Text numberOfLines={3} style={hasText ? s.previewText : s.previewMuted}>{hasText ? value : key === "body" ? "还没有填写人设，点这里编辑。" : "还没有示例对话，点这里添加。"}</Text>
       </Pressable>;
     })}
     {field && <PersonaFieldEditor key={field[0]} field={field} initialValue={text[field[0]]} initialVersion={persona.version}
