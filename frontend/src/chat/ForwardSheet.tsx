@@ -137,7 +137,7 @@ export function ForwardSheet({ targets, source, ids, chooseMode, onClose, onSent
         <CommunityButton glass label="合并转发" onPress={() => setMode("merged")} />
       </> : <>
         <RecipientSearch value={recipientQuery} onChange={setRecipientQuery} disabled={busy} directory={Boolean(dms && directory && viewer)} />
-        {strip("真人私信", visiblePeople, inbox.initializing)}
+        {strip("用户私信", visiblePeople, inbox.initializing)}
         {dms && strip("搜索到的用户", directoryPeople, directoryState.loading)}
         {!!directoryState.error && <Text accessibilityRole="alert" style={{ color: ui.danger }}>{directoryState.error}</Text>}
         {inbox.failed ? <CommunityButton label="重试读取私信" disabled={busy} onPress={() => void inbox.refresh()} />

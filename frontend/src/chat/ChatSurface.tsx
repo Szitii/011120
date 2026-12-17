@@ -225,7 +225,7 @@ export const chatStyles = (ui: UiPalette) => StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
     borderRadius: INPUT_RADIUS, borderColor: ui.highlight, opacity: 0.48,
   },
-  inputSheenFocused: { borderColor: ui.accent, opacity: 0.68 },
+  inputSheenFocused: { borderColor: ui.highlight, opacity: 0.88 },
   input: {
     flex: 1,
     minHeight: INPUT_MIN_HEIGHT,

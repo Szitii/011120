@@ -42,6 +42,7 @@ import { useAppIsActive } from "./src/state/useAppIsActive";
 import { ConnectionBanner } from "./src/state/ConnectionBanner";
 import { ConnectionForm } from "./src/onboarding/ConnectionForm";
 import { companionModeLabel, resolveOwnedCompanion, updateSavedCompanion, type CompanionModes } from "./src/onboarding/companion-setup";
+import { useCompanionProvenance } from "./src/onboarding/companion-provenance";
 import { useCompanionModes } from "./src/onboarding/useCompanionModes";
 import { clearLocalAgentDraft, readLocalAgentDraft } from "./src/onboarding/localAgentDraft";
 import { BringCompanionScreen } from "./src/onboarding/BringCompanionScreen";
@@ -330,6 +331,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
   const editingOwnerProfile = route.type === "edit-human-profile"
     || (route.type === "avatar-settings" && nav.stack.at(-2)?.type === "edit-human-profile");
   const ownerId = viewer?.kind === "OWNER" && !identitySwitchPending ? identityValue?.viewer.ownerId : undefined;
+  const companionProvenance = useCompanionProvenance(ownerId);
   const homeSelectionKey = identityValue?.viewer.ownerId ? `companion:home-selected:v1:${identityValue.viewer.ownerId}` : undefined;
   const homeSelectionTouched = useRef(false);
   const [homeSelectionLoaded, setHomeSelectionLoaded] = useState(false);
@@ -893,6 +895,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
     if (roster) ownerCompanionsRequest.current++;
     else void loadOwnerCompanions(true);
     void AsyncStorage.removeItem(`companion:import-review:v1:${ownerId}:${companionId}`).catch(() => undefined);
+    void companionProvenance.remove(companionId).catch(() => undefined);
   }
 
   async function loadIdentityOwner(current: () => boolean, onReady: () => void) {
@@ -1483,6 +1486,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
           onSwitch={() => showSheet("home")}
           switcherOpen={homeSwitcherOpen}
           companionModes={companionModes}
+          provenances={companionProvenance.items}
           onCloseSwitcher={() => hideSheet("home")}
           onOpenChat={canUseChat && homeCompanion ? () => openFromTab("home", {
             type: "chat", companionId: homeCompanion.companionId, companionName: homeCompanion.displayName, fromTab: "home",
@@ -1664,7 +1668,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
       )}
 
       {route.type === "feedback" && ownerId && supportClient && (
-        <FeedbackScreen key={viewerKey} client={supportClient} readReceipts={readReceipts} onRead={refreshNoticeBadges.refresh} />
+        <FeedbackScreen key={viewerKey} ownerId={ownerId} client={supportClient} readReceipts={readReceipts} onRead={refreshNoticeBadges.refresh} />
       )}
 
       {route.type === "album" && homeScope && route.companionId === homeScope.companionId && (
@@ -1687,7 +1691,21 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
           focusPersona={route.focusPersona} focusConnection={route.focusConnection} featureLoadNotice={featureLoadNotice} retryFeatures={retryFeatures}
           onAvailabilityChanged={refreshFeatures} onBack={goBack}
           companionName={resolveOwnedCompanion(rosterForSetup, route.companionId)?.displayName}
-          companionMode={route.companionId ? companionModes[route.companionId] : undefined} onConnectionUpdated={refreshModes}
+          companionMode={route.companionId ? companionModes[route.companionId] : undefined}
+          provenance={route.companionId ? companionProvenance.items[route.companionId] : undefined}
+          listTemplates={listTemplates}
+          onTemplateApplied={route.companionId ? async (tpl, payload) => {
+            await companionProvenance.save(route.companionId!, {
+              kind: "template",
+              createdAt: new Date().toISOString(),
+              templateId: tpl.id,
+              templateTitle: tpl.title,
+              templateSummary: tpl.summary,
+              ...(payload.body ? { templateBody: payload.body } : {}),
+              ...(payload.dialogueExamples ? { templateDialogueExamples: payload.dialogueExamples } : {}),
+            });
+          } : undefined}
+          onConnectionUpdated={refreshModes}
           onOpenHistory={route.chatId ? () => setNav(current => current.stack.at(-1) === route
             ? pushRoute(current, { type: "chat-history", chatId: route.chatId!, companionId: route.companionId })
             : current) : undefined}

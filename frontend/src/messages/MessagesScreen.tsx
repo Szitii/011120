@@ -34,7 +34,7 @@ import { StartChatSheet } from "./StartChatSheet";
 import { UnifiedNotices } from "./UnifiedNotices";
 import { conversationSummary, dmConversationSummary } from "./conversation-summary";
 import { useChatPreferences, type ChatLocalPreference, type ChatPreferenceMap } from "./chat-preferences";
-import { dmPreferenceKey } from "./chat-preference-model";
+import { dmPreferenceKey, SUPPORT_PREFERENCE_KEY } from "./chat-preference-model";
 import type { useConversationInbox } from "./useConversationInbox";
 import { GlassEmptyState } from "../components/GlassEmptyState";
 import type { ClientApi, LifeEventInboxItem, OwnerCompanionSummary } from "../contracts";
@@ -250,12 +250,21 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
   const readInFlight = useRef(false);
   const [menuChat, setMenuChat] = useState<Chat | null>(null);
   const [menuDm, setMenuDm] = useState<DmConversation | null>(null);
+  const [menuSupport, setMenuSupport] = useState(false);
   const [deleteChat, setDeleteChat] = useState<Chat | null>(null);
+  const [deleteDm, setDeleteDm] = useState<{ dm: DmConversation; latestAt?: string } | null>(null);
+  const [hideSupportConfirm, setHideSupportConfirm] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const deletionPending = useRef(false);
   const [toast, setToast] = useState("");
   const swipeRow = useRef<OpenSwipeRow | undefined>(undefined);
+  const listRef = useRef<FlatList<MixedMessageRow>>(null);
+  const [listScrollEnabled, setListScrollEnabled] = useState(true);
   const [draftRevision, bumpDraftRevision] = useState(0);
+  const setSwipeLock = useCallback((locked: boolean) => {
+    listRef.current?.setNativeProps({ scrollEnabled: !locked });
+    setListScrollEnabled(!locked);
+  }, []);
   const closeSwipe = useCallback((except?: string) => {
     const open = swipeRow.current;
     if (open && open.id !== except) {
@@ -277,7 +286,24 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
   useEffect(() => { onPreferences(prefs); }, [onPreferences, prefs]);
 
   async function confirmDelete() {
-    if (!deleteChat || deletionPending.current) return;
+    if (deletionPending.current) return;
+    if (deleteDm) {
+      const target = deleteDm;
+      const key = dmPreferenceKey(target.dm.id);
+      const hiddenAt = target.latestAt ?? target.dm.updatedAt ?? new Date().toISOString();
+      updateChatPref(key, { hiddenAt, pinned: false, unreadReminder: false });
+      void readReceipts?.remove("dm", target.dm.id);
+      setDeleteDm(null);
+      onRead();
+      return;
+    }
+    if (hideSupportConfirm) {
+      const hiddenAt = supportLatest?.createdAt ?? new Date().toISOString();
+      updateChatPref(SUPPORT_PREFERENCE_KEY, { hiddenAt, pinned: false, unreadReminder: false });
+      setHideSupportConfirm(false);
+      return;
+    }
+    if (!deleteChat) return;
     const id = deleteChat.id;
     deletionPending.current = true;
     setDeleting(true);
@@ -382,6 +408,39 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
     }
   }
 
+  async function toggleSupportUnread() {
+    if (readInFlight.current) return;
+    const reminder = prefs[SUPPORT_PREFERENCE_KEY]?.unreadReminder === true;
+    if (supportUnread <= 0) {
+      updateChatPref(SUPPORT_PREFERENCE_KEY, { unreadReminder: !reminder });
+      return;
+    }
+    if (!client.readSupport) {
+      setToast("暂时无法标为已读，请打开会话查看。");
+      return;
+    }
+    readInFlight.current = true;
+    setReadingChat(SUPPORT_PREFERENCE_KEY);
+    try {
+      await client.readSupport();
+      void readReceipts?.clearIfCovered("support", "support");
+      onRead();
+      if (reminder) await writePrefs(SUPPORT_PREFERENCE_KEY, { unreadReminder: false });
+    } catch (failure) {
+      const status = (failure as { status?: unknown } | null)?.status;
+      if (readReceipts && typeof status !== "number") {
+        await readReceipts.record({ kind: "support", conversationId: "support" });
+        if (reminder) await writePrefs(SUPPORT_PREFERENCE_KEY, { unreadReminder: false });
+        onRead();
+      } else {
+        setToast("未能完成标为已读，请重试。");
+      }
+    } finally {
+      readInFlight.current = false;
+      setReadingChat(undefined);
+    }
+  }
+
   useEffect(() => {
     if (!active || !support) return;
     let current = true;
@@ -422,8 +481,9 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
             return latestIso;
           }
         : undefined,
+      { latestAt: supportLatest?.createdAt, unread: supportUnread },
     ),
-    [visibleChats, dmsEnabled, dmInbox, prefs, supportIndex, draftStore, draftRevision],
+    [visibleChats, dmsEnabled, dmInbox, prefs, supportIndex, supportLatest?.createdAt, supportUnread, draftStore, draftRevision],
   );
   const menuTitle = menuChat
     ? menuChat.title ?? (menuChat.members.map(member => member.displayName).join("、") || "会话")
@@ -436,6 +496,8 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
     <View style={styles.listViewport}>
       <FlatList
         data={rows}
+        ref={listRef}
+        scrollEnabled={listScrollEnabled}
         keyExtractor={row => row.kind === "support" ? "official-support" : row.kind === "dm" ? "dm:" + row.dm.id : "chat:" + row.chat.id}
         initialNumToRender={12}
         windowSize={7}
@@ -502,38 +564,84 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
 
         </>}
         renderItem={({ item: row }) => {
-              if (row.kind === "support") return (
-                <PressableScale
-                  key="official-support"
-                  haptic="selection"
-                  accessibilityRole="button"
-                  accessibilityLabel={unreadLabel("打开官方对话", supportUnread)}
-                  onPress={() => { closeSwipe(); onOpenSupport?.(); }}
-                  style={styles.chatCard}
-                  contentStyle={styles.chatRow}
-                >
-                  <View style={styles.avatarWrap}>
-                    <View style={styles.officialAvatar}><Ionicons name="shield-checkmark" size={22} color={ui.accentInk} /></View>
-                    {supportUnread > 0 && <UnreadCountBadge count={supportUnread} style={styles.avatarBadge} />}
-                  </View>
-                  <View style={styles.chatMain}>
-                    <View style={styles.chatHeaderRow}>
-                      <View style={styles.chatTitleWrap}>
-                        <Text style={styles.chatTitle}>官方</Text>
-                        <Text style={styles.officialBadge}>平台官方</Text>
-                      </View>
-                      {supportLatest && <Text style={styles.chatTime}>{formatShortTime(supportLatest.createdAt)}</Text>}
+              if (row.kind === "support") {
+                const supportPref = prefs[SUPPORT_PREFERENCE_KEY];
+                const supportPinned = supportPref?.pinned === true;
+                const supportMuted = supportPref?.muted === true;
+                const supportManualUnread = supportPref?.unreadReminder === true;
+                const supportHasUnread = supportUnread > 0;
+                const supportReadLabel = supportHasUnread || supportManualUnread ? "标为已读" : "标为未读";
+                const openSupportMenu = () => { closeSwipe(); Keyboard.dismiss(); setMenuSupport(true); };
+                const requestHideSupport = () => { closeSwipe(); Keyboard.dismiss(); setHideSupportConfirm(true); };
+                return (
+                  <ConversationSwipeRow
+                    key="official-support"
+                    glassTint={glassTint}
+                    readLabel={supportReadLabel}
+                    readDisabled={!prefsReady || prefsBusy || !!readingChat}
+                    onToggleUnread={() => void toggleSupportUnread()}
+                    onMore={openSupportMenu}
+                    onDelete={requestHideSupport}
+                    id={SUPPORT_PREFERENCE_KEY}
+                    ownSwipe={ownSwipe}
+                    releaseSwipe={releaseSwipe}
+                    closeOther={closeSwipe}
+                    onSwipeLockChange={setSwipeLock}
+                  >
+                    <View style={[styles.chatCard, supportPinned && styles.chatRowPinned]}>
+                      <PressableScale
+                        haptic="selection"
+                        accessibilityRole="button"
+                        accessibilityLabel={unreadLabel(`打开官方对话${supportManualUnread ? "，已标为未读" : ""}`, supportUnread)}
+                        accessibilityActions={[{ name: "menu", label: "会话设置" }, { name: "delete", label: "隐藏会话" }]}
+                        onAccessibilityAction={({ nativeEvent }) => {
+                          if (nativeEvent.actionName === "menu") openSupportMenu();
+                          if (nativeEvent.actionName === "delete") requestHideSupport();
+                        }}
+                        onPress={() => { closeSwipe(); onOpenSupport?.(); }}
+                        onLongPress={openSupportMenu}
+                        delayLongPress={320}
+                        style={styles.chatRowBtn}
+                        contentStyle={styles.chatRow}
+                      >
+                        <View style={styles.avatarWrap}>
+                          <View style={styles.officialAvatar}><Ionicons name="shield-checkmark" size={22} color={ui.accentInk} /></View>
+                          {supportHasUnread && !supportMuted
+                            ? <UnreadCountBadge count={supportUnread} style={styles.avatarBadge} />
+                            : (supportHasUnread || supportManualUnread) && <View style={[styles.unreadDot, supportMuted && styles.unreadDotMuted]} />}
+                        </View>
+                        <View style={styles.chatMain}>
+                          <View style={styles.chatHeaderRow}>
+                            <View style={styles.chatTitleWrap}>
+                              {supportPinned && (
+                                <Ionicons name="pin-outline" size={13} color={ui.accentInk} accessibilityLabel="已置顶" style={styles.pinIcon} />
+                              )}
+                              <Text style={styles.chatTitle}>官方</Text>
+                              <Text style={styles.officialBadge}>平台官方</Text>
+                            </View>
+                            {supportLatest && <Text style={styles.chatTime}>{formatShortTime(supportLatest.createdAt)}</Text>}
+                          </View>
+                          <View style={styles.chatFooterRow}>
+                            <Text style={styles.chatPreview} numberOfLines={1}>{supportLatest?.body ?? "人工客服、系统通知与公告"}</Text>
+                            <View style={styles.chatFooterRight}>
+                              {supportMuted && (
+                                <Ionicons name="notifications-off-outline" size={14} color={ui.muted} accessibilityLabel="已免打扰" />
+                              )}
+                            </View>
+                          </View>
+                        </View>
+                      </PressableScale>
                     </View>
-                    <View style={styles.chatFooterRow}>
-                      <Text style={styles.chatPreview} numberOfLines={1}>{supportLatest?.body ?? "人工客服、系统通知与公告"}</Text>
-                    </View>
-                  </View>
-                </PressableScale>
-              );
+                  </ConversationSwipeRow>
+                );
+              }
               if (row.kind === "dm") {
                 const dm = row.dm;
                 const dmPrefKey = dmPreferenceKey(dm.id);
-                const dmManualUnread = prefs[dmPrefKey]?.unreadReminder === true;
+                const dmPref = prefs[dmPrefKey];
+                const dmPinned = dmPref?.pinned === true;
+                const dmMuted = dmPref?.muted === true;
+                const dmManualUnread = dmPref?.unreadReminder === true;
                 const dmLocalRows = draftStore?.dmOutbox.list(dm.id) ?? [];
                 const dmFailed = dmLocalRows.some(item => item.state === "failed");
                 const dmSending = !dmFailed && dmLocalRows.length > 0;
@@ -542,10 +650,14 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
                   const latestMs = latest ? Date.parse(latest) : -Infinity;
                   return Number.isFinite(ms) && ms > latestMs ? item.createdAt : latest;
                 }, undefined);
-                const dmTimeStr = formatShortTime(effectiveConversationTime(dm.lastMessage?.sentAt, dmLatestAt));
+                const effectiveDmTime = effectiveConversationTime(dm.lastMessage?.sentAt, dmLatestAt);
+                const dmTimeStr = formatShortTime(effectiveDmTime);
                 const lastText = dmConversationSummary(dm.lastMessage);
                 const dmUnread = dm.unread ?? 0;
-                const dmReadLabel = dmUnread > 0 || dmManualUnread ? "标为已读" : "标为未读";
+                const dmHasUnread = dmUnread > 0;
+                const dmReadLabel = dmHasUnread || dmManualUnread ? "标为已读" : "标为未读";
+                const openDmMenu = () => { closeSwipe(); Keyboard.dismiss(); setMenuDm(dm); };
+                const requestDeleteDm = () => { closeSwipe(); Keyboard.dismiss(); setDeleteDm({ dm, latestAt: effectiveDmTime }); };
                 return (
                   <ConversationSwipeRow
                     key={"dm:" + dm.id}
@@ -553,63 +665,79 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
                     readLabel={dmReadLabel}
                     readDisabled={!prefsReady || prefsBusy || !!readingChat}
                     onToggleUnread={() => void toggleDmUnread(dm)}
-                    onMore={() => { closeSwipe(); Keyboard.dismiss(); setMenuDm(dm); }}
+                    onMore={openDmMenu}
+                    onDelete={requestDeleteDm}
                     id={dmPrefKey}
                     ownSwipe={ownSwipe}
                     releaseSwipe={releaseSwipe}
                     closeOther={closeSwipe}
+                    onSwipeLockChange={setSwipeLock}
                   >
-                    <PressableScale
-                      haptic="selection"
-                      accessibilityRole="button"
-                      accessibilityLabel={unreadLabel(`${dm.other.displayName}${dmManualUnread ? "，已标为未读" : ""}`, dmUnread)}
-                      accessibilityActions={[{ name: "menu", label: "私信选项" }]}
-                      onAccessibilityAction={({ nativeEvent }) => {
-                        if (nativeEvent.actionName === "menu") { closeSwipe(); Keyboard.dismiss(); setMenuDm(dm); }
-                      }}
-                      onPress={() => { closeSwipe(); onDmThread?.(dm.id); }}
-                      onLongPress={() => { closeSwipe(); Keyboard.dismiss(); setMenuDm(dm); }}
-                      delayLongPress={320}
-                      style={styles.chatCard}
-                      contentStyle={styles.chatRow}
-                    >
-                      <View style={styles.avatarWrap}>
-                        <StableAvatar entityId={dm.other.id} name={dm.other.displayName} role="owner" uri={dm.other.avatar} size={46} />
-                        {dmUnread > 0
-                          ? <UnreadCountBadge count={dmUnread} style={styles.avatarBadge} />
-                          : dmManualUnread && <View style={styles.unreadDot} />}
-                      </View>
-                      <View style={styles.chatMain}>
-                        <View style={styles.chatHeaderRow}>
-                          <View style={styles.chatTitleWrap}>
-                            <Text style={styles.chatTitle} numberOfLines={1}>{dm.other.displayName}</Text>
-                            <Text style={styles.userBadge}>用户</Text>
-                          </View>
-                          {!!dmTimeStr && <Text style={styles.chatTime}>{dmTimeStr}</Text>}
+                    <View style={[styles.chatCard, dmPinned && styles.chatRowPinned]}>
+                      <PressableScale
+                        haptic="selection"
+                        accessibilityRole="button"
+                        accessibilityLabel={unreadLabel(`${dm.other.displayName}${dmManualUnread ? "，已标为未读" : ""}`, dmUnread)}
+                        accessibilityActions={[{ name: "menu", label: "会话设置" }, { name: "delete", label: "删除会话" }]}
+                        onAccessibilityAction={({ nativeEvent }) => {
+                          if (nativeEvent.actionName === "menu") openDmMenu();
+                          if (nativeEvent.actionName === "delete") requestDeleteDm();
+                        }}
+                        onPress={() => { closeSwipe(); onDmThread?.(dm.id); }}
+                        onLongPress={openDmMenu}
+                        delayLongPress={320}
+                        style={styles.chatRowBtn}
+                        contentStyle={styles.chatRow}
+                      >
+                        <View style={styles.avatarWrap}>
+                          <StableAvatar entityId={dm.other.id} name={dm.other.displayName} role="owner" uri={dm.other.avatar} size={46} />
+                          {dmHasUnread && !dmMuted
+                            ? <UnreadCountBadge count={dmUnread} style={styles.avatarBadge} />
+                            : (dmHasUnread || dmManualUnread) && <View style={[styles.unreadDot, dmMuted && styles.unreadDotMuted]} />}
                         </View>
-                        <View style={styles.chatFooterRow}>
-                          {dmFailed || dmSending ? (
-                            <Text style={styles.chatPreview} numberOfLines={1}>
-                              <Text style={styles.draftTag}>[{dmFailed ? "发送失败" : "发送中"}] </Text>
-                              {dmFailed ? "打开会话重试" : ""}
-                            </Text>
-                          ) : (
-                            <Text style={styles.chatPreview} numberOfLines={1}>{lastText}</Text>
-                          )}
-                          <View style={styles.chatFooterRight}>
-                            {dmFailed && (
-                              <Ionicons
-                                name="alert-circle"
-                                size={15}
-                                color={ui.danger}
-                                style={styles.failedStatusIcon}
-                                accessibilityLabel="存在发送失败的消息"
-                              />
+                        <View style={styles.chatMain}>
+                          <View style={styles.chatHeaderRow}>
+                            <View style={styles.chatTitleWrap}>
+                              {dmPinned && (
+                                <Ionicons name="pin-outline" size={13} color={ui.accentInk} accessibilityLabel="已置顶" style={styles.pinIcon} />
+                              )}
+                              <Text style={styles.chatTitle} numberOfLines={1}>{dm.other.displayName}</Text>
+                              <Text style={styles.userBadge}>用户</Text>
+                            </View>
+                            {!!dmTimeStr && <Text style={styles.chatTime}>{dmTimeStr}</Text>}
+                          </View>
+                          <View style={styles.chatFooterRow}>
+                            {dmFailed || dmSending ? (
+                              <Text style={styles.chatPreview} numberOfLines={1}>
+                                <Text style={styles.draftTag}>[{dmFailed ? "发送失败" : "发送中"}] </Text>
+                                {dmFailed ? "打开会话重试" : ""}
+                              </Text>
+                            ) : (
+                              <Text style={styles.chatPreview} numberOfLines={1}>{lastText}</Text>
                             )}
+                            <View style={styles.chatFooterRight}>
+                              {dmFailed && (
+                                <Ionicons
+                                  name="alert-circle"
+                                  size={15}
+                                  color={ui.danger}
+                                  style={styles.failedStatusIcon}
+                                  accessibilityLabel="存在发送失败的消息"
+                                />
+                              )}
+                              {dmMuted && (
+                                <Ionicons
+                                  name="notifications-off-outline"
+                                  size={14}
+                                  color={ui.muted}
+                                  accessibilityLabel="已免打扰"
+                                />
+                              )}
+                            </View>
                           </View>
                         </View>
-                      </View>
-                    </PressableScale>
+                      </PressableScale>
+                    </View>
                   </ConversationSwipeRow>
                 );
               }
@@ -648,6 +776,7 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
                   ownSwipe={ownSwipe}
                   releaseSwipe={releaseSwipe}
                   closeOther={closeSwipe}
+                  onSwipeLockChange={setSwipeLock}
                   onDelete={requestDelete}
                 >
                   <View style={[styles.chatCard, styles.threadRow, isPinned && styles.chatRowPinned]}>
@@ -802,7 +931,9 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
         )}
         {menuDm && prefsReady && (() => {
           const currentDm = dmInbox.find(item => item.id === menuDm.id) ?? menuDm;
-          const dmMenuUnread = Boolean(currentDm.unread || prefs[dmPreferenceKey(menuDm.id)]?.unreadReminder);
+          const dmPrefKey = dmPreferenceKey(menuDm.id);
+          const dmMenuPref = prefs[dmPrefKey];
+          const dmMenuUnread = Boolean(currentDm.unread || dmMenuPref?.unreadReminder);
           return (
             <View style={styles.menuList}>
               <GlassActionGroups main={[
@@ -811,16 +942,77 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
                     void toggleDmUnread(currentDm);
                     setMenuDm(null);
                   } },
+                { key: "pin", label: dmMenuPref?.pinned ? "取消置顶" : "置顶会话", icon: "pin-outline",
+                  disabled: prefsBusy, onPress: () => {
+                    updateChatPref(dmPrefKey, { pinned: !dmMenuPref?.pinned });
+                    setMenuDm(null);
+                  } },
+                { key: "mute", label: dmMenuPref?.muted ? "取消免打扰" : "设为免打扰",
+                  icon: dmMenuPref?.muted ? "notifications-off-outline" : "notifications-outline",
+                  disabled: prefsBusy, onPress: () => {
+                    updateChatPref(dmPrefKey, { muted: !dmMenuPref?.muted });
+                    setMenuDm(null);
+                  } },
               ]} />
-              <Text style={styles.menuFootnote}>标为未读仅保存在当前设备，打开私信后自动清除，不会回退对方已读位置。</Text>
+              <Text style={styles.menuFootnote}>设置仅保存在当前设备。免打扰会淡化未读提示，标为未读会在打开私信后自动清除。</Text>
             </View>
           );
         })()}
       </BottomSheet>
 
-      <GlassConfirmSheet visible={deleteChat !== null} busy={deleting} danger title="删除会话"
-        message="删除后无法恢复这段聊天记录。" confirmLabel="删除"
-        onClose={() => setDeleteChat(null)} onConfirm={() => void confirmDelete()} />
+      <BottomSheet
+        visible={menuSupport}
+        title="官方"
+        onClose={() => setMenuSupport(false)}
+      >
+        {menuSupport && !prefsReady && (
+          prefsReadFailed
+            ? <Button label="重新加载会话偏好" onPress={retryPrefs} />
+            : <Text style={styles.menuFootnote}>{ownerId ? "正在读取会话偏好…" : "当前账号无法保存会话偏好。"}</Text>
+        )}
+        {menuSupport && prefsReady && (() => {
+          const supportMenuPref = prefs[SUPPORT_PREFERENCE_KEY];
+          const supportMenuUnread = Boolean(supportUnread > 0 || supportMenuPref?.unreadReminder);
+          return (
+            <View style={styles.menuList}>
+              <GlassActionGroups main={[
+                { key: "unread", label: supportMenuUnread ? "标为已读" : "标为未读", icon: supportMenuUnread ? "mail-open-outline" : "mail-unread-outline",
+                  disabled: prefsBusy || !!readingChat, onPress: () => {
+                    void toggleSupportUnread();
+                    setMenuSupport(false);
+                  } },
+                { key: "pin", label: supportMenuPref?.pinned ? "取消置顶" : "置顶会话", icon: "pin-outline",
+                  disabled: prefsBusy, onPress: () => {
+                    updateChatPref(SUPPORT_PREFERENCE_KEY, { pinned: !supportMenuPref?.pinned });
+                    setMenuSupport(false);
+                  } },
+                { key: "mute", label: supportMenuPref?.muted ? "取消免打扰" : "设为免打扰",
+                  icon: supportMenuPref?.muted ? "notifications-off-outline" : "notifications-outline",
+                  disabled: prefsBusy, onPress: () => {
+                    updateChatPref(SUPPORT_PREFERENCE_KEY, { muted: !supportMenuPref?.muted });
+                    setMenuSupport(false);
+                  } },
+              ]} />
+              <Text style={styles.menuFootnote}>设置仅保存在当前设备。免打扰会淡化未读提示。</Text>
+            </View>
+          );
+        })()}
+      </BottomSheet>
+
+      <GlassConfirmSheet
+        visible={deleteChat !== null || deleteDm !== null || hideSupportConfirm}
+        busy={deleting}
+        danger
+        title={hideSupportConfirm ? "隐藏官方对话" : "删除会话"}
+        message={deleteDm
+          ? "将从本机消息列表移除这段私信；对方发来新消息后会重新显示。"
+          : hideSupportConfirm
+            ? "将暂时从本机消息列表隐藏官方对话；收到新通知或从设置打开后会重新显示。"
+            : "删除后无法恢复这段聊天记录。"}
+        confirmLabel={hideSupportConfirm ? "隐藏" : "删除"}
+        onClose={() => { setDeleteChat(null); setDeleteDm(null); setHideSupportConfirm(false); }}
+        onConfirm={() => void confirmDelete()}
+      />
       <TopGlassToast message={toast || undefined} onHide={() => setToast("")} />
     </View>
   );
@@ -830,7 +1022,7 @@ const SWIPE_WIDTH = 174;
 const BACK_EDGE_WIDTH = 24;
 
 function ConversationSwipeRow({ id, children, glassTint, readLabel, readDisabled, onToggleUnread, onMore, onDelete,
-  ownSwipe, releaseSwipe, closeOther }: {
+  ownSwipe, releaseSwipe, closeOther, onSwipeLockChange }: {
   id: string;
   children: ReactNode;
   glassTint: "light" | "dark";
@@ -842,6 +1034,7 @@ function ConversationSwipeRow({ id, children, glassTint, readLabel, readDisabled
   ownSwipe: (row: OpenSwipeRow) => void;
   releaseSwipe: (id: string) => void;
   closeOther: (id: string) => void;
+  onSwipeLockChange?: (locked: boolean) => void;
 }) {
   const { ui } = useSkin();
   const reducedMotion = useReducedMotion();
@@ -850,11 +1043,14 @@ function ConversationSwipeRow({ id, children, glassTint, readLabel, readDisabled
   const translateX = useRef(new Animated.Value(0)).current;
   const settledOpen = useRef(false);
   const drag = useRef<{ start: number; crossed: boolean } | null>(null);
+  const lockCb = useRef(onSwipeLockChange);
+  lockCb.current = onSwipeLockChange;
   const [exposed, setExposed] = useState(false);
   const [showActions, setShowActions] = useState(false);
 
   const snap = useCallback((open: boolean) => {
     drag.current = null;
+    lockCb.current?.(false);
     settledOpen.current = open;
     setExposed(open);
     if (!open) releaseSwipe(id);
@@ -870,15 +1066,22 @@ function ConversationSwipeRow({ id, children, glassTint, readLabel, readDisabled
     });
   }, [id, reducedMotion, releaseSwipe, swipeWidth, translateX]);
 
-  useEffect(() => () => { releaseSwipe(id); translateX.stopAnimation(); }, [id, releaseSwipe, translateX]);
+  useEffect(() => () => {
+    if (drag.current) lockCb.current?.(false);
+    releaseSwipe(id);
+    translateX.stopAnimation();
+  }, [id, releaseSwipe, translateX]);
 
   const pan = useMemo(() => PanResponder.create({
     onMoveShouldSetPanResponderCapture: (_, { dx, dy, moveX }) =>
-      Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.6
+      Math.abs(dx) > 5 && Math.abs(dx) > Math.abs(dy) * 1.1
       && (dx < 0 || (settledOpen.current && moveX - dx > BACK_EDGE_WIDTH)),
+    onPanResponderTerminationRequest: () => false,
+    onShouldBlockNativeResponder: () => true,
     onPanResponderGrant: () => {
       const gesture = { start: settledOpen.current ? -swipeWidth : 0, crossed: false };
       drag.current = gesture;
+      lockCb.current?.(true);
       setShowActions(true);
       ownSwipe({ id, close: () => snap(false) });
       translateX.stopAnimation(value => {
@@ -897,9 +1100,19 @@ function ConversationSwipeRow({ id, children, glassTint, readLabel, readDisabled
     },
     onPanResponderRelease: (_, { dx, vx }) => {
       const gesture = drag.current;
-      if (gesture) snap(vx < -0.45 || (vx <= 0.45 && gesture.start + dx < -swipeWidth / 2));
+      lockCb.current?.(false);
+      if (gesture) {
+        const currentX = gesture.start + dx;
+        const shouldOpen = settledOpen.current
+          ? !(vx > 0.2 || dx > 24 || currentX > -swipeWidth * 0.65)
+          : vx < -0.25 || currentX < -swipeWidth * 0.35;
+        snap(shouldOpen);
+      }
     },
-    onPanResponderTerminate: () => { if (drag.current) snap(false); },
+    onPanResponderTerminate: () => {
+      lockCb.current?.(false);
+      if (drag.current) snap(settledOpen.current);
+    },
   }), [id, ownSwipe, snap, swipeWidth, translateX]);
 
   const actionsOpacity = translateX.interpolate({ inputRange: [-swipeWidth, -16, 0], outputRange: [1, 0.35, 0], extrapolate: "clamp" });
@@ -1023,6 +1236,9 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderColor: ui.line,
     backgroundColor: "transparent",
+  },
+  chatRowBtn: {
+    width: "100%",
   },
   chatRow: {
     flexDirection: "row",

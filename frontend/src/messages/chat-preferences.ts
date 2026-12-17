@@ -10,10 +10,15 @@ const EMPTY_CHAT_PREFERENCES: ChatPreferenceMap = {};
 const listeners = new Map<string, Set<(prefs: ChatPreferenceMap) => void>>();
 const writes = new Map<string, Promise<unknown>>();
 
-function writePreferences(key: string, chatId: string, patch: ChatLocalPreference, clearReminderOnly = false) {
+function writePreferences(key: string, chatId: string, patch: ChatLocalPreference, onlyWhenChanged = false) {
   const writing = (writes.get(key) ?? Promise.resolve()).catch(() => undefined).then(async () => {
     const previous = parseChatPreferences(await AsyncStorage.getItem(key));
-    if (clearReminderOnly && !previous[chatId]?.unreadReminder) return previous;
+    if (onlyWhenChanged) {
+      const prev = previous[chatId];
+      const matchesUnread = patch.unreadReminder === undefined || prev?.unreadReminder === patch.unreadReminder;
+      const matchesHidden = !("hiddenAt" in patch) || prev?.hiddenAt === patch.hiddenAt;
+      if (matchesUnread && matchesHidden) return previous;
+    }
     const next = patchChatPreferences(previous, chatId, patch);
     if (Object.keys(next).length) await AsyncStorage.setItem(key, serializeChatPreferences(next));
     else await AsyncStorage.removeItem(key);
@@ -27,7 +32,7 @@ function writePreferences(key: string, chatId: string, patch: ChatLocalPreferenc
 }
 
 export function clearChatUnreadReminder(ownerId: string, chatId: string) {
-  return writePreferences(chatPrefsStorageKey(ownerId), chatId, { unreadReminder: false }, true);
+  return writePreferences(chatPrefsStorageKey(ownerId), chatId, { unreadReminder: false, hiddenAt: undefined }, true);
 }
 
 export function useChatPreferences(ownerId?: string) {

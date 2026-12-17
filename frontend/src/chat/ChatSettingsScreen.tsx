@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { BackHandler, Keyboard, StyleSheet, Text, View } from "react-native";
-import type { ChatModelList, ChatSettings, CompanionConnection, ReplyRule, VoiceList } from "../../../contracts/chat";
+import type { ChatModelList, ChatSettings, CompanionConnection, PersonaTemplate, PersonaTemplateList, ReplyRule, VoiceList } from "../../../contracts/chat";
 import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
+import { formatCreationSourceLabel, resolveCompanionProvenance, type CompanionProvenanceRecord } from "../onboarding/companion-provenance";
 import { companionModeLabel, type CompanionMode } from "../onboarding/companion-setup";
 import { AgentKeySettings } from "./AgentKeySettings";
 import { CompanionSecretSettings } from "./CompanionSecretSettings";
@@ -65,7 +66,7 @@ type SettingsPage = keyof typeof PAGES;
 export function ChatSettingsScreen({
   client, companionId, companions = [], connectionKind, connectionsEnabled, groupSendEnabled, companionReachEnabled,
   featureLoadNotice, retryFeatures, onAvailabilityChanged, onBack, chatId, ownerId, onDeleteCompanion,
-  companionName, companionMode, onConnectionUpdated,
+  companionName, companionMode, provenance, listTemplates, onTemplateApplied, onConnectionUpdated,
   onConversationDeleted, onOpenSkillHall, onOpenHistory, focusPersona = false, focusConnection,
 }: {
   client: ChatClient;
@@ -82,6 +83,9 @@ export function ChatSettingsScreen({
   onAvailabilityChanged: () => void;
   companionName?: string;
   companionMode?: CompanionMode;
+  provenance?: CompanionProvenanceRecord;
+  listTemplates?: () => Promise<PersonaTemplateList>;
+  onTemplateApplied?: (template: PersonaTemplate, payload: { body: string; dialogueExamples: string }) => Promise<void> | void;
   onConnectionUpdated?: () => void;
   onBack?: () => void;
   onDeleteCompanion?: () => Promise<void>;
@@ -100,7 +104,7 @@ export function ChatSettingsScreen({
   const world = useSettingsResource(page === "world" ? companionId : undefined, client.listWorldEntries);
   const skills = useSettingsResource(page === "skills" ? companionId : undefined, client.listSkills);
   const reminders = useSettingsResource(page === "reminders" ? companionId : undefined, client.listReminders);
-  const persona = useSettingsResource(page === "persona" ? companionId : undefined, client.getPersona);
+  const persona = useSettingsResource(page === undefined || page === "persona" ? companionId : undefined, client.getPersona);
   const wallet = useSettingsResource(page === "usage" ? ownerId : undefined, client.wallet);
   const [connectionMode, setConnectionMode] = useState(connectionKind);
   const [connection, setConnection] = useState<CompanionConnection>();
@@ -308,6 +312,10 @@ export function ChatSettingsScreen({
   const open = (next: SettingsPage) => () => setPage(next);
   const skillCounts = skillSummary(skills.data);
   const validRules = rulesDraft?.every(rule => !replyRuleError(rule)) ?? false;
+  const resolvedProvenance = resolveCompanionProvenance(provenance, companionMode);
+  const personaCreationSubtitle = `创建方式：${formatCreationSourceLabel(resolvedProvenance, "未记录方式（可点击套用模板）")}`;
+  const rawPersonaDetail = personaSummary(persona.data);
+  const personaDetail = rawPersonaDetail === "已填 0 项" ? "待完善" : rawPersonaDetail;
   const connectionLabel = companionModeLabel({ ...companionMode, base: connection?.kind ?? companionMode?.base });
   const pendingView = notice
     ? <GlassEmptyState compact icon="cloud-offline-outline" title={notice} actionLabel="重新加载" onAction={() => setReload(value => value + 1)} />
@@ -336,7 +344,17 @@ export function ChatSettingsScreen({
         </Group> : pendingView;
       case "persona":
         return companionId && <>
-          <PersonaSettings key={companionId} client={client} companionId={companionId} resource={persona} isExternal={connection?.kind === "EXTERNAL"} />
+          <PersonaSettings
+            key={companionId}
+            client={client}
+            companionId={companionId}
+            resource={persona}
+            isExternal={connection?.kind === "EXTERNAL"}
+            provenance={provenance}
+            companionMode={companionMode}
+            listTemplates={listTemplates}
+            onTemplateApplied={onTemplateApplied}
+          />
           {focusPersona && ownerId && ownerCompanion && client.companionBadges
             && <BadgeWallSettings key={JSON.stringify([ownerId, companionId])} client={client} id={companionId} />}
         </>;
@@ -466,7 +484,7 @@ export function ChatSettingsScreen({
           {companionId && <>
             <Group title="相处方式">
               <SettingsRow kind="link" label={PAGES.title} icon="chatbubble-outline" detail={form ? form.preferredUserTitle || "未设置" : undefined} onPress={open("title")} />
-              {client.getPersona && client.savePersona && <SettingsRow kind="link" label={PAGES.persona} icon="person-outline" detail={personaSummary(persona.data)} onPress={open("persona")} />}
+              {client.getPersona && client.savePersona && <SettingsRow kind="link" label={PAGES.persona} icon="person-outline" subtitle={personaCreationSubtitle} detail={personaDetail} onPress={open("persona")} />}
               {client.listVoices && <SettingsRow kind="link" label={PAGES.voice} detail={form ? voiceName : undefined} icon="volume-medium-outline" onPress={open("voice")} />}
               {companionReachEnabled && <SettingsRow kind="link" label={PAGES.proactive} icon="notifications-outline"
                 detail={form && frequencyLabel(form.proactive ?? "OFF")} onPress={open("proactive")} />}
