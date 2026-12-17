@@ -19,3 +19,26 @@ export function formatChineseRelativeDate(iso: string, now = new Date()): string
   if (diffHr < 24) return `${diffHr} 小时前`;
   return formatChineseDateTime(iso, now);
 }
+
+export function formatChineseShortDate(iso?: string | null, now = new Date()): string {
+  if (!iso) return "";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  const sameDay = date.getFullYear() === now.getFullYear()
+    && date.getMonth() === now.getMonth()
+    && date.getDate() === now.getDate();
+  if (sameDay) {
+    return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+  }
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  if (
+    date.getFullYear() === yesterday.getFullYear()
+    && date.getMonth() === yesterday.getMonth()
+    && date.getDate() === yesterday.getDate()
+  ) {
+    return "昨天";
+  }
+  const prefix = date.getFullYear() === now.getFullYear() ? "" : `${date.getFullYear()}年`;
+  return `${prefix}${date.getMonth() + 1}月${date.getDate()}日`;
+}

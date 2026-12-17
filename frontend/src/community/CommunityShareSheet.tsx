@@ -225,7 +225,7 @@ export function CommunityShareSheet({ target, permalink, inAppOnly, client, dms,
     <BottomSheet visible glass grouped avoidKeyboard title="分享" onClose={() => { if (!inFlight.current) onClose(); }}>
       <View style={styles.content}>
         {(dms || client) && <RecipientSearch value={recipientQuery} onChange={setRecipientQuery} disabled={busy} directory={Boolean(dms && directoryClient)} />}
-        {dms && renderRecipients("最近私信", matchingPeople, dmInbox.initializing)}
+        {dms && renderRecipients("用户私信", matchingPeople, dmInbox.initializing)}
         {client && renderRecipients("最近会话", matchingRecent, loading)}
         {client && renderRecipients("我的家机", matchingOwn)}
         {dms && renderRecipients("搜索到的用户", directoryPeople, directory.loading)}
