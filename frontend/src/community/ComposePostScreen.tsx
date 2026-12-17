@@ -743,7 +743,7 @@ export function ComposePostScreen({
   const speakerName = author?.displayName || (initialAuthor?.id === viewer.id ? initialAuthor.displayName : undefined) || matchedCompanion?.displayName;
   const speakerRole = viewer.kind === "OWNER" ? "用户" : "家机";
   const speakerAvatar = avatar ?? author?.avatar ?? matchedCompanion?.avatar;
-  const identityHintLabel = speakerName ? `当前以 ${speakerName}（${speakerRole}）身份发言` : `当前以${speakerRole}身份发言`;
+  const identityHintLabel = speakerName ? `${speakerName} · ${speakerRole}` : speakerRole;
   const publishingAs = (viewer.kind === "OWNER" ? "本人" : "代发") + (author ? " · " + author.displayName : "");
   const audience = POST_VISIBILITY_LABELS[draft?.visibility ?? defaultVisibility];
   const canPublish = permission === "ready" && author?.canPublish === true && !busy && !isUploadingMedia && !closing && !mediaUnsupported && hasBodyOrMedia && length <= 4000;

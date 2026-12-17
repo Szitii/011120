@@ -32,7 +32,7 @@ import { ProgressiveBlurEdge } from "../components/ProgressiveBlurEdge";
 import { TopGlassToast } from "../components/TopGlassToast";
 import { StartChatSheet } from "./StartChatSheet";
 import { UnifiedNotices } from "./UnifiedNotices";
-import { conversationSummary } from "./conversation-summary";
+import { conversationSummary, dmConversationSummary } from "./conversation-summary";
 import { useChatPreferences, type ChatLocalPreference, type ChatPreferenceMap } from "./chat-preferences";
 import { dmPreferenceKey } from "./chat-preference-model";
 import type { useConversationInbox } from "./useConversationInbox";
@@ -543,7 +543,7 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
                   return Number.isFinite(ms) && ms > latestMs ? item.createdAt : latest;
                 }, undefined);
                 const dmTimeStr = formatShortTime(effectiveConversationTime(dm.lastMessage?.sentAt, dmLatestAt));
-                const lastText = dm.lastMessage?.body ? decodeRecord(dm.lastMessage.body)?.title ?? stripChatToolMarkup(dm.lastMessage.body).replace(/\s+/g, " ") : "点击查看消息";
+                const lastText = dmConversationSummary(dm.lastMessage);
                 const dmUnread = dm.unread ?? 0;
                 const dmReadLabel = dmUnread > 0 || dmManualUnread ? "标为已读" : "标为未读";
                 return (
@@ -583,7 +583,7 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
                         <View style={styles.chatHeaderRow}>
                           <View style={styles.chatTitleWrap}>
                             <Text style={styles.chatTitle} numberOfLines={1}>{dm.other.displayName}</Text>
-                            <Text style={styles.officialBadge}>用户</Text>
+                            <Text style={styles.userBadge}>用户</Text>
                           </View>
                           {!!dmTimeStr && <Text style={styles.chatTime}>{dmTimeStr}</Text>}
                         </View>
@@ -1042,6 +1042,8 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   officialAvatar: { width: 46, height: 46, borderRadius: RADIUS.bubble, backgroundColor: ui.accentWash,
     alignItems: "center", justifyContent: "center" },
   officialBadge: { fontSize: 10, color: ui.accentInk, backgroundColor: ui.accentWash,
+    borderRadius: RADIUS.pill, paddingHorizontal: 6, paddingVertical: 2 },
+  userBadge: { fontSize: 10, color: ui.muted, backgroundColor: ui.background[1],
     borderRadius: RADIUS.pill, paddingHorizontal: 6, paddingVertical: 2 },
   unreadDot: {
     position: "absolute",

@@ -93,8 +93,10 @@ export function PersonaSettings({ client, companionId, resource, isExternal = fa
   }
 
   const text = readPersonaText(persona);
+  const allEmpty = !text.body.trim() && !text.dialogueExamples.trim();
   return <View style={s.previews}>
     {isExternal && <Text style={s.previewMuted}>家机使用外部连接时，此处的人设用于平台模型写日记和动态。外部家机的对话人设由你的连接决定。</Text>}
+    {allEmpty && <Text style={s.previewMuted}>还没有填写人设，写下性格和说话方式，让回应更贴近你的期待。</Text>}
     {FIELDS.map(item => {
       const [key, label] = item;
       const value = text[key];

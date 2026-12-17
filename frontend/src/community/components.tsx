@@ -1,3 +1,4 @@
+import { formatChineseRelativeDate } from "../utils/dateFormat";
 import { opticalIcon } from "../components/optical-icon";
 import { publicHandle } from "./social-display";
 import { useThemedStyles, useSkin } from "../theme/SkinProvider";
@@ -32,12 +33,7 @@ export function communityIdentityLabel(kind?: CommunityActor["kind"]): string | 
 }
 
 function formatRelativeTime(iso: string): string {
-  const diffMin = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 60000));
-  if (diffMin < 1) return "刚刚";
-  if (diffMin < 60) return `${diffMin} 分钟前`;
-  const diffHr = Math.floor(diffMin / 60);
-  if (diffHr < 24) return `${diffHr} 小时前`;
-  return new Date(iso).toLocaleString([], { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  return formatChineseRelativeDate(iso);
 }
 
 export function CommunityButton({
