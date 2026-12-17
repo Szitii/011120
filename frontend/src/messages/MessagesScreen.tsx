@@ -1,3 +1,4 @@
+import { UnreadCountBadge } from "../components/UnreadCountBadge";
 import { useConnectionIssue } from "../state/ConnectionBanner";
 import { GlassActionGroups } from "../components/GlassActionGroups";
 import { GlobalChatSearch } from "./GlobalChatSearch";
@@ -425,7 +426,7 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
                 >
                   <View style={styles.avatarWrap}>
                     <View style={styles.officialAvatar}><Ionicons name="shield-checkmark" size={22} color={ui.accentInk} /></View>
-                    {supportUnread > 0 && <View style={[styles.unreadPill, styles.avatarBadge]}><Text style={styles.unreadCount}>{supportUnread > 99 ? "99+" : supportUnread}</Text></View>}
+                    {supportUnread > 0 && <UnreadCountBadge count={supportUnread} style={styles.avatarBadge} />}
                   </View>
                   <View style={styles.chatMain}>
                     <View style={styles.chatHeaderRow}>
@@ -466,7 +467,7 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
                   >
                     <View style={styles.avatarWrap}>
                       <StableAvatar entityId={dm.other.id} name={dm.other.displayName} role="owner" uri={dm.other.avatar} size={46} />
-                      {dmUnread > 0 && <View style={[styles.unreadPill, styles.avatarBadge]}><Text style={styles.unreadCount}>{dmUnread > 99 ? "99+" : dmUnread}</Text></View>}
+                      {dmUnread > 0 && <UnreadCountBadge count={dmUnread} style={styles.avatarBadge} />}
                     </View>
                     <View style={styles.chatMain}>
                       <View style={styles.chatHeaderRow}>
@@ -549,13 +550,13 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
                     >
                       <View style={styles.avatarWrap}>
                         <StableAvatar entityId={member?.companionId ?? chat.id} name={title} role="companion" uri={member?.avatar} size={46} />
-                        {hasUnread && (isMuted ? <View style={[styles.unreadDot, styles.unreadDotMuted]} /> : <View style={[styles.unreadPill, styles.avatarBadge]}><Text style={styles.unreadCount}>{(chat.unreadCount ?? 0) > 99 ? "99+" : chat.unreadCount}</Text></View>)}
+                        {hasUnread && (isMuted ? <View style={[styles.unreadDot, styles.unreadDotMuted]} /> : <UnreadCountBadge count={chat.unreadCount ?? 0} style={styles.avatarBadge} />)}
                       </View>
                     </Pressable>
                     <PressableScale
                       haptic="selection"
                       accessibilityRole="button"
-                      accessibilityLabel={`打开 ${title} 的会话`}
+                      accessibilityLabel={unreadLabel(`打开 ${title} 的会话`, chat.unreadCount ?? 0)}
                       accessibilityActions={[{ name: "menu", label: "会话设置" }, { name: "delete", label: "删除会话" }]}
                       onAccessibilityAction={({ nativeEvent }) => {
                         if (nativeEvent.actionName === "menu") openMenu();
@@ -943,17 +944,7 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   },
   chatPreview: { fontSize: 13.5, color: ui.muted, flex: 1 },
   draftTag: { color: ui.accentInk, fontWeight: "600" },
-  unreadPill: {
-    minWidth: 18,
-    height: 18,
-    borderRadius: 9,
-    paddingHorizontal: 5,
-    backgroundColor: ui.accent,
-    alignItems: "center",
-    justifyContent: "center",
-  },
   avatarBadge: { position: "absolute", top: -5, right: -7 },
-  unreadCount: { fontSize: 10.5, fontWeight: "700", color: ui.onAccent },
   menuList: { gap: 8 },
   menuFootnote: { fontSize: 12, color: ui.muted, textAlign: "center", paddingTop: 2 },
   requestBannerWrap: {
