@@ -43,34 +43,12 @@ import { useAppIsActive } from "../state/useAppIsActive";
 import { CHROME, RADIUS } from "../theme/layoutTokens";
 import { MOTION_SPRING, resistedDrag, useReducedMotion } from "../theme/motionTokens";
 import { hapticImpactLight } from "../utils/haptics";
+import { formatChineseShortDate as formatShortTime } from "../utils/dateFormat";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
 
 function sortPinnedChats(chats: readonly Chat[], prefs: ChatPreferenceMap): Chat[] {
   return [...chats].sort((a, b) => Number(prefs[b.id]?.pinned === true) - Number(prefs[a.id]?.pinned === true));
-}
-
-function formatShortTime(iso?: string | null): string {
-  if (!iso) return "";
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "";
-  const now = new Date();
-  const sameDay = date.getFullYear() === now.getFullYear()
-    && date.getMonth() === now.getMonth()
-    && date.getDate() === now.getDate();
-  if (sameDay) {
-    return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
-  }
-  const yesterday = new Date(now);
-  yesterday.setDate(now.getDate() - 1);
-  if (
-    date.getFullYear() === yesterday.getFullYear()
-    && date.getMonth() === yesterday.getMonth()
-    && date.getDate() === yesterday.getDate()
-  ) {
-    return "昨天";
-  }
-  return `${date.getMonth() + 1}/${date.getDate()}`;
 }
 
 function unreadLabel(label: string, count: number) {

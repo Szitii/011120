@@ -14,6 +14,9 @@ import {
 } from "../src/messages/chat-preference-model.ts";
 import { mergeMixedInboxRows } from "../src/messages/mixed-inbox.ts";
 import {
+  formatChineseShortDate,
+} from "../src/utils/dateFormat.ts";
+import {
   buildTemplatePersonaPayload,
   formatCompactSourceTag,
   formatCreationSourceLabel,
@@ -133,8 +136,20 @@ test("companion provenance builds template persona payloads and formats creation
   assert.equal(formatCreationSourceLabel(resolveCompanionProvenance(undefined, { base: "PLATFORM" })), "早期创建（未记录方式）");
 });
 
-test("forward sheet uses 用户私信 and removes 真人 copy", () => {
+test("forward and share sheets use 用户私信, remove 真人 copy, and format Chinese short dates", () => {
   const forwardSheet = fs.readFileSync(path.resolve("src/chat/ForwardSheet.tsx"), "utf8");
+  const shareSheet = fs.readFileSync(path.resolve("src/community/CommunityShareSheet.tsx"), "utf8");
   assert.match(forwardSheet, /用户私信/);
+  assert.match(shareSheet, /用户私信/);
   assert.doesNotMatch(forwardSheet, /真人/);
+
+  const now = new Date(2026, 11, 18, 12, 0, 0);
+  const sameDay = new Date(2026, 11, 18, 8, 5, 0).toISOString();
+  const yesterday = new Date(2026, 11, 17, 21, 30, 0).toISOString();
+  const earlierSameYear = new Date(2026, 11, 10, 9, 0, 0).toISOString();
+  const lastYear = new Date(2025, 10, 3, 9, 0, 0).toISOString();
+  assert.equal(formatChineseShortDate(sameDay, now), "08:05");
+  assert.equal(formatChineseShortDate(yesterday, now), "昨天");
+  assert.equal(formatChineseShortDate(earlierSameYear, now), "12月10日");
+  assert.equal(formatChineseShortDate(lastYear, now), "2025年11月3日");
 });
