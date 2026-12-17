@@ -58,11 +58,22 @@ export function withLocalMessages(client: ChatClient, owner: string, storage: St
   const sanitize = (item: ChatMessage) => projectChatMessage(item, client.isMessageRecalled ?? (() => false), client.isShareUnavailable);
   const pages = offlinePages(storage, offlineKey(owner, "chat"), chatSnapshot, signal);
   const versions = new Map<string, number>();
+  let readRevision = 0;
+  let readRequest = 0;
+  const confirmedReads = new Map<string, {
+    revision: number; request: number; head: string | undefined; position: Pick<Chat, "readUpTo" | "unreadCount">;
+  }>();
+  function reconcileRead(chat: Chat, started: number) {
+    const read = confirmedReads.get(chat.id);
+    return read && read.revision > started && read.head === chat.lastMessage?.id
+      ? { ...chat, ...read.position } : chat;
+  }
   let accessRevision = 0;
   async function forget(id: string) {
     versions.set(id, (versions.get(id) ?? 0) + 1);
     known.delete(id);
     summaries.delete(id);
+    confirmedReads.delete(id);
     await pages.remove(id);
   }
   function rememberSent(id: string, result: ChatSendResult) {
@@ -109,20 +120,41 @@ export function withLocalMessages(client: ChatClient, owner: string, storage: St
       const chat = known.get(id);
       return chat && client.localHistory?.().has(id) ? chat : undefined;
     },
+    markRead: client.markRead && (async (id: string, messageId: string) => {
+      const scope = accessRevision;
+      const version = versions.get(id);
+      const request = ++readRequest;
+      const updated = await client.markRead!(id, messageId);
+      if (signal?.aborted || scope !== accessRevision || version !== versions.get(id)
+        || (confirmedReads.get(id)?.request ?? 0) > request) return updated;
+
+      const revision = ++readRevision;
+      confirmedReads.set(id, {
+        revision, request, head: updated.lastMessage?.id,
+        position: { readUpTo: updated.readUpTo, unreadCount: updated.unreadCount },
+      });
+      const previous = summaries.get(id);
+      if (previous) summaries.set(id, reconcileRead(previous, revision - 1));
+      void pages.update(id, page => ({ ...page, chat: reconcileRead(page.chat, revision - 1) }));
+      return updated;
+    }),
     async listChats() {
       const started = accessRevision;
+      const readStarted = readRevision;
       const [result] = await Promise.all([client.listChats(), load()]).catch(async error => {
         if (started === accessRevision && inboxAccessDenied(error)) {
           accessRevision++;
           known.clear();
           summaries.clear();
+          confirmedReads.clear();
           await pages.clear();
         }
         throw error;
       });
       if (started !== accessRevision || signal?.aborted) throw new Error("会话已更新");
       summaries.clear();
-      for (const chat of result.items) {
+      const items = result.items.map(chat => reconcileRead(chat, readStarted));
+      for (const chat of items) {
         summaries.set(chat.id, chat);
         const head = chat.lastMessage;
         // A list refresh can be the only time we learn of a recall on another device.
@@ -132,23 +164,25 @@ export function withLocalMessages(client: ChatClient, owner: string, storage: St
               id => id === head.id && head.share?.available === false)) }));
         }
       }
-      return { ...result, items: result.items.map(project) };
+      return { ...result, items: items.map(project) };
     },
     async getChat(id: string, cursor?: string) {
       const started = accessRevision;
+      const readStarted = readRevision;
       const version = versions.get(id);
       const [page] = await Promise.all([client.getChat(id, cursor), load()]).catch(async error => {
         if (accessLost(error)) await forget(id);
         throw error;
       });
       if (started !== accessRevision || version !== versions.get(id) || signal?.aborted) throw new Error("会话已更新");
+      const chat = reconcileRead(page.chat, readStarted);
       if (!cursor) {
-        summaries.set(id, page.chat);
+        summaries.set(id, chat);
         const history = client.localHistory?.();
         for (const key of known.keys()) if (!history?.has(key)) known.delete(key);
-        if (history?.has(id)) known.set(id, { ...page.chat, lastMessage: null, typing: [], recording: [] });
+        if (history?.has(id)) known.set(id, { ...chat, lastMessage: null, typing: [], recording: [] });
       }
-      const result = { ...page, chat: project(page.chat), items: visible(id, page.items) };
+      const result = { ...page, chat: project(chat), items: visible(id, page.items) };
       if (!cursor) void pages.put(id, { ...result, items: result.items.map(sanitize) });
       return result;
     },

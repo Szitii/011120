@@ -624,7 +624,7 @@ export function ChatScreen({
       if (session !== sessionRef.current) return;
       sendingRead.current = undefined;
       lastRead.current = key;
-      setChat(current => current?.id === chatId
+      setChat(current => current?.id === chatId && current.lastMessage?.id === updated.lastMessage?.id
         ? { ...current, readUpTo: updated.readUpTo, unreadCount: updated.unreadCount } : current);
     }).catch(() => {
       // The next successful refresh can retry the same visible read position.
