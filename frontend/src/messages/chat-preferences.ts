@@ -1,69 +1,20 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useCallback, useEffect, useRef, useState } from "react";
 
-export interface ChatLocalPreference {
-  pinned?: boolean;
-  muted?: boolean;
-}
-
-export type ChatPreferenceMap = Record<string, ChatLocalPreference>;
+import { chatPrefsStorageKey, parseChatPreferences, patchChatPreferences, serializeChatPreferences,
+  type ChatLocalPreference, type ChatPreferenceMap } from "./chat-preference-model";
+export type { ChatLocalPreference, ChatPreferenceMap } from "./chat-preference-model";
 
 const EMPTY_CHAT_PREFERENCES: ChatPreferenceMap = {};
-
-export function chatPrefsStorageKey(ownerId: string): string {
-  return `companion:chat-prefs:v1:${ownerId}`;
-}
-
-export function parseChatPreferences(raw: string | null): ChatPreferenceMap {
-  if (!raw) return {};
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-    const record = (
-      "items" in parsed && parsed.items && typeof parsed.items === "object" && !Array.isArray(parsed.items)
-        ? parsed.items
-        : parsed
-    ) as Record<string, unknown>;
-    const next: ChatPreferenceMap = {};
-    for (const [chatId, value] of Object.entries(record)) {
-      if (!value || typeof value !== "object" || Array.isArray(value)) continue;
-      const entry = value as Record<string, unknown>;
-      const pinned = entry.pinned === true;
-      const muted = entry.muted === true;
-      if (pinned || muted) {
-        next[chatId] = { pinned, muted };
-      }
-    }
-    return next;
-  } catch {
-    return {};
-  }
-}
-
-export function serializeChatPreferences(prefs: ChatPreferenceMap): string {
-  const cleaned: ChatPreferenceMap = {};
-  for (const [chatId, pref] of Object.entries(prefs)) {
-    if (pref.pinned || pref.muted) {
-      cleaned[chatId] = { pinned: Boolean(pref.pinned), muted: Boolean(pref.muted) };
-    }
-  }
-  return JSON.stringify({ schemaVersion: 1, items: cleaned });
-}
 
 const listeners = new Map<string, Set<(prefs: ChatPreferenceMap) => void>>();
 const writes = new Map<string, Promise<unknown>>();
 
-export function patchChatPreferences(prefs: ChatPreferenceMap, chatId: string, patch: ChatLocalPreference): ChatPreferenceMap {
-  const { pinned = false, muted = false } = { ...prefs[chatId], ...patch };
-  const next = { ...prefs };
-  if (pinned || muted) next[chatId] = { pinned, muted };
-  else delete next[chatId];
-  return next;
-}
-
-function writePreferences(key: string, chatId: string, patch: ChatLocalPreference) {
+function writePreferences(key: string, chatId: string, patch: ChatLocalPreference, clearReminderOnly = false) {
   const writing = (writes.get(key) ?? Promise.resolve()).catch(() => undefined).then(async () => {
-    const next = patchChatPreferences(parseChatPreferences(await AsyncStorage.getItem(key)), chatId, patch);
+    const previous = parseChatPreferences(await AsyncStorage.getItem(key));
+    if (clearReminderOnly && !previous[chatId]?.unreadReminder) return previous;
+    const next = patchChatPreferences(previous, chatId, patch);
     if (Object.keys(next).length) await AsyncStorage.setItem(key, serializeChatPreferences(next));
     else await AsyncStorage.removeItem(key);
     listeners.get(key)?.forEach(listener => listener(next));
@@ -73,6 +24,10 @@ function writePreferences(key: string, chatId: string, patch: ChatLocalPreferenc
   const finish = () => { if (writes.get(key) === writing) writes.delete(key); };
   void writing.then(finish, finish);
   return writing;
+}
+
+export function clearChatUnreadReminder(ownerId: string, chatId: string) {
+  return writePreferences(chatPrefsStorageKey(ownerId), chatId, { unreadReminder: false }, true);
 }
 
 export function useChatPreferences(ownerId?: string) {
