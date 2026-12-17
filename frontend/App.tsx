@@ -1264,6 +1264,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
     </View>;
   }
 
+  const fullHeightFeed = worldVisible && Boolean(viewer && client.api.community);
   return (
     <ModalDepthProvider>
     <SpatialDepthStage>
@@ -1273,7 +1274,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
     {homeVisible && <RoomBackdrop night={roomNight} />}
     <SafeAreaView style={styles.safe} onLayout={event => setFrameHeight(event.nativeEvent.layout.height)}>
     <View onLayout={({ nativeEvent: { layout } }) => setSafeBottomY(layout.y + layout.height)}
-      style={[styles.content, route.type === "root" && { paddingBottom: clearance - CHROME.scrollBottomClearance }]}>
+      style={[styles.content, route.type === "root" && !fullHeightFeed && { paddingBottom: clearance - CHROME.scrollBottomClearance }]}>
       <StatusBar style={skin.isDark ? "light" : "dark"} />
       <ConnectionBanner active={appActive} />
       {!sheets.length && !identityMistVisible && banner?.lastMessage && <NewMessageBanner key={`${banner.id}:${banner.lastMessage.id}`} chat={banner} onDismiss={inbox.clearIncoming}
@@ -1319,9 +1320,14 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
         <View pointerEvents={worldVisible ? "auto" : "none"} aria-hidden={!worldVisible}
           importantForAccessibility={worldVisible ? "auto" : "no-hide-descendants"}
           accessibilityElementsHidden={!worldVisible}
-          style={worldVisible ? { flex: 1 } : styles.inactiveRoot}>
+          style={worldVisible ? [
+            styles.rootContent,
+            // Extend only the feed through the bottom safe area. The dock stays anchored above it.
+            fullHeightFeed && { marginBottom: -bottomInset },
+          ] : styles.inactiveRoot}>
           <CommunityTransition reducedMotion={reducedMotion} visible={worldVisible || composingFromFeed}>
             <CommunityScreen store={posts} key={viewerKey} client={client.api.community} viewer={viewer} visible={worldVisible}
+              feedBottomClearance={clearance + bottomInset}
               ownedCompanions={ownerId ? availableCompanions : undefined}
               listChats={client.api.chat?.listChats}
               shareChatClient={canUseChat ? client.api.chat : undefined} groupSendEnabled={groupSendEnabled}

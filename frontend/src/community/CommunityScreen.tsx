@@ -142,6 +142,7 @@ export function CommunityScreen({
   client,
   viewer,
   initialScrollY = 0,
+  feedBottomClearance,
   visible = true,
   onOwnProfileChange,
   onTopicPress,
@@ -172,6 +173,7 @@ export function CommunityScreen({
   client?: CommunityClient;
   viewer: ActorContext;
   initialScrollY?: number;
+  feedBottomClearance?: number;
   visible?: boolean;
   onOwnProfileChange?: (profile?: CommunityProfile) => void;
   onTopicPress?: (topic: string) => void;
@@ -1298,6 +1300,8 @@ export function CommunityScreen({
         keyExtractor={item => item.kind === "post" ? getStablePostRenderKey(item.post.id) : item.key}
         removeClippedSubviews={false}
         stickyHeaderIndices={FEED_STICKY_INDICES}
+        contentInsetAdjustmentBehavior={feedBottomClearance !== undefined ? "never" : undefined}
+        automaticallyAdjustContentInsets={feedBottomClearance === undefined}
         initialNumToRender={INITIAL_FEED_CELLS}
         renderItem={({ item, index }) => {
           if (item.kind === "modes") return modeTabs;
@@ -1382,7 +1386,8 @@ export function CommunityScreen({
             progressBackgroundColor="transparent"
           />
         }
-        contentContainerStyle={[s.content, s.feedContent, localStyles.feedContent]}
+        contentContainerStyle={[s.content, s.feedContent, localStyles.feedContent,
+          feedBottomClearance !== undefined && { paddingBottom: feedBottomClearance }]}
         onScroll={(e) => {
           if (!visible || !isActiveTab) return;
           const offset = e.nativeEvent.contentOffset.y;
