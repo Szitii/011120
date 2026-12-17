@@ -4,12 +4,11 @@ import { StyleSheet, Text, View } from "react-native";
 import { Pressable } from "../components/TouchTarget";
 import { BottomSheet } from "../components/BottomSheet";
 import { CommunityButton } from "../community/components";
-import { recipients, RecipientStrip, type Recipient } from "../community/CommunityShareSheet";
+import { dmRecipients, recipients, RecipientStrip, type Recipient } from "../community/CommunityShareSheet";
 import type { OwnerCompanionSummary } from "../contracts";
 import type { DmClient } from "../dms/client";
 import { useAppIsActive } from "../state/useAppIsActive";
 import { useDmPages } from "../messages/useDmPages";
-import { dmPermission } from "../dms/permission";
 import { useSkin } from "../theme/SkinProvider";
 import { SPACING } from "../theme/layoutTokens";
 import { makeIdempotencyKey, type ChatClient } from "./client";
@@ -34,9 +33,7 @@ export function ForwardSheet({ targets, source, ids, chooseMode, onClose, onSent
   const loading = Boolean(chat && !chats && !chatError);
   const activeSession = useAppIsActive();
   const inbox = useDmPages(dms, undefined, activeSession, "inbox");
-  const people: Recipient[] = inbox.items.flatMap(item =>
-    item.state === "OPEN" && dmPermission(true, item).canWrite
-      ? [{ key: "dm:" + item.id, name: item.other.displayName, avatar: item.other.avatar, dmId: item.id }] : []);
+  const people = dmRecipients(inbox.items);
   const [selected, select] = useState<Recipient>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");

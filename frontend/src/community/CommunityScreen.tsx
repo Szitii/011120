@@ -80,6 +80,7 @@ import { exportImageToLibrary } from "../album/mediaFiles";
 import { GlassConfirmSheet } from "../components/GlassConfirmSheet";
 import { CommunityShareSheet } from "./CommunityShareSheet";
 import type { CommunityShare, CommunityShareTarget } from "./share-message";
+import type { DmClient } from "../dms/client";
 import type { ChatClient } from "../chat/client";
 import { PressableScale } from "../components/PressableScale";
 import { useSkin } from "../theme/SkinProvider";
@@ -159,6 +160,7 @@ export function CommunityScreen({
   shareChatClient,
   onMessagePerson,
   onShareToPerson,
+  shareDmClient,
   groupSendEnabled = false,
   getManagedActions,
   onEditHumanProfile,
@@ -187,6 +189,7 @@ export function CommunityScreen({
   listChats?: () => Promise<{ items: Chat[] }>;
   shareChatClient?: ChatClient;
   onMessagePerson?: (person: CommunityActor) => void;
+  shareDmClient?: DmClient;
   onShareToPerson?: (share: CommunityShareTarget) => void;
   groupSendEnabled?: boolean;
   getManagedActions?: (companion: OwnerCompanionSummary) => ManagedProfileActions;
@@ -1760,7 +1763,7 @@ export function CommunityScreen({
       {shareTarget && (
         <CommunityShareSheet target={shareTarget} inAppOnly={shareTarget.inAppOnly}
           permalink={shareTarget.inAppOnly ? undefined : buildPostShareUrl(shareTarget.postId)}
-          client={shareChatClient} onShareToPerson={onShareToPerson} owned={ownedCompanions ?? EMPTY_OWNED_COMPANIONS}
+          client={shareChatClient} dms={shareDmClient} onShareToPerson={onShareToPerson} owned={ownedCompanions ?? EMPTY_OWNED_COMPANIONS}
           groupSendEnabled={groupSendEnabled} onClose={() => setShareTarget(undefined)} onNotice={setShareNotice} />
       )}
 

@@ -1326,6 +1326,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
               listChats={client.api.chat?.listChats}
               shareChatClient={canUseChat ? client.api.chat : undefined} groupSendEnabled={groupSendEnabled}
               onMessagePerson={dmsEnabled ? recipient => setNav(current => pushRoute(current, { type: "dm-thread", recipient })) : undefined}
+              shareDmClient={dmsEnabled ? dms : undefined}
               onShareToPerson={dmsEnabled ? share => setNav(current => pushRoute(current, { type: "dm-inbox", share })) : undefined}
               onOwnProfileChange={syncCommunityAuthor}
               onTopicPress={authenticatedOwner && !isMockMode ? openTopicSearch : undefined}
@@ -1538,6 +1539,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
             listChats={client.api.chat?.listChats}
             shareChatClient={canUseChat ? client.api.chat : undefined} groupSendEnabled={groupSendEnabled}
               onMessagePerson={dmsEnabled ? recipient => setNav(current => pushRoute(current, { type: "dm-thread", recipient })) : undefined}
+              shareDmClient={dmsEnabled ? dms : undefined}
               onShareToPerson={dmsEnabled ? share => setNav(current => pushRoute(current, { type: "dm-inbox", share })) : undefined}
             getManagedActions={ownerId ? companionProfileActions : undefined}
             onEditHumanProfile={ownerId && client.api.community ? openHumanProfileEditor : undefined}
