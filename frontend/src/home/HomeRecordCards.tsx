@@ -5,19 +5,22 @@ import { HomeRecordIcon, type HomeRecordKind } from "./HomeRecordIcon";
 import type { ChatClient } from "../chat/client";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { PressableScale } from "../components/PressableScale";
-import { useSkin } from "../theme/SkinProvider";
-import { RADIUS } from "../theme/layoutTokens";
+import { useThemedStyles } from "../theme/SkinProvider";
+import { RADIUS, SPACING } from "../theme/layoutTokens";
+import type { UiPalette } from "../theme/skinTokens";
 import { AnniversaryPill } from "./AnniversaryPill";
 import { localCountdown, nextOccasion } from "./home-countdown";
 import type { HomeScope } from "./keys";
 
 type Action = () => void;
 
+const RECORD_STRIP_MIN_HEIGHT = 50;
+
 function RecordCard({ kind, label, subtitle, occasion, onPress, disabled }: {
   kind: HomeRecordKind; label: string; subtitle?: string; occasion?: string;
   onPress?: Action; disabled?: boolean;
 }) {
-  const { ui } = useSkin();
+  const textStyles = useThemedStyles(createTextStyles);
   const reducedMotion = useReducedMotion();
   const motion = useRef(new Animated.Value(0)).current;
   useEffect(() => {
@@ -34,14 +37,14 @@ function RecordCard({ kind, label, subtitle, occasion, onPress, disabled }: {
   return <PressableScale variant="card" haptic="selection" accessibilityRole="button"
     accessibilityLabel={[label, occasion, subtitle].filter(Boolean).join("，")} onPress={onPress}
     onPressIn={() => lift(1)} onPressOut={() => lift(0)}
-    disabled={disabled || !onPress} style={styles.card} contentStyle={styles.inner}>
-    <LiquidGlassSurface glass blur={false} borderRadius={RADIUS.cardInner} style={StyleSheet.absoluteFill} />
+    disabled={disabled || !onPress}
+    style={[styles.card, kind === "anniversary" && styles.anniversary]}
+    contentStyle={styles.inner}>
     <HomeRecordIcon kind={kind} motion={motion} />
     <View style={styles.copy}>
-      <Text numberOfLines={1} adjustsFontSizeToFit maxFontSizeMultiplier={1.5} style={[styles.label, { color: ui.ink }]}>{label}</Text>
-      {!!occasion && <Text numberOfLines={1} maxFontSizeMultiplier={1.4} style={[styles.detail, { color: ui.ink }]}>{occasion}</Text>}
-      {!!subtitle && <Text numberOfLines={1} adjustsFontSizeToFit maxFontSizeMultiplier={1.5}
-        style={[styles.detail, { color: ui.muted }]}>{subtitle}</Text>}
+      <Text style={textStyles.label}>{label}</Text>
+      {!!occasion && <Text style={textStyles.occasion}>{occasion}</Text>}
+      {!!subtitle && <Text style={textStyles.countdown}>{subtitle}</Text>}
     </View>
   </PressableScale>;
 }
@@ -63,6 +66,7 @@ export function HomeRecordCards({ active, scope, client, capturing, onDays, onDi
   }, [active, remote, id, client]);
 
   return <View style={styles.row}>
+    <LiquidGlassSurface glass blur={false} borderRadius={RADIUS.cardInner} style={StyleSheet.absoluteFill} />
     {onDays ? <RecordCard label="纪念日" kind="anniversary" occasion={occasion?.name} subtitle={occasion?.countdown} onPress={onDays} />
       : <AnniversaryPill scope={scope} client={client} active={active}
           renderTrigger={({ onPress, disabled, days, startDate }) =>
@@ -74,10 +78,26 @@ export function HomeRecordCards({ active, scope, client, capturing, onDays, onDi
 }
 
 const styles = StyleSheet.create({
-  row: { flexDirection: "row", gap: 8, marginTop: 12 },
-  card: { flex: 1, minWidth: 0, borderRadius: RADIUS.cardInner },
-  inner: { minHeight: 68, paddingVertical: 5, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4, paddingHorizontal: 4 },
-  copy: { flexShrink: 1, minWidth: 0, justifyContent: "center", gap: 2 },
-  label: { fontSize: 14, fontWeight: "600", textAlign: "center" },
-  detail: { fontSize: 11, fontVariant: ["tabular-nums"], textAlign: "center" },
+  row: { flexDirection: "row", marginTop: SPACING.gridGap },
+  card: { flex: 1, minWidth: 44, borderRadius: RADIUS.cardInner },
+  anniversary: { flex: 1.5 },
+  inner: {
+    flexGrow: 1,
+    minHeight: RECORD_STRIP_MIN_HEIGHT,
+    paddingVertical: 3,
+    paddingHorizontal: 4,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 4,
+  },
+  copy: { flexShrink: 1, minWidth: 0 },
 });
+
+function createTextStyles(ui: UiPalette) {
+  return StyleSheet.create({
+    label: { color: ui.ink, fontSize: 14, fontWeight: "600", includeFontPadding: false },
+    occasion: { color: ui.ink, fontSize: 11, includeFontPadding: false },
+    countdown: { color: ui.muted, fontSize: 11, fontVariant: ["tabular-nums"], includeFontPadding: false },
+  });
+}

@@ -135,6 +135,8 @@ export function PrivateHomeScreen({
   const change = actionable[0];
   const weekly = !!(changes?.weeklyDue && chatClient?.homeWeek);
   const showSummary = weekly || actionable.length > 1;
+  const showMood = !change && !weekly && !!moodLabel;
+  const hasUpdates = showMood || !!(change && onHomeChange) || !!(showSummary && companionId && onHomeWeek && onHomeChange);
 
   const [roomAttempt, setRoomAttempt] = useState(0);
 
@@ -229,8 +231,8 @@ export function PrivateHomeScreen({
         {scope && <Animated.View style={{ opacity: chromeOpacity }}>
           <HomeRecordCards active={isActive && foreground} scope={scope} client={chatClient}
             capturing={capturing} onDays={onOpenImportantDays} onDiary={onOpenDiary} onAlbum={onOpenAlbum} />
-          <View style={[styles.updates, !!(change || showSummary || moodLabel) && styles.updateSurface]}>
-          {!change && !weekly && moodLabel && <Text numberOfLines={1} style={styles.mood}>
+          {hasUpdates && <View style={[styles.updates, styles.updateSurface]}>
+          {showMood && <Text numberOfLines={1} style={styles.mood}>
             {companionName}的心情 · {moodLabel}
           </Text>}
           {change && onHomeChange && <PressableScale style={{ flex: 1 }} accessibilityRole="button" haptic="selection"
@@ -251,7 +253,7 @@ export function PrivateHomeScreen({
             <Text style={{ color: ui.accentInk }}>{change ? "查看近况" : "上周小结"}</Text>
             <Ionicons name="chevron-forward" size={15} color={ui.secondaryIcon} />
           </PressableScale>}
-          </View>
+          </View>}
         </Animated.View>}
       </ScrollView>
       <TopGlassToast icon={notice === "已存入相册。" ? "checkmark-circle-outline" : "alert-circle-outline"} message={notice || undefined} onHide={() => setNotice("")} />
@@ -310,8 +312,8 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   change: { minHeight: 48, paddingHorizontal: SPACING.gridGap, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 },
   root: { flex: 1, position: "relative" },
   scroll: { flex: 1 },
-  content: { width: "100%", maxWidth: HOME_MAX_WIDTH, alignSelf: "center", paddingHorizontal: 8,
-    flexGrow: 1, justifyContent: "center", paddingTop: 8, paddingBottom: CHROME.scrollBottomClearance },
+  content: { width: "100%", maxWidth: HOME_MAX_WIDTH, alignSelf: "center", paddingHorizontal: SPACING.concentricPadding,
+    paddingTop: SPACING.concentricPadding, paddingBottom: CHROME.scrollBottomClearance },
   switchProfile: { minWidth: 0, flexShrink: 1, borderRadius: RADIUS.chip, overflow: "hidden" },
   switchPill: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 44, paddingHorizontal: 10 },
   groups: { gap: 12 },
