@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { applyRoomDecor, DEFAULT_ROOM_LAYOUT, encodeRoomLayout, hideRoomSlot, MAX_ROOM_LOOKS, ORIGINAL_DECOR, parseRoomLayout, restoreRoomDecor, saveRoomLook, SIMPLE_DECOR } from "../src/home/roomLayout.ts";
+import { applyRoomDecor, DEFAULT_ROOM_LAYOUT, encodeRoomLayout, encodeRoomLookRecipe, hideRoomSlot, MAX_ROOM_LOOKS, ORIGINAL_DECOR, parseRoomLayout, parseRoomLookRecipe, renameRoomLook, restoreRoomDecor, saveRoomLook, SIMPLE_DECOR } from "../src/home/roomLayout.ts";
 import { homeStorageKey } from "../src/home/keys.ts";
 
 test("免费搭配应用后重读一致，撤销能恢复原布置", () => {
@@ -48,4 +48,27 @@ test("达到上限或损坏的搭配列表不会静默覆盖原数据", () => {
   assert.equal(saveRoomLook({ ...DEFAULT_ROOM_LAYOUT, looks }, "另一套", SIMPLE_DECOR), undefined);
   assert.equal(saveRoomLook(DEFAULT_ROOM_LAYOUT, "换\n行", SIMPLE_DECOR), undefined);
   assert.throws(() => parseRoomLayout(encodeRoomLayout({ ...DEFAULT_ROOM_LAYOUT, looks: [looks[0], looks[0]] })));
+});
+
+test("搭配重命名与配方编解码校验不变量", () => {
+  const s1 = saveRoomLook(DEFAULT_ROOM_LAYOUT, "暖阳", SIMPLE_DECOR);
+  assert(s1);
+  const s2 = saveRoomLook(s1, "深夜", ORIGINAL_DECOR);
+  assert(s2);
+
+  const renamed = renameRoomLook(s2, "暖阳", " 清晨 ");
+  assert.deepEqual(renamed?.looks, [
+    { name: "清晨", decor: SIMPLE_DECOR },
+    { name: "深夜", decor: ORIGINAL_DECOR },
+  ]);
+  assert.equal(renameRoomLook(s2, "暖阳", "深夜"), undefined);
+  assert.equal(renameRoomLook(s2, "不存在", "新名字"), undefined);
+
+  const recipeText = encodeRoomLookRecipe(" 清晨 ", { rug: false, wallArt: true });
+  assert.deepEqual(parseRoomLookRecipe(recipeText), {
+    name: "清晨",
+    decor: { rug: false, wallArt: true },
+  });
+  assert.equal(parseRoomLookRecipe('{"v":2,"kind":"home.look","name":"坏","decor":{"rug":true,"wallArt":true}}'), undefined);
+  assert.equal(parseRoomLookRecipe("not json"), undefined);
 });

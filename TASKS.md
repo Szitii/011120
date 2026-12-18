@@ -1352,3 +1352,9 @@ W75 已复现并在分支修复。W76–W85 为历史讨论的巡检计划，未
 - [x] 新增 `frontend/src/home/roomAssetResolver.ts`，区分内置资源与校验后本地文件（禁止写入运行时数字 ID），实现摘要/尺寸/路径安全与撤回清单校验、单槽位还原 `restoreSingleSlot`、重启恢复链 `recoverPrivateRoomLayout`（当前布局 → 上一代 → 内置默认，保留修复目标）及跨小家引用保护 `collectUnreferencedDigests`。
 - [x] 新增 `frontend/test/room-asset-resolver.test.ts` 不变量测试。
 - [ ] 待真机美术 PNG 素材与在线作品库下载接口交付后接入正式槽位渲染。
+
+### 2026-12-19 02:10（北京时间）｜H5 搭配重命名、配方导入导出与坏档自愈
+
+- [x] 在 `roomLayout.ts` 与 `RoomLayoutSheet.tsx` 新增搭配重命名（防重名覆盖）、配方编解码导入导出（`encodeRoomLookRecipe` / `parseRoomLookRecipe`，支持剪贴板复制与粘贴预览），并在 `useRoomLayout.ts` 增加读档损坏时「恢复默认布置」自愈入口。
+- [x] 在 `room-layout.test.ts` 补齐重命名与配方编解码不变量测试。
+- [ ] 待统一真机复核配方剪贴板粘贴与损坏自愈。

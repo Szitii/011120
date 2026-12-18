@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { homeStorageKey, type HomeScope } from "./keys";
-import { encodeRoomLayout, parseRoomLayout, type RoomLayout } from "./roomLayout";
+import { DEFAULT_ROOM_LAYOUT, encodeRoomLayout, parseRoomLayout, type RoomLayout } from "./roomLayout";
 
 type LayoutState = { key: string; value?: RoomLayout; error?: "read" | "write" };
 
@@ -54,6 +54,22 @@ export function useRoomLayout(scope: HomeScope | undefined) {
       if (!key || current?.error !== "read") return;
       setStored(undefined);
       setAttempt(old => old + 1);
+    },
+    async resetDefault(): Promise<boolean> {
+      if (!key || writes.current.has(key)) return false;
+      writes.current.add(key);
+      setSavingKey(key);
+      try {
+        await AsyncStorage.setItem(key, encodeRoomLayout(DEFAULT_ROOM_LAYOUT));
+        if (currentKey.current === key) setStored({ key, value: DEFAULT_ROOM_LAYOUT });
+        return true;
+      } catch {
+        if (currentKey.current === key) setStored({ key, value: current?.value, error: "write" });
+        return false;
+      } finally {
+        writes.current.delete(key);
+        setSavingKey(old => old === key ? undefined : old);
+      }
     },
     save,
   };

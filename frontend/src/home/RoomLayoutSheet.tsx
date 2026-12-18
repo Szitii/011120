@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { Image } from "expo-image";
+import { setStringAsync } from "expo-clipboard";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { CommunityButton } from "../community/components";
 import { BottomSheet } from "../components/BottomSheet";
@@ -12,8 +13,8 @@ import { BED_QUILT_OVERLAY, BOY_SPRITES, GIRL_SPRITES, ROOM_BASE_IMAGE, ROOM_SLO
 import { SPAWN } from "../room/geometry";
 import { RADIUS, SPACING } from "../theme/layoutTokens";
 import { useSkin } from "../theme/SkinProvider";
-import { applyRoomDecor, hideRoomSlot, MAX_ROOM_LOOK_NAME, MAX_ROOM_LOOKS, normalizeRoomLookName,
-  ORIGINAL_DECOR, restoreRoomDecor, sameDecor, saveRoomLook, SIMPLE_DECOR, type RoomDecor, type RoomLayout } from "./roomLayout";
+import { applyRoomDecor, encodeRoomLookRecipe, hideRoomSlot, MAX_ROOM_LOOK_NAME, MAX_ROOM_LOOKS, normalizeRoomLookName,
+  ORIGINAL_DECOR, parseRoomLookRecipe, renameRoomLook, restoreRoomDecor, sameDecor, saveRoomLook, SIMPLE_DECOR, type RoomDecor, type RoomLayout } from "./roomLayout";
 import type { useRoomLayout } from "./useRoomLayout";
 
 const POSTURE_SIZE = .175;
@@ -71,9 +72,16 @@ function LayoutEditor({ layout, saving, save, previewSimple }: {
   const [comparing, setComparing] = useState(false);
   const [lookName, setLookName] = useState<string>();
   const [removing, setRemoving] = useState<string>();
+  const [renaming, setRenaming] = useState<{ from: string; to: string }>();
+  const [recipeInput, setRecipeInput] = useState<string>();
   const looks = layout.looks ?? [];
+  const selectedLook = looks.find(look => sameDecor(draft, look.decor));
   const name = lookName === undefined ? undefined : normalizeRoomLookName(lookName);
   const duplicateName = !!name && looks.some(look => look.name === name);
+  const renameTarget = renaming ? normalizeRoomLookName(renaming.to) : undefined;
+  const renameConflict = !!renaming && !!renameTarget && renameTarget !== renaming.from
+    && looks.some(look => look.name === renameTarget);
+  const parsedRecipe = recipeInput === undefined ? undefined : parseRoomLookRecipe(recipeInput);
   const isApplied = sameDecor(draft, layout.applied);
   function choose(next: RoomDecor) {
     setDraft(next);
@@ -99,6 +107,39 @@ function LayoutEditor({ layout, saving, save, previewSimple }: {
     }
   }
 
+  async function submitRename() {
+    if (!renaming || !renameTarget) return;
+    const next = renameRoomLook(layout, renaming.from, renameTarget);
+    if (!next) return;
+    if (await save(next)) {
+      setRenaming(undefined);
+      setMessage("已重命名搭配。");
+    }
+  }
+
+  async function importRecipe() {
+    if (!parsedRecipe) return;
+    setDraft(parsedRecipe.decor);
+    setComparing(false);
+    const saved = saveRoomLook(layout, parsedRecipe.name, parsedRecipe.decor);
+    if (saved && await save(saved)) {
+      setRecipeInput(undefined);
+      setMessage(`已导入并保存「${parsedRecipe.name}」。`);
+      return;
+    }
+    setRecipeInput(undefined);
+    setMessage("已加载配方预览，可直接应用到小家。");
+  }
+
+  async function copyRecipe() {
+    try {
+      await setStringAsync(encodeRoomLookRecipe(selectedLook?.name ?? "当前搭配", draft));
+      setMessage("搭配配方已复制。");
+    } catch {
+      setMessage("复制失败，请稍后重试。");
+    }
+  }
+
   async function removeLook() {
     if (!removing) return;
     if (await save({ ...layout, looks: looks.filter(look => look.name !== removing) })) {
@@ -119,23 +160,51 @@ function LayoutEditor({ layout, saving, save, previewSimple }: {
         <CommunityButton label={look.name} accessibilityLabel={`预览${look.name}`}
           selected={!comparing && sameDecor(draft, look.decor)} disabled={saving} onPress={() => choose(look.decor)} />
         <CommunityButton label="×" accessibilityLabel={`移除${look.name}`} disabled={saving}
-          onPress={() => { setRemoving(look.name); setMessage(""); }} />
+          onPress={() => { setRemoving(look.name); setRenaming(undefined); setRecipeInput(undefined); setMessage(""); }} />
       </View>)}
       {lookName === undefined && looks.length < MAX_ROOM_LOOKS && (
-        <CommunityButton label="＋ 另存搭配" disabled={saving} onPress={() => { setComparing(false); setLookName(""); }} />
+        <CommunityButton label="＋ 另存搭配" disabled={saving}
+          onPress={() => { setComparing(false); setRemoving(undefined); setRenaming(undefined); setRecipeInput(undefined); setLookName(""); }} />
       )}
+      <CommunityButton label="导入配方" disabled={saving}
+        onPress={() => { setRemoving(undefined); setRenaming(undefined); setLookName(undefined); setRecipeInput(""); }} />
     </ScrollView>
     <View style={styles.buttons}>
       <CommunityButton label={draft.rug ? "✓ 地毯" : "○ 地毯"} accessibilityLabel="显示地毯"
         selected={draft.rug} disabled={saving} onPress={() => choose({ ...draft, rug: !draft.rug })} />
       <CommunityButton label={draft.wallArt ? "✓ 挂画" : "○ 挂画"} accessibilityLabel="显示挂画"
         selected={draft.wallArt} disabled={saving} onPress={() => choose({ ...draft, wallArt: !draft.wallArt })} />
+      <CommunityButton label="复制配方" disabled={saving} onPress={() => void copyRecipe()} />
+      {selectedLook && <CommunityButton label="重命名" disabled={saving}
+        onPress={() => { setRemoving(undefined); setLookName(undefined); setRecipeInput(undefined); setRenaming({ from: selectedLook.name, to: selectedLook.name }); }} />}
     </View>
     {removing !== undefined && <View style={styles.confirmBox}>
       <Text style={{ color: ui.ink }}>移除「{removing}」搭配？</Text>
       <View style={styles.buttons}>
         <CommunityButton label="取消" disabled={saving} onPress={() => setRemoving(undefined)} />
         <CommunityButton label="确认移除" disabled={saving} onPress={() => void removeLook()} />
+      </View>
+    </View>}
+    {renaming !== undefined && <View style={styles.confirmBox}>
+      <WellTextInput value={renaming.to} onChangeText={to => setRenaming({ ...renaming, to })} editable={!saving}
+        accessibilityLabel="新搭配名称" placeholder={`新名称（最多 ${MAX_ROOM_LOOK_NAME} 字）`} maxLength={MAX_ROOM_LOOK_NAME * 2} />
+      {renameConflict && <Text accessibilityRole="alert" style={{ color: ui.ink }}>已存在同名搭配，请换个名字。</Text>}
+      <View style={styles.buttons}>
+        <CommunityButton label="取消" disabled={saving} onPress={() => setRenaming(undefined)} />
+        <CommunityButton label="保存名称" primary disabled={!renameTarget || renameConflict || saving}
+          onPress={() => void submitRename()} />
+      </View>
+    </View>}
+    {recipeInput !== undefined && <View style={styles.confirmBox}>
+      <WellTextInput value={recipeInput} onChangeText={setRecipeInput} editable={!saving}
+        accessibilityLabel="粘贴搭配配方" placeholder="粘贴分享的搭配配方文本" />
+      {!!recipeInput.trim() && !parsedRecipe && (
+        <Text accessibilityRole="alert" style={{ color: ui.ink }}>配方格式无效，请检查后重试。</Text>
+      )}
+      <View style={styles.buttons}>
+        <CommunityButton label="取消" disabled={saving} onPress={() => setRecipeInput(undefined)} />
+        <CommunityButton label="确认导入" primary disabled={!parsedRecipe || saving}
+          onPress={() => void importRecipe()} />
       </View>
     </View>}
     {lookName !== undefined && <View style={styles.confirmBox}>
@@ -174,7 +243,10 @@ export function RoomLayoutSheet({ controller, previewSimple, onClose }: {
       {controller.value && <LayoutEditor layout={controller.value} saving={controller.saving} save={controller.save} previewSimple={previewSimple} />}
       {controller.error === "read" && <>
         <Text accessibilityRole="alert" style={{ color: ui.ink }}>无法读取布置，原有记录仍保留。</Text>
-        <CommunityButton label="重新读取" onPress={controller.retry} />
+        <View style={styles.buttons}>
+          <CommunityButton label="重新读取" disabled={controller.saving} onPress={controller.retry} />
+          <CommunityButton label="恢复默认布置" disabled={controller.saving} onPress={() => void controller.resetDefault()} />
+        </View>
       </>}
       {controller.error === "write" && <Text accessibilityRole="alert" style={{ color: ui.ink }}>保存失败，小家的布置未改变，可以重试。</Text>}
     </View>
