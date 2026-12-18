@@ -1364,3 +1364,8 @@ W75 已复现并在分支修复。W76–W85 为历史讨论的巡检计划，未
 - [x] 新增 `frontend/src/home/roomLibraryStore.ts`：按 `accountId + workId + revision` 隔离个人作品库存储，分离收藏/已下载/安全撤回状态（取消收藏不卸载、清理缓存不删除权益、重复收藏幂等），并提供 `createHomeRequestGuard` 代次防乱序与跨账号/跨家机作废保护。
 - [x] 新增 `frontend/test/room-library-store.test.ts` 覆盖 A04/A05/A08 不变量测试。
 - [ ] 后续在线作品库分页与真实下载待服务端接口就绪。
+
+### 2026-12-19 02:24（北京时间）｜H2 选型落地：将小家人物比例切换为 B 方案（4:5 人物 115%）
+
+- [x] 按已确认的 H2 B 方案，在 `PearlInteractiveRoom.tsx` 将单人精灵与双人互动精灵显示尺寸按脚底中心锚点放大至 `115%`（`0.175 * 1.15`），同步更新 `RoomLayoutSheet.tsx` 静态预览比例并刷新 `protected-surfaces.test.ts` 保护摘要；房间外层 4:5 比例、碰撞几何、寻路与渲染引擎保持原样。
+- [ ] 待统一真机复核 B 方案下坐沙发、上下床、双人拥抱、走位遮挡与拍照截图效果。

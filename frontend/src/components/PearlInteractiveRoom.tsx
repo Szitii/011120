@@ -182,7 +182,7 @@ export function PearlInteractiveRoom({ onNightChange, companionName, isActive = 
     const beforeSofaFront = actor.furniture === "sofa" && actor.point.ny < SOFA_SLOT.top + SOFA_SLOT.height;
     const zIndex = inBed ? 530 : beforeSofaFront ? 660 : depth(actor.point.ny) + 1;
     // All poses share the same canvas and foot baseline.
-    const height = 0.175;
+    const height = 0.175 * 1.15;
     const width = height;
     const key = incoming ? `${id}-incoming` : id;
     return <View key={key} testID={`room-actor-${key}`} pointerEvents="none" style={[box(size, actor.point.nx - width / 2,
@@ -233,7 +233,11 @@ export function PearlInteractiveRoom({ onNightChange, companionName, isActive = 
       <View pointerEvents="none" style={[box(size, BED.left, BED.top, BED.width, BED.height), { zIndex: 531 }]}>
         <SceneImage source={BED_QUILT_OVERLAY} onTexture={onTexture} />
       </View>
-      <View testID="room-duo-sprite" pointerEvents="none" style={[box(size, DUO_SLOT.left, DUO_SLOT.top, DUO_SLOT.width, DUO_SLOT.height), { zIndex: depth(DUO_SLOT.top + DUO_SLOT.height) + 1 }]}>
+      <View testID="room-duo-sprite" pointerEvents="none" style={[box(size,
+        DUO_SLOT.left - DUO_SLOT.width * 0.075,
+        DUO_SLOT.top - DUO_SLOT.height * 0.15 * 0.973,
+        DUO_SLOT.width * 1.15,
+        DUO_SLOT.height * 1.15), { zIndex: depth(DUO_SLOT.top + DUO_SLOT.height) + 1 }]}>
         <SpriteFrames sources={DUO_TEXTURES} current={frame.duo ? `${frame.duo.initiator === "COMPANION" && frame.duo.action === "PAT_HEAD" ? "PAT_HEAD_COMPANION" : frame.duo.action}:${frame.duo.frame}` : ""} onTexture={onTexture} />
       </View>
       {night && <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.night, { backgroundColor: ui.roomNight }]} />}
