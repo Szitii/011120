@@ -193,7 +193,26 @@ export function PearlInteractiveRoom({ onNightChange, companionName, isActive = 
   const companion = frame.actors.companion.point;
   const labelColor = night ? ui.onDark : BUILTIN_SKINS.default.colors.ink;
   const lightGlow = night ? ui.roomLightGlow.night : ui.roomLightGlow.day;
-  return <View style={[styles.frame, { borderColor: skin.colors.border, backgroundColor: skin.colors.canvas }]}
+  return <View style={styles.roomLayout}>
+    <View style={styles.tools} pointerEvents="box-none">
+      {topLeftAccessory ?? <View />}
+      <View style={styles.toolActions} pointerEvents="box-none">
+        {ready && onCapture && <PressableScale haptic="impactLight" accessibilityRole="button" accessibilityLabel="拍一张小家照片"
+          disabled={!awake || capturing} onPress={() => { if (scene.current) onCapture(scene.current); }}
+          style={styles.pillWrap} contentStyle={styles.pillWrap}>
+          <LiquidGlassSurface glass>
+            <View style={styles.icon}><Ionicons name="camera-outline" size={19} color={ui.ink} /></View>
+          </LiquidGlassSurface>
+        </PressableScale>}
+        {ready && <PressableScale haptic="selection" accessibilityRole="button" accessibilityLabel="切换昼夜光线" aria-pressed={night}
+          onPress={() => setNightOverride(!night)} style={styles.pillWrap} contentStyle={styles.pillWrap}>
+          <LiquidGlassSurface glass>
+            <View style={[styles.icon, styles.lightGlow, { backgroundColor: lightGlow, boxShadow: `0px 0px 10px ${lightGlow}` }]}><Ionicons name={night ? "moon" : "sunny-outline"} size={17} color={ui.ink} /></View>
+          </LiquidGlassSurface>
+        </PressableScale>}
+      </View>
+    </View>
+    <View style={[styles.frame, { borderColor: skin.colors.border, backgroundColor: skin.colors.canvas }]}
     onLayout={event => {
       const { width, height } = event.nativeEvent.layout;
       if (width > 0 && height > 0) setSize(previous => previous.width === width && previous.height === height ? previous : { width, height });
@@ -279,25 +298,6 @@ export function PearlInteractiveRoom({ onNightChange, companionName, isActive = 
       />
     )}
 
-    {ready && <View style={styles.tools} pointerEvents="box-none">
-      {topLeftAccessory ?? <View />}
-      <View style={styles.toolActions} pointerEvents="box-none">
-        {onCapture && <PressableScale haptic="impactLight" accessibilityRole="button" accessibilityLabel="拍一张小家照片"
-          disabled={!awake || capturing} onPress={() => { if (scene.current) onCapture(scene.current); }}
-          style={styles.pillWrap} contentStyle={styles.pillWrap}>
-          <LiquidGlassSurface glass tint={night ? "dark" : "light"}>
-            <View style={styles.icon}><Ionicons name="camera-outline" size={19} color={labelColor} /></View>
-          </LiquidGlassSurface>
-        </PressableScale>}
-        <PressableScale haptic="selection" accessibilityRole="button" accessibilityLabel="切换昼夜光线" aria-pressed={night}
-          onPress={() => setNightOverride(!night)} style={styles.pillWrap} contentStyle={styles.pillWrap}>
-          <LiquidGlassSurface glass tint={night ? "dark" : "light"}>
-            <View style={[styles.icon, styles.lightGlow, { backgroundColor: lightGlow, boxShadow: `0px 0px 10px ${lightGlow}` }]}><Ionicons name={night ? "moon" : "sunny-outline"} size={17} color={labelColor} /></View>
-          </LiquidGlassSurface>
-        </PressableScale>
-      </View>
-    </View>}
-
     <PearlTransitionLoader visible={isActive && textureState === "loading"} borderRadius={RADIUS.roomFrame} />
     {textureState === "loading" && isActive && <View accessible accessibilityRole="progressbar"
       accessibilityLabel="正在加载房间" pointerEvents="none" style={StyleSheet.absoluteFill} />}
@@ -307,13 +307,14 @@ export function PearlInteractiveRoom({ onNightChange, companionName, isActive = 
         <Text style={themed.retryText}>重新加载房间</Text>
       </Pressable>
     </View>}
+    </View>
     {(ready || onOpenChat) && <View style={styles.roomControls} pointerEvents="box-none">
       {ready && menu && (
-        <LiquidGlassSurface glass tint={night ? "dark" : "light"} borderRadius={RADIUS.cardInner} style={styles.menuGlass}>
+        <LiquidGlassSurface glass borderRadius={RADIUS.cardInner} style={styles.menuGlass}>
           <View style={styles.actionRow}>
             {ACTIONS.map(([action, label]) => <Pressable key={action} accessibilityRole="button"
               style={styles.action} onPress={() => { setMenu(false); engine.action(action); }}>
-              <Text style={[themed.action, { color: labelColor }]}>{label}</Text>
+              <Text style={[themed.action, { color: ui.ink }]}>{label}</Text>
             </Pressable>)}
           </View>
         </LiquidGlassSurface>
@@ -322,10 +323,10 @@ export function PearlInteractiveRoom({ onNightChange, companionName, isActive = 
         {onOpenChat && (
           <PressableScale haptic="selection" accessibilityRole="button" accessibilityLabel="聊天"
             onPress={onOpenChat} style={styles.pillWrap} contentStyle={styles.pillWrap}>
-            <LiquidGlassSurface glass tint={night ? "dark" : "light"}>
+            <LiquidGlassSurface glass>
               <View style={styles.controlPill}>
-                <Ionicons name="chatbubble-outline" size={15} color={labelColor} />
-                <Text numberOfLines={1} style={[themed.action, { color: labelColor }]}>聊天</Text>
+                <Ionicons name="chatbubble-outline" size={15} color={ui.ink} />
+                <Text style={[themed.action, { color: ui.ink }]}>聊天</Text>
               </View>
             </LiquidGlassSurface>
           </PressableScale>
@@ -334,10 +335,10 @@ export function PearlInteractiveRoom({ onNightChange, companionName, isActive = 
           <PressableScale haptic="selection" accessibilityRole="button" accessibilityLabel="互动"
             accessibilityState={{ expanded: menu }}
             onPress={interact} style={styles.pillWrap} contentStyle={styles.pillWrap}>
-            <LiquidGlassSurface glass tint={night ? "dark" : "light"}>
+            <LiquidGlassSurface glass>
               <View style={styles.controlPill}>
-                <Ionicons name="heart-outline" size={15} color={labelColor} />
-                <Text numberOfLines={1} style={[themed.action, { color: labelColor }]}>互动</Text>
+                <Ionicons name="heart-outline" size={15} color={ui.ink} />
+                <Text style={[themed.action, { color: ui.ink }]}>互动</Text>
               </View>
             </LiquidGlassSurface>
           </PressableScale>
@@ -367,20 +368,20 @@ const styles = StyleSheet.create({
   target: { zIndex: 1001 },
   actorTarget: { zIndex: 1002 },
   objectTarget: { zIndex: 1003, minHeight: 36, minWidth: 36 },
-  tools: { position: "absolute", top: 12, right: 12, left: 12, zIndex: 1050, flexDirection: "row",
+  roomLayout: { gap: SPACING.concentricPadding },
+  tools: { minHeight: 44, flexDirection: "row",
     alignItems: "center", justifyContent: "space-between", gap: 8 },
   toolActions: { flexDirection: "row", gap: 8 },
   activity: { flexShrink: 1, minWidth: 0 },
   activityGlass: { minHeight: 36, paddingHorizontal: 12, paddingVertical: 6, justifyContent: "center" },
   icon: { width: 44, height: 44, justifyContent: "center", alignItems: "center" },
   lightGlow: { borderRadius: RADIUS.chip },
-  roomControls: { position: "absolute", right: SPACING.gridGap, bottom: SPACING.gridGap, left: SPACING.gridGap,
-    zIndex: 1060, alignItems: "flex-end", gap: SPACING.concentricPadding },
-  roomControlRow: { flexDirection: "row", alignItems: "center", gap: SPACING.concentricPadding, backgroundColor: "transparent" },
+  roomControls: { alignItems: "center", gap: SPACING.concentricPadding },
+  roomControlRow: { flexDirection: "row", flexWrap: "wrap", justifyContent: "center", alignItems: "center", gap: SPACING.concentricPadding, backgroundColor: "transparent" },
   pillWrap: { borderRadius: RADIUS.chip, backgroundColor: "transparent" },
   controlPill: { flexDirection: "row", alignItems: "center", minHeight: 44, paddingHorizontal: SPACING.gridGap, gap: 5, backgroundColor: "transparent" },
   menuGlass: { maxWidth: "100%" },
-  actionRow: { flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center", paddingHorizontal: 4 },
+  actionRow: { flexDirection: "row", flexWrap: "wrap", justifyContent: "center", alignItems: "center", paddingHorizontal: 4 },
   action: { flexDirection: "row", alignItems: "center", minHeight: 44, paddingHorizontal: 10, gap: 4 },
   loadError: { ...StyleSheet.absoluteFill, zIndex: 1050, alignItems: "center", justifyContent: "center", gap: 12, padding: 16 },
   retry: { minHeight: 44, alignItems: "center", justifyContent: "center", paddingHorizontal: 16, paddingVertical: 6, borderRadius: RADIUS.pill },

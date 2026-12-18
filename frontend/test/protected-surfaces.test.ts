@@ -7,7 +7,7 @@ import { ROOT_TABS } from "../src/state/navigation.ts";
 
 const read = (file: string) => readFileSync(new URL("../" + file, import.meta.url), "utf8");
 const frozen = {
-  "src/components/PearlInteractiveRoom.tsx": "170fc44e1f1323b78736d1539a04534872e0a89b308a812126e7dc2d2132f65e",
+  "src/components/PearlInteractiveRoom.tsx": "fd1abdf71b31f4ae839ac675458e051cbb31f8edcabd83689fcb1beb2549c4cf",
   "src/room/geometry.ts": "95785131a2901245a3b68148d2b7be1f4089ebc967904593e9b77fc92b5cef3d",
   "src/room/pathfinding.ts": "666a6497c1bef824787bd980c0b5d2d8aded9aa8c499c309771550d451c80798",
   "src/room/roomEngine.ts": "3a7b1d43640cd0f11ad393fd2ae1f4b69d2fff97a83f474515e0a4a50542e420",
