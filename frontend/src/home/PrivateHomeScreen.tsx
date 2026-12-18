@@ -14,6 +14,9 @@ import { GlassSettingsGroup, GlassSettingsRow } from "../components/GlassSetting
 import { useAppIsActive } from "../state/useAppIsActive";
 import type { CompanionAction } from "../../../contracts/companion-actions.ts";
 import { useRoomPhoto } from "./useRoomPhoto";
+import { useRoomLayout } from "./useRoomLayout";
+import { RoomLayoutSheet } from "./RoomLayoutSheet";
+import { DewdropLoader } from "../components/DewdropLoader";
 import { CommunityButton } from "../community/components";
 import { useHomeAction } from "../chat/useHomeAction";
 import type { ChatClient } from "../chat/client";
@@ -94,6 +97,11 @@ export function PrivateHomeScreen({
   const [mood, setMood] = useState<CompanionMood | null>(null);
   const foreground = useAppIsActive();
   const roomPhoto = useRoomPhoto(scope, isActive && foreground && !switcherOpen);
+  const roomLayout = useRoomLayout(scope);
+  const [layoutOpen, setLayoutOpen] = useState(false);
+  useEffect(() => {
+    if (!isActive || switcherOpen) setLayoutOpen(false);
+  }, [isActive, switcherOpen]);
   const companionId = scope?.companionId;
   const companion = companions.find(item => item.companionId === companionId);
   const [viewport, setViewport] = useState({ offset: 0, height: 0 });
@@ -168,11 +176,14 @@ export function PrivateHomeScreen({
   return (
     <View ref={screenRef} collapsable={false} style={styles.root}>
       <ScrollView style={styles.scroll} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        <PearlInteractiveRoom
+        {roomLayout.loading ? <View style={styles.layoutLoading}>
+          <DewdropLoader size="sm" accessibilityLabel="正在读取小家布置" />
+        </View> : <PearlInteractiveRoom
           key={roomAttempt}
           onNightChange={onNightChange}
           companionName={companionName}
-          isActive={isActive}
+          isActive={isActive && !layoutOpen}
+          decor={roomLayout.value?.applied}
           externalAction={externalAction}
           companionSpeech={roomPhoto.capturing ? null : companionSpeech}
           diaryLifted={!!diaryFrame}
@@ -210,8 +221,12 @@ export function PrivateHomeScreen({
         onCapture={scope ? scene => void roomPhoto.capture(scene) : undefined}
         capturing={roomPhoto.capturing}
         onRetryLoad={() => setRoomAttempt(attempt => attempt + 1)}
-      />
+      />}
         {scope && <Animated.View style={{ opacity: chromeOpacity }}>
+          <View style={styles.layoutEntry}>
+            <CommunityButton label="布置小家" disabled={roomPhoto.capturing || roomPhoto.saving || !!roomPhoto.uri}
+              onPress={() => setLayoutOpen(true)} />
+          </View>
           <HomeRecordCards active={isActive && foreground} scope={scope} client={chatClient}
             capturing={roomPhoto.capturing || roomPhoto.saving} onDays={onOpenImportantDays} onDiary={onOpenDiary} onAlbum={onOpenAlbum} />
           {hasUpdates && <View style={[styles.updates, styles.updateSurface]}>
@@ -241,6 +256,8 @@ export function PrivateHomeScreen({
       </ScrollView>
       <TopGlassToast icon={roomPhoto.notice === "已存入相册。" ? "checkmark-circle-outline" : "alert-circle-outline"}
         message={roomPhoto.uri ? undefined : roomPhoto.notice || undefined} onHide={() => roomPhoto.setNotice("")} />
+      {scope && layoutOpen && isActive && !switcherOpen &&
+        <RoomLayoutSheet controller={roomLayout} onClose={() => setLayoutOpen(false)} />}
       <BottomSheet settled visible={!!roomPhoto.uri && foreground && isActive && !switcherOpen}
         title="照片预览" onClose={roomPhoto.close}>
         {roomPhoto.uri && <RoomPhotoPreview key={roomPhoto.uri} uri={roomPhoto.uri} saving={roomPhoto.saving}
@@ -312,6 +329,8 @@ function RoomPhotoPreview({ uri, saving, notice, onClose, onSave }: {
 }
 
 const createStyles = (ui: UiPalette) => StyleSheet.create({
+  layoutLoading: { width: "100%", aspectRatio: .8, alignItems: "center", justifyContent: "center" },
+  layoutEntry: { alignSelf: "center", marginTop: SPACING.concentricPadding },
   photoPreview: { gap: SPACING.gridGap },
   photoImage: { width: "100%", alignSelf: "center", aspectRatio: .8, maxHeight: 320, borderRadius: RADIUS.cardInner },
   photoActions: { flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: SPACING.concentricPadding },
