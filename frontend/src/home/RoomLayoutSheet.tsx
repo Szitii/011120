@@ -17,7 +17,7 @@ import { applyRoomDecor, encodeRoomLookRecipe, hideRoomSlot, MAX_ROOM_LOOK_NAME,
   ORIGINAL_DECOR, parseRoomLookRecipe, renameRoomLook, restoreRoomDecor, sameDecor, saveRoomLook, SIMPLE_DECOR, type RoomDecor, type RoomLayout } from "./roomLayout";
 import type { useRoomLayout } from "./useRoomLayout";
 
-const POSTURE_SIZE = .175;
+const POSTURE_SIZE = .175 * 1.15;
 
 function DraftPreview({ draft, comparing, canCompare, onToggleCompare }: {
   draft: RoomDecor; comparing: boolean; canCompare: boolean; onToggleCompare: () => void;
