@@ -404,6 +404,11 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
   const lifeKey = route.type === "life-archive" && (!archiveHome || archiveHome.companionId === homeScope?.companionId)
     ? JSON.stringify([viewerKey, archiveHome?.companionId]) : undefined;
   const homeVisible = route.type === "root" && route.tab === "home";
+  const homeLayoutScopeKey = homeScope && JSON.stringify([homeScope.ownerId, homeScope.companionId]);
+  const [pendingHomeLayout, setPendingHomeLayout] = useState<string>();
+  useEffect(() => {
+    setPendingHomeLayout(current => current === homeLayoutScopeKey ? current : undefined);
+  }, [homeLayoutScopeKey]);
   const [roomNight, setRoomNight] = useState(skin.isDark);
   const homeOpacity = useRef(new Animated.Value(1)).current;
   const reduceHomeMotion = useReducedMotion();
@@ -1463,6 +1468,8 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
           key={JSON.stringify([viewerKey, homeScope?.ownerId, homeCompanion?.companionId])}
           chatClient={localChat}
           scope={homeScope}
+          previewSimpleLayout={!!homeLayoutScopeKey && pendingHomeLayout === homeLayoutScopeKey}
+          onPreviewSimpleLayoutOpened={() => setPendingHomeLayout(undefined)}
           isActive={homeVisible && !switcherOpen}
           inHomeStack={nav.rootTab === "home"}
           moodEnabled={features?.companionMood === true}
@@ -1603,6 +1610,10 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
                 ? topic => setNav(current => pushRoute(current, { type: "compose-post", topic }))
                 : undefined}
               onOpenTopic={authenticatedOwner && !isMockMode ? openTopicSearch : undefined}
+              onPreviewHomeLayout={authenticatedOwner && !isMockMode && homeLayoutScopeKey ? () => {
+                setPendingHomeLayout(homeLayoutScopeKey);
+                setNav(current => selectTab(current, "home"));
+              } : undefined}
               onOpenPost={id => openCommunity({ type: "detail", id })}
               onOpenAuthor={id => openCommunity({ type: "profile", id })}
               onOpenCompanionSkills={targetCompanionId => setNav(current => pushRoute(current, { type: "chat-settings", companionId: targetCompanionId }))}

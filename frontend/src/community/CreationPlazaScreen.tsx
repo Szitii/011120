@@ -44,6 +44,7 @@ export function CreationPlazaScreen({
   onBack,
   onCompose,
   onOpenTopic,
+  onPreviewHomeLayout,
   onOpenPost,
   onOpenAuthor,
   onOpenCompanionSkills,
@@ -60,6 +61,7 @@ export function CreationPlazaScreen({
   onBack: () => void;
   onCompose?: (topic?: string) => void;
   onOpenTopic?: (topic: string) => void;
+  onPreviewHomeLayout?: () => void;
   onOpenPost?: (postId: string) => void;
   onOpenAuthor: (actorId: string) => void;
   onOpenCompanionSkills?: (companionId: string) => void;
@@ -226,6 +228,11 @@ export function CreationPlazaScreen({
           )}
           {tab === "appearance" && (
             <View style={styles.section}>
+              {onPreviewHomeLayout && matches("简约小家", "官方免费搭配") && (
+                <View style={{ alignItems: "flex-start" }}>
+                  <CommunityButton label="试用简约小家 · 免费" onPress={onPreviewHomeLayout} />
+                </View>
+              )}
               {!readPosts ? (
                 <GlassEmptyState icon="color-palette-outline" title="当前模式暂不支持浏览外观分享" />
               ) : appearanceLoading && appearancePosts.length === 0 ? (

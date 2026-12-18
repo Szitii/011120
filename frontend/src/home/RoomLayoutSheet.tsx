@@ -43,9 +43,11 @@ function DraftPreview({ draft }: { draft: RoomDecor }) {
   );
 }
 
-function LayoutEditor({ layout, saving, save }: { layout: RoomLayout; saving: boolean; save: (value: RoomLayout) => Promise<boolean> }) {
+function LayoutEditor({ layout, saving, save, previewSimple }: {
+  layout: RoomLayout; saving: boolean; save: (value: RoomLayout) => Promise<boolean>; previewSimple: boolean;
+}) {
   const { ui } = useSkin();
-  const [draft, setDraft] = useState(layout.draft);
+  const [draft, setDraft] = useState(previewSimple ? SIMPLE_DECOR : layout.draft);
   const [message, setMessage] = useState("");
   const isApplied = sameDecor(draft, layout.applied);
   function choose(next: RoomDecor) {
@@ -86,12 +88,14 @@ function LayoutEditor({ layout, saving, save }: { layout: RoomLayout; saving: bo
   </View>;
 }
 
-export function RoomLayoutSheet({ controller, onClose }: { controller: ReturnType<typeof useRoomLayout>; onClose: () => void }) {
+export function RoomLayoutSheet({ controller, previewSimple, onClose }: {
+  controller: ReturnType<typeof useRoomLayout>; previewSimple: boolean; onClose: () => void;
+}) {
   const { ui } = useSkin();
   return <BottomSheet settled visible title="布置小家" onClose={onClose}>
     <View style={styles.content}>
       {controller.loading && <DewdropLoader size="sm" accessibilityLabel="正在读取布置" />}
-      {controller.value && <LayoutEditor layout={controller.value} saving={controller.saving} save={controller.save} />}
+      {controller.value && <LayoutEditor layout={controller.value} saving={controller.saving} save={controller.save} previewSimple={previewSimple} />}
       {controller.error === "read" && <>
         <Text accessibilityRole="alert" style={{ color: ui.ink }}>无法读取布置，原有记录仍保留。</Text>
         <CommunityButton label="重新读取" onPress={controller.retry} />

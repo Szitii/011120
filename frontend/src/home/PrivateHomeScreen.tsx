@@ -57,6 +57,8 @@ export function PrivateHomeScreen({
   onHomeChange,
   onHomeWeek,
   onOpenImportantDays,
+  previewSimpleLayout = false,
+  onPreviewSimpleLayoutOpened,
 }: {
   chatClient?: ChatClient;
   scope?: HomeScope;
@@ -82,6 +84,8 @@ export function PrivateHomeScreen({
   onHomeChange?: (item: HomeChange) => void;
   onHomeWeek?: () => void;
   onOpenImportantDays?: () => void;
+  previewSimpleLayout?: boolean;
+  onPreviewSimpleLayoutOpened?: () => void;
 }) {
   const { skin, ui } = useSkin();
   const styles = useThemedStyles(createStyles);
@@ -98,10 +102,16 @@ export function PrivateHomeScreen({
   const foreground = useAppIsActive();
   const roomPhoto = useRoomPhoto(scope, isActive && foreground && !switcherOpen);
   const roomLayout = useRoomLayout(scope);
-  const [layoutOpen, setLayoutOpen] = useState(false);
+  const [layoutMode, setLayoutMode] = useState<"closed" | "editor" | "simple">("closed");
+  const layoutOpen = layoutMode !== "closed";
   useEffect(() => {
-    if (!isActive || switcherOpen) setLayoutOpen(false);
+    if (!isActive || switcherOpen) setLayoutMode("closed");
   }, [isActive, switcherOpen]);
+  useEffect(() => {
+    if (!previewSimpleLayout || !isActive || switcherOpen) return;
+    setLayoutMode("simple");
+    onPreviewSimpleLayoutOpened?.();
+  }, [previewSimpleLayout, isActive, switcherOpen, onPreviewSimpleLayoutOpened]);
   const companionId = scope?.companionId;
   const companion = companions.find(item => item.companionId === companionId);
   const [viewport, setViewport] = useState({ offset: 0, height: 0 });
@@ -225,7 +235,7 @@ export function PrivateHomeScreen({
         {scope && <Animated.View style={{ opacity: chromeOpacity }}>
           <View style={styles.layoutEntry}>
             <CommunityButton label="布置小家" disabled={roomPhoto.capturing || roomPhoto.saving || !!roomPhoto.uri}
-              onPress={() => setLayoutOpen(true)} />
+              onPress={() => setLayoutMode("editor")} />
           </View>
           <HomeRecordCards active={isActive && foreground} scope={scope} client={chatClient}
             capturing={roomPhoto.capturing || roomPhoto.saving} onDays={onOpenImportantDays} onDiary={onOpenDiary} onAlbum={onOpenAlbum} />
@@ -257,7 +267,7 @@ export function PrivateHomeScreen({
       <TopGlassToast icon={roomPhoto.notice === "已存入相册。" ? "checkmark-circle-outline" : "alert-circle-outline"}
         message={roomPhoto.uri ? undefined : roomPhoto.notice || undefined} onHide={() => roomPhoto.setNotice("")} />
       {scope && layoutOpen && isActive && !switcherOpen &&
-        <RoomLayoutSheet controller={roomLayout} onClose={() => setLayoutOpen(false)} />}
+        <RoomLayoutSheet controller={roomLayout} previewSimple={layoutMode === "simple"} onClose={() => setLayoutMode("closed")} />}
       <BottomSheet settled visible={!!roomPhoto.uri && foreground && isActive && !switcherOpen}
         title="照片预览" onClose={roomPhoto.close}>
         {roomPhoto.uri && <RoomPhotoPreview key={roomPhoto.uri} uri={roomPhoto.uri} saving={roomPhoto.saving}
