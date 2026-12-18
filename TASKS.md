@@ -1358,3 +1358,9 @@ W75 已复现并在分支修复。W76–W85 为历史讨论的巡检计划，未
 - [x] 在 `roomLayout.ts` 与 `RoomLayoutSheet.tsx` 新增搭配重命名（防重名覆盖）、配方编解码导入导出（`encodeRoomLookRecipe` / `parseRoomLookRecipe`，支持剪贴板复制与粘贴预览），并在 `useRoomLayout.ts` 增加读档损坏时「恢复默认布置」自愈入口。
 - [x] 在 `room-layout.test.ts` 补齐重命名与配方编解码不变量测试。
 - [ ] 待统一真机复核配方剪贴板粘贴与损坏自愈。
+
+### 2026-12-19 02:14（北京时间）｜T2/T3 个人作品库权益隔离与防乱序状态层
+
+- [x] 新增 `frontend/src/home/roomLibraryStore.ts`：按 `accountId + workId + revision` 隔离个人作品库存储，分离收藏/已下载/安全撤回状态（取消收藏不卸载、清理缓存不删除权益、重复收藏幂等），并提供 `createHomeRequestGuard` 代次防乱序与跨账号/跨家机作废保护。
+- [x] 新增 `frontend/test/room-library-store.test.ts` 覆盖 A04/A05/A08 不变量测试。
+- [ ] 后续在线作品库分页与真实下载待服务端接口就绪。
