@@ -3,6 +3,7 @@ import { useThemedStyles, useSkin } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
 import { useEffect, useRef, useState, type ComponentRef } from "react";
 import { Animated, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Image } from "expo-image";
 import { TopGlassToast } from "../components/TopGlassToast";
 import { Pressable } from "../components/TouchTarget";
 import Ionicons from "@expo/vector-icons/Ionicons";
@@ -12,8 +13,8 @@ import { HomeRecordCards } from "./HomeRecordCards";
 import { GlassSettingsGroup, GlassSettingsRow } from "../components/GlassSettingsGroup";
 import { useAppIsActive } from "../state/useAppIsActive";
 import type { CompanionAction } from "../../../contracts/companion-actions.ts";
-import { saveRoomCapture } from "../album/capture";
-import { addAlbumPhoto } from "../album/store";
+import { useRoomPhoto } from "./useRoomPhoto";
+import { CommunityButton } from "../community/components";
 import { useHomeAction } from "../chat/useHomeAction";
 import type { ChatClient } from "../chat/client";
 import { BottomSheet } from "../components/BottomSheet";
@@ -90,11 +91,9 @@ export function PrivateHomeScreen({
     onCompanionSpeech: setCompanionSpeech,
     onReplyComplete: () => setHomeRevision(value => value + 1),
   });
-  const pendingCapture = useRef(false);
-  const [capturing, setCapturing] = useState(false);
-  const [notice, setNotice] = useState("");
   const [mood, setMood] = useState<CompanionMood | null>(null);
   const foreground = useAppIsActive();
+  const roomPhoto = useRoomPhoto(scope, isActive && foreground && !switcherOpen);
   const companionId = scope?.companionId;
   const companion = companions.find(item => item.companionId === companionId);
   const [viewport, setViewport] = useState({ offset: 0, height: 0 });
@@ -140,22 +139,6 @@ export function PrivateHomeScreen({
 
   const [roomAttempt, setRoomAttempt] = useState(0);
 
-  async function capture(scene: ComponentRef<typeof View>) {
-    if (!scope || !isActive || pendingCapture.current) return;
-    pendingCapture.current = true;
-    setCapturing(true);
-    setNotice("");
-    try {
-      await saveRoomCapture(scene, uri => addAlbumPhoto(scope, "room_snapshot", uri, "png"));
-      setNotice("已存入相册。");
-    } catch {
-      setNotice("这张照片没保存成功，请再拍一次。");
-    } finally {
-      pendingCapture.current = false;
-      setCapturing(false);
-    }
-  }
-
   const reducedMotion = useReducedMotion();
   const screenRef = useRef<ComponentRef<typeof View> | null>(null);
   const [diaryFrame, setDiaryFrame] = useState<RoomBookFrame>();
@@ -191,7 +174,7 @@ export function PrivateHomeScreen({
           companionName={companionName}
           isActive={isActive}
           externalAction={externalAction}
-          companionSpeech={companionSpeech}
+          companionSpeech={roomPhoto.capturing ? null : companionSpeech}
           diaryLifted={!!diaryFrame}
           topLeftAccessory={
             <PressableScale accessibilityRole="button" accessibilityLabel={companionName + "，切换家机"}
@@ -224,13 +207,13 @@ export function PrivateHomeScreen({
           } : undefined}
         onOpenChat={onOpenChat}
         onAction={submitAction}
-        onCapture={scope ? scene => void capture(scene) : undefined}
-        capturing={capturing}
+        onCapture={scope ? scene => void roomPhoto.capture(scene) : undefined}
+        capturing={roomPhoto.capturing}
         onRetryLoad={() => setRoomAttempt(attempt => attempt + 1)}
       />
         {scope && <Animated.View style={{ opacity: chromeOpacity }}>
           <HomeRecordCards active={isActive && foreground} scope={scope} client={chatClient}
-            capturing={capturing} onDays={onOpenImportantDays} onDiary={onOpenDiary} onAlbum={onOpenAlbum} />
+            capturing={roomPhoto.capturing || roomPhoto.saving} onDays={onOpenImportantDays} onDiary={onOpenDiary} onAlbum={onOpenAlbum} />
           {hasUpdates && <View style={[styles.updates, styles.updateSurface]}>
           {showMood && <Text numberOfLines={1} style={styles.mood}>
             {companionName}的心情 · {moodLabel}
@@ -256,7 +239,13 @@ export function PrivateHomeScreen({
           </View>}
         </Animated.View>}
       </ScrollView>
-      <TopGlassToast icon={notice === "已存入相册。" ? "checkmark-circle-outline" : "alert-circle-outline"} message={notice || undefined} onHide={() => setNotice("")} />
+      <TopGlassToast icon={roomPhoto.notice === "已存入相册。" ? "checkmark-circle-outline" : "alert-circle-outline"}
+        message={roomPhoto.uri ? undefined : roomPhoto.notice || undefined} onHide={() => roomPhoto.setNotice("")} />
+      <BottomSheet settled visible={!!roomPhoto.uri && foreground && isActive && !switcherOpen}
+        title="照片预览" onClose={roomPhoto.close}>
+        {roomPhoto.uri && <RoomPhotoPreview key={roomPhoto.uri} uri={roomPhoto.uri} saving={roomPhoto.saving}
+          notice={roomPhoto.notice} onClose={roomPhoto.close} onSave={() => void roomPhoto.save()} />}
+      </BottomSheet>
       <BottomSheet settled visible={!!recapId && recapId === companionId && isActive && !switcherOpen}
         title="小家近况" onViewport={setViewport} onClose={() => setRecapId(undefined)}>
         {dismiss => recapId && recapId === companionId && changes && chatClient && onHomeChange && onHomeWeek ?
@@ -303,7 +292,29 @@ export function PrivateHomeScreen({
   );
 }
 
+function RoomPhotoPreview({ uri, saving, notice, onClose, onSave }: {
+  uri: string; saving: boolean; notice: string; onClose: () => void; onSave: () => void;
+}) {
+  const styles = useThemedStyles(createStyles);
+  const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
+  return <View style={styles.photoPreview}>
+    <Image source={{ uri }} style={styles.photoImage} contentFit="contain" transition={0} cachePolicy="none"
+      onLoad={() => setStatus("ready")} onError={() => setStatus("error")} accessibilityLabel="小家照片" />
+    {status === "loading" && <Text style={styles.updateLabel} accessibilityLiveRegion="polite">正在打开照片…</Text>}
+    {status === "error" && <Text style={styles.updateLabel} accessibilityRole="alert">照片无法预览，请关闭后重拍。</Text>}
+    {!!notice && <Text accessibilityRole="alert" style={styles.updateLabel}>{notice}</Text>}
+    <View style={styles.photoActions}>
+      <CommunityButton label={saving ? "关闭预览" : "取消"} onPress={onClose} />
+      <CommunityButton label={saving ? "正在保存…" : "存入相册"} primary onPress={onSave}
+        disabled={status !== "ready" || saving} />
+    </View>
+  </View>;
+}
+
 const createStyles = (ui: UiPalette) => StyleSheet.create({
+  photoPreview: { gap: SPACING.gridGap },
+  photoImage: { width: "100%", alignSelf: "center", aspectRatio: .8, maxHeight: 320, borderRadius: RADIUS.cardInner },
+  photoActions: { flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: SPACING.concentricPadding },
   updateSurface: { backgroundColor: ui.readingSurface, borderColor: ui.line, borderWidth: StyleSheet.hairlineWidth,
     borderRadius: RADIUS.cardInner },
   updateLabel: { flex: 1, color: ui.ink, fontSize: 14, lineHeight: 20 },
