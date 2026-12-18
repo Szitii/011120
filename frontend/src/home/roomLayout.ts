@@ -3,7 +3,11 @@ export type RoomDecor = { rug: boolean; wallArt: boolean };
 export const ORIGINAL_DECOR: RoomDecor = { rug: true, wallArt: true };
 export const SIMPLE_DECOR: RoomDecor = { rug: false, wallArt: false };
 
-export type RoomLayout = { draft: RoomDecor; applied: RoomDecor; previous?: RoomDecor };
+export type SavedRoomLook = { name: string; decor: RoomDecor };
+export const MAX_ROOM_LOOKS = 8;
+export const MAX_ROOM_LOOK_NAME = 20;
+
+export type RoomLayout = { draft: RoomDecor; applied: RoomDecor; previous?: RoomDecor; looks?: SavedRoomLook[] };
 export const DEFAULT_ROOM_LAYOUT: RoomLayout = { draft: ORIGINAL_DECOR, applied: ORIGINAL_DECOR };
 
 export function sameDecor(left: RoomDecor, right: RoomDecor): boolean {
@@ -16,6 +20,22 @@ function parseDecor(value: unknown): RoomDecor {
   return { rug: value.rug, wallArt: value.wallArt };
 }
 
+export function normalizeRoomLookName(input: string): string | undefined {
+  const name = input.trim();
+  return name && Array.from(name).length <= MAX_ROOM_LOOK_NAME && !/[\p{Cc}\u2028\u2029]/u.test(name) ? name : undefined;
+}
+
+function parseRoomLooks(value: unknown): SavedRoomLook[] {
+  if (!Array.isArray(value) || value.length > MAX_ROOM_LOOKS) throw new Error("Invalid saved room looks");
+  const names = new Set<string>();
+  return value.map(item => {
+    const name = typeof item?.name === "string" ? normalizeRoomLookName(item.name) : undefined;
+    if (!name || names.has(name)) throw new Error("Invalid saved room look name");
+    names.add(name);
+    return { name, decor: parseDecor(item.decor) };
+  });
+}
+
 export function parseRoomLayout(raw: string | null): RoomLayout {
   if (raw === null) return DEFAULT_ROOM_LAYOUT;
   const parsed: unknown = JSON.parse(raw);
@@ -24,7 +44,11 @@ export function parseRoomLayout(raw: string | null): RoomLayout {
     || !("draft" in parsed) || !("applied" in parsed)) throw new Error("Unsupported room layout");
   const draft = parseDecor(parsed.draft);
   const applied = parseDecor(parsed.applied);
-  return "previous" in parsed ? { draft, applied, previous: parseDecor(parsed.previous) } : { draft, applied };
+  return {
+    draft, applied,
+    ...("previous" in parsed ? { previous: parseDecor(parsed.previous) } : {}),
+    ...("looks" in parsed ? { looks: parseRoomLooks(parsed.looks) } : {}),
+  };
 }
 
 export function encodeRoomLayout(layout: RoomLayout): string {
@@ -33,12 +57,20 @@ export function encodeRoomLayout(layout: RoomLayout): string {
 
 export function applyRoomDecor(layout: RoomLayout, draft: RoomDecor): RoomLayout {
   if (sameDecor(layout.applied, draft)) return { ...layout, draft };
-  return { draft, applied: draft, previous: layout.applied };
+  return { ...layout, draft, applied: draft, previous: layout.applied };
 }
 
 export function restoreRoomDecor(layout: RoomLayout): RoomLayout {
   if (!layout.previous) return layout;
-  return { draft: layout.previous, applied: layout.previous };
+  const { previous, ...rest } = layout;
+  return { ...rest, draft: previous, applied: previous };
+}
+
+export function saveRoomLook(layout: RoomLayout, name: string, decor: RoomDecor): RoomLayout | undefined {
+  const normalized = normalizeRoomLookName(name);
+  const looks = layout.looks ?? [];
+  if (!normalized || looks.length >= MAX_ROOM_LOOKS || looks.some(look => look.name === normalized)) return undefined;
+  return { ...layout, looks: [...looks, { name: normalized, decor }] };
 }
 
 export function hideRoomSlot(id: string, decor: RoomDecor): boolean {
