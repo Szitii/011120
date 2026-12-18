@@ -73,6 +73,37 @@ export function saveRoomLook(layout: RoomLayout, name: string, decor: RoomDecor)
   return { ...layout, looks: [...looks, { name: normalized, decor }] };
 }
 
+export function renameRoomLook(layout: RoomLayout, currentName: string, nextName: string): RoomLayout | undefined {
+  const normalized = normalizeRoomLookName(nextName);
+  const looks = layout.looks ?? [];
+  if (!normalized || !looks.some(look => look.name === currentName)) return undefined;
+  if (currentName !== normalized && looks.some(look => look.name === normalized)) return undefined;
+  return {
+    ...layout,
+    looks: looks.map(look => (look.name === currentName ? { ...look, name: normalized } : look)),
+  };
+}
+
+export function encodeRoomLookRecipe(name: string, decor: RoomDecor): string {
+  const normalized = normalizeRoomLookName(name) ?? "我的搭配";
+  return JSON.stringify({ v: 1, kind: "home.look", name: normalized, decor: { rug: !!decor.rug, wallArt: !!decor.wallArt } });
+}
+
+export function parseRoomLookRecipe(raw: string): SavedRoomLook | undefined {
+  try {
+    const parsed: unknown = JSON.parse(raw.trim());
+    if (!parsed || typeof parsed !== "object") return undefined;
+    const record = parsed as Record<string, unknown>;
+    if (record.v !== 1 || record.kind !== "home.look" || typeof record.name !== "string") return undefined;
+    const name = normalizeRoomLookName(record.name);
+    if (!name) return undefined;
+    const decor = parseDecor(record.decor);
+    return { name, decor };
+  } catch {
+    return undefined;
+  }
+}
+
 export function hideRoomSlot(id: string, decor: RoomDecor): boolean {
   return (id === "slot_rug" && !decor.rug)
     || ((id === "slot_art_left" || id === "slot_art_right") && !decor.wallArt);
