@@ -340,7 +340,7 @@ function RoomPhotoPreview({ uri, saving, notice, onClose, onSave }: {
 
 const createStyles = (ui: UiPalette) => StyleSheet.create({
   layoutLoading: { width: "100%", aspectRatio: .8, alignItems: "center", justifyContent: "center" },
-  layoutEntry: { alignSelf: "center", marginTop: SPACING.concentricPadding },
+  layoutEntry: { alignSelf: "center", marginTop: 4 },
   photoPreview: { gap: SPACING.gridGap },
   photoImage: { width: "100%", alignSelf: "center", aspectRatio: .8, maxHeight: 320, borderRadius: RADIUS.cardInner },
   photoActions: { flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: SPACING.concentricPadding },
