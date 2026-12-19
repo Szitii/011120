@@ -19,10 +19,11 @@ export async function takeRoomCapture(
   scene: ComponentRef<typeof View>,
   camera?: RoomCameraPosition,
   cameraOffset?: RoomCameraOffset,
+  immersive?: boolean,
 ): Promise<RoomCapture> {
   const web = Platform.OS === "web";
   const source = await captureRef(scene, {
-    ...roomPhotoSourceSize(camera),
+    ...(immersive ? {} : roomPhotoSourceSize(camera)),
     format: "png",
     result: web ? "data-uri" : "tmpfile",
   });
@@ -30,7 +31,7 @@ export async function takeRoomCapture(
     if (!web) releaseCapture(source);
     else if (source.startsWith("blob:")) URL.revokeObjectURL(source);
   });
-  if (!camera) return fullPhoto;
+  if (!camera || immersive) return fullPhoto;
 
   try {
     const { ImageManipulator, SaveFormat } = await import("expo-image-manipulator");

@@ -8,7 +8,81 @@ export type RoomCameraPosition = typeof ROOM_CAMERA_POSITIONS[number]["id"];
 export type RoomCameraOffset = { leftPct: number; topPct: number };
 export const ROOM_PHOTO_SIZE = { width: 720, height: 900 } as const;
 
-// Both dimensions grow equally so taps still use the room's own logical coordinates.
+export const IMMERSIVE_MIN_SCALE = 1;
+export const IMMERSIVE_MAX_SCALE = 1.6;
+export const IMMERSIVE_DOUBLE_TAP_SCALE = 1.45;
+const ROOM_ASPECT_RATIO = 0.8;
+
+export function computeAspectFillRoomSize(viewportWidth: number, viewportHeight: number): {
+  width: number;
+  height: number;
+} {
+  "worklet";
+  if (!Number.isFinite(viewportWidth) || !Number.isFinite(viewportHeight) || viewportWidth <= 0 || viewportHeight <= 0) {
+    return { width: 320, height: 400 };
+  }
+  const heightBasedWidth = viewportHeight * ROOM_ASPECT_RATIO;
+  if (heightBasedWidth >= viewportWidth) {
+    return { width: heightBasedWidth, height: viewportHeight };
+  }
+  return { width: viewportWidth, height: viewportWidth / ROOM_ASPECT_RATIO };
+}
+
+export function computeMaxCameraPan(
+  baseWidth: number,
+  baseHeight: number,
+  scale: number,
+  viewportWidth: number,
+  viewportHeight: number,
+): { maxX: number; maxY: number } {
+  "worklet";
+  const safeScale = Number.isFinite(scale) ? Math.max(IMMERSIVE_MIN_SCALE, scale) : IMMERSIVE_MIN_SCALE;
+  return {
+    maxX: Math.max(0, (baseWidth * safeScale - viewportWidth) / 2),
+    maxY: Math.max(0, (baseHeight * safeScale - viewportHeight) / 2),
+  };
+}
+
+export function clampCameraTranslation(
+  x: number,
+  y: number,
+  maxX: number,
+  maxY: number,
+): { x: number; y: number } {
+  "worklet";
+  const safeMaxX = Number.isFinite(maxX) && maxX > 0 ? maxX : 0;
+  const safeMaxY = Number.isFinite(maxY) && maxY > 0 ? maxY : 0;
+  const clampAxis = (value: number, limit: number) => {
+    const clamped = Number.isFinite(value) ? Math.max(-limit, Math.min(limit, value)) : 0;
+    return clamped === 0 ? 0 : clamped;
+  };
+  return {
+    x: clampAxis(x, safeMaxX),
+    y: clampAxis(y, safeMaxY),
+  };
+}
+
+export function clampCameraScale(scale: number): number {
+  "worklet";
+  if (!Number.isFinite(scale)) return IMMERSIVE_MIN_SCALE;
+  return Math.max(IMMERSIVE_MIN_SCALE, Math.min(IMMERSIVE_MAX_SCALE, scale));
+}
+
+export function computeInitialCoupleTranslateX(
+  companionNx: number,
+  userNx: number,
+  roomWidth: number,
+  maxX: number,
+): number {
+  if (!Number.isFinite(companionNx) || !Number.isFinite(userNx) || !Number.isFinite(roomWidth) || roomWidth <= 0) {
+    return 0;
+  }
+  const midNx = Math.max(0, Math.min(1, (companionNx + userNx) / 2));
+  const rawX = (0.5 - midNx) * roomWidth;
+  return clampCameraTranslation(rawX, 0, maxX, 0).x;
+}
+
+// Legacy 125% crop helpers kept compatible for existing tests if referenced.
 const ROOM_ZOOM_PERCENT = 125;
 const MIN_PAN_PCT = 100 - ROOM_ZOOM_PERCENT;
 const CENTER_CROP_LEFT = MIN_PAN_PCT / 2;
@@ -30,24 +104,6 @@ export function clampRoomCameraOffset(offset: RoomCameraOffset): RoomCameraOffse
     leftPct: clamp(offset.leftPct, CENTER_CROP_LEFT),
     topPct: clamp(offset.topPct, PERSON_FOCUS_TOP),
   };
-}
-
-export function applyRoomCameraPan(
-  origin: RoomCameraOffset,
-  dx: number,
-  dy: number,
-  viewportWidth: number,
-  viewportHeight: number,
-): RoomCameraOffset {
-  if (!Number.isFinite(viewportWidth) || viewportWidth <= 0 || !Number.isFinite(viewportHeight) || viewportHeight <= 0) {
-    return clampRoomCameraOffset(origin);
-  }
-  const safeDx = Number.isFinite(dx) ? dx : 0;
-  const safeDy = Number.isFinite(dy) ? dy : 0;
-  return clampRoomCameraOffset({
-    leftPct: origin.leftPct + (safeDx / viewportWidth) * 100,
-    topPct: origin.topPct + (safeDy / viewportHeight) * 100,
-  });
 }
 
 export function roomCameraFrame(position: RoomCameraPosition, offset?: RoomCameraOffset) {
