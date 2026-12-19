@@ -16,6 +16,7 @@ import type { CompanionAction } from "../../../contracts/companion-actions.ts";
 import { useRoomPhoto } from "./useRoomPhoto";
 import { useRoomLayout } from "./useRoomLayout";
 import { RoomLayoutSheet } from "./RoomLayoutSheet";
+import { ImmersiveChatOverlay } from "./ImmersiveChatOverlay";
 import { OfficialRoomArtworkSheet } from "./OfficialRoomArtworkSheet";
 import type { OfficialRoomArtwork } from "./roomOfficialArtwork";
 import { RoomLocalArtworkSheet } from "./RoomLocalArtworkSheet";
@@ -117,12 +118,16 @@ export function PrivateHomeScreen({
   const roomPhoto = useRoomPhoto(scope, isActive && foreground && !switcherOpen);
   const homeScroll = useRef<ComponentRef<typeof ScrollView>>(null);
   const [immersiveHudVisible, setImmersiveHudVisible] = useState(false);
+  const [immersiveChatOpen, setImmersiveChatOpen] = useState(false);
   const [captureTrigger, setCaptureTrigger] = useState(0);
   const [nightTrigger, setNightTrigger] = useState(0);
   const [interactTrigger, setInteractTrigger] = useState(0);
   useEffect(() => {
     if (focused) homeScroll.current?.scrollTo({ y: 0, animated: false });
-    else setImmersiveHudVisible(false);
+    else {
+      setImmersiveHudVisible(false);
+      setImmersiveChatOpen(false);
+    }
   }, [focused]);
   const roomLayout = useRoomLayout(scope);
   const [layoutMode, setLayoutMode] = useState<"closed" | "editor" | "simple" | "artwork">("closed");
@@ -229,7 +234,10 @@ export function PrivateHomeScreen({
           companionName={companionName}
           isActive={isActive && !layoutOpen}
           immersive={focused}
-          onImmersiveBackgroundTap={() => setImmersiveHudVisible(visible => !visible)}
+          onImmersiveBackgroundTap={() => {
+            if (immersiveChatOpen) setImmersiveChatOpen(false);
+            else setImmersiveHudVisible(visible => !visible);
+          }}
           captureTrigger={captureTrigger}
           nightTrigger={nightTrigger}
           interactTrigger={interactTrigger}
@@ -321,7 +329,7 @@ export function PrivateHomeScreen({
             <Text style={styles.immersiveHudText}>退出</Text>
           </PressableScale>
         </View>
-        {immersiveHudVisible && (
+        {immersiveHudVisible && !immersiveChatOpen && (
           <View style={[styles.immersiveBarWrap, { bottom: (immersiveInsets?.bottom ?? 12) + 14 }]} pointerEvents="box-none">
             <LiquidGlassSurface glass borderRadius={RADIUS.chip} style={styles.immersiveBarGlass}>
               <View style={styles.immersiveBarRow}>
@@ -341,7 +349,10 @@ export function PrivateHomeScreen({
                   <Text style={styles.immersiveHudText}>互动</Text>
                 </PressableScale>
                 {onOpenChat && <PressableScale accessibilityRole="button" accessibilityLabel="聊天"
-                  onPress={onOpenChat} contentStyle={styles.immersiveBarItem}>
+                  onPress={() => {
+                    if (chatClient && companionId) setImmersiveChatOpen(true);
+                    else onOpenChat();
+                  }} contentStyle={styles.immersiveBarItem}>
                   <Ionicons name="chatbubble-outline" size={17} color={ui.ink} />
                   <Text style={styles.immersiveHudText}>聊天</Text>
                 </PressableScale>}
@@ -349,6 +360,19 @@ export function PrivateHomeScreen({
             </LiquidGlassSurface>
           </View>
         )}
+        <ImmersiveChatOverlay
+          visible={immersiveChatOpen && !!chatClient && !!companionId}
+          chatClient={chatClient}
+          companionId={companionId}
+          companionName={companionName}
+          bottomInset={immersiveInsets?.bottom ?? 0}
+          onClose={() => setImmersiveChatOpen(false)}
+          onOpenFullChat={onOpenChat ? () => {
+            setImmersiveChatOpen(false);
+            onExitRoomFocus?.();
+            onOpenChat();
+          } : undefined}
+        />
       </>}
       {scope && (layoutMode === "editor" || layoutMode === "simple") && isActive && !switcherOpen &&
         <RoomLayoutSheet controller={roomLayout} artwork={localArtwork.installedUris} previewSimple={layoutMode === "simple"} onClose={() => setLayoutMode("closed")} />}
