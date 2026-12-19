@@ -1,4 +1,9 @@
-export type RoomDecor = { rug: boolean; wallArt: boolean };
+export type RoomDecor = {
+  rug: boolean;
+  wallArt: boolean;
+  wallArtLeft?: boolean;
+  wallArtRight?: boolean;
+};
 
 export const ORIGINAL_DECOR: RoomDecor = { rug: true, wallArt: true };
 export const SIMPLE_DECOR: RoomDecor = { rug: false, wallArt: false };
@@ -11,14 +16,28 @@ export const MAX_ROOM_RECIPE_LENGTH = 1024;
 export type RoomLayout = { draft: RoomDecor; applied: RoomDecor; previous?: RoomDecor; looks?: SavedRoomLook[] };
 export const DEFAULT_ROOM_LAYOUT: RoomLayout = { draft: ORIGINAL_DECOR, applied: ORIGINAL_DECOR };
 
+export function resolvedWallArtLeft(decor: RoomDecor): boolean {
+  return decor.wallArtLeft ?? decor.wallArt;
+}
+
+export function resolvedWallArtRight(decor: RoomDecor): boolean {
+  return decor.wallArtRight ?? decor.wallArt;
+}
+
 export function sameDecor(left: RoomDecor, right: RoomDecor): boolean {
-  return left.rug === right.rug && left.wallArt === right.wallArt;
+  return left.rug === right.rug
+    && resolvedWallArtLeft(left) === resolvedWallArtLeft(right)
+    && resolvedWallArtRight(left) === resolvedWallArtRight(right);
 }
 
 function parseDecor(value: unknown): RoomDecor {
   if (!value || typeof value !== "object" || !("rug" in value) || typeof value.rug !== "boolean"
     || !("wallArt" in value) || typeof value.wallArt !== "boolean") throw new Error("Invalid room decor");
-  return { rug: value.rug, wallArt: value.wallArt };
+  const record = value as Record<string, unknown>;
+  const result: RoomDecor = { rug: value.rug, wallArt: value.wallArt };
+  if (typeof record.wallArtLeft === "boolean") result.wallArtLeft = record.wallArtLeft;
+  if (typeof record.wallArtRight === "boolean") result.wallArtRight = record.wallArtRight;
+  return result;
 }
 
 export function normalizeRoomLookName(input: string): string | undefined {
@@ -123,6 +142,8 @@ export function parseRoomLookRecipe(raw: string): SavedRoomLook | undefined {
 }
 
 export function hideRoomSlot(id: string, decor: RoomDecor): boolean {
-  return (id === "slot_rug" && !decor.rug)
-    || ((id === "slot_art_left" || id === "slot_art_right") && !decor.wallArt);
+  if (id === "slot_rug") return !decor.rug;
+  if (id === "slot_art_left") return !resolvedWallArtLeft(decor);
+  if (id === "slot_art_right") return !resolvedWallArtRight(decor);
+  return false;
 }

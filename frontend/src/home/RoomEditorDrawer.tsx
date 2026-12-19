@@ -1,0 +1,357 @@
+import { useState, type ReactNode } from "react";
+import { ScrollView, StyleSheet, Text, View } from "react-native";
+import { Image } from "expo-image";
+import { setStringAsync } from "expo-clipboard";
+import Ionicons from "@expo/vector-icons/Ionicons";
+import { CommunityButton } from "../community/components";
+import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
+import { WellTextInput } from "../components/NeumorphicWell";
+import { Pressable } from "../components/TouchTarget";
+import { ROOM_SLOTS } from "../room/roomSlots";
+import { RADIUS, SPACING } from "../theme/layoutTokens";
+import { useSkin } from "../theme/SkinProvider";
+import { HOME_EDITOR_TABS, type HomeEditorTab, type WallArtSide } from "./roomEditor";
+import {
+  encodeRoomLookRecipe,
+  MAX_ROOM_LOOK_NAME,
+  MAX_ROOM_LOOKS,
+  normalizeRoomLookName,
+  ORIGINAL_DECOR,
+  parseRoomLookRecipe,
+  resolvedWallArtLeft,
+  resolvedWallArtRight,
+  sameDecor,
+  saveRoomLook,
+  SIMPLE_DECOR,
+  type RoomDecor,
+  type RoomLayout,
+} from "./roomLayout";
+import { OFFICIAL_ROOM_ART, type OfficialRoomArtwork } from "./roomOfficialArtwork";
+
+export type RoomArtworkDraft = Partial<Record<"slot_window" | "slot_rug", string | number | null>>;
+
+function slotSource(id: string): number | undefined {
+  return ROOM_SLOTS.find(item => item.id === id)?.source;
+}
+
+function VisualCard({
+  title,
+  author,
+  active,
+  image,
+  emptyIcon,
+  onPress,
+}: {
+  title: string;
+  author: string;
+  active?: boolean;
+  image?: string | number;
+  emptyIcon?: keyof typeof Ionicons.glyphMap;
+  onPress?: () => void;
+}) {
+  const { ui } = useSkin();
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={title} onPress={onPress} disabled={!onPress}
+      style={[styles.card, { backgroundColor: ui.readingSurface, borderColor: active ? ui.accent : ui.line },
+        active && { borderWidth: 1.5 }]}>
+      <View style={styles.thumbBox}>
+        {image !== undefined ? (
+          <Image source={typeof image === "number" ? image : { uri: image }} style={styles.thumb}
+            contentFit="contain" transition={0} cachePolicy="memory-disk" />
+        ) : (
+          <Ionicons name={emptyIcon ?? "albums-outline"} size={24} color={ui.muted} />
+        )}
+        {active && (
+          <View style={[styles.inUseBadge, { backgroundColor: ui.accent }]}>
+            <Text style={[styles.inUseText, { color: ui.onDark }]}>使用中</Text>
+          </View>
+        )}
+      </View>
+      <Text numberOfLines={1} style={[styles.cardTitle, { color: ui.ink }]}>{title}</Text>
+      <Text numberOfLines={1} style={[styles.cardAuthor, { color: ui.muted }]}>{author}</Text>
+    </Pressable>
+  );
+}
+
+export function RoomEditorDrawer({
+  tab,
+  onSelectTab,
+  artSide,
+  onSelectArtSide,
+  layout,
+  draftDecor,
+  draftArtwork,
+  installedUris,
+  saving,
+  onChangeDraft,
+  onSaveLookList,
+  onOpenPlaza,
+}: {
+  tab: HomeEditorTab;
+  onSelectTab: (tab: HomeEditorTab) => void;
+  artSide: WallArtSide;
+  onSelectArtSide: (side: WallArtSide) => void;
+  layout: RoomLayout;
+  draftDecor: RoomDecor;
+  draftArtwork: RoomArtworkDraft;
+  installedUris: Partial<Record<"slot_window" | "slot_rug", string>>;
+  saving: boolean;
+  onChangeDraft: (decor: RoomDecor, artwork: RoomArtworkDraft) => void;
+  onSaveLookList: (next: RoomLayout, message: string) => Promise<boolean>;
+  onOpenPlaza?: () => void;
+}) {
+  const { ui } = useSkin();
+  const [lookName, setLookName] = useState<string>();
+  const [shareInput, setShareInput] = useState<string>();
+  const [feedback, setFeedback] = useState("");
+  const [presetMask, setPresetMask] = useState<{ window: boolean; rug: boolean }>({ window: true, rug: true });
+  const looks = layout.looks ?? [];
+  const normalizedName = lookName === undefined ? undefined : normalizeRoomLookName(lookName);
+  const duplicateName = !!normalizedName && looks.some(item => item.name === normalizedName);
+  const parsedShare = shareInput === undefined ? undefined : parseRoomLookRecipe(shareInput);
+
+  const effectiveWindow = draftArtwork.slot_window === undefined ? installedUris.slot_window : (draftArtwork.slot_window ?? undefined);
+  const effectiveRug = draftArtwork.slot_rug === undefined ? installedUris.slot_rug : (draftArtwork.slot_rug ?? undefined);
+  const leftOn = resolvedWallArtLeft(draftDecor);
+  const rightOn = resolvedWallArtRight(draftDecor);
+
+  function applyOfficialPreset(id: OfficialRoomArtwork, mask = presetMask) {
+    const sample = OFFICIAL_ROOM_ART[id];
+    const nextArtwork: RoomArtworkDraft = { ...draftArtwork };
+    if ("slot_window" in sample.sources && mask.window) nextArtwork.slot_window = sample.sources.slot_window;
+    if ("slot_rug" in sample.sources && mask.rug) nextArtwork.slot_rug = sample.sources.slot_rug;
+    onChangeDraft({ ...draftDecor, rug: true }, nextArtwork);
+    setFeedback(`已预览「${sample.title}」搭配。`);
+  }
+
+  async function saveNewLook() {
+    if (!normalizedName) return;
+    const next = saveRoomLook(layout, normalizedName, draftDecor);
+    if (!next) return;
+    if (await onSaveLookList(next, `已存为新搭配「${normalizedName}」。`)) {
+      setLookName(undefined);
+    }
+  }
+
+  async function shareCurrentLook() {
+    try {
+      const activeLook = looks.find(item => sameDecor(item.decor, draftDecor));
+      await setStringAsync(encodeRoomLookRecipe(activeLook?.name ?? "我的小家搭配", draftDecor));
+      setFeedback("已复制同款搭配口令，可发给朋友试用。");
+    } catch {
+      setFeedback("复制失败，请稍后重试。");
+    }
+  }
+
+  function applySharedLook() {
+    if (!parsedShare) return;
+    onChangeDraft(parsedShare.decor, draftArtwork);
+    setShareInput(undefined);
+    setFeedback(`已预览同款「${parsedShare.name}」，点击右上角保存生效。`);
+  }
+
+  const renderPlaceholder = (text: string, clickable?: () => void) => (
+    <VisualCard title={text} author={clickable ? "创作广场" : "敬请期待"}
+      emptyIcon={clickable ? "compass-outline" : "time-outline"} onPress={clickable} />
+  );
+
+  let body: ReactNode = null;
+  if (tab === "looks") {
+    const isMorningPreview = effectiveWindow === OFFICIAL_ROOM_ART.morning.sources.slot_window
+      || effectiveRug === OFFICIAL_ROOM_ART.morning.sources.slot_rug;
+    body = (
+      <View style={styles.section}>
+        {isMorningPreview && (
+          <View style={styles.inlineRow}>
+            <Text style={[styles.hint, { color: ui.muted }]}>保留套件单件：</Text>
+            <CommunityButton label={presetMask.window ? "✓ 窗户" : "○ 窗户"} selected={presetMask.window}
+              onPress={() => {
+                const nextMask = { ...presetMask, window: !presetMask.window };
+                setPresetMask(nextMask);
+                applyOfficialPreset("morning", nextMask);
+              }} />
+            <CommunityButton label={presetMask.rug ? "✓ 地毯" : "○ 地毯"} selected={presetMask.rug}
+              onPress={() => {
+                const nextMask = { ...presetMask, rug: !presetMask.rug };
+                setPresetMask(nextMask);
+                applyOfficialPreset("morning", nextMask);
+              }} />
+          </View>
+        )}
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.cards}>
+          <VisualCard title="原有搭配" author="官方" image={slotSource("slot_window")}
+            active={sameDecor(draftDecor, ORIGINAL_DECOR) && !effectiveWindow && !effectiveRug}
+            onPress={() => onChangeDraft(ORIGINAL_DECOR, { slot_window: null, slot_rug: null })} />
+          <VisualCard title="简约搭配" author="官方" image={slotSource("slot_sofa")}
+            active={sameDecor(draftDecor, SIMPLE_DECOR) && !effectiveWindow && !effectiveRug}
+            onPress={() => onChangeDraft(SIMPLE_DECOR, { slot_window: null, slot_rug: null })} />
+          <VisualCard title={OFFICIAL_ROOM_ART.moon.title} author="官方"
+            image={OFFICIAL_ROOM_ART.moon.sources.slot_window}
+            active={effectiveWindow === OFFICIAL_ROOM_ART.moon.sources.slot_window}
+            onPress={() => applyOfficialPreset("moon", { window: true, rug: false })} />
+          <VisualCard title={OFFICIAL_ROOM_ART.morning.title} author="官方"
+            image={OFFICIAL_ROOM_ART.morning.sources.slot_window}
+            active={isMorningPreview}
+            onPress={() => applyOfficialPreset("morning")} />
+          {looks.map(look => (
+            <VisualCard key={look.name} title={look.name} author="我的搭配" image={slotSource("slot_window")}
+              active={sameDecor(draftDecor, look.decor)}
+              onPress={() => onChangeDraft(look.decor, draftArtwork)} />
+          ))}
+        </ScrollView>
+        <View style={styles.inlineRow}>
+          {lookName === undefined && looks.length < MAX_ROOM_LOOKS && (
+            <CommunityButton label="存为新搭配" disabled={saving}
+              onPress={() => { setShareInput(undefined); setLookName(""); }} />
+          )}
+          <CommunityButton label="分享同款" disabled={saving} onPress={() => void shareCurrentLook()} />
+          <CommunityButton label="使用同款" disabled={saving}
+            onPress={() => { setLookName(undefined); setShareInput(""); }} />
+        </View>
+        {lookName !== undefined && (
+          <View style={styles.inlineBox}>
+            <WellTextInput value={lookName} onChangeText={setLookName} editable={!saving}
+              accessibilityLabel="新搭配名称" placeholder={`输入搭配名称（最多 ${MAX_ROOM_LOOK_NAME} 字）`} maxLength={MAX_ROOM_LOOK_NAME * 2} />
+            {duplicateName && <Text style={{ color: ui.danger, fontSize: 12 }}>已存在同名搭配，请换个名字。</Text>}
+            <View style={styles.inlineRow}>
+              <CommunityButton label="取消" disabled={saving} onPress={() => setLookName(undefined)} />
+              <CommunityButton label="确认保存" primary disabled={!normalizedName || duplicateName || saving}
+                onPress={() => void saveNewLook()} />
+            </View>
+          </View>
+        )}
+        {shareInput !== undefined && (
+          <View style={styles.inlineBox}>
+            <WellTextInput value={shareInput} onChangeText={setShareInput} editable={!saving}
+              accessibilityLabel="粘贴同款搭配" placeholder="粘贴好友分享的同款搭配内容" />
+            {!!shareInput.trim() && !parsedShare && <Text style={{ color: ui.danger, fontSize: 12 }}>同款内容无效，请核对后重试。</Text>}
+            <View style={styles.inlineRow}>
+              <CommunityButton label="取消" disabled={saving} onPress={() => setShareInput(undefined)} />
+              <CommunityButton label="预览同款" primary disabled={!parsedShare || saving}
+                onPress={applySharedLook} />
+            </View>
+          </View>
+        )}
+      </View>
+    );
+  } else if (tab === "window") {
+    body = (
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.cards}>
+        <VisualCard title="经典暖阳窗" author="官方" image={slotSource("slot_window")} active={!effectiveWindow}
+          onPress={() => onChangeDraft(draftDecor, { ...draftArtwork, slot_window: null })} />
+        <VisualCard title="月光窗景" author="官方" image={OFFICIAL_ROOM_ART.moon.sources.slot_window}
+          active={effectiveWindow === OFFICIAL_ROOM_ART.moon.sources.slot_window}
+          onPress={() => onChangeDraft(draftDecor, { ...draftArtwork, slot_window: OFFICIAL_ROOM_ART.moon.sources.slot_window })} />
+        <VisualCard title="晨雾晴窗" author="官方" image={OFFICIAL_ROOM_ART.morning.sources.slot_window}
+          active={effectiveWindow === OFFICIAL_ROOM_ART.morning.sources.slot_window}
+          onPress={() => onChangeDraft(draftDecor, { ...draftArtwork, slot_window: OFFICIAL_ROOM_ART.morning.sources.slot_window })} />
+        {installedUris.slot_window && (
+          <VisualCard title="本机窗景" author="本机" image={installedUris.slot_window}
+            active={effectiveWindow === installedUris.slot_window}
+            onPress={() => onChangeDraft(draftDecor, { ...draftArtwork, slot_window: installedUris.slot_window })} />
+        )}
+        {renderPlaceholder("去广场发现更多 →", onOpenPlaza)}
+      </ScrollView>
+    );
+  } else if (tab === "rug") {
+    body = (
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.cards}>
+        <VisualCard title="暂不摆放" author="空置槽位" emptyIcon="remove-circle-outline" active={!draftDecor.rug}
+          onPress={() => onChangeDraft({ ...draftDecor, rug: false }, draftArtwork)} />
+        <VisualCard title="云朵绒毯" author="官方" image={slotSource("slot_rug")}
+          active={draftDecor.rug && !effectiveRug}
+          onPress={() => onChangeDraft({ ...draftDecor, rug: true }, { ...draftArtwork, slot_rug: null })} />
+        <VisualCard title="晨雾编织毯" author="官方" image={OFFICIAL_ROOM_ART.morning.sources.slot_rug}
+          active={draftDecor.rug && effectiveRug === OFFICIAL_ROOM_ART.morning.sources.slot_rug}
+          onPress={() => onChangeDraft({ ...draftDecor, rug: true }, { ...draftArtwork, slot_rug: OFFICIAL_ROOM_ART.morning.sources.slot_rug })} />
+        {installedUris.slot_rug && (
+          <VisualCard title="本机地毯" author="本机" image={installedUris.slot_rug}
+            active={draftDecor.rug && effectiveRug === installedUris.slot_rug}
+            onPress={() => onChangeDraft({ ...draftDecor, rug: true }, { ...draftArtwork, slot_rug: installedUris.slot_rug })} />
+        )}
+        {renderPlaceholder("去广场发现更多 →", onOpenPlaza)}
+      </ScrollView>
+    );
+  } else if (tab === "art") {
+    const activeOnSide = artSide === "left" ? leftOn : rightOn;
+    const setSide = (visible: boolean) => {
+      const nextLeft = artSide === "left" ? visible : leftOn;
+      const nextRight = artSide === "right" ? visible : rightOn;
+      onChangeDraft({
+        ...draftDecor,
+        wallArt: nextLeft || nextRight,
+        wallArtLeft: nextLeft,
+        wallArtRight: nextRight,
+      }, draftArtwork);
+    };
+    body = (
+      <View style={styles.section}>
+        <View style={styles.inlineRow}>
+          <CommunityButton label="左墙" selected={artSide === "left"} onPress={() => onSelectArtSide("left")} />
+          <CommunityButton label="右墙" selected={artSide === "right"} onPress={() => onSelectArtSide("right")} />
+        </View>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.cards}>
+          <VisualCard title="暂不摆放" author="空置槽位" emptyIcon="remove-circle-outline" active={!activeOnSide}
+            onPress={() => setSide(false)} />
+          <VisualCard title={artSide === "left" ? "山岚挂画" : "极简方画"} author="官方"
+            image={slotSource(artSide === "left" ? "slot_art_left" : "slot_art_right")} active={activeOnSide}
+            onPress={() => setSide(true)} />
+          {renderPlaceholder("去广场发现更多 →", onOpenPlaza)}
+        </ScrollView>
+      </View>
+    );
+  } else {
+    const meta = tab === "lamp" ? { title: "暖纸落地灯", slot: "slot_lamp" }
+      : tab === "plant" ? { title: "琴叶榕绿植", slot: "slot_plant" }
+      : tab === "sofa" ? { title: "米白布艺沙发", slot: "slot_sofa" }
+      : { title: "格纹原木床", slot: "slot_bed" };
+    body = (
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.cards}>
+        <VisualCard title={meta.title} author="官方" image={slotSource(meta.slot)} active />
+        {renderPlaceholder("新样式筹备中")}
+      </ScrollView>
+    );
+  }
+
+  return (
+    <LiquidGlassSurface glass borderRadius={RADIUS.cardInner} style={styles.drawer}>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabs}>
+        {HOME_EDITOR_TABS.map(item => {
+          const selected = item.id === tab;
+          return (
+            <Pressable key={item.id} accessibilityRole="tab" accessibilityState={{ selected }}
+              onPress={() => onSelectTab(item.id)}
+              style={[styles.tabPill, selected && { backgroundColor: ui.accentWash }]}>
+              <Text style={[styles.tabText, { color: selected ? ui.accentInk : ui.muted }]}>{item.label}</Text>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+      <ScrollView style={styles.bodyScroll} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+        {body}
+        {!!feedback && <Text accessibilityLiveRegion="polite" style={[styles.feedback, { color: ui.ink }]}>{feedback}</Text>}
+      </ScrollView>
+    </LiquidGlassSurface>
+  );
+}
+
+const styles = StyleSheet.create({
+  drawer: { paddingVertical: 10, paddingHorizontal: 12, gap: 10, maxHeight: 310 },
+  tabs: { flexDirection: "row", alignItems: "center", gap: 6, paddingBottom: 2 },
+  tabPill: { minHeight: 36, paddingHorizontal: 12, borderRadius: RADIUS.chip, justifyContent: "center" },
+  tabText: { fontSize: 13, fontWeight: "600" },
+  bodyScroll: { flexGrow: 0 },
+  section: { gap: 10 },
+  cards: { flexDirection: "row", gap: 10, paddingVertical: 2 },
+  card: { width: 102, borderRadius: RADIUS.cardInner, borderWidth: StyleSheet.hairlineWidth, padding: 8, gap: 4 },
+  thumbBox: { width: "100%", height: 68, alignItems: "center", justifyContent: "center", position: "relative" },
+  thumb: { width: "100%", height: "100%" },
+  inUseBadge: { position: "absolute", right: 0, top: 0, paddingHorizontal: 5, paddingVertical: 2, borderRadius: 6 },
+  inUseText: { fontSize: 10, fontWeight: "600" },
+  cardTitle: { fontSize: 12, fontWeight: "600" },
+  cardAuthor: { fontSize: 11 },
+  inlineRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 },
+  inlineBox: { gap: 8 },
+  hint: { fontSize: 12 },
+  feedback: { fontSize: 12, marginTop: 6 },
+});

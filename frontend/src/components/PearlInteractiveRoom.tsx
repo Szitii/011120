@@ -18,6 +18,7 @@ import { LiquidGlassSurface } from "./LiquidGlassSurface";
 import { PearlTransitionLoader } from "./PearlTransitionLoader";
 import { hideRoomSlot, ORIGINAL_DECOR, type RoomDecor } from "../home/roomLayout";
 import { RoomArtworkImage } from "../home/RoomArtworkImage";
+import { EDITABLE_ROOM_SLOTS, slotHighlightActive, type HomeEditorTab, type WallArtSide } from "../home/roomEditor";
 import type { LocalArtworkUris } from "../home/roomLocalArtwork";
 import { useReducedMotion } from "../theme/motionTokens";
 import {
@@ -59,7 +60,8 @@ const SceneImage = memo(function SceneImage({ source, onTexture }: { source: Roo
 });
 
 const Furniture = memo(function Furniture({ size, onTexture, diaryLifted, decor, artwork }: {
-  size: Size; onTexture: TextureResult; diaryLifted: boolean; decor: RoomDecor; artwork?: LocalArtworkUris;
+  size: Size; onTexture: TextureResult; diaryLifted: boolean; decor: RoomDecor;
+  artwork?: Partial<Record<"slot_window" | "slot_rug", string | number>>;
 }) {
   return <>
     <View pointerEvents="none" style={StyleSheet.absoluteFill}><SceneImage source={ROOM_BASE_IMAGE} onTexture={onTexture} /></View>
@@ -119,6 +121,7 @@ export function PearlInteractiveRoom({
   topLeftAccessory, decor = ORIGINAL_DECOR, camera: _camera, cameraOffset: _cameraOffset,
   onCameraOffsetChange: _onCameraOffsetChange, artwork, immersive = false,
   onImmersiveBackgroundTap, captureTrigger = 0, nightTrigger = 0, interactTrigger = 0,
+  editing = false, editingTab = "looks", editingArtSide = "left", onSelectEditingSlot, overlayBottomRight,
 }: {
   camera?: RoomCameraPosition;
   cameraOffset?: RoomCameraOffset;
@@ -128,7 +131,12 @@ export function PearlInteractiveRoom({
   captureTrigger?: number;
   nightTrigger?: number;
   interactTrigger?: number;
-  artwork?: LocalArtworkUris;
+  editing?: boolean;
+  editingTab?: HomeEditorTab;
+  editingArtSide?: WallArtSide;
+  onSelectEditingSlot?: (slotId: string) => void;
+  overlayBottomRight?: ReactNode;
+  artwork?: Partial<Record<"slot_window" | "slot_rug", string | number>>;
   decor?: RoomDecor;
   onNightChange?: (night: boolean) => void;
   companionName: string;
@@ -402,7 +410,7 @@ export function PearlInteractiveRoom({
   const labelColor = night ? ui.onDark : BUILTIN_SKINS.default.colors.ink;
   const lightGlow = night ? ui.roomLightGlow.night : ui.roomLightGlow.day;
   return <View style={[styles.roomLayout, immersive && styles.immersiveRoomLayout]}>
-    {!immersive && <View style={styles.tools} pointerEvents="box-none">
+    {!immersive && !editing && <View style={styles.tools} pointerEvents="box-none">
       {topLeftAccessory ?? <View />}
       <View style={styles.toolActions} pointerEvents="box-none">
         {ready && onCapture && <PressableScale haptic="impactLight" accessibilityRole="button" accessibilityLabel="拍一张小家照片"
@@ -477,7 +485,7 @@ export function PearlInteractiveRoom({
       </View>}
     </View>
 
-    {ready && awake && <>
+    {ready && awake && !editing && <>
       <Pressable accessibilityLabel="点击木地板走动" style={styles.hitLayer}
         onPress={event => {
           setMenu(false);
@@ -514,7 +522,7 @@ export function PearlInteractiveRoom({
           });
         }} />}
     </>}
-    {ready && awake && sleeping && (
+    {ready && awake && sleeping && !editing && (
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="轻点房间任意位置唤醒起身"
@@ -526,6 +534,18 @@ export function PearlInteractiveRoom({
       />
     )}
 
+    {editing && onSelectEditingSlot && EDITABLE_ROOM_SLOTS.map(slotId => {
+      const slot = ROOM_SLOTS.find(item => item.id === slotId);
+      if (!slot) return null;
+      const active = slotHighlightActive(slotId, editingTab, editingArtSide);
+      return (
+        <Pressable key={slotId} accessibilityRole="button" accessibilityLabel={`选择${slotId}`}
+          onPress={() => onSelectEditingSlot(slotId)}
+          style={[box(size, slot.left, slot.top, slot.width, slot.height), styles.editSlotZone,
+            active && { borderColor: ui.accent, backgroundColor: ui.accentWash }]} />
+      );
+    })}
+
     <PearlTransitionLoader visible={isActive && textureState === "loading"} borderRadius={RADIUS.roomFrame} />
     {textureState === "loading" && isActive && <View accessible accessibilityRole="progressbar"
       accessibilityLabel="正在加载房间" pointerEvents="none" style={StyleSheet.absoluteFill} />}
@@ -536,6 +556,7 @@ export function PearlInteractiveRoom({
       </Pressable>
     </View>}
     </Reanimated.View>
+    {overlayBottomRight && <View style={styles.overlayBottomRight} pointerEvents="box-none">{overlayBottomRight}</View>}
     </View>
     </GestureDetector>
     {immersive && ready && menu && !capturing && (
@@ -550,7 +571,7 @@ export function PearlInteractiveRoom({
         </LiquidGlassSurface>
       </View>
     )}
-    {!immersive && (ready || onOpenChat) && <View style={styles.roomControls} pointerEvents="box-none">
+    {!immersive && !editing && (ready || onOpenChat) && <View style={styles.roomControls} pointerEvents="box-none">
       {ready && menu && (
         <LiquidGlassSurface glass borderRadius={RADIUS.cardInner} style={styles.menuGlass}>
           <View style={styles.actionRow}>
@@ -596,6 +617,8 @@ const styles = StyleSheet.create({
   frame: { width: "100%", aspectRatio: .8, borderRadius: RADIUS.roomFrame, borderWidth: 1, overflow: "hidden" },
   immersiveRoomLayout: { flex: 1, gap: 0 },
   immersiveMenuWrap: { position: "absolute", left: 16, right: 16, bottom: 96, alignItems: "center", zIndex: 1200 },
+  editSlotZone: { zIndex: 1020, borderRadius: 10, borderWidth: 1.5, borderColor: "transparent" },
+  overlayBottomRight: { position: "absolute", right: 10, bottom: 10, zIndex: 1100 },
   night: { zIndex: 950 },
   zzz: { position: "absolute", zIndex: 960, fontSize: 14, fontWeight: "700" },
   effect: { position: "absolute", zIndex: 970 },

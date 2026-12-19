@@ -1,8 +1,10 @@
 import { homeChangeLabel, relationshipChanges } from "./recap";
 import { useThemedStyles, useSkin } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
-import { useEffect, useRef, useState, type ComponentRef } from "react";
+import { useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
 import { Animated, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Asset } from "expo-asset";
+import { File } from "expo-file-system";
 import { Image } from "expo-image";
 import { TopGlassToast } from "../components/TopGlassToast";
 import { Pressable } from "../components/TouchTarget";
@@ -15,7 +17,9 @@ import { useAppIsActive } from "../state/useAppIsActive";
 import type { CompanionAction } from "../../../contracts/companion-actions.ts";
 import { useRoomPhoto } from "./useRoomPhoto";
 import { useRoomLayout } from "./useRoomLayout";
-import { RoomLayoutSheet } from "./RoomLayoutSheet";
+import { RoomEditorDrawer, type RoomArtworkDraft } from "./RoomEditorDrawer";
+import { editorTabForRoomSlot, type HomeEditorTab, type WallArtSide } from "./roomEditor";
+import { applyRoomDecor, ORIGINAL_DECOR, sameDecor, type RoomDecor, type RoomLayout } from "./roomLayout";
 import { ImmersiveChatOverlay } from "./ImmersiveChatOverlay";
 import { OfficialRoomArtworkSheet } from "./OfficialRoomArtworkSheet";
 import type { OfficialRoomArtwork } from "./roomOfficialArtwork";
@@ -69,6 +73,8 @@ export function PrivateHomeScreen({
   immersiveInsets,
   onFocusRoom,
   onExitRoomFocus,
+  onEditingChange,
+  onOpenPlaza,
 }: {
   chatClient?: ChatClient;
   scope?: HomeScope;
@@ -101,6 +107,8 @@ export function PrivateHomeScreen({
   immersiveInsets?: { top: number; bottom: number };
   onFocusRoom?: () => void;
   onExitRoomFocus?: () => void;
+  onEditingChange?: (editing: boolean) => void;
+  onOpenPlaza?: () => void;
 }) {
   const { skin, ui } = useSkin();
   const styles = useThemedStyles(createStyles);
@@ -132,25 +140,105 @@ export function PrivateHomeScreen({
   const roomLayout = useRoomLayout(scope);
   const [layoutMode, setLayoutMode] = useState<"closed" | "editor" | "simple" | "artwork">("closed");
   const [officialArtwork, setOfficialArtwork] = useState<OfficialRoomArtwork>();
-  const layoutOpen = layoutMode !== "closed" || !!officialArtwork;
+  const editingRoom = (layoutMode === "editor" || layoutMode === "simple") && !!scope && isActive && !switcherOpen && !focused;
+  const layoutOpen = editingRoom || layoutMode === "artwork" || !!officialArtwork;
   const localArtwork = useRoomLocalArtwork(scope);
+  const [editorTab, setEditorTab] = useState<HomeEditorTab>("looks");
+  const [editorArtSide, setEditorArtSide] = useState<WallArtSide>("left");
+  const [draftDecor, setDraftDecor] = useState<RoomDecor>(ORIGINAL_DECOR);
+  const [draftArtwork, setDraftArtwork] = useState<RoomArtworkDraft>({});
+  const [holdingCompare, setHoldingCompare] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [savingEditor, setSavingEditor] = useState(false);
+
   useEffect(() => {
-    if (!isActive || switcherOpen) {
+    onEditingChange?.(editingRoom);
+    return () => onEditingChange?.(false);
+  }, [editingRoom, onEditingChange]);
+
+  const enterInlineEditor = (mode: "editor" | "simple") => {
+    const base = roomLayout.value?.applied ?? ORIGINAL_DECOR;
+    setDraftDecor(mode === "simple" ? { rug: false, wallArt: false } : base);
+    setDraftArtwork({});
+    setEditorTab("looks");
+    setHoldingCompare(false);
+    setConfirmDiscard(false);
+    setLayoutMode(mode);
+  };
+
+  useEffect(() => {
+    if (!isActive || switcherOpen || focused) {
       setLayoutMode("closed");
       setOfficialArtwork(undefined);
     }
-  }, [isActive, switcherOpen]);
+  }, [focused, isActive, switcherOpen]);
   useEffect(() => {
-    if ((!previewSimpleLayout && !previewOfficialArtwork) || !isActive || switcherOpen) return;
+    if ((!previewSimpleLayout && !previewOfficialArtwork) || !isActive || switcherOpen || focused) return;
     if (previewOfficialArtwork) {
       setLayoutMode("closed");
       setOfficialArtwork(previewOfficialArtwork);
     } else {
       setOfficialArtwork(undefined);
-      setLayoutMode("simple");
+      enterInlineEditor("simple");
     }
     onPreviewSimpleLayoutOpened?.();
-  }, [previewSimpleLayout, previewOfficialArtwork, isActive, switcherOpen, onPreviewSimpleLayoutOpened]);
+  }, [focused, previewSimpleLayout, previewOfficialArtwork, isActive, switcherOpen, onPreviewSimpleLayoutOpened]);
+
+  const hasUnsavedEditorChanges = useMemo(() => {
+    if (!editingRoom || !roomLayout.value) return false;
+    const decorChanged = !sameDecor(draftDecor, roomLayout.value.applied);
+    const winChanged = draftArtwork.slot_window !== undefined
+      && (draftArtwork.slot_window ?? undefined) !== localArtwork.installedUris?.slot_window;
+    const rugChanged = draftArtwork.slot_rug !== undefined
+      && (draftArtwork.slot_rug ?? undefined) !== localArtwork.installedUris?.slot_rug;
+    return decorChanged || winChanged || rugChanged;
+  }, [draftArtwork.slot_rug, draftArtwork.slot_window, draftDecor, editingRoom, localArtwork.installedUris?.slot_rug, localArtwork.installedUris?.slot_window, roomLayout.value]);
+
+  const resolvedEditingArtwork = useMemo(() => {
+    const base = localArtwork.installedUris ?? {};
+    if (!editingRoom || holdingCompare) return base;
+    const next: Partial<Record<"slot_window" | "slot_rug", string | number>> = { ...base };
+    for (const slot of ["slot_window", "slot_rug"] as const) {
+      const val = draftArtwork[slot];
+      if (val === null) delete next[slot];
+      else if (val !== undefined) next[slot] = val;
+    }
+    return next;
+  }, [draftArtwork, editingRoom, holdingCompare, localArtwork.installedUris]);
+
+  async function saveInlineEditor() {
+    if (!roomLayout.value || savingEditor) return;
+    setSavingEditor(true);
+    try {
+      const okDecor = await roomLayout.save(applyRoomDecor(roomLayout.value, draftDecor));
+      if (!okDecor) return;
+      const toRestore: ("slot_window" | "slot_rug")[] = [];
+      const toInstall: { slot: "slot_window" | "slot_rug"; bytes: Uint8Array }[] = [];
+      for (const slot of ["slot_window", "slot_rug"] as const) {
+        const val = draftArtwork[slot];
+        if (val === null) toRestore.push(slot);
+        else if (typeof val === "number") {
+          const asset = Asset.fromModule(val);
+          await asset.downloadAsync();
+          const uri = asset.localUri ?? asset.uri;
+          if (uri) {
+            const bytes = await new File(uri).bytes();
+            toInstall.push({ slot, bytes });
+          }
+        }
+      }
+      for (const slot of toRestore) {
+        await localArtwork.change(slot, { kind: "restore" });
+      }
+      if (toInstall.length > 0) {
+        await localArtwork.installPack(toInstall);
+      }
+      setLayoutMode("closed");
+      setConfirmDiscard(false);
+    } finally {
+      setSavingEditor(false);
+    }
+  }
   const companionId = scope?.companionId;
   const companion = companions.find(item => item.companionId === companionId);
   const [viewport, setViewport] = useState({ offset: 0, height: 0 });
@@ -224,16 +312,57 @@ export function PrivateHomeScreen({
 
   return (
     <View ref={screenRef} collapsable={false} style={styles.root}>
-      <ScrollView ref={homeScroll} scrollEnabled={!focused} style={styles.scroll}
-        contentContainerStyle={[styles.content, focused && styles.immersiveScrollContent]} showsVerticalScrollIndicator={false}>
+      <ScrollView ref={homeScroll} scrollEnabled={!focused && !editingRoom} style={styles.scroll}
+        contentContainerStyle={[styles.content, focused && styles.immersiveScrollContent, editingRoom && styles.editingScrollContent]} showsVerticalScrollIndicator={false}>
+        {editingRoom && (
+          <View style={styles.editorHeader}>
+            <CommunityButton label="取消" disabled={savingEditor}
+              onPress={() => {
+                if (hasUnsavedEditorChanges) setConfirmDiscard(true);
+                else setLayoutMode("closed");
+              }} />
+            <Text style={[styles.editorTitle, { color: ui.ink }]}>布置小家</Text>
+            <CommunityButton label={savingEditor ? "保存中…" : "保存"} primary
+              disabled={!hasUnsavedEditorChanges || savingEditor}
+              onPress={() => void saveInlineEditor()} />
+          </View>
+        )}
+        {editingRoom && confirmDiscard && (
+          <View style={[styles.discardBar, { backgroundColor: ui.readingSurface, borderColor: ui.line }]}>
+            <Text style={{ color: ui.ink, fontSize: 13 }}>有未保存的改动，确定放弃吗？</Text>
+            <View style={styles.discardActions}>
+              <CommunityButton label="继续编辑" onPress={() => setConfirmDiscard(false)} />
+              <CommunityButton label="放弃" onPress={() => { setConfirmDiscard(false); setLayoutMode("closed"); }} />
+            </View>
+          </View>
+        )}
         {roomLayout.loading ? <View style={styles.layoutLoading}>
           <DewdropLoader size="sm" accessibilityLabel="正在读取小家布置" />
         </View> : <PearlInteractiveRoom
           key={roomAttempt}
           onNightChange={onNightChange}
           companionName={companionName}
-          isActive={isActive && !layoutOpen}
+          isActive={isActive && (!layoutOpen || editingRoom)}
           immersive={focused}
+          editing={editingRoom}
+          editingTab={editorTab}
+          editingArtSide={editorArtSide}
+          onSelectEditingSlot={slotId => {
+            const mapped = editorTabForRoomSlot(slotId);
+            if (!mapped) return;
+            setEditorTab(mapped.tab);
+            if (mapped.artSide) setEditorArtSide(mapped.artSide);
+          }}
+          overlayBottomRight={editingRoom ? (
+            <Pressable accessibilityRole="button" accessibilityLabel="按住对比原房间"
+              onPressIn={() => setHoldingCompare(true)} onPressOut={() => setHoldingCompare(false)}
+              style={[styles.compareHoldPill, { backgroundColor: ui.readingSurface, borderColor: ui.line }]}>
+              <Ionicons name="eye-outline" size={14} color={ui.ink} />
+              <Text style={[styles.compareHoldText, { color: ui.ink }]}>
+                {holdingCompare ? "原房间" : "按住对比"}
+              </Text>
+            </Pressable>
+          ) : undefined}
           onImmersiveBackgroundTap={() => {
             if (immersiveChatOpen) setImmersiveChatOpen(false);
             else setImmersiveHudVisible(visible => !visible);
@@ -241,8 +370,8 @@ export function PrivateHomeScreen({
           captureTrigger={captureTrigger}
           nightTrigger={nightTrigger}
           interactTrigger={interactTrigger}
-          artwork={localArtwork.installedUris}
-          decor={roomLayout.value?.applied}
+          artwork={resolvedEditingArtwork}
+          decor={editingRoom ? (holdingCompare ? roomLayout.value?.applied : draftDecor) : roomLayout.value?.applied}
           externalAction={externalAction}
           companionSpeech={roomPhoto.capturing ? null : companionSpeech}
           diaryLifted={!!diaryFrame}
@@ -281,13 +410,10 @@ export function PrivateHomeScreen({
         capturing={roomPhoto.capturing}
         onRetryLoad={() => setRoomAttempt(attempt => attempt + 1)}
       />}
-        {scope && !focused && <Animated.View style={{ opacity: chromeOpacity }}>
+        {scope && !focused && !editingRoom && <Animated.View style={{ opacity: chromeOpacity }}>
           <View style={styles.layoutEntry}>
             <CommunityButton label="布置小家" disabled={roomPhoto.capturing || roomPhoto.saving || !!roomPhoto.uri}
-              onPress={() => setLayoutMode("editor")} />
-            {localArtwork.supported && <CommunityButton label="素材试放"
-              disabled={roomPhoto.capturing || roomPhoto.saving || !!roomPhoto.uri}
-              onPress={() => setLayoutMode("artwork")} />}
+              onPress={() => enterInlineEditor("editor")} />
             {!!onFocusRoom && <CommunityButton label="沉浸查看" onPress={onFocusRoom}
               disabled={roomLayout.loading || roomPhoto.capturing || roomPhoto.saving || !!roomPhoto.uri} />}
           </View>
@@ -317,6 +443,28 @@ export function PrivateHomeScreen({
           </PressableScale>}
           </View>}
         </Animated.View>}
+        {editingRoom && roomLayout.value && (
+          <View style={styles.drawerWrap}>
+            <RoomEditorDrawer
+              tab={editorTab}
+              onSelectTab={setEditorTab}
+              artSide={editorArtSide}
+              onSelectArtSide={setEditorArtSide}
+              layout={roomLayout.value}
+              draftDecor={draftDecor}
+              draftArtwork={draftArtwork}
+              installedUris={localArtwork.installedUris ?? {}}
+              saving={roomLayout.saving || savingEditor}
+              onChangeDraft={(decor, artwork) => {
+                setDraftDecor(decor);
+                setDraftArtwork(artwork);
+                setConfirmDiscard(false);
+              }}
+              onSaveLookList={async (next: RoomLayout, _msg: string) => roomLayout.save(next)}
+              onOpenPlaza={onOpenPlaza ? () => { setLayoutMode("closed"); onOpenPlaza(); } : undefined}
+            />
+          </View>
+        )}
       </ScrollView>
       <TopGlassToast icon={roomPhoto.notice === "已存入相册。" ? "checkmark-circle-outline" : "alert-circle-outline"}
         message={roomPhoto.uri ? undefined : roomPhoto.notice || undefined} onHide={() => roomPhoto.setNotice("")} />
@@ -374,8 +522,6 @@ export function PrivateHomeScreen({
           } : undefined}
         />
       </>}
-      {scope && (layoutMode === "editor" || layoutMode === "simple") && isActive && !switcherOpen &&
-        <RoomLayoutSheet controller={roomLayout} artwork={localArtwork.installedUris} previewSimple={layoutMode === "simple"} onClose={() => setLayoutMode("closed")} />}
       {scope && layoutMode === "artwork" && isActive && !switcherOpen &&
         <RoomLocalArtworkSheet key={JSON.stringify(scope)} controller={localArtwork}
           decor={roomLayout.value?.applied} onClose={() => setLayoutMode("closed")} />}
@@ -462,6 +608,14 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   layoutLoading: { width: "100%", aspectRatio: .8, alignItems: "center", justifyContent: "center" },
   layoutEntry: { alignSelf: "center", marginTop: 4, flexDirection: "row", flexWrap: "wrap",
     justifyContent: "center", gap: SPACING.concentricPadding },
+  editingScrollContent: { paddingBottom: SPACING.concentricPadding },
+  editorHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 8 },
+  editorTitle: { fontSize: 16, fontWeight: "600" },
+  discardBar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", padding: 10, borderRadius: RADIUS.cardInner, borderWidth: StyleSheet.hairlineWidth, marginBottom: 8, gap: 8 },
+  discardActions: { flexDirection: "row", gap: 6 },
+  compareHoldPill: { flexDirection: "row", alignItems: "center", gap: 4, minHeight: 36, paddingHorizontal: 10, borderRadius: RADIUS.chip, borderWidth: StyleSheet.hairlineWidth },
+  compareHoldText: { fontSize: 12, fontWeight: "600" },
+  drawerWrap: { marginTop: 10 },
   immersiveScrollContent: { flexGrow: 1, maxWidth: undefined, paddingHorizontal: 0, paddingTop: 0, paddingBottom: 0 },
   immersiveExitWrap: { position: "absolute", left: 14, zIndex: 1300 },
   immersivePillOuter: { borderRadius: RADIUS.chip, overflow: "hidden" },
