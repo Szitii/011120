@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ScrollView, StyleSheet, Text, View } from "react-native";
+import { Platform, ScrollView, Share, StyleSheet, Text, View } from "react-native";
 import { Image } from "expo-image";
 import { setStringAsync } from "expo-clipboard";
 import Ionicons from "@expo/vector-icons/Ionicons";
@@ -76,6 +76,7 @@ function LayoutEditor({ layout, saving, save, previewSimple }: {
   const [recipeInput, setRecipeInput] = useState<string>();
   const looks = layout.looks ?? [];
   const [selectedLookName, setSelectedLookName] = useState<string>();
+  const [importedName, setImportedName] = useState<string>();
   const selectedLook = looks.find(look => look.name === selectedLookName && sameDecor(draft, look.decor));
   const name = lookName === undefined ? undefined : normalizeRoomLookName(lookName);
   const duplicateName = !!name && looks.some(look => look.name === name);
@@ -87,6 +88,7 @@ function LayoutEditor({ layout, saving, save, previewSimple }: {
   function choose(next: RoomDecor, savedName?: string) {
     setDraft(next);
     setSelectedLookName(savedName);
+    setImportedName(undefined);
     setRenaming(undefined);
     setComparing(false);
     setMessage("");
@@ -123,26 +125,31 @@ function LayoutEditor({ layout, saving, save, previewSimple }: {
     }
   }
 
-  async function importRecipe() {
+  function importRecipe() {
     if (!parsedRecipe) return;
     choose(parsedRecipe.decor);
-    const saved = saveRoomLook(layout, parsedRecipe.name, parsedRecipe.decor);
-    if (saved && await save(saved)) {
-      setRecipeInput(undefined);
-      setSelectedLookName(parsedRecipe.name);
-      setMessage(`已导入并保存「${parsedRecipe.name}」。`);
-      return;
-    }
+    setImportedName(parsedRecipe.name);
     setRecipeInput(undefined);
-    setMessage("已加载配方预览，可直接应用到小家。");
+    setMessage(`正在试用「${parsedRecipe.name}」。`);
   }
+
+  const recipeText = () => encodeRoomLookRecipe(selectedLook?.name ?? importedName ?? "当前搭配", draft);
 
   async function copyRecipe() {
     try {
-      await setStringAsync(encodeRoomLookRecipe(selectedLook?.name ?? "当前搭配", draft));
+      const copied = await setStringAsync(recipeText());
+      if (!copied) { setMessage("复制失败，请稍后重试。"); return; }
       setMessage("搭配配方已复制。");
     } catch {
       setMessage("复制失败，请稍后重试。");
+    }
+  }
+
+  async function shareRecipe() {
+    try {
+      await Share.share({ message: recipeText() });
+    } catch {
+      setMessage("无法打开系统分享，可以复制配方。");
     }
   }
 
@@ -171,7 +178,7 @@ function LayoutEditor({ layout, saving, save, previewSimple }: {
       </View>)}
       {lookName === undefined && looks.length < MAX_ROOM_LOOKS && (
         <CommunityButton label="＋ 另存搭配" disabled={saving}
-          onPress={() => { setComparing(false); setRemoving(undefined); setRenaming(undefined); setRecipeInput(undefined); setLookName(""); }} />
+          onPress={() => { setComparing(false); setRemoving(undefined); setRenaming(undefined); setRecipeInput(undefined); setLookName(importedName ?? ""); }} />
       )}
       <CommunityButton label="导入配方" disabled={saving}
         onPress={() => { setRemoving(undefined); setRenaming(undefined); setLookName(undefined); setRecipeInput(""); }} />
@@ -181,7 +188,8 @@ function LayoutEditor({ layout, saving, save, previewSimple }: {
         selected={draft.rug} disabled={saving} onPress={() => choose({ ...draft, rug: !draft.rug })} />
       <CommunityButton label={draft.wallArt ? "✓ 挂画" : "○ 挂画"} accessibilityLabel="显示挂画"
         selected={draft.wallArt} disabled={saving} onPress={() => choose({ ...draft, wallArt: !draft.wallArt })} />
-      <CommunityButton label="复制配方" disabled={saving} onPress={() => void copyRecipe()} />
+      <CommunityButton label="复制配方" disabled={saving || comparing} onPress={() => void copyRecipe()} />
+      {Platform.OS !== "web" && <CommunityButton label="分享配方" disabled={saving || comparing} onPress={() => void shareRecipe()} />}
       {selectedLook && <CommunityButton label="重命名" disabled={saving}
         onPress={() => { setRemoving(undefined); setLookName(undefined); setRecipeInput(undefined); setRenaming({ from: selectedLook.name, to: selectedLook.name }); }} />}
     </View>
@@ -212,8 +220,7 @@ function LayoutEditor({ layout, saving, save, previewSimple }: {
       )}
       <View style={styles.buttons}>
         <CommunityButton label="取消" disabled={saving} onPress={() => setRecipeInput(undefined)} />
-        <CommunityButton label="确认导入" primary disabled={!parsedRecipe || saving}
-          onPress={() => void importRecipe()} />
+        <CommunityButton label="预览配方" primary disabled={!parsedRecipe || saving} onPress={importRecipe} />
       </View>
     </View>}
     {lookName !== undefined && <View style={styles.confirmBox}>
