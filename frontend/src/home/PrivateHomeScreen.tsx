@@ -15,6 +15,7 @@ import { useAppIsActive } from "../state/useAppIsActive";
 import type { CompanionAction } from "../../../contracts/companion-actions.ts";
 import { useRoomPhoto } from "./useRoomPhoto";
 import { useRoomLayout } from "./useRoomLayout";
+import { ROOM_CAMERA_POSITIONS, type RoomCameraPosition } from "../room/roomCamera";
 import { RoomLayoutSheet } from "./RoomLayoutSheet";
 import { DewdropLoader } from "../components/DewdropLoader";
 import { CommunityButton } from "../community/components";
@@ -108,8 +109,11 @@ export function PrivateHomeScreen({
   const foreground = useAppIsActive();
   const roomPhoto = useRoomPhoto(scope, isActive && foreground && !switcherOpen);
   const homeScroll = useRef<ComponentRef<typeof ScrollView>>(null);
+  const [camera, setCamera] = useState<RoomCameraPosition>();
+  const roomCamera = focused ? camera : undefined;
   useEffect(() => {
     if (focused) homeScroll.current?.scrollTo({ y: 0, animated: false });
+    else setCamera(undefined);
   }, [focused]);
   const roomLayout = useRoomLayout(scope);
   const [layoutMode, setLayoutMode] = useState<"closed" | "editor" | "simple">("closed");
@@ -204,6 +208,7 @@ export function PrivateHomeScreen({
           onNightChange={onNightChange}
           companionName={companionName}
           isActive={isActive && !layoutOpen}
+          camera={roomCamera}
           decor={roomLayout.value?.applied}
           externalAction={externalAction}
           companionSpeech={roomPhoto.capturing ? null : companionSpeech}
@@ -239,10 +244,19 @@ export function PrivateHomeScreen({
           } : undefined}
         onOpenChat={onOpenChat}
         onAction={submitAction}
-        onCapture={scope ? scene => void roomPhoto.capture(scene) : undefined}
+        onCapture={scope && !roomCamera ? scene => void roomPhoto.capture(scene) : undefined}
         capturing={roomPhoto.capturing}
         onRetryLoad={() => setRoomAttempt(attempt => attempt + 1)}
       />}
+        {scope && focused && <View style={styles.layoutEntry}>
+          <CommunityButton label="全景" selected={!roomCamera} onPress={() => setCamera(undefined)}
+            disabled={roomPhoto.capturing || roomPhoto.saving || !!roomPhoto.uri || !!diaryFrame} />
+          {ROOM_CAMERA_POSITIONS.map(position => <CommunityButton key={position.id}
+            label={position.label + "近看"} selected={roomCamera === position.id}
+            onPress={() => setCamera(position.id)}
+            disabled={roomPhoto.capturing || roomPhoto.saving || !!roomPhoto.uri || !!diaryFrame} />)}
+        </View>}
+        {roomCamera && <Text style={styles.cameraHint}>切回全景可拍照</Text>}
         {scope && !focused && <Animated.View style={{ opacity: chromeOpacity }}>
           <View style={styles.layoutEntry}>
             <CommunityButton label="布置小家" disabled={roomPhoto.capturing || roomPhoto.saving || !!roomPhoto.uri}
@@ -358,6 +372,7 @@ function RoomPhotoPreview({ uri, saving, notice, onClose, onSave }: {
 }
 
 const createStyles = (ui: UiPalette) => StyleSheet.create({
+  cameraHint: { color: ui.muted, fontSize: 12, marginTop: SPACING.concentricPadding, textAlign: "center" },
   layoutLoading: { width: "100%", aspectRatio: .8, alignItems: "center", justifyContent: "center" },
   layoutEntry: { alignSelf: "center", marginTop: 4, flexDirection: "row", flexWrap: "wrap",
     justifyContent: "center", gap: SPACING.concentricPadding },
