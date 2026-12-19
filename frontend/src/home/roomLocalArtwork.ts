@@ -7,13 +7,25 @@ export type LocalArtworkUris = Partial<Record<RoomManifestSlot, string>>;
 const localNamePattern = /^roomskin-[a-z0-9]+-[a-z0-9]+\.png$/;
 
 export function parseLocalArtworkIndex(raw: string | null): LocalArtworkIndex {
-  if (raw === null) return {};
+  return parseRoomArtworkRecord(raw).slots;
+}
+
+export type RoomArtworkRecord = { v: 1; slots: LocalArtworkIndex; installed: LocalArtworkIndex };
+
+export function parseRoomArtworkRecord(raw: string | null): RoomArtworkRecord {
+  if (raw === null) return { v: 1, slots: {}, installed: {} };
   const value: unknown = JSON.parse(raw);
   if (!value || typeof value !== "object" || !("v" in value) || value.v !== 1 ||
     !("slots" in value) || !value.slots || typeof value.slots !== "object" || Array.isArray(value.slots)) {
     throw new Error("本机素材记录版本不兼容。");
   }
-  const slots = value.slots as Record<string, unknown>;
+  return { v: 1, slots: readSlotIndex(value.slots),
+    installed: "installed" in value ? readSlotIndex(value.installed) : {} };
+}
+
+function readSlotIndex(raw: unknown): LocalArtworkIndex {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("本机素材记录无效。");
+  const slots = raw as Record<string, unknown>;
   const result: LocalArtworkIndex = {};
   for (const slot of ROOM_LOCAL_SLOTS) {
     const filename = slots[slot];
@@ -22,6 +34,12 @@ export function parseLocalArtworkIndex(raw: string | null): LocalArtworkIndex {
     result[slot] = filename;
   }
   return result;
+}
+
+export function unusedRoomArtworkFiles(current: RoomArtworkRecord, next: RoomArtworkRecord): string[] {
+  const files = (record: RoomArtworkRecord) => new Set([...Object.values(record.slots), ...Object.values(record.installed)]);
+  const retained = files(next);
+  return [...files(current)].filter(filename => !retained.has(filename));
 }
 
 export class RoomLocalPngError extends Error {}

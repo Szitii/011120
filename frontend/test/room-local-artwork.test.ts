@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { checkRoomLocalPng, parseLocalArtworkIndex, RoomLocalPngError } from "../src/home/roomLocalArtwork.ts";
+import { checkRoomLocalPng, parseLocalArtworkIndex, parseRoomArtworkRecord, RoomLocalPngError, unusedRoomArtworkFiles } from "../src/home/roomLocalArtwork.ts";
 import { MAX_SLOT_SKIN_BYTES } from "../src/home/roomManifest.ts";
 
 const image = (slot: "window" | "rug") =>
@@ -37,4 +37,26 @@ test("room artwork index only restores versioned private filenames for supported
     assert.throws(() => parseLocalArtworkIndex(encode({ slot_window: unsafe })), /记录无效/);
   }
   assert.throws(() => parseLocalArtworkIndex(encode({ slot_rug: filename }, 2)), /版本不兼容/);
+});
+
+test("old trial records remain drafts and installed files survive draft changes", () => {
+  const installed = "roomskin-abc-123.png";
+  const draft = "roomskin-def-456.png";
+  const original = parseRoomArtworkRecord(JSON.stringify({ v: 1, slots: { slot_window: installed } }));
+  assert.deepEqual(original.installed, {});
+  const applied = { ...original, installed: { slot_window: installed } };
+  const draftChanged = { ...applied, slots: { slot_window: draft } };
+  assert.deepEqual(unusedRoomArtworkFiles(applied, draftChanged), []);
+  const restored = { ...draftChanged, installed: {} };
+  assert.deepEqual(unusedRoomArtworkFiles(draftChanged, restored), [installed]);
+  assert.throws(() => parseRoomArtworkRecord(JSON.stringify({ v: 1, slots: {}, installed: {
+    slot_window: "../outside.png",
+  } })), /记录无效/);
+});
+
+test("official samples pass the same PNG validator as user imports", () => {
+  for (const [slot, name] of [["slot_window", "moon-window"], ["slot_window", "morning-window"],
+    ["slot_rug", "woven-rug"]] as const) {
+    checkRoomLocalPng(slot, readFileSync(new URL(`../assets/room_samples/${name}.png`, import.meta.url)));
+  }
 });

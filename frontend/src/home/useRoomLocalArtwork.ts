@@ -4,94 +4,133 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Directory, File, Paths } from "expo-file-system";
 import { createCommandKey } from "../adapters/real-api";
 import { homeStorageKey, type HomeScope } from "./keys";
-import { checkRoomLocalPng, parseLocalArtworkIndex, ROOM_LOCAL_SLOTS, type LocalArtworkIndex, type LocalArtworkUris } from "./roomLocalArtwork";
+import {
+  checkRoomLocalPng, parseRoomArtworkRecord, ROOM_LOCAL_SLOTS, unusedRoomArtworkFiles,
+  type LocalArtworkIndex, type LocalArtworkUris, type RoomArtworkRecord,
+} from "./roomLocalArtwork";
 import { MAX_SLOT_SKIN_BYTES, type RoomManifestSlot } from "./roomManifest";
 
-type ArtworkState = { key: string; index: LocalArtworkIndex; uris: LocalArtworkUris; readError?: boolean };
+type ArtworkState = { key: string; record: RoomArtworkRecord; uris: LocalArtworkUris; installedUris: LocalArtworkUris; readError?: boolean };
+type ArtworkChange = { kind: "save" | "install" | "install-only"; bytes: Uint8Array } | { kind: "apply-saved" | "remove-draft" | "restore" };
 
 function folderFor(key: string) {
   return new Directory(Paths.document, "room-local-art", encodeURIComponent(key));
 }
 
 function removeFile(file: File | undefined) {
-  try { if (file?.exists) file.delete(); } catch { /* A failed cache cleanup must not roll back a saved choice. */ }
+  try { if (file?.exists) file.delete(); } catch { /* Cleanup can wait if the file is in use. */ }
 }
 
-export function useRoomLocalArtwork(scope: HomeScope | undefined, open: boolean) {
+async function readArtwork(key: string, index: LocalArtworkIndex): Promise<LocalArtworkUris> {
+  const uris: LocalArtworkUris = {};
+  for (const slot of ROOM_LOCAL_SLOTS) {
+    const filename = index[slot];
+    if (!filename) continue;
+    try {
+      const file = new File(folderFor(key), filename);
+      if (!file.exists || !file.size || file.size > MAX_SLOT_SKIN_BYTES) continue;
+      checkRoomLocalPng(slot, await file.bytes());
+      uris[slot] = file.uri;
+    } catch { /* A missing or invalid file falls back independently. */ }
+  }
+  return uris;
+}
+
+export function useRoomLocalArtwork(scope: HomeScope | undefined) {
   const key = Platform.OS !== "web" && scope ? homeStorageKey(scope, "room:local-art") : undefined;
   const [loaded, setLoaded] = useState<ArtworkState>();
   const [busyKey, setBusyKey] = useState<string>();
   const latest = useRef(key);
-  const saving = useRef(new Set<string>());
-  const writes = useRef(new Map<string, Promise<void>>());
+  const pending = useRef(new Map<string, Promise<void>>());
   latest.current = key;
 
   useEffect(() => {
-    if (!key || !open) return;
+    if (!key) return;
     let live = true;
-    void (writes.current.get(key) ?? Promise.resolve()).catch(() => undefined)
+    void (pending.current.get(key) ?? Promise.resolve()).catch(() => undefined)
       .then(() => AsyncStorage.getItem(key)).then(async raw => {
-      const index = parseLocalArtworkIndex(raw);
-      const uris: LocalArtworkUris = {};
-      for (const slot of ROOM_LOCAL_SLOTS) {
-        const filename = index[slot];
-        if (!filename) continue;
-        try {
-          const file = new File(folderFor(key), filename);
-          if (!file.exists || !file.size || file.size > MAX_SLOT_SKIN_BYTES) continue;
-          checkRoomLocalPng(slot, await file.bytes());
-          uris[slot] = file.uri;
-        } catch { /* A missing or invalid slot falls back independently. */ }
-      }
-      if (live) setLoaded({ key, index, uris });
-    }).catch(() => {
-      if (live) setLoaded({ key, index: {}, uris: {}, readError: true });
-    });
+        const record = parseRoomArtworkRecord(raw);
+        const [uris, installedUris] = await Promise.all([readArtwork(key, record.slots), readArtwork(key, record.installed)]);
+        if (live) setLoaded({ key, record, uris, installedUris });
+      }).catch(() => {
+        if (live) setLoaded({ key, record: parseRoomArtworkRecord(null), uris: {}, installedUris: {}, readError: true });
+      });
     return () => { live = false; };
-  }, [key, open]);
+  }, [key]);
 
   const current = loaded?.key === key ? loaded : undefined;
 
-  async function save(slot: RoomManifestSlot, bytes?: Uint8Array): Promise<boolean> {
-    if (!key || key !== latest.current || !current || current.readError || saving.current.has(key)) return false;
-    saving.current.add(key);
+  async function changeMany(changes: { slot: RoomManifestSlot; action: ArtworkChange }[]): Promise<boolean> {
+    if (!key || key !== latest.current || !current || current.readError || pending.current.has(key)) return false;
     setBusyKey(key);
-    let nextFile: File | undefined;
+    const { record, uris, installedUris } = current;
+    const next = { ...record, slots: { ...record.slots }, installed: { ...record.installed } };
+    const nextUris = { ...uris };
+    const nextInstalledUris = { ...installedUris };
+    const created: File[] = [];
     try {
       const directory = folderFor(key);
-      const index = { ...current.index };
-      const uris = { ...current.uris };
-      const previous = index[slot] ? new File(directory, index[slot]) : undefined;
-      if (bytes) {
-        checkRoomLocalPng(slot, bytes);
-        directory.create({ idempotent: true, intermediates: true });
-        const filename = createCommandKey("roomskin") + ".png";
-        nextFile = new File(directory, filename);
-        nextFile.create();
-        nextFile.write(bytes);
-        if (nextFile.size !== bytes.length) throw new Error("图片保存不完整。");
-        index[slot] = filename;
-        uris[slot] = nextFile.uri;
-      } else {
-        delete index[slot];
-        delete uris[slot];
+      for (const { slot, action } of changes) {
+        switch (action.kind) {
+          case "save":
+          case "install":
+          case "install-only": {
+            checkRoomLocalPng(slot, action.bytes);
+            directory.create({ idempotent: true, intermediates: true });
+            const filename = createCommandKey("roomskin") + ".png";
+            const nextFile = new File(directory, filename);
+            nextFile.create();
+            created.push(nextFile);
+            nextFile.write(action.bytes);
+            if (nextFile.size !== action.bytes.length) throw new Error("图片保存不完整。");
+            if (action.kind !== "install-only") {
+              next.slots[slot] = filename;
+              nextUris[slot] = nextFile.uri;
+            }
+            if (action.kind !== "save") {
+              next.installed[slot] = filename;
+              nextInstalledUris[slot] = nextFile.uri;
+            }
+            break;
+          }
+          case "apply-saved": {
+            const filename = record.slots[slot];
+            const uri = uris[slot];
+            if (!filename || !uri || !new File(uri).exists) return false;
+            next.installed[slot] = filename;
+            nextInstalledUris[slot] = uri;
+            break;
+          }
+          case "remove-draft":
+            delete next.slots[slot];
+            delete nextUris[slot];
+            break;
+          case "restore":
+            delete next.installed[slot];
+            delete nextInstalledUris[slot];
+            break;
+        }
       }
-      const write = AsyncStorage.setItem(key, JSON.stringify({ v: 1, slots: index }));
-      writes.current.set(key, write);
+      const obsolete = unusedRoomArtworkFiles(record, next).map(filename => new File(directory, filename));
+      const write = AsyncStorage.setItem(key, JSON.stringify(next));
+      pending.current.set(key, write);
       await write;
-      if (latest.current === key) setLoaded({ key, index, uris });
-      removeFile(previous);
+      if (latest.current === key) setLoaded({ key, record: next, uris: nextUris, installedUris: nextInstalledUris });
+      obsolete.forEach(removeFile);
       return true;
     } catch {
-      removeFile(nextFile);
+      created.forEach(removeFile);
       return false;
     } finally {
-      saving.current.delete(key);
-      writes.current.delete(key);
+      pending.current.delete(key);
       setBusyKey(value => value === key ? undefined : value);
     }
   }
 
   return { supported: !!key, loading: !!key && !current, busy: !!key && busyKey === key,
-    readError: current?.readError, index: current?.index, uris: current?.uris, save };
+    readError: current?.readError, index: current?.record.slots, uris: current?.uris, installed: current?.record.installed,
+    installedUris: current?.installedUris,
+    change: (slot: RoomManifestSlot, action: ArtworkChange) => changeMany([{ slot, action }]),
+    installPack: (files: { slot: RoomManifestSlot; bytes: Uint8Array }[]) =>
+      changeMany(files.map(({ slot, bytes }) => ({ slot, action: { kind: "install-only", bytes } }))) };
 }

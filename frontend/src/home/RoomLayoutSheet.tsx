@@ -21,7 +21,7 @@ import type { LocalArtworkUris } from "./roomLocalArtwork";
 const POSTURE_SIZE = .175 * 1.15;
 
 export function DraftPreview({ draft, comparing, canCompare, onToggleCompare, artwork }: {
-  draft: RoomDecor; comparing?: boolean; canCompare?: boolean; onToggleCompare?: () => void; artwork?: LocalArtworkUris;
+  draft: RoomDecor; comparing?: boolean; canCompare?: boolean; onToggleCompare?: () => void; artwork?: Partial<Record<keyof LocalArtworkUris, string | number>>;
 }) {
   const { ui } = useSkin();
   return (
@@ -30,8 +30,8 @@ export function DraftPreview({ draft, comparing, canCompare, onToggleCompare, ar
       {ROOM_SLOTS.map(slot => {
         if (hideRoomSlot(slot.id, draft)) return null;
         const depth = slot.layer === "floor_base" ? 2 : slot.layer === "wall_back" ? 6 : Math.round(slot.sortY * 1000);
-        const uri = (slot.id === "slot_window" || slot.id === "slot_rug") ? artwork?.[slot.id] : undefined;
-        return <Image key={slot.id} source={uri ? { uri } : slot.source} transition={0} contentFit="contain" style={{
+        const replacement = (slot.id === "slot_window" || slot.id === "slot_rug") ? artwork?.[slot.id] : undefined;
+        return <Image key={slot.id} source={typeof replacement === "string" ? { uri: replacement } : replacement ?? slot.source} transition={0} contentFit="contain" style={{
           position: "absolute", left: `${slot.left * 100}%`, top: `${slot.top * 100}%`,
           width: `${slot.width * 100}%`, height: `${slot.height * 100}%`, zIndex: depth,
         }} />;
@@ -65,7 +65,8 @@ export function DraftPreview({ draft, comparing, canCompare, onToggleCompare, ar
   );
 }
 
-function LayoutEditor({ layout, saving, save, previewSimple }: {
+function LayoutEditor({ layout, saving, save, previewSimple, artwork }: {
+  artwork?: LocalArtworkUris;
   layout: RoomLayout; saving: boolean; save: (value: RoomLayout) => Promise<boolean>; previewSimple: boolean;
 }) {
   const { ui } = useSkin();
@@ -165,7 +166,7 @@ function LayoutEditor({ layout, saving, save, previewSimple }: {
   }
 
   return <View style={styles.content}>
-    <DraftPreview draft={comparing ? layout.applied : draft} comparing={comparing}
+    <DraftPreview draft={comparing ? layout.applied : draft} comparing={comparing} artwork={artwork}
       canCompare={!isApplied} onToggleCompare={() => setComparing(value => !value)} />
     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.lookStrip}>
       <CommunityButton label="原有搭配" selected={!comparing && sameDecor(draft, ORIGINAL_DECOR)} disabled={saving}
@@ -251,14 +252,15 @@ function LayoutEditor({ layout, saving, save, previewSimple }: {
   </View>;
 }
 
-export function RoomLayoutSheet({ controller, previewSimple, onClose }: {
+export function RoomLayoutSheet({ controller, previewSimple, onClose, artwork }: {
+  artwork?: LocalArtworkUris;
   controller: ReturnType<typeof useRoomLayout>; previewSimple: boolean; onClose: () => void;
 }) {
   const { ui } = useSkin();
   return <BottomSheet settled visible avoidKeyboard title="布置小家" onClose={onClose}>
     <View style={styles.content}>
       {controller.loading && <DewdropLoader size="sm" accessibilityLabel="正在读取布置" />}
-      {controller.value && <LayoutEditor layout={controller.value} saving={controller.saving} save={controller.save} previewSimple={previewSimple} />}
+      {controller.value && <LayoutEditor layout={controller.value} saving={controller.saving} save={controller.save} previewSimple={previewSimple} artwork={artwork} />}
       {(controller.error === "read" || controller.error === "incompatible" || controller.error === "corrupt") && <>
         <Text accessibilityRole="alert" style={{ color: ui.ink }}>
           {controller.error === "incompatible" ? "当前版本无法打开这套布置，原有记录仍保留。"
