@@ -1,6 +1,8 @@
-import { memo, useCallback, useEffect, useRef, useState, type ComponentRef, type ReactNode } from "react";
-import { PanResponder, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from "react";
+import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { Image } from "expo-image";
+import { Gesture, GestureDetector } from "react-native-gesture-handler";
+import Reanimated, { cancelAnimation, runOnJS, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import type { CompanionAction } from "../../../contracts/companion-actions.ts";
 import { BED_QUILT_OVERLAY, BOY_SPRITES, DUO_COMPANION_PAT_SPRITES, DUO_SPRITES, GIRL_SPRITES, ROOM_BASE_IMAGE, ROOM_SLOTS, SOFA_FRONT, type CharacterAction, type RoomImage } from "../room/roomSlots";
@@ -17,7 +19,18 @@ import { PearlTransitionLoader } from "./PearlTransitionLoader";
 import { hideRoomSlot, ORIGINAL_DECOR, type RoomDecor } from "../home/roomLayout";
 import { RoomArtworkImage } from "../home/RoomArtworkImage";
 import type { LocalArtworkUris } from "../home/roomLocalArtwork";
-import { applyRoomCameraPan, roomCameraDefaultOffset, roomCameraFrame, type RoomCameraOffset, type RoomCameraPosition } from "../room/roomCamera";
+import { useReducedMotion } from "../theme/motionTokens";
+import {
+  clampCameraScale,
+  clampCameraTranslation,
+  computeAspectFillRoomSize,
+  computeInitialCoupleTranslateX,
+  computeMaxCameraPan,
+  IMMERSIVE_DOUBLE_TAP_SCALE,
+  IMMERSIVE_MIN_SCALE,
+  type RoomCameraOffset,
+  type RoomCameraPosition,
+} from "../room/roomCamera";
 
 const ACTIONS = [["WAVE", "挥手"], ["PAT_HEAD", "摸头"], ["HUG", "抱抱"], ["CUDDLE", "贴贴"]] as const;
 const ACTOR_IDS = ["companion", "user"] as const;
@@ -100,10 +113,21 @@ function spriteFor(frame: ActorFrame): CharacterAction {
   return frame.wave ? "wave" : "idle";
 }
 
-export function PearlInteractiveRoom({ onNightChange, companionName, isActive = true, externalAction, companionSpeech, onAction, onOpenDiary, diaryLifted = false, onOpenChat, onCapture, capturing = false, onRetryLoad, topLeftAccessory, decor = ORIGINAL_DECOR, camera, cameraOffset, onCameraOffsetChange, artwork }: {
+export function PearlInteractiveRoom({
+  onNightChange, companionName, isActive = true, externalAction, companionSpeech, onAction,
+  onOpenDiary, diaryLifted = false, onOpenChat, onCapture, capturing = false, onRetryLoad,
+  topLeftAccessory, decor = ORIGINAL_DECOR, camera: _camera, cameraOffset: _cameraOffset,
+  onCameraOffsetChange: _onCameraOffsetChange, artwork, immersive = false,
+  onImmersiveBackgroundTap, captureTrigger = 0, nightTrigger = 0, interactTrigger = 0,
+}: {
   camera?: RoomCameraPosition;
   cameraOffset?: RoomCameraOffset;
   onCameraOffsetChange?: (offset: RoomCameraOffset) => void;
+  immersive?: boolean;
+  onImmersiveBackgroundTap?: () => void;
+  captureTrigger?: number;
+  nightTrigger?: number;
+  interactTrigger?: number;
   artwork?: LocalArtworkUris;
   decor?: RoomDecor;
   onNightChange?: (night: boolean) => void;
@@ -123,35 +147,159 @@ export function PearlInteractiveRoom({ onNightChange, companionName, isActive = 
   const { skin, ui } = useSkin();
   const themed = useThemedStyles(createThemedStyles);
   const appActive = useAppIsActive();
+  const reducedMotion = useReducedMotion();
   const [engine] = useState(() => new RoomEngine());
   const [frame, setFrame] = useState(() => engine.snapshot());
   const [size, setSize] = useState<Size>({ width: 344, height: 430 });
-  const viewportSizeRef = useRef<Size>({ width: 344, height: 430 });
-  const cameraRef = useRef(camera);
-  cameraRef.current = camera;
-  const cameraOffsetRef = useRef(cameraOffset);
-  cameraOffsetRef.current = cameraOffset;
-  const onCameraOffsetChangeRef = useRef(onCameraOffsetChange);
-  onCameraOffsetChangeRef.current = onCameraOffsetChange;
-  const panOriginRef = useRef<RoomCameraOffset | undefined>(undefined);
-  const panResponder = useRef(PanResponder.create({
-    onMoveShouldSetPanResponder: (_evt, gesture) =>
-      !!cameraRef.current && !!onCameraOffsetChangeRef.current
-      && (Math.abs(gesture.dx) > 6 || Math.abs(gesture.dy) > 6),
-    onPanResponderGrant: () => {
-      if (!cameraRef.current) return;
-      panOriginRef.current = cameraOffsetRef.current ?? roomCameraDefaultOffset(cameraRef.current);
-    },
-    onPanResponderMove: (_evt, gesture) => {
-      if (!cameraRef.current || !panOriginRef.current || !onCameraOffsetChangeRef.current) return;
-      const vp = viewportSizeRef.current;
-      onCameraOffsetChangeRef.current(
-        applyRoomCameraPan(panOriginRef.current, gesture.dx, gesture.dy, vp.width, vp.height),
-      );
-    },
-    onPanResponderRelease: () => { panOriginRef.current = undefined; },
-    onPanResponderTerminate: () => { panOriginRef.current = undefined; },
-  })).current;
+  const [viewportSize, setViewportSize] = useState<Size>({ width: 344, height: 430 });
+  const immersiveViewportRef = useRef<ComponentRef<typeof View>>(null);
+  const isImmersiveSV = useSharedValue(immersive ? 1 : 0);
+  useEffect(() => {
+    isImmersiveSV.value = immersive ? 1 : 0;
+  }, [immersive, isImmersiveSV]);
+  const scale = useSharedValue(IMMERSIVE_MIN_SCALE);
+  const savedScale = useSharedValue(IMMERSIVE_MIN_SCALE);
+  const translateX = useSharedValue(0);
+  const translateY = useSharedValue(0);
+  const savedX = useSharedValue(0);
+  const savedY = useSharedValue(0);
+  const vpW = useSharedValue(viewportSize.width);
+  const vpH = useSharedValue(viewportSize.height);
+  const baseW = useSharedValue(size.width);
+  const baseH = useSharedValue(size.height);
+  const aspectFillSize = useMemo(
+    () => (immersive ? computeAspectFillRoomSize(viewportSize.width, viewportSize.height) : undefined),
+    [immersive, viewportSize.height, viewportSize.width],
+  );
+  useEffect(() => {
+    vpW.value = viewportSize.width;
+    vpH.value = viewportSize.height;
+    if (aspectFillSize) {
+      baseW.value = aspectFillSize.width;
+      baseH.value = aspectFillSize.height;
+      const bounds = computeMaxCameraPan(aspectFillSize.width, aspectFillSize.height, scale.value, viewportSize.width, viewportSize.height);
+      const clamped = clampCameraTranslation(translateX.value, translateY.value, bounds.maxX, bounds.maxY);
+      translateX.value = clamped.x;
+      translateY.value = clamped.y;
+      savedX.value = clamped.x;
+      savedY.value = clamped.y;
+    } else {
+      baseW.value = size.width;
+      baseH.value = size.height;
+    }
+  }, [aspectFillSize, baseH, baseW, savedX, savedY, scale, size.height, size.width, translateX, translateY, viewportSize.height, viewportSize.width, vpH, vpW]);
+
+  const wasImmersive = useRef(false);
+  useEffect(() => {
+    cancelAnimation(scale);
+    cancelAnimation(translateX);
+    cancelAnimation(translateY);
+    if (immersive && !wasImmersive.current) {
+      const snap = engine.snapshot();
+      const fill = computeAspectFillRoomSize(viewportSize.width, viewportSize.height);
+      const bounds = computeMaxCameraPan(fill.width, fill.height, IMMERSIVE_MIN_SCALE, viewportSize.width, viewportSize.height);
+      const initialX = computeInitialCoupleTranslateX(snap.actors.companion.point.nx, snap.actors.user.point.nx, fill.width, bounds.maxX);
+      scale.value = IMMERSIVE_MIN_SCALE;
+      savedScale.value = IMMERSIVE_MIN_SCALE;
+      translateX.value = initialX;
+      translateY.value = 0;
+      savedX.value = initialX;
+      savedY.value = 0;
+    } else if (!immersive && wasImmersive.current) {
+      scale.value = IMMERSIVE_MIN_SCALE;
+      savedScale.value = IMMERSIVE_MIN_SCALE;
+      translateX.value = 0;
+      translateY.value = 0;
+      savedX.value = 0;
+      savedY.value = 0;
+    }
+    wasImmersive.current = immersive;
+  }, [engine, immersive, savedScale, savedX, savedY, scale, translateX, translateY, viewportSize.height, viewportSize.width]);
+
+  const notifyBackgroundTap = useCallback(() => {
+    onImmersiveBackgroundTap?.();
+  }, [onImmersiveBackgroundTap]);
+
+  const cameraGesture = useMemo(() => {
+    const pan = Gesture.Pan()
+      .enabled(immersive)
+      .minDistance(6)
+      .maxPointers(1)
+      .onStart(() => {
+        savedX.value = translateX.value;
+        savedY.value = translateY.value;
+      })
+      .onUpdate(event => {
+        const bounds = computeMaxCameraPan(baseW.value, baseH.value, scale.value, vpW.value, vpH.value);
+        const clamped = clampCameraTranslation(savedX.value + event.translationX, savedY.value + event.translationY, bounds.maxX, bounds.maxY);
+        translateX.value = clamped.x;
+        translateY.value = clamped.y;
+      })
+      .onEnd(() => {
+        savedX.value = translateX.value;
+        savedY.value = translateY.value;
+      });
+
+    const pinch = Gesture.Pinch()
+      .enabled(immersive)
+      .onStart(() => {
+        savedScale.value = scale.value;
+        savedX.value = translateX.value;
+        savedY.value = translateY.value;
+      })
+      .onUpdate(event => {
+        const nextScale = clampCameraScale(savedScale.value * event.scale);
+        scale.value = nextScale;
+        const bounds = computeMaxCameraPan(baseW.value, baseH.value, nextScale, vpW.value, vpH.value);
+        const clamped = clampCameraTranslation(savedX.value, savedY.value, bounds.maxX, bounds.maxY);
+        translateX.value = clamped.x;
+        translateY.value = clamped.y;
+      })
+      .onEnd(() => {
+        savedScale.value = scale.value;
+        savedX.value = translateX.value;
+        savedY.value = translateY.value;
+      });
+
+    const doubleTap = Gesture.Tap()
+      .enabled(immersive)
+      .numberOfTaps(2)
+      .onEnd(() => {
+        const targetScale = scale.value > 1.15 ? IMMERSIVE_MIN_SCALE : IMMERSIVE_DOUBLE_TAP_SCALE;
+        const bounds = computeMaxCameraPan(baseW.value, baseH.value, targetScale, vpW.value, vpH.value);
+        const clamped = clampCameraTranslation(translateX.value, translateY.value, bounds.maxX, bounds.maxY);
+        const duration = reducedMotion ? 0 : 220;
+        scale.value = duration ? withTiming(targetScale, { duration }) : targetScale;
+        translateX.value = duration ? withTiming(clamped.x, { duration }) : clamped.x;
+        translateY.value = duration ? withTiming(clamped.y, { duration }) : clamped.y;
+        savedScale.value = targetScale;
+        savedX.value = clamped.x;
+        savedY.value = clamped.y;
+      });
+
+    const singleTap = Gesture.Tap()
+      .enabled(immersive)
+      .numberOfTaps(1)
+      .maxDistance(8)
+      .onEnd((_event, success) => {
+        if (success) runOnJS(notifyBackgroundTap)();
+      });
+
+    return Gesture.Race(Gesture.Simultaneous(pan, pinch), Gesture.Exclusive(doubleTap, singleTap));
+  }, [baseH, baseW, immersive, notifyBackgroundTap, reducedMotion, savedScale, savedX, savedY, scale, translateX, translateY, vpH, vpW]);
+
+  const animatedCameraStyle = useAnimatedStyle(() => {
+    if (isImmersiveSV.value !== 1) {
+      return { transform: [{ translateX: 0 }, { translateY: 0 }, { scale: 1 }] };
+    }
+    return {
+      transform: [
+        { translateX: translateX.value },
+        { translateY: translateY.value },
+        { scale: scale.value },
+      ],
+    };
+  });
   // 深色外观默认使用夜间光线；右上角的日/月按钮作为一次性手动覆盖。
   const [nightOverride, setNightOverride] = useState<boolean | null>(null);
   const night = nightOverride ?? skin.isDark;
@@ -230,11 +378,31 @@ export function PearlInteractiveRoom({ onNightChange, companionName, isActive = 
     </View>;
   };
 
+  const lastTriggers = useRef({ capture: captureTrigger, night: nightTrigger, interact: interactTrigger });
+  useEffect(() => {
+    if (captureTrigger !== lastTriggers.current.capture) {
+      lastTriggers.current.capture = captureTrigger;
+      const target = immersive ? immersiveViewportRef.current : scene.current;
+      if (target && awake && ready && !capturing) onCapture?.(target);
+    }
+    if (nightTrigger !== lastTriggers.current.night) {
+      lastTriggers.current.night = nightTrigger;
+      if (ready) setNightOverride(prev => !(prev ?? skin.isDark));
+    }
+    if (interactTrigger !== lastTriggers.current.interact) {
+      lastTriggers.current.interact = interactTrigger;
+      if (awake && ready && !sleeping) {
+        hapticImpactLight();
+        setMenu(open => !open);
+      }
+    }
+  }, [awake, capturing, captureTrigger, immersive, interactTrigger, nightTrigger, onCapture, ready, skin.isDark, sleeping]);
+
   const companion = frame.actors.companion.point;
   const labelColor = night ? ui.onDark : BUILTIN_SKINS.default.colors.ink;
   const lightGlow = night ? ui.roomLightGlow.night : ui.roomLightGlow.day;
-  return <View style={styles.roomLayout}>
-    <View style={styles.tools} pointerEvents="box-none">
+  return <View style={[styles.roomLayout, immersive && styles.immersiveRoomLayout]}>
+    {!immersive && <View style={styles.tools} pointerEvents="box-none">
       {topLeftAccessory ?? <View />}
       <View style={styles.toolActions} pointerEvents="box-none">
         {ready && onCapture && <PressableScale haptic="impactLight" accessibilityRole="button" accessibilityLabel="拍一张小家照片"
@@ -251,15 +419,23 @@ export function PearlInteractiveRoom({ onNightChange, companionName, isActive = 
           </LiquidGlassSurface>
         </PressableScale>}
       </View>
-    </View>
-    <View style={styles.viewport}
+    </View>}
+    <GestureDetector gesture={cameraGesture}>
+    <View ref={immersiveViewportRef} collapsable={false}
+      style={[styles.viewport, immersive && styles.immersiveViewport]}
       onLayout={event => {
         const { width, height } = event.nativeEvent.layout;
-        if (width > 0 && height > 0) viewportSizeRef.current = { width, height };
-      }}
-      {...(camera && onCameraOffsetChange ? panResponder.panHandlers : {})}>
-    <View style={[styles.frame, camera && roomCameraFrame(camera, cameraOffset),
-      { borderColor: skin.colors.border, backgroundColor: skin.colors.canvas }]}
+        if (width > 0 && height > 0) {
+          setViewportSize(previous => previous.width === width && previous.height === height ? previous : { width, height });
+        }
+      }}>
+    <Reanimated.View style={[
+      styles.frame,
+      immersive && aspectFillSize ? { width: aspectFillSize.width, height: aspectFillSize.height, borderWidth: 0, borderRadius: 0 } : undefined,
+      !immersive && { borderColor: skin.colors.border },
+      { backgroundColor: skin.colors.canvas },
+      animatedCameraStyle,
+    ]}
     onLayout={event => {
       const { width, height } = event.nativeEvent.layout;
       if (width > 0 && height > 0) setSize(previous => previous.width === width && previous.height === height ? previous : { width, height });
@@ -304,12 +480,13 @@ export function PearlInteractiveRoom({ onNightChange, companionName, isActive = 
     {ready && awake && <>
       <Pressable accessibilityLabel="点击木地板走动" style={styles.hitLayer}
         onPress={event => {
+          setMenu(false);
+          if (immersive) return;
           // Web Pressable delivers click offsets on the empty hit layer.
           const tap = event.nativeEvent as typeof event.nativeEvent & { offsetX?: number; offsetY?: number };
           const x = tap.locationX ?? tap.offsetX;
           const y = tap.locationY ?? tap.offsetY;
           if (x === undefined || y === undefined || !Number.isFinite(x) || !Number.isFinite(y)) return;
-          setMenu(false);
           engine.floor({ nx: x / size.width, ny: y / size.height });
         }} />
       <Pressable accessibilityRole="button" accessibilityLabel={sleeping ? "从床上起身" : "在床上休息"}
@@ -358,9 +535,22 @@ export function PearlInteractiveRoom({ onNightChange, companionName, isActive = 
         <Text style={themed.retryText}>重新加载房间</Text>
       </Pressable>
     </View>}
+    </Reanimated.View>
     </View>
-    </View>
-    {(ready || onOpenChat) && <View style={styles.roomControls} pointerEvents="box-none">
+    </GestureDetector>
+    {immersive && ready && menu && !capturing && (
+      <View style={styles.immersiveMenuWrap} pointerEvents="box-none">
+        <LiquidGlassSurface glass borderRadius={RADIUS.cardInner} style={styles.menuGlass}>
+          <View style={styles.actionRow}>
+            {ACTIONS.map(([action, label]) => <Pressable key={action} accessibilityRole="button"
+              style={styles.action} onPress={() => { setMenu(false); engine.action(action); }}>
+              <Text style={[themed.action, { color: ui.ink }]}>{label}</Text>
+            </Pressable>)}
+          </View>
+        </LiquidGlassSurface>
+      </View>
+    )}
+    {!immersive && (ready || onOpenChat) && <View style={styles.roomControls} pointerEvents="box-none">
       {ready && menu && (
         <LiquidGlassSurface glass borderRadius={RADIUS.cardInner} style={styles.menuGlass}>
           <View style={styles.actionRow}>
@@ -402,7 +592,10 @@ export function PearlInteractiveRoom({ onNightChange, companionName, isActive = 
 
 const styles = StyleSheet.create({
   viewport: { width: "100%", aspectRatio: .8, borderRadius: RADIUS.roomFrame, overflow: "hidden" },
+  immersiveViewport: { flex: 1, aspectRatio: undefined, borderRadius: 0, alignItems: "center", justifyContent: "center" },
   frame: { width: "100%", aspectRatio: .8, borderRadius: RADIUS.roomFrame, borderWidth: 1, overflow: "hidden" },
+  immersiveRoomLayout: { flex: 1, gap: 0 },
+  immersiveMenuWrap: { position: "absolute", left: 16, right: 16, bottom: 96, alignItems: "center", zIndex: 1200 },
   night: { zIndex: 950 },
   zzz: { position: "absolute", zIndex: 960, fontSize: 14, fontWeight: "700" },
   effect: { position: "absolute", zIndex: 970 },

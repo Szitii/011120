@@ -15,7 +15,6 @@ import { useAppIsActive } from "../state/useAppIsActive";
 import type { CompanionAction } from "../../../contracts/companion-actions.ts";
 import { useRoomPhoto } from "./useRoomPhoto";
 import { useRoomLayout } from "./useRoomLayout";
-import { ROOM_CAMERA_POSITIONS, roomCameraDefaultOffset, type RoomCameraOffset, type RoomCameraPosition } from "../room/roomCamera";
 import { RoomLayoutSheet } from "./RoomLayoutSheet";
 import { OfficialRoomArtworkSheet } from "./OfficialRoomArtworkSheet";
 import type { OfficialRoomArtwork } from "./roomOfficialArtwork";
@@ -66,6 +65,7 @@ export function PrivateHomeScreen({
   previewOfficialArtwork,
   onPreviewSimpleLayoutOpened,
   focused = false,
+  immersiveInsets,
   onFocusRoom,
   onExitRoomFocus,
 }: {
@@ -97,6 +97,7 @@ export function PrivateHomeScreen({
   previewOfficialArtwork?: OfficialRoomArtwork;
   onPreviewSimpleLayoutOpened?: () => void;
   focused?: boolean;
+  immersiveInsets?: { top: number; bottom: number };
   onFocusRoom?: () => void;
   onExitRoomFocus?: () => void;
 }) {
@@ -115,16 +116,13 @@ export function PrivateHomeScreen({
   const foreground = useAppIsActive();
   const roomPhoto = useRoomPhoto(scope, isActive && foreground && !switcherOpen);
   const homeScroll = useRef<ComponentRef<typeof ScrollView>>(null);
-  const [camera, setCamera] = useState<RoomCameraPosition>();
-  const [cameraOffset, setCameraOffset] = useState<RoomCameraOffset>();
-  const roomCamera = focused ? camera : undefined;
-  const selectCamera = (next?: RoomCameraPosition) => {
-    setCamera(next);
-    setCameraOffset(next ? roomCameraDefaultOffset(next) : undefined);
-  };
+  const [immersiveHudVisible, setImmersiveHudVisible] = useState(false);
+  const [captureTrigger, setCaptureTrigger] = useState(0);
+  const [nightTrigger, setNightTrigger] = useState(0);
+  const [interactTrigger, setInteractTrigger] = useState(0);
   useEffect(() => {
     if (focused) homeScroll.current?.scrollTo({ y: 0, animated: false });
-    else selectCamera(undefined);
+    else setImmersiveHudVisible(false);
   }, [focused]);
   const roomLayout = useRoomLayout(scope);
   const [layoutMode, setLayoutMode] = useState<"closed" | "editor" | "simple" | "artwork">("closed");
@@ -221,8 +219,8 @@ export function PrivateHomeScreen({
 
   return (
     <View ref={screenRef} collapsable={false} style={styles.root}>
-      <ScrollView ref={homeScroll} style={styles.scroll}
-        contentContainerStyle={[styles.content, focused && styles.focusedContent]} showsVerticalScrollIndicator={false}>
+      <ScrollView ref={homeScroll} scrollEnabled={!focused} style={styles.scroll}
+        contentContainerStyle={[styles.content, focused && styles.immersiveScrollContent]} showsVerticalScrollIndicator={false}>
         {roomLayout.loading ? <View style={styles.layoutLoading}>
           <DewdropLoader size="sm" accessibilityLabel="正在读取小家布置" />
         </View> : <PearlInteractiveRoom
@@ -230,9 +228,11 @@ export function PrivateHomeScreen({
           onNightChange={onNightChange}
           companionName={companionName}
           isActive={isActive && !layoutOpen}
-          camera={roomCamera}
-          cameraOffset={roomCamera ? cameraOffset : undefined}
-          onCameraOffsetChange={setCameraOffset}
+          immersive={focused}
+          onImmersiveBackgroundTap={() => setImmersiveHudVisible(visible => !visible)}
+          captureTrigger={captureTrigger}
+          nightTrigger={nightTrigger}
+          interactTrigger={interactTrigger}
           artwork={localArtwork.installedUris}
           decor={roomLayout.value?.applied}
           externalAction={externalAction}
@@ -269,18 +269,10 @@ export function PrivateHomeScreen({
           } : undefined}
         onOpenChat={onOpenChat}
         onAction={submitAction}
-        onCapture={scope ? scene => void roomPhoto.capture(scene, roomCamera, roomCamera ? cameraOffset : undefined) : undefined}
+        onCapture={scope ? scene => void roomPhoto.capture(scene, undefined, undefined, focused) : undefined}
         capturing={roomPhoto.capturing}
         onRetryLoad={() => setRoomAttempt(attempt => attempt + 1)}
       />}
-        {scope && focused && <View style={styles.layoutEntry}>
-          <CommunityButton label="全景" selected={!roomCamera} onPress={() => selectCamera(undefined)}
-            disabled={roomPhoto.capturing || roomPhoto.saving || !!roomPhoto.uri || !!diaryFrame} />
-          {ROOM_CAMERA_POSITIONS.map(position => <CommunityButton key={position.id}
-            label={position.label + "近看"} selected={roomCamera === position.id}
-            onPress={() => selectCamera(position.id)}
-            disabled={roomPhoto.capturing || roomPhoto.saving || !!roomPhoto.uri || !!diaryFrame} />)}
-        </View>}
         {scope && !focused && <Animated.View style={{ opacity: chromeOpacity }}>
           <View style={styles.layoutEntry}>
             <CommunityButton label="布置小家" disabled={roomPhoto.capturing || roomPhoto.saving || !!roomPhoto.uri}
@@ -320,6 +312,44 @@ export function PrivateHomeScreen({
       </ScrollView>
       <TopGlassToast icon={roomPhoto.notice === "已存入相册。" ? "checkmark-circle-outline" : "alert-circle-outline"}
         message={roomPhoto.uri ? undefined : roomPhoto.notice || undefined} onHide={() => roomPhoto.setNotice("")} />
+      {focused && !roomPhoto.capturing && !roomPhoto.saving && !roomPhoto.uri && !diaryFrame && <>
+        <View style={[styles.immersiveExitWrap, { top: (immersiveInsets?.top ?? 12) + 8 }]} pointerEvents="box-none">
+          <PressableScale accessibilityRole="button" accessibilityLabel="退出沉浸查看" variant="capsule"
+            onPress={() => onExitRoomFocus?.()} style={styles.immersivePillOuter} contentStyle={styles.immersiveExitPill}>
+            <LiquidGlassSurface glass borderRadius={RADIUS.chip} style={StyleSheet.absoluteFill} />
+            <Ionicons name="chevron-back" size={16} color={ui.ink} />
+            <Text style={styles.immersiveHudText}>退出</Text>
+          </PressableScale>
+        </View>
+        {immersiveHudVisible && (
+          <View style={[styles.immersiveBarWrap, { bottom: (immersiveInsets?.bottom ?? 12) + 14 }]} pointerEvents="box-none">
+            <LiquidGlassSurface glass borderRadius={RADIUS.chip} style={styles.immersiveBarGlass}>
+              <View style={styles.immersiveBarRow}>
+                {scope && <PressableScale accessibilityRole="button" accessibilityLabel="拍一张小家照片"
+                  onPress={() => setCaptureTrigger(value => value + 1)} contentStyle={styles.immersiveBarItem}>
+                  <Ionicons name="camera-outline" size={17} color={ui.ink} />
+                  <Text style={styles.immersiveHudText}>拍照</Text>
+                </PressableScale>}
+                <PressableScale accessibilityRole="button" accessibilityLabel="切换昼夜光线"
+                  onPress={() => setNightTrigger(value => value + 1)} contentStyle={styles.immersiveBarItem}>
+                  <Ionicons name="contrast-outline" size={17} color={ui.ink} />
+                  <Text style={styles.immersiveHudText}>昼夜</Text>
+                </PressableScale>
+                <PressableScale accessibilityRole="button" accessibilityLabel="互动"
+                  onPress={() => setInteractTrigger(value => value + 1)} contentStyle={styles.immersiveBarItem}>
+                  <Ionicons name="heart-outline" size={17} color={ui.ink} />
+                  <Text style={styles.immersiveHudText}>互动</Text>
+                </PressableScale>
+                {onOpenChat && <PressableScale accessibilityRole="button" accessibilityLabel="聊天"
+                  onPress={onOpenChat} contentStyle={styles.immersiveBarItem}>
+                  <Ionicons name="chatbubble-outline" size={17} color={ui.ink} />
+                  <Text style={styles.immersiveHudText}>聊天</Text>
+                </PressableScale>}
+              </View>
+            </LiquidGlassSurface>
+          </View>
+        )}
+      </>}
       {scope && (layoutMode === "editor" || layoutMode === "simple") && isActive && !switcherOpen &&
         <RoomLayoutSheet controller={roomLayout} artwork={localArtwork.installedUris} previewSimple={layoutMode === "simple"} onClose={() => setLayoutMode("closed")} />}
       {scope && layoutMode === "artwork" && isActive && !switcherOpen &&
@@ -329,9 +359,7 @@ export function PrivateHomeScreen({
         <OfficialRoomArtworkSheet key={officialArtwork} id={officialArtwork} controller={localArtwork}
           decor={roomLayout.value?.applied} onClose={() => setOfficialArtwork(undefined)} />}
       <BottomSheet settled visible={!!roomPhoto.uri && foreground && isActive && !switcherOpen}
-        title={roomPhoto.camera
-          ? `${ROOM_CAMERA_POSITIONS.find(position => position.id === roomPhoto.camera)?.label ?? "近看"}取景预览`
-          : "全景照片预览"} onClose={roomPhoto.close}>
+        title={focused ? "沉浸取景预览" : "照片预览"} onClose={roomPhoto.close}>
         {roomPhoto.uri && <RoomPhotoPreview key={roomPhoto.uri} uri={roomPhoto.uri} saving={roomPhoto.saving}
           notice={roomPhoto.notice} onClose={roomPhoto.close} onSave={() => void roomPhoto.save()} />}
       </BottomSheet>
@@ -410,7 +438,15 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   layoutLoading: { width: "100%", aspectRatio: .8, alignItems: "center", justifyContent: "center" },
   layoutEntry: { alignSelf: "center", marginTop: 4, flexDirection: "row", flexWrap: "wrap",
     justifyContent: "center", gap: SPACING.concentricPadding },
-  focusedContent: { flexGrow: 1, justifyContent: "center", paddingBottom: SPACING.concentricPadding },
+  immersiveScrollContent: { flexGrow: 1, maxWidth: undefined, paddingHorizontal: 0, paddingTop: 0, paddingBottom: 0 },
+  immersiveExitWrap: { position: "absolute", left: 14, zIndex: 1300 },
+  immersivePillOuter: { borderRadius: RADIUS.chip, overflow: "hidden" },
+  immersiveExitPill: { flexDirection: "row", alignItems: "center", gap: 4, minHeight: 44, paddingHorizontal: 14 },
+  immersiveBarWrap: { position: "absolute", left: 16, right: 16, alignItems: "center", zIndex: 1300 },
+  immersiveBarGlass: { borderRadius: RADIUS.chip },
+  immersiveBarRow: { flexDirection: "row", alignItems: "center", paddingHorizontal: 6 },
+  immersiveBarItem: { flexDirection: "row", alignItems: "center", gap: 5, minHeight: 44, paddingHorizontal: 12 },
+  immersiveHudText: { fontSize: 13, fontWeight: "600", color: ui.ink },
   photoPreview: { gap: SPACING.gridGap },
   photoImage: { width: "100%", alignSelf: "center", aspectRatio: .8, maxHeight: 320, borderRadius: RADIUS.cardInner, overflow: "hidden" },
   photoDetail: { transform: [{ scale: 1.35 }] },

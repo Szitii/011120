@@ -61,6 +61,7 @@ import {
   View,
 } from "react-native";
 import { Pressable } from "./src/components/TouchTarget";
+import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { StatusBar } from "expo-status-bar";
 import { createClientBootstrap, type ClientBootstrap } from "./src/adapters";
 import { ageGateFor, ApiProblemError, RealApiAdapter, safeClientMessage } from "./src/adapters/real-api";
@@ -152,9 +153,11 @@ import { SettingsScreen } from "./src/settings/SettingsScreen";
 
 export default function App() {
   return (
-    <SkinProvider>
-      <StartupShell />
-    </SkinProvider>
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <SkinProvider>
+        <StartupShell />
+      </SkinProvider>
+    </GestureHandlerRootView>
   );
 }
 
@@ -293,6 +296,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
   const bringConnectionBack = useRef<(() => void) | null>(null);
   const offsets = useRef<Record<string, number>>({});
   const [frameHeight, setFrameHeight] = useState(0);
+  const [safeTopInset, setSafeTopInset] = useState(0);
   const [safeBottomY, setSafeBottomY] = useState(0);
   const bottomInset = safeBottomY ? Math.max(0, frameHeight - safeBottomY) : 0;
   const [dockHeight, setDockHeight] = useState(0);
@@ -1371,7 +1375,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
     <AmbientBackdrop />
     {homeVisible && <RoomBackdrop night={roomNight} />}
     <SafeAreaView style={styles.safe} onLayout={event => setFrameHeight(event.nativeEvent.layout.height)}>
-    <View onLayout={({ nativeEvent: { layout } }) => setSafeBottomY(layout.y + layout.height)}
+    <View onLayout={({ nativeEvent: { layout } }) => { setSafeBottomY(layout.y + layout.height); setSafeTopInset(layout.y); }}
       style={[styles.content, route.type === "root" && !fullHeightFeed && !homeFocused && { paddingBottom: clearance - CHROME.scrollBottomClearance }]}>
       <StatusBar style={skin.isDark ? "light" : "dark"} />
       <ConnectionBanner active={appActive} />
@@ -1456,7 +1460,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
         aria-hidden={!homeVisible}
         accessibilityElementsHidden={!homeVisible}
         importantForAccessibility={homeVisible ? "auto" : "no-hide-descendants"}
-        style={homeVisible ? styles.rootContent : styles.inactiveRoot}
+        style={[homeVisible ? styles.rootContent : styles.inactiveRoot, homeFocused && { marginTop: -safeTopInset, marginBottom: -bottomInset }]}
       >
         <TabDepthTransition visible={homeVisible}>
         {!ownerId ? (
@@ -1482,6 +1486,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
           chatClient={localChat}
           scope={homeScope}
           focused={homeFocused}
+          immersiveInsets={homeFocused ? { top: safeTopInset, bottom: bottomInset } : undefined}
           onFocusRoom={homeLayoutScopeKey ? () => setFocusedHomeKey(homeLayoutScopeKey) : undefined}
           onExitRoomFocus={() => setFocusedHomeKey(undefined)}
           previewSimpleLayout={pendingHomeLayout?.scope === homeLayoutScopeKey && pendingHomeLayout?.work === "simple"}

@@ -1426,3 +1426,10 @@ W75 已复现并在分支修复。W76–W85 为历史讨论的巡检计划，未
 - [x] 在 `roomCamera.ts` 新增边界限制的近看平移计算（`clampRoomCameraOffset`、`applyRoomCameraPan`，严格锁定在 `[-25%, 0%]` 不露白边），并同步接入 `PearlInteractiveRoom.tsx`（`PanResponder` 阈值 > 6pt 不影响点按走动/互动）、`PrivateHomeScreen.tsx`（切换镜头或退出沉浸自动复位）及 `capture.ts` / `useRoomPhoto.ts`（按当前平移取景裁切 720×900 照片）。
 - [x] 在 `room-camera.test.ts` 补齐边界钳制、异常数值保护与偏移裁切单测，刷新 `protected-surfaces.test.ts` 保护摘要。
 - [ ] 待真机复核近看拖拽手感、点击走动不误触、边界不露白与退出复位。
+
+### 2026-12-20 03:30（北京时间）｜Batch 1：沉浸模式满高铺屏、UI 线程手势与极简浮层
+
+- [x] 引入 `react-native-gesture-handler`（`GestureHandlerRootView` 接入 `App.tsx`），配合 `react-native-reanimated` 在 UI 线程维护 `scale` / `translateX` / `translateY`，彻底脱离外层 `ScrollView` 抢手势与帧重渲染覆盖。
+- [x] 沉浸查看改为满高 Aspect-Fill 无边框全屏容器，进场按当前双人中心定位（不随人物走动重跳），支持单指平滑拖动、双指捏合缩放（`1.0x–1.6x`）与双击特写切换（`1.45x`），严格钳制不露白边。
+- [x] 移除 4 个监控视角按钮，改为默认隐藏底部控件、轻触空白显隐玻璃胶囊（`拍照 / 昼夜 / 互动 / 聊天`）与左上角轻「退出」浮标，沉浸拍照按屏幕所见构图输出 PNG。
+- [ ] 接下来继续 Batch 2（沉浸态磨砂轻聊天浮层）与 Batch 3（日常页入口清理 + 原地「布置小家」编辑态与 8 槽位可视化抽屉）。

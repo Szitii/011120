@@ -37,7 +37,12 @@ export function useRoomPhoto(scope: HomeScope | undefined, active: boolean) {
     return revision.current === request && latest.current.active && latest.current.scopeKey === scopeKey;
   }
 
-  async function capture(scene: ComponentRef<typeof View>, camera?: RoomCameraPosition, cameraOffset?: RoomCameraOffset) {
+  async function capture(
+    scene: ComponentRef<typeof View>,
+    camera?: RoomCameraPosition,
+    cameraOffset?: RoomCameraOffset,
+    immersive?: boolean,
+  ) {
     if (!scope || !active || captureBusy.current || photo.current || savingPhoto.current) return;
     const request = revision.current;
     captureBusy.current = true;
@@ -47,7 +52,7 @@ export function useRoomPhoto(scope: HomeScope | undefined, active: boolean) {
       // Let the room commit the speech-free capture state before reading its pixels.
       await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
       if (!valid(request)) return;
-      const result = await takeRoomCapture(scene, camera, cameraOffset);
+      const result = await takeRoomCapture(scene, camera, cameraOffset, immersive);
       if (!valid(request)) {
         result.release();
         return;
