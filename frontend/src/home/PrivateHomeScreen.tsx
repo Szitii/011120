@@ -59,6 +59,9 @@ export function PrivateHomeScreen({
   onOpenImportantDays,
   previewSimpleLayout = false,
   onPreviewSimpleLayoutOpened,
+  focused = false,
+  onFocusRoom,
+  onExitRoomFocus,
 }: {
   chatClient?: ChatClient;
   scope?: HomeScope;
@@ -86,6 +89,9 @@ export function PrivateHomeScreen({
   onOpenImportantDays?: () => void;
   previewSimpleLayout?: boolean;
   onPreviewSimpleLayoutOpened?: () => void;
+  focused?: boolean;
+  onFocusRoom?: () => void;
+  onExitRoomFocus?: () => void;
 }) {
   const { skin, ui } = useSkin();
   const styles = useThemedStyles(createStyles);
@@ -101,6 +107,10 @@ export function PrivateHomeScreen({
   const [mood, setMood] = useState<CompanionMood | null>(null);
   const foreground = useAppIsActive();
   const roomPhoto = useRoomPhoto(scope, isActive && foreground && !switcherOpen);
+  const homeScroll = useRef<ComponentRef<typeof ScrollView>>(null);
+  useEffect(() => {
+    if (focused) homeScroll.current?.scrollTo({ y: 0, animated: false });
+  }, [focused]);
   const roomLayout = useRoomLayout(scope);
   const [layoutMode, setLayoutMode] = useState<"closed" | "editor" | "simple">("closed");
   const layoutOpen = layoutMode !== "closed";
@@ -185,7 +195,8 @@ export function PrivateHomeScreen({
 
   return (
     <View ref={screenRef} collapsable={false} style={styles.root}>
-      <ScrollView style={styles.scroll} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+      <ScrollView ref={homeScroll} style={styles.scroll}
+        contentContainerStyle={[styles.content, focused && styles.focusedContent]} showsVerticalScrollIndicator={false}>
         {roomLayout.loading ? <View style={styles.layoutLoading}>
           <DewdropLoader size="sm" accessibilityLabel="正在读取小家布置" />
         </View> : <PearlInteractiveRoom
@@ -197,7 +208,7 @@ export function PrivateHomeScreen({
           externalAction={externalAction}
           companionSpeech={roomPhoto.capturing ? null : companionSpeech}
           diaryLifted={!!diaryFrame}
-          topLeftAccessory={
+          topLeftAccessory={focused ? <CommunityButton label="退出沉浸" onPress={() => onExitRoomFocus?.()} /> :
             <PressableScale accessibilityRole="button" accessibilityLabel={companionName + "，切换家机"}
               variant="capsule" onPress={onSwitch}
               style={styles.switchProfile} contentStyle={styles.switchPill}>
@@ -232,10 +243,12 @@ export function PrivateHomeScreen({
         capturing={roomPhoto.capturing}
         onRetryLoad={() => setRoomAttempt(attempt => attempt + 1)}
       />}
-        {scope && <Animated.View style={{ opacity: chromeOpacity }}>
+        {scope && !focused && <Animated.View style={{ opacity: chromeOpacity }}>
           <View style={styles.layoutEntry}>
             <CommunityButton label="布置小家" disabled={roomPhoto.capturing || roomPhoto.saving || !!roomPhoto.uri}
               onPress={() => setLayoutMode("editor")} />
+            {!!onFocusRoom && <CommunityButton label="沉浸查看" onPress={onFocusRoom}
+              disabled={roomLayout.loading || roomPhoto.capturing || roomPhoto.saving || !!roomPhoto.uri} />}
           </View>
           <HomeRecordCards active={isActive && foreground} scope={scope} client={chatClient}
             capturing={roomPhoto.capturing || roomPhoto.saving} onDays={onOpenImportantDays} onDiary={onOpenDiary} onAlbum={onOpenAlbum} />
@@ -324,13 +337,19 @@ function RoomPhotoPreview({ uri, saving, notice, onClose, onSave }: {
 }) {
   const styles = useThemedStyles(createStyles);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
+  const [zoomed, setZoomed] = useState(false);
   return <View style={styles.photoPreview}>
-    <Image source={{ uri }} style={styles.photoImage} contentFit="contain" transition={0} cachePolicy="none"
-      onLoad={() => setStatus("ready")} onError={() => setStatus("error")} accessibilityLabel="小家照片" />
+    <View style={styles.photoImage}>
+      <Image source={{ uri }} style={[StyleSheet.absoluteFill, zoomed && styles.photoDetail]}
+        contentFit="contain" transition={0} cachePolicy="none"
+        onLoad={() => setStatus("ready")} onError={() => setStatus("error")} accessibilityLabel="小家照片" />
+    </View>
     {status === "loading" && <Text style={styles.updateLabel} accessibilityLiveRegion="polite">正在打开照片…</Text>}
     {status === "error" && <Text style={styles.updateLabel} accessibilityRole="alert">照片无法预览，请关闭后重拍。</Text>}
     {!!notice && <Text accessibilityRole="alert" style={styles.updateLabel}>{notice}</Text>}
     <View style={styles.photoActions}>
+      <CommunityButton label={zoomed ? "查看全图" : "查看细节"} selected={zoomed}
+        disabled={status !== "ready"} onPress={() => setZoomed(current => !current)} />
       <CommunityButton label={saving ? "关闭预览" : "取消"} onPress={onClose} />
       <CommunityButton label={saving ? "正在保存…" : "存入相册"} primary onPress={onSave}
         disabled={status !== "ready" || saving} />
@@ -340,9 +359,12 @@ function RoomPhotoPreview({ uri, saving, notice, onClose, onSave }: {
 
 const createStyles = (ui: UiPalette) => StyleSheet.create({
   layoutLoading: { width: "100%", aspectRatio: .8, alignItems: "center", justifyContent: "center" },
-  layoutEntry: { alignSelf: "center", marginTop: 4 },
+  layoutEntry: { alignSelf: "center", marginTop: 4, flexDirection: "row", flexWrap: "wrap",
+    justifyContent: "center", gap: SPACING.concentricPadding },
+  focusedContent: { flexGrow: 1, justifyContent: "center", paddingBottom: SPACING.concentricPadding },
   photoPreview: { gap: SPACING.gridGap },
-  photoImage: { width: "100%", alignSelf: "center", aspectRatio: .8, maxHeight: 320, borderRadius: RADIUS.cardInner },
+  photoImage: { width: "100%", alignSelf: "center", aspectRatio: .8, maxHeight: 320, borderRadius: RADIUS.cardInner, overflow: "hidden" },
+  photoDetail: { transform: [{ scale: 1.35 }] },
   photoActions: { flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: SPACING.concentricPadding },
   updateSurface: { backgroundColor: ui.readingSurface, borderColor: ui.line, borderWidth: StyleSheet.hairlineWidth,
     borderRadius: RADIUS.cardInner },

@@ -405,6 +405,11 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
     ? JSON.stringify([viewerKey, archiveHome?.companionId]) : undefined;
   const homeVisible = route.type === "root" && route.tab === "home";
   const homeLayoutScopeKey = homeScope && JSON.stringify([homeScope.ownerId, homeScope.companionId]);
+  const [focusedHomeKey, setFocusedHomeKey] = useState<string>();
+  const homeFocused = homeVisible && !!homeLayoutScopeKey && focusedHomeKey === homeLayoutScopeKey;
+  useEffect(() => {
+    setFocusedHomeKey(key => homeVisible && key === homeLayoutScopeKey ? key : undefined);
+  }, [homeVisible, homeLayoutScopeKey]);
   const [pendingHomeLayout, setPendingHomeLayout] = useState<string>();
   useEffect(() => {
     setPendingHomeLayout(current => current === homeLayoutScopeKey ? current : undefined);
@@ -1229,6 +1234,13 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
   }
 
   useEffect(() => {
+    if (homeFocused) {
+      const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
+        setFocusedHomeKey(undefined);
+        return true;
+      });
+      return () => subscription.remove();
+    }
     if (route.type === "root" || route.type === "compose-post" || route.type === "bring-companion" || route.type === "chat-settings" || (route.type === "edit-human-profile" && ownerId && client.api.community)) return;
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
       if (route.type === "local-agent" && localAgentBack.current) localAgentBack.current();
@@ -1237,7 +1249,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
       return true;
     });
     return () => subscription.remove();
-  }, [route, nav, identityId, reducedMotion]);
+  }, [route, nav, identityId, reducedMotion, homeFocused]);
 
   useEffect(() => {
     if (!pendingPush || !features || !appActive || !viewer || identitySwitchPending) return;
@@ -1359,7 +1371,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
     {homeVisible && <RoomBackdrop night={roomNight} />}
     <SafeAreaView style={styles.safe} onLayout={event => setFrameHeight(event.nativeEvent.layout.height)}>
     <View onLayout={({ nativeEvent: { layout } }) => setSafeBottomY(layout.y + layout.height)}
-      style={[styles.content, route.type === "root" && !fullHeightFeed && { paddingBottom: clearance - CHROME.scrollBottomClearance }]}>
+      style={[styles.content, route.type === "root" && !fullHeightFeed && !homeFocused && { paddingBottom: clearance - CHROME.scrollBottomClearance }]}>
       <StatusBar style={skin.isDark ? "light" : "dark"} />
       <ConnectionBanner active={appActive} />
       {!sheets.length && !identityMistVisible && banner?.lastMessage && <NewMessageBanner key={`${banner.id}:${banner.lastMessage.id}`} chat={banner} onDismiss={inbox.clearIncoming}
@@ -1468,6 +1480,9 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
           key={JSON.stringify([viewerKey, homeScope?.ownerId, homeCompanion?.companionId])}
           chatClient={localChat}
           scope={homeScope}
+          focused={homeFocused}
+          onFocusRoom={homeLayoutScopeKey ? () => setFocusedHomeKey(homeLayoutScopeKey) : undefined}
+          onExitRoomFocus={() => setFocusedHomeKey(undefined)}
           previewSimpleLayout={!!homeLayoutScopeKey && pendingHomeLayout === homeLayoutScopeKey}
           onPreviewSimpleLayoutOpened={() => setPendingHomeLayout(undefined)}
           isActive={homeVisible && !switcherOpen}
@@ -2079,7 +2094,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
         />
       )}
 
-      {!isMoment && route.type === "root" && (
+      {!isMoment && !homeFocused && route.type === "root" && (
         <FloatingGlassTabs bottomInset={bottomInset} clearance={clearance} onHeight={setDockHeight}
           current={nav.rootTab}
           messagesBadge={messagesBadge}
