@@ -15,6 +15,7 @@ import { PressableScale } from "./PressableScale";
 import { LiquidGlassSurface } from "./LiquidGlassSurface";
 import { PearlTransitionLoader } from "./PearlTransitionLoader";
 import { hideRoomSlot, ORIGINAL_DECOR, type RoomDecor } from "../home/roomLayout";
+import { roomCameraFrame, type RoomCameraPosition } from "../room/roomCamera";
 
 const ACTIONS = [["WAVE", "挥手"], ["PAT_HEAD", "摸头"], ["HUG", "抱抱"], ["CUDDLE", "贴贴"]] as const;
 const ACTOR_IDS = ["companion", "user"] as const;
@@ -95,7 +96,8 @@ function spriteFor(frame: ActorFrame): CharacterAction {
   return frame.wave ? "wave" : "idle";
 }
 
-export function PearlInteractiveRoom({ onNightChange, companionName, isActive = true, externalAction, companionSpeech, onAction, onOpenDiary, diaryLifted = false, onOpenChat, onCapture, capturing = false, onRetryLoad, topLeftAccessory, decor = ORIGINAL_DECOR }: {
+export function PearlInteractiveRoom({ onNightChange, companionName, isActive = true, externalAction, companionSpeech, onAction, onOpenDiary, diaryLifted = false, onOpenChat, onCapture, capturing = false, onRetryLoad, topLeftAccessory, decor = ORIGINAL_DECOR, camera }: {
+  camera?: RoomCameraPosition;
   decor?: RoomDecor;
   onNightChange?: (night: boolean) => void;
   companionName: string;
@@ -217,7 +219,9 @@ export function PearlInteractiveRoom({ onNightChange, companionName, isActive = 
         </PressableScale>}
       </View>
     </View>
-    <View style={[styles.frame, { borderColor: skin.colors.border, backgroundColor: skin.colors.canvas }]}
+    <View style={styles.viewport}>
+    <View style={[styles.frame, camera && roomCameraFrame(camera),
+      { borderColor: skin.colors.border, backgroundColor: skin.colors.canvas }]}
     onLayout={event => {
       const { width, height } = event.nativeEvent.layout;
       if (width > 0 && height > 0) setSize(previous => previous.width === width && previous.height === height ? previous : { width, height });
@@ -317,6 +321,7 @@ export function PearlInteractiveRoom({ onNightChange, companionName, isActive = 
       </Pressable>
     </View>}
     </View>
+    </View>
     {(ready || onOpenChat) && <View style={styles.roomControls} pointerEvents="box-none">
       {ready && menu && (
         <LiquidGlassSurface glass borderRadius={RADIUS.cardInner} style={styles.menuGlass}>
@@ -358,6 +363,7 @@ export function PearlInteractiveRoom({ onNightChange, companionName, isActive = 
 }
 
 const styles = StyleSheet.create({
+  viewport: { width: "100%", aspectRatio: .8, borderRadius: RADIUS.roomFrame, overflow: "hidden" },
   frame: { width: "100%", aspectRatio: .8, borderRadius: RADIUS.roomFrame, borderWidth: 1, overflow: "hidden" },
   night: { zIndex: 950 },
   zzz: { position: "absolute", zIndex: 960, fontSize: 14, fontWeight: "700" },
