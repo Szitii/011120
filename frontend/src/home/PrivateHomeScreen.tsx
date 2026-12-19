@@ -21,9 +21,7 @@ import { RoomEditorDrawer, type RoomArtworkDraft } from "./RoomEditorDrawer";
 import { editorTabForRoomSlot, type HomeEditorTab, type WallArtSide } from "./roomEditor";
 import { applyRoomDecor, ORIGINAL_DECOR, sameDecor, type RoomDecor, type RoomLayout } from "./roomLayout";
 import { ImmersiveChatOverlay } from "./ImmersiveChatOverlay";
-import { OfficialRoomArtworkSheet } from "./OfficialRoomArtworkSheet";
-import type { OfficialRoomArtwork } from "./roomOfficialArtwork";
-import { RoomLocalArtworkSheet } from "./RoomLocalArtworkSheet";
+import { OFFICIAL_ROOM_ART, type OfficialRoomArtwork } from "./roomOfficialArtwork";
 import { useRoomLocalArtwork } from "./useRoomLocalArtwork";
 import { DewdropLoader } from "../components/DewdropLoader";
 import { CommunityButton } from "../community/components";
@@ -138,10 +136,9 @@ export function PrivateHomeScreen({
     }
   }, [focused]);
   const roomLayout = useRoomLayout(scope);
-  const [layoutMode, setLayoutMode] = useState<"closed" | "editor" | "simple" | "artwork">("closed");
-  const [officialArtwork, setOfficialArtwork] = useState<OfficialRoomArtwork>();
+  const [layoutMode, setLayoutMode] = useState<"closed" | "editor" | "simple">("closed");
   const editingRoom = (layoutMode === "editor" || layoutMode === "simple") && !!scope && isActive && !switcherOpen && !focused;
-  const layoutOpen = editingRoom || layoutMode === "artwork" || !!officialArtwork;
+  const layoutOpen = editingRoom;
   const localArtwork = useRoomLocalArtwork(scope);
   const [editorTab, setEditorTab] = useState<HomeEditorTab>("looks");
   const [editorArtSide, setEditorArtSide] = useState<WallArtSide>("left");
@@ -156,10 +153,19 @@ export function PrivateHomeScreen({
     return () => onEditingChange?.(false);
   }, [editingRoom, onEditingChange]);
 
-  const enterInlineEditor = (mode: "editor" | "simple") => {
+  const enterInlineEditor = (mode: "editor" | "simple", official?: OfficialRoomArtwork) => {
     const base = roomLayout.value?.applied ?? ORIGINAL_DECOR;
-    setDraftDecor(mode === "simple" ? { rug: false, wallArt: false } : base);
-    setDraftArtwork({});
+    if (official) {
+      const sample = OFFICIAL_ROOM_ART[official];
+      const nextArtwork: RoomArtworkDraft = {};
+      if ("slot_window" in sample.sources) nextArtwork.slot_window = sample.sources.slot_window;
+      if ("slot_rug" in sample.sources) nextArtwork.slot_rug = sample.sources.slot_rug;
+      setDraftDecor({ ...base, rug: true });
+      setDraftArtwork(nextArtwork);
+    } else {
+      setDraftDecor(mode === "simple" ? { rug: false, wallArt: false } : base);
+      setDraftArtwork({});
+    }
     setEditorTab("looks");
     setHoldingCompare(false);
     setConfirmDiscard(false);
@@ -169,18 +175,12 @@ export function PrivateHomeScreen({
   useEffect(() => {
     if (!isActive || switcherOpen || focused) {
       setLayoutMode("closed");
-      setOfficialArtwork(undefined);
     }
   }, [focused, isActive, switcherOpen]);
   useEffect(() => {
     if ((!previewSimpleLayout && !previewOfficialArtwork) || !isActive || switcherOpen || focused) return;
-    if (previewOfficialArtwork) {
-      setLayoutMode("closed");
-      setOfficialArtwork(previewOfficialArtwork);
-    } else {
-      setOfficialArtwork(undefined);
-      enterInlineEditor("simple");
-    }
+    if (previewOfficialArtwork) enterInlineEditor("editor", previewOfficialArtwork);
+    else enterInlineEditor("simple");
     onPreviewSimpleLayoutOpened?.();
   }, [focused, previewSimpleLayout, previewOfficialArtwork, isActive, switcherOpen, onPreviewSimpleLayoutOpened]);
 
@@ -522,12 +522,6 @@ export function PrivateHomeScreen({
           } : undefined}
         />
       </>}
-      {scope && layoutMode === "artwork" && isActive && !switcherOpen &&
-        <RoomLocalArtworkSheet key={JSON.stringify(scope)} controller={localArtwork}
-          decor={roomLayout.value?.applied} onClose={() => setLayoutMode("closed")} />}
-      {scope && officialArtwork && isActive && !switcherOpen &&
-        <OfficialRoomArtworkSheet key={officialArtwork} id={officialArtwork} controller={localArtwork}
-          decor={roomLayout.value?.applied} onClose={() => setOfficialArtwork(undefined)} />}
       <BottomSheet settled visible={!!roomPhoto.uri && foreground && isActive && !switcherOpen}
         title={focused ? "沉浸取景预览" : "照片预览"} onClose={roomPhoto.close}>
         {roomPhoto.uri && <RoomPhotoPreview key={roomPhoto.uri} uri={roomPhoto.uri} saving={roomPhoto.saving}
