@@ -17,6 +17,8 @@ import { useRoomPhoto } from "./useRoomPhoto";
 import { useRoomLayout } from "./useRoomLayout";
 import { ROOM_CAMERA_POSITIONS, type RoomCameraPosition } from "../room/roomCamera";
 import { RoomLayoutSheet } from "./RoomLayoutSheet";
+import { OfficialRoomArtworkSheet } from "./OfficialRoomArtworkSheet";
+import type { OfficialRoomArtwork } from "./roomOfficialArtwork";
 import { RoomLocalArtworkSheet } from "./RoomLocalArtworkSheet";
 import { useRoomLocalArtwork } from "./useRoomLocalArtwork";
 import { DewdropLoader } from "../components/DewdropLoader";
@@ -61,6 +63,7 @@ export function PrivateHomeScreen({
   onHomeWeek,
   onOpenImportantDays,
   previewSimpleLayout = false,
+  previewOfficialArtwork,
   onPreviewSimpleLayoutOpened,
   focused = false,
   onFocusRoom,
@@ -91,6 +94,7 @@ export function PrivateHomeScreen({
   onHomeWeek?: () => void;
   onOpenImportantDays?: () => void;
   previewSimpleLayout?: boolean;
+  previewOfficialArtwork?: OfficialRoomArtwork;
   onPreviewSimpleLayoutOpened?: () => void;
   focused?: boolean;
   onFocusRoom?: () => void;
@@ -119,16 +123,26 @@ export function PrivateHomeScreen({
   }, [focused]);
   const roomLayout = useRoomLayout(scope);
   const [layoutMode, setLayoutMode] = useState<"closed" | "editor" | "simple" | "artwork">("closed");
-  const layoutOpen = layoutMode !== "closed";
-  const localArtwork = useRoomLocalArtwork(scope, layoutMode === "artwork");
+  const [officialArtwork, setOfficialArtwork] = useState<OfficialRoomArtwork>();
+  const layoutOpen = layoutMode !== "closed" || !!officialArtwork;
+  const localArtwork = useRoomLocalArtwork(scope);
   useEffect(() => {
-    if (!isActive || switcherOpen) setLayoutMode("closed");
+    if (!isActive || switcherOpen) {
+      setLayoutMode("closed");
+      setOfficialArtwork(undefined);
+    }
   }, [isActive, switcherOpen]);
   useEffect(() => {
-    if (!previewSimpleLayout || !isActive || switcherOpen) return;
-    setLayoutMode("simple");
+    if ((!previewSimpleLayout && !previewOfficialArtwork) || !isActive || switcherOpen) return;
+    if (previewOfficialArtwork) {
+      setLayoutMode("closed");
+      setOfficialArtwork(previewOfficialArtwork);
+    } else {
+      setOfficialArtwork(undefined);
+      setLayoutMode("simple");
+    }
     onPreviewSimpleLayoutOpened?.();
-  }, [previewSimpleLayout, isActive, switcherOpen, onPreviewSimpleLayoutOpened]);
+  }, [previewSimpleLayout, previewOfficialArtwork, isActive, switcherOpen, onPreviewSimpleLayoutOpened]);
   const companionId = scope?.companionId;
   const companion = companions.find(item => item.companionId === companionId);
   const [viewport, setViewport] = useState({ offset: 0, height: 0 });
@@ -212,6 +226,7 @@ export function PrivateHomeScreen({
           companionName={companionName}
           isActive={isActive && !layoutOpen}
           camera={roomCamera}
+          artwork={localArtwork.installedUris}
           decor={roomLayout.value?.applied}
           externalAction={externalAction}
           companionSpeech={roomPhoto.capturing ? null : companionSpeech}
@@ -298,11 +313,14 @@ export function PrivateHomeScreen({
       </ScrollView>
       <TopGlassToast icon={roomPhoto.notice === "已存入相册。" ? "checkmark-circle-outline" : "alert-circle-outline"}
         message={roomPhoto.uri ? undefined : roomPhoto.notice || undefined} onHide={() => roomPhoto.setNotice("")} />
-      {scope && layoutOpen && layoutMode !== "artwork" && isActive && !switcherOpen &&
-        <RoomLayoutSheet controller={roomLayout} previewSimple={layoutMode === "simple"} onClose={() => setLayoutMode("closed")} />}
+      {scope && (layoutMode === "editor" || layoutMode === "simple") && isActive && !switcherOpen &&
+        <RoomLayoutSheet controller={roomLayout} artwork={localArtwork.installedUris} previewSimple={layoutMode === "simple"} onClose={() => setLayoutMode("closed")} />}
       {scope && layoutMode === "artwork" && isActive && !switcherOpen &&
         <RoomLocalArtworkSheet key={JSON.stringify(scope)} controller={localArtwork}
           decor={roomLayout.value?.applied} onClose={() => setLayoutMode("closed")} />}
+      {scope && officialArtwork && isActive && !switcherOpen &&
+        <OfficialRoomArtworkSheet key={officialArtwork} id={officialArtwork} controller={localArtwork}
+          decor={roomLayout.value?.applied} onClose={() => setOfficialArtwork(undefined)} />}
       <BottomSheet settled visible={!!roomPhoto.uri && foreground && isActive && !switcherOpen}
         title={roomPhoto.camera
           ? `${ROOM_CAMERA_POSITIONS.find(position => position.id === roomPhoto.camera)?.label ?? "近看"}取景预览`

@@ -15,7 +15,7 @@ import { MAX_SLOT_SKIN_BYTES, type RoomManifestSlot } from "./roomManifest";
 import type { useRoomLocalArtwork } from "./useRoomLocalArtwork";
 
 const LABELS = { slot_window: "窗景", slot_rug: "地毯" };
-type Candidate = { slot: RoomManifestSlot; uri: string; bytes: Uint8Array };
+type Candidate = { uri: string; bytes: Uint8Array };
 
 export function RoomLocalArtworkSheet({ controller, decor = ORIGINAL_DECOR, onClose }: {
   controller: ReturnType<typeof useRoomLocalArtwork>; decor?: RoomDecor; onClose: () => void;
@@ -53,7 +53,7 @@ export function RoomLocalArtworkSheet({ controller, decor = ORIGINAL_DECOR, onCl
       verified.release();
       if (live.current) {
         setComparing(false);
-        setCandidate({ slot, uri: file.uri, bytes });
+        setCandidate({ uri: file.uri, bytes });
       }
     } catch (error) {
       if (live.current) setMessage(error instanceof RoomLocalPngError ? error.message : "无法读取这张图片，请重新导出后再试。");
@@ -63,37 +63,50 @@ export function RoomLocalArtworkSheet({ controller, decor = ORIGINAL_DECOR, onCl
     }
   }
 
-  async function update(next?: Candidate) {
-    const ok = await controller.save(next?.slot ?? slot, next?.bytes);
+  async function update(action: Parameters<typeof controller.change>[1], success: string) {
+    const ok = await controller.change(slot, action);
     if (!live.current) return;
     if (ok) {
       setCandidate(undefined);
       setComparing(false);
     }
-    setMessage(ok ? (next ? "已保存到当前家机的试放记录。" : "已移除本机素材。") : "保存失败，原有试放记录仍保留。");
+    setMessage(ok ? success : "保存失败，原有布置仍保留。");
   }
+
+  const currentArtwork = controller.installedUris;
+  const draftUri = candidate?.uri ?? controller.uris?.[slot];
+  const preview = draftUri ? { ...currentArtwork, [slot]: draftUri } : currentArtwork;
+  const canApply = !!candidate || (!!draftUri && draftUri !== currentArtwork?.[slot]);
 
   return <BottomSheet settled visible title="素材试放" onClose={onClose}>
     <View style={styles.content}>
-      <Text style={{ color: ui.muted }}>试放记录保存在当前设备和家机，仅在这里查看。</Text>
+      <Text style={{ color: ui.muted }}>素材保存在当前设备，应用后仅改变当前家机的小家。</Text>
       {controller.loading ? <DewdropLoader size="sm" accessibilityLabel="正在读取试放记录" /> :
         <DraftPreview draft={{ ...decor, rug: true }}
-          artwork={comparing ? undefined : candidate ? { ...controller.uris, [candidate.slot]: candidate.uri } : controller.uris} />}
+          artwork={comparing ? currentArtwork : preview} />}
       <View style={styles.buttons}>
         {ROOM_LOCAL_SLOTS.map(item => <CommunityButton key={item} label={LABELS[item]} selected={item === slot}
           disabled={busy} onPress={() => { setSlot(item); setCandidate(undefined); setComparing(false); setMessage(""); }} />)}
       </View>
       <Text style={{ color: ui.muted }}>{slot === "slot_window" ? "440 × 274" : "460 × 346"} · 透明 PNG</Text>
+      {slot === "slot_rug" && !decor.rug && <Text style={{ color: ui.muted }}>
+        当前布置隐藏了地毯。应用素材后可在「布置小家」打开地毯。
+      </Text>}
       <View style={styles.buttons}>
-        {(!!candidate || !!Object.keys(controller.uris ?? {}).length) && <CommunityButton
-          label={comparing ? "返回试放效果" : "对比内置素材"} disabled={busy}
+        {canApply && <CommunityButton
+          label={comparing ? "返回试放效果" : "对比当前布置"} disabled={busy}
           onPress={() => setComparing(value => !value)} />}
         <CommunityButton label={picking ? "正在读取…" : "选择 PNG"} disabled={busy || controller.loading || controller.readError}
           onPress={() => void pick()} />
-        {!!controller.index?.[slot] && <CommunityButton label="移除本机素材" disabled={busy}
-          onPress={() => void update()} />}
-        {!!candidate && <CommunityButton label="保存试放" primary disabled={busy}
-          onPress={() => void update(candidate)} />}
+        {!!controller.index?.[slot] && <CommunityButton label="移除试放记录" disabled={busy}
+          onPress={() => void update({ kind: "remove-draft" }, "已移除试放记录。")} />}
+        {!!candidate && <CommunityButton label="保存试放" disabled={busy}
+          onPress={() => void update({ kind: "save", bytes: candidate.bytes }, "已保存试放记录。")} />}
+        {canApply && <CommunityButton label="应用到小家" primary disabled={busy || comparing}
+          onPress={() => void update(candidate ? { kind: "install", bytes: candidate.bytes } : { kind: "apply-saved" },
+            "已应用到当前小家。")} />}
+        {!!controller.installed?.[slot] && <CommunityButton label="恢复内置素材" disabled={busy}
+          onPress={() => void update({ kind: "restore" }, "已恢复内置素材。")} />}
       </View>
       {controller.readError && <Text accessibilityRole="alert" style={{ color: ui.ink }}>素材记录无法读取，当前使用内置素材。</Text>}
       {!!message && <Text accessibilityLiveRegion="polite" style={{ color: ui.ink }}>{message}</Text>}

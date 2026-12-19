@@ -15,6 +15,8 @@ import { PressableScale } from "./PressableScale";
 import { LiquidGlassSurface } from "./LiquidGlassSurface";
 import { PearlTransitionLoader } from "./PearlTransitionLoader";
 import { hideRoomSlot, ORIGINAL_DECOR, type RoomDecor } from "../home/roomLayout";
+import { RoomArtworkImage } from "../home/RoomArtworkImage";
+import type { LocalArtworkUris } from "../home/roomLocalArtwork";
 import { roomCameraFrame, type RoomCameraPosition } from "../room/roomCamera";
 
 const ACTIONS = [["WAVE", "挥手"], ["PAT_HEAD", "摸头"], ["HUG", "抱抱"], ["CUDDLE", "贴贴"]] as const;
@@ -43,16 +45,18 @@ const SceneImage = memo(function SceneImage({ source, onTexture }: { source: Roo
     priority="high" cachePolicy="memory-disk" onLoad={() => onTexture(source, true)} onError={() => onTexture(source, false)} />;
 });
 
-const Furniture = memo(function Furniture({ size, onTexture, diaryLifted, decor }: {
-  size: Size; onTexture: TextureResult; diaryLifted: boolean; decor: RoomDecor;
+const Furniture = memo(function Furniture({ size, onTexture, diaryLifted, decor, artwork }: {
+  size: Size; onTexture: TextureResult; diaryLifted: boolean; decor: RoomDecor; artwork?: LocalArtworkUris;
 }) {
   return <>
     <View pointerEvents="none" style={StyleSheet.absoluteFill}><SceneImage source={ROOM_BASE_IMAGE} onTexture={onTexture} /></View>
     {ROOM_SLOTS.map(slot => {
       const zIndex = slot.layer === "floor_base" ? 2 : slot.layer === "wall_back" ? 6 : depth(slot.sortY);
       const hidden = (slot === DIARY && diaryLifted) || hideRoomSlot(slot.id, decor);
+      const uri = (slot.id === "slot_window" || slot.id === "slot_rug") ? artwork?.[slot.id] : undefined;
+      const original = <SceneImage source={slot.source} onTexture={onTexture} />;
       return <View key={slot.id} pointerEvents="none" style={[box(size, slot.left, slot.top, slot.width, slot.height), { zIndex, opacity: hidden ? 0 : 1 }]}>
-        <SceneImage source={slot.source} onTexture={onTexture} />
+        {uri ? <RoomArtworkImage key={uri} uri={uri}>{original}</RoomArtworkImage> : original}
       </View>;
     })}
   </>;
@@ -96,8 +100,9 @@ function spriteFor(frame: ActorFrame): CharacterAction {
   return frame.wave ? "wave" : "idle";
 }
 
-export function PearlInteractiveRoom({ onNightChange, companionName, isActive = true, externalAction, companionSpeech, onAction, onOpenDiary, diaryLifted = false, onOpenChat, onCapture, capturing = false, onRetryLoad, topLeftAccessory, decor = ORIGINAL_DECOR, camera }: {
+export function PearlInteractiveRoom({ onNightChange, companionName, isActive = true, externalAction, companionSpeech, onAction, onOpenDiary, diaryLifted = false, onOpenChat, onCapture, capturing = false, onRetryLoad, topLeftAccessory, decor = ORIGINAL_DECOR, camera, artwork }: {
   camera?: RoomCameraPosition;
+  artwork?: LocalArtworkUris;
   decor?: RoomDecor;
   onNightChange?: (night: boolean) => void;
   companionName: string;
@@ -227,7 +232,7 @@ export function PearlInteractiveRoom({ onNightChange, companionName, isActive = 
       if (width > 0 && height > 0) setSize(previous => previous.width === width && previous.height === height ? previous : { width, height });
     }}>
     <View ref={scene} collapsable={false} testID="home-room-scene" style={StyleSheet.absoluteFill}>
-      <Furniture size={size} onTexture={onTexture} diaryLifted={diaryLifted} decor={decor} />
+      <Furniture size={size} onTexture={onTexture} diaryLifted={diaryLifted} decor={decor} artwork={artwork} />
       {renderActor("companion")}
       {renderActor("user")}
       {ACTOR_IDS.map(id => frame.actors[id].incoming && renderActor(id, frame.actors[id].incoming, true))}

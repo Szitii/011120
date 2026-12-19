@@ -78,6 +78,7 @@ import { TopGlassToast } from "./src/components/TopGlassToast";
 import { CommunityScreen, type ManagedProfileActions } from "./src/community/CommunityScreen";
 import { CommunitySearchScreen } from "./src/community/CommunitySearchScreen";
 import { SkillHallScreen } from "./src/community/SkillHallScreen";
+import type { OfficialRoomArtwork } from "./src/home/roomOfficialArtwork";
 import { CreationPlazaScreen } from "./src/community/CreationPlazaScreen";
 import { supportsSkillHall } from "./src/community/skill-hall";
 import { AgentDraftsScreen } from "./src/community/AgentDraftsScreen";
@@ -410,9 +411,9 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
   useEffect(() => {
     setFocusedHomeKey(key => homeVisible && key === homeLayoutScopeKey ? key : undefined);
   }, [homeVisible, homeLayoutScopeKey]);
-  const [pendingHomeLayout, setPendingHomeLayout] = useState<string>();
+  const [pendingHomeLayout, setPendingHomeLayout] = useState<{ scope: string; work: "simple" | OfficialRoomArtwork }>();
   useEffect(() => {
-    setPendingHomeLayout(current => current === homeLayoutScopeKey ? current : undefined);
+    setPendingHomeLayout(current => current?.scope === homeLayoutScopeKey ? current : undefined);
   }, [homeLayoutScopeKey]);
   const [roomNight, setRoomNight] = useState(skin.isDark);
   const homeOpacity = useRef(new Animated.Value(1)).current;
@@ -1483,7 +1484,9 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
           focused={homeFocused}
           onFocusRoom={homeLayoutScopeKey ? () => setFocusedHomeKey(homeLayoutScopeKey) : undefined}
           onExitRoomFocus={() => setFocusedHomeKey(undefined)}
-          previewSimpleLayout={!!homeLayoutScopeKey && pendingHomeLayout === homeLayoutScopeKey}
+          previewSimpleLayout={pendingHomeLayout?.scope === homeLayoutScopeKey && pendingHomeLayout?.work === "simple"}
+          previewOfficialArtwork={pendingHomeLayout?.scope === homeLayoutScopeKey && pendingHomeLayout?.work !== "simple"
+            ? pendingHomeLayout?.work : undefined}
           onPreviewSimpleLayoutOpened={() => setPendingHomeLayout(undefined)}
           isActive={homeVisible && !switcherOpen}
           inHomeStack={nav.rootTab === "home"}
@@ -1626,7 +1629,11 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
                 : undefined}
               onOpenTopic={authenticatedOwner && !isMockMode ? openTopicSearch : undefined}
               onPreviewHomeLayout={authenticatedOwner && !isMockMode && homeLayoutScopeKey ? () => {
-                setPendingHomeLayout(homeLayoutScopeKey);
+                setPendingHomeLayout({ scope: homeLayoutScopeKey, work: "simple" });
+                setNav(current => selectTab(current, "home"));
+              } : undefined}
+              onPreviewOfficialArtwork={authenticatedOwner && !isMockMode && homeLayoutScopeKey && Platform.OS !== "web" ? work => {
+                setPendingHomeLayout({ scope: homeLayoutScopeKey, work });
                 setNav(current => selectTab(current, "home"));
               } : undefined}
               onOpenPost={id => openCommunity({ type: "detail", id })}

@@ -19,6 +19,7 @@ import type { UiPalette } from "../theme/skinTokens";
 import type { OwnerCompanionSummary } from "../contracts";
 import type { CommunityClient } from "./client";
 import { AuthPostImage, CommunityButton, useCommunityStyles } from "./components";
+import { OFFICIAL_ROOM_ART, type OfficialRoomArtwork } from "../home/roomOfficialArtwork";
 import { SkillHallScreen } from "./SkillHallScreen";
 import type { SkillHallClient } from "./skill-hall";
 
@@ -45,6 +46,7 @@ export function CreationPlazaScreen({
   onCompose,
   onOpenTopic,
   onPreviewHomeLayout,
+  onPreviewOfficialArtwork,
   onOpenPost,
   onOpenAuthor,
   onOpenCompanionSkills,
@@ -62,6 +64,7 @@ export function CreationPlazaScreen({
   onCompose?: (topic?: string) => void;
   onOpenTopic?: (topic: string) => void;
   onPreviewHomeLayout?: () => void;
+  onPreviewOfficialArtwork?: (work: OfficialRoomArtwork) => void;
   onOpenPost?: (postId: string) => void;
   onOpenAuthor: (actorId: string) => void;
   onOpenCompanionSkills?: (companionId: string) => void;
@@ -233,6 +236,12 @@ export function CreationPlazaScreen({
                   <CommunityButton label="试用简约小家 · 免费" onPress={onPreviewHomeLayout} />
                 </View>
               )}
+              {onPreviewOfficialArtwork && (["moon", "morning"] as const).map(work => {
+                const { title } = OFFICIAL_ROOM_ART[work];
+                return matches(title, "官方免费小家素材") && <View key={work} style={{ alignItems: "flex-start" }}>
+                  <CommunityButton label={`试用${title} · 免费`} onPress={() => onPreviewOfficialArtwork(work)} />
+                </View>;
+              })}
               {!readPosts ? (
                 <GlassEmptyState icon="color-palette-outline" title="当前模式暂不支持浏览外观分享" />
               ) : appearanceLoading && appearancePosts.length === 0 ? (
