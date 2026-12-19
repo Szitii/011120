@@ -244,7 +244,7 @@ export function PrivateHomeScreen({
           } : undefined}
         onOpenChat={onOpenChat}
         onAction={submitAction}
-        onCapture={scope && !roomCamera ? scene => void roomPhoto.capture(scene) : undefined}
+        onCapture={scope ? scene => void roomPhoto.capture(scene, roomCamera) : undefined}
         capturing={roomPhoto.capturing}
         onRetryLoad={() => setRoomAttempt(attempt => attempt + 1)}
       />}
@@ -256,7 +256,6 @@ export function PrivateHomeScreen({
             onPress={() => setCamera(position.id)}
             disabled={roomPhoto.capturing || roomPhoto.saving || !!roomPhoto.uri || !!diaryFrame} />)}
         </View>}
-        {roomCamera && <Text style={styles.cameraHint}>切回全景可拍照</Text>}
         {scope && !focused && <Animated.View style={{ opacity: chromeOpacity }}>
           <View style={styles.layoutEntry}>
             <CommunityButton label="布置小家" disabled={roomPhoto.capturing || roomPhoto.saving || !!roomPhoto.uri}
@@ -296,7 +295,9 @@ export function PrivateHomeScreen({
       {scope && layoutOpen && isActive && !switcherOpen &&
         <RoomLayoutSheet controller={roomLayout} previewSimple={layoutMode === "simple"} onClose={() => setLayoutMode("closed")} />}
       <BottomSheet settled visible={!!roomPhoto.uri && foreground && isActive && !switcherOpen}
-        title="照片预览" onClose={roomPhoto.close}>
+        title={roomPhoto.camera
+          ? `${ROOM_CAMERA_POSITIONS.find(position => position.id === roomPhoto.camera)?.label ?? "近看"}取景预览`
+          : "全景照片预览"} onClose={roomPhoto.close}>
         {roomPhoto.uri && <RoomPhotoPreview key={roomPhoto.uri} uri={roomPhoto.uri} saving={roomPhoto.saving}
           notice={roomPhoto.notice} onClose={roomPhoto.close} onSave={() => void roomPhoto.save()} />}
       </BottomSheet>
@@ -372,7 +373,6 @@ function RoomPhotoPreview({ uri, saving, notice, onClose, onSave }: {
 }
 
 const createStyles = (ui: UiPalette) => StyleSheet.create({
-  cameraHint: { color: ui.muted, fontSize: 12, marginTop: SPACING.concentricPadding, textAlign: "center" },
   layoutLoading: { width: "100%", aspectRatio: .8, alignItems: "center", justifyContent: "center" },
   layoutEntry: { alignSelf: "center", marginTop: 4, flexDirection: "row", flexWrap: "wrap",
     justifyContent: "center", gap: SPACING.concentricPadding },
