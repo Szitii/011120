@@ -6,6 +6,7 @@ export const SIMPLE_DECOR: RoomDecor = { rug: false, wallArt: false };
 export type SavedRoomLook = { name: string; decor: RoomDecor };
 export const MAX_ROOM_LOOKS = 8;
 export const MAX_ROOM_LOOK_NAME = 20;
+export const MAX_ROOM_RECIPE_LENGTH = 1024;
 
 export type RoomLayout = { draft: RoomDecor; applied: RoomDecor; previous?: RoomDecor; looks?: SavedRoomLook[] };
 export const DEFAULT_ROOM_LAYOUT: RoomLayout = { draft: ORIGINAL_DECOR, applied: ORIGINAL_DECOR };
@@ -55,6 +56,22 @@ export function encodeRoomLayout(layout: RoomLayout): string {
   return JSON.stringify({ version: 1, room: "pixel.fixed.v1", ...layout });
 }
 
+export function inspectRoomLayout(raw: string | null):
+  | { kind: "ready"; value: RoomLayout }
+  | { kind: "incompatible" }
+  | { kind: "corrupt"; raw: string } {
+  if (raw === null) return { kind: "ready", value: DEFAULT_ROOM_LAYOUT };
+  try {
+    const header: unknown = JSON.parse(raw);
+    if (header && typeof header === "object" &&
+      (("version" in header && header.version !== 1) ||
+        ("room" in header && header.room !== "pixel.fixed.v1"))) return { kind: "incompatible" };
+    return { kind: "ready", value: parseRoomLayout(raw) };
+  } catch {
+    return { kind: "corrupt", raw };
+  }
+}
+
 export function applyRoomDecor(layout: RoomLayout, draft: RoomDecor): RoomLayout {
   if (sameDecor(layout.applied, draft)) return { ...layout, draft };
   return { ...layout, draft, applied: draft, previous: layout.applied };
@@ -90,6 +107,7 @@ export function encodeRoomLookRecipe(name: string, decor: RoomDecor): string {
 }
 
 export function parseRoomLookRecipe(raw: string): SavedRoomLook | undefined {
+  if (raw.length > MAX_ROOM_RECIPE_LENGTH) return undefined;
   try {
     const parsed: unknown = JSON.parse(raw.trim());
     if (!parsed || typeof parsed !== "object") return undefined;

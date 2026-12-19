@@ -1,9 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { homeStorageKey, type HomeScope } from "./keys";
-import { DEFAULT_ROOM_LAYOUT, encodeRoomLayout, parseRoomLayout, type RoomLayout } from "./roomLayout";
+import { DEFAULT_ROOM_LAYOUT, encodeRoomLayout, inspectRoomLayout, type RoomLayout } from "./roomLayout";
 
-type LayoutState = { key: string; value?: RoomLayout; error?: "read" | "write" };
+type LayoutState = {
+  key: string;
+  value?: RoomLayout;
+  error?: "read" | "incompatible" | "corrupt" | "write";
+  damagedRecord?: string;
+  resetFailed?: boolean;
+};
 
 export function useRoomLayout(scope: HomeScope | undefined) {
   const key = scope && homeStorageKey(scope, "room:layout");
@@ -18,8 +24,11 @@ export function useRoomLayout(scope: HomeScope | undefined) {
     if (!key) return;
     let current = true;
     void AsyncStorage.getItem(key).then(raw => {
-      const value = parseRoomLayout(raw);
-      if (current) setStored({ key, value });
+      if (!current) return;
+      const result = inspectRoomLayout(raw);
+      if (result.kind === "ready") setStored({ key, value: result.value });
+      else if (result.kind === "incompatible") setStored({ key, error: "incompatible" });
+      else setStored({ key, error: "corrupt", damagedRecord: result.raw });
     }).catch(() => {
       if (current) setStored({ key, error: "read" });
     });
@@ -48,23 +57,33 @@ export function useRoomLayout(scope: HomeScope | undefined) {
   return {
     value: current?.value,
     error: current?.error,
+    resetFailed: current?.resetFailed,
     loading: !!key && !current,
     saving: !!key && savingKey === key,
     retry() {
-      if (!key || current?.error !== "read") return;
+      if (!key || !current?.error || current.error === "write" || writes.current.has(key)) return;
       setStored(undefined);
       setAttempt(old => old + 1);
     },
     async resetDefault(): Promise<boolean> {
-      if (!key || writes.current.has(key)) return false;
+      if (!key || current?.error !== "corrupt" || current.damagedRecord === undefined || writes.current.has(key)) return false;
       writes.current.add(key);
       setSavingKey(key);
       try {
+        // A retry or another visit may already have recovered this record.
+        if (await AsyncStorage.getItem(key) !== current.damagedRecord) {
+          if (currentKey.current === key) {
+            setStored(undefined);
+            setAttempt(old => old + 1);
+          }
+          return false;
+        }
+        await AsyncStorage.setItem(key + ":recovery-backup", current.damagedRecord);
         await AsyncStorage.setItem(key, encodeRoomLayout(DEFAULT_ROOM_LAYOUT));
         if (currentKey.current === key) setStored({ key, value: DEFAULT_ROOM_LAYOUT });
         return true;
       } catch {
-        if (currentKey.current === key) setStored({ key, value: current?.value, error: "write" });
+        if (currentKey.current === key) setStored({ ...current, resetFailed: true });
         return false;
       } finally {
         writes.current.delete(key);

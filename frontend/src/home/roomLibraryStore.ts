@@ -45,7 +45,7 @@ export function collectWork(
   }
   const existing = state.entries.find(item => sameEntryRef(item, workId, revision));
   if (existing) {
-    if (existing.collected) return state;
+    if (existing.collected || existing.revoked) return state;
     return {
       ...state,
       entries: state.entries.map(item =>
@@ -71,7 +71,7 @@ export function uncollectWork(
     ...state,
     entries: state.entries
       .map(item => (sameEntryRef(item, workId, revision) ? { ...item, collected: false } : item))
-      .filter(item => item.collected || item.downloaded),
+      .filter(item => item.collected || item.downloaded || item.revoked),
   };
 }
 
@@ -115,7 +115,7 @@ export function clearWorkCache(
           ? { ...item, downloaded: false, localDigest: undefined }
           : item,
       )
-      .filter(item => item.collected || item.downloaded),
+      .filter(item => item.collected || item.downloaded || item.revoked),
   };
 }
 
@@ -124,6 +124,9 @@ export function revokeWorkEntry(
   workId: string,
   revision?: number,
 ): RoomLibraryState {
+  if (revision !== undefined && !state.entries.some(item => sameEntryRef(item, workId, revision))) {
+    return { ...state, entries: [...state.entries, { workId, revision, collected: false, downloaded: false, revoked: true }] };
+  }
   return {
     ...state,
     entries: state.entries.map(item =>

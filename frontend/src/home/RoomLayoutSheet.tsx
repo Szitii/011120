@@ -13,7 +13,7 @@ import { BED_QUILT_OVERLAY, BOY_SPRITES, GIRL_SPRITES, ROOM_BASE_IMAGE, ROOM_SLO
 import { SPAWN } from "../room/geometry";
 import { RADIUS, SPACING } from "../theme/layoutTokens";
 import { useSkin } from "../theme/SkinProvider";
-import { applyRoomDecor, encodeRoomLookRecipe, hideRoomSlot, MAX_ROOM_LOOK_NAME, MAX_ROOM_LOOKS, normalizeRoomLookName,
+import { applyRoomDecor, encodeRoomLookRecipe, hideRoomSlot, MAX_ROOM_LOOK_NAME, MAX_ROOM_LOOKS, MAX_ROOM_RECIPE_LENGTH, normalizeRoomLookName,
   ORIGINAL_DECOR, parseRoomLookRecipe, renameRoomLook, restoreRoomDecor, sameDecor, saveRoomLook, SIMPLE_DECOR, type RoomDecor, type RoomLayout } from "./roomLayout";
 import type { useRoomLayout } from "./useRoomLayout";
 
@@ -75,7 +75,8 @@ function LayoutEditor({ layout, saving, save, previewSimple }: {
   const [renaming, setRenaming] = useState<{ from: string; to: string }>();
   const [recipeInput, setRecipeInput] = useState<string>();
   const looks = layout.looks ?? [];
-  const selectedLook = looks.find(look => sameDecor(draft, look.decor));
+  const [selectedLookName, setSelectedLookName] = useState<string>();
+  const selectedLook = looks.find(look => look.name === selectedLookName && sameDecor(draft, look.decor));
   const name = lookName === undefined ? undefined : normalizeRoomLookName(lookName);
   const duplicateName = !!name && looks.some(look => look.name === name);
   const renameTarget = renaming ? normalizeRoomLookName(renaming.to) : undefined;
@@ -83,8 +84,10 @@ function LayoutEditor({ layout, saving, save, previewSimple }: {
     && looks.some(look => look.name === renameTarget);
   const parsedRecipe = recipeInput === undefined ? undefined : parseRoomLookRecipe(recipeInput);
   const isApplied = sameDecor(draft, layout.applied);
-  function choose(next: RoomDecor) {
+  function choose(next: RoomDecor, savedName?: string) {
     setDraft(next);
+    setSelectedLookName(savedName);
+    setRenaming(undefined);
     setComparing(false);
     setMessage("");
   }
@@ -92,6 +95,7 @@ function LayoutEditor({ layout, saving, save, previewSimple }: {
     setMessage("");
     if (await save(next)) {
       setDraft(next.draft);
+      if (!sameDecor(next.draft, draft)) setSelectedLookName(undefined);
       setComparing(false);
       setMessage(success);
     }
@@ -103,6 +107,7 @@ function LayoutEditor({ layout, saving, save, previewSimple }: {
     if (!next) return;
     if (await save(next)) {
       setLookName(undefined);
+      setSelectedLookName(name);
       setMessage("已保存到我的搭配。");
     }
   }
@@ -113,17 +118,18 @@ function LayoutEditor({ layout, saving, save, previewSimple }: {
     if (!next) return;
     if (await save(next)) {
       setRenaming(undefined);
+      setSelectedLookName(renameTarget);
       setMessage("已重命名搭配。");
     }
   }
 
   async function importRecipe() {
     if (!parsedRecipe) return;
-    setDraft(parsedRecipe.decor);
-    setComparing(false);
+    choose(parsedRecipe.decor);
     const saved = saveRoomLook(layout, parsedRecipe.name, parsedRecipe.decor);
     if (saved && await save(saved)) {
       setRecipeInput(undefined);
+      setSelectedLookName(parsedRecipe.name);
       setMessage(`已导入并保存「${parsedRecipe.name}」。`);
       return;
     }
@@ -144,6 +150,7 @@ function LayoutEditor({ layout, saving, save, previewSimple }: {
     if (!removing) return;
     if (await save({ ...layout, looks: looks.filter(look => look.name !== removing) })) {
       setRemoving(undefined);
+      if (removing === selectedLookName) setSelectedLookName(undefined);
       setMessage("已移除这套搭配。");
     }
   }
@@ -158,7 +165,7 @@ function LayoutEditor({ layout, saving, save, previewSimple }: {
         onPress={() => choose(SIMPLE_DECOR)} />
       {looks.map(look => <View key={look.name} style={styles.savedLookItem}>
         <CommunityButton label={look.name} accessibilityLabel={`预览${look.name}`}
-          selected={!comparing && sameDecor(draft, look.decor)} disabled={saving} onPress={() => choose(look.decor)} />
+          selected={!comparing && selectedLook?.name === look.name} disabled={saving} onPress={() => choose(look.decor, look.name)} />
         <CommunityButton label="×" accessibilityLabel={`移除${look.name}`} disabled={saving}
           onPress={() => { setRemoving(look.name); setRenaming(undefined); setRecipeInput(undefined); setMessage(""); }} />
       </View>)}
@@ -197,9 +204,11 @@ function LayoutEditor({ layout, saving, save, previewSimple }: {
     </View>}
     {recipeInput !== undefined && <View style={styles.confirmBox}>
       <WellTextInput value={recipeInput} onChangeText={setRecipeInput} editable={!saving}
-        accessibilityLabel="粘贴搭配配方" placeholder="粘贴分享的搭配配方文本" />
+        accessibilityLabel="粘贴搭配配方" placeholder="粘贴分享的搭配配方文本" maxLength={MAX_ROOM_RECIPE_LENGTH + 1} />
       {!!recipeInput.trim() && !parsedRecipe && (
-        <Text accessibilityRole="alert" style={{ color: ui.ink }}>配方格式无效，请检查后重试。</Text>
+        <Text accessibilityRole="alert" style={{ color: ui.ink }}>
+          {recipeInput.length > MAX_ROOM_RECIPE_LENGTH ? "配方太长，请只粘贴搭配配方。" : "配方格式无效，请检查后重试。"}
+        </Text>
       )}
       <View style={styles.buttons}>
         <CommunityButton label="取消" disabled={saving} onPress={() => setRecipeInput(undefined)} />
@@ -225,7 +234,7 @@ function LayoutEditor({ layout, saving, save, previewSimple }: {
         onPress={() => void commit(restoreRoomDecor(layout), "已恢复上一套布置。")} />}
       <View style={styles.primaryAction}>
         <CommunityButton label={saving ? "正在应用…" : isApplied ? "已应用到小家" : "应用到小家"} primary
-          disabled={isApplied || saving}
+          disabled={isApplied || comparing || saving}
           onPress={() => void commit(applyRoomDecor(layout, draft), "已应用到当前小家。")} />
       </View>
     </View>
@@ -241,12 +250,18 @@ export function RoomLayoutSheet({ controller, previewSimple, onClose }: {
     <View style={styles.content}>
       {controller.loading && <DewdropLoader size="sm" accessibilityLabel="正在读取布置" />}
       {controller.value && <LayoutEditor layout={controller.value} saving={controller.saving} save={controller.save} previewSimple={previewSimple} />}
-      {controller.error === "read" && <>
-        <Text accessibilityRole="alert" style={{ color: ui.ink }}>无法读取布置，原有记录仍保留。</Text>
+      {(controller.error === "read" || controller.error === "incompatible" || controller.error === "corrupt") && <>
+        <Text accessibilityRole="alert" style={{ color: ui.ink }}>
+          {controller.error === "incompatible" ? "当前版本无法打开这套布置，原有记录仍保留。"
+            : controller.error === "corrupt" ? "布置记录损坏，可以先备份再恢复默认。"
+            : "无法读取布置，原有记录仍保留。"}
+        </Text>
         <View style={styles.buttons}>
           <CommunityButton label="重新读取" disabled={controller.saving} onPress={controller.retry} />
-          <CommunityButton label="恢复默认布置" disabled={controller.saving} onPress={() => void controller.resetDefault()} />
+          {controller.error === "corrupt" && <CommunityButton label="备份并恢复默认" disabled={controller.saving}
+            onPress={() => void controller.resetDefault()} />}
         </View>
+        {controller.resetFailed && <Text accessibilityRole="alert" style={{ color: ui.ink }}>恢复失败，原记录仍保留，可以重试。</Text>}
       </>}
       {controller.error === "write" && <Text accessibilityRole="alert" style={{ color: ui.ink }}>保存失败，小家的布置未改变，可以重试。</Text>}
     </View>
