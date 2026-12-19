@@ -411,6 +411,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
   const homeVisible = route.type === "root" && route.tab === "home";
   const homeLayoutScopeKey = homeScope && JSON.stringify([homeScope.ownerId, homeScope.companionId]);
   const [focusedHomeKey, setFocusedHomeKey] = useState<string>();
+  const [homeEditing, setHomeEditing] = useState(false);
   const homeFocused = homeVisible && !!homeLayoutScopeKey && focusedHomeKey === homeLayoutScopeKey;
   useEffect(() => {
     setFocusedHomeKey(key => homeVisible && key === homeLayoutScopeKey ? key : undefined);
@@ -1489,6 +1490,8 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
           immersiveInsets={homeFocused ? { top: safeTopInset, bottom: bottomInset } : undefined}
           onFocusRoom={homeLayoutScopeKey ? () => setFocusedHomeKey(homeLayoutScopeKey) : undefined}
           onExitRoomFocus={() => setFocusedHomeKey(undefined)}
+          onEditingChange={setHomeEditing}
+          onOpenPlaza={() => openFromTab("home", { type: "creation-plaza" })}
           previewSimpleLayout={pendingHomeLayout?.scope === homeLayoutScopeKey && pendingHomeLayout?.work === "simple"}
           previewOfficialArtwork={pendingHomeLayout?.scope === homeLayoutScopeKey && pendingHomeLayout?.work !== "simple"
             ? pendingHomeLayout?.work : undefined}
@@ -2106,7 +2109,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
         />
       )}
 
-      {!isMoment && !homeFocused && route.type === "root" && (
+      {!isMoment && !homeFocused && !homeEditing && route.type === "root" && (
         <FloatingGlassTabs bottomInset={bottomInset} clearance={clearance} onHeight={setDockHeight}
           current={nav.rootTab}
           messagesBadge={messagesBadge}
