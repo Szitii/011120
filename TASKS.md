@@ -1420,3 +1420,9 @@ W75 已复现并在分支修复。W76–W85 为历史讨论的巡检计划，未
 - [x] 创作广场外观栏提供「月光窗景」「晨雾小屋」两套随包免费样板。先在当前家机预览，确认后一次保存单件或组合，保留既有试放记录。
 - [x] 类型、575 项测试、差异检查及 iOS、Android 打包通过。新增旧记录兼容、活动文件保留、索引路径及官方 PNG 校验。
 - [ ] 真机待验单件与组合、离线重启、换家机、照片、缺图回退及大字号。线上投稿、审核、按版本领取及下载契约已在 [#243](https://github.com/Szitii/011120/issues/243#issuecomment-7872441383) 联系 @ly17147，待接口和环境。
+
+### 2026-12-20 02:38（北京时间）｜H4 沉浸模式近看手势平移与边界复位
+
+- [x] 在 `roomCamera.ts` 新增边界限制的近看平移计算（`clampRoomCameraOffset`、`applyRoomCameraPan`，严格锁定在 `[-25%, 0%]` 不露白边），并同步接入 `PearlInteractiveRoom.tsx`（`PanResponder` 阈值 > 6pt 不影响点按走动/互动）、`PrivateHomeScreen.tsx`（切换镜头或退出沉浸自动复位）及 `capture.ts` / `useRoomPhoto.ts`（按当前平移取景裁切 720×900 照片）。
+- [x] 在 `room-camera.test.ts` 补齐边界钳制、异常数值保护与偏移裁切单测，刷新 `protected-surfaces.test.ts` 保护摘要。
+- [ ] 待真机复核近看拖拽手感、点击走动不误触、边界不露白与退出复位。

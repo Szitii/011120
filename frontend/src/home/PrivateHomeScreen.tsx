@@ -15,7 +15,7 @@ import { useAppIsActive } from "../state/useAppIsActive";
 import type { CompanionAction } from "../../../contracts/companion-actions.ts";
 import { useRoomPhoto } from "./useRoomPhoto";
 import { useRoomLayout } from "./useRoomLayout";
-import { ROOM_CAMERA_POSITIONS, type RoomCameraPosition } from "../room/roomCamera";
+import { ROOM_CAMERA_POSITIONS, roomCameraDefaultOffset, type RoomCameraOffset, type RoomCameraPosition } from "../room/roomCamera";
 import { RoomLayoutSheet } from "./RoomLayoutSheet";
 import { OfficialRoomArtworkSheet } from "./OfficialRoomArtworkSheet";
 import type { OfficialRoomArtwork } from "./roomOfficialArtwork";
@@ -116,10 +116,15 @@ export function PrivateHomeScreen({
   const roomPhoto = useRoomPhoto(scope, isActive && foreground && !switcherOpen);
   const homeScroll = useRef<ComponentRef<typeof ScrollView>>(null);
   const [camera, setCamera] = useState<RoomCameraPosition>();
+  const [cameraOffset, setCameraOffset] = useState<RoomCameraOffset>();
   const roomCamera = focused ? camera : undefined;
+  const selectCamera = (next?: RoomCameraPosition) => {
+    setCamera(next);
+    setCameraOffset(next ? roomCameraDefaultOffset(next) : undefined);
+  };
   useEffect(() => {
     if (focused) homeScroll.current?.scrollTo({ y: 0, animated: false });
-    else setCamera(undefined);
+    else selectCamera(undefined);
   }, [focused]);
   const roomLayout = useRoomLayout(scope);
   const [layoutMode, setLayoutMode] = useState<"closed" | "editor" | "simple" | "artwork">("closed");
@@ -226,6 +231,8 @@ export function PrivateHomeScreen({
           companionName={companionName}
           isActive={isActive && !layoutOpen}
           camera={roomCamera}
+          cameraOffset={roomCamera ? cameraOffset : undefined}
+          onCameraOffsetChange={setCameraOffset}
           artwork={localArtwork.installedUris}
           decor={roomLayout.value?.applied}
           externalAction={externalAction}
@@ -262,16 +269,16 @@ export function PrivateHomeScreen({
           } : undefined}
         onOpenChat={onOpenChat}
         onAction={submitAction}
-        onCapture={scope ? scene => void roomPhoto.capture(scene, roomCamera) : undefined}
+        onCapture={scope ? scene => void roomPhoto.capture(scene, roomCamera, roomCamera ? cameraOffset : undefined) : undefined}
         capturing={roomPhoto.capturing}
         onRetryLoad={() => setRoomAttempt(attempt => attempt + 1)}
       />}
         {scope && focused && <View style={styles.layoutEntry}>
-          <CommunityButton label="全景" selected={!roomCamera} onPress={() => setCamera(undefined)}
+          <CommunityButton label="全景" selected={!roomCamera} onPress={() => selectCamera(undefined)}
             disabled={roomPhoto.capturing || roomPhoto.saving || !!roomPhoto.uri || !!diaryFrame} />
           {ROOM_CAMERA_POSITIONS.map(position => <CommunityButton key={position.id}
             label={position.label + "近看"} selected={roomCamera === position.id}
-            onPress={() => setCamera(position.id)}
+            onPress={() => selectCamera(position.id)}
             disabled={roomPhoto.capturing || roomPhoto.saving || !!roomPhoto.uri || !!diaryFrame} />)}
         </View>}
         {scope && !focused && <Animated.View style={{ opacity: chromeOpacity }}>

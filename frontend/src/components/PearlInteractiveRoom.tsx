@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useRef, useState, type ComponentRef, type ReactNode } from "react";
-import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { PanResponder, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { Image } from "expo-image";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import type { CompanionAction } from "../../../contracts/companion-actions.ts";
@@ -17,7 +17,7 @@ import { PearlTransitionLoader } from "./PearlTransitionLoader";
 import { hideRoomSlot, ORIGINAL_DECOR, type RoomDecor } from "../home/roomLayout";
 import { RoomArtworkImage } from "../home/RoomArtworkImage";
 import type { LocalArtworkUris } from "../home/roomLocalArtwork";
-import { roomCameraFrame, type RoomCameraPosition } from "../room/roomCamera";
+import { applyRoomCameraPan, roomCameraDefaultOffset, roomCameraFrame, type RoomCameraOffset, type RoomCameraPosition } from "../room/roomCamera";
 
 const ACTIONS = [["WAVE", "挥手"], ["PAT_HEAD", "摸头"], ["HUG", "抱抱"], ["CUDDLE", "贴贴"]] as const;
 const ACTOR_IDS = ["companion", "user"] as const;
@@ -100,8 +100,10 @@ function spriteFor(frame: ActorFrame): CharacterAction {
   return frame.wave ? "wave" : "idle";
 }
 
-export function PearlInteractiveRoom({ onNightChange, companionName, isActive = true, externalAction, companionSpeech, onAction, onOpenDiary, diaryLifted = false, onOpenChat, onCapture, capturing = false, onRetryLoad, topLeftAccessory, decor = ORIGINAL_DECOR, camera, artwork }: {
+export function PearlInteractiveRoom({ onNightChange, companionName, isActive = true, externalAction, companionSpeech, onAction, onOpenDiary, diaryLifted = false, onOpenChat, onCapture, capturing = false, onRetryLoad, topLeftAccessory, decor = ORIGINAL_DECOR, camera, cameraOffset, onCameraOffsetChange, artwork }: {
   camera?: RoomCameraPosition;
+  cameraOffset?: RoomCameraOffset;
+  onCameraOffsetChange?: (offset: RoomCameraOffset) => void;
   artwork?: LocalArtworkUris;
   decor?: RoomDecor;
   onNightChange?: (night: boolean) => void;
@@ -124,6 +126,32 @@ export function PearlInteractiveRoom({ onNightChange, companionName, isActive = 
   const [engine] = useState(() => new RoomEngine());
   const [frame, setFrame] = useState(() => engine.snapshot());
   const [size, setSize] = useState<Size>({ width: 344, height: 430 });
+  const viewportSizeRef = useRef<Size>({ width: 344, height: 430 });
+  const cameraRef = useRef(camera);
+  cameraRef.current = camera;
+  const cameraOffsetRef = useRef(cameraOffset);
+  cameraOffsetRef.current = cameraOffset;
+  const onCameraOffsetChangeRef = useRef(onCameraOffsetChange);
+  onCameraOffsetChangeRef.current = onCameraOffsetChange;
+  const panOriginRef = useRef<RoomCameraOffset | undefined>(undefined);
+  const panResponder = useRef(PanResponder.create({
+    onMoveShouldSetPanResponder: (_evt, gesture) =>
+      !!cameraRef.current && !!onCameraOffsetChangeRef.current
+      && (Math.abs(gesture.dx) > 6 || Math.abs(gesture.dy) > 6),
+    onPanResponderGrant: () => {
+      if (!cameraRef.current) return;
+      panOriginRef.current = cameraOffsetRef.current ?? roomCameraDefaultOffset(cameraRef.current);
+    },
+    onPanResponderMove: (_evt, gesture) => {
+      if (!cameraRef.current || !panOriginRef.current || !onCameraOffsetChangeRef.current) return;
+      const vp = viewportSizeRef.current;
+      onCameraOffsetChangeRef.current(
+        applyRoomCameraPan(panOriginRef.current, gesture.dx, gesture.dy, vp.width, vp.height),
+      );
+    },
+    onPanResponderRelease: () => { panOriginRef.current = undefined; },
+    onPanResponderTerminate: () => { panOriginRef.current = undefined; },
+  })).current;
   // 深色外观默认使用夜间光线；右上角的日/月按钮作为一次性手动覆盖。
   const [nightOverride, setNightOverride] = useState<boolean | null>(null);
   const night = nightOverride ?? skin.isDark;
@@ -224,8 +252,13 @@ export function PearlInteractiveRoom({ onNightChange, companionName, isActive = 
         </PressableScale>}
       </View>
     </View>
-    <View style={styles.viewport}>
-    <View style={[styles.frame, camera && roomCameraFrame(camera),
+    <View style={styles.viewport}
+      onLayout={event => {
+        const { width, height } = event.nativeEvent.layout;
+        if (width > 0 && height > 0) viewportSizeRef.current = { width, height };
+      }}
+      {...(camera && onCameraOffsetChange ? panResponder.panHandlers : {})}>
+    <View style={[styles.frame, camera && roomCameraFrame(camera, cameraOffset),
       { borderColor: skin.colors.border, backgroundColor: skin.colors.canvas }]}
     onLayout={event => {
       const { width, height } = event.nativeEvent.layout;

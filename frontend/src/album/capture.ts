@@ -2,7 +2,7 @@ import type { ComponentRef } from "react";
 import { Platform, type View } from "react-native";
 import { captureRef, releaseCapture } from "react-native-view-shot";
 import { File } from "expo-file-system";
-import { ROOM_PHOTO_SIZE, roomPhotoCrop, roomPhotoSourceSize, type RoomCameraPosition } from "../room/roomCamera";
+import { ROOM_PHOTO_SIZE, roomPhotoCrop, roomPhotoSourceSize, type RoomCameraOffset, type RoomCameraPosition } from "../room/roomCamera";
 
 export type RoomCapture = { uri: string; camera?: RoomCameraPosition; release: () => void };
 
@@ -15,7 +15,11 @@ function makeCapture(uri: string, dispose: () => void, camera?: RoomCameraPositi
   } };
 }
 
-export async function takeRoomCapture(scene: ComponentRef<typeof View>, camera?: RoomCameraPosition): Promise<RoomCapture> {
+export async function takeRoomCapture(
+  scene: ComponentRef<typeof View>,
+  camera?: RoomCameraPosition,
+  cameraOffset?: RoomCameraOffset,
+): Promise<RoomCapture> {
   const web = Platform.OS === "web";
   const source = await captureRef(scene, {
     ...roomPhotoSourceSize(camera),
@@ -34,7 +38,7 @@ export async function takeRoomCapture(scene: ComponentRef<typeof View>, camera?:
     let image: Awaited<ReturnType<typeof context.renderAsync>> | undefined;
     try {
       image = await context.renderAsync();
-      const crop = roomPhotoCrop(camera, image.width, image.height);
+      const crop = roomPhotoCrop(camera, image.width, image.height, cameraOffset);
       context.crop(crop);
       if (crop.width !== ROOM_PHOTO_SIZE.width || crop.height !== ROOM_PHOTO_SIZE.height) context.resize(ROOM_PHOTO_SIZE);
       const input = image;

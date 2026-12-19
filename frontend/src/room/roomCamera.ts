@@ -5,25 +5,59 @@ export const ROOM_CAMERA_POSITIONS = [
 ] as const;
 
 export type RoomCameraPosition = typeof ROOM_CAMERA_POSITIONS[number]["id"];
+export type RoomCameraOffset = { leftPct: number; topPct: number };
 export const ROOM_PHOTO_SIZE = { width: 720, height: 900 } as const;
 
 // Both dimensions grow equally so taps still use the room's own logical coordinates.
 const ROOM_ZOOM_PERCENT = 125;
-const CENTER_CROP_LEFT = (100 - ROOM_ZOOM_PERCENT) / 2;
+const MIN_PAN_PCT = 100 - ROOM_ZOOM_PERCENT;
+const CENTER_CROP_LEFT = MIN_PAN_PCT / 2;
 const PERSON_FOCUS_TOP = -7.5;
 const LEFT_OFFSET: Record<RoomCameraPosition, number> = {
   left: 0,
   center: CENTER_CROP_LEFT,
-  right: 100 - ROOM_ZOOM_PERCENT,
+  right: MIN_PAN_PCT,
 };
 
-export function roomCameraFrame(position: RoomCameraPosition) {
+export function roomCameraDefaultOffset(position: RoomCameraPosition): RoomCameraOffset {
+  return { leftPct: LEFT_OFFSET[position], topPct: PERSON_FOCUS_TOP };
+}
+
+export function clampRoomCameraOffset(offset: RoomCameraOffset): RoomCameraOffset {
+  const clamp = (value: number, fallback: number) =>
+    Number.isFinite(value) ? Math.max(MIN_PAN_PCT, Math.min(0, value)) : fallback;
+  return {
+    leftPct: clamp(offset.leftPct, CENTER_CROP_LEFT),
+    topPct: clamp(offset.topPct, PERSON_FOCUS_TOP),
+  };
+}
+
+export function applyRoomCameraPan(
+  origin: RoomCameraOffset,
+  dx: number,
+  dy: number,
+  viewportWidth: number,
+  viewportHeight: number,
+): RoomCameraOffset {
+  if (!Number.isFinite(viewportWidth) || viewportWidth <= 0 || !Number.isFinite(viewportHeight) || viewportHeight <= 0) {
+    return clampRoomCameraOffset(origin);
+  }
+  const safeDx = Number.isFinite(dx) ? dx : 0;
+  const safeDy = Number.isFinite(dy) ? dy : 0;
+  return clampRoomCameraOffset({
+    leftPct: origin.leftPct + (safeDx / viewportWidth) * 100,
+    topPct: origin.topPct + (safeDy / viewportHeight) * 100,
+  });
+}
+
+export function roomCameraFrame(position: RoomCameraPosition, offset?: RoomCameraOffset) {
+  const resolved = offset ? clampRoomCameraOffset(offset) : roomCameraDefaultOffset(position);
   return {
     position: "absolute",
     width: `${ROOM_ZOOM_PERCENT}%`,
     height: `${ROOM_ZOOM_PERCENT}%`,
-    left: `${LEFT_OFFSET[position]}%`,
-    top: `${PERSON_FOCUS_TOP}%`,
+    left: `${resolved.leftPct}%`,
+    top: `${resolved.topPct}%`,
   } as const;
 }
 
@@ -35,12 +69,13 @@ export function roomPhotoSourceSize(camera?: RoomCameraPosition) {
   };
 }
 
-export function roomPhotoCrop(camera: RoomCameraPosition, width: number, height: number) {
+export function roomPhotoCrop(camera: RoomCameraPosition, width: number, height: number, offset?: RoomCameraOffset) {
+  const resolved = offset ? clampRoomCameraOffset(offset) : roomCameraDefaultOffset(camera);
   const cropWidth = Math.round(width * 100 / ROOM_ZOOM_PERCENT);
   const cropHeight = Math.round(height * 100 / ROOM_ZOOM_PERCENT);
   return {
-    originX: Math.round(Math.abs(LEFT_OFFSET[camera]) * width / ROOM_ZOOM_PERCENT),
-    originY: Math.round(-PERSON_FOCUS_TOP * height / ROOM_ZOOM_PERCENT),
+    originX: Math.round(Math.abs(resolved.leftPct) * width / ROOM_ZOOM_PERCENT),
+    originY: Math.round(Math.abs(resolved.topPct) * height / ROOM_ZOOM_PERCENT),
     width: cropWidth,
     height: cropHeight,
   };
