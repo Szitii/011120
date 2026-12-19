@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file: blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>窗景与地毯试放</title>
+<style>
+  :root { font: 16px/1.55 system-ui, sans-serif; color: #2c2826; background: #f5f1ee; }
+  body { max-width: 1000px; margin: auto; padding: 20px 16px 36px; }
+  h1 { margin: 0; font-size: 1.65rem; }
+  main { display: grid; grid-template-columns: minmax(0, 510px) minmax(0, 1fr); gap: 18px; align-items: start; }
+  figure { margin: 0; position: relative; overflow: hidden; border-radius: 18px; aspect-ratio: 4/5; background: #ddd3ca; }
+  .layer { position: absolute; object-fit: contain; pointer-events: none; }
+  aside, fieldset { display: grid; gap: 10px; min-width: 0; grid-template-columns: minmax(0, 1fr); }
+  fieldset { margin: 0; border: 1px solid #d8ccc3; border-radius: 12px; background: #fffaf7; padding: 8px 12px 12px; }
+  label { display: grid; gap: 4px; min-width: 0; }
+  input, button { font: inherit; box-sizing: border-box; min-height: 44px; max-width: 100%; }
+  input { width: 100%; min-width: 0; }
+  input[type=text], input[type=number], button { border: 1px solid #b8a79a; border-radius: 8px; padding: 6px 10px; }
+  button { background: #fffaf7; color: inherit; cursor: pointer; }
+  button[aria-pressed=true], #export:enabled { background: #423731; color: white; }
+  button:disabled { opacity: .5; cursor: default; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .status { margin: 0; min-height: 1.55em; overflow-wrap: anywhere; }
+  .status[data-error=true] { color: #901f2b; }
+  @media (max-width: 680px) { main { grid-template-columns: minmax(0,1fr); } }
+</style>
+<header>
+  <h1>窗景与地毯试放</h1>
+  <p>选本机 PNG，检查规格并放进 4:5 房间预览。文件留在浏览器，下载的 JSON 是供团队复核的草稿清单。</p>
+</header>
+<main>
+  <figure id="room" aria-label="小家布置预览"></figure>
+  <aside>
+    <div class="actions">
+      <button id="show-preview" aria-pressed="true">试放效果</button>
+      <button id="show-default" aria-pressed="false">原有房间</button>
+    </div>
+    <fieldset>
+      <legend>窗景 · 440 × 274</legend>
+      <label>窗景 PNG<input type="file" id="window-input" accept=".png,image/png"></label>
+      <label>窗景作品编号<input id="window-id" type="text" value="draft-window" maxlength="64" spellcheck="false"></label>
+      <p id="window-status" class="status" role="status"></p>
+      <button id="window-clear" disabled>清除试放窗景</button>
+    </fieldset>
+    <fieldset>
+      <legend>地毯 · 460 × 346</legend>
+      <label>地毯 PNG<input type="file" id="rug-input" accept=".png,image/png"></label>
+      <label>地毯作品编号<input id="rug-id" type="text" value="draft-rug" maxlength="64" spellcheck="false"></label>
+      <p id="rug-status" class="status" role="status"></p>
+      <button id="rug-clear" disabled>清除试放地毯</button>
+    </fieldset>
+    <fieldset>
+      <legend>草稿清单</legend>
+      <label>搭配编号<input id="preset-id" type="text" value="draft-room" maxlength="64" spellcheck="false"></label>
+      <label>版本<input id="revision" type="number" min="1" max="999999" step="1" value="1"></label>
+      <p id="export-status" class="status" role="status"></p>
+      <button id="export" disabled>下载草稿清单</button>
+    </fieldset>
+  </aside>
+</main>
+<script>
+  const byId = id => document.getElementById(id);
+  const root = "../frontend/assets/room_v2/";
+  const slotSpecs = {
+    window: { id: "slot_window", template: "pixel.window.v1", width: 440, height: 274 },
+    rug: { id: "slot_rug", template: "pixel.rug.v1", width: 460, height: 346 },
+  };
+  const idPattern = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+  const maxBytes = 2 * 1024 * 1024;
+  const layers = [
+    ["room_base", 0, 0, 1, 1, 0], ["slot_rug", .30, .56, .56, .31, 2],
+    ["slot_window", .28, .08, .49, .24, 6], ["slot_pet", .48, .20, .11, .09, 6],
+    ["slot_art_left", .06, .05, .17, .13, 6], ["slot_art_right", .80, .08, .16, .12, 6],
+    ["slot_bed", .02, .22, .43, .34, 6], ["slot_cabinet", .65, .22, .33, .21, 6],
+    ["slot_lamp", .85, .26, .13, .24, 6], ["slot_mirror", .88, .37, .11, .31, 6],
+    ["slot_sofa", .41, .50, .34, .18, 580], ["slot_table", .44, .66, .28, .14, 780],
+    ["slot_diary", .60, .70, .09, .065, 800], ["slot_plant", .015, .59, .165, .27, 850],
+    ["slot_sofa_front", .41, .50, .34, .18, 680], ["slot_bed_quilt", .02, .22, .43, .34, 531],
+    ...[["boy_idle", .46], ["girl_idle", .60]].map(([id, x]) => {
+      const size = .175 * 1.15;
+      return [id, x - size / 2, .46 - size * .973, size, size, 461];
+    }),
+  ];
+  const images = new Map();
+  const assets = new Map();
+  const pending = new Set();
+  const generations = new Map();
+  let preview = true;
+
+  for (const [id, x, y, width, height, zIndex] of layers) {
+    const image = document.createElement("img");
+    image.className = "layer";
+    image.alt = "";
+    image.src = root + id + ".png";
+    Object.assign(image.style, { left: x * 100 + "%", top: y * 100 + "%", width: width * 100 + "%", height: height * 100 + "%", zIndex });
+    byId("room").append(image);
+    images.set(id, image);
+  }
+
+  function showPreview(value) {
+    preview = value;
+    byId("show-preview").setAttribute("aria-pressed", String(preview));
+    byId("show-default").setAttribute("aria-pressed", String(!preview));
+    for (const [slot, spec] of Object.entries(slotSpecs)) {
+      images.get(spec.id).src = preview && assets.has(slot) ? assets.get(slot).url : root + spec.id + ".png";
+    }
+  }
+
+  function inspectPng(bytes, spec) {
+    const data = new DataView(bytes);
+    if (data.byteLength < 45 || data.getUint32(0) !== 0x89504e47 || data.getUint32(4) !== 0x0d0a1a0a ||
+      data.getUint32(8) !== 13 || data.getUint32(12) !== 0x49484452) throw Error("请选择有效的 PNG 文件。");
+    const width = data.getUint32(16);
+    const height = data.getUint32(20);
+    if (width !== spec.width || height !== spec.height) {
+      throw Error("当前 " + width + " × " + height + "，需要 " + spec.width + " × " + spec.height + "。");
+    }
+    if (data.getUint8(24) !== 8 || data.getUint8(25) !== 6) throw Error("请按模板导出 RGBA 8 位透明 PNG。");
+    for (let offset = 8; offset + 12 <= data.byteLength;) {
+      const length = data.getUint32(offset);
+      const type = data.getUint32(offset + 4);
+      const end = offset + length + 12;
+      if (end > data.byteLength) break;
+      if ([0x6163544c, 0x6663544c, 0x66644154].includes(type)) throw Error("目前只接收静态 PNG。");
+      if (type === 0x49454e44 && length === 0 && end === data.byteLength) return;
+      offset = end;
+    }
+    throw Error("PNG 数据不完整，请重新导出。");
+  }
+
+  async function verifyImage(url, spec) {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    if (image.naturalWidth !== spec.width || image.naturalHeight !== spec.height) throw Error("解码尺寸与模板不符。");
+    const canvas = document.createElement("canvas");
+    canvas.width = spec.width;
+    canvas.height = spec.height;
+    const context = canvas.getContext("2d");
+    context.drawImage(image, 0, 0);
+    const pixels = context.getImageData(0, 0, spec.width, spec.height).data;
+    let transparent = false;
+    let visible = false;
+    for (let offset = 3; offset < pixels.length; offset += 4) {
+      transparent ||= pixels[offset] === 0;
+      visible ||= pixels[offset] > 0;
+      if (transparent && visible) return;
+    }
+    throw Error("图片需要保留透明留白和可见图层。");
+  }
+
+  async function loadSlot(slot, file) {
+    if (!file) return;
+    const generation = (generations.get(slot) || 0) + 1;
+    generations.set(slot, generation);
+    const status = byId(slot + "-status");
+    status.textContent = "正在校验…";
+    status.dataset.error = "false";
+    pending.add(slot);
+    updateExport();
+    let url;
+    try {
+      if (!file.size || file.size > maxBytes) throw Error("单张素材必须小于或等于 2 MiB。");
+      const bytes = await file.arrayBuffer();
+      inspectPng(bytes, slotSpecs[slot]);
+      url = URL.createObjectURL(new Blob([bytes], { type: "image/png" }));
+      await verifyImage(url, slotSpecs[slot]);
+      if (!crypto.subtle) throw Error("浏览器未提供本地文件摘要功能，请使用支持安全上下文的浏览器。");
+      const digest = await crypto.subtle.digest("SHA-256", bytes);
+      const sha256 = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+      if (generations.get(slot) !== generation) return;
+      const old = assets.get(slot);
+      assets.set(slot, { url, bytes: file.size, sha256 });
+      url = undefined;
+      showPreview(true);
+      if (old) URL.revokeObjectURL(old.url);
+      status.textContent = "已通过尺寸、透明度和格式检查 · " + Math.ceil(file.size / 1024) + " KiB";
+    } catch (error) {
+      if (generations.get(slot) === generation) {
+        status.dataset.error = "true";
+        status.textContent = error.message + (assets.has(slot) ? " 已保留上一次成功试放的文件。" : "");
+      }
+    } finally {
+      if (url) URL.revokeObjectURL(url);
+      if (generations.get(slot) === generation) {
+        pending.delete(slot);
+        updateExport();
+      }
+    }
+  }
+
+  function draftManifest() {
+    if (!assets.size || pending.size) return { message: "选择至少一张通过校验的素材。" };
+    const revision = Number(byId("revision").value);
+    const presetId = byId("preset-id").value.trim();
+    const specs = Object.keys(slotSpecs).filter(slot => assets.has(slot));
+    const ids = [presetId, ...specs.map(slot => byId(slot + "-id").value.trim())];
+    if (!Number.isSafeInteger(revision) || revision < 1 || revision > 999999) return { message: "版本需为 1 到 999999 的整数。" };
+    if (ids.some(id => !idPattern.test(id))) return { message: "编号以小写字母或数字开头，可含点、连字符和下划线。" };
+    if (new Set(ids).size !== ids.length) return { message: "搭配与单件作品的编号不能重复。" };
+    const common = { schemaVersion: 1, revision, requires: ["room.fixed.v1"], permissions: [] };
+    const slotSkins = specs.map((slot, index) => {
+      const { id, template, width, height } = slotSpecs[slot];
+      const { bytes, sha256 } = assets.get(slot);
+      const workId = ids[index + 1];
+      return { ...common, kind: "slotSkin", workId, template, target: id,
+        files: [{ role: "main", fileId: workId + "-r" + revision, mime: "image/png", width, height, bytes, sha256 }] };
+    });
+    const items = slotSkins.map(({ target, workId, revision }) => ({ target, workId, revision }));
+    return { value: { slotSkins, preset: { ...common, kind: "preset", workId: presetId, items } } };
+  }
+
+  function updateExport() {
+    const draft = draftManifest();
+    for (const slot of Object.keys(slotSpecs)) byId(slot + "-clear").disabled = !assets.has(slot) && !pending.has(slot);
+    byId("export").disabled = !draft.value;
+    byId("export-status").textContent = draft.value ? "可下载草稿。提交审核时请同时提供原 PNG。" : draft.message;
+  }
+
+  byId("show-preview").onclick = () => showPreview(true);
+  byId("show-default").onclick = () => showPreview(false);
+  for (const slot of Object.keys(slotSpecs)) {
+    byId(slot + "-input").onchange = event => {
+      const file = event.target.files[0];
+      event.target.value = "";
+      void loadSlot(slot, file);
+    };
+    byId(slot + "-id").oninput = updateExport;
+    byId(slot + "-clear").onclick = () => {
+      generations.set(slot, (generations.get(slot) || 0) + 1);
+      pending.delete(slot);
+      const current = assets.get(slot);
+      assets.delete(slot);
+      const status = byId(slot + "-status");
+      status.textContent = "";
+      status.dataset.error = "false";
+      showPreview(preview);
+      if (current) URL.revokeObjectURL(current.url);
+      updateExport();
+    };
+  }
+  byId("preset-id").oninput = updateExport;
+  byId("revision").oninput = updateExport;
+  byId("export").onclick = () => {
+    const { value } = draftManifest();
+    if (!value) return;
+    const url = URL.createObjectURL(new Blob([JSON.stringify(value, null, 2) + "\n"], { type: "application/json" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = value.preset.workId + "-draft.json";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  updateExport();
+</script>
+</html>
