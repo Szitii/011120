@@ -1,16 +1,55 @@
 import type { ComponentRef } from "react";
 import { Platform, type View } from "react-native";
 import { captureRef, releaseCapture } from "react-native-view-shot";
+import { File } from "expo-file-system";
+import { ROOM_PHOTO_SIZE, roomPhotoCrop, roomPhotoSourceSize, type RoomCameraPosition } from "../room/roomCamera";
 
-export function takeRoomCapture(scene: ComponentRef<typeof View>): Promise<string> {
-  return captureRef(scene, {
-    width: 720,
-    height: 900,
-    format: "png",
-    result: Platform.OS === "web" ? "data-uri" : "tmpfile",
-  });
+export type RoomCapture = { uri: string; camera?: RoomCameraPosition; release: () => void };
+
+function makeCapture(uri: string, dispose: () => void, camera?: RoomCameraPosition): RoomCapture {
+  let released = false;
+  return { uri, camera, release() {
+    if (released) return;
+    released = true;
+    try { dispose(); } catch { /* Cache cleanup must not change the save result. */ }
+  } };
 }
 
-export function releaseRoomCapture(uri: string): void {
-  if (Platform.OS !== "web") releaseCapture(uri);
+export async function takeRoomCapture(scene: ComponentRef<typeof View>, camera?: RoomCameraPosition): Promise<RoomCapture> {
+  const web = Platform.OS === "web";
+  const source = await captureRef(scene, {
+    ...roomPhotoSourceSize(camera),
+    format: "png",
+    result: web ? "data-uri" : "tmpfile",
+  });
+  const fullPhoto = makeCapture(source, () => {
+    if (!web) releaseCapture(source);
+    else if (source.startsWith("blob:")) URL.revokeObjectURL(source);
+  });
+  if (!camera) return fullPhoto;
+
+  try {
+    const { ImageManipulator, SaveFormat } = await import("expo-image-manipulator");
+    const context = ImageManipulator.manipulate(source);
+    let image: Awaited<ReturnType<typeof context.renderAsync>> | undefined;
+    try {
+      image = await context.renderAsync();
+      const crop = roomPhotoCrop(camera, image.width, image.height);
+      context.crop(crop);
+      if (crop.width !== ROOM_PHOTO_SIZE.width || crop.height !== ROOM_PHOTO_SIZE.height) context.resize(ROOM_PHOTO_SIZE);
+      const input = image;
+      image = undefined;
+      input.release();
+      image = await context.renderAsync();
+      const output = await image.saveAsync({ format: SaveFormat.PNG });
+      return makeCapture(output.uri, () => {
+        if (!web) new File(output.uri).delete();
+        else if (output.uri.startsWith("blob:")) URL.revokeObjectURL(output.uri);
+      }, camera);
+    } finally {
+      try { image?.release(); } finally { context.release(); }
+    }
+  } finally {
+    fullPhoto.release();
+  }
 }
