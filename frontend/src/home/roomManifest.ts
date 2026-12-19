@@ -102,7 +102,7 @@ function assertWorkId(value: unknown, label: string): string {
 }
 
 function assertPositiveInt(value: unknown, label: string): number {
-  if (typeof value !== "number" || !Number.isInteger(value) || value < 1) {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1) {
     throw new RoomManifestError("INVALID_ASSET", `${label} 必须为正整数`);
   }
   return value;
@@ -175,7 +175,7 @@ export function validateSlotSkinManifest(input: unknown): SlotSkinManifest {
   const requires = assertCapabilities(input.requires);
   const permissions = assertEmptyPermissions(input.permissions);
 
-  if (typeof input.template !== "string" || !(input.template in SLOT_TEMPLATE_SPECS)) {
+  if (typeof input.template !== "string" || !Object.hasOwn(SLOT_TEMPLATE_SPECS, input.template)) {
     throw new RoomManifestError("INCOMPATIBLE", "未知的槽位模板");
   }
   const template = input.template as RoomManifestTemplate;
@@ -334,8 +334,8 @@ export const BUILTIN_WINDOW_MANIFEST = validateSlotSkinManifest({
     mime: "image/png",
     width: 440,
     height: 274,
-    bytes: 82420,
-    sha256: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    bytes: 137653,
+    sha256: "c6d4477c92d241d7e4a3d6f88c151b9fc1d14c97faa050921b0be0b7151d17d8",
   }],
   permissions: [],
 });
@@ -354,8 +354,8 @@ export const BUILTIN_RUG_MANIFEST = validateSlotSkinManifest({
     mime: "image/png",
     width: 460,
     height: 346,
-    bytes: 64120,
-    sha256: "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+    bytes: 182979,
+    sha256: "35fe60f991309378a12ee79c1759e6403eac7af32bf0a18b39a720d908107932",
   }],
   permissions: [],
 });
