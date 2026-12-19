@@ -82,6 +82,43 @@ export function computeInitialCoupleTranslateX(
   return clampCameraTranslation(rawX, 0, maxX, 0).x;
 }
 
+export type ImmersiveViewportCropRatio = {
+  leftRatio: number;
+  topRatio: number;
+  widthRatio: number;
+  heightRatio: number;
+};
+
+export function computeImmersiveViewportCropRatio(
+  baseWidth: number,
+  baseHeight: number,
+  scale: number,
+  translateX: number,
+  translateY: number,
+  viewportWidth: number,
+  viewportHeight: number,
+): ImmersiveViewportCropRatio {
+  if (!Number.isFinite(baseWidth) || !Number.isFinite(baseHeight) || baseWidth <= 0 || baseHeight <= 0
+    || !Number.isFinite(viewportWidth) || !Number.isFinite(viewportHeight) || viewportWidth <= 0 || viewportHeight <= 0) {
+    return { leftRatio: 0, topRatio: 0, widthRatio: 1, heightRatio: 1 };
+  }
+  const safeScale = clampCameraScale(scale);
+  const bounds = computeMaxCameraPan(baseWidth, baseHeight, safeScale, viewportWidth, viewportHeight);
+  const clamped = clampCameraTranslation(translateX, translateY, bounds.maxX, bounds.maxY);
+  const scaledW = baseWidth * safeScale;
+  const scaledH = baseHeight * safeScale;
+  const visibleLeft = Math.max(0, (scaledW - viewportWidth) / 2 - clamped.x);
+  const visibleTop = Math.max(0, (scaledH - viewportHeight) / 2 - clamped.y);
+  const widthRatio = Math.min(1, viewportWidth / scaledW);
+  const heightRatio = Math.min(1, viewportHeight / scaledH);
+  return {
+    leftRatio: Math.max(0, Math.min(1 - widthRatio, visibleLeft / scaledW)),
+    topRatio: Math.max(0, Math.min(1 - heightRatio, visibleTop / scaledH)),
+    widthRatio,
+    heightRatio,
+  };
+}
+
 // Legacy 125% crop helpers kept compatible for existing tests if referenced.
 const ROOM_ZOOM_PERCENT = 125;
 const MIN_PAN_PCT = 100 - ROOM_ZOOM_PERCENT;

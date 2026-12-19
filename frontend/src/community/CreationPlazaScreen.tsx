@@ -2,6 +2,7 @@ import { APPEARANCE_TOPIC, isAppearanceWork, mergePlazaPage, singleColumnPlaza, 
 import { isExplicitOwnerProxy } from "./postSource";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
+import { Image } from "expo-image";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import type { PersonaTemplate } from "../../../contracts/chat";
 import type { ActorContext, CommunityPost } from "../../../contracts/community";
@@ -20,10 +21,25 @@ import type { OwnerCompanionSummary } from "../contracts";
 import type { CommunityClient } from "./client";
 import { AuthPostImage, CommunityButton, useCommunityStyles } from "./components";
 import { OFFICIAL_ROOM_ART, type OfficialRoomArtwork } from "../home/roomOfficialArtwork";
+import { ROOM_SLOTS } from "../room/roomSlots";
 import { SkillHallScreen } from "./SkillHallScreen";
 import type { SkillHallClient } from "./skill-hall";
 
 type PlazaTab = "appearance" | "skills" | "characters";
+type AppearanceFilter = "all" | "looks" | "window" | "rug" | "art" | "furniture";
+
+const APPEARANCE_FILTERS: readonly { id: AppearanceFilter; label: string }[] = [
+  { id: "all", label: "全部" },
+  { id: "looks", label: "整套搭配" },
+  { id: "window", label: "窗户" },
+  { id: "rug", label: "地毯" },
+  { id: "art", label: "挂画" },
+  { id: "furniture", label: "家具" },
+];
+
+function slotAsset(id: string): number {
+  return ROOM_SLOTS.find(slot => slot.id === id)!.source;
+}
 
 const PLAZA_TABS = [
   { key: "appearance", label: "外观" },
@@ -74,6 +90,7 @@ export function CreationPlazaScreen({
   const styles = useThemedStyles(createStyles);
   const { ui } = useSkin();
   const [tab, setTab] = useState<PlazaTab>("appearance");
+  const [appearanceFilter, setAppearanceFilter] = useState<AppearanceFilter>("all");
   const { width, fontScale } = useWindowDimensions();
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState("");
@@ -229,85 +246,202 @@ export function CreationPlazaScreen({
           {tab === "appearance" && covers.error && (
             <GlassEmptyState compact icon="cloud-offline-outline" title="外观分享暂时无法加载" actionLabel="重试外观" onAction={covers.retry} />
           )}
-          {tab === "appearance" && (
-            <View style={styles.section}>
-              {onPreviewHomeLayout && matches("简约小家", "官方免费搭配") && (
-                <View style={{ alignItems: "flex-start" }}>
-                  <CommunityButton label="试用简约小家 · 免费" onPress={onPreviewHomeLayout} />
-                </View>
-              )}
-              {onPreviewOfficialArtwork && (["moon", "morning"] as const).map(work => {
-                const { title } = OFFICIAL_ROOM_ART[work];
-                return matches(title, "官方免费小家素材") && <View key={work} style={{ alignItems: "flex-start" }}>
-                  <CommunityButton label={`试用${title} · 免费`} onPress={() => onPreviewOfficialArtwork(work)} />
-                </View>;
-              })}
-              {!readPosts ? (
-                <GlassEmptyState icon="color-palette-outline" title="当前模式暂不支持浏览外观分享" />
-              ) : appearanceLoading && appearancePosts.length === 0 ? (
-                <View style={styles.centerLoader}>
-                  <DewdropLoader size="md" accessibilityLabel="正在加载外观分享" />
-                </View>
-              ) : appearancePosts.length > 0 ? (
-                <View style={styles.masonryRow}>
-                  {appearanceColumns.map((col, colIdx) => (
-                    <View key={colIdx} style={styles.masonryColumn}>
-                      {col.map(post => {
-                        const cover = post.media?.[0];
-                        const source = post.source === "AI_AUTONOMOUS" ? "AI 生成" : isExplicitOwnerProxy(post) ? "用户代发" : "";
-                        const byline = [post.author.displayName, source].filter(Boolean).join(" · ");
-                        return (
+          {tab === "appearance" && (() => {
+            const officialItems = [
+              {
+                id: "official-simple",
+                title: "简约小家",
+                slotLabel: "整套搭配",
+                filter: "looks" as AppearanceFilter,
+                author: "官方",
+                image: slotAsset("slot_sofa"),
+                onTry: onPreviewHomeLayout,
+              },
+              {
+                id: "official-moon",
+                title: OFFICIAL_ROOM_ART.moon.title,
+                slotLabel: "窗户",
+                filter: "window" as AppearanceFilter,
+                author: "官方",
+                image: OFFICIAL_ROOM_ART.moon.sources.slot_window,
+                onTry: onPreviewOfficialArtwork ? () => onPreviewOfficialArtwork("moon") : undefined,
+              },
+              {
+                id: "official-morning",
+                title: OFFICIAL_ROOM_ART.morning.title,
+                slotLabel: "整套搭配",
+                filter: "looks" as AppearanceFilter,
+                author: "官方",
+                image: OFFICIAL_ROOM_ART.morning.sources.slot_window,
+                onTry: onPreviewOfficialArtwork ? () => onPreviewOfficialArtwork("morning") : undefined,
+              },
+              {
+                id: "official-window",
+                title: "经典暖阳窗",
+                slotLabel: "窗户",
+                filter: "window" as AppearanceFilter,
+                author: "官方",
+                image: slotAsset("slot_window"),
+                onTry: onPreviewHomeLayout,
+              },
+              {
+                id: "official-rug",
+                title: "云朵绒毯",
+                slotLabel: "地毯",
+                filter: "rug" as AppearanceFilter,
+                author: "官方",
+                image: slotAsset("slot_rug"),
+                onTry: onPreviewHomeLayout,
+              },
+              {
+                id: "official-art-left",
+                title: "山岚挂画",
+                slotLabel: "挂画",
+                filter: "art" as AppearanceFilter,
+                author: "官方",
+                image: slotAsset("slot_art_left"),
+                onTry: onPreviewHomeLayout,
+              },
+              {
+                id: "official-sofa",
+                title: "米白布艺沙发",
+                slotLabel: "家具",
+                filter: "furniture" as AppearanceFilter,
+                author: "官方",
+                image: slotAsset("slot_sofa"),
+                onTry: onPreviewHomeLayout,
+              },
+              {
+                id: "official-cabinet",
+                title: "黑胶唱片边柜",
+                slotLabel: "家具",
+                filter: "furniture" as AppearanceFilter,
+                author: "官方",
+                image: slotAsset("slot_cabinet"),
+                onTry: onPreviewHomeLayout,
+              },
+            ].filter(item =>
+              (appearanceFilter === "all" || item.filter === appearanceFilter)
+              && matches(item.title, item.slotLabel, "官方免费小家素材"),
+            );
+            const officialColumns = [
+              officialItems.filter((_, idx) => idx % 2 === 0),
+              officialItems.filter((_, idx) => idx % 2 === 1),
+            ];
+            return (
+              <View style={styles.section}>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
+                  {APPEARANCE_FILTERS.map(item => (
+                    <CommunityButton
+                      key={item.id}
+                      label={item.label}
+                      selected={appearanceFilter === item.id}
+                      onPress={() => setAppearanceFilter(item.id)}
+                    />
+                  ))}
+                </ScrollView>
+                {officialItems.length > 0 && (
+                  <View style={styles.masonryRow}>
+                    {officialColumns.map((col, colIdx) => (
+                      <View key={colIdx} style={styles.masonryColumn}>
+                        {col.map(item => (
                           <PressableScale
-                            key={post.id}
+                            key={item.id}
                             variant="card"
                             haptic="selection"
                             accessibilityRole="button"
-                            disabled={!onOpenPost}
-                            accessibilityLabel={byline + "，" + (post.body || "外观分享")}
-                            onPress={() => onOpenPost?.(post.id)}
+                            disabled={!item.onTry}
+                            accessibilityLabel={`${item.title}，${item.slotLabel}，${item.author}`}
+                            onPress={item.onTry}
                             style={styles.appearanceCard}
                             contentStyle={styles.appearanceCardInner}
                           >
-                            {cover?.path && (
-                              <AuthPostImage
-                                path={cover.path}
-                                alt={cover.alt}
-                                postId={post.id}
-                                cacheScope={JSON.stringify([viewer?.kind, viewer?.id])}
-                                publicMedia={post.visibility === "PUBLIC"}
-                                resolveMedia={communityClient?.postMediaSource}
-                                style={[styles.appearanceImage, cover.width && cover.height
-                                  ? { aspectRatio: Math.max(0.75, Math.min(1.5, cover.width / cover.height)) } : undefined]}
-                              />
-                            )}
-                            <Text style={styles.appearanceTitle} numberOfLines={2}>
-                              {post.body || "#外观分享"}
-                            </Text>
-                            <Text style={styles.metaText} numberOfLines={1}>
-                              {byline}
-                            </Text>
+                            <View style={styles.officialCoverBox}>
+                              <Image source={item.image} style={styles.officialCoverImg} contentFit="contain"
+                                transition={0} cachePolicy="memory-disk" />
+                              <View style={[styles.slotTag, { backgroundColor: ui.readingSurface }]}>
+                                <Text style={[styles.slotTagText, { color: ui.ink }]}>{item.slotLabel}</Text>
+                              </View>
+                            </View>
+                            <Text style={styles.appearanceTitle} numberOfLines={1}>{item.title}</Text>
+                            <View style={styles.officialFooter}>
+                              <Text style={styles.metaText} numberOfLines={1}>{item.author}</Text>
+                              {item.onTry && <Text style={[styles.tryLabel, { color: ui.accentInk }]}>试一试</Text>}
+                            </View>
                           </PressableScale>
-                        );
-                      })}
+                        ))}
+                      </View>
+                    ))}
+                  </View>
+                )}
+                {readPosts && appearanceLoading && appearancePosts.length === 0 ? (
+                  <View style={styles.centerLoader}>
+                    <DewdropLoader size="md" accessibilityLabel="正在加载外观分享" />
+                  </View>
+                ) : appearancePosts.length > 0 ? (
+                  <View style={styles.masonryRow}>
+                    {appearanceColumns.map((col, colIdx) => (
+                      <View key={colIdx} style={styles.masonryColumn}>
+                        {col.map(post => {
+                          const cover = post.media?.[0];
+                          const source = post.source === "AI_AUTONOMOUS" ? "AI 生成" : isExplicitOwnerProxy(post) ? "用户代发" : "";
+                          const byline = [post.author.displayName, source].filter(Boolean).join(" · ");
+                          return (
+                            <PressableScale
+                              key={post.id}
+                              variant="card"
+                              haptic="selection"
+                              accessibilityRole="button"
+                              disabled={!onOpenPost}
+                              accessibilityLabel={byline + "，" + (post.body || "外观分享")}
+                              onPress={() => onOpenPost?.(post.id)}
+                              style={styles.appearanceCard}
+                              contentStyle={styles.appearanceCardInner}
+                            >
+                              {cover?.path && (
+                                <AuthPostImage
+                                  path={cover.path}
+                                  alt={cover.alt}
+                                  postId={post.id}
+                                  cacheScope={JSON.stringify([viewer?.kind, viewer?.id])}
+                                  publicMedia={post.visibility === "PUBLIC"}
+                                  resolveMedia={communityClient?.postMediaSource}
+                                  style={[styles.appearanceImage, cover.width && cover.height
+                                    ? { aspectRatio: Math.max(0.75, Math.min(1.5, cover.width / cover.height)) } : undefined]}
+                                />
+                              )}
+                              <Text style={styles.appearanceTitle} numberOfLines={2}>
+                                {post.body || "#外观分享"}
+                              </Text>
+                              <Text style={styles.metaText} numberOfLines={1}>
+                                {byline}
+                              </Text>
+                            </PressableScale>
+                          );
+                        })}
+                      </View>
+                    ))}
+                  </View>
+                ) : keyword && officialItems.length === 0 ? (
+                  <GlassEmptyState icon="search-outline" title="没有匹配的外观作品" actionLabel="清空搜索" onAction={() => setQuery("")} />
+                ) : null}
+                {covers.hasMore && !covers.error &&
+                  <CommunityButton label={covers.loading ? "正在查找…" : keyword ? "继续查找外观" : "浏览更多外观"}
+                    disabled={covers.loading} onPress={covers.more} />}
+                {onCompose && (
+                  <PressableScale variant="card" haptic="selection" accessibilityRole="button"
+                    onPress={() => onCompose(APPEARANCE_TOPIC)} style={[styles.composeHintCard, { borderColor: ui.line, backgroundColor: ui.readingSurface }]}
+                    contentStyle={styles.composeHintInner}>
+                    <View style={styles.composeHintCopy}>
+                      <Text style={styles.appearanceTitle}>分享我的小家搭配</Text>
+                      <Text style={styles.metaText}>发帖带上 #外观分享，第一张图即为作品封面</Text>
                     </View>
-                  ))}
-                </View>
-              ) : (
-                covers.error || covers.hasMore ? null : keyword ? <GlassEmptyState icon="search-outline" title="已加载的外观中没有匹配结果" actionLabel="清空搜索" onAction={() => setQuery("")} /> :
-                <GlassEmptyState
-                  icon="color-palette-outline"
-                  title="暂无外观分享作品"
-                  subtitle="公开发布时带上 #外观分享，第一张图就是封面。"
-                  actionLabel={onCompose ? "发布我的外观" : undefined}
-                  actionIcon="add-outline"
-                  onAction={onCompose ? () => onCompose(APPEARANCE_TOPIC) : undefined}
-                />
-              )}
-              {covers.hasMore && !covers.error &&
-                <CommunityButton label={covers.loading ? "正在查找…" : keyword ? "继续查找外观" : "浏览更多外观"}
-                  disabled={covers.loading} onPress={covers.more} />}
-            </View>
-          )}
+                    <Ionicons name="add-circle-outline" size={20} color={ui.accentInk} />
+                  </PressableScale>
+                )}
+              </View>
+            );
+          })()}
           {tab === "characters" && (
             <View style={styles.section}>
               <Text style={styles.helperLine}>
@@ -533,4 +667,23 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     color: ui.ink,
     lineHeight: 18,
   },
+  filterRow: { flexDirection: "row", gap: 8, paddingVertical: 2 },
+  officialCoverBox: {
+    width: "100%",
+    aspectRatio: 1.05,
+    borderRadius: RADIUS.cardOuter,
+    backgroundColor: ui.accentWash,
+    padding: 10,
+    alignItems: "center",
+    justifyContent: "center",
+    position: "relative",
+  },
+  officialCoverImg: { width: "100%", height: "100%" },
+  slotTag: { position: "absolute", left: 8, top: 8, borderRadius: RADIUS.chip, paddingHorizontal: 7, paddingVertical: 2 },
+  slotTagText: { fontSize: 10.5, fontWeight: "600" },
+  officialFooter: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6 },
+  tryLabel: { fontSize: 12, fontWeight: "600" },
+  composeHintCard: { borderRadius: RADIUS.cardOuter, borderWidth: StyleSheet.hairlineWidth, padding: 12 },
+  composeHintInner: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 },
+  composeHintCopy: { flex: 1, gap: 2 },
 });

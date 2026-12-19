@@ -2,7 +2,14 @@ import type { ComponentRef } from "react";
 import { Platform, type View } from "react-native";
 import { captureRef, releaseCapture } from "react-native-view-shot";
 import { File } from "expo-file-system";
-import { ROOM_PHOTO_SIZE, roomPhotoCrop, roomPhotoSourceSize, type RoomCameraOffset, type RoomCameraPosition } from "../room/roomCamera";
+import {
+  ROOM_PHOTO_SIZE,
+  roomPhotoCrop,
+  roomPhotoSourceSize,
+  type ImmersiveViewportCropRatio,
+  type RoomCameraOffset,
+  type RoomCameraPosition,
+} from "../room/roomCamera";
 
 export type RoomCapture = { uri: string; camera?: RoomCameraPosition; release: () => void };
 
@@ -19,11 +26,11 @@ export async function takeRoomCapture(
   scene: ComponentRef<typeof View>,
   camera?: RoomCameraPosition,
   cameraOffset?: RoomCameraOffset,
-  immersive?: boolean,
+  immersiveCrop?: ImmersiveViewportCropRatio,
 ): Promise<RoomCapture> {
   const web = Platform.OS === "web";
   const source = await captureRef(scene, {
-    ...(immersive ? {} : roomPhotoSourceSize(camera)),
+    ...(immersiveCrop ? { width: 1080, height: 1350 } : roomPhotoSourceSize(camera)),
     format: "png",
     result: web ? "data-uri" : "tmpfile",
   });
@@ -31,7 +38,7 @@ export async function takeRoomCapture(
     if (!web) releaseCapture(source);
     else if (source.startsWith("blob:")) URL.revokeObjectURL(source);
   });
-  if (!camera || immersive) return fullPhoto;
+  if (!camera && !immersiveCrop) return fullPhoto;
 
   try {
     const { ImageManipulator, SaveFormat } = await import("expo-image-manipulator");
@@ -39,9 +46,16 @@ export async function takeRoomCapture(
     let image: Awaited<ReturnType<typeof context.renderAsync>> | undefined;
     try {
       image = await context.renderAsync();
-      const crop = roomPhotoCrop(camera, image.width, image.height, cameraOffset);
+      const crop = immersiveCrop ? {
+        originX: Math.max(0, Math.round(immersiveCrop.leftRatio * image.width)),
+        originY: Math.max(0, Math.round(immersiveCrop.topRatio * image.height)),
+        width: Math.max(1, Math.min(image.width, Math.round(immersiveCrop.widthRatio * image.width))),
+        height: Math.max(1, Math.min(image.height, Math.round(immersiveCrop.heightRatio * image.height))),
+      } : roomPhotoCrop(camera!, image.width, image.height, cameraOffset);
       context.crop(crop);
-      if (crop.width !== ROOM_PHOTO_SIZE.width || crop.height !== ROOM_PHOTO_SIZE.height) context.resize(ROOM_PHOTO_SIZE);
+      if (!immersiveCrop && (crop.width !== ROOM_PHOTO_SIZE.width || crop.height !== ROOM_PHOTO_SIZE.height)) {
+        context.resize(ROOM_PHOTO_SIZE);
+      }
       const input = image;
       image = undefined;
       input.release();

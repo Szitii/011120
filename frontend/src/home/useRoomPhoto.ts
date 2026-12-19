@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ComponentRef } from "react";
 import type { View } from "react-native";
 import { takeRoomCapture, type RoomCapture } from "../album/capture";
 import { addAlbumPhoto } from "../album/store";
-import type { RoomCameraOffset, RoomCameraPosition } from "../room/roomCamera";
+import type { ImmersiveViewportCropRatio, RoomCameraOffset, RoomCameraPosition } from "../room/roomCamera";
 import type { HomeScope } from "./keys";
 
 export function useRoomPhoto(scope: HomeScope | undefined, active: boolean) {
@@ -41,7 +41,7 @@ export function useRoomPhoto(scope: HomeScope | undefined, active: boolean) {
     scene: ComponentRef<typeof View>,
     camera?: RoomCameraPosition,
     cameraOffset?: RoomCameraOffset,
-    immersive?: boolean,
+    immersiveCrop?: ImmersiveViewportCropRatio,
   ) {
     if (!scope || !active || captureBusy.current || photo.current || savingPhoto.current) return;
     const request = revision.current;
@@ -52,7 +52,7 @@ export function useRoomPhoto(scope: HomeScope | undefined, active: boolean) {
       // Let the room commit the speech-free capture state before reading its pixels.
       await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
       if (!valid(request)) return;
-      const result = await takeRoomCapture(scene, camera, cameraOffset, immersive);
+      const result = await takeRoomCapture(scene, camera, cameraOffset, immersiveCrop);
       if (!valid(request)) {
         result.release();
         return;

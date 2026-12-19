@@ -80,18 +80,18 @@ export function HomeRecordCards({ active, scope, client, capturing, onDays, onDi
 const styles = StyleSheet.create({
   row: { flexDirection: "row", marginTop: SPACING.gridGap },
   card: { flex: 1, minWidth: 44, borderRadius: RADIUS.cardInner },
-  anniversary: { flex: 1.5 },
+  anniversary: { flex: 1 },
   inner: {
     flexGrow: 1,
     minHeight: RECORD_STRIP_MIN_HEIGHT,
-    paddingVertical: 3,
+    paddingVertical: 4,
     paddingHorizontal: 4,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: 4,
   },
-  copy: { flexShrink: 1, minWidth: 0 },
+  copy: { flexShrink: 1, minWidth: 0, alignItems: "center" },
 });
 
 function createTextStyles(ui: UiPalette) {

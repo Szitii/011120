@@ -6,6 +6,9 @@ export const HOME_EDITOR_TABS = [
   { id: "lamp", label: "灯" },
   { id: "plant", label: "绿植" },
   { id: "sofa", label: "沙发" },
+  { id: "table", label: "茶几" },
+  { id: "cabinet", label: "边柜" },
+  { id: "mirror", label: "右角摆件" },
   { id: "bed", label: "床" },
 ] as const;
 
@@ -20,8 +23,14 @@ export const EDITABLE_ROOM_SLOTS = [
   "slot_lamp",
   "slot_plant",
   "slot_sofa",
+  "slot_table",
+  "slot_cabinet",
+  "slot_mirror",
   "slot_bed",
 ] as const;
+
+// 床头柜当前绘制在 room_base 底图中，预留槽位配置待美术拆层后直接接入。
+export const RESERVED_ROOM_SLOTS = ["slot_nightstand"] as const;
 
 export function editorTabForRoomSlot(slotId: string): { tab: HomeEditorTab; artSide?: WallArtSide } | undefined {
   switch (slotId) {
@@ -32,6 +41,9 @@ export function editorTabForRoomSlot(slotId: string): { tab: HomeEditorTab; artS
     case "slot_lamp": return { tab: "lamp" };
     case "slot_plant": return { tab: "plant" };
     case "slot_sofa": return { tab: "sofa" };
+    case "slot_table": return { tab: "table" };
+    case "slot_cabinet": return { tab: "cabinet" };
+    case "slot_mirror": return { tab: "mirror" };
     case "slot_bed": return { tab: "bed" };
     default: return undefined;
   }

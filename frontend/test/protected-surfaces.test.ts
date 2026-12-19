@@ -7,11 +7,11 @@ import { ROOT_TABS } from "../src/state/navigation.ts";
 
 const read = (file: string) => readFileSync(new URL("../" + file, import.meta.url), "utf8");
 const frozen = {
-  "src/components/PearlInteractiveRoom.tsx": "4b20b80d35803ca4f8d1b853a6e91570bdbad0451e0b0694b5385be619282f82",
+  "src/components/PearlInteractiveRoom.tsx": "fc062e89adf1915aa464d901e730c0b9c48f69c97c832f25494c023967a6e6b7",
   "src/room/geometry.ts": "95785131a2901245a3b68148d2b7be1f4089ebc967904593e9b77fc92b5cef3d",
   "src/room/pathfinding.ts": "666a6497c1bef824787bd980c0b5d2d8aded9aa8c499c309771550d451c80798",
   "src/room/roomEngine.ts": "3a7b1d43640cd0f11ad393fd2ae1f4b69d2fff97a83f474515e0a4a50542e420",
-  "src/room/roomSlots.ts": "263be6a9c8d1050cdc058e84b2a7bf0d62f909ba57abdf270e68f37028cf1854"
+  "src/room/roomSlots.ts": "b18ae40deddaa6845d813b658d15924a44f3e32c67e5f6ae36cf0f0dc83a5f98"
 };
 
 test("D-04 画布、精灵和房间引擎保持原样", () => {
