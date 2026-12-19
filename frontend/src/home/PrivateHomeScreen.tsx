@@ -21,6 +21,7 @@ import { RoomEditorDrawer, type RoomArtworkDraft } from "./RoomEditorDrawer";
 import { editorTabForRoomSlot, type HomeEditorTab, type WallArtSide } from "./roomEditor";
 import { applyRoomDecor, ORIGINAL_DECOR, sameDecor, type RoomDecor, type RoomLayout } from "./roomLayout";
 import { ImmersiveChatOverlay } from "./ImmersiveChatOverlay";
+import { formatRoomSpeechBubble } from "./immersiveChat";
 import { OFFICIAL_ROOM_ART, type OfficialRoomArtwork } from "./roomOfficialArtwork";
 import { useRoomLocalArtwork } from "./useRoomLocalArtwork";
 import { DewdropLoader } from "../components/DewdropLoader";
@@ -373,7 +374,7 @@ export function PrivateHomeScreen({
           artwork={resolvedEditingArtwork}
           decor={editingRoom ? (holdingCompare ? roomLayout.value?.applied : draftDecor) : roomLayout.value?.applied}
           externalAction={externalAction}
-          companionSpeech={roomPhoto.capturing ? null : companionSpeech}
+          companionSpeech={roomPhoto.capturing || immersiveChatOpen ? null : formatRoomSpeechBubble(companionSpeech)}
           diaryLifted={!!diaryFrame}
           topLeftAccessory={focused ? <CommunityButton label="退出沉浸" onPress={() => onExitRoomFocus?.()} /> :
             <PressableScale accessibilityRole="button" accessibilityLabel={companionName + "，切换家机"}

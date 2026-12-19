@@ -1455,3 +1455,8 @@ W75 已复现并在分支修复。W76–W85 为历史讨论的巡检计划，未
 - [x] 图层遮挡、坐标与人物比例：修正 `moon-window.png` / `morning-window.png` 白纱窗帘与帘杆在窗框之上（窗台猫 `zIndex: 7`）；右墙挂画 `slot_art_right` 高度与左墙对齐并略内收；人物站立比例回调至 105%、睡姿/床坐调整至 93% 并下移锚点，消除上床切换一帧双人重影。
 - [x] 沉浸模式与广场升级：文案改为「沉浸模式」，移除沉浸态下 `hitLayer` 对 `GestureDetector` 的抢占并开放 `scale === 1` 水平拖动与双人居中；沉浸拍照按当前视口裁切且预览按钮避让右下角浮标；`ImmersiveChatOverlay.tsx` 接入 `ChatHistoryImage` 与收藏表情解析；`CreationPlazaScreen.tsx` 外观页升级为双列静态封面卡片 + 二级筛选条；布置抽屉接入茶几（`slot_table`）、边柜（`slot_cabinet`）、右角摆件（`slot_mirror`）并预留床头柜配置。
 - [ ] 真机待复测：主页记录栏三等分、窗帘遮挡、右墙挂画、睡姿不超床头板、抽屉下滑不弹回、沉浸模式 1x 平移与视口拍照、聊天富媒体与广场双列卡片。
+
+### 2026-12-20 04:24（北京时间）｜沉浸态头顶短气泡字数收口与纯图消息保留
+
+- [x] `immersiveChat.ts` 新增 `formatRoomSpeechBubble`（限制 30 字内并规范空白），并在打开沉浸轻聊天浮层时自动隐藏头顶气泡避免遮挡。
+- [x] `sliceImmersiveMessages` 保留纯图片与站内分享消息，并在 `immersive-chat-overlay.test.ts` 补齐单测。
