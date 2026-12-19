@@ -4,6 +4,7 @@ import {
   clampCameraScale,
   clampCameraTranslation,
   computeAspectFillRoomSize,
+  computeImmersiveViewportCropRatio,
   computeInitialCoupleTranslateX,
   computeMaxCameraPan,
   IMMERSIVE_MAX_SCALE,
@@ -43,6 +44,15 @@ test("沉浸满高 Aspect-Fill 尺寸、双人居中与平移缩放边界钳制�
   assert.equal(rightCouple, -bounds1.maxX);
   const midCouple = computeInitialCoupleTranslateX(0.45, 0.55, size.width, bounds1.maxX);
   assert.equal(midCouple, 0);
+
+  // Viewport crop ratio matches 1.0x centered vs panned viewports
+  const centeredCrop = computeImmersiveViewportCropRatio(size.width, size.height, 1, 0, 0, 402, 874);
+  assert.equal(Number(centeredCrop.widthRatio.toFixed(3)), Number((402 / size.width).toFixed(3)));
+  assert.equal(centeredCrop.heightRatio, 1);
+  const leftEdgeCrop = computeImmersiveViewportCropRatio(size.width, size.height, 1, bounds1.maxX, 0, 402, 874);
+  assert.equal(leftEdgeCrop.leftRatio, 0);
+  const rightEdgeCrop = computeImmersiveViewportCropRatio(size.width, size.height, 1, -bounds1.maxX, 0, 402, 874);
+  assert.equal(Number((rightEdgeCrop.leftRatio + rightEdgeCrop.widthRatio).toFixed(4)), 1);
 });
 
 test("近看镜头保持房间比例并覆盖视窗，不露出边缘空白", () => {

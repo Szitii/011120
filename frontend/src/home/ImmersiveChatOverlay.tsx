@@ -5,6 +5,8 @@ import type { ChatMessage } from "../../../contracts/chat";
 import { safeClientMessage } from "../adapters/real-api";
 import type { ChatClient } from "../chat/client";
 import { DewdropLoader } from "../components/DewdropLoader";
+import { ChatHistoryImage } from "../chat/ChatHistoryImage";
+import { displayChatContent, FAVORITE_STICKER_BODY, isFavoriteSticker } from "../chat/chat-content";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { WellTextInput } from "../components/NeumorphicWell";
 import { Pressable } from "../components/TouchTarget";
@@ -176,10 +178,33 @@ export function ImmersiveChatOverlay({
               <Text style={[styles.empty, { color: ui.muted }]}>说句话吧，房间里的时光会一直留在这里。</Text>
             ) : shown.map(item => {
               const isUser = item.companionId === null;
+              const sticker = isFavoriteSticker(item);
+              const hasImages = !!item.images?.length;
+              const parsed = displayChatContent(item.body, item.share);
+              const hidePlaceholder = (hasImages && item.body?.trim() === "[图片]")
+                || (sticker && hasImages)
+                || (!!item.share && item.body?.trim() === "[分享]");
+              const textBody = hidePlaceholder
+                ? ""
+                : item.body === FAVORITE_STICKER_BODY
+                  ? "表情"
+                  : parsed.text;
               return (
                 <View key={item.id} style={[styles.bubble, isUser ? styles.bubbleUser : styles.bubbleOther,
-                  { backgroundColor: isUser ? ui.accentWash : ui.readingSurface }]}>
-                  <Text style={[styles.bubbleText, { color: ui.ink }]}>{item.body}</Text>
+                  { backgroundColor: sticker && hasImages ? "transparent" : (isUser ? ui.accentWash : ui.readingSurface) }]}>
+                  {hasImages && (
+                    <View style={styles.mediaList}>
+                      {item.images!.map(image => (
+                        <ChatHistoryImage
+                          key={image.path}
+                          image={image}
+                          storage={chatClient?.imageStorage}
+                          sticker={sticker}
+                        />
+                      ))}
+                    </View>
+                  )}
+                  {!!textBody && <Text style={[styles.bubbleText, { color: ui.ink }]}>{textBody}</Text>}
                 </View>
               );
             })}
@@ -220,6 +245,7 @@ const styles = StyleSheet.create({
   bubble: { maxWidth: "86%", borderRadius: 14, paddingHorizontal: 11, paddingVertical: 7 },
   bubbleUser: { alignSelf: "flex-end" },
   bubbleOther: { alignSelf: "flex-start" },
+  mediaList: { gap: 4, marginBottom: 2 },
   bubbleText: { fontSize: 14, lineHeight: 20 },
   error: { fontSize: 12 },
   inputRow: { flexDirection: "row", alignItems: "center", gap: 8 },

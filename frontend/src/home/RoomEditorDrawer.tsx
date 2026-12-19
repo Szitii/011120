@@ -86,6 +86,7 @@ export function RoomEditorDrawer({
   onChangeDraft,
   onSaveLookList,
   onOpenPlaza,
+  bottomInset = 0,
 }: {
   tab: HomeEditorTab;
   onSelectTab: (tab: HomeEditorTab) => void;
@@ -99,6 +100,7 @@ export function RoomEditorDrawer({
   onChangeDraft: (decor: RoomDecor, artwork: RoomArtworkDraft) => void;
   onSaveLookList: (next: RoomLayout, message: string) => Promise<boolean>;
   onOpenPlaza?: () => void;
+  bottomInset?: number;
 }) {
   const { ui } = useSkin();
   const [lookName, setLookName] = useState<string>();
@@ -304,6 +306,9 @@ export function RoomEditorDrawer({
     const meta = tab === "lamp" ? { title: "暖纸落地灯", slot: "slot_lamp" }
       : tab === "plant" ? { title: "琴叶榕绿植", slot: "slot_plant" }
       : tab === "sofa" ? { title: "米白布艺沙发", slot: "slot_sofa" }
+      : tab === "table" ? { title: "极简玻璃茶几", slot: "slot_table" }
+      : tab === "cabinet" ? { title: "黑胶唱片边柜", slot: "slot_cabinet" }
+      : tab === "mirror" ? { title: "全身落地镜", slot: "slot_mirror" }
       : { title: "格纹原木床", slot: "slot_bed" };
     body = (
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.cards}>
@@ -314,7 +319,7 @@ export function RoomEditorDrawer({
   }
 
   return (
-    <LiquidGlassSurface glass borderRadius={RADIUS.cardInner} style={styles.drawer}>
+    <LiquidGlassSurface glass borderRadius={RADIUS.cardInner} style={[styles.drawer, { height: 278 + bottomInset }]}>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabs}>
         {HOME_EDITOR_TABS.map(item => {
           const selected = item.id === tab;
@@ -327,7 +332,8 @@ export function RoomEditorDrawer({
           );
         })}
       </ScrollView>
-      <ScrollView style={styles.bodyScroll} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+      <ScrollView style={styles.bodyScroll} contentContainerStyle={[styles.bodyContent, { paddingBottom: bottomInset + 24 }]}
+        showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
         {body}
         {!!feedback && <Text accessibilityLiveRegion="polite" style={[styles.feedback, { color: ui.ink }]}>{feedback}</Text>}
       </ScrollView>
@@ -336,15 +342,16 @@ export function RoomEditorDrawer({
 }
 
 const styles = StyleSheet.create({
-  drawer: { paddingVertical: 10, paddingHorizontal: 12, gap: 10, maxHeight: 310 },
+  drawer: { paddingTop: 8, paddingHorizontal: 12, gap: 6 },
   tabs: { flexDirection: "row", alignItems: "center", gap: 6, paddingBottom: 2 },
-  tabPill: { minHeight: 36, paddingHorizontal: 12, borderRadius: RADIUS.chip, justifyContent: "center" },
+  tabPill: { minHeight: 34, paddingHorizontal: 11, borderRadius: RADIUS.chip, justifyContent: "center" },
   tabText: { fontSize: 13, fontWeight: "600" },
-  bodyScroll: { flexGrow: 0 },
-  section: { gap: 10 },
-  cards: { flexDirection: "row", gap: 10, paddingVertical: 2 },
-  card: { width: 102, borderRadius: RADIUS.cardInner, borderWidth: StyleSheet.hairlineWidth, padding: 8, gap: 4 },
-  thumbBox: { width: "100%", height: 68, alignItems: "center", justifyContent: "center", position: "relative" },
+  bodyScroll: { flex: 1, minHeight: 0 },
+  bodyContent: { flexGrow: 1 },
+  section: { gap: 8 },
+  cards: { flexDirection: "row", gap: 8, paddingVertical: 2 },
+  card: { width: 96, borderRadius: RADIUS.cardInner, borderWidth: StyleSheet.hairlineWidth, padding: 7, gap: 3 },
+  thumbBox: { width: "100%", height: 58, alignItems: "center", justifyContent: "center", position: "relative" },
   thumb: { width: "100%", height: "100%" },
   inUseBadge: { position: "absolute", right: 0, top: 0, paddingHorizontal: 5, paddingVertical: 2, borderRadius: 6 },
   inUseText: { fontSize: 10, fontWeight: "600" },

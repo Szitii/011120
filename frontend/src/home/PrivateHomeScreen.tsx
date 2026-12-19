@@ -406,7 +406,7 @@ export function PrivateHomeScreen({
           } : undefined}
         onOpenChat={onOpenChat}
         onAction={submitAction}
-        onCapture={scope ? scene => void roomPhoto.capture(scene, undefined, undefined, focused) : undefined}
+        onCapture={scope ? (scene, immersiveCrop) => void roomPhoto.capture(scene, undefined, undefined, immersiveCrop) : undefined}
         capturing={roomPhoto.capturing}
         onRetryLoad={() => setRoomAttempt(attempt => attempt + 1)}
       />}
@@ -414,7 +414,7 @@ export function PrivateHomeScreen({
           <View style={styles.layoutEntry}>
             <CommunityButton label="布置小家" disabled={roomPhoto.capturing || roomPhoto.saving || !!roomPhoto.uri}
               onPress={() => enterInlineEditor("editor")} />
-            {!!onFocusRoom && <CommunityButton label="沉浸查看" onPress={onFocusRoom}
+            {!!onFocusRoom && <CommunityButton label="沉浸模式" onPress={onFocusRoom}
               disabled={roomLayout.loading || roomPhoto.capturing || roomPhoto.saving || !!roomPhoto.uri} />}
           </View>
           <HomeRecordCards active={isActive && foreground} scope={scope} client={chatClient}
@@ -462,6 +462,7 @@ export function PrivateHomeScreen({
               }}
               onSaveLookList={async (next: RoomLayout, _msg: string) => roomLayout.save(next)}
               onOpenPlaza={onOpenPlaza ? () => { setLayoutMode("closed"); onOpenPlaza(); } : undefined}
+              bottomInset={immersiveInsets?.bottom ?? 0}
             />
           </View>
         )}
@@ -470,7 +471,7 @@ export function PrivateHomeScreen({
         message={roomPhoto.uri ? undefined : roomPhoto.notice || undefined} onHide={() => roomPhoto.setNotice("")} />
       {focused && !roomPhoto.capturing && !roomPhoto.saving && !roomPhoto.uri && !diaryFrame && <>
         <View style={[styles.immersiveExitWrap, { top: (immersiveInsets?.top ?? 12) + 8 }]} pointerEvents="box-none">
-          <PressableScale accessibilityRole="button" accessibilityLabel="退出沉浸查看" variant="capsule"
+          <PressableScale accessibilityRole="button" accessibilityLabel="退出沉浸模式" variant="capsule"
             onPress={() => onExitRoomFocus?.()} style={styles.immersivePillOuter} contentStyle={styles.immersiveExitPill}>
             <LiquidGlassSurface glass borderRadius={RADIUS.chip} style={StyleSheet.absoluteFill} />
             <Ionicons name="chevron-back" size={16} color={ui.ink} />
@@ -622,7 +623,7 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   photoPreview: { gap: SPACING.gridGap },
   photoImage: { width: "100%", alignSelf: "center", aspectRatio: .8, maxHeight: 320, borderRadius: RADIUS.cardInner, overflow: "hidden" },
   photoDetail: { transform: [{ scale: 1.35 }] },
-  photoActions: { flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: SPACING.concentricPadding },
+  photoActions: { flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", paddingRight: 60, gap: SPACING.concentricPadding },
   updateSurface: { backgroundColor: ui.readingSurface, borderColor: ui.line, borderWidth: StyleSheet.hairlineWidth,
     borderRadius: RADIUS.cardInner },
   updateLabel: { flex: 1, color: ui.ink, fontSize: 14, lineHeight: 20 },

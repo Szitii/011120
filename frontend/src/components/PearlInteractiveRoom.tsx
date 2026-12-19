@@ -25,10 +25,12 @@ import {
   clampCameraScale,
   clampCameraTranslation,
   computeAspectFillRoomSize,
+  computeImmersiveViewportCropRatio,
   computeInitialCoupleTranslateX,
   computeMaxCameraPan,
   IMMERSIVE_DOUBLE_TAP_SCALE,
   IMMERSIVE_MIN_SCALE,
+  type ImmersiveViewportCropRatio,
   type RoomCameraOffset,
   type RoomCameraPosition,
 } from "../room/roomCamera";
@@ -66,7 +68,7 @@ const Furniture = memo(function Furniture({ size, onTexture, diaryLifted, decor,
   return <>
     <View pointerEvents="none" style={StyleSheet.absoluteFill}><SceneImage source={ROOM_BASE_IMAGE} onTexture={onTexture} /></View>
     {ROOM_SLOTS.map(slot => {
-      const zIndex = slot.layer === "floor_base" ? 2 : slot.layer === "wall_back" ? 6 : depth(slot.sortY);
+      const zIndex = slot.id === "slot_pet" ? 7 : slot.layer === "floor_base" ? 2 : slot.layer === "wall_back" ? 6 : depth(slot.sortY);
       const hidden = (slot === DIARY && diaryLifted) || hideRoomSlot(slot.id, decor);
       const uri = (slot.id === "slot_window" || slot.id === "slot_rug") ? artwork?.[slot.id] : undefined;
       const original = <SceneImage source={slot.source} onTexture={onTexture} />;
@@ -147,7 +149,7 @@ export function PearlInteractiveRoom({
   onOpenDiary?: (frame: RoomBookFrame) => void;
   diaryLifted?: boolean;
   onOpenChat?: () => void;
-  onCapture?: (scene: ComponentRef<typeof View>) => void;
+  onCapture?: (scene: ComponentRef<typeof View>, immersiveCrop?: ImmersiveViewportCropRatio) => void;
   capturing?: boolean;
   onRetryLoad: () => void;
   topLeftAccessory?: ReactNode;
@@ -165,6 +167,16 @@ export function PearlInteractiveRoom({
   useEffect(() => {
     isImmersiveSV.value = immersive ? 1 : 0;
   }, [immersive, isImmersiveSV]);
+  const [slotFlashVisible, setSlotFlashVisible] = useState(false);
+  useEffect(() => {
+    if (!editing) {
+      setSlotFlashVisible(false);
+      return;
+    }
+    setSlotFlashVisible(true);
+    const timer = setTimeout(() => setSlotFlashVisible(false), 1500);
+    return () => clearTimeout(timer);
+  }, [editing, editingTab, editingArtSide]);
   const scale = useSharedValue(IMMERSIVE_MIN_SCALE);
   const savedScale = useSharedValue(IMMERSIVE_MIN_SCALE);
   const translateX = useSharedValue(0);
@@ -231,7 +243,8 @@ export function PearlInteractiveRoom({
   const cameraGesture = useMemo(() => {
     const pan = Gesture.Pan()
       .enabled(immersive)
-      .minDistance(6)
+      .activeOffsetX([-6, 6])
+      .activeOffsetY([-6, 6])
       .maxPointers(1)
       .onStart(() => {
         savedX.value = translateX.value;
@@ -373,12 +386,22 @@ export function PearlInteractiveRoom({
     const beforeSofaFront = actor.furniture === "sofa" && actor.point.ny < SOFA_SLOT.top + SOFA_SLOT.height;
     const zIndex = inBed ? 530 : beforeSofaFront ? 660 : depth(actor.point.ny) + 1;
     // All poses share the same canvas and foot baseline.
-    const height = 0.175 * 1.15;
+    const bedPose = action === "sleep" || action === "pajama";
+    const height = bedPose ? 0.175 * 0.93 : 0.175 * 1.05;
     const width = height;
+    const yOffset = bedPose ? 0.016 : 0;
+    const bedTransition = !incoming && Boolean(
+      frame.actors[id].incoming && (
+        inBed
+        || frame.actors[id].phase === "SLEEP"
+        || frame.actors[id].incoming.phase === "SLEEP"
+        || frame.actors[id].incoming.furniture === "bed"
+      ),
+    );
     const key = incoming ? `${id}-incoming` : id;
     return <View key={key} testID={`room-actor-${key}`} pointerEvents="none" style={[box(size, actor.point.nx - width / 2,
-      actor.point.ny - height * 0.973, width, height), {
-      zIndex, opacity: frame.duo ? 0 : actor.opacity ?? 1,
+      actor.point.ny - height * 0.973 + yOffset, width, height), {
+      zIndex, opacity: frame.duo ? 0 : bedTransition ? 1 : (actor.opacity ?? 1),
       transform: [{ scaleX: mirrored ? -1 : 1 }],
     }]}>
       {incoming ? <SceneImage source={sprites[action]} onTexture={onTexture} />
@@ -390,8 +413,23 @@ export function PearlInteractiveRoom({
   useEffect(() => {
     if (captureTrigger !== lastTriggers.current.capture) {
       lastTriggers.current.capture = captureTrigger;
-      const target = immersive ? immersiveViewportRef.current : scene.current;
-      if (target && awake && ready && !capturing) onCapture?.(target);
+      const target = scene.current;
+      if (target && awake && ready && !capturing) {
+        if (immersive) {
+          const cropRatio = computeImmersiveViewportCropRatio(
+            baseW.value,
+            baseH.value,
+            scale.value,
+            translateX.value,
+            translateY.value,
+            vpW.value,
+            vpH.value,
+          );
+          onCapture?.(target, cropRatio);
+        } else {
+          onCapture?.(target);
+        }
+      }
     }
     if (nightTrigger !== lastTriggers.current.night) {
       lastTriggers.current.night = nightTrigger;
@@ -439,7 +477,7 @@ export function PearlInteractiveRoom({
       }}>
     <Reanimated.View style={[
       styles.frame,
-      immersive && aspectFillSize ? { width: aspectFillSize.width, height: aspectFillSize.height, borderWidth: 0, borderRadius: 0 } : undefined,
+      immersive && aspectFillSize ? { width: aspectFillSize.width, height: aspectFillSize.height, aspectRatio: undefined, borderWidth: 0, borderRadius: 0 } : undefined,
       !immersive && { borderColor: skin.colors.border },
       { backgroundColor: skin.colors.canvas },
       animatedCameraStyle,
@@ -452,7 +490,15 @@ export function PearlInteractiveRoom({
       <Furniture size={size} onTexture={onTexture} diaryLifted={diaryLifted} decor={decor} artwork={artwork} />
       {renderActor("companion")}
       {renderActor("user")}
-      {ACTOR_IDS.map(id => frame.actors[id].incoming && renderActor(id, frame.actors[id].incoming, true))}
+      {ACTOR_IDS.map(id => {
+        const currentActor = frame.actors[id];
+        const inc = currentActor.incoming;
+        if (!inc) return null;
+        if (currentActor.phase === "SLEEP" || currentActor.furniture === "bed" || inc.phase === "SLEEP" || inc.furniture === "bed") {
+          return null;
+        }
+        return renderActor(id, inc, true);
+      })}
       <View pointerEvents="none" style={[box(size, SOFA.left, SOFA.top, SOFA.width, SOFA.height), { zIndex: 680 }]}>
         <SceneImage source={SOFA_FRONT} onTexture={onTexture} />
       </View>
@@ -486,17 +532,16 @@ export function PearlInteractiveRoom({
     </View>
 
     {ready && awake && !editing && <>
-      <Pressable accessibilityLabel="点击木地板走动" style={styles.hitLayer}
+      {!immersive && <Pressable accessibilityLabel="点击木地板走动" style={styles.hitLayer}
         onPress={event => {
           setMenu(false);
-          if (immersive) return;
           // Web Pressable delivers click offsets on the empty hit layer.
           const tap = event.nativeEvent as typeof event.nativeEvent & { offsetX?: number; offsetY?: number };
           const x = tap.locationX ?? tap.offsetX;
           const y = tap.locationY ?? tap.offsetY;
           if (x === undefined || y === undefined || !Number.isFinite(x) || !Number.isFinite(y)) return;
           engine.floor({ nx: x / size.width, ny: y / size.height });
-        }} />
+        }} />}
       <Pressable accessibilityRole="button" accessibilityLabel={sleeping ? "从床上起身" : "在床上休息"}
         style={[box(size, BED.left, BED.top, BED.width, BED.height), styles.target]}
         onPress={() => { setMenu(false); engine.furniture("bed"); }} />
@@ -537,12 +582,12 @@ export function PearlInteractiveRoom({
     {editing && onSelectEditingSlot && EDITABLE_ROOM_SLOTS.map(slotId => {
       const slot = ROOM_SLOTS.find(item => item.id === slotId);
       if (!slot) return null;
-      const active = slotHighlightActive(slotId, editingTab, editingArtSide);
+      const active = slotFlashVisible && slotHighlightActive(slotId, editingTab, editingArtSide);
       return (
         <Pressable key={slotId} accessibilityRole="button" accessibilityLabel={`选择${slotId}`}
           onPress={() => onSelectEditingSlot(slotId)}
           style={[box(size, slot.left, slot.top, slot.width, slot.height), styles.editSlotZone,
-            active && { borderColor: ui.accent, backgroundColor: ui.accentWash }]} />
+            active && styles.editSlotActive]} />
       );
     })}
 
@@ -617,7 +662,8 @@ const styles = StyleSheet.create({
   frame: { width: "100%", aspectRatio: .8, borderRadius: RADIUS.roomFrame, borderWidth: 1, overflow: "hidden" },
   immersiveRoomLayout: { flex: 1, gap: 0 },
   immersiveMenuWrap: { position: "absolute", left: 16, right: 16, bottom: 96, alignItems: "center", zIndex: 1200 },
-  editSlotZone: { zIndex: 1020, borderRadius: 10, borderWidth: 1.5, borderColor: "transparent" },
+  editSlotZone: { zIndex: 1020, borderRadius: 10, borderWidth: 1, borderColor: "transparent" },
+  editSlotActive: { borderColor: "rgba(255,255,255,0.72)", backgroundColor: "rgba(255,255,255,0.12)" },
   overlayBottomRight: { position: "absolute", right: 10, bottom: 10, zIndex: 1100 },
   night: { zIndex: 950 },
   zzz: { position: "absolute", zIndex: 960, fontSize: 14, fontWeight: "700" },
