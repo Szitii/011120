@@ -16,11 +16,12 @@ import { useSkin } from "../theme/SkinProvider";
 import { applyRoomDecor, encodeRoomLookRecipe, hideRoomSlot, MAX_ROOM_LOOK_NAME, MAX_ROOM_LOOKS, MAX_ROOM_RECIPE_LENGTH, normalizeRoomLookName,
   ORIGINAL_DECOR, parseRoomLookRecipe, renameRoomLook, restoreRoomDecor, sameDecor, saveRoomLook, SIMPLE_DECOR, type RoomDecor, type RoomLayout } from "./roomLayout";
 import type { useRoomLayout } from "./useRoomLayout";
+import type { LocalArtworkUris } from "./roomLocalArtwork";
 
 const POSTURE_SIZE = .175 * 1.15;
 
-function DraftPreview({ draft, comparing, canCompare, onToggleCompare }: {
-  draft: RoomDecor; comparing: boolean; canCompare: boolean; onToggleCompare: () => void;
+export function DraftPreview({ draft, comparing, canCompare, onToggleCompare, artwork }: {
+  draft: RoomDecor; comparing?: boolean; canCompare?: boolean; onToggleCompare?: () => void; artwork?: LocalArtworkUris;
 }) {
   const { ui } = useSkin();
   return (
@@ -29,7 +30,8 @@ function DraftPreview({ draft, comparing, canCompare, onToggleCompare }: {
       {ROOM_SLOTS.map(slot => {
         if (hideRoomSlot(slot.id, draft)) return null;
         const depth = slot.layer === "floor_base" ? 2 : slot.layer === "wall_back" ? 6 : Math.round(slot.sortY * 1000);
-        return <Image key={slot.id} source={slot.source} transition={0} contentFit="contain" style={{
+        const uri = (slot.id === "slot_window" || slot.id === "slot_rug") ? artwork?.[slot.id] : undefined;
+        return <Image key={slot.id} source={uri ? { uri } : slot.source} transition={0} contentFit="contain" style={{
           position: "absolute", left: `${slot.left * 100}%`, top: `${slot.top * 100}%`,
           width: `${slot.width * 100}%`, height: `${slot.height * 100}%`, zIndex: depth,
         }} />;

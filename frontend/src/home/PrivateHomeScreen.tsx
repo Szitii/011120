@@ -17,6 +17,8 @@ import { useRoomPhoto } from "./useRoomPhoto";
 import { useRoomLayout } from "./useRoomLayout";
 import { ROOM_CAMERA_POSITIONS, type RoomCameraPosition } from "../room/roomCamera";
 import { RoomLayoutSheet } from "./RoomLayoutSheet";
+import { RoomLocalArtworkSheet } from "./RoomLocalArtworkSheet";
+import { useRoomLocalArtwork } from "./useRoomLocalArtwork";
 import { DewdropLoader } from "../components/DewdropLoader";
 import { CommunityButton } from "../community/components";
 import { useHomeAction } from "../chat/useHomeAction";
@@ -116,8 +118,9 @@ export function PrivateHomeScreen({
     else setCamera(undefined);
   }, [focused]);
   const roomLayout = useRoomLayout(scope);
-  const [layoutMode, setLayoutMode] = useState<"closed" | "editor" | "simple">("closed");
+  const [layoutMode, setLayoutMode] = useState<"closed" | "editor" | "simple" | "artwork">("closed");
   const layoutOpen = layoutMode !== "closed";
+  const localArtwork = useRoomLocalArtwork(scope, layoutMode === "artwork");
   useEffect(() => {
     if (!isActive || switcherOpen) setLayoutMode("closed");
   }, [isActive, switcherOpen]);
@@ -260,6 +263,9 @@ export function PrivateHomeScreen({
           <View style={styles.layoutEntry}>
             <CommunityButton label="布置小家" disabled={roomPhoto.capturing || roomPhoto.saving || !!roomPhoto.uri}
               onPress={() => setLayoutMode("editor")} />
+            {localArtwork.supported && <CommunityButton label="素材试放"
+              disabled={roomPhoto.capturing || roomPhoto.saving || !!roomPhoto.uri}
+              onPress={() => setLayoutMode("artwork")} />}
             {!!onFocusRoom && <CommunityButton label="沉浸查看" onPress={onFocusRoom}
               disabled={roomLayout.loading || roomPhoto.capturing || roomPhoto.saving || !!roomPhoto.uri} />}
           </View>
@@ -292,8 +298,11 @@ export function PrivateHomeScreen({
       </ScrollView>
       <TopGlassToast icon={roomPhoto.notice === "已存入相册。" ? "checkmark-circle-outline" : "alert-circle-outline"}
         message={roomPhoto.uri ? undefined : roomPhoto.notice || undefined} onHide={() => roomPhoto.setNotice("")} />
-      {scope && layoutOpen && isActive && !switcherOpen &&
+      {scope && layoutOpen && layoutMode !== "artwork" && isActive && !switcherOpen &&
         <RoomLayoutSheet controller={roomLayout} previewSimple={layoutMode === "simple"} onClose={() => setLayoutMode("closed")} />}
+      {scope && layoutMode === "artwork" && isActive && !switcherOpen &&
+        <RoomLocalArtworkSheet key={JSON.stringify(scope)} controller={localArtwork}
+          decor={roomLayout.value?.applied} onClose={() => setLayoutMode("closed")} />}
       <BottomSheet settled visible={!!roomPhoto.uri && foreground && isActive && !switcherOpen}
         title={roomPhoto.camera
           ? `${ROOM_CAMERA_POSITIONS.find(position => position.id === roomPhoto.camera)?.label ?? "近看"}取景预览`
