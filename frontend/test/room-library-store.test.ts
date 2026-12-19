@@ -50,6 +50,17 @@ test("A05 作品库按账号隔离编解码，错账号拒绝读取", () => {
   assert.throws(() => parseRoomLibrary(encoded, "acc-2"));
 });
 
+test("清理缓存、取消收藏或首次下载回执不得复活撤回版本", () => {
+  const initial = createEmptyLibrary("acc-1");
+  const revokeBeforeFirstDownload = revokeWorkEntry(initial, "rain-window", 1);
+  const cleaned = clearWorkCache(uncollectWork(revokeBeforeFirstDownload, "rain-window", 1), "rain-window", 1);
+  const reloaded = parseRoomLibrary(encodeRoomLibrary(cleaned), "acc-1");
+  assert.deepEqual(reloaded.entries, [{ workId: "rain-window", revision: 1, downloaded: false, collected: false, revoked: true }]);
+  assert.equal(markWorkDownloaded(reloaded, "rain-window", 1, "late"), reloaded);
+  assert.equal(collectWork(reloaded, "rain-window", 1), reloaded);
+  assert.equal(markWorkDownloaded(reloaded, "rain-window", 2, "new").entries[1]?.downloaded, true);
+});
+
 test("A04/A05 快速切换或切换账号与家机时迟到响应全部作废", () => {
   const guard = createHomeRequestGuard();
   const req1 = guard.begin("acc-1", "comp-a");
