@@ -146,6 +146,9 @@ export function PrivateHomeScreen({
   const [draftDecor, setDraftDecor] = useState<RoomDecor>(ORIGINAL_DECOR);
   const [draftArtwork, setDraftArtwork] = useState<RoomArtworkDraft>({});
   const [holdingCompare, setHoldingCompare] = useState(false);
+  const [compareTip, setCompareTip] = useState(false);
+  const compareHoldTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const compareTipTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [savingEditor, setSavingEditor] = useState(false);
 
@@ -309,6 +312,8 @@ export function PrivateHomeScreen({
 
   useEffect(() => () => {
     if (resetFallbackRef.current) clearTimeout(resetFallbackRef.current);
+    if (compareHoldTimerRef.current) clearTimeout(compareHoldTimerRef.current);
+    if (compareTipTimerRef.current) clearTimeout(compareTipTimerRef.current);
   }, []);
 
   return (
@@ -403,14 +408,36 @@ export function PrivateHomeScreen({
             if (mapped.artSide) setEditorArtSide(mapped.artSide);
           }}
           overlayBottomRight={editingRoom ? (
-            <Pressable accessibilityRole="button" accessibilityLabel="按住对比原房间"
-              onPressIn={() => setHoldingCompare(true)} onPressOut={() => setHoldingCompare(false)}
-              style={[styles.compareHoldPill, { backgroundColor: ui.readingSurface, borderColor: ui.line }]}>
-              <Ionicons name="eye-outline" size={14} color={ui.ink} />
-              <Text style={[styles.compareHoldText, { color: ui.ink }]}>
-                {holdingCompare ? "原房间" : "按住对比"}
-              </Text>
-            </Pressable>
+            <View style={styles.compareWrap} pointerEvents="box-none">
+              {compareTip && !holdingCompare && (
+                <View style={[styles.compareTooltip, { backgroundColor: ui.readingSurface, borderColor: ui.line }]}>
+                  <Text style={[styles.compareTipText, { color: ui.ink }]}>长按对比原样</Text>
+                </View>
+              )}
+              <Pressable accessibilityRole="button" accessibilityLabel="长按对比原房间"
+                onPressIn={() => {
+                  if (compareHoldTimerRef.current) clearTimeout(compareHoldTimerRef.current);
+                  compareHoldTimerRef.current = setTimeout(() => {
+                    compareHoldTimerRef.current = undefined;
+                    setCompareTip(false);
+                    setHoldingCompare(true);
+                  }, 180);
+                }}
+                onPressOut={() => {
+                  if (compareHoldTimerRef.current) {
+                    clearTimeout(compareHoldTimerRef.current);
+                    compareHoldTimerRef.current = undefined;
+                    setCompareTip(true);
+                    if (compareTipTimerRef.current) clearTimeout(compareTipTimerRef.current);
+                    compareTipTimerRef.current = setTimeout(() => setCompareTip(false), 1200);
+                  }
+                  setHoldingCompare(false);
+                }}
+                style={styles.compareIconBtn}>
+                <LiquidGlassSurface glass borderRadius={18} style={StyleSheet.absoluteFill} />
+                <Ionicons name="contrast-outline" size={18} color={holdingCompare ? ui.accent : ui.ink} />
+              </Pressable>
+            </View>
           ) : undefined}
           onImmersiveBackgroundTap={() => {
             if (immersiveChatOpen) setImmersiveChatOpen(false);
@@ -424,7 +451,7 @@ export function PrivateHomeScreen({
           externalAction={externalAction}
           companionSpeech={roomPhoto.capturing || immersiveChatOpen ? null : formatRoomSpeechBubble(companionSpeech)}
           diaryLifted={!!diaryFrame}
-          topLeftAccessory={focused ? <CommunityButton label="退出沉浸" onPress={() => onExitRoomFocus?.()} /> :
+          topLeftAccessory={
             <PressableScale accessibilityRole="button" accessibilityLabel={companionName + "，切换家机"}
               variant="capsule" onPress={onSwitch}
               style={styles.switchProfile} contentStyle={styles.switchPill}>
@@ -435,6 +462,28 @@ export function PrivateHomeScreen({
               <Ionicons name="chevron-down" size={14} color={ui.secondaryIcon} />
             </PressableScale>
           }
+          topRightAccessory={scope && !editingRoom ? (
+            <>
+              <PressableScale haptic="selection" accessibilityRole="button" accessibilityLabel="布置小家"
+                disabled={roomPhoto.capturing || roomPhoto.saving || !!roomPhoto.uri}
+                onPress={() => enterInlineEditor("editor")}
+                style={styles.topIconWrap} contentStyle={styles.topIconWrap}>
+                <LiquidGlassSurface glass>
+                  <View style={styles.topIconInner}><Ionicons name="color-palette-outline" size={18} color={ui.ink} /></View>
+                </LiquidGlassSurface>
+              </PressableScale>
+              {!!onFocusRoom && (
+                <PressableScale haptic="selection" accessibilityRole="button" accessibilityLabel="沉浸模式"
+                  disabled={roomLayout.loading || roomPhoto.capturing || roomPhoto.saving || !!roomPhoto.uri}
+                  onPress={onFocusRoom}
+                  style={styles.topIconWrap} contentStyle={styles.topIconWrap}>
+                  <LiquidGlassSurface glass>
+                    <View style={styles.topIconInner}><Ionicons name="expand-outline" size={17} color={ui.ink} /></View>
+                  </LiquidGlassSurface>
+                </PressableScale>
+              )}
+            </>
+          ) : undefined}
           onOpenDiary={onOpenDiary ? frame => {
             if (!roomActive.current || liftingDiary.current || frame.width <= 0 || frame.height <= 0) return;
             liftingDiary.current = true;
@@ -460,12 +509,6 @@ export function PrivateHomeScreen({
         onRetryLoad={() => setRoomAttempt(attempt => attempt + 1)}
       />}
         {scope && !focused && !editingRoom && <Animated.View style={{ opacity: chromeOpacity }}>
-          <View style={styles.layoutEntry}>
-            <CommunityButton label="布置小家" disabled={roomPhoto.capturing || roomPhoto.saving || !!roomPhoto.uri}
-              onPress={() => enterInlineEditor("editor")} />
-            {!!onFocusRoom && <CommunityButton label="沉浸模式" onPress={onFocusRoom}
-              disabled={roomLayout.loading || roomPhoto.capturing || roomPhoto.saving || !!roomPhoto.uri} />}
-          </View>
           <HomeRecordCards active={isActive && foreground} scope={scope} client={chatClient}
             capturing={roomPhoto.capturing || roomPhoto.saving} onDays={onOpenImportantDays} onDiary={onOpenDiary} onAlbum={onOpenAlbum} />
           {hasUpdates && <View style={[styles.updates, styles.updateSurface]}>
@@ -658,8 +701,12 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   editorTitle: { fontSize: 16, fontWeight: "600" },
   discardBar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", padding: 10, borderRadius: RADIUS.cardInner, borderWidth: StyleSheet.hairlineWidth, marginBottom: 8, gap: 8 },
   discardActions: { flexDirection: "row", gap: 6 },
-  compareHoldPill: { flexDirection: "row", alignItems: "center", gap: 4, minHeight: 36, paddingHorizontal: 10, borderRadius: RADIUS.chip, borderWidth: StyleSheet.hairlineWidth },
-  compareHoldText: { fontSize: 12, fontWeight: "600" },
+  topIconWrap: { borderRadius: RADIUS.chip, backgroundColor: "transparent" },
+  topIconInner: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
+  compareWrap: { alignItems: "flex-end", gap: 6 },
+  compareTooltip: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: RADIUS.chip, borderWidth: StyleSheet.hairlineWidth },
+  compareTipText: { fontSize: 11.5, fontWeight: "600" },
+  compareIconBtn: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center", overflow: "hidden" },
   drawerWrap: { marginTop: 10 },
   immersiveScrollContent: { flexGrow: 1, maxWidth: undefined, paddingHorizontal: 0, paddingTop: 0, paddingBottom: 0 },
   immersiveExitWrap: { position: "absolute", left: 14, zIndex: 1300 },

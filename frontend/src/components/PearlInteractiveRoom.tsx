@@ -126,7 +126,7 @@ function spriteFor(frame: ActorFrame): CharacterAction {
 export function PearlInteractiveRoom({
   onNightChange, companionName, isActive = true, externalAction, companionSpeech, onAction,
   onOpenDiary, diaryLifted = false, onOpenChat, onCapture, capturing = false, onRetryLoad,
-  topLeftAccessory, decor = ORIGINAL_DECOR, camera: _camera, cameraOffset: _cameraOffset,
+  topLeftAccessory, topRightAccessory, decor = ORIGINAL_DECOR, camera: _camera, cameraOffset: _cameraOffset,
   onCameraOffsetChange: _onCameraOffsetChange, artwork, immersive = false,
   onImmersiveBackgroundTap, captureTrigger = 0, nightTrigger = 0, interactTrigger = 0,
   editing = false, editingTab = "looks", editingArtSide = "left", onSelectEditingSlot, overlayBottomRight,
@@ -159,6 +159,7 @@ export function PearlInteractiveRoom({
   capturing?: boolean;
   onRetryLoad: () => void;
   topLeftAccessory?: ReactNode;
+  topRightAccessory?: ReactNode;
 }) {
   const { skin, ui } = useSkin();
   const themed = useThemedStyles(createThemedStyles);
@@ -471,6 +472,7 @@ export function PearlInteractiveRoom({
     {!immersive && !editing && <View style={styles.tools} pointerEvents="box-none">
       {topLeftAccessory ?? <View />}
       <View style={styles.toolActions} pointerEvents="box-none">
+        {topRightAccessory}
         {ready && onCapture && <PressableScale haptic="impactLight" accessibilityRole="button" accessibilityLabel="拍一张小家照片"
           disabled={!awake || capturing} onPress={() => { if (scene.current) onCapture(scene.current); }}
           style={styles.pillWrap} contentStyle={styles.pillWrap}>
@@ -650,8 +652,8 @@ export function PearlInteractiveRoom({
       <View style={styles.roomControlRow} pointerEvents="box-none">
         {onOpenChat && (
           <PressableScale haptic="selection" accessibilityRole="button" accessibilityLabel="聊天"
-            onPress={onOpenChat} style={styles.pillWrap} contentStyle={styles.pillWrap}>
-            <LiquidGlassSurface glass>
+            onPress={onOpenChat} style={[styles.pillWrap, styles.controlEqual]} contentStyle={styles.pillWrap}>
+            <LiquidGlassSurface glass style={styles.controlGlass}>
               <View style={styles.controlPill}>
                 <Ionicons name="chatbubble-outline" size={15} color={ui.ink} />
                 <Text style={[themed.action, { color: ui.ink }]}>聊天</Text>
@@ -662,8 +664,8 @@ export function PearlInteractiveRoom({
         {ready && (
           <PressableScale haptic="selection" accessibilityRole="button" accessibilityLabel="互动"
             accessibilityState={{ expanded: menu }}
-            onPress={interact} style={styles.pillWrap} contentStyle={styles.pillWrap}>
-            <LiquidGlassSurface glass>
+            onPress={interact} style={[styles.pillWrap, styles.controlEqual]} contentStyle={styles.pillWrap}>
+            <LiquidGlassSurface glass style={styles.controlGlass}>
               <View style={styles.controlPill}>
                 <Ionicons name="heart-outline" size={15} color={ui.ink} />
                 <Text style={[themed.action, { color: ui.ink }]}>互动</Text>
@@ -711,8 +713,10 @@ const styles = StyleSheet.create({
   activityGlass: { minHeight: 36, paddingHorizontal: 12, paddingVertical: 6, justifyContent: "center" },
   icon: { width: 44, height: 44, justifyContent: "center", alignItems: "center" },
   lightGlow: { borderRadius: RADIUS.chip },
-  roomControls: { alignItems: "center", gap: SPACING.concentricPadding },
-  roomControlRow: { flexDirection: "row", flexWrap: "wrap", justifyContent: "center", alignItems: "center", gap: SPACING.concentricPadding, backgroundColor: "transparent" },
+  roomControls: { width: "100%", alignItems: "center", gap: SPACING.concentricPadding },
+  roomControlRow: { width: "100%", flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: SPACING.gridGap, backgroundColor: "transparent" },
+  controlEqual: { flex: 1 },
+  controlGlass: { width: "100%" },
   pillWrap: { borderRadius: RADIUS.chip, backgroundColor: "transparent" },
   controlPill: { flexDirection: "row", alignItems: "center", minHeight: 44, paddingHorizontal: SPACING.gridGap, gap: 5, backgroundColor: "transparent" },
   menuGlass: { maxWidth: "100%" },
