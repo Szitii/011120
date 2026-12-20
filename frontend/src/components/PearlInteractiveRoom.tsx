@@ -68,7 +68,13 @@ const Furniture = memo(function Furniture({ size, onTexture, diaryLifted, decor,
   return <>
     <View pointerEvents="none" style={StyleSheet.absoluteFill}><SceneImage source={ROOM_BASE_IMAGE} onTexture={onTexture} /></View>
     {ROOM_SLOTS.map(slot => {
-      const zIndex = slot.id === "slot_pet" ? 7 : slot.layer === "floor_base" ? 2 : slot.layer === "wall_back" ? 6 : depth(slot.sortY);
+      const zIndex = slot.id === "slot_pet" || slot.id === "slot_art_right"
+        ? 7
+        : slot.layer === "floor_base"
+          ? 2
+          : slot.layer === "wall_back"
+            ? 6
+            : depth(slot.sortY);
       const hidden = (slot === DIARY && diaryLifted) || hideRoomSlot(slot.id, decor);
       const uri = (slot.id === "slot_window" || slot.id === "slot_rug") ? artwork?.[slot.id] : undefined;
       const original = <SceneImage source={slot.source} onTexture={onTexture} />;
@@ -210,31 +216,43 @@ export function PearlInteractiveRoom({
   }, [aspectFillSize, baseH, baseW, savedX, savedY, scale, size.height, size.width, translateX, translateY, viewportSize.height, viewportSize.width, vpH, vpW]);
 
   const wasImmersive = useRef(false);
+  const immersiveCenteredRef = useRef(false);
   useEffect(() => {
-    cancelAnimation(scale);
-    cancelAnimation(translateX);
-    cancelAnimation(translateY);
     if (immersive && !wasImmersive.current) {
-      const snap = engine.snapshot();
-      const fill = computeAspectFillRoomSize(viewportSize.width, viewportSize.height);
-      const bounds = computeMaxCameraPan(fill.width, fill.height, IMMERSIVE_MIN_SCALE, viewportSize.width, viewportSize.height);
-      const initialX = computeInitialCoupleTranslateX(snap.actors.companion.point.nx, snap.actors.user.point.nx, fill.width, bounds.maxX);
+      cancelAnimation(scale);
+      cancelAnimation(translateX);
+      cancelAnimation(translateY);
       scale.value = IMMERSIVE_MIN_SCALE;
       savedScale.value = IMMERSIVE_MIN_SCALE;
-      translateX.value = initialX;
       translateY.value = 0;
-      savedX.value = initialX;
       savedY.value = 0;
+      immersiveCenteredRef.current = false;
     } else if (!immersive && wasImmersive.current) {
+      cancelAnimation(scale);
+      cancelAnimation(translateX);
+      cancelAnimation(translateY);
       scale.value = IMMERSIVE_MIN_SCALE;
       savedScale.value = IMMERSIVE_MIN_SCALE;
       translateX.value = 0;
       translateY.value = 0;
       savedX.value = 0;
       savedY.value = 0;
+      immersiveCenteredRef.current = false;
     }
     wasImmersive.current = immersive;
-  }, [engine, immersive, savedScale, savedX, savedY, scale, translateX, translateY, viewportSize.height, viewportSize.width]);
+  }, [immersive, savedScale, savedX, savedY, scale, translateX, translateY]);
+
+  useEffect(() => {
+    if (!immersive || immersiveCenteredRef.current) return;
+    if (viewportSize.height <= viewportSize.width * 1.15) return;
+    const snap = engine.snapshot();
+    const fill = computeAspectFillRoomSize(viewportSize.width, viewportSize.height);
+    const bounds = computeMaxCameraPan(fill.width, fill.height, IMMERSIVE_MIN_SCALE, viewportSize.width, viewportSize.height);
+    const initialX = computeInitialCoupleTranslateX(snap.actors.companion.point.nx, snap.actors.user.point.nx, fill.width, bounds.maxX);
+    translateX.value = initialX;
+    savedX.value = initialX;
+    immersiveCenteredRef.current = true;
+  }, [engine, immersive, savedX, translateX, viewportSize.height, viewportSize.width]);
 
   const notifyBackgroundTap = useCallback(() => {
     onImmersiveBackgroundTap?.();
@@ -243,8 +261,7 @@ export function PearlInteractiveRoom({
   const cameraGesture = useMemo(() => {
     const pan = Gesture.Pan()
       .enabled(immersive)
-      .activeOffsetX([-6, 6])
-      .activeOffsetY([-6, 6])
+      .minDistance(6)
       .maxPointers(1)
       .onStart(() => {
         savedX.value = translateX.value;
@@ -285,6 +302,7 @@ export function PearlInteractiveRoom({
     const doubleTap = Gesture.Tap()
       .enabled(immersive)
       .numberOfTaps(2)
+      .maxDistance(12)
       .onEnd(() => {
         const targetScale = scale.value > 1.15 ? IMMERSIVE_MIN_SCALE : IMMERSIVE_DOUBLE_TAP_SCALE;
         const bounds = computeMaxCameraPan(baseW.value, baseH.value, targetScale, vpW.value, vpH.value);
@@ -302,11 +320,12 @@ export function PearlInteractiveRoom({
       .enabled(immersive)
       .numberOfTaps(1)
       .maxDistance(8)
+      .requireExternalGestureToFail(pan, pinch)
       .onEnd((_event, success) => {
         if (success) runOnJS(notifyBackgroundTap)();
       });
 
-    return Gesture.Race(Gesture.Simultaneous(pan, pinch), Gesture.Exclusive(doubleTap, singleTap));
+    return Gesture.Simultaneous(Gesture.Simultaneous(pan, pinch), Gesture.Exclusive(doubleTap, singleTap));
   }, [baseH, baseW, immersive, notifyBackgroundTap, reducedMotion, savedScale, savedX, savedY, scale, translateX, translateY, vpH, vpW]);
 
   const animatedCameraStyle = useAnimatedStyle(() => {
@@ -386,10 +405,11 @@ export function PearlInteractiveRoom({
     const beforeSofaFront = actor.furniture === "sofa" && actor.point.ny < SOFA_SLOT.top + SOFA_SLOT.height;
     const zIndex = inBed ? 530 : beforeSofaFront ? 660 : depth(actor.point.ny) + 1;
     // All poses share the same canvas and foot baseline.
-    const bedPose = action === "sleep" || action === "pajama";
-    const height = bedPose ? 0.175 * 0.93 : 0.175 * 1.05;
+    const isSleep = action === "sleep";
+    const isPajama = action === "pajama";
+    const height = isSleep ? 0.175 * 0.92 : isPajama ? 0.175 * 0.93 : 0.175 * 1.05;
     const width = height;
-    const yOffset = bedPose ? 0.016 : 0;
+    const yOffset = isSleep ? -0.014 : isPajama ? 0.016 : 0;
     const bedTransition = !incoming && Boolean(
       frame.actors[id].incoming && (
         inBed
@@ -658,7 +678,7 @@ export function PearlInteractiveRoom({
 
 const styles = StyleSheet.create({
   viewport: { width: "100%", aspectRatio: .8, borderRadius: RADIUS.roomFrame, overflow: "hidden" },
-  immersiveViewport: { flex: 1, aspectRatio: undefined, borderRadius: 0, alignItems: "center", justifyContent: "center" },
+  immersiveViewport: { flex: 1, width: "100%", height: "100%", aspectRatio: undefined, borderRadius: 0, overflow: "hidden", alignItems: "center", justifyContent: "center" },
   frame: { width: "100%", aspectRatio: .8, borderRadius: RADIUS.roomFrame, borderWidth: 1, overflow: "hidden" },
   immersiveRoomLayout: { flex: 1, gap: 0 },
   immersiveMenuWrap: { position: "absolute", left: 16, right: 16, bottom: 96, alignItems: "center", zIndex: 1200 },

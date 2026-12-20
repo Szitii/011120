@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ComponentRef } from "react";
-import { Keyboard, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Keyboard, Modal, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Image } from "expo-image";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import type { ChatMessage } from "../../../contracts/chat";
 import { safeClientMessage } from "../adapters/real-api";
@@ -41,6 +42,7 @@ export function ImmersiveChatOverlay({
   const [error, setError] = useState("");
   const [keyboardHeight, setKeyboardHeight] = useState(0);
   const [replying, setReplying] = useState(false);
+  const [previewUri, setPreviewUri] = useState<string>();
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const activeScopeRef = useRef("");
   const sendKeySeq = useRef(0);
@@ -57,8 +59,27 @@ export function ImmersiveChatOverlay({
     if (!visible || !chatClient || !companionId) return;
     const scopeToken = `${companionId}:${Date.now()}`;
     activeScopeRef.current = scopeToken;
-    setLoading(true);
     setError("");
+    let hydratedFromCache = false;
+    try {
+      const localMap = chatClient.localHistory?.();
+      if (localMap) {
+        const listSnap = await chatClient.listChats();
+        if (activeScopeRef.current !== scopeToken) return;
+        const directSnap = listSnap.items.find(
+          chat => chat.direct && chat.members.some(member => member.companionId === companionId),
+        );
+        if (directSnap) {
+          setChatId(directSnap.id);
+          const cached = localMap.get(directSnap.id);
+          if (cached?.length) {
+            setMessages([...cached]);
+            hydratedFromCache = true;
+          }
+        }
+      }
+    } catch { /* Continue to network fetch below. */ }
+    if (!hydratedFromCache) setLoading(true);
     try {
       const list = await chatClient.listChats();
       if (activeScopeRef.current !== scopeToken) return;
@@ -69,7 +90,7 @@ export function ImmersiveChatOverlay({
       if (activeScopeRef.current !== scopeToken) return;
       setChatId(targetChat.id);
       const cached = chatClient.localHistory?.()?.get(targetChat.id);
-      if (cached?.length) setMessages([...cached]);
+      if (cached?.length && !hydratedFromCache) setMessages([...cached]);
       const page = await chatClient.getChat(targetChat.id);
       if (activeScopeRef.current !== scopeToken) return;
       setMessages(page.items);
@@ -195,12 +216,14 @@ export function ImmersiveChatOverlay({
                   {hasImages && (
                     <View style={styles.mediaList}>
                       {item.images!.map(image => (
-                        <ChatHistoryImage
-                          key={image.path}
-                          image={image}
-                          storage={chatClient?.imageStorage}
-                          sticker={sticker}
-                        />
+                        <View key={image.path} style={styles.mediaThumbWrap}>
+                          <ChatHistoryImage
+                            image={image}
+                            storage={chatClient?.imageStorage}
+                            sticker={sticker}
+                            onOpen={uri => setPreviewUri(uri)}
+                          />
+                        </View>
                       ))}
                     </View>
                   )}
@@ -225,6 +248,12 @@ export function ImmersiveChatOverlay({
           </Pressable>
         </View>
       </LiquidGlassSurface>
+      <Modal visible={!!previewUri} transparent animationType="fade" onRequestClose={() => setPreviewUri(undefined)}>
+        <Pressable accessibilityRole="button" accessibilityLabel="关闭大图预览" style={styles.previewBackdrop}
+          onPress={() => setPreviewUri(undefined)}>
+          {previewUri && <Image source={{ uri: previewUri }} style={styles.previewImage} contentFit="contain" transition={0} />}
+        </Pressable>
+      </Modal>
     </View>
   );
 }
@@ -245,8 +274,11 @@ const styles = StyleSheet.create({
   bubble: { maxWidth: "86%", borderRadius: 14, paddingHorizontal: 11, paddingVertical: 7 },
   bubbleUser: { alignSelf: "flex-end" },
   bubbleOther: { alignSelf: "flex-start" },
-  mediaList: { gap: 4, marginBottom: 2 },
+  mediaList: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginBottom: 2 },
+  mediaThumbWrap: { maxWidth: 132, maxHeight: 82, borderRadius: 10, overflow: "hidden", alignItems: "center", justifyContent: "center" },
   bubbleText: { fontSize: 14, lineHeight: 20 },
+  previewBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.84)", alignItems: "center", justifyContent: "center", padding: 20 },
+  previewImage: { width: "100%", height: "80%" },
   error: { fontSize: 12 },
   inputRow: { flexDirection: "row", alignItems: "center", gap: 8 },
   inputBox: { flex: 1 },

@@ -313,8 +313,56 @@ export function PrivateHomeScreen({
 
   return (
     <View ref={screenRef} collapsable={false} style={styles.root}>
-      <ScrollView ref={homeScroll} scrollEnabled={!focused && !editingRoom} style={styles.scroll}
-        contentContainerStyle={[styles.content, focused && styles.immersiveScrollContent, editingRoom && styles.editingScrollContent]} showsVerticalScrollIndicator={false}>
+      {focused ? (
+        <View style={styles.root}>
+          {roomLayout.loading ? <View style={styles.layoutLoading}>
+            <DewdropLoader size="sm" accessibilityLabel="正在读取小家布置" />
+          </View> : <PearlInteractiveRoom
+            key={roomAttempt}
+            onNightChange={onNightChange}
+            companionName={companionName}
+            isActive={isActive && (!layoutOpen || editingRoom)}
+            immersive
+            onImmersiveBackgroundTap={() => {
+              if (immersiveChatOpen) setImmersiveChatOpen(false);
+              else setImmersiveHudVisible(visible => !visible);
+            }}
+            captureTrigger={captureTrigger}
+            nightTrigger={nightTrigger}
+            interactTrigger={interactTrigger}
+            artwork={resolvedEditingArtwork}
+            decor={roomLayout.value?.applied}
+            externalAction={externalAction}
+            companionSpeech={roomPhoto.capturing || immersiveChatOpen ? null : formatRoomSpeechBubble(companionSpeech)}
+            diaryLifted={!!diaryFrame}
+            onOpenDiary={onOpenDiary ? frame => {
+              if (!roomActive.current || liftingDiary.current || frame.width <= 0 || frame.height <= 0) return;
+              liftingDiary.current = true;
+              hapticImpactLight();
+              const commit = (ox: number, oy: number) => {
+                if (!roomActive.current || !liftingDiary.current) return;
+                setDiaryFrame({
+                  ...frame,
+                  x: frame.x - (Number.isFinite(ox) ? ox : 0),
+                  y: frame.y - (Number.isFinite(oy) ? oy : 0),
+                });
+              };
+              if (screenRef.current?.measureInWindow) {
+                screenRef.current.measureInWindow((ox, oy) => commit(ox, oy));
+              } else {
+                commit(0, 0);
+              }
+            } : undefined}
+            onOpenChat={onOpenChat}
+            onAction={submitAction}
+            onCapture={scope ? (scene, immersiveCrop) => void roomPhoto.capture(scene, undefined, undefined, immersiveCrop) : undefined}
+            capturing={roomPhoto.capturing}
+            onRetryLoad={() => setRoomAttempt(attempt => attempt + 1)}
+          />}
+        </View>
+      ) : (
+      <ScrollView ref={homeScroll} scrollEnabled={!editingRoom} style={styles.scroll}
+        contentContainerStyle={[styles.content, editingRoom && styles.editingScrollContent]} showsVerticalScrollIndicator={false}>
         {editingRoom && (
           <View style={styles.editorHeader}>
             <CommunityButton label="取消" disabled={savingEditor}
@@ -468,8 +516,9 @@ export function PrivateHomeScreen({
           </View>
         )}
       </ScrollView>
-      <TopGlassToast icon={roomPhoto.notice === "已存入相册。" ? "checkmark-circle-outline" : "alert-circle-outline"}
-        message={roomPhoto.uri ? undefined : roomPhoto.notice || undefined} onHide={() => roomPhoto.setNotice("")} />
+      )}
+      <TopGlassToast icon={roomPhoto.capturing ? "camera-outline" : roomPhoto.notice === "已存入相册。" ? "checkmark-circle-outline" : "alert-circle-outline"}
+        message={roomPhoto.uri ? undefined : roomPhoto.capturing ? "正在取景…" : (roomPhoto.notice || undefined)} onHide={() => roomPhoto.setNotice("")} />
       {focused && !roomPhoto.capturing && !roomPhoto.saving && !roomPhoto.uri && !diaryFrame && <>
         <View style={[styles.immersiveExitWrap, { top: (immersiveInsets?.top ?? 12) + 8 }]} pointerEvents="box-none">
           <PressableScale accessibilityRole="button" accessibilityLabel="退出沉浸模式" variant="capsule"

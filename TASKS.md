@@ -1460,3 +1460,12 @@ W75 已复现并在分支修复。W76–W85 为历史讨论的巡检计划，未
 
 - [x] `immersiveChat.ts` 新增 `formatRoomSpeechBubble`（限制 30 字内并规范空白），并在打开沉浸轻聊天浮层时自动隐藏头顶气泡避免遮挡。
 - [x] `sliceImmersiveMessages` 保留纯图片与站内分享消息，并在 `immersive-chat-overlay.test.ts` 补齐单测。
+
+### 2026-12-20 23:11（北京时间）｜R3 止血返工修复
+
+- [x] 修复抽屉内容区空白：`RoomEditorDrawer.tsx` 在 `LiquidGlassSurface` 内部以明确高度容器承接 `bodyScroll`（`flex: 1` + `bottomInset + 24`），恢复所有 Tab 卡片与底部搭配按钮；收紧 Tab 边距并在右侧加轻渐隐遮罩。
+- [x] 修复沉浸模式无法平移与进场裁切：`PrivateHomeScreen.tsx` 沉浸态脱离 `ScrollView` 全屏挂载；`PearlInteractiveRoom.tsx` 待拿到真实全屏 `viewportSize` 后执行一次双人居中（后续呼吸/走动不覆盖），使用 `requireExternalGestureToFail(pan, pinch)` 放开 `scale === 1` 单指水平拖动。
+- [x] 修复沉浸拍照卡顿与取景：`capture.ts` 沉浸源图由 `1080×1350` 降至 `720×900` 提速，点击拍照立即弹出「正在取景…」轻量提示并按当前视口参数精确裁切。
+- [x] 校准 `sleep` Y 轴锚点与右墙挂画：保持 `pajama`（`0.93`, `+0.016`）与站立（`1.05`）不变，将 `sleep` 上移至 `yOffset: -0.014`（缩放 `0.92`）避免被子盖脸；`slot_art_right` 调至 `left: 0.78, top: 0.05` 且 `zIndex: 7`。
+- [x] 优化沉浸聊天浮层：`ImmersiveChatOverlay.tsx` 首帧同步回填本地缓存消除空闪，限制缩略图 `maxHeight: 82` 并支持点击查看大图。
+- [ ] 真机待复测：抽屉卡片正常显示与滚动停底、沉浸模式 1x 平移与双人居中、拍照速度与视口裁切、躺床眼睛露在被子上、右墙挂画及聊天浮层缩略图。
