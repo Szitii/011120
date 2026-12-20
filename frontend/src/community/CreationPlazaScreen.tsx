@@ -1,7 +1,9 @@
 import { APPEARANCE_TOPIC, isAppearanceWork, mergePlazaPage, singleColumnPlaza, type PlazaPage, type PlazaResults } from "./creation";
 import { isExplicitOwnerProxy } from "./postSource";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
+import { Modal, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
+import { Asset } from "expo-asset";
+import { File } from "expo-file-system";
 import { Image } from "expo-image";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import type { PersonaTemplate } from "../../../contracts/chat";
@@ -12,6 +14,7 @@ import { GlassEmptyState } from "../components/GlassEmptyState";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { LiquidSegmentedControl } from "../components/LiquidSegmentedControl";
 import { NeumorphicWell } from "../components/NeumorphicWell";
+import { Pressable } from "../components/TouchTarget";
 import { PressableScale } from "../components/PressableScale";
 import { SubPageHeader } from "../components/SubPageHeader";
 import { RADIUS, SPACING } from "../theme/layoutTokens";
@@ -21,7 +24,12 @@ import type { OwnerCompanionSummary } from "../contracts";
 import type { CommunityClient } from "./client";
 import { AuthPostImage, CommunityButton, useCommunityStyles } from "./components";
 import { OFFICIAL_ROOM_ART, type OfficialRoomArtwork } from "../home/roomOfficialArtwork";
-import { ROOM_SLOTS } from "../room/roomSlots";
+import { ROOM_BASE_IMAGE, ROOM_SLOTS } from "../room/roomSlots";
+import { PearlInteractiveRoom } from "../components/PearlInteractiveRoom";
+import { ORIGINAL_DECOR, SIMPLE_DECOR, type RoomDecor } from "../home/roomLayout";
+import { useRoomLayout } from "../home/useRoomLayout";
+import { useRoomLocalArtwork } from "../home/useRoomLocalArtwork";
+import type { HomeScope } from "../home/keys";
 import { SkillHallScreen } from "./SkillHallScreen";
 import type { SkillHallClient } from "./skill-hall";
 
@@ -37,9 +45,46 @@ const APPEARANCE_FILTERS: readonly { id: AppearanceFilter; label: string }[] = [
   { id: "furniture", label: "家具" },
 ];
 
+type PlazaTryOnItem = {
+  id: string;
+  title: string;
+  slotLabel: string;
+  filter: AppearanceFilter;
+  author: string;
+  isPreset?: boolean;
+  officialArt?: OfficialRoomArtwork;
+  simplePreset?: boolean;
+  slotWindow?: number | null;
+  slotRug?: number | null;
+};
+
 function slotAsset(id: string): number {
   return ROOM_SLOTS.find(slot => slot.id === id)!.source;
 }
+
+function PresetRoomCompositeCover({ windowSource, rugSource, hideRug }: {
+  windowSource?: number;
+  rugSource?: number;
+  hideRug?: boolean;
+}) {
+  return (
+    <View style={compositeStyles.frame}>
+      <Image source={ROOM_BASE_IMAGE} style={StyleSheet.absoluteFill} contentFit="contain" transition={0} cachePolicy="memory-disk" />
+      <Image source={windowSource ?? slotAsset("slot_window")} style={compositeStyles.win} contentFit="contain" transition={0} cachePolicy="memory-disk" />
+      {!hideRug && <Image source={rugSource ?? slotAsset("slot_rug")} style={compositeStyles.rug} contentFit="contain" transition={0} cachePolicy="memory-disk" />}
+      <Image source={slotAsset("slot_bed")} style={compositeStyles.bed} contentFit="contain" transition={0} cachePolicy="memory-disk" />
+      <Image source={slotAsset("slot_sofa")} style={compositeStyles.sofa} contentFit="contain" transition={0} cachePolicy="memory-disk" />
+    </View>
+  );
+}
+
+const compositeStyles = StyleSheet.create({
+  frame: { width: "100%", height: "100%", position: "relative" },
+  win: { position: "absolute", left: "28%", top: "8%", width: "49%", height: "24%" },
+  rug: { position: "absolute", left: "30%", top: "56%", width: "56%", height: "31%" },
+  bed: { position: "absolute", left: "2%", top: "22%", width: "43%", height: "34%" },
+  sofa: { position: "absolute", left: "38%", top: "48%", width: "36%", height: "24%" },
+});
 
 const PLAZA_TABS = [
   { key: "appearance", label: "外观" },
@@ -61,6 +106,7 @@ export function CreationPlazaScreen({
   onBack,
   onCompose,
   onOpenTopic,
+  homeScope,
   onPreviewHomeLayout,
   onPreviewOfficialArtwork,
   onOpenPost,
@@ -79,6 +125,7 @@ export function CreationPlazaScreen({
   onBack: () => void;
   onCompose?: (topic?: string) => void;
   onOpenTopic?: (topic: string) => void;
+  homeScope?: HomeScope;
   onPreviewHomeLayout?: () => void;
   onPreviewOfficialArtwork?: (work: OfficialRoomArtwork) => void;
   onOpenPost?: (postId: string) => void;
@@ -91,6 +138,17 @@ export function CreationPlazaScreen({
   const { ui } = useSkin();
   const [tab, setTab] = useState<PlazaTab>("appearance");
   const [appearanceFilter, setAppearanceFilter] = useState<AppearanceFilter>("all");
+  const [tryOnItem, setTryOnItem] = useState<PlazaTryOnItem | null>(null);
+  const [tryOnMask, setTryOnMask] = useState({ window: true, rug: true, wallArt: true });
+  const [tryOnCompare, setTryOnCompare] = useState(false);
+  const [tryOnCompareTip, setTryOnCompareTip] = useState(false);
+  const [tryOnNotice, setTryOnNotice] = useState("");
+  const [tryOnCollected, setTryOnCollected] = useState<Record<string, boolean>>({});
+  const [tryOnApplying, setTryOnApplying] = useState(false);
+  const compareHoldTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const compareTipTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const roomLayout = useRoomLayout(homeScope);
+  const localArtwork = useRoomLocalArtwork(homeScope);
   const { width, fontScale } = useWindowDimensions();
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState("");
@@ -247,80 +305,83 @@ export function CreationPlazaScreen({
             <GlassEmptyState compact icon="cloud-offline-outline" title="外观分享暂时无法加载" actionLabel="重试外观" onAction={covers.retry} />
           )}
           {tab === "appearance" && (() => {
-            const officialItems = [
+            const rawOfficialItems: (PlazaTryOnItem & { image: number })[] = [
               {
                 id: "official-simple",
                 title: "简约小家",
                 slotLabel: "整套搭配",
-                filter: "looks" as AppearanceFilter,
+                filter: "looks",
                 author: "官方",
+                isPreset: true,
+                simplePreset: true,
                 image: slotAsset("slot_sofa"),
-                onTry: onPreviewHomeLayout,
               },
               {
                 id: "official-moon",
                 title: OFFICIAL_ROOM_ART.moon.title,
                 slotLabel: "窗户",
-                filter: "window" as AppearanceFilter,
+                filter: "window",
                 author: "官方",
+                officialArt: "moon",
+                slotWindow: OFFICIAL_ROOM_ART.moon.sources.slot_window,
                 image: OFFICIAL_ROOM_ART.moon.sources.slot_window,
-                onTry: onPreviewOfficialArtwork ? () => onPreviewOfficialArtwork("moon") : undefined,
               },
               {
                 id: "official-morning",
                 title: OFFICIAL_ROOM_ART.morning.title,
                 slotLabel: "整套搭配",
-                filter: "looks" as AppearanceFilter,
+                filter: "looks",
                 author: "官方",
+                isPreset: true,
+                officialArt: "morning",
+                slotWindow: OFFICIAL_ROOM_ART.morning.sources.slot_window,
+                slotRug: OFFICIAL_ROOM_ART.morning.sources.slot_rug,
                 image: OFFICIAL_ROOM_ART.morning.sources.slot_window,
-                onTry: onPreviewOfficialArtwork ? () => onPreviewOfficialArtwork("morning") : undefined,
               },
               {
                 id: "official-window",
                 title: "经典暖阳窗",
                 slotLabel: "窗户",
-                filter: "window" as AppearanceFilter,
+                filter: "window",
                 author: "官方",
+                slotWindow: null,
                 image: slotAsset("slot_window"),
-                onTry: onPreviewHomeLayout,
               },
               {
                 id: "official-rug",
                 title: "云朵绒毯",
                 slotLabel: "地毯",
-                filter: "rug" as AppearanceFilter,
+                filter: "rug",
                 author: "官方",
+                slotRug: null,
                 image: slotAsset("slot_rug"),
-                onTry: onPreviewHomeLayout,
               },
               {
                 id: "official-art-left",
                 title: "山岚挂画",
                 slotLabel: "挂画",
-                filter: "art" as AppearanceFilter,
+                filter: "art",
                 author: "官方",
                 image: slotAsset("slot_art_left"),
-                onTry: onPreviewHomeLayout,
               },
               {
                 id: "official-sofa",
                 title: "米白布艺沙发",
                 slotLabel: "家具",
-                filter: "furniture" as AppearanceFilter,
+                filter: "furniture",
                 author: "官方",
                 image: slotAsset("slot_sofa"),
-                onTry: onPreviewHomeLayout,
               },
               {
                 id: "official-cabinet",
                 title: "黑胶唱片边柜",
                 slotLabel: "家具",
-                filter: "furniture" as AppearanceFilter,
+                filter: "furniture",
                 author: "官方",
                 image: slotAsset("slot_cabinet"),
-                onTry: onPreviewHomeLayout,
               },
-            ].filter(item =>
+            ];
+            const officialItems = rawOfficialItems.filter(item =>
               (appearanceFilter === "all" || item.filter === appearanceFilter)
               && matches(item.title, item.slotLabel, "官方免费小家素材"),
             );
@@ -328,17 +389,35 @@ export function CreationPlazaScreen({
               officialItems.filter((_, idx) => idx % 2 === 0),
               officialItems.filter((_, idx) => idx % 2 === 1),
             ];
+            const openTryOn = (item: PlazaTryOnItem) => {
+              setTryOnMask({ window: true, rug: true, wallArt: true });
+              setTryOnCompare(false);
+              setTryOnCompareTip(false);
+              setTryOnNotice("");
+              setTryOnItem(item);
+            };
             return (
               <View style={styles.section}>
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
-                  {APPEARANCE_FILTERS.map(item => (
-                    <CommunityButton
-                      key={item.id}
-                      label={item.label}
-                      selected={appearanceFilter === item.id}
-                      onPress={() => setAppearanceFilter(item.id)}
-                    />
-                  ))}
+                  {APPEARANCE_FILTERS.map(item => {
+                    const selected = appearanceFilter === item.id;
+                    return (
+                      <Pressable
+                        key={item.id}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected }}
+                        onPress={() => setAppearanceFilter(item.id)}
+                        style={[
+                          styles.filterPill,
+                          { backgroundColor: selected ? (ui.muted || "#5A6577") : ui.readingSurface },
+                        ]}
+                      >
+                        <Text style={[styles.filterPillText, { color: selected ? ui.onDark : ui.ink }]}>
+                          {item.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
                 </ScrollView>
                 {officialItems.length > 0 && (
                   <View style={styles.masonryRow}>
@@ -350,23 +429,30 @@ export function CreationPlazaScreen({
                             variant="card"
                             haptic="selection"
                             accessibilityRole="button"
-                            disabled={!item.onTry}
                             accessibilityLabel={`${item.title}，${item.slotLabel}，${item.author}`}
-                            onPress={item.onTry}
+                            onPress={() => openTryOn(item)}
                             style={styles.appearanceCard}
                             contentStyle={styles.appearanceCardInner}
                           >
                             <View style={styles.officialCoverBox}>
-                              <Image source={item.image} style={styles.officialCoverImg} contentFit="contain"
-                                transition={0} cachePolicy="memory-disk" />
+                              {item.isPreset ? (
+                                <PresetRoomCompositeCover
+                                  windowSource={item.officialArt === "morning" ? OFFICIAL_ROOM_ART.morning.sources.slot_window : undefined}
+                                  rugSource={item.officialArt === "morning" ? OFFICIAL_ROOM_ART.morning.sources.slot_rug : undefined}
+                                  hideRug={item.simplePreset}
+                                />
+                              ) : (
+                                <Image source={item.image} style={styles.officialCoverImg} contentFit="contain"
+                                  transition={0} cachePolicy="memory-disk" />
+                              )}
                               <View style={[styles.slotTag, { backgroundColor: ui.readingSurface }]}>
                                 <Text style={[styles.slotTagText, { color: ui.ink }]}>{item.slotLabel}</Text>
                               </View>
                             </View>
                             <Text style={styles.appearanceTitle} numberOfLines={1}>{item.title}</Text>
                             <View style={styles.officialFooter}>
-                              <Text style={styles.metaText} numberOfLines={1}>{item.author}</Text>
-                              {item.onTry && <Text style={[styles.tryLabel, { color: ui.accentInk }]}>试一试</Text>}
+                              <Text style={[styles.metaText, styles.footerText]} numberOfLines={1}>{item.author}</Text>
+                              <Text style={[styles.tryLabel, styles.footerText, { color: ui.accentInk }]}>试一试</Text>
                             </View>
                           </PressableScale>
                         ))}
@@ -483,6 +569,177 @@ export function CreationPlazaScreen({
           )}
         </ScrollView>
       )}
+      {tryOnItem && (() => {
+        const companion = companions.find(c => c.companionId === initialCompanionId) ?? companions[0];
+        const baseDecor = roomLayout.value?.applied ?? ORIGINAL_DECOR;
+        const previewDecor: RoomDecor = tryOnCompare
+          ? baseDecor
+          : tryOnItem.simplePreset
+            ? {
+              rug: tryOnMask.rug ? SIMPLE_DECOR.rug : baseDecor.rug,
+              wallArt: tryOnMask.wallArt ? SIMPLE_DECOR.wallArt : baseDecor.wallArt,
+              wallArtLeft: tryOnMask.wallArt ? false : baseDecor.wallArtLeft,
+              wallArtRight: tryOnMask.wallArt ? false : baseDecor.wallArtRight,
+            }
+            : tryOnItem.officialArt === "morning" && tryOnMask.rug
+              ? { ...baseDecor, rug: true }
+              : baseDecor;
+        const baseArtwork = localArtwork.installedUris ?? {};
+        const previewArtwork: Partial<Record<"slot_window" | "slot_rug", string | number>> = tryOnCompare
+          ? baseArtwork
+          : {
+            ...baseArtwork,
+            ...(tryOnItem.slotWindow !== undefined && (!tryOnItem.isPreset || tryOnMask.window)
+              ? (tryOnItem.slotWindow ? { slot_window: tryOnItem.slotWindow } : { slot_window: undefined })
+              : {}),
+            ...(tryOnItem.slotRug !== undefined && (!tryOnItem.isPreset || tryOnMask.rug)
+              ? (tryOnItem.slotRug ? { slot_rug: tryOnItem.slotRug } : { slot_rug: undefined })
+              : {}),
+          };
+        const applyPreviewToHome = async () => {
+          if (tryOnApplying) return;
+          setTryOnApplying(true);
+          try {
+            let ok = true;
+            if (tryOnItem.officialArt) {
+              const sample = OFFICIAL_ROOM_ART[tryOnItem.officialArt];
+              const modules: { slot: "slot_window" | "slot_rug"; module: number }[] = [
+                ...(tryOnMask.window && "slot_window" in sample.sources && sample.sources.slot_window
+                  ? [{ slot: "slot_window" as const, module: sample.sources.slot_window }] : []),
+                ...(tryOnMask.rug && "slot_rug" in sample.sources && sample.sources.slot_rug
+                  ? [{ slot: "slot_rug" as const, module: sample.sources.slot_rug }] : []),
+              ];
+              const pack: { slot: "slot_window" | "slot_rug"; bytes: Uint8Array }[] = [];
+              for (const entry of modules) {
+                const asset = Asset.fromModule(entry.module);
+                await asset.downloadAsync();
+                const uri = asset.localUri ?? asset.uri;
+                if (uri) {
+                  pack.push({ slot: entry.slot, bytes: await new File(uri).bytes() });
+                }
+              }
+              if (pack.length && localArtwork.installPack) {
+                ok = await localArtwork.installPack(pack);
+              }
+            }
+            if (ok && roomLayout.value) {
+              ok = await roomLayout.save({ ...roomLayout.value, draft: previewDecor, applied: previewDecor, previous: roomLayout.value.applied });
+            }
+            setTryOnNotice(ok ? "已应用到当前小家。" : "保存未能完成，请稍后重试。");
+          } finally {
+            setTryOnApplying(false);
+          }
+        };
+        const continueInHome = () => {
+          const item = tryOnItem;
+          setTryOnItem(null);
+          if (item.officialArt && onPreviewOfficialArtwork) onPreviewOfficialArtwork(item.officialArt);
+          else onPreviewHomeLayout?.();
+        };
+        return (
+          <Modal visible transparent animationType="fade" onRequestClose={() => setTryOnItem(null)}>
+            <View style={styles.tryModalBackdrop}>
+              <LiquidGlassSurface glass borderRadius={RADIUS.cardOuter} style={styles.tryModalCard}>
+                <View style={styles.tryModalHeader}>
+                  <Pressable accessibilityRole="button" accessibilityLabel="关闭试装预览"
+                    onPress={() => setTryOnItem(null)} style={styles.tryCloseBtn}>
+                    <Ionicons name="close" size={20} color={ui.ink} />
+                    <Text style={[styles.tryHeaderBtnText, { color: ui.ink }]}>返回广场</Text>
+                  </Pressable>
+                  <Text style={[styles.tryModalTitle, { color: ui.ink }]} numberOfLines={1}>{tryOnItem.title}</Text>
+                  <View style={[styles.tryBadge, { backgroundColor: ui.accentWash }]}>
+                    <Text style={[styles.tryBadgeText, { color: ui.accentInk }]}>试装预览</Text>
+                  </View>
+                </View>
+                <View style={styles.tryRoomWrap}>
+                  <PearlInteractiveRoom
+                    isActive={visible && !!tryOnItem}
+                    companionName={companion?.displayName ?? "小家"}
+                    decor={previewDecor}
+                    artwork={previewArtwork}
+                    onRetryLoad={() => undefined}
+                    overlayBottomRight={
+                      <View style={styles.tryCompareWrap} pointerEvents="box-none">
+                        {tryOnCompareTip && !tryOnCompare && (
+                          <View style={[styles.tryCompareTooltip, { backgroundColor: ui.readingSurface, borderColor: ui.line }]}>
+                            <Text style={[styles.tryCompareTipText, { color: ui.ink }]}>长按对比原样</Text>
+                          </View>
+                        )}
+                        <Pressable accessibilityRole="button" accessibilityLabel="长按对比原房间"
+                          onPressIn={() => {
+                            if (compareHoldTimer.current) clearTimeout(compareHoldTimer.current);
+                            compareHoldTimer.current = setTimeout(() => {
+                              compareHoldTimer.current = undefined;
+                              setTryOnCompareTip(false);
+                              setTryOnCompare(true);
+                            }, 180);
+                          }}
+                          onPressOut={() => {
+                            if (compareHoldTimer.current) {
+                              clearTimeout(compareHoldTimer.current);
+                              compareHoldTimer.current = undefined;
+                              setTryOnCompareTip(true);
+                              if (compareTipTimer.current) clearTimeout(compareTipTimer.current);
+                              compareTipTimer.current = setTimeout(() => setTryOnCompareTip(false), 1200);
+                            }
+                            setTryOnCompare(false);
+                          }}
+                          style={styles.tryCompareBtn}>
+                          <LiquidGlassSurface glass borderRadius={18} style={StyleSheet.absoluteFill} />
+                          <Ionicons name="contrast-outline" size={18} color={tryOnCompare ? ui.accent : ui.ink} />
+                        </Pressable>
+                      </View>
+                    }
+                  />
+                </View>
+                {tryOnItem.isPreset && (
+                  <View style={styles.tryMaskRow}>
+                    <Text style={[styles.metaText, styles.footerText]}>保留单件：</Text>
+                    {tryOnItem.officialArt === "morning" && (
+                      <>
+                        <CommunityButton label={tryOnMask.window ? "✓ 窗户" : "○ 窗户"} selected={tryOnMask.window}
+                          onPress={() => setTryOnMask(m => ({ ...m, window: !m.window }))} />
+                        <CommunityButton label={tryOnMask.rug ? "✓ 地毯" : "○ 地毯"} selected={tryOnMask.rug}
+                          onPress={() => setTryOnMask(m => ({ ...m, rug: !m.rug }))} />
+                      </>
+                    )}
+                    {tryOnItem.simplePreset && (
+                      <>
+                        <CommunityButton label={tryOnMask.rug ? "✓ 简洁地毯" : "○ 保留原地毯"} selected={tryOnMask.rug}
+                          onPress={() => setTryOnMask(m => ({ ...m, rug: !m.rug }))} />
+                        <CommunityButton label={tryOnMask.wallArt ? "✓ 简洁墙面" : "○ 保留原挂画"} selected={tryOnMask.wallArt}
+                          onPress={() => setTryOnMask(m => ({ ...m, wallArt: !m.wallArt }))} />
+                      </>
+                    )}
+                  </View>
+                )}
+                {!!tryOnNotice && <Text style={[styles.tryNotice, { color: ui.accentInk }]}>{tryOnNotice}</Text>}
+                <View style={styles.tryActionsRow}>
+                  <CommunityButton
+                    label={tryOnCollected[tryOnItem.id] ? "已收进作品库" : "收进作品库"}
+                    disabled={!!tryOnCollected[tryOnItem.id]}
+                    onPress={() => {
+                      setTryOnCollected(prev => ({ ...prev, [tryOnItem.id]: true }));
+                      setTryOnNotice("已收进你的作品库。");
+                    }}
+                  />
+                  <CommunityButton
+                    label={tryOnApplying ? "应用中…" : "直接应用"}
+                    primary
+                    disabled={tryOnApplying || !homeScope}
+                    onPress={() => void applyPreviewToHome()}
+                  />
+                </View>
+                {(onPreviewHomeLayout || onPreviewOfficialArtwork) && (
+                  <Pressable accessibilityRole="button" onPress={continueInHome} style={styles.trySecondaryLink}>
+                    <Text style={[styles.trySecondaryText, { color: ui.muted }]}>去小家继续布置 →</Text>
+                  </Pressable>
+                )}
+              </LiquidGlassSurface>
+            </View>
+          </Modal>
+        );
+      })()}
     </View>
   );
 }
@@ -668,6 +925,8 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     lineHeight: 18,
   },
   filterRow: { flexDirection: "row", gap: 8, paddingVertical: 2 },
+  filterPill: { minHeight: 34, paddingHorizontal: 13, borderRadius: RADIUS.pill, alignItems: "center", justifyContent: "center" },
+  filterPillText: { fontSize: 13, fontWeight: "600", lineHeight: 18, includeFontPadding: false },
   officialCoverBox: {
     width: "100%",
     aspectRatio: 1.05,
@@ -679,11 +938,30 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     position: "relative",
   },
   officialCoverImg: { width: "100%", height: "100%" },
-  slotTag: { position: "absolute", left: 8, top: 8, borderRadius: RADIUS.chip, paddingHorizontal: 7, paddingVertical: 2 },
-  slotTagText: { fontSize: 10.5, fontWeight: "600" },
-  officialFooter: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6 },
+  slotTag: { position: "absolute", left: 8, top: 8, borderRadius: RADIUS.chip, paddingHorizontal: 7, paddingVertical: 3 },
+  slotTagText: { fontSize: 10.5, fontWeight: "600", lineHeight: 14, includeFontPadding: false },
+  officialFooter: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6, minHeight: 22, paddingTop: 2 },
+  footerText: { lineHeight: 18, includeFontPadding: false },
   tryLabel: { fontSize: 12, fontWeight: "600" },
   composeHintCard: { borderRadius: RADIUS.cardOuter, borderWidth: StyleSheet.hairlineWidth, padding: 12 },
   composeHintInner: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 },
   composeHintCopy: { flex: 1, gap: 2 },
+  tryModalBackdrop: { flex: 1, backgroundColor: "rgba(15,20,28,0.52)", justifyContent: "center", paddingHorizontal: 14, paddingVertical: 28 },
+  tryModalCard: { padding: 14, gap: 10, maxHeight: "92%" },
+  tryModalHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8 },
+  tryCloseBtn: { flexDirection: "row", alignItems: "center", gap: 2, minHeight: 36, paddingRight: 6 },
+  tryHeaderBtnText: { fontSize: 13.5, fontWeight: "600" },
+  tryModalTitle: { flex: 1, fontSize: 15, fontWeight: "700", textAlign: "center" },
+  tryBadge: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: RADIUS.chip },
+  tryBadgeText: { fontSize: 11, fontWeight: "600" },
+  tryRoomWrap: { width: "100%" },
+  tryCompareWrap: { alignItems: "flex-end", gap: 6 },
+  tryCompareTooltip: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: RADIUS.chip, borderWidth: StyleSheet.hairlineWidth },
+  tryCompareTipText: { fontSize: 11.5, fontWeight: "600" },
+  tryCompareBtn: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center", overflow: "hidden" },
+  tryMaskRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 },
+  tryNotice: { fontSize: 12.5, fontWeight: "600", textAlign: "center" },
+  tryActionsRow: { flexDirection: "row", justifyContent: "center", gap: 12 },
+  trySecondaryLink: { alignSelf: "center", paddingVertical: 4, paddingHorizontal: 10 },
+  trySecondaryText: { fontSize: 12.5, fontWeight: "500" },
 });

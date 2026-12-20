@@ -1636,6 +1636,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
                 ? topic => setNav(current => pushRoute(current, { type: "compose-post", topic }))
                 : undefined}
               onOpenTopic={authenticatedOwner && !isMockMode ? openTopicSearch : undefined}
+              homeScope={homeScope}
               onPreviewHomeLayout={authenticatedOwner && !isMockMode && homeLayoutScopeKey ? () => {
                 setPendingHomeLayout({ scope: homeLayoutScopeKey, work: "simple" });
                 setNav(current => selectTab(current, "home"));
