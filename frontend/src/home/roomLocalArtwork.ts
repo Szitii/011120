@@ -2,6 +2,7 @@ import { MAX_SLOT_SKIN_BYTES, SLOT_TEMPLATE_SPECS, type RoomManifestSlot } from 
 
 export const ROOM_LOCAL_SLOTS = ["slot_window", "slot_rug"] as const;
 export type LocalArtworkIndex = Partial<Record<RoomManifestSlot, string>>;
+export type RoomArtworkDraft = Partial<Record<RoomManifestSlot, string | number | null>>;
 export type LocalArtworkUris = Partial<Record<RoomManifestSlot, string>>;
 
 const localNamePattern = /^roomskin-[a-z0-9]+-[a-z0-9]+\.png$/;

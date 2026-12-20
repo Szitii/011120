@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Platform } from "react-native";
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import { roomAppearanceStore } from "./roomAppearanceStore";
+import { readRoomArtwork } from "./roomArtworkInput";
 import { Directory, File, Paths } from "expo-file-system";
 import { createCommandKey } from "../adapters/real-api";
 import { homeStorageKey, type HomeScope } from "./keys";
@@ -8,6 +9,7 @@ import {
   checkRoomLocalPng, parseRoomArtworkRecord, ROOM_LOCAL_SLOTS, unusedRoomArtworkFiles,
   type LocalArtworkIndex, type LocalArtworkUris, type RoomArtworkRecord,
 } from "./roomLocalArtwork";
+import type { RoomArtworkDraft } from "./roomLocalArtwork";
 import { MAX_SLOT_SKIN_BYTES, type RoomManifestSlot } from "./roomManifest";
 
 type ArtworkState = { key: string; record: RoomArtworkRecord; uris: LocalArtworkUris; installedUris: LocalArtworkUris; readError?: boolean };
@@ -38,6 +40,7 @@ async function readArtwork(key: string, index: LocalArtworkIndex): Promise<Local
 
 export function useRoomLocalArtwork(scope: HomeScope | undefined) {
   const key = Platform.OS !== "web" && scope ? homeStorageKey(scope, "room:local-art") : undefined;
+  const prefix = scope && homeStorageKey(scope, "room");
   const [loaded, setLoaded] = useState<ArtworkState>();
   const [busyKey, setBusyKey] = useState<string>();
   const latest = useRef(key);
@@ -45,10 +48,10 @@ export function useRoomLocalArtwork(scope: HomeScope | undefined) {
   latest.current = key;
 
   useEffect(() => {
-    if (!key) return;
+    if (!key || !prefix) return;
     let live = true;
     void (pending.current.get(key) ?? Promise.resolve()).catch(() => undefined)
-      .then(() => AsyncStorage.getItem(key)).then(async raw => {
+      .then(() => roomAppearanceStore.read(prefix)).then(async ({ artwork: raw }) => {
         const record = parseRoomArtworkRecord(raw);
         const [uris, installedUris] = await Promise.all([readArtwork(key, record.slots), readArtwork(key, record.installed)]);
         if (live) setLoaded({ key, record, uris, installedUris });
@@ -56,12 +59,12 @@ export function useRoomLocalArtwork(scope: HomeScope | undefined) {
         if (live) setLoaded({ key, record: parseRoomArtworkRecord(null), uris: {}, installedUris: {}, readError: true });
       });
     return () => { live = false; };
-  }, [key]);
+  }, [key, prefix]);
 
   const current = loaded?.key === key ? loaded : undefined;
 
-  async function changeMany(changes: { slot: RoomManifestSlot; action: ArtworkChange }[]): Promise<boolean> {
-    if (!key || key !== latest.current || !current || current.readError || pending.current.has(key)) return false;
+  async function changeMany(changes: { slot: RoomManifestSlot; action: ArtworkChange }[], layout?: string): Promise<boolean> {
+    if (!key || !prefix || key !== latest.current || !current || current.readError || pending.current.has(key)) return false;
     setBusyKey(key);
     const { record, uris, installedUris } = current;
     const next = { ...record, slots: { ...record.slots }, installed: { ...record.installed } };
@@ -96,7 +99,7 @@ export function useRoomLocalArtwork(scope: HomeScope | undefined) {
           case "apply-saved": {
             const filename = record.slots[slot];
             const uri = uris[slot];
-            if (!filename || !uri || !new File(uri).exists) return false;
+            if (!filename || !uri || !new File(uri).exists) throw new Error("Room artwork is unavailable");
             next.installed[slot] = filename;
             nextInstalledUris[slot] = uri;
             break;
@@ -112,7 +115,8 @@ export function useRoomLocalArtwork(scope: HomeScope | undefined) {
         }
       }
       const obsolete = unusedRoomArtworkFiles(record, next).map(filename => new File(directory, filename));
-      const write = AsyncStorage.setItem(key, JSON.stringify(next));
+      const write = roomAppearanceStore.save(prefix, { artwork: JSON.stringify(next),
+        ...(layout !== undefined ? { layout } : {}) });
       pending.current.set(key, write);
       await write;
       if (latest.current === key) setLoaded({ key, record: next, uris: nextUris, installedUris: nextInstalledUris });
@@ -127,7 +131,20 @@ export function useRoomLocalArtwork(scope: HomeScope | undefined) {
     }
   }
 
-  return { supported: !!key, loading: !!key && !current, busy: !!key && busyKey === key,
+  async function apply(draft: RoomArtworkDraft, layout: string): Promise<boolean> {
+    const changes: { slot: RoomManifestSlot; action: ArtworkChange }[] = [];
+    for (const slot of ROOM_LOCAL_SLOTS) {
+      const value = draft[slot];
+      if (value === undefined || value === current?.installedUris[slot]) continue;
+      if (value === null) changes.push({ slot, action: { kind: "restore" } });
+      else if (value === current?.uris[slot]) changes.push({ slot, action: { kind: "apply-saved" } });
+      else changes.push({ slot, action: { kind: typeof value === "number" ? "install-only" : "install",
+        bytes: await readRoomArtwork(slot, value) } });
+    }
+    return changeMany(changes, layout);
+  }
+
+  return { apply, supported: !!key, loading: !!key && !current, busy: !!key && busyKey === key,
     readError: current?.readError, index: current?.record.slots, uris: current?.uris, installed: current?.record.installed,
     installedUris: current?.installedUris,
     change: (slot: RoomManifestSlot, action: ArtworkChange) => changeMany([{ slot, action }]),

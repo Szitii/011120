@@ -79,7 +79,8 @@ import { TopGlassToast } from "./src/components/TopGlassToast";
 import { CommunityScreen, type ManagedProfileActions } from "./src/community/CommunityScreen";
 import { CommunitySearchScreen } from "./src/community/CommunitySearchScreen";
 import { SkillHallScreen } from "./src/community/SkillHallScreen";
-import type { OfficialRoomArtwork } from "./src/home/roomOfficialArtwork";
+import { useHomeAppearance } from "./src/home/useHomeAppearance";
+import type { RoomAppearanceDraft } from "./src/home/roomAppearanceDraft";
 import { CreationPlazaScreen } from "./src/community/CreationPlazaScreen";
 import { supportsSkillHall } from "./src/community/skill-hall";
 import { AgentDraftsScreen } from "./src/community/AgentDraftsScreen";
@@ -378,6 +379,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
   const creationPlazaRoute = nav.stack.filter(item => item.type === "creation-plaza").at(-1);
   const skillHallClient = ownerId && supportsSkillHall(client.api.chat) ? client.api.chat : undefined;
   const homeScope = ownerId && homeCompanion ? { ownerId, companionId: homeCompanion.companionId } : undefined;
+  const homeAppearance = useHomeAppearance(homeScope);
   const diaryClient = viewer?.kind === "OWNER" && !identitySwitchPending ? client.api.diary : undefined;
   const profileTarget = route.type === "community-target" && route.target.type === "profile" ? route.target : undefined;
   const managedCompanion = ownerId && profileTarget?.companionId
@@ -416,9 +418,9 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
   useEffect(() => {
     setFocusedHomeKey(key => homeVisible && key === homeLayoutScopeKey ? key : undefined);
   }, [homeVisible, homeLayoutScopeKey]);
-  const [pendingHomeLayout, setPendingHomeLayout] = useState<{ scope: string; work: "simple" | OfficialRoomArtwork }>();
+  const [pendingHomeAppearance, setPendingHomeAppearance] = useState<{ scope: string; draft: RoomAppearanceDraft }>();
   useEffect(() => {
-    setPendingHomeLayout(current => current?.scope === homeLayoutScopeKey ? current : undefined);
+    setPendingHomeAppearance(current => current?.scope === homeLayoutScopeKey ? current : undefined);
   }, [homeLayoutScopeKey]);
   const [roomNight, setRoomNight] = useState(skin.isDark);
   const homeOpacity = useRef(new Animated.Value(1)).current;
@@ -1492,10 +1494,9 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
           onExitRoomFocus={() => setFocusedHomeKey(undefined)}
           onEditingChange={setHomeEditing}
           onOpenPlaza={() => openFromTab("home", { type: "creation-plaza" })}
-          previewSimpleLayout={pendingHomeLayout?.scope === homeLayoutScopeKey && pendingHomeLayout?.work === "simple"}
-          previewOfficialArtwork={pendingHomeLayout?.scope === homeLayoutScopeKey && pendingHomeLayout?.work !== "simple"
-            ? pendingHomeLayout?.work : undefined}
-          onPreviewSimpleLayoutOpened={() => setPendingHomeLayout(undefined)}
+          appearance={homeAppearance}
+          pendingAppearance={pendingHomeAppearance?.scope === homeLayoutScopeKey ? pendingHomeAppearance?.draft : undefined}
+          onAppearancePreviewOpened={() => setPendingHomeAppearance(undefined)}
           isActive={homeVisible && !switcherOpen}
           inHomeStack={nav.rootTab === "home"}
           moodEnabled={features?.companionMood === true}
@@ -1636,13 +1637,11 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant }: {
                 ? topic => setNav(current => pushRoute(current, { type: "compose-post", topic }))
                 : undefined}
               onOpenTopic={authenticatedOwner && !isMockMode ? openTopicSearch : undefined}
-              homeScope={homeScope}
-              onPreviewHomeLayout={authenticatedOwner && !isMockMode && homeLayoutScopeKey ? () => {
-                setPendingHomeLayout({ scope: homeLayoutScopeKey, work: "simple" });
-                setNav(current => selectTab(current, "home"));
-              } : undefined}
-              onPreviewOfficialArtwork={authenticatedOwner && !isMockMode && homeLayoutScopeKey && Platform.OS !== "web" ? work => {
-                setPendingHomeLayout({ scope: homeLayoutScopeKey, work });
+              homeScope={authenticatedOwner && !isMockMode ? homeScope : undefined}
+              appearance={homeAppearance}
+              libraryOwnerId={authenticatedOwner && !isMockMode ? ownerId : undefined}
+              onContinueHomeEditing={authenticatedOwner && !isMockMode && homeLayoutScopeKey ? draft => {
+                setPendingHomeAppearance({ scope: homeLayoutScopeKey, draft });
                 setNav(current => selectTab(current, "home"));
               } : undefined}
               onOpenPost={id => openCommunity({ type: "detail", id })}

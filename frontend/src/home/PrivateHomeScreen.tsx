@@ -3,8 +3,6 @@ import { useThemedStyles, useSkin } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
 import { useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
 import { Animated, ScrollView, StyleSheet, Text, View } from "react-native";
-import { Asset } from "expo-asset";
-import { File } from "expo-file-system";
 import { Image } from "expo-image";
 import { TopGlassToast } from "../components/TopGlassToast";
 import { Pressable } from "../components/TouchTarget";
@@ -16,14 +14,16 @@ import { GlassSettingsGroup, GlassSettingsRow } from "../components/GlassSetting
 import { useAppIsActive } from "../state/useAppIsActive";
 import type { CompanionAction } from "../../../contracts/companion-actions.ts";
 import { useRoomPhoto } from "./useRoomPhoto";
-import { useRoomLayout } from "./useRoomLayout";
-import { RoomEditorDrawer, type RoomArtworkDraft } from "./RoomEditorDrawer";
+import type { HomeAppearance } from "./useHomeAppearance";
+import { previewRoomArtwork, type RoomAppearanceDraft } from "./roomAppearanceDraft";
+import { pickRoomArtwork } from "./roomArtworkInput";
+import { RoomLocalPngError, type RoomArtworkDraft } from "./roomLocalArtwork";
+import type { RoomManifestSlot } from "./roomManifest";
+import { RoomEditorDrawer } from "./RoomEditorDrawer";
 import { editorTabForRoomSlot, type HomeEditorTab, type WallArtSide } from "./roomEditor";
-import { applyRoomDecor, ORIGINAL_DECOR, sameDecor, type RoomDecor, type RoomLayout } from "./roomLayout";
+import { ORIGINAL_DECOR, sameDecor, type RoomDecor, type RoomLayout } from "./roomLayout";
 import { ImmersiveChatOverlay } from "./ImmersiveChatOverlay";
 import { formatRoomSpeechBubble } from "./immersiveChat";
-import { OFFICIAL_ROOM_ART, type OfficialRoomArtwork } from "./roomOfficialArtwork";
-import { useRoomLocalArtwork } from "./useRoomLocalArtwork";
 import { DewdropLoader } from "../components/DewdropLoader";
 import { CommunityButton } from "../community/components";
 import { useHomeAction } from "../chat/useHomeAction";
@@ -65,9 +65,9 @@ export function PrivateHomeScreen({
   onHomeChange,
   onHomeWeek,
   onOpenImportantDays,
-  previewSimpleLayout = false,
-  previewOfficialArtwork,
-  onPreviewSimpleLayoutOpened,
+  appearance,
+  pendingAppearance,
+  onAppearancePreviewOpened,
   focused = false,
   immersiveInsets,
   onFocusRoom,
@@ -99,9 +99,9 @@ export function PrivateHomeScreen({
   onHomeChange?: (item: HomeChange) => void;
   onHomeWeek?: () => void;
   onOpenImportantDays?: () => void;
-  previewSimpleLayout?: boolean;
-  previewOfficialArtwork?: OfficialRoomArtwork;
-  onPreviewSimpleLayoutOpened?: () => void;
+  appearance: HomeAppearance;
+  pendingAppearance?: RoomAppearanceDraft;
+  onAppearancePreviewOpened?: () => void;
   focused?: boolean;
   immersiveInsets?: { top: number; bottom: number };
   onFocusRoom?: () => void;
@@ -136,11 +136,10 @@ export function PrivateHomeScreen({
       setImmersiveChatOpen(false);
     }
   }, [focused]);
-  const roomLayout = useRoomLayout(scope);
-  const [layoutMode, setLayoutMode] = useState<"closed" | "editor" | "simple">("closed");
-  const editingRoom = (layoutMode === "editor" || layoutMode === "simple") && !!scope && isActive && !switcherOpen && !focused;
+  const { layout: roomLayout, artwork: localArtwork } = appearance;
+  const [layoutMode, setLayoutMode] = useState<"closed" | "editor">("closed");
+  const editingRoom = layoutMode === "editor" && !!scope && isActive && !switcherOpen && !focused;
   const layoutOpen = editingRoom;
-  const localArtwork = useRoomLocalArtwork(scope);
   const [editorTab, setEditorTab] = useState<HomeEditorTab>("looks");
   const [editorArtSide, setEditorArtSide] = useState<WallArtSide>("left");
   const [draftDecor, setDraftDecor] = useState<RoomDecor>(ORIGINAL_DECOR);
@@ -151,29 +150,28 @@ export function PrivateHomeScreen({
   const compareTipTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [savingEditor, setSavingEditor] = useState(false);
+  const [editorNotice, setEditorNotice] = useState("");
+  const [pickingArtwork, setPickingArtwork] = useState(false);
+  const activePicker = useRef<object | undefined>(undefined);
+  useEffect(() => {
+    if (!editingRoom) setPickingArtwork(false);
+    return () => { activePicker.current = undefined; };
+  }, [editingRoom]);
 
   useEffect(() => {
     onEditingChange?.(editingRoom);
     return () => onEditingChange?.(false);
   }, [editingRoom, onEditingChange]);
 
-  const enterInlineEditor = (mode: "editor" | "simple", official?: OfficialRoomArtwork) => {
+  const enterInlineEditor = (draft?: RoomAppearanceDraft) => {
     const base = roomLayout.value?.applied ?? ORIGINAL_DECOR;
-    if (official) {
-      const sample = OFFICIAL_ROOM_ART[official];
-      const nextArtwork: RoomArtworkDraft = {};
-      if ("slot_window" in sample.sources) nextArtwork.slot_window = sample.sources.slot_window;
-      if ("slot_rug" in sample.sources) nextArtwork.slot_rug = sample.sources.slot_rug;
-      setDraftDecor({ ...base, rug: true });
-      setDraftArtwork(nextArtwork);
-    } else {
-      setDraftDecor(mode === "simple" ? { rug: false, wallArt: false } : base);
-      setDraftArtwork({});
-    }
+    setDraftDecor(draft?.decor ?? base);
+    setDraftArtwork(draft?.artwork ?? {});
     setEditorTab("looks");
     setHoldingCompare(false);
     setConfirmDiscard(false);
-    setLayoutMode(mode);
+    setEditorNotice("");
+    setLayoutMode("editor");
   };
 
   useEffect(() => {
@@ -182,11 +180,10 @@ export function PrivateHomeScreen({
     }
   }, [focused, isActive, switcherOpen]);
   useEffect(() => {
-    if ((!previewSimpleLayout && !previewOfficialArtwork) || !isActive || switcherOpen || focused) return;
-    if (previewOfficialArtwork) enterInlineEditor("editor", previewOfficialArtwork);
-    else enterInlineEditor("simple");
-    onPreviewSimpleLayoutOpened?.();
-  }, [focused, previewSimpleLayout, previewOfficialArtwork, isActive, switcherOpen, onPreviewSimpleLayoutOpened]);
+    if (!pendingAppearance || !isActive || switcherOpen || focused || roomLayout.loading) return;
+    enterInlineEditor(pendingAppearance);
+    onAppearancePreviewOpened?.();
+  }, [focused, pendingAppearance, isActive, switcherOpen, roomLayout.loading, onAppearancePreviewOpened]);
 
   const hasUnsavedEditorChanges = useMemo(() => {
     if (!editingRoom || !roomLayout.value) return false;
@@ -201,41 +198,41 @@ export function PrivateHomeScreen({
   const resolvedEditingArtwork = useMemo(() => {
     const base = localArtwork.installedUris ?? {};
     if (!editingRoom || holdingCompare) return base;
-    const next: Partial<Record<"slot_window" | "slot_rug", string | number>> = { ...base };
-    for (const slot of ["slot_window", "slot_rug"] as const) {
-      const val = draftArtwork[slot];
-      if (val === null) delete next[slot];
-      else if (val !== undefined) next[slot] = val;
-    }
-    return next;
+    return previewRoomArtwork(base, draftArtwork);
   }, [draftArtwork, editingRoom, holdingCompare, localArtwork.installedUris]);
 
-  async function saveInlineEditor() {
-    if (!roomLayout.value || savingEditor) return;
-    setSavingEditor(true);
+  async function importEditorArtwork(slot: RoomManifestSlot) {
+    if (activePicker.current || pickingArtwork || savingEditor || roomLayout.saving || !editingRoom) return;
+    const request = {};
+    activePicker.current = request;
+    setPickingArtwork(true);
+    setEditorNotice("");
     try {
-      const okDecor = await roomLayout.save(applyRoomDecor(roomLayout.value, draftDecor));
-      if (!okDecor) return;
-      const toRestore: ("slot_window" | "slot_rug")[] = [];
-      const toInstall: { slot: "slot_window" | "slot_rug"; bytes: Uint8Array }[] = [];
-      for (const slot of ["slot_window", "slot_rug"] as const) {
-        const val = draftArtwork[slot];
-        if (val === null) toRestore.push(slot);
-        else if (typeof val === "number") {
-          const asset = Asset.fromModule(val);
-          await asset.downloadAsync();
-          const uri = asset.localUri ?? asset.uri;
-          if (uri) {
-            const bytes = await new File(uri).bytes();
-            toInstall.push({ slot, bytes });
-          }
-        }
+      const uri = await pickRoomArtwork(slot);
+      if (!uri || activePicker.current !== request) return;
+      setDraftArtwork(current => ({ ...current, [slot]: uri }));
+      if (slot === "slot_rug") setDraftDecor(current => ({ ...current, rug: true }));
+      setConfirmDiscard(false);
+    } catch (error) {
+      if (activePicker.current === request) {
+        setEditorNotice(error instanceof RoomLocalPngError ? error.message : "无法读取这张图片，请重新导出后再试。");
       }
-      for (const slot of toRestore) {
-        await localArtwork.change(slot, { kind: "restore" });
+    } finally {
+      if (activePicker.current === request) {
+        activePicker.current = undefined;
+        setPickingArtwork(false);
       }
-      if (toInstall.length > 0) {
-        await localArtwork.installPack(toInstall);
+    }
+  }
+
+  async function saveInlineEditor() {
+    if (!roomLayout.value || savingEditor || pickingArtwork) return;
+    setSavingEditor(true);
+    setEditorNotice("");
+    try {
+      if (!await appearance.apply(draftDecor, draftArtwork)) {
+        setEditorNotice("保存失败，原有布置仍保留。请重试。");
+        return;
       }
       setLayoutMode("closed");
       setConfirmDiscard(false);
@@ -370,17 +367,18 @@ export function PrivateHomeScreen({
         contentContainerStyle={[styles.content, editingRoom && styles.editingScrollContent]} showsVerticalScrollIndicator={false}>
         {editingRoom && (
           <View style={styles.editorHeader}>
-            <CommunityButton label="取消" disabled={savingEditor}
+            <CommunityButton label="取消" disabled={savingEditor || pickingArtwork || roomLayout.saving}
               onPress={() => {
                 if (hasUnsavedEditorChanges) setConfirmDiscard(true);
                 else setLayoutMode("closed");
               }} />
             <Text style={[styles.editorTitle, { color: ui.ink }]}>布置小家</Text>
             <CommunityButton label={savingEditor ? "保存中…" : "保存"} primary
-              disabled={!hasUnsavedEditorChanges || savingEditor}
+              disabled={!hasUnsavedEditorChanges || savingEditor || pickingArtwork || roomLayout.saving || localArtwork.loading}
               onPress={() => void saveInlineEditor()} />
           </View>
         )}
+        {editingRoom && !!editorNotice && <Text accessibilityRole="alert" style={{ color: ui.ink }}>{editorNotice}</Text>}
         {editingRoom && confirmDiscard && (
           <View style={[styles.discardBar, { backgroundColor: ui.readingSurface, borderColor: ui.line }]}>
             <Text style={{ color: ui.ink, fontSize: 13 }}>有未保存的改动，确定放弃吗？</Text>
@@ -466,7 +464,7 @@ export function PrivateHomeScreen({
             <>
               <PressableScale haptic="selection" accessibilityRole="button" accessibilityLabel="布置小家"
                 disabled={roomPhoto.capturing || roomPhoto.saving || !!roomPhoto.uri}
-                onPress={() => enterInlineEditor("editor")}
+                onPress={() => enterInlineEditor()}
                 style={styles.topIconWrap} contentStyle={styles.topIconWrap}>
                 <LiquidGlassSurface glass>
                   <View style={styles.topIconInner}><Ionicons name="layers-outline" size={18} color={ui.ink} /></View>
@@ -547,8 +545,12 @@ export function PrivateHomeScreen({
               draftDecor={draftDecor}
               draftArtwork={draftArtwork}
               installedUris={localArtwork.installedUris ?? {}}
-              saving={roomLayout.saving || savingEditor}
+              savedTrialUris={localArtwork.uris}
+              onImportArtwork={localArtwork.supported ? slot => void importEditorArtwork(slot) : undefined}
+              importing={pickingArtwork}
+              saving={roomLayout.saving || savingEditor || localArtwork.loading || pickingArtwork}
               onChangeDraft={(decor, artwork) => {
+                if (savingEditor || pickingArtwork || roomLayout.saving) return;
                 setDraftDecor(decor);
                 setDraftArtwork(artwork);
                 setConfirmDiscard(false);
