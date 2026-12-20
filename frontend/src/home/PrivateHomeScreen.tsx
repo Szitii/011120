@@ -18,7 +18,7 @@ import type { HomeAppearance } from "./useHomeAppearance";
 import { previewRoomArtwork, type RoomAppearanceDraft } from "./roomAppearanceDraft";
 import { pickRoomArtwork } from "./roomArtworkInput";
 import { RoomLocalPngError, type RoomArtworkDraft } from "./roomLocalArtwork";
-import type { RoomManifestSlot } from "./roomManifest";
+import { MAX_SLOT_SKIN_BYTES, roomSlotTemplate, type RoomManifestSlot } from "./roomManifest";
 import { RoomEditorDrawer } from "./RoomEditorDrawer";
 import { editorTabForRoomSlot, type HomeEditorTab, type WallArtSide } from "./roomEditor";
 import { ORIGINAL_DECOR, sameDecor, type RoomDecor, type RoomLayout } from "./roomLayout";
@@ -152,9 +152,15 @@ export function PrivateHomeScreen({
   const [savingEditor, setSavingEditor] = useState(false);
   const [editorNotice, setEditorNotice] = useState("");
   const [pickingArtwork, setPickingArtwork] = useState(false);
+  const [importSlot, setImportSlot] = useState<RoomManifestSlot>();
+  const [importError, setImportError] = useState("");
+  const importTemplate = importSlot ? roomSlotTemplate(importSlot) : undefined;
   const activePicker = useRef<object | undefined>(undefined);
   useEffect(() => {
-    if (!editingRoom) setPickingArtwork(false);
+    if (!editingRoom) {
+      setPickingArtwork(false);
+      setImportSlot(undefined);
+    }
     return () => { activePicker.current = undefined; };
   }, [editingRoom]);
 
@@ -207,15 +213,17 @@ export function PrivateHomeScreen({
     activePicker.current = request;
     setPickingArtwork(true);
     setEditorNotice("");
+    setImportError("");
     try {
       const uri = await pickRoomArtwork(slot);
       if (!uri || activePicker.current !== request) return;
       setDraftArtwork(current => ({ ...current, [slot]: uri }));
       if (slot === "slot_rug") setDraftDecor(current => ({ ...current, rug: true }));
       setConfirmDiscard(false);
+      setImportSlot(undefined);
     } catch (error) {
       if (activePicker.current === request) {
-        setEditorNotice(error instanceof RoomLocalPngError ? error.message : "无法读取这张图片，请重新导出后再试。");
+        setImportError(error instanceof RoomLocalPngError ? error.message : "无法读取这张图片，请重新导出后再试。");
       }
     } finally {
       if (activePicker.current === request) {
@@ -546,7 +554,10 @@ export function PrivateHomeScreen({
               draftArtwork={draftArtwork}
               installedUris={localArtwork.installedUris ?? {}}
               savedTrialUris={localArtwork.uris}
-              onImportArtwork={localArtwork.supported ? slot => void importEditorArtwork(slot) : undefined}
+              onImportArtwork={localArtwork.supported ? slot => {
+                setImportError("");
+                setImportSlot(slot);
+              } : undefined}
               importing={pickingArtwork}
               saving={roomLayout.saving || savingEditor || localArtwork.loading || pickingArtwork}
               onChangeDraft={(decor, artwork) => {
@@ -619,6 +630,23 @@ export function PrivateHomeScreen({
           } : undefined}
         />
       </>}
+      {editingRoom && importSlot && importTemplate && (
+        <BottomSheet settled visible title={importSlot === "slot_window" ? "本机试放窗景" : "本机试放地毯"}
+          onClose={() => { if (!pickingArtwork) setImportSlot(undefined); }}>
+          <View style={{ gap: SPACING.gridGap }}>
+            <Text style={{ color: ui.ink, fontWeight: "600" }}>
+              {importTemplate.width} × {importTemplate.height} 像素 · 透明 PNG
+            </Text>
+            <Text style={{ color: ui.ink }}>
+              使用静态 8 位 RGBA 图片，文件不超过 {MAX_SLOT_SKIN_BYTES / 1024 ** 2} MiB。按槽位模板制作并保留透明区域。
+            </Text>
+            <Text style={{ color: ui.ink }}>选图后回小家试放，点「保存」才会装配到当前家机。素材仅保存在本机。</Text>
+            {!!importError && <Text accessibilityRole="alert" style={{ color: ui.ink }}>{importError}</Text>}
+            <CommunityButton label={pickingArtwork ? "正在检查图片…" : "选择 PNG 并试放"} primary
+              disabled={pickingArtwork} onPress={() => void importEditorArtwork(importSlot)} />
+          </View>
+        </BottomSheet>
+      )}
       <BottomSheet settled visible={!!roomPhoto.uri && foreground && isActive && !switcherOpen}
         title={focused ? "沉浸取景预览" : "照片预览"} onClose={roomPhoto.close}>
         {roomPhoto.uri && <RoomPhotoPreview key={roomPhoto.uri} uri={roomPhoto.uri} saving={roomPhoto.saving}

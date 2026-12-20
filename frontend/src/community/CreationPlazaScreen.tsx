@@ -409,7 +409,7 @@ export function CreationPlazaScreen({
               (appearanceFilter === "all" || (appearanceFilter === "saved" ? library.ids?.has(item.id) : item.filter === appearanceFilter))
               && matches(item.title, item.slotLabel, "官方免费小家素材"),
             );
-            const officialColumns = [
+            const officialColumns = singleColumnPlaza(width, fontScale) ? [officialItems] : [
               officialItems.filter((_, idx) => idx % 2 === 0),
               officialItems.filter((_, idx) => idx % 2 === 1),
             ];
@@ -458,10 +458,10 @@ export function CreationPlazaScreen({
                             variant="card"
                             haptic="selection"
                             accessibilityRole="button"
-                            accessibilityLabel={`${item.title}，${item.slotLabel}，${item.author}`}
+                            accessibilityLabel={`${item.title}，${item.slotLabel}，${item.author}，试一试`}
                             onPress={() => openTryOn(item)}
                             style={styles.appearanceCard}
-                            contentStyle={styles.appearanceCardInner}
+                            contentStyle={styles.officialCardInner}
                           >
                             <View style={[styles.officialCoverBox, item.isPreset && styles.presetCoverBox]}>
                               {item.isPreset ? (
@@ -479,10 +479,14 @@ export function CreationPlazaScreen({
                                 <Text style={[styles.slotTagText, { color: ui.ink }]}>{item.slotLabel}</Text>
                               </View>
                             </View>
-                            <Text style={styles.appearanceTitle} numberOfLines={1}>{item.title}</Text>
-                            <View style={styles.officialFooter}>
-                              <Text style={[styles.metaText, styles.footerText]} numberOfLines={1}>{item.author}</Text>
-                              <Text style={[styles.tryLabel, styles.footerText, { color: ui.accentInk }]}>试一试</Text>
+                            <View style={styles.officialDetails}>
+                              <Text style={styles.officialTitle}>{item.title}</Text>
+                              <View style={styles.officialFooter}>
+                                <Text style={styles.officialByline}>{item.author}</Text>
+                                <View style={styles.tryPill}>
+                                  <Text style={styles.tryPillText}>试一试</Text>
+                                </View>
+                              </View>
                             </View>
                           </PressableScale>
                         ))}
@@ -899,6 +903,15 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     gap: 6,
     paddingBottom: 2,
   },
+  officialCardInner: {
+    backgroundColor: ui.readingSurface,
+    borderRadius: RADIUS.cardOuter,
+  },
+  officialDetails: { padding: SPACING.gridGap, gap: 6 },
+  officialTitle: { fontSize: 15, fontWeight: "600", color: ui.ink },
+  officialByline: { fontSize: 13, color: ui.ink },
+  tryPill: { paddingHorizontal: 9, paddingVertical: 4, borderRadius: RADIUS.pill, backgroundColor: ui.accentWash },
+  tryPillText: { fontSize: 13, fontWeight: "600", color: ui.ink },
   appearanceImage: {
     width: "100%",
     aspectRatio: 0.85,
@@ -937,9 +950,8 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   officialCoverImg: { width: "100%", height: "100%" },
   slotTag: { position: "absolute", left: 8, top: 8, zIndex: 120, borderRadius: RADIUS.chip, paddingHorizontal: 7, paddingVertical: 3 },
   slotTagText: { fontSize: 10.5, fontWeight: "600", lineHeight: 15, includeFontPadding: false },
-  officialFooter: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6, paddingVertical: 4 },
+  officialFooter: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 6 },
   footerText: { lineHeight: 18, includeFontPadding: false },
-  tryLabel: { fontSize: 12, fontWeight: "600" },
   composeHintCard: { borderRadius: RADIUS.cardOuter, borderWidth: StyleSheet.hairlineWidth, padding: 12 },
   composeHintInner: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 },
   composeHintCopy: { flex: 1, gap: 2 },

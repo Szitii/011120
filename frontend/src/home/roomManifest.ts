@@ -32,6 +32,11 @@ export const SLOT_TEMPLATE_SPECS: Record<RoomManifestTemplate, {
   "pixel.rug.v1": { target: "slot_rug", width: 460, height: 346 },
 };
 
+export function roomSlotTemplate(slot: RoomManifestSlot) {
+  const id: RoomManifestTemplate = slot === "slot_window" ? "pixel.window.v1" : "pixel.rug.v1";
+  return { id, ...SLOT_TEMPLATE_SPECS[id] };
+}
+
 export type SlotSkinFile = {
   role: "main";
   fileId: string;

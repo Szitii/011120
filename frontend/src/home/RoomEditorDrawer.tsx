@@ -265,7 +265,7 @@ export function RoomEditorDrawer({
         )}
         {savedWindow && savedWindow !== localWindow && <VisualCard title="上次导入" author="本机" image={savedWindow}
           active={effectiveWindow === savedWindow} onPress={() => onChangeDraft(draftDecor, { ...draftArtwork, slot_window: savedWindow })} />}
-        {onImportArtwork && <VisualCard title={importing ? "正在读取…" : "导入 PNG"} author="440 × 274"
+        {onImportArtwork && <VisualCard title={importing ? "正在检查…" : "本机试放"} author="查看窗景规格"
           emptyIcon="folder-open-outline" onPress={saving ? undefined : () => onImportArtwork("slot_window")} />}
         {renderPlaceholder("去广场发现更多 →", onOpenPlaza)}
       </ScrollView>
@@ -289,7 +289,7 @@ export function RoomEditorDrawer({
         {savedRug && savedRug !== localRug && <VisualCard title="上次导入" author="本机" image={savedRug}
           active={draftDecor.rug && effectiveRug === savedRug}
           onPress={() => onChangeDraft({ ...draftDecor, rug: true }, { ...draftArtwork, slot_rug: savedRug })} />}
-        {onImportArtwork && <VisualCard title={importing ? "正在读取…" : "导入 PNG"} author="460 × 346"
+        {onImportArtwork && <VisualCard title={importing ? "正在检查…" : "本机试放"} author="查看地毯规格"
           emptyIcon="folder-open-outline" onPress={saving ? undefined : () => onImportArtwork("slot_rug")} />}
         {renderPlaceholder("去广场发现更多 →", onOpenPlaza)}
       </ScrollView>
