@@ -469,7 +469,7 @@ export function PrivateHomeScreen({
                 onPress={() => enterInlineEditor("editor")}
                 style={styles.topIconWrap} contentStyle={styles.topIconWrap}>
                 <LiquidGlassSurface glass>
-                  <View style={styles.topIconInner}><Ionicons name="color-palette-outline" size={18} color={ui.ink} /></View>
+                  <View style={styles.topIconInner}><Ionicons name="layers-outline" size={18} color={ui.ink} /></View>
                 </LiquidGlassSurface>
               </PressableScale>
               {!!onFocusRoom && (
@@ -511,7 +511,8 @@ export function PrivateHomeScreen({
         {scope && !focused && !editingRoom && <Animated.View style={{ opacity: chromeOpacity }}>
           <HomeRecordCards active={isActive && foreground} scope={scope} client={chatClient}
             capturing={roomPhoto.capturing || roomPhoto.saving} onDays={onOpenImportantDays} onDiary={onOpenDiary} onAlbum={onOpenAlbum} />
-          {hasUpdates && <View style={[styles.updates, styles.updateSurface]}>
+          {hasUpdates && <View style={styles.updates}>
+          <LiquidGlassSurface glass blur={false} borderRadius={RADIUS.cardInner} style={StyleSheet.absoluteFill} />
           {showMood && <Text numberOfLines={1} style={styles.mood}>
             {companionName}的心情 · {moodLabel}
           </Text>}
@@ -525,7 +526,7 @@ export function PrivateHomeScreen({
             <Ionicons name={change.kind === "MESSAGES" ? "chatbubble-outline" : change.kind === "DIARY" ? "book-outline" : "heart-outline"}
               size={18} color={ui.accentInk} />
             <Text numberOfLines={2} style={styles.updateLabel}>{homeChangeLabel(change, companionName)}</Text>
-            <Ionicons name="chevron-forward" size={15} color={ui.secondaryIcon} />
+            {!showSummary && <Ionicons name="chevron-forward" size={15} color={ui.secondaryIcon} />}
           </PressableScale>}
           {showSummary && companionId && onHomeWeek && onHomeChange && <PressableScale
             haptic="selection" accessibilityRole="button" onPress={() => setRecapId(companionId)}
@@ -724,7 +725,7 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   updateSurface: { backgroundColor: ui.readingSurface, borderColor: ui.line, borderWidth: StyleSheet.hairlineWidth,
     borderRadius: RADIUS.cardInner },
   updateLabel: { flex: 1, color: ui.ink, fontSize: 14, lineHeight: 20 },
-  updates: { minHeight: 48, marginTop: SPACING.gridGap, flexDirection: "row", justifyContent: "center", alignItems: "center" },
+  updates: { minHeight: 48, marginTop: SPACING.gridGap, marginBottom: 14, flexDirection: "row", justifyContent: "center", alignItems: "center" },
   mood: { color: ui.muted, fontSize: 14, flexShrink: 1 },
   change: { minHeight: 48, paddingHorizontal: SPACING.gridGap, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 },
   root: { flex: 1, position: "relative" },

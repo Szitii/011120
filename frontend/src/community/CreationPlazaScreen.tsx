@@ -24,7 +24,7 @@ import type { OwnerCompanionSummary } from "../contracts";
 import type { CommunityClient } from "./client";
 import { AuthPostImage, CommunityButton, useCommunityStyles } from "./components";
 import { OFFICIAL_ROOM_ART, type OfficialRoomArtwork } from "../home/roomOfficialArtwork";
-import { ROOM_BASE_IMAGE, ROOM_SLOTS } from "../room/roomSlots";
+import { BED_QUILT_OVERLAY, ROOM_BASE_IMAGE, ROOM_SLOTS, SOFA_FRONT } from "../room/roomSlots";
 import { PearlInteractiveRoom } from "../components/PearlInteractiveRoom";
 import { ORIGINAL_DECOR, SIMPLE_DECOR, type RoomDecor } from "../home/roomLayout";
 import { useRoomLayout } from "../home/useRoomLayout";
@@ -62,28 +62,51 @@ function slotAsset(id: string): number {
   return ROOM_SLOTS.find(slot => slot.id === id)!.source;
 }
 
-function PresetRoomCompositeCover({ windowSource, rugSource, hideRug }: {
+function PresetRoomCompositeCover({ windowSource, rugSource, hideRug, hideWallArt }: {
   windowSource?: number;
   rugSource?: number;
   hideRug?: boolean;
+  hideWallArt?: boolean;
 }) {
   return (
     <View style={compositeStyles.frame}>
-      <Image source={ROOM_BASE_IMAGE} style={StyleSheet.absoluteFill} contentFit="contain" transition={0} cachePolicy="memory-disk" />
-      <Image source={windowSource ?? slotAsset("slot_window")} style={compositeStyles.win} contentFit="contain" transition={0} cachePolicy="memory-disk" />
-      {!hideRug && <Image source={rugSource ?? slotAsset("slot_rug")} style={compositeStyles.rug} contentFit="contain" transition={0} cachePolicy="memory-disk" />}
-      <Image source={slotAsset("slot_bed")} style={compositeStyles.bed} contentFit="contain" transition={0} cachePolicy="memory-disk" />
-      <Image source={slotAsset("slot_sofa")} style={compositeStyles.sofa} contentFit="contain" transition={0} cachePolicy="memory-disk" />
+      <Image source={ROOM_BASE_IMAGE} style={StyleSheet.absoluteFill} contentFit="cover" transition={0} cachePolicy="memory-disk" />
+      {ROOM_SLOTS.map(slot => {
+        if (hideRug && slot.id === "slot_rug") return null;
+        if (hideWallArt && (slot.id === "slot_art_left" || slot.id === "slot_art_right")) return null;
+        const src = slot.id === "slot_window" && windowSource
+          ? windowSource
+          : slot.id === "slot_rug" && rugSource
+            ? rugSource
+            : slot.source;
+        return (
+          <Image
+            key={slot.id}
+            source={src}
+            style={{
+              position: "absolute",
+              left: `${slot.left * 100}%`,
+              top: `${slot.top * 100}%`,
+              width: `${slot.width * 100}%`,
+              height: `${slot.height * 100}%`,
+              zIndex: slot.layer === "floor_base" ? 2 : slot.layer === "wall_back" ? 6 : Math.round(slot.sortY * 100),
+            }}
+            contentFit="contain"
+            transition={0}
+            cachePolicy="memory-disk"
+          />
+        );
+      })}
+      <Image source={SOFA_FRONT} style={compositeStyles.sofaFront} contentFit="contain" transition={0} cachePolicy="memory-disk" />
+      <Image source={BED_QUILT_OVERLAY} style={compositeStyles.bedQuilt} contentFit="contain" transition={0} cachePolicy="memory-disk" />
     </View>
   );
 }
 
 const compositeStyles = StyleSheet.create({
   frame: { width: "100%", height: "100%", position: "relative" },
-  win: { position: "absolute", left: "28%", top: "8%", width: "49%", height: "24%" },
-  rug: { position: "absolute", left: "30%", top: "56%", width: "56%", height: "31%" },
-  bed: { position: "absolute", left: "2%", top: "22%", width: "43%", height: "34%" },
-  sofa: { position: "absolute", left: "38%", top: "48%", width: "36%", height: "24%" },
+  sofaFront: { position: "absolute", left: "38%", top: "48%", width: "36%", height: "24%", zIndex: 90 },
+  bedQuilt: { position: "absolute", left: "2%", top: "22%", width: "43%", height: "34%", zIndex: 40 },
 });
 
 const PLAZA_TABS = [
@@ -434,12 +457,13 @@ export function CreationPlazaScreen({
                             style={styles.appearanceCard}
                             contentStyle={styles.appearanceCardInner}
                           >
-                            <View style={styles.officialCoverBox}>
+                            <View style={[styles.officialCoverBox, item.isPreset && styles.presetCoverBox]}>
                               {item.isPreset ? (
                                 <PresetRoomCompositeCover
                                   windowSource={item.officialArt === "morning" ? OFFICIAL_ROOM_ART.morning.sources.slot_window : undefined}
                                   rugSource={item.officialArt === "morning" ? OFFICIAL_ROOM_ART.morning.sources.slot_rug : undefined}
                                   hideRug={item.simplePreset}
+                                  hideWallArt={item.simplePreset}
                                 />
                               ) : (
                                 <Image source={item.image} style={styles.officialCoverImg} contentFit="contain"
@@ -907,10 +931,10 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   },
   appearanceCard: {
     borderRadius: RADIUS.cardOuter,
-    overflow: "hidden",
   },
   appearanceCardInner: {
     gap: 6,
+    paddingBottom: 2,
   },
   appearanceImage: {
     width: "100%",
@@ -922,7 +946,8 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     fontSize: 13.5,
     fontWeight: "600",
     color: ui.ink,
-    lineHeight: 18,
+    lineHeight: 20,
+    includeFontPadding: false,
   },
   filterRow: { flexDirection: "row", gap: 8, paddingVertical: 2 },
   filterPill: { minHeight: 34, paddingHorizontal: 13, borderRadius: RADIUS.pill, alignItems: "center", justifyContent: "center" },
@@ -932,15 +957,24 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     aspectRatio: 1.05,
     borderRadius: RADIUS.cardOuter,
     backgroundColor: ui.accentWash,
-    padding: 10,
+    paddingTop: 28,
+    paddingHorizontal: 16,
+    paddingBottom: 14,
     alignItems: "center",
     justifyContent: "center",
     position: "relative",
+    overflow: "hidden",
+  },
+  presetCoverBox: {
+    aspectRatio: 0.8,
+    paddingTop: 0,
+    paddingHorizontal: 0,
+    paddingBottom: 0,
   },
   officialCoverImg: { width: "100%", height: "100%" },
-  slotTag: { position: "absolute", left: 8, top: 8, borderRadius: RADIUS.chip, paddingHorizontal: 7, paddingVertical: 3 },
-  slotTagText: { fontSize: 10.5, fontWeight: "600", lineHeight: 14, includeFontPadding: false },
-  officialFooter: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6, minHeight: 22, paddingTop: 2 },
+  slotTag: { position: "absolute", left: 8, top: 8, zIndex: 120, borderRadius: RADIUS.chip, paddingHorizontal: 7, paddingVertical: 3 },
+  slotTagText: { fontSize: 10.5, fontWeight: "600", lineHeight: 15, includeFontPadding: false },
+  officialFooter: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6, paddingVertical: 4 },
   footerText: { lineHeight: 18, includeFontPadding: false },
   tryLabel: { fontSize: 12, fontWeight: "600" },
   composeHintCard: { borderRadius: RADIUS.cardOuter, borderWidth: StyleSheet.hairlineWidth, padding: 12 },

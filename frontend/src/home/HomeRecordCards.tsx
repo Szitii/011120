@@ -5,7 +5,7 @@ import { HomeRecordIcon, type HomeRecordKind } from "./HomeRecordIcon";
 import type { ChatClient } from "../chat/client";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { PressableScale } from "../components/PressableScale";
-import { useThemedStyles } from "../theme/SkinProvider";
+import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import { RADIUS, SPACING } from "../theme/layoutTokens";
 import type { UiPalette } from "../theme/skinTokens";
 import { AnniversaryPill } from "./AnniversaryPill";
@@ -53,6 +53,7 @@ export function HomeRecordCards({ active, scope, client, capturing, onDays, onDi
   active: boolean; scope: HomeScope; client?: ChatClient; capturing: boolean;
   onDays?: Action; onDiary?: Action; onAlbum?: Action;
 }) {
+  const { ui } = useSkin();
   const [occasion, setOccasion] = useState<ReturnType<typeof nextOccasion>>();
   const remote = !!onDays;
   const id = scope.companionId;
@@ -72,13 +73,16 @@ export function HomeRecordCards({ active, scope, client, capturing, onDays, onDi
           renderTrigger={({ onPress, disabled, days, startDate }) =>
             <RecordCard label="纪念日" kind="anniversary" subtitle={localCountdown(startDate, days)}
               disabled={disabled} onPress={onPress} />} />}
+    <View style={[styles.divider, { backgroundColor: ui.line }]} />
     <RecordCard label="日记" kind="diary" onPress={onDiary} />
+    <View style={[styles.divider, { backgroundColor: ui.line }]} />
     <RecordCard label="相册" kind="album" onPress={onAlbum} disabled={capturing} />
   </View>;
 }
 
 const styles = StyleSheet.create({
-  row: { flexDirection: "row", marginTop: SPACING.gridGap },
+  row: { flexDirection: "row", alignItems: "center", marginTop: SPACING.gridGap },
+  divider: { width: StyleSheet.hairlineWidth, height: 22, opacity: 0.45 },
   card: { flex: 1, minWidth: 44, borderRadius: RADIUS.cardInner },
   anniversary: { flex: 1 },
   inner: {
@@ -89,7 +93,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 4,
+    gap: 5,
   },
   copy: { flexShrink: 1, minWidth: 0, alignItems: "center" },
 });

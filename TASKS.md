@@ -1478,3 +1478,10 @@ W75 已复现并在分支修复。W76–W85 为历史讨论的巡检计划，未
 - [x] 补全 `moon-window.png` / `morning-window.png` 完整 440×274 两侧窗帘至画布边缘，消除硬切。
 - [x] 重构创作广场「试一试」与外观 UI：`CreationPlazaScreen.tsx`（由 `App.tsx` 传入 `homeScope`）支持广场内原地弹出 `PearlInteractiveRoom` 试装预览浮层（纯图标长按对比、整套拆件勾选、收进作品库、直接应用及「去小家继续布置」），返回保留浏览位置；二级筛选去掉黑框改为柔和灰底白字；修复底部 `官方 / 试一试` 裁字，整套搭配采用房间组合缩略封面。
 - [ ] 真机待复测：主页顶栏 4 图标 + 房间下仅 1 行聊天/互动、抽屉卡片无多余空框、右下角纯图标对比、右墙挂画显示、广场原地试装返回不丢位置、广场卡片无裁字无黑框。
+
+### 2026-12-20 23:48（北京时间）｜小家 2.0 第五轮（R5）纯 UI 与布局整改
+
+- [x] 小家主页按钮与材质统一：`PearlInteractiveRoom.tsx` 为 `聊天 / 互动` `controlPill` 补齐 `justifyContent: "center"`，移除 `昼夜` 按钮暖米色填充使其与其余 3 颗顶栏圆形按钮材质完全一致；`PrivateHomeScreen.tsx` 布置图标改为 `layers-outline`，近况条改用 `LiquidGlassSurface` 统一材质、合并双 `>` 箭头并在底部增加 `marginBottom: 14` 呼吸间距；`HomeRecordCards.tsx` 在三等分记录项间增加极淡竖向分割线稳定视觉重心。
+- [x] 创作广场卡片与容器修复：`CreationPlazaScreen.tsx` 移除 `appearanceCard` 外层 `overflow: "hidden"` 与底部信息行固定高度，设 `lineHeight: 18` 与 `paddingVertical: 4` 彻底解决 `官方 / 试一试` 上半截裁字；`PresetRoomCompositeCover` 渲染完整默认家具全貌并按 `4:5`（`aspectRatio: 0.8`）铺满消除左右大灰边；单件封面统一设 `paddingTop: 28, paddingHorizontal: 16, paddingBottom: 14` 避免顶在左上角标签下方。
+- [x] 本轮未修改任何美术 PNG 原图。
+- [ ] 真机待复测：主页按钮居中且材质统一、近况条不与底栏粘连、右墙挂画显示、广场卡片无裁字、整套搭配封面饱满无灰边、单件封面不顶标签。

@@ -483,7 +483,7 @@ export function PearlInteractiveRoom({
         {ready && <PressableScale haptic="selection" accessibilityRole="button" accessibilityLabel="切换昼夜光线" aria-pressed={night}
           onPress={() => setNightOverride(!night)} style={styles.pillWrap} contentStyle={styles.pillWrap}>
           <LiquidGlassSurface glass>
-            <View style={[styles.icon, styles.lightGlow, { backgroundColor: lightGlow, boxShadow: `0px 0px 10px ${lightGlow}` }]}><Ionicons name={night ? "moon" : "sunny-outline"} size={17} color={ui.ink} /></View>
+            <View style={styles.icon}><Ionicons name={night ? "moon" : "sunny-outline"} size={17} color={ui.ink} /></View>
           </LiquidGlassSurface>
         </PressableScale>}
       </View>
@@ -718,7 +718,7 @@ const styles = StyleSheet.create({
   controlEqual: { flex: 1 },
   controlGlass: { width: "100%" },
   pillWrap: { borderRadius: RADIUS.chip, backgroundColor: "transparent" },
-  controlPill: { flexDirection: "row", alignItems: "center", minHeight: 44, paddingHorizontal: SPACING.gridGap, gap: 5, backgroundColor: "transparent" },
+  controlPill: { flexDirection: "row", alignItems: "center", justifyContent: "center", minHeight: 44, paddingHorizontal: SPACING.gridGap, gap: 6, backgroundColor: "transparent" },
   menuGlass: { maxWidth: "100%" },
   actionRow: { flexDirection: "row", flexWrap: "wrap", justifyContent: "center", alignItems: "center", paddingHorizontal: 4 },
   action: { flexDirection: "row", alignItems: "center", minHeight: 44, paddingHorizontal: 10, gap: 4 },
