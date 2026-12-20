@@ -30,7 +30,7 @@ export async function takeRoomCapture(
 ): Promise<RoomCapture> {
   const web = Platform.OS === "web";
   const source = await captureRef(scene, {
-    ...(immersiveCrop ? { width: 1080, height: 1350 } : roomPhotoSourceSize(camera)),
+    ...(immersiveCrop ? ROOM_PHOTO_SIZE : roomPhotoSourceSize(camera)),
     format: "png",
     result: web ? "data-uri" : "tmpfile",
   });

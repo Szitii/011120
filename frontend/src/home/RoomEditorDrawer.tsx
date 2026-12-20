@@ -319,33 +319,41 @@ export function RoomEditorDrawer({
   }
 
   return (
-    <LiquidGlassSurface glass borderRadius={RADIUS.cardInner} style={[styles.drawer, { height: 278 + bottomInset }]}>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabs}>
-        {HOME_EDITOR_TABS.map(item => {
-          const selected = item.id === tab;
-          return (
-            <Pressable key={item.id} accessibilityRole="tab" accessibilityState={{ selected }}
-              onPress={() => onSelectTab(item.id)}
-              style={[styles.tabPill, selected && { backgroundColor: ui.accentWash }]}>
-              <Text style={[styles.tabText, { color: selected ? ui.accentInk : ui.muted }]}>{item.label}</Text>
-            </Pressable>
-          );
-        })}
-      </ScrollView>
-      <ScrollView style={styles.bodyScroll} contentContainerStyle={[styles.bodyContent, { paddingBottom: bottomInset + 24 }]}
-        showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-        {body}
-        {!!feedback && <Text accessibilityLiveRegion="polite" style={[styles.feedback, { color: ui.ink }]}>{feedback}</Text>}
-      </ScrollView>
+    <LiquidGlassSurface glass borderRadius={RADIUS.cardInner} style={styles.drawer}>
+      <View style={[styles.drawerInner, { height: 266 + bottomInset }]}>
+        <View style={styles.tabsWrap}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabs}>
+            {HOME_EDITOR_TABS.map(item => {
+              const selected = item.id === tab;
+              return (
+                <Pressable key={item.id} accessibilityRole="tab" accessibilityState={{ selected }}
+                  onPress={() => onSelectTab(item.id)}
+                  style={[styles.tabPill, selected && { backgroundColor: ui.accentWash }]}>
+                  <Text style={[styles.tabText, { color: selected ? ui.accentInk : ui.muted }]}>{item.label}</Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+          <View pointerEvents="none" style={[styles.tabFade, { backgroundColor: ui.readingSurface, opacity: 0.72 }]} />
+        </View>
+        <ScrollView style={styles.bodyScroll} contentContainerStyle={[styles.bodyContent, { paddingBottom: bottomInset + 24 }]}
+          showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+          {body}
+          {!!feedback && <Text accessibilityLiveRegion="polite" style={[styles.feedback, { color: ui.ink }]}>{feedback}</Text>}
+        </ScrollView>
+      </View>
     </LiquidGlassSurface>
   );
 }
 
 const styles = StyleSheet.create({
-  drawer: { paddingTop: 8, paddingHorizontal: 12, gap: 6 },
-  tabs: { flexDirection: "row", alignItems: "center", gap: 6, paddingBottom: 2 },
-  tabPill: { minHeight: 34, paddingHorizontal: 11, borderRadius: RADIUS.chip, justifyContent: "center" },
-  tabText: { fontSize: 13, fontWeight: "600" },
+  drawer: { overflow: "hidden" },
+  drawerInner: { paddingTop: 8, paddingHorizontal: 12, gap: 6 },
+  tabsWrap: { position: "relative" },
+  tabs: { flexDirection: "row", alignItems: "center", gap: 4, paddingBottom: 2, paddingRight: 20 },
+  tabFade: { position: "absolute", right: 0, top: 0, bottom: 2, width: 16, borderTopRightRadius: RADIUS.chip, borderBottomRightRadius: RADIUS.chip },
+  tabPill: { minHeight: 34, paddingHorizontal: 9, borderRadius: RADIUS.chip, justifyContent: "center" },
+  tabText: { fontSize: 12.5, fontWeight: "600" },
   bodyScroll: { flex: 1, minHeight: 0 },
   bodyContent: { flexGrow: 1 },
   section: { gap: 8 },
