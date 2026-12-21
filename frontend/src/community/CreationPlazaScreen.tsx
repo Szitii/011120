@@ -8,6 +8,7 @@ import type { PersonaTemplate } from "../../../contracts/chat";
 import type { ActorContext, CommunityPost } from "../../../contracts/community";
 import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
 import { DewdropLoader } from "../components/DewdropLoader";
+import { BottomSheet } from "../components/BottomSheet";
 import { GlassEmptyState } from "../components/GlassEmptyState";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { LiquidSegmentedControl } from "../components/LiquidSegmentedControl";
@@ -22,6 +23,7 @@ import type { OwnerCompanionSummary } from "../contracts";
 import type { CommunityClient } from "./client";
 import { AuthPostImage, CommunityButton, useCommunityStyles } from "./components";
 import { OFFICIAL_ROOM_ART, type OfficialRoomArtwork } from "../home/roomOfficialArtwork";
+import { MAX_SLOT_SKIN_BYTES, roomSlotTemplate } from "../home/roomManifest";
 import { BED_QUILT_OVERLAY, ROOM_BASE_IMAGE, ROOM_SLOTS, SOFA_FRONT } from "../room/roomSlots";
 import { PearlInteractiveRoom } from "../components/PearlInteractiveRoom";
 import { ORIGINAL_DECOR } from "../home/roomLayout";
@@ -34,6 +36,11 @@ import type { SkillHallClient } from "./skill-hall";
 
 type PlazaTab = "appearance" | "skills" | "characters";
 type AppearanceFilter = "all" | "looks" | "window" | "rug" | "art" | "furniture" | "saved";
+
+const APPEARANCE_UPLOAD_TEMPLATES = [
+  { label: "窗景", ...roomSlotTemplate("slot_window") },
+  { label: "中央地毯", ...roomSlotTemplate("slot_rug") },
+];
 
 const APPEARANCE_FILTERS: readonly { id: AppearanceFilter; label: string }[] = [
   { id: "all", label: "全部" },
@@ -163,6 +170,7 @@ export function CreationPlazaScreen({
   const { ui } = useSkin();
   const [tab, setTab] = useState<PlazaTab>("appearance");
   const [appearanceFilter, setAppearanceFilter] = useState<AppearanceFilter>("all");
+  const [uploadGuideOpen, setUploadGuideOpen] = useState(false);
   const [tryOnItem, setTryOnItem] = useState<PlazaTryOnItem | null>(null);
   const [tryOnMask, setTryOnMask] = useState({ window: true, rug: true, wallArt: true });
   const [tryOnCompare, setTryOnCompare] = useState(false);
@@ -325,6 +333,18 @@ export function CreationPlazaScreen({
           contentContainerStyle={[s.content, styles.scrollContent]}
           keyboardShouldPersistTaps="handled"
         >
+          {tab === "appearance" && (
+            <PressableScale
+              accessibilityRole="button"
+              haptic="selection"
+              onPress={() => setUploadGuideOpen(true)}
+              contentStyle={styles.uploadGuideEntry}
+            >
+              <Ionicons name="book-outline" size={18} color={ui.ink} />
+              <Text style={styles.uploadGuideEntryLabel}>素材上传规范</Text>
+              <Ionicons name="chevron-forward" size={16} color={ui.muted} />
+            </PressableScale>
+          )}
           {tab === "appearance" && appearanceFilter !== "saved" && covers.error && (
             <GlassEmptyState compact icon="cloud-offline-outline" title="外观分享暂时无法加载" actionLabel="重试外观" onAction={covers.retry} />
           )}
@@ -603,6 +623,27 @@ export function CreationPlazaScreen({
           )}
         </ScrollView>
       )}
+      <BottomSheet visible={visible && tab === "appearance" && uploadGuideOpen} title="素材上传规范"
+        onClose={() => setUploadGuideOpen(false)}>
+        <View style={styles.uploadGuideContent}>
+          <View style={styles.uploadGuideSection}>
+            <Text accessibilityRole="header" style={styles.uploadGuideHeading}>1. 准备素材</Text>
+            <Text style={styles.uploadGuideBody}>导出静态 RGBA 8 位透明 PNG，每张最多 {MAX_SLOT_SKIN_BYTES / 1024 ** 2} MiB。保留完整画布和透明边缘，避免裁边或拉伸。</Text>
+            {APPEARANCE_UPLOAD_TEMPLATES.map(({ id, label, width, height }) => (
+              <Text key={id} style={styles.uploadGuideBody}>{label} · {width} × {height} 像素</Text>
+            ))}
+          </View>
+          <View style={styles.uploadGuideSection}>
+            <Text accessibilityRole="header" style={styles.uploadGuideHeading}>2. 去小家试放</Text>
+            <Text style={styles.uploadGuideBody}>进入「布置小家」，在「窗户」或「地毯」分类选择「本机试放」。确认位置和遮挡后，点「保存」应用到当前小家。素材仅保存在本机。</Text>
+          </View>
+          <View style={styles.uploadGuideSection}>
+            <Text accessibilityRole="header" style={styles.uploadGuideHeading}>3. 分享预览图</Text>
+            <Text style={styles.uploadGuideBody}>在广场点「＋」，带上 #外观分享。第一张图用作封面，正文可写作品名、作者和素材来源。请分享原创或已获授权的内容，并检查截图里有没有私人信息。</Text>
+            <Text style={styles.uploadGuideBody}>目前可以发布展示帖。可供他人装配的素材包投稿和审核暂未开放。</Text>
+          </View>
+        </View>
+      </BottomSheet>
       {tryOnItem && (() => {
         const companion = companions.find(c => c.companionId === initialCompanionId) ?? companions[0];
         const baseDecor = roomLayout.value?.applied ?? ORIGINAL_DECOR;
@@ -843,6 +884,24 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     paddingBottom: 36,
     gap: 16,
   },
+  uploadGuideEntry: {
+    minHeight: 44,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: SPACING.gridGap,
+    paddingVertical: SPACING.gridGap,
+    paddingHorizontal: SPACING.concentricPadding,
+  },
+  uploadGuideEntryLabel: {
+    flex: 1,
+    color: ui.ink,
+    fontSize: 14,
+    fontWeight: "600",
+  },
+  uploadGuideContent: { gap: SPACING.screenInset },
+  uploadGuideSection: { gap: SPACING.gridGap },
+  uploadGuideHeading: { color: ui.ink, fontSize: 16, fontWeight: "600" },
+  uploadGuideBody: { color: ui.ink, fontSize: 14 },
   centerEmpty: {
     flex: 1,
     paddingHorizontal: SPACING.screenInset,
