@@ -1,7 +1,8 @@
-import { MAX_SLOT_SKIN_BYTES, SLOT_TEMPLATE_SPECS, type RoomManifestSlot } from "./roomManifest.ts";
+import { MAX_SLOT_SKIN_BYTES, roomSlotTemplate, type RoomManifestSlot } from "./roomManifest.ts";
 
 export const ROOM_LOCAL_SLOTS = ["slot_window", "slot_rug"] as const;
 export type LocalArtworkIndex = Partial<Record<RoomManifestSlot, string>>;
+export type RoomArtworkDraft = Partial<Record<RoomManifestSlot, string | number | null>>;
 export type LocalArtworkUris = Partial<Record<RoomManifestSlot, string>>;
 
 const localNamePattern = /^roomskin-[a-z0-9]+-[a-z0-9]+\.png$/;
@@ -49,7 +50,7 @@ export function checkRoomLocalPng(slot: RoomManifestSlot, bytes: Uint8Array): vo
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (view.byteLength < 45 || view.getUint32(0) !== 0x89504e47 || view.getUint32(4) !== 0x0d0a1a0a
     || view.getUint32(8) !== 13 || view.getUint32(12) !== 0x49484452) throw new RoomLocalPngError("请选择有效的 PNG 文件。");
-  const spec = SLOT_TEMPLATE_SPECS[slot === "slot_window" ? "pixel.window.v1" : "pixel.rug.v1"];
+  const spec = roomSlotTemplate(slot);
   if (view.getUint32(16) !== spec.width || view.getUint32(20) !== spec.height)
     throw new RoomLocalPngError(`请使用 ${spec.width} × ${spec.height} 的槽位模板。`);
   if (view.getUint8(24) !== 8 || view.getUint8(25) !== 6) throw new RoomLocalPngError("请导出 RGBA 8 位透明 PNG。");

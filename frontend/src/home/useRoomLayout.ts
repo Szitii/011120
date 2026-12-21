@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { roomAppearanceStore } from "./roomAppearanceStore";
 import { homeStorageKey, type HomeScope } from "./keys";
 import { DEFAULT_ROOM_LAYOUT, encodeRoomLayout, inspectRoomLayout, type RoomLayout } from "./roomLayout";
 
@@ -12,7 +13,7 @@ type LayoutState = {
 };
 
 export function useRoomLayout(scope: HomeScope | undefined) {
-  const key = scope && homeStorageKey(scope, "room:layout");
+  const key = scope && homeStorageKey(scope, "room");
   const [stored, setStored] = useState<LayoutState>();
   const [attempt, setAttempt] = useState(0);
   const [savingKey, setSavingKey] = useState<string>();
@@ -23,7 +24,7 @@ export function useRoomLayout(scope: HomeScope | undefined) {
   useEffect(() => {
     if (!key) return;
     let current = true;
-    void AsyncStorage.getItem(key).then(raw => {
+    void roomAppearanceStore.read(key).then(({ layout: raw }) => {
       if (!current) return;
       const result = inspectRoomLayout(raw);
       if (result.kind === "ready") setStored({ key, value: result.value });
@@ -37,12 +38,17 @@ export function useRoomLayout(scope: HomeScope | undefined) {
 
   const current = stored?.key === key ? stored : undefined;
 
-  async function save(value: RoomLayout): Promise<boolean> {
-    if (!key || !current?.value || writes.current.has(key)) return false;
+  async function save(value: RoomLayout, commit?: (encoded: string) => Promise<boolean>): Promise<boolean> {
+    if (!key || key !== currentKey.current || !current?.value || writes.current.has(key)) return false;
     writes.current.add(key);
     setSavingKey(key);
     try {
-      await AsyncStorage.setItem(key, encodeRoomLayout(value));
+      const encoded = encodeRoomLayout(value);
+      if (commit) {
+        if (!await commit(encoded)) throw new Error("Room appearance write failed");
+      } else {
+        await roomAppearanceStore.save(key, { layout: encoded });
+      }
       if (currentKey.current === key) setStored({ key, value });
       return true;
     } catch {
@@ -71,15 +77,15 @@ export function useRoomLayout(scope: HomeScope | undefined) {
       setSavingKey(key);
       try {
         // A retry or another visit may already have recovered this record.
-        if (await AsyncStorage.getItem(key) !== current.damagedRecord) {
+        if ((await roomAppearanceStore.read(key)).layout !== current.damagedRecord) {
           if (currentKey.current === key) {
             setStored(undefined);
             setAttempt(old => old + 1);
           }
           return false;
         }
-        await AsyncStorage.setItem(key + ":recovery-backup", current.damagedRecord);
-        await AsyncStorage.setItem(key, encodeRoomLayout(DEFAULT_ROOM_LAYOUT));
+        await AsyncStorage.setItem(key + ":layout:recovery-backup", current.damagedRecord);
+        await roomAppearanceStore.save(key, { layout: encodeRoomLayout(DEFAULT_ROOM_LAYOUT) });
         if (currentKey.current === key) setStored({ key, value: DEFAULT_ROOM_LAYOUT });
         return true;
       } catch {

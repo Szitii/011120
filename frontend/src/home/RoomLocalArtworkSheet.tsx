@@ -1,17 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
-import { Image } from "expo-image";
-import * as DocumentPicker from "expo-document-picker";
-import { File } from "expo-file-system";
 import { BottomSheet } from "../components/BottomSheet";
 import { DewdropLoader } from "../components/DewdropLoader";
 import { CommunityButton } from "../community/components";
 import { SPACING } from "../theme/layoutTokens";
 import { useSkin } from "../theme/SkinProvider";
 import { DraftPreview } from "./RoomLayoutSheet";
-import { checkRoomLocalPng, RoomLocalPngError, ROOM_LOCAL_SLOTS } from "./roomLocalArtwork";
+import { RoomLocalPngError, ROOM_LOCAL_SLOTS } from "./roomLocalArtwork";
 import { ORIGINAL_DECOR, type RoomDecor } from "./roomLayout";
-import { MAX_SLOT_SKIN_BYTES, type RoomManifestSlot } from "./roomManifest";
+import type { RoomManifestSlot } from "./roomManifest";
+import { pickRoomArtwork, readRoomArtwork } from "./roomArtworkInput";
 import type { useRoomLocalArtwork } from "./useRoomLocalArtwork";
 
 const LABELS = { slot_window: "窗景", slot_rug: "地毯" };
@@ -40,20 +38,12 @@ export function RoomLocalArtworkSheet({ controller, decor = ORIGINAL_DECOR, onCl
     setPicking(true);
     setMessage("");
     try {
-      const result = await DocumentPicker.getDocumentAsync({ type: ["image/png", "application/octet-stream"],
-        multiple: false, copyToCacheDirectory: true });
-      if (result.canceled || !live.current) return;
-      const asset = result.assets[0];
-      const file = new File(asset.uri);
-      if ((asset.size ?? 0) > MAX_SLOT_SKIN_BYTES || !file.size || file.size > MAX_SLOT_SKIN_BYTES)
-        throw new RoomLocalPngError("请选择不超过 2 MiB 的 PNG 文件。");
-      const bytes = await file.bytes();
-      checkRoomLocalPng(slot, bytes);
-      const verified = await Image.loadAsync({ uri: file.uri });
-      verified.release();
+      const uri = await pickRoomArtwork(slot);
+      if (!uri || !live.current) return;
+      const bytes = await readRoomArtwork(slot, uri);
       if (live.current) {
         setComparing(false);
-        setCandidate({ uri: file.uri, bytes });
+        setCandidate({ uri, bytes });
       }
     } catch (error) {
       if (live.current) setMessage(error instanceof RoomLocalPngError ? error.message : "无法读取这张图片，请重新导出后再试。");

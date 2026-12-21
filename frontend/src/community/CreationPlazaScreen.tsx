@@ -2,14 +2,13 @@ import { APPEARANCE_TOPIC, isAppearanceWork, mergePlazaPage, singleColumnPlaza, 
 import { isExplicitOwnerProxy } from "./postSource";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Modal, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
-import { Asset } from "expo-asset";
-import { File } from "expo-file-system";
 import { Image } from "expo-image";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import type { PersonaTemplate } from "../../../contracts/chat";
 import type { ActorContext, CommunityPost } from "../../../contracts/community";
 import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
 import { DewdropLoader } from "../components/DewdropLoader";
+import { BottomSheet } from "../components/BottomSheet";
 import { GlassEmptyState } from "../components/GlassEmptyState";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { LiquidSegmentedControl } from "../components/LiquidSegmentedControl";
@@ -24,17 +23,24 @@ import type { OwnerCompanionSummary } from "../contracts";
 import type { CommunityClient } from "./client";
 import { AuthPostImage, CommunityButton, useCommunityStyles } from "./components";
 import { OFFICIAL_ROOM_ART, type OfficialRoomArtwork } from "../home/roomOfficialArtwork";
+import { MAX_SLOT_SKIN_BYTES, roomSlotTemplate } from "../home/roomManifest";
 import { BED_QUILT_OVERLAY, ROOM_BASE_IMAGE, ROOM_SLOTS, SOFA_FRONT } from "../room/roomSlots";
 import { PearlInteractiveRoom } from "../components/PearlInteractiveRoom";
-import { ORIGINAL_DECOR, SIMPLE_DECOR, type RoomDecor } from "../home/roomLayout";
-import { useRoomLayout } from "../home/useRoomLayout";
-import { useRoomLocalArtwork } from "../home/useRoomLocalArtwork";
+import { ORIGINAL_DECOR } from "../home/roomLayout";
+import { plazaAppearanceDraft, previewRoomArtwork, type RoomAppearanceDraft } from "../home/roomAppearanceDraft";
+import type { HomeAppearance } from "../home/useHomeAppearance";
+import { usePlazaWorkLibrary } from "./usePlazaWorkLibrary";
 import type { HomeScope } from "../home/keys";
 import { SkillHallScreen } from "./SkillHallScreen";
 import type { SkillHallClient } from "./skill-hall";
 
 type PlazaTab = "appearance" | "skills" | "characters";
-type AppearanceFilter = "all" | "looks" | "window" | "rug" | "art" | "furniture";
+type AppearanceFilter = "all" | "looks" | "window" | "rug" | "art" | "furniture" | "saved";
+
+const APPEARANCE_UPLOAD_TEMPLATES = [
+  { label: "窗景", ...roomSlotTemplate("slot_window") },
+  { label: "中央地毯", ...roomSlotTemplate("slot_rug") },
+];
 
 const APPEARANCE_FILTERS: readonly { id: AppearanceFilter; label: string }[] = [
   { id: "all", label: "全部" },
@@ -43,6 +49,7 @@ const APPEARANCE_FILTERS: readonly { id: AppearanceFilter; label: string }[] = [
   { id: "rug", label: "地毯" },
   { id: "art", label: "挂画" },
   { id: "furniture", label: "家具" },
+  { id: "saved", label: "作品库" },
 ];
 
 type PlazaTryOnItem = {
@@ -130,8 +137,9 @@ export function CreationPlazaScreen({
   onCompose,
   onOpenTopic,
   homeScope,
-  onPreviewHomeLayout,
-  onPreviewOfficialArtwork,
+  appearance,
+  libraryOwnerId,
+  onContinueHomeEditing,
   onOpenPost,
   onOpenAuthor,
   onOpenCompanionSkills,
@@ -149,8 +157,9 @@ export function CreationPlazaScreen({
   onCompose?: (topic?: string) => void;
   onOpenTopic?: (topic: string) => void;
   homeScope?: HomeScope;
-  onPreviewHomeLayout?: () => void;
-  onPreviewOfficialArtwork?: (work: OfficialRoomArtwork) => void;
+  appearance: HomeAppearance;
+  libraryOwnerId?: string;
+  onContinueHomeEditing?: (draft: RoomAppearanceDraft) => void;
   onOpenPost?: (postId: string) => void;
   onOpenAuthor: (actorId: string) => void;
   onOpenCompanionSkills?: (companionId: string) => void;
@@ -161,17 +170,17 @@ export function CreationPlazaScreen({
   const { ui } = useSkin();
   const [tab, setTab] = useState<PlazaTab>("appearance");
   const [appearanceFilter, setAppearanceFilter] = useState<AppearanceFilter>("all");
+  const [uploadGuideOpen, setUploadGuideOpen] = useState(false);
   const [tryOnItem, setTryOnItem] = useState<PlazaTryOnItem | null>(null);
   const [tryOnMask, setTryOnMask] = useState({ window: true, rug: true, wallArt: true });
   const [tryOnCompare, setTryOnCompare] = useState(false);
   const [tryOnCompareTip, setTryOnCompareTip] = useState(false);
-  const [tryOnNotice, setTryOnNotice] = useState("");
-  const [tryOnCollected, setTryOnCollected] = useState<Record<string, boolean>>({});
+  const [tryOnNotice, setTryOnNotice] = useState<{ id: string; text: string }>();
   const [tryOnApplying, setTryOnApplying] = useState(false);
   const compareHoldTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const compareTipTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const roomLayout = useRoomLayout(homeScope);
-  const localArtwork = useRoomLocalArtwork(homeScope);
+  const { layout: roomLayout, artwork: localArtwork } = appearance;
+  const library = usePlazaWorkLibrary(libraryOwnerId);
   const { width, fontScale } = useWindowDimensions();
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState("");
@@ -192,7 +201,7 @@ export function CreationPlazaScreen({
   const keyword = query.trim().normalize("NFKC").toLowerCase();
   const matches = (...parts: string[]) => parts.join(" ").normalize("NFKC").toLowerCase().includes(keyword);
   const templates = !keyword ? roles.items : roles.items.filter(t => matches(t.title, t.summary));
-  const appearancePosts = !keyword ? covers.items : covers.items.filter(t => matches(t.body, t.author.displayName));
+  const appearancePosts = appearanceFilter === "saved" ? [] : !keyword ? covers.items : covers.items.filter(t => matches(t.body, t.author.displayName));
   const appearanceColumns: CommunityPost[][] = singleColumnPlaza(width, fontScale) ? [[]] : [[], []];
   appearancePosts.forEach((post, index) => appearanceColumns[index % appearanceColumns.length].push(post));
   const templatesLoading = roles.loading;
@@ -324,7 +333,19 @@ export function CreationPlazaScreen({
           contentContainerStyle={[s.content, styles.scrollContent]}
           keyboardShouldPersistTaps="handled"
         >
-          {tab === "appearance" && covers.error && (
+          {tab === "appearance" && (
+            <PressableScale
+              accessibilityRole="button"
+              haptic="selection"
+              onPress={() => setUploadGuideOpen(true)}
+              contentStyle={styles.uploadGuideEntry}
+            >
+              <Ionicons name="book-outline" size={18} color={ui.ink} />
+              <Text style={styles.uploadGuideEntryLabel}>素材上传规范</Text>
+              <Ionicons name="chevron-forward" size={16} color={ui.muted} />
+            </PressableScale>
+          )}
+          {tab === "appearance" && appearanceFilter !== "saved" && covers.error && (
             <GlassEmptyState compact icon="cloud-offline-outline" title="外观分享暂时无法加载" actionLabel="重试外观" onAction={covers.retry} />
           )}
           {tab === "appearance" && (() => {
@@ -405,10 +426,10 @@ export function CreationPlazaScreen({
               },
             ];
             const officialItems = rawOfficialItems.filter(item =>
-              (appearanceFilter === "all" || item.filter === appearanceFilter)
+              (appearanceFilter === "all" || (appearanceFilter === "saved" ? library.ids?.has(item.id) : item.filter === appearanceFilter))
               && matches(item.title, item.slotLabel, "官方免费小家素材"),
             );
-            const officialColumns = [
+            const officialColumns = singleColumnPlaza(width, fontScale) ? [officialItems] : [
               officialItems.filter((_, idx) => idx % 2 === 0),
               officialItems.filter((_, idx) => idx % 2 === 1),
             ];
@@ -416,13 +437,13 @@ export function CreationPlazaScreen({
               setTryOnMask({ window: true, rug: true, wallArt: true });
               setTryOnCompare(false);
               setTryOnCompareTip(false);
-              setTryOnNotice("");
+              setTryOnNotice(undefined);
               setTryOnItem(item);
             };
             return (
               <View style={styles.section}>
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
-                  {APPEARANCE_FILTERS.map(item => {
+                  {APPEARANCE_FILTERS.filter(item => item.id !== "saved" || !!libraryOwnerId).map(item => {
                     const selected = appearanceFilter === item.id;
                     return (
                       <Pressable
@@ -442,6 +463,11 @@ export function CreationPlazaScreen({
                     );
                   })}
                 </ScrollView>
+                {appearanceFilter === "saved" && library.loading && <DewdropLoader size="sm" accessibilityLabel="正在读取本机作品库" />}
+                {appearanceFilter === "saved" && library.error && <GlassEmptyState compact icon="folder-open-outline"
+                  title="无法读取本机作品库" actionLabel="重试" onAction={library.retry} />}
+                {appearanceFilter === "saved" && library.ids?.size === 0 && !library.error && <GlassEmptyState compact
+                  icon="bookmark-outline" title="作品库暂时为空" subtitle="从试装预览中收藏官方素材，可在本机重新查看。" />}
                 {officialItems.length > 0 && (
                   <View style={styles.masonryRow}>
                     {officialColumns.map((col, colIdx) => (
@@ -452,10 +478,10 @@ export function CreationPlazaScreen({
                             variant="card"
                             haptic="selection"
                             accessibilityRole="button"
-                            accessibilityLabel={`${item.title}，${item.slotLabel}，${item.author}`}
+                            accessibilityLabel={`${item.title}，${item.slotLabel}，${item.author}，试一试`}
                             onPress={() => openTryOn(item)}
                             style={styles.appearanceCard}
-                            contentStyle={styles.appearanceCardInner}
+                            contentStyle={styles.officialCardInner}
                           >
                             <View style={[styles.officialCoverBox, item.isPreset && styles.presetCoverBox]}>
                               {item.isPreset ? (
@@ -473,10 +499,14 @@ export function CreationPlazaScreen({
                                 <Text style={[styles.slotTagText, { color: ui.ink }]}>{item.slotLabel}</Text>
                               </View>
                             </View>
-                            <Text style={styles.appearanceTitle} numberOfLines={1}>{item.title}</Text>
-                            <View style={styles.officialFooter}>
-                              <Text style={[styles.metaText, styles.footerText]} numberOfLines={1}>{item.author}</Text>
-                              <Text style={[styles.tryLabel, styles.footerText, { color: ui.accentInk }]}>试一试</Text>
+                            <View style={styles.officialDetails}>
+                              <Text style={styles.officialTitle}>{item.title}</Text>
+                              <View style={styles.officialFooter}>
+                                <Text style={styles.officialByline}>{item.author}</Text>
+                                <View style={styles.tryPill}>
+                                  <Text style={styles.tryPillText}>试一试</Text>
+                                </View>
+                              </View>
                             </View>
                           </PressableScale>
                         ))}
@@ -484,7 +514,7 @@ export function CreationPlazaScreen({
                     ))}
                   </View>
                 )}
-                {readPosts && appearanceLoading && appearancePosts.length === 0 ? (
+                {appearanceFilter !== "saved" && (readPosts && appearanceLoading && appearancePosts.length === 0 ? (
                   <View style={styles.centerLoader}>
                     <DewdropLoader size="md" accessibilityLabel="正在加载外观分享" />
                   </View>
@@ -534,11 +564,11 @@ export function CreationPlazaScreen({
                   </View>
                 ) : keyword && officialItems.length === 0 ? (
                   <GlassEmptyState icon="search-outline" title="没有匹配的外观作品" actionLabel="清空搜索" onAction={() => setQuery("")} />
-                ) : null}
-                {covers.hasMore && !covers.error &&
+                ) : null)}
+                {appearanceFilter !== "saved" && covers.hasMore && !covers.error &&
                   <CommunityButton label={covers.loading ? "正在查找…" : keyword ? "继续查找外观" : "浏览更多外观"}
                     disabled={covers.loading} onPress={covers.more} />}
-                {onCompose && (
+                {appearanceFilter !== "saved" && onCompose && (
                   <PressableScale variant="card" haptic="selection" accessibilityRole="button"
                     onPress={() => onCompose(APPEARANCE_TOPIC)} style={[styles.composeHintCard, { borderColor: ui.line, backgroundColor: ui.readingSurface }]}
                     contentStyle={styles.composeHintInner}>
@@ -593,80 +623,59 @@ export function CreationPlazaScreen({
           )}
         </ScrollView>
       )}
+      <BottomSheet visible={visible && tab === "appearance" && uploadGuideOpen} title="素材上传规范"
+        onClose={() => setUploadGuideOpen(false)}>
+        <View style={styles.uploadGuideContent}>
+          <View style={styles.uploadGuideSection}>
+            <Text accessibilityRole="header" style={styles.uploadGuideHeading}>1. 准备素材</Text>
+            <Text style={styles.uploadGuideBody}>导出静态 RGBA 8 位透明 PNG，每张最多 {MAX_SLOT_SKIN_BYTES / 1024 ** 2} MiB。保留完整画布和透明边缘，避免裁边或拉伸。</Text>
+            {APPEARANCE_UPLOAD_TEMPLATES.map(({ id, label, width, height }) => (
+              <Text key={id} style={styles.uploadGuideBody}>{label} · {width} × {height} 像素</Text>
+            ))}
+          </View>
+          <View style={styles.uploadGuideSection}>
+            <Text accessibilityRole="header" style={styles.uploadGuideHeading}>2. 去小家试放</Text>
+            <Text style={styles.uploadGuideBody}>进入「布置小家」，在「窗户」或「地毯」分类选择「本机试放」。确认位置和遮挡后，点「保存」应用到当前小家。素材仅保存在本机。</Text>
+          </View>
+          <View style={styles.uploadGuideSection}>
+            <Text accessibilityRole="header" style={styles.uploadGuideHeading}>3. 分享预览图</Text>
+            <Text style={styles.uploadGuideBody}>在广场点「＋」，带上 #外观分享。第一张图用作封面，正文可写作品名、作者和素材来源。请分享原创或已获授权的内容，并检查截图里有没有私人信息。</Text>
+            <Text style={styles.uploadGuideBody}>目前可以发布展示帖。可供他人装配的素材包投稿和审核暂未开放。</Text>
+          </View>
+        </View>
+      </BottomSheet>
       {tryOnItem && (() => {
         const companion = companions.find(c => c.companionId === initialCompanionId) ?? companions[0];
         const baseDecor = roomLayout.value?.applied ?? ORIGINAL_DECOR;
-        const previewDecor: RoomDecor = tryOnCompare
-          ? baseDecor
-          : tryOnItem.simplePreset
-            ? {
-              rug: tryOnMask.rug ? SIMPLE_DECOR.rug : baseDecor.rug,
-              wallArt: tryOnMask.wallArt ? SIMPLE_DECOR.wallArt : baseDecor.wallArt,
-              wallArtLeft: tryOnMask.wallArt ? false : baseDecor.wallArtLeft,
-              wallArtRight: tryOnMask.wallArt ? false : baseDecor.wallArtRight,
-            }
-            : tryOnItem.officialArt === "morning" && tryOnMask.rug
-              ? { ...baseDecor, rug: true }
-              : baseDecor;
+        const selection = plazaAppearanceDraft(tryOnItem, tryOnMask, baseDecor);
         const baseArtwork = localArtwork.installedUris ?? {};
-        const previewArtwork: Partial<Record<"slot_window" | "slot_rug", string | number>> = tryOnCompare
-          ? baseArtwork
-          : {
-            ...baseArtwork,
-            ...(tryOnItem.slotWindow !== undefined && (!tryOnItem.isPreset || tryOnMask.window)
-              ? (tryOnItem.slotWindow ? { slot_window: tryOnItem.slotWindow } : { slot_window: undefined })
-              : {}),
-            ...(tryOnItem.slotRug !== undefined && (!tryOnItem.isPreset || tryOnMask.rug)
-              ? (tryOnItem.slotRug ? { slot_rug: tryOnItem.slotRug } : { slot_rug: undefined })
-              : {}),
-          };
+        const previewArtwork = tryOnCompare ? baseArtwork : previewRoomArtwork(baseArtwork, selection.artwork);
+        const needsArtwork = Object.keys(selection.artwork).length > 0;
+        const canApply = needsArtwork || (!!tryOnItem.simplePreset && (tryOnMask.rug || tryOnMask.wallArt));
+        const canWrite = !!homeScope && !!roomLayout.value && (!needsArtwork || (localArtwork.supported && !localArtwork.readError));
+        const collected = !!library.ids?.has(tryOnItem.id);
         const applyPreviewToHome = async () => {
-          if (tryOnApplying) return;
+          if (!canWrite || !canApply || tryOnApplying || tryOnCompare) return;
           setTryOnApplying(true);
+          setTryOnNotice(undefined);
           try {
-            let ok = true;
-            if (tryOnItem.officialArt) {
-              const sample = OFFICIAL_ROOM_ART[tryOnItem.officialArt];
-              const modules: { slot: "slot_window" | "slot_rug"; module: number }[] = [
-                ...(tryOnMask.window && "slot_window" in sample.sources && sample.sources.slot_window
-                  ? [{ slot: "slot_window" as const, module: sample.sources.slot_window }] : []),
-                ...(tryOnMask.rug && "slot_rug" in sample.sources && sample.sources.slot_rug
-                  ? [{ slot: "slot_rug" as const, module: sample.sources.slot_rug }] : []),
-              ];
-              const pack: { slot: "slot_window" | "slot_rug"; bytes: Uint8Array }[] = [];
-              for (const entry of modules) {
-                const asset = Asset.fromModule(entry.module);
-                await asset.downloadAsync();
-                const uri = asset.localUri ?? asset.uri;
-                if (uri) {
-                  pack.push({ slot: entry.slot, bytes: await new File(uri).bytes() });
-                }
-              }
-              if (pack.length && localArtwork.installPack) {
-                ok = await localArtwork.installPack(pack);
-              }
-            }
-            if (ok && roomLayout.value) {
-              ok = await roomLayout.save({ ...roomLayout.value, draft: previewDecor, applied: previewDecor, previous: roomLayout.value.applied });
-            }
-            setTryOnNotice(ok ? "已应用到当前小家。" : "保存未能完成，请稍后重试。");
+            const ok = await appearance.apply(selection.decor, selection.artwork);
+            setTryOnNotice({ id: tryOnItem.id, text: ok ? "已应用到当前小家。" : "保存失败，原有布置仍保留。请重试。" });
           } finally {
             setTryOnApplying(false);
           }
         };
         const continueInHome = () => {
-          const item = tryOnItem;
           setTryOnItem(null);
-          if (item.officialArt && onPreviewOfficialArtwork) onPreviewOfficialArtwork(item.officialArt);
-          else onPreviewHomeLayout?.();
+          onContinueHomeEditing?.(selection);
         };
         return (
-          <Modal visible transparent animationType="fade" onRequestClose={() => setTryOnItem(null)}>
+          <Modal visible transparent animationType="fade" onRequestClose={() => { if (!tryOnApplying) setTryOnItem(null); }}>
             <View style={styles.tryModalBackdrop}>
               <LiquidGlassSurface glass borderRadius={RADIUS.cardOuter} style={styles.tryModalCard}>
                 <View style={styles.tryModalHeader}>
                   <Pressable accessibilityRole="button" accessibilityLabel="关闭试装预览"
-                    onPress={() => setTryOnItem(null)} style={styles.tryCloseBtn}>
+                    disabled={tryOnApplying} onPress={() => setTryOnItem(null)} style={styles.tryCloseBtn}>
                     <Ionicons name="close" size={20} color={ui.ink} />
                     <Text style={[styles.tryHeaderBtnText, { color: ui.ink }]}>返回广场</Text>
                   </Pressable>
@@ -679,7 +688,7 @@ export function CreationPlazaScreen({
                   <PearlInteractiveRoom
                     isActive={visible && !!tryOnItem}
                     companionName={companion?.displayName ?? "小家"}
-                    decor={previewDecor}
+                    decor={tryOnCompare ? baseDecor : selection.decor}
                     artwork={previewArtwork}
                     onRetryLoad={() => undefined}
                     overlayBottomRight={
@@ -721,41 +730,40 @@ export function CreationPlazaScreen({
                     <Text style={[styles.metaText, styles.footerText]}>保留单件：</Text>
                     {tryOnItem.officialArt === "morning" && (
                       <>
-                        <CommunityButton label={tryOnMask.window ? "✓ 窗户" : "○ 窗户"} selected={tryOnMask.window}
+                        <CommunityButton label={tryOnMask.window ? "✓ 窗户" : "○ 窗户"} selected={tryOnMask.window} disabled={tryOnApplying}
                           onPress={() => setTryOnMask(m => ({ ...m, window: !m.window }))} />
-                        <CommunityButton label={tryOnMask.rug ? "✓ 地毯" : "○ 地毯"} selected={tryOnMask.rug}
+                        <CommunityButton label={tryOnMask.rug ? "✓ 地毯" : "○ 地毯"} selected={tryOnMask.rug} disabled={tryOnApplying}
                           onPress={() => setTryOnMask(m => ({ ...m, rug: !m.rug }))} />
                       </>
                     )}
                     {tryOnItem.simplePreset && (
                       <>
-                        <CommunityButton label={tryOnMask.rug ? "✓ 简洁地毯" : "○ 保留原地毯"} selected={tryOnMask.rug}
+                        <CommunityButton label={tryOnMask.rug ? "✓ 简洁地毯" : "○ 保留原地毯"} selected={tryOnMask.rug} disabled={tryOnApplying}
                           onPress={() => setTryOnMask(m => ({ ...m, rug: !m.rug }))} />
-                        <CommunityButton label={tryOnMask.wallArt ? "✓ 简洁墙面" : "○ 保留原挂画"} selected={tryOnMask.wallArt}
+                        <CommunityButton label={tryOnMask.wallArt ? "✓ 简洁墙面" : "○ 保留原挂画"} selected={tryOnMask.wallArt} disabled={tryOnApplying}
                           onPress={() => setTryOnMask(m => ({ ...m, wallArt: !m.wallArt }))} />
                       </>
                     )}
                   </View>
                 )}
-                {!!tryOnNotice && <Text style={[styles.tryNotice, { color: ui.accentInk }]}>{tryOnNotice}</Text>}
+                {tryOnNotice?.id === tryOnItem.id && <Text accessibilityLiveRegion="polite" style={[styles.tryNotice, { color: ui.accentInk }]}>{tryOnNotice.text}</Text>}
                 <View style={styles.tryActionsRow}>
-                  <CommunityButton
-                    label={tryOnCollected[tryOnItem.id] ? "已收进作品库" : "收进作品库"}
-                    disabled={!!tryOnCollected[tryOnItem.id]}
-                    onPress={() => {
-                      setTryOnCollected(prev => ({ ...prev, [tryOnItem.id]: true }));
-                      setTryOnNotice("已收进你的作品库。");
+                  {!!libraryOwnerId && <CommunityButton
+                    label={collected ? "移出本机作品库" : "收进本机作品库"}
+                    disabled={!library.ids || library.saving || library.error}
+                    onPress={async () => {
+                      const ok = await library.toggle(tryOnItem.id);
+                      setTryOnNotice({ id: tryOnItem.id, text: ok ? (collected ? "已移出本机作品库。" : "已收进本机作品库。") : "作品库保存失败，请重试。" });
                     }}
-                  />
-                  <CommunityButton
+                  />}
+                  {canApply && <CommunityButton
                     label={tryOnApplying ? "应用中…" : "直接应用"}
-                    primary
-                    disabled={tryOnApplying || !homeScope}
+                    primary disabled={tryOnApplying || tryOnCompare || !canWrite || roomLayout.saving || localArtwork.loading}
                     onPress={() => void applyPreviewToHome()}
-                  />
+                  />}
                 </View>
-                {(onPreviewHomeLayout || onPreviewOfficialArtwork) && (
-                  <Pressable accessibilityRole="button" onPress={continueInHome} style={styles.trySecondaryLink}>
+                {canApply && canWrite && onContinueHomeEditing && (
+                  <Pressable accessibilityRole="button" disabled={tryOnApplying} onPress={continueInHome} style={styles.trySecondaryLink}>
                     <Text style={[styles.trySecondaryText, { color: ui.muted }]}>去小家继续布置 →</Text>
                   </Pressable>
                 )}
@@ -876,6 +884,24 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     paddingBottom: 36,
     gap: 16,
   },
+  uploadGuideEntry: {
+    minHeight: 44,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: SPACING.gridGap,
+    paddingVertical: SPACING.gridGap,
+    paddingHorizontal: SPACING.concentricPadding,
+  },
+  uploadGuideEntryLabel: {
+    flex: 1,
+    color: ui.ink,
+    fontSize: 14,
+    fontWeight: "600",
+  },
+  uploadGuideContent: { gap: SPACING.screenInset },
+  uploadGuideSection: { gap: SPACING.gridGap },
+  uploadGuideHeading: { color: ui.ink, fontSize: 16, fontWeight: "600" },
+  uploadGuideBody: { color: ui.ink, fontSize: 14 },
   centerEmpty: {
     flex: 1,
     paddingHorizontal: SPACING.screenInset,
@@ -936,6 +962,15 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     gap: 6,
     paddingBottom: 2,
   },
+  officialCardInner: {
+    backgroundColor: ui.readingSurface,
+    borderRadius: RADIUS.cardOuter,
+  },
+  officialDetails: { padding: SPACING.gridGap, gap: 6 },
+  officialTitle: { fontSize: 15, fontWeight: "600", color: ui.ink },
+  officialByline: { fontSize: 13, color: ui.ink },
+  tryPill: { paddingHorizontal: 9, paddingVertical: 4, borderRadius: RADIUS.pill, backgroundColor: ui.accentWash },
+  tryPillText: { fontSize: 13, fontWeight: "600", color: ui.ink },
   appearanceImage: {
     width: "100%",
     aspectRatio: 0.85,
@@ -974,9 +1009,8 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   officialCoverImg: { width: "100%", height: "100%" },
   slotTag: { position: "absolute", left: 8, top: 8, zIndex: 120, borderRadius: RADIUS.chip, paddingHorizontal: 7, paddingVertical: 3 },
   slotTagText: { fontSize: 10.5, fontWeight: "600", lineHeight: 15, includeFontPadding: false },
-  officialFooter: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 6, paddingVertical: 4 },
+  officialFooter: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 6 },
   footerText: { lineHeight: 18, includeFontPadding: false },
-  tryLabel: { fontSize: 12, fontWeight: "600" },
   composeHintCard: { borderRadius: RADIUS.cardOuter, borderWidth: StyleSheet.hairlineWidth, padding: 12 },
   composeHintInner: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 },
   composeHintCopy: { flex: 1, gap: 2 },

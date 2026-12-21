@@ -28,7 +28,8 @@ import {
 } from "./roomLayout";
 import { OFFICIAL_ROOM_ART, type OfficialRoomArtwork } from "./roomOfficialArtwork";
 
-export type RoomArtworkDraft = Partial<Record<"slot_window" | "slot_rug", string | number | null>>;
+import type { LocalArtworkUris, RoomArtworkDraft } from "./roomLocalArtwork";
+import type { RoomManifestSlot } from "./roomManifest";
 
 function slotSource(id: string): number | undefined {
   return ROOM_SLOTS.find(item => item.id === id)?.source;
@@ -82,6 +83,9 @@ export function RoomEditorDrawer({
   draftDecor,
   draftArtwork,
   installedUris,
+  savedTrialUris,
+  onImportArtwork,
+  importing,
   saving,
   onChangeDraft,
   onSaveLookList,
@@ -95,7 +99,10 @@ export function RoomEditorDrawer({
   layout: RoomLayout;
   draftDecor: RoomDecor;
   draftArtwork: RoomArtworkDraft;
-  installedUris: Partial<Record<"slot_window" | "slot_rug", string>>;
+  installedUris: LocalArtworkUris;
+  savedTrialUris?: LocalArtworkUris;
+  onImportArtwork?: (slot: RoomManifestSlot) => void;
+  importing: boolean;
   saving: boolean;
   onChangeDraft: (decor: RoomDecor, artwork: RoomArtworkDraft) => void;
   onSaveLookList: (next: RoomLayout, message: string) => Promise<boolean>;
@@ -114,6 +121,10 @@ export function RoomEditorDrawer({
 
   const effectiveWindow = draftArtwork.slot_window === undefined ? installedUris.slot_window : (draftArtwork.slot_window ?? undefined);
   const effectiveRug = draftArtwork.slot_rug === undefined ? installedUris.slot_rug : (draftArtwork.slot_rug ?? undefined);
+  const localWindow = typeof effectiveWindow === "string" ? effectiveWindow : installedUris.slot_window;
+  const localRug = typeof effectiveRug === "string" ? effectiveRug : installedUris.slot_rug;
+  const savedWindow = savedTrialUris?.slot_window;
+  const savedRug = savedTrialUris?.slot_rug;
   const leftOn = resolvedWallArtLeft(draftDecor);
   const rightOn = resolvedWallArtRight(draftDecor);
 
@@ -247,11 +258,15 @@ export function RoomEditorDrawer({
         <VisualCard title="晨雾晴窗" author="官方" image={OFFICIAL_ROOM_ART.morning.sources.slot_window}
           active={effectiveWindow === OFFICIAL_ROOM_ART.morning.sources.slot_window}
           onPress={() => onChangeDraft(draftDecor, { ...draftArtwork, slot_window: OFFICIAL_ROOM_ART.morning.sources.slot_window })} />
-        {installedUris.slot_window && (
-          <VisualCard title="本机窗景" author="本机" image={installedUris.slot_window}
-            active={effectiveWindow === installedUris.slot_window}
-            onPress={() => onChangeDraft(draftDecor, { ...draftArtwork, slot_window: installedUris.slot_window })} />
+        {localWindow && (
+          <VisualCard title="本机窗景" author="本机" image={localWindow}
+            active={effectiveWindow === localWindow}
+            onPress={() => onChangeDraft(draftDecor, { ...draftArtwork, slot_window: localWindow })} />
         )}
+        {savedWindow && savedWindow !== localWindow && <VisualCard title="上次导入" author="本机" image={savedWindow}
+          active={effectiveWindow === savedWindow} onPress={() => onChangeDraft(draftDecor, { ...draftArtwork, slot_window: savedWindow })} />}
+        {onImportArtwork && <VisualCard title={importing ? "正在检查…" : "本机试放"} author="查看窗景规格"
+          emptyIcon="folder-open-outline" onPress={saving ? undefined : () => onImportArtwork("slot_window")} />}
         {renderPlaceholder("去广场发现更多 →", onOpenPlaza)}
       </ScrollView>
     );
@@ -266,11 +281,16 @@ export function RoomEditorDrawer({
         <VisualCard title="晨雾编织毯" author="官方" image={OFFICIAL_ROOM_ART.morning.sources.slot_rug}
           active={draftDecor.rug && effectiveRug === OFFICIAL_ROOM_ART.morning.sources.slot_rug}
           onPress={() => onChangeDraft({ ...draftDecor, rug: true }, { ...draftArtwork, slot_rug: OFFICIAL_ROOM_ART.morning.sources.slot_rug })} />
-        {installedUris.slot_rug && (
-          <VisualCard title="本机地毯" author="本机" image={installedUris.slot_rug}
-            active={draftDecor.rug && effectiveRug === installedUris.slot_rug}
-            onPress={() => onChangeDraft({ ...draftDecor, rug: true }, { ...draftArtwork, slot_rug: installedUris.slot_rug })} />
+        {localRug && (
+          <VisualCard title="本机地毯" author="本机" image={localRug}
+            active={draftDecor.rug && effectiveRug === localRug}
+            onPress={() => onChangeDraft({ ...draftDecor, rug: true }, { ...draftArtwork, slot_rug: localRug })} />
         )}
+        {savedRug && savedRug !== localRug && <VisualCard title="上次导入" author="本机" image={savedRug}
+          active={draftDecor.rug && effectiveRug === savedRug}
+          onPress={() => onChangeDraft({ ...draftDecor, rug: true }, { ...draftArtwork, slot_rug: savedRug })} />}
+        {onImportArtwork && <VisualCard title={importing ? "正在检查…" : "本机试放"} author="查看地毯规格"
+          emptyIcon="folder-open-outline" onPress={saving ? undefined : () => onImportArtwork("slot_rug")} />}
         {renderPlaceholder("去广场发现更多 →", onOpenPlaza)}
       </ScrollView>
     );
