@@ -339,8 +339,8 @@ export const BUILTIN_WINDOW_MANIFEST = validateSlotSkinManifest({
     mime: "image/png",
     width: 440,
     height: 274,
-    bytes: 137653,
-    sha256: "c6d4477c92d241d7e4a3d6f88c151b9fc1d14c97faa050921b0be0b7151d17d8",
+    bytes: 205197,
+    sha256: "cbe252361684d9eec2f18de6e69f68c1f17e3484028c6d2716360ebb49df8a82",
   }],
   permissions: [],
 });
