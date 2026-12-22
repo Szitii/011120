@@ -1,6 +1,6 @@
 # 系统是怎么搭的
 
-这份写的是**现在线上真实的样子**（2026-12-12 对着代码和线上核对过）。早期的设想稿（`V0_ARCHITECTURE.md`：单独的后台进程、消息队列表、向量库、Realtime 等）大部分没有做，已经删掉，git 历史里查得到。安全底线看 `SECURITY_MODEL.md` 和 `PROJECT_CONSTITUTION.md`，怎么操作看 `../manual/`。
+这份写的是**现在线上真实的样子**（2026-12-12 对着代码和线上核对过）。早期的设想稿（`V0_ARCHITECTURE.md`：单独的后台进程、消息队列表、向量库、Realtime 等）大部分没有做，已经删掉，git 历史里查得到。安全底线看 `SECURITY_MODEL.md` 和 `PROJECT_CONSTITUTION.md`，怎么操作看 `../manual/`，改某个功能该看哪个文件看 [`../FEATURE_MAP.md`](../FEATURE_MAP.md)。
 
 ## 一眼看完
 
@@ -19,6 +19,52 @@
 | API 服务器 | `backend/src/`，入口 `http/supabase-mobile-server.ts` | 验证登录、检查输入、调模型、做安全扫描；数据的读写全部交给数据库函数。没有编译步骤，Node 24 直接跑 TypeScript。依赖只有 `pg`、Anthropic SDK、农历库。 |
 | 数据库 | `backend/supabase/migrations/` | 表和**业务规则**都在这里：谁能看什么、限额、计费、轮到谁回复，都是 SQL 函数决定的。 |
 | 管理后台 | `backend/src/admin/` | 服务器直接出网页，没有前端框架。每个管理员用自己的数据库登录。 |
+
+## 模块
+
+2026-12-22 对着代码补充。图里只画主要关系；每个功能具体在哪个文件，见 [`FEATURE_MAP.md`](../FEATURE_MAP.md)。
+
+```mermaid
+flowchart TB
+  subgraph APP["手机 App · frontend/src"]
+    community["社区<br/>community"]
+    home["小家<br/>home · room<br/>diary · album"]
+    chat["聊天和消息<br/>chat · messages<br/>dms"]
+    account["账号、接入、设置<br/>auth · onboarding<br/>settings · push"]
+    base["公共底座<br/>components · theme · state · adapters"]
+    community & home & chat & account --> base
+  end
+  contracts["接口约定<br/>contracts"]
+  subgraph API["API 服务器 · backend/src"]
+    http["入口<br/>http"]
+    reply["聊天、家机、账号<br/>chat"]
+    social["社区、外部 Agent<br/>community · agent"]
+    imports["资料导入<br/>companion-import<br/>chat-log"]
+    push["推送<br/>push"]
+    byo["自带模型和工具<br/>connections · tools"]
+    pg["数据库访问<br/>persistence"]
+    http --> reply & social & imports & push
+    reply <--> byo
+    reply & social & push --> pg
+  end
+  admin["管理后台<br/>backend/src/admin"]
+  db[("数据库<br/>表和业务规则")]
+  base --> contracts --> http
+  pg --> db
+  admin --> db
+```
+
+**App 里面**：
+
+- `App.tsx` 是总装：四个主页签（社区、小家、消息、我的）、页面栈、当前身份都在这里。有哪些页面，看 `state/navigation.ts` 的 `Route`。
+- 请求主要从三处发：`chat/client.ts`（聊天、家机、账号）、`community/client.ts`（社区）、`adapters/real-api.ts`（导入、身份等较早的接口，也负责带上登录令牌）。日记和私信各有一个小的 `client.ts`。`adapters/mock-api.ts` 是预览界面用的假数据。
+- 房间布置、相册、皮肤、草稿、待发消息存在手机本地，不经过服务器。
+
+**现在还不清楚的边界**（改动时留意，不要再加重）：
+
+- App 的业务模块互相引用，最多的是 `chat` 和 `community`、`chat` 和 `messages`、`chat` 和 `dms`。改其中一块，要连带检查另一块。
+- `backend/src/chat/http.ts` 不只管聊天，私信、小家、余额、反馈、推送设备的接口也在里面。
+- `ChatScreen.tsx`、`CommunityScreen.tsx`、`App.tsx` 都超过 2000 行。新功能尽量放进新文件，不要继续往里加。
 
 ## 一个请求怎么走
 
