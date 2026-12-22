@@ -12,17 +12,7 @@
 4. `fly deploy`。新服务器先在旧的旁边启动，`/healthz` 说它起来了、连得上数据库，请求才切过去，然后旧的停掉（`fly.toml` 里的 `bluegreen`）：App 感觉不到中断；启动不了的版本不会顶掉正在跑的版本。
 5. 确认线上回答的是这个版本、数据库是 `UP`，给这次的提交打版本标签。
 
-`~/GE/011120-deploy.sh` 不在仓库里（它知道密码文件在哪），内容就是：
-
-```sh
-#!/usr/bin/env bash
-set -euo pipefail
-D=~/GE/011120-deploy                      # 部署专用的一份仓库，永远停在 origin/main
-git -C "$D" fetch -q origin && git -C "$D" checkout -q --detach origin/main
-export PATH="/Applications/Postgres.app/Contents/Versions/17/bin:$PATH"   # psql、pg_dump
-ADMIN_DB="$(grep -m1 '^postgres' ~/.011120-password)" BACKUP_DIR=~/GE/011120-backups FLY=~/.fly/bin/fly \
-  exec bash "$D/backend/scripts/deploy.sh"
-```
+`~/GE/011120-deploy.sh` 放在仓库外面的固定位置。它的内容在仓库的 `scripts/maintainer/011120-deploy.sh`，由 `scripts/maintainer/setup-mac.sh` 装过去；要改，改仓库里那一份，再运行一次 `setup-mac.sh`。
 
 镜像在 Fly 的服务器上构建，本机不需要 Docker。看日志：`fly logs -a companion-social-api`。
 
@@ -72,40 +62,7 @@ Supabase 免费版**没有自动备份**（付费的 Pro 版每天备份、留 7
 - 维护者的电脑每天 20:00（它自己的时钟）再做一次，文件名带 `daily`。电脑睡着时醒来补跑，关机的那天没有。连不上时每分钟再试一次、一共 5 次，还不行就弹一条通知；每次的结果记在 `~/GE/011120-backups/daily.log`。
 - 备份只在这一台电脑上，电脑坏了备份也没了。要另一处也有，升级 Pro 版。
 
-每天那一次是 macOS 的定时任务 `local.011120.backup`，它运行 `~/GE/011120-backup.sh`。停用：`launchctl bootout gui/$(id -u)/local.011120.backup`。这个脚本和部署脚本一样不在仓库里，内容就是：
-
-```sh
-#!/usr/bin/env bash
-set -uo pipefail
-D=~/GE/011120-deploy
-DIR=~/GE/011120-backups
-export PATH="/Applications/Postgres.app/Contents/Versions/17/bin:$PATH"   # pg_dump
-echo "== $(date '+%Y-%m-%d %H:%M:%S')"
-for try in 1 2 3 4 5; do
-  ADMIN_DB="$(grep -m1 '^postgres' ~/.011120-password)" bash "$D/backend/scripts/backup.sh" "$DIR" daily && exit 0
-  [ "$try" = 5 ] || sleep 60
-done
-osascript -e 'display notification "今天的线上数据没有备份成功，原因见 ~/GE/011120-backups/daily.log" with title "011120 备份失败"' || true
-exit 1
-```
-
-任务文件是 `~/Library/LaunchAgents/local.011120.backup.plist`（里面的路径要写全，不能用 `~`）。放好后 `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.011120.backup.plist` 装上，`launchctl kickstart gui/$(id -u)/local.011120.backup` 立刻跑一次：
-
-```xml
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key><string>local.011120.backup</string>
-  <key>ProgramArguments</key>
-  <array><string>/bin/bash</string><string>/Users/用户名/GE/011120-backup.sh</string></array>
-  <key>StartCalendarInterval</key>
-  <dict><key>Hour</key><integer>20</integer><key>Minute</key><integer>0</integer></dict>
-  <key>StandardOutPath</key><string>/Users/用户名/GE/011120-backups/daily.log</string>
-  <key>StandardErrorPath</key><string>/Users/用户名/GE/011120-backups/daily.log</string>
-</dict>
-</plist>
-```
+每天那一次是 macOS 的定时任务 `local.011120.backup`，它运行 `~/GE/011120-backup.sh`（内容在仓库的 `scripts/maintainer/011120-backup.sh`）。脚本和任务文件 `~/Library/LaunchAgents/local.011120.backup.plist` 都由 `scripts/maintainer/setup-mac.sh` 装上：电脑上有了 `~/.011120-password` 它才装，装上就立刻跑一次。手动立刻跑一次：`launchctl kickstart gui/$(id -u)/local.011120.backup`。停用：`launchctl bootout gui/$(id -u)/local.011120.backup`。
 
 恢复是手工活，在本地数据库上演练过（恢复出来的函数、索引、约束和原库一致），**没有在真的 Supabase 上演练过**：
 
@@ -120,15 +77,41 @@ exit 1
 
 ## 换一台电脑
 
-部署和备份靠维护者电脑上几样不在仓库里的东西。换电脑时照下面做，**新电脑能备份、看得到 Fly 之后再清旧电脑**：
+部署和备份靠维护者电脑上几样不在仓库里的东西。换电脑是下面四步，**新电脑能备份、看得到 Fly 之后再清旧电脑**。交给 Claude 做时，让它先读这一节。
 
-1. **密钥文件**：`~/.011120-*`（权限 600）原样拷到新电脑的同一位置，不经过聊天软件和网盘。最要紧的是 `~/.011120-connection-key`（`CONNECTION_SECRET_KEY`）：丢了它，主人存的模型 Key 和工具令牌都解不开；别的都能重新生成。
-2. **工具**：Node 24；PostgreSQL 17 的 `psql`、`pg_dump`、`pg_restore`（现在用的是 Postgres.app，装在别处时改两个脚本里的 `PATH`）；`fly`（`fly auth login`）；`gh`（`gh auth login`）；Tailscale（管理后台只在 Tailscale 里打得开）。
-3. **仓库**：旧电脑上没推送的分支先推上去。新电脑 `git clone` 到 `~/GE/011120`，再 `git -C ~/GE/011120 worktree add --detach ~/GE/011120-deploy origin/main`（部署专用的那一份）。
-4. **两个脚本**：`~/GE/011120-deploy.sh` 和 `~/GE/011120-backup.sh`，内容在上面。
-5. **每天的备份**：把 `~/GE/011120-backups/` 拷过去（里面是用户数据，同样不经过聊天软件和网盘），装上定时任务并立刻跑一次（见"备份和恢复"），看 `daily.log` 里有没有"备份完成"。新电脑不是 Mac 时定时用 cron（`0 20 * * * bash ~/GE/011120-backup.sh >> ~/GE/011120-backups/daily.log 2>&1`），脚本最后弹通知的那一行换成那台机器能用的办法。
-6. **确认**：第 5 步备份成功，说明数据库密码和 `pg_dump` 都对；`fly status -a companion-social-api` 看得到机器，说明能部署。
-7. **清旧电脑**：`launchctl bootout gui/$(id -u)/local.011120.backup`，删掉 `~/Library/LaunchAgents/local.011120.backup.plist`、`~/.011120-*`、`~/GE/011120-backups/`；`fly auth logout`、`gh auth logout`；在 Tailscale 后台移除这台设备。
+1. **旧电脑：打包**。没推送的分支先推上去，然后：
+
+   ```sh
+   bash ~/GE/011120/scripts/maintainer/pack.sh
+   ```
+
+   它把要带走的东西（见下表）打成一个加密的文件 `~/GE/011120-migration-….enc`，密码在弹出的窗口里设。用隔空投送或 U 盘传到新电脑，不经过聊天软件和网盘。
+
+2. **新电脑（Mac）：取仓库，再运行三个脚本**。不需要管理员密码，三个脚本都可以重复运行：
+
+   ```sh
+   git clone https://github.com/Szitii/011120.git ~/GE/011120
+   bash ~/GE/011120/scripts/maintainer/unpack.sh             # 解开传过来的包，放回原位
+   bash ~/GE/011120/scripts/maintainer/setup-mac.sh          # 装工具和依赖、建部署用的仓库、装每天的备份并跑一次
+   bash ~/GE/011120/scripts/maintainer/setup-mac.sh --login  # 登录 GitHub 和 Fly，打开 Tailscale
+   ```
+
+   仓库必须在 `~/GE/011120`。`setup-mac.sh` 缺什么补什么，最后列出还要人做的事。登录要人在浏览器里点确认；Tailscale 要人在它的窗口里允许添加 VPN 配置，再用管理员名单里的账号登录。
+
+3. **确认**：`bash ~/GE/011120/scripts/maintainer/setup-mac.sh --check` 没有 ✗，并且 `~/GE/011120-backups/daily.log` 最后有"备份完成"。前者说明工具、登录都在，Fly 看得到机器（能部署）；后者说明数据库密码和 `pg_dump` 都对。
+
+4. **清旧电脑**：`launchctl bootout gui/$(id -u)/local.011120.backup`，删掉 `~/Library/LaunchAgents/local.011120.backup.plist`、`~/.011120-*`、`~/GE/011120-backups/` 和两台电脑上的 `011120-migration-….enc`；`fly auth logout`、`gh auth logout`；在 Tailscale 后台移除这台设备。
+
+带走的东西：
+
+| 东西 | 干什么用 | 丢了会怎样 |
+|---|---|---|
+| `~/.011120-password` | 数据库管理员的连接串。每天的备份、部署前的备份和迁移都靠它连线上数据库 | 能补：在 Supabase 后台重设 `postgres` 的密码，把新的连接串写进这个文件。补上之前不能备份、不能部署 |
+| `~/.011120-connection-key` | `CONNECTION_SECRET_KEY` 的留底。线上服务器用这把钥匙加密主人存的模型 Key 和工具令牌，平时用的是 Fly 里那一份 | **补不了**。Fly 里那一份也没了的时候（比如重建服务器），这些 Key 和令牌都解不开 |
+| `~/GE/011120-backups/` | 最近 30 天每天一份的线上数据备份。Supabase 免费版没有自动备份，这是唯一的备份 | 新电脑会接着每天备份，但换电脑之前那些天就恢复不回去了 |
+| Claude 的笔记 | Claude 在旧电脑上为这个项目记的东西。解包后放在 `~/GE/011120-claude-notes-from-old-mac/`，让新电脑上的 Claude 读一遍 | 不影响运行，Claude 要重新熟悉 |
+
+`setup-mac.sh` 装的工具：Node 24（用 nvm）；PostgreSQL 17 的 `psql`、`pg_dump`、`pg_restore`（Postgres.app，装在别处时改 `scripts/maintainer/` 里两个 `011120-*.sh` 的 `PATH`）；`fly`；`gh`；Tailscale（管理后台只在 Tailscale 里打得开）。新电脑不是 Mac 时照着这个脚本手动装，定时用 cron（`0 20 * * * bash ~/GE/011120-backup.sh >> ~/GE/011120-backups/daily.log 2>&1`），备份脚本最后弹通知的那一行换成那台机器能用的办法。
 
 ## 从零搭一套（记录这次的步骤）
 

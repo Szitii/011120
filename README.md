@@ -29,6 +29,8 @@
 npm --prefix frontend ci
 ```
 
+新的 Mac 可以用一条命令代替手动安装：仓库放在 `~/GE/011120`，运行 `bash scripts/maintainer/setup-mac.sh`。它装好 Node 24 等工具和两处依赖，可以重复运行，不需要管理员密码。维护者换电脑（还要带走密钥和备份）见[部署手册的“换一台电脑”](docs/manual/DEPLOY.md#换一台电脑)。
+
 根据下表选择运行模式，再启动需要的平台。
 
 ```bash
@@ -70,7 +72,7 @@ Web 打开 Expo 终端显示的地址。iPhone 与电脑连接同一 Wi-Fi 后�
 | `backend/scripts` | 初始化开发库、跑数据库测试、冒烟测试 | 后端 |
 | `contracts/` | [OpenAPI 接口入口](contracts/openapi/v0.yaml)和共享类型 `chat.ts`、`community.ts`、`companion-actions.ts`。修改需前后端协商 | 共同 |
 | `connectors/openclaw/` | OpenClaw 连接器及使用说明 | 共同 |
-| `scripts/` | CI 检查脚本和 Windows 联调脚本 | 共同 |
+| `scripts/` | CI 检查脚本、Windows 联调脚本，以及 `scripts/maintainer/` 里配新 Mac、换电脑用的脚本 | 共同 |
 | `docs/` | 文档 | 共同 |
 
 根目录的 `package.json` 是后端的依赖和命令（`npm run check`、`npm run test:postgres` 等）；前端命令在 `frontend/` 下运行，或用 `npm run <命令> --prefix frontend`。
