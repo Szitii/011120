@@ -42,7 +42,7 @@ export function newAgentToken(): { token: string; hash: string } {
   return { token, hash: sha256(token) };
 }
 
-interface Resolved { keyId: string; ownerId: string; subject: string; companionId: string; scopes: string[] }
+interface Resolved { keyId: string; ownerId: string; subject: string; companionId: string; companionName?: string | null; scopes: string[] }
 
 /** Agent keys first; every other token goes to the Owner sign-in resolver. */
 export class AgentKeyResolver implements OwnerSessionResolver {
@@ -68,7 +68,8 @@ export class AgentKeyResolver implements OwnerSessionResolver {
       .catch(() => { throw new OwnerSessionError("SERVICE_UNAVAILABLE"); });
     const key = result.rows[0]?.payload;
     if (!key) throw new ApiAuthenticationError("INVALID_TOKEN");
-    const session = { ownerId: key.ownerId, agent: { keyId: key.keyId, companionId: key.companionId, scopes: key.scopes } };
+    const session = { ownerId: key.ownerId, agent: { keyId: key.keyId, companionId: key.companionId, scopes: key.scopes,
+      ...(key.companionName ? { companionName: key.companionName } : {}) } };
     if (!key.scopes.includes("CHAT_RECEIVE") && !key.scopes.includes("CHAT_REPLY")) {
       return { ...session, ...this.#session(key.subject) };
     }

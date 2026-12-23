@@ -144,8 +144,8 @@ export class PostgresChatAdapter implements ChatPort {
     return this.#object("select public.support_send($1,$2,$3,$4) as payload", [body, appVersion, platform, keyHash]);
   }
 
-  readSupport(): Promise<unknown> {
-    return this.#object("select public.support_read() as payload", []);
+  readSupport(messageId: string | null = null): Promise<unknown> {
+    return this.#object("select public.support_read($1) as payload", [messageId]);
   }
 
   covenant(): Promise<unknown> {
@@ -182,6 +182,10 @@ export class PostgresChatAdapter implements ChatPort {
 
   addDay(companionId: string, title: string, date: string, keyHash: string): Promise<unknown> {
     return this.#object("select public.day_add($1,$2,$3::date,$4) as payload", [companionId, title, date, keyHash]);
+  }
+
+  updateDay(companionId: string, dayId: string, title: string | null, date: string | null): Promise<unknown> {
+    return this.#object("select public.day_update($1,$2,$3,$4::date) as payload", [companionId, dayId, title, date]);
   }
 
   deleteDay(companionId: string, dayId: string): Promise<unknown> {

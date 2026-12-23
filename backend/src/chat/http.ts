@@ -56,12 +56,12 @@
  *                                                      (the three /v0/feedback routes are the old screen's, on the same conversation)
  *   GET    /v0/support?cursor=                         the Owner's conversation with the team, newest first, and the unread count
  *   POST   /v0/support/messages                        { body, appVersion?, platform? }  the Owner writes to the team
- *   PUT    /v0/support/read                            the Owner has read everything shown
+ *   PUT    /v0/support/read                            { messageId? }  the Owner has read up to that message (without one: everything so far)
  *   GET    /v0/companions/{id}/home-changes            up to 3 things that happened since the Owner last looked, and weeklyDue
  *   PUT    /v0/companions/{id}/home-changes/seen       the Owner has seen them
  *   GET    /v0/companions/{id}/week?from=YYYY-MM-DD    one week's numbers (default last week; from must be a Monday)
  *   GET|POST /v0/companions/{id}/days                  在一起, marriages, the Owner's own days and the firsts; { title, date } adds a day of their own
- *   DELETE /v0/companions/{id}/days/{dayId}           delete a day of their own
+ *   PATCH|DELETE /v0/companions/{id}/days/{dayId}     { title?, date? } changes a day of their own; delete it
  *   PUT|DELETE /v0/companions/{id}/marriage           { date }  marry it; DELETE: divorce, today
  *   GET|PUT /v0/companions/{id}/secret                 { phrase, meaning? }  the phrase only the two of them share (phrase null: none)
  *   GET|PUT /v0/companions/{id}/badges                 its badge wall (earned ones are recorded when read); PUT { public } shows or hides it
@@ -98,7 +98,7 @@ import type {
 } from "../../../contracts/chat.ts";
 import type { Tools } from "../tools/box.ts";
 import { McpError } from "../tools/mcp.ts";
-import { OLD_PERSONA_KEYS, PERSONA_KEYS, SKILL_CHARS, personaLimit, personaTexts, skillLine, type PersonaKey } from "./prompt.ts";
+import { OLD_PERSONA_KEYS, PERSONA_KEYS, SKILL_CHARS, heardWords, personaLimit, personaTexts, skillLine, type PersonaKey } from "./prompt.ts";
 import { checkRules } from "./reply-rules.ts";
 import { AGENT_SCOPES, type AgentScope, type ChatPort } from "./port.ts";
 import type { ChatReplies } from "./replies.ts";
@@ -654,7 +654,12 @@ async function feedbackRoute(call: Call): Promise<MvpHttpResponse> {
 async function supportRoute(call: Call): Promise<MvpHttpResponse> {
   const { request, session, port, url, path, method, response } = call;
   if (path.length === 2) return method === "GET" ? response(200, await port.support(...cursor(url))) : notFound();
-  if (path[2] === "read") return method === "PUT" ? response(200, await port.readSupport()) : notFound();
+  if (path[2] === "read") {
+    if (method !== "PUT") return notFound();
+    // Older apps send nothing: everything up to now.
+    const { messageId } = request.body === undefined || request.body === null ? {} as Record<string, unknown> : body(request, ["messageId"]);
+    return response(200, await port.readSupport(messageId === undefined || messageId === null ? null : id(messageId as string)));
+  }
   if (method !== "POST") return notFound();
   const { body: message, appVersion, platform } = body(request, ["body", "appVersion", "platform"]);
   if (!(appVersion === undefined || appVersion === null || (typeof appVersion === "string" && Array.from(appVersion.trim()).length <= 40))
@@ -787,7 +792,17 @@ async function daysRoute(call: Call): Promise<MvpHttpResponse> {
     if (typeof date !== "string" || !DATE.test(date)) return invalid();
     return response(200, await port.marry(companionId, date));
   }
-  if (path.length === 5) return method === "DELETE" ? response(200, await port.deleteDay(companionId, id(path[4]))) : notFound();
+  if (path.length === 5) {
+    const dayId = id(path[4]);
+    if (method === "DELETE") return response(200, await port.deleteDay(companionId, dayId));
+    if (method !== "PATCH") return notFound();
+    const { title, date } = body(request, ["title", "date"]);
+    if (title === undefined && date === undefined) return invalid();
+    const named = title === undefined ? null : text(title, 20);
+    if (date !== undefined && (typeof date !== "string" || !DATE.test(date))) return invalid();
+    if (named !== null && (hasCredential(named) || hasPromptInjection(named))) return invalid();
+    return response(200, await port.updateDay(companionId, dayId, named, date === undefined ? null : date as string));
+  }
   if (method === "GET") return response(200, await port.days(companionId));
   if (method !== "POST") return notFound();
   const { title, date } = body(request, ["title", "date"]);
@@ -1193,7 +1208,7 @@ async function chatsRoute(call: Call): Promise<MvpHttpResponse> {
       }
       // Recognition is billed by length, understood or not: booked for the cost page and the day's limit.
       await port.voiceUsed("HEAR", heard.durationMs > 0 ? heard.durationMs : said.durationMs).catch(() => undefined);
-      const words = Array.from(heard.text.replace(/\s+/g, " ").trim()).slice(0, 2000).join("");
+      const words = Array.from(heardWords(heard.text)).slice(0, 2000).join("");
       if (words.length === 0) return response(422, { code: "VOICE_NOT_UNDERSTOOD" });
       result = await port.sendVoice(chat, words, said, key);
     }

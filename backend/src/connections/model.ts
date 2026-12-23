@@ -10,7 +10,7 @@
  * The operators' kill switches stop these too: "all models off", or the provider `owner-key`
  * (every BYOK connection) or `owner-agent` (every EXTERNAL one).
  */
-import { diaryPrompt, lifePrompt, memoryPrompt, parseFollowUps, parseLife, parseMemories, parsePost, parseReply, postPrompt, promptContextCounts, replyPrompt, agentMessages } from "../chat/prompt.ts";
+import { diaryPrompt, lifePrompt, memoryPrompt, parseFollowUps, parseLife, parseMemories, parsePost, parseReply, postPrompt, promptContextCounts, replyPrompt, agentMessages, wantsLong } from "../chat/prompt.ts";
 import { knowledgeActivity, memoryActivity } from "../chat/activities.ts";
 import { memoriesOf, skillsOf, textsOf, worldOf } from "../chat/platform.ts";
 import { readCompletion, type ModelResult } from "../chat/providers.ts";
@@ -167,7 +167,7 @@ export class ConnectedChatModel implements ChatModel {
     if (result.cutOff) throw new Error("the reply was cut off");
     // JSON, but with no reply in it (another format, or an error the service sent with a 200): the same as no usable answer.
     if (result.text.trim().length === 0) throw new ConnectionFailed("BAD_ANSWER");
-    return parseReply(result.text, turn.companion.displayName);
+    return parseReply(result.text, turn.companion.displayName, wantsLong(turn));
   }
 
   /**

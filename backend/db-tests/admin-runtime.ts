@@ -922,6 +922,16 @@ try {
   assert.ok((await page(app)).items.some((m: Json) => m.id === ending));
   await pool.query("update companion_private.announcements set ends_at = now() - interval '1 second' where id = $1", [ending]);
   assert.ok(!(await page(app)).items.some((m: Json) => m.id === ending), "an announcement that is over is gone");
+  // Read up to what was on the screen (0134): what came in after that stays unread, and an older one takes nothing back.
+  const earlier = await admin(one, "support_message", writer.owner, "第一句", "x").then(async () => (await page(app)).items[0].id as string);
+  await admin(one, "support_message", writer.owner, "第二句", "x");
+  const latest = (await page(app)).items[0].id as string;
+  assert.deepEqual([(await app.readSupport(earlier) as Json).unread, (await app.badges() as Json).support], [1, 1]);
+  assert.equal((await app.readSupport(latest) as Json).unread, 0);
+  assert.equal((await app.readSupport(earlier) as Json).unread, 0, "never backwards");
+  assert.equal((await app.readSupport(announced as unknown as string) as Json).unread, 0, "a withdrawn announcement the app still showed");
+  await assert.rejects(app.readSupport(randomUUID()), { code: "NOT_FOUND" });
+  await assert.rejects(quietApp.readSupport(latest), { code: "NOT_FOUND" }, "another Owner's conversation");
   // Pages of 30, by the cursor.
   await pool.query(`insert into companion_private.feedback_messages(feedback_id, author, operator, body, created_at)
     select $1, 'TEAM', 'admin_test_one', '第 ' || n || ' 句', now() + n * interval '1 millisecond' from generate_series(1, 40) n`, [thread.id]);

@@ -333,11 +333,24 @@ paths:
   /support/read:
     put:
       operationId: readSupport
-      summary: The Owner has read everything in the conversation so far
+      summary: The Owner has read the conversation up to a message
+      description: |
+        `messageId` is the newest item the app has shown (a message or an announcement); what came in after
+        it stays unread, and an older one changes nothing. Without a body: everything so far, as before.
+        404 - not an item of this conversation.
       x-capability-status: implemented
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                messageId: {type: [string, 'null'], format: uuid}
       responses:
         '200':
-          description: Nothing unread
+          description: How many are still unread
           content:
             application/json:
               schema:
@@ -345,7 +358,9 @@ paths:
                 required: [unread]
                 properties:
                   unread: {type: integer, minimum: 0}
+        '400': *problem
         '401': *problem
+        '404': *problem
   /covenant:
     get:
       operationId: getCovenant
@@ -724,6 +739,36 @@ paths:
       in: path
       required: true
       schema: {type: string, format: uuid}
+    patch:
+      operationId: updateCompanionDay
+      summary: Change the title, the date or both of a day of the Owner's own, in place
+      description: |
+        What is left out stays as it is. The day keeps its id and createdAt, so it also works with all 20
+        in use, and sending the same change again gives the same day; of two changes at once the later one
+        stays. No Idempotency-Key. 400 - title or date as for POST, or neither sent; the day is unchanged.
+        404 - deleted, not the Owner's, or not a CUSTOM day (a marriage).
+      x-capability-status: implemented
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              minProperties: 1
+              properties:
+                title: {type: string, minLength: 1, maxLength: 20}
+                date: {type: string, format: date}
+      responses:
+        '200':
+          description: The day as it is now
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/CompanionDay'}
+        '400': *problem
+        '401': *problem
+        '403': *problem
+        '404': *problem
     delete:
       operationId: deleteCompanionDay
       summary: Delete a day of the Owner's own (a marriage is ended by a divorce, not deleted)
@@ -2930,7 +2975,7 @@ paths:
               properties:
                 id: {type: string, format: uuid}
                 claimId: {type: string, format: uuid}
-                body: {type: string, minLength: 1, maxLength: 24000, description: 'Raw reply text segmented by the platform into up to 12 bubbles (max 2000 characters each). [不说话] says nothing: a GREETING ends quietly, a REMINDER is delivered in plain words, an OWNER turn fails (the Owner may retry).'}
+                body: {type: string, minLength: 1, maxLength: 24000, description: 'Raw reply text segmented by the platform into up to 12 bubbles (max 2000 characters each). A letter or a story between [[LONG]] and [[/LONG]] stays one bubble with its paragraphs; the marks are removed. [不说话] says nothing: a GREETING ends quietly, a REMINDER is delivered in plain words, an OWNER turn fails (the Owner may retry).'}
       responses:
         '200':
           description: Reply accepted for processing

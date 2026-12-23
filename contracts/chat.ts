@@ -417,6 +417,8 @@ export interface CompanionDay {
 }
 /** POST /v0/companions/{id}/days (Idempotency-Key): a day of the Owner's own, up to 10 years ahead; at most 20. */
 export interface CompanionDayInput { title: string; date: string }
+/** PATCH /v0/companions/{id}/days/{dayId}: changes a day of the Owner's own in place (what is left out stays); answers the CompanionDay. */
+export type CompanionDayChange = Partial<CompanionDayInput>;
 /** PUT /v0/companions/{id}/marriage: marry it on `date` (not after today). DELETE: divorce, today. Both answer the CompanionDay. */
 export interface MarriageInput { date: string }
 /** GET|PUT /v0/companions/{id}/secret: the phrase only the two of them share. PUT { phrase: null } forgets it. */
@@ -521,7 +523,7 @@ export interface Badges {
 
 /**
  * 官方对话: the Owner's one conversation with the team, shown like a chat. GET /v0/support?cursor=
- * (30 a page, newest first), POST /v0/support/messages (Idempotency-Key), PUT /v0/support/read.
+ * (30 a page, newest first), POST /v0/support/messages (Idempotency-Key), PUT /v0/support/read ({ messageId }: read up to there).
  * OWNER: the Owner wrote it. TEAM: a person on the team (人工客服). NOTICE: written by the system, what
  * the operators did and why (answering it is an appeal). ANNOUNCEMENT: a 公告 to everyone.
  */

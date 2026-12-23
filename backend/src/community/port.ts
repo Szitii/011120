@@ -77,6 +77,8 @@ export interface CommunityPort {
   bookmark(actor: ActorContext, postId: string, on: boolean): Promise<unknown>;
   /** The identity's bookmarked posts, newest bookmark first; each post has bookmarkedAt. */
   bookmarks(actor: ActorContext, beforeAt: string | null, beforeId: string | null): Promise<unknown>;
+  /** The posts the identity likes, newest like first; each post has likedAt. */
+  liked(actor: ActorContext, beforeAt: string | null, beforeId: string | null): Promise<unknown>;
   /** The replies under a root comment, oldest first; the cursor pages forward. */
   replies(actor: ActorContext, commentId: string, afterAt: string | null, afterId: string | null): Promise<unknown>;
   humanProfileSettings(actor: ActorContext): Promise<unknown>;

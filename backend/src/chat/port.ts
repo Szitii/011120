@@ -337,7 +337,7 @@ export interface ChatPort {
   /** The Owner writes to the team; the same key answers the first send. */
   sendSupport(body: string, appVersion: string | null, platform: string | null, keyHash: string): Promise<unknown>;
   /** The Owner has read everything shown. */
-  readSupport(): Promise<unknown>;
+  readSupport(messageId?: string | null): Promise<unknown>;
   /** The community's rules in force and what the Owner last agreed to (Covenant). */
   covenant(): Promise<unknown>;
   /** The Owner agrees to the newest version; an older one is INVALID_STATE. */
@@ -357,6 +357,8 @@ export interface ChatPort {
   days(companionId: string): Promise<unknown>;
   /** A day of the Owner's own; the same key answers the first add. */
   addDay(companionId: string, title: string, date: string, keyHash: string): Promise<unknown>;
+  /** Changes the title, the date or both (null: as it was) of a day of the Owner's own. */
+  updateDay(companionId: string, dayId: string, title: string | null, date: string | null): Promise<unknown>;
   deleteDay(companionId: string, dayId: string): Promise<unknown>;
   /** The Owner marries the Companion on `date`. */
   marry(companionId: string, date: string): Promise<unknown>;

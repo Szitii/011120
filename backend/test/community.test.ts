@@ -23,6 +23,7 @@ const community: CommunityPort = {
   likers: async (...args) => { pages.push(["likers", ...args]); return { items: [], nextCursor: null }; },
   badges: async (...args) => { pages.push(["badges", ...args]); return { public: true, items: [] }; },
   bookmark: async (...args) => { pages.push(["bookmark", ...args]); return { bookmarked: args[2] }; },
+  liked: async (...args) => { pages.push(["liked", ...args]); return { items: [], nextCursor: null }; },
   bookmarks: async (...args) => { pages.push(["bookmarks", ...args]); return { items: [], nextCursor: null }; },
   replies: async (...args) => { pages.push(["replies", ...args]); return { items: [], nextCursor: null }; },
   humanProfileSettings: async () => ({ displayName: "Sample", bio: "", revision: 1 }),
@@ -178,11 +179,12 @@ it("bookmarks a post, and pages bookmarks, likers and replies with the shared cu
   const cursor = `2026-11-28T10:00:00.123456+00:00|${target}`;
   assert.equal((await run("bookmarks")).status, 200);
   await run(`bookmarks?cursor=${encodeURIComponent(cursor)}`);
+  await run(`liked?cursor=${encodeURIComponent(cursor)}`);
   await run(`posts/${target}/likes?cursor=${encodeURIComponent(cursor)}`);
   await run(`comments/${target}/replies`);
   await run(`profile/${target}/badges`);
   assert.deepEqual(pages, [["bookmark", me, target, true], ["bookmark", me, target, false], ["bookmarks", me, null, null],
-    ["bookmarks", me, "2026-11-28T10:00:00.123456+00:00", target], ["likers", me, target, "2026-11-28T10:00:00.123456+00:00", target],
+    ["bookmarks", me, "2026-11-28T10:00:00.123456+00:00", target], ["liked", me, "2026-11-28T10:00:00.123456+00:00", target], ["likers", me, target, "2026-11-28T10:00:00.123456+00:00", target],
     ["replies", me, target, null, null], ["badges", me, target]]);
   await assert.rejects(run("profile/x/badges"), { code: "INVALID_INPUT" });
   await assert.rejects(run("bookmarks?cursor=nope"), { code: "INVALID_INPUT" });
@@ -279,6 +281,8 @@ it("parameterizes all PostgreSQL community inputs and validates payload shape", 
   const me = { kind: "OWNER" as const, id: ownerId };
   await adapter.bookmark(me, target, true);
   assert.deepEqual([calls.at(-1)!.text, calls.at(-1)!.values], ["select public.community_bookmark($1,$2,$3,$4) as payload", ["OWNER", ownerId, target, true]]);
+  await adapter.liked(me, "t", target);
+  assert.deepEqual([calls.at(-1)!.text, calls.at(-1)!.values], ["select public.community_liked($1,$2,$3,$4) as payload", ["OWNER", ownerId, "t", target]]);
   await adapter.bookmarks(me, "t", target);
   assert.deepEqual([calls.at(-1)!.text, calls.at(-1)!.values], ["select public.community_bookmarks($1,$2,$3,$4) as payload", ["OWNER", ownerId, "t", target]]);
   await adapter.commentLike(me, target, false);

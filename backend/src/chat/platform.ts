@@ -12,7 +12,7 @@ import type { CatalogModel, ChatCatalog } from "./models.ts";
 import { PRICING_VERSION } from "./models.ts";
 import type { Booking, ChatClaim, ChatPort, DiaryJob, LifeJob, MemoryJob, Picture, PostJob, Remembered, ReservationDecision, SkillNote, WorldNote } from "./port.ts";
 import { decisionPrompt, diaryPrompt, lifePrompt, memoryPrompt, parseDecision, parseFollowUps, parseLife, parseMemories, parsePost, parseReply, parseSeen, postPrompt, promptContextCounts, replyPrompt, seePrompt,
-  withPictures } from "./prompt.ts";
+  wantsLong, withPictures } from "./prompt.ts";
 import { knowledgeActivity, memoryActivity, searchActivity, skillActivity } from "./activities.ts";
 import { usablePromptTexts, type PromptTexts } from "./prompt-texts.ts";
 import { ProviderError, type CallModel, type ModelRequest, type ModelResult, type ToolRound } from "./providers.ts";
@@ -164,7 +164,7 @@ export class PlatformChatModel implements ChatModel {
     if (typeof result.web === "number" && result.web > 0) activity?.(searchActivity(result.web));
     if (result.backupKey) backup?.();
     if (result.refused) return { refused: true };
-    return parseReply(result.text, turn.companion.displayName);
+    return parseReply(result.text, turn.companion.displayName, wantsLong(turn));
   }
 
   /** On the catalog's picture-reading model, booked as part of the turn's reply (an Owner on their own key pays it from their platform budget). */

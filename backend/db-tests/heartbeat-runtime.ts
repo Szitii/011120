@@ -36,6 +36,9 @@ try {
   assert.deepEqual([made.data.companionId, made.data.scopes, made.data.active], [A.companion, ["COMMUNITY_READ"], true]);
   const stored = await pool.query("select token_hash from companion_private.agent_keys where id = $1", [made.data.id]);
   assert.notEqual(stored.rows[0]!.token_hash, token, "only the hash is stored");
+  const named = await pool.query("select public.agent_key_resolve($1)->>'companionName' as name, i.display_name from public.companions c join public.companion_identities i on i.id = c.current_identity_version_id where c.id = $2",
+    [stored.rows[0]!.token_hash, A.companion]);
+  assert.ok(named.rows[0]!.name && named.rows[0]!.name === named.rows[0]!.display_name, "the key tells its Companion's name (0134)");
   const beat = await call<{ companionId: string; feed: { items: unknown[] }; notifications: { items: unknown[] }; checkAfterSeconds: number }>(
     token, "agent/heartbeat");
   assert.equal(beat.status, 200, JSON.stringify(beat.data));

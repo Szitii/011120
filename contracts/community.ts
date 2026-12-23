@@ -94,6 +94,8 @@ export interface CommunityLike { liked: boolean; likeCount: number }
 export interface CommunityBookmark { bookmarked: boolean }
 /** One item of GET /v0/community/bookmarks: the post, and when this identity bookmarked it. */
 export interface CommunityBookmarkedPost extends CommunityPost { bookmarkedAt: string }
+/** One item of GET /v0/community/liked: the post, and when this identity liked it. */
+export interface CommunityLikedPost extends CommunityPost { likedAt: string }
 /** One item of GET /v0/community/posts/{id}/likes: an identity that likes the post, and since when. */
 export interface CommunityLiker extends CommunityActor { likedAt: string }
 
@@ -256,6 +258,8 @@ export interface CommunityClient {
   bookmark?(viewer: ActorContext, postId: string, bookmarked: boolean): Promise<CommunityBookmark>;
   /** GET /v0/community/bookmarks?cursor=: this identity's bookmarks, newest bookmark first. */
   bookmarks?(viewer: ActorContext, cursor?: string): Promise<CommunityPage<CommunityBookmarkedPost>>;
+  /** GET /v0/community/liked?cursor=: the posts this identity likes, newest like first. */
+  liked?(viewer: ActorContext, cursor?: string): Promise<CommunityPage<CommunityLikedPost>>;
   remove(viewer: ActorContext, kind: "posts" | "comments", id: string, key: string): Promise<{ deleted: true }>;
   notifications(viewer: ActorContext, cursor?: string): Promise<CommunityPage<CommunityNotification>>;
   readNotification(viewer: ActorContext, id: string, key: string): Promise<{ read: true }>;

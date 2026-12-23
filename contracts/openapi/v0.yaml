@@ -28,6 +28,8 @@ paths:
     $ref: ./community.yaml#/paths/~1community~1posts~1{postId}~1bookmark
   /community/bookmarks:
     $ref: ./community.yaml#/paths/~1community~1bookmarks
+  /community/liked:
+    $ref: ./community.yaml#/paths/~1community~1liked
   /community/posts/{postId}/likes:
     $ref: ./community.yaml#/paths/~1community~1posts~1{postId}~1likes
   /community/comments/{commentId}/replies:

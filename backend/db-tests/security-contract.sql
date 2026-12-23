@@ -953,7 +953,12 @@ select public.test_assert(
 select public.test_assert(
   has_function_privilege('authenticated', 'public.support_page(timestamptz,uuid)'::regprocedure, 'EXECUTE')
   and has_function_privilege('authenticated', 'public.support_send(text,text,text,text)'::regprocedure, 'EXECUTE')
-  and has_function_privilege('authenticated', 'public.support_read()'::regprocedure, 'EXECUTE')
+  and has_function_privilege('authenticated', 'public.support_read(uuid)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('anon', 'public.support_read(uuid)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('authenticated', 'public.day_update(uuid,uuid,text,date)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('anon', 'public.day_update(uuid,uuid,text,date)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('authenticated', 'public.community_liked(text,uuid,timestamptz,uuid)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('anon', 'public.community_liked(text,uuid,timestamptz,uuid)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('anon', 'public.support_page(timestamptz,uuid)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('anon', 'public.support_send(text,text,text,text)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('authenticated', 'companion_private.support_of(uuid)'::regprocedure, 'EXECUTE')

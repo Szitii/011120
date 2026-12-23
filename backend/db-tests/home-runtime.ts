@@ -255,9 +255,26 @@ try {
   assert.equal((await addDay({ title: "别的", date: "2000-03-01" }, key)).status, 409, "the same key with other content");
   assert.equal((await addDay({ title: "太远", date: "2099-01-01" })).status, 400, "at most 10 years ahead");
   const today = list0.today;
+  // Changed in place (0134), also when the Companion has all 20.
+  const filler: string[] = [];
+  for (let i = 0; i < 19; i += 1) filler.push((await addDay({ title: `日子 ${i}`, date: "2001-01-01" })).data.id);
+  assert.equal((await addDay({ title: "第 21 个", date: "2001-01-01" })).status, 409);
+  const dayPath = `${daysPath}/${birthday.data.id}`;
+  assert.deepEqual((await call<CompanionDay>(0, dayPath, "PATCH", { title: "生日", date: "2000-03-02" })).data, { ...birthday.data, title: "生日", date: "2000-03-02" }, "the same row");
+  assert.deepEqual((await call<CompanionDay>(0, dayPath, "PATCH", { title: "生日", date: "2000-03-02" })).data, { ...birthday.data, title: "生日", date: "2000-03-02" }, "twice is once");
+  assert.equal((await call(0, dayPath, "PATCH", { date: "2099-01-01" })).status, 400);
+  assert.equal((await call(0, dayPath, "PATCH", { title: "   " })).status, 400);
+  assert.equal((await call(1, dayPath, "PATCH", { title: "别人的" })).status, 404, "another Owner's Companion");
+  assert.equal((await call(0, `${daysPath}/${randomUUID()}`, "PATCH", { title: "没有" })).status, 404);
+  assert.deepEqual((await call<CompanionDay>(0, dayPath, "PATCH", { title: "TA 的生日" })).data, { ...birthday.data, date: "2000-03-02" }, "only the title; what was refused changed nothing");
+  assert.deepEqual((await call<CompanionDay>(0, dayPath, "PATCH", { date: "2000-03-01" })).data, birthday.data);
+  assert.equal((await call<CompanionDays>(0, daysPath)).data.items.length, 20);
+  for (const one of filler) assert.equal((await call(0, `${daysPath}/${one}`, "DELETE")).status, 200);
+  assert.equal((await call(0, `${daysPath}/${filler[0]}`, "PATCH", { title: "删了的" })).status, 404);
   assert.equal((await call(0, `companions/${A.companion}/marriage`, "PUT", { date: "2999-01-01" })).status, 400, "not married in the future");
   const wed = await call<CompanionDay>(0, `companions/${A.companion}/marriage`, "PUT", { date: today });
   assert.deepEqual([wed.status, wed.data.kind, wed.data.date, wed.data.endedOn], [200, "MARRIED", today, null]);
+  assert.equal((await call(0, `${daysPath}/${wed.data.id}`, "PATCH", { date: "2020-01-01" })).status, 404, "a marriage is not a day of the Owner's own");
   assert.equal((await call<CompanionDay>(0, `companions/${A.companion}/marriage`, "PUT", { date: today })).data.id, wed.data.id, "asking again answers the same");
   assert.equal((await call(0, `companions/${A.companion}/marriage`, "PUT", { date: "2020-01-01" })).status, 409, "already married");
   // The reply prompt hears it (chat_owner_context).

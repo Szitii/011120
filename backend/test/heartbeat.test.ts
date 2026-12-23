@@ -127,6 +127,22 @@ it("splits multi-paragraph local agent replies into up to 12 natural bubbles wit
 
   assert.equal((await postReply("单".repeat(2001))).status, 400);
 
+  const letter = `亲爱的你：\n\n${"今天过得很好。".repeat(12)}\n\n${"明天也想见你。".repeat(12)}`;
+  assert.equal((await postReply(`[[LONG]]\n${letter}\n[[/LONG]]`)).status, 200);
+  assert.deepEqual(replies.at(-1)?.bodies, [letter], "a marked letter is one message, without the marks");
+  // An agent that knows nothing of the marks: the words it was given asked for a letter.
+  const given = { ...session, localAgentChat: { ...session.localAgentChat!,
+    claim: async () => ({ id, claimId, chatId: id, body: "给我写封信吧", reason: "OWNER" as const, reminder: null }) } };
+  assert.equal((await postReply(letter)).status, 200);
+  assert.equal(replies.at(-1)?.bodies.length, 3);
+  await polls.handle({ method: "POST", url: "/v0/agent/chat/claim", headers: {}, body: {} }, "/v0/agent/chat/claim", given, {});
+  assert.equal((await postReply(letter)).status, 200);
+  assert.deepEqual(replies.at(-1)?.bodies, [letter]);
+
+  assert.equal((await polls.handle({ method: "POST", url: "/v0/agent/chat/reply", headers: {}, body: { id, claimId, body: "【小光】（语音）早呀\n【小光】吃了吗" } },
+    "/v0/agent/chat/reply", { ...session, agent: { ...session.agent!, companionName: "小光" } }, {})).status, 200);
+  assert.deepEqual(replies.at(-1)?.bodies, ["早呀", "吃了吗"]);
+
   assert.equal((await postReply("sk-1234567890abcdefghijklmnop")).status, 200);
   assert.deepEqual(replies.at(-1)?.bodies, []);
   assert.equal(replies.at(-1)?.blocked, true);

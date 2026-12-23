@@ -213,6 +213,7 @@ export async function handleCommunityRequest(
     return response(200, await port.readNotifications(actor, readBefore(request)));
   }
   if (method === "GET" && route[0] === "bookmarks" && route.length === 1) return response(200, await port.bookmarks(actor, ...cursorOf(url)));
+  if (method === "GET" && route[0] === "liked" && route.length === 1) return response(200, await port.liked(actor, ...cursorOf(url)));
   if (method === "GET" && route[0] === "posts" && route[2] === "likes" && route.length === 3) {
     return response(200, await port.likers(actor, id(route[1]!), ...cursorOf(url)));
   }

@@ -1,6 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { sha256 } from "../companion-import/canonical.ts";
-import { MAX_REPLY_MESSAGES, mergeReplyMessages, parseReply, spoken } from "../chat/prompt.ts";
+import { MAX_REPLY_MESSAGES, mergeReplyMessages, asksLong, parseReply, spoken } from "../chat/prompt.ts";
 import { SafetyPipeline, screenLocalAgentOutput } from "../chat/safety.ts";
 import type { AuthenticatedOwnerSession, MvpHttpRequest, MvpHttpResponse } from "../http/types.ts";
 
@@ -25,6 +25,8 @@ const safety = new SafetyPipeline();
 
 export class PrivateChatPolls {
   readonly #polling = new Set<string>();
+  /** Claims whose words asked for a letter or a story: the reply comes without them. Lost on a restart, when only the agent's own marks count. */
+  readonly #long = new Set<string>();
 
   async handle(request: MvpHttpRequest, path: string, session: AuthenticatedOwnerSession,
     headers: Record<string, string>): Promise<MvpHttpResponse> {
@@ -52,7 +54,13 @@ export class PrivateChatPolls {
             // Unsafe input is not sent to the external Agent or to any of its tools.
             if (scan.decision === "BLOCK" || scan.decision === "LIMIT") {
               await port.reply(delivery.id, delivery.claimId, sha256(delivery.claimId), [], true);
-            } else return response(200, { ...delivery, body: scan.sanitized });
+            } else {
+              if (asksLong(scan.sanitized)) {
+                if (this.#long.size >= 1_000) this.#long.clear();
+                this.#long.add(delivery.claimId);
+              }
+              return response(200, { ...delivery, body: scan.sanitized });
+            }
           }
           if (Date.now() < deadline) await delay(Math.min(deadline - Date.now(), 750));
         } while (Date.now() < deadline);
@@ -70,10 +78,11 @@ export class PrivateChatPolls {
       const output = screenLocalAgentOutput(clean, MAX_RAW_REPLY_CHARS);
       // Leave unsafe turns unsubmitted. The existing lease expires and caps generation at three claims.
       if (!output.text && !output.blocked) return response(422, { code: "CHAT_OUTPUT_UNSAFE" });
-      const parsed = parseReply(output.text);
+      const parsed = parseReply(output.text, agent.companionName, this.#long.has(claimId));
       const messages = "pass" in parsed ? [] : mergeReplyMessages(parsed.messages);
       if (messages.some(text => text.length > MAX_BUBBLE_CHARS)) return response(400, { code: "INVALID_REQUEST" });
       const accepted = await port.reply(id, claimId, hash, messages, output.blocked);
+      if (accepted) this.#long.delete(claimId);
       return accepted ? response(200, { accepted: true }) : response(409, { code: "CHAT_CLAIM_STALE" });
     }
     return response(403, { code: "AGENT_KEY_SCOPE" });

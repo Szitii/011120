@@ -279,7 +279,7 @@ export interface AuthenticatedOwnerSession {
   readonly ageGate?: "BIRTH_DATE_REQUIRED" | "UNDERAGE";
   readonly localAgentChat?: LocalAgentChat;
   /** Agent keys are restricted to the operations in agent/heartbeat.ts. */
-  readonly agent?: { readonly keyId: string; readonly companionId: string; readonly scopes: readonly string[] };
+  readonly agent?: { readonly keyId: string; readonly companionId: string; readonly companionName?: string; readonly scopes: readonly string[] };
 }
 
 export interface OwnerSessionResolver {

@@ -8,7 +8,7 @@ import { handleChatRequest } from "../src/chat/http.ts";
 import { ChatCatalog, PRICING_VERSION, type CatalogFile } from "../src/chat/models.ts";
 import { PlatformChatModel } from "../src/chat/platform.ts";
 import type { ChatClaim, ChatPort, ChatReservation, ReservationDecision } from "../src/chat/port.ts";
-import { PASS, PERSONA_BODY_CHARS, agentMessages, decisionPrompt, diaryPrompt, joinedPersona, lifePrompt, memoryPrompt, mergeReplyMessages, parseDecision, parseFollowUps, parseLife, parseMemories, parseReply, personaTexts, replyPrompt, splitAction, spoken } from "../src/chat/prompt.ts";
+import { PASS, PERSONA_BODY_CHARS, agentMessages, decisionPrompt, diaryPrompt, heardWords, wantsLong, joinedPersona, lifePrompt, memoryPrompt, mergeReplyMessages, parseDecision, parseFollowUps, parseLife, parseMemories, parseReply, personaTexts, replyPrompt, splitAction, spoken } from "../src/chat/prompt.ts";
 import { knowledgeActivity, memoryActivity, sanitizeActivities, skillActivity } from "../src/chat/activities.ts";
 import { related, words } from "../src/chat/recall.ts";
 import { createModelCaller, ProviderError, type CallModel, type ClaudeClient, type ModelRequest } from "../src/chat/providers.ts";
@@ -499,6 +499,39 @@ it("tells the model about home-room actions and lets it stay quiet", () => {
   assert.match(decide.user, /（在小家里摸了摸你的头）[\s\S]*「小光」要回一句话吗？$/);
   // Later turns that must answer still see the action in the transcript.
   assert.match(replyPrompt({ ...acted, optional: false }).user, /（在小家里摸了摸你的头）\n\n现在轮到你（小光）说话。\n\n（记住：/);
+});
+
+it("keeps a long piece in one bubble, and leaves chat lines apart", () => {
+  const p = "今天想给你写一封信，说说这些日子里我记得的小事。".repeat(5);
+  const bubbles = (text: string, long = false) => { const read = parseReply(text, "小光", long); return "pass" in read ? [] : read.messages; };
+  const letter = `亲爱的你：\n\n${p}\n${p}\n\n小光`;
+  assert.deepEqual(bubbles(`写好啦\n[[LONG]]\n${letter}\n[[/LONG]]\n[心情:开心]\n喜欢吗？`), ["写好啦", letter, "[心情:开心]", "喜欢吗？"]);
+  assert.deepEqual(bubbles(`【【long】】【小光】${letter}`), [letter], "full-width, never closed, and a copied name");
+  assert.deepEqual(bubbles("好呀[[/LONG]]\n[[LONG]][[/LONG]]"), ["好呀"], "marks around nothing are only removed");
+  // Not marked: put back together only when the Owner asked for such a piece and it reads like one.
+  assert.deepEqual(bubbles(letter, true), [letter]);
+  assert.equal(bubbles(letter).length, 4);
+  assert.deepEqual(bubbles("好呀\n你想看什么样的？", true), ["好呀", "你想看什么样的？"]);
+  // Too long for one bubble: cut after a paragraph, with nothing lost, instead of failing the reply.
+  const novel = Array.from({ length: 30 }, (_, i) => `第${i}段${p}`).join("\n\n");
+  for (const cut of [bubbles(`[[LONG]]${novel}[[/LONG]]`), bubbles(novel), bubbles(`[[LONG]]${novel.replace(/\n/g, "")}[[/LONG]]`), bubbles(`[[LONG]]${"啊😀".repeat(1500)}`)]) {
+    assert.ok(cut.length <= 12 && cut.every(text => text.length <= 2000 && text.isWellFormed()), String(cut.map(text => text.length)));
+  }
+  assert.equal(bubbles(`[[LONG]]${novel}[[/LONG]]`).join("\n\n"), novel);
+  assert.equal(bubbles(novel).join("\n\n"), novel);
+  const asked = (body: string) => wantsLong(turn({ history: [{ ...turn().history[0]!, companionId: null, body }] }));
+  for (const body of ["给我写封信吧", "写一封给妈妈的信", "讲个睡前故事", "帮我写篇800字的小作文", "来首诗"]) assert.equal(asked(body), true, body);
+  for (const body of ["早呀", "我相信你", "我写了一封信", "写个信息给他"]) assert.equal(asked(body), false, body);
+});
+
+it("removes what a model copies from the transcript, and nothing the Companion says", () => {
+  for (const [said, kept] of [["【小光】（语音）你好呀", "你好呀"], ["（语音）你好呀", "你好呀"], ["【主人】(语音)你好呀", "你好呀"], ["小光：（语音） 你好呀", "你好呀"],
+    ["【别的名字】（语音）你好呀", "你好呀"], ["【小光】[语音:开心]你好呀", "[语音:开心]你好呀"],
+    ["主人：早安", "主人：早安"], ["【今日菜单】番茄炒蛋", "【今日菜单】番茄炒蛋"], ["刚才那条（语音）听到了吗", "刚才那条（语音）听到了吗"], ["（语音通话真好）", "（语音通话真好）"]] as const) {
+    assert.deepEqual(parseReply(said, "小光"), { messages: [kept] }, said);
+  }
+  assert.deepEqual(parseReply("【主人】（语音）", "小光"), { pass: true });
+  assert.equal(heardWords(" 【主人】（语音） 今天\n好累 "), "今天 好累");
 });
 
 it("reads the model's answer: lines, name prefixes, passes and decisions", () => {

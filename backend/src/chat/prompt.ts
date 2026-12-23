@@ -845,7 +845,9 @@ export const TAIL_STYLE_CHARS = 60;
 function tailLines(turn: ChatClaim, texts: PromptTexts): string[] {
   const document = turn.companion.identity && typeof turn.companion.identity === "object" ? turn.companion.identity as Record<string, unknown> : {};
   const style = typeof document.body === "string" ? "" : Array.from(describe(document.speakingStyle)).slice(0, TAIL_STYLE_CHARS).join("");
-  return ["", `（记住：你是「${turn.companion.displayName}」${style ? `，说话风格：${style}` : ""}。）`, ...promptLines(texts, "CHAT_TAIL")];
+  return ["", `（记住：你是「${turn.companion.displayName}」${style ? `，说话风格：${style}` : ""}。）`, ...promptLines(texts, "CHAT_TAIL"),
+    // The line above asks for short sentences; this turn may be the one that should not have them.
+    ...(wantsLong(turn) ? ["（主人这次如果是要你写一篇长的，就写完整：放在 [[LONG]] 和 [[/LONG]] 中间，照常分段。）"] : [])];
 }
 
 /**
@@ -871,6 +873,7 @@ export function replyPrompt(turn: ChatClaim, memories: readonly Remembered[] = [
     "说话方式：",
     ...promptLines(texts, "CHAT_STYLE"),
     "- 一次可以发 1 到 12 条消息，每条单独一行；通常 1 条就够。",
+    `- ${LONG_RULE}`,
     `- 只写你自己要说的话，开头不要加名字或【${name}】。`,
     ...(owner ? [`- 你叫主人「${owner}」。`] : []),
     ...voiceRules(turn, texts),
@@ -934,6 +937,7 @@ export function agentMessages(turn: ChatClaim, texts: PromptTexts = {}, now = ne
     ...weatherLines(turn),
     ...(owner ? [`主人希望你叫 TA「${owner}」。`] : []),
     "像用微信聊天：短句、口语；一次 1 到 12 条消息，每条单独一行，开头不要加名字。",
+    LONG_RULE,
     ...voiceRules(turn, texts),
     ...actionRules(turn, texts),
     ...remindRules(turn, texts),
@@ -1031,7 +1035,9 @@ const TABLE_LINE = /^\|.*\|$/;
 const HEADING_LINE = /^#{1,6}\s+\S/;
 const LEAD_IN_LINE = /[:：]$/;
 
-type BubbleKind = "text" | "fence" | "control" | "list" | "quote" | "table" | "heading";
+type BubbleKind = "text" | "fence" | "control" | "list" | "quote" | "table" | "heading" | "long";
+/** `gap`: an empty line stood before it, so putting it back behind the one before keeps the paragraphs. */
+interface Bubble { text: string; kind: BubbleKind; gap: boolean }
 
 function lineKind(line: string): BubbleKind {
   if (CONTROL_LINE.test(line)) return "control";
@@ -1052,6 +1058,33 @@ function shouldJoinBubble(prevKind: BubbleKind, prevText: string, nextKind: Bubb
   return LEAD_IN_LINE.test(prevText) && (nextKind === "list" || nextKind === "quote" || nextKind === "table" || nextKind === "fence");
 }
 
+/** Neighbours put back together while `joins` says so and they fit in one bubble. */
+function joinBubbles(bubbles: readonly Bubble[], joins: (bubble: Bubble) => boolean): Bubble[] {
+  const joined: Bubble[] = [];
+  for (const bubble of bubbles) {
+    const prev = joined.at(-1);
+    const text = prev === undefined ? "" : `${prev.text}${bubble.gap ? "\n\n" : "\n"}${bubble.text}`;
+    if (prev !== undefined && joins(prev) && joins(bubble) && text.length <= MAX_BUBBLE_CHARS) prev.text = text;
+    else joined.push({ ...bubble });
+  }
+  return joined;
+}
+
+/** A long piece as few bubbles as hold it: cut after a paragraph, else a line, else a sentence, and nothing left out. */
+function cutLong(text: string): string[] {
+  const parts: string[] = [];
+  let rest = text;
+  while (rest.length > MAX_BUBBLE_CHARS) {
+    const head = rest.slice(0, MAX_BUBBLE_CHARS);
+    const sentence = Math.max(...["。", "！", "？", "…", ". ", "! ", "? "].map(end => head.lastIndexOf(end))) + 1;
+    const last = /[\uD800-\uDBFF]$/.test(head) ? head.length - 1 : head.length;
+    const at = [head.lastIndexOf("\n\n"), head.lastIndexOf("\n"), sentence].find(cut => cut >= MAX_BUBBLE_CHARS / 2) ?? last;
+    parts.push(rest.slice(0, at).trimEnd());
+    rest = rest.slice(at).trimStart();
+  }
+  return rest.length > 0 ? [...parts, rest] : parts;
+}
+
 /** Keep at most MAX_REPLY_MESSAGES bubbles, joining overflow lines into the last bubble. */
 export function mergeReplyMessages(parts: readonly string[], max = MAX_REPLY_MESSAGES): string[] {
   return parts.length <= max ? [...parts]
@@ -1070,17 +1103,81 @@ export function promptContextCounts(turn: ChatClaim, memories: readonly Remember
   };
 }
 
+const SPOKEN_LABEL = "[（(]\\s*语音\\s*[）)]";
+
+/**
+ * What a model copies from the transcript to the start of a line: the time, who speaks (【小光】, 小光：,
+ * 【主人】) and that it was said aloud (（语音）). A name in brackets we do not know goes only together
+ * with （语音）: on its own it may be a title. "主人：" stays, that is how a letter to the Owner begins.
+ */
+function withoutLabels(line: string, name = ""): string {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const named = escaped.length > 0 ? `|【${escaped}】|${escaped}\\s*[:：]` : "";
+  return line.trim().replace(TIME_PREFIX, "")
+    .replace(new RegExp(`^(?:(?:【(?:主人|用户)】|【[^【】]{1,40}】(?=\\s*${SPOKEN_LABEL})${named})\\s*)?(?:${SPOKEN_LABEL}\\s*)?`), "").trim();
+}
+
+/** The words recognised in a recording, without a transcript's labels in front. */
+export const heardWords = (text: string): string => withoutLabels(text.replace(/\s+/g, " "));
+
+/** How a long piece is marked: [[LONG]] before it and [[/LONG]] after it. The Owner never sees the marks. */
+const LONG_MARK = /[[［【]{2}\s*([/／]?)\s*LONG\s*[\]］】]{2}/gi;
+const LONG_RULE = "主人明确要你写信、写故事、写诗、写小作文这类长内容时，把整篇放在 [[LONG]] 和 [[/LONG]] 中间（这两个标记各占一行）：" +
+  "里面照常分段，不受“短句、不写长段落”的限制，整篇不超过 1500 个字；另外想说的话写在标记外面。平常聊天不要用这个标记。";
+const LONG_ASKED = new RegExp("(?:写|编|讲|说|来)(?![了过完的得着])[^，。！？\\n]{0,12}?(?:封信|情书|家书|小作文|作文|文章|长文|故事|童话|散文|随笔|诗|歌词|剧本)"
+  + "|写(?![了过完的得着])[^，。！？\\n]{0,8}信(?![息用任号仰心])");
+
+/** Whether these words of the Owner's ask for a letter, a story or the like; and whether the last ones of this turn do. */
+export const asksLong = (said: string): boolean => LONG_ASKED.test(said);
+export const wantsLong = (turn: ChatClaim): boolean => !turn.reach
+  && asksLong(turn.history.findLast(message => message.companionId === null)?.body ?? "");
+
+/** The reply cut at its long marks. One that is never closed runs to the end; a closing one alone means nothing. */
+function longParts(text: string): { text: string; long: boolean }[] {
+  const parts: { text: string; long: boolean }[] = [];
+  let from = 0, long = false;
+  for (const mark of text.matchAll(LONG_MARK)) {
+    parts.push({ text: text.slice(from, mark.index), long });
+    from = mark.index + mark[0].length;
+    long = mark[1] === "";
+  }
+  return [...parts, { text: text.slice(from), long }];
+}
+
+/** A paragraph of a letter or a story, not a chat line. */
+const PARAGRAPH_CHARS = 60;
+
 /**
  * Split a reply into natural chat bubbles (or a pass), without forcing short replies apart or
  * shattering fenced code blocks, lists, quotes, tables, or headings across single line breaks.
+ * A piece marked as long stays one bubble with its paragraphs. `long`: the Owner asked for such a
+ * piece (wantsLong), so one the model forgot to mark is put back together when it has paragraphs.
  */
-export function parseReply(text: string, name = ""): { pass: true } | { messages: string[] } {
+export function parseReply(text: string, name = "", long = false): { pass: true } | { messages: string[] } {
   const { text: stripped } = stripModelInternalMarkup(text);
-  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const prefix = escaped.length > 0 ? new RegExp(`^(?:【${escaped}】|${escaped}\\s*[:：])\\s*`) : null;
-  const bubbles: { text: string; kind: BubbleKind }[] = [];
-  const rawLines = stripped.replace(/\r\n?/g, "\n").split("\n");
-  let hadBlank = false;
+  const parts = longParts(stripped.replace(/\r\n?/g, "\n"));
+  let bubbles = parts.flatMap(part => part.long ? longBubbles(part.text, name) : lineBubbles(part.text, name));
+  if (long && !parts.some(part => part.long)
+    && bubbles.filter(bubble => bubble.kind === "text" && bubble.text.length >= PARAGRAPH_CHARS).length >= 2) {
+    bubbles = joinBubbles(bubbles, bubble => bubble.kind !== "control");
+  }
+  // More bubbles than a reply may have, and too much text for the last one to take the rest: fuller bubbles instead.
+  if (mergeReplyMessages(bubbles.map(bubble => bubble.text)).some(message => message.length > MAX_BUBBLE_CHARS)) {
+    bubbles = joinBubbles(bubbles, bubble => bubble.kind !== "control");
+  }
+  return bubbles.length === 0 ? { pass: true } : { messages: bubbles.map(bubble => bubble.text) };
+}
+
+function longBubbles(text: string, name: string): Bubble[] {
+  const piece = withoutLabels(text.replace(/[ \t]+$/gm, "").replace(/\n{3,}/g, "\n\n"), name);
+  return cutLong(piece).map(part => ({ text: part, kind: "long", gap: true }));
+}
+
+function lineBubbles(text: string, name: string): Bubble[] {
+  const bubbles: Bubble[] = [];
+  const rawLines = text.split("\n");
+  // What comes after a long piece never joins it.
+  let hadBlank = true;
   for (let i = 0; i < rawLines.length; i++) {
     const fence = FENCE_LINE.exec(rawLines[i]!);
     if (fence) {
@@ -1100,14 +1197,13 @@ export function parseReply(text: string, name = ""): { pass: true } | { messages
           prev.text = `${prev.text}\n${code}`;
           prev.kind = "fence";
         } else {
-          bubbles.push({ text: code, kind: "fence" });
+          bubbles.push({ text: code, kind: "fence", gap: hadBlank });
         }
         hadBlank = false;
       }
       continue;
     }
-    const trimmed = rawLines[i]!.trim().replace(TIME_PREFIX, "");
-    const cleaned = (prefix ? trimmed.replace(prefix, "") : trimmed).trim();
+    const cleaned = withoutLabels(rawLines[i]!, name);
     if (cleaned.length === 0 || cleaned.replace(/[\s。.]/g, "") === PASS || TIME_LINE.test(cleaned)) {
       hadBlank = true;
       continue;
@@ -1118,11 +1214,11 @@ export function parseReply(text: string, name = ""): { pass: true } | { messages
       prev.text = `${prev.text}\n${cleaned}`;
       prev.kind = kind;
     } else {
-      bubbles.push({ text: cleaned, kind });
+      bubbles.push({ text: cleaned, kind, gap: hadBlank });
     }
     hadBlank = false;
   }
-  return bubbles.length === 0 ? { pass: true } : { messages: bubbles.map(bubble => bubble.text) };
+  return bubbles;
 }
 
 /** Each post or comment cut at 200 characters: the diary is about the days, not a copy of them. */
