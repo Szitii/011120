@@ -179,6 +179,8 @@ try {
   assert.equal((await call(0, keys, "POST", binding)).status, 409, "still one at most");
   assert.equal((await call(0, `${keys}/${local.data.id}`, "DELETE")).status, 200);
   assert.equal(await live(), before);
+  // The agent suites after this one list the Companion's keys, revoked ones too.
+  await pool.query("delete from companion_private.agent_keys where id = any($1)", [[first, second, together[0]!, local].map(one => one.data.id)]);
   passed("an agent key asked for twice with one Idempotency-Key is one key with one token");
 
   assert.equal((await call<CompanionConnection>(0, path, "DELETE")).data.kind, "PLATFORM");
