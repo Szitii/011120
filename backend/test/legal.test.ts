@@ -69,14 +69,22 @@ it("says what stays of a persona, a private message and a counted text, and what
   const policy = LEGAL_DOCUMENTS.find(document => document.key === "PRIVACY")!.sections;
   const section = (n: number) => policy[n - 1]!.body;
   const sql = (name: string) => read(`backend/supabase/migrations/${name}`);
-  const deletion = sql("202612230139_legal_and_deletion.sql"), rules = sql("202612230136_content_rules.sql");
+  const deletion = sql("202612230139_legal_and_deletion.sql"), control = sql("202612240144_data_control.sql"), rules = sql("202612230136_content_rules.sql");
 
-  assert.match(section(8), /旧的一版会留着，App 里看不到；删掉这个家机时，两样的每一版和上传的头像当时清空/);
-  assert.match(section(8), /更早删掉的家机没有清空/, "migration 0139 leaves the ones deleted before it as they are");
-  assert.match(deletion, /set identity_document = '\{\}' where companion_id = c;/);
+  // Kept until a person deletes it, and who that is.
+  assert.match(section(8), /人设、社区简介、上传的头像和以前导入时留下的内容还留着，App 里看不到，由我们的负责人核对后手动清空，没有固定的日期，清空后只留名字和社区账号名/);
+  assert.match(section(1), /这份政策上线以前导入的，整理出来的内容还留着，由我们的负责人手动清/);
+  assert.match(control, /function companion_admin\.old_imports_clear/);
+  assert.doesNotMatch(deletion, /function public\.companion_delete/, "deleting a Companion empties none of it");
+  assert.match(control, /function companion_admin\.deleted_companion_clear/);
+  assert.match(section(8), /其余内容继续留着，不会自动删除，由我们的负责人手动删除，没有固定的日期/);
+  assert.match(deletion, /if p\.owner_id is null or p\.finished_at is not null then return null; end if;/, "no purge without somebody's decision");
+  assert.match(section(6), /只有负责人，和负责人单独授权的人能看/);
+  assert.match(control, /function companion_private\.data_hidden/);
   assert.match(section(8), /你发过的私信对方仍看得到，名字显示为「已注销用户」/);
-  // No one at the console can delete a single account's content earlier: do not send people there for it.
-  assert.doesNotMatch(section(8), /在官方对话里提出/);
+  // The console can empty one account or one deleted Companion, so people may be sent to ask for it. Somebody has to answer them.
+  assert.match(section(8), /请在注销前到「官方对话」里提出，我们会处理/);
+  assert.match(control, /function companion_admin\.closed_account_clear\(p_owner uuid/);
 
   assert.match(section(7), /记录里不写账号，只留那条内容的编号.*动态和评论里的也只计数，但会记下账号/);
   assert.match(rules, /p_outcome <> 'COUNTED' or p_surface in \('POST', 'COMMENT', 'COMPANION_POST'\) then o end/);

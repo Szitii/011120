@@ -15,7 +15,7 @@ export type AdminFunction = "chat_report_page" | "chat_report_resolve" | "dm_rep
   | "report_image_open" | "report_image_set"
   | "support_message" | "announcements" | "announcement_publish" | "announcement_withdraw"
   | "covenant" | "covenant_publish"
-  | "legal" | "closed_accounts" | "closed_account_days_set"
+  | "legal" | "data_left" | "deleted_companion_read" | "deleted_companion_clear" | "old_imports_clear" | "closed_account_clear" | "closed_account_keep" | "closed_account_days_set" | "data_access_set"
   | "badges" | "badge_set" | "badge_grant"
   | "crisis_page" | "app_errors"
   | "content_safety" | "pictures_pending" | "picture_page" | "picture_open" | "picture_review" | "picture_restore";
@@ -62,10 +62,21 @@ const KNOWN: readonly (readonly [RegExp, string])[] = [
   [/^this adjustment was already made$/, "这次调整已经做过了(表单可能提交了两次),没有重复执行。"],
   [/^chat access not approved$/, "客服查看私聊要先由主管批准:请在这个会话的页面上申请。"],
   [/^only a supervisor (decides|publishes|withdraws)$/, "只有主管能做这件事。"],
+  [/^data access not granted$/, "已删除的家机和已注销的账号留下的内容,只有最高控制人和 TA 授权的人能看。需要的话请找最高控制人。"],
+  [/^data access is for looking only$/, "你的授权只能看,不能删。需要的话请找最高控制人。"],
+  [/^only the controller decides$/, "只有最高控制人能决定谁可以看、谁可以删。"],
+  [/^deleted companion not found$/, "没有找到这个已删除的家机,可能它的主人注销后内容已经清空了。"],
+  [/^nothing left to delete$/, "没有可清的了,可能刚才已经清过。"],
+  [/^closed account not found$/, "没有找到这个账号,或者它没有注销。"],
+  [/^already decided$/, "这个账号已经有人决定删除了。"],
+  [/^nothing waiting to be taken back$/, "撤不回来了:服务器已经开始删,或者已经有人撤过。"],
+  [/^operator not found$/, "没有这个管理员。名字要和数据库账号一样。"],
+  [/^is the controller$/, "TA 就是最高控制人,不用授权。"],
+  [/^was not let in$/, "TA 本来就没有授权。"],
   [/^announcement not found$/, "没有找到这条公告,或者它已经被撤回了。"],
   [/^announcement already over$/, "结束时间已经过了,没有发布。"],
   [/^covenant unchanged$/, "约定的文字没有改动,没有发布新版。"],
-  [/^invalid number of days$/, "保留天数要填 1 到 3650 的整数。"],
+  [/^invalid number of days$/, "天数要填 1 到 3650 的整数。"],
   [/^badge already earned$/, "已经有家机点亮了这个徽章,不能再改按什么算和达到多少。可以改名字和说明,或者下架后新增一个。"],
   [/^invalid badge$/, "徽章没有保存:编号只能用小写字母、数字和下划线,名称最多 20 字,说明最多 100 字。"],
   [/^badge not found$/, "没有这个手动发放的徽章。"],

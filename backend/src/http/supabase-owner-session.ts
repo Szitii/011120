@@ -67,10 +67,10 @@ export class SupabaseOwnerSessionResolver implements OwnerSessionResolver {
         "select public.owner_standing() as s", []).catch(() => { throw new OwnerSessionError("SERVICE_UNAVAILABLE"); })).rows[0]?.s;
       if (!standing) {
         // Closed a moment ago, on this phone or another: the token outlives the account a little.
-        const closing = (await executor.query<{ c: { ownerId: string; closedAt: string; purgeAfter: string | null } | null }>(
+        const closing = (await executor.query<{ c: { ownerId: string; closedAt: string } | null }>(
           "select public.owner_closing() as c", []).catch(() => { throw new OwnerSessionError("SERVICE_UNAVAILABLE"); })).rows[0]?.c;
         if (!closing) throw new OwnerSessionError("FORBIDDEN");
-        return { ownerId: closing.ownerId, standing: { status: "CLOSED", since: closing.closedAt, purgeAfter: closing.purgeAfter },
+        return { ownerId: closing.ownerId, standing: { status: "CLOSED", since: closing.closedAt },
           owner: new PostgresOwnerAdapter(executor) };
       }
       return { ownerId: standing.ownerId, standing: { status: "SUSPENDED", since: standing.since, reason: standing.reason },

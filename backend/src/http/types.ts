@@ -287,7 +287,7 @@ export interface AuthenticatedOwnerSession {
    * the account it closed by up to an hour; it may read this and nothing else (403 FORBIDDEN).
    */
   readonly standing?: { readonly status: "SUSPENDED"; readonly since: string; readonly reason: string | null }
-    | { readonly status: "CLOSED"; readonly since: string; readonly purgeAfter: string | null };
+    | { readonly status: "CLOSED"; readonly since: string };
   /**
    * Set while the operators' switch ADULTS_ONLY is on (migration 0131) and the Owner has given no
    * birth date (BIRTH_DATE_REQUIRED) or is under 18 by the one on file (UNDERAGE): the session may

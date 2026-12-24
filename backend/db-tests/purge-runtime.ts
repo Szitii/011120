@@ -1,7 +1,8 @@
 /**
- * Closed accounts (migration 0139), against the seeded development database: two Owners with something
- * in every table that hangs on an Owner; one closes the account, the days run out, and what is left of
- * them afterwards is read back from every table there is.
+ * Closed accounts (migrations 0139 and 0144), against the seeded development database: two Owners with
+ * something in every table that hangs on an Owner; one closes the account. Whoever at the console was not
+ * let in sees none of it, nothing of it goes by itself, a person decides, and what is left of them
+ * afterwards is read back from every table there is.
  *
  * Adding a table that holds something of an Owner? With `owner_id references public.owners on delete
  * cascade` (or the id of a Companion, or of a chat or anything else that is deleted, the same way) it is
@@ -9,6 +10,7 @@
  * and `rows` below has one.
  */
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import pg from "pg";
 import { AccountPurger } from "../src/accounts/purge.ts";
@@ -18,7 +20,7 @@ const connectionString = process.env.DATABASE_URL;
 if (!connectionString || process.env.COMPANION_SOCIAL_DEV_DATABASE !== "1") throw Error("Disposable seeded development database required.");
 const pool = createPgPool(connectionString);
 const server = new PgOwnerExecutor(pool, null);
-const LOGINS = { boss: "purge_test_boss", amy: "purge_test_support" } as const, PASSWORD = "purge-test-only";
+const LOGINS = { chief: "purge_test_chief", boss: "purge_test_boss", amy: "purge_test_support" } as const, PASSWORD = "purge-test-only";
 const code = (expected: string) => (error: unknown) => (error as { code?: string }).code === expected;
 let groups = 0;
 const passed = (name: string) => { groups += 1; console.log(`Purge integration ${groups}: ${name}`); };
@@ -72,6 +74,8 @@ async function rows(v: Person) {
   await put("public.companion_identities", { id: second, owner_id: owner, companion_id: companion, version: 2, display_name: mark, identity_document: { body: `${mark}的新人设` },
     source_manifest: {}, content_hash: HASH(h), created_by: "OWNER", approved_by_owner_at: long, supersedes_identity_id: v.identity });
   await pool.query("update public.companions set current_identity_version_id = $1 where id = $2", [second, companion]);
+  // The one its Owner deleted: what it was is still on file.
+  await put("public.companion_identities", { owner_id: owner, companion_id: v.gone, version: 1, display_name: mark, identity_document: { body: `${mark}的旧人设` }, source_manifest: {}, content_hash: HASH(h), created_by: "OWNER", approved_by_owner_at: long });
   await put("companion_private.companion_imports", { id: v.import, owner_id: owner, companion_id: companion, status: "APPROVED", original_sha256: HASH(h), byte_length: 10,
     parser_version: "import-parser/1", policy_version: "1", source_format: "CHARACTER_CARD_JSON_V2", normalized_draft: { name: mark }, approved_identity_id: v.identity,
     import_idempotency_key_hash: HASH(h), request_hash: HASH(h) });
@@ -234,44 +238,194 @@ try {
   await pool.query("delete from companion_private.media_trash");
   passed("every table that hangs on an Owner has something of theirs");
 
-  // ---- closing, and the days in between ----
+  // ---- the console, to three operators: the one in control of the data, a 主管 and a 客服 ----
+  const drop = Object.values(LOGINS).map(login => `drop role if exists ${login};`).join(" ");
+  await pool.query(`${drop} create role ${LOGINS.chief} login password '${PASSWORD}' in role companion_admin, companion_controller;
+    create role ${LOGINS.boss} login password '${PASSWORD}' in role companion_admin; create role ${LOGINS.amy} login password '${PASSWORD}' in role companion_support`);
+  type Who = keyof typeof LOGINS;
+  const as_ = async <T>(who: Who, sql: string, values: readonly unknown[] = []): Promise<T> => {
+    const url = new URL(connectionString!);
+    url.username = LOGINS[who];
+    url.password = PASSWORD;
+    const client = new pg.Client({ connectionString: url.toString() });
+    await client.connect();
+    try { return Object.values((await client.query(sql, [...values])).rows[0] ?? {})[0] as T; } finally { await client.end(); }
+  };
+  const console_ = <T>(who: Who, fn: string, ...args: unknown[]) => as_<T>(who, `select companion_admin.${fn}(${args.map((_, i) => `$${i + 1}`).join(", ")})`, args);
+  type Page = { keepDays: number; files: number; voices: number; people: { login: string; level: string; controller: boolean; supervisor: boolean }[] | null;
+    companions: { count: number; items: { id: string; versions: number; avatar: boolean }[] }; accounts: { items: { id: string; due: boolean; approvedBy: string | null; startedAt: string | null }[] };
+    twins: { companionId: string }[]; recent: { ownerId: string; approvedBy: string; rows: number; files: number }[] };
+  const dmReport = await value<string>("select id from companion_private.dm_reports where reported_id = $1", [X.human]);
+  // Every function of the console that shows something of a person, asked for the first Owner. Pages leave a closed
+  // account out for whoever was not let in; what opens one thing refuses.
+  type Ask = readonly [string, ...unknown[]];
+  const pages = (v: Person): readonly Ask[] => [["owners", null], ["owners", v.mark], ["owners", v.owner], ["owner_detail", v.owner], ["chats", v.owner], ["chat_access_list"], ["crisis_page"],
+    ["feedback", "OPEN"], ["feedback", "CLOSED"], ["feedback_page", "OPEN"], ["feedback_page", "OPEN", false, null, null, v.feedback],
+    ["picture_page"], ["picture_page", true], ["content_safety"], ["announcements"], ["app_errors"], ["pictures_pending"], ["pending"], ["whoami"]];
+  const PAGES = pages(X);
+  // The same on the pages only a 主管 opens.
+  const MONTH = `${new Date().toISOString().slice(0, 7)}-01`, TODAY = new Date().toISOString().slice(0, 10);
+  const BOSS: readonly (readonly [string, ...unknown[]])[] = [["log"], ["log", null, X.owner], ["spend", MONTH, TODAY], ["costs", MONTH], ["cost_checks", MONTH], ["limits"], ["kit"], ["activity", MONTH], ["retention"], ["badges"],
+    ["models"], ["system"], ["covenant"], ["legal", {}], ["prompts"], ["features"], ["tool_servers"], ["model_keys"]];
+  const OPENS: readonly (readonly [string, ...unknown[]])[] = [["chat_read", X.chat, "看一眼"], ["dm_report_window", dmReport, "看一眼"], ["data_left"], ["data_left", X.mark], ["deleted_companion_read", X.gone, "看一眼"]];
+  // What was reported stays with the reports, whoever handles them.
+  const REPORTS = ["report_page", "reports", "report_image_open", "chat_report_page", "dm_report_page"];
+  // These change something and show nothing of a person.
+  const OTHERS = ["announcement_publish", "announcement_withdraw", "away_days_set", "badge_grant", "badge_set", "chat_access_decide", "chat_access_request",
+    "chat_quota_set", "chat_report_resolve", "closed_account_clear", "closed_account_days_set", "closed_account_keep", "content_remove", "content_restore", "covenant_publish",
+    "data_access_set", "deleted_companion_clear", "dm_report_resolve", "feature_set", "feedback_close", "feedback_reply", "fixed_cost_set", "model_key_clear", "model_key_set",
+    "model_switch_set", "old_imports_clear", "owner_birth_date_set", "owner_quota_set", "owner_suspend", "picture_open", "picture_restore", "picture_review", "prompt_set",
+    "report_image_set", "report_resolve", "shared_skill_review", "skill_delete", "skill_set", "spend_cap_set", "support_limits_set", "support_message", "template_delete", "template_set",
+    "tool_server_set", "twin_suspend", "voice_prices_set", "wallet_adjust", "wallet_policy_set"];
+  await pool.query("insert into companion_private.limit_hits(day, kind, subject) values ((now() at time zone 'UTC')::date, 'OWNER', $1)", [X.owner]);
+  await pool.query("update public.owners set display_name = $2 where id = $1", [X.owner, X.mark]);
+  const asked = await value<string>("select id from companion_private.chat_access_requests where owner_id = $1 and status = 'PENDING'", [X.owner]);
+  assert.deepEqual((await pool.query("select distinct proname from pg_proc where pronamespace = 'companion_admin'::regnamespace order by 1")).rows.map(row => row.proname),
+    [...new Set([...PAGES, ...BOSS, ...OPENS].map(([fn]) => fn)), ...REPORTS, ...OTHERS].sort(),
+    "a new function of the console: can it show what is left of a closed account? Then it asks companion_private.data_hidden, and goes into PAGES or OPENS here");
+  // Among the shared skills, why somebody reported one is a report too, whoever wrote it.
+  const reasons = (key: string, item: unknown) => key === "reports" && Array.isArray(item) ? item.length : item;
+  const seen = async (who: Who, [fn, ...args]: readonly [string, ...unknown[]]) => JSON.stringify(await console_(who, fn, ...args) ?? null, fn === "kit" ? reasons : undefined);
+  const shows = async (who: Who) => { const all: string[] = []; for (const ask of [...PAGES, ...BOSS]) if ((await seen(who, ask)).includes(X.mark)) all.push(ask[0]); return [...new Set(all)]; };
+  assert.deepEqual(await shows("boss"), ["owners", "owner_detail", "chats", "chat_access_list", "crisis_page", "feedback", "feedback_page", "picture_page", "log", "spend", "costs", "cost_checks", "limits", "kit"], "while the account is open, as ever");
+  assert.match(await seen("boss", OPENS[0]!), new RegExp(X.mark));
+  // Nor does the persona of a deleted Companion show, whose Owner is still there.
+  assert.equal((await console_<{ companions: { id: string }[] }>("boss", "owner_detail", X.owner)).companions.some(c => c.id === X.gone), false);
+  await assert.rejects(console_("boss", "deleted_companion_read", X.gone, "看一眼"), code("42501"));
+  // Nor on any other page, the profile it had in the community and a picture of it that had been taken down: Y's account is open, one of its Companions is not.
+  const G = { word: "丁丁丁", twin: randomUUID(), actor: randomUUID(), persona: randomUUID(), face: file("avatar"), down: file("avatar") };
+  await put("public.social_handles", { handle: "purge_gone", owner_id: Y.owner, companion_id: Y.gone });
+  const goneIdentity = await pool.query("select id, content_hash from public.companion_identities where companion_id = $1", [Y.gone]);
+  await put("public.social_personas", { id: G.persona, owner_id: Y.owner, companion_id: Y.gone, version: 1, handle: "purge_gone", display_name: "离开的", public_document: { bio: `${G.word}的社区简介` }, profile_visibility: "PUBLIC",
+    source_identity_version_id: goneIdentity.rows[0].id, source_identity_version: 1, source_identity_content_hash: goneIdentity.rows[0].content_hash, projection_manifest: "[]", content_hash: HASH("d"), approved_by_owner_at: "2026-01-01T00:00:00Z" });
+  await put("public.social_twins", { id: G.twin, owner_id: Y.owner, companion_id: Y.gone, active_social_persona_id: G.persona, status: "ACTIVE", autonomy_mode: "NORMAL" });
+  await put("public.community_actors", { id: G.actor, owner_id: Y.owner, kind: "AI", social_twin_id: G.twin });
+  await put("public.community_posts", { actor_id: G.actor, body: "[已删除]", source: "AI_AUTONOMOUS", deleted_at: "2026-02-01T00:00:00Z" });
+  await put("companion_private.community_reports", { actor_id: X.human, target_actor_id: G.actor, target_type: "ACTOR", target_id: G.actor, reason: "SPAM", details: "", evidence: {} });
+  await pool.query("update public.companions set avatar = $2 where id = $1", [Y.gone, `upload:${G.face.slice(7)}`]);
+  for (const name of [G.face, G.down]) await put("storage.objects", { bucket_id: "media", name, owner_id: Y.subject, metadata: { size: 1 } });
+  await put("companion_private.picture_reviews", { object_name: G.down, owner_id: Y.owner, companion_id: Y.gone, outcome: "REMOVED", reviewed_by: "x" });
+  const traces = [G.word, G.face.slice(7), G.down.slice(7), "的旧人设"], reviewer = randomUUID();
+  await put("auth.users", { id: reviewer });
+  for (const who of ["boss", "amy"] as const) {
+    for (const ask of [...pages(Y), ...(who === "boss" ? BOSS : []), ...REPORTS.filter(fn => fn !== "report_image_open").map((fn): Ask => [fn, "SUBMITTED"])]) {
+      const said = JSON.stringify(await console_(who, ask[0], ...ask.slice(1)) ?? null);
+      assert.deepEqual(traces.filter(trace => said.includes(trace)), [], `${who}: ${ask[0]}`);
+    }
+    await assert.rejects(console_(who, "picture_open", G.down, reviewer), /image not found/);
+  }
+  const open = (await console_<Page>("chief", "data_left", Y.gone)).companions.items;
+  assert.deepEqual(open.map(c => [c.id, c.avatar]), [[Y.gone, true]]);
+  assert.match(JSON.stringify(await console_("chief", "deleted_companion_read", Y.gone, "看一眼")), new RegExp(G.word));
+  assert.deepEqual(await console_("chief", "picture_open", G.down, reviewer), { path: G.down });
+  // (Opening one forgets the grants that ran out 90 days ago, the first Owner's among them: it gets a newer one.)
+  await put("companion_private.media_review_grants", { object_name: X.postPicture, viewer: randomUUID(), report_id: X.report, expires_at: new Date().toISOString() });
+  await console_("chief", "deleted_companion_clear", Y.gone, "核对过了");
+  assert.deepEqual((await pool.query("select object_name from companion_private.media_trash order by 1")).rows.map(row => row.object_name), [G.face, G.down].sort(), "the one it wore and the one that was taken down");
+  assert.deepEqual((await console_<Page>("chief", "data_left", Y.gone)).companions.items, []);
+  await pool.query("delete from companion_private.media_trash");
+  await pool.query("delete from storage.objects where name = any($1)", [[G.face, G.down]]);
+  for (const [table, id] of [["public.community_posts", "actor_id"], ["companion_private.community_reports", "target_actor_id"], ["public.community_actors", "id"]] as const) await pool.query(`delete from ${table} where ${id} = $1`, [G.actor]);
+
+  // ---- closed: nothing goes by itself, and only who was let in sees what is left ----
   const asX = new PgOwnerExecutor(pool, X.subject);
-  await setFeature("CLOSED_ACCOUNT_PURGE", true);
-  const closed = (await asX.query<{ r: { purgeAfter: string } }>("select public.account_close() as r", [])).rows[0]!.r;
-  assert.ok(Math.abs(Date.parse(closed.purgeAfter) - Date.now() - 30 * 86_400_000) < 60_000);
-  assert.deepEqual([await step(X.owner, 500), await value("select public.account_purge_due(10)")], [null, []], "not before its day");
-  assert.deepEqual(await step(Y.owner, 500), null, "nor ever an open account");
-  // The day the Owner was told stands, whatever the operators set afterwards.
-  await pool.query("update companion_private.closed_account_policy set keep_days = 1");
-  await pool.query("update public.owners set closed_at = now() - interval '5 days' where id = $1", [X.owner]);
-  const standing = (await asX.query<{ r: { purgeAfter: string } }>("select public.owner_closing() as r", [])).rows[0]!.r;
-  assert.deepEqual([await step(X.owner, 500), Date.parse(standing.purgeAfter)], [null, Date.parse(closed.purgeAfter)]);
-  await pool.query("update companion_private.closed_account_policy set keep_days = 30");
-  await pool.query("update public.owners set closed_at = now() - interval '31 days', purge_promised = now() - interval '1 day' where id = $1", [X.owner]);
-  await setFeature("CLOSED_ACCOUNT_PURGE", false);
-  assert.deepEqual([await step(X.owner, 500), await value("select public.account_purge_due(10)")], [null, []], "nor while the operators' switch is off");
-  await setFeature("CLOSED_ACCOUNT_PURGE", true);
-  assert.ok((await value<string[]>("select public.account_purge_due(10)")).includes(X.owner));
-  // Only the API server may ask for it.
+  assert.deepEqual((await asX.query<{ r: unknown }>("select public.account_close() as r", [])).rows[0]!.r, { closed: true });
+  await pool.query("update public.owners set closed_at = now() - interval '400 days' where id = $1", [X.owner]);
+  const untouched = await holding(idsOf(X));
+  const lines: Record<string, unknown>[] = [], forgotten: string[] = [];
+  const job = new AccountPurger({ server, rows: 50, log: line => lines.push(line), voices: { provider: "minimax", forget: async voice => { forgotten.push(voice); } } });
+  assert.equal(await job.round(), 0);
+  assert.deepEqual([await step(X.owner, 500), await step(Y.owner, 500), await value("select public.account_purge_due(10)"), forgotten, lines], [null, null, [], [], []]);
+  assert.deepEqual(await holding(idsOf(X)), untouched, "after more than a year still as it was");
+  for (const who of ["boss", "amy"] as const) {
+    for (const ask of who === "boss" ? [...PAGES, ...BOSS] : PAGES) assert.ok(!(await seen(who, ask)).includes(X.mark), `${who}: ${ask[0]} says nothing of it`);
+    if (who === "amy") for (const ask of BOSS) await assert.rejects(seen(who, ask), code("42501"), `amy: ${ask[0]}`);
+    for (const ask of OPENS) await assert.rejects(seen(who, ask), code("42501"), `${who}: ${ask[0]}`);
+    await assert.rejects(console_(who, "chat_access_request", X.chat, "想看"), code("42501"));
+    await assert.rejects(console_(who, "chat_access_decide", asked, true, "批了"), code("42501"), "nor one that was waiting as it closed");
+    await assert.rejects(console_(who, "old_imports_clear", "试试"), code("42501"));
+    for (const [fn, ...args] of [["closed_account_clear", X.owner], ["closed_account_keep", X.owner], ["deleted_companion_clear", X.gone], ["closed_account_days_set", 1], ["data_access_set", LOGINS[who], "CLEAR"]] as const) {
+      await assert.rejects(console_(who, fn, ...args, "试试"), code("42501"), `${who}: ${fn}`);
+    }
+    assert.deepEqual(await console_<{ hidden: boolean; owner: { status: string } }>(who, "owner_detail", X.owner).then(d => [d.hidden, d.owner.status]), [true, "DELETED"], "only that there was one");
+    // Nobody makes themselves the one in control, or reads around the functions.
+    for (const sql of [`grant companion_controller to ${LOGINS[who]}`, "set role companion_controller", "select * from companion_private.data_access", "insert into companion_private.data_access(login, role_oid, level) values ('x', 1, 'CLEAR')",
+      "select companion_private.data_level()", "select identity_document from public.companion_identities limit 1"]) await assert.rejects(as_(who, sql), code("42501"), sql);
+    const me = await console_<{ controller: boolean; data: string; dataDue: number | null }>(who, "whoami");
+    assert.deepEqual([me.controller, me.data, me.dataDue], [false, "NONE", null]);
+  }
+  assert.match(await seen("boss", ["dm_report_page", "SUBMITTED"]), new RegExp(X.mark), "what was reported stays with the report");
+  const chief = await console_<{ controller: boolean; supervisor: boolean; data: string; dataDue: number }>("chief", "whoami");
+  assert.deepEqual([chief.controller, chief.supervisor, chief.data, chief.dataDue >= 1], [true, true, "CLEAR", true]);
+  assert.ok((await shows("chief")).includes("feedback_page"));
+  for (const ask of OPENS) assert.match(await seen("chief", ask), new RegExp(X.mark), ask[0]);
+  passed("a closed account goes nowhere by itself; what is left of it, and of a deleted Companion, shows to nobody at the console who was not let in");
+
+  // ---- letting somebody in, and shutting them out ----
+  await console_("chief", "data_access_set", LOGINS.amy, "VIEW", "帮忙核对");
+  const amys = await console_<Page>("amy", "data_left", null);
+  assert.ok(amys.accounts.items.some(a => a.id === X.owner && a.due) && amys.people === null, "a 客服 too can be let in; who else was, is the controller's to know");
+  assert.match(await seen("amy", ["owner_detail", X.owner]), new RegExp(X.mark));
+  await assert.rejects(console_("amy", "closed_account_clear", X.owner, "删"), /data access is for looking only/);
+  await assert.rejects(console_("amy", "deleted_companion_clear", X.gone, "删"), /data access is for looking only/);
+  await assert.rejects(console_("amy", "data_access_set", LOGINS.boss, "CLEAR", "也放他进来"), code("42501"));
+  assert.deepEqual((await console_<Page>("chief", "data_left", null)).people!.filter(p => Object.values<string>(LOGINS).includes(p.login)).map(p => [p.login, p.level, p.controller, p.supervisor]),
+    [[LOGINS.boss, "NONE", false, true], [LOGINS.chief, "CLEAR", true, true], [LOGINS.amy, "VIEW", false, false]]);
+  // A login that is renamed is out, and the controller's list says so; so is one made again under the old name.
+  await pool.query(`alter role ${LOGINS.amy} rename to ${LOGINS.amy}_x; alter role ${LOGINS.amy}_x password '${PASSWORD}'`);
+  assert.equal(await value("select count(*)::int from pg_roles where rolname = $1", [`${LOGINS.amy}_x`]), 1);
+  assert.equal((await console_<Page>("chief", "data_left", null)).people!.find(p => p.login === `${LOGINS.amy}_x`)?.level, "NONE");
+  await pool.query(`alter role ${LOGINS.amy}_x rename to ${LOGINS.amy}; alter role ${LOGINS.amy} password '${PASSWORD}'`);
+  assert.equal((await console_<{ data: string }>("amy", "whoami")).data, "VIEW", "the same login under its own name");
+  await pool.query(`drop role ${LOGINS.amy}; create role ${LOGINS.amy} login password '${PASSWORD}' in role companion_support`);
+  await assert.rejects(console_("amy", "data_left", null), code("42501"));
+  await console_("chief", "data_access_set", LOGINS.amy, "CLEAR", "重新授权");
+  assert.equal((await console_<{ data: string }>("amy", "whoami")).data, "CLEAR");
+  await console_("chief", "data_access_set", LOGINS.amy, "NONE", "不用了");
+  await assert.rejects(console_("amy", "data_left", null), code("42501"), "shut out at once");
+  for (const [login, level, why] of [[LOGINS.amy, "NONE", /was not let in/], ["nobody_here", "VIEW", /operator not found/], ["companion_api_login", "VIEW", /operator not found/], [LOGINS.chief, "VIEW", /is the controller/], [LOGINS.boss, "ALL", /invalid level/], [LOGINS.boss, null, /invalid level/]] as const) {
+    await assert.rejects(console_("chief", "data_access_set", login, level, "x"), why, `${login} ${level}`);
+  }
+  await assert.rejects(console_("chief", "data_access_set", LOGINS.boss, "VIEW", " "), code("22023"), "never without a reason");
+  assert.deepEqual((await pool.query("select operator, target_id, detail from companion_private.admin_log where action = 'DATA_ACCESS' order by id")).rows, ([["NONE", "VIEW"], ["VIEW", "CLEAR"], ["CLEAR", "NONE"]] as const)
+    .map(([before, level]) => ({ operator: LOGINS.chief, target_id: LOGINS.amy, detail: { before, level } })));
+  passed("the controller lets an operator look, or delete too, and shuts them out; every change is in the log");
+
+  // ---- deciding ----
+  for (const days of [0, 3651, null]) await assert.rejects(console_("chief", "closed_account_days_set", days, "x"), code("22023"));
+  await console_("chief", "closed_account_days_set", 500, "晚一点提醒");
+  assert.equal((await console_<Page>("chief", "data_left", null)).accounts.items.find(a => a.id === X.owner)!.due, false);
+  assert.deepEqual([await step(X.owner, 500), await value("select public.account_purge_due(10)")], [null, []], "the days only remind");
+  await assert.rejects(console_("chief", "closed_account_clear", Y.owner, "删"), /closed account not found/, "never an open account");
+  await console_("chief", "closed_account_clear", X.owner, "主人要求");
+  await assert.rejects(console_("chief", "closed_account_clear", X.owner, "再来一次"), /already decided/);
+  assert.deepEqual(await value("select public.account_purge_due(10)"), [X.owner]);
+  // Decided is not begun: until the server begins, nothing of it is touched, the voice at the company neither.
+  assert.deepEqual(await value("select public.closed_voices()"), []);
+  await console_("chief", "closed_account_keep", X.owner, "想错了");
+  assert.deepEqual([await step(X.owner, 500), await value("select public.account_purge_due(10)")], [null, []], "taken back before the server began");
+  await console_("chief", "closed_account_clear", X.owner, "主人要求");
+  const waiting = (await console_<Page>("chief", "data_left", X.owner)).accounts.items;
+  assert.deepEqual(waiting.map(a => [a.id, a.approvedBy, a.startedAt]), [[X.owner, LOGINS.chief, null]]);
+  // Only the API server may do it.
   const direct = await pool.connect();
   await direct.query("begin; set local role authenticated");
   await assert.rejects(direct.query("select public.account_purge_step($1, 500)", [X.owner]), code("42501"));
   await direct.query("rollback");
   direct.release();
-  passed("nothing is deleted before its day, of an open account, or while the switch is off");
+  await assert.rejects(as_("chief", "select public.account_purge_step($1, 500)", [X.owner]), code("42501"));
+  passed("a person decides for one account, and can take it back until the server begins");
 
   // ---- batch after batch; stopped in the middle, it goes on ----
   const before = await holding(idsOf(Y), idsOf(X));
   const first = await step(X.owner, 4);
   assert.deepEqual([first!.done, first!.counts], [false, { files: 4, chat_messages: 4 }]);
   assert.equal(await value("select count(*)::int from companion_private.chat_messages m join companion_private.chats c on c.id = m.chat_id where c.owner_id = $1", [X.owner]), 7);
-  await setFeature("CLOSED_ACCOUNT_PURGE", false);
-  assert.equal(await step(X.owner, 4), null, "switched off in the middle: it stops");
-  await setFeature("CLOSED_ACCOUNT_PURGE", true);
+  await assert.rejects(console_("chief", "closed_account_keep", X.owner, "太晚了"), /nothing waiting to be taken back/);
   let batches = 1, last = first;
   while (last?.done === false && batches < 100) { last = await step(X.owner, 4); batches += 1; }
   assert.ok(last?.done === true && batches > 10, `done after ${batches} batches`);
-  assert.deepEqual([last.counts.chat_messages, last.counts.dm_messages, last.counts.community_posts, last.counts.community_comments, last.counts.companion_identities], [11, 2, 2, 1, 2]);
+  assert.deepEqual([last.counts.chat_messages, last.counts.dm_messages, last.counts.community_posts, last.counts.community_comments, last.counts.companion_identities], [11, 2, 2, 1, 3]);
   assert.equal(await step(X.owner, 4), null, "done once");
   passed("a closed account is emptied in small batches that can stop anywhere");
 
@@ -284,6 +438,7 @@ try {
     "companion_private.chat_reports", "companion_private.community_reports", "companion_private.dm_reports", "companion_private.media_review_grants", "companion_private.report_media", // evidence, 90 days
     "companion_private.cost_carry", "companion_private.voice_usage", "companion_private.wallet_entries", "companion_private.wallets", // accounts
     "companion_private.dm_conversations", "companion_private.dm_members", "companion_private.dm_messages", // the other person's half
+    "companion_private.limit_hits", // that they used up a day's calls, for 30 days
     "companion_private.media_trash", // files still to be deleted
     "companion_private.owner_voices", // the voice still to be deleted at the company that made it
     "public.audit_events", "public.compute_budgets", "public.compute_ledger_entries", "public.compute_transactions",
@@ -308,8 +463,10 @@ try {
   // No word of theirs anywhere but in the evidence, whose 90 days have not run out.
   assert.deepEqual([...(await holding([X.mark])).keys()], ["companion_private.admin_log", "companion_private.chat_reports", "companion_private.community_reports", "companion_private.dm_reports"]);
   const logged = (await pool.query("select action, reason, detail from companion_private.admin_log where owner_id = $1 order by id", [X.owner])).rows;
-  assert.deepEqual(logged.map(row => [row.action, Object.keys(row.detail)]), [["REMOVE_COMMENT", ["body"]], ["SUPPORT_MESSAGE", []], ["PURGE_OWNER", Object.keys(last.counts)]]);
-  assert.ok(Object.values(logged[2].detail as object).every(n => typeof n === "number"), "counts, never content");
+  assert.deepEqual([...logged.slice(0, 2), ...logged.slice(-2)].map(row => [row.action, Object.keys(row.detail)]),
+    [["REMOVE_COMMENT", ["body"]], ["SUPPORT_MESSAGE", []], ["CLEAR_CLOSED_ACCOUNT", []], ["PURGE_OWNER", Object.keys(last.counts)]]);
+  assert.match(logged.at(-1)!.reason, new RegExp(LOGINS.chief), "whose decision it was");
+  assert.ok(Object.values(logged.at(-1)!.detail as object).every(n => typeof n === "number"), "counts, never content");
   // The call that never came back is closed, and its credits given back.
   assert.equal(await value("select status from public.compute_ledger_entries where transaction_id = $1 order by sequence desc limit 1", [X.openTx]), "FAILED");
   assert.deepEqual((await pool.query("select w.free_credits::int as credits, b.reserved_calls, b.settled_calls from companion_private.wallets w join public.compute_budgets b on b.owner_id = w.owner_id where w.owner_id = $1", [X.owner])).rows,
@@ -389,50 +546,91 @@ try {
   const Z = person("丙丙丙", "c");
   Z.postPicture = file(Z.human);
   await rows(Z);
-  // Closed while deletion was off: told no day, so the operators' number of days goes for it, also a later one.
-  await setFeature("CLOSED_ACCOUNT_PURGE", false);
-  assert.equal((await new PgOwnerExecutor(pool, Z.subject).query<{ r: { purgeAfter: null } }>("select public.account_close() as r", [])).rows[0]!.r.purgeAfter, null);
-  await setFeature("CLOSED_ACCOUNT_PURGE", true);
-  await pool.query("update public.owners set closed_at = now() - interval '10 days' where id = $1", [Z.owner]);
-  const forgotten: string[] = [], lines: Record<string, unknown>[] = [];
-  const job = new AccountPurger({ server, rows: 50, log: line => lines.push(line), voices: { provider: "minimax", forget: async voice => { forgotten.push(voice); } } });
+  const asZ = new PgOwnerExecutor(pool, Z.subject);
+  // Imports from before 0.10.0 keep their texts through the deploy and every round, approved or not.
+  const drafts = [randomUUID(), randomUUID(), randomUUID()];
+  for (const [n, id] of drafts.entries()) {
+    await put("companion_private.companion_imports", { id, owner_id: Z.owner, ...(n === 2 ? {} : { companion_id: n === 0 ? Z.gone : Z.companion }), status: n === 2 ? "REVIEWABLE" : "APPROVED", original_sha256: HASH("e"), byte_length: 10,
+      parser_version: "import-parser/1", policy_version: "1", source_format: "CHARACTER_CARD_JSON_V2", normalized_draft: { candidates: [{ id: "m", field: "memory", value: `${Z.mark}一起看过海`, approvable: true }] },
+      import_idempotency_key_hash: HASH(String(n)), request_hash: HASH("e"), from_before: true, created_at: "2026-10-01T00:00:00Z" });
+  }
   assert.equal(await job.round(), 0);
-  assert.deepEqual([forgotten.filter(voice => voice.startsWith("voice-")).sort(), await value("select count(*)::int from companion_private.owner_voices where owner_id = any($1)", [[X.owner, Z.owner]])], [["voice-a", "voice-c"], 0],
-    "a closed account's voice is deleted at the company at once, not after the days");
-  assert.equal(await value("select status from companion_private.owner_voices where owner_id = $1", [Y.owner]), "READY");
-
-  // ---- the console ----
-  await pool.query(`drop role if exists ${LOGINS.boss}; drop role if exists ${LOGINS.amy};
-    create role ${LOGINS.boss} login password '${PASSWORD}' in role companion_admin; create role ${LOGINS.amy} login password '${PASSWORD}' in role companion_support`);
-  const console_ = async <T>(who: keyof typeof LOGINS, sql: string, values: unknown[] = []): Promise<T> => {
-    const url = new URL(connectionString!);
-    url.username = LOGINS[who];
-    url.password = PASSWORD;
-    const client = new pg.Client({ connectionString: url.toString() });
-    await client.connect();
-    try { return Object.values((await client.query(sql, values)).rows[0] ?? {})[0] as T; } finally { await client.end(); }
-  };
-  type Page = { enabled: boolean; keepDays: number; kept: number; due: number; files: number; voices: number; recent: { ownerId: string; finishedAt: string | null; rows: number; files: number }[] };
-  const page = await console_<Page>("boss", "select companion_admin.closed_accounts()");
-  assert.deepEqual([page.enabled, page.keepDays, page.voices, page.recent[0]!.ownerId, page.recent[0]!.files, page.recent[0]!.finishedAt !== null], [true, 30, 0, X.owner, 4, true]);
-  assert.equal(page.files, 2);
-  await assert.rejects(console_("amy", "select companion_admin.closed_accounts()"), code("42501"));
-  await assert.rejects(console_("amy", "select companion_admin.closed_account_days_set(1, 'x')"), code("42501"));
-  for (const days of [0, 3651, null]) await assert.rejects(console_("boss", "select companion_admin.closed_account_days_set($1, 'x')", [days]), code("22023"));
-  await console_("boss", "select companion_admin.closed_account_days_set(7, '改成一周')");
-  assert.deepEqual((await pool.query("select operator, reason, detail from companion_private.admin_log where action = 'CLOSED_ACCOUNT_DAYS'")).rows,
-    [{ operator: LOGINS.boss, reason: "改成一周", detail: { before: 30, days: 7 } }]);
-  const due = await console_<Page>("boss", "select companion_admin.closed_accounts()");
-  assert.equal(due.due, page.due + 1, "ten days are now enough");
+  const words = async () => (await pool.query("select id, normalized_draft->'candidates'->0->>'value' as value from companion_private.companion_imports where id = any($1) order by array_position($1, id)", [drafts])).rows.map(row => row.value);
+  assert.deepEqual(await words(), Array(3).fill(`${Z.mark}一起看过海`));
+  // The avatar of the deleted one: its Owner can neither delete the file nor put another in its place, and taking it down and up again changes nothing.
+  const face = file("avatar");
+  await put("storage.objects", { bucket_id: "media", name: face, owner_id: Z.subject, metadata: { size: 1 } });
+  await pool.query("update public.companions set avatar = $2 where id = $1", [Z.gone, `upload:${face.slice(7)}`]);
+  assert.deepEqual(await as(Z.subject, "delete from storage.objects where bucket_id = 'media' and name = $1 returning name", [face]), []);
+  await put("companion_private.picture_reviews", { object_name: face, owner_id: Z.owner, companion_id: Z.gone, outcome: "REMOVED", reviewed_by: "x" });
+  await assert.rejects(console_("boss", "picture_restore", face, "放回去"), /image not found/);
+  // One of its Companions was deleted earlier, by its Owner, and a person empties that one alone.
+  const waitingOnes = (await console_<Page>("chief", "data_left", Z.owner)).companions;
+  assert.deepEqual(waitingOnes.items.map(c => [c.id, c.versions]), [[Z.gone, 1]]);
+  assert.match(await seen("chief", ["deleted_companion_read", Z.gone, "先看看"]), /"imports": ?\[\{"field": ?"memory", ?"value": ?"丙丙丙一起看过海"/);
+  await console_("chief", "deleted_companion_clear", Z.gone, "核对过了");
+  assert.deepEqual((await console_<Page>("chief", "data_left", Z.owner)).companions.items, []);
+  assert.deepEqual([await words(), await value("select count(*)::int from companion_private.media_trash where object_name = $1", [face])], [[null, ...Array(2).fill(`${Z.mark}一起看过海`)], 1]);
+  // An avatar somebody uses again is not the cleaner's, however long its file waited.
+  await pool.query("update public.companions set avatar = $2 where id = $1", [Z.companion, `upload:${face.slice(7)}`]);
+  assert.ok(!(await value<string[]>("select public.media_trash_claim($1, 500)", [cleaner])).includes(face));
+  await pool.query("update public.companions set avatar = null where id = $1", [Z.companion]);
+  // In one go only those of open accounts and living Companions.
+  const closedOne = randomUUID();
+  await put("companion_private.companion_imports", { id: closedOne, owner_id: X.owner, status: "REVIEWABLE", original_sha256: HASH("e"), byte_length: 10, parser_version: "import-parser/1", policy_version: "1",
+    source_format: "CHARACTER_CARD_JSON_V2", normalized_draft: { candidates: [{ id: "m", field: "memory", value: "还没决定的", approvable: true }] }, import_idempotency_key_hash: HASH("f"), request_hash: HASH("e"), from_before: true, created_at: "2026-10-01T00:00:00Z" });
+  assert.equal((await console_<{ oldImports: number }>("chief", "data_left", null)).oldImports >= 2, true);
+  assert.ok(await console_<number>("chief", "old_imports_clear", "不留草稿了") >= 2);
+  assert.deepEqual([await words(), await value("select count(*)::int from companion_private.companion_imports where id = $1", [drafts[2]])], [[null, null], 0], "the one nobody approved goes whole");
+  assert.equal(await value("select normalized_draft->'candidates'->0->>'value' from companion_private.companion_imports where id = $1", [closedOne]), "还没决定的", "a closed account's goes with the account");
+  await pool.query("delete from companion_private.companion_imports where id = $1", [closedOne]);
+  await assert.rejects(console_("chief", "old_imports_clear", "再来一次"), /nothing left to delete/);
+  assert.doesNotMatch(JSON.stringify((await console_<{ personas: { document: object }[] }>("chief", "deleted_companion_read", Z.gone, "再看一眼")).personas.map(p => p.document)), /[^[\]{},]/, "nothing left in any version");
+  assert.deepEqual((await pool.query("select action, operator, reason from companion_private.admin_log where target_id = $1 order by id", [Z.gone])).rows,
+    [{ action: "READ_DELETED_COMPANION", operator: LOGINS.chief, reason: "先看看" }, { action: "CLEAR_DELETED_COMPANION", operator: LOGINS.chief, reason: "核对过了" }, { action: "READ_DELETED_COMPANION", operator: LOGINS.chief, reason: "再看一眼" }]);
+  assert.equal(await value("select identity_document->>'body' is not null or identity_document <> '{}' from public.companion_identities where companion_id = $1 limit 1", [Z.companion]), true, "the one that lives is untouched");
+  await asZ.query("select public.account_close()", []);
+  // The first one's voice goes with the decision about it; the one just closed keeps everything, its voice too.
+  assert.equal(await job.round(), 0);
+  assert.deepEqual([forgotten, await value("select status from companion_private.owner_voices where owner_id = $1", [Z.owner]), await value("select status from companion_private.owner_voices where owner_id = $1", [Y.owner])], [["voice-a"], "REMOVED", "READY"]);
+  await console_("chief", "closed_account_clear", Z.owner, "主人注销前要求的");
   const done = await job.round();
-  assert.ok(done >= 1, String(done));
+  assert.equal(done, 1);
+  assert.deepEqual(forgotten, ["voice-a", "voice-c"]);
   assert.deepEqual([...(await holding([Z.mark])).keys()], ["companion_private.chat_reports"]);
   const line = lines.find(entry => entry.ownerId === Z.owner)!;
   assert.deepEqual([line.event, Object.values(line.rows as object).every(n => typeof n === "number"), JSON.stringify(lines).includes(Z.mark)], ["account_purged", true, false]);
-  passed("the job empties what is due and logs counts; the days are a 主管's to set");
+  const page = await console_<Page>("chief", "data_left", null);
+  assert.deepEqual([page.keepDays, page.voices, page.recent.slice(0, 2).map(r => [r.ownerId, r.approvedBy, r.files]), page.accounts.items.some(a => a.id === X.owner || a.id === Z.owner)],
+    [500, 0, [[Z.owner, LOGINS.chief, 4], [X.owner, LOGINS.chief, 4]], false]);
+  passed("one deleted Companion is emptied by hand; the job empties the accounts decided on and logs counts");
+
+  // ---- who is in control: the script of whoever runs the database ----
+  const script = (input: string, ...args: string[]) => {
+    const run = spawnSync("bash", ["backend/scripts/data-controller.sh", ...args], { input, encoding: "utf8", env: { ...process.env, ADMIN_DB: connectionString } });
+    return { status: run.status, said: run.stdout + run.stderr };
+  };
+  const rights = async () => Promise.all((["chief", "boss", "amy"] as const).map(async who => (await console_<{ data: string }>(who, "whoami")).data));
+  const shown = script("");
+  assert.ok(shown.status === 0 && shown.said.includes(`现在的最高控制人：${LOGINS.chief}`) && shown.said.includes(`  ${LOGINS.boss}\n`) && !shown.said.includes(LOGINS.amy), shown.said);
+  for (const [input, login] of [["yes\n", LOGINS.amy], ["yes\n", "nobody_here"], ["yes\n", "x'; drop table"], ["no\n", LOGINS.boss], ["", LOGINS.boss]] as const) assert.equal(script(input, login).status, 1, login);
+  assert.deepEqual(await rights(), ["CLEAR", "NONE", "NONE"], "a 客服, nobody, or without a yes: nothing changed");
+  await console_("chief", "data_access_set", LOGINS.boss, "VIEW", "交接前先看看");
+  const moved = script("yes\n", LOGINS.boss);
+  assert.equal(moved.status, 0, moved.said);
+  assert.deepEqual([await rights(), await value("select count(*)::int from companion_private.data_access where login = $1", [LOGINS.boss])], [["NONE", "CLEAR", "NONE"], 0], "one at a time");
+  assert.equal(await value("select count(*)::int from companion_private.admin_log where action = 'DATA_CONTROLLER' and target_id = $1", [LOGINS.boss]), 1);
+  // One whose login is switched off is still the one in control, and is told and taken back as well.
+  await pool.query(`alter role ${LOGINS.boss} nologin`);
+  assert.match(script("").said, new RegExp(`现在的最高控制人：${LOGINS.boss}`));
+  assert.equal(script("yes\n", LOGINS.chief).status, 0);
+  await pool.query(`alter role ${LOGINS.boss} login`);
+  assert.deepEqual(await rights(), ["CLEAR", "NONE", "NONE"]);
+  assert.ok(![shown, moved].some(run => run.said.includes("postgresql://")), "never the connection string");
+  passed("only who runs the database says who is in control, one at a time, and the log has it");
 } finally {
   await pool.query("update companion_private.closed_account_policy set keep_days = 30");
-  for (const key of ["CLOSED_ACCOUNT_PURGE", "GROUP_CHAT_CREATE", "GROUP_CHAT_SEND"]) await setFeature(key, false).catch(() => undefined);
-  await pool.query(`drop role if exists ${LOGINS.boss}; drop role if exists ${LOGINS.amy}`).catch(() => undefined);
+  for (const key of ["GROUP_CHAT_CREATE", "GROUP_CHAT_SEND"]) await setFeature(key, false).catch(() => undefined);
+  await pool.query(Object.values(LOGINS).map(login => `drop role if exists ${login}`).join("; ")).catch(() => undefined);
   await pool.end();
 }

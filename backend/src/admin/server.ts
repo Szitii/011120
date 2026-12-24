@@ -31,7 +31,7 @@ import { checkUrl } from "../connections/guard.ts";
 import type { Reviewer } from "./reviewer.ts";
 import { LEGAL_DOCUMENTS } from "../../../contracts/legal.ts";
 import { LEGAL_VERSIONS } from "../legal.ts";
-import { legalPage, type ClosedAccounts, type LegalCounts } from "./pages.ts";
+import { dataOnly, dataPage, deletedCompanionPage, legalPage, type DataLeft, type DeletedCompanion, type LegalCounts } from "./pages.ts";
 
 /** On the tailnet: the console's machine name, and each allowed Tailscale login with their own database login. */
 export interface Tailnet {
@@ -76,6 +76,8 @@ const ROUTES = {
   chatReport: new RegExp(`^/chat-reports/(${UUID})/resolve$`),
   dmReport: new RegExp(`^/dm-reports/(${UUID})/(resolve|window)$`),
   access: new RegExp(`^/access/(${UUID})/(approve|reject)$`),
+  deletedCompanion: new RegExp(`^/data/companions/(${UUID})/(read|clear)$`),
+  closedAccount: new RegExp(`^/data/accounts/(${UUID})/(clear|keep)$`),
   uuid: new RegExp(`^${UUID}$`),
 };
 const HEADERS = {
@@ -195,9 +197,10 @@ export function createAdminServer(options: AdminServerOptions): Server {
       return feedbackPage(zone, { ...threads, waiting: counts.feedback }, state, done, open, waitingOnly);
     }
     if (path === "/covenant") return covenantPage(zone, await db.call<Covenant>("covenant"), done);
-    if (path === "/legal") {
-      const [counts, closed] = await Promise.all([db.call<LegalCounts>("legal", LEGAL_VERSIONS), db.call<ClosedAccounts>("closed_accounts")]);
-      return legalPage(zone, LEGAL_DOCUMENTS, counts, closed, done);
+    if (path === "/legal") return legalPage(LEGAL_DOCUMENTS, await db.call<LegalCounts>("legal", LEGAL_VERSIONS), done);
+    if (path === "/data") {
+      const search = (query.get("q") ?? "").trim();
+      return dataPage(zone, await db.call<DataLeft>("data_left", search === "" ? null : search), me, search, done);
     }
     if (path === "/badges") return badgesPage((await db.call<{ items: BadgeRow[] }>("badges")).items, done);
     if (path === "/announcements") {
@@ -298,6 +301,9 @@ export function createAdminServer(options: AdminServerOptions): Server {
       // Like reading a chat: nothing changes, so no tick; the database logs the read with its reason.
       return dmWindowPage(zone, await db.call<DmWindow>("dm_report_window", m[1], reason), reason);
     }
+    if ((m = ROUTES.deletedCompanion.exec(path)) && m[2] === "read") {
+      return deletedCompanionPage(zone, await db.call<DeletedCompanion>("deleted_companion_read", m[1], reason));
+    }
     if (form.confirm !== "yes") throw new AdminRefusal("请勾选“确认”再提交。");
     if ((m = ROUTES.chatReport.exec(path) ?? ROUTES.dmReport.exec(path))) {
       if (form.resolution !== "NONE" && form.resolution !== "HANDLED") throw new AdminRefusal("请选择怎么处理。");
@@ -359,8 +365,17 @@ export function createAdminServer(options: AdminServerOptions): Server {
       const companion = (form.companion ?? "").trim().toLowerCase();
       if (!new RegExp(`^${UUID}$`).test(companion) || (form.badge ?? "") === "") throw new AdminRefusal("请填完整的家机编号,并选一个徽章。");
       await db.call("badge_grant", companion, form.badge, form.grant !== "off", reason);
-    } else if (path === "/legal/keep-days") {
-      if (!/^\d{1,4}$/.test(form.days ?? "")) throw new AdminRefusal("保留天数要填 1 到 3650 的整数。");
+    } else if ((m = ROUTES.deletedCompanion.exec(path))) {
+      await db.call("deleted_companion_clear", m[1], reason);
+    } else if ((m = ROUTES.closedAccount.exec(path))) {
+      await db.call(m[2] === "clear" ? "closed_account_clear" : "closed_account_keep", m[1], reason);
+    } else if (path === "/data/imports/clear") {
+      await db.call("old_imports_clear", reason);
+    } else if (path === "/data/access") {
+      if (!/^[A-Za-z_][\w$.-]{0,62}$/.test(form.login ?? "") || !["NONE", "VIEW", "CLEAR"].includes(form.level ?? "")) throw new AdminRefusal("请选择给谁、可以做什么。");
+      await db.call("data_access_set", form.login, form.level, reason);
+    } else if (path === "/data/keep-days") {
+      if (!/^\d{1,4}$/.test(form.days ?? "")) throw new AdminRefusal("天数要填 1 到 3650 的整数。");
       await db.call("closed_account_days_set", Number(form.days), reason);
     } else if (path === "/covenant") {
       const body = (form.body ?? "").replace(/\r\n?/g, "\n").trim();
@@ -535,13 +550,19 @@ export function createAdminServer(options: AdminServerOptions): Server {
     if (!("db" in entered)) return entered;
     const { db, host } = entered;
     let back = "/reports";
-    let supervisor = false;
+    let supervisor = false, data: Me["data"] = "NONE";
     try {
       // 主管 or 客服 (migration 0096): a 客服 is kept off the 主管's pages here, and refused by the database too.
       const me = await db.call<Me>("whoami");
       supervisor = me.supervisor;
+      // Anything but a clear yes is a no.
+      data = me.data === "VIEW" || me.data === "CLEAR" ? me.data : "NONE";
       if (!supervisor && supervisorOnly(method, url.pathname)) {
-        return { status: 403, body: forRole(errorPage("只有主管能用", "这一页只有主管能看、能改。", "/reports"), false) };
+        return { status: 403, body: forRole(errorPage("只有主管能用", "这一页只有主管能看、能改。", "/reports"), false, data) };
+      }
+      // What stays behind of deleted Companions and closed accounts: for the controller and whoever they let in.
+      if (data === "NONE" && dataOnly(url.pathname)) {
+        return { status: 403, body: forRole(errorPage("没有授权", "这一页只有最高控制人和 TA 授权的人能打开。", "/reports"), supervisor) };
       }
       if (method === "GET") {
         if (url.pathname === "/") return { location: "/reports" };
@@ -553,7 +574,7 @@ export function createAdminServer(options: AdminServerOptions): Server {
           return undefined;
         }) : null]);
         if (typeof body !== "string") return { status: 200, body };
-        return { status: 200, body: forRole(withPending(limits === null ? body : withAlerts(body, zone, limits, keys), ...waiting), supervisor) };
+        return { status: 200, body: forRole(withPending(limits === null ? body : withAlerts(body, zone, limits, keys), ...waiting, me.dataDue ?? 0), supervisor, data) };
       }
       if (method !== "POST") return { status: 405, body: errorPage("不支持", "不支持这种请求。", back) };
       // A form must come from the console's own pages: any other origin (another site, another port
@@ -576,10 +597,10 @@ export function createAdminServer(options: AdminServerOptions): Server {
         const to = shown?.back ?? back;
         return { location: `${to}${to.includes("?") ? "&" : "?"}ok=1` };
       }
-      return { status: 200, body: forRole(withPending(shown, ...await pending(db)), supervisor) };
+      return { status: 200, body: forRole(withPending(shown, ...await pending(db), me.dataDue ?? 0), supervisor, data) };
     } catch (error) {
-      if (error instanceof NotFound) return { status: 404, body: forRole(errorPage("没有这个页面", "没有找到这个页面或对象。", "/reports"), supervisor) };
-      if (error instanceof AdminRefusal) return { status: 409, body: forRole(errorPage("没有执行", error.message, back), supervisor) };
+      if (error instanceof NotFound) return { status: 404, body: forRole(errorPage("没有这个页面", "没有找到这个页面或对象。", "/reports"), supervisor, data) };
+      if (error instanceof AdminRefusal) return { status: 409, body: forRole(errorPage("没有执行", error.message, back), supervisor, data) };
       throw error;
     }
   }

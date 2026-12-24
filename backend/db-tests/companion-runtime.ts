@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { createMobileDevHttpServer } from "../src/dev/mobile-http-server.ts";
 import { PostgresChatAdapter } from "../src/chat/postgres.ts";
@@ -166,7 +165,10 @@ try {
   assert.deepEqual([await remove(B.subject, faceA), await remove(A.subject, faceA)], [0, 1], "and only its owner deletes it");
   assert.equal(await remove(A.subject, facePrivate), 0);
   assert.equal((await call(0, `companions/${shy}`, "DELETE")).status, 200);
-  assert.equal(await remove(A.subject, facePrivate), 1, "a deleted Companion does not hold on to its file");
+  assert.equal(await remove(A.subject, facePrivate), 0, "a deleted Companion keeps its file, until a person empties it");
+  await pool.query("select companion_admin.deleted_companion_clear($1, '清理')", [shy]);
+  await pool.query("delete from companion_private.media_trash");
+  assert.equal(await remove(A.subject, facePrivate), 1);
   // At most 20 uploads an hour and 30 files kept. A has one file left (the seeded Companion's).
   const more = (n: number, age: string) => pool.query(`insert into storage.objects(bucket_id, name, owner_id, created_at)
     select 'media', 'avatar/' || gen_random_uuid() || '.jpg', $1, now() - $3::interval from generate_series(1, $2)`, [A.subject, n, age]);
@@ -283,30 +285,37 @@ try {
   assert.equal((await call(0, `chats/${alone.id}`, "DELETE")).status, 200);
   passed("a group chat left with no Companion is deleted with it");
 
-  // ---- who it was goes too: every version of its persona and public profile, and an uploaded avatar (migration 0139) ----
+  // ---- deleting it empties nothing: its persona, its public profile and its avatar stay until a person decides (migration 0144) ----
   {
-    const [forgotten, living] = [await makeCompanion("Forgotten", true), await makeCompanion("Living", true)];
-    const [face, oldFace] = [picture(), picture()];
-    for (const file of [face, oldFace]) await upload(A.subject, file);
-    for (const [id, file] of [[forgotten, face], [living, oldFace]] as const) {
-      assert.equal((await call(0, `companions/${id}/avatar`, "PUT", { avatar: `upload:${file}` })).status, 200);
+    const [deleted, living] = [await makeCompanion("Forgotten", true), await makeCompanion("Living", true)], face = picture();
+    await upload(A.subject, face);
+    assert.equal((await call(0, `companions/${deleted}/avatar`, "PUT", { avatar: `upload:${face}` })).status, 200);
+    for (const id of [deleted, living]) {
       for (const [n, body] of ["主人小时候的秘密", "温柔"].entries()) assert.equal((await call(0, `companions/${id}/persona`, "PUT", { version: n + 1, body })).status, 200);
     }
     const said = async (id: string) => (await pool.query(`select identity_document as d, display_name as name from public.companion_identities where companion_id = $1
       union all select public_document, display_name from public.social_personas where companion_id = $1`, [id])).rows as { d: object; name: string }[];
-    const kept = JSON.stringify(await said(living));
-    assert.ok(kept.includes("秘密") && kept.includes("温柔"), "while it lives, earlier versions are kept");
-    const gone = (await new PgOwnerExecutor(pool, A.subject).query<{ payload: unknown }>("select public.companion_delete($1) as payload", [forgotten])).rows[0]!.payload;
-    assert.deepEqual(gone, { deleted: true, droppedImages: [`avatar/${face}`] });
-    assert.deepEqual(await said(forgotten), Array(4).fill({ d: {}, name: "Forgotten" }));
-    assert.equal(await remove(A.subject, face), 1, "the server deletes the file with the Owner's own sign-in");
-    assert.equal(JSON.stringify(await said(living)), kept, "another Companion's stay");
-    for (const [id, change] of [[living, "identity_document = '{}'"], [forgotten, "identity_document = '{\"body\":\"x\"}'"], [forgotten, "display_name = 'x'"]] as const) {
+    const [kept, other] = [JSON.stringify(await said(deleted)), JSON.stringify(await said(living))];
+    assert.ok(kept.includes("秘密") && kept.includes("温柔"), "earlier versions are kept too");
+    const gone = (await new PgOwnerExecutor(pool, A.subject).query<{ payload: unknown }>("select public.companion_delete($1) as payload", [deleted])).rows[0]!.payload;
+    assert.deepEqual(gone, { deleted: true, droppedImages: [] });
+    assert.deepEqual([JSON.stringify(await said(deleted)), (await pool.query("select avatar from public.companions where id = $1", [deleted])).rows[0].avatar], [kept, `upload:${face}`]);
+    assert.equal((await call(0, `companions/${deleted}/persona`)).status, 404, "its Owner sees none of it any more");
+    // The database holds even its own servers to it: only a deleted one's may be emptied, and nothing else of them changed.
+    for (const [id, change] of [[living, "identity_document = '{}'"], [deleted, "identity_document = '{\"body\":\"x\"}'"], [deleted, "display_name = 'x'"]] as const) {
       await assert.rejects(pool.query(`update public.companion_identities set ${change} where companion_id = $1`, [id]), (e: unknown) => (e as { code?: string }).code === "55000", change);
     }
+    await pool.query("select companion_admin.deleted_companion_clear($1, '主人要求')", [deleted]);
+    assert.deepEqual(await said(deleted), Array(4).fill({ d: {}, name: "Forgotten" }), "emptied by hand, every version; the names stay");
+    assert.deepEqual((await pool.query("select avatar from public.companions where id = $1", [deleted])).rows, [{ avatar: null }]);
+    assert.equal(await count("companion_private.media_trash where object_name = $1", [`avatar/${face}`]), 1, "the avatar's file waits for the cleaner");
+    await assert.rejects(pool.query("select companion_admin.deleted_companion_clear($1, '再来一次')", [deleted]), /nothing left to delete/);
+    await assert.rejects(pool.query("select companion_admin.deleted_companion_clear($1, '还在用的')", [living]), /deleted companion not found/);
+    assert.equal(JSON.stringify(await said(living)), other, "another Companion's stay");
+    await pool.query("delete from companion_private.media_trash where object_name = $1", [`avatar/${face}`]);
     assert.equal((await call(0, `companions/${living}`, "DELETE")).status, 200);
-    assert.equal(await remove(A.subject, oldFace), 1);
-    passed("a deleted Companion's persona and public profile are emptied in every version, and its avatar's file is named for deletion");
+    assert.equal(await remove(A.subject, face), 1);
+    passed("a deleted Companion's persona, public profile and avatar stay until a person empties them");
   }
 
   // ---- a twin from a chat export ----
@@ -409,37 +418,24 @@ try {
     const after = (await call<Reviewed & { status: string }>(0, `companion-imports/${review.id}`)).data;
     assert.deepEqual([after.status, after.draft.candidates.map(c => [c.id, c.field, c.approvable])], ["APPROVED", review.draft.candidates.map(c => [c.id, c.field, c.approvable])], "it still says which parts there were");
     assert.deepEqual((await call<{ items: { body: string }[] }>(0, `companions/${settled}/memories`)).data.items.map(m => m.body), ["主人爱喝粥"], "what was ticked lives in the Companion");
-    // One approved before imports forgot: the migration goes over them once.
-    const block = (file: string, pattern: RegExp) => pattern.exec(readFileSync(new URL(`../supabase/migrations/${file}`, import.meta.url), "utf8"))![0];
-    await pool.query("update companion_private.companion_imports set normalized_draft = $2 where id = $1", [review.id, JSON.stringify(review.draft)]);
     const waiting = await upload(), stale = await upload();
-    await pool.query(block("202612230140_companion_import.sql", /^do \$\$ begin perform companion_private\.import_forget.*$/m));
-    assert.doesNotMatch((await kept(review.id))!, /吃药|喝粥/);
     assert.match((await kept(waiting.id))!, /主人在吃药/, "one that waits for the Owner is left alone");
-    // One nobody approves goes after 7 days, whatever the operators' switch says.
+    // One nobody approves goes after 7 days (not one from before 0.10.0: purge-runtime.ts).
     await pool.query("update companion_private.companion_imports set created_at = now() - interval '7 days 1 minute' where id = any($1)", [[review.id, stale.id]]);
     await new PgOwnerExecutor(pool, null).query("select public.account_evidence_expire()", []);
     assert.deepEqual([await kept(stale.id), (await call(0, `companion-imports/${stale.id}`)).status], [undefined, 404]);
     assert.ok(await kept(waiting.id) !== undefined && await kept(review.id) !== undefined, "not a newer one, nor an approved one");
 
-    // Migration 0139 closes the community accounts of the twins there are, once, and tells their Owners; not of one that is deleted.
+    // A 分身 that has an account in the community from before keeps it, until a person at the console decides (0144).
     const [alive, gone] = [await makeCompanion("LivingTwin", true), await makeCompanion("DeletedTwin", true)];
     assert.equal((await call(0, `companions/${gone}`, "DELETE")).status, 200);
-    const c = await pool.connect();
-    try {
-      await c.query("begin");
-      await c.query(`insert into companion_private.companion_imports(owner_id, companion_id, status, original_sha256, byte_length, parser_version, policy_version, source_format, import_idempotency_key_hash, request_hash)
-        select $1, id, 'APPROVED', repeat('a', 64), 10, 'chat-log/0.1.0', '1', 'CHARACTER_CARD_JSON_V2', encode(sha256(convert_to(id::text, 'UTF8')), 'hex'), repeat('b', 64) from unnest($2::uuid[]) id`, [A.owner, [alive, gone]]);
-      const notices = async () => (await c.query(`select m.body from companion_private.feedback_messages m join companion_private.feedback f on f.id = m.feedback_id
-        where f.owner_id = $1 and m.author = 'NOTICE' and m.body like '%Twin%'`, [A.owner])).rows.map(r => r.body as string);
-      await c.query(block("202612230139_legal_and_deletion.sql", /^do \$\$\ndeclare t record;[^]*?^end \$\$;$/m));
-      const states = (await c.query("select companion_id, status from public.social_twins where companion_id = any($1)", [[alive, gone]])).rows;
-      assert.deepEqual([alive, gone].map(id => states.find(s => s.companion_id === id).status), ["SUSPENDED", "ACTIVE"]);
-      const told = await notices();
-      assert.ok(told.length === 1 && told[0]!.includes("「LivingTwin」"), told.join("\n"));
-    } finally { await c.query("rollback"); c.release(); }
+    await pool.query(`insert into companion_private.companion_imports(owner_id, companion_id, status, original_sha256, byte_length, parser_version, policy_version, source_format, import_idempotency_key_hash, request_hash)
+      select $1, id, 'APPROVED', repeat('a', 64), 10, 'chat-log/0.1.0', '1', 'CHARACTER_CARD_JSON_V2', encode(sha256(convert_to(id::text, 'UTF8')), 'hex'), repeat('b', 64) from unnest($2::uuid[]) id`, [A.owner, [alive, gone]]);
+    const page = (await pool.query("select companion_admin.data_left() as r")).rows[0].r as { twins: { companionId: string; twinId: string; status: string; displayName: string }[]; companions: { items: { id: string; twin: boolean }[] } };
+    assert.deepEqual(page.twins.filter(t => [alive, gone].includes(t.companionId)).map(t => [t.companionId, t.status, t.displayName]), [[alive, "ACTIVE", "LivingTwin"]], "listed, and not touched");
+    assert.equal(page.companions.items.find(c => c.id === gone)?.twin, true, "the deleted one is among the deleted ones");
     for (const id of [settled, alive]) assert.equal((await call(0, `companions/${id}`, "DELETE")).status, 200);
-    passed("an approved import keeps none of its text, one never approved goes after 7 days, and only a living twin's account is closed with a notice");
+    passed("an approved import keeps none of its text, one never approved goes after 7 days, and a twin's account in the community waits for a person to decide");
   }
 
   // ---- the first word of a Companion just made (migration 0137) ----

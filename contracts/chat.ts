@@ -181,11 +181,7 @@ export interface ChatMember {
 export interface AvatarChoice { avatar: string | null }
 
 /** Result of DELETE /v0/account. A sign-in older than 10 minutes gets 403 { code: "SIGN_IN_AGAIN" } instead. */
-export interface AccountClosed {
-  closed: true;
-  /** The day (ISO date-time) from which what the Owner wrote is deleted for good; null or absent while no deletion is set up. */
-  purgeAfter?: string | null;
-}
+export interface AccountClosed { closed: true }
 
 export type ChatActivityKind = "MEMORY" | "KNOWLEDGE" | "COMMUNITY" | "SKILL" | "SEARCH" | "PICTURE";
 
@@ -610,10 +606,10 @@ export interface Feedback {
  * ACCOUNT_SUSPENDED on every route but this one, /v0/support and /v0/feedback (where they can appeal).
  * Their agent keys get the same 403 on every route, and so with AgeGate below.
  * CLOSED: the account was closed, here or on another phone, and this sign-in runs out within the hour;
- * every other route is 403 FORBIDDEN. `purgeAfter` as in AccountClosed.
+ * every other route is 403 FORBIDDEN.
  */
 export type AccountStanding = { status: "ACTIVE"; ageGate?: AgeGate } | { status: "SUSPENDED"; since: string; reason: string | null }
-  | { status: "CLOSED"; since: string; purgeAfter: string | null };
+  | { status: "CLOSED"; since: string };
 /**
  * Adults only (the operators' switch ADULTS_ONLY, off unless they turn it on): why an active Owner
  * is not let in. BIRTH_DATE_REQUIRED: no birth date on file; UNDERAGE: under 18 by the one on file

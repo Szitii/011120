@@ -1,17 +1,17 @@
 /**
- * Deletes what closed accounts leave behind (migration 0139), once the days the operators set are over
- * and while their switch CLOSED_ACCOUNT_PURGE is on. A round:
+ * Deletes what a closed account leaves behind (migration 0139), once a person in charge decided so at the
+ * console (0144); none goes by itself. A round:
  *
- *   1. asks the database which accounts are due and has it empty each one, a batch of rows at a time,
+ *   1. asks the database which accounts were decided on and has it empty each one, a batch of rows at a time,
  *      each batch a transaction of its own: a server that stops in the middle loses nothing, and the
  *      next round (here or on another server) goes on from what is left;
- *   2. lets the evidence about accounts already emptied run out, and with it, whatever the switch says,
- *      the imports nobody approved in 7 days;
- *   3. deletes the voices made for closed accounts at the voice company (whatever the switch says);
- *   4. deletes the files of emptied accounts in Storage. No server holds a Storage key and the Owner's
+ *   2. lets the evidence about accounts already emptied run out, and with it the imports nobody approved
+ *      in 7 days;
+ *   3. deletes the voices made for those accounts at the voice company;
+ *   4. deletes the files of those accounts, and the avatars of Companions emptied by hand, in Storage. No server holds a Storage key and the Owner's
  *      own sign-in is gone, so this is done as a cleaner (MEDIA_CLEANER, a sign-in that is no Owner's)
- *      for whom the database opens a few files at a time. Without one the files wait, readable by
- *      nobody, and the console says how many.
+ *      for whom the database opens a few files at a time. Without one the files wait, readable by nobody
+ *      but whoever uploaded them, and the console says how many.
  *
  * The log gets the account's id and how many rows of what went, never what was in them.
  */
@@ -77,7 +77,7 @@ export class AccountPurger {
     this.#running = true;
     let finished = 0;
     try {
-      const { rows = 500, accounts = 10 } = this.#options;
+      const { rows = 500, accounts = 100 } = this.#options;
       for (const owner of await this.#ask<string[]>("select public.account_purge_due($1) as r", [accounts]) ?? []) {
         await this.#try("account_purge_failed", { ownerId: owner }, async () => {
           let step: Step | null | undefined;

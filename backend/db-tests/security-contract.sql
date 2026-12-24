@@ -1062,9 +1062,10 @@ select public.test_assert(
 select public.test_assert(
   (select array_agg(distinct p.proname order by p.proname) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
     where n.nspname = 'companion_admin' and has_function_privilege('companion_support', p.oid, 'EXECUTE'))
-    = array['announcements', 'app_errors', 'chat_access_list', 'chat_access_request', 'chat_read', 'chat_report_page', 'chat_report_resolve', 'chats', 'content_remove', 'content_restore', 'content_safety', 'crisis_page', 'dm_report_page', 'dm_report_resolve', 'dm_report_window',
+    = array['announcements', 'app_errors', 'chat_access_list', 'chat_access_request', 'chat_read', 'chat_report_page', 'chat_report_resolve', 'chats',
+      'closed_account_clear', 'closed_account_days_set', 'closed_account_keep', 'content_remove', 'content_restore', 'content_safety', 'crisis_page', 'data_left', 'deleted_companion_clear', 'deleted_companion_read', 'dm_report_page', 'dm_report_resolve', 'dm_report_window',
       'feedback', 'feedback_close',
-      'feedback_page', 'feedback_reply', 'owner_detail', 'owner_suspend', 'owners', 'pending', 'picture_open', 'picture_page', 'picture_restore', 'picture_review', 'pictures_pending', 'report_image_open', 'report_image_set',
+      'feedback_page', 'feedback_reply', 'old_imports_clear', 'owner_detail', 'owner_suspend', 'owners', 'pending', 'picture_open', 'picture_page', 'picture_restore', 'picture_review', 'pictures_pending', 'report_image_open', 'report_image_set',
       'report_page', 'report_resolve', 'reports', 'support_message', 'twin_suspend', 'wallet_adjust', 'whoami']::name[]
   and has_function_privilege('companion_support', 'companion_admin.report_page(text,timestamptz,uuid,uuid)'::regprocedure, 'EXECUTE')
   and has_function_privilege('companion_support', 'companion_admin.chat_read(uuid,text,timestamptz,uuid)'::regprocedure, 'EXECUTE')
@@ -1204,17 +1205,37 @@ select public.test_assert(
       'closed_voices()', 'closed_voice_forgotten(text)', 'account_purge_due(integer)', 'account_purge_step(uuid,integer)', 'account_evidence_expire()']) f
     where has_function_privilege('authenticated', ('public.' || f)::regprocedure, 'EXECUTE') or has_function_privilege('anon', ('public.' || f)::regprocedure, 'EXECUTE')
       or not has_function_privilege('companion_api', ('public.' || f)::regprocedure, 'EXECUTE'))
-  and not exists(select 1 from unnest(array['legal(jsonb)', 'closed_accounts()', 'closed_account_days_set(integer,text)']) f
+  and not exists(select 1 from unnest(array['legal(jsonb)', 'data_access_set(text,text,text)']) f
     where has_function_privilege('authenticated', ('companion_admin.' || f)::regprocedure, 'EXECUTE') or has_function_privilege('companion_support', ('companion_admin.' || f)::regprocedure, 'EXECUTE')
       or not has_function_privilege('companion_admin', ('companion_admin.' || f)::regprocedure, 'EXECUTE'))
-  and not exists(select 1 from unnest(array['legal_acceptances', 'chat_log_consents', 'closed_account_policy', 'account_purges', 'media_trash']) t,
+  and not exists(select 1 from unnest(array['legal_acceptances', 'chat_log_consents', 'closed_account_policy', 'account_purges', 'media_trash', 'data_access']) t,
       (values ('anon'), ('authenticated'), ('companion_api'), ('companion_admin'), ('companion_support')) r(role)
     where has_table_privilege(r.role, ('companion_private.' || t)::regclass, 'SELECT, INSERT, UPDATE, DELETE')
       or not (select c.relrowsecurity and c.relforcerowsecurity from pg_class c where c.oid = ('companion_private.' || t)::regclass))
   and not has_function_privilege('anon', 'public.media_trash_open(text)'::regprocedure, 'EXECUTE')
   and (select keep_days = 30 from companion_private.closed_account_policy)
-  and not exists(select 1 from companion_private.feature_switches where key in ('CHAT_LOG_TWIN', 'LEGAL_REQUIRED', 'CLOSED_ACCOUNT_PURGE') and enabled),
-  'the papers, 分身 imports and the deletion of closed accounts go through the API server and a 主管 alone, and start switched off'
+  and not exists(select 1 from companion_private.feature_switches where key in ('CHAT_LOG_TWIN', 'LEGAL_REQUIRED') and enabled),
+  'the papers, 分身 imports and the deletion of closed accounts go through the API server alone; the papers and 分身 start switched off'
+);
+-- Migration 0144: what stays behind of deleted Companions and closed accounts.
+select public.test_assert(
+  not pg_has_role('companion_admin', 'companion_controller', 'MEMBER') and not pg_has_role('companion_support', 'companion_controller', 'MEMBER')
+  and not pg_has_role('companion_api', 'companion_controller', 'MEMBER') and not pg_has_role('authenticated', 'companion_controller', 'MEMBER')
+  and (select not rolcanlogin and not rolsuper and not rolbypassrls and not rolcreaterole from pg_roles where rolname = 'companion_controller')
+  -- The place gives no access of its own: every function that shows or deletes something asks for it inside.
+  and not exists(select 1 from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname in ('companion_private', 'companion_admin') and c.relkind in ('r', 'v')
+    and has_table_privilege('companion_controller', c.oid, 'SELECT, INSERT, UPDATE, DELETE'))
+  and (select bool_and(p.prosecdef and p.proconfig @> array['search_path=""'] and p.prosrc ~ 'companion_private\.(data_need|data_controller)\(' and not has_function_privilege('authenticated', p.oid, 'EXECUTE')
+      and not has_function_privilege('companion_api', p.oid, 'EXECUTE')) and count(*) = 8
+    from pg_proc p where p.pronamespace = 'companion_admin'::regnamespace
+      and p.proname in ('data_left', 'deleted_companion_read', 'deleted_companion_clear', 'old_imports_clear', 'closed_account_clear', 'closed_account_keep', 'closed_account_days_set', 'data_access_set'))
+  and (select bool_and(p.prosrc ~ 'companion_private\.(data_hidden|data_level)\(') and count(*) = 21
+    from pg_proc p where p.pronamespace = 'companion_admin'::regnamespace
+      and p.proname in ('whoami', 'owners', 'owner_detail', 'chats', 'chat_read', 'chat_access_request', 'chat_access_list', 'crisis_page', 'feedback', 'feedback_page', 'pending', 'dm_report_window', 'log', 'picture_page', 'picture_open', 'picture_restore', 'chat_access_decide', 'spend', 'cost_checks', 'limits', 'kit'))
+  -- Nothing empties a Companion or an account by itself: deleting one changes no persona, and no switch or date begins a purge.
+  and not exists(select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname in ('public', 'companion_private') and p.proname <> 'account_purge_step'
+    and p.prosrc ~* 'update\s+public\.(companion_identities|social_personas)\s+set\s+(identity|public)_document'),
+  'what stays behind of deleted Companions and closed accounts is seen and deleted by the controller and whoever they let in, and by nothing on its own'
 );
 select public.test_assert(
   (select bool_and(has_function_privilege('companion_api', f, 'EXECUTE') and not has_function_privilege('authenticated', f, 'EXECUTE')
