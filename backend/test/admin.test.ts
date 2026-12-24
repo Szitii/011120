@@ -382,7 +382,7 @@ it("shows what stays behind of deleted Companions and closed accounts to whoever
     assert.equal((await send(path, { form: { reason: "why", ...form } })).status, 409, `${path} unticked`);
   }
   for (const days of ["", "-1", "1.5", "12345", "x"]) assert.equal((await say("/data/keep-days", { days })).status, 409, days);
-  for (const bad of [{ login: "support_amy", level: "ALL" }, { login: "", level: "VIEW" }, { login: "a b", level: "VIEW" }]) assert.equal((await say("/data/access", bad)).status, 409, JSON.stringify(bad));
+  for (const bad of [{ login: "support_amy", level: "ALL" }, { login: "", level: "VIEW" }, { login: "a b", level: "VIEW" }, { login: "x".repeat(64), level: "VIEW" }]) assert.equal((await say("/data/access", bad)).status, 409, JSON.stringify(bad));
   assert.deepEqual(calls.filter(([fn]) => fn !== "whoami"), [["deleted_companion_clear", companion, "because"], ["closed_account_clear", account, "because"], ["closed_account_keep", waiting, "because"], ["old_imports_clear", "because"], ["closed_account_days_set", 45, "because"],
     ["data_access_set", "support_amy", "NONE", "because"]]);
   // The page of a closed account, for one who was not let in.

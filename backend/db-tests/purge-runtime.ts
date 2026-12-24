@@ -251,6 +251,15 @@ try {
     await client.connect();
     try { return Object.values((await client.query(sql, [...values])).rows[0] ?? {})[0] as T; } finally { await client.end(); }
   };
+  const as = async (subject: string, sql: string, values: unknown[]) => {
+    const client = await pool.connect();
+    try {
+      await client.query(`begin; set local role authenticated; select set_config('request.jwt.claim.sub','${subject}',true)`);
+      const result = await client.query(sql, values);
+      await client.query("commit");
+      return result.rows.map(row => Object.values(row)[0] as string).sort();
+    } catch (error) { await client.query("rollback"); throw error; } finally { client.release(); }
+  };
   const console_ = <T>(who: Who, fn: string, ...args: unknown[]) => as_<T>(who, `select companion_admin.${fn}(${args.map((_, i) => `$${i + 1}`).join(", ")})`, args);
   type Page = { keepDays: number; files: number; voices: number; people: { login: string; level: string; controller: boolean; supervisor: boolean }[] | null;
     companions: { count: number; items: { id: string; versions: number; avatar: boolean }[] }; accounts: { items: { id: string; due: boolean; approvedBy: string | null; startedAt: string | null }[] };
@@ -314,6 +323,9 @@ try {
     }
     await assert.rejects(console_(who, "picture_open", G.down, reviewer), /image not found/);
   }
+  assert.deepEqual(await as(Y.subject, "delete from storage.objects where bucket_id = 'media' and name = any($1) returning name", [[G.face, G.down]]), [], "nor can its Owner take either away");
+  const listed = async () => (await console_<{ items: { name: string; gone: boolean }[] }>("chief", "picture_page", true)).items.filter(p => p.name === G.down).map(p => p.gone);
+  assert.deepEqual(await listed(), [true]);
   const open = (await console_<Page>("chief", "data_left", Y.gone)).companions.items;
   assert.deepEqual(open.map(c => [c.id, c.avatar]), [[Y.gone, true]]);
   assert.match(JSON.stringify(await console_("chief", "deleted_companion_read", Y.gone, "看一眼")), new RegExp(G.word));
@@ -322,7 +334,7 @@ try {
   await put("companion_private.media_review_grants", { object_name: X.postPicture, viewer: randomUUID(), report_id: X.report, expires_at: new Date().toISOString() });
   await console_("chief", "deleted_companion_clear", Y.gone, "核对过了");
   assert.deepEqual((await pool.query("select object_name from companion_private.media_trash order by 1")).rows.map(row => row.object_name), [G.face, G.down].sort(), "the one it wore and the one that was taken down");
-  assert.deepEqual((await console_<Page>("chief", "data_left", Y.gone)).companions.items, []);
+  assert.deepEqual([(await console_<Page>("chief", "data_left", Y.gone)).companions.items, await listed()], [[], []], "dealt with, on both pages");
   await pool.query("delete from companion_private.media_trash");
   await pool.query("delete from storage.objects where name = any($1)", [[G.face, G.down]]);
   for (const [table, id] of [["public.community_posts", "actor_id"], ["companion_private.community_reports", "target_actor_id"], ["public.community_actors", "id"]] as const) await pool.query(`delete from ${table} where ${id} = $1`, [G.actor]);
@@ -521,15 +533,6 @@ try {
   await put("companion_private.report_media", { report_id: X.report, object_name: X.postPicture, position: 9, held_until: "2099-01-01T00:00:00Z" });
   await assert.rejects(value("select public.media_trash_claim($1, 10)", [Y.subject]), code("22023"), "an Owner's sign-in is no cleaner");
   await assert.rejects(value("select public.media_trash_claim(null, 10)"), code("22023"));
-  const as = async (subject: string, sql: string, values: unknown[]) => {
-    const client = await pool.connect();
-    try {
-      await client.query(`begin; set local role authenticated; select set_config('request.jwt.claim.sub','${subject}',true)`);
-      const result = await client.query(sql, values);
-      await client.query("commit");
-      return result.rows.map(row => Object.values(row)[0] as string).sort();
-    } catch (error) { await client.query("rollback"); throw error; } finally { client.release(); }
-  };
   const remove = "delete from storage.objects where bucket_id = 'media' and name = any($1) returning name";
   assert.deepEqual(await as(cleaner, remove, [files]), [], "nothing before the database opens it");
   const opened = await value<string[]>("select public.media_trash_claim($1, 10)", [cleaner]);
@@ -613,13 +616,19 @@ try {
   const rights = async () => Promise.all((["chief", "boss", "amy"] as const).map(async who => (await console_<{ data: string }>(who, "whoami")).data));
   const shown = script("");
   assert.ok(shown.status === 0 && shown.said.includes(`现在的最高控制人：${LOGINS.chief}`) && shown.said.includes(`  ${LOGINS.boss}\n`) && !shown.said.includes(LOGINS.amy), shown.said);
-  for (const [input, login] of [["yes\n", LOGINS.amy], ["yes\n", "nobody_here"], ["yes\n", "x'; drop table"], ["no\n", LOGINS.boss], ["", LOGINS.boss]] as const) assert.equal(script(input, login).status, 1, login);
+  for (const [input, login] of [["yes\n", LOGINS.amy], ["yes\n", "nobody_here"], ["yes\n", "x'; drop table"], ["yes\n", `${LOGINS.boss}' or 'a'='a`], ["no\n", LOGINS.boss], ["", LOGINS.boss]] as const) assert.equal(script(input, login).status, 1, login);
   assert.deepEqual(await rights(), ["CLEAR", "NONE", "NONE"], "a 客服, nobody, or without a yes: nothing changed");
   await console_("chief", "data_access_set", LOGINS.boss, "VIEW", "交接前先看看");
   const moved = script("yes\n", LOGINS.boss);
   assert.equal(moved.status, 0, moved.said);
   assert.deepEqual([await rights(), await value("select count(*)::int from companion_private.data_access where login = $1", [LOGINS.boss])], [["NONE", "CLEAR", "NONE"], 0], "one at a time");
   assert.equal(await value("select count(*)::int from companion_private.admin_log where action = 'DATA_CONTROLLER' and target_id = $1", [LOGINS.boss]), 1);
+  // Whatever the login is called: the database quotes it.
+  await pool.query(`drop role if exists "李.威"; create role "李.威" login in role companion_admin`);
+  assert.equal(script("yes\n", "李.威").status, 0);
+  assert.equal(await value("select pg_has_role('李.威', 'companion_controller', 'MEMBER')"), true);
+  assert.equal(script("yes\n", LOGINS.boss).status, 0);
+  await pool.query(`drop role "李.威"`);
   // One whose login is switched off is still the one in control, and is told and taken back as well.
   await pool.query(`alter role ${LOGINS.boss} nologin`);
   assert.match(script("").said, new RegExp(`现在的最高控制人：${LOGINS.boss}`));
