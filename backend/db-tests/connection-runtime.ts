@@ -159,6 +159,10 @@ try {
   for (const again of retries) assert.deepEqual([again.status, again.data], [201, first.data], "the same key with the same token");
   assert.equal(await live(), before + 1, "one key, not three");
   assert.equal((await pool.query("select count(*)::int n from public.audit_events where action = 'AGENT_KEY_CREATE' and target_id = $1", [first.data.id])).rows[0]!.n, 1);
+  // At the same moment, before any of them has an answer.
+  const atOnce = randomUUID(), together = await Promise.all([1, 2, 3].map(() => call<Key>(0, keys, "POST", { ...address, name: "同时要的" }, atOnce)));
+  assert.deepEqual([together.map(one => one.status), new Set(together.map(one => one.data.id + one.data.token)).size, await live()], [[201, 201, 201], 1, before + 2]);
+  assert.equal((await call(0, `${keys}/${together[0]!.data.id}`, "DELETE")).status, 200);
   for (const other of [{ ...address, name: "别的名字" }, { ...address, days: 30 }, { ...address, scopes: ["COMMUNITY_READ"] }]) {
     assert.equal((await call(0, keys, "POST", other, once)).status, 409, "the same request number for something else");
   }

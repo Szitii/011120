@@ -54,13 +54,8 @@ begin
   -- Before the dead ones are forgotten: a result is counted for the platform of its phone. A notification
   -- must not go out a second time because counting failed, so whatever goes wrong here is let go.
   begin
-    insert into companion_private.push_tickets(id, owner_id, installation_id, token, platform)
-      select x.id, d.owner_id, d.installation_id, d.token, d.platform
-      from jsonb_to_recordset(p_results) as x(token text, id text, error text)
-      join companion_private.push_devices d on d.provider = 'EXPO' and d.token = x.token
-      where x.error is null and x.id is not null
-      on conflict (id) do nothing;
-    for r in select d.platform, coalesce(x.error, 'OK') as result, count(*)::integer as n
+    for r in select d.platform, case when x.error is null then 'OK' when x.error ~ '^[A-Za-z0-9_ ]{1,60}$' then x.error else 'unknown reason' end as result,
+        count(*)::integer as n
       from jsonb_to_recordset(p_results) as x(token text, id text, error text)
       join companion_private.push_devices d on d.provider = 'EXPO' and d.token = x.token
       group by 1, 2 order by 1, 2
@@ -68,12 +63,25 @@ begin
       perform companion_private.push_count((now() at time zone 'UTC')::date, r.platform, 'SEND', r.result, r.n);
     end loop;
   exception when others then
-    raise warning 'push results not kept: %', sqlstate;
+    raise warning 'push results not counted: %', sqlstate;
   end;
   delete from companion_private.push_outbox where id = any(coalesce(p_sent, '{}'));
   get diagnostics v_sent = row_count;
   delete from companion_private.push_devices where token = any(coalesce(p_dead, '{}'));
   get diagnostics v_dead = row_count;
+  -- Last, and only for phones nobody is changing right now: this holds on to phones, and must not wait for
+  -- one while it does. A phone that is signing out needs no receipt.
+  begin
+    insert into companion_private.push_tickets(id, owner_id, installation_id, token, platform)
+      select x.id, d.owner_id, d.installation_id, d.token, d.platform
+      from jsonb_to_recordset(p_results) as x(token text, id text, error text)
+      join companion_private.push_devices d on d.provider = 'EXPO' and d.token = x.token
+      where x.error is null and x.id ~ '^[A-Za-z0-9_-]{8,100}$'
+      for key share of d skip locked
+      on conflict (id) do nothing;
+  exception when others then
+    raise warning 'push tickets not kept: %', sqlstate;
+  end;
   return jsonb_build_object('sent', v_sent, 'forgotten', v_dead);
 end $$;
 
@@ -105,9 +113,11 @@ returns jsonb language plpgsql security definer set search_path='' as $$
 declare v_settled integer := 0; v_forgotten integer := 0; v_dead integer; r record; t companion_private.push_tickets%rowtype;
 begin
   for r in select x.id, x.error from jsonb_to_recordset(p_receipts) as x(id text, error text) order by x.id loop
-    -- The phone first, as when it signs out: its tickets go with it.
+    -- The phone first, as when it signs out: its tickets go with it. One that somebody is changing right now is
+    -- left for the next time (half an hour later), so this never waits for a phone while it holds others.
     perform 1 from companion_private.push_devices d join companion_private.push_tickets k
-      on k.owner_id = d.owner_id and k.installation_id = d.installation_id where k.id = r.id for update of d;
+      on k.owner_id = d.owner_id and k.installation_id = d.installation_id where k.id = r.id for update of d skip locked;
+    continue when not found;
     delete from companion_private.push_tickets where id = r.id returning * into t;
     continue when not found;
     v_settled := v_settled + 1;

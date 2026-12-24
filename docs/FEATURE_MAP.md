@@ -184,7 +184,7 @@ App：`onboarding/BringCompanionScreen.tsx`；服务器：`http/mvp-api.ts`
 
 ## 10. 管理后台
 
-页面在 `admin/pages.ts`，请求在 `admin/server.ts`，数据库函数在 `companion_admin`。改设置的表单都走 `admin/server.ts` 的 `set`（`setting_begin` 先查打开页面后有没有别人改过同一项），新加设置照做。用法见 [ADMIN_CONSOLE.md](manual/ADMIN_CONSOLE.md)。
+页面在 `admin/pages.ts`，请求在 `admin/server.ts`，数据库函数在 `companion_admin`。改设置的表单都走 `admin/server.ts` 的 `set`（数据库的 `setting_begin` 先查打开页面后有没有别人改过同一项）；新加设置照做，类型和编号要和它写进操作日志的一样，`admin-runtime.ts` 会查。用法见 [ADMIN_CONSOLE.md](manual/ADMIN_CONSOLE.md)。
 
 | 分组 | 谁能看 | 页面 |
 |---|---|---|

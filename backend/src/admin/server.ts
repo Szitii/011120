@@ -103,7 +103,7 @@ type Form = Readonly<Record<string, string>>;
 /** A file to download instead of a page; `inline` (an image) is shown, not saved. */
 interface Download { readonly name: string; readonly type: string; readonly bytes: Buffer; readonly inline?: boolean }
 /** The pages with forms that set something. */
-const SETTINGS = /^\/(?:models|costs|prompts|kit|covenant|badges|access|data)(?:\/|$)/;
+const SETTINGS = /^\/(?:(?:models|costs|prompts|kit|covenant|badges|access|data)(?:\/|$)|owners\/)/;
 /** What a request gets back: a page, a file, or a redirect. */
 type Answer = { status: number; body: string | Download } | { location: string };
 const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
@@ -299,11 +299,14 @@ export function createAdminServer(options: AdminServerOptions): Server {
   /** Runs one posted form; returns the page to show, or null to go back to where the form was. */
   async function post(db: AdminDb, path: string, form: Form): Promise<string | null | { back: string }> {
     const reason = reasonOf(form);
-    /** Changes a setting (named as the log names it), unless somebody changed it after this form's page was read. */
-    const set = (type: string, id: string | undefined, fn: AdminFunction, ...args: unknown[]): Promise<void> => {
+    /** Where the log ended when this form's page was read. */
+    const seenUpTo = (): string => {
       if (!/^\d{1,18}$/.test(form.logSeen ?? "")) throw new AdminRefusal("表单过期了,请刷新页面再提交。");
-      return db.change({ type, ...(id === undefined ? {} : { id }) }, form.logSeen!, fn, ...args, reason);
+      return form.logSeen!;
     };
+    /** Changes a setting (named as the log names it), unless somebody changed it after this form's page was read. */
+    const set = async (type: string, id: string | undefined, fn: AdminFunction, ...args: unknown[]): Promise<void> =>
+      db.change({ type, ...(id === undefined ? {} : { id }) }, seenUpTo(), fn, ...args, reason);
     let m: RegExpExecArray | null;
     if ((m = ROUTES.chat.exec(path))) {
       // Reading a private chat changes nothing, so no tick; the database logs each page read.
@@ -343,7 +346,7 @@ export function createAdminServer(options: AdminServerOptions): Server {
     } else if ((m = ROUTES.ownerBirthDate.exec(path))) {
       const date = (form.birthDate ?? "").trim();
       if (!(date === "" || /^\d{4}-\d{2}-\d{2}$/.test(date))) throw new AdminRefusal("生日按 YYYY-MM-DD 填,或者留空(清除)。");
-      await db.call("owner_birth_date_set", m[1], date === "" ? null : date, reason);
+      await db.change({ type: "OWNER", id: m[1]!, action: "SET_BIRTH_DATE" }, seenUpTo(), "owner_birth_date_set", m[1], date === "" ? null : date, reason);
     } else if ((m = ROUTES.twinStatus.exec(path))) {
       await db.call("twin_suspend", m[1], m[2] === "suspend", reason);
     } else if ((m = ROUTES.feedback.exec(path))) {
@@ -518,7 +521,8 @@ export function createAdminServer(options: AdminServerOptions): Server {
         || (seen !== null && !Number.isFinite(Date.parse(seen)))) {
         throw new AdminRefusal("没有选中要处理的投稿。");
       }
-      await db.call("shared_skill_review", form.id, form.decision, reason, seen);
+      // An approval takes back whatever another operator decided about it meanwhile, so it counts as a setting.
+      await db.change({ type: "SKILL", id: form.id! }, seenUpTo(), "shared_skill_review", form.id, form.decision, reason, seen);
     } else if (path === "/kit/template/delete" || path === "/kit/skill/delete") {
       if (!ROUTES.uuid.test(form.id ?? "")) throw new AdminRefusal("没有选中要删除的那一个。");
       await set(path === "/kit/template/delete" ? "TEMPLATE" : "SKILL", form.id, path === "/kit/template/delete" ? "template_delete" : "skill_delete", form.id);
@@ -606,11 +610,14 @@ export function createAdminServer(options: AdminServerOptions): Server {
       typed = TYPED.map(name => form[name] ?? "").filter(text => text.trim() !== "");
       // Sent twice within three seconds (a double click on the button), an announcement, a reply or a message
       // to an Owner goes out once, and a setting is not refused for its own first change: the second one gets
-      // the first one's answer. For everything else doing it twice changes nothing.
-      const once = form.logSeen !== undefined || url.pathname === "/announcements" || ROUTES.ownerMessage.test(url.pathname) || ROUTES.feedback.exec(url.pathname)?.[2] === "reply";
+      // the first one's answer. For everything else doing it twice changes nothing. Reading a chat or a deleted
+      // persona is done each time: each time is logged, and no page of it is kept here.
+      const reads = ROUTES.chat.test(url.pathname) || /\/(?:window|read)$/.test(url.pathname);
+      const once = !reads && (form.logSeen !== undefined || url.pathname === "/announcements" || ROUTES.ownerMessage.test(url.pathname) || ROUTES.feedback.exec(url.pathname)?.[2] === "reply");
       // Only a hash is kept: a form can hold the key of a model company.
-      const same = createHash("sha256").update(`${url.pathname}\n${JSON.stringify(form)}`).digest("hex"), at = Date.now(), earlier = once ? sent.get(same) : undefined;
+      const same = createHash("sha256").update(`${url.pathname}\n${JSON.stringify(form)}`).digest("hex"), at = Date.now();
       for (const [key, was] of sent) if (at - was.at > 3000) sent.delete(key);
+      const earlier = once ? sent.get(same) : undefined;
       const run = earlier !== undefined && earlier.db === db ? earlier.run : post(db, url.pathname, form);
       if (once && run !== earlier?.run) sent.set(same, { db, at, run });
       const shown = await run;

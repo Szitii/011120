@@ -1584,7 +1584,7 @@ it("puts where the log ended into every form of a page with settings, and change
     prices: { planPoints: 1, speakCentsPerMillion: 1, hearCentsPerHour: 1, updatedAt: AT }, fixed: [], days: [], models: fixtures.spend };
   const { send, calls, changes } = await start({ whoami: CHIEF, costs, features: [], tool_servers: [], chat_access_list: { items: [] },
     kit: { templates: [], skills: [], shared: [], ownSkills: 0 }, prompts: {} });
-  for (const path of ["/models", "/costs", "/costs/settings", "/prompts", "/kit", "/covenant", "/badges", "/access", "/data"]) {
+  for (const path of ["/models", "/costs", "/costs/settings", "/prompts", "/kit", "/covenant", "/badges", "/access", "/data", `/owners/${OWNER}`]) {
     const forms = (await send(path)).body.match(/<form [^>]*method="post"[^]*?<\/form>/g) ?? [];
     assert.ok(forms.length > 0, path);
     for (const form of forms) assert.equal(form.split(`<input type="hidden" name="logSeen" value="${SEEN}">`).length - 1, 1, form);
@@ -1624,6 +1624,8 @@ it("names each setting as the log does, so a change of the same one is found", a
     ["/models/quota", { calls: "200", dollars: "1" }, { type: "CHAT_QUOTA", id: "daily" }, "chat_quota_set"],
     ["/models/owner-quota", { calls: "600", dollars: "2" }, { type: "CHAT_QUOTA", id: "owner" }, "owner_quota_set"],
     ["/models/away", { days: "14" }, { type: "CHAT_QUOTA", id: "away" }, "away_days_set"],
+    ["/kit/shared", { id: some, decision: "APPROVE" }, { type: "SKILL", id: some }, "shared_skill_review"],
+    [`/owners/${OWNER}/birth-date`, { birthDate: "1995-05-05" }, { type: "OWNER", id: OWNER, action: "SET_BIRTH_DATE" }, "owner_birth_date_set"],
   ] as const) {
     const { send, changes } = await start({ whoami: CHIEF });
     const sent = await send(path, { form: change(fields) });
@@ -1639,6 +1641,18 @@ it("runs a setting sent twice by a double click once, and gives back what was ty
   assert.deepEqual([answers.map(a => a.headers.location), twice.changes.length], [["/models?ok=1", "/models?ok=1"], 1]);
   await twice.send("/models/feature", { form: { ...form, enabled: "off" } });
   assert.equal(twice.changes.length, 2, "another form is another change");
+  // A read is done and logged each time, and an old answer is never given for a new attempt.
+  const again = await start({ whoami: CHIEF });
+  const read = change({ back: "/data" });
+  for (let i = 0; i < 2; i += 1) assert.equal((await again.send(`/data/companions/${id(301)}/read`, { form: read })).status, 200);
+  assert.equal(again.calls.filter(c => c[0] === "deleted_companion_read").length, 2);
+  const clock = Date.now;
+  try {
+    await again.send("/models/feature", { form });
+    Date.now = () => clock() + 3001;
+    await again.send("/models/feature", { form });
+  } finally { Date.now = clock; }
+  assert.equal(again.changes.length, 2, "three seconds later it is another attempt");
 
   const late = await start({}, new AdminRefusal("你打开这一页之后,admin_bob 改过同一项设置,所以你的这次没有保存。"));
   const refused = await late.send("/covenant", { form: change({ body: `写了很久的约定${NASTY}`, back: "/covenant" }) });
@@ -1651,7 +1665,9 @@ it("runs a setting sent twice by a double click once, and gives back what was ty
 it("changes a setting in one transaction with the check before it, and leaves no transaction open", async () => {
   const run = async (failAt: string | null, failure: unknown, rollbackFails = false) => {
     const queries: [string, unknown[] | undefined][] = [], released: unknown[] = [];
-    const client = { query: async (text: string, values?: unknown[]) => {
+    let listening = 0;
+    const client = { on: () => { listening += 1; }, off: () => { listening -= 1; }, query: async (text: string, values?: unknown[]) => {
+      assert.equal(listening, 1, "a connection that drops ends the console when nobody listens");
       queries.push([text, values]);
       if (failAt !== null && text.includes(failAt)) throw failure;
       if (rollbackFails && text === "rollback") throw new Error("gone");
@@ -1664,11 +1680,11 @@ it("changes a setting in one transaction with the check before it, and leaves no
   const fine = await run(null, null);
   assert.deepEqual([fine.queries.map(q => q[0]), fine.released, fine.error], [[
     "begin; set local statement_timeout = '10s'; set local idle_in_transaction_session_timeout = '10s'",
-    "select companion_admin.setting_begin($1, $2, $3)", "select companion_admin.feature_set($1, $2, $3) as r", "commit"], [false], null]);
-  assert.deepEqual([fine.queries[1]![1], fine.queries[2]![1]], [["41", "FEATURE", "PUSH"], ["PUSH", true, "why"]]);
+    "select companion_admin.setting_begin($1, $2, $3, $4)", "select companion_admin.feature_set($1, $2, $3) as r", "commit"], [false], null]);
+  assert.deepEqual([fine.queries[1]![1], fine.queries[2]![1]], [["41", "FEATURE", "PUSH", null], ["PUSH", true, "why"]]);
 
   const late = await run("setting_begin", Object.assign(new Error("setting changed by admin_bob"), { code: "55000" }));
-  assert.deepEqual(late.queries.map(q => q[0]).slice(1), ["select companion_admin.setting_begin($1, $2, $3)", "rollback"], "nothing is changed");
+  assert.deepEqual(late.queries.map(q => q[0]).slice(1), ["select companion_admin.setting_begin($1, $2, $3, $4)", "rollback"], "nothing is changed");
   assert.ok(late.error instanceof AdminRefusal && /^你打开这一页之后,admin_bob 改过同一项设置,所以你的这次没有保存。/.test(late.error.message));
   assert.deepEqual(late.released, [false]);
 

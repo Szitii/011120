@@ -278,17 +278,35 @@ try {
   assert.equal((await tickets()).length, 1);
   assert.equal((await call(0, "push-devices/phone-r-0001", "DELETE")).status, 204);
   assert.deepEqual(await tickets(), []);
+  // Words the tables do not take cost nobody else a ticket.
+  const report = async (sent: string[], results: unknown[]) => (await server.query<{ payload: unknown }>("select public.push_done($1::uuid[], '{}', $2::jsonb) as payload", [sent, JSON.stringify(results)])).rows[0]!.payload;
+  assert.deepEqual(await report([], [{ token: token("a1"), error: "不是一个词：推送" }, { token: token("a1"), id: "短" }, { token: token("a1"), id: "ticket-a1-2" }]), { sent: 0, forgotten: 0 });
+  assert.deepEqual((await tickets()).map(t => t.id), ["ticket-a1-2"]);
+  assert.ok((await counts()).includes("ios SEND unknown reason 1"));
   // Counting that fails must not make a notification go out again; and the server before this one says nothing of results.
   await ownerSays(chat.id, "记不下来也算发了");
   assert.equal((await outbox()).length, 1);
-  assert.deepEqual((await server.query<{ payload: unknown }>("select public.push_done($1::uuid[], '{}', $2::jsonb) as payload",
-    [[(await outbox())[0]!.id], JSON.stringify([{ token: token("a1"), error: "a word the table does not take: 推送" }])])).rows[0]!.payload, { sent: 1, forgotten: 0 });
+  await pool.query("alter table companion_private.push_results add constraint push_results_broken check (false) not valid; alter table companion_private.push_tickets add constraint push_tickets_broken check (false) not valid");
+  assert.deepEqual(await report([(await outbox())[0]!.id], [{ token: token("a1"), id: "ticket-a1-3" }]), { sent: 1, forgotten: 0 });
+  await pool.query("alter table companion_private.push_results drop constraint push_results_broken; alter table companion_private.push_tickets drop constraint push_tickets_broken");
+  // A phone somebody is changing at this moment is waited for by neither side: its receipt is asked for again later.
+  await later("16 minutes");
+  const busy = await pool.connect();
+  try {
+    await busy.query("begin");
+    await busy.query("select 1 from companion_private.push_devices where installation_id = 'phone-a-0001' for update");
+    assert.deepEqual((await server.query<{ payload: unknown }>("select public.push_receipts_done($1::jsonb) as payload", [JSON.stringify([{ id: "ticket-a1-2" }])])).rows[0]!.payload, { settled: 0, forgotten: 0 });
+    assert.deepEqual(await report([], [{ token: token("a1"), id: "ticket-a1-4" }]), { sent: 0, forgotten: 0 });
+    await busy.query("commit");
+  } finally { busy.release(); }
+  assert.deepEqual((await tickets()).map(t => t.id), ["ticket-a1-2"]);
+  assert.deepEqual((await server.query<{ payload: unknown }>("select public.push_receipts_done($1::jsonb) as payload", [JSON.stringify([{ id: "ticket-a1-2" }])])).rows[0]!.payload, { settled: 1, forgotten: 0 });
   await ownerSays(chat.id, "旧服务器也照常");
   assert.deepEqual(await done([(await outbox())[0]!.id], [token("back")]), { sent: 1, forgotten: 1 });
   assert.deepEqual(await outbox(), []);
   const shown = (await pool.query("select companion_admin.push_results() as r")).rows[0].r as { on: boolean; phones: number; waiting: number; results: { stage: string; result: string; n: number }[] };
   assert.deepEqual([shown.on, shown.phones, shown.waiting], [true, (await phones(A.owner)).length + (await phones(B.owner)).length, 0]);
-  assert.equal(shown.results.filter(r => r.stage === "SEND" && r.result === "OK").reduce((all, r) => all + r.n, 0), 6);
+  assert.equal(shown.results.filter(r => r.stage === "SEND" && r.result === "OK").reduce((all, r) => all + r.n, 0), 9);
   await pool.query("update companion_private.push_results set day = day - 7");
   assert.deepEqual((await pool.query("select companion_admin.push_results() as r")).rows[0].r.results, [], "the last seven days only");
   await pool.query("delete from companion_private.push_devices where installation_id like 'phone-r-%'; delete from companion_private.push_results");
@@ -338,6 +356,7 @@ try {
 } finally {
   // Leave the shared development database as other suites expect it.
   await pool.query("alter table companion_private.push_outbox drop constraint if exists push_outbox_broken");
+  await pool.query("alter table companion_private.push_results drop constraint if exists push_results_broken; alter table companion_private.push_tickets drop constraint if exists push_tickets_broken");
   await pool.query("delete from companion_private.chats where owner_id = $1", [A.owner]);
   await pool.query("delete from companion_private.chat_settings");
   await pool.query("delete from companion_private.push_devices");

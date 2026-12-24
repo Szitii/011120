@@ -270,12 +270,12 @@ try {
   type Ask = readonly [string, ...unknown[]];
   const pages = (v: Person): readonly Ask[] => [["owners", null], ["owners", v.mark], ["owners", v.owner], ["owner_detail", v.owner], ["chats", v.owner], ["chat_access_list"], ["crisis_page"],
     ["feedback", "OPEN"], ["feedback", "CLOSED"], ["feedback_page", "OPEN"], ["feedback_page", "OPEN", false, null, null, v.feedback],
-    ["picture_page"], ["picture_page", true], ["content_safety"], ["announcements"], ["app_errors"], ["pictures_pending"], ["pending"], ["whoami"]];
+    ["picture_page"], ["picture_page", true], ["content_safety"], ["announcements"], ["app_errors"], ["pictures_pending"], ["pending"], ["whoami"], ["settings_seen"]];
   const PAGES = pages(X);
   // The same on the pages only a 主管 opens.
   const MONTH = `${new Date().toISOString().slice(0, 7)}-01`, TODAY = new Date().toISOString().slice(0, 10);
   const BOSS: readonly (readonly [string, ...unknown[]])[] = [["log"], ["log", null, X.owner], ["spend", MONTH, TODAY], ["costs", MONTH], ["cost_checks", MONTH], ["limits"], ["kit"], ["activity", MONTH], ["retention"], ["badges"],
-    ["models"], ["system"], ["covenant"], ["legal", {}], ["prompts"], ["features"], ["tool_servers"], ["model_keys"]];
+    ["models"], ["system"], ["covenant"], ["legal", {}], ["prompts"], ["features"], ["tool_servers"], ["model_keys"], ["push_results"]];
   const OPENS: readonly (readonly [string, ...unknown[]])[] = [["chat_read", X.chat, "看一眼"], ["dm_report_window", dmReport, "看一眼"], ["data_left"], ["data_left", X.mark], ["deleted_companion_read", X.gone, "看一眼"]];
   // What was reported stays with the reports, whoever handles them.
   const REPORTS = ["report_page", "reports", "report_image_open", "chat_report_page", "dm_report_page"];
@@ -284,7 +284,7 @@ try {
     "chat_quota_set", "chat_report_resolve", "closed_account_clear", "closed_account_days_set", "closed_account_keep", "content_remove", "content_restore", "covenant_publish",
     "data_access_set", "deleted_companion_clear", "dm_report_resolve", "feature_set", "feedback_close", "feedback_reply", "fixed_cost_set", "model_key_clear", "model_key_set",
     "model_switch_set", "old_imports_clear", "owner_birth_date_set", "owner_quota_set", "owner_suspend", "picture_open", "picture_restore", "picture_review", "prompt_set",
-    "report_image_set", "report_resolve", "shared_skill_review", "skill_delete", "skill_set", "spend_cap_set", "support_limits_set", "support_message", "template_delete", "template_set",
+    "report_image_set", "report_resolve", "setting_begin", "shared_skill_review", "skill_delete", "skill_set", "spend_cap_set", "support_limits_set", "support_message", "template_delete", "template_set",
     "tool_server_set", "twin_suspend", "voice_prices_set", "wallet_adjust", "wallet_policy_set"];
   await pool.query("insert into companion_private.limit_hits(day, kind, subject) values ((now() at time zone 'UTC')::date, 'OWNER', $1)", [X.owner]);
   await pool.query("update public.owners set display_name = $2 where id = $1", [X.owner, X.mark]);
@@ -391,7 +391,11 @@ try {
   assert.equal((await console_<{ data: string }>("amy", "whoami")).data, "VIEW", "the same login under its own name");
   await pool.query(`drop role ${LOGINS.amy}; create role ${LOGINS.amy} login password '${PASSWORD}' in role companion_support`);
   await assert.rejects(console_("amy", "data_left", null), code("42501"));
+  // The check before a setting finds these two by the names the console gives them (server.ts).
+  const sinceThen = await console_<string>("chief", "settings_seen");
   await console_("chief", "data_access_set", LOGINS.amy, "CLEAR", "重新授权");
+  await assert.rejects(console_("chief", "setting_begin", sinceThen, "DATA_ACCESS", LOGINS.amy), new RegExp(`setting changed by ${LOGINS.chief}`));
+  await console_("chief", "setting_begin", sinceThen, "DATA_ACCESS", LOGINS.boss);
   assert.equal((await console_<{ data: string }>("amy", "whoami")).data, "CLEAR");
   await console_("chief", "data_access_set", LOGINS.amy, "NONE", "不用了");
   await assert.rejects(console_("amy", "data_left", null), code("42501"), "shut out at once");
@@ -406,6 +410,7 @@ try {
   // ---- deciding ----
   for (const days of [0, 3651, null]) await assert.rejects(console_("chief", "closed_account_days_set", days, "x"), code("22023"));
   await console_("chief", "closed_account_days_set", 500, "晚一点提醒");
+  await assert.rejects(console_("chief", "setting_begin", sinceThen, "CLOSED_ACCOUNTS", "keep_days"), /setting changed by/);
   assert.equal((await console_<Page>("chief", "data_left", null)).accounts.items.find(a => a.id === X.owner)!.due, false);
   assert.deepEqual([await step(X.owner, 500), await value("select public.account_purge_due(10)")], [null, []], "the days only remind");
   await assert.rejects(console_("chief", "closed_account_clear", Y.owner, "删"), /closed account not found/, "never an open account");

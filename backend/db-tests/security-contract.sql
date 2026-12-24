@@ -1140,10 +1140,10 @@ select public.test_assert(
 );
 select public.test_assert(
   not exists(select 1 from (values ('anon'), ('authenticated'), ('companion_api')) r(role)
-    cross join (values ('companion_admin.settings_seen()'), ('companion_admin.setting_begin(bigint,text,text)'), ('companion_admin.push_results()')) f(name)
+    cross join (values ('companion_admin.settings_seen()'), ('companion_admin.setting_begin(bigint,text,text,text)'), ('companion_admin.push_results()')) f(name)
     where has_function_privilege(r.role, f.name::regprocedure, 'EXECUTE'))
   and not exists(select 1 from (values ('companion_admin'), ('companion_support')) r(role)
-    cross join (values ('companion_admin.settings_seen()'), ('companion_admin.setting_begin(bigint,text,text)')) f(name)
+    cross join (values ('companion_admin.settings_seen()'), ('companion_admin.setting_begin(bigint,text,text,text)')) f(name)
     where not has_function_privilege(r.role, f.name::regprocedure, 'EXECUTE'))
   and has_function_privilege('companion_admin', 'companion_admin.push_results()'::regprocedure, 'EXECUTE')
   and not has_function_privilege('companion_support', 'companion_admin.push_results()'::regprocedure, 'EXECUTE'),

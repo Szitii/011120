@@ -21,8 +21,11 @@ export type AdminFunction = "chat_report_page" | "chat_report_resolve" | "dm_rep
   | "settings_seen" | "push_results"
   | "content_safety" | "pictures_pending" | "picture_page" | "picture_open" | "picture_review" | "picture_restore";
 
-/** A setting as the log names it: the type and id its changes are logged under. No id: any of that type. */
-export interface Setting { readonly type: string; readonly id?: string }
+/**
+ * A setting as the log names it: the type and id its changes are logged under. No id: any of that type.
+ * `action`: only that one counts, where other things are logged under the same type and id.
+ */
+export interface Setting { readonly type: string; readonly id?: string; readonly action?: string }
 
 export interface AdminDb {
   /** Calls one console function and returns its JSON (undefined for the ones that return nothing). */
@@ -113,6 +116,7 @@ export function explain(error: unknown): unknown {
   return new AdminRefusal(`没有执行:${message}`);
 }
 
+const ignore = () => undefined;
 const sql = (fn: AdminFunction, args: readonly unknown[]) => `select companion_admin.${fn}(${args.map((_, i) => `$${i + 1}`).join(", ")}) as r`;
 
 export class PgAdminDb implements AdminDb {
@@ -135,9 +139,12 @@ export class PgAdminDb implements AdminDb {
     let client: pg.PoolClient | undefined, broken = false;
     try {
       client = await this.#pool.connect();
+      // A connection that drops while it is out of the pool says so with "error", and one nobody listens to ends
+      // the console. The query it was in, or the next one, fails anyway.
+      client.on("error", ignore);
       // The lock setting_begin takes holds up every settings page: a transaction that hangs is ended by the database.
       await client.query("begin; set local statement_timeout = '10s'; set local idle_in_transaction_session_timeout = '10s'");
-      await client.query("select companion_admin.setting_begin($1, $2, $3)", [seen, setting.type, setting.id ?? null]);
+      await client.query("select companion_admin.setting_begin($1, $2, $3, $4)", [seen, setting.type, setting.id ?? null, setting.action ?? null]);
       await client.query(sql(fn, args), args);
       await client.query("commit");
     } catch (error) {
@@ -145,6 +152,7 @@ export class PgAdminDb implements AdminDb {
       await client?.query("rollback").catch(() => { broken = true; });
       throw explain(error);
     } finally {
+      if (!broken) client?.off("error", ignore);
       client?.release(broken);
     }
   }
