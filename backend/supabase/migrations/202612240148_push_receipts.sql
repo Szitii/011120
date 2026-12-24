@@ -92,7 +92,8 @@ returns jsonb language plpgsql security definer set search_path='' as $$
 declare result jsonb; r record;
 begin
   for r in with gone as (
-      delete from companion_private.push_tickets where sent_at < now() - interval '24 hours' returning platform, sent_at)
+      delete from companion_private.push_tickets where id in (
+        select id from companion_private.push_tickets where sent_at < now() - interval '24 hours' for update skip locked) returning platform, sent_at)
     select (sent_at at time zone 'UTC')::date as day, platform, count(*)::integer as n from gone group by 1, 2 order by 1, 2
   loop
     perform companion_private.push_count(r.day, r.platform, 'RECEIPT', 'NONE', r.n);
@@ -110,26 +111,36 @@ end $$;
 -- know is forgotten, unless it registered again after the message was sent. {settled, forgotten}: how many.
 create function public.push_receipts_done(p_receipts jsonb)
 returns jsonb language plpgsql security definer set search_path='' as $$
-declare v_settled integer := 0; v_forgotten integer := 0; v_dead integer; r record; t companion_private.push_tickets%rowtype;
+declare v_settled jsonb; v_forgotten integer; r record;
 begin
-  for r in select x.id, x.error from jsonb_to_recordset(p_receipts) as x(id text, error text) order by x.id loop
-    -- The phone first, as when it signs out: its tickets go with it. One that somebody is changing right now is
-    -- left for the next time (half an hour later), so this never waits for a phone while it holds others.
-    perform 1 from companion_private.push_devices d join companion_private.push_tickets k
-      on k.owner_id = d.owner_id and k.installation_id = d.installation_id where k.id = r.id for update of d skip locked;
-    continue when not found;
-    delete from companion_private.push_tickets where id = r.id returning * into t;
-    continue when not found;
-    v_settled := v_settled + 1;
-    perform companion_private.push_count((t.sent_at at time zone 'UTC')::date, t.platform, 'RECEIPT', coalesce(r.error, 'OK'), 1);
-    if r.error = 'DeviceNotRegistered' then
-      delete from companion_private.push_devices d where d.owner_id = t.owner_id and d.installation_id = t.installation_id
-        and d.token = t.token and d.updated_at <= t.sent_at;
-      get diagnostics v_dead = row_count;
-      v_forgotten := v_forgotten + v_dead;
-    end if;
+  -- The phones first, as when one signs out: its tickets go with it. One that somebody is changing right now is
+  -- left for the next time (half an hour later), so this never waits for a phone while it holds others. The lock
+  -- lets push_done add tickets for the same phones meanwhile.
+  with answers as (
+    select distinct on (x.id) x.id, x.error from jsonb_to_recordset(p_receipts) as x(id text, error text) order by x.id),
+  held as (
+    select k.id from companion_private.push_tickets k join answers a on a.id = k.id
+      join companion_private.push_devices d on d.owner_id = k.owner_id and d.installation_id = k.installation_id
+      for no key update of d skip locked),
+  settled as (
+    delete from companion_private.push_tickets k using held, answers a where k.id = held.id and a.id = k.id
+      returning k.owner_id, k.installation_id, k.token, k.platform, k.sent_at, a.error)
+  select coalesce(jsonb_agg(to_jsonb(s)), '[]') into v_settled from settled s;
+  -- In one order, so two servers do not wait for each other's counts.
+  for r in select (s.sent_at at time zone 'UTC')::date as day, s.platform,
+      case when s.error is null then 'OK' when s.error ~ '^[A-Za-z0-9_ ]{1,60}$' then s.error else 'unknown reason' end as result, count(*)::integer as n
+    from jsonb_to_recordset(v_settled) as s(platform text, sent_at timestamptz, error text) group by 1, 2, 3 order by 1, 2, 3
+  loop
+    perform companion_private.push_count(r.day, r.platform, 'RECEIPT', r.result, r.n);
   end loop;
-  return jsonb_build_object('settled', v_settled, 'forgotten', v_forgotten);
+  -- After all of them are counted: the other tickets of a phone go with it.
+  delete from companion_private.push_devices d using (
+      select s.owner_id, s.installation_id, s.token, max(s.sent_at) as sent_at
+      from jsonb_to_recordset(v_settled) as s(owner_id uuid, installation_id text, token text, sent_at timestamptz, error text)
+      where s.error = 'DeviceNotRegistered' group by 1, 2, 3) x
+    where d.owner_id = x.owner_id and d.installation_id = x.installation_id and d.token = x.token and d.updated_at <= x.sent_at;
+  get diagnostics v_forgotten = row_count;
+  return jsonb_build_object('settled', jsonb_array_length(v_settled), 'forgotten', v_forgotten);
 end $$;
 
 -- For the console's 系统 page: the last 7 days, how many wait for Expo's answer, and the phones that are registered.

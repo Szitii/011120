@@ -283,6 +283,25 @@ try {
   assert.deepEqual(await report([], [{ token: token("a1"), error: "不是一个词：推送" }, { token: token("a1"), id: "短" }, { token: token("a1"), id: "ticket-a1-2" }]), { sent: 0, forgotten: 0 });
   assert.deepEqual((await tickets()).map(t => t.id), ["ticket-a1-2"]);
   assert.ok((await counts()).includes("ios SEND unknown reason 1"));
+  // Several messages to a phone that turns out to be gone: every answer counts, also the one of a message it still got.
+  await register(0, "phone-r-0009", { platform: "android", token: token("many") });
+  await pool.query("update companion_private.push_devices set updated_at = now() - interval '1 day' where installation_id = 'phone-r-0009'");
+  const before = await counts();
+  await report([], ["many-1", "many-2", "many-3"].map(one => ({ token: token("many"), id: said(one) })));
+  assert.deepEqual((await server.query<{ payload: unknown }>("select public.push_receipts_done($1::jsonb) as payload", [JSON.stringify([{ id: said("many-1"), error: "DeviceNotRegistered" },
+    { id: said("many-2"), error: "DeviceNotRegistered" }, { id: said("many-3") }, { id: said("many-3") }])])).rows[0]!.payload, { settled: 3, forgotten: 1 });
+  const gained = (await counts()).filter(line => !before.includes(line) && line.includes("RECEIPT"));
+  assert.deepEqual(gained, ["android RECEIPT DeviceNotRegistered 4", "android RECEIPT OK 2"]);
+  // A message reported while the receipts of the same phone are being settled keeps its ticket, and does not wait.
+  const settling = await pool.connect();
+  try {
+    await settling.query("begin");
+    await settling.query("select public.push_receipts_done($1::jsonb)", [JSON.stringify([{ id: "ticket-a1-2" }])]);
+    await report([], [{ token: token("a1"), id: "ticket-a1-5" }]);
+    await settling.query("rollback");
+  } finally { settling.release(); }
+  assert.deepEqual((await tickets()).map(t => t.id), ["ticket-a1-2", "ticket-a1-5"]);
+  await pool.query("delete from companion_private.push_tickets where id = 'ticket-a1-5'");
   // Counting that fails must not make a notification go out again; and the server before this one says nothing of results.
   await ownerSays(chat.id, "记不下来也算发了");
   assert.equal((await outbox()).length, 1);
@@ -306,7 +325,7 @@ try {
   assert.deepEqual(await outbox(), []);
   const shown = (await pool.query("select companion_admin.push_results() as r")).rows[0].r as { on: boolean; phones: number; waiting: number; results: { stage: string; result: string; n: number }[] };
   assert.deepEqual([shown.on, shown.phones, shown.waiting], [true, (await phones(A.owner)).length + (await phones(B.owner)).length, 0]);
-  assert.equal(shown.results.filter(r => r.stage === "SEND" && r.result === "OK").reduce((all, r) => all + r.n, 0), 9);
+  assert.equal(shown.results.filter(r => r.stage === "SEND" && r.result === "OK").reduce((all, r) => all + r.n, 0), 13);
   await pool.query("update companion_private.push_results set day = day - 7");
   assert.deepEqual((await pool.query("select companion_admin.push_results() as r")).rows[0].r.results, [], "the last seven days only");
   await pool.query("delete from companion_private.push_devices where installation_id like 'phone-r-%'; delete from companion_private.push_results");

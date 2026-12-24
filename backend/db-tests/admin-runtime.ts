@@ -594,7 +594,7 @@ try {
     assert.equal((await web("/models/wallet", why("Own page, still open", { ...rules, welcome: "1", logSeen: seen }))).status, 409, "one's own later change counts as well");
     await admin(two, "wallet_policy_set", before.enabled, before.welcomeCredits, before.creditsPerCent, before.backgroundFloor, "As before");
 
-    // The other settings, each saved as it is.
+    // The other settings（其他设置）, each saved as it is. A new one goes in here: CheckedDb compares its name with the log.
     const now = await admin(one, "limits"), prices = (await admin(one, "costs", `${today.slice(0, 7)}-01`)).prices, badge = (await admin(one, "badges")).items[0];
     const support = (await admin(one, "whoami")).limits, push = ((await admin(one, "features")) as unknown as { key: string; enabled: boolean }[]).find(f => f.key === "PUSH")!;
     for (const [path, form] of [
