@@ -1,0 +1,12 @@
+*
+!contracts/
+!frontend/
+frontend/node_modules
+frontend/.env*
+frontend/.expo
+frontend/dist-*
+frontend/ios
+frontend/android
+frontend/test
+frontend/e2e
+frontend/test-results

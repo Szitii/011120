@@ -1,0 +1,26 @@
+# The web version of the app for Fly.io (fly.web.toml): exported once while the image is built, then
+# served as plain files by frontend/web/server.ts. The addresses it talks to go into the files here, so
+# another API or Supabase project means another build. None of the three is a secret.
+FROM node:24-slim AS build
+WORKDIR /app
+ARG EXPO_PUBLIC_API_BASE_URL
+ARG EXPO_PUBLIC_SUPABASE_URL
+ARG EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY
+ENV EXPO_NO_TELEMETRY=1 CI=1 EXPO_PUBLIC_DATA_MODE=real WEB_RELEASE=1
+
+COPY frontend/package.json frontend/package-lock.json frontend/
+RUN cd frontend && npm ci --ignore-scripts
+COPY contracts contracts
+COPY frontend frontend
+RUN cd frontend && npx expo export --platform web --output-dir /web && node --experimental-strip-types web/server.ts /web --compress
+
+FROM node:24-slim
+WORKDIR /app
+ARG EXPO_PUBLIC_API_BASE_URL
+ARG EXPO_PUBLIC_SUPABASE_URL
+ENV NODE_ENV=production PORT=8080 WEB_CONNECT="$EXPO_PUBLIC_API_BASE_URL $EXPO_PUBLIC_SUPABASE_URL"
+COPY --from=build /web web
+COPY frontend/web/server.ts server.ts
+USER node
+EXPOSE 8080
+CMD ["node", "--experimental-strip-types", "server.ts", "web"]
