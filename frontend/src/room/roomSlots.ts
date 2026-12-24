@@ -1,3 +1,4 @@
+import { roomSlotDepth } from "./roomPlacement";
 import { SOFA_SLOT, TABLE_SLOT } from "./geometry";
 export type RoomImage = number;
 import type { CompanionAction } from "../../../contracts/companion-actions.ts";
@@ -226,5 +227,9 @@ export const GIRL_SPRITES: Record<CharacterAction, RoomImage> = {
   wave: require("../../assets/room_v2/girl_wave.png"),
   sleep: require("../../assets/room_v2/girl_sleep.png"),
 };
+
+export function getRoomSlotDepth(slot: RoomSlotSpec): number {
+  return roomSlotDepth(slot.id, slot.layer, slot.sortY);
+}
 
 export const SOFA_FRONT: RoomImage = require("../../assets/room_v2/slot_sofa_front.png");

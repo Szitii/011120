@@ -7,3 +7,5 @@ export const OFFICIAL_ROOM_ART = {
 } satisfies Record<string, { title: string; sources: Partial<Record<RoomManifestSlot, number>> }>;
 
 export type OfficialRoomArtwork = keyof typeof OFFICIAL_ROOM_ART;
+
+export { christmasRoomSkins } from "./roomChristmasArtwork";

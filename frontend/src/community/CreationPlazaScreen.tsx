@@ -24,7 +24,7 @@ import type { CommunityClient } from "./client";
 import { AuthPostImage, CommunityButton, useCommunityStyles } from "./components";
 import { OFFICIAL_ROOM_ART, type OfficialRoomArtwork } from "../home/roomOfficialArtwork";
 import { MAX_SLOT_SKIN_BYTES, roomSlotTemplate } from "../home/roomManifest";
-import { BED_QUILT_OVERLAY, ROOM_BASE_IMAGE, ROOM_SLOTS, SOFA_FRONT } from "../room/roomSlots";
+import { BED_QUILT_OVERLAY, getRoomSlotDepth, ROOM_BASE_IMAGE, ROOM_SLOTS, SOFA_FRONT } from "../room/roomSlots";
 import { PearlInteractiveRoom } from "../components/PearlInteractiveRoom";
 import { ORIGINAL_DECOR } from "../home/roomLayout";
 import { plazaAppearanceDraft, previewRoomArtwork, type RoomAppearanceDraft } from "../home/roomAppearanceDraft";
@@ -96,7 +96,7 @@ function PresetRoomCompositeCover({ windowSource, rugSource, hideRug, hideWallAr
               top: `${slot.top * 100}%`,
               width: `${slot.width * 100}%`,
               height: `${slot.height * 100}%`,
-              zIndex: slot.layer === "floor_base" ? 2 : slot.layer === "wall_back" ? 6 : Math.round(slot.sortY * 100),
+              zIndex: slot.layer === "dynamic_y" ? Math.round(slot.sortY * 100) : getRoomSlotDepth(slot),
             }}
             contentFit="contain"
             transition={0}
@@ -648,7 +648,7 @@ export function CreationPlazaScreen({
         const companion = companions.find(c => c.companionId === initialCompanionId) ?? companions[0];
         const baseDecor = roomLayout.value?.applied ?? ORIGINAL_DECOR;
         const selection = plazaAppearanceDraft(tryOnItem, tryOnMask, baseDecor);
-        const baseArtwork = localArtwork.installedUris ?? {};
+        const baseArtwork = localArtwork.installedArtwork ?? {};
         const previewArtwork = tryOnCompare ? baseArtwork : previewRoomArtwork(baseArtwork, selection.artwork);
         const needsArtwork = Object.keys(selection.artwork).length > 0;
         const canApply = needsArtwork || (!!tryOnItem.simplePreset && (tryOnMask.rug || tryOnMask.wallArt));

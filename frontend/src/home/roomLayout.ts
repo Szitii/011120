@@ -122,7 +122,10 @@ export function renameRoomLook(layout: RoomLayout, currentName: string, nextName
 
 export function encodeRoomLookRecipe(name: string, decor: RoomDecor): string {
   const normalized = normalizeRoomLookName(name) ?? "我的搭配";
-  return JSON.stringify({ v: 1, kind: "home.look", name: normalized, decor: { rug: !!decor.rug, wallArt: !!decor.wallArt } });
+  const wallArtLeft = resolvedWallArtLeft(decor);
+  const wallArtRight = resolvedWallArtRight(decor);
+  return JSON.stringify({ v: 1, kind: "home.look", name: normalized,
+    decor: { rug: decor.rug, wallArt: wallArtLeft || wallArtRight, wallArtLeft, wallArtRight } });
 }
 
 export function parseRoomLookRecipe(raw: string): SavedRoomLook | undefined {

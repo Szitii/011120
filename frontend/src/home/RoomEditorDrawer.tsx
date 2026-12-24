@@ -1,3 +1,5 @@
+import { isOfficialRoomSlot, OFFICIAL_ROOM_SLOTS, type OfficialRoomSlot } from "../room/roomPlacement";
+import { christmasRoomAppearance, previewRoomArtwork, sameArtworkSource } from "./roomAppearanceDraft";
 import { useState, type ReactNode } from "react";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { Image } from "expo-image";
@@ -26,9 +28,9 @@ import {
   type RoomDecor,
   type RoomLayout,
 } from "./roomLayout";
-import { OFFICIAL_ROOM_ART, type OfficialRoomArtwork } from "./roomOfficialArtwork";
+import { christmasRoomSkins, OFFICIAL_ROOM_ART, type OfficialRoomArtwork } from "./roomOfficialArtwork";
 
-import type { LocalArtworkUris, RoomArtworkDraft } from "./roomLocalArtwork";
+import type { LocalArtworkUris, RoomArtworkDraft, RoomArtworkSelection } from "./roomLocalArtwork";
 import type { RoomManifestSlot } from "./roomManifest";
 
 function slotSource(id: string): number | undefined {
@@ -82,7 +84,7 @@ export function RoomEditorDrawer({
   layout,
   draftDecor,
   draftArtwork,
-  installedUris,
+  installedArtwork,
   savedTrialUris,
   onImportArtwork,
   importing,
@@ -99,7 +101,7 @@ export function RoomEditorDrawer({
   layout: RoomLayout;
   draftDecor: RoomDecor;
   draftArtwork: RoomArtworkDraft;
-  installedUris: LocalArtworkUris;
+  installedArtwork: RoomArtworkSelection;
   savedTrialUris?: LocalArtworkUris;
   onImportArtwork?: (slot: RoomManifestSlot) => void;
   importing: boolean;
@@ -119,10 +121,32 @@ export function RoomEditorDrawer({
   const duplicateName = !!normalizedName && looks.some(item => item.name === normalizedName);
   const parsedShare = shareInput === undefined ? undefined : parseRoomLookRecipe(shareInput);
 
-  const effectiveWindow = draftArtwork.slot_window === undefined ? installedUris.slot_window : (draftArtwork.slot_window ?? undefined);
-  const effectiveRug = draftArtwork.slot_rug === undefined ? installedUris.slot_rug : (draftArtwork.slot_rug ?? undefined);
-  const localWindow = typeof effectiveWindow === "string" ? effectiveWindow : installedUris.slot_window;
-  const localRug = typeof effectiveRug === "string" ? effectiveRug : installedUris.slot_rug;
+  const effectiveArtwork = previewRoomArtwork(installedArtwork, draftArtwork);
+  const effectiveWindow = effectiveArtwork.slot_window;
+  const effectiveRug = effectiveArtwork.slot_rug;
+  const localWindow = typeof effectiveWindow === "string" ? effectiveWindow : undefined;
+  const localRug = typeof effectiveRug === "string" ? effectiveRug : undefined;
+  const christmasSkins = christmasRoomSkins();
+  const christmas = christmasRoomAppearance(draftDecor, christmasSkins);
+  const originalArtwork: RoomArtworkDraft = {};
+  for (const slot of OFFICIAL_ROOM_SLOTS) originalArtwork[slot] = null;
+
+  function christmasCards(slot: OfficialRoomSlot) {
+    return christmasSkins.filter(skin => skin.slot === slot).map(skin => (
+      <VisualCard key={skin.id} title={skin.title} author="官方" image={skin.source}
+        active={sameArtworkSource(effectiveArtwork[slot], { officialId: skin.id })
+          && (slot !== "slot_rug" || draftDecor.rug)
+          && (slot !== "slot_art_left" || resolvedWallArtLeft(draftDecor))}
+        onPress={() => onChangeDraft({
+          ...draftDecor,
+          ...(slot === "slot_rug" ? { rug: true } : {}),
+          ...(slot === "slot_art_left" ? {
+            wallArt: true, wallArtLeft: true, wallArtRight: resolvedWallArtRight(draftDecor),
+          } : {}),
+        }, { ...draftArtwork, [slot]: { officialId: skin.id } })} />
+    ));
+  }
+
   const savedWindow = savedTrialUris?.slot_window;
   const savedRug = savedTrialUris?.slot_rug;
   const leftOn = resolvedWallArtLeft(draftDecor);
@@ -193,11 +217,11 @@ export function RoomEditorDrawer({
         )}
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.cards}>
           <VisualCard title="原有搭配" author="官方" image={slotSource("slot_window")}
-            active={sameDecor(draftDecor, ORIGINAL_DECOR) && !effectiveWindow && !effectiveRug}
-            onPress={() => onChangeDraft(ORIGINAL_DECOR, { slot_window: null, slot_rug: null })} />
+            active={sameDecor(draftDecor, ORIGINAL_DECOR) && !Object.keys(effectiveArtwork).length}
+            onPress={() => onChangeDraft(ORIGINAL_DECOR, originalArtwork)} />
           <VisualCard title="简约搭配" author="官方" image={slotSource("slot_sofa")}
-            active={sameDecor(draftDecor, SIMPLE_DECOR) && !effectiveWindow && !effectiveRug}
-            onPress={() => onChangeDraft(SIMPLE_DECOR, { slot_window: null, slot_rug: null })} />
+            active={sameDecor(draftDecor, SIMPLE_DECOR) && !Object.keys(effectiveArtwork).length}
+            onPress={() => onChangeDraft(SIMPLE_DECOR, originalArtwork)} />
           <VisualCard title={OFFICIAL_ROOM_ART.moon.title} author="官方"
             image={OFFICIAL_ROOM_ART.moon.sources.slot_window}
             active={effectiveWindow === OFFICIAL_ROOM_ART.moon.sources.slot_window}
@@ -206,6 +230,9 @@ export function RoomEditorDrawer({
             image={OFFICIAL_ROOM_ART.morning.sources.slot_window}
             active={isMorningPreview}
             onPress={() => applyOfficialPreset("morning")} />
+          {christmas && <VisualCard title="圣诞小屋" author="官方"
+            image={christmasSkins.find(skin => skin.slot === "slot_plant")?.source}
+            onPress={() => onChangeDraft(christmas.decor, { ...draftArtwork, ...christmas.artwork })} />}
           {looks.map(look => (
             <VisualCard key={look.name} title={look.name} author="我的搭配" image={slotSource("slot_window")}
               active={sameDecor(draftDecor, look.decor)}
@@ -265,6 +292,7 @@ export function RoomEditorDrawer({
         )}
         {savedWindow && savedWindow !== localWindow && <VisualCard title="上次导入" author="本机" image={savedWindow}
           active={effectiveWindow === savedWindow} onPress={() => onChangeDraft(draftDecor, { ...draftArtwork, slot_window: savedWindow })} />}
+        {christmasCards("slot_window")}
         {onImportArtwork && <VisualCard title={importing ? "正在检查…" : "本机试放"} author="查看窗景规格"
           emptyIcon="folder-open-outline" onPress={saving ? undefined : () => onImportArtwork("slot_window")} />}
         {renderPlaceholder("去广场发现更多 →", onOpenPlaza)}
@@ -289,6 +317,7 @@ export function RoomEditorDrawer({
         {savedRug && savedRug !== localRug && <VisualCard title="上次导入" author="本机" image={savedRug}
           active={draftDecor.rug && effectiveRug === savedRug}
           onPress={() => onChangeDraft({ ...draftDecor, rug: true }, { ...draftArtwork, slot_rug: savedRug })} />}
+        {christmasCards("slot_rug")}
         {onImportArtwork && <VisualCard title={importing ? "正在检查…" : "本机试放"} author="查看地毯规格"
           emptyIcon="folder-open-outline" onPress={saving ? undefined : () => onImportArtwork("slot_rug")} />}
         {renderPlaceholder("去广场发现更多 →", onOpenPlaza)}
@@ -296,7 +325,7 @@ export function RoomEditorDrawer({
     );
   } else if (tab === "art") {
     const activeOnSide = artSide === "left" ? leftOn : rightOn;
-    const setSide = (visible: boolean) => {
+    const setSide = (visible: boolean, restoreStock = false) => {
       const nextLeft = artSide === "left" ? visible : leftOn;
       const nextRight = artSide === "right" ? visible : rightOn;
       onChangeDraft({
@@ -304,7 +333,7 @@ export function RoomEditorDrawer({
         wallArt: nextLeft || nextRight,
         wallArtLeft: nextLeft,
         wallArtRight: nextRight,
-      }, draftArtwork);
+      }, restoreStock && artSide === "left" ? { ...draftArtwork, slot_art_left: null } : draftArtwork);
     };
     body = (
       <View style={styles.section}>
@@ -316,8 +345,9 @@ export function RoomEditorDrawer({
           <VisualCard title="暂不摆放" author="空置槽位" emptyIcon="remove-circle-outline" active={!activeOnSide}
             onPress={() => setSide(false)} />
           <VisualCard title={artSide === "left" ? "山岚挂画" : "极简方画"} author="官方"
-            image={slotSource(artSide === "left" ? "slot_art_left" : "slot_art_right")} active={activeOnSide}
-            onPress={() => setSide(true)} />
+            image={slotSource(artSide === "left" ? "slot_art_left" : "slot_art_right")} active={activeOnSide && (artSide === "right" || !effectiveArtwork.slot_art_left)}
+            onPress={() => setSide(true, true)} />
+          {artSide === "left" && christmasCards("slot_art_left")}
           {renderPlaceholder("去广场发现更多 →", onOpenPlaza)}
         </ScrollView>
       </View>
@@ -332,7 +362,10 @@ export function RoomEditorDrawer({
       : { title: "格纹原木床", slot: "slot_bed" };
     body = (
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.cards}>
-        <VisualCard title={meta.title} author="官方" image={slotSource(meta.slot)} active />
+        <VisualCard title={meta.title} author="官方" image={slotSource(meta.slot)}
+          active={!isOfficialRoomSlot(meta.slot) || !effectiveArtwork[meta.slot]}
+          onPress={isOfficialRoomSlot(meta.slot) ? () => onChangeDraft(draftDecor, { ...draftArtwork, [meta.slot]: null }) : undefined} />
+        {isOfficialRoomSlot(meta.slot) && christmasCards(meta.slot)}
         {renderPlaceholder("新样式筹备中")}
       </ScrollView>
     );

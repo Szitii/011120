@@ -5,7 +5,7 @@ import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Reanimated, { cancelAnimation, runOnJS, useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import type { CompanionAction } from "../../../contracts/companion-actions.ts";
-import { BED_QUILT_OVERLAY, BOY_SPRITES, DUO_COMPANION_PAT_SPRITES, DUO_SPRITES, GIRL_SPRITES, ROOM_BASE_IMAGE, ROOM_SLOTS, SOFA_FRONT, type CharacterAction, type RoomImage } from "../room/roomSlots";
+import { BED_QUILT_OVERLAY, BOY_SPRITES, DUO_COMPANION_PAT_SPRITES, DUO_SPRITES, GIRL_SPRITES, getRoomSlotDepth, ROOM_BASE_IMAGE, ROOM_SLOTS, SOFA_FRONT, type CharacterAction, type RoomImage } from "../room/roomSlots";
 import { BED_FLOOR_EDGE, DUO_SLOT, SOFA_SLOT, type ActorId } from "../room/geometry";
 import { RoomEngine, type ActorFrame } from "../room/roomEngine";
 import { useAppIsActive } from "../state/useAppIsActive";
@@ -19,7 +19,9 @@ import { PearlTransitionLoader } from "./PearlTransitionLoader";
 import { hideRoomSlot, ORIGINAL_DECOR, type RoomDecor } from "../home/roomLayout";
 import { RoomArtworkImage } from "../home/RoomArtworkImage";
 import { EDITABLE_ROOM_SLOTS, slotHighlightActive, type HomeEditorTab, type WallArtSide } from "../home/roomEditor";
-import type { LocalArtworkUris } from "../home/roomLocalArtwork";
+import type { RoomArtworkSelection } from "../home/roomLocalArtwork";
+import { resolveOfficialRoomSkin } from "../home/roomChristmasArtwork";
+import { isOfficialRoomSlot, resolveRoomSlotPlacement, ROOM_EXPORT_SCALE, ROOM_LOGICAL_HEIGHT, ROOM_LOGICAL_WIDTH } from "../room/roomPlacement";
 import { useReducedMotion } from "../theme/motionTokens";
 import {
   clampCameraScale,
@@ -43,11 +45,9 @@ const WALK_BACK = ["walk_back_1", "walk_back_2", "walk_back_3", "walk_back_4"] a
 const SOFA = ROOM_SLOTS.find(slot => slot.id === "slot_sofa")!;
 const BED = ROOM_SLOTS.find(slot => slot.id === "slot_bed")!;
 const PET = ROOM_SLOTS.find(slot => slot.interactive === "pet")!;
-const DIARY = ROOM_SLOTS.find(slot => slot.interactive === "diary")!;
-const STATIC_IMAGES = [ROOM_BASE_IMAGE, ...ROOM_SLOTS.map(slot => slot.source), SOFA_FRONT, BED_QUILT_OVERLAY];
+const STATIC_IMAGES = [ROOM_BASE_IMAGE, ...ROOM_SLOTS.filter(slot => slot.id !== "slot_diary").map(slot => slot.source), SOFA_FRONT, BED_QUILT_OVERLAY];
 const REQUIRED_IMAGES = new Set([...STATIC_IMAGES, ...Object.values(BOY_SPRITES), ...Object.values(GIRL_SPRITES), ...Object.values(DUO_SPRITES).flat(), ...DUO_COMPANION_PAT_SPRITES]).size;
 type Size = { width: number; height: number };
-export type RoomBookFrame = { x: number; y: number; width: number; height: number };
 type TextureResult = (source: RoomImage, loaded: boolean) => void;
 
 const depth = (ny: number) => Math.round(ny * 1000);
@@ -61,25 +61,43 @@ const SceneImage = memo(function SceneImage({ source, onTexture }: { source: Roo
     priority="high" cachePolicy="memory-disk" onLoad={() => onTexture(source, true)} onError={() => onTexture(source, false)} />;
 });
 
-const Furniture = memo(function Furniture({ size, onTexture, diaryLifted, decor, artwork }: {
-  size: Size; onTexture: TextureResult; diaryLifted: boolean; decor: RoomDecor;
-  artwork?: Partial<Record<"slot_window" | "slot_rug", string | number>>;
+const Furniture = memo(function Furniture({ size, onTexture, decor, artwork }: {
+  size: Size; onTexture: TextureResult; decor: RoomDecor;
+  artwork?: RoomArtworkSelection;
 }) {
+  const baseSelection = artwork?.room_base;
+  const baseSkin = typeof baseSelection === "object" ? resolveOfficialRoomSkin("room_base", baseSelection) : undefined;
+  const baseUri = baseSkin?.source ?? (typeof baseSelection === "object" ? undefined : baseSelection);
   return <>
-    <View pointerEvents="none" style={StyleSheet.absoluteFill}><SceneImage source={ROOM_BASE_IMAGE} onTexture={onTexture} /></View>
+    <View pointerEvents="none" style={[StyleSheet.absoluteFill, { zIndex: 0 }]}>
+      {baseUri !== undefined ? (
+        <RoomArtworkImage key={baseSkin?.id ?? baseUri} uri={baseUri} fallbackBox={StyleSheet.absoluteFill} artworkBox={StyleSheet.absoluteFill}>
+          <SceneImage source={ROOM_BASE_IMAGE} onTexture={onTexture} />
+        </RoomArtworkImage>
+      ) : (
+        <SceneImage source={ROOM_BASE_IMAGE} onTexture={onTexture} />
+      )}
+    </View>
     {ROOM_SLOTS.map(slot => {
-      const zIndex = slot.id === "slot_pet" || slot.id === "slot_art_right"
-        ? 7
-        : slot.layer === "floor_base"
-          ? 2
-          : slot.layer === "wall_back"
-            ? 6
-            : depth(slot.sortY);
-      const hidden = (slot === DIARY && diaryLifted) || hideRoomSlot(slot.id, decor);
-      const uri = (slot.id === "slot_window" || slot.id === "slot_rug") ? artwork?.[slot.id] : undefined;
+      if (slot.id === "slot_diary") return null;
+      const zIndex = getRoomSlotDepth(slot);
+      const hidden = hideRoomSlot(slot.id, decor);
+      const fallbackBox = box(size, slot.left, slot.top, slot.width, slot.height);
       const original = <SceneImage source={slot.source} onTexture={onTexture} />;
-      return <View key={slot.id} pointerEvents="none" style={[box(size, slot.left, slot.top, slot.width, slot.height), { zIndex, opacity: hidden ? 0 : 1 }]}>
-        {uri ? <RoomArtworkImage key={uri} uri={uri}>{original}</RoomArtworkImage> : original}
+      const slotId = slot.id;
+      const selection = isOfficialRoomSlot(slotId) ? artwork?.[slotId] : undefined;
+      const skin = isOfficialRoomSlot(slotId) && typeof selection === "object"
+        ? resolveOfficialRoomSkin(slotId, selection) : undefined;
+      const placement = skin ? resolveRoomSlotPlacement(skin.slot, skin) : undefined;
+      const uri = skin?.source ?? (typeof selection === "object" ? undefined : selection);
+      const roomWidth = ROOM_LOGICAL_WIDTH * ROOM_EXPORT_SCALE;
+      const roomHeight = ROOM_LOGICAL_HEIGHT * ROOM_EXPORT_SCALE;
+      const artworkBox = placement && box(size, placement.left / roomWidth, placement.top / roomHeight,
+        placement.width / roomWidth, placement.height / roomHeight);
+      return <View key={slot.id} pointerEvents="none" style={[StyleSheet.absoluteFill, { zIndex, opacity: hidden ? 0 : 1 }]}>
+        {uri !== undefined ? <RoomArtworkImage key={skin?.id ?? uri} uri={uri} fallbackBox={fallbackBox} artworkBox={artworkBox}>
+          {original}
+        </RoomArtworkImage> : <View style={fallbackBox}>{original}</View>}
       </View>;
     })}
   </>;
@@ -125,7 +143,7 @@ function spriteFor(frame: ActorFrame): CharacterAction {
 
 export function PearlInteractiveRoom({
   onNightChange, companionName, isActive = true, externalAction, companionSpeech, onAction,
-  onOpenDiary, diaryLifted = false, onOpenChat, onCapture, capturing = false, onRetryLoad,
+  onOpenChat, onCapture, capturing = false, onRetryLoad,
   topLeftAccessory, topRightAccessory, decor = ORIGINAL_DECOR, camera: _camera, cameraOffset: _cameraOffset,
   onCameraOffsetChange: _onCameraOffsetChange, artwork, immersive = false,
   onImmersiveBackgroundTap, captureTrigger = 0, nightTrigger = 0, interactTrigger = 0,
@@ -144,7 +162,7 @@ export function PearlInteractiveRoom({
   editingArtSide?: WallArtSide;
   onSelectEditingSlot?: (slotId: string) => void;
   overlayBottomRight?: ReactNode;
-  artwork?: Partial<Record<"slot_window" | "slot_rug", string | number>>;
+  artwork?: RoomArtworkSelection;
   decor?: RoomDecor;
   onNightChange?: (night: boolean) => void;
   companionName: string;
@@ -152,8 +170,6 @@ export function PearlInteractiveRoom({
   externalAction?: { key: number; action: CompanionAction } | null;
   companionSpeech?: string | null;
   onAction?: (action: CompanionAction) => void;
-  onOpenDiary?: (frame: RoomBookFrame) => void;
-  diaryLifted?: boolean;
   onOpenChat?: () => void;
   onCapture?: (scene: ComponentRef<typeof View>, immersiveCrop?: ImmersiveViewportCropRatio) => void;
   capturing?: boolean;
@@ -509,7 +525,7 @@ export function PearlInteractiveRoom({
       if (width > 0 && height > 0) setSize(previous => previous.width === width && previous.height === height ? previous : { width, height });
     }}>
     <View ref={scene} collapsable={false} testID="home-room-scene" style={StyleSheet.absoluteFill}>
-      <Furniture size={size} onTexture={onTexture} diaryLifted={diaryLifted} decor={decor} artwork={artwork} />
+      <Furniture size={size} onTexture={onTexture} decor={decor} artwork={artwork} />
       {renderActor("companion")}
       {renderActor("user")}
       {ACTOR_IDS.map(id => {
@@ -521,12 +537,50 @@ export function PearlInteractiveRoom({
         }
         return renderActor(id, inc, true);
       })}
-      <View pointerEvents="none" style={[box(size, SOFA.left, SOFA.top, SOFA.width, SOFA.height), { zIndex: 680 }]}>
-        <SceneImage source={SOFA_FRONT} onTexture={onTexture} />
-      </View>
-      <View pointerEvents="none" style={[box(size, BED.left, BED.top, BED.width, BED.height), { zIndex: 531 }]}>
-        <SceneImage source={BED_QUILT_OVERLAY} onTexture={onTexture} />
-      </View>
+      {(() => {
+        const sofaFallbackBox = box(size, SOFA.left, SOFA.top, SOFA.width, SOFA.height);
+        const sofaSel = artwork?.slot_sofa;
+        const sofaSkin = typeof sofaSel === "object" ? resolveOfficialRoomSkin("slot_sofa", sofaSel) : undefined;
+        const sofaPlacement = sofaSkin ? resolveRoomSlotPlacement("slot_sofa", sofaSkin) : undefined;
+        const roomWidth = ROOM_LOGICAL_WIDTH * ROOM_EXPORT_SCALE;
+        const roomHeight = ROOM_LOGICAL_HEIGHT * ROOM_EXPORT_SCALE;
+        const sofaArtworkBox = sofaPlacement && box(size, sofaPlacement.left / roomWidth, sofaPlacement.top / roomHeight,
+          sofaPlacement.width / roomWidth, sofaPlacement.height / roomHeight);
+        return (
+          <View pointerEvents="none" style={[StyleSheet.absoluteFill, { zIndex: 680 }]}>
+            {sofaSkin?.foregroundSource !== undefined ? (
+              <RoomArtworkImage key={`${sofaSkin.id}-front`} uri={sofaSkin.foregroundSource}
+                fallbackBox={sofaFallbackBox} artworkBox={sofaArtworkBox}>
+                <SceneImage source={SOFA_FRONT} onTexture={onTexture} />
+              </RoomArtworkImage>
+            ) : (
+              <View style={sofaFallbackBox}><SceneImage source={SOFA_FRONT} onTexture={onTexture} /></View>
+            )}
+          </View>
+        );
+      })()}
+      {(() => {
+        const bedFallbackBox = box(size, BED.left, BED.top, BED.width, BED.height);
+        const bedSel = artwork?.slot_bed;
+        const bedSkin = typeof bedSel === "object" ? resolveOfficialRoomSkin("slot_bed", bedSel) : undefined;
+        const bedPlacement = bedSkin ? resolveRoomSlotPlacement("slot_bed", bedSkin) : undefined;
+        const roomWidth = ROOM_LOGICAL_WIDTH * ROOM_EXPORT_SCALE;
+        const roomHeight = ROOM_LOGICAL_HEIGHT * ROOM_EXPORT_SCALE;
+        const bedArtworkBox = bedPlacement && box(size, bedPlacement.left / roomWidth, bedPlacement.top / roomHeight,
+          bedPlacement.width / roomWidth, bedPlacement.height / roomHeight);
+        return (
+          <View pointerEvents="none" style={[StyleSheet.absoluteFill, { zIndex: 531 }]}>
+            {bedSkin?.foregroundSource !== undefined ? (
+              <RoomArtworkImage key={`${bedSkin.id}-quilt`} uri={bedSkin.foregroundSource}
+                fallbackBox={bedFallbackBox} artworkBox={bedArtworkBox}>
+                <SceneImage source={BED_QUILT_OVERLAY} onTexture={onTexture} />
+              </RoomArtworkImage>
+            ) : (
+              <View style={bedFallbackBox}><SceneImage source={BED_QUILT_OVERLAY} onTexture={onTexture} /></View>
+            )}
+          </View>
+        );
+      })()}
       <View testID="room-duo-sprite" pointerEvents="none" style={[box(size,
         DUO_SLOT.left - DUO_SLOT.width * 0.075,
         DUO_SLOT.top - DUO_SLOT.height * 0.15 * 0.973,
@@ -576,18 +630,6 @@ export function PearlInteractiveRoom({
       <Pressable accessibilityRole="button" accessibilityLabel="窗台小猫"
         style={[box(size, PET.left - .014, PET.top, PET.width + .028, PET.height), styles.objectTarget]}
         onPress={() => engine.addEffect("heart", { nx: PET.left + PET.width / 2, ny: PET.top })} />
-      {onOpenDiary && <Pressable accessibilityRole="button" accessibilityLabel="粉色日记本"
-        style={[box(size, DIARY.left - .024, DIARY.top - .02, DIARY.width + .048, DIARY.height + .04), styles.objectTarget]}
-        disabled={diaryLifted}
-        onPress={() => {
-          const slot = box(size, DIARY.left, DIARY.top, DIARY.width, DIARY.height);
-          scene.current?.measureInWindow((x, y) => {
-            if (!Number.isFinite(x) || !Number.isFinite(y)) return;
-            onOpenDiary({
-              x: x + slot.left, y: y + slot.top, width: slot.width, height: slot.height,
-            });
-          });
-        }} />}
     </>}
     {ready && awake && sleeping && !editing && (
       <Pressable

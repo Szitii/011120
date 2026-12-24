@@ -1,8 +1,12 @@
+import { OFFICIAL_ROOM_SLOTS, type OfficialRoomSlot } from "../room/roomPlacement.ts";
+import { resolveOfficialRoomSkin, type OfficialRoomSkin, type OfficialRoomSkinSelection } from "./roomChristmasArtwork.ts";
 import { MAX_SLOT_SKIN_BYTES, roomSlotTemplate, type RoomManifestSlot } from "./roomManifest.ts";
 
 export const ROOM_LOCAL_SLOTS = ["slot_window", "slot_rug"] as const;
 export type LocalArtworkIndex = Partial<Record<RoomManifestSlot, string>>;
-export type RoomArtworkDraft = Partial<Record<RoomManifestSlot, string | number | null>>;
+export type RoomArtworkDraft = Partial<Record<OfficialRoomSlot, string | number | OfficialRoomSkinSelection | null>>;
+export type RoomArtworkSelection = Partial<Record<OfficialRoomSlot, string | number | OfficialRoomSkinSelection>>;
+export type OfficialArtworkIndex = Partial<Record<OfficialRoomSlot, string>>;
 export type LocalArtworkUris = Partial<Record<RoomManifestSlot, string>>;
 
 const localNamePattern = /^roomskin-[a-z0-9]+-[a-z0-9]+\.png$/;
@@ -11,7 +15,7 @@ export function parseLocalArtworkIndex(raw: string | null): LocalArtworkIndex {
   return parseRoomArtworkRecord(raw).slots;
 }
 
-export type RoomArtworkRecord = { v: 1; slots: LocalArtworkIndex; installed: LocalArtworkIndex };
+export type RoomArtworkRecord = { v: 1; slots: LocalArtworkIndex; installed: LocalArtworkIndex; official?: OfficialArtworkIndex };
 
 export function parseRoomArtworkRecord(raw: string | null): RoomArtworkRecord {
   if (raw === null) return { v: 1, slots: {}, installed: {} };
@@ -20,8 +24,29 @@ export function parseRoomArtworkRecord(raw: string | null): RoomArtworkRecord {
     !("slots" in value) || !value.slots || typeof value.slots !== "object" || Array.isArray(value.slots)) {
     throw new Error("本机素材记录版本不兼容。");
   }
+  const official = "official" in value ? readOfficialArtworkIndex(value.official) : undefined;
   return { v: 1, slots: readSlotIndex(value.slots),
-    installed: "installed" in value ? readSlotIndex(value.installed) : {} };
+    installed: "installed" in value ? readSlotIndex(value.installed) : {},
+    ...(official && Object.keys(official).length ? { official } : {}) };
+}
+
+function readOfficialArtworkIndex(raw: unknown): OfficialArtworkIndex {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const index: OfficialArtworkIndex = {};
+  for (const slot of OFFICIAL_ROOM_SLOTS) {
+    const id = (raw as Record<string, unknown>)[slot];
+    if (typeof id === "string" && /^[a-z0-9][a-z0-9.-]{0,63}$/.test(id)) index[slot] = id;
+  }
+  return index;
+}
+
+export function installedRoomArtwork(record: RoomArtworkRecord, uris: LocalArtworkUris): RoomArtworkSelection {
+  const artwork: RoomArtworkSelection = { ...uris };
+  for (const slot of OFFICIAL_ROOM_SLOTS) {
+    const officialId = record.official?.[slot];
+    if (officialId) artwork[slot] = { officialId };
+  }
+  return artwork;
 }
 
 function readSlotIndex(raw: unknown): LocalArtworkIndex {
@@ -35,6 +60,22 @@ function readSlotIndex(raw: unknown): LocalArtworkIndex {
     result[slot] = filename;
   }
   return result;
+}
+
+export function applyOfficialArtworkDraft(current: OfficialArtworkIndex | undefined,
+  draft: RoomArtworkDraft, catalog?: readonly OfficialRoomSkin[]): OfficialArtworkIndex | undefined {
+  const next = { ...current };
+  for (const slot of OFFICIAL_ROOM_SLOTS) {
+    const choice = draft[slot];
+    if (choice === undefined) continue;
+    if (choice !== null && typeof choice === "object") {
+      if (!resolveOfficialRoomSkin(slot, choice, catalog)) return undefined;
+      next[slot] = choice.officialId;
+    } else {
+      delete next[slot];
+    }
+  }
+  return next;
 }
 
 export function unusedRoomArtworkFiles(current: RoomArtworkRecord, next: RoomArtworkRecord): string[] {

@@ -67,8 +67,30 @@ test("搭配重命名与配方编解码校验不变量", () => {
   const recipeText = encodeRoomLookRecipe(" 清晨 ", { rug: false, wallArt: true });
   assert.deepEqual(parseRoomLookRecipe(recipeText), {
     name: "清晨",
-    decor: { rug: false, wallArt: true },
+    decor: { rug: false, wallArt: true, wallArtLeft: true, wallArtRight: true },
   });
   assert.equal(parseRoomLookRecipe('{"v":2,"kind":"home.look","name":"坏","decor":{"rug":true,"wallArt":true}}'), undefined);
   assert.equal(parseRoomLookRecipe("not json"), undefined);
+});
+
+test("房间配方保留独立左右墙并给旧版兼容字段写入两侧并集", () => {
+  for (const [left, right] of [[true, false], [false, true], [false, false]]) {
+    const decor = { rug: true, wallArt: false, wallArtLeft: left, wallArtRight: right };
+    const decoded = parseRoomLookRecipe(encodeRoomLookRecipe("圣诞小屋", decor));
+    assert.deepEqual(decoded?.decor, { ...decor, wallArt: left || right });
+  }
+});
+
+test("房间配方优先使用单侧字段，并兼容只有 wallArt 的旧记录", () => {
+  const recipe = (decor: unknown) => parseRoomLookRecipe(JSON.stringify({
+    v: 1, kind: "home.look", name: "小家", decor,
+  }))!.decor;
+  const explicit = recipe({ rug: true, wallArt: false, wallArtLeft: true, wallArtRight: false });
+  assert.equal(hideRoomSlot("slot_art_left", explicit), false);
+  assert.equal(hideRoomSlot("slot_art_right", explicit), true);
+  for (const wallArt of [true, false]) {
+    const legacy = recipe({ rug: true, wallArt });
+    assert.equal(hideRoomSlot("slot_art_left", legacy), !wallArt);
+    assert.equal(hideRoomSlot("slot_art_right", legacy), !wallArt);
+  }
 });

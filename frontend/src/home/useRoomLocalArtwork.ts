@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Platform } from "react-native";
 import { roomAppearanceStore } from "./roomAppearanceStore";
 import { readRoomArtwork } from "./roomArtworkInput";
@@ -6,7 +6,7 @@ import { Directory, File, Paths } from "expo-file-system";
 import { createCommandKey } from "../adapters/real-api";
 import { homeStorageKey, type HomeScope } from "./keys";
 import {
-  checkRoomLocalPng, parseRoomArtworkRecord, ROOM_LOCAL_SLOTS, unusedRoomArtworkFiles,
+  applyOfficialArtworkDraft, installedRoomArtwork, checkRoomLocalPng, parseRoomArtworkRecord, ROOM_LOCAL_SLOTS, unusedRoomArtworkFiles,
   type LocalArtworkIndex, type LocalArtworkUris, type RoomArtworkRecord,
 } from "./roomLocalArtwork";
 import type { RoomArtworkDraft } from "./roomLocalArtwork";
@@ -63,10 +63,12 @@ export function useRoomLocalArtwork(scope: HomeScope | undefined) {
 
   const current = loaded?.key === key ? loaded : undefined;
 
-  async function changeMany(changes: { slot: RoomManifestSlot; action: ArtworkChange }[], layout?: string): Promise<boolean> {
+  async function changeMany(changes: { slot: RoomManifestSlot; action: ArtworkChange }[], layout?: string, draft?: RoomArtworkDraft): Promise<boolean> {
     if (!key || !prefix || key !== latest.current || !current || current.readError || pending.current.has(key)) return false;
-    setBusyKey(key);
     const { record, uris, installedUris } = current;
+    const official = applyOfficialArtworkDraft(record.official, draft ?? {});
+    if (!official) return false;
+    setBusyKey(key);
     const next = { ...record, slots: { ...record.slots }, installed: { ...record.installed } };
     const nextUris = { ...uris };
     const nextInstalledUris = { ...installedUris };
@@ -74,6 +76,7 @@ export function useRoomLocalArtwork(scope: HomeScope | undefined) {
     try {
       const directory = folderFor(key);
       for (const { slot, action } of changes) {
+        if (action.kind !== "save" && action.kind !== "remove-draft") delete official[slot];
         switch (action.kind) {
           case "save":
           case "install":
@@ -114,6 +117,7 @@ export function useRoomLocalArtwork(scope: HomeScope | undefined) {
             break;
         }
       }
+      next.official = Object.keys(official).length ? official : undefined;
       const obsolete = unusedRoomArtworkFiles(record, next).map(filename => new File(directory, filename));
       const write = roomAppearanceStore.save(prefix, { artwork: JSON.stringify(next),
         ...(layout !== undefined ? { layout } : {}) });
@@ -135,16 +139,19 @@ export function useRoomLocalArtwork(scope: HomeScope | undefined) {
     const changes: { slot: RoomManifestSlot; action: ArtworkChange }[] = [];
     for (const slot of ROOM_LOCAL_SLOTS) {
       const value = draft[slot];
-      if (value === undefined || value === current?.installedUris[slot]) continue;
+      if (value === undefined || (value !== null && typeof value === "object")) continue;
+      if (value === current?.installedUris[slot]) continue;
       if (value === null) changes.push({ slot, action: { kind: "restore" } });
       else if (value === current?.uris[slot]) changes.push({ slot, action: { kind: "apply-saved" } });
       else changes.push({ slot, action: { kind: typeof value === "number" ? "install-only" : "install",
         bytes: await readRoomArtwork(slot, value) } });
     }
-    return changeMany(changes, layout);
+    return changeMany(changes, layout, draft);
   }
 
-  return { apply, supported: !!key, loading: !!key && !current, busy: !!key && busyKey === key,
+  const installedArtwork = useMemo(() => current && installedRoomArtwork(current.record, current.installedUris), [current]);
+
+  return { apply, installedArtwork, supported: !!key, loading: !!key && !current, busy: !!key && busyKey === key,
     readError: current?.readError, index: current?.record.slots, uris: current?.uris, installed: current?.record.installed,
     installedUris: current?.installedUris,
     change: (slot: RoomManifestSlot, action: ArtworkChange) => changeMany([{ slot, action }]),

@@ -1,5 +1,7 @@
 import type { RoomDecor } from "./roomLayout.ts";
-import type { RoomArtworkDraft } from "./roomLocalArtwork.ts";
+import { OFFICIAL_ROOM_SLOTS } from "../room/roomPlacement.ts";
+import { christmasRoomSkins, type OfficialRoomSkin } from "./roomChristmasArtwork.ts";
+import type { RoomArtworkDraft, RoomArtworkSelection } from "./roomLocalArtwork.ts";
 
 export type RoomAppearanceDraft = { decor: RoomDecor; artwork: RoomArtworkDraft };
 
@@ -29,13 +31,26 @@ export function plazaAppearanceDraft(item: PlazaArtworkChoice, mask: PlazaArtwor
   return { decor, artwork };
 }
 
-export function previewRoomArtwork<T extends string | number>(base: Partial<Record<keyof RoomArtworkDraft, T>>,
-  draft: RoomArtworkDraft): Partial<Record<keyof RoomArtworkDraft, string | number>> {
-  const result: Partial<Record<keyof RoomArtworkDraft, string | number>> = { ...base };
-  for (const slot of ["slot_window", "slot_rug"] as const) {
+export function sameArtworkSource(left: RoomArtworkSelection[keyof RoomArtworkSelection],
+  right: RoomArtworkSelection[keyof RoomArtworkSelection]): boolean {
+  return typeof left === "object" && typeof right === "object"
+    ? left.officialId === right.officialId : left === right;
+}
+
+export function previewRoomArtwork(base: RoomArtworkSelection, draft: RoomArtworkDraft): RoomArtworkSelection {
+  const result: RoomArtworkSelection = { ...base };
+  for (const slot of OFFICIAL_ROOM_SLOTS) {
     const source = draft[slot];
     if (source === null) delete result[slot];
     else if (source !== undefined) result[slot] = source;
   }
   return result;
+}
+
+export function christmasRoomAppearance(base: RoomDecor, catalog?: readonly OfficialRoomSkin[]): RoomAppearanceDraft | undefined {
+  const skins = christmasRoomSkins(catalog);
+  if (skins.length !== OFFICIAL_ROOM_SLOTS.length) return undefined;
+  const artwork: RoomArtworkDraft = {};
+  for (const skin of skins) artwork[skin.slot] = { officialId: skin.id };
+  return { artwork, decor: { ...base, rug: true, wallArt: true, wallArtLeft: true, wallArtRight: false } };
 }

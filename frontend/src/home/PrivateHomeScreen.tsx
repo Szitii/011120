@@ -15,7 +15,8 @@ import { useAppIsActive } from "../state/useAppIsActive";
 import type { CompanionAction } from "../../../contracts/companion-actions.ts";
 import { useRoomPhoto } from "./useRoomPhoto";
 import type { HomeAppearance } from "./useHomeAppearance";
-import { previewRoomArtwork, type RoomAppearanceDraft } from "./roomAppearanceDraft";
+import { OFFICIAL_ROOM_SLOTS } from "../room/roomPlacement";
+import { previewRoomArtwork, sameArtworkSource, type RoomAppearanceDraft } from "./roomAppearanceDraft";
 import { pickRoomArtwork } from "./roomArtworkInput";
 import { RoomLocalPngError, type RoomArtworkDraft } from "./roomLocalArtwork";
 import { MAX_SLOT_SKIN_BYTES, roomSlotTemplate, type RoomManifestSlot } from "./roomManifest";
@@ -30,15 +31,12 @@ import { useHomeAction } from "../chat/useHomeAction";
 import type { ChatClient } from "../chat/client";
 import { BottomSheet } from "../components/BottomSheet";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
-import { PearlInteractiveRoom, type RoomBookFrame } from "../components/PearlInteractiveRoom";
+import { PearlInteractiveRoom } from "../components/PearlInteractiveRoom";
 import { PressableScale } from "../components/PressableScale";
 import { StableAvatar } from "../components/StableAvatar";
 import { formatCompactSourceTag, resolveCompanionProvenance, type CompanionProvenanceMap } from "../onboarding/companion-provenance";
 import { companionModeLabel, type CompanionModes } from "../onboarding/companion-setup";
 import type { OwnerCompanionSummary } from "../contracts";
-import { useReducedMotion } from "../theme/motionTokens";
-import { hapticImpactLight } from "../utils/haptics";
-import { RoomDiaryTransition } from "./RoomDiaryTransition";
 import { CHROME, RADIUS, SPACING } from "../theme/layoutTokens";
 import type { HomeScope } from "./keys";
 
@@ -194,18 +192,16 @@ export function PrivateHomeScreen({
   const hasUnsavedEditorChanges = useMemo(() => {
     if (!editingRoom || !roomLayout.value) return false;
     const decorChanged = !sameDecor(draftDecor, roomLayout.value.applied);
-    const winChanged = draftArtwork.slot_window !== undefined
-      && (draftArtwork.slot_window ?? undefined) !== localArtwork.installedUris?.slot_window;
-    const rugChanged = draftArtwork.slot_rug !== undefined
-      && (draftArtwork.slot_rug ?? undefined) !== localArtwork.installedUris?.slot_rug;
-    return decorChanged || winChanged || rugChanged;
-  }, [draftArtwork.slot_rug, draftArtwork.slot_window, draftDecor, editingRoom, localArtwork.installedUris?.slot_rug, localArtwork.installedUris?.slot_window, roomLayout.value]);
+    const artworkChanged = OFFICIAL_ROOM_SLOTS.some(slot => draftArtwork[slot] !== undefined
+      && !sameArtworkSource(draftArtwork[slot] ?? undefined, localArtwork.installedArtwork?.[slot]));
+    return decorChanged || artworkChanged;
+  }, [draftArtwork, draftDecor, editingRoom, localArtwork.installedArtwork, roomLayout.value]);
 
   const resolvedEditingArtwork = useMemo(() => {
-    const base = localArtwork.installedUris ?? {};
+    const base = localArtwork.installedArtwork ?? {};
     if (!editingRoom || holdingCompare) return base;
     return previewRoomArtwork(base, draftArtwork);
-  }, [draftArtwork, editingRoom, holdingCompare, localArtwork.installedUris]);
+  }, [draftArtwork, editingRoom, holdingCompare, localArtwork.installedArtwork]);
 
   async function importEditorArtwork(slot: RoomManifestSlot) {
     if (activePicker.current || pickingArtwork || savingEditor || roomLayout.saving || !editingRoom) return;
@@ -293,36 +289,13 @@ export function PrivateHomeScreen({
 
   const [roomAttempt, setRoomAttempt] = useState(0);
 
-  const reducedMotion = useReducedMotion();
-  const screenRef = useRef<ComponentRef<typeof View> | null>(null);
-  const [diaryFrame, setDiaryFrame] = useState<RoomBookFrame>();
-  const liftingDiary = useRef(false);
-  const resetFallbackRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const roomActive = useRef(isActive);
-  roomActive.current = isActive;
-
-  function stopDiaryLift() {
-    if (resetFallbackRef.current) {
-      clearTimeout(resetFallbackRef.current);
-      resetFallbackRef.current = undefined;
-    }
-    liftingDiary.current = false;
-    setDiaryFrame(undefined);
-  }
-
-  useEffect(() => {
-    if (isActive && !switcherOpen) return;
-    stopDiaryLift();
-  }, [isActive, switcherOpen]);
-
   useEffect(() => () => {
-    if (resetFallbackRef.current) clearTimeout(resetFallbackRef.current);
     if (compareHoldTimerRef.current) clearTimeout(compareHoldTimerRef.current);
     if (compareTipTimerRef.current) clearTimeout(compareTipTimerRef.current);
   }, []);
 
   return (
-    <View ref={screenRef} collapsable={false} style={styles.root}>
+    <View collapsable={false} style={styles.root}>
       {focused ? (
         <View style={styles.root}>
           {roomLayout.loading ? <View style={styles.layoutLoading}>
@@ -344,25 +317,6 @@ export function PrivateHomeScreen({
             decor={roomLayout.value?.applied}
             externalAction={externalAction}
             companionSpeech={roomPhoto.capturing || immersiveChatOpen ? null : formatRoomSpeechBubble(companionSpeech)}
-            diaryLifted={!!diaryFrame}
-            onOpenDiary={onOpenDiary ? frame => {
-              if (!roomActive.current || liftingDiary.current || frame.width <= 0 || frame.height <= 0) return;
-              liftingDiary.current = true;
-              hapticImpactLight();
-              const commit = (ox: number, oy: number) => {
-                if (!roomActive.current || !liftingDiary.current) return;
-                setDiaryFrame({
-                  ...frame,
-                  x: frame.x - (Number.isFinite(ox) ? ox : 0),
-                  y: frame.y - (Number.isFinite(oy) ? oy : 0),
-                });
-              };
-              if (screenRef.current?.measureInWindow) {
-                screenRef.current.measureInWindow((ox, oy) => commit(ox, oy));
-              } else {
-                commit(0, 0);
-              }
-            } : undefined}
             onOpenChat={onOpenChat}
             onAction={submitAction}
             onCapture={scope ? (scene, immersiveCrop) => void roomPhoto.capture(scene, undefined, undefined, immersiveCrop) : undefined}
@@ -456,7 +410,6 @@ export function PrivateHomeScreen({
           decor={editingRoom ? (holdingCompare ? roomLayout.value?.applied : draftDecor) : roomLayout.value?.applied}
           externalAction={externalAction}
           companionSpeech={roomPhoto.capturing || immersiveChatOpen ? null : formatRoomSpeechBubble(companionSpeech)}
-          diaryLifted={!!diaryFrame}
           topLeftAccessory={
             <PressableScale accessibilityRole="button" accessibilityLabel={companionName + "，切换家机"}
               variant="capsule" onPress={onSwitch}
@@ -490,24 +443,6 @@ export function PrivateHomeScreen({
               )}
             </>
           ) : undefined}
-          onOpenDiary={onOpenDiary ? frame => {
-            if (!roomActive.current || liftingDiary.current || frame.width <= 0 || frame.height <= 0) return;
-            liftingDiary.current = true;
-            hapticImpactLight();
-            const commit = (ox: number, oy: number) => {
-              if (!roomActive.current || !liftingDiary.current) return;
-              setDiaryFrame({
-                ...frame,
-                x: frame.x - (Number.isFinite(ox) ? ox : 0),
-                y: frame.y - (Number.isFinite(oy) ? oy : 0),
-              });
-            };
-            if (screenRef.current?.measureInWindow) {
-              screenRef.current.measureInWindow((ox, oy) => commit(ox, oy));
-            } else {
-              commit(0, 0);
-            }
-          } : undefined}
         onOpenChat={onOpenChat}
         onAction={submitAction}
         onCapture={scope ? (scene, immersiveCrop) => void roomPhoto.capture(scene, undefined, undefined, immersiveCrop) : undefined}
@@ -552,7 +487,7 @@ export function PrivateHomeScreen({
               layout={roomLayout.value}
               draftDecor={draftDecor}
               draftArtwork={draftArtwork}
-              installedUris={localArtwork.installedUris ?? {}}
+              installedArtwork={localArtwork.installedArtwork ?? {}}
               savedTrialUris={localArtwork.uris}
               onImportArtwork={localArtwork.supported ? slot => {
                 setImportError("");
@@ -576,7 +511,7 @@ export function PrivateHomeScreen({
       )}
       <TopGlassToast icon={roomPhoto.capturing ? "camera-outline" : roomPhoto.notice === "已存入相册。" ? "checkmark-circle-outline" : "alert-circle-outline"}
         message={roomPhoto.uri ? undefined : roomPhoto.capturing ? "正在取景…" : (roomPhoto.notice || undefined)} onHide={() => roomPhoto.setNotice("")} />
-      {focused && !roomPhoto.capturing && !roomPhoto.saving && !roomPhoto.uri && !diaryFrame && <>
+      {focused && !roomPhoto.capturing && !roomPhoto.saving && !roomPhoto.uri && <>
         <View style={[styles.immersiveExitWrap, { top: (immersiveInsets?.top ?? 12) + 8 }]} pointerEvents="box-none">
           <PressableScale accessibilityRole="button" accessibilityLabel="退出沉浸模式" variant="capsule"
             onPress={() => onExitRoomFocus?.()} style={styles.immersivePillOuter} contentStyle={styles.immersiveExitPill}>
@@ -686,14 +621,6 @@ export function PrivateHomeScreen({
           </GlassSettingsGroup>
         </View>}
       </BottomSheet>
-      {diaryFrame && isActive && !switcherOpen && <RoomDiaryTransition
-        frame={diaryFrame} reducedMotion={reducedMotion}
-        onCancel={stopDiaryLift} onFinish={() => {
-          if (!roomActive.current || !liftingDiary.current) return;
-          onOpenDiary?.();
-          if (resetFallbackRef.current) clearTimeout(resetFallbackRef.current);
-          resetFallbackRef.current = setTimeout(stopDiaryLift, 450);
-        }} />}
     </View>
   );
 }

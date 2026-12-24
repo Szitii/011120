@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { Animated, Easing, Image, Platform, StyleSheet, View } from "react-native";
-import type { RoomBookFrame } from "../components/PearlInteractiveRoom";
+export type RoomBookFrame = { x: number; y: number; width: number; height: number };
 import { REDUCED_MOTION_FADE_MS } from "../theme/motionTokens";
 
 const LIFT_DURATION_MS = 280;
