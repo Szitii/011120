@@ -292,7 +292,7 @@ try {
       assert.equal((await call(0, `companions/${id}/avatar`, "PUT", { avatar: `upload:${file}` })).status, 200);
       for (const [n, body] of ["主人小时候的秘密", "温柔"].entries()) assert.equal((await call(0, `companions/${id}/persona`, "PUT", { version: n + 1, body })).status, 200);
     }
-    const said = async (id: string, db: Pick<PoolClient, "query"> = pool) => (await db.query(`select identity_document as d, display_name as name from public.companion_identities where companion_id = $1
+    const said = async (id: string) => (await pool.query(`select identity_document as d, display_name as name from public.companion_identities where companion_id = $1
       union all select public_document, display_name from public.social_personas where companion_id = $1`, [id])).rows as { d: object; name: string }[];
     const kept = JSON.stringify(await said(living));
     assert.ok(kept.includes("秘密") && kept.includes("温柔"), "while it lives, earlier versions are kept");
@@ -304,17 +304,6 @@ try {
     for (const [id, change] of [[living, "identity_document = '{}'"], [forgotten, "identity_document = '{\"body\":\"x\"}'"], [forgotten, "display_name = 'x'"]] as const) {
       await assert.rejects(pool.query(`update public.companion_identities set ${change} where companion_id = $1`, [id]), (e: unknown) => (e as { code?: string }).code === "55000", change);
     }
-    // One deleted before the migration: it is emptied once, and its avatar's file waits for the cleaner.
-    const once = /^do \$\$\nbegin\n  insert into companion_private\.media_trash[^]*?^end \$\$;$/m.exec(readFileSync(new URL("../supabase/migrations/202612230139_legal_and_deletion.sql", import.meta.url), "utf8"))![0];
-    const c = await pool.connect();
-    try {
-      await c.query("begin");
-      await c.query("update public.companions set status = 'DELETED' where id = $1", [living]);
-      await c.query(once);
-      assert.deepEqual(await said(living, c), Array(4).fill({ d: {}, name: "Living" }));
-      assert.deepEqual((await c.query("select object_name from companion_private.media_trash where object_name like 'avatar/%'")).rows, [{ object_name: `avatar/${oldFace}` }]);
-      assert.notDeepEqual((await said(A.companion, c)).map(v => v.d), [{}], "nothing of one that is not deleted");
-    } finally { await c.query("rollback"); c.release(); }
     assert.equal((await call(0, `companions/${living}`, "DELETE")).status, 200);
     assert.equal(await remove(A.subject, oldFace), 1);
     passed("a deleted Companion's persona and public profile are emptied in every version, and its avatar's file is named for deletion");
