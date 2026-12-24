@@ -1,5 +1,6 @@
 import {
   applyDayChange,
+  changeDay,
   CUSTOM_LIMIT,
   readHiddenFirsts,
   setFirstHidden,
@@ -127,9 +128,7 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
   const customCount = data?.items.filter(item => item.kind === "CUSTOM").length ?? 0;
   const writing = form?.kind === "add" || (form?.kind === "edit" && form.editable);
   const issue = data && writing
-    ? form.kind === "edit" && customCount >= CUSTOM_LIMIT
-      ? "已存满 20 个日子，编辑需要一个空位。"
-      : dayIssue("add", date, data.today, customCount)
+    ? dayIssue("add", date, data.today, form.kind === "edit" ? 0 : customCount)
     : "";
   const original = form?.kind === "edit" ? data?.items.find(item => item.id === form.id) : undefined;
   const unchanged = original && original.title === title.trim() && original.date === date;
@@ -196,6 +195,19 @@ export function ImportantDaysScreen({ client, scope, onBack }: { client: ChatCli
         }
         case "add":
         case "edit": {
+          if (form.kind === "edit" && form.editable) {
+            const changed = await changeDay(client, id, form.id, { title: title.trim(), date });
+            if (changed === "gone") {
+              if (alive.current) setError("这个日子已经在别的设备上删除了。");
+              reload(value => value + 1);
+              return;
+            }
+            if (changed !== "unsupported") { saved = changed; break; }
+            if (customCount >= CUSTOM_LIMIT) {
+              if (alive.current) setError("已存满 20 个日子，服务器更新前，编辑需要一个空位。");
+              return;
+            }
+          }
           if (!client.addCompanionDay || (form.kind === "edit" && (!form.editable || !client.deleteCompanionDay))) return;
           command.current ??= makeIdempotencyKey("day");
           saved = await client.addCompanionDay(id, { title: title.trim(), date }, command.current);

@@ -309,6 +309,11 @@ export function themePalette(skin: SkinTheme) {
 
 export type UiPalette = ReturnType<typeof themePalette>;
 
+/** The three glows of the automatic chat background. On a light page the accent is the darkest tone there is: a glow of it is a stain. */
+export function ambientGlows(ui: UiPalette, isDark: boolean): AmbientColors {
+  return [isDark ? ui.accent : ui.background[2], ui.background[1], ui.background[2]];
+}
+
 export type GlassVariant = "chrome" | "capsule" | "sheet" | "popover";
 
 export const GLASS_MATERIAL = {

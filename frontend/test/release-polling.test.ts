@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { poll } from "../src/state/polling.ts";
+import { holdPolling, poll } from "../src/state/polling.ts";
 import { mergeChatMessages, retainUnchangedTimeline } from "../src/chat/chat-recall.ts";
 import type { ChatMessage } from "../../contracts/chat.ts";
 
@@ -64,4 +64,37 @@ test("R3 unchanged polls retain the timeline, including long histories, but neve
   assert.equal(revoked[1234].body, null);
   assert.equal(revoked[1234].status, "RECALLED");
   assert.equal(retainUnchangedTimeline(previous, mergeChatMessages(previous, [{ ...page[0], body: "changed" }]))[0].body, "changed");
+});
+
+test("when the server asks to slow down, repeated reads wait that long and a newly opened screen still loads", async t => {
+  const clock = t.mock.timers;
+  clock.enable({ apis: ["setTimeout", "Date"], now: 1_000_000 });
+  const starts: string[] = [];
+  const close = poll(async () => { starts.push("list"); }, 4_000);
+  try {
+    clock.tick(0);
+    await flush();
+    holdPolling(30_000);
+    clock.tick(29_999);
+    await flush();
+    assert.deepEqual(starts, ["list"]);
+    const closeScreen = poll(async () => { starts.push("screen"); }, 10_000);
+    clock.tick(0);
+    await flush();
+    assert.deepEqual(starts, ["list", "screen"]);
+    clock.tick(1);
+    await flush();
+    assert.deepEqual(starts, ["list", "screen", "list"]);
+    closeScreen();
+    // A read that starts with a pause repeats one the screen has already done.
+    holdPolling(30_000);
+    const closeRepeat = poll(async () => { starts.push("repeat"); }, 1_000, false);
+    clock.tick(29_999);
+    await flush();
+    assert.equal(starts.includes("repeat"), false);
+    clock.tick(1);
+    await flush();
+    assert.equal(starts.includes("repeat"), true);
+    closeRepeat();
+  } finally { close(); }
 });

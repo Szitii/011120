@@ -18,7 +18,7 @@ import { LiquidGlassSurface } from "./LiquidGlassSurface";
 import { PearlTransitionLoader } from "./PearlTransitionLoader";
 import { hideRoomSlot, ORIGINAL_DECOR, type RoomDecor } from "../home/roomLayout";
 import { RoomArtworkImage } from "../home/RoomArtworkImage";
-import { EDITABLE_ROOM_SLOTS, slotHighlightActive, type HomeEditorTab, type WallArtSide } from "../home/roomEditor";
+import { EDITABLE_ROOM_SLOTS, roomSlotLabel, slotHighlightActive, type HomeEditorTab, type WallArtSide } from "../home/roomEditor";
 import type { LocalArtworkUris } from "../home/roomLocalArtwork";
 import { useReducedMotion } from "../theme/motionTokens";
 import {
@@ -606,7 +606,7 @@ export function PearlInteractiveRoom({
       if (!slot) return null;
       const active = slotFlashVisible && slotHighlightActive(slotId, editingTab, editingArtSide);
       return (
-        <Pressable key={slotId} accessibilityRole="button" accessibilityLabel={`选择${slotId}`}
+        <Pressable key={slotId} accessibilityRole="button" accessibilityLabel={`选择${roomSlotLabel(slotId)}`}
           onPress={() => onSelectEditingSlot(slotId)}
           style={[box(size, slot.left, slot.top, slot.width, slot.height), styles.editSlotZone,
             active && styles.editSlotActive]} />

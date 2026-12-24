@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 
 test("Expo release config rejects a development token and non-real builds", () => {
@@ -37,4 +38,26 @@ test("R5 native build preflight validates public endpoints and retains platform 
     EXPO_PUBLIC_API_BASE_URL: "http://localhost", EXPO_PUBLIC_SUPABASE_URL: "https://example.org/?x=1",
     EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "", EXPO_PUBLIC_DATA_MODE: "mock",
   })) assert.match(check({ [key]: value }).stderr, new RegExp(key));
+});
+
+test("网页版构建只核对地址，不要求商店标识", () => {
+  const check = (values: Record<string, string>) => spawnSync(process.execPath, ["--input-type=module", "-e",
+    'import config from "./app.config.ts"; config({ config: {} });'], { env: {
+    NODE_ENV: "production", WEB_RELEASE: "1", EXPO_PUBLIC_DATA_MODE: "real", EXPO_PUBLIC_API_BASE_URL: "https://api.example.org",
+    EXPO_PUBLIC_SUPABASE_URL: "https://auth.example.org", EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "synthetic", ...values,
+  }, encoding: "utf8" });
+  assert.equal(check({}).status, 0);
+  for (const [key, value] of Object.entries({ EXPO_PUBLIC_API_BASE_URL: "http://api.example.org", EXPO_PUBLIC_SUPABASE_URL: "",
+    EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "" })) assert.match(check({ [key]: value }).stderr, new RegExp(key));
+});
+
+test("版本号只写在 app.json，名字和权限说明不混用别的叫法", () => {
+  const { expo } = JSON.parse(readFileSync(new URL("../app.json", import.meta.url), "utf8"));
+  assert.match(expo.version, /^\d+\.\d+\.\d+$/);
+  assert.equal(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version, undefined);
+  assert.equal(expo.name, "家机社区");
+  assert.doesNotMatch(JSON.stringify(expo.plugins), /Companion World|\$\(PRODUCT_NAME\)/);
+  for (const file of [expo.icon, expo.android.adaptiveIcon.foregroundImage, expo.android.adaptiveIcon.monochromeImage]) {
+    assert.ok(existsSync(new URL(`../${file}`, import.meta.url)), file);
+  }
 });

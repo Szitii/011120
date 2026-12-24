@@ -22,7 +22,7 @@ export function KeyboardSafeFormView({ children, header, fixedContent = false, c
     const input = focused.current;
     const list = scroll.current;
     const viewport = list?.getNativeScrollRef();
-    if (Platform.OS === "web" || !input || !viewport || !Keyboard.isVisible()) return;
+    if (!input || !viewport || !Keyboard.isVisible()) return;
     viewport.measureInWindow((_x, top, _width, height) => {
       if (height <= 0) return;
       input.measureInWindow((_inputX, y, _inputWidth, inputHeight) => {
@@ -39,6 +39,8 @@ export function KeyboardSafeFormView({ children, header, fixedContent = false, c
   }, []);
 
   const focus = useCallback(() => {
+    // The browser scrolls by itself, and its TextInput.State does not know the focused input.
+    if (Platform.OS === "web") return;
     // The focus event can precede TextInput.State's update on some platforms.
     requestAnimationFrame(() => {
       if (!scroll.current) return;

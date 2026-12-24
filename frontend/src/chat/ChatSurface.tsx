@@ -159,6 +159,7 @@ export const chatStyles = (ui: UiPalette) => StyleSheet.create({
     minHeight: 44, paddingHorizontal: 4, paddingVertical: 2, backgroundColor: "transparent" },
   titleCopy: { flexShrink: 1, minWidth: 0 },
   titleText: { fontSize: 16, fontWeight: "600", color: ui.ink },
+  identityText: { fontSize: 11, lineHeight: 13, color: ui.muted, textAlign: "center" },
   highlightedMessage: { backgroundColor: ui.accentWash, borderRadius: RADIUS.bubble },
   listContent: { paddingHorizontal: CHROME.screenInset, paddingTop: 26, paddingBottom: 88, gap: 0 },
   msgRow: { flexDirection: "row", alignItems: "flex-start", gap: 8, marginBottom: 12 },

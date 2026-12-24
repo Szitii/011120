@@ -48,7 +48,7 @@ export function Choice({ title, description, note, icon, leading, badge, quote, 
       </View>
       <Text style={s.body}>{description}</Text>
       {!!quote && <Text numberOfLines={2} style={s.quote}>“{quote}”</Text>}
-      {!!note && <Text numberOfLines={2} style={s.note}>{note}</Text>}
+      {!!note && <Text style={s.note}>{note}</Text>}
     </Pressable>
     {pending && <View pointerEvents="none" style={[StyleSheet.absoluteFill, s.pendingSlot]}>
       <DewdropLoader size="sm" accessibilityLabel={`正在确认「${title}」是否可用`} />
@@ -117,6 +117,8 @@ export function createStyles(ui: UiPalette) {
     label: { color: ui.ink, fontSize: 14, fontWeight: "600" },
     input: { minHeight: 46, paddingHorizontal: 12, paddingVertical: 10, borderWidth: 0.5, borderColor: ui.line, borderRadius: 14, backgroundColor: ui.accentWash, color: ui.ink, fontSize: 15 },
     pasteInput: { height: 140, maxHeight: 180 },
+    letter: { color: ui.ink, fontSize: 14, lineHeight: 22, padding: 12, borderRadius: 14, backgroundColor: ui.accentWash },
+    conversation: { flexDirection: "row", alignItems: "center", gap: 10, minHeight: 52 },
     fileRow: { flexDirection: "row", alignItems: "center", gap: 10, padding: 8, borderRadius: 14, borderWidth: 0.5, borderColor: ui.line },
     multiline: { minHeight: 74, textAlignVertical: "top" },
     button: { alignItems: "center", justifyContent: "center", minHeight: 50, borderRadius: 26, padding: 12, borderWidth: 0.5 },

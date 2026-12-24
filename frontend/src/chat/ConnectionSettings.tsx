@@ -10,7 +10,7 @@ import { GlassSettingsGroup, GlassSettingsRow } from "../components/GlassSetting
 import { CommunityButton } from "../community/components";
 import type { OwnerCompanionSummary } from "../contracts";
 import { Check } from "../onboarding/BringControls";
-import { connectionMessage, providerPresets, type ProviderId } from "../onboarding/connection-client";
+import { connectionConsent, connectionMessage, providerPresets, type ProviderId } from "../onboarding/connection-client";
 import { ConnectionForm } from "../onboarding/ConnectionForm";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
@@ -139,10 +139,10 @@ export function ConnectionSettings({
           ? "外部 HTTPS"
           : connection?.kind === "PLATFORM" ? "平台托管" : "未读取到连接方式";
 
+  const copySource = reusable.find(item => item.companion.companionId === copyTargetId);
   async function submitCopy() {
     if (pending.current || copyBusy || !copyTargetId || !copyConsent) return;
-    const selected = reusable.find(item => item.companion.companionId === copyTargetId);
-    if (!selected) return;
+    if (!copySource) return;
     pending.current = true;
     setCopyBusy(true);
     setCopyNotice("");
@@ -159,7 +159,7 @@ export function ConnectionSettings({
         setNotice("已沿用连接并保存。");
         onSaved?.();
       } else {
-        setCopyNotice(connectionMessage(result, selected.connection.kind === "EXTERNAL" ? "external" : "key"));
+        setCopyNotice(connectionMessage(result, copySource.connection.kind === "EXTERNAL" ? "external" : "key"));
       }
     } catch (error) {
       if (!mounted.current) return;
@@ -236,7 +236,7 @@ export function ConnectionSettings({
                             key={companion.companionId}
                             accessibilityRole="button"
                             disabled={copyBusy}
-                            onPress={() => { setCopyTargetId(companion.companionId); setCopyNotice(""); }}
+                            onPress={() => { setCopyTargetId(companion.companionId); setCopyConsent(false); setCopyNotice(""); }}
                             style={[s.copyItem, selected && s.copyItemSelected]}
                           >
                             <View style={{ flex: 1, gap: 2 }}>
@@ -250,7 +250,7 @@ export function ConnectionSettings({
                       <Check
                         checked={copyConsent}
                         onPress={() => setCopyConsent(prev => !prev)}
-                        label="我同意将该家机的聊天内容与记忆摘要发往所选服务商或自建服务。"
+                        label={connectionConsent[copySource?.connection.kind === "EXTERNAL" ? "external" : "key"]}
                       />
                       {!!copyNotice && <Text accessibilityRole="alert" style={s.notice}>{copyNotice}</Text>}
                       <CommunityButton

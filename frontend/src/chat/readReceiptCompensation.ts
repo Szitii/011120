@@ -232,7 +232,7 @@ export function createReadReceiptStore(storage: ReadReceiptStorage, ownerId: str
           await clearIfCovered("dm", entry.conversationId, entry.sentAt, entry.messageId);
           flushedKinds.add("dm");
         } else {
-          // The support endpoint cannot mark a specific message. Drop old unbounded receipts.
+          // The conversation marks itself read when it is opened. Drop receipts older versions left without a message.
           await remove("support", entry.conversationId);
         }
       } catch (error) {

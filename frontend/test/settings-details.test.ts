@@ -44,6 +44,11 @@ test("world forms trim and deduplicate keys and enforce contract limits in Unico
   assert.deepEqual(worldEntryInput(" 宠物\r\n小猫\n宠物\n ", ` ${emoji.repeat(1000)} `, false), {
     keys: ["宠物", "小猫"], body: emoji.repeat(1000), enabled: false,
   });
+  assert.deepEqual(worldEntryInput("豆豆，橘猫、小橘,cat；猫;Dou Dou", "正文", true)?.keys, ["豆豆", "橘猫", "小橘", "cat", "猫", "Dou Dou"]);
+  // Words an import brought with a comma in them stay whole while nobody changes them.
+  const kept = ["晚安，好梦", "Tokyo, Japan", ";)"];
+  assert.deepEqual(worldEntryInput(kept.join("\n"), "正文", true, kept)?.keys, kept);
+  assert.deepEqual(worldEntryInput("晚安，好梦\n猫，狗", "正文", true, kept)?.keys, ["晚安，好梦", "猫", "狗"]);
   assert.ok(worldEntryInput(emoji.repeat(40), "正文", true));
   assert.equal(worldEntryInput(emoji.repeat(41), "正文", true), undefined);
   assert.equal(worldEntryInput("触发", emoji.repeat(1001), true), undefined);

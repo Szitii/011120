@@ -1,5 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import type { AmbientColors, UiPalette } from "./skinTokens";
+import { ambientGlows, type AmbientColors, type UiPalette } from "./skinTokens";
 
 import { bubbleColors, type BubbleSkinId } from "./chatBubbles";
 export type { BubbleSkinId } from "./chatBubbles";
@@ -116,11 +116,12 @@ const CHAT_AMBIENT: Record<
 export function resolveChatThemeStyles(pref: ChatThemePreference, ui: UiPalette, isDark: boolean) {
   const bgEntry = pref.background === "auto" ? CHAT_AMBIENT.ice : CHAT_AMBIENT[pref.background];
   const bg = pref.background === "auto" ? ui.background : bgEntry[isDark ? "dark" : "light"];
+  const glows = ambientGlows(ui, isDark);
   const orbs = pref.background === "auto"
     ? ([
-        buildRadialGlowUri(ui.accent, isDark ? 0.24 : 0.22),
-        buildRadialGlowUri(ui.background[1], isDark ? 0.26 : 0.34),
-        buildRadialGlowUri(ui.background[2], isDark ? 0.22 : 0.30),
+        buildRadialGlowUri(glows[0], isDark ? 0.24 : 0.22),
+        buildRadialGlowUri(glows[1], isDark ? 0.26 : 0.34),
+        buildRadialGlowUri(glows[2], isDark ? 0.22 : 0.30),
       ] as const)
     : bgEntry[isDark ? "darkOrbs" : "lightOrbs"];
   return { background: bg, orbs, ...bubbleColors(pref.bubbleSkin, ui, isDark) };

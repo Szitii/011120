@@ -76,6 +76,8 @@ export function createChatDraftStore(options?: {
   fileExists?: OutboxFileCheck;
   persistence?: OutboxPersistence;
   onPersistenceError?: () => void;
+  /** The account's: after it ends, nothing more is stored. */
+  signal?: AbortSignal;
 }): ChatDraftStore {
   const drafts = new Map<string, ChatDraft>();
   const listeners = new Set<() => void>();
@@ -83,7 +85,7 @@ export function createChatDraftStore(options?: {
   const dmListeners = new Set<() => void>();
   const persistence = options?.persistence ?? (
     options?.ownerId && options?.storage
-      ? createOutboxPersistence(options.storage, options.ownerId, options.fileExists ?? (async () => true), options.onPersistenceError)
+      ? createOutboxPersistence(options.storage, options.ownerId, options.fileExists ?? (async () => true), options.onPersistenceError, options.signal)
       : undefined
   );
   let restoredOnce = false;
@@ -315,7 +317,14 @@ export function createChatDraftStore(options?: {
     const changes = restoring;
     restoring = undefined;
     if (!changes) return;
-    partialKeys = undefined;
+    if (persistence.isComplete()) partialKeys = undefined;
+    else {
+      // Something on the phone could not be read: try again the next time the app comes to the front.
+      restoredOnce = false;
+      for (const { channel, conversationId, key } of restored) {
+        if (channel === "chat") partialKeys?.set(conversationId, new Set([...(partialKeys.get(conversationId) ?? []), key]));
+      }
+    }
     if (!restored.length) return;
     const chatTexts = new Map<string, TextOutboxRow[]>();
     const chatMedias = new Map<string, MediaRow[]>();

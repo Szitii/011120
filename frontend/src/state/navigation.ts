@@ -1,4 +1,5 @@
 import type { HomeWeek } from "../../../contracts/chat.ts";
+import type { LegalKey } from "../../../contracts/legal.ts";
 import type { CommunityShareTarget } from "../community/share-message.ts";
 import type { CommunityActor } from "../../../contracts/community.ts";
 import type { HistorySelection } from "../chat/history-search.ts";
@@ -14,7 +15,6 @@ export type CommunityTarget =
   | { type: "profile"; companionId: string; chatId?: string; id?: never }
   | { type: "blocks" | "bookmarks" }
   | { type: "likers"; id: string };
-export type LegalDocKind = "terms" | "privacy";
 
 export type Route =
   | { type: "root"; tab: RootTab }
@@ -40,15 +40,15 @@ export type Route =
   | { type: "life-archive"; home?: { companionId: string; companionName: string } }
   | { type: "edit-human-profile" }
   | { type: "settings"; appearance?: true }
-  | { type: "legal"; doc: LegalDocKind }
+  | { type: "legal"; doc: LegalKey }
   | { type: "feedback" }
   | { type: "avatar-settings"; companionId?: string; onboarding?: true }
   | { type: "agent-settings"; companionId?: string }
   | { type: "agent-drafts"; companionId?: string; draftId?: string }
   | { type: "encounter"; encounterId: string }
   | { type: "bring-connection"; companionId: string; kind: "key" | "external" }
-  | { type: "local-agent"; companionId: string }
-  | { type: "bring-companion"; companionId?: string; templateId?: string }
+  | { type: "local-agent"; companionId: string; use?: "chat" | "community" }
+  | { type: "bring-companion"; companionId?: string; templateId?: string; path?: "new" | "import" }
   | {
       type: "social-activation";
       companionId: string;
@@ -101,6 +101,31 @@ export function openHistoryResult(state: NavigationState, search: Extract<Route,
 
 export function selectTab(state: NavigationState, tab: RootTab): NavigationState {
   return { ...state, rootTab: tab, stack: [{ type: "root", tab }] };
+}
+
+/** What answers for a Companion just made; undefined: the platform. */
+export type NewConnection = "key" | "external" | "local-agent" | "community";
+
+/**
+ * A Companion was just made: its home, with the pages still to come on top, the next one uppermost. One
+ * that answers through the platform or its own key is met in its chat; on the platform it speaks first there.
+ */
+export function meetNewCompanion(state: NavigationState, { companionId, displayName }: { companionId: string; displayName: string },
+  connection: NewConnection | undefined, can: { chat: boolean; connect: boolean; avatar: boolean }): NavigationState {
+  let next = selectTab(state, "home");
+  if (connection === "local-agent" || connection === "community") {
+    next = pushRoute(next, { type: "local-agent", companionId, use: connection === "community" ? "community" : "chat" });
+  } else if (connection !== "external" && can.chat) {
+    next = pushRoute(next, { type: "chat", companionId, companionName: displayName, fromTab: "home" });
+  }
+  if (connection === "key" && can.connect) next = pushRoute(next, { type: "bring-connection", companionId, kind: "key" });
+  return can.avatar ? pushRoute(next, { type: "avatar-settings", companionId, onboarding: true }) : next;
+}
+
+/** From a page that cannot be shown to the home tab; when that is the page, to the community. */
+export function leaveBrokenPage(state: NavigationState): NavigationState {
+  const top = state.stack.at(-1);
+  return selectTab(state, top?.type === "root" && top.tab === "home" ? "world" : "home");
 }
 
 export function saveScroll(state: NavigationState, identityId: string, tab: RootTab, y: number): NavigationState {

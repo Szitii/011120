@@ -7,7 +7,7 @@ import { agentScopesChanged, companionModeLabel, hasSetupChanges, isCurrentAgent
 const now = Date.parse("2026-12-11T00:00:00Z");
 const local: AgentKey = {
   id: "binding", companionId: "housemate-2", name: "Synthetic agent",
-  createdAt: "2026-12-10T00:00:00Z", expiresAt: "2026-12-12T00:00:00Z",
+  createdAt: "2026-12-10T00:00:00Z", expiresAt: "2027-01-10T00:00:00Z",
   lastUsedAt: null, lastChatReadyAt: new Date(now).toISOString(), active: true, revoked: false,
   scopes: ["LOCAL_BINDING", "CHAT_RECEIVE", "CHAT_REPLY"],
 };
@@ -23,6 +23,21 @@ test("modes keep regular connections distinct and scope local bindings to their 
   assert.equal(companionModeLabel(resolveCompanionMode("housemate-2", undefined, [], now)), "连接方式待确认");
   assert.equal(companionModeLabel(resolveCompanionMode("housemate-2", "BYOK", undefined, now)), "自带 API · 本地状态待确认");
   assert.equal(resolveCompanionMode("housemate-2", "PLATFORM", [{ ...local, scopes: ["LOCAL_BINDING"] }], now).local, "missing-permissions");
+});
+
+test("a key in its last week is pointed out next to the mode, whichever door it opens", () => {
+  const ends = (hours: number) => new Date(now + hours * 3_600_000).toISOString();
+  const door = { ...local, id: "door", scopes: ["COMMUNITY_READ"] as AgentKey["scopes"], expiresAt: ends(24 * 90) };
+  const label = (...keys: AgentKey[]) => companionModeLabel(resolveCompanionMode("housemate-2", "PLATFORM", keys, now));
+  assert.equal(label({ ...local, expiresAt: ends(24 * 7) }), "本地 Agent · 在线 · 密钥 7 天后到期");
+  assert.equal(label({ ...local, expiresAt: ends(24 * 7 + 1) }), "本地 Agent · 在线");
+  assert.equal(label({ ...local, expiresAt: ends(5) }), "本地 Agent · 在线 · 密钥一天内到期");
+  assert.equal(label(door), "平台托管");
+  assert.equal(label({ ...door, expiresAt: ends(50) }), "平台托管 · 密钥 2 天后到期");
+  assert.equal(label(local, { ...door, expiresAt: ends(50) }), "本地 Agent · 在线 · 密钥 2 天后到期");
+  assert.equal(label({ ...door, expiresAt: ends(50), revoked: true }), "平台托管");
+  assert.equal(label({ ...door, expiresAt: ends(-1), active: false }), "平台托管");
+  assert.equal(label({ ...door, expiresAt: ends(50), companionId: "housemate-1" }), "平台托管");
 });
 
 test("ownership resolves only the explicitly selected ID even when names are identical", () => {

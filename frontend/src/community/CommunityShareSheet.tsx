@@ -24,7 +24,7 @@ import { useReducedMotion } from "../theme/motionTokens";
 import { RADIUS, SPACING } from "../theme/layoutTokens";
 import { communityRequestKey, type CommunityClient } from "./client";
 import { CommunityButton } from "./components";
-import { ApiProblemError } from "../adapters/real-api";
+import { ApiProblemError, commonRefusal } from "../adapters/real-api";
 import { structuredShareInput, formatCommunityShare, SHARE_NOTE_LIMIT, type CommunityShare } from "./share-message";
 
 export type Recipient = { dmId?: string; personId?: string; key: string; name: string; avatar?: string | null; chatId?: string; companionId?: string };
@@ -166,7 +166,7 @@ export function CommunityShareSheet({ target, permalink, inAppOnly, client, dms,
     } catch (failure) {
       if (current()) setError(failure instanceof ApiProblemError && failure.status === 404 && failure.code === "SHARE_UNAVAILABLE"
         ? "原内容已不可见，转发未发送。"
-        : selected.personId && failure instanceof ApiProblemError ? dmErrorMessage(failure.code) : "转发未完成，请重试。");
+        : commonRefusal(failure)?.title ?? (selected.personId && failure instanceof ApiProblemError ? dmErrorMessage(failure.code) : "转发未完成，请重试。"));
     } finally {
       inFlight.current = false;
       if (current()) setBusy(false);

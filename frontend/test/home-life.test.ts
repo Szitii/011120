@@ -27,6 +27,7 @@ test("home life requests retain the companion scope, methods and write payloads"
   await client.companionMood!("room/two");
   await client.companionDays!(id);
   await client.addCompanionDay!(id, day, "add-once");
+  await client.updateCompanionDay!(id, "day/1", { title: "改名" });
   await client.deleteCompanionDay!(id, "day/1");
   await client.marry!(id, marriage);
   await client.divorce!(id);
@@ -36,6 +37,7 @@ test("home life requests retain the companion scope, methods and write payloads"
   assert.deepEqual(calls, [
     ["GET", base + "/home-changes"], ["PUT", base + "/home-changes/seen"], ["GET", base + "/week"],
     ["GET", "/v0/companions/room%2Ftwo/mood"], ["GET", base + "/days"], ["POST", base + "/days", day, "add-once"],
+    ["PATCH", base + "/days/day%2F1", { title: "改名" }],
     ["DELETE", base + "/days/day%2F1"], ["PUT", base + "/marriage", marriage], ["DELETE", base + "/marriage"],
     ["GET", base + "/secret"], ["PUT", base + "/secret", secret],
   ]);

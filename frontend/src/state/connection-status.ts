@@ -1,7 +1,6 @@
-import { withRequestDeadline } from "./request-deadline.ts";
+import { requestTimeoutMs, withRequestDeadline } from "./request-deadline.ts";
 
 const FAILURE_WINDOW_MS = 15_000;
-const READ_TIMEOUT_MS = 20_000;
 const listeners = new Set<() => void>();
 let lastFailureAt: number | undefined;
 let connectionIssue = false;
@@ -29,15 +28,13 @@ export async function fetchWithConnectionStatus<T>(
   consume?: (response: Response) => Promise<T>,
   requestSignal?: AbortSignal,
 ): Promise<Response | T> {
-  const read = async (signal?: AbortSignal | null) => {
+  const read = async (signal: AbortSignal) => {
     const response = await fetch(url, { ...init, signal });
     return consume ? consume(response) : response;
   };
   let result: Response | T;
   try {
-    result = init.method === "GET"
-      ? await withRequestDeadline(read, READ_TIMEOUT_MS, init.signal ?? undefined, requestSignal)
-      : await read(init.signal);
+    result = await withRequestDeadline(read, requestTimeoutMs(init.method, url), init.signal ?? undefined, requestSignal);
   } catch (error) {
     if (!init.signal?.aborted && !requestSignal?.aborted && error instanceof Error && error.name !== "AbortError") {
       const now = Date.now();

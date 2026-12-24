@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from "react";
-import { Animated, FlatList, Modal, PanResponder, Platform, SafeAreaView, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Animated, FlatList, PanResponder, Platform, SafeAreaView, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Modal } from "./AppModal";
 import { BlurView } from "expo-blur";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { LiquidGlassSurface } from "./LiquidGlassSurface";

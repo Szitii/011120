@@ -19,6 +19,7 @@ function memoryStorage(): OutboxStorage {
     async removeItem(key) {
       data.delete(key);
     },
+    async getAllKeys() { return [...data.keys()]; },
   };
 }
 

@@ -24,3 +24,15 @@ export function chatReminderLabel(message: Pick<ChatMessage, "status" | "reach" 
   const time = formatReminderTime(dueAt);
   return label && time ? `${label} · ${time}${note ? ` · ${note}` : ""}` : undefined;
 }
+
+const listeners = new Set<(companionId: string) => void>();
+
+/** A reminder of this Companion was set or cancelled, as seen on this phone. */
+export function remindersChanged(companionId: string) {
+  for (const listener of listeners) listener(companionId);
+}
+
+export function onRemindersChanged(listener: (companionId: string) => void) {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}

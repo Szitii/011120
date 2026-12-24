@@ -31,10 +31,17 @@ test("local Agent command mirrors connector URL restrictions and uses the /v0 or
     "node connectors/openclaw/connect.mjs 'https://api.example.test' main");
   assert.equal(localAgentCommand("http://[::1]:8080", "custom"),
     "node connectors/openclaw/connect.mjs 'http://[::1]:8080' --command ./agent-reply");
+  assert.equal(localAgentCommand("https://api.example.test/base/", "openclaw", "0.9.0"), localAgentCommand("https://api.example.test", "openclaw"));
+  assert.equal(localAgentCommand("https://api.example.test/base/", "openclaw", "0.10.0"),
+    'npx --yes --allow-remote=all "https://api.example.test/connector-0.10.0.tgz" "https://api.example.test" main', "a server that hands the connector out");
+  assert.equal(localAgentCommand("http://[::1]:8080", "custom", "1.2.3"),
+    'npx --yes --allow-remote=all "http://[::1]:8080/connector-1.2.3.tgz" "http://[::1]:8080" --command ./agent-reply');
+  assert.doesNotMatch(localAgentCommand("https://api.example.test", "openclaw", '1"; x')!, /; x/);
   for (const bad of [undefined, "", "api.example.test", "http://api.example.test", "file:///tmp/socket",
     "https://abc@example.test", "https://api.example.test/?x=y", "https://api.example.test/#foo",
     "https://bad'host.test", "https://bad$(cmd).test", "https://api.example.test:abc"]) {
     assert.equal(localAgentCommand(bad, "openclaw"), undefined);
+    assert.equal(localAgentCommand(bad, "openclaw", "0.10.0"), undefined);
   }
 });
 

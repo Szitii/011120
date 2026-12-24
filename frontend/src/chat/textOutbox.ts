@@ -10,7 +10,7 @@ export type TextEnvelope = {
 };
 export type TextOutboxRow = TextEnvelope & (
   | { state: "queued" | "sending" }
-  | { state: "failed"; reason: string }
+  | { state: "failed"; reason: string; /** The content rules do not allow it: sending the same words again is pointless. */ refused?: true }
 );
 type Row = TextOutboxRow;
 type Send = (message: TextEnvelope) => Promise<ChatSendResult>;
@@ -40,7 +40,8 @@ export function createTextOutbox(onChange?: (id: string, rows: readonly Row[]) =
         result = await send(current);
       } catch (err) {
         if (read(id).includes(current)) {
-          const failed: Row = { ...current, state: "failed", reason: describe(err) };
+          const refused = (err as { code?: string } | null)?.code === "CONTENT_NOT_ALLOWED";
+          const failed: Row = { ...current, state: "failed", reason: describe(err), ...(refused ? { refused } : {}) };
           write(id, read(id).map(row => row === current ? failed : row));
         }
         return;

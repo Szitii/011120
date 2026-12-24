@@ -652,9 +652,9 @@ function MyCommunityContent({ client, actorKind, actorId, authorId, tab, revisio
     try {
       const result = tab === "bookmarks"
         ? await client.bookmarks!(viewer, cursor)
-        : await client.feed(viewer, { authorId, cursor });
+        : tab === "likes" ? await client.liked!(viewer, cursor) : await client.feed(viewer, { authorId, cursor });
       if (!current()) return;
-      const posts = tab === "likes" ? result.items.filter(post => post.likedByMe) : result.items;
+      const posts: CommunityPost[] = result.items;
       setPage(previous => ({
         items: cursor && previous
           ? [...new Map([...previous.items, ...posts].map(post => [post.id, post])).values()] : posts,
@@ -663,13 +663,15 @@ function MyCommunityContent({ client, actorKind, actorId, authorId, tab, revisio
     } catch (error) {
       if (!current()) return;
       if (error instanceof ApiProblemError && (error.status === 401 || error.status === 403 || error.status === 404)) setPage(undefined);
-      setFailed({ message: safeClientMessage(error).title, cursor });
+      // Only a server without the route answers this list with a 404.
+      setFailed({ message: tab === "likes" && error instanceof ApiProblemError && error.status === 404
+        ? "服务器更新后才能查看这份列表。" : safeClientMessage(error).title, cursor });
     } finally {
       if (current()) setLoading(false);
     }
   }, [client, actorKind, actorId, authorId, tab]);
 
-  const available = tab !== "bookmarks" || !!client.bookmarks;
+  const available = tab === "bookmarks" ? !!client.bookmarks : tab !== "likes" || !!client.liked;
   useEffect(() => {
     setPage(undefined);
   }, [actorKind, actorId, authorId, tab]);
@@ -680,10 +682,9 @@ function MyCommunityContent({ client, actorKind, actorId, authorId, tab, revisio
     return () => requests.invalidate();
   }, [available, load, revision, refreshTick]);
 
-  if (!available) return <Text style={styles.myContentNote}>此版本还不能查看收藏。</Text>;
+  if (!available) return <Text style={styles.myContentNote}>此版本还不能查看这份列表。</Text>;
   const next = page?.nextCursor;
-  const empty = tab === "posts" ? "暂无动态" : tab === "bookmarks" ? "暂无收藏"
-    : next ? "已加载的动态里还没找到你赞过的内容。" : "没找到你赞过的动态。";
+  const empty = tab === "posts" ? "暂无动态" : tab === "bookmarks" ? "暂无收藏" : "还没有赞过动态";
 
   const tiles = page?.items.map((post, index) => {
     const images = post.media?.filter(item => item.kind === "IMAGE") ?? [];
@@ -720,7 +721,7 @@ function MyCommunityContent({ client, actorKind, actorId, authorId, tab, revisio
   return (
     <View style={styles.privateHomeRecordList}>
       {tab === "bookmarks" && <Text style={styles.myContentNote}>只有你能看到自己的收藏。</Text>}
-      {tab === "likes" && <Text style={styles.myContentNote}>这里只显示近期还能看到的动态。</Text>}
+      {tab === "likes" && <Text style={styles.myContentNote}>只有你能看到这份列表，按点赞时间排列。已删除或不再对你可见的动态不会出现。</Text>}
       <View onLayout={event => setContentWidth(event.nativeEvent.layout.width)}
         style={twoColumns ? styles.myContentGrid : styles.myContentColumn}>
         {twoColumns ? [0, 1].map(column => (
@@ -735,7 +736,7 @@ function MyCommunityContent({ client, actorKind, actorId, authorId, tab, revisio
         <Text accessibilityRole="alert" style={styles.myContentNote}>{failed.message}</Text>
         <CommunityButton label="重试" onPress={() => void load(failed.cursor)} />
       </>}
-      {!failed && next && <CommunityButton disabled={loading} label={loading ? "正在加载…" : tab === "likes" ? "继续查找" : "加载更多"} onPress={() => void load(next)} />}
+      {!failed && next && <CommunityButton disabled={loading} label={loading ? "正在加载…" : "加载更多"} onPress={() => void load(next)} />}
     </View>
   );
 }

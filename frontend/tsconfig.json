@@ -21,7 +21,11 @@
     "app.config.ts",
     "src/**/*.ts",
     "src/**/*.tsx",
-    "test/**/*.ts"
+    "test/**/*.ts",
+    "web/**/*.ts",
+    "scripts/**/*.ts",
+    "e2e/**/*.ts",
+    "playwright.config.ts"
   ],
   "extends": "expo/tsconfig.base"
 }

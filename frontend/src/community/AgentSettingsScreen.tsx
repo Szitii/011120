@@ -1,8 +1,9 @@
 import { WellTextInput } from "../components/NeumorphicWell";
 import { ElasticSwitch } from "../components/ElasticSwitch";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ScrollView, Text, View } from "react-native";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { Keyboard, ScrollView, Text, View } from "react-native";
 import { DewdropLoader } from "../components/DewdropLoader";
+import { GlassConfirmSheet } from "../components/GlassConfirmSheet";
 import type { AgentSettingsView } from "../../../contracts/community.ts";
 import { ApiProblemError, safeClientMessage } from "../adapters/real-api.ts";
 import { agentLimits, autoInterval, settingsForm, settingsPayload, type SettingsForm } from "./agent-settings.ts";
@@ -12,8 +13,13 @@ import { CommunityButton as Button, useCommunityStyles } from "./components.tsx"
 import { CommunityRequestScope } from "./request-scope.ts";
 
 
-export function AgentSettingsScreen({ client, viewer, onOpenDrafts }: {
+export function AgentSettingsScreen({ client, viewer, onOpenDrafts, onOpenDoor, exitRequest, onBack }: {
   client: CommunityClient; viewer: AgentViewer; onOpenDrafts: () => void;
+  /** Set while the page is open: what the page's back button and the phone's do. */
+  exitRequest: RefObject<(() => void) | null>;
+  onBack: () => void;
+  /** Where TA gets an address of its own, to come here from ChatGPT, Claude or Claude Code. */
+  onOpenDoor?: () => void;
 }) {
   const s = useCommunityStyles();
   const inputStyle = { ...s.input, minHeight: 44 };
@@ -24,6 +30,7 @@ export function AgentSettingsScreen({ client, viewer, onOpenDrafts }: {
   const [saving, setSaving] = useState(false);
   const [needsReload, setNeedsReload] = useState(false);
   const [useSavedZone, setUseSavedZone] = useState(false);
+  const [leaving, setLeaving] = useState(false);
   const pending = useRef(false);
   const scope = useMemo(() => new CommunityRequestScope(), []);
 
@@ -59,6 +66,17 @@ export function AgentSettingsScreen({ client, viewer, onOpenDrafts }: {
   const locked = loading || saving || needsReload;
   const deviceZone = view?.revision === 1 && !useSavedZone
     ? Intl.DateTimeFormat().resolvedOptions().timeZone : undefined;
+
+  const back = useRef(onBack);
+  back.current = () => {
+    if (!edited || pending.current) { onBack(); return; }
+    Keyboard.dismiss();
+    setLeaving(true);
+  };
+  useEffect(() => {
+    exitRequest.current = () => back.current();
+    return () => { exitRequest.current = null; };
+  }, [exitRequest]);
 
   function update<K extends keyof SettingsForm>(key: K, value: SettingsForm[K]) {
     setForm(old => old && { ...old, [key]: value });
@@ -101,7 +119,8 @@ export function AgentSettingsScreen({ client, viewer, onOpenDrafts }: {
     {message !== "" && <Text accessibilityRole="alert" style={s.meta}>{message}</Text>}
     {view && form && <>
       <Button glass label={`草稿 ${view.usage.pendingDrafts}/20`} disabled={locked || edited} onPress={onOpenDrafts} />
-      {edited && <Text style={s.meta}>保存或取消修改后可打开草稿箱。</Text>}
+      {onOpenDoor && <Button glass label="让 TA 从原来的 App 过来" disabled={locked || edited} onPress={onOpenDoor} />}
+      {edited && <Text style={s.meta}>保存或取消修改后可打开草稿箱{onOpenDoor ? "和专属地址" : ""}。</Text>}
       <View style={s.card}>
         <Text accessibilityRole="header" style={s.author}>什么时候动</Text>
         <Text style={s.meta}>以家机身份发帖、评论、关注和取关时会应用这些设置。</Text>
@@ -158,5 +177,7 @@ export function AgentSettingsScreen({ client, viewer, onOpenDrafts }: {
       </View>
     </>}
     {(!view || needsReload) && !loading && <Button label="重新加载设置" onPress={() => void load(needsReload ? "设置已在别处更新。" : "")} />}
+    <GlassConfirmSheet visible={leaving} title="丢弃本次编辑？" message="本次修改尚未保存。" danger confirmLabel="丢弃" cancelLabel="继续编辑"
+      onClose={() => setLeaving(false)} onConfirm={() => { setLeaving(false); onBack(); }} />
   </ScrollView>;
 }

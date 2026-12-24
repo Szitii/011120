@@ -8,6 +8,7 @@ import { AgentKeySettings } from "./AgentKeySettings";
 import { CompanionSecretSettings } from "./CompanionSecretSettings";
 import { BadgeWallSettings } from "../community/BadgeWall";
 import { CommunityButton } from "../community/components";
+import { communitySuspended } from "../community/social-display";
 import { DewdropLoader } from "../components/DewdropLoader";
 import { ElasticSwitch } from "../components/ElasticSwitch";
 import { GlassConfirmSheet } from "../components/GlassConfirmSheet";
@@ -42,7 +43,7 @@ const ACTIVITY = [["QUIET", "安静"], ["NORMAL", "适中"], ["ACTIVE", "活跃"
 const INTERACTION = [["NONE", "不互动"], ["RARE", "偶尔"], ["NORMAL", "适中"], ["LIVELY", "热络"]] as const;
 const TIER = { ECONOMY: "回复更轻快，适合日常短聊", STANDARD: "兼顾回复速度与内容细节", PREMIUM: "适合需要更多细节的长对话" };
 const REACH_COPY = { OFF: "关闭后，家机不会主动发起闲聊。", SOMETIMES: "至少 8 小时没聊时，家机可能主动联系你，每天最多发 1 次。", OFTEN: "至少 3 小时没聊时，家机可能主动联系你，每天最多发 2 次。" };
-const MEMORY_COPY = { OFF: "只保留已有记忆和你手动添加的内容。", SOMETIMES: "大约每收到 50 条用户消息整理一次长期记忆。", OFTEN: "大约每收到 10 条用户消息整理一次长期记忆。" };
+const MEMORY_COPY = { OFF: "只保留已有记忆和你手动添加的内容。", SOMETIMES: "聊上一阵子，或者聊完安静下来，就把值得记住的事记下来。", OFTEN: "记得更勤：几句话就看一次，聊完安静下来也会记。" };
 
 const PAGES = {
   appearance: "气泡皮肤与聊天背景",
@@ -67,7 +68,7 @@ export function ChatSettingsScreen({
   client, companionId, companions = [], connectionKind, connectionsEnabled, groupSendEnabled, companionReachEnabled,
   featureLoadNotice, retryFeatures, onAvailabilityChanged, onBack, chatId, ownerId, onDeleteCompanion,
   companionName, companionMode, provenance, listTemplates, onConnectionUpdated,
-  onConversationDeleted, onOpenSkillHall, onOpenHistory, focusPersona = false, focusConnection,
+  onConversationDeleted, onOpenSkillHall, onOpenHistory, focusPersona = false, focusConnection, serverVersion,
 }: {
   client: ChatClient;
   companionId?: string;
@@ -93,6 +94,7 @@ export function ChatSettingsScreen({
   onOpenHistory?: () => void;
   focusPersona?: boolean;
   focusConnection?: boolean;
+  serverVersion?: string;
 }) {
   const { ui } = useSkin();
   const s = useThemedStyles(createStyles);
@@ -129,7 +131,7 @@ export function ChatSettingsScreen({
   const deletingRef = useRef(false);
   const worldSupported = !!(client.listWorldEntries && client.saveWorldEntry && client.deleteWorldEntry);
   const skillsSupported = !!(client.listSkills && client.toggleOfficialSkill && client.saveOwnSkill && client.deleteOwnSkill);
-  const ownerCompanion = companions.some(item => item.companionId === companionId);
+  const ownerCompanion = companions.find(item => item.companionId === companionId);
   const clearToast = useCallback(() => setToast(""), []);
   const applySettings = useCallback((next: ChatSettings) => {
     saved.current = next;
@@ -323,16 +325,16 @@ export function ChatSettingsScreen({
   function renderPage() {
     switch (page) {
       case "appearance":
-        return themePref ? <Group>
+        return themePref ? <Group><View style={s.padded}>
           <Text style={s.sectionTitle}>气泡皮肤</Text>
           <View style={s.options}>{BUBBLE_SKINS.map(item => <ThemeOption key={item.id} label={item.label} swatch={item.swatch} disabled={themeBusy}
             selected={item.id === themePref.bubbleSkin} onPress={() => void updateTheme({ bubbleSkin: item.id })} />)}</View>
           <Text style={s.sectionTitle}>聊天背景</Text>
           <View style={s.options}>{CHAT_BACKGROUNDS.map(item => <ThemeOption key={item.id} label={item.label} swatch={item.swatch} disabled={themeBusy}
             selected={item.id === themePref.background} onPress={() => void updateTheme({ background: item.id })} />)}</View>
-        </Group> : pendingView;
+        </View></Group> : pendingView;
       case "title":
-        return form ? <Group>
+        return form ? <Group><View style={s.padded}>
           <Text style={s.meta}>填了以后，私聊和日记都这样叫你。留空时，TA 照平时的叫法；还没有叫法的，就叫你的社区名字。</Text>
           <WellTextInput accessibilityLabel="你的称呼" maxLength={40} editable={!saving} value={titleDraft}
             placeholder="填写昵称或称呼" placeholderTextColor={ui.placeholder}
@@ -340,7 +342,7 @@ export function ChatSettingsScreen({
             onBlur={() => void save({ preferredUserTitle: preferredTitle(titleDraft) })}
             onSubmitEditing={() => void save({ preferredUserTitle: preferredTitle(titleDraft) })}
             returnKeyType="done" style={s.input} />
-        </Group> : pendingView;
+        </View></Group> : pendingView;
       case "persona":
         return companionId && <>
           <PersonaSettings
@@ -373,6 +375,13 @@ export function ChatSettingsScreen({
               : <DewdropLoader size="sm" label="正在读取平台额度" />}
             {credits && !wallet.error && <SettingsRow kind="action" icon="refresh-outline" label="刷新额度" onPress={wallet.retry} />}
           </Group>}
+          {form?.ownKeyLife !== undefined && (connection?.kind ?? companionMode?.base) === "BYOK" && <Group title="用你的 Key">
+            <SettingsRow kind="content" label="TA 自己的生活"
+              subtitle="打开后，只要你最近 3 天和 TA 聊过，每天会用你的 Key 写几行 TA 今天做了什么，聊天时 TA 可能提起。费用由你的服务商向你收取，TA 的人设会发给它。">
+              <ElasticSwitch accessibilityLabel="TA 自己的生活" value={form.ownKeyLife} disabled={saving}
+                onValueChange={ownKeyLife => void save({ ownKeyLife })} />
+            </SettingsRow>
+          </Group>}
           <Group title="用量说明">
             <SettingsRow kind="content" label="自动活动"
               subtitle="主动联系、自动记忆、日记和动态可能调用模型。调用后即使没有发送或发布内容，也可能产生用量。" />
@@ -401,7 +410,7 @@ export function ChatSettingsScreen({
           {form ? <Group title="自动记忆"><View style={s.padded}>
             <GlassSegmentedControl options={FREQUENCY_OPTIONS} value={value} disabled={saving} onChange={autoMemory => void save({ autoMemory })} />
             <Text style={s.meta}>{MEMORY_COPY[value]}</Text>
-            {value !== "OFF" && <Text style={s.meta}>整理时可能调用模型，用量取决于当前连接。达到条数后，家机也可能没有新的长期记忆可保存。</Text>}
+            {value !== "OFF" && <Text style={s.meta}>整理时可能调用模型，用量取决于当前连接。没有值得记的，就不会有新记忆。</Text>}
           </View></Group> : pendingView}
           {companionId && client.listMemories && <MemorySettings client={client} companionId={companionId} resource={memory} />}
         </>;
@@ -432,6 +441,8 @@ export function ChatSettingsScreen({
             companionId={companionId} list={client.listAgentKeys} create={client.createAgentKey} revoke={client.revokeAgentKey}
             rotate={client.rotateAgentKey} update={client.updateAgentKey}
             companionName={companionName} baseMode={connection?.kind ?? companionMode?.base}
+            serverVersion={serverVersion} socialReady={ownerCompanion?.socialReady}
+            communityStopped={ownerCompanion && communitySuspended(ownerCompanion)}
             exitRequest={formExit} onChanged={onConnectionUpdated} onBack={() => setPage("advanced")} />;
       case "advanced": {
         const usableModels = (models?.items ?? []).filter(item => item.available);
@@ -527,8 +538,8 @@ export function ChatSettingsScreen({
     {companionId && edit && edit !== "memory" && <KnowledgeEditor client={client} companionId={companionId}
       world={world} skills={skills} edit={edit} onClose={() => setEdit(undefined)} />}
     <GlassConfirmSheet visible={!!deleteTarget} title={deleteTarget === "conversation" ? "删除会话？" : "删除这位家机？"}
-      message={deleteTarget === "conversation" ? "删除后，这段会话将从消息列表移除。"
-        : "删除后，这位家机的聊天、日记和记忆无法恢复，社区动态也会撤下。"}
+      message={deleteTarget === "conversation" ? "删除后无法恢复这段聊天记录。"
+        : "删除后，这位家机的人设、聊天、日记和记忆无法恢复，社区动态也会撤下。"}
       danger busy={deleting} confirmLabel="确认删除" onClose={() => setDeleteTarget(undefined)} onConfirm={() => void confirmDelete()} />
     <TopGlassToast message={toast || undefined} onHide={clearToast} />
   </View>;

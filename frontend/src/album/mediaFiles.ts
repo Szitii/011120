@@ -77,6 +77,10 @@ export async function keepMedia(path: string, uri: string): Promise<void> {
   }, source?.size);
 }
 
+export async function listMedia(): Promise<string[]> {
+  return directory.exists ? directory.list().map(entry => entry.name) : [];
+}
+
 export async function findMedia(path: string): Promise<string | undefined> {
   try {
     const file = new File(directory, path);

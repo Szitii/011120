@@ -1,8 +1,9 @@
 import { createDmClient, type DmClient } from "../dms/client.ts";
-import type { Covenant } from "../../../contracts/chat.ts";
+import type { AccountStanding, AiChatImportInput, Covenant, LetterImportInput } from "../../../contracts/chat.ts";
+import type { LegalAcceptInput, LegalStatus } from "../../../contracts/legal.ts";
 import { chatImageMime, MAX_CHAT_IMAGE_BYTES } from "../chat/chat-images.ts";
 import type { ActorContext } from "../../../contracts/community.ts";
-import { RequestTimeoutError, withRequestDeadline } from "../state/request-deadline.ts";
+import { requestTimeoutMs, RequestTimeoutError, withRequestDeadline } from "../state/request-deadline.ts";
 import { InvalidIdentityContextError, validateIdentityContext } from "./identity-context.ts";
 import type { SessionTokenSource } from "../auth/account-session.ts";
 import type {
@@ -28,6 +29,7 @@ import { createCommunityClient, InvalidCommunityPayloadError, type CommunityClie
 import { avatarImageType, avatarObjectPath, MAX_AVATAR_BYTES } from "../components/avatar-upload.ts";
 import { createChatClient, type AudioClip, type ChatClient } from "../chat/client.ts";
 import { fetchWithConnectionStatus } from "../state/connection-status.ts";
+import { holdPolling } from "../state/polling.ts";
 
 import { createDiaryClient, type DiaryClient } from "../diary/client.ts";
 
@@ -39,6 +41,8 @@ export class ApiProblemError extends Error {
   readonly traceId: string;
   readonly field?: string;
   readonly reason?: string;
+  /** From `retry-after`: how long the server asks to wait. */
+  readonly retryAfterMs?: number;
 
   constructor(
     status: number,
@@ -48,6 +52,7 @@ export class ApiProblemError extends Error {
     traceId: string,
     field?: string,
     reason?: string,
+    retryAfterMs?: number,
   ) {
     super(code);
     this.name = "ApiProblemError";
@@ -58,6 +63,7 @@ export class ApiProblemError extends Error {
     this.traceId = traceId;
     this.field = field;
     this.reason = reason;
+    this.retryAfterMs = retryAfterMs;
   }
 }
 
@@ -66,10 +72,26 @@ type RealApiConfig = {
   supabaseUrl?: string;
   publishableKey?: string;
   onCovenantRequired?: () => void;
+  onLegalRequired?: () => void;
 } & ({ bearerToken: string } | { session: SessionTokenSource });
 
 function encodeStoragePath(path: string): string {
   return path.split("/").filter(Boolean).map(encodeURIComponent).join("/");
+}
+
+const FILE_TIMEOUT_MS = 120_000;
+const MAX_POLL_HOLD_MS = 300_000;
+
+// Seconds or an HTTP date. A browser hides the header unless the server exposes it: undefined then.
+function retryAfterMs(header: string | null): number | undefined {
+  if (!header?.trim()) return undefined;
+  const seconds = Number(header);
+  const ms = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(header) - Date.now();
+  return Number.isFinite(ms) && ms > 0 ? ms : undefined;
+}
+
+export function isRateLimited(error: unknown): error is ApiProblemError {
+  return error instanceof ApiProblemError && error.code === "RATE_LIMITED";
 }
 
 export function createCommandKey(prefix: string): string {
@@ -156,8 +178,13 @@ export class RealApiAdapter implements ClientApi {
     });
   }
 
+  accountStanding(): Promise<AccountStanding> { return this.get("/v0/account/standing", true); }
+
   getCovenant(): Promise<Covenant> { return this.get("/v0/covenant"); }
   acceptCovenant(version: number): Promise<Covenant> { return this.send("PUT", "/v0/covenant/accept", { version }); }
+
+  getLegal(): Promise<LegalStatus> { return this.get("/v0/legal", true); }
+  acceptLegal(documents: LegalAcceptInput["documents"]): Promise<LegalStatus> { return this.send("PUT", "/v0/legal/accept", { documents }); }
 
   ownerCompanions(): Promise<OwnerCompanionCollection> { return this.get("/v0/companions"); }
   worldItems(): Promise<WorldCollection> { return this.get("/v0/world-items?limit=20"); }
@@ -197,15 +224,24 @@ export class RealApiAdapter implements ClientApi {
     return this.send("POST", "/v0/chat-logs/speakers", { text });
   }
   createChatLogImport(
-    input: { text: string; speaker: string; name?: string },
+    input: { text: string; speaker: string; name?: string; consent?: true },
     idempotencyKey?: string,
   ): Promise<ImportReview> {
     return this.send(
       "POST",
       "/v0/companion-imports/chat-log",
-      { text: input.text, speaker: input.speaker, ...(input.name ? { name: input.name } : {}) },
+      { text: input.text, speaker: input.speaker, ...(input.name ? { name: input.name } : {}), ...(input.consent ? { consent: true } : {}) },
       { "Idempotency-Key": idempotencyKey ?? createCommandKey("chat-log-import") },
     );
+  }
+  letterRequest(): Promise<{ text: string }> {
+    return this.get("/v0/companion-imports/letter-request");
+  }
+  createLetterImport(input: LetterImportInput, idempotencyKey?: string): Promise<ImportReview> {
+    return this.send("POST", "/v0/companion-imports/letter", input, { "Idempotency-Key": idempotencyKey ?? createCommandKey("letter-import") });
+  }
+  createAiChatImport(input: AiChatImportInput, idempotencyKey?: string): Promise<ImportReview> {
+    return this.send("POST", "/v0/companion-imports/ai-chat", input, { "Idempotency-Key": idempotencyKey ?? createCommandKey("ai-chat-import") });
   }
   approveCompanionImport(importId: string, approvedCandidateIds: string[], companionId?: string, idempotencyKey?: string): Promise<CompanionIdentity> {
     return this.send(
@@ -294,15 +330,21 @@ export class RealApiAdapter implements ClientApi {
       if (session?.signal.aborted) throw new Error("上传已取消。");
       const url = `${supabaseUrl.replace(/\/$/, "")}/storage/v1/object/media/${encodeStoragePath(path)}`;
       const fs = await import("expo-file-system/legacy");
-      const sendNative = async (token: string) => fs.uploadAsync(url, localUri, {
-        httpMethod: "POST",
-        uploadType: fs.FileSystemUploadType.BINARY_CONTENT,
-        headers: {
-          Authorization: `Bearer ${token}`,
-          apikey: publishableKey,
-          "Content-Type": contentType,
-        },
-      });
+      const sendNative = (token: string) => withRequestDeadline(async signal => {
+        const upload = fs.createUploadTask(url, localUri, {
+          httpMethod: "POST",
+          uploadType: fs.FileSystemUploadType.BINARY_CONTENT,
+          headers: {
+            Authorization: `Bearer ${token}`,
+            apikey: publishableKey,
+            "Content-Type": contentType,
+          },
+        });
+        signal.addEventListener("abort", () => { void upload.cancelAsync().catch(() => undefined); }, { once: true });
+        const response = await upload.uploadAsync();
+        if (!response) throw new Error("上传已取消。");
+        return response;
+      }, FILE_TIMEOUT_MS, session?.signal);
       let token = await this.getAccessToken();
       let res = await sendNative(token);
       if (session && res.status === 401) {
@@ -359,11 +401,11 @@ export class RealApiAdapter implements ClientApi {
     };
     const bucket = method === "GET" ? "authenticated/media" : "media";
     const url = `${supabaseUrl.replace(/\/$/, "")}/storage/v1/object/${bucket}${path ? `/${encodeStoragePath(path)}` : ""}`;
-    const send = async (token: string) => {
+    const send = (token: string) => withRequestDeadline(async deadline => {
       ensureCurrent();
       const response = await fetch(url, {
         method,
-        signal,
+        signal: deadline,
         redirect: "error",
         ...(method === "GET" ? { cache: "no-store" } as const : {}),
         headers: {
@@ -376,7 +418,7 @@ export class RealApiAdapter implements ClientApi {
       const payload = response.ok ? undefined : await response.json().catch(() => undefined) as Record<string, unknown> | undefined;
       ensureCurrent();
       return { response, payload };
-    };
+    }, method === "DELETE" ? requestTimeoutMs(method, url) : FILE_TIMEOUT_MS, session?.signal, init.signal);
     let token = await this.getAccessToken();
     let result = await send(token);
     if (session && result.response.status === 401) {
@@ -448,6 +490,7 @@ export class RealApiAdapter implements ClientApi {
         && !session?.signal.aborted && result.response.status === 403 && result.payload?.code === "COVENANT_REQUIRED") {
         this.config.onCovenantRequired?.();
       }
+      if (result.response.status === 403 && result.payload?.code === "LEGAL_CONSENT_REQUIRED") this.config.onLegalRequired?.();
       const problem = new ApiProblemError(
         result.response.status,
         String(result.payload?.code ?? "HTTP_ERROR"),
@@ -456,7 +499,10 @@ export class RealApiAdapter implements ClientApi {
         String(result.payload?.traceId ?? "unknown"),
         typeof result.payload?.field === "string" ? result.payload.field : undefined,
         typeof result.payload?.reason === "string" ? result.payload.reason : undefined,
+        retryAfterMs(result.response.headers.get("retry-after")),
       );
+      // A write can have a limit of its own (imports: minutes). That must not keep replies from appearing.
+      if (method === "GET" && isRateLimited(problem)) holdPolling(Math.min(problem.retryAfterMs ?? 30_000, MAX_POLL_HOLD_MS));
       const gate = ageGateFor(problem);
       if (gate && restriction && restriction === this.ageRestriction) {
         this.ageRestriction = undefined;
@@ -479,11 +525,36 @@ export function ageGateFor(error: unknown): AgeGate | undefined {
   if (error.code === "BIRTH_DATE_REQUIRED" || error.code === "UNDERAGE") return error.code;
 }
 
+function waitWords(ms?: number): string {
+  if (ms === undefined) return "稍等一会儿";
+  if (ms < 60_000) return `等 ${Math.max(1, Math.ceil(ms / 1000))} 秒`;
+  return ms < 3_600_000 ? `等 ${Math.ceil(ms / 60_000)} 分钟` : `等 ${Math.ceil(ms / 3_600_000)} 小时`;
+}
+
+/** Refusals any route can give. They say more than "发帖过于频繁" and the like, so they come first. */
+export function commonRefusal(error: unknown): { title: string; retry: boolean } | undefined {
+  if (!(error instanceof ApiProblemError)) return;
+  switch (error.code) {
+    case "RATE_LIMITED": return { title: `操作太快了，请${waitWords(error.retryAfterMs)}再试。`, retry: true };
+    case "CONTENT_NOT_ALLOWED": return {
+      title: "这段内容违反内容规则（例如涉及未成年人的性内容、违法内容），没有提交。请修改后再试。", retry: false };
+    case "FEATURE_OFF": return { title: "这项功能暂未开放。", retry: false };
+    case "TWIN_PRIVATE": return { title: "照着真人做的分身只能和你私聊，不能有社区主页。", retry: false };
+  }
+}
+
+/** The community answers its hourly and daily limits with 409 INVALID_STATE; its other 409s are real conflicts. */
+const overLimit = (error: unknown) => error instanceof ApiProblemError
+  && (error.status === 429 || (error.status === 409 && error.code === "INVALID_STATE"));
+
 export function safeClientMessage(error: unknown): { title: string; retry: boolean } {
+  const refusal = commonRefusal(error);
+  if (refusal) return refusal;
   const gate = ageGateFor(error);
   if (gate === "BIRTH_DATE_REQUIRED") return { title: "请先填写生日。", retry: false };
   if (gate === "UNDERAGE") return { title: "此服务仅向年满 18 周岁的用户开放。", retry: false };
   if (isCovenantRequired(error)) return { title: "请阅读社区约定后，再确认提交。", retry: false };
+  if (error instanceof ApiProblemError && error.code === "LEGAL_CONSENT_REQUIRED") return { title: "请先阅读并同意最新的协议。", retry: false };
   if (error instanceof RequestTimeoutError) return { title: "请求超时，请重试。", retry: true };
   if (error instanceof InvalidCommunityPayloadError) return { title: "社区内容没加载完整，请重试。", retry: true };
   if (error instanceof InvalidIdentityContextError) return { title: "身份资料不完整，暂时无法进入社区。", retry: true };
@@ -509,8 +580,10 @@ export type CommunityWriteAction = "发帖" | "评论" | "关注" | "取关";
 const activityPath = "我的 → 设置 → 家机管理 → 互动与活动设置";
 
 export function reactionErrorMessage(error: unknown, actorKind: ActorContext["kind"], action: "点赞" | "收藏" | "取消点赞" | "取消收藏") {
+  const refusal = commonRefusal(error);
+  if (refusal) return refusal.title;
+  if (overLimit(error)) return `${action}过于频繁或已达上限，请稍后再试。`;
   if (error instanceof ApiProblemError) {
-    if (error.status === 429) return `${action}过于频繁或已达上限，请稍后再试。`;
     if (error.status === 403 && error.code === "FORBIDDEN") {
       if (actorKind !== "OWNER" && action.endsWith("点赞")) {
         return `当前家机暂不能${action}。可在「${activityPath}」检查是否暂停或超出活动时间。`;
@@ -522,9 +595,8 @@ export function reactionErrorMessage(error: unknown, actorKind: ActorContext["ki
 }
 
 export function communityWriteMessage(error: unknown, actorKind: ActorContext["kind"], action?: CommunityWriteAction): string {
-  if (action && error instanceof ApiProblemError && error.status === 429) {
-    return `${action}过于频繁或已达上限，请稍后再试。`;
-  }
+  const refusal = commonRefusal(error);
+  if (refusal) return refusal.title;
   if (action && actorKind !== "OWNER" && error instanceof ApiProblemError) {
     if (error.status === 403 && error.code === "FORBIDDEN") {
       return `当前家机暂不能${action}。请在「${activityPath}」打开家机活动设置，检查权限、暂停状态和活动时间。${action === "发帖" || action === "评论" ? "直接发布还需选择「直接发布」。" : ""}`;
@@ -533,11 +605,12 @@ export function communityWriteMessage(error: unknown, actorKind: ActorContext["k
       return `家机的${action}次数可能已达上限，或操作过于频繁。请查看家机活动设置里的今日用量，或稍后再试。`;
     }
   }
+  if (action && overLimit(error)) return `${action}过于频繁或已达上限，请稍后再试。`;
   return safeClientMessage(error).title;
 }
 
 export function commentLikeErrorMessage(error: unknown): string {
-  if (!(error instanceof ApiProblemError) || isCovenantRequired(error)) return safeClientMessage(error).title;
+  if (!(error instanceof ApiProblemError) || isCovenantRequired(error) || commonRefusal(error)) return safeClientMessage(error).title;
   switch (error.status) {
     case 403: return "当前身份无法为这条评论点赞。";
     case 404: return "评论已删除或不可见。";

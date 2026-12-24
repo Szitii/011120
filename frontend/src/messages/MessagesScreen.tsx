@@ -400,8 +400,7 @@ function ConversationList({ client, inboxPage, dmClient, dmsEnabled, ownerId, dr
     readInFlight.current = true;
     setReadingChat(SUPPORT_PREFERENCE_KEY);
     try {
-      const receipt = await client.readSupport();
-      if (receipt.unread !== 0) throw new Error("Unconfirmed support read.");
+      await client.readSupport(supportLatest?.id);
       onRead();
       if (reminder) await writePrefs(SUPPORT_PREFERENCE_KEY, { unreadReminder: false });
     } catch {

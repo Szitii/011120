@@ -1,12 +1,14 @@
 import type { CompanionConnection } from "../../../contracts/chat.ts";
 import type { OwnerCompanionSummary } from "../contracts.ts";
 import type { AgentKey, AgentScope } from "../chat/client.ts";
-import { getLocalAgentStatus } from "../chat/local-agent.ts";
+import { getLocalAgentStatus, keyDaysLabel, keyDaysLeft } from "../chat/local-agent.ts";
 
 export type CompanionMode = {
   base?: CompanionConnection["kind"];
   localUnknown?: true;
   local?: Exclude<ReturnType<typeof getLocalAgentStatus>, "unbound">;
+  /** Days left on the key that ends first, in its last week. */
+  keyDays?: number;
 };
 export type CompanionModes = Readonly<Record<string, CompanionMode>>;
 export type AgentPermissionDraft = { bindingId?: string; original: AgentScope[]; scopes: AgentScope[] };
@@ -18,7 +20,8 @@ export function localBinding(keys: readonly AgentKey[], companionId: string) {
 export function resolveCompanionMode(companionId: string, base: CompanionMode["base"], keys: readonly AgentKey[] | undefined, now: number): CompanionMode {
   if (!keys) return { base, localUnknown: true };
   const local = getLocalAgentStatus(localBinding(keys, companionId), now);
-  return { base, local: local === "unbound" ? undefined : local };
+  const ending = keys.filter(key => key.companionId === companionId).flatMap(key => keyDaysLeft(key, now) ?? []);
+  return { base, local: local === "unbound" ? undefined : local, ...(ending.length ? { keyDays: Math.min(...ending) } : {}) };
 }
 
 const baseLabels = { PLATFORM: "平台托管", BYOK: "自带 API", EXTERNAL: "外部 HTTPS" } as const;
@@ -31,9 +34,10 @@ const localLabels = {
 } as const;
 
 export function companionModeLabel(mode?: CompanionMode) {
-  if (mode?.local) return localLabels[mode.local];
-  if (!mode?.base) return "连接方式待确认";
-  return mode.localUnknown ? `${baseLabels[mode.base]} · 本地状态待确认` : baseLabels[mode.base];
+  const label = mode?.local ? localLabels[mode.local]
+    : !mode?.base ? "连接方式待确认"
+    : mode.localUnknown ? `${baseLabels[mode.base]} · 本地状态待确认` : baseLabels[mode.base];
+  return mode?.keyDays === undefined ? label : `${label} · ${keyDaysLabel(mode.keyDays)}`;
 }
 
 export function resolveOwnedCompanion<T extends { companionId: string }>(companions: readonly T[], id?: string): T | undefined {

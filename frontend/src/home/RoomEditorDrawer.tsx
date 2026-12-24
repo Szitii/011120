@@ -26,7 +26,9 @@ import {
   type RoomDecor,
   type RoomLayout,
 } from "./roomLayout";
+import type { RoomPicture } from "./RoomArtworkImage";
 import { OFFICIAL_ROOM_ART, type OfficialRoomArtwork } from "./roomOfficialArtwork";
+import { KEEPS_ROOM_ARTWORK } from "./useRoomLocalArtwork";
 
 import type { LocalArtworkUris, RoomArtworkDraft } from "./roomLocalArtwork";
 import type { RoomManifestSlot } from "./roomManifest";
@@ -46,7 +48,7 @@ function VisualCard({
   title: string;
   author: string;
   active?: boolean;
-  image?: string | number;
+  image?: RoomPicture;
   emptyIcon?: keyof typeof Ionicons.glyphMap;
   onPress?: () => void;
 }) {
@@ -57,7 +59,7 @@ function VisualCard({
         active && { borderWidth: 1.5 }]}>
       <View style={styles.thumbBox}>
         {image !== undefined ? (
-          <Image source={typeof image === "number" ? image : { uri: image }} style={styles.thumb}
+          <Image source={typeof image === "string" ? { uri: image } : image} style={styles.thumb}
             contentFit="contain" transition={0} cachePolicy="memory-disk" />
         ) : (
           <Ionicons name={emptyIcon ?? "albums-outline"} size={24} color={ui.muted} />
@@ -198,14 +200,14 @@ export function RoomEditorDrawer({
           <VisualCard title="简约搭配" author="官方" image={slotSource("slot_sofa")}
             active={sameDecor(draftDecor, SIMPLE_DECOR) && !effectiveWindow && !effectiveRug}
             onPress={() => onChangeDraft(SIMPLE_DECOR, { slot_window: null, slot_rug: null })} />
-          <VisualCard title={OFFICIAL_ROOM_ART.moon.title} author="官方"
+          {KEEPS_ROOM_ARTWORK && <VisualCard title={OFFICIAL_ROOM_ART.moon.title} author="官方"
             image={OFFICIAL_ROOM_ART.moon.sources.slot_window}
             active={effectiveWindow === OFFICIAL_ROOM_ART.moon.sources.slot_window}
-            onPress={() => applyOfficialPreset("moon", { window: true, rug: false })} />
-          <VisualCard title={OFFICIAL_ROOM_ART.morning.title} author="官方"
+            onPress={() => applyOfficialPreset("moon", { window: true, rug: false })} />}
+          {KEEPS_ROOM_ARTWORK && <VisualCard title={OFFICIAL_ROOM_ART.morning.title} author="官方"
             image={OFFICIAL_ROOM_ART.morning.sources.slot_window}
             active={isMorningPreview}
-            onPress={() => applyOfficialPreset("morning")} />
+            onPress={() => applyOfficialPreset("morning")} />}
           {looks.map(look => (
             <VisualCard key={look.name} title={look.name} author="我的搭配" image={slotSource("slot_window")}
               active={sameDecor(draftDecor, look.decor)}
@@ -252,12 +254,12 @@ export function RoomEditorDrawer({
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.cards}>
         <VisualCard title="经典暖阳窗" author="官方" image={slotSource("slot_window")} active={!effectiveWindow}
           onPress={() => onChangeDraft(draftDecor, { ...draftArtwork, slot_window: null })} />
-        <VisualCard title="月光窗景" author="官方" image={OFFICIAL_ROOM_ART.moon.sources.slot_window}
+        {KEEPS_ROOM_ARTWORK && <VisualCard title="月光窗景" author="官方" image={OFFICIAL_ROOM_ART.moon.sources.slot_window}
           active={effectiveWindow === OFFICIAL_ROOM_ART.moon.sources.slot_window}
-          onPress={() => onChangeDraft(draftDecor, { ...draftArtwork, slot_window: OFFICIAL_ROOM_ART.moon.sources.slot_window })} />
-        <VisualCard title="晨雾晴窗" author="官方" image={OFFICIAL_ROOM_ART.morning.sources.slot_window}
+          onPress={() => onChangeDraft(draftDecor, { ...draftArtwork, slot_window: OFFICIAL_ROOM_ART.moon.sources.slot_window })} />}
+        {KEEPS_ROOM_ARTWORK && <VisualCard title="晨雾晴窗" author="官方" image={OFFICIAL_ROOM_ART.morning.sources.slot_window}
           active={effectiveWindow === OFFICIAL_ROOM_ART.morning.sources.slot_window}
-          onPress={() => onChangeDraft(draftDecor, { ...draftArtwork, slot_window: OFFICIAL_ROOM_ART.morning.sources.slot_window })} />
+          onPress={() => onChangeDraft(draftDecor, { ...draftArtwork, slot_window: OFFICIAL_ROOM_ART.morning.sources.slot_window })} />}
         {localWindow && (
           <VisualCard title="本机窗景" author="本机" image={localWindow}
             active={effectiveWindow === localWindow}
@@ -278,9 +280,9 @@ export function RoomEditorDrawer({
         <VisualCard title="云朵绒毯" author="官方" image={slotSource("slot_rug")}
           active={draftDecor.rug && !effectiveRug}
           onPress={() => onChangeDraft({ ...draftDecor, rug: true }, { ...draftArtwork, slot_rug: null })} />
-        <VisualCard title="晨雾编织毯" author="官方" image={OFFICIAL_ROOM_ART.morning.sources.slot_rug}
+        {KEEPS_ROOM_ARTWORK && <VisualCard title="晨雾编织毯" author="官方" image={OFFICIAL_ROOM_ART.morning.sources.slot_rug}
           active={draftDecor.rug && effectiveRug === OFFICIAL_ROOM_ART.morning.sources.slot_rug}
-          onPress={() => onChangeDraft({ ...draftDecor, rug: true }, { ...draftArtwork, slot_rug: OFFICIAL_ROOM_ART.morning.sources.slot_rug })} />
+          onPress={() => onChangeDraft({ ...draftDecor, rug: true }, { ...draftArtwork, slot_rug: OFFICIAL_ROOM_ART.morning.sources.slot_rug })} />}
         {localRug && (
           <VisualCard title="本机地毯" author="本机" image={localRug}
             active={draftDecor.rug && effectiveRug === localRug}

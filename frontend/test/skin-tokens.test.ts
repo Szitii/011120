@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { AMBIENT_STOPS, BUILTIN_SKINS, SKIN_PRESET_IDS, skinPresetState, themePalette } from "../src/theme/skinTokens.ts";
+import { ambientGlows, AMBIENT_STOPS, BUILTIN_SKINS, deriveDynamicSkin, SKIN_PRESET_IDS, skinPresetState, themePalette } from "../src/theme/skinTokens.ts";
 
 test("all light built-in skins preserve cool mist or crisp white canvas and dark charcoal ink", () => {
   assert.equal(BUILTIN_SKINS.default.isDark, false);
@@ -86,4 +86,17 @@ test("every glass skin draws its gradient on a single hollow 1px stroke", () => 
   }
   const glassSource = readFileSync(new URL("../src/components/LiquidGlassSurface.tsx", import.meta.url), "utf8");
   assert.doesNotMatch(glassSource, /<LinearGradient/);
+});
+
+test("on a light page no chat glow is darker than the page itself; on a dark one the first keeps the accent", () => {
+  const brightness = (hex: string) => {
+    assert.match(hex, /^#[\da-f]{6}$/i);
+    return [1, 3, 5].reduce((sum, at) => sum + parseInt(hex.slice(at, at + 2), 16), 0);
+  };
+  const skins = [...Object.values(BUILTIN_SKINS), ...[0, 60, 120, 212, 342].flatMap(hue => [0, 0.25, 0.49, 0.5, 1].map(tone => deriveDynamicSkin(hue, tone)))];
+  for (const skin of skins) {
+    const glows = ambientGlows(themePalette(skin), skin.isDark);
+    if (skin.isDark) assert.equal(glows[0], skin.colors.accent);
+    else for (const glow of glows) assert.ok(brightness(glow) >= Math.min(...skin.background.map(brightness)), `${skin.name} ${glow}`);
+  }
 });

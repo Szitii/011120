@@ -798,7 +798,7 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     overflow: "hidden",
   },
   searchAction: { width: 38, height: 44, alignItems: "center", justifyContent: "center" },
-  searchInput: { flex: 1, minWidth: 0, minHeight: 44, paddingVertical: 8, paddingRight: 8, color: ui.ink, fontSize: 14.5 },
+  searchInput: { position: "relative", flex: 1, minWidth: 0, minHeight: 44, paddingVertical: 8, paddingRight: 8, color: ui.ink, fontSize: 14.5 },
   clearCircle: {
     width: 24,
     height: 24,

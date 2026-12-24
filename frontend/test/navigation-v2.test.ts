@@ -2,12 +2,15 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   initialNavigationState,
+  meetNewCompanion,
   ROOT_TABS,
   popRoute,
   pushRoute,
   saveScroll,
   scrollKey,
   selectTab,
+  type NavigationState,
+  type NewConnection,
 } from "../src/state/navigation.ts";
 
 test("root navigation has community, private home, messages, and my", () => {
@@ -52,6 +55,29 @@ test("chat and notification targets both return to the messages root", () => {
   assert.deepEqual(popRoute(pushRoute(messages, { type: "community-target", target: { type: "detail", id: "post" } })), messages);
 });
 
+test("a Companion just made is met in its chat when the platform or an own key answers, and back leads home", () => {
+  const made = { companionId: "c1", displayName: "小满" };
+  const all = { chat: true, connect: true, avatar: true };
+  const start = pushRoute(selectTab(initialNavigationState(), "my"), { type: "bring-companion" });
+  const steps = (connection: NewConnection | undefined, can: typeof all) => meetNewCompanion(start, made, connection, can);
+  const types = (state: NavigationState) => state.stack.map(({ type }) => type);
+
+  const platform = steps(undefined, all);
+  assert.equal(platform.rootTab, "home");
+  assert.deepEqual(types(platform), ["root", "chat", "avatar-settings"]);
+  assert.deepEqual(popRoute(platform).stack.at(-1), { type: "chat", companionId: "c1", companionName: "小满", fromTab: "home" });
+  assert.deepEqual(popRoute(popRoute(platform)).stack, [{ type: "root", tab: "home" }]);
+  assert.deepEqual(types(steps("key", all)), ["root", "chat", "bring-connection", "avatar-settings"]);
+
+  // Somebody else's program answers, or is still to be set up.
+  assert.deepEqual(types(steps("external", all)), ["root", "avatar-settings"]);
+  for (const use of ["chat", "community"] as const) {
+    assert.deepEqual(steps(use === "chat" ? "local-agent" : use, { ...all, avatar: false }).stack.at(-1), { type: "local-agent", companionId: "c1", use });
+  }
+  assert.deepEqual(types(steps(undefined, { chat: false, connect: false, avatar: false })), ["root"]);
+  assert.deepEqual(types(steps("key", { ...all, connect: false, avatar: false })), ["root", "chat"]);
+});
+
 test("community subroutes pop back to the exact prior profile or notification target", () => {
   const root = initialNavigationState();
   const profile = pushRoute(root, { type: "community-target", target: { type: "profile", id: "self" } });
@@ -67,13 +93,13 @@ test("community subroutes pop back to the exact prior profile or notification ta
 test("legal routes push from settings and pop back to settings while preserving rootTab", () => {
   const my = selectTab(initialNavigationState(), "my");
   const settings = pushRoute(my, { type: "settings" });
-  const terms = pushRoute(settings, { type: "legal", doc: "terms" });
+  const terms = pushRoute(settings, { type: "legal", doc: "TERMS" });
   assert.equal(terms.rootTab, "my");
-  assert.deepEqual(terms.stack.at(-1), { type: "legal", doc: "terms" });
+  assert.deepEqual(terms.stack.at(-1), { type: "legal", doc: "TERMS" });
   assert.deepEqual(popRoute(terms), settings);
 
-  const privacy = pushRoute(settings, { type: "legal", doc: "privacy" });
-  assert.deepEqual(privacy.stack.at(-1), { type: "legal", doc: "privacy" });
+  const privacy = pushRoute(settings, { type: "legal", doc: "PRIVACY" });
+  assert.deepEqual(privacy.stack.at(-1), { type: "legal", doc: "PRIVACY" });
   assert.deepEqual(popRoute(privacy), settings);
   assert.deepEqual(popRoute(settings), my);
 });

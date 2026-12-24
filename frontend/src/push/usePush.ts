@@ -70,7 +70,8 @@ export function usePushResponses(ready: boolean, onResponse: (data: unknown) => 
   const callback = useRef(onResponse);
   callback.current = onResponse;
   useEffect(() => {
-    if (!ready || !pushProjectId()) return;
+    // Reminders scheduled on the phone are tapped too, also in builds without push.
+    if (!ready || (Platform.OS !== "ios" && Platform.OS !== "android")) return;
     let current = true;
     let subscription: { remove(): void } | undefined;
     const seen = new Set<string>();

@@ -3,11 +3,11 @@ import { poll } from "../state/polling";
 import { GlassEmptyState } from "../components/GlassEmptyState";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { WellTextInput } from "../components/NeumorphicWell";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ComponentRef } from "react";
 import { FlatList, KeyboardAvoidingView, Platform, StyleSheet, Text, View } from "react-native";
 import { DewdropLoader } from "../components/DewdropLoader";
 import type { SupportMessage } from "../../../contracts/chat";
-import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
+import { ApiProblemError, isRateLimited, safeClientMessage } from "../adapters/real-api";
 import { SUPPORT_PREFERENCE_KEY } from "../messages/chat-preference-model";
 import { clearChatUnreadReminder } from "../messages/chat-preferences";
 import { makeIdempotencyKey } from "../chat/client";
@@ -17,17 +17,20 @@ import { RADIUS, CHROME } from "../theme/layoutTokens";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
 import { useAppIsActive } from "../state/useAppIsActive";
-import { mergeSupportMessages, type SupportClient } from "./support";
+import { mergeSupportMessages, newestSupportMessage, withoutWithdrawn, type SupportClient } from "./support";
 import appConfig from "../../app.json";
 
 const MAX_BODY_CHARS = 2000;
 const SUPPORT_POLL_MS = 15_000;
+const VIEWABILITY = { viewAreaCoveragePercentThreshold: 10 };
+type Viewable = NonNullable<ComponentProps<typeof FlatList<SupportMessage>>["onViewableItemsChanged"]>;
 const platform = Platform.OS === "ios" ? "IOS" : Platform.OS === "android" ? "ANDROID" : "WEB";
 
 export function FeedbackScreen({ client, ownerId, onRead }: {
   client: SupportClient;
   ownerId?: string;
-  onRead?: () => void;
+  /** `unread`: what the server still counts; left out when it has to be asked. */
+  onRead?: (unread?: number) => void;
 }) {
   const { ui } = useSkin();
   const styles = useThemedStyles(createStyles);
@@ -45,7 +48,10 @@ export function FeedbackScreen({ client, ownerId, onRead }: {
   const live = useRef(false);
   const reading = useRef(false);
   const sendingRef = useRef(false);
-  const confirmedRead = useRef(false);
+  const unread = useRef(0);
+  const seen = useRef<SupportMessage | undefined>(undefined);
+  const marking = useRef(false);
+  const marked = useRef<string | undefined>(undefined);
   const headId = useRef<string | null | undefined>(undefined);
   const foreground = useRef(active);
   const cursors = useRef(new Set<string>());
@@ -62,6 +68,35 @@ export function FeedbackScreen({ client, ownerId, onRead }: {
     return () => { live.current = false; };
   }, [ownerId]);
 
+  // Up to what has been on screen: a message that came in meanwhile stays unread.
+  const markRead = useCallback(async () => {
+    const target = seen.current;
+    if (!target || !unread.current || marking.current || marked.current === target.id || !foreground.current) return;
+    marking.current = true;
+    let again = false;
+    try {
+      const receipt = await client.readSupport(target.id);
+      again = seen.current?.id !== target.id;
+      marked.current = target.id;
+      unread.current = receipt.unread;
+      if (!live.current) return;
+      setReadError("");
+      onReadRef.current?.(receipt.unread);
+    } catch (problem) {
+      if (!live.current || isRateLimited(problem)) return;
+      // Withdrawn while it was shown: the next page leaves it out.
+      if (problem instanceof ApiProblemError && problem.status === 404) seen.current = undefined;
+      else setReadError(`未能标为已读。${safeClientMessage(problem).title}`);
+    } finally {
+      marking.current = false;
+      if (again && live.current) void markRead();
+    }
+  }, [client]);
+  const onViewable = useCallback<Viewable>(({ viewableItems }) => {
+    seen.current = newestSupportMessage(seen.current, viewableItems.map(row => row.item));
+    void markRead();
+  }, [markRead]);
+
   const load = useCallback(async (older?: string) => {
     if (reading.current) return;
     reading.current = true;
@@ -70,7 +105,7 @@ export function FeedbackScreen({ client, ownerId, onRead }: {
     try {
       const page = await client.support(older);
       if (!live.current) return;
-      setItems(current => mergeSupportMessages(current ?? [], page.items));
+      setItems(current => mergeSupportMessages(older === undefined ? withoutWithdrawn(current ?? [], page.items) : current ?? [], page.items));
       if (older !== undefined) {
         cursors.current.add(older);
         setCursor(page.nextCursor && !cursors.current.has(page.nextCursor) ? page.nextCursor : null);
@@ -81,22 +116,14 @@ export function FeedbackScreen({ client, ownerId, onRead }: {
         }
         headId.current = page.items[0]?.id ?? null;
       }
-      if (older === undefined && foreground.current && (!confirmedRead.current || page.unread > 0)) {
-        try {
-          const receipt = await client.readSupport();
-          if (!live.current) return;
-          if (receipt.unread !== 0) throw new Error("Unconfirmed support read.");
-          confirmedRead.current = true;
-          setReadError("");
-          onReadRef.current?.();
-        } catch (problem) {
-          if (!live.current) return;
-          confirmedRead.current = false;
-          setReadError(`未能标为已读。${safeClientMessage(problem).title}`);
-        }
+      if (older === undefined) {
+        unread.current = page.unread;
+        // A new message is marked once it is drawn (onViewable), not when it arrives.
+        if (seen.current?.id === page.items[0]?.id) void markRead();
       }
     } catch (problem) {
-      if (live.current) {
+      // A repeated read that has to wait says nothing: what is on screen is still good.
+      if (live.current && !(isRateLimited(problem) && older === undefined && headId.current !== undefined)) {
         setError({ text: safeClientMessage(problem).title, cursor: older });
       }
       return false;
@@ -104,7 +131,7 @@ export function FeedbackScreen({ client, ownerId, onRead }: {
       reading.current = false;
       if (live.current) setLoading(false);
     }
-  }, [client]);
+  }, [client, markRead]);
 
   useEffect(() => {
     if (!active) return;
@@ -159,7 +186,7 @@ export function FeedbackScreen({ client, ownerId, onRead }: {
         <Text accessibilityRole="header" style={styles.heading}>官方对话</Text>
         {readError !== "" && <View style={styles.status}>
           <Text accessibilityRole="alert" style={styles.meta}>{readError}</Text>
-          <CommunityButton label="重试标为已读" disabled={loading} onPress={() => void load()} />
+          <CommunityButton label="重试标为已读" disabled={loading} onPress={() => void markRead()} />
         </View>}
         {!items && !error ? <ScreenSkeleton variant="chat" label="正在读取官方对话" /> : (
           <FlatList ref={list} inverted data={items ?? []} keyExtractor={message => message.id}
@@ -168,13 +195,13 @@ export function FeedbackScreen({ client, ownerId, onRead }: {
             maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
             keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
             keyboardShouldPersistTaps="handled"
+            viewabilityConfig={VIEWABILITY} onViewableItemsChanged={onViewable}
             renderItem={({ item }) => {
-              const label = item.kind === "TEAM" ? "人工客服" : item.kind === "NOTICE" ? "系统处理通知" : item.kind === "ANNOUNCEMENT" ? "官方公告" : undefined;
+              const label = item.kind === "TEAM" ? "人工客服" : item.kind === "NOTICE" ? "系统通知" : item.kind === "ANNOUNCEMENT" ? "官方公告" : undefined;
               const system = item.kind === "NOTICE" || item.kind === "ANNOUNCEMENT";
               return <View style={[styles.bubble, system ? styles.system : item.kind === "OWNER" ? styles.owner : styles.team]}>
                 {label && <Text style={styles.label}>{label}</Text>}
                 <Text selectable style={[styles.body, item.kind === "ANNOUNCEMENT" && styles.announcement]}>{item.body}</Text>
-                {item.kind === "NOTICE" && <Text style={styles.meta}>如需申诉，请直接在此对话中回复。</Text>}
                 <Text style={styles.meta}>{formatChineseDateTime(item.createdAt)}</Text>
               </View>;
             }}

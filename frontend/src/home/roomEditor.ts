@@ -49,6 +49,13 @@ export function editorTabForRoomSlot(slotId: string): { tab: HomeEditorTab; artS
   }
 }
 
+/** What a place in the room is called when read out loud. */
+export function roomSlotLabel(slotId: string): string {
+  const place = editorTabForRoomSlot(slotId);
+  const side = place?.artSide === "left" ? "左侧" : place?.artSide === "right" ? "右侧" : "";
+  return side + (HOME_EDITOR_TABS.find(tab => tab.id === place?.tab)?.label ?? "");
+}
+
 export function canLeaveSlotEmpty(tab: HomeEditorTab): boolean {
   return tab === "rug" || tab === "art";
 }

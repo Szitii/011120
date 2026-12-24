@@ -3,7 +3,7 @@ import { poll } from "../state/polling";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Chat, ChatMessage } from "../../../contracts/chat";
 import type { ChatClient } from "../chat/client";
-import { safeClientMessage } from "../adapters/real-api";
+import { isRateLimited, safeClientMessage } from "../adapters/real-api";
 import { projectChatHead } from "../chat/chat-recall";
 import { incomingConversation, isCurrentConversation } from "./conversation-summary";
 
@@ -55,6 +55,8 @@ export function useConversationInbox(
     } catch (error) {
       if (request.current === id && context.current.active && context.current.client === client && context.current.owner === owner) {
         const previous = latest.current;
+        // The list on screen is still good, and the next read waits as long as the server asked.
+        if (isRateLimited(error) && !manual && previous?.items && previous.owner === owner && previous.client === client) return false;
         const denied = inboxAccessDenied(error);
         if (denied) setIncoming(undefined);
         const next = !denied && previous?.owner === owner && previous.client === client

@@ -2,22 +2,33 @@
 // A handled failure returns false. Manual actions bypass the timer entirely.
 const MAX_RETRY_MS = 60_000;
 type Poll = () => Promise<unknown>;
-type Job = { due: number; interval: number; failures: number; users: number };
+type Job = { due: number; interval: number; failures: number; users: number; ran: boolean };
 const jobs = new Map<Poll, Job>();
 let timer: ReturnType<typeof setTimeout> | undefined;
+let heldUntil = 0;
+
+// The first read of a screen the Owner just opened is not background work.
+const dueAt = (job: Job) => job.ran ? Math.max(job.due, heldUntil) : job.due;
+
+/** The server asked for fewer requests: no repeated read starts before `ms` have passed. */
+export function holdPolling(ms: number) {
+  heldUntil = Math.max(heldUntil, Date.now() + ms);
+  schedule();
+}
 
 function schedule() {
   clearTimeout(timer);
   let next = Infinity;
-  for (const job of jobs.values()) next = Math.min(next, job.due);
+  for (const job of jobs.values()) next = Math.min(next, dueAt(job));
   if (Number.isFinite(next)) timer = setTimeout(tick, Math.max(0, next - Date.now()));
 }
 
 function tick() {
   const now = Date.now();
   for (const [run, job] of jobs) {
-    if (job.due > now) continue;
+    if (dueAt(job) > now) continue;
     job.due = Infinity;
+    job.ran = true;
     // Screens surface their own errors. A failed tick must not stop the scheduler.
     void Promise.resolve().then(() => jobs.get(run) === job ? run() : undefined).catch(() => false).then(result => {
       if (jobs.get(run) !== job) return;
@@ -31,7 +42,7 @@ function tick() {
 }
 
 export function poll(run: Poll, interval: number, immediate = true) {
-  const job = jobs.get(run) ?? { due: Date.now() + (immediate ? 0 : interval), interval, failures: 0, users: 0 };
+  const job = jobs.get(run) ?? { due: Date.now() + (immediate ? 0 : interval), interval, failures: 0, users: 0, ran: !immediate };
   job.users++;
   jobs.set(run, job);
   schedule();

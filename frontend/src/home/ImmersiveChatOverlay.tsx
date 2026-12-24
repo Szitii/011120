@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState, type ComponentRef } from "react";
-import { Keyboard, Modal, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Keyboard, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Modal } from "../components/AppModal";
 import { Image } from "expo-image";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import type { ChatMessage } from "../../../contracts/chat";
 import { safeClientMessage } from "../adapters/real-api";
 import type { ChatClient } from "../chat/client";
+import { aiIdentity } from "../chat/ai-identity";
 import { DewdropLoader } from "../components/DewdropLoader";
 import { ChatHistoryImage } from "../chat/ChatHistoryImage";
 import { displayChatContent, FAVORITE_STICKER_BODY, isFavoriteSticker } from "../chat/chat-content";
@@ -45,7 +47,7 @@ export function ImmersiveChatOverlay({
   const [previewUri, setPreviewUri] = useState<string>();
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const activeScopeRef = useRef("");
-  const sendKeySeq = useRef(0);
+  const lastAttempt = useRef<{ text: string; key: string; openKey: string } | undefined>(undefined);
 
   useEffect(() => {
     const showEvent = Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
@@ -122,15 +124,19 @@ export function ImmersiveChatOverlay({
     if (!text || !chatClient || !companionId || sending) return;
     setSending(true);
     setError("");
-    const key = `immersive-send-${companionId}-${++sendKeySeq.current}-${Date.now()}`;
+    // A timeout may hide a message that arrived: the same words go out again under the same key.
+    const attempt = lastAttempt.current?.text === text ? lastAttempt.current
+      : { text, key: `immersive-send-${companionId}-${Date.now()}`, openKey: `immersive-open-${companionId}-${Date.now()}` };
+    lastAttempt.current = attempt;
     try {
       let targetId = chatId;
       if (!targetId) {
-        const opened = await chatClient.openChat([companionId], undefined, `immersive-open-${companionId}-${Date.now()}`);
+        const opened = await chatClient.openChat([companionId], undefined, attempt.openKey);
         targetId = opened.id;
         setChatId(targetId);
       }
-      const res = await chatClient.sendMessage(targetId, text, undefined, key);
+      const res = await chatClient.sendMessage(targetId, text, undefined, attempt.key);
+      lastAttempt.current = undefined;
       setDraft("");
       setMessages(prev => (prev.some(item => item.id === res.message.id) ? prev : [...prev, res.message]));
       if (chatClient.markRead) {
@@ -171,7 +177,10 @@ export function ImmersiveChatOverlay({
     <View style={[styles.wrap, { bottom: bottomOffset }]} pointerEvents="box-none">
       <LiquidGlassSurface glass borderRadius={RADIUS.cardInner} style={[styles.card, expanded && styles.cardExpanded]}>
         <View style={styles.header}>
-          <Text style={[styles.title, { color: ui.ink }]} numberOfLines={1}>{companionName}</Text>
+          <View style={styles.heading}>
+            <Text style={[styles.title, { color: ui.ink }]} numberOfLines={1}>{companionName}</Text>
+            <Text style={[styles.identity, { color: ui.muted }]} numberOfLines={1}>{aiIdentity(true)}</Text>
+          </View>
           <View style={styles.headerActions}>
             <Pressable accessibilityRole="button" accessibilityLabel={expanded ? "收起对话" : "展开半屏对话"}
               onPress={() => setExpanded(value => !value)} style={styles.iconBtn}>
@@ -263,7 +272,9 @@ const styles = StyleSheet.create({
   card: { padding: SPACING.concentricPadding, gap: 8 },
   cardExpanded: { maxHeight: 420 },
   header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  title: { fontSize: 15, fontWeight: "600", flexShrink: 1 },
+  heading: { flex: 1, minWidth: 0 },
+  title: { fontSize: 15, fontWeight: "600" },
+  identity: { fontSize: 11, lineHeight: 14 },
   headerActions: { flexDirection: "row", alignItems: "center", gap: 4 },
   iconBtn: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
   loader: { paddingVertical: 14, alignItems: "center" },

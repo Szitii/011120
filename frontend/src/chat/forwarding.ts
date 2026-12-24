@@ -1,6 +1,8 @@
 import type { ChatMessage, ChatShareInput } from "../../../contracts/chat.ts";
 import type { CommunityActor } from "../../../contracts/community.ts";
+import { ApiProblemError, commonRefusal } from "../adapters/real-api.ts";
 import { structuredShareInput } from "../community/share-message.ts";
+import { dmErrorMessage } from "../dms/permission.ts";
 import { decodeRecord, displayChatContent, FAVORITE_STICKER_BODY, RECORD_PREFIX } from "./chat-content.ts";
 
 export type ForwardRecipient = {
@@ -75,6 +77,15 @@ export function forwardPayloads(source: ForwardSource[], ids: string[], mode: Fo
   }
   if (mode === "merged" && !decodeRecord(result[0].body)) throw Error("无法生成聊天记录，请检查所选内容。");
   return result;
+}
+
+/** Why a forward stopped after `sent` of `total` messages. */
+export function forwardFailure(error: unknown, sent: number, total: number, toPerson: boolean): string {
+  const confirmed = `已确认 ${sent}/${total} 条`;
+  const refusal = commonRefusal(error)?.title;
+  if (refusal) return sent ? `${confirmed}。${refusal}` : refusal;
+  if (!sent && toPerson && error instanceof ApiProblemError) return dmErrorMessage(error.code);
+  return `${confirmed}，重试将从未确认的消息继续。`;
 }
 
 export async function sendInOrder(payloads: ForwardPayload[], attempt: { keys: string[]; next: number },

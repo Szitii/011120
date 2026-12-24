@@ -18,6 +18,7 @@
    - **弹窗内禁用多余纯文字「关闭」按钮**：`BottomSheet` 统一通过顶部 Grabber 下拉手势与右上角圆形 `LiquidGlassSurface` `×` 按钮关闭。
 4. **文案术语规范**：
    - 全站面向用户的中文界面文案统一使用**「用户」**（严禁出现「主人」，如 `用户视角`、`当前以用户身份浏览`、`已切换至用户视角`）。
+   - 人设、记忆等写给家机看的原文里称用户为「主人」，照原样显示，并用 `ownerWordNote`（`src/onboarding/import-card.ts`）的一句话说明指的是谁。
    - 底层代码变量名、TypeScript 类型与 API 契约字段（如 `owner`、`ownerId`、`OWNER`）保持不变。
 
 ---
@@ -36,6 +37,7 @@
 ### 2.2 玻璃、遮罩与胶囊对齐
 - **液态玻璃表面**：`src/components/LiquidGlassSurface.tsx`
   - `LiquidGlassSurface`：Props `glass?: boolean`、`variant?: "chrome" | "capsule" | "sheet" | "popover"`、`tint?: "light" | "dark"`、`blur?: boolean`、`borderRadius?: number`。
+  - 输入框和铺满父级的玻璃并排放时，给 `TextInput` 写上 `position: "relative"`：网页上它默认没有定位，会被玻璃盖住，打的字是糊的。
   - `GlassRim`：原生 Retina 级四向微高光玻璃边。
 - **渐隐遮罩**：`src/components/ProgressiveBlurEdge.tsx`
   - `ProgressiveBlurEdge`（顶栏与底栏渐隐遮罩）：Props `edge: "top" | "bottom"`、`height?: number`（常用 `24–34px`）、`opaqueTop?: number`、`opaqueBottom?: number`、`baseColor?: string`、`visible?: boolean`。固定设置 `pointerEvents="none"`。
@@ -47,12 +49,16 @@
 - **底部抽屉与确认弹窗**：
   - `src/components/BottomSheet.tsx`：`BottomSheet`（`visible`、`title`、`badge`、`glass`、`avoidKeyboard`、`actions`、`onClose`），自带 Grabber 下拉与右上角圆形 `×` 按钮。
   - `src/components/GlassConfirmSheet.tsx`：`GlassConfirmSheet`（`visible`、`title`、`message`、`confirmLabel`、`cancelLabel`、`danger`、`busy`、`onConfirm`、`onClose`），底部双胶囊布局，危险操作自动应用低饱和灰红。
+  - `src/components/AppModal.tsx`：`Modal`。自己写全屏页或浮层时用它，不直接用 React Native 的 `Modal`：iOS 不能在一个弹层上再开一个，自动弹出的提醒靠它知道现在要等。
+  - `src/state/useUnaskedSheet.ts`：没人点、自己弹出来的弹层都用它（两小时提醒、到点提醒的询问）。正在打字、录音或开着别的弹层时打不开，过一会儿再试；同一时间只有一个。
 - **凝露加载器**：`src/components/DewdropLoader.tsx`
   - `DewdropLoader`：Props `size?: "sm" | "md" | "lg"`、`label?: string`、`accessibilityLabel?: string`、`style`。
 - **空态与异常态**：`src/components/GlassEmptyState.tsx`
   - `GlassEmptyState`：Props `icon`、`title`、`subtitle`、`actionLabel`、`onAction`、`retrying`（自动切为 `DewdropLoader` `sm`）、`secondaryActionLabel`、`onSecondaryAction`、`compact`。
+- **页面兜底**：`src/errors/ErrorBoundary.tsx`
+  - `PageBoundary`：一页画不出来时，在原位换成「重试 / 回到首页」，其余页面照常可用。`TabDepthTransition` 与 `CommunityTransition` 已内置，其它二级页面由 `App.tsx` 统一包裹，新页面不必再加。整个 App 出错由 `AppBoundary` 接住。
 - **顶部悬浮轻提示**：`src/components/TopGlassToast.tsx`
-  - `TopGlassToast`：Props `message?: string`、`icon`、`durationMs`（默认 `1800ms`）、`onHide`，用于非阻塞报错与轻量状态提示。
+  - `TopGlassToast`：Props `message?: string`、`icon`、`topOffset`、`onHide`，用于非阻塞报错与轻量状态提示。停留时间按字数算（`noticeTime`），最短 1.8 秒。
 
 ---
 
@@ -61,6 +67,9 @@
 ### 3.1 开屏与登录（`src/auth/AccountGate.tsx`）
 - 冷启动、恢复会话和退出登录沿用当前皮肤，禁止日常挂载或预加载水母场景。设置中仅保留主题选择和实时调色。
 - 登录恢复与落点选择必须提供可感知的等待状态，不设置装饰性最短停留时间。
+- 协议勾选（`LegalConsentBoxes`）默认不勾，「用户协议和隐私政策」与「敏感信息和境外存储」分成两个勾，每份标题都能点开全文。
+- 进不去 App 的整页（年龄、协议）都用 `AccessPage`：不管什么原因，官方支持、导出数据、退出登录、注销账号一直可用。
+- 退出登录会清掉没发出去的消息和草稿，任何入口都先问一句：设置页自己问，其它地方由 `AccountGate` 统一问。
 
 ### 3.2 小家（`src/components/PearlInteractiveRoom.tsx` & `src/home/PrivateHomeScreen.tsx`）
 - **严禁**在像素房间画布上叠加空气柔雾滤镜或 2.5D 视差偏移破坏像素清晰度。
@@ -69,6 +78,7 @@
 
 ### 3.3 聊天页（`src/chat/ChatScreen.tsx`）
 - **顶栏**头像与昵称无框居中，消息在标题区域不可见，遮罩从顶栏下沿开始渐隐，具体高度由 ChatScreen 的 CHAT_HEADER_FADE 定义。保留 HeaderTitleSwap 状态切换，窄屏不遮挡操作。输入控件分开，保留波形与清晰气泡。
+- **AI 标识**：昵称下面常驻一行小字（`src/chat/ai-identity.ts`），一对一和群聊都有，不随「正在输入」切换而隐藏，也不能关。家机的语音在气泡里用一行小字标明「AI 合成语音」，长按详情和导出的聊天截图里也有。
 - **消息交互**：保留长按气泡 `ChatDepthFocusMenu` 柔雾景深聚焦菜单（选中气泡 `scale: 1.03`）、`ChatBubbleMotionRow` 物理右滑引用、键盘弹起底部锚定（距底 `<= 120px` 自动锚定 `offset: 0`）及「回到底部」双态迷你胶囊 `ReturnToLatestPill`（`> 360px` 浮现，`↓ N 条新消息`）。
 
 ### 3.4 社区与设置（`src/community/CommunityScreen.tsx` & `src/settings/SettingsScreen.tsx`）

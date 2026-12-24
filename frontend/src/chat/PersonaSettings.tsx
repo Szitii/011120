@@ -1,12 +1,13 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useRef, useState, type ComponentRef } from "react";
 import {
-  Keyboard, Modal, Platform, SafeAreaView,
+  Keyboard, Platform, SafeAreaView,
   ScrollView, StyleSheet, Text, TextInput, View,
 } from "react-native";
+import { Modal } from "../components/AppModal";
 import { Pressable } from "../components/TouchTarget";
 import type { CompanionPersona, PersonaTemplate, PersonaTemplateList } from "../../../contracts/chat";
-import { ApiProblemError } from "../adapters/real-api";
+import { ApiProblemError, commonRefusal } from "../adapters/real-api";
 import { BottomSheet } from "../components/BottomSheet";
 import { CommunityButton } from "../community/components";
 import { DewdropLoader } from "../components/DewdropLoader";
@@ -23,6 +24,7 @@ import {
   type CompanionProvenanceRecord,
 } from "../onboarding/companion-provenance";
 import type { CompanionMode } from "../onboarding/companion-setup";
+import { ownerWordNote } from "../onboarding/import-card";
 import { CHROME, RADIUS, SPACING } from "../theme/layoutTokens";
 import { useReducedMotion } from "../theme/motionTokens";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
@@ -111,7 +113,7 @@ export function PersonaSettings({
           return { message: "暂时无法读取最新人设，你的编辑还在，请重试。" };
         }
       }
-      return { message: "暂时保存不了，你的编辑还在，请重试。" };
+      return { message: commonRefusal(error)?.title ?? "暂时保存不了，你的编辑还在，请重试。" };
     }
   }
 
@@ -170,7 +172,7 @@ export function PersonaSettings({
       } else if (error instanceof ApiProblemError && error.status === 422 && error.code === "PERSONA_REFUSED") {
         setToast(personaRefusalMessage(error.reason));
       } else {
-        setToast("暂时无法写入人设，请重试。");
+        setToast(commonRefusal(error)?.title ?? "暂时无法写入人设，请重试。");
       }
     } finally {
       setApplyingTemplate(false);
@@ -185,6 +187,7 @@ export function PersonaSettings({
 
   const text = readPersonaText(persona);
   const allEmpty = !text.body.trim() && !text.dialogueExamples.trim();
+  const wordNote = ownerWordNote([text.body, text.dialogueExamples]);
   const resolvedProvenance = resolveCompanionProvenance(provenance, companionMode);
   const sourceLabel = formatCreationSourceLabel(resolvedProvenance);
   const savedTemplateBody = provenance?.kind === "template" ? (provenance.templateBody ?? "") : "";
@@ -222,7 +225,7 @@ export function PersonaSettings({
         )}
       </View>
       {!!templateStatusNote && <Text style={s.previewMuted}>{templateStatusNote}</Text>}
-      {isExternal && <Text style={s.previewMuted}>家机使用外部连接时，此处的人设用于平台模型写日记和动态。外部家机的对话人设由你的连接决定。</Text>}
+      {isExternal && <Text style={s.previewMuted}>用外部连接时，聊天的人设由你的服务决定。这里的人设会在写日记、发动态时发给你的服务。</Text>}
       {allEmpty && (hasSavedTemplate || listTemplates) && (
         <View style={s.provenanceActions}>
           {hasSavedTemplate && provenance?.templateTitle && (
@@ -248,6 +251,7 @@ export function PersonaSettings({
         </View>
       )}
     </View>
+    {wordNote && <Text style={s.previewMuted}>{wordNote}</Text>}
     {allEmpty && <Text style={s.previewMuted}>还没有填写人设，可以直接编辑下方内容，或从平台模板填入。</Text>}
     {FIELDS.map(item => {
       const [key, label] = item;

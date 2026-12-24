@@ -63,6 +63,7 @@ export type OutboxStorage = {
   getItem(key: string): Promise<string | null>;
   setItem(key: string, value: string): Promise<void>;
   removeItem(key: string): Promise<void>;
+  getAllKeys(): Promise<readonly string[]>;
 };
 
 export type OutboxFileCheck = (uri: string) => Promise<boolean>;
@@ -70,9 +71,14 @@ export type OutboxFileCheck = (uri: string) => Promise<boolean>;
 export const MISSING_ATTACHMENT_REASON = "本地文件已失效，请重新选择";
 export const RESTORED_FAILED_REASON = "上次未能确认发送，轻触重试或删除。";
 
+/** Where the first version kept every unsent message of an account, all in one value. */
 export function outboxStorageKey(ownerId: string): string {
   return `companion:outbox:v1:${ownerId}`;
 }
+
+// Android cannot read back a value over about 2 MB, and one damaged value is lost whole. So every
+// message has its own key: a long voice message that cannot be stored takes no other message with it.
+const accountPrefix = (ownerId: string) => `companion:outbox:v2:${encodeURIComponent(ownerId)}:`;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object";
@@ -172,106 +178,140 @@ function enqueueWork<T>(key: string, work: () => Promise<T>): Promise<T> {
   return next;
 }
 
+const twice = <T>(work: () => Promise<T>) => work().catch(work);
+
+function decodeRow(raw: string): PersistedOutboxEntry | undefined {
+  try { return parseEntry(JSON.parse(raw)); }
+  catch { return undefined; }
+}
+
 export function createOutboxPersistence(
   storage: OutboxStorage,
   ownerId: string,
   fileExists: OutboxFileCheck,
   onWriteFailure?: () => void,
+  signal?: AbortSignal,
 ) {
-  const storageKey = outboxStorageKey(ownerId);
+  const legacyKey = outboxStorageKey(ownerId);
+  const prefix = accountPrefix(ownerId);
+  const conversationPrefix = (channel: OutboxChannel, id: string) => `${prefix}${channel}:${encodeURIComponent(id)}:`;
+  const rowKey = (entry: PersistedOutboxEntry) =>
+    conversationPrefix(entry.channel, entry.conversationId) + encodeURIComponent(entry.key);
   let reportedFailure = false;
-  function reportFailure() {
-    if (reportedFailure) return;
-    reportedFailure = true;
-    onWriteFailure?.();
-  }
+  let legacyMoved = false;
+  let complete = false;
 
-  async function readRaw(): Promise<PersistedOutboxEntry[]> {
-    try { return await readSnapshot(); }
-    catch (error) { reportFailure(); throw error; }
-  }
-
-  async function readSnapshot(): Promise<PersistedOutboxEntry[]> {
-    // All conversations share one snapshot. Only a missing key means an empty queue.
-    const raw = await storage.getItem(storageKey).catch(() => storage.getItem(storageKey));
-    if (raw === null) return [];
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) throw new Error("Invalid outbox snapshot");
-    const valid: PersistedOutboxEntry[] = [];
-    for (const item of parsed) {
-      const entry = parseEntry(item);
-      if (entry) valid.push(entry);
-    }
-    return valid;
-  }
-
-  async function writeRaw(entries: readonly PersistedOutboxEntry[]): Promise<void> {
-    for (let attempt = 0; attempt < 2; attempt++) {
+  function run<T>(work: () => Promise<T>): Promise<T> {
+    return enqueueWork(prefix, async () => {
+      // Signing out erases these keys. A send that settles later must not write them again.
+      if (signal?.aborted) throw new Error("Account session changed.");
       try {
-        if (entries.length === 0) await storage.removeItem(storageKey);
-        else await storage.setItem(storageKey, JSON.stringify(entries));
+        const result = await work();
         reportedFailure = false;
-        return;
+        return result;
       } catch (error) {
-        if (attempt === 1) { reportFailure(); throw error; }
+        if (!reportedFailure) onWriteFailure?.();
+        reportedFailure = true;
+        throw error;
+      }
+    });
+  }
+
+  const stored = async (under: string) => (await twice(() => storage.getAllKeys())).filter(key => key.startsWith(under));
+
+  // Every step is tried, so that one failure does not keep the others from the disk.
+  async function all(steps: (() => Promise<void>)[]) {
+    const errors: unknown[] = [];
+    for (const step of steps) await twice(step).catch(error => { errors.push(error); });
+    if (errors.length) throw errors[0];
+  }
+  const write = (entry: PersistedOutboxEntry) => () => storage.setItem(rowKey(entry), JSON.stringify(entry));
+  const erase = (key: string) => () => storage.removeItem(key);
+
+  /** False while the old value cannot be read or copied: it stays as it is, and new messages are stored without it. */
+  async function moveLegacy(): Promise<boolean> {
+    if (legacyMoved) return true;
+    let raw: string | null;
+    try { raw = await twice(() => storage.getItem(legacyKey)); }
+    catch { return false; }
+    let rows: unknown;
+    try { rows = raw === null ? undefined : JSON.parse(raw); }
+    catch { rows = undefined; }
+    if (Array.isArray(rows)) {
+      const entries = rows.flatMap(row => parseEntry(row) ?? []);
+      try {
+        await all(entries.map(write));
+        await twice(erase(legacyKey));
+      } catch {
+        // All or nothing, or a message sent meanwhile would come back from the old copy.
+        await all(entries.map(entry => erase(rowKey(entry)))).catch(() => undefined);
+        return false;
       }
     }
+    legacyMoved = true;
+    return true;
   }
 
   return {
-    async loadRestored(): Promise<RestoredOutboxEntry[]> {
-      return enqueueWork(storageKey, async () => {
-        const raw = await readRaw();
-        if (!raw.length) return [];
-        const restored = await restorePersistedOutboxEntries(raw, fileExists);
-        await writeRaw(restored).catch(() => undefined);
-        return restored;
+    /** True once every stored message has been read. Until then a caller only knows part of a conversation. */
+    isComplete: () => complete,
+    loadRestored(): Promise<RestoredOutboxEntry[]> {
+      return run(async () => {
+        complete = await moveLegacy();
+        const rows: PersistedOutboxEntry[] = [];
+        for (const key of await stored(prefix)) {
+          let raw: string | null;
+          try { raw = await twice(() => storage.getItem(key)); }
+          catch { complete = false; continue; }
+          if (raw === null) continue;
+          const entry = decodeRow(raw);
+          if (entry) rows.push(entry);
+          else await erase(key)().catch(() => undefined);
+        }
+        // Chats queue oldest first; private messages list newest first.
+        const at = (entry: PersistedOutboxEntry) => Date.parse(entry.createdAt) || 0;
+        return restorePersistedOutboxEntries([
+          ...rows.filter(row => row.channel === "chat").sort((a, b) => at(a) - at(b)),
+          ...rows.filter(row => row.channel === "dm").sort((a, b) => at(b) - at(a)),
+        ], fileExists);
       });
     },
     saveConversation(channel: OutboxChannel, conversationId: string, entries: readonly PersistedOutboxEntry[],
       replaceKeys?: ReadonlySet<string>) {
-      return enqueueWork(storageKey, async () => {
-        const existing = await readRaw();
-        const kept = existing.filter(item => item.channel !== channel || item.conversationId !== conversationId
-          || (replaceKeys && !replaceKeys.has(item.key)));
-        await writeRaw([...kept, ...entries]);
+      return run(async () => {
+        await moveLegacy();
+        const under = conversationPrefix(channel, conversationId);
+        const kept = new Set(entries.map(rowKey));
+        await all([async () => {
+          const gone = (await stored(under)).filter(key => !kept.has(key)
+            && (!replaceKeys || replaceKeys.has(decodeURIComponent(key.slice(under.length)))));
+          await all(gone.map(erase));
+        }, ...entries.map(write)]);
       });
     },
     upsertDm(entry: PersistedOutboxEntry) {
-      return enqueueWork(storageKey, async () => {
-        const existing = await readRaw();
-        const kept = existing.filter(item => item.channel !== "dm" ||
-          item.conversationId !== entry.conversationId || item.key !== entry.key);
-        await writeRaw([entry, ...kept]);
+      return run(async () => {
+        await moveLegacy();
+        await all([write(entry)]);
       });
     },
     removeEntry(channel: OutboxChannel, conversationId: string, key: string) {
-      return enqueueWork(storageKey, async () => {
-        const existing = await readRaw();
-        const next = existing.filter(
-          item => !(item.channel === channel && item.conversationId === conversationId && item.key === key),
-        );
-        await writeRaw(next);
+      return run(async () => {
+        await moveLegacy();
+        await all([erase(conversationPrefix(channel, conversationId) + encodeURIComponent(key))]);
       });
     },
     clearConversation(channel: OutboxChannel, conversationId: string) {
-      return enqueueWork(storageKey, async () => {
-        const existing = await readRaw();
-        const next = existing.filter(
-          item => !(item.channel === channel && item.conversationId === conversationId),
-        );
-        await writeRaw(next);
-      });
-    },
-    clearChannel(channel: OutboxChannel) {
-      return enqueueWork(storageKey, async () => {
-        const existing = await readRaw();
-        const next = existing.filter(item => item.channel !== channel);
-        await writeRaw(next);
+      return run(async () => {
+        await moveLegacy();
+        await all((await stored(conversationPrefix(channel, conversationId))).map(erase));
       });
     },
     clearAll() {
-      return enqueueWork(storageKey, () => writeRaw([]));
+      return run(async () => {
+        await all([erase(legacyKey), async () => { await all((await stored(prefix)).map(erase)); }]);
+        legacyMoved = true;
+      });
     },
   };
 }

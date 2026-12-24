@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  Animated, Modal, PanResponder, Platform,
+  Animated, PanResponder, Platform,
   SafeAreaView, ScrollView, StyleSheet, Text, View, type ViewStyle,
 } from "react-native";
+import { Modal } from "../components/AppModal";
 import { Pressable } from "../components/TouchTarget";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { LinearGradient } from "expo-linear-gradient";

@@ -13,13 +13,14 @@ import { WellTextInput } from "../components/NeumorphicWell";
 import { useCommandKeys } from "../state/useCommandKeys";
 import { CHROME, SPACING } from "../theme/layoutTokens";
 import { useSkin } from "../theme/SkinProvider";
+import { ownerWordNote } from "../onboarding/import-card";
 import type { ChatClient } from "./client";
 import { knowledgeCapacity, MEMORY_LIMIT, MEMORY_TEXT_LIMIT, memoryInput } from "./settings-details";
 import { SettingsEditPage } from "./SettingsEditPage";
 import { useSettingsResource, type SettingsResource } from "./useSettingsResource";
 import { SubPageHeader } from "../components/SubPageHeader";
 
-const SOURCE_LABELS = { IMPORT: "从角色卡导入", OWNER: "手动添加", AUTO: "自动记录" };
+const SOURCE_LABELS = { IMPORT: "导入时带来的", OWNER: "手动添加", AUTO: "自动记录" };
 
 export function MemorySettings({ client, companionId, resource }: {
   client: ChatClient; companionId: string; resource: SettingsResource<MemoryList>;
@@ -54,7 +55,9 @@ export function MemorySettings({ client, companionId, resource }: {
     : <DewdropLoader size="sm" accessibilityLabel="正在读取记忆" />;
   if (!items.length) return <GlassEmptyState icon="albums-outline" title="还没有长期记忆"
     subtitle="可以从一句小事开始，比如「我喝咖啡不加糖」。" style={styles.empty} />;
+  const wordNote = ownerWordNote(items.map(item => item.body));
   return <>
+    {wordNote && <Text style={{ color: ui.muted }}>{wordNote}</Text>}
     <GlassSettingsGroup title={knowledgeCapacity("memory", items.length)}>
       {items.map(item => <View key={item.id} style={styles.entry}>
         <Text selectable style={{ color: ui.ink, lineHeight: 20 }}>{item.body}</Text>
@@ -64,7 +67,7 @@ export function MemorySettings({ client, companionId, resource }: {
         </View>
       </View>)}
     </GlassSettingsGroup>
-    <GlassConfirmSheet visible={!!confirmId} title="删除这条记忆？" message="删除后，家机无法再从长期记忆中读取这条内容。"
+    <GlassConfirmSheet visible={!!confirmId} title="删除这条记忆？" message="删除后，TA 不再记得这一条；TA 对更早聊天的小结也会一起清掉，以后聊天时重新写。"
       danger busy={busy} confirmLabel="删除" onClose={() => setConfirmId(undefined)} onConfirm={() => void remove()} />
     <TopGlassToast message={notice || undefined} onHide={() => setNotice("")} />
   </>;
