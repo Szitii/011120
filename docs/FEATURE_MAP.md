@@ -99,6 +99,7 @@ App：`chat/ChatSettingsScreen.tsx`；服务器：`chat/http.ts`
 | 回复替换规则 | `chat/ReplyRulesSettings.tsx` | `chat/reply-rules.ts` | `chat_update_settings` |
 | 私密暗号 | `chat/CompanionSecretSettings.tsx` | | `secret_*` |
 | 选声音 | `chat/VoicePicker.tsx` | 加 `chat/voices.ts` | `chat_update_settings` |
+| 自动活动与用量 | | | `wallet_get`、`chat_update_settings` |
 | 删除家机 | | | `companion_delete` |
 
 ## 5. 接入模型和 Agent
@@ -128,7 +129,7 @@ App：`onboarding/BringCompanionScreen.tsx`；服务器：`http/mvp-api.ts`
 | 功能 | App | 服务器 | 数据库 |
 |---|---|---|---|
 | 登录、注册、改密码 | `auth/AccountGate.tsx`、`auth/account-session.ts`、`auth/supabase.ts` | `http/supabase-owner-session.ts` | `claim_owner` |
-| 用户协议、隐私政策 | `auth/legal-consent.ts`（要不要弹）、`auth/LegalConsentScreen.tsx`、`settings/legal-documents.ts` | `http/mvp-api.ts`；正文在 `contracts/legal.ts` | `legal_*`、`owner_legal_gate` |
+| 用户协议、隐私政策 | `auth/legal-consent.ts`（要不要弹）、`auth/LegalConsentScreen.tsx`、`settings/LegalScreen.tsx`（看正文）、`settings/legal-documents.ts` | `http/mvp-api.ts`；正文在 `contracts/legal.ts` | `legal_*`、`owner_legal_gate` |
 | 生日、年龄限制 | `auth/AgeAccessScreen.tsx`、`auth/BirthDateSheet.tsx` | `chat/http.ts` 的 `birthDateRoute`；拦截在 `http/mvp-api.ts` | `owner_age_gate`、`owner_birth_date_*` |
 | 账号停用 | `App.tsx` | `http/mvp-api.ts` | `owner_standing` |
 | 切换身份 | `App.tsx` 的 `IdentitySwitcher` | `http/mvp-api.ts` | `get_active_identity_context`、`list_owner_companions` |
