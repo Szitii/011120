@@ -43,6 +43,8 @@ if [ "$(cd "$HERE/../.." && pwd -P)" != "$(cd "$REPO" 2>/dev/null && pwd -P || t
   exit 2
 fi
 
+. "$HERE/../../backend/scripts/ops-lib.sh"    # 备份用的钥匙（make_backup_key）
+
 MISSING=0
 TODO=""
 step() { printf '\n%s\n' "$1"; }
@@ -248,7 +250,15 @@ fi
 
 step "部署专用的那份仓库（~/GE/011120-deploy，永远停在 origin/main）"
 if git -C "$DEPLOY" rev-parse --git-dir >/dev/null 2>&1; then
-  ok "已经有"
+  # 每天的备份运行的是这一份里的脚本：对齐到最新的 main，备份脚本的改动不用等下次部署才生效。
+  if ! installing; then
+    ok "已经有"
+  elif git -C "$DEPLOY" fetch -q origin && git -C "$DEPLOY" checkout -q --detach origin/main; then
+    ok "已经有，对齐到了 origin/main"
+  else
+    miss "已经有，但没能对齐到 origin/main（断网，或者里面有改动）：每天的备份还在用旧的脚本，可能没有加密"
+    todo "看看上面 git 说了什么，解决以后再运行一次本脚本"
+  fi
 elif installing; then
   git -C "$REPO" fetch -q origin
   git -C "$REPO" worktree add -q --detach "$DEPLOY" origin/main
@@ -256,6 +266,27 @@ elif installing; then
 else
   miss "没有"
 fi
+
+step "加密备份用的钥匙（~/.011120-backup-key）"
+# 要在装备份脚本之前：装上的新脚本没有钥匙就不备份。
+case "$(backup_key_state "$BACKUPS")" in
+  have)
+    if installing; then chmod 600 "$HOME/.011120-backup-key"; fi
+    ok "已经有。它要在密码管理器里另存一份：电脑和钥匙一起丢了，备份就谁也打不开" ;;
+  lost)
+    miss "没有钥匙，而 ~/GE/011120-backups/ 里已经有加密的备份"
+    todo "把另存的那份钥匙放回 ~/.011120-backup-key（不要新建一把：以前的备份会打不开）" ;;
+  wait)
+    miss "还没有（先把旧电脑的东西带过来；里面没有钥匙的话，再运行一次本脚本会生成）" ;;
+  none)
+    if installing; then
+      make_backup_key || die "钥匙没有生成：看看 ~/.011120-backup-key 是不是一个空文件，是就删掉它再运行。"
+      did "生成了一把新的"
+      todo "【要紧】把加密备份的钥匙另存一份：运行 pbcopy < ~/.011120-backup-key，粘贴进密码管理器，再运行 pbcopy < /dev/null 清掉剪贴板。这台电脑坏了的时候，没有它，放在别处的备份也打不开"
+    else
+      miss "没有（备份现在没有加密）"
+    fi ;;
+esac
 
 step "部署和备份的两个脚本（放在仓库外面的 ~/GE/）"
 for name in 011120-deploy.sh 011120-backup.sh; do
@@ -286,15 +317,31 @@ if [ -f "$HOME/.011120-connection-key" ]; then
 else
   miss "~/.011120-connection-key（CONNECTION_SECRET_KEY 的留底：平时用不到，线上那份丢了时靠它）"
 fi
-dumps="$(ls "$BACKUPS"/data-*.dump 2>/dev/null | wc -l | tr -d ' ' || true)"
+dumps="$(ls "$BACKUPS"/data-*.dump "$BACKUPS"/data-*.dump.enc 2>/dev/null | wc -l | tr -d ' ' || true)"
 if [ "${dumps:-0}" -gt 0 ]; then
-  newest="$(ls "$BACKUPS"/data-*.dump | sort | tail -1)"    # 文件名里是时间，按名字排最后的就是最新的
+  newest="$(ls "$BACKUPS"/data-*.dump "$BACKUPS"/data-*.dump.enc 2>/dev/null | sort | tail -1 || true)"    # 文件名里是时间，按名字排最后的就是最新的
   ok "~/GE/011120-backups/：$dumps 个备份，最新的是 $(basename "$newest")"
 else
   miss "~/GE/011120-backups/ 里还没有备份"
 fi
 if [ "$HAVE_PASSWORD" = 0 ]; then
   todo "在旧电脑上运行 bash ~/GE/011120/scripts/maintainer/pack.sh，把生成的文件用隔空投送传过来，在这台电脑上运行 unpack.sh，再运行一次本脚本"
+fi
+
+step "这台电脑的磁盘加密（文件保险箱）"
+case "$(fdesetup status 2>/dev/null || true)" in
+  *"FileVault is On"*) ok "开着" ;;
+  *)
+    miss "没有开：电脑丢了，里面的密钥和备份就能被读出来"
+    todo "打开“系统设置 → 隐私与安全性 → 文件保险箱”" ;;
+esac
+
+step "图片的备份（可选）"
+if [ -f "$HOME/.011120-media-key" ]; then
+  if installing; then chmod 600 "$HOME/.011120-media-key"; fi
+  ok "有存储的钥匙，每天和数据库一起备份"
+else
+  ok "没有放存储的钥匙，图片没有备份。要备份见 DEPLOY.md“图片的备份”"
 fi
 
 step "每天 20:00 的备份（定时任务 ${LABEL}）"

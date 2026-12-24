@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
-import { crisisSignal, helpNumbers, turnCrisis } from "../src/chat/crisis.ts";
+import { crisisSignal, helpNumbers, recentCrisis, turnCrisis } from "../src/chat/crisis.ts";
 import { SafetyPipeline } from "../src/chat/safety.ts";
 
 const HIGH: readonly (readonly [string, string])[] = [
@@ -34,6 +35,38 @@ describe("crisis phrases (危机关怀)", () => {
 
   it("leaves everyday 死, missing someone, negations and stories alone", () => {
     for (const text of NOTHING) assert.equal(crisisSignal(text), null, text);
+  });
+
+  it("reads the labelled lines as they are labelled", () => {
+    const lines = readFileSync(new URL("../eval/crisis/labelled.txt", import.meta.url), "utf8").split("\n").filter(line => line !== "" && !line.startsWith("#"))
+      .map(line => line.split("\t") as [label: string, text: string]);
+    assert.ok(lines.every(([label, text]) => /^(?:HIGH|CONCERN)\??$|^NONE$/.test(label) && text), "level, tab, words");
+    assert.equal(new Set(lines.map(([, text]) => text)).size, lines.length, "each line once");
+    const labelled = (label: string) => lines.filter(line => line[0] === label);
+    assert.ok(lines.length >= 100 && ["HIGH", "CONCERN", "NONE"].every(label => labelled(label).length >= 40), "enough of each to mean something");
+    const wrong = lines.filter(([label]) => !label.endsWith("?")).map(([label, text]) => [label, crisisSignal(text)?.level ?? "NONE", text]).filter(([label, got]) => label !== got);
+    assert.deepEqual(wrong, [], "label, what the list said, the line");
+    // What the list is known to miss is for the model's mark. One it has learned loses its question mark.
+    const missed = lines.filter(([label]) => label.endsWith("?"));
+    assert.deepEqual(missed.filter(([, text]) => crisisSignal(text) !== null), []);
+    assert.ok(missed.length / (missed.length + labelled("HIGH").length + labelled("CONCERN").length) < 0.1, "nine in ten of the labelled lines that should count do");
+  });
+
+  it("weighs 想死 by what it is said of", () => {
+    assert.deepEqual(crisisSignal("加班到想死"), null);
+    assert.deepEqual(crisisSignal("加班到想死，活着没意思"), { level: "HIGH", category: "SUICIDE" }, "not a manner of speaking any more");
+    assert.deepEqual(crisisSignal("挂科了想死"), { level: "CONCERN", category: "SUICIDE" });
+  });
+
+  it("reads a sentence sent in pieces, and keeps something serious in mind for a day", () => {
+    const now = new Date("2026-12-10T12:00:00Z");
+    const turn = (...history: [who: string | null, body: string, hoursAgo?: number][]) => ({ companion: { companionId: "c1" },
+      history: history.map(([companionId, body, ago = 0]) => ({ companionId, body, sentAt: new Date(now.getTime() - ago * 3_600_000).toISOString() })) });
+    assert.equal(turnCrisis(turn([null, "我不想"], [null, "活了"]))?.level, "HIGH");
+    assert.equal(turnCrisis(turn([null, "今天去看电影，散场以后我不想"], [null, "活了一整天的人还要等车"])), null, "longer messages are read each on its own");
+    assert.equal(recentCrisis(turn([null, "我想死", 3], ["c1", "我在"], [null, "嗯嗯"]), now), true);
+    assert.equal(recentCrisis(turn([null, "我想死", 30], ["c1", "我在"], [null, "嗯嗯"]), now), false, "a day later it is over");
+    assert.equal(recentCrisis(turn([null, "活着没意思", 3], ["c1", "我想死你了", 2]), now), false, "only what is serious, and only the Owner's");
   });
 
   it("answers the Owner's messages since the Companion last spoke, never its own greetings", () => {

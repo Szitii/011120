@@ -91,8 +91,13 @@ try {
   assert.deepEqual([await gate(ann), await gate(kai)], [null, "BIRTH_DATE_REQUIRED"], "18 today is let in; no birth date is not");
   const young = await call<{ code: string }>(3, "owner/birth-date", "PUT", { birthDate: almost18 });
   assert.deepEqual([young.status, young.data.code], [403, "UNDERAGE"], "18 tomorrow");
-  assert.deepEqual([(await call<OwnerBirthDate>(3, "owner/birth-date")).data, await gate(kai)], [{ birthDate: null, minor: false }, "BIRTH_DATE_REQUIRED"],
-    "the refused date is not kept");
+  assert.deepEqual([(await call<OwnerBirthDate>(3, "owner/birth-date")).data, await gate(kai)], [{ birthDate: almost18, minor: true }, "UNDERAGE"],
+    "the refused date is kept");
+  const again = await call<{ code: string }>(3, "owner/birth-date", "PUT", { birthDate: "1990-05-01" });
+  assert.deepEqual([again.status, again.data.code], [409, "BIRTH_DATE_SET"], "so another one cannot simply be tried");
+  assert.equal((await call<{ code: string }>(3, "owner/birth-date", "PUT", { birthDate: almost18 })).data.code, "UNDERAGE", "the same answer to the same date");
+  await boss.query("select companion_admin.owner_birth_date_set($1, null, '主人说填错了')", [kai.owner]);
+  assert.equal(await gate(kai), "BIRTH_DATE_REQUIRED", "a 主管 can clear a mistake");
   // Someone whose date was taken while the switch was off, and says under 18:
   await setFeature("ADULTS_ONLY", false);
   assert.equal((await call(3, "owner/birth-date", "PUT", { birthDate: almost18 })).status, 200);
@@ -101,7 +106,7 @@ try {
   await setFeature("ADULTS_ONLY", false);
   assert.equal(await gate(kai), null);
   await boss.query("select companion_admin.owner_birth_date_set($1, null, '测试后清除')", [kai.owner]);
-  passed("adults only: with the switch on, no birth date or one under 18 is refused, and a date under 18 is not kept");
+  passed("adults only: with the switch on, no birth date or one under 18 is refused, and the first date given stands until a 主管 corrects it");
 
   // ---- telephone numbers and e-mail addresses go as written ----
   await follow(ann.actor, ben.actor); await follow(ben.actor, ann.actor);

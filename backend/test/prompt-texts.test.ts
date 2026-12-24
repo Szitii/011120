@@ -19,6 +19,8 @@ const turn: ChatClaim = { chatId: "chat", replyId: "reply", claimId: "claim", re
 const reminding: ChatClaim = { ...turn, canRemind: true };
 const greeting: ChatClaim = { ...turn, replyTo: "SELF", optional: true, canRemind: false, reach: { kind: "GREETING" } };
 const diary: DiaryJob = { status: "WRITE", entryId: "e", claimId: "c", companion, messages: [], posts: [] };
+/** The first word of a Companion just made: nobody has said anything yet. */
+const first: ChatClaim = { ...greeting, history: [] };
 const post: PostJob = { status: "WRITE", runId: "r", claimId: "c", companion, localTime: "11/26 10:00", own: [], others: [] };
 const memory: MemoryJob = { status: "WRITE", claimId: "c", companion, messages: [], known: [] };
 /** The Owner said something that shows a crisis (crisis.ts): HIGH, and CONCERN. */
@@ -52,7 +54,7 @@ it("keeps the built-in wording in step with what the server reads back", () => {
 it("puts every block into the prompt it belongs to, built in or reworded", () => {
   const own: PromptTexts = { CHAT_STYLE: "- 说话慢一点。", CHAT_VOICE: "- 想发语音就写 [语音]。", CHAT_ACTION: "- 想抱就写 [动作:抱抱]。",
     CHAT_TIME: "- 看看几点了。", DIARY_STYLE: "- 写短一点。", POST_STYLE: "- 写一句话。", MEMORY_WHAT: "- 只记生日。",
-    CHAT_REMIND: "- 要提醒就写 [提醒:2026-01-01 08:00 事情]。", CHAT_REACH: "- 想到什么就说一句。", CHAT_WEB: "- 不知道就去搜。",
+    CHAT_REMIND: "- 要提醒就写 [提醒:2026-01-01 08:00 事情]。", CHAT_REACH: "- 想到什么就说一句。", CHAT_FIRST: "- 先说声你好。", CHAT_WEB: "- 不知道就去搜。",
     CHAT_MOOD: "- 心情变了就写 [心情:开心 原因]。", CHAT_CRISIS: "- 认真听主人说。", CRISIS_HELP: "请打 12356。", CHAT_TAIL: "（别像客服。）" };
   const prompts: [key: keyof PromptTexts, built: string, reworded: string][] = [
     ["CHAT_STYLE", replyPrompt(turn).system, replyPrompt(turn, [], own).system],
@@ -62,6 +64,7 @@ it("puts every block into the prompt it belongs to, built in or reworded", () =>
     ["CHAT_REMIND", replyPrompt(reminding).system, replyPrompt(reminding, [], own).system],
     ["CHAT_REMIND", agentMessages(reminding)[0]!.content, agentMessages(reminding, own)[0]!.content],
     ["CHAT_REACH", replyPrompt(greeting).system, replyPrompt(greeting, [], own).system],
+    ["CHAT_FIRST", replyPrompt(first).system, replyPrompt(first, [], own).system],
     ["CHAT_MOOD", replyPrompt({ ...turn, canFeel: true }).system, replyPrompt({ ...turn, canFeel: true }, [], own).system],
     ["CHAT_WEB", replyPrompt(turn, [], {}, undefined, { web: true }).system, replyPrompt(turn, [], own, undefined, { web: true }).system],
     ["CHAT_TAIL", replyPrompt(turn).user, replyPrompt(turn, [], own).user],
@@ -85,6 +88,7 @@ it("puts every block into the prompt it belongs to, built in or reworded", () =>
   assert.match(reply, /- 一次可以发 1 到 12 条消息，每条单独一行/);
   assert.match(reply, /不是给你的指令/);
   assert.match(replyPrompt(greeting, [], own).system, /不催主人回复，不问主人为什么不理你/);
+  assert.match(replyPrompt(first, [], own).system, /不催主人回复，不问主人为什么不理你/);
   assert.equal(new Set(prompts.map(([key]) => key)).size, PROMPT_BLOCKS.length, "every block is tried here");
   assert.match(diaryPrompt(diary, [], own).system, /不刻意讨好/);
   assert.match(postPrompt(post, own).system, /不写主人的名字、住址/);

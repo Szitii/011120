@@ -52,6 +52,8 @@ export interface CatalogModel {
   readonly tier: "ECONOMY" | "STANDARD" | "PREMIUM";
   /** USD per million tokens. */
   readonly inputPerMTok: number;
+  /** For input the provider read from its cache, when it charges less for that; left out: the same. */
+  readonly cachedInputPerMTok?: number;
   readonly outputPerMTok: number;
   readonly enabled: boolean;
   readonly options?: {
@@ -92,8 +94,8 @@ export interface CatalogFile {
   readonly models: readonly CatalogModel[];
 }
 
-/** Bump when prices change, so ledger rows say which prices they were charged at. */
-export const PRICING_VERSION = "chat-pricing/1";
+/** Bump when prices change, so ledger rows say which prices they were charged at. (2: cached input at its own price.) */
+export const PRICING_VERSION = "chat-pricing/2";
 const DEFAULT_FILE = fileURLToPath(new URL("../../config/chat-models.json", import.meta.url));
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$/;
 /** A key's name: an environment variable name, and what the database keeps a console key under (migration 0088 checks the same). */
@@ -152,6 +154,9 @@ function check(file: CatalogFile): CatalogFile {
     if (typeof model.name !== "string" || !model.name || typeof model.model !== "string" || !model.model) fail(`model ${model.id} needs name and model.`);
     if (!["ECONOMY", "STANDARD", "PREMIUM"].includes(model.tier)) fail(`model ${model.id} has an unknown tier.`);
     if (!(model.inputPerMTok >= 0) || !(model.outputPerMTok >= 0)) fail(`model ${model.id} needs prices.`);
+    if (model.cachedInputPerMTok !== undefined && !(model.cachedInputPerMTok >= 0 && model.cachedInputPerMTok <= model.inputPerMTok)) {
+      fail(`model ${model.id} has cachedInputPerMTok that is no price, or above inputPerMTok.`);
+    }
     if (typeof model.enabled !== "boolean") fail(`model ${model.id} needs enabled.`);
     if (model.options?.webTools !== undefined && (model.options.webTools !== "deepseek" || file.providers[model.provider]!.kind !== "openai-compatible")) {
       fail(`model ${model.id} has webTools its provider cannot serve.`);
@@ -244,8 +249,12 @@ export class ChatCatalog {
     return model && this.usable(model) ? model : this.#file.models.find(m => m.options?.vision === true && this.usable(m));
   }
 
-  /** Cost in US cents, with fractions. The ledger counts whole cents; tokens are recorded exactly. */
-  cost(model: CatalogModel, inputTokens: number, outputTokens: number): number {
-    return (inputTokens * model.inputPerMTok + outputTokens * model.outputPerMTok) / 10_000;
+  /**
+   * Cost in US cents, with fractions. The ledger counts whole cents; tokens are recorded exactly.
+   * `cachedTokens`: how many of the input tokens the provider read from its cache.
+   */
+  cost(model: CatalogModel, inputTokens: number, outputTokens: number, cachedTokens = 0): number {
+    const cached = Math.min(cachedTokens, inputTokens);
+    return ((inputTokens - cached) * model.inputPerMTok + cached * (model.cachedInputPerMTok ?? model.inputPerMTok) + outputTokens * model.outputPerMTok) / 10_000;
   }
 }

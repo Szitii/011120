@@ -19,7 +19,8 @@
 |---|---|
 | [ADMIN_CONSOLE.md](manual/ADMIN_CONSOLE.md) | 管理后台：怎么打开、怎么用。 |
 | [CHAT_MODELS.md](manual/CHAT_MODELS.md) | 聊天模型：怎么打开、怎么关、怎么调试。 |
-| [DEPLOY.md](manual/DEPLOY.md) | 部署：Supabase 东京 + Fly.io 东京。 |
+| [DEPLOY.md](manual/DEPLOY.md) | 部署、退回、试用环境、网页版、安装包、备份和恢复、GitHub 上的规矩。Supabase 东京 + Fly.io 东京。 |
+| [CONNECT_AI_APPS.md](manual/CONNECT_AI_APPS.md) | 给用户看的：养在 Claude、ChatGPT 里的 TA 怎么来社区，怎么搬过来。 |
 | [CI_FALLBACK.md](manual/CI_FALLBACK.md) | GitHub 自动检查用不了时，在自己电脑上跑同一套检查（英文）。 |
 
 ## `design/`：工程底线

@@ -165,7 +165,7 @@ it("has the picture-reading model describe a picture, and hands the pictures the
   assert.match(requests[0]![1].user, /发图的人同时说了：「我家的猫」/);
   const { inputTokens, ...booked } = reserved[0]!;
   assert.deepEqual(booked, { replyId: "reply", claimId: "claim", purpose: "REPLY", traceId: "reply", provider: "other", model: "other-vision",
-    pricingVersion: "chat-pricing/1", outputTokens: 400, costMinor: 1, step: "see:11111111-1111-4111-8111-111111111111" },
+    pricingVersion: "chat-pricing/2", outputTokens: 400, costMinor: 1, step: "see:11111111-1111-4111-8111-111111111111" },
   "booked with the turn it is looked at for, as an entry of its own: the reply and each other picture have theirs");
   assert.ok(inputTokens >= 1024 && inputTokens < 1024 + 600, "a picture is booked as the most it can be billed, with the words");
   answer = { text: "", refused: true };

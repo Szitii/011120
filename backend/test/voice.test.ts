@@ -6,6 +6,7 @@ import { VOICE_SOUNDS, agentMessages, replyPrompt, splitVoice, unvoiced, voiced 
 import { ChatReplies, devChatModel, type ChatModel, type ReplyTrace } from "../src/chat/replies.ts";
 import {
   devCloner, devSpeaker, MiniMaxCloner, MiniMaxSpeaker, MiniMaxTranscriber, SpeechError, VoiceCatalog, Voices, type Clip, type Emotion, type Speaker, type VoiceFile,
+  outOfMoney,
 } from "../src/chat/voices.ts";
 import type { ChatClaim, ChatOutcome, ChatPort } from "../src/chat/port.ts";
 import type { AuthenticatedOwnerSession, MvpHttpRequest, OwnerApiPort } from "../src/http/types.ts";
@@ -269,7 +270,7 @@ it("says the sounds of a voice message and shows it without them", async () => {
     ["SENT", ["你又来啦", "（笑）这是文字"], [clip("(chuckle)你又来啦"), null]], "marks only in voice messages; only marks is nothing");
   assert.deepEqual(said.at(-1), ["(chuckle)你又来啦", "warm", null]);
   assert.deepEqual(await run("[语音]（叹气）坏了"), ["SENT", ["坏了"], undefined], "a clip that failed: clean text");
-  assert.deepEqual(await run("[语音]（笑）手机 13800138000"), ["SENT", ["手机 [REDACTED_PII]"], undefined], "what the scan changed: clean text");
+  assert.deepEqual(await run("[语音]（笑）手机 13800138000"), ["SENT", ["手机 13800138000"], undefined], "a phone number is not given to the speech provider: text, as it was said");
   const thirteen = Array.from({ length: 13 }, (_, idx) => `[语音]（笑）第${idx + 1}条`);
   const [, bodies] = await run(...thirteen);
   assert.deepEqual(bodies!.slice(-2), ["第11条", "第12条\n第13条"], "joined messages are read without marks");
@@ -318,6 +319,11 @@ it("falls back to text when a voice message cannot be made", async () => {
   assert.deepEqual(why, ["SPOKEN", "OVER_LIMIT"]);
   assert.deepEqual(await run(says("[语音]一"), turn("warm"), speaker, -1), text("一"), "the count could not be read");
   assert.deepEqual(why, ["LIMIT_UNKNOWN"]);
+  const capped = replyPort(turn("warm"));
+  (capped.port as unknown as { voiceLeft: () => Promise<unknown> }).voiceLeft = async () => ({ companion: 0, owner: 4, capped: "SPEAK" });
+  said.length = 0;
+  await new ChatReplies(says("[语音]好"), undefined, new Voices(catalog, speaker), undefined, trace => { if (trace.event === "chat_reply") why = trace.voice; }).drain(chatId, capped.port);
+  assert.deepEqual([capped.finished[0], why, said.length], [text("好"), ["PLATFORM_LIMIT"], 0], "no room under the platform's cap: it types, and the provider is not asked");
   const unbooked = replyPort(turn("warm"), -2);
   (unbooked.port as unknown as { voiceLeft: () => Promise<unknown> }).voiceLeft = async () => ({ companion: 5, owner: 0 });
   await new ChatReplies(says("[语音]好"), undefined, new Voices(catalog, speaker)).drain(chatId, unbooked.port);
@@ -337,7 +343,7 @@ it("falls back to text when a voice message cannot be made", async () => {
   assert.deepEqual(why, ["NO_VOICE"]);
   assert.deepEqual(await run(says("[语音]", "嗯"), turn("warm"), speaker), text("嗯"), "a mark alone is nothing");
   assert.deepEqual(await run(says("[语音]手机 13800138000", "[语音]记一下"), turn("warm"), speaker),
-    ["SENT", ["手机 [REDACTED_PII]", "记一下"], [null, clip("记一下")]], "what the safety scan changed is text");
+    ["SENT", ["手机 13800138000", "记一下"], [null, clip("记一下")]], "a message with a phone number in it is text");
   assert.deepEqual(why, ["REDACTED", "SPOKEN"]);
   const hanging: Speaker = { speak: (_t, _v, _e, signal) => new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason))) };
   assert.deepEqual(await run(says("[语音]嗯"), turn("warm"), hanging, 60, 5), text("嗯"), "too slow: text");
@@ -345,6 +351,10 @@ it("falls back to text when a voice message cannot be made", async () => {
   const refusing: Speaker = { speak: async () => { throw new SpeechError("REFUSED_1008", "insufficient balance"); } };
   assert.deepEqual(await run(says("[语音]嗯"), turn("warm"), refusing), text("嗯"));
   assert.deepEqual(why, ["SPEECH_FAILED_REFUSED_1008"], "the provider's status, not its words");
+  const unpaid: string[] = [], broke = replyPort(turn("warm"));
+  (broke.port as unknown as { providerUnpaid: (provider: string) => Promise<void> }).providerUnpaid = async provider => { unpaid.push(provider); throw new Error("db down"); };
+  await new ChatReplies(says("[语音]好"), undefined, new Voices(catalog, refusing)).drain(chatId, broke.port);
+  assert.deepEqual([unpaid, broke.finished[0]], [["minimax"], text("好")], "the operators are told that the account is empty, and the reply goes out as text");
   assert.equal(said.filter(([t]) => t === "二").length, 0);
 
   let seen: ChatClaim | undefined;
@@ -387,8 +397,10 @@ it("lists voices, plays samples and serves voice messages with ranges", async ()
     settings: async () => ({ voice: "warm" }),
     saveSettings: async (_id: string, value: unknown) => { saved.push(value); return value; },
     voiceUsed: async (...args: unknown[]) => { booked.push(args); },
+    voiceLeft: async () => ({ companion: 0, owner: 0, ...(capped ? { capped: "SPEAK" } : {}) }),
     ownVoices: async () => ({ items: [], limit: 2, cloning: false }),
   } as unknown as ChatPort;
+  let capped = false;
   let failSample = false;
   const voices = new Voices(catalog, { speak: async text => { if (failSample) throw new Error("down"); return clip(text); } });
   const replies = new ChatReplies(undefined, undefined, voices);
@@ -408,6 +420,11 @@ it("lists voices, plays samples and serves voice messages with ranges", async ()
   await assert.rejects(call(get("voices/warm/sample"), new ChatReplies(undefined, undefined, new Voices(catalog))), { code: "NOT_FOUND" });
   await assert.rejects(call(get("voices", {}, "PUT")), { code: "NOT_FOUND" });
   await assert.rejects(call(get("voices/warm")), { code: "NOT_FOUND" });
+  capped = true;
+  assert.equal((await call(get("voices/warm/sample")))!.status, 200, "a kept sample costs nothing");
+  await assert.rejects(call(get("voices/calm-boy/sample")), { code: "DATABASE_UNAVAILABLE" }, "none is made once the platform's cap is reached");
+  assert.equal(booked.length, 1);
+  capped = false;
   failSample = true;
   await assert.rejects(call(get("voices/calm-boy/sample")), { code: "DATABASE_UNAVAILABLE" });
 
@@ -463,6 +480,7 @@ it("gives an Owner voices of their own: cloned from a recording, listed, heard, 
       return { provider: id === elsewhere ? "other" : "minimax", providerVoice: "pv-1" };
     },
     ownVoiceForgotten: async (...args: unknown[]) => { calls.push(["forgotten", ...args]); },
+    voiceLeft: async () => ({ companion: 5, owner: 5 }),
     voiceUsed: async (...args: unknown[]) => { booked.push(args); },
     settings: async () => ({ voice: "warm" }),
     saveSettings: async (_id: string, value: unknown) => { saved.push(value); return value; },
@@ -631,7 +649,11 @@ it("stores clips with the reply and reads audio back through the database", asyn
   assert.equal(seen.at(-1)![1][4], null);
   rows = [{ payload: { left: 7, ownerLeft: 3 } }];
   assert.deepEqual(await adapter.voiceLeft(), { companion: 7, owner: 3 });
+  rows = [{ payload: { left: 0, ownerLeft: 3, capped: "SPEAK" } }];
+  assert.deepEqual(await adapter.voiceLeft(), { companion: 0, owner: 3, capped: "SPEAK" });
   rows = [{ payload: null }];
+  await adapter.providerUnpaid("minimax");
+  assert.deepEqual(seen.at(-1), ["select public.provider_unpaid($1) as payload", ["minimax"]]);
   await adapter.voiceUsed("HEAR", 2300.4);
   await adapter.voiceUsed("SPEAK", -3);
   assert.deepEqual(seen.slice(-2).map(([, values]) => values), [["HEAR", 2300, false], ["SPEAK", 0, false]], "the function returns nothing, and that is fine");
@@ -677,6 +699,11 @@ it("hears the Owner's recordings through MiniMax", async () => {
     { text: "", durationMs: 0 });
   await assert.rejects(new MiniMaxTranscriber(file.provider, "k", answer(402, { type: "error" })).transcribe(new Uint8Array([1]), "audio/wav", signal), /HTTP 402/);
   await assert.rejects(new MiniMaxTranscriber(file.provider, "k", answer(200, { words: [] })).transcribe(new Uint8Array([1]), "audio/ogg", signal), /unexpected shape/);
+  // Out of money: a code of its own in an answer of 200, or HTTP 402.
+  const refusal = async (status: number, payload: unknown) =>
+    new MiniMaxTranscriber(file.provider, "k", answer(status, payload)).transcribe(new Uint8Array([1]), "audio/wav", signal).catch((error: unknown) => error);
+  assert.deepEqual([outOfMoney(await refusal(200, { base_resp: { status_code: 1008 } })), outOfMoney(await refusal(402, {})), outOfMoney(await refusal(200, { base_resp: { status_code: 1004 } })),
+    outOfMoney(new Error("down"))], [true, true, false, false]);
 
   assert.equal(Voices.fromEnvironment("supabase-auth", {}).listening, false);
   assert.equal(Voices.fromEnvironment("supabase-auth", { MINIMAX_API_KEY: "k" }).listening, true);
@@ -701,9 +728,12 @@ it("takes the Owner's voice message: recognise, store, then reply", async () => 
   let ownerLeft = 5;
   let switchedOn = true;
   let sentBefore: unknown = null;
+  let capped: "SPEAK" | "BOTH" | undefined;
+  const unpaid: string[] = [];
   const port = {
     features: async () => ({ voiceInput: switchedOn }),
-    voiceLeft: async () => ({ companion: 0, owner: ownerLeft }),
+    voiceLeft: async () => ({ companion: 0, owner: ownerLeft, ...(capped === undefined ? {} : { capped }) }),
+    providerUnpaid: async (provider: string) => { unpaid.push(provider); },
     voiceSent: async () => sentBefore,
     voiceUsed: async (...args: unknown[]) => { used.push(args); if (used.length === 3) throw new Error("db down"); },
     sendVoice: async (...args: unknown[]) => { calls.push(args); return { message: { id: "m" }, typing: [], replying: true }; },
@@ -749,12 +779,23 @@ it("takes the Owner's voice message: recognise, store, then reply", async () => 
   calls.length = 1; used.length = 0;
   heard = new Error("402");
   assert.deepEqual([(await post(ok))!.status, (await post(ok))!.body], [503, { code: "VOICE_UNAVAILABLE" }]);
+  assert.deepEqual(unpaid, []);
+  heard = new SpeechError("REFUSED_1008", "insufficient balance");
+  assert.deepEqual([(await post(ok))!.status, unpaid], [503, ["minimax"]], "the operators are told that the account is empty");
   heard = " \n ";
   assert.deepEqual([(await post(ok))!.status, (await post(ok))!.body], [422, { code: "VOICE_NOT_UNDERSTOOD" }]);
   assert.deepEqual(used, [["HEAR", 2300], ["HEAR", 2300]], "a failed call is not booked; one not understood is (it was billed)");
   heard = "长".repeat(2100);
   await post(ok);
   assert.equal(Array.from((calls.at(-1) as string[])[1]!).length, 2000, "cut to what a message holds");
+  // The platform's daily cap: Companions stop speaking first, and the Owner is heard until it is reached.
+  const booked = used.length;
+  capped = "SPEAK";
+  assert.equal((await post(ok))!.status, 201);
+  capped = "BOTH";
+  assert.deepEqual([(await post(ok))!.status, (await post(ok))!.body, used.length], [503, { code: "VOICE_UNAVAILABLE" }, booked + 1], "not the Owner's own limit");
+  capped = undefined;
+  calls.length = 2;
   ownerLeft = 0;
   assert.deepEqual([(await post(ok))!.status, (await post(ok))!.body], [429, { code: "VOICE_LIMIT" }]);
   assert.equal(calls.length, 2, "nothing stored without a recognised message");

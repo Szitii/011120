@@ -9,6 +9,7 @@ import { ChatReplies, ConnectionFailed, devChatModel } from "../src/chat/replies
 import { ChatCatalog } from "../src/chat/models.ts";
 import { PlatformChatModel } from "../src/chat/platform.ts";
 import { BackgroundScheduler } from "../src/chat/background-scheduler.ts";
+import { memoryPrompt } from "../src/chat/prompt.ts";
 import type { ChatClaim, DiaryJob, MemoryJob } from "../src/chat/port.ts";
 import type { AccountExport, Chat, ChatPage, ChatSendResult, ChatSettings, CompanionActionResult, CompanionSkills, CompanionTools, DiaryPage, DiarySettings,
   DiaryWriteResult, ToolRequest, ToolServer, VoiceList } from "../../contracts/chat.ts";
@@ -119,7 +120,7 @@ try {
 
   // ---- group chats are paused at launch (feature switches, migration 0050) ----
   const setFeature = (key: string, on: boolean) => pool.query("update companion_private.feature_switches set enabled = $2 where key = $1", [key, on]);
-  assert.deepEqual((await call(0, "features")).data, { groupChatCreate: false, groupChatSend: false, voiceInput: true, companionReach: true, companionTools: false, push: false, companionMood: false, covenantRequired: false, companionWeather: false, userDms: false, voiceClone: false, connections: false, version: VERSION });
+  assert.deepEqual((await call(0, "features")).data, { groupChatCreate: false, groupChatSend: false, voiceInput: true, companionReach: true, companionTools: false, push: false, companionMood: false, covenantRequired: false, companionWeather: false, userDms: false, voiceClone: false, chatLogTwin: false, legalRequired: false, aiCompanionImport: true, connections: false, version: VERSION });
   assert.equal((await call(0, "chats", "POST", { companionIds: [A.companion, second] }, "group-key-paused-001")).status, 409);
   assert.equal((await call(0, "chats", "POST", { companionIds: [A.companion] })).status, 200, "one-to-one chats are not paused");
   await setFeature("GROUP_CHAT_CREATE", true);
@@ -132,7 +133,7 @@ try {
   assert.equal((await call(0, `chats/${paused.id}/messages`, "POST", { body: "有人吗" })).status, 201);
   await settle(paused.id);
   assert.equal((await call(0, `chats/${paused.id}`, "DELETE")).status, 200);
-  assert.deepEqual((await call(0, "features")).data, { groupChatCreate: true, groupChatSend: true, voiceInput: true, companionReach: true, companionTools: false, push: false, companionMood: false, covenantRequired: false, companionWeather: false, userDms: false, voiceClone: false, connections: false, version: VERSION });
+  assert.deepEqual((await call(0, "features")).data, { groupChatCreate: true, groupChatSend: true, voiceInput: true, companionReach: true, companionTools: false, push: false, companionMood: false, covenantRequired: false, companionWeather: false, userDms: false, voiceClone: false, chatLogTwin: false, legalRequired: false, aiCompanionImport: true, connections: false, version: VERSION });
   passed("group chats paused by switch: no new group, no sending in an old one; one-to-one chats unaffected");
 
   const group = await call<Chat>(0, "chats", "POST", { companionIds: [A.companion, second], title: "一家人" }, "group-key-0000000001");
@@ -245,6 +246,11 @@ try {
   read = await latest();
   assert.deepEqual([read.items[0]!.status, read.items[0]!.body, read.items[0]!.retryable, read.items[1]!.body],
     ["BLOCKED", null, false, "说个秘密"]);
+  // Text the database does not take: the turn fails there and then, and can be tried again.
+  await sendTo("存不下的一句");
+  assert.equal(await new ChatReplies({ reply: async () => ({ messages: ["晚\0安"] }) }).drain(fresh.id, portA), 1);
+  read = await latest();
+  assert.deepEqual([read.items[0]!.status, read.items[0]!.failure, read.items[0]!.retryable, read.items[0]!.body], ["FAILED", "ERROR", true, null]);
   passed("a failed reply can be retried; no model means UNAVAILABLE; the safety scan blocks the whole reply");
 
   // What the Companion calls the Owner: saved trimmed, kept by an app that does not send it, cleared by an empty one.
@@ -460,7 +466,22 @@ try {
   const older = await call<ChatPage>(0, `chats/${pageChat.id}?cursor=${firstPage.data.nextCursor!}`);
   assert.deepEqual(older.data.items.map(m => m.body), ["message 5", "message 4", "message 3", "message 2", "message 1"]);
   assert.equal(older.data.nextCursor, null);
-  passed("messages page newest first with a cursor");
+  // A page is one moment: a reply finished while the page is being read is in it, or the page says it is still being written.
+  const during = (await pool.query("insert into companion_private.chat_messages(chat_id, companion_id, status, reply_to, claim_id, claimed_at) values ($1, $2, 'PENDING', 'OWNER', gen_random_uuid(), now()) returning id", [pageChat.id, A.companion])).rows[0]!.id as string;
+  const holder = await pool.connect();
+  try {
+    // Holds the page up while it puts the messages it found into words, before it asks who is still writing.
+    await holder.query("begin; lock table companion_private.chat_audio in access exclusive mode");
+    const reading = portA.read(pageChat.id, null, null) as Promise<ChatPage>;
+    for (let i = 0; i < 200 && (await pool.query("select 1 from pg_locks where not granted and relation = 'companion_private.chat_audio'::regclass")).rowCount === 0; i += 1) await pause(10);
+    await pool.query("update companion_private.chat_messages set status = 'FAILED', failure = 'ERROR', claim_id = null, claimed_at = null, shown_at = now() - interval '5 seconds' where id = $1", [during]);
+    await holder.query("commit");
+    const page = await reading;
+    assert.ok(page.chat.replying || page.items.some(m => m.id === during), "neither there nor on its way");
+  } finally { await holder.query("rollback"); holder.release(); }
+  assert.deepEqual([(await portA.read(pageChat.id, null, null) as ChatPage).chat.replying, (await portA.read(pageChat.id, null, null) as ChatPage).items.some(m => m.id === during)], [false, true]);
+  await pool.query("delete from companion_private.chat_messages where id = $1", [during]);
+  passed("messages page newest first with a cursor, and as of one moment");
 
   const list = await call<{ items: Chat[] }>(0, "chats");
   assert.equal(list.data.items.length, 6);
@@ -571,21 +592,26 @@ try {
   // ---- memories a Companion notes down by itself (自动记忆) ----
   const memories = async () => (await call<{ items: { id: string; body: string; source: string }[] }>(0, `companions/${second}/memories`)).data.items;
   const newNotes = (...bodies: string[]) => bodies.map(body => ({ body, replaces: null }));
-  const ownerSays = (n: number) => pool.query(`insert into companion_private.chat_messages(chat_id, body, status, key_hash, shown_at)
-    select $1, '记忆测试 ' || g, 'SENT', encode(sha256(convert_to(gen_random_uuid()::text,'UTF8')), 'hex'), clock_timestamp() from generate_series(1, $2::int) g`,
-    [secondChat.id, n]);
+  /** The Owner says `n` things ("记忆测试 1" ...), each with `more` characters after it. */
+  const ownerSays = (n: number, more = 0) => pool.query(`insert into companion_private.chat_messages(chat_id, body, status, key_hash, shown_at)
+    select $1, '记忆测试 ' || g || repeat('字', $3::int), 'SENT', encode(sha256(convert_to(gen_random_uuid()::text,'UTF8')), 'hex'), clock_timestamp() from generate_series(1, $2::int) g`,
+    [secondChat.id, n, more]);
   const fake = new ChatReplies(devChatModel);
-  // On unless the Owner turns it off, at the slow pace: every 50 messages of the Owner; everything said so far counts the first time.
+  // On unless the Owner turns it off, at the slow pace: every 15 messages of the Owner (chat_quota.memory_every); everything said so far counts the first time.
+  assert.deepEqual((await pool.query("select memory_every, memory_every_often, memory_quiet_minutes, memory_batch_chars, memory_notes from companion_private.chat_quota")).rows,
+    [{ memory_every: 15, memory_every_often: 6, memory_quiet_minutes: 30, memory_batch_chars: 5000, memory_notes: 6 }]);
   assert.equal((await call<ChatSettings>(0, `companions/${second}/chat-settings`)).data.autoMemory, "SOMETIMES");
   const soFar = (await pool.query(`select count(*)::int as n from companion_private.chat_messages
     where chat_id = $1 and companion_id is null and body is not null and status = 'SENT' and shown_at is not null`, [secondChat.id])).rows[0].n as number;
-  assert.ok(soFar < 49, `the fixture chat is short (${soFar})`);
-  await ownerSays(49 - soFar);
-  assert.equal((await portA.memoryBegin(second)).status, "NOT_DUE", "49 are not 50");
+  await pool.query("update companion_private.chat_quota set memory_every = $1", [soFar + 2]);
   await ownerSays(1);
-  const fiftieth = await portA.memoryBegin(second);
-  assert.equal(fiftieth.status, "WRITE");
-  assert.deepEqual(await portA.memoryFinish(second, (fiftieth as MemoryJob).claimId, []), { accepted: true, added: 0, replaced: 0, followUps: 0 });
+  assert.equal((await portA.memoryBegin(second)).status, "NOT_DUE", "one short");
+  await ownerSays(1);
+  const reached = await portA.memoryBegin(second);
+  assert.equal(reached.status, "WRITE");
+  assert.deepEqual(await portA.memoryFinish(second, (reached as MemoryJob).claimId, []), { accepted: true, added: 0, replaced: 0, followUps: 0, summary: false });
+  // The arithmetic below is for a look every 10.
+  await pool.query("update companion_private.chat_quota set memory_every = 15, memory_every_often = 10");
   await putSettings(second, { autoMemory: "OFF" });
   assert.equal(await fake.remember(second, portA), "OFF");
   assert.equal((await putSettings(second, { autoMemory: "LOUD" as never })).status, 400);
@@ -605,20 +631,27 @@ try {
   assert.equal(await watching.remember(second, portA), "DONE");
   assert.deepEqual([noted!.messages.length, noted!.messages.at(-1)!.body, noted!.known[0]!.body, noted!.companion.displayName, noted!.timeZone],
     [10, "记忆测试 1", "（开发环境假记忆）主人说过：「记忆测试 10」", "SecondCompanion", "Asia/Shanghai"], "only what was said since, and what it already remembers");
+  assert.deepEqual([noted!.maxNotes, noted!.summary], [6, null]);
   assert.deepEqual((await memories()).map(m => `${m.source} ${m.body}`).sort(),
-    ["AUTO 主人周三生日", "AUTO 主人怕黑", "AUTO （开发环境假记忆）主人说过：「记忆测试 10」"], "two at most");
+    ["AUTO 主人周三生日", "AUTO 主人怕黑", "AUTO 第三条", "AUTO （开发环境假记忆）主人说过：「记忆测试 10」"]);
+  await pool.query("delete from companion_private.companion_memories where companion_id = $1 and body = '第三条'", [second]);
   assert.deepEqual(noted!.known!.map(m => [m.body, m.source, typeof m.id, Number.isNaN(Date.parse(m.createdAt!))]),
     [["（开发环境假记忆）主人说过：「记忆测试 10」", "AUTO", "string", false]], "and every memory with its id, for the ones that may be replaced");
-  // A long stretch is read in the order it was said, 130 messages at a time: none of it is skipped (migration 0129;
-  // the newest 130 used to be read and the rest counted as read).
-  await ownerSays(150);
-  const stretches: string[] = [];
+  // A long stretch is read in the order it was said, as much at a time as one look holds, and the whole of what a
+  // look is handed reaches the model: every message is read once, none is skipped.
+  await ownerSays(120, 100);
+  const stretches: number[] = [], readBodies: string[] = [];
   const reading = new ChatReplies({ reply: async () => ({ pass: true }), memory: async job => {
-    stretches.push(`${job.messages.length}: ${job.messages[0]!.body} … ${job.messages.at(-1)!.body}`);
+    stretches.push(job.messages.length);
+    const { user } = memoryPrompt(job);
+    for (const message of job.messages) { assert.ok(user.includes(message.body)); readBodies.push(message.body); }
     return { memories: [] };
   } });
-  assert.deepEqual([await reading.remember(second, portA), await reading.remember(second, portA), await reading.remember(second, portA)], ["DONE", "DONE", "NOT_DUE"]);
-  assert.deepEqual(stretches, ["130: 记忆测试 1 … 记忆测试 130", "20: 记忆测试 131 … 记忆测试 150"]);
+  const looks: string[] = [];
+  while (looks.at(-1) !== "NOT_DUE") looks.push(await reading.remember(second, portA));
+  assert.deepEqual([looks, stretches], [["DONE", "DONE", "DONE", "NOT_DUE"], [39, 39, 39]], "5000 characters at a time; the last three wait for more, or for quiet");
+  assert.deepEqual(readBodies, Array.from({ length: 117 }, (_, i) => `记忆测试 ${i + 1}${"字".repeat(100)}`));
+  await pool.query("update companion_private.memory_notes set covers_until = now() where companion_id = $1", [second]);
   await pool.query("update companion_private.chat_messages set created_at = created_at - interval '2 hours' where chat_id = $1 and body like '记忆测试 %'", [secondChat.id]);
   // A note takes the place of a memory the Companion noted down itself, never of one the Owner wrote or of another Companion's.
   const ownerWrote = (await call<{ id: string }>(0, `companions/${second}/memories`, "POST", { body: "主人在甲公司上班" })).data.id;
@@ -635,7 +668,7 @@ try {
   const flowers = await idOf("主人周三过了生日，收到一束花");
   const second2 = await portA.memoryBegin(second) as MemoryJob;
   assert.deepEqual(await portA.memoryFinish(second, second2.claimId, [{ body: "主人怕黑", replaces: flowers }, { body: "主人有两位家机", replaces: elsewhere }]),
-    { accepted: true, added: 1, replaced: 1, followUps: 0 }, "what it already says elsewhere is not stored twice: the outdated memory just goes");
+    { accepted: true, added: 1, replaced: 1, followUps: 0, summary: false }, "what it already says elsewhere is not stored twice: the outdated memory just goes");
   assert.deepEqual((await memories()).map(m => m.body).sort(), ["主人去了乙公司上班", "主人在甲公司上班", "主人怕黑", "主人有两位家机", "（开发环境假记忆）主人说过：「记忆测试 10」"]);
   assert.equal((await call<{ items: { id: string }[] }>(0, `companions/${A.companion}/memories`)).data.items.some(m => m.id === elsewhere), true, "another Companion's memory is not touched");
   await call(0, `companions/${A.companion}/memories/${elsewhere}`, "DELETE");
@@ -643,11 +676,11 @@ try {
   await ownerSays(10);
   const uneven = await portA.memoryBegin(second) as MemoryJob;
   await assert.rejects(pool.query("select public.memory_auto_finish($1,$2,$3::text[],$4::uuid[])", [second, uneven.claimId, ["一句"], [null, null]]), "one id per sentence");
-  assert.deepEqual(await portA.memoryFinish(second, uneven.claimId, newNotes("主人周三生日")), { accepted: true, added: 1, replaced: 0, followUps: 0 });
+  assert.deepEqual(await portA.memoryFinish(second, uneven.claimId, newNotes("主人周三生日")), { accepted: true, added: 1, replaced: 0, followUps: 0, summary: false });
   await ownerSays(10);
   const same = await portA.memoryBegin(second) as MemoryJob;
   const unchanged = (await memories()).find(m => m.body === "主人周三生日")!.id;
-  assert.deepEqual(await portA.memoryFinish(second, same.claimId, [{ body: "主人周三生日", replaces: unchanged }]), { accepted: true, added: 0, replaced: 0, followUps: 0 });
+  assert.deepEqual(await portA.memoryFinish(second, same.claimId, [{ body: "主人周三生日", replaces: unchanged }]), { accepted: true, added: 0, replaced: 0, followUps: 0, summary: false });
   assert.equal(await idOf("主人周三生日"), unchanged, "replacing a memory with its own words changes nothing, not even its date");
   // The same sentence again is not kept twice; a failed attempt waits ten minutes and keeps the messages for the next one.
   await ownerSays(10);
@@ -681,8 +714,10 @@ try {
   assert.equal((await portA.memoryBegin(second)).status, "OFF");
   assert.equal((await pool.query("select claim_id from companion_private.memory_notes where companion_id = $1", [second])).rows[0].claim_id, null);
   await putSettings(second, { autoMemory: "OFTEN" });
-  await assert.rejects(portA.memoryFinish(second, randomUUID(), newNotes("一", "二", "三")));
-  // At 200 memories the oldest one it noted itself makes room; the Owner's own are never removed.
+  await assert.rejects(portA.memoryFinish(second, randomUUID(), newNotes(...Array.from({ length: 21 }, (_, i) => `第 ${i} 条`))), { code: "INVALID_INPUT" });
+  await assert.rejects(portA.memoryFinish(second, randomUUID(), [{ body: "主人", replaces: null, importance: 4 as 3 }]), { code: "INVALID_INPUT" });
+  await assert.rejects(portA.memoryFinish(second, randomUUID(), [], [], "长".repeat(1501)), { code: "INVALID_INPUT" });
+  // At 200 memories the least important one it noted itself makes room, the oldest among equals; the Owner's own are never removed.
   await pool.query("update companion_private.memory_notes set failed_at = null where companion_id = $1", [second]);
   const notedBefore = (await memories()).filter(m => m.source === "AUTO").length;
   await pool.query(`insert into companion_private.companion_memories(companion_id, body, source, key_hash)
@@ -700,7 +735,7 @@ try {
   await assert.rejects(new PostgresChatAdapter(new PgOwnerExecutor(pool, B.subject)).memoryBegin(second), { code: "NOT_FOUND" });
   await pool.query("delete from companion_private.companion_memories where companion_id = $1", [second]);
   await putSettings(second, { autoMemory: "OFF" });
-  passed("memories it notes down by itself: on by default every 50 messages, every 10 when asked, two at most, its own replaced when outdated, booked, 200 kept with the Owner's own never removed");
+  passed("memories it notes down by itself: on by default, sooner when asked, nothing said is skipped, its own replaced when outdated, booked, 200 kept with the Owner's own never removed");
 
   // ---- follow-ups (记着要问的事, migration 0126) ----
   const today = (await pool.query("select companion_private.owner_today($1)::text as d", [second])).rows[0].d as string;
@@ -714,7 +749,7 @@ try {
   const offJob = await portA.memoryBegin(second) as MemoryJob;
   assert.deepEqual([offJob.canAsk, offJob.followUps], [false, []]);
   assert.deepEqual(await portA.memoryFinish(second, offJob.claimId, [], [{ body: "主人周一面试", askOn: day(3) }]),
-    { accepted: true, added: 0, replaced: 0, followUps: 0 }, "switched off: not kept");
+    { accepted: true, added: 0, replaced: 0, followUps: 0, summary: false }, "switched off: not kept");
   assert.deepEqual([await followUps(), await ownerContext()], [[], []]);
 
   await setFollowUp(true);
@@ -724,12 +759,12 @@ try {
   await assert.rejects(pool.query("select public.memory_auto_finish($1,$2,$3::text[],null,$4::jsonb)", [second, onJob.claimId, [], JSON.stringify([{ body: " ", askOn: day(1) }])]), "an empty one is refused");
   await assert.rejects(pool.query("select public.memory_auto_finish($1,$2,$3::text[],null,$4::jsonb)", [second, onJob.claimId, [], JSON.stringify([{ body: "主人", askOn: "下周" }])]), "so is a day that is no date");
   assert.deepEqual(await portA.memoryFinish(second, onJob.claimId, [], [{ body: "主人周一面试", askOn: day(3) }, { body: "太早了", askOn: day(-1) }]),
-    { accepted: true, added: 0, replaced: 0, followUps: 1 }, "a day already past is no follow-up");
+    { accepted: true, added: 0, replaced: 0, followUps: 1, summary: false }, "a day already past is no follow-up");
   await ownerSays(10);
   const waitJob = await portA.memoryBegin(second) as MemoryJob;
   assert.deepEqual(waitJob.followUps!.map(f => [f.body, f.askOn]), [["主人周一面试", day(3)]], "the notes see what it waits on");
   assert.deepEqual(await portA.memoryFinish(second, waitJob.claimId, [], [{ body: "主人周一面试", askOn: day(4) }, { body: "没有这天", askOn: "2026-02-30" }]),
-    { accepted: true, added: 0, replaced: 0, followUps: 0 }, "the same sentence is not kept twice; 2026-02-30 is no day");
+    { accepted: true, added: 0, replaced: 0, followUps: 0, summary: false }, "the same sentence is not kept twice; 2026-02-30 is no day");
   await ownerSays(10);
   const far = await portA.memoryBegin(second) as MemoryJob;
   assert.equal((await portA.memoryFinish(second, far.claimId, [], [{ body: "太远了", askOn: day(61) }, { body: "主人下个月搬家", askOn: day(60) }])).followUps, 1, "60 days ahead at most");
@@ -1574,8 +1609,8 @@ try {
     const turn = (await portA.claim(chat))!;
     const shares = turn.history.filter(m => m.share).map(m => m.share);
     assert.deepEqual(shares.slice(-3), [
-      { kind: "POST", available: true, author: "AnotherSample", body: "分享测试：晚霞\n好看", post: null },
-      { kind: "COMMENT", available: true, author: "AnotherSample", body: "分享测试：评论", post: { author: "AnotherSample", body: "分享测试：晚霞\n好看" } },
+      { kind: "POST", available: true, public: true, author: "AnotherSample", body: "分享测试：晚霞\n好看", post: null },
+      { kind: "COMMENT", available: true, public: true, author: "AnotherSample", body: "分享测试：评论", post: { author: "AnotherSample", body: "分享测试：晚霞\n好看" } },
       { kind: "POST", available: false },
     ]);
     assert.deepEqual(turn.sharable, [], "the switch is off: nothing to share");
@@ -1591,6 +1626,8 @@ try {
     await settle(chat);
     await portA.send(chat, "有什么好玩的", [], keyHash());
     const sharing = (await portA.claim(chat))!;
+    // The Companion follows its author now and can read the FOLLOWERS post; that not everyone may is said with it.
+    assert.deepEqual(sharing.history.filter(m => m.share).map(m => [m.share!.available, m.share!.public]).slice(-3), [[true, true], [true, true], [true, false]]);
     assert.deepEqual(sharing.sharable![0], { postId: fresh, author: "AnotherSample", body: "分享测试：新帖子" }, "newest first");
     assert.ok(!sharing.sharable!.some(p => [old, hidden, sunset, followers].includes(p.postId)) && sharing.sharable!.length <= 5,
       "not older than 7 days, not one the Owner cannot see, not one shared here already");

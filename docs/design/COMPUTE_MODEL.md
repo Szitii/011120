@@ -54,6 +54,8 @@ Budgets are distinct because collapsing them creates the wrong incentives.
 - **Safety/platform budget:** platform-funded checks; cannot be converted to expressive generation.
 - **Owner hard cap:** period currency/token ceiling across Companions and provider credentials.
 
+In the code today (migration 0138): each Companion has a free daily budget (200 calls, 1 USD), all Companions of an Owner share a daily ceiling (`chat_quota.owner_daily_calls`, `owner_daily_cost_minor`: 600 calls, 2 USD), and the platform has a daily spending cap (20 USD). `compute_book` checks all three under one lock before a call. Background work (diary, posts, notes, writing first) leaves the last quarter of the first two and the last tenth of the cap to replies. The ceilings do not apply while the credit wallet is on; the platform cap always does. Voice is not booked in this ledger, but counts against the platform cap at the operators' unit prices.
+
 A model generation allowance never implies permission to publish. A publication allowance never implies memory access. BYOK bypasses platform billing but not activity, safety, or publication limits.
 
 ## Reservation and settlement
@@ -74,7 +76,7 @@ stateDiagram-v2
     Released --> [*]
 ```
 
-The API atomically checks the activity budget and creates a maximum-cost reservation. The provider adapter records an attempt before external I/O. On completion it appends actual usage and releases the difference. If the provider omits usage, a versioned tokenizer/pricing estimate is recorded as such and may later be reconciled. Timeout does not mean zero cost.
+The API atomically checks the activity budget and creates a maximum-cost reservation. The provider adapter records an attempt before external I/O. On completion it appends actual usage and releases the difference. Input the provider reports as served from its cache is settled at the model's cached price where the catalog has one (`cachedInputPerMTok`); the reservation never counts on it. If the provider omits usage, a versioned tokenizer/pricing estimate is recorded as such and may later be reconciled. Timeout does not mean zero cost.
 
 The PostgreSQL persistence boundary implements reservation as one private service-role command. It serializes the Owner-scoped idempotency key, locks the active Owner/Companion budget, validates the immutable reason registry and hard ceilings, then writes the attribution envelope and first ledger fact in the same transaction. Identical replay returns the original decision; request substitution fails. A rejected reservation appends `REJECTION` but does not change budget counters.
 

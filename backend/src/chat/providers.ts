@@ -46,6 +46,8 @@ export interface ModelResult {
   readonly text: string;
   /** All input tokens, cached or not. */
   readonly inputTokens: number;
+  /** How many of them the provider read from its cache, when it says so. */
+  readonly cachedTokens?: number;
   readonly outputTokens: number;
   /** The provider declined for safety reasons. */
   readonly refused: boolean;
@@ -77,6 +79,12 @@ export type CallModel = (model: CatalogModel, request: ModelRequest) => Promise<
 /** The part of the Claude SDK this file uses; tests pass a stand-in. */
 export type ClaudeClient = Pick<Anthropic, "beta">;
 
+/**
+ * A model's text as it can be kept: without the control characters one writes now and then (line breaks
+ * and tabs stay) and without half a character. PostgreSQL refuses a NUL in any text, and half a character in JSON.
+ */
+const storable = (text: string): string => text.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "").toWellFormed();
+
 const count = (value: unknown): number => (typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.round(value) : 0);
 
 async function callClaude(client: ClaudeClient, model: CatalogModel, request: ModelRequest): Promise<ModelResult> {
@@ -98,7 +106,7 @@ async function callClaude(client: ClaudeClient, model: CatalogModel, request: Mo
   }, { signal: request.signal });
   const usage = message.usage;
   return {
-    text: message.content.flatMap(block => (block.type === "text" ? [block.text] : [])).join(""),
+    text: storable(message.content.flatMap(block => (block.type === "text" ? [block.text] : [])).join("")),
     inputTokens: count(usage.input_tokens),
     outputTokens: count(usage.output_tokens),
     refused: message.stop_reason === "refusal",
@@ -159,10 +167,13 @@ async function callOpenAiCompatible(fetcher: typeof fetch, baseUrl: string, apiK
 export function readCompletion(answer: unknown): ModelResult {
   const body = (answer ?? {}) as {
     choices?: { message?: { content?: unknown; tool_calls?: unknown }; finish_reason?: unknown }[];
-    usage?: { prompt_tokens?: unknown; completion_tokens?: unknown; server_tool_use?: { tool_search?: unknown } | null };
+    usage?: { prompt_tokens?: unknown; completion_tokens?: unknown; prompt_cache_hit_tokens?: unknown;
+      prompt_tokens_details?: { cached_tokens?: unknown } | null; server_tool_use?: { tool_search?: unknown } | null };
   };
   const choice = Array.isArray(body.choices) ? body.choices[0] : undefined;
   const searched = body.usage?.server_tool_use;
+  // DeepSeek's name for it, and OpenAI's.
+  const cachedTokens = count(body.usage?.prompt_cache_hit_tokens ?? body.usage?.prompt_tokens_details?.cached_tokens);
   // Function calls, in the order asked for; one without an id, a name or arguments as text is not a call.
   const calls = (Array.isArray(choice?.message?.tool_calls) ? choice.message.tool_calls : []).flatMap((call: unknown): ToolCall[] => {
     const { id, function: asked } = (call ?? {}) as { id?: unknown; function?: { name?: unknown; arguments?: unknown } };
@@ -170,7 +181,7 @@ export function readCompletion(answer: unknown): ModelResult {
       ? [{ id, name: asked.name, arguments: asked.arguments }] : [];
   });
   return {
-    text: typeof choice?.message?.content === "string" ? choice.message.content : "",
+    text: typeof choice?.message?.content === "string" ? storable(choice.message.content) : "",
     inputTokens: count(body.usage?.prompt_tokens),
     outputTokens: count(body.usage?.completion_tokens),
     refused: choice?.finish_reason === "content_filter",
@@ -178,11 +189,12 @@ export function readCompletion(answer: unknown): ModelResult {
     // DeepSeek reports the searches it ran for the answer; other providers say nothing here.
     ...(searched && typeof searched === "object" ? { web: count(searched.tool_search) } : {}),
     ...(calls.length > 0 ? { toolCalls: calls } : {}),
+    ...(cachedTokens > 0 ? { cachedTokens } : {}),
   };
 }
 
 /** The HTTP status a failed call ended with, from our own error or the Claude SDK's; undefined when there was no answer at all. */
-const statusOf = (error: unknown): number | undefined => {
+export const statusOf = (error: unknown): number | undefined => {
   const status = (error as { status?: unknown } | null)?.status;
   return typeof status === "number" ? status : undefined;
 };

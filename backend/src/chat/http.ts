@@ -56,12 +56,13 @@
  *                                                      (the three /v0/feedback routes are the old screen's, on the same conversation)
  *   GET    /v0/support?cursor=                         the Owner's conversation with the team, newest first, and the unread count
  *   POST   /v0/support/messages                        { body, appVersion?, platform? }  the Owner writes to the team
- *   PUT    /v0/support/read                            the Owner has read everything shown
+ *   PUT    /v0/support/read                            { messageId? }  the Owner has read up to that message (without one: everything so far)
+ *   POST   /v0/app-errors                              AppErrorInput  the app crashed or met an error it did not expect (errors/report.ts)
  *   GET    /v0/companions/{id}/home-changes            up to 3 things that happened since the Owner last looked, and weeklyDue
  *   PUT    /v0/companions/{id}/home-changes/seen       the Owner has seen them
  *   GET    /v0/companions/{id}/week?from=YYYY-MM-DD    one week's numbers (default last week; from must be a Monday)
  *   GET|POST /v0/companions/{id}/days                  在一起, marriages, the Owner's own days and the firsts; { title, date } adds a day of their own
- *   DELETE /v0/companions/{id}/days/{dayId}           delete a day of their own
+ *   PATCH|DELETE /v0/companions/{id}/days/{dayId}     { title?, date? } changes a day of their own; delete it
  *   PUT|DELETE /v0/companions/{id}/marriage           { date }  marry it; DELETE: divorce, today
  *   GET|PUT /v0/companions/{id}/secret                 { phrase, meaning? }  the phrase only the two of them share (phrase null: none)
  *   GET|PUT /v0/companions/{id}/badges                 its badge wall (earned ones are recorded when read); PUT { public } shows or hides it
@@ -93,21 +94,24 @@ import type { ChatCatalog } from "./models.ts";
 import { checkConnection, type Connections } from "../connections/model.ts";
 import { newAgentToken } from "../agent/heartbeat.ts";
 import type {
-  CompanionPersona, ConnectionInput, ConnectionSaveResult, CompanionConnection, PersonaRefusal, SharedSkillRefusal, SkillRefusal, ToolConnectRefusal,
+  ChatPage, CompanionPersona, ConnectionInput, ConnectionSaveResult, CompanionConnection, PersonaRefusal, SharedSkillRefusal, SkillRefusal, ToolConnectRefusal,
   WorldEntryRefusal,
 } from "../../../contracts/chat.ts";
 import type { Tools } from "../tools/box.ts";
 import { McpError } from "../tools/mcp.ts";
-import { OLD_PERSONA_KEYS, PERSONA_KEYS, SKILL_CHARS, personaLimit, personaTexts, skillLine, type PersonaKey } from "./prompt.ts";
+import { OLD_PERSONA_KEYS, PERSONA_KEYS, SKILL_CHARS, heardWords, personaLimit, personaTexts, skillLine, type PersonaKey } from "./prompt.ts";
 import { checkRules } from "./reply-rules.ts";
 import { AGENT_SCOPES, type AgentScope, type ChatPort } from "./port.ts";
 import type { ChatReplies } from "./replies.ts";
-import { OWN_VOICE, RECORDING_TYPES, SAMPLE_TYPES, SpeechError, type Heard, type RecordingType, type SampleType, type Voices } from "./voices.ts";
+import { OWN_VOICE, RECORDING_TYPES, SAMPLE_TYPES, SpeechError, outOfMoney, type Heard, type RecordingType, type SampleType, type Voices } from "./voices.ts";
 import { minAppVersion, VERSION } from "../version.ts";
 import { MAX_CITY_CHARS, MAX_QUERY_CHARS, knownZone } from "./weather.ts";
 import { SafetyPipeline } from "./safety.ts";
 import { crisisSignal } from "./crisis.ts";
+import { aboutChild, admit, childAmong, ContentNotAllowed, refuse, storedItem, textOf, type Counted, type Surface } from "../content/guard.ts";
+import { contentCategory, type Setting } from "../content/rules.ts";
 import { promptLines, usablePromptTexts } from "./prompt-texts.ts";
+import { appErrorReport } from "../errors/report.ts";
 
 /** A voice message: at most a minute, sent as base64 in JSON. */
 const MAX_RECORDING_BYTES = 700 * 1024;
@@ -133,7 +137,7 @@ const ids = (value: unknown, min: number): string[] =>
 
 /** A JSON object body with only the allowed keys. */
 /**
- * The pictures of what was just deleted (a recalled message, a chat, a Companion's chats): the database
+ * The pictures of what was just deleted (a recalled message, a chat, a Companion's chats and avatar): the database
  * names them in `droppedImages` and they are deleted from Storage here, with the Owner's own sign-in.
  * The rest of the answer is the app's. A file that stays (Storage did not answer) hangs on no message:
  * the app may delete it.
@@ -533,18 +537,36 @@ function cursor(url: URL): [string | null, string | null] {
  * When the Owner's message just sent shows thoughts of suicide or self-harm (crisis.ts): recorded for
  * the team, and for HIGH the help lines (the operators' block CRISIS_HELP) go to the Owner's
  * conversation with the team, at most once a day (the database decides). A failure here must not
- * fail the send: the Companion's reply is told the same either way.
+ * fail the send: the Companion's reply is told the same either way. `messageId` null: the message was
+ * refused by the content rules and is not stored, and no Companion will answer it: the help still goes out.
  */
-async function noteCrisis(port: ChatPort, chatId: string, result: unknown): Promise<void> {
-  const message = (result as { message?: { id?: unknown; body?: unknown } } | null)?.message;
-  if (typeof message?.id !== "string" || typeof message.body !== "string" || port.crisisNote === undefined) return;
-  const signal = crisisSignal(message.body);
+async function noteCrisis(port: ChatPort, chatId: string, messageId: string | null, words: string): Promise<void> {
+  if (port.crisisNote === undefined) return;
+  const signal = crisisSignal(words);
   if (signal === null) return;
   try {
     const notice = signal.level === "HIGH" ? promptLines(usablePromptTexts(await port.promptTexts()), "CRISIS_HELP").join("\n") : "";
-    await port.crisisNote(chatId, message.id, signal.level, signal.category, notice);
+    if (messageId === null) await port.crisisRefused?.(chatId, signal.level, signal.category, notice);
+    else await port.crisisNote(chatId, messageId, signal.level, signal.category, notice);
   } catch (error) {
     console.error(`crisis note failed: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+/** Explicit words that are ordinary between adults are not to a Companion that is a child: by its persona, or by what was said before. */
+async function saidToChild(port: ChatPort, chatId: string, words: string): Promise<Setting | undefined> {
+  if (contentCategory(words) !== "SEXUAL_EXPLICIT") return undefined;
+  const { chat, items = [] } = await port.read(chatId, null, null) as Partial<ChatPage>;
+  return childAmong(port.content, words, (chat?.members ?? []).map(member => member.companionId), items.map(item => item.body ?? "").join("\n"));
+}
+
+/** What the Owner says to their Companions, typed or spoken, before it is stored: throws when the content rules stop it. */
+async function admitSaid(port: ChatPort, chatId: string, surface: Surface, words: string): Promise<Counted> {
+  try {
+    return await admit(port.content, surface, words, await saidToChild(port, chatId, words));
+  } catch (error) {
+    if (error instanceof ContentNotAllowed) await noteCrisis(port, chatId, null, words);
+    throw error;
   }
 }
 
@@ -570,11 +592,11 @@ async function birthDateRoute(call: Call): Promise<MvpHttpResponse> {
   if (method !== "PUT") return notFound();
   const date = birthDate(request);
   try {
-    return response(200, await port.saveOwnerBirthDate(date));
+    const { refused, ...saved } = await port.saveOwnerBirthDate(date) as { refused?: unknown };
+    // Adults only (the operators' switch): a date that makes the Owner under 18 is kept and refuses them from then on.
+    return refused === "UNDERAGE" ? response(403, { code: "UNDERAGE" }) : response(200, saved);
   } catch (error) {
     if (error instanceof PostgresPersistenceError && error.message === "birth date set") return response(409, { code: "BIRTH_DATE_SET" });
-    // Adults only (the operators' switch): a date that makes the Owner under 18 is refused and not kept.
-    if (error instanceof PostgresPersistenceError && error.message === "underage") return response(403, { code: "UNDERAGE" });
     throw error;
   }
 }
@@ -651,10 +673,22 @@ async function feedbackRoute(call: Call): Promise<MvpHttpResponse> {
   return response(201, await port.addFeedback(feedbackId, text(body(request, ["body"]).body, FEEDBACK_CHARS), retryKey(request, session.ownerId)));
 }
 
+async function appErrorsRoute(call: Call): Promise<MvpHttpResponse> {
+  const { request, port, method, response } = call;
+  if (method !== "POST") return notFound();
+  const report = appErrorReport(body(request, ["fatal", "message", "stack", "screen", "appVersion", "platform", "osVersion", "at"]));
+  return report === null ? invalid() : response(202, { accepted: await port.addAppError(report) });
+}
+
 async function supportRoute(call: Call): Promise<MvpHttpResponse> {
   const { request, session, port, url, path, method, response } = call;
   if (path.length === 2) return method === "GET" ? response(200, await port.support(...cursor(url))) : notFound();
-  if (path[2] === "read") return method === "PUT" ? response(200, await port.readSupport()) : notFound();
+  if (path[2] === "read") {
+    if (method !== "PUT") return notFound();
+    // Older apps send nothing: everything up to now.
+    const { messageId } = request.body === undefined || request.body === null ? {} as Record<string, unknown> : body(request, ["messageId"]);
+    return response(200, await port.readSupport(messageId === undefined || messageId === null ? null : id(messageId as string)));
+  }
   if (method !== "POST") return notFound();
   const { body: message, appVersion, platform } = body(request, ["body", "appVersion", "platform"]);
   if (!(appVersion === undefined || appVersion === null || (typeof appVersion === "string" && Array.from(appVersion.trim()).length <= 40))
@@ -682,6 +716,7 @@ async function featuresRoute(call: Call): Promise<MvpHttpResponse> {
     voiceClone: switches.voiceClone === true && replies.voices?.cloning === true,
     companionTools: switches.companionTools === true && tools !== undefined,
     companionWeather: switches.companionWeather === true && replies.weather !== undefined,
+    aiCompanionImport: true,
     connections: connections !== undefined, version: VERSION, ...(oldest === undefined ? {} : { minAppVersion: oldest }) } satisfies PlatformFeatures);
 }
 
@@ -742,7 +777,10 @@ async function voicesRoute(call: Call): Promise<MvpHttpResponse> {
   if (path.length !== 4) return notFound();
   const voice = !replies.voices?.available ? undefined : replies.voices.catalog.find(path[2]!) ?? await ownVoice(replies.voices, port, path[2]!);
   if (voice === undefined) return notFound();
-  // A sample made now (not one kept from before) used MiniMax points: book them like a voice message.
+  // A sample made now (not one kept from before) uses MiniMax points: made while the platform's daily cap has room, and booked like a voice message.
+  if (!replies.voices!.hasSample(voice.id) && (await port.voiceLeft()).capped !== undefined) {
+    throw new PostgresPersistenceError("DATABASE_UNAVAILABLE", "No voice sample is made while the platform's daily cap is reached.");
+  }
   let made: number | undefined;
   const clip = await replies.voices!.sample(voice, c => { made = c.characters; }).catch(() => {
     throw new PostgresPersistenceError("DATABASE_UNAVAILABLE", "The voice sample could not be made.");
@@ -787,7 +825,17 @@ async function daysRoute(call: Call): Promise<MvpHttpResponse> {
     if (typeof date !== "string" || !DATE.test(date)) return invalid();
     return response(200, await port.marry(companionId, date));
   }
-  if (path.length === 5) return method === "DELETE" ? response(200, await port.deleteDay(companionId, id(path[4]))) : notFound();
+  if (path.length === 5) {
+    const dayId = id(path[4]);
+    if (method === "DELETE") return response(200, await port.deleteDay(companionId, dayId));
+    if (method !== "PATCH") return notFound();
+    const { title, date } = body(request, ["title", "date"]);
+    if (title === undefined && date === undefined) return invalid();
+    const named = title === undefined ? null : text(title, 20);
+    if (date !== undefined && (typeof date !== "string" || !DATE.test(date))) return invalid();
+    if (named !== null && (hasCredential(named) || hasPromptInjection(named))) return invalid();
+    return response(200, await port.updateDay(companionId, dayId, named, date === undefined ? null : date as string));
+  }
   if (method === "GET") return response(200, await port.days(companionId));
   if (method !== "POST") return notFound();
   const { title, date } = body(request, ["title", "date"]);
@@ -1031,7 +1079,11 @@ async function sharedSkillsRoute(call: Call): Promise<MvpHttpResponse> {
       const reason = personaRefusal(value);
       if (reason !== null) return response(422, { code: "SKILL_REFUSED", field, reason } satisfies SharedSkillRefusal);
     }
-    return response(201, await port.shareSkill(companionId, skillId, summary));
+    // The skill may be older than the content rules (the new line is looked at with the request).
+    const counted = await admit(port.content, "SKILL", told);
+    const shared = await port.shareSkill(companionId, skillId, summary);
+    await counted(storedItem(shared));
+    return response(201, shared);
   }
   if (path.length === 3 && path[2] === "mine") return method === "GET" ? response(200, await port.mySharedSkills()) : notFound();
   if (path.length === 3) return method === "DELETE" ? response(200, await port.withdrawSharedSkill(id(path[2]))) : notFound();
@@ -1075,7 +1127,13 @@ async function personaRoute(call: Call): Promise<MvpHttpResponse> {
     const reason = personaRefusal(fields[key] ?? "");
     if (reason !== null) return response(422, { code: "PERSONA_REFUSED", field: key, reason } satisfies PersonaRefusal);
   }
-  return response(200, personaView(await port.savePersona(companionId, version, fields)));
+  // Read as it will stand with what is kept of the one there is: a body takes the place of all but the example dialogue (persona_save).
+  const { document } = await port.persona(companionId) as { document?: Record<string, unknown> };
+  if (aboutChild({ ...(fields.body === undefined ? document : { dialogueExamples: document?.dialogueExamples }), ...fields })) await refuse(port.content, "PERSONA", "MINOR_SEXUAL");
+  const counted = await admit(port.content, "PERSONA", textOf(fields), { talk: true });
+  const saved = personaView(await port.savePersona(companionId, version, fields));
+  await counted(null);
+  return response(200, saved);
 }
 
 async function diaryRoute(call: Call): Promise<MvpHttpResponse> {
@@ -1095,10 +1153,17 @@ async function chatsRoute(call: Call): Promise<MvpHttpResponse> {
     if (method !== "POST") return notFound();
     const input = body(request, ["companionIds", "title"]);
     const title = input.title === undefined || input.title === null ? null : text(input.title, 40);
-    return response(200, await port.open(ids(input.companionIds, 1), title, retryKey(request, session.ownerId)));
+    const companions = ids(input.companionIds, 1);
+    const opened = await port.open(companions, title, retryKey(request, session.ownerId));
+    // A Companion just made says the first word when its chat is opened (one nobody opens: the timer, chat_first_word_due).
+    const first = companions.length === 1 ? await port.firstWordBegin?.(companions[0]!).catch(() => undefined) : undefined;
+    if (first?.status !== "QUEUED") return response(200, opened);
+    replies.kick(first.chatId, port);
+    return response(200, { ...(opened as object), replying: true });
   }
   const chat = id(chatId);
   let result: unknown;
+  let counted: Counted | undefined;
   if (part === undefined && method === "GET") {
     const [beforeAt, beforeId] = cursor(url);
     result = await port.read(chat, beforeAt, beforeId);
@@ -1117,6 +1182,7 @@ async function chatsRoute(call: Call): Promise<MvpHttpResponse> {
     try {
       const words = wordless ? "" : text(input.body, 2000);
       const key = retryKey(request, session.ownerId);
+      counted = await admitSaid(port, chat, "CHAT", words);
       result = share === undefined ? await port.send(chat, words, mentions, key, images) : await port.send(chat, words, mentions, key, images, share);
     } catch (error) {
       if (error instanceof PostgresPersistenceError && error.code === "INVALID_STATE" && error.message === "image limit reached") {
@@ -1184,17 +1250,21 @@ async function chatsRoute(call: Call): Promise<MvpHttpResponse> {
     result = await port.voiceSent(chat, key);
     if (result === null) {
       // Checked before paying for recognition. Today's recordings are the ones recognised today, kept or not.
-      if ((await port.voiceLeft()).owner <= 0) return response(429, { code: "VOICE_LIMIT" });
+      const left = await port.voiceLeft();
+      if (left.capped === "BOTH") return response(503, { code: "VOICE_UNAVAILABLE" });
+      if (left.owner <= 0) return response(429, { code: "VOICE_LIMIT" });
       let heard: Heard;
       try {
         heard = await voices.transcribe(said.bytes, said.mime, AbortSignal.timeout(RECOGNITION_TIMEOUT_MS));
-      } catch {
+      } catch (error) {
+        if (outOfMoney(error)) await port.providerUnpaid?.(voices.catalog.provider.kind).catch(() => undefined);
         return response(503, { code: "VOICE_UNAVAILABLE" });
       }
       // Recognition is billed by length, understood or not: booked for the cost page and the day's limit.
       await port.voiceUsed("HEAR", heard.durationMs > 0 ? heard.durationMs : said.durationMs).catch(() => undefined);
-      const words = Array.from(heard.text.replace(/\s+/g, " ").trim()).slice(0, 2000).join("");
+      const words = Array.from(heardWords(heard.text)).slice(0, 2000).join("");
       if (words.length === 0) return response(422, { code: "VOICE_NOT_UNDERSTOOD" });
+      counted = await admitSaid(port, chat, "VOICE", words);
       result = await port.sendVoice(chat, words, said, key);
     }
   } else if (part === "messages" && action === "audio" && path.length === 6 && method === "GET") {
@@ -1203,7 +1273,13 @@ async function chatsRoute(call: Call): Promise<MvpHttpResponse> {
     return notFound();
   }
   // 危机关怀: what the Owner just said (typed or spoken) is checked here, whoever answers it.
-  if ((part === "messages" && messageId === undefined) || part === "voice") await noteCrisis(port, chat, result);
+  if ((part === "messages" && messageId === undefined) || part === "voice") {
+    const message = (result as { message?: { id?: unknown; body?: unknown } } | null)?.message;
+    if (typeof message?.id === "string") {
+      await counted?.(message.id);
+      if (typeof message.body === "string") await noteCrisis(port, chat, message.id, message.body);
+    }
+  }
   if (replying(result)) replies.kick(chat, port, session.pictures);
   return response((part === "messages" && action === undefined) || part === "voice" ? 201 : 200, result);
 }
@@ -1250,6 +1326,7 @@ const ROUTES: readonly (readonly [path: RegExp, route: (call: Call) => Promise<M
   [at("wallet"), walletRoute],
   [at("feedback(/:id/(messages|read))?"), feedbackRoute],
   [at("support(/(messages|read))?"), supportRoute],
+  [at("app-errors"), appErrorsRoute],
   [at("covenant(/accept)?"), covenantRoute],
   [at("push-devices/:id"), pushRoute],
   [at("export"), exportRoute],

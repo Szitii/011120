@@ -24,7 +24,8 @@ info:
     An unknown birth date counts as an adult.
 
     Words are 1 to 1000 characters and pass the community safety scan: a password or key is
-    refused (422 DM_CONTENT_BLOCKED); telephone numbers and e-mail addresses are sent as written. Limits per
+    refused (422 DM_CONTENT_BLOCKED), and so is what breaks the content rules (400 CONTENT_NOT_ALLOWED, see
+    the chat API); telephone numbers and e-mail addresses are sent as written. Limits per
     sender - 60 messages an hour, 20 new conversations a day (429 DM_LIMIT).
 servers:
 - url: /v0

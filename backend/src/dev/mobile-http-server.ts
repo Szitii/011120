@@ -83,15 +83,15 @@ const main = async (): Promise<void> => {
     ownerId: process.env.MOBILE_DEV_OWNER_ID ?? "00000000-0000-0000-0000-0000000001a1",
     chat,
   });
-  // Reminders and Companions that write first, checked every 20 seconds so the app can be built
-  // against them: a message that says 提醒 sets a reminder for one to two minutes later (the fake replies).
-  const reach = (due: "chat_reminder_due" | "chat_reach_due", what: string) => new BackgroundScheduler({
+  // Reminders, Companions that write first and the first word of a new one, checked every 20 seconds so
+  // the app can be built against them: a message that says 提醒 sets a reminder for one to two minutes later (the fake replies).
+  const reach = (due: "chat_reminder_due" | "chat_reach_due" | "chat_first_word_due", what: string) => new BackgroundScheduler({
     server: new PgOwnerExecutor(pool, null),
     portFor: subject => new PostgresChatAdapter(new PgOwnerExecutor(pool, subject)),
     due, what, platform: true,
-    write: (companionId, port) => chat.replies.reachOut(companionId, port),
+    write: (companionId, port) => due === "chat_first_word_due" ? chat.replies.firstWord(companionId, port) : chat.replies.reachOut(companionId, port),
   }).start(20_000);
-  const stops = [reach("chat_reminder_due", "reminder"), reach("chat_reach_due", "message of its own")];
+  const stops = [reach("chat_reminder_due", "reminder"), reach("chat_reach_due", "message of its own"), reach("chat_first_word_due", "first word")];
 
   // Close the pool only after the last request has finished.
   const shutdown = (): void => { stops.forEach(stop => stop()); server.close(() => { void pool.end(); }); };

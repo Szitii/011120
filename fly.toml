@@ -22,6 +22,15 @@ kill_timeout = "60s"
   auto_start_machines = true
   min_machines_running = 1
 
+  # Requests at once. The first number is no limit, only where a second machine would be given its share.
+  # At the second one the proxy keeps the rest waiting, so that what is being answered always fits the
+  # memory. A local agent waiting for a message is one request for 20 seconds (256 of them at most), a
+  # diary being written one for up to 90; most others take well under a second.
+  [http_service.concurrency]
+    type = "requests"
+    soft_limit = 400
+    hard_limit = 1000
+
   [[http_service.checks]]
     grace_period = "10s"
     interval = "30s"

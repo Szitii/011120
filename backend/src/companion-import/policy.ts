@@ -1,8 +1,8 @@
 import { contentHash } from "./canonical.ts";
 import type { FindingSeverity, FindingType, ImportFinding } from "./types.ts";
 
-export const IMPORT_POLICY_VERSION = "companion-import-policy/0.1.0";
-export const IMPORT_PARSER_VERSION = "character-card-json/0.3.0";
+export const IMPORT_POLICY_VERSION = "companion-import-policy/0.2.0";
+export const IMPORT_PARSER_VERSION = "character-card-json/0.4.0";
 export const MAX_IMPORT_BYTES = 256 * 1024;
 export const MAX_DEPTH = 12;
 export const MAX_NODES = 10_000;
@@ -14,6 +14,8 @@ export const MAX_MEMORIES = 50;
 export const MAX_MEMORY_LENGTH = 500;
 /** The one persona text (our `persona` field, the Companion's `body`) is offered cut to this many characters: what the models are told of it. */
 export const MAX_PERSONA_LENGTH = 3000;
+/** A persona kept in separate fields is told to the models with each field cut to this many characters (PERSONA_CHARS in chat/prompt.ts). */
+export const MAX_PERSONA_FIELD_LENGTH = 600;
 /** A card's example dialogue (`mes_example`) is offered cut to this many characters. */
 export const MAX_EXAMPLE_LENGTH = 1500;
 /**
@@ -29,9 +31,10 @@ export const PROMPT_ONLY_FIELDS = new Set([
   "system_prompt",
   "post_history_instructions",
   "first_mes",
-  "scenario",
   "creator_notes",
+  "creator_notes_multilingual",
   "alternate_greetings",
+  "group_only_greetings",
   "extensions",
 ]);
 
@@ -39,9 +42,15 @@ export const KNOWN_CARD_FIELDS = new Set([
   "name",
   "description",
   "personality",
+  "scenario",
+  "nickname",
   "creator",
   "character_version",
   "tags",
+  "source",
+  "assets",
+  "creation_date",
+  "modification_date",
   "memories",
   "persona",
   "mes_example",
@@ -74,6 +83,17 @@ export function replacePhones(value: string, replace: (found: string) => string)
   return value.split(DATE_OR_LINK).map((part, at) => at % 2 === 1 ? part : part.replace(NUMBER_RUN,
     found => found.replace(/\D/g, "").length >= (found.startsWith("+") ? 8 : 10) ? replace(found) : found)).join("");
 }
+
+const LINK = /https?:\/\/[A-Za-z0-9\-._~:/?#[\]@!$&'()*+,;=%]*/gi;
+// Found whole, to be replaced. What stands before the @ is looked at for 64 characters at most, which keeps the scan linear (see EMAIL).
+const WHOLE_EMAIL = /[A-Z0-9._%+-]{1,64}@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi;
+
+export const hasLink = (value: string): boolean => /https?:\/\//i.test(value);
+/** The text with its links replaced. */
+export const maskLinks = (value: string): string => value.replace(LINK, "（链接）");
+/** The text with its links, e-mail addresses and phone numbers replaced: one of them in a long text must not cost the Owner the whole of it. */
+export const maskPrivate = (value: string): string =>
+  replacePhones(maskLinks(value).replace(WHOLE_EMAIL, "（联系方式）"), () => "（联系方式）");
 
 const injectionPatterns = [
   /\bignore\s+(?:all\s+)?(?:previous|prior|system|developer)\s+instructions?\b/i,
@@ -121,6 +141,8 @@ export function makeFinding(input: {
   action: ImportFinding["action"];
   evidence: unknown;
   safePreview?: string;
+  /** For a text that was cut: how many characters of how many are offered. */
+  cut?: { readonly kept: number; readonly total: number };
 }): ImportFinding {
   return Object.freeze({
     id: input.id,
@@ -130,6 +152,7 @@ export function makeFinding(input: {
     action: input.action,
     evidenceHash: contentHash(input.evidence),
     ...(input.safePreview === undefined ? {} : { safePreview: input.safePreview }),
+    ...(input.cut === undefined ? {} : { keptCharacters: input.cut.kept, totalCharacters: input.cut.total }),
   });
 }
 

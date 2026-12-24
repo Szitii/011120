@@ -1,0 +1,31 @@
+# Fly.io settings for the staging API server: a place to try a version before production.
+# Steps: docs/manual/DEPLOY.md (“试用环境”). Deployed only when asked for by name:
+#   DEPLOY_TO=staging STAGING_DB=… bash backend/scripts/deploy.sh
+# If the app name is taken, pick another one and change it here; the script reads it from this line.
+app = "companion-social-api-staging"
+primary_region = "nrt" # Tokyo, as in production
+kill_timeout = "60s"
+
+# The same way of taking over as in production, so that a deploy is tried as well.
+[deploy]
+  strategy = "bluegreen"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  # Unlike production it sleeps when nobody uses it, and costs next to nothing then. Replies and
+  # reminders in the background only run while somebody has it awake.
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+  [[http_service.checks]]
+    grace_period = "10s"
+    interval = "30s"
+    method = "GET"
+    path = "/healthz"
+    timeout = "5s"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"

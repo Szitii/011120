@@ -13,6 +13,7 @@ const companion = "00000000-0000-0000-0000-0000000002a1";
 const chatId = "00000000-0000-0000-0000-00000000c001";
 const messageId = "00000000-0000-0000-0000-00000000d001";
 const picture = "chat/00000000-0000-0000-0000-00000000a001.jpg";
+const avatar = "avatar/00000000-0000-0000-0000-00000000a003.webp";
 const recalledMessage = { id: messageId, companionId: null, body: null, status: "RECALLED", images: [], share: null, audio: null };
 const request = (path: string, method = "POST"): MvpHttpRequest => ({ method, url: `/v0/${path}`, headers: {} });
 const replies = { kick: () => undefined } as unknown as ChatReplies;
@@ -64,17 +65,17 @@ it("calls chat_recall in the Postgres adapter", async () => {
   assert.deepEqual(seen, [["select public.chat_recall($1,$2) as payload", [chatId, messageId]]]);
 });
 
-it("deletes the Owner's chat pictures from Storage in one request, only real chat paths", async () => {
+it("deletes the Owner's chat pictures from Storage in one request, only real chat and avatar paths", async () => {
   const sent: [string, RequestInit][] = [];
   let status = 200;
   const send = (async (url: URL, init: RequestInit) => { sent.push([String(url), init]); return new Response("[]", { status }); }) as unknown as typeof fetch;
   const drop = storageDropPictures(new URL("https://project.example"), "pk", "owner-token", send);
-  await drop([picture, "posts/x.jpg", "chat/../secret.jpg"]);
+  await drop([picture, avatar, "posts/x.jpg", "chat/../secret.jpg"]);
   assert.equal(sent.length, 1);
   const [url, init] = sent[0]!;
   assert.equal(url, "https://project.example/storage/v1/object/media");
   assert.equal(init.method, "DELETE");
-  assert.deepEqual(JSON.parse(init.body as string), { prefixes: [picture] });
+  assert.deepEqual(JSON.parse(init.body as string), { prefixes: [picture, avatar] });
   assert.deepEqual(init.headers, { apikey: "pk", authorization: "Bearer owner-token", "content-type": "application/json" });
   await drop(["posts/x.jpg"]);
   assert.equal(sent.length, 1, "nothing to delete: no request");

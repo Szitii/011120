@@ -244,7 +244,7 @@ try {
     await pool.query(`insert into companion_private.owner_voices(id, owner_id, name, status, provider, provider_voice, consented_at) values
       ('own-aaaaaaaaaaaa', $1, '我的声音', 'READY', 'minimax', 'pv-ready', now()), ('own-bbbbbbbbbbbb', $1, '没做完的', 'CLONING', null, null, now())`, [closing]);
     const closed = await call<{ closed: boolean }>(fresh, "account", "DELETE");
-    assert.deepEqual([closed.status, closed.data], [200, { closed: true }]);
+    assert.deepEqual([closed.status, closed.data], [200, { closed: true }], "no day: nothing goes by itself");
     assert.deepEqual((await pool.query("select id, status, removed_at is not null as dated from companion_private.owner_voices where owner_id = $1", [closing])).rows,
       [{ id: "own-aaaaaaaaaaaa", status: "REMOVED", dated: true }], "its voices are left marked, to be deleted at the provider; an unfinished one had made nothing there");
     const after = (await pool.query(`select o.status, o.closed_at is not null as dated, u.banned_until > now() + interval '99 years' as banned,
@@ -265,6 +265,10 @@ try {
     assert.equal((await call(fresh, "account", "DELETE")).status, 403);
     assert.equal((await call(tokenA, "identity-context")).status, 200);
     await assert.rejects(uploadAvatar(), (error: unknown) => (error as { code?: string }).code === "42501", "a closed account uploads nothing");
+    // The one thing its sign-in still learns is that it is closed, and since when.
+    const standing = await call<{ status: string; since: string }>(fresh, "account/standing");
+    assert.deepEqual([standing.status, Object.keys(standing.data).sort(), standing.data.status, Date.now() - Date.parse(standing.data.since) < 60_000], [200, ["since", "status"], "CLOSED", true]);
+    assert.equal((await call(fresh, "support")).status, 403, "unlike a suspended one");
     // Gone from the community: the profile, the post, the search.
     assert.deepEqual([(await community(tokenA, A, `profile/${mine.data.id}`)).status, (await community(tokenA, A, `posts/${said.data.id}`)).status, await finds()],
       [404, 404, false]);

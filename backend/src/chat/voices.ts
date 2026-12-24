@@ -51,6 +51,10 @@ export class SpeechError extends Error {
   }
 }
 
+/** The provider's account is out of money (MiniMax: 1008, insufficient balance). */
+export const outOfMoney = (error: unknown): boolean =>
+  error instanceof SpeechError && (error.code === "REFUSED_1008" || error.code === "HTTP_402");
+
 /** What a speaker needs to know of a voice: the provider's id of it. A voice of the catalog, or one cloned for an Owner. */
 export type SpokenVoice = Pick<VoiceEntry, "id" | "providerVoice">;
 
@@ -210,9 +214,11 @@ export class MiniMaxTranscriber implements Transcriber {
     form.set("response_format", "json");
     form.set("file", new Blob([bytes], { type }), `voice.${RECORDING_TYPES[type]}`);
     const response = await this.#fetch(this.#url, { method: "POST", signal, headers: { authorization: `Bearer ${this.#key}` }, body: form });
-    if (!response.ok) throw new Error(`speech recognition answered HTTP ${response.status}`);
-    const payload = await response.json() as { text?: unknown; duration?: unknown };
-    if (typeof payload.text !== "string") throw new Error("speech recognition answered in an unexpected shape");
+    if (!response.ok) throw new SpeechError(`HTTP_${response.status}`, `speech recognition answered HTTP ${response.status}`);
+    const payload = await response.json() as { text?: unknown; duration?: unknown; base_resp?: { status_code?: unknown } };
+    const status = payload.base_resp?.status_code;
+    if (typeof status === "number" && status !== 0) throw new SpeechError(`REFUSED_${status}`, `speech recognition refused: ${status}`);
+    if (typeof payload.text !== "string") throw new SpeechError("BAD_ANSWER", "speech recognition answered in an unexpected shape");
     const seconds = payload.duration;
     return { text: payload.text, durationMs: typeof seconds === "number" && seconds > 0 ? Math.round(seconds * 1000) : 0 };
   }
@@ -379,6 +385,9 @@ export class Voices {
     }
     return clip;
   }
+
+  /** The sample is there already: hearing it again costs nothing. */
+  hasSample(id: string): boolean { return this.#samples.has(id); }
 
   /** A voice that is gone needs no sample kept. */
   dropSample(id: string): void { this.#samples.delete(id); }

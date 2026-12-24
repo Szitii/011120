@@ -4,13 +4,14 @@
  * Owner's conversation with the team at most once a day, and the console lists it for 主管 and 客服.
  */
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import pg from "pg";
 import { createMobileDevHttpServer } from "../src/dev/mobile-http-server.ts";
 import { createPgPool, PgOwnerExecutor } from "../src/persistence/postgres/index.ts";
 import { PostgresChatAdapter } from "../src/chat/postgres.ts";
 import { promptBlock } from "../src/chat/prompt-texts.ts";
+import { ChatReplies } from "../src/chat/replies.ts";
 import type { Chat, ChatSendResult } from "../../contracts/chat.ts";
 
 const connectionString = process.env.DATABASE_URL;
@@ -115,6 +116,47 @@ try {
       client.release();
     }
     passed("only the API server records a crisis, and only for the signed-in Owner's own message");
+  }
+
+  {
+    // What the word list does not know and the model that writes the reply does (migration 0137): its mark is
+    // recorded on the Owner's message, and reaches nobody.
+    const kept = await events(), before = await notices();
+    await pool.query("update companion_private.crisis_events set created_at = created_at - interval '25 hours' where owner_id = $1", [A.owner]);
+    // What was said before is answered and an hour old; what is written here is shown at once, without the typing.
+    for (let i = 0; i < 200 && (await pool.query("select 1 from companion_private.chat_messages where chat_id = $1 and status = 'PENDING'", [direct.id])).rowCount! > 0; i += 1) {
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    const shown = (ago: string) => pool.query(`update companion_private.chat_messages set shown_at = now() - $2::interval, typing_at = null
+      where chat_id = $1 and shown_at > now() - $2::interval`, [direct.id, ago]);
+    await shown("1 hour");
+    await pool.query("update companion_private.chat_messages set shown_at = shown_at + interval '1 minute' where chat_id = $1 and companion_id is not null", [direct.id]);
+    const says = async (body: string, ...lines: string[]) => {
+      const sent = await portA.send(direct.id, body, [], createHash("sha256").update(randomUUID()).digest("hex")) as ChatSendResult;
+      await new ChatReplies({ reply: async () => ({ messages: lines }) }).drain(direct.id, portA);
+      await shown("0 seconds");
+      const said = (await pool.query("select body from companion_private.chat_messages where chat_id = $1 and companion_id is not null and status = 'SENT' order by created_at desc, part desc limit 1", [direct.id])).rows[0].body as string;
+      assert.doesNotMatch(said, /危机/, "the mark is in no message");
+      return { id: sent.message.id, event: (await events()).find(event => event.message_id === sent.message.id) };
+    };
+    const read = await says("今晚过后就不用再麻烦大家了", "先别挂，我在这儿。你现在在哪儿？", "[危机:严重]");
+    assert.deepEqual(read.event, { chat_id: direct.id, message_id: read.id, companion_id: A.companion, level: "HIGH", category: "SUICIDE", notified: true });
+    assert.equal(await notices(), before + 1, "and the Owner gets the help lines, as for a word the list knows");
+    // The list had it as CONCERN, the model as HIGH: one event, the more serious one.
+    const both = await says("活着没意思，药我都准备好了", "把药先放下好不好。[危机：严重]");
+    assert.deepEqual([both.event!.level, both.event!.notified, (await events()).filter(event => event.message_id === both.id).length], ["HIGH", false, 1]);
+    assert.equal((await says("有点累", "抱抱 [危机:担心]")).event!.level, "CONCERN");
+    assert.equal((await says("今天好开心", "真好")).event, undefined, "no mark, nothing recorded");
+    // Only a fresh shown reply of the Owner's own Companion.
+    const reply = (await pool.query("select id from companion_private.chat_messages where chat_id = $1 and companion_id is not null order by created_at desc limit 1", [direct.id])).rows[0].id as string;
+    const portB = new PostgresChatAdapter(new PgOwnerExecutor(pool, "00000000-0000-0000-0000-0000000000b1"));
+    assert.deepEqual(await portB.crisisFlag(reply, "HIGH", "x"), { recorded: false, notified: false });
+    await pool.query("update companion_private.chat_messages set shown_at = now() - interval '11 minutes', typing_at = null where id = $1", [reply]);
+    assert.deepEqual(await portA.crisisFlag(reply, "HIGH", "x"), { recorded: false, notified: false });
+    assert.equal((await events()).length, kept.length + 3);
+    // Leave the four events of before for the console's list.
+    await pool.query("delete from companion_private.crisis_events where owner_id = $1 and not (message_id = any($2))", [A.owner, kept.map(event => event.message_id)]);
+    passed("a crisis the model read is recorded like one the word list found, once, at the more serious level, and its mark reaches nobody");
   }
 
   {

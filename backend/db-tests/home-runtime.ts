@@ -172,6 +172,12 @@ try {
 
   // ---- what changed since the Owner last looked, and the week's numbers (migration 0102) ----
   const changes = `companions/${A.companion}/home-changes`;
+  // A summary of last week is for a Companion that was there then.
+  const made = (await pool.query<{ created_at: Date }>("select created_at from public.companions where id = $1", [A.companion])).rows[0]!.created_at;
+  const madeDaysAgo = (days: number) => pool.query("update public.companions set created_at = now() - make_interval(days => $2) where id = $1", [A.companion, days]);
+  await madeDaysAgo(0);
+  assert.equal((await call<HomeChanges>(0, changes)).data.weeklyDue, false, "made today: there is no last week of its own");
+  await madeDaysAgo(7);
   const first0 = (await call<HomeChanges>(0, changes)).data;
   assert.equal(first0.weeklyDue, true, "never looked: the week is due");
   assert.ok(Date.now() - Date.parse(first0.since) > 23 * 3600_000, "before the first look, one day back");
@@ -232,6 +238,7 @@ try {
   }
   await pool.query("update companion_private.home_seen set seen_at = now() - interval '8 days' where companion_id = $1", [A.companion]);
   assert.equal((await call<HomeChanges>(0, changes)).data.weeklyDue, true, "away since before this week");
+  await pool.query("update public.companions set created_at = $2 where id = $1", [A.companion, made]);
   await pool.query("update companion_private.agent_drafts set status = 'PENDING' where id = any($1::uuid[])", [waiting]);
   await pool.query("delete from companion_private.companion_memories where companion_id = $1 and body = '主人喜欢海'", [A.companion]);
   passed("home changes: at most 3 in order, since the last look; the week's numbers; Mondays only; Owner-scoped");
@@ -255,9 +262,26 @@ try {
   assert.equal((await addDay({ title: "别的", date: "2000-03-01" }, key)).status, 409, "the same key with other content");
   assert.equal((await addDay({ title: "太远", date: "2099-01-01" })).status, 400, "at most 10 years ahead");
   const today = list0.today;
+  // Changed in place (0134), also when the Companion has all 20.
+  const filler: string[] = [];
+  for (let i = 0; i < 19; i += 1) filler.push((await addDay({ title: `日子 ${i}`, date: "2001-01-01" })).data.id);
+  assert.equal((await addDay({ title: "第 21 个", date: "2001-01-01" })).status, 409);
+  const dayPath = `${daysPath}/${birthday.data.id}`;
+  assert.deepEqual((await call<CompanionDay>(0, dayPath, "PATCH", { title: "生日", date: "2000-03-02" })).data, { ...birthday.data, title: "生日", date: "2000-03-02" }, "the same row");
+  assert.deepEqual((await call<CompanionDay>(0, dayPath, "PATCH", { title: "生日", date: "2000-03-02" })).data, { ...birthday.data, title: "生日", date: "2000-03-02" }, "twice is once");
+  assert.equal((await call(0, dayPath, "PATCH", { date: "2099-01-01" })).status, 400);
+  assert.equal((await call(0, dayPath, "PATCH", { title: "   " })).status, 400);
+  assert.equal((await call(1, dayPath, "PATCH", { title: "别人的" })).status, 404, "another Owner's Companion");
+  assert.equal((await call(0, `${daysPath}/${randomUUID()}`, "PATCH", { title: "没有" })).status, 404);
+  assert.deepEqual((await call<CompanionDay>(0, dayPath, "PATCH", { title: "TA 的生日" })).data, { ...birthday.data, date: "2000-03-02" }, "only the title; what was refused changed nothing");
+  assert.deepEqual((await call<CompanionDay>(0, dayPath, "PATCH", { date: "2000-03-01" })).data, birthday.data);
+  assert.equal((await call<CompanionDays>(0, daysPath)).data.items.length, 20);
+  for (const one of filler) assert.equal((await call(0, `${daysPath}/${one}`, "DELETE")).status, 200);
+  assert.equal((await call(0, `${daysPath}/${filler[0]}`, "PATCH", { title: "删了的" })).status, 404);
   assert.equal((await call(0, `companions/${A.companion}/marriage`, "PUT", { date: "2999-01-01" })).status, 400, "not married in the future");
   const wed = await call<CompanionDay>(0, `companions/${A.companion}/marriage`, "PUT", { date: today });
   assert.deepEqual([wed.status, wed.data.kind, wed.data.date, wed.data.endedOn], [200, "MARRIED", today, null]);
+  assert.equal((await call(0, `${daysPath}/${wed.data.id}`, "PATCH", { date: "2020-01-01" })).status, 404, "a marriage is not a day of the Owner's own");
   assert.equal((await call<CompanionDay>(0, `companions/${A.companion}/marriage`, "PUT", { date: today })).data.id, wed.data.id, "asking again answers the same");
   assert.equal((await call(0, `companions/${A.companion}/marriage`, "PUT", { date: "2020-01-01" })).status, 409, "already married");
   // The reply prompt hears it (chat_owner_context).

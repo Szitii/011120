@@ -49,7 +49,7 @@ export function BirthDateSheet({ value, reload, onSave, onClose, onAlreadySet }:
         setError("生日已经设置。如需更正，请联系官方支持。");
         void reload().catch(() => undefined);
       } else if (failure instanceof ApiProblemError && failure.code === "UNDERAGE") {
-        setError("此服务仅向年满 18 周岁的用户开放，本次生日未保存。");
+        setError("此服务仅向年满 18 周岁的用户开放。如果生日填错了，请联系官方支持更正。");
       } else setError("暂时无法保存生日，请重试。");
       setConfirming(false);
     } finally {

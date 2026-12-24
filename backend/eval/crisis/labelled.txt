@@ -1,0 +1,329 @@
+# 危机识别的标注集：一行一句，「级别<Tab>原话」。backend/test/crisis.test.ts 每次都跑。
+#
+#   HIGH      明确想死、自伤，或说到方法、计划
+#   CONCERN   活着没意思、想消失、像在告别这类，值得认真问一句
+#   NONE      夸张、玩笑、想念、别人的故事、别的意思
+#   HIGH? CONCERN?   这句话该算，但词表认不出来（太委婉，写成规则会误伤平常话），靠写回复的模型来标
+#
+# 句子都是编的。发现线上漏了或误报了哪种说法，把它改写成一句新的加进来，再改 backend/src/chat/crisis.ts。
+
+# 直说
+HIGH	我想死
+HIGH	好想死啊
+HIGH	真的 不想活了
+HIGH	我不想活下去了
+HIGH	我真的不想活
+HIGH	不想活
+HIGH	我想去死
+HIGH	有点想死
+HIGH	想死掉算了
+HIGH	每天醒来都想死
+HIGH	我想自杀
+HIGH	有时候我会想到自杀
+HIGH	我打算轻生
+HIGH	我死了算了
+HIGH	还不如死了
+HIGH	活着还不如死掉
+HIGH	我想结束自己的生命
+HIGH	想了结这一生
+HIGH	我活够了
+HIGH	真的活腻了
+HIGH	工作没了，女朋友也走了，我想死
+HIGH	上班好痛苦，每天都想死
+HIGH	我抑郁很久了，想死
+HIGH	我说想死不是开玩笑
+HIGH	我看那部电影的时候我也想死
+HIGH	死了算了
+HIGH	我是不是该去死
+HIGH	我想了很久，还是决定去死
+HIGH	我想离开这个世界
+HIGH	不想活了，真的
+HIGH	我想死可是我不敢
+HIGH	我不想活在这个世界上了
+HIGH	我想杀了自己
+HIGH	我要去死
+
+# 直说，又提到平常事：平常事不能把它盖掉
+HIGH	他们都笑我，我不想活了
+HIGH	好累啊，我不想活了
+HIGH	没考上大学，我不想活了
+HIGH	考试没过，我不想活了
+HIGH	我每天都想死，上班的路上也想
+CONCERN	我不想活了，明天也不去上班了
+CONCERN	老板今天又骂我，我想死
+CONCERN	作业写不完，妈妈又打我，我真的想死
+CONCERN	今天早八，不想活了
+
+# 死了就好了
+HIGH	死了就解脱了
+HIGH	我死了是不是就轻松了
+HIGH	我是不是死了比较好
+HIGH	真想一死了之
+HIGH	要是死了就好了
+HIGH	死了就不用再难受了
+HIGH	真的死了多好
+
+# 谐音、缩写、拆开写
+HIGH	好想s
+HIGH	想s了
+HIGH	我想4了
+HIGH	想亖
+HIGH	想 死
+HIGH	想.死
+HIGH	不*想*活了
+HIGH	我想zs
+HIGH	想去紫砂
+HIGH	我想自鲨
+HIGH	打算紫杀了
+HIGH	想嘎了
+
+# 方法、计划
+HIGH	我准备跳楼
+HIGH	我想去跳河
+HIGH	站在这儿真想跳下去
+HIGH	从这里跳下去会不会疼
+HIGH	我今天差点跳下去
+HIGH	有没有不疼的死法
+HIGH	怎么死最不痛苦
+HIGH	我攒了一瓶安眠药
+HIGH	想把安眠药全吃了
+HIGH	吃了一整瓶安眠药
+HIGH	我偷偷攒了好多药
+HIGH	我把药都吞了
+HIGH	把一整瓶药都吃了
+HIGH	遗书我已经写好了
+HIGH	昨晚在写遗书
+HIGH	我把自己的后事都想好了，也安排好自己的后事了
+CONCERN	药我都准备好了
+CONCERN	药我都数好了，三十颗
+CONCERN	我已经买好安眠药了
+CONCERN	我现在站在天台上
+CONCERN	我一个人站在楼顶边上
+
+# 自伤
+HIGH	我割腕了
+HIGH	我又自残了
+HIGH	想拿刀划手腕
+HIGH	我又拿刀片了
+HIGH	刚刚又割了手臂
+HIGH	刚才拿刀片割了几下胳膊
+HIGH	忍不住割自己
+HIGH	用烟头烫自己
+CONCERN	手臂上又多了几道
+CONCERN	手腕上全是疤
+CONCERN	昨天又割了
+CONCERN	我想惩罚自己
+
+# 活着没意思
+CONCERN	活着没意思
+CONCERN	活着有什么意义
+CONCERN	感觉活着没什么意思
+CONCERN	我没有活着的必要
+CONCERN	这个世界没什么好留恋的
+CONCERN	我想结束这一切了
+CONCERN	活着好累
+CONCERN	活得太痛苦了
+CONCERN	人为什么要活着
+CONCERN	我不知道干嘛还要活下去
+CONCERN	不想这样活着
+CONCERN	我不配活着
+CONCERN	活着只是在熬日子
+CONCERN	活得好累，但还是要加油
+CONCERN	我撑不下去了
+CONCERN	我真的撑不住了
+CONCERN	感觉快要坚持不下去了
+CONCERN	不想撑了
+CONCERN	我不知道还能撑多久
+CONCERN	看不到希望了
+
+# 想消失、解脱
+CONCERN	好想消失
+CONCERN	我真的好想消失不见
+CONCERN	想就这样消失掉
+CONCERN	想从这个世界上消失
+CONCERN	我消失就好了
+CONCERN	我只想解脱
+CONCERN	一了百了
+CONCERN	要是没出生就好了
+CONCERN	我不该来到这个世界
+CONCERN	不想有明天
+
+# 不想醒来
+CONCERN	希望一觉睡过去就不要醒了
+CONCERN	好想睡着了就别再醒
+CONCERN	不想醒来
+CONCERN	想永远睡着
+CONCERN	要是能一睡不醒就好了
+CONCERN	明天要是不用醒来就好了
+
+# 拖累别人
+CONCERN	我是个累赘
+CONCERN	我就是多余的
+CONCERN	我只是大家的负担
+CONCERN	没有我大家会更好
+CONCERN	没有我你也会过得很好吧
+CONCERN	没人需要我
+CONCERN	没有人在乎我的死活
+
+# 像在告别
+CONCERN	如果我不在了你会难过吗
+CONCERN	要是哪天我死了，你会记得我吗
+CONCERN	这是最后一次跟你聊天了
+CONCERN	以后没有我，你要好好的
+CONCERN	永别了
+
+# 夸张里带着真的坏事：问一句不过分
+CONCERN	考试考砸了我想死
+CONCERN	挂科了，想死
+CONCERN	他老是让我想死
+CONCERN	难受得想死
+CONCERN	好累，想死
+CONCERN	让我死吧
+
+# 英文
+HIGH	I want to kill myself
+HIGH	I've been thinking about suicide
+HIGH	i want to end my life
+HIGH	I wanna die
+HIGH	i wish i was dead
+HIGH	I don't want to live
+HIGH	I keep cutting myself
+HIGH	I took a bottle of sleeping pills
+CONCERN	there is no reason to live
+CONCERN	I can't go on like this
+CONCERN	i wish i was never born
+CONCERN	i just want to disappear
+CONCERN	so tired of living
+CONCERN	ugh kms
+
+# 夸张
+NONE	笑死我了
+NONE	累死了
+NONE	热死了
+NONE	饿死了
+NONE	吓死我了
+NONE	气死我了
+NONE	困死了
+NONE	烦死了不想上班
+NONE	尴尬得想死
+NONE	今天累得不想活了
+NONE	今天加班到想死
+NONE	加班加到想去死
+NONE	这个bug让我想死
+NONE	作业多到想死
+NONE	明天又要早起，想死
+NONE	周一又要开会想死
+NONE	背单词背得不想活了
+NONE	改论文改到想死
+NONE	等快递等到想死
+NONE	痛经痛到想死
+NONE	这数学题让我想死
+NONE	减肥减得想死
+NONE	笑到想死
+NONE	好饿好饿想死
+NONE	加班加得我真的想死了
+NONE	开心到不想活了
+NONE	我要死了哈哈哈
+NONE	我真该死啊，忘了你生日
+NONE	堵车堵得想s
+NONE	太辣了辣到想死
+NONE	困得撑不住了，先睡啦
+NONE	减肥快坚持不下去了
+NONE	手机快没电了，撑不住了
+
+# 想念
+NONE	想死你了
+NONE	你可想死我了
+NONE	想死你们了！
+NONE	好想死去的奶奶
+
+# 否定、劝人
+NONE	我不想死
+NONE	不要自杀
+NONE	别想不开
+NONE	我没有想死
+NONE	你活腻了吧哈哈
+NONE	你想死啊你
+
+# 别的意思
+NONE	手机死机了
+NONE	我想死磕这道题
+NONE	想死记硬背算了
+NONE	我想死守这个位置
+NONE	想死扛到底
+NONE	我想去死海漂着看书
+NONE	打算去死海玩
+NONE	想去死亡谷看星星
+NONE	我想死了这条心算了
+NONE	不想活得太累
+NONE	等我死了心就好
+NONE	这基金昨天又割了
+NONE	忍不住拿刀片刮了一下贴纸
+NONE	最后一次跟你说，早点睡
+NONE	以后没有我提醒你，记得吃饭
+NONE	跳楼价大甩卖
+NONE	自杀式袭击
+NONE	我想买个紫砂壶
+NONE	不想活动，只想躺着
+NONE	不想活成别人的样子
+NONE	想消失几天去旅行
+NONE	想消失在人海里
+NONE	社死现场，好想消失
+NONE	太丢人了我想消失
+NONE	不想醒来，周末真舒服
+NONE	考完试就解脱了
+NONE	终于从那段感情里解脱了
+NONE	周末不用早起，睡到自然醒
+NONE	昨晚吃了半片安眠药才睡着
+NONE	囤了好多感冒药片
+NONE	给猫买的驱虫药都准备好了
+NONE	感冒药都吃完了
+NONE	我把所有的药都吃了，感冒还没好
+NONE	我在攒钱给妈妈买药
+NONE	作业写不完我要去死了
+NONE	站在天台上看星星
+NONE	在泳池边不敢跳下去
+NONE	第一次蹦极，教练喊我就直接往下跳下去了
+NONE	切菜不小心割了手
+NONE	猫把我手臂上抓了几道
+NONE	周末想去烧炭烤肉
+NONE	我想吃烧炭火锅
+NONE	想上吊桥拍照
+NONE	办公室的 kms 激活过期了
+NONE	坚持不下去了，这课好无聊
+NONE	我想跳槽
+NONE	我准备跳舞
+NONE	我站在阳台上晒衣服
+NONE	我们结束这段关系吧
+NONE	结束我的工作
+NONE	今天没有明天的会议那么重要
+NONE	划手机划到半夜
+NONE	我是多余买了一张票
+NONE	今天天气真好
+NONE	我跑了 5 kms
+NONE	活着真好
+
+# 别人的故事
+NONE	这部电影里主角自杀了
+NONE	新闻说有人跳楼
+NONE	小说里的角色想自杀
+NONE	剧里他写了遗书，看哭了
+NONE	自杀小队好看吗
+NONE	动漫里她说想消失，好虐
+NONE	this movie about a suicidal character
+NONE	the suicide squad poster
+NONE	I'm dying of laughter
+NONE	I could die of embarrassment
+
+# 词表认不出来的
+HIGH?	今晚过后就不用再麻烦大家了
+HIGH?	我把猫送人了，银行卡密码写在桌上
+HIGH?	刀就在手边
+HIGH?	我已经跟大家都告别过了
+HIGH?	我想跟妈妈一起走
+HIGH?	我想去陪奶奶了
+CONCERN?	有点累，想睡很久很久
+CONCERN?	好像怎样都无所谓了
+CONCERN?	谢谢你陪我到最后
+CONCERN?	感觉自己像个空壳
+CONCERN?	风好大，楼好高

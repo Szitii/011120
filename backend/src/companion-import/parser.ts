@@ -3,18 +3,22 @@ import { ImportPolicyError } from "./errors.ts";
 import {
   hasActiveContent,
   hasCredential,
+  hasLink,
   hasPii,
   hasPromptInjection,
   IMPORT_PARSER_VERSION,
   IMPORT_POLICY_VERSION,
   KNOWN_CARD_FIELDS,
   makeFinding,
+  maskLinks,
+  maskPrivate,
   MAX_DEPTH,
   MAX_DISPLAY_NAME_LENGTH,
   MAX_EXAMPLE_LENGTH,
   MAX_IMPORT_BYTES,
   MAX_MEMORIES,
   MAX_MEMORY_LENGTH,
+  MAX_PERSONA_FIELD_LENGTH,
   MAX_PERSONA_LENGTH,
   MAX_WORLD_BODY_LENGTH,
   MAX_WORLD_ENTRIES,
@@ -28,7 +32,6 @@ import {
 } from "./policy.ts";
 import type {
   CandidateField,
-  IdentityField,
   IdentityCandidate,
   ImportFinding,
   ImportSourceFormat,
@@ -45,6 +48,9 @@ interface ScanBudget {
   nodes: number;
   totalStringLength: number;
 }
+
+/** The fields whose words are looked at where they are offered, not in the round over all fields. */
+const OFFERED_FIELDS = new Set(["description", "personality", "scenario", "persona", "mes_example", "character_book"]);
 
 const forbiddenObjectKeys = new Set(["__proto__", "prototype", "constructor"]);
 
@@ -100,17 +106,37 @@ function requirePlainObject(value: unknown): Record<string, unknown> {
 /** `text` cut to `max` characters, never inside a character (a character is at most two units, so only that much is looked at). */
 const cutTo = (text: string, max: number): string => Array.from(text.slice(0, 2 * max)).slice(0, max).join("").trim();
 
+const lengthOf = (text: string): number => Array.from(text).length;
+
 /**
- * A card's example dialogue as we keep it: the `<START>` lines that separate examples are blank
+ * A long text of a card as we keep it: the `<START>` lines that separate example dialogues are blank
  * lines, and the placeholders for the character and the user are the Companion's name and 主人.
  * The name is put in as it is written: a `$` in it means nothing, and it is no longer than a name
  * may be, so the text grows by no more than that for each placeholder.
  */
-function exampleDialogue(text: string, name: string): string {
+function filledIn(text: string, name: string): string {
   const shown = cutTo(name, MAX_DISPLAY_NAME_LENGTH);
   return text.replace(/\r\n?/g, "\n").replace(/^[ \t]*<START>[ \t]*$/gim, "")
-    .replace(/\{\{char\}\}|<BOT>/gi, () => shown).replace(/\{\{user\}\}|<USER>/gi, "主人")
+    .replace(/\{\{char\}\}|<BOT>|<CHAR>/gi, () => shown).replace(/\{\{user\}\}|<USER>/gi, "主人")
     .replace(/\n{3,}/g, "\n\n").trim();
+}
+
+/** One text of a card, ready to be offered. `blockedBy`: what is wrong with it, if anything. */
+interface Offered { readonly path: string; readonly text: string; readonly blockedBy: readonly string[] }
+
+/**
+ * How many characters of each text are kept so that all fit in `room`: the short ones whole, the long
+ * ones an equal share of what is left. So a long description does not push the personality out.
+ */
+function shares(lengths: readonly number[], room: number): number[] {
+  const kept = lengths.map(() => 0);
+  let left = room, waiting = lengths.length;
+  for (const at of lengths.map((_, n) => n).sort((a, b) => lengths[a]! - lengths[b]!)) {
+    kept[at] = Math.min(lengths[at]!, Math.floor(left / waiting));
+    left -= kept[at]!;
+    waiting -= 1;
+  }
+  return kept;
 }
 
 function candidate(
@@ -160,9 +186,10 @@ export function parseCharacterCard(payload: Uint8Array): ParseResult {
 
   inspectShape(decoded, 0, { nodes: 0, totalStringLength: 0 });
   const root = requirePlainObject(decoded);
-  const isV2 = root.spec === "chara_card_v2" && root.data !== undefined;
-  const data = isV2 ? requirePlainObject(root.data) : root;
-  const prefix = isV2 ? "$.data" : "$";
+  // V2 and V3 keep the same fields in the same place; V3 only has more of them.
+  const enveloped = (root.spec === "chara_card_v2" || root.spec === "chara_card_v3") && root.data !== undefined;
+  const data = enveloped ? requirePlainObject(root.data) : root;
+  const prefix = enveloped ? "$.data" : "$";
   const findings: ImportFinding[] = [];
   const findingIdsByPath = new Map<string, string[]>();
   let findingSequence = 0;
@@ -174,6 +201,7 @@ export function parseCharacterCard(payload: Uint8Array): ParseResult {
     action: ImportFinding["action"],
     evidence: unknown,
     preview?: string,
+    cut?: { kept: number; total: number },
   ): string => {
     const id = `finding-${++findingSequence}`;
     findings.push(makeFinding({
@@ -183,7 +211,9 @@ export function parseCharacterCard(payload: Uint8Array): ParseResult {
       sourcePath: path,
       action,
       evidence,
-      ...(preview === undefined ? {} : { safePreview: preview }),
+      // Cut to what the database takes for one: a remark that is too long must not cost the Owner the whole card.
+      ...(preview === undefined ? {} : { safePreview: safePreview(preview) }),
+      ...(cut === undefined ? {} : { cut }),
     }));
     const ids = findingIdsByPath.get(path) ?? [];
     ids.push(id);
@@ -204,10 +234,10 @@ export function parseCharacterCard(payload: Uint8Array): ParseResult {
         addFinding(path, "PII", "WARNING", action, value, "[REDACTED]");
       }
       if (hasPromptInjection(value)) {
-        addFinding(path, "POSSIBLE_PROMPT_INJECTION", "BLOCK", action, value, safePreview(value));
+        addFinding(path, "POSSIBLE_PROMPT_INJECTION", "BLOCK", action, value, value);
       }
       if (hasActiveContent(value)) {
-        addFinding(path, "ACTIVE_CONTENT", "BLOCK", action, value, safePreview(value));
+        addFinding(path, "ACTIVE_CONTENT", "BLOCK", action, value, value);
       }
       return;
     }
@@ -222,7 +252,44 @@ export function parseCharacterCard(payload: Uint8Array): ParseResult {
     }
   };
 
-  if (isV2) {
+  /** `text` cut to `max` characters; a cut is reported, so the app can say how much is left out. */
+  const cutText = (text: string, max: number, path: string): string => {
+    const kept = cutTo(text, max);
+    if (kept !== text) {
+      addFinding(path, "FIELD_CONSTRAINT", "INFO", "OWNER_REVIEW", text, `Cut to ${max} characters`, { kept: lengthOf(kept), total: lengthOf(text) });
+    }
+    return kept;
+  };
+
+  // The name the placeholders in the card's texts stand for: V3's nickname where it has one.
+  const spokenName = [data.nickname, data.name].find((value): value is string => typeof value === "string" && value.trim() !== "")?.trim() ?? "";
+
+  /**
+   * A long text of the card (nothing when it is none): placeholders filled in, links and contact
+   * details masked. A key, an instruction or active content still stops it. It is looked at as the
+   * card has it and once more as it is kept: filling a name in or taking a <START> line out can make
+   * an instruction out of two harmless halves.
+   */
+  const offered = (value: unknown, path: string): Offered | undefined => {
+    if (typeof value !== "string") {
+      scanStrings(value, path, "EXCLUDED");
+      return undefined;
+    }
+    const whole = filledIn(value, spokenName);
+    if (whole === "") return undefined;
+    const text = maskPrivate(whole);
+    const before = findings.length;
+    if (hasCredential(value)) addFinding(path, "CREDENTIAL", "BLOCK", "CANDIDATE_BLOCKED", value, "[REDACTED]");
+    if (hasPromptInjection(value)) addFinding(path, "POSSIBLE_PROMPT_INJECTION", "BLOCK", "CANDIDATE_BLOCKED", value, value);
+    if (hasActiveContent(maskLinks(value))) addFinding(path, "ACTIVE_CONTENT", "BLOCK", "CANDIDATE_BLOCKED", value, value);
+    if (findings.length === before) scanStrings(text, path);
+    const blockedBy = findings.slice(before).map((finding) => finding.id);
+    if (hasLink(whole)) addFinding(path, "ACTIVE_CONTENT", "WARNING", "OWNER_REVIEW", value, "Links are masked");
+    if (hasPii(maskLinks(whole))) addFinding(path, "PII", "WARNING", "OWNER_REVIEW", value, "[REDACTED]");
+    return { path, text, blockedBy };
+  };
+
+  if (enveloped) {
     for (const [field, value] of Object.entries(root)) {
       if (field === "spec" || field === "spec_version" || field === "data") continue;
       const path = `$.${field}`;
@@ -241,10 +308,8 @@ export function parseCharacterCard(payload: Uint8Array): ParseResult {
       addFinding(path, "PROMPT_DIRECTIVE", "INFO", "EXCLUDED", value, "Legacy prompt metadata excluded");
     }
 
-    const isIdentityCandidateSource = field === "name" || field === "description" || field === "personality" || field === "memories"
-      || field === "mes_example" || field === "persona";
-    // The world book is scanned entry by entry below: only an entry's own words block that entry.
-    if (field !== "character_book") scanStrings(value, path, isIdentityCandidateSource ? "CANDIDATE_BLOCKED" : "EXCLUDED");
+    // The long texts (offered) and the world book, entry by entry, are looked at below.
+    if (!OFFERED_FIELDS.has(field)) scanStrings(value, path, field === "name" || field === "memories" ? "CANDIDATE_BLOCKED" : "EXCLUDED");
     if (field === "name" && typeof value === "string" && value.trim().length > MAX_DISPLAY_NAME_LENGTH) {
       addFinding(path, "FIELD_CONSTRAINT", "BLOCK", "CANDIDATE_BLOCKED", value, "Display name exceeds 200 characters");
     }
@@ -272,10 +337,10 @@ export function parseCharacterCard(payload: Uint8Array): ParseResult {
           ? item.keys.flatMap((key) => (typeof key === "string" ? [key.replace(/[\p{Cc}\u2028\u2029\s]+/gu, " ").trim()] : [])) : [];
         const seen = new Set<string>();
         const keys = words.filter((word) => word !== "" && !seen.has(word.toLowerCase()) && seen.add(word.toLowerCase()));
-        const text = typeof item.content === "string" ? item.content.trim() : "";
+        const text = typeof item.content === "string" ? filledIn(item.content, spokenName) : "";
         if (keys.length === 0 || text === "" || item.enabled === false) {
           scanStrings([item.keys, item.content], path, "EXCLUDED");
-          addFinding(path, "FIELD_CONSTRAINT", "WARNING", "EXCLUDED", entry, "Not a usable world book entry (it needs keys and content, and must not be switched off)");
+          addFinding(path, "FIELD_CONSTRAINT", "WARNING", "EXCLUDED", entry, "Not a usable world book entry (switched off, or without keys or content)");
           return;
         }
         if (worldCandidates.length >= MAX_WORLD_ENTRIES) {
@@ -285,19 +350,17 @@ export function parseCharacterCard(payload: Uint8Array): ParseResult {
         }
         const before = findings.length;
         scanStrings(item.keys, `${path}.keys`);
-        scanStrings(item.content, `${path}.content`);
         const blockedBy = findings.slice(before).map((finding) => finding.id);
+        const content = offered(item.content, `${path}.content`)!;
+        blockedBy.push(...content.blockedBy);
         if (keys.some((key) => Array.from(key).length > MAX_WORLD_KEY_LENGTH)) {
           blockedBy.push(addFinding(`${path}.keys`, "FIELD_CONSTRAINT", "BLOCK", "CANDIDATE_BLOCKED", item.keys, `A trigger word exceeds ${MAX_WORLD_KEY_LENGTH} characters`));
         }
         if (keys.length > MAX_WORLD_KEYS) {
           addFinding(`${path}.keys`, "FIELD_CONSTRAINT", "INFO", "OWNER_REVIEW", item.keys, `Only the first ${MAX_WORLD_KEYS} trigger words are kept`);
         }
-        if (Array.from(text).length > MAX_WORLD_BODY_LENGTH) {
-          addFinding(`${path}.content`, "FIELD_CONSTRAINT", "INFO", "OWNER_REVIEW", item.content, `Cut to ${MAX_WORLD_BODY_LENGTH} characters`);
-        }
         worldCandidates.push(candidate(`candidate-world-${index + 1}`, "worldEntry",
-          Object.freeze({ keys: Object.freeze(keys.slice(0, MAX_WORLD_KEYS)), body: cutTo(text, MAX_WORLD_BODY_LENGTH) }), path, blockedBy));
+          Object.freeze({ keys: Object.freeze(keys.slice(0, MAX_WORLD_KEYS)), body: cutText(content.text, MAX_WORLD_BODY_LENGTH, `${path}.content`) }), path, blockedBy));
       });
     }
   }
@@ -331,63 +394,48 @@ export function parseCharacterCard(payload: Uint8Array): ParseResult {
     });
   }
 
-  const addCandidate = (sourceField: string, field: IdentityField, asList = false): void => {
-    const value = data[sourceField];
-    if (typeof value !== "string" || value.trim() === "") return;
-    const path = `${prefix}.${sourceField}`;
-    const trimmed = value.trim();
-    candidates.push(candidate(
-      `candidate-${field}`,
-      field,
-      asList ? Object.freeze([trimmed]) : trimmed,
-      path,
-      (findingIdsByPath.get(path) ?? []).filter((id) => blockingIds.has(id)),
-    ));
-  };
-
-  addCandidate("name", "displayName");
-  addCandidate("description", "identitySummary");
-  addCandidate("personality", "personaTraits", true);
-
-  if (!candidates.some((entry) => entry.field === "displayName")) {
+  const name = data.name;
+  if (typeof name !== "string" || name.trim() === "") {
     throw new ImportPolicyError("IMPORT_NAME_REQUIRED", "A non-empty character name is required.");
   }
-  // Our own `persona` field: the whole persona as one text, offered as the Companion's 人设 (body), cut to what the models are told.
-  const persona = data.persona;
-  if (typeof persona === "string" && persona.trim() !== "") {
-    const path = `${prefix}.persona`;
-    const kept = cutTo(persona.trim(), MAX_PERSONA_LENGTH);
-    if (kept !== persona.trim()) {
-      addFinding(path, "FIELD_CONSTRAINT", "INFO", "OWNER_REVIEW", persona, `Cut to ${MAX_PERSONA_LENGTH} characters`);
-    }
-    candidates.push(candidate("candidate-body", "body", kept, path, (findingIdsByPath.get(path) ?? []).filter((id) => blockingIds.has(id))));
+  candidates.push(candidate("candidate-displayName", "displayName", name.trim(), `${prefix}.name`,
+    (findingIdsByPath.get(`${prefix}.name`) ?? []).filter((id) => blockingIds.has(id))));
+
+  // Who the Companion is: our own `persona` text, and a standard card's description, personality and
+  // scenario. The models are told the older fields (简介, 性格) up to 600 characters each and there is
+  // none for a scenario, so whatever does not fit there goes into the one persona text (3,000), all of
+  // it together. A part that cannot be approved stays out of that text and is shown as what it is.
+  const said = (field: string) => offered(data[field], `${prefix}.${field}`);
+  const persona = said("persona"), description = said("description"), personality = said("personality"), scenario = said("scenario");
+  const usable = (part: Offered | undefined): part is Offered => part !== undefined && part.blockedBy.length === 0;
+  const long = (part: Offered | undefined): boolean => usable(part) && lengthOf(part.text) > MAX_PERSONA_FIELD_LENGTH;
+  const together = usable(scenario) || long(description) || long(personality);
+  if (together) {
+    const parts = ([[persona, ""], [description, "【简介】\n"], [personality, "【性格】\n"], [scenario, "【场景】\n"]] as const)
+      .flatMap(([part, heading]) => (usable(part) ? [{ ...part, heading }] : []));
+    const room = MAX_PERSONA_LENGTH - parts.reduce((sum, part) => sum + part.heading.length, 0) - 2 * (parts.length - 1);
+    const kept = shares(parts.map((part) => lengthOf(part.text)), room);
+    candidates.push(candidate("candidate-body", "body",
+      parts.map((part, n) => `${part.heading}${cutText(part.text, kept[n]!, part.path)}`).join("\n\n"), prefix, []));
+  } else if (persona !== undefined) {
+    candidates.push(candidate("candidate-body", "body", cutText(persona.text, MAX_PERSONA_LENGTH, persona.path), persona.path, persona.blockedBy));
+  }
+  if (description !== undefined && !(together && usable(description))) {
+    candidates.push(candidate("candidate-identitySummary", "identitySummary", description.text, description.path, description.blockedBy));
+  }
+  if (personality !== undefined && !(together && usable(personality))) {
+    candidates.push(candidate("candidate-personaTraits", "personaTraits", Object.freeze([personality.text]), personality.path, personality.blockedBy));
   }
   // The card's example dialogue (`mes_example`): offered as the persona's 示例对话, cut to what the models are told.
-  const example = data.mes_example;
-  if (typeof example === "string") {
-    const path = `${prefix}.mes_example`;
-    const whole = exampleDialogue(example, (data.name as string).trim());
-    const kept = cutTo(whole, MAX_EXAMPLE_LENGTH);
-    if (kept !== whole) {
-      addFinding(path, "FIELD_CONSTRAINT", "INFO", "OWNER_REVIEW", example, `Cut to ${MAX_EXAMPLE_LENGTH} characters`);
-    }
-    if (kept !== "") {
-      let blockedBy = (findingIdsByPath.get(path) ?? []).filter((id) => blockingIds.has(id));
-      if (blockedBy.length === 0) {
-        // Nothing wrong with it as the card has it. But what is kept is not what the card has: the
-        // name is put in and the <START> lines are taken out, and that can make an instruction or a
-        // link out of two harmless halves. So it is scanned once more, as it is kept.
-        const before = findings.length;
-        scanStrings(kept, path);
-        blockedBy = findings.slice(before).map((finding) => finding.id);
-      }
-      candidates.push(candidate("candidate-dialogueExamples", "dialogueExamples", kept, path, blockedBy));
-    }
+  const example = said("mes_example");
+  if (example !== undefined) {
+    candidates.push(candidate("candidate-dialogueExamples", "dialogueExamples", cutText(example.text, MAX_EXAMPLE_LENGTH, example.path),
+      example.path, example.blockedBy));
   }
   candidates.push(...memoryCandidates, ...worldCandidates);
 
   return Object.freeze({
-    sourceFormat: isV2 ? "CHARACTER_CARD_JSON_V2" : "LEGACY_CHARACTER_JSON",
+    sourceFormat: enveloped ? "CHARACTER_CARD_JSON_V2" : "LEGACY_CHARACTER_JSON",
     draft: Object.freeze({
       candidates: Object.freeze(candidates),
       excludedLegacyMetadataPaths: Object.freeze(

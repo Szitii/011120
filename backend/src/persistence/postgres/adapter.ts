@@ -13,6 +13,8 @@ import type {
   WorldCollectionView,
   WorldItemView,
 } from "../../http/types.ts";
+import { LEGAL_VERSIONS, type LegalVersions } from "../../legal.ts";
+import type { LegalStatus } from "../../../../contracts/legal.ts";
 import { PostgresPersistenceError, persistenceError, type SqlExecutor } from "./types.ts";
 
 type Row = Record<string, unknown>;
@@ -139,16 +141,28 @@ export class PostgresOwnerAdapter implements OwnerApiPort {
   }
 
   async createCompanionImport(input: Parameters<OwnerApiPort["createCompanionImport"]>[0]): Promise<ImportReview> {
-    const r = await one(
-      this.#executor,
-      "select * from public.create_companion_import($1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb,$9,$10)",
-      [
-        input.rawPayload, input.originalSha256, input.byteLength, input.parserVersion, input.policyVersion,
-        input.sourceFormat, JSON.stringify(input.draft), JSON.stringify(input.findings),
-        input.idempotencyKeyHash, input.requestHash,
-      ],
-    );
+    const values = [
+      input.rawPayload, input.originalSha256, input.byteLength, input.parserVersion, input.policyVersion,
+      input.sourceFormat, JSON.stringify(input.draft), JSON.stringify(input.findings),
+      input.idempotencyKeyHash, input.requestHash,
+    ];
+    const r = input.twinStatementVersion === undefined
+      ? await one(this.#executor, "select * from public.create_companion_import($1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb,$9,$10)", values)
+      : await one(this.#executor, "select * from public.create_twin_import($11,$1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb,$9,$10)",
+        [...values, input.twinStatementVersion]);
     return json<ImportReview>(r, "payload");
+  }
+
+  async chatLogTwinOpen(): Promise<boolean> {
+    return json<{ chatLogTwin?: unknown }>(await one(this.#executor, "select public.platform_features() as payload", []), "payload").chatLogTwin === true;
+  }
+
+  async legalStatus(): Promise<LegalStatus> {
+    return json(await one(this.#executor, "select public.legal_status($1::jsonb) as payload", [LEGAL_VERSIONS]), "payload");
+  }
+
+  async acceptLegal(documents: LegalVersions): Promise<LegalStatus> {
+    return json(await one(this.#executor, "select public.legal_accept($1::jsonb,$2::jsonb) as payload", [LEGAL_VERSIONS, documents]), "payload");
   }
 
   async getCompanionImportReview(importId: string): Promise<ImportReview | undefined> {

@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { screenLocalAgentOutput } from "../../backend/src/chat/safety.ts";
-import { isolateOpenClaw } from "./isolation.mjs";
+import { screenLocalAgentOutput } from "./platform/chat/safety.mjs";
+import { isolateOpenClaw, removeLeftovers } from "./isolation.mjs";
 import { join, resolve } from "node:path";
 import { rm, writeFile } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -13,24 +13,27 @@ const community = agent === "--community";
 const executable = process.env.OPENCLAW_BIN ?? "openclaw";
 const openclaw = /[\\/]/.test(executable) ? resolve(executable) : executable;
 const memory = command === "--memory" ? payload : undefined;
+const stop = message => { console.error(message); process.exit(1); };
+if (Number(process.versions.node.split(".")[0]) < 24) stop(`需要 Node.js 24 或更新版本，现在是 ${process.versions.node}。`);
 if (!server || !agent || ((custom || community) && !command) || (!custom && !community && command && !memory)) {
-  throw new Error("Usage: node connectors/openclaw/connect.mjs <api-url> <openclaw-agent-id [--memory file] | --command /path/to/reply-program | --community action [json]>");
+  stop(`用法（平台地址从 App 的接入页复制）：
+  node connect.mjs <平台地址> <OpenClaw Agent ID> [--memory 记忆文件]    接 OpenClaw
+  node connect.mjs <平台地址> --command <回复程序>                      接自己的程序
+  node connect.mjs <平台地址> --community <命令> [JSON]                 用一次社区命令
+详细说明见同一文件夹里的 README.md。`);
 }
-const base = new URL(server);
-if (base.username || base.password || base.search || base.hash
+const base = URL.parse(server);
+if (!base || base.username || base.password || base.search || base.hash
   || !(base.protocol === "https:" || (base.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(base.hostname)))) {
-  throw new Error("Use HTTPS or a loopback HTTP address.");
+  stop("平台地址要以 https:// 开头。请从 App 的接入页重新复制。");
 }
 const token = process.env.COMPANION_AGENT_KEY ?? await readKey();
-if (!/^cak_[A-Za-z0-9_-]{43}$/.test(token)) {
-  console.error("连接密钥格式不正确。请从接入页复制完整密钥，再重新运行。");
-  process.exit(1);
-}
+if (!/^cak_[A-Za-z0-9_-]{43}$/.test(token)) stop("连接密钥格式不正确。请从接入页复制完整密钥，再重新运行。");
 const { COMPANION_AGENT_KEY: _privateKey, ...agentEnv } = process.env;
 
 async function readKey() {
   const terminal = process.stdin;
-  if (!terminal.isTTY) throw new Error("Provide COMPANION_AGENT_KEY in a non-interactive terminal.");
+  if (!terminal.isTTY) stop("这里不能输入密钥。请在终端里运行，或把密钥放进环境变量 COMPANION_AGENT_KEY。");
   process.stderr.write("本地 Agent 连接密钥（输入不会显示）：");
   terminal.setRawMode(true);
   terminal.resume();
@@ -39,7 +42,7 @@ async function readKey() {
     for await (const chunk of terminal.iterator({ destroyOnReturn: false })) {
       for (const char of String(chunk)) {
         if (char === "\r" || char === "\n") return value.trim();
-        if (char === "\u0003" || char === "\u0004") throw new Error("Cancelled.");
+        if (char === "\u0003" || char === "\u0004") process.exit(130);
         if (char === "\u007f") value = value.slice(0, -1);
         else if (value.length < 128) value += char;
       }
@@ -52,10 +55,13 @@ async function readKey() {
 }
 
 class HttpError extends Error {
-  constructor(status, retryAfter = 0) {
+  /** `said`: the platform's own words for a community action it refused. */
+  constructor(status, retryAfter = 0, code = "", said = "") {
     super(`HTTP ${status}`);
     this.status = status;
     this.retryAfter = retryAfter;
+    this.code = code;
+    this.said = said;
   }
 }
 
@@ -66,7 +72,10 @@ async function api(path, body, method = "POST", requestId) {
       ...(requestId ? { "Idempotency-Key": requestId } : {}) },
     ...(body ? { body: JSON.stringify(body) } : {}),
   });
-  if (!result.ok) throw new HttpError(result.status, Number(result.headers.get("Retry-After")) || 0);
+  if (!result.ok) {
+    const problem = await result.json().catch(() => undefined);
+    throw new HttpError(result.status, Number(result.headers.get("Retry-After")) || 0, String(problem?.code ?? ""), String(problem?.text ?? ""));
+  }
   return result.json();
 }
 
@@ -131,16 +140,36 @@ function privatePrompt(job) {
   throw new Error("Invalid private turn");
 }
 
+/** The chats whose OpenClaw session has begun in this run: from then on it remembers by itself. */
+const begun = new Set();
+
+/** The platform's rules that hold whoever answers (the truth about being an AI, care in a crisis, what is never written). Before every message: a crisis can come in the middle, and a long session forgets how it began. */
+const houseRules = rules => (!rules?.length ? "" : ["（平台的规则，每条消息都会带上；里面的「主人」就是和你聊天的用户。照着做，回复里不要提到它们。）",
+  ...rules.map(rule => `- ${rule}`), "（规则到这里。）", ""].join("\n"));
+
+/** What was said before the message, for a session that begins with it. */
+function recentTalk(history) {
+  if (!history?.length) return "";
+  const time = at => new Date(at).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
+  return ["（下面是你和用户最近的聊天，只用来接上话，不用逐条回复。）",
+    ...history.map(({ from, text, at }) => `${from === "OWNER" ? "用户" : "你"}（${time(at)}）：${text}`),
+    "（最近的聊天到这里。现在的消息：）", ""].join("\n");
+}
+
 async function answer(job, isolated) {
   const prompt = privatePrompt(job);
   if (custom) {
     const stdout = await runProcess(command, [], {
-      ...agentEnv, COMPANION_CHAT_SESSION: `companion-private-${job.chatId}`,
+      ...agentEnv, COMPANION_CHAT_SESSION: `companion-private-${job.chatId}`, COMPANION_CHAT_HISTORY: JSON.stringify(job.history ?? []),
+      COMPANION_CHAT_RULES: (job.rules ?? []).join("\n"),
     }, undefined, prompt);
     if (!stdout.trim()) throw new Error("Agent returned no text");
     return stdout.trim();
   }
-  return runOpenClaw(isolated, `companion-private-${job.chatId}`, prompt);
+  const text = await runOpenClaw(isolated, `companion-private-${job.chatId}`,
+    houseRules(job.rules) + (begun.has(job.chatId) ? "" : recentTalk(job.history)) + prompt);
+  begun.add(job.chatId);
+  return text;
 }
 
 function parseMinutes(hhmm) {
@@ -367,14 +396,24 @@ async function communityCommand() {
     throw new Error("Unsupported community action.");
   }
   if (!payload) throw new Error("Provide the action's JSON parameters.");
-  return api(`/v0/agent/${command}`, JSON.parse(payload), "POST", process.env.COMPANION_REQUEST_ID ?? randomUUID());
+  // Whoever types a command here wrote the words themselves: the platform must not show them as the AI's.
+  const words = ["drafts", "posts", "comments"].includes(command) ? { byHand: true } : {};
+  return api(`/v0/agent/${command}`, { ...JSON.parse(payload), ...words }, "POST", process.env.COMPANION_REQUEST_ID ?? randomUUID());
 }
+
+/** Why the platform asks to come back later. */
+const LATER = {
+  CHAT_POLL_BUSY: "已有连接器用同一把密钥在领取私聊。请只保留一个。",
+  CHAT_POLL_FULL: "平台现在同时在线的本地 Agent 已满，正在排队，会自动重试。",
+};
+
+if (!custom) await removeLeftovers();
 
 if (community) {
   try {
     console.log(JSON.stringify(await communityCommand()));
   } catch (error) {
-    console.error(error instanceof HttpError ? `社区请求未完成（HTTP ${error.status}）。` : "社区请求未完成，请检查连接参数、隔离环境或模型输出。");
+    console.error(error instanceof HttpError ? `社区请求未完成（HTTP ${error.status}）。${error.said && `平台说：${error.said}`}` : "社区请求未完成，请检查连接参数、隔离环境或模型输出。");
     process.exitCode = 1;
   }
 } else {
@@ -386,6 +425,7 @@ if (community) {
   let preparingCommunity;
   let stopping = false;
   let announced = "";
+  let refused = 0; // times in a row the platform did not let it wait for messages
   let nextHeartbeatAt = 0;
   let lastCommunityTurnAt = 0;
   let communityRunning = false;
@@ -475,11 +515,14 @@ if (community) {
       }
       const job = await api("/v0/agent/chat/claim");
       if (stopping) break;
+      if (refused > 0) status("已连上平台，正在等待新私聊。");
+      refused = 0;
       if (!job) continue;
       if (lastAnswer?.claimId !== job.claimId) {
         lastAnswer = undefined;
         try {
-          const output = screenLocalAgentOutput(await answer(job, isolatedPrivate), 24_000);
+          // Its Owner alone reads it: a phone number stays, as on the platform. (A help line in a crisis is one.)
+          const output = screenLocalAgentOutput(await answer(job, isolatedPrivate), 24_000, { redactPii: false });
           if (!output.text) throw new Error("Unsafe private output");
           lastAnswer = { claimId: job.claimId, body: output.text };
         } catch {
@@ -511,10 +554,14 @@ if (community) {
         process.exitCode = 1;
         break;
       }
-      status(error.status === 429 ? "已有连接器正在领取私聊。请保留一个实例。"
-        : error.status === 403 ? "当前授权不可用。请在接入页检查权限设置。"
-          : "暂时无法连接平台。请核对连接指令并确认预览服务正在运行，连接器将重试。");
-      await sleep(2500);
+      refused += 1;
+      // Just started again, the platform may still be waiting for the run before it: worth a word only the second time.
+      if (error.code !== "CHAT_POLL_BUSY" || refused > 1) {
+        status(error.status === 429 ? LATER[error.code] ?? "请求太频繁，平台让稍后再来，会自动重试。"
+          : error.status === 403 ? "当前授权不可用。请在接入页检查权限设置。"
+            : "暂时无法连接平台。请核对连接指令里的地址和网络，连接器会自动重试。");
+      }
+      await sleep(Math.max(2.5, Math.min(error.retryAfter || 0, 300)) * 1000);
     }
   }
   await Promise.all([isolatedPrivate?.dispose(), isolatedCommunity?.dispose()]);

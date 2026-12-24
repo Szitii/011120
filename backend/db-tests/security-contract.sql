@@ -28,12 +28,14 @@ select public.test_assert(
     where schemaname = 'storage'
       and tablename = 'objects'
       and (roles @> array['anon']::name[]
-        or (roles @> array['authenticated']::name[] and policyname not in ('media_upload', 'media_read', 'media_delete')))
+        or (roles @> array['authenticated']::name[] and policyname not in ('media_upload', 'media_read', 'media_delete', 'media_trash_read', 'media_trash_delete')))
   ),
-  'Storage objects must expose no anon policy, and to signed-in users only the three media policies'
+  'Storage objects must expose no anon policy, and to signed-in users only the media policies'
 );
 select public.test_assert(
-  (select count(*) = 3 and bool_and(qual like '%bucket_id = ''media''%' or with_check like '%bucket_id = ''media''%')
+  (select count(*) = 5 and bool_and(qual like '%bucket_id = ''media''%' or with_check like '%bucket_id = ''media''%')
+      -- The two for the cleaner open nothing but the files of deleted accounts the database handed it.
+      and bool_and(policyname not like 'media_trash_%' or (qual like '%media_trash_open(name)%' and cmd in ('SELECT', 'DELETE')))
     from pg_policies where schemaname = 'storage' and tablename = 'objects' and policyname like 'media_%')
   and exists(select 1 from storage.buckets where id = 'media' and not public and file_size_limit = 1048576
     and allowed_mime_types = array['image/jpeg', 'image/png', 'image/webp']::text[]),
@@ -783,8 +785,14 @@ select public.test_assert(
 );
 select public.test_assert(
   exists(select 1 from pg_trigger t where t.tgrelid = 'companion_private.admin_log'::regclass and not t.tgisinternal
-    and t.tgfoid = 'companion_private.reject_immutable_mutation()'::regprocedure and (t.tgtype & 8) <> 0 and (t.tgtype & 16) <> 0),
-  'the admin log cannot be edited or deleted'
+    and t.tgfoid = 'companion_private.immutable_until_purged()'::regprocedure and t.tgargs = 'DETAIL\000'::bytea
+    and (t.tgtype & 8) <> 0 and (t.tgtype & 16) <> 0)
+  -- The tables that are emptied with a closed account, and the two whose text goes with a deleted Companion; the
+  -- ledgers and the audit events are not among them.
+  and (select array_agg(t.tgrelid::regclass::text || ': ' || rtrim(replace(encode(t.tgargs, 'escape'), '\000', ' ')) order by t.tgrelid::regclass::text)
+    from pg_trigger t where t.tgfoid = 'companion_private.immutable_until_purged()'::regprocedure and t.tgrelid <> 'companion_private.admin_log'::regclass)
+    = array['companion_identities: DELETE identity_document', 'companion_private.controls_idempotency: DELETE', 'life_events: DELETE', 'social_personas: DELETE public_document'],
+  'the admin log cannot be deleted, nor edited but for the words about an account that is being emptied'
 );
 select public.test_assert(
   not has_function_privilege('authenticated', 'public.chat_reserve(uuid,uuid,text,text,text,text,bigint,bigint,bigint,text,text)'::regprocedure, 'EXECUTE')
@@ -847,6 +855,8 @@ select public.test_assert(
   and has_function_privilege('companion_api', 'public.agent_key_resolve(text)'::regprocedure, 'EXECUTE')
   and has_function_privilege('companion_api', 'public.local_agent_claim(uuid)'::regprocedure, 'EXECUTE')
   and has_function_privilege('companion_api', 'public.local_agent_reply(uuid,uuid,uuid,text,text[],boolean)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_api', 'public.local_agent_setting(uuid,uuid)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('authenticated', 'public.local_agent_setting(uuid,uuid)'::regprocedure, 'EXECUTE')
   and has_function_privilege('companion_api', 'public.local_agent_chat_ready(uuid)'::regprocedure, 'EXECUTE')
   and has_function_privilege('companion_api', 'public.agent_key_update(uuid,uuid,text[])'::regprocedure, 'EXECUTE')
   and has_function_privilege('companion_api', 'public.agent_key_rotate(uuid,uuid,text)'::regprocedure, 'EXECUTE')
@@ -953,7 +963,12 @@ select public.test_assert(
 select public.test_assert(
   has_function_privilege('authenticated', 'public.support_page(timestamptz,uuid)'::regprocedure, 'EXECUTE')
   and has_function_privilege('authenticated', 'public.support_send(text,text,text,text)'::regprocedure, 'EXECUTE')
-  and has_function_privilege('authenticated', 'public.support_read()'::regprocedure, 'EXECUTE')
+  and has_function_privilege('authenticated', 'public.support_read(uuid)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('anon', 'public.support_read(uuid)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('authenticated', 'public.day_update(uuid,uuid,text,date)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('anon', 'public.day_update(uuid,uuid,text,date)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('authenticated', 'public.community_liked(text,uuid,timestamptz,uuid)'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('anon', 'public.community_liked(text,uuid,timestamptz,uuid)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('anon', 'public.support_page(timestamptz,uuid)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('anon', 'public.support_send(text,text,text,text)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('authenticated', 'companion_private.support_of(uuid)'::regprocedure, 'EXECUTE')
@@ -1047,9 +1062,10 @@ select public.test_assert(
 select public.test_assert(
   (select array_agg(distinct p.proname order by p.proname) from pg_proc p join pg_namespace n on n.oid = p.pronamespace
     where n.nspname = 'companion_admin' and has_function_privilege('companion_support', p.oid, 'EXECUTE'))
-    = array['announcements', 'chat_access_list', 'chat_access_request', 'chat_read', 'chat_report_page', 'chat_report_resolve', 'chats', 'content_remove', 'content_restore', 'crisis_page', 'dm_report_page', 'dm_report_resolve', 'dm_report_window',
+    = array['announcements', 'app_errors', 'chat_access_list', 'chat_access_request', 'chat_read', 'chat_report_page', 'chat_report_resolve', 'chats',
+      'closed_account_clear', 'closed_account_days_set', 'closed_account_keep', 'content_remove', 'content_restore', 'content_safety', 'crisis_page', 'data_left', 'deleted_companion_clear', 'deleted_companion_read', 'dm_report_page', 'dm_report_resolve', 'dm_report_window',
       'feedback', 'feedback_close',
-      'feedback_page', 'feedback_reply', 'owner_detail', 'owner_suspend', 'owners', 'pending', 'report_image_open', 'report_image_set',
+      'feedback_page', 'feedback_reply', 'old_imports_clear', 'owner_detail', 'owner_suspend', 'owners', 'pending', 'picture_open', 'picture_page', 'picture_restore', 'picture_review', 'pictures_pending', 'report_image_open', 'report_image_set',
       'report_page', 'report_resolve', 'reports', 'support_message', 'twin_suspend', 'wallet_adjust', 'whoami']::name[]
   and has_function_privilege('companion_support', 'companion_admin.report_page(text,timestamptz,uuid,uuid)'::regprocedure, 'EXECUTE')
   and has_function_privilege('companion_support', 'companion_admin.chat_read(uuid,text,timestamptz,uuid)'::regprocedure, 'EXECUTE')
@@ -1183,5 +1199,86 @@ select public.test_assert(
   and not exists(select 1 from pg_attribute where attrelid = 'companion_private.crisis_events'::regclass and attname in ('body', 'text', 'words')),
   'crisis events are written by the API server alone, listed for 主管 and 客服, and keep no words of the Owner'
 );
+select public.test_assert(
+  not exists(select 1 from unnest(array['legal_status(jsonb)', 'legal_accept(jsonb,jsonb)', 'owner_legal_gate(jsonb)', 'due_let_in(jsonb,jsonb,integer)', 'owner_closing()',
+      'create_twin_import(integer,text,text,integer,text,text,text,jsonb,jsonb,text,text)', 'media_trash_claim(uuid,integer)', 'media_trash_done(text[])',
+      'closed_voices()', 'closed_voice_forgotten(text)', 'account_purge_due(integer)', 'account_purge_step(uuid,integer)', 'account_evidence_expire()']) f
+    where has_function_privilege('authenticated', ('public.' || f)::regprocedure, 'EXECUTE') or has_function_privilege('anon', ('public.' || f)::regprocedure, 'EXECUTE')
+      or not has_function_privilege('companion_api', ('public.' || f)::regprocedure, 'EXECUTE'))
+  and not exists(select 1 from unnest(array['legal(jsonb)', 'data_access_set(text,text,text)']) f
+    where has_function_privilege('authenticated', ('companion_admin.' || f)::regprocedure, 'EXECUTE') or has_function_privilege('companion_support', ('companion_admin.' || f)::regprocedure, 'EXECUTE')
+      or not has_function_privilege('companion_admin', ('companion_admin.' || f)::regprocedure, 'EXECUTE'))
+  and not exists(select 1 from unnest(array['legal_acceptances', 'chat_log_consents', 'closed_account_policy', 'account_purges', 'media_trash', 'data_access']) t,
+      (values ('anon'), ('authenticated'), ('companion_api'), ('companion_admin'), ('companion_support')) r(role)
+    where has_table_privilege(r.role, ('companion_private.' || t)::regclass, 'SELECT, INSERT, UPDATE, DELETE')
+      or not (select c.relrowsecurity and c.relforcerowsecurity from pg_class c where c.oid = ('companion_private.' || t)::regclass))
+  and not has_function_privilege('anon', 'public.media_trash_open(text)'::regprocedure, 'EXECUTE')
+  and (select keep_days = 30 from companion_private.closed_account_policy)
+  and not exists(select 1 from companion_private.feature_switches where key in ('CHAT_LOG_TWIN', 'LEGAL_REQUIRED') and enabled),
+  'the papers, 分身 imports and the deletion of closed accounts go through the API server alone; the papers and 分身 start switched off'
+);
+-- Migration 0144: what stays behind of deleted Companions and closed accounts.
+select public.test_assert(
+  not pg_has_role('companion_admin', 'companion_controller', 'MEMBER') and not pg_has_role('companion_support', 'companion_controller', 'MEMBER')
+  and not pg_has_role('companion_api', 'companion_controller', 'MEMBER') and not pg_has_role('authenticated', 'companion_controller', 'MEMBER')
+  and (select not rolcanlogin and not rolsuper and not rolbypassrls and not rolcreaterole from pg_roles where rolname = 'companion_controller')
+  -- The place gives no access of its own: every function that shows or deletes something asks for it inside.
+  and not exists(select 1 from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname in ('companion_private', 'companion_admin') and c.relkind in ('r', 'v')
+    and has_table_privilege('companion_controller', c.oid, 'SELECT, INSERT, UPDATE, DELETE'))
+  and (select bool_and(p.prosecdef and p.proconfig @> array['search_path=""'] and p.prosrc ~ 'companion_private\.(data_need|data_controller)\(' and not has_function_privilege('authenticated', p.oid, 'EXECUTE')
+      and not has_function_privilege('companion_api', p.oid, 'EXECUTE')) and count(*) = 8
+    from pg_proc p where p.pronamespace = 'companion_admin'::regnamespace
+      and p.proname in ('data_left', 'deleted_companion_read', 'deleted_companion_clear', 'old_imports_clear', 'closed_account_clear', 'closed_account_keep', 'closed_account_days_set', 'data_access_set'))
+  and (select bool_and(p.prosrc ~ 'companion_private\.(data_hidden|data_level)\(') and count(*) = 21
+    from pg_proc p where p.pronamespace = 'companion_admin'::regnamespace
+      and p.proname in ('whoami', 'owners', 'owner_detail', 'chats', 'chat_read', 'chat_access_request', 'chat_access_list', 'crisis_page', 'feedback', 'feedback_page', 'pending', 'dm_report_window', 'log', 'picture_page', 'picture_open', 'picture_restore', 'chat_access_decide', 'spend', 'cost_checks', 'limits', 'kit'))
+  -- Nothing empties a Companion or an account by itself: deleting one changes no persona, and no switch or date begins a purge.
+  and not exists(select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname in ('public', 'companion_private') and p.proname <> 'account_purge_step'
+    and p.prosrc ~* 'update\s+public\.(companion_identities|social_personas)\s+set\s+(identity|public)_document'),
+  'what stays behind of deleted Companions and closed accounts is seen and deleted by the controller and whoever they let in, and by nothing on its own'
+);
+select public.test_assert(
+  (select bool_and(has_function_privilege('companion_api', f, 'EXECUTE') and not has_function_privilege('authenticated', f, 'EXECUTE')
+      and not has_function_privilege('anon', f, 'EXECUTE') and not has_function_privilege('companion_support', f, 'EXECUTE'))
+    from unnest(array['public.content_note(text,text,text,uuid)', 'public.content_sexual_block()', 'public.chat_crisis_refused(uuid,text,text,text)']::regprocedure[]) f)
+  and (select bool_and(has_function_privilege('companion_admin', f, 'EXECUTE') and has_function_privilege('companion_support', f, 'EXECUTE')
+      and not has_function_privilege('authenticated', f, 'EXECUTE') and not has_function_privilege('companion_api', f, 'EXECUTE'))
+    from unnest(array['companion_admin.content_safety()', 'companion_admin.pictures_pending()', 'companion_admin.picture_page(boolean,timestamptz,text)',
+      'companion_admin.picture_open(text,uuid)', 'companion_admin.picture_review(text,boolean,text)', 'companion_admin.picture_restore(text,text)']::regprocedure[]) f)
+  and not exists(select 1 from (values ('anon'), ('authenticated'), ('companion_api'), ('companion_admin'), ('companion_support')) r(role),
+    (values ('companion_private.content_hits'), ('companion_private.picture_reviews'), ('companion_private.public_pictures'), ('companion_private.pictures_waiting')) t(rel)
+    where has_table_privilege(r.role, t.rel, 'SELECT'))
+  and (select bool_and(relrowsecurity and relforcerowsecurity) from pg_class
+    where oid in ('companion_private.content_hits'::regclass, 'companion_private.picture_reviews'::regclass))
+  and not exists(select 1 from pg_attribute where attrelid = 'companion_private.content_hits'::regclass and attname in ('body', 'text', 'words')),
+  'what the content rules found is written by the API server alone, without the words; 主管 and 客服 read it and look through the public pictures'
+);
+-- Migration 0137: the first word, the notes and their summary, and a crisis a model read.
+select public.test_assert(
+  (select bool_and(has_function_privilege('companion_api', f.name::regprocedure, 'EXECUTE')
+      and not has_function_privilege('authenticated', f.name::regprocedure, 'EXECUTE') and not has_function_privilege('anon', f.name::regprocedure, 'EXECUTE')
+      and not has_function_privilege('companion_admin', f.name::regprocedure, 'EXECUTE'))
+    from (values ('public.chat_first_word_begin(uuid)'), ('public.chat_first_word_due(integer,boolean)'), ('public.memory_due(integer,boolean)'),
+      ('public.memory_auto_save(uuid,uuid,jsonb,jsonb,text)'), ('public.chat_crisis_flag(uuid,text,text)')) f(name))
+  and not exists(select 1 from (values ('anon'), ('authenticated'), ('companion_api'), ('companion_admin'), ('companion_support')) r(role)
+    where has_table_privilege(r.role, 'companion_private.chat_summaries', 'SELECT') or has_table_privilege(r.role, 'companion_private.chat_summaries', 'INSERT')
+      or has_table_privilege(r.role, 'companion_private.chat_summaries', 'UPDATE') or has_table_privilege(r.role, 'companion_private.chat_summaries', 'DELETE'))
+  and (select relrowsecurity and relforcerowsecurity from pg_class where oid = 'companion_private.chat_summaries'::regclass)
+  and (select tgenabled = 'O' from pg_trigger where tgrelid = 'companion_private.compute_reason_policies'::regclass and tgname = 'compute_reason_policies_immutable'),
+  'a Companion''s first word, its notes and their summary are the API server''s to write; the ledger''s ceilings are closed again'
+);
 
+select public.test_assert(
+  not exists(select 1 from (values ('public.app_error_add(text,boolean,text,text,text,text,text,text,timestamptz)'), ('public.server_faults_add(jsonb)')) f(name)
+    where not has_function_privilege('companion_api', f.name::regprocedure, 'EXECUTE')
+      or has_function_privilege('authenticated', f.name::regprocedure, 'EXECUTE') or has_function_privilege('anon', f.name::regprocedure, 'EXECUTE'))
+  and not has_function_privilege('companion_api', 'companion_admin.app_errors()'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_admin', 'companion_admin.app_errors()'::regprocedure, 'EXECUTE')
+  and not exists(select 1 from (values ('companion_private.app_errors'), ('companion_private.server_faults')) t(name)
+    cross join (values ('anon'), ('authenticated'), ('companion_api'), ('companion_admin'), ('companion_support')) r(role)
+    where has_table_privilege(r.role, t.name, 'SELECT') or has_table_privilege(r.role, t.name, 'INSERT'))
+  and (select bool_and(relrowsecurity and relforcerowsecurity) from pg_class
+    where oid in ('companion_private.app_errors'::regclass, 'companion_private.server_faults'::regclass)),
+  'app errors and server faults are written by the API server alone and read through the console'
+);
 drop function public.test_assert(boolean, text);
