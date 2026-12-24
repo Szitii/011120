@@ -63,7 +63,7 @@
    - 函数报错要写 `errcode`，对应关系在 `backend/src/persistence/postgres/types.ts`。不写就是 `P0001`，App 收到 404。
    - 存用户数据的新表，用 `on delete cascade` 的外键挂到 `public.owners` 或 `public.companions`，注销清理会自动带上；挂不上的，在 `account_purge_step` 里处理。`backend/db-tests/purge-runtime.ts` 会查。
 3. **接口**：`contracts/` 是前后端共用的，修改先和对方商量，并同时更新类型、OpenAPI 和 [FRONTEND_HANDOFF.md](./docs/FRONTEND_HANDOFF.md)。
-4. **协议和隐私政策**：收集什么、存在哪、发给谁、留多久变了，要改 `contracts/legal.ts` 的正文、版本和日期，再复制到 `frontend/src/settings/legal-documents.ts`。版本加一，所有用户都要重新同意，改之前先问。
+4. **协议和隐私政策**：收集什么、存在哪、发给谁、留多久变了，要改 `contracts/legal.ts` 的正文、版本和日期，再复制到 `frontend/src/settings/legal-documents.ts`（[#317](https://github.com/Szitii/011120/pull/317) 合并以后才有）。版本加一，所有用户都要重新同意，改之前先问。
 5. **安全规则副本**：改了 `backend/src/chat/safety.ts` 或它引用的文件，运行 `node connectors/copy-platform.mjs`。
 6. **依赖**：根目录的运行时依赖由测试锁定，不随意增加。
 

@@ -11,6 +11,7 @@
 - `auth/`：`account-data.ts`、`legal-consent.ts`、`LegalConsentScreen.tsx`；`settings/`：`account-wipe.ts`、`legal-documents.ts`
 - `onboarding/`：`companion-places.ts`、`BringAiCompanion.tsx`、`ai-export.ts`、`card-file.ts`；`chat/CommunityDoor.tsx`
 - `push/`：`useReminderNotices.ts`、`reminder-notices.ts`；`state/`：`UpdatePage.tsx`、`UsageReminder.tsx`、`web-back.ts`；`errors/`（App 的）
+- `chat/ChatSettingsScreen.tsx` 里“TA 自己的生活”的开关（文件在，开关还没有）
 - `frontend/web/`、`Dockerfile.web`、`fly.web.toml`、`frontend/eas.json`、`frontend/scripts/brand-images.ts`、`frontend/e2e/` 里的界面流程
 
 ## 1. 社区

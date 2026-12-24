@@ -26,6 +26,8 @@ cd ~/GE/011120-deploy && fly deploy -c fly.admin.toml --ha=false
 
 **服务器好不好**：`https://companion-social-api.fly.dev/healthz` 返回 `{"ok":true,"mode":"supabase-auth","version":"…","database":"UP"}`。`database` 是服务器刚才问数据库有没有回答（最多每 5 秒问一次）。数据库连续 90 秒没回答，或者服务器刚启动还从没连上过，`ok` 变成 `false`、状态码 503，Fly 就不再把请求交给这台机器。谁在盯它，见下面的"出事了怎么知道"。
 
+**有新迁移时，先在真的数据上试一遍**：把 `~/GE/011120` 更新到最新的 main，运行 `bash ~/GE/011120/backend/scripts/restore-drill.sh`。它把最近一份备份恢复到本机一个临时的库，再把备份之后的新迁移跑一遍，不连线上。没说"演练通过"就不要部署。部署避开每天 20:00 的那次备份。
+
 **版本号**：服务器的只有根目录 `package.json` 的 `version` 一处（`0.批次.修补`）。每次部署前在要部署的 PR 里改大一号：一批新功能加中间那位（`0.3.0`），只修问题加最后一位（`0.2.1`）。改法：`npm version 0.3.0 --no-git-tag-version`（会一起改 `package-lock.json`）。线上的版本号在 `/healthz`、`GET /v0/features` 的 `version` 和管理后台左下角。部署脚本成功后给这次的提交打标签 `v0.3.0` 并推到 GitHub；同一个版本号已经打在别的提交上时脚本会停下，提醒先改版本号。更新了什么：看两个标签之间的 PR 标题（GitHub 上 `compare/v0.2.0...v0.3.0`），不另写更新日志。
 
 App 的版本号是另一处：`frontend/app.json` 的 `version`。安装包、网页版、设置页、客服对话和崩溃上报都取它。两边各自往上加，不必相同；安装包的构建号由 EAS 自动加。
@@ -59,7 +61,7 @@ App 的版本号是另一处：`frontend/app.json` 的 `version`。安装包、�
 
 **加内测账号**：Supabase 后台 Authentication → Users → Add user → Create new user，填邮箱和密码，勾自动确认，密码私下给对方。App 用邮箱 + 密码登录，不发邮件，所以现在不需要域名和发信服务。
 
-**开放自助注册**（现在关着，App 的注册页会说"当前暂未开放自助注册"）：App 这边做好了，流程是填邮箱、密码、出生日期，勾两个同意，再输入邮件里的验证码。打开之前要先在 Supabase 后台做三件事：
+**开放自助注册**（现在关着，App 的注册页会说"当前暂未开放自助注册"）：App 这边做好了，在 [#317](https://github.com/Szitii/011120/pull/317) 里，**新 App 发出去以后才能打开**：现在的 App 没有地方填验证码。流程是填邮箱、密码、出生日期，勾两个同意，再输入邮件里的验证码。打开之前要先在 Supabase 后台做三件事：
 
 1. 配好发信服务（Custom SMTP），否则验证邮件发不出去。
 2. 把 "Confirm signup" 邮件模板改成显示验证码 `{{ .Token }}`，不要放确认链接：我们没有落地网页，点链接会跳到打不开的地方。
@@ -98,7 +100,7 @@ MEDIA_CLEANER={"url":"https://<项目>.supabase.co","key":"<publishable key>","e
 
 **本地 Agent 的连接器**（`connectors/openclaw`，一个能单独运行的文件夹）：
 
-- 发给用户：不用另外放下载。API 服务器自己发出这个文件夹（`GET /connector-<版本>.tgz`），App 显示的那条 `npx` 指令会从这个地址下载并运行，用户电脑上只要有 Node.js 24。连接器更新后，用户要从 App 里重新复制一次指令。
+- 发给用户：不用另外放下载。API 服务器自己发出这个文件夹（`GET /connector-<版本>.tgz`），新 App（[#317](https://github.com/Szitii/011120/pull/317)）显示的那条 `npx` 指令会从这个地址下载并运行，用户电脑上只要有 Node.js 24。现在的 App 显示的还是要先有一份仓库的旧指令。连接器更新后，用户要从 App 里重新复制一次指令。
 - 改了 `backend/src/chat/safety.ts` 或它用到的文件，要运行一次 `node connectors/copy-platform.mjs`，把连接器里那份副本更新掉，不然 `npm run check` 不过。
 
 **API 服务器认得的可选环境变量**（用 `fly secrets set` 设；定时的那些平时都不用设，要停用某个功能请关管理后台的开关）：
@@ -130,20 +132,20 @@ MEDIA_CLEANER={"url":"https://<项目>.supabase.co","key":"<publishable key>","e
 | 版本号已经打在别的提交上 | 先改大版本号，合并后再运行 |
 | `lock timeout` 或 `deadlock detected` | 有别的东西正在用数据库，比如每天 20:00 的备份。这个迁移整个没生效，什么都没坏。过几分钟再运行一次同一条命令，它会从这一个接着做 |
 | 别的数据库错误 | 出错的那个迁移整个没生效。把"执行迁移："后面的名字和错误交给开发，改好再运行一次同一条命令，它会从没执行的那个接着来。开发只能改出错的这一个和它后面的；前面已经执行过的不能再改，要改就写新的 |
-| `fly` 的英文报错，在"执行了 … 个迁移"之后 | 打开 `https://companion-social-api.fly.dev/healthz`：还是旧的版本号，就是新服务器没有换上去，旧的还在跑，**不用退回**。看 `fly logs -a companion-social-api`，把错误交给开发，改好再运行一次同一条命令 |
+| `fly` 的英文报错，在"执行了 … 个迁移"或"没有新的迁移"之后 | 打开 `https://companion-social-api.fly.dev/healthz`：还是旧的版本号，就是新服务器没有换上去，旧的还在跑，**不用退回**。看 `fly logs -a companion-social-api`，把错误交给开发，改好再运行一次同一条命令 |
 | 线上没有回答"新版本号、数据库 UP" | 这时服务器可能已经换了。看 `fly logs -a companion-social-api`；用户那边不正常就先[退回上一个版本](#退回上一个版本) |
 
 ## 0.10.0 上线以后
 
-2026-12-24 部署完了：先演练过一次恢复，再执行 0134–0145 的迁移，换服务器和管理后台，设好最高控制人。都做完以后把这一节删掉。
+2026-12-24 部署完了：先演练过一次恢复，再执行 0134–0145 的迁移，换服务器和管理后台，设好最高控制人。日志、`/mcp` 和后台各页当天看过；"提示词"页没有被改过的旧文字，不用动。都做完以后把这一节删掉。
 
 **还要做的**：
 
 1. 用 App 登录，和家机聊一句，收到回复。新建一个家机（要写几句人设，只有名字的不会先开口）、点开和它的私聊，过几秒它自己说第一句。
 2. 管理后台"新图片"页：第一次打开，已经公开的图都在里面，从头看一遍。看不到图是因为还没有审核账号，照 `ADMIN_CONSOLE.md` 的"被举报帖子里的图片"设一个。
-3. 头两三天每天看一眼"花费"和"App 崩溃"：家机现在每次回复带的聊天比以前多，记忆也记得更勤，花费会变，变多少还没有真实数字。太多就先把"花费"页的每天上限调低，再找开发调 `companion_private.chat_quota` 里的数，不用发版。
-4. 合并 [#317](https://github.com/Szitii/011120/pull/317)，把新的 App 发出去。
-5. 可以过几天再做的，按要紧的顺序：照["GitHub 上的规矩"](#github-上的规矩)核对仓库的设置（要仓库所有者）；备份再放一份到别处；[网页版](#网页版)；设 `MEDIA_CLEANER`；图片的备份；[安装包](#安装包)；找一个有真的 OpenClaw 的人，用 App 里那条指令从头接一次；照 `CONNECT_AI_APPS.md` 用 Claude 和 ChatGPT 各真连一次。
+3. 头两三天每天看一眼"花费"和"App 崩溃"：家机现在每次回复带的聊天比以前多，记忆也记得更勤，花费会变，变多少还没有真实数字。"App 崩溃"现在只有服务器自己的错误，App 的要等新 App 发出去才报得上来。花费太多就先把"花费"页的每天上限调低，再找开发调 `companion_private.chat_quota` 里的数，不用发版。
+4. [#317](https://github.com/Szitii/011120/pull/317) 等前端看过再合并，然后把新的 App 发出去。
+5. 可以过几天再做的，按要紧的顺序：把 GitHub 的流程文件推上去，再照["GitHub 上的规矩"](#github-上的规矩)核对仓库的设置（要仓库所有者）；备份再放一份到别处；[网页版](#网页版)；设 `MEDIA_CLEANER`；图片的备份；[安装包](#安装包)；找一个有真的 OpenClaw 的人，用 App 里那条指令从头接一次；照 `CONNECT_AI_APPS.md` 用 Claude 和 ChatGPT 各真连一次。
 
 **连接密钥到期的家机会停止回复。** 以前到期后由平台模型接着回，0.10.0 起不再接手，要等主人在"接入方式"里重新生成密钥，或者断开连接。旧 App 只显示"这条回复没发出来，可以重试"，重试没有用；新 App 会说明原因，并提前 7 天提醒。退回旧服务器也不会变回来，因为这条规则在数据库里。查有哪些已经到期或 7 天内到期（只读），先告诉这些主人：
 
@@ -197,7 +199,7 @@ cd ~/GE/011120 && bash backend/scripts/rollback.sh
 
 1. 服务器的版本不能比网页版要用的旧（0.10.0 的网页版要 0.10.0 的服务器，已经是了）：总是先发服务器，再发网页版。
 2. `fly apps create companion-social-web`。名字被占用了就换一个，同时改 `fly.web.toml` 里的 `app`。
-3. `cd ~/GE/011120-deploy && fly deploy -c fly.web.toml --ha=false`。镜像在 Fly 的服务器上构建，几分钟。
+3. 先把部署用的那份仓库对齐到 main：`git -C ~/GE/011120-deploy fetch origin && git -C ~/GE/011120-deploy checkout --detach origin/main`。再 `cd ~/GE/011120-deploy && fly deploy -c fly.web.toml --ha=false`。镜像在 Fly 的服务器上构建，几分钟。
 4. 打开 `https://companion-social-web.fly.dev`，登录、聊一句、发一张图、发一段语音。再用 iPhone 的 Safari 和一台安卓手机的 Chrome 各走一遍：我们只在电脑的 Chrome 里试过，浏览器录的语音也没有对着真的语音转文字服务试过。
 5. 把链接和账号发给要试的人。想放到手机桌面：iPhone 在 Safari 里点"分享 → 添加到主屏幕"，安卓在浏览器菜单里点"添加到主屏幕"。
 
@@ -254,7 +256,7 @@ cd ~/GE/011120 && bash backend/scripts/rollback.sh
 ## 出事了怎么知道
 
 - **服务器挂了、连不上数据库**：**流程文件还没推上 GitHub，现在不会自动问**（见["GitHub 上的规矩"](#github-上的规矩)），先自己打开 `/healthz` 看。推上去以后：`.github/workflows/uptime.yml` 每 15 分钟问一次 `/healthz`，连着 5 次（约 4 分钟）没有好好回答，这次运行就失败，GitHub 给**最后改过那行 `cron` 的人**发邮件（在 GitHub 的 Settings → Notifications → Actions 里要开着）。手动问一次：Actions 页 → uptime → Run workflow。它的局限：GitHub 忙的时候会晚、偶尔会漏；仓库 60 天没有提交，定时会被自动关掉；只有合并进 main 才生效；仓库改成私有后每月要用掉约 3000 分钟，会超出免费额度。要更快、能打电话的，另外用一个外部监控盯同一个地址，两样不冲突。
-- **App 出错、接口出错、后台任务失败**：管理后台"App 崩溃"页，要人去看，发版后头两天每天看一眼。手机系统直接关掉 App 的（内存不够、原生代码崩溃、卡死）不在这一页，要看 App Store Connect 和 Play 管理中心。
+- **App 出错、接口出错、后台任务失败**：管理后台"App 崩溃"页，要人去看，发版后头两天每天看一眼。App 自己的出错要新 App（[#317](https://github.com/Szitii/011120/pull/317)）发出去才会报上来。手机系统直接关掉 App 的（内存不够、原生代码崩溃、卡死）不在这一页，要看 App Store Connect 和 Play 管理中心。
 - **备份没做成**：维护者电脑上弹通知，`~/GE/011120-backups/daily.log` 有原因。
 - **要自己去看的**，每周一次：数据库快满（管理后台"系统"页有进度条，免费版 500 MB）、流量和存储用量（Supabase 后台 Usage）、模型厂商欠费（管理后台"模型与额度"页有余额）。
 
@@ -462,7 +464,7 @@ fly ssh console -a companion-social-api -C 'node -p new(URL)(process.env.DATABAS
 
 ## GitHub 上的规矩
 
-仓库是公开的。每个 PR 自动跑 `.github/workflows/ci.yml`。**现在 GitHub 上只有 `domain` 和 `postgres-contract` 两项**，其余几项的脚本都在仓库里，流程文件还没推上去；定时检查线上的 `uptime.yml` 也是。推上去以后就是这样：
+仓库是公开的。每个 PR 自动跑 `.github/workflows/ci.yml`。**现在 GitHub 上只有 `domain` 和 `postgres-contract` 两项**，其余几项的流程文件还没推上去（脚本都在仓库里，只有 `app-ui` 用到的在 [#317](https://github.com/Szitii/011120/pull/317) 里，要先合并它）；定时检查线上的 `uptime.yml` 也是。推上去以后就是这样：
 
 | 检查 | 查什么 |
 |---|---|
@@ -474,20 +476,20 @@ fly ssh console -a companion-social-api -C 'node -p new(URL)(process.env.DATABAS
 | `postgres-upgrade` | 从线上那一版（最新的版本标签）开始，在有数据的库上执行之后的全部新迁移，合并了还没上线的也算；那一版的服务器在新结构上还能不能用；结构和从零建的一不一样。改动或删掉已经上线的迁移会在这里失败：写一个新的。合并了还没上线的可以改，改完本地的开发库和试用环境要重建。**只要 `migrate.sh` 在线上跑过，就算那次部署后来没成功、还没有版本标签，也不能再改**：线上只认文件名，改了不会再执行，也不会提醒 |
 | `backup-restore` | 备份、加密、清理和整个恢复，用编的数据；迁移碰上正被占着的表时会不会停下 |
 
-要让检查红着的 PR 合并不了，靠分支保护。只有仓库所有者（Szitii）能设，两分钟：
+要让检查红着的 PR 合并不了，靠分支保护。只有仓库所有者（Szitii）能设，两分钟。**现在只能把 `domain` 和 `postgres-contract` 设成必须**：别的几项还没推上来，设了就永远等不到结果，所有 PR 都合并不了。推上来、在某个 PR 上跑过一次以后，再加后面几项：
 
 1. 仓库 Settings → Branches → Add branch protection rule（或 Add classic branch protection rule），Branch name pattern 填 `main`。
 2. 勾 **Require a pull request before merging**，去掉它下面的 Require approvals。（现在每一侧只有一个人，自己批准不了自己；要求批准等于谁也合并不了。）
-3. 勾 **Require status checks to pass before merging**，搜索并加上 `domain`、`secrets`、`image`、`postgres-contract`、`postgres-upgrade`（要等它们在某个 PR 上跑过一次才搜得到）。
+3. 勾 **Require status checks to pass before merging**，搜索并加上 `domain`、`postgres-contract`；流程文件推上来以后再加 `secrets`、`image`、`postgres-upgrade`（在某个 PR 上跑过一次才搜得到）。
    `app-ui` 和 `backup-restore` 刚加上，还没有在 GitHub 上跑过，先不设成必须；跑稳了再加。
 4. 勾 **Do not allow bypassing the above settings**，Create。
 5. 顺手：Settings → Advanced Security（以前叫 Code security）→ Secret Protection 和 **Push protection** 都打开。公开仓库免费，像密钥的东西推都推不上来。
 
-用命令做 1–4（要用所有者的账号登录 `gh`）：
+用命令做 1–4（要用所有者的账号登录 `gh`；流程文件推上来、跑过以后，在 `contexts` 里加上 `"secrets", "image", "postgres-upgrade"` 再运行一次）：
 
 ```sh
 gh api -X PUT repos/Szitii/011120/branches/main/protection --input - <<'JSON'
-{"required_status_checks": {"strict": false, "contexts": ["domain", "secrets", "image", "postgres-contract", "postgres-upgrade"]},
+{"required_status_checks": {"strict": false, "contexts": ["domain", "postgres-contract"]},
  "enforce_admins": true, "required_pull_request_reviews": {"required_approving_review_count": 0}, "restrictions": null,
  "allow_force_pushes": false, "allow_deletions": false}
 JSON
