@@ -618,11 +618,29 @@ try {
   assert.ok(shown.status === 0 && shown.said.includes(`现在的最高控制人：${LOGINS.chief}`) && shown.said.includes(`  ${LOGINS.boss}\n`) && !shown.said.includes(LOGINS.amy), shown.said);
   for (const [input, login] of [["yes\n", LOGINS.amy], ["yes\n", "nobody_here"], ["yes\n", "x'; drop table"], ["yes\n", `${LOGINS.boss}' or 'a'='a`], ["no\n", LOGINS.boss], ["", LOGINS.boss]] as const) assert.equal(script(input, login).status, 1, login);
   assert.deepEqual(await rights(), ["CLEAR", "NONE", "NONE"], "a 客服, nobody, or without a yes: nothing changed");
+  assert.equal(script("yes\n", LOGINS.boss, LOGINS.amy).status, 1);
+  assert.deepEqual(await rights(), ["CLEAR", "NONE", "NONE"], "one wrong name among several: nothing changed");
   await console_("chief", "data_access_set", LOGINS.boss, "VIEW", "交接前先看看");
   const moved = script("yes\n", LOGINS.boss);
   assert.equal(moved.status, 0, moved.said);
-  assert.deepEqual([await rights(), await value("select count(*)::int from companion_private.data_access where login = $1", [LOGINS.boss])], [["NONE", "CLEAR", "NONE"], 0], "one at a time");
+  assert.deepEqual([await rights(), await value("select count(*)::int from companion_private.data_access where login = $1", [LOGINS.boss])], [["NONE", "CLEAR", "NONE"], 0], "whoever is not named is taken back");
+  assert.match(moved.said, new RegExp(`要收回：${LOGINS.chief}`));
   assert.equal(await value("select count(*)::int from companion_private.admin_log where action = 'DATA_CONTROLLER' and target_id = $1", [LOGINS.boss]), 1);
+  // Two of them, with the same rights; naming both again changes nothing, and naming one takes the other back.
+  const since = await value<string>("select max(id)::text from companion_private.admin_log");
+  const notes = () => value("select string_agg(target_id || ' ' || right(reason, 2), ', ' order by id) from companion_private.admin_log where action = 'DATA_CONTROLLER' and id > $1", [since]);
+  assert.equal(script("yes\n", LOGINS.boss, LOGINS.chief, LOGINS.boss).status, 0);
+  assert.deepEqual(await rights(), ["CLEAR", "CLEAR", "NONE"]);
+  for (const who of ["chief", "boss"] as const) {
+    await console_(who, "data_access_set", LOGINS.amy, "VIEW", "两个人都能授权");
+    await console_(who, "data_access_set", LOGINS.amy, "NONE", "两个人都能收回");
+  }
+  await assert.rejects(console_("chief", "data_access_set", LOGINS.boss, "NONE", "收回另一个"), "neither takes the other's away in the console");
+  const again = script("yes\n", LOGINS.chief, LOGINS.boss);
+  assert.ok(again.status === 0 && again.said.includes("没有动"), again.said);
+  assert.equal(script("yes\n", LOGINS.boss).status, 0);
+  assert.deepEqual(await rights(), ["NONE", "CLEAR", "NONE"]);
+  assert.equal(await notes(), `${LOGINS.chief} 设定, ${LOGINS.chief} 收回`, "the log has who came and who went");
   // Whatever the login is called: the database quotes it.
   await pool.query(`drop role if exists "李.威"; create role "李.威" login in role companion_admin`);
   assert.equal(script("yes\n", "李.威").status, 0);
@@ -636,7 +654,7 @@ try {
   await pool.query(`alter role ${LOGINS.boss} login`);
   assert.deepEqual(await rights(), ["CLEAR", "NONE", "NONE"]);
   assert.ok(![shown, moved].some(run => run.said.includes("postgresql://")), "never the connection string");
-  passed("only who runs the database says who is in control, one at a time, and the log has it");
+  passed("only who runs the database says who is in control, one or several, and the log has it");
 } finally {
   await pool.query("update companion_private.closed_account_policy set keep_days = 30");
   for (const key of ["GROUP_CHAT_CREATE", "GROUP_CHAT_SEND"]) await setFeature(key, false).catch(() => undefined);

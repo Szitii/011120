@@ -203,7 +203,7 @@ MEDIA_CLEANER={"url":"https://<项目>.supabase.co","key":"<publishable key>","e
    ADMIN_DB="$(grep -m1 '^postgres' ~/.011120-password)" bash ~/GE/011120-deploy/backend/scripts/data-controller.sh
    ```
 
-   再把你自己的那个账号名写在命令后面运行一次，输入 `yes`。看到"好了：… 是最高控制人"。打开管理后台，"处理"那一组里多了"数据处理"。
+   再把最高控制人的账号名写在命令后面运行一次，输入 `yes`。可以写几个，用空格隔开，权力一样大。看到"好了：… 是最高控制人"。打开管理后台，"处理"那一组里多了"数据处理"。
 9. `fly logs -a companion-social-api` 看几分钟：不应该反复出现 `api_error` 或 `failed`。
 10. 用 App 登录，和家机聊一句，收到回复。新建一个家机（要写几句人设，只有名字的不会先开口）、点开和它的私聊，过几秒它自己说第一句。
 11. `curl -s https://companion-social-api.fly.dev/mcp`，回一句"这是给 AI 应用连接用的地址"。

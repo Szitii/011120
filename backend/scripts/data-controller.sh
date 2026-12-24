@@ -3,10 +3,11 @@
 # 后台里谁也改不了这一项，只有拿着数据库管理员连接串的人能改，所以是一个脚本。
 #
 #   ADMIN_DB=<管理员连接串> bash backend/scripts/data-controller.sh            看现在是谁，有哪些主管可以选
-#   ADMIN_DB=<管理员连接串> bash backend/scripts/data-controller.sh <账号名>   换成这个主管（会先问一次）
+#   ADMIN_DB=<管理员连接串> bash backend/scripts/data-controller.sh <账号名>…  设成这一个或这几个主管（会先问一次）
 #
-# <账号名> 是 TA 登录后台用的数据库账号，后台的操作日志里“操作人”写的就是它。同一时间只有一个最高控制人：
-# 换人时，原来那一个收回，TA 以前授权的人不变（新的最高控制人可以在后台收回）。
+# <账号名> 是 TA 登录后台用的数据库账号，后台的操作日志里“操作人”写的就是它。可以有几个，权力一样大。
+# 写在命令后面的就是全部：没写到的收回，所以要加一个人，得把原来的也写上。
+# 收回以后，TA 以前授权的人不变（留下的最高控制人可以在后台收回）。
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 . "$HERE/ops-lib.sh"
@@ -23,31 +24,38 @@ CHIEF="pg_has_role(r.oid, 'companion_controller', 'MEMBER')"
 now="$(ask "select string_agg(r.rolname, ' ' order by r.rolname) $PEOPLE and $CHIEF")"
 echo "现在的最高控制人：${now:-还没有设定，所以谁也看不到、删不了}"
 
-login="${1:-}"
-if [ -z "$login" ]; then
+if [ $# = 0 ]; then
   echo "可以选的主管："
   ask "select '  ' || r.rolname $STAFF order by r.rolname"
-  echo "要设定就把账号名写在命令后面。"
+  echo "要设定就把账号名写在命令后面，可以写几个，用空格隔开。没写到的会收回。"
   exit 0
 fi
 # 名字交给 psql 去加引号，不拼进语句里。
-[ "$(psql -X -At -v ON_ERROR_STOP=1 -v login="$login" <<<"select count(*) $STAFF and r.rolname = :'login'")" = 1 ] || { echo "没有叫 $login 的主管。不写账号名运行一次，看有哪些。" >&2; exit 1; }
-[ "$now" != "$login" ] || { echo "$login 已经是了，没有动。"; exit 0; }
+for login in "$@"; do
+  [ "$(psql -X -At -v ON_ERROR_STOP=1 -v login="$login" <<<"select count(*) $STAFF and r.rolname = :'login'")" = 1 ] || { echo "没有叫 $login 的主管。不写账号名运行一次，看有哪些。" >&2; exit 1; }
+done
+names="$(printf '%s\n' "$@")"
+LISTED="r.rolname = any(string_to_array(:'names', E'\\n'))"
+listed() { psql -X -At -v ON_ERROR_STOP=1 -v names="$names" <<<"select string_agg(r.rolname, ' ' order by r.rolname) $1"; }
+wanted="$(listed "$PEOPLE and $LISTED")"
+[ "$now" != "$wanted" ] || { echo "$wanted 已经是了，没有动。"; exit 0; }
+gone="$(listed "$PEOPLE and $CHIEF and not $LISTED")"
 
-echo "要换成：$login"
+echo "要设成：$wanted"
+[ -z "$gone" ] || echo "要收回：$gone"
 printf '确定就输入 yes：'
 read -r sure || sure=""
 [ "$sure" = yes ] || { echo "没有动。"; exit 1; }
 
-# 一起成功或一起不动，并记进后台的操作日志。
-psql -X -q -v ON_ERROR_STOP=1 -v login="$login" -v admin="$ADMIN" <<'SQL'
+# 一起成功或一起不动。每个有变化的人都记进后台的操作日志。
+psql -X -q -v ON_ERROR_STOP=1 -v names="$names" <<SQL
 begin;
-select format('revoke companion_controller from %I', r.rolname) from pg_roles r
-  where not r.rolsuper and r.rolname <> 'companion_controller' and not pg_has_role(r.oid, :admin, 'MEMBER') and pg_has_role(r.oid, 'companion_controller', 'MEMBER') and r.rolname <> :'login' \gexec
-select format('grant companion_controller to %I', :'login') \gexec
-delete from companion_private.data_access where login = :'login';
-select companion_private.admin_note('DATA_CONTROLLER', 'DATA_ACCESS', :'login', null, '用 data-controller.sh 设定') \g /dev/null
+select companion_private.admin_note('DATA_CONTROLLER', 'DATA_ACCESS', r.rolname::text, null, '用 data-controller.sh ' || case when $LISTED then '设定' else '收回' end)
+  $PEOPLE and ($LISTED) <> $CHIEF \g /dev/null
+select format('revoke companion_controller from %I', r.rolname) $PEOPLE and $CHIEF and not $LISTED \gexec
+select format('grant companion_controller to %I', r.rolname) $PEOPLE and not $CHIEF and $LISTED \gexec
+delete from companion_private.data_access d using pg_roles r where d.login = r.rolname and $LISTED;
 commit;
 SQL
-[ "$(ask "select string_agg(r.rolname, ' ') $PEOPLE and $CHIEF")" = "$login" ] || { echo "设定以后核对不上，请把上面的输出交给开发。" >&2; exit 1; }
-echo "好了：$login 是最高控制人。TA 打开后台，“处理”那一组里会多出“数据处理”。"
+[ "$(ask "select string_agg(r.rolname, ' ' order by r.rolname) $PEOPLE and $CHIEF")" = "$wanted" ] || { echo "设定以后核对不上，请把上面的输出交给开发。" >&2; exit 1; }
+echo "好了：$wanted 是最高控制人。TA 打开后台，“处理”那一组里会多出“数据处理”。"
