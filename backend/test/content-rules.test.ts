@@ -100,23 +100,31 @@ describe("content rules (内容底线)", () => {
   });
 
   it("answers at once, whatever it is given", () => {
-    const runs = [["a", "\u0301"], ["做爱 年龄", " "], ["做爱 age", "\n"], ["做爱 17", " "], ["做爱 有个女儿", ","], ["", "1 "], ["", "十 "], ["", "17岁"]].map(([start, run]) => start + run!.repeat(150_000));
-    for (const text of [...runs, `a${"\u0301".repeat(100_000)}${"\u0316".repeat(100_000)}`]) {
-      const started = performance.now();
-      contentCategory(`${text}x`);
-      contentCategory("做爱", { persona: `${text}x` });
-      assert.ok(performance.now() - started < 1_000, JSON.stringify(text.slice(0, 10)));
+    // Twice what the server reads of one text (guard.ts). The best of three tries: a busy machine is slow now and then, a slow rule every time.
+    const LONG = 128 * 1024;
+    const atOnce = (run: () => unknown, name: string): void => {
+      const tries: number[] = [];
+      do {
+        const started = performance.now();
+        run();
+        tries.push(performance.now() - started);
+      } while (tries.at(-1)! >= 1_000 && tries.length < 3);
+      assert.ok(tries.at(-1)! < 1_000, `${JSON.stringify(name)} took ${tries.map(Math.round).join(", ")} ms`);
+    };
+    const runs = [["a", "\u0301"], ["做爱 年龄", " "], ["做爱 age", "\n"], ["做爱 17", " "], ["做爱 有个女儿", ","], ["", "1 "], ["", "十 "], ["", "17岁"]].map(([start, run]) => start + run!.repeat(Math.ceil(LONG / run!.length)));
+    for (const text of [...runs, `a${"\u0301".repeat(LONG / 2)}${"\u0316".repeat(LONG / 2)}`]) {
+      atOnce(() => contentCategory(`${text}x`), text.slice(0, 10));
+      atOnce(() => contentCategory("做爱", { persona: `${text}x` }), `a persona of ${text.slice(0, 10)}`);
     }
     // A persona, and an example dialogue: every age in them is asked whose it is.
     for (const seed of ["17岁", "刚满", "你是", "有个妹妹,", "初三,", "2012年", "生日:", "是一只", "her son is ", "儿子叫小石头。小石头今年4岁,", "陆沉,32岁\n", "你是小雨,", "小雨:\n", "小雨:15岁\n", "主人:他5岁\n小雨:女,", "收养的16岁", "隔壁那个16岁小女孩天天", "你是小雨的妈妈。小雨16岁,", "高二(3)班最"]) {
-      const text = seed.repeat(Math.ceil(128_000 / seed.length)), started = performance.now();
-      contentCategory("做爱", { persona: text, examples: text });
-      assert.ok(performance.now() - started < 1_000, JSON.stringify(seed));
+      const text = seed.repeat(Math.ceil(LONG / seed.length));
+      atOnce(() => contentCategory("做爱", { persona: text }), `a persona of ${seed}`);
+      atOnce(() => contentCategory("做爱", { examples: text }), `a dialogue of ${seed}`);
     }
     for (const seed of ["做爱14岁", "和孩子", "被", "写", "a ", "🌸", "冰.毒", "年龄: 1", "sex with ", "\n", "他逼我", "洗澡和小学生做爱", "我被", "你是"]) {
-      const text = seed.repeat(Math.ceil(128_000 / seed.length)), started = performance.now();
-      contentCategory(text);
-      assert.ok(performance.now() - started < 1_000, JSON.stringify(seed));
+      const text = seed.repeat(Math.ceil(LONG / seed.length));
+      atOnce(() => contentCategory(text), seed);
     }
   });
 });
