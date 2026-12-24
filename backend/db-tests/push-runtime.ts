@@ -9,7 +9,7 @@ import { BackgroundScheduler } from "../src/chat/background-scheduler.ts";
 import { PushSender, type PushJob } from "../src/push/sender.ts";
 import type { Chat, ChatPage, PlatformFeatures } from "../../contracts/chat.ts";
 
-// Notifications for the Owners' phones: devices, the outbox and sending (migration 0098).
+// Notifications for the Owners' phones: devices, the outbox and sending (migration 0098), and what became of them (0148).
 const connectionString = process.env.DATABASE_URL;
 if (!connectionString || process.env.COMPANION_SOCIAL_DEV_DATABASE !== "1") throw Error("Disposable seeded development database required.");
 // Reading and typing delays run at 2% of real time here; set before the test's connections open.
@@ -229,6 +229,108 @@ try {
   assert.equal(await sender.round(), 0);
   passed("the sender hands due notifications to Expo, reports them done and forgets dead phones");
 
+  // ---- what became of them: Expo's receipts, a while later (migration 0148) ----
+  const tickets = async () => (await pool.query("select id, owner_id as owner, installation_id as phone, token, platform from companion_private.push_tickets order by id")).rows as { id: string; owner: string; phone: string; token: string; platform: string }[];
+  const counts = async () => (await pool.query("select platform, stage, result, n from companion_private.push_results order by platform, stage, result")).rows.map(r => `${r.platform} ${r.stage} ${r.result} ${r.n}`);
+  const due = async (limit = 300) => (await server.query<{ payload: string[] }>("select public.push_receipts_due($1) as payload", [limit])).rows[0]!.payload;
+  const later = (what: string) => pool.query(`update companion_private.push_tickets set sent_at = sent_at - $1::interval, check_at = check_at - $1::interval`, [what]);
+  assert.deepEqual((await tickets()).map(t => [t.owner, t.phone, t.token, t.platform]), [[A.owner, "phone-a-0001", token("a1"), "ios"]], "one Expo took; the dead one has no ticket");
+  assert.deepEqual(await counts(), ["android SEND DeviceNotRegistered 1", "ios SEND OK 1"]);
+  assert.deepEqual([await due(), await sender.receipts()], [[], 0], "not in the first quarter of an hour");
+  await later("16 minutes");
+  const [ticket] = await tickets();
+  assert.deepEqual(await due(0), []);
+  assert.deepEqual([await due(), await due()], [[ticket!.id], []], "handed out once, then not for half an hour");
+
+  // Three more phones: one gone, one gone but registered again since, one that Google takes messages for. And one Expo never tells about.
+  await pool.query("delete from companion_private.push_tickets; delete from companion_private.push_results");
+  const names = ["back", "fine", "gone", "mute"];
+  for (const [i, one] of names.entries()) await register(0, `phone-r-000${i}`, { platform: "android", token: token(one) });
+  await pool.query("update companion_private.push_devices set updated_at = now() - interval '1 day' where installation_id like 'phone-r-%'");
+  await empty();
+  const said = (one: string) => `ticket-${one}-1`;
+  assert.deepEqual((await server.query<{ payload: unknown }>("select public.push_done('{}', '{}', $1::jsonb) as payload",
+    [JSON.stringify([...names.map(one => ({ token: token(one), id: said(one) })), { token: token("fine") }, { token: token("nobody"), id: "ticket-nobody-1" }, { token: token("mute"), error: "MessageTooBig" }])])).rows[0]!.payload,
+    { sent: 0, forgotten: 0 });
+  assert.deepEqual((await tickets()).map(t => t.id), names.map(said), "a phone nobody has, or a message without a number, leaves none");
+  assert.deepEqual(await counts(), ["android SEND MessageTooBig 1", "android SEND OK 5"]);
+  await later("20 minutes");
+  await register(0, "phone-r-0000", { platform: "android", token: token("back") });
+  const asked: string[][] = [];
+  const later_ = new PushSender({ server, log: message => logs.push(message), fetch: (async (_url: string, init: { body: string }) => {
+    asked.push((JSON.parse(init.body) as { ids: string[] }).ids);
+    return { status: 200, json: async () => ({ data: { [said("back")]: { status: "error", details: { error: "DeviceNotRegistered" } }, [said("fine")]: { status: "ok" },
+      [said("gone")]: { status: "error", details: { error: "DeviceNotRegistered" } } } }) };
+  }) as unknown as typeof fetch });
+  assert.equal(await later_.receipts(), 3);
+  assert.deepEqual([asked, logs], [[names.map(said)], []]);
+  assert.deepEqual((await phones(A.owner)).map(p => p.id), ["phone-a-0001", "phone-r-0000", "phone-r-0001", "phone-r-0003"], "gone is forgotten; the one that registered again since is not");
+  assert.deepEqual((await tickets()).map(t => t.id), [said("mute")]);
+  assert.deepEqual(await counts(), ["android RECEIPT DeviceNotRegistered 2", "android RECEIPT OK 1", "android SEND MessageTooBig 1", "android SEND OK 5"]);
+  assert.deepEqual((await server.query<{ payload: unknown }>("select public.push_receipts_done($1::jsonb) as payload", [JSON.stringify([{ id: said("fine") }, { id: "never-heard-of" }])])).rows[0]!.payload,
+    { settled: 0, forgotten: 0 }, "the same answer again counts for nothing");
+  await later("25 hours");
+  assert.deepEqual([await due(), await tickets()], [[], []], "Expo has forgotten it by now");
+  const settledOn = (await pool.query("select n from companion_private.push_results where stage = 'RECEIPT' and result = 'NONE'")).rows;
+  assert.deepEqual(settledOn, [{ n: 1 }]);
+  // A phone that signs out takes its tickets with it.
+  await server.query("select public.push_done('{}', '{}', $1::jsonb) as payload", [JSON.stringify([{ token: token("fine"), id: said("fine") }])]);
+  assert.equal((await tickets()).length, 1);
+  assert.equal((await call(0, "push-devices/phone-r-0001", "DELETE")).status, 204);
+  assert.deepEqual(await tickets(), []);
+  // Words the tables do not take cost nobody else a ticket.
+  const report = async (sent: string[], results: unknown[]) => (await server.query<{ payload: unknown }>("select public.push_done($1::uuid[], '{}', $2::jsonb) as payload", [sent, JSON.stringify(results)])).rows[0]!.payload;
+  assert.deepEqual(await report([], [{ token: token("a1"), error: "不是一个词：推送" }, { token: token("a1"), id: "短" }, { token: token("a1"), id: "ticket-a1-2" }]), { sent: 0, forgotten: 0 });
+  assert.deepEqual((await tickets()).map(t => t.id), ["ticket-a1-2"]);
+  assert.ok((await counts()).includes("ios SEND unknown reason 1"));
+  // Several messages to a phone that turns out to be gone: every answer counts, also the one of a message it still got.
+  await register(0, "phone-r-0009", { platform: "android", token: token("many") });
+  await pool.query("update companion_private.push_devices set updated_at = now() - interval '1 day' where installation_id = 'phone-r-0009'");
+  const before = await counts();
+  await report([], ["many-1", "many-2", "many-3"].map(one => ({ token: token("many"), id: said(one) })));
+  assert.deepEqual((await server.query<{ payload: unknown }>("select public.push_receipts_done($1::jsonb) as payload", [JSON.stringify([{ id: said("many-1"), error: "DeviceNotRegistered" },
+    { id: said("many-2"), error: "DeviceNotRegistered" }, { id: said("many-3") }, { id: said("many-3") }])])).rows[0]!.payload, { settled: 3, forgotten: 1 });
+  const gained = (await counts()).filter(line => !before.includes(line) && line.includes("RECEIPT"));
+  assert.deepEqual(gained, ["android RECEIPT DeviceNotRegistered 4", "android RECEIPT OK 2"]);
+  // A message reported while the receipts of the same phone are being settled keeps its ticket, and does not wait.
+  const settling = await pool.connect();
+  try {
+    await settling.query("begin");
+    await settling.query("select public.push_receipts_done($1::jsonb)", [JSON.stringify([{ id: "ticket-a1-2" }])]);
+    await report([], [{ token: token("a1"), id: "ticket-a1-5" }]);
+    await settling.query("rollback");
+  } finally { settling.release(); }
+  assert.deepEqual((await tickets()).map(t => t.id), ["ticket-a1-2", "ticket-a1-5"]);
+  await pool.query("delete from companion_private.push_tickets where id = 'ticket-a1-5'");
+  // Counting that fails must not make a notification go out again; and the server before this one says nothing of results.
+  await ownerSays(chat.id, "记不下来也算发了");
+  assert.equal((await outbox()).length, 1);
+  await pool.query("alter table companion_private.push_results add constraint push_results_broken check (false) not valid; alter table companion_private.push_tickets add constraint push_tickets_broken check (false) not valid");
+  assert.deepEqual(await report([(await outbox())[0]!.id], [{ token: token("a1"), id: "ticket-a1-3" }]), { sent: 1, forgotten: 0 });
+  await pool.query("alter table companion_private.push_results drop constraint push_results_broken; alter table companion_private.push_tickets drop constraint push_tickets_broken");
+  // A phone somebody is changing at this moment is waited for by neither side: its receipt is asked for again later.
+  await later("16 minutes");
+  const busy = await pool.connect();
+  try {
+    await busy.query("begin");
+    await busy.query("select 1 from companion_private.push_devices where installation_id = 'phone-a-0001' for update");
+    assert.deepEqual((await server.query<{ payload: unknown }>("select public.push_receipts_done($1::jsonb) as payload", [JSON.stringify([{ id: "ticket-a1-2" }])])).rows[0]!.payload, { settled: 0, forgotten: 0 });
+    assert.deepEqual(await report([], [{ token: token("a1"), id: "ticket-a1-4" }]), { sent: 0, forgotten: 0 });
+    await busy.query("commit");
+  } finally { busy.release(); }
+  assert.deepEqual((await tickets()).map(t => t.id), ["ticket-a1-2"]);
+  assert.deepEqual((await server.query<{ payload: unknown }>("select public.push_receipts_done($1::jsonb) as payload", [JSON.stringify([{ id: "ticket-a1-2" }])])).rows[0]!.payload, { settled: 1, forgotten: 0 });
+  await ownerSays(chat.id, "旧服务器也照常");
+  assert.deepEqual(await done([(await outbox())[0]!.id], [token("back")]), { sent: 1, forgotten: 1 });
+  assert.deepEqual(await outbox(), []);
+  const shown = (await pool.query("select companion_admin.push_results() as r")).rows[0].r as { on: boolean; phones: number; waiting: number; results: { stage: string; result: string; n: number }[] };
+  assert.deepEqual([shown.on, shown.phones, shown.waiting], [true, (await phones(A.owner)).length + (await phones(B.owner)).length, 0]);
+  assert.equal(shown.results.filter(r => r.stage === "SEND" && r.result === "OK").reduce((all, r) => all + r.n, 0), 13);
+  await pool.query("update companion_private.push_results set day = day - 7");
+  assert.deepEqual((await pool.query("select companion_admin.push_results() as r")).rows[0].r.results, [], "the last seven days only");
+  await pool.query("delete from companion_private.push_devices where installation_id like 'phone-r-%'; delete from companion_private.push_results");
+  passed("receipts are asked for after a quarter of an hour, forget the phones that are gone, are counted per day, and end after a day");
+
   // ---- an account that is suspended or closed is told nothing ----
   assert.equal((await phones(B.owner)).length, 1);
   await pool.query("update public.owners set status = 'SUSPENDED' where id = $1", [B.owner]);
@@ -259,7 +361,8 @@ try {
     await direct.query("set local role authenticated");
     await direct.query("select set_config('request.jwt.claim.sub', $1, true)", [A.subject]);
     for (const sql of ["select * from companion_private.push_devices", "select * from companion_private.push_outbox", "select public.push_claim(10)",
-      "select public.push_done('{}', '{}')"]) {
+      "select public.push_done('{}', '{}')", "select public.push_receipts_due(10)", "select public.push_receipts_done('[]')",
+      "select * from companion_private.push_tickets", "select * from companion_private.push_results"]) {
       await direct.query("savepoint s");
       await assert.rejects(direct.query(sql), /permission denied/, sql);
       await direct.query("rollback to savepoint s");
@@ -272,9 +375,11 @@ try {
 } finally {
   // Leave the shared development database as other suites expect it.
   await pool.query("alter table companion_private.push_outbox drop constraint if exists push_outbox_broken");
+  await pool.query("alter table companion_private.push_results drop constraint if exists push_results_broken; alter table companion_private.push_tickets drop constraint if exists push_tickets_broken");
   await pool.query("delete from companion_private.chats where owner_id = $1", [A.owner]);
   await pool.query("delete from companion_private.chat_settings");
   await pool.query("delete from companion_private.push_devices");
+  await pool.query("delete from companion_private.push_results");
   await pool.query("delete from companion_private.push_outbox");
   await pool.query("update public.owners set status = 'ACTIVE' where id = $1 and status = 'SUSPENDED'", [B.owner]);
   await setFeature("PUSH", false);

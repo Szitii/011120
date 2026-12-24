@@ -939,7 +939,7 @@ async function connectionRoute(call: Call): Promise<MvpHttpResponse> {
 }
 
 async function agentKeysRoute(call: Call): Promise<MvpHttpResponse> {
-  const { request, port, path, method, response } = call;
+  const { request, session, port, path, method, connections, response } = call;
   const companionId = id(path[2]);
   if (path.length === 5) {
     const keyId = id(path[4]);
@@ -964,10 +964,15 @@ async function agentKeysRoute(call: Call): Promise<MvpHttpResponse> {
   // Read only unless the Owner asks for more: COMMUNITY_DRAFT lets the agent hand in posts.
   const scopes = input.scopes === undefined ? ["COMMUNITY_READ"] : input.scopes;
   if (!Array.isArray(scopes) || scopes.length < 1 || scopes.some(scope => !(AGENT_SCOPES as readonly unknown[]).includes(scope))) return invalid();
-  const { token, hash } = newAgentToken();
+  // With an Idempotency-Key the token is made from it, so a retry whose first answer got lost is told the same
+  // one again (agent_key_create, migration 0147). Nothing is kept for that, and without the server's secret
+  // nobody can work the token out. A server without that secret makes a new key each time.
+  const again = header(request, "idempotency-key") === undefined ? undefined : retryKey(request, session.ownerId);
+  const { token, hash } = again === undefined || connections === undefined ? newAgentToken()
+    : newAgentToken(connections.box.derive(`agent-key/${companionId}/${again}`));
   const key = await port.createAgentKey(companionId, text(input.name, 40), hash, days as number,
     [...new Set(scopes as AgentScope[])]) as Record<string, unknown>;
-  // The only time the token is shown.
+  // The only time the token is shown (and again to the same request).
   return response(201, { ...key, token });
 }
 

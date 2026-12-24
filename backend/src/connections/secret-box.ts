@@ -6,7 +6,7 @@
  * Each secret is bound to its Companion (additional authenticated data), so a sealed value copied
  * to another Companion's row does not open. Format: v1.<iv>.<tag>.<ciphertext>, base64url.
  */
-import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "node:crypto";
 
 export class SecretBox {
   readonly #key: Buffer;
@@ -20,6 +20,11 @@ export class SecretBox {
   static fromEnv(env: Readonly<Record<string, string | undefined>> = process.env): SecretBox | undefined {
     const value = env.CONNECTION_SECRET_KEY?.trim();
     return value ? new SecretBox(Buffer.from(value, "base64")) : undefined;
+  }
+
+  /** 32 bytes that only this server can make, the same ones each time for the same `about`. */
+  derive(about: string): Buffer {
+    return Buffer.from(hkdfSync("sha256", this.#key, Buffer.alloc(0), `derived/v1/${about}`, 32));
   }
 
   seal(plain: string, companionId: string): string {

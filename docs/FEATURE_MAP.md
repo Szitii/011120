@@ -157,7 +157,7 @@ App：`onboarding/BringCompanionScreen.tsx`；服务器：`http/mvp-api.ts`
 | 城市、天气 | `settings/CitySettings.tsx` | 加 `chat/weather.ts` | `owner_city_*` |
 | 积分余额 | `wallet/WalletBalance.tsx` | | `wallet_get` |
 | 官方对话（后台叫“客服对话”）、公告 | `feedback/FeedbackScreen.tsx` | | `support_*` |
-| 推送 | `push/usePush.ts`、`push/destination.ts` | 加 `push/sender.ts` | `push_*` |
+| 推送 | `push/usePush.ts`、`push/destination.ts` | 加 `push/sender.ts`（发送、问回执） | `push_*` |
 | 功能开关（加开关要写迁移：`feature_switches` 表） | `chat/client.ts` 的 `features` | 加 `admin/pages.ts` 的 `FEATURES`（后台的说明文字） | `platform_features` |
 | 版本号、请更新 | `state/UpdatePage.tsx`；版本号在 `frontend/app.json` | `version.ts`；版本号在根目录 `package.json` | — |
 | 上传图片（头像、动态、聊天共用） | `adapters/real-api.ts` 的 `uploadStorageObject` | —（直传 Supabase） | `media_can_*` |
@@ -184,7 +184,7 @@ App：`onboarding/BringCompanionScreen.tsx`；服务器：`http/mvp-api.ts`
 
 ## 10. 管理后台
 
-页面在 `admin/pages.ts`，请求在 `admin/server.ts`，数据库函数在 `companion_admin`。用法见 [ADMIN_CONSOLE.md](manual/ADMIN_CONSOLE.md)。
+页面在 `admin/pages.ts`，请求在 `admin/server.ts`，数据库函数在 `companion_admin`。改设置的表单都走 `admin/server.ts` 的 `set`：数据库的 `setting_begin` 先查打开页面后有没有别人改过同一项。新加设置照做，类型和编号要和它写进操作日志的一样，并加进 `admin-runtime.ts` 里“其他设置”那一组，它会对照日志。同一个编号下还记着别的事的（比如用户），直接用 `db.change` 并写明 `action`。用法见 [ADMIN_CONSOLE.md](manual/ADMIN_CONSOLE.md)。
 
 | 分组 | 谁能看 | 页面 |
 |---|---|---|

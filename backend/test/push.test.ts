@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { EXPO_PUSH_URL, PushSender, type PushJob } from "../src/push/sender.ts";
+import { EXPO_PUSH_URL, EXPO_RECEIPTS_URL, PushSender, type PushJob } from "../src/push/sender.ts";
 import type { SqlExecutor } from "../src/persistence/postgres/types.ts";
 
 /** An answer of Expo's that is not a plain 200: the status, and what its body says (`broken`: a body that is no JSON). */
@@ -37,7 +37,11 @@ function setup(jobs: PushJob[] | { fails: unknown }, expo: (messages: { to: stri
     ...(options.accessToken === undefined ? {} : { accessToken: options.accessToken }) });
   return { sender, queries, requests, logs };
 }
-const done = (queries: unknown[][]) => queries.filter(query => String(query[0]).includes("push_done")).map(query => query.slice(1));
+const reported = (queries: unknown[][]) => queries.filter(query => String(query[0]).includes("push_done")).map(query => query.slice(1));
+/** What was reported done: the notifications, and the phones that are gone. */
+const done = (queries: unknown[][]) => reported(queries).map(query => query.slice(0, 2));
+/** What Expo said to each message, as the database is told. */
+const results = (queries: unknown[][]) => reported(queries).flatMap(query => JSON.parse(String(query[2])) as unknown[]);
 
 it("sends each due notification to each of the Owner's phones and reports them done", async () => {
   const { sender, queries, requests, logs } = setup([job("j1", phone("ExponentPushToken[a]"), phone("ExponentPushToken[b]")), job("j2", phone("ExponentPushToken[c]"))]);
@@ -51,6 +55,8 @@ it("sends each due notification to each of the Owner's phones and reports them d
     { to: "ExponentPushToken[b]", title: "小光", body: "给你发了一条新消息", data: { kind: "REPLY", chatId: "c1" }, sound: "default", priority: "high", collapseId: "j1" },
     { to: "ExponentPushToken[c]", title: "小光", body: "给你发了一条新消息", data: { kind: "REPLY", chatId: "c1" }, sound: "default", priority: "high", collapseId: "j2" }]);
   assert.deepEqual(done(queries), [[["j1", "j2"], []]]);
+  assert.equal(queries[1]![0], "select public.push_done($1::uuid[],$2::text[],$3::jsonb) as payload");
+  assert.deepEqual(results(queries), ["a", "b", "c"].map(name => ({ token: `ExponentPushToken[${name}]`, id: "t" })), "with the number to ask by later");
   assert.deepEqual(logs, []);
 });
 
@@ -68,6 +74,8 @@ it("forgets a phone Expo no longer knows, and does not send again what Expo refu
       : to.includes("odd") ? { status: "error" } : { status: "ok", id: "t" }) }));
   assert.equal(await sender.round(), 3);
   assert.deepEqual(done(queries), [[["j1", "j2", "j3"], ["ExponentPushToken[gone]"]]]);
+  assert.deepEqual(results(queries), [{ token: "ExponentPushToken[gone]", error: "DeviceNotRegistered" }, { token: "ExponentPushToken[ok]", id: "t" },
+    { token: "ExponentPushToken[big]", error: "MessageTooBig" }, { token: "ExponentPushToken[odd]", error: "unknown reason" }]);
   assert.deepEqual(logs, ["Push refused by Expo: MessageTooBig", "Push refused by Expo: unknown reason"], "no token and no words of a notification in the log");
 });
 
@@ -82,7 +90,7 @@ it("leaves with the database what got no usable answer, to be handed out again",
   ] as const) {
     const { sender, queries, logs } = setup([job("j1", phone("ExponentPushToken[a]"), phone("ExponentPushToken[b]"))], expo as never, { status });
     assert.equal(await sender.round(), 1, what);
-    assert.deepEqual(done(queries), [[[], []]], what);
+    assert.deepEqual([done(queries), results(queries)], [[[[], []]], []], what);
     assert.deepEqual(logs, [log], what);
   }
 });
@@ -185,4 +193,66 @@ it("runs one round at a time, on a timer that can be stopped", async () => {
   assert.ok(sent > 1, "the timer ran rounds");
   await new Promise(resolve => setTimeout(resolve, 30));
   assert.equal(requests.length, sent, "and stopped");
+});
+
+/** A sender whose database hands out `ids` to ask about, and whose Expo answers with `answer`. */
+function asking(ids: string[] | { fails: unknown }, answer: (ids: string[]) => unknown, status = 200, accessToken?: string) {
+  const told: unknown[] = [], logs: string[] = [], asked: { url: string; headers: Record<string, string>; ids: string[] }[] = [];
+  const server: SqlExecutor = { query: async <Row extends Record<string, unknown>>(text: string, values: readonly unknown[]) => {
+    if (text === "select public.push_receipts_done($1::jsonb) as payload") { told.push(...JSON.parse(String(values[0])) as unknown[]); return { rows: [] as Row[] }; }
+    assert.deepEqual([text, values], ["select public.push_receipts_due($1) as payload", [300]]);
+    if (!Array.isArray(ids)) throw ids.fails;
+    return { rows: [{ payload: ids }] as unknown as Row[] };
+  } };
+  const post = (async (url: string, init: { headers: Record<string, string>; body: string }) => {
+    const body = JSON.parse(init.body) as { ids: string[] };
+    asked.push({ url, headers: init.headers, ids: body.ids });
+    const said = await answer(body.ids);
+    return { status, json: async () => said };
+  }) as unknown as typeof fetch;
+  return { told, logs, asked, sender: new PushSender({ server, fetch: post, log: message => logs.push(message), ...(accessToken === undefined ? {} : { accessToken }) }) };
+}
+
+it("asks Expo what became of what it took, and tells the database what it knows by now", async () => {
+  const { sender, told, logs, asked } = asking(["t-ok", "t-gone", "t-keys", "t-keys2", "t-odd", "t-later", "toString"], () => ({ data: {
+    "t-ok": { status: "ok" }, "t-gone": { status: "error", message: "ExponentPushToken[x] is gone", details: { error: "DeviceNotRegistered" } },
+    "t-keys": { status: "error", details: { error: "InvalidCredentials" } }, "t-keys2": { status: "error", details: { error: "InvalidCredentials" } },
+    "t-odd": { status: "error", message: "ExponentPushToken[y]: a long story", details: { error: "a sentence, with a token in it: ExponentPushToken[y]" } }, "nobody asked": { status: "ok" } } }), 200, "secret");
+  assert.equal(await sender.receipts(), 5);
+  assert.deepEqual([asked.length, asked[0]!.url, asked[0]!.headers.authorization, asked[0]!.ids.length], [1, EXPO_RECEIPTS_URL, "Bearer secret", 7]);
+  assert.deepEqual(told, [{ id: "t-ok" }, { id: "t-gone", error: "DeviceNotRegistered" }, { id: "t-keys", error: "InvalidCredentials" },
+    { id: "t-keys2", error: "InvalidCredentials" }, { id: "t-odd", error: "unknown reason" }], "what Expo has no answer to yet is left for later");
+  assert.deepEqual(logs, ["Push not delivered: InvalidCredentials (2)", "Push not delivered: unknown reason (1)"], "no token in the log; a phone that is gone is nothing to look into");
+});
+
+it("asks nothing when nothing waits, and leaves everything for later when Expo has no usable answer", async () => {
+  const idle = asking([], () => ({}));
+  assert.deepEqual([await idle.sender.receipts(), idle.asked.length], [0, 0]);
+  const early = asking(["t-1"], () => ({ data: {} }));
+  assert.deepEqual([await early.sender.receipts(), early.told, early.logs], [0, [], []], "too early is no error");
+  for (const [answer, status, log] of [[() => ({}), 503, "Push receipts failed: Expo answered 503"], [() => ({ errors: [] }), 200, "Push receipts failed: Expo's answer has no receipts"],
+    [() => ({ data: null }), 200, "Push receipts failed: Expo's answer has no receipts"], [() => { throw new Error("socket hang up"); }, 200, "Push receipts failed: socket hang up"],
+    [() => { throw "x"; }, 200, "Push receipts failed: unknown error"]] as const) { // eslint-disable-line no-throw-literal
+    const { sender, told, logs } = asking(["t-1"], answer, status);
+    assert.deepEqual([await sender.receipts(), told, logs], [0, [], [log]]);
+  }
+  const down = asking({ fails: new Error("database down") }, () => ({}));
+  assert.deepEqual([await down.sender.receipts(), await down.sender.receipts(), down.logs], [0, 0, ["Push receipts failed: database down", "Push receipts failed: database down"]]);
+});
+
+it("asks once at a time, on a timer of its own that stops with the other", async () => {
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const { sender, asked } = asking(["t-1"], async () => { await gate; return { data: { "t-1": { status: "ok" } } }; });
+  const first = sender.receipts();
+  assert.equal(await sender.receipts(), 0);
+  release();
+  assert.equal(await first, 1);
+  const stop = sender.start(3_600_000, 5);
+  await new Promise(resolve => setTimeout(resolve, 40));
+  stop();
+  const sent = asked.length;
+  assert.ok(sent > 1, "the timer asked");
+  await new Promise(resolve => setTimeout(resolve, 30));
+  assert.equal(asked.length, sent, "and stopped");
 });

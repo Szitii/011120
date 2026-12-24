@@ -18,11 +18,23 @@ export type AdminFunction = "chat_report_page" | "chat_report_resolve" | "dm_rep
   | "legal" | "data_left" | "deleted_companion_read" | "deleted_companion_clear" | "old_imports_clear" | "closed_account_clear" | "closed_account_keep" | "closed_account_days_set" | "data_access_set"
   | "badges" | "badge_set" | "badge_grant"
   | "crisis_page" | "app_errors"
+  | "settings_seen" | "push_results"
   | "content_safety" | "pictures_pending" | "picture_page" | "picture_open" | "picture_review" | "picture_restore";
+
+/**
+ * A setting as the log names it: the type and id its changes are logged under. No id: any of that type.
+ * `action`: only that one counts, where other things are logged under the same type and id.
+ */
+export interface Setting { readonly type: string; readonly id?: string; readonly action?: string }
 
 export interface AdminDb {
   /** Calls one console function and returns its JSON (undefined for the ones that return nothing). */
   call<T>(fn: AdminFunction, ...args: unknown[]): Promise<T>;
+  /**
+   * The same for a function that changes a setting, refused when somebody changed that setting after `seen`:
+   * where the log ended (settings_seen, migration 0146) when the page with the form was read.
+   */
+  change(setting: Setting, seen: string, fn: AdminFunction, ...args: unknown[]): Promise<void>;
 }
 
 /** The database said no, for a reason the operator can act on. The message is shown as it is. */
@@ -64,6 +76,7 @@ const KNOWN: readonly (readonly [RegExp, string])[] = [
   [/^only a supervisor (decides|publishes|withdraws)$/, "只有主管能做这件事。"],
   [/^data access not granted$/, "已删除的家机和已注销的账号留下的内容,只有最高控制人和 TA 授权的人能看。需要的话请找最高控制人。"],
   [/^data access is for looking only$/, "你的授权只能看,不能删。需要的话请找最高控制人。"],
+  [/^setting changed by (.+)$/, "你打开这一页之后,$1 改过同一项设置,所以你的这次没有保存。请返回看一眼现在的值,再决定要不要改。"],
   [/^only the controller decides$/, "只有最高控制人能决定谁可以看、谁可以删。"],
   [/^deleted companion not found$/, "没有找到这个已删除的家机,可能它的主人注销后内容已经清空了。"],
   [/^nothing left to delete$/, "没有可清的了,可能刚才已经清过。"],
@@ -103,6 +116,9 @@ export function explain(error: unknown): unknown {
   return new AdminRefusal(`没有执行:${message}`);
 }
 
+const ignore = () => undefined;
+const sql = (fn: AdminFunction, args: readonly unknown[]) => `select companion_admin.${fn}(${args.map((_, i) => `$${i + 1}`).join(", ")}) as r`;
+
 export class PgAdminDb implements AdminDb {
   readonly #pool: pg.Pool;
 
@@ -111,12 +127,33 @@ export class PgAdminDb implements AdminDb {
   }
 
   async call<T>(fn: AdminFunction, ...args: unknown[]): Promise<T> {
-    const places = args.map((_, i) => `$${i + 1}`).join(", ");
     try {
-      const result = await this.#pool.query<{ r: T }>(`select companion_admin.${fn}(${places}) as r`, args);
+      const result = await this.#pool.query<{ r: T }>(sql(fn, args), args);
       return result.rows[0]!.r;
     } catch (error) {
       throw explain(error);
+    }
+  }
+
+  async change(setting: Setting, seen: string, fn: AdminFunction, ...args: unknown[]): Promise<void> {
+    let client: pg.PoolClient | undefined, broken = false;
+    try {
+      client = await this.#pool.connect();
+      // A connection that drops while it is out of the pool says so with "error", and one nobody listens to ends
+      // the console. The query it was in, or the next one, fails anyway.
+      client.on("error", ignore);
+      // The lock setting_begin takes holds up every settings page: a transaction that hangs is ended by the database.
+      await client.query("begin; set local statement_timeout = '10s'; set local idle_in_transaction_session_timeout = '10s'");
+      await client.query("select companion_admin.setting_begin($1, $2, $3, $4)", [seen, setting.type, setting.id ?? null, setting.action ?? null]);
+      await client.query(sql(fn, args), args);
+      await client.query("commit");
+    } catch (error) {
+      // A connection that cannot even roll back is not given to anyone else.
+      await client?.query("rollback").catch(() => { broken = true; });
+      throw explain(error);
+    } finally {
+      if (!broken) client?.off("error", ignore);
+      client?.release(broken);
     }
   }
 }

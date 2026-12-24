@@ -39,9 +39,9 @@ function likeRefusal(r: LikeRefusal): MvpHttpResponse["body"] {
   return { text: `今天的点赞次数已用完（${r.likesToday}/${r.dailyLikes}），明天再来。` };
 }
 
-/** A new agent key: shown to the Owner once; only its hash is stored. */
-export function newAgentToken(): { token: string; hash: string } {
-  const token = `cak_${randomBytes(32).toString("base64url")}`;
+/** A new agent key: shown to the Owner once; only its hash is stored. `secret`: 32 bytes nobody can guess. */
+export function newAgentToken(secret: Buffer = randomBytes(32)): { token: string; hash: string } {
+  const token = `cak_${secret.toString("base64url")}`;
   return { token, hash: sha256(token) };
 }
 

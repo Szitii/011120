@@ -414,9 +414,15 @@ const meter = (share: number) =>
   html`<div class="bar"><span class="${share > 1 ? "over" : share > 0.8 ? "near" : ""}" style="width:${Math.min(100, Math.round(share * 100))}%"></span></div>`;
 const percent = (part: number, whole: number) => whole > 0 ? `${Math.round(part / whole * 100)}%` : "—";
 
-export function errorPage(title: string, message: string, back: string): string {
-  return page(title, "", html`<p class="err">${message}</p><p><a href="${back}">返回</a></p>`);
+/** `typed`: what was in the form that is refused, to copy from. */
+export function errorPage(title: string, message: string, back: string, typed: readonly string[] = []): string {
+  return page(title, "", html`<p class="err">${message}</p><p><a href="${back}">返回</a></p>${typed.length === 0 ? ""
+    : html`<p class="muted">你刚才写的在这里,可以先复制下来:</p>${typed.map(text => html`<textarea readonly rows="8">${text}</textarea>`)}`}`);
 }
+
+/** The page with `logSeen` in each of its forms: where the log ended before the page was read (server.ts). */
+export const withSeen = (page: string, seen: string): string =>
+  page.replace(/<form [^>]*method="post"[^>]*>[^]*?(?=<\/form>)/g, form => `${form}${hidden("logSeen", seen).text}`);
 
 const hidden = (name: string, value: string | number) => html`<input type="hidden" name="${name}" value="${String(value)}">`;
 /** A form that changes something: the operator must give a reason; a dangerous change also needs the box ticked. */
@@ -1658,7 +1664,36 @@ export const DATABASE_LIMIT_BYTES = 500 * 1024 * 1024;
 const MACHINE_STATE: Readonly<Record<string, string>> = { started: "运行中", stopped: "已停止", suspended: "已休眠", starting: "正在启动",
   stopping: "正在停止", replacing: "正在更新", destroyed: "已删除", failed: "失败" };
 
-export function systemPage(zone: string, s: SystemInfo, h: Hosts): string {
+/** What became of the notifications of the last 7 days, as companion_admin.push_results() counts them (migration 0148). */
+export interface PushResults {
+  readonly on: boolean; readonly phones: number; readonly waiting: number;
+  readonly results: readonly { readonly platform: string; readonly stage: string; readonly result: string; readonly n: number }[];
+}
+/** Expo's words for what went wrong with a notification. */
+const PUSH_FAULTS: Readonly<Record<string, string>> = {
+  DeviceNotRegistered: "这台手机收不到了(卸载了 App,或者关掉了通知),已经不再发给它",
+  MessageTooBig: "内容太长", MessageRateExceeded: "短时间内发给同一台手机太多",
+  MismatchSenderId: "安卓的推送凭证不对,要前端重新配置", InvalidCredentials: "推送凭证不对或过期了,要前端重新配置",
+  InvalidProviderToken: "苹果的推送凭证不对,要前端重新配置", "unknown reason": "没说原因",
+};
+
+function pushPanel(p: PushResults): Safe {
+  const sum = (stage: string, result: string) => p.results.filter(r => r.stage === stage && r.result === result).reduce((all, r) => all + r.n, 0);
+  const faults = new Map<string, number>();
+  for (const r of p.results) if (r.result !== "OK" && r.result !== "NONE") faults.set(r.result, (faults.get(r.result) ?? 0) + r.n);
+  const taken = sum("SEND", "OK"), delivered = sum("RECEIPT", "OK");
+  const late = p.results.filter(r => r.stage === "RECEIPT" && r.result !== "OK" && r.result !== "NONE").reduce((all, r) => all + r.n, 0);
+  return panel("系统推送(最近 7 天)", html`<p>开关现在${p.on ? "开着" : "关着"},登记过的手机 ${count(p.phones)} 台。</p>${p.results.length === 0 ? html`<p class="muted">这 7 天没有发过推送。</p>`
+    : html`<div class="scroll"><table><tr><th>结果</th><th class="num">条数</th></tr>
+<tr><td>交给推送服务(Expo)了</td><td class="num">${count(taken)}</td></tr>
+<tr><td>苹果或谷歌收下了</td><td class="num">${count(delivered)}</td></tr>
+<tr><td>还在等回执(要等约 15 分钟)</td><td class="num">${count(p.waiting)}</td></tr>
+<tr><td>没有等到回执</td><td class="num">${count(Math.max(0, taken - delivered - late - p.waiting))}</td></tr>
+${[...faults].map(([fault, n]) => html`<tr><td>没发成:${PUSH_FAULTS[fault] ?? fault}</td><td class="num">${count(n)}</td></tr>`)}</table></div>`}
+<p class="muted">“收下了”不等于用户看到了:手机可能关机、没网,或者在免打扰。</p>`);
+}
+
+export function systemPage(zone: string, s: SystemInfo, h: Hosts, push: PushResults): string {
   const space = s.databaseBytes / DATABASE_LIMIT_BYTES, conns = s.maxConnections > 0 ? s.connections / s.maxConnections : 0;
   const running = h.ok ? h.machines.filter(m => m.state === "started").length : 0;
   const level = (share: number) => share > 0.9 ? "alarm" : share > 0.7 ? "warn" : "";
@@ -1686,7 +1721,8 @@ ${panel(html`数据库(Supabase 免费版) <span class="muted links">${billingLi
 <div class="scroll"><table><tr><th>最大的表</th><th class="num">占用</th><th class="num">大约行数</th></tr>${s.tables.map(t => html`
 <tr><td>${t.name}</td><td class="num">${mb(t.bytes)}</td><td class="num">${t.rows === null ? "—" : count(t.rows)}</td></tr>`)}</table></div>
 <p class="muted">免费版的限制:数据库 500 MB(满了只能读不能写)、每月流出流量 5 GB、文件存储 1 GB;
-连续 7 天没有任何请求,项目会被暂停。流量和文件存储只能在 <a href="https://supabase.com/dashboard">Supabase 控制台</a> 的 Usage 里看。</p>`)}`,
+连续 7 天没有任何请求,项目会被暂停。流量和文件存储只能在 <a href="https://supabase.com/dashboard">Supabase 控制台</a> 的 Usage 里看。</p>`)}
+${pushPanel(push)}`,
   false);
 }
 

@@ -8,7 +8,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { request as httpRequest, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import pg from "pg";
-import { PgAdminDb } from "../src/admin/db.ts";
+import { PgAdminDb, type AdminFunction, type Setting } from "../src/admin/db.ts";
 import { createAdminServer } from "../src/admin/server.ts";
 import { createPgPool, PgOwnerExecutor } from "../src/persistence/postgres/index.ts";
 import { PostgresCommunityAdapter } from "../src/community/postgres.ts";
@@ -431,13 +431,26 @@ try {
   passed("the log cannot be changed, names who did what and why, and pages without gaps");
 
   // ---- the console itself, connected as an operator, against the real database ----
-  consoleServer = createAdminServer({ tailnet: { hostname: "companion-admin", operators: new Map([["op@x.test", new PgAdminDb(consolePool)]]) }, timeZone: "UTC",
+  // Every setting saved through it must be checked under the very name its change is logged under: otherwise
+  // nobody would find the change, and two operators would overwrite each other again.
+  const checkedAsLogged = new Set<AdminFunction>();
+  class CheckedDb extends PgAdminDb {
+    override async change(setting: Setting, seen: string, fn: AdminFunction, ...args: unknown[]) {
+      await super.change(setting, seen, fn, ...args);
+      const last = (await pool.query("select action, target_type, target_id from companion_private.admin_log where operator = 'admin_test_one' order by id desc limit 1")).rows[0]!;
+      assert.deepEqual([setting.type, setting.id || last.target_id, setting.action ?? last.action], [last.target_type, last.target_id, last.action], fn);
+      checkedAsLogged.add(fn);
+    }
+  }
+  consoleServer = createAdminServer({ tailnet: { hostname: "companion-admin", operators: new Map([["op@x.test", new CheckedDb(consolePool)]]) }, timeZone: "UTC",
     catalog: [{ name: "Spend fixture", provider: "admin-test-provider", model: "m-spend" }],
     vendors: [{ key: "admin-test-provider", keyEnv: "ADMIN_TEST_KEY" }, { key: "admin-test-provider", keyEnv: "ADMIN_TEST_BACKUP_KEY", backup: true }] });
   const port = await new Promise<number>(resolve => consoleServer!.listen(0, "127.0.0.1", () => resolve((consoleServer!.address() as AddressInfo).port)));
   // As Tailscale hands it on: the tailnet name and the login (fetch would not send this Host).
-  const web = (path: string, form?: Record<string, string>, login = "op@x.test") =>
-    new Promise<{ status: number; location: string | null; body: string }>((resolve, reject) => {
+  // A form without `logSeen` is sent as by somebody who has just opened its page.
+  const web = async (path: string, given?: Record<string, string>, login = "op@x.test") => {
+    const form = given === undefined ? undefined : { logSeen: String((await pool.query("select coalesce(max(id), 0) as n from companion_private.admin_log")).rows[0].n), ...given };
+    return new Promise<{ status: number; location: string | null; body: string }>((resolve, reject) => {
       const body = form ? new URLSearchParams(form).toString() : undefined;
       const sent = httpRequest({ host: "127.0.0.1", port, path, method: form ? "POST" : "GET", headers: { Host: "companion-admin", "Tailscale-User-Login": login,
         ...(form ? { "Content-Type": "application/x-www-form-urlencoded", Origin: "http://companion-admin" } : {}) } }, response => {
@@ -448,6 +461,7 @@ try {
       sent.on("error", reject);
       sent.end(body);
     });
+  };
   const why = (reason: string, more: Record<string, string> = {}) => ({ reason, confirm: "yes", ...more });
   assert.equal((await web("/reports", undefined, "mallory@x.test")).status, 403, "not on the list, no console");
 
@@ -559,6 +573,99 @@ try {
   assert.ok(logged.status === 200 && ["Console quota", "Console switch on", "Console check", "查看私聊", "每日额度"].every(text => logged.body.includes(text)));
   assert.ok((await web(`/log?owner=${target.owner}`)).body.includes("Console suspension"));
   passed("the console pages work end to end as an operator: reports, Owners, Companions, content, chats, models, costs and the log");
+
+  // ---- two operators with the same settings page open (migration 0146) ----
+  {
+    const opened = async (path: string) => /name="logSeen" value="(\d+)"/.exec((await web(path)).body)![1]!;
+    const wallet = async () => (await admin(one, "models")).wallet as { enabled: boolean; welcomeCredits: number; creditsPerCent: number; backgroundFloor: number };
+    const before = await wallet(), cap = (await admin(one, "models")).cap as { enabled: boolean; dailyCostMinor: number };
+    const rules = { enabled: "off", welcome: "1234", rate: "10", floor: "200", back: "/models" };
+    const seen = await opened("/models");
+    await admin(two, "wallet_policy_set", false, 777, 11, 201, "Changed meanwhile");
+    const late = await web("/models/wallet", why("Saved over it", { ...rules, logSeen: seen }));
+    assert.equal(late.status, 409);
+    assert.ok(late.body.includes("admin_test_two 改过同一项设置,所以你的这次没有保存") && late.body.includes('<a href="/models">返回</a>'), "says who it was");
+    assert.deepEqual([(await wallet()).welcomeCredits, (await wallet()).creditsPerCent], [777, 11], "what the other one set stays");
+    assert.equal((await web("/models/welcome", why("The gift alone", { enabled: "off", logSeen: seen }))).status, 409, "another form of the same setting too");
+    assert.equal((await web("/costs/cap", why("Another setting", { enabled: cap.enabled ? "on" : "off", dollars: String(cap.dailyCostMinor / 100), logSeen: seen }))).status, 303,
+      "a change of something else is in nobody's way");
+    assert.equal((await web("/models/wallet", why("After a look", { ...rules, logSeen: await opened("/models") }))).status, 303);
+    assert.equal((await wallet()).welcomeCredits, 1234);
+    assert.equal((await web("/models/wallet", why("Own page, still open", { ...rules, welcome: "1", logSeen: seen }))).status, 409, "one's own later change counts as well");
+    await admin(two, "wallet_policy_set", before.enabled, before.welcomeCredits, before.creditsPerCent, before.backgroundFloor, "As before");
+
+    // The other settings（其他设置）, each saved as it is. A new one goes in here: CheckedDb compares its name with the log.
+    const now = await admin(one, "limits"), prices = (await admin(one, "costs", `${today.slice(0, 7)}-01`)).prices, badge = (await admin(one, "badges")).items[0];
+    const support = (await admin(one, "whoami")).limits, push = ((await admin(one, "features")) as unknown as { key: string; enabled: boolean }[]).find(f => f.key === "PUSH")!;
+    for (const [path, form] of [
+      ["/access/limits", { perAction: String(support.creditsPerAction), perDay: String(support.creditsPerDay), hours: String(support.chatAccessHours) }],
+      ["/badges", { id: badge.id, title: badge.title, description: badge.description, metric: badge.metric, threshold: String(badge.threshold), position: String(badge.position), ...(badge.enabled ? { enabled: "on" } : {}) }],
+      ["/models/feature", { key: "PUSH", enabled: push.enabled ? "on" : "off" }],
+      ["/models/owner-quota", { calls: String(now.owner.dailyCalls), dollars: String(now.owner.dailyCostMinor / 100) }],
+      ["/models/away", { days: String(now.awayDays) }],
+      ["/costs/fixed", { item: " Gap test ", dollars: "1" }],
+      ["/costs/fixed", { item: "Gap test", dollars: "删除" }],
+      ["/costs/prices", { points: String(prices.planPoints), speak: String(prices.speakCentsPerMillion / 100), hear: String(prices.hearCentsPerHour / 100) }],
+      [`/owners/${B.owner}/birth-date`, { birthDate: "1995-05-05" }],
+    ] as const) {
+      const at = String(await admin(one, "settings_seen"));
+      assert.equal((await web(path, why(`Saved: ${path}`, { ...form, logSeen: at }))).status, 303, path);
+      const stale = await web(path, why(`Saved again: ${path}`, { ...form, logSeen: at }));
+      assert.ok(stale.status === 409 && stale.body.includes("改过同一项设置"), path);
+    }
+    // Something else about the same Owner is in nobody's way; the birth date is put back.
+    const page = await opened(`/owners/${B.owner}`);
+    await admin(two, "owner_suspend", B.owner, true, "Meanwhile");
+    await admin(two, "owner_suspend", B.owner, false, "And back");
+    assert.equal((await web(`/owners/${B.owner}/birth-date`, why("Cleared", { birthDate: "", logSeen: page }))).status, 303);
+
+    // The connection drops in the middle of a change: that save fails, and the console goes on.
+    await two.query("begin");
+    await two.query("select companion_admin.setting_begin(9999999999, 'FEATURE')");
+    const lost = web("/models/away", why("Lost on the way", { days: "15" }));
+    let victim: number | undefined;
+    for (let i = 0; i < 100 && victim === undefined; i += 1) {
+      victim = (await pool.query("select pid from pg_stat_activity where usename = 'admin_test_one' and query like '%setting_begin%' and wait_event_type = 'Lock'")).rows[0]?.pid as number | undefined;
+      if (victim === undefined) await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    await pool.query("select pg_terminate_backend($1)", [victim]);
+    assert.equal((await lost).status, 500);
+    await two.query("rollback");
+    assert.equal((await admin(one, "limits")).awayDays, now.awayDays, "not saved");
+    assert.equal((await web("/models/away", why("Another try", { days: String(now.awayDays) }))).status, 303);
+
+    // At the same moment, from pages that saw the same: exactly one is saved, whoever comes first.
+    const otherPool = new pg.Pool({ connectionString: loginUrl("admin_test_two"), max: 2 });
+    try {
+      const both = [new PgAdminDb(consolePool), new PgAdminDb(otherPool)];
+      for (let round = 0; round < 8; round += 1) {
+        const at = await both[0]!.call<string>("settings_seen");
+        const outcomes = await Promise.allSettled(both.map((db, i) => db.change({ type: "CHAT_QUOTA", id: "away" }, String(at), "away_days_set", 20 + i, `Round ${round}`)));
+        assert.deepEqual(outcomes.map(o => o.status).sort(), ["fulfilled", "rejected"]);
+        assert.match(String((outcomes.find(o => o.status === "rejected") as PromiseRejectedResult).reason.message), /改过同一项设置/);
+      }
+      await both[0]!.change({ type: "CHAT_QUOTA", id: "away" }, String(await both[0]!.call("settings_seen")), "away_days_set", 14, "As before");
+      await assert.rejects(both[0]!.change({ type: "FEATURE", id: "NOPE" }, "999999999", "feature_set", "NOPE", true, "No such switch"), /没有这个功能开关/);
+      assert.equal((await consolePool.query("select 1 as fine")).rows[0].fine, 1, "a refusal leaves the connection usable");
+    } finally { await otherPool.end(); }
+
+    // A page does not end up between a change and its commit: it waits, and then has seen it.
+    await two.query("begin");
+    await two.query("select companion_admin.setting_begin($1, 'CHAT_QUOTA', 'away')", [String((await admin(one, "settings_seen")))]);
+    await two.query("select companion_admin.away_days_set(15, 'Not committed yet')");
+    let read: string | undefined;
+    const waiting = consolePool.query("select companion_admin.settings_seen() as n").then(r => { read = r.rows[0].n as string; });
+    await new Promise(resolve => setTimeout(resolve, 150));
+    assert.equal(read, undefined, "the page waits for the change to end");
+    await two.query("commit");
+    await waiting;
+    assert.equal(read, String((await pool.query("select max(id) as n from companion_private.admin_log where action = 'AWAY_DAYS'")).rows[0].n));
+    await admin(two, "away_days_set", 14, "As before");
+    for (const sql of ["select companion_admin.settings_seen()", "select companion_admin.setting_begin(0, 'FEATURE')", "select companion_admin.push_results()"]) {
+      await assert.rejects(viewer.query(sql, []), code("42501"), sql);
+    }
+  }
+  passed("a setting somebody else changed after the page was opened is not saved over, at the same moment only one is saved, and other settings are free");
 
   // ---- 提示词: an operator rewords a block of what the models are told; the API server reads it ----
   const server = new PostgresChatAdapter(viewer);
@@ -777,7 +884,9 @@ try {
   assert.deepEqual((await queue())[0]!.reports, []);
   await assert.rejects(admin(two, "shared_skill_review", handed.id, "APPROVE", "Already on the shelf"), code("55000"));
   await reader.reportSharedSkill(handed.id, "HARMFUL", "还是不对");
+  const older = /name="logSeen" value="(\d+)"/.exec((await web("/kit")).body)![1]!;
   assert.equal((await web("/kit/shared", why("Asks for bank cards after all", { id: handed.id, decision: "REMOVE" }))).status, 303);
+  assert.equal((await web("/kit/shared", why("Fine, from an old page", { id: handed.id, decision: "APPROVE", logSeen: older }))).status, 409, "an approval does not take back what somebody else just decided");
   assert.deepEqual([(await reader.skills(B.companion) as Json).shared, await reader.skillTexts(B.companion), await shelf(reader), (await queue())[0]!.reports],
     [[], [], [], []], "off the shelf, off for the Companion that had it on, and its reports are closed");
   await assert.rejects(reader.setSkill(B.companion, handed.id, true), refused("NOT_FOUND"));
@@ -970,7 +1079,11 @@ try {
   assert.equal((await quietApp.covenant() as Json).acceptedVersion, null, "each Owner their own");
   await assert.rejects(admin(one, "covenant_publish", rules.body, "没改"), code("22023"));
   await assert.rejects(admin(one, "covenant_publish", " ", "空的"), code("22023"));
+  const before = /name="logSeen" value="(\d+)"/.exec((await web("/covenant")).body)![1]!;
   assert.equal(await admin(one, "covenant_publish", "第二版:多了一条", "加一条"), 2);
+  const late = await web("/covenant", why("Written on the old page", { body: "只有我改的\n第二行", back: "/covenant", logSeen: before }));
+  assert.ok(late.status === 409 && late.body.includes("改过同一项设置") && late.body.includes('<textarea readonly rows="8">只有我改的\n第二行</textarea>'),
+    "a version published meanwhile counts, whatever its number, and what was typed comes back");
   const asked = await app.covenant() as Json;
   assert.deepEqual([asked.version, asked.body, asked.acceptedVersion], [2, "第二版:多了一条", 1], "a new version asks again");
   await assert.rejects(app.acceptCovenant(1), code("INVALID_STATE"), "only the version in force");
@@ -1006,7 +1119,7 @@ try {
     "what an earned badge means stays");
   await admin(one, "badge_set", "spring_2027", "春天活动", "参加了 2027 年春天的活动", "MANUAL", 1, 98, false, "改名");
   await admin(one, "badge_grant", someCompanion.id, "spring_2027", false, "发错了");
-  assert.deepEqual((await pool.query("select action, target_id, owner_id from companion_private.admin_log where action like 'BADGE_%' order by id")).rows.map(r => r.action),
+  assert.deepEqual((await pool.query("select action, target_id, owner_id from companion_private.admin_log where action like 'BADGE_%' and reason not like 'Saved: %' order by id")).rows.map(r => r.action),
     ["BADGE_SET", "BADGE_GRANT", "BADGE_SET", "BADGE_REVOKE"]);
   assert.equal((await pool.query("select owner_id from companion_private.admin_log where action = 'BADGE_GRANT'")).rows[0]!.owner_id, someCompanion.owner_id);
   passed("徽章: a 主管 adds and edits badges, a badge someone earned keeps its meaning, hand-made ones given and taken back, logged");
@@ -1176,7 +1289,7 @@ try {
     assert.deepEqual(together.map(r => r.status).sort(), ["fulfilled", "rejected"], "two at once cannot both slip under the day's limit");
     await admin(one, "wallet_adjust", A.owner, 5000, "主管不受限制", randomUUID());
     await admin(one, "support_limits_set", before.limits.creditsPerAction, before.limits.creditsPerDay, before.limits.chatAccessHours, "改回去");
-    assert.equal((await pool.query("select count(*)::int n from companion_private.admin_log where action = 'SUPPORT_LIMITS'")).rows[0]!.n, 2);
+    assert.equal((await pool.query("select count(*)::int n from companion_private.admin_log where action = 'SUPPORT_LIMITS' and reason in ('试一下', '改回去')")).rows[0]!.n, 2);
     // Undoing: a 主管's punishment only by a 主管; a 客服's by either.
     const bossOwner = await person("BossPunished"), amyOwner = await person("AmyPunished");
     await admin(one, "owner_suspend", bossOwner.owner, true, "主管封的");
@@ -1232,6 +1345,10 @@ try {
   await pool.query("delete from companion_private.chat_reports where owner_id = $1", [chatOwner.owner_id]);
   passed("an Owner reports picked messages of their own chat; operators read only those, close it, and the Owner is told in feedback");
   }
+
+  assert.deepEqual([...checkedAsLogged].sort(), ["away_days_set", "badge_set", "chat_quota_set", "feature_set", "fixed_cost_set", "model_key_clear", "model_key_set", "model_switch_set",
+    "owner_birth_date_set", "owner_quota_set", "prompt_set", "shared_skill_review", "skill_delete", "skill_set", "spend_cap_set", "support_limits_set", "template_delete", "template_set",
+    "tool_server_set", "voice_prices_set", "wallet_policy_set"], "every setting but the covenant (tested above) and those of 数据处理 (purge-runtime.ts) was saved through the console and is checked by the name in the log");
 
   // Leave the shared database as other suites expect it.
   await pool.query("update public.community_posts set deleted_at = coalesce(deleted_at, now()) where id = any($1)", [[first, second]]);

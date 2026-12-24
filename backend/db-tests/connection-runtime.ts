@@ -37,9 +37,9 @@ const passed = (name: string) => { groups += 1; console.log(`Connection integrat
 try {
   const bases = await Promise.all(servers.map(server => new Promise<string>(resolve =>
     server.listen(0, "127.0.0.1", () => resolve(`http://127.0.0.1:${(server.address() as AddressInfo).port}`)))));
-  async function call<T>(who: 0 | 1, path: string, method = "GET", body?: unknown) {
+  async function call<T>(who: 0 | 1, path: string, method = "GET", body?: unknown, key: string = randomUUID()) {
     const response = await fetch(`${bases[who]}/v0/${path}`, {
-      method, headers: { Authorization: `Bearer conn-${who}`, "Content-Type": "application/json", "Idempotency-Key": randomUUID() },
+      method, headers: { Authorization: `Bearer conn-${who}`, "Content-Type": "application/json", "Idempotency-Key": key },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     return { status: response.status, data: await response.json() as T };
@@ -146,6 +146,42 @@ try {
     direct.release();
   }
   passed("Owner-scoped; signed-in users cannot read secrets or save around the server's test");
+
+  // ---- an agent key asked for again because the first answer got lost (migration 0147) ----
+  const keys = `companions/${A.companion}/agent-keys`, once = randomUUID();
+  type Key = { id: string; token: string; active: boolean };
+  const live = async () => (await pool.query("select count(*)::int n from companion_private.agent_keys where companion_id = $1 and revoked_at is null", [A.companion])).rows[0]!.n as number;
+  const before = await live();
+  const address = { name: "来社区的地址", days: 90, scopes: ["COMMUNITY_READ", "COMMUNITY_COMMENT"] };
+  const first = await call<Key>(0, keys, "POST", address, once);
+  assert.equal(first.status, 201, JSON.stringify(first.data));
+  const retries = await Promise.all([call<Key>(0, keys, "POST", address, once), call<Key>(0, keys, "POST", { ...address, scopes: [...address.scopes].reverse() }, once)]);
+  for (const again of retries) assert.deepEqual([again.status, again.data], [201, first.data], "the same key with the same token");
+  assert.equal(await live(), before + 1, "one key, not three");
+  assert.equal((await pool.query("select count(*)::int n from public.audit_events where action = 'AGENT_KEY_CREATE' and target_id = $1", [first.data.id])).rows[0]!.n, 1);
+  // At the same moment, before any of them has an answer.
+  const atOnce = randomUUID(), together = await Promise.all([1, 2, 3].map(() => call<Key>(0, keys, "POST", { ...address, name: "同时要的" }, atOnce)));
+  assert.deepEqual([together.map(one => one.status), new Set(together.map(one => one.data.id + one.data.token)).size, await live()], [[201, 201, 201], 1, before + 2]);
+  assert.equal((await call(0, `${keys}/${together[0]!.data.id}`, "DELETE")).status, 200);
+  for (const other of [{ ...address, name: "别的名字" }, { ...address, days: 30 }, { ...address, scopes: ["COMMUNITY_READ"] }]) {
+    assert.equal((await call(0, keys, "POST", other, once)).status, 409, "the same request number for something else");
+  }
+  const second = await call<Key>(0, keys, "POST", address);
+  assert.ok(second.status === 201 && second.data.id !== first.data.id && second.data.token !== first.data.token, "asking anew makes a new one");
+  assert.equal((await call(0, `${keys}/${first.data.id}`, "DELETE")).status, 200);
+  assert.equal((await call(0, keys, "POST", address, once)).status, 409, "a revoked key does not come back");
+  assert.equal((await call(0, `${keys}/${second.data.id}`, "DELETE")).status, 200);
+  // The one local binding: a retry is answered, where it used to be told that there is one already.
+  const binding = { name: "本地 Agent 连接密钥", scopes: ["LOCAL_BINDING", "CHAT_RECEIVE", "CHAT_REPLY"] }, tied = randomUUID();
+  const local = await call<Key>(0, keys, "POST", binding, tied);
+  assert.equal(local.status, 201, JSON.stringify(local.data));
+  assert.deepEqual((await call<Key>(0, keys, "POST", binding, tied)).data, local.data);
+  assert.equal((await call(0, keys, "POST", binding)).status, 409, "still one at most");
+  assert.equal((await call(0, `${keys}/${local.data.id}`, "DELETE")).status, 200);
+  assert.equal(await live(), before);
+  // The agent suites after this one list the Companion's keys, revoked ones too.
+  await pool.query("delete from companion_private.agent_keys where id = any($1)", [[first, second, together[0]!, local].map(one => one.data.id)]);
+  passed("an agent key asked for twice with one Idempotency-Key is one key with one token");
 
   assert.equal((await call<CompanionConnection>(0, path, "DELETE")).data.kind, "PLATFORM");
   assert.equal((await pool.query("select count(*)::int n from companion_private.companion_connections where companion_id = $1", [A.companion])).rows[0]!.n, 0);

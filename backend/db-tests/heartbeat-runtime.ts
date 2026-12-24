@@ -78,7 +78,9 @@ try {
   assert.equal((await call(second.token!, "agent/heartbeat")).status, 401, "an expired key");
   for (let i = 0; i < 5; i += 1) assert.equal((await call("heartbeat-0", keys, "POST", { name: `k${i}` })).status, 201);
   assert.equal((await call("heartbeat-0", keys, "POST", { name: "too many" })).status, 409, "five live keys at most");
-  const audit = await pool.query("select action, count(*)::int n from public.audit_events where target_type = 'AGENT_KEY' group by 1 order by 1");
+  // Of the keys made here: the suite before leaves its own events, which nobody can delete.
+  const audit = await pool.query(`select action, count(*)::int n from public.audit_events where target_type = 'AGENT_KEY'
+    and target_id in (select id from companion_private.agent_keys where companion_id = $1) group by 1 order by 1`, [A.companion]);
   assert.deepEqual(audit.rows, [{ action: "AGENT_KEY_CREATE", n: 7 }, { action: "AGENT_KEY_REVOKE", n: 1 }]);
   const privileges = await pool.query(`select has_function_privilege('authenticated', 'public.agent_key_resolve(text)', 'EXECUTE') as resolve,
     has_function_privilege('authenticated', 'public.agent_key_create(uuid,text,text,integer,text[])', 'EXECUTE') as create_key,
