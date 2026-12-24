@@ -56,9 +56,8 @@ async function main() {
     // How often queued notifications are sent to the Owners' phones; 0 turns sending off. Nothing is
     // queued while the operators' switch PUSH is off, so until then a round is one small question to the database.
     PUSH_SCHEDULER_SECONDS: pushSeconds = "5",
-    // How often closed accounts whose days are over are looked for, and imports nobody approved in 7 days
-    // (those are deleted whatever the switch says); 0 turns both off. Nothing of an account is deleted
-    // while the operators' switch CLOSED_ACCOUNT_PURGE is off.
+    // How often the closed accounts a person decided to empty are looked for (the console's page 数据处理),
+    // and imports nobody approved in 7 days; 0 turns both off.
     ACCOUNT_PURGE_MINUTES: purgeMinutes = "60",
     // The sign-in that deletes the files of those accounts, '{"url","key","email","password"}' like
     // ADMIN_MEDIA_REVIEWER (and it may be the same one); without it the files wait.

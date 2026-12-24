@@ -9,18 +9,15 @@ begin;
 --    not agreed to all of them is refused (owner_legal_gate, asked with every request), and nothing is
 --    written for them in the background (due_let_in).
 -- 2. 分身 (a Companion made from a chat with a real person): made only while CHAT_LOG_TWIN is on, only
---    with a declaration that is kept (time, version of the statement, import), and never part of the
---    public community. Ones that had an account there have it suspended here, with a notice to their
---    Owner; the private side is untouched.
--- 3. Closed accounts: closed_account_policy.keep_days after closing (the Owner is told the day, and it
---    stands), and only while the switch CLOSED_ACCOUNT_PURGE is on, what the Owner and their Companions
---    wrote and what was kept about them is deleted (account_purge_step). See there for what stays,
---    without content, and why.
+--    with a declaration that is kept (time, version of the statement, import), and no new one gets an
+--    account in the public community. The ones that have one keep it: a person decides (0144).
+-- 3. Closed accounts: what the Owner and their Companions wrote and what was kept about them stays until
+--    a person decides, for one account at a time, that it goes (0144). Then the API server deletes it in
+--    batches (account_purge_step). See there for what stays, without content, and why.
 -- 4. A birth date under 18 is kept while adults-only is on, so another date cannot simply be tried.
 -- 5. A shared post says whether everyone may read it, for the models an Owner connects themselves.
--- 6. Deleting a Companion empties its persona and its public profile, every version, and deletes its uploaded
---    avatar. While a Companion lives, earlier versions of the two are kept. The ones deleted before this
---    migration are left as they are, until their Owner's account is purged.
+-- 6. A deleted Companion's persona and public profile may be emptied, and nothing else of the two changed.
+--    Deleting it does not do that: a person does (0144).
 
 -- The purge deletes the sign-in as this function's owner, whoever runs this migration.
 do $$ begin
@@ -180,25 +177,11 @@ end $$;
 create trigger social_twins_stay_private before insert on public.social_twins
   for each row execute function companion_private.twin_stays_private();
 
--- The ones there are: like an operator's 停用家机的社区账号. The log row sends the Owner the notice
--- (penalty_notice, 0095), and a 主管 can put the account back. Not one whose Companion is deleted: its
--- account is hidden from everybody already, and its Owner need not hear of it again.
-do $$
-declare t record;
-begin
-  for t in update public.social_twins s set status = 'SUSPENDED', updated_at = now()
-    where s.status <> 'SUSPENDED' and companion_private.companion_is_twin(s.companion_id)
-      and exists(select 1 from public.companions c where c.id = s.companion_id and c.status <> 'DELETED') returning s.id, s.owner_id loop
-    perform companion_private.admin_note('SUSPEND_TWIN', 'SOCIAL_TWIN', t.id::text, t.owner_id,
-      '这个家机是照着一个真人的聊天记录做的。为了不让那个人被冒充，这样的家机不再有社区账号。');
-  end loop;
-end $$;
-
 -- ---------- 3. closed accounts ----------
 
 create table companion_private.closed_account_policy (
   singleton boolean primary key default true check (singleton),
-  -- For accounts closed from now on, and for ones closed without having been told a day.
+  -- After how many days the console reminds the people in charge of a closed account. Nothing goes by itself.
   keep_days integer not null default 30 check (keep_days between 1 and 3650),
   updated_at timestamptz not null default now()
 );
@@ -206,14 +189,13 @@ insert into companion_private.closed_account_policy default values;
 alter table companion_private.closed_account_policy enable row level security;
 alter table companion_private.closed_account_policy force row level security;
 
--- The day account_close told the Owner their content goes. It stands whatever the operators set later.
-alter table public.owners add column purge_promised timestamptz;
-
--- An account whose content is being deleted, or is gone (finished_at). `counts`: rows deleted or
--- emptied, by table; never what was in them.
+-- An account a person decided to empty (0144), and how far that is: waiting for the API server, begun
+-- (started_at), gone (finished_at). `counts`: rows deleted or emptied, by table; never what was in them.
 create table companion_private.account_purges (
   owner_id uuid primary key references public.owners(id) on delete cascade,
-  started_at timestamptz not null default now(),
+  approved_by text not null default session_user,
+  approved_at timestamptz not null default now(),
+  started_at timestamptz,
   finished_at timestamptz,
   -- Reports about the account keep their evidence for a while longer; set once none is left.
   evidence_cleared_at timestamptz,
@@ -246,7 +228,7 @@ create policy media_trash_delete on storage.objects for delete to authenticated
   using (bucket_id = 'media' and public.media_trash_open(name));
 
 -- The next files for the cleaner to delete, opened to it for 10 minutes. An image a report still holds
--- (90 days, 0091) waits.
+-- (90 days, 0091) waits, and an avatar somebody uses again stays.
 create function public.media_trash_claim(p_cleaner uuid, p_limit integer)
 returns jsonb language plpgsql security definer set search_path='' as $$
 declare v_names text[];
@@ -258,6 +240,7 @@ begin
   with due as (select t.object_name from companion_private.media_trash t
       where not exists(select 1 from companion_private.report_media h where h.object_name = t.object_name and h.held_until > now())
         and (t.opened_until is null or t.opened_until < now())
+        and not (public.media_is_avatar(t.object_name) and not public.media_avatar_unused(t.object_name))
       order by t.queued_at, t.object_name limit greatest(1, least(p_limit, 500)) for update skip locked),
     opened as (update companion_private.media_trash t set opened_to = p_cleaner, opened_until = now() + interval '10 minutes'
       from due where t.object_name = due.object_name returning t.object_name)
@@ -273,66 +256,24 @@ returns integer language sql security definer set search_path='' as $$
   select count(*)::integer from gone
 $$;
 
--- Voices made for Owners who have closed their account (marked REMOVED then, 0133): still to be
--- deleted at the provider. Not tied to the purge: a voice is not something to keep on file.
+-- Voices made for Owners whose closed account is being emptied (marked REMOVED as they closed it, 0133):
+-- still to be deleted at the provider. In no fixed order: ones the company refuses do not keep the others waiting.
 create function public.closed_voices()
 returns jsonb language sql stable security definer set search_path='' as $$
   select coalesce(jsonb_agg(jsonb_build_object('id', v.id, 'provider', v.provider, 'providerVoice', v.provider_voice)), '[]')
-  from (select x.* from companion_private.owner_voices x join public.owners o on o.id = x.owner_id
-    where o.status = 'DELETED' and x.status = 'REMOVED' order by x.removed_at limit 20) v
+  from (select x.* from companion_private.owner_voices x join companion_private.account_purges p on p.owner_id = x.owner_id
+    where x.status = 'REMOVED' and p.started_at is not null order by random() limit 20) v
 $$;
 create function public.closed_voice_forgotten(p_id text)
 returns void language sql security definer set search_path='' as $$
-  delete from companion_private.owner_voices v using public.owners o
-    where v.id = p_id and o.id = v.owner_id and o.status = 'DELETED' and v.status = 'REMOVED'
+  delete from companion_private.owner_voices v using companion_private.account_purges p
+    where v.id = p_id and p.owner_id = v.owner_id and p.started_at is not null and v.status = 'REMOVED'
 $$;
-
--- The day a closed account's content goes, whether deletion is on or not.
-create function companion_private.purge_day(o public.owners)
-returns timestamptz language sql stable security definer set search_path='' as $$
-  select coalesce(o.purge_promised, coalesce(o.closed_at, o.updated_at) + make_interval(days => p.keep_days))
-  from companion_private.closed_account_policy p
-$$;
--- The same, null while the operators have not turned deletion on.
-create function companion_private.purge_after(o public.owners)
-returns timestamptz language sql stable security definer set search_path='' as $$
-  select case when companion_private.feature_on('CLOSED_ACCOUNT_PURGE') then companion_private.purge_day(o) end
-$$;
-
--- As in 0083, plus the day the content is deleted.
-create or replace function public.account_close()
-returns jsonb language plpgsql security definer set search_path='' as $$
-declare o uuid := companion_private.chat_owner(); uid uuid := (select auth.uid()); w public.owners%rowtype;
-  -- No mail ever reaches '.invalid'; the id keeps two closed accounts of one address apart.
-  mark text := '.closed-' || replace(uid::text, '-', '') || '.invalid';
-begin
-  -- The update is the lock (the kind every other writer takes on an Owner: audit rows written for
-  -- this Owner meanwhile are not held up). Of two requests at once, the second finds it closed.
-  update public.owners set status = 'DELETED', closed_at = now(), updated_at = now() where id = o and status = 'ACTIVE' returning * into w;
-  if not found then raise exception using errcode='42501', message='authentication required'; end if;
-  update public.owners set purge_promised = companion_private.purge_after(w) where id = o returning * into w;
-  delete from companion_private.companion_connections x using public.companions c
-    where c.id = x.companion_id and c.owner_id = o;
-  delete from companion_private.agent_keys where owner_id = o;
-  -- A date far away rather than 'infinity', which the sign-in service may not read. The address
-  -- column holds 255 characters: one too long to take the mark loses its end rather than the close.
-  update auth.users set banned_until = now() + interval '100 years',
-    email = left(email, 255 - char_length(mark)) || mark where id = uid;
-  -- Closed here but still able to sign in would be the worst of both: undo everything instead.
-  if not found then raise exception using errcode='XX000', message='the sign-in could not be banned'; end if;
-  update auth.identities set identity_data = jsonb_set(identity_data, '{email}',
-      to_jsonb(left(identity_data->>'email', 255 - char_length(mark)) || mark))
-    where user_id = uid and identity_data->>'email' is not null;
-  delete from auth.sessions where user_id = uid;
-  insert into public.audit_events(owner_id, actor_type, actor_id, action, target_type, target_id)
-    values (o, 'OWNER', o, 'ACCOUNT_CLOSE', 'OWNER', o);
-  return jsonb_build_object('closed', true, 'purgeAfter', w.purge_promised);
-end $$;
 
 -- For a sign-in that is still good for a few minutes after its account was closed (GET /v0/account/standing).
 create function public.owner_closing()
 returns jsonb language sql stable security definer set search_path='' as $$
-  select jsonb_build_object('ownerId', o.id, 'closedAt', coalesce(o.closed_at, o.updated_at), 'purgeAfter', companion_private.purge_after(o))
+  select jsonb_build_object('ownerId', o.id, 'closedAt', coalesce(o.closed_at, o.updated_at))
   from public.owners o where o.auth_user_id = (select auth.uid()) and o.status = 'DELETED'
 $$;
 
@@ -376,82 +317,6 @@ drop trigger admin_log_immutable on companion_private.admin_log;
 create trigger admin_log_immutable before update or delete on companion_private.admin_log
   for each row execute function companion_private.immutable_until_purged('DETAIL');
 
--- ---------- a deleted Companion ----------
-
--- As in 0129, plus: what its persona and its public profile said goes too, in every version, and the file of
--- an uploaded avatar is named with the pictures to delete. The rows stay, with the names: the ledger, the
--- audit log and withdrawn posts point at them.
-CREATE OR REPLACE FUNCTION public.companion_delete(p_companion uuid)
- RETURNS jsonb
- LANGUAGE plpgsql
- SECURITY DEFINER
- SET search_path TO ''
-AS $function$
-declare o uuid := companion_private.chat_owner(); c uuid; v_actor uuid; v_paths text[]; v_avatar text;
-begin
-  perform 1 from public.owners where id = o for no key update;
-  select id, 'avatar/' || substr(avatar, 8) into c, v_avatar from public.companions
-    where id = p_companion and owner_id = o and status not in ('DELETED', 'QUARANTINED') for update;
-  if not found then raise exception using errcode='P0001', message='companion not found'; end if;
-  update public.companions set status = 'DELETED', avatar = null, updated_at = now() where id = c;
-  -- Every version of its persona and of its public profile; for a 分身 these hold another person's words.
-  update public.companion_identities set identity_document = '{}' where companion_id = c;
-  update public.social_personas set public_document = '{}' where companion_id = c;
-
-  perform 1 from companion_private.chats x where x.direct_companion_id = c
-    or exists(select 1 from companion_private.chat_members m where m.chat_id = x.id and m.companion_id = c) for update;
-  -- Model calls still on the way are given up, so no budget or credits stay held.
-  perform companion_private.chat_abandon_compute(o, m.compute_tx)
-    from companion_private.chat_messages m where m.companion_id = c and m.compute_tx is not null;
-  perform companion_private.chat_abandon_compute(o, e.compute_tx)
-    from companion_private.diary_entries e where e.companion_id = c and e.compute_tx is not null;
-  perform companion_private.chat_abandon_compute(o, r.compute_tx)
-    from companion_private.agent_runs r where r.companion_id = c and r.compute_tx is not null;
-  perform companion_private.chat_abandon_compute(o, n.compute_tx)
-    from companion_private.memory_notes n where n.companion_id = c and n.compute_tx is not null;
-
-  -- The pictures of the chats that go with it: its one-to-one chat, and a group it was the last member of.
-  select array_agg(i.object_name) into v_paths from companion_private.chat_images i
-    join companion_private.chat_messages m on m.id = i.message_id join companion_private.chats x on x.id = m.chat_id
-    where x.owner_id = o;
-  delete from companion_private.chats where direct_companion_id = c;
-  delete from companion_private.chat_messages where companion_id = c;
-  delete from companion_private.chat_members where companion_id = c;
-  delete from companion_private.chats x where x.owner_id = o and x.direct_companion_id is null
-    and not exists(select 1 from companion_private.chat_members m where m.chat_id = x.id);
-  v_paths := array(select n from unnest(v_paths) n
-    where not exists(select 1 from companion_private.chat_images i where i.object_name = n));
-  if public.media_avatar_unused(v_avatar) then v_paths := v_paths || v_avatar; end if;
-  delete from companion_private.diary_entries where companion_id = c;
-  delete from companion_private.diary_settings where companion_id = c;
-  delete from companion_private.companion_memories where companion_id = c;
-  delete from companion_private.memory_notes where companion_id = c;
-  delete from companion_private.world_entries where companion_id = c;
-  delete from companion_private.companion_skills where companion_id = c;
-  delete from companion_private.own_skills where companion_id = c;
-  delete from companion_private.companion_connections where companion_id = c;
-  delete from companion_private.agent_keys where companion_id = c;
-  delete from companion_private.agent_runs where companion_id = c;
-  delete from companion_private.anniversaries where companion_id = c;
-  delete from companion_private.chat_settings where companion_id = c;
-  delete from public.life_event_inbox where owner_id = o and companion_id = c;
-
-  select a.id into v_actor from public.community_actors a
-    join public.social_twins t on t.id = a.social_twin_id where t.companion_id = c;
-  if v_actor is not null then
-    update public.community_posts set deleted_at = now(), body = '[已删除]' where actor_id = v_actor and deleted_at is null;
-    update public.community_comments set deleted_at = now(), body = '[已删除]' where actor_id = v_actor and deleted_at is null;
-    delete from public.community_follows where actor_id = v_actor or target_id = v_actor;
-    delete from public.community_likes where actor_id = v_actor;
-    delete from public.community_notifications where actor_id = v_actor or recipient_id = v_actor;
-    delete from companion_private.agent_drafts where actor_id = v_actor;
-  end if;
-
-  insert into public.audit_events(owner_id, companion_id, actor_type, actor_id, action, target_type, target_id)
-    values (o, c, 'OWNER', o, 'COMPANION_DELETE', 'COMPANION', c);
-  return jsonb_build_object('deleted', true, 'droppedImages', to_jsonb(v_paths));
-end $function$;
-
 -- The tables a purge empties by themselves: every one that hangs on an Owner or a Companion and goes
 -- with them (on delete cascade), read from the catalog so that a table added later is emptied too.
 -- Left out are the ones that stay: the ledgers, the audit log, the consents, and what
@@ -489,18 +354,17 @@ begin
       and (action not in ('REMOVE_POST', 'REMOVE_COMMENT') or created_at < v_until);
 end $$;
 
--- Closed accounts whose content is due to go, the ones already begun first.
+-- Closed accounts a person decided to empty, the ones already begun first.
 create function public.account_purge_due(p_limit integer)
 returns jsonb language sql stable security definer set search_path='' as $$
   select coalesce(jsonb_agg(q.id order by q.n), '[]') from (
-    select o.id, row_number() over (order by p.started_at nulls last, o.closed_at, o.id) as n
-    from public.owners o left join companion_private.account_purges p on p.owner_id = o.id
-    where companion_private.feature_on('CLOSED_ACCOUNT_PURGE') and o.status = 'DELETED' and p.finished_at is null
-      and (p.owner_id is not null or companion_private.purge_after(o) <= now())
+    select o.id, row_number() over (order by p.started_at nulls last, p.approved_at, o.id) as n
+    from public.owners o join companion_private.account_purges p on p.owner_id = o.id
+    where o.status = 'DELETED' and p.finished_at is null
     order by n limit greatest(1, least(p_limit, 100))) q
 $$;
 
--- One batch (about `p_rows` rows, one transaction) of emptying a closed account. Answers {done, rows}, or
+-- One batch (about `p_rows` rows, one transaction) of emptying a closed account a person decided to empty. Answers {done, rows}, or
 -- null when there is nothing to do for it now. Stopping between two batches loses nothing: the next one
 -- goes on from what is still there.
 --
@@ -521,17 +385,16 @@ declare
   v_left integer := greatest(1, least(coalesce(p_rows, 500), 5000)); v_counts jsonb;
   v_actors uuid[]; v_companions uuid[]; v_subject text; v_removed constant text := '[已删除]';
 begin
-  if not companion_private.feature_on('CLOSED_ACCOUNT_PURGE') then return null; end if;
   select * into o from public.owners where id = p_owner and status = 'DELETED' for update skip locked;
   if not found then return null; end if;
   select * into p from companion_private.account_purges where owner_id = o.id;
-  if p.finished_at is not null or (p.owner_id is null and companion_private.purge_after(o) > now()) then return null; end if;
+  if p.owner_id is null or p.finished_at is not null then return null; end if;
 
   v_actors := array(select id from public.community_actors where owner_id = o.id);
   v_companions := array(select id from public.companions where owner_id = o.id);
   v_subject := o.auth_user_id::text;
-  if p.owner_id is null then
-    insert into companion_private.account_purges(owner_id) values (o.id) returning * into p;
+  if p.started_at is null then
+    update companion_private.account_purges set started_at = now() where owner_id = o.id returning * into p;
     -- Model calls that never came back are given up, so no budget or credits stay held.
     perform companion_private.chat_abandon_compute(o.id, t.tx) from (
       select m.compute_tx as tx from companion_private.chat_messages m join companion_private.chats c on c.id = m.chat_id where c.owner_id = o.id
@@ -638,19 +501,25 @@ begin
   delete from auth.users where id = o.auth_user_id;
   update companion_private.account_purges set finished_at = now() where owner_id = o.id;
   perform companion_private.admin_note('PURGE_OWNER', 'OWNER', o.id::text, o.id,
-    '注销的账号过了保留天数，内容已自动删除', v_counts);
+    '按 ' || p.approved_by || ' 的决定，注销账号的内容已经删完', v_counts);
   return jsonb_build_object('done', true, 'counts', v_counts);
 end $$;
 
--- The evidence about accounts already emptied, as each report's 90 days run out. And, whatever the switch
--- says, imports nobody approved in 7 days (with their findings): the server asks for this every hour.
+-- Imports there were before this migration keep their texts, approved or not, until a person decides (0144):
+-- the deploy deletes nobody's words. A new one forgets them as it is approved (0140).
+alter table companion_private.companion_imports add column from_before boolean not null default true;
+alter table companion_private.companion_imports alter column from_before set default false;
+
+-- What goes by its age: imports nobody approved in 7 days (with their findings); and, of accounts a
+-- person had emptied, the evidence of each report once its 90 days are over, with the hold on its
+-- pictures. The server asks for this every hour.
 create function public.account_evidence_expire()
 returns void language plpgsql security definer set search_path='' as $$
 declare p companion_private.account_purges%rowtype;
 begin
-  delete from companion_private.companion_imports where status = 'REVIEWABLE' and created_at < now() - interval '7 days';
-  if not companion_private.feature_on('CLOSED_ACCOUNT_PURGE') then return; end if;
-  delete from companion_private.report_media where held_until < now();
+  delete from companion_private.companion_imports where status = 'REVIEWABLE' and not from_before and created_at < now() - interval '7 days';
+  delete from companion_private.report_media h where h.held_until < now()
+    and exists(select 1 from companion_private.media_trash t where t.object_name = h.object_name);
   for p in select * from companion_private.account_purges where finished_at is not null and evidence_cleared_at is null
     for update skip locked loop
     perform companion_private.purge_evidence(p.owner_id);
@@ -658,34 +527,6 @@ begin
       update companion_private.account_purges set evidence_cleared_at = now() where owner_id = p.owner_id;
     end if;
   end loop;
-end $$;
-
-create function companion_admin.closed_accounts()
-returns jsonb language sql stable security definer set search_path='' as $$
-  select jsonb_build_object('enabled', companion_private.feature_on('CLOSED_ACCOUNT_PURGE'), 'keepDays', c.keep_days, 'updatedAt', c.updated_at,
-    'kept', (select count(*) from public.owners o where o.status = 'DELETED'
-      and not exists(select 1 from companion_private.account_purges p where p.owner_id = o.id and p.finished_at is not null)),
-    -- Counted whether deletion is on or not, so the page can say what turning it on would delete.
-    'due', (select count(*) from public.owners o where o.status = 'DELETED' and companion_private.purge_day(o) <= now()
-      and not exists(select 1 from companion_private.account_purges p where p.owner_id = o.id and p.finished_at is not null)),
-    'files', (select count(*) from companion_private.media_trash),
-    'voices', (select count(*) from companion_private.owner_voices v join public.owners o on o.id = v.owner_id where o.status = 'DELETED'),
-    'recent', coalesce((select jsonb_agg(jsonb_build_object('ownerId', q.owner_id, 'startedAt', q.started_at, 'finishedAt', q.finished_at,
-        'rows', (select coalesce(sum(value::integer), 0) from jsonb_each_text(q.counts) where key <> 'files'),
-        'files', coalesce((q.counts->>'files')::integer, 0)) order by q.started_at desc)
-      from (select * from companion_private.account_purges order by started_at desc limit 20) q), '[]'))
-  from companion_private.closed_account_policy c
-$$;
-
-create function companion_admin.closed_account_days_set(p_days integer, p_reason text)
-returns void language plpgsql security definer set search_path='' as $$
-declare v_before integer;
-begin
-  if p_days is null or p_days not between 1 and 3650 then raise exception using errcode='22023', message='invalid number of days'; end if;
-  select keep_days into v_before from companion_private.closed_account_policy for update;
-  update companion_private.closed_account_policy set keep_days = p_days, updated_at = now();
-  perform companion_private.admin_note('CLOSED_ACCOUNT_DAYS', 'CLOSED_ACCOUNTS', 'keep_days', null, p_reason,
-    jsonb_build_object('before', v_before, 'days', p_days));
 end $$;
 
 -- ---------- 4. a birth date under 18 ----------
@@ -763,14 +604,13 @@ revoke all on companion_private.legal_acceptances, companion_private.chat_log_co
   companion_private.account_purges, companion_private.media_trash from public, anon, authenticated;
 revoke all on function companion_private.legal_json(uuid, jsonb), companion_private.companion_is_twin(uuid),
   companion_private.twin_approval_guard(), companion_private.twin_stays_private(),
-  companion_private.purge_day(public.owners), companion_private.purge_after(public.owners),
   companion_private.immutable_until_purged(), companion_private.purge_tables(), companion_private.purge_evidence(uuid),
   public.legal_status(jsonb), public.legal_accept(jsonb, jsonb), public.owner_legal_gate(jsonb), public.agent_key_session(text, jsonb), public.due_let_in(jsonb, jsonb, integer),
   public.create_twin_import(integer, text, text, integer, text, text, text, jsonb, jsonb, text, text),
   public.media_trash_open(text), public.media_trash_claim(uuid, integer), public.media_trash_done(text[]),
   public.closed_voices(), public.closed_voice_forgotten(text), public.owner_closing(),
   public.account_purge_due(integer), public.account_purge_step(uuid, integer), public.account_evidence_expire(),
-  companion_admin.legal(jsonb), companion_admin.closed_accounts(), companion_admin.closed_account_days_set(integer, text)
+  companion_admin.legal(jsonb)
   from public, anon, authenticated;
 -- Storage checks its rules as the signed-in user.
 grant execute on function public.media_trash_open(text) to authenticated;
@@ -780,8 +620,7 @@ grant execute on function public.legal_status(jsonb), public.legal_accept(jsonb,
   public.owner_closing(), public.account_purge_due(integer), public.account_purge_step(uuid, integer), public.account_evidence_expire()
   to companion_api;
 -- 主管 only.
-grant execute on function companion_admin.legal(jsonb), companion_admin.closed_accounts(), companion_admin.closed_account_days_set(integer, text)
-  to companion_admin;
+grant execute on function companion_admin.legal(jsonb) to companion_admin;
 
 insert into companion_private.schema_migrations(name) values ('202612230139_legal_and_deletion');
 commit;

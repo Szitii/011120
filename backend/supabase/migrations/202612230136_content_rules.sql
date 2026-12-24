@@ -250,7 +250,8 @@ begin
     update companion_private.post_media set review_status = 'REMOVED' where object_name = p_name;
     if x.post_id is null then
       update public.owners set avatar_url = null where avatar_url = 'upload:' || substr(p_name, 8);
-      update public.companions set avatar = null, updated_at = now() where avatar = 'upload:' || substr(p_name, 8);
+      -- Not of a deleted one: what it had stays until somebody empties it (0144).
+      update public.companions set avatar = null, updated_at = now() where avatar = 'upload:' || substr(p_name, 8) and status <> 'DELETED';
     end if;
   end if;
   insert into companion_private.picture_reviews(object_name, owner_id, post_id, companion_id, outcome)

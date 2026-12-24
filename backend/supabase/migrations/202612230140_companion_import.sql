@@ -132,8 +132,6 @@ returns void language sql security definer set search_path='' as $$
 $$;
 revoke all on function companion_private.import_forget(uuid) from public, anon, authenticated;
 
-do $$ begin perform companion_private.import_forget(id) from companion_private.companion_imports where status = 'APPROVED'; end $$;
-
 -- As in 0132, with two changes: an approved persona text (body) replaces the older persona fields, and
 -- the import forgets its texts.
 CREATE OR REPLACE FUNCTION public.approve_companion_import(p_import_id uuid, p_approved_candidate_ids text[], p_companion_id uuid, p_idempotency_key_hash text, p_request_hash text)

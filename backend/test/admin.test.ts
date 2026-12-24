@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import { after, it } from "node:test";
 import type pg from "pg";
 import { AdminRefusal, PgAdminDb, explain, type AdminDb, type AdminFunction } from "../src/admin/db.ts";
-import type { Activity, FeedbackQueue, ChatList, ChatPage, Costs, Limits, LogPage, SystemInfo, Retention, Models, OwnerDetail, OwnerList, Report, ReportQueue, Spend } from "../src/admin/pages.ts";
+import type { Activity, DataLeft, DeletedCompanion, FeedbackQueue, ChatList, ChatPage, Costs, Limits, LogPage, SystemInfo, Retention, Models, OwnerDetail, OwnerList, Report, ReportQueue, Spend } from "../src/admin/pages.ts";
 import type { FlyAccess } from "../src/admin/fly.ts";
 import { createAdminServer } from "../src/admin/server.ts";
 import type { SavedKeys } from "../src/admin/vendors.ts";
@@ -75,8 +75,18 @@ const fixtures = {
   covenant: { owners: 30, versions: [{ version: 2, body: NASTY, createdAt: AT, operator: "admin_alice", accepted: 3 },
     { version: 1, body: "旧约定", createdAt: AT, operator: "system", accepted: 20 }] },
   legal: { required: false, owners: 30, accepted: { TERMS: 21, PRIVACY: 20 } },
-  closed_accounts: { enabled: false, keepDays: 30, updatedAt: AT, kept: 5, due: 2, files: 7, voices: 1,
-    recent: [{ ownerId: OWNER, startedAt: AT, finishedAt: null, rows: 1234, files: 3 }] },
+  data_left: { keepDays: 30, files: 7, voices: 1, oldImports: 4,
+    companions: { count: 51, more: true, items: [{ id: id(301), displayName: NASTY, ownerId: OWNER, email: "gone@example.test.closed-00000000000000000000000000000001.invalid", ownerStatus: "DELETED", deletedAt: AT, versions: 3, avatar: true, twin: true }] },
+    accounts: { count: 3, more: false, items: [
+      { id: id(311), displayName: NASTY, email: "gone@example.test.closed-00000000000000000000000000000001.invalid", closedAt: AT, due: true, approvedAt: null, approvedBy: null, startedAt: null },
+      { id: id(312), displayName: "等着", email: null, closedAt: AT, due: true, approvedAt: AT, approvedBy: "admin_alice", startedAt: null },
+      { id: id(313), displayName: "正在", email: null, closedAt: AT, due: true, approvedAt: AT, approvedBy: "admin_alice", startedAt: AT }] },
+    twins: [{ twinId: id(321), companionId: id(322), ownerId: OWNER, status: "ACTIVE", displayName: NASTY }],
+    recent: [{ ownerId: OWNER, approvedBy: "admin_alice", finishedAt: AT, rows: 1234, files: 3 }],
+    people: [{ login: "admin_alice", supervisor: true, controller: true, level: "CLEAR", grantedAt: null }, { login: "support_amy", supervisor: false, controller: false, level: "VIEW", grantedAt: AT }] } satisfies DataLeft as DataLeft,
+  deleted_companion_read: { id: id(301), ownerId: OWNER, deletedAt: AT, avatar: true,
+    personas: [{ version: 2, displayName: "阿青", createdAt: AT, document: { body: NASTY, dialogueExamples: "", tags: [], extra: { a: 1 } } }, { version: 1, displayName: "阿青", createdAt: AT, document: {} }],
+    profiles: [{ version: 1, displayName: "阿青", handle: "aqing", document: { bio: "爱喝茶" } }], imports: [{ field: "memory", value: NASTY }, { field: "world", value: { keys: ["灯塔"], body: "海边" } }] } satisfies DeletedCompanion as DeletedCompanion,
   log: { items: [{ id: 9, operator: "admin_alice", action: "REMOVE_POST", targetType: "POST", targetId: POST, ownerId: OWNER, reason: NASTY, detail: { body: NASTY }, createdAt: AT },
     { id: 8, operator: "admin_bob", action: "MODEL_SWITCH", targetType: "ALL", targetId: "*", ownerId: null, reason: "outage", detail: {}, createdAt: AT }], next: 8 } satisfies LogPage as LogPage,
 };
@@ -314,25 +324,72 @@ it("lists badges; a 主管 edits them and gives hand-made ones to a Companion", 
   assert.equal((await amy.send("/badges/grant", { form: { ...form, companion, badge: "spring_2027" } })).status, 403);
 });
 
-it("shows the papers in force with who agreed, and what becomes of closed accounts; only a 主管 opens it or sets the days", async () => {
+it("shows the papers in force with who agreed; only a 主管 opens it", async () => {
   const { send, calls } = await start();
   const shown = await send("/legal");
   assert.equal(shown.status, 200);
   for (const document of LEGAL_DOCUMENTS) assert.ok(shown.body.includes(document.title) && shown.body.includes(document.sections.at(-1)!.heading), document.key);
   assert.match(shown.body, /还不强制同意/);
   assert.match(shown.body, /<td class="num">21 人<\/td>[^]*<td class="num">20 人<\/td>[^]*<td class="num">0 人<\/td>/, "nobody agreed to the third yet");
-  assert.match(shown.body, /这 2 个账号的内容会在一小时内开始删除/);
-  assert.match(shown.body, /进行中<\/td><td class="num">1,234<\/td><td class="num">3<\/td>/);
-  assert.deepEqual(calls, [["legal", Object.fromEntries(LEGAL_DOCUMENTS.map(d => [d.key, d.version]))], ["closed_accounts"]]);
-  calls.length = 0;
-  assert.equal((await send("/legal/keep-days", { form: change({ back: "/legal", days: "45" }) })).headers.location, "/legal?ok=1");
-  for (const days of ["", "-1", "1.5", "12345", "x"]) assert.equal((await send("/legal/keep-days", { form: change({ days }) })).status, 409, days);
-  assert.equal((await send("/legal/keep-days", { form: { reason: "why", days: "45" } })).status, 409, "unticked");
-  assert.deepEqual(calls, [["closed_account_days_set", 45, "because"]]);
+  assert.deepEqual(calls, [["legal", Object.fromEntries(LEGAL_DOCUMENTS.map(d => [d.key, d.version]))]]);
   const amy = await start({ whoami: { login: "support_amy", supervisor: false, creditsToday: 0,
     limits: { creditsPerAction: 500, creditsPerDay: 2000, chatAccessHours: 24, updatedAt: AT } } });
-  assert.deepEqual([(await amy.send("/legal")).status, (await amy.send("/legal/keep-days", { form: change({ days: "1" }) })).status], [403, 403]);
-  assert.match((await start({ closed_accounts: { ...fixtures.closed_accounts, enabled: true, files: 0, recent: [] } }).then(on => on.send("/legal"))).body, /注销满 30 天后，内容自动删除/);
+  assert.equal((await amy.send("/legal")).status, 403);
+});
+
+it("shows what stays behind of deleted Companions and closed accounts to whoever was let in, and does nothing with it but what they decide", async () => {
+  const limits = { creditsPerAction: 500, creditsPerDay: 2000, chatAccessHours: 24, updatedAt: AT };
+  const who = (data: string, controller = false, supervisor = true) => ({ whoami: { login: "x", supervisor, creditsToday: 0, limits, controller, data, dataDue: data === "NONE" ? null : 2 } });
+  const [companion, account, waiting] = [id(301), id(311), id(312)];
+  // Not let in, 主管 or 客服: no way there in the sidebar, and nothing of it reaches the database.
+  for (const supervisor of [true, false]) {
+    const { send, calls } = await start(who("NONE", false, supervisor));
+    assert.ok(!(await send("/reports")).body.includes("数据处理"));
+    calls.length = 0;
+    const refused = await send("/data");
+    assert.deepEqual([refused.status, /只有最高控制人和 TA 授权的人能打开/.test(refused.body), refused.body.includes('href="/data"')], [403, true, false]);
+    for (const path of [`/data/companions/${companion}/read`, `/data/companions/${companion}/clear`, `/data/accounts/${account}/clear`, `/data/accounts/${account}/keep`, "/data/imports/clear", "/data/access", "/data/keep-days", "/data/anything"]) {
+      assert.equal((await send(path, { form: change({ login: "x", level: "CLEAR", days: "1" }) })).status, 403, path);
+    }
+    assert.deepEqual(calls.filter(([fn]) => fn !== "whoami"), []);
+  }
+  // Let in to look: the names and a way to read, no button that deletes, nobody else's rights.
+  const viewer = await start({ ...who("VIEW", false, false), data_left: { ...fixtures.data_left, people: null } });
+  const looked = await viewer.send("/data?q=%E9%98%BF%E9%9D%92");
+  assert.equal(looked.status, 200);
+  assert.ok(!looked.body.includes("<script>alert"), "operator text never becomes markup");
+  assert.match(looked.body, /数据处理<span class="badge" aria-label="2 条待处理">2<\/span>/);
+  assert.match(looked.body, /gone@example\.test<\/a>（已注销）/, "the address without the mark of a closed account");
+  assert.doesNotMatch(looked.body, /closed-0|决定删除<\/button>|>清空<\/button>|撤回，继续留着|谁能打开这一页|改几天后提醒|全部清掉/);
+  assert.match(looked.body, /以前导入时的草稿（4）/);
+  assert.match(looked.body, /还有更多，只显示了 50 个/);
+  assert.deepEqual(viewer.calls.filter(([fn]) => fn === "data_left"), [["data_left", "阿青"]]);
+  const read = await viewer.send(`/data/companions/${companion}/read`, { form: { reason: "主人来问" } });
+  assert.equal(read.status, 200, "looking needs a reason, no tick");
+  assert.match(read.body, /第 2 版[^]*人设<\/b>[^]*extra<\/b>[^]*第 1 版[^]*已经清空。[^]*@aqing[^]*爱喝茶[^]*导入时的草稿[^]*记忆<\/b>[^]*世界书<\/b>[^]*灯塔/);
+  assert.ok(!read.body.includes("<script>alert") && !read.body.includes("示例对话"), "escaped, and empty fields are left out");
+  assert.equal((await viewer.send(`/data/companions/${companion}/read`, { form: { reason: " " } })).status, 409);
+  // In control: decides for each, and who else may.
+  const { send, calls } = await start(who("CLEAR", true));
+  const page = await send("/data");
+  assert.match(page.body, /该处理了[^]*等着删[^]*撤回，继续留着[^]*正在删/);
+  assert.equal(page.body.split("决定删除</button>").length - 1, 1, "only for the one nobody decided on");
+  assert.match(page.body, /谁能打开这一页[^]*admin_alice[^]*最高控制人[^]*support_amy[^]*只能看[^]*<option value="CLEAR">能看也能删<\/option>[^]*<option value="NONE">收回授权<\/option>/);
+  calls.length = 0;
+  const say = (path: string, form: Record<string, string> = {}) => send(path, { form: change({ back: "/data", ...form }) });
+  for (const [path, form] of [[`/data/companions/${companion}/clear`, {}], [`/data/accounts/${account}/clear`, {}], [`/data/accounts/${waiting}/keep`, {}], ["/data/imports/clear", {}], ["/data/keep-days", { days: "45" }], ["/data/access", { login: "support_amy", level: "NONE" }]] as const) {
+    assert.equal((await say(path, form)).headers.location, "/data?ok=1", path);
+    assert.equal((await send(path, { form: { reason: "why", ...form } })).status, 409, `${path} unticked`);
+  }
+  for (const days of ["", "-1", "1.5", "12345", "x"]) assert.equal((await say("/data/keep-days", { days })).status, 409, days);
+  for (const bad of [{ login: "support_amy", level: "ALL" }, { login: "", level: "VIEW" }, { login: "a b", level: "VIEW" }]) assert.equal((await say("/data/access", bad)).status, 409, JSON.stringify(bad));
+  assert.deepEqual(calls.filter(([fn]) => fn !== "whoami"), [["deleted_companion_clear", companion, "because"], ["closed_account_clear", account, "because"], ["closed_account_keep", waiting, "because"], ["old_imports_clear", "because"], ["closed_account_days_set", 45, "because"],
+    ["data_access_set", "support_amy", "NONE", "because"]]);
+  // The page of a closed account, for one who was not let in.
+  const boss = await start({ ...who("NONE"), owner_detail: { hidden: true, owner: { id: OWNER, email: null, displayName: null, status: "DELETED", createdAt: AT }, companions: [], posts: [], comments: [] }, chats: { items: [] } });
+  const closed = await boss.send(`/owners/${OWNER}`);
+  assert.match(closed.body, /这个账号已经注销。留下的内容只有最高控制人和 TA 授权的人能看/);
+  assert.doesNotMatch(closed.body, /私聊<\/h2>|操作记录/);
 });
 
 it("shows the community's rules with who agreed; only a 主管 opens or publishes them", async () => {

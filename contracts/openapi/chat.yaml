@@ -1994,7 +1994,7 @@ paths:
         (/v0/agent/...), and works again as soon as the Owner may use the app.
 
         A sign-in whose account was closed (here or on another phone) stays good for up to an hour:
-        this route then says {status: CLOSED, since, purgeAfter} and every other one is 403 FORBIDDEN.
+        this route then says {status: CLOSED, since} and every other one is 403 FORBIDDEN.
       x-capability-status: implemented
       responses:
         '200':
@@ -2006,7 +2006,6 @@ paths:
                 required: [status]
                 properties:
                   status: {type: string, enum: [ACTIVE, SUSPENDED, CLOSED]}
-                  purgeAfter: {type: [string, 'null'], format: date-time, description: Only with CLOSED - see DELETE /account.}
                   since: {type: string, format: date-time}
                   reason: {type: ['string', 'null']}
                   ageGate: {type: string, enum: [BIRTH_DATE_REQUIRED, UNDERAGE], description: Only while adults-only refuses this Owner.}
@@ -2015,10 +2014,9 @@ paths:
       operationId: closeAccount
       summary: The Owner closes their account
       description: |
-        账号注销 - what the Owner and their Companions wrote is kept for a while and then deleted for
-        good: `purgeAfter` is the day it goes, or null while the operators have not turned deletion on
-        (it is then kept until they do). Accounts, the operators' log and the consents stay, without
-        content. From this moment: every
+        账号注销 - what the Owner and their Companions wrote is kept until a person in charge deletes it:
+        nothing goes by itself, so there is no day to tell. The accounts, the operators' log and the
+        consents stay even then, without content. From this moment: every
         request with this account is refused, its sign-in is banned and every signed-in device is
         signed out, nobody sees the person or their Companions in the community any more, nothing
         runs for it (no greeting, reminder, diary or post), and the keys the Owner stored (their own
@@ -2041,7 +2039,6 @@ paths:
                 required: [closed]
                 properties:
                   closed: {const: true}
-                  purgeAfter: {type: [string, 'null'], format: date-time}
         '400': *problem
         '401': *problem
         '403':
