@@ -3,8 +3,8 @@ import { request as httpRequest } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, it } from "node:test";
 import type pg from "pg";
-import { AdminRefusal, PgAdminDb, explain, type AdminDb, type AdminFunction } from "../src/admin/db.ts";
-import type { Activity, DataLeft, DeletedCompanion, FeedbackQueue, ChatList, ChatPage, Costs, Limits, LogPage, SystemInfo, Retention, Models, OwnerDetail, OwnerList, Report, ReportQueue, Spend } from "../src/admin/pages.ts";
+import { AdminRefusal, PgAdminDb, explain, type AdminDb, type AdminFunction, type Setting } from "../src/admin/db.ts";
+import type { Activity, DataLeft, DeletedCompanion, FeedbackQueue, ChatList, ChatPage, Costs, Limits, LogPage, PushResults, SystemInfo, Retention, Models, OwnerDetail, OwnerList, Report, ReportQueue, Spend } from "../src/admin/pages.ts";
 import type { FlyAccess } from "../src/admin/fly.ts";
 import { createAdminServer } from "../src/admin/server.ts";
 import type { SavedKeys } from "../src/admin/vendors.ts";
@@ -72,6 +72,7 @@ const fixtures = {
     { id: id(98), body: "旧公告", operator: "admin_alice", createdAt: AT, endsAt: null, withdrawnAt: AT, withdrawnBy: "admin_bob", live: false }] },
   badges: { items: [{ id: "together_7", title: "一周", description: NASTY, metric: "TOGETHER_DAYS", threshold: 7, position: 10, enabled: true, updatedAt: AT, earned: 4 },
     { id: "spring_2027", title: "春天", description: "参加了春天的活动", metric: "MANUAL", threshold: 1, position: 99, enabled: false, updatedAt: AT, earned: 0 }] },
+  push_results: { on: false, phones: 0, waiting: 0, results: [] } satisfies PushResults as PushResults,
   covenant: { owners: 30, versions: [{ version: 2, body: NASTY, createdAt: AT, operator: "admin_alice", accepted: 3 },
     { version: 1, body: "旧约定", createdAt: AT, operator: "system", accepted: 20 }] },
   legal: { required: false, owners: 30, accepted: { TERMS: 21, PRIVACY: 20 } },
@@ -97,7 +98,7 @@ type Returned = Partial<Record<AdminFunction, unknown>>;
 
 /** A console database that returns the fixtures (or what the test put in `returns`) and remembers every call. */
 function fakeDb(returns: Returned = {}, failure?: unknown) {
-  const calls: [AdminFunction, ...unknown[]][] = [], badges: string[] = [];
+  const calls: [AdminFunction, ...unknown[]][] = [], badges: string[] = [], changes: [Setting, string, AdminFunction][] = [];
   const db: AdminDb = {
     async call<T>(fn: AdminFunction, ...args: unknown[]): Promise<T> {
       // The sidebar's count of waiting reports, read with every page: kept out of `calls` (asserted on its own).
@@ -110,6 +111,8 @@ function fakeDb(returns: Returned = {}, failure?: unknown) {
       }
       // What was reached today, read with every page of a 主管: kept out of `calls` too.
       if (fn === "limits") { if (returns.limits instanceof Error) throw returns.limits; return (returns.limits ?? limits) as T; }
+      // Where the log ended, read before every page with settings on it.
+      if (fn === "settings_seen") return SEEN as T;
       if (fn === "pictures_pending") return (returns.pictures_pending ?? 0) as T;
       // The paged queues answer what the test gave for the old whole-queue calls.
       if (fn === "report_page" && !("report_page" in returns)) { calls.push([fn, ...args]); if (failure !== undefined) throw failure; return (returns.reports ?? fixtures.reports) as T; }
@@ -118,8 +121,12 @@ function fakeDb(returns: Returned = {}, failure?: unknown) {
       if (failure !== undefined) throw failure;
       return (fn in returns ? returns[fn] : (fixtures as Returned)[fn]) as T;
     },
+    async change(setting, seen, fn, ...args) {
+      changes.push([setting, seen, fn]);
+      await this.call(fn, ...args);
+    },
   };
-  return { db, calls, badges };
+  return { db, calls, badges, changes };
 }
 
 const catalog = [{ name: "Big", provider: "claude", model: "claude-big" }, { name: "Small", provider: "claude", model: "claude-small" },
@@ -129,7 +136,7 @@ after(() => { for (const server of servers) server.close(); });
 
 interface Sent { method?: string; login?: string | null; host?: string; origin?: string; form?: Record<string, string>; body?: string; type?: string }
 async function start(returns: Returned = {}, failure?: unknown, fly?: FlyAccess, more: Partial<Parameters<typeof createAdminServer>[0]> = {}) {
-  const { db, calls } = fakeDb(returns, failure);
+  const { db, calls, changes } = fakeDb(returns, failure);
   const errors: unknown[] = [];
   const server = createAdminServer({ tailnet: { hostname: HOST, operators: new Map([[LOGIN, db]]) }, catalog, timeZone: "UTC", now: () => new Date("2026-11-23T12:00:00Z"), onError: e => errors.push(e),
     ...(fly === undefined ? {} : { fly }), ...more } as Parameters<typeof createAdminServer>[0]);
@@ -150,9 +157,11 @@ async function start(returns: Returned = {}, failure?: unknown, fly?: FlyAccess,
     req.on("error", reject);
     req.end(body);
   });
-  return { send, calls, errors, port };
+  return { send, calls, changes, errors, port };
 }
-const change = (fields: Record<string, string> = {}) => ({ reason: " because ", confirm: "yes", ...fields });
+/** Where the log ended when the page of a form was read. */
+const SEEN = "41";
+const change = (fields: Record<string, string> = {}) => ({ reason: " because ", confirm: "yes", logSeen: SEEN, ...fields });
 
 it("lets in only a listed login at the tailnet name, and only the console's own forms", async () => {
   const { send, calls, errors, port } = await start();
@@ -302,7 +311,7 @@ it("lists badges; a 主管 edits them and gives hand-made ones to a Companion", 
   assert.match(shown.body, /在一起的天数/);
   assert.match(shown.body, /<option value="spring_2027">春天<\/option>/, "only hand-made badges can be given");
   calls.length = 0;
-  const form = { back: "/badges", reason: "新活动", confirm: "yes" };
+  const form = { back: "/badges", reason: "新活动", confirm: "yes", logSeen: SEEN };
   const badge = { id: "spring_2027", title: " 春天 ", description: "参加了春天的活动", metric: "MANUAL", threshold: "1", position: "99" };
   assert.equal((await send("/badges", { form: { ...form, ...badge, enabled: "on" } })).headers.location, "/badges?ok=1");
   await send("/badges", { form: { ...form, ...badge } });
@@ -402,7 +411,7 @@ it("shows the community's rules with who agreed; only a 主管 opens or publishe
   assert.match(shown.body, /发布为第 3 版/);
   assert.match(shown.body, /旧约定/);
   calls.length = 0;
-  const form = { back: "/covenant", reason: "加一条", confirm: "yes" };
+  const form = { back: "/covenant", reason: "加一条", confirm: "yes", logSeen: SEEN };
   assert.equal((await send("/covenant", { form: { ...form, body: " 第一条\r\n第二条 " } })).headers.location, "/covenant?ok=1");
   assert.equal((await send("/covenant", { form: { ...form, body: "  " } })).status, 409);
   assert.equal((await send("/covenant", { form: { ...form, body: "x".repeat(20001) } })).status, 409);
@@ -627,7 +636,7 @@ it("shows each model company's keys as the API server reported them, and sets or
     return status === 200 ? Response.json({ is_available: true, balance_infos: [] }) : new Response("no", { status });
   }) as typeof fetch;
   const set = await start({ model_keys: saved }, undefined, undefined, { vendors, fetch: knows(200) });
-  const form = { name: "DEEPSEEK_API_KEY", key: " sk-0123456789abcdef\n", reason: "rotate", confirm: "yes", back: "/models" };
+  const form = { name: "DEEPSEEK_API_KEY", key: " sk-0123456789abcdef\n", reason: "rotate", confirm: "yes", logSeen: SEEN, back: "/models" };
   assert.equal((await set.send("/models/key", { form })).headers.location, "/models?ok=1");
   assert.deepEqual(asked, [["https://api.deepseek.com/user/balance", "Bearer sk-0123456789abcdef"]], "spaces and line breaks of a paste are dropped");
   const [fn, name, sealed, tail, reason] = set.calls.at(-1)!;
@@ -662,7 +671,7 @@ it("shows each model company's keys as the API server reported them, and sets or
   const clear = await start({ model_keys: saved }, undefined, undefined, { vendors });
   assert.equal((await clear.send("/models/key/delete", { form: { name: "DEEPSEEK_API_KEY", reason: "leaked", back: "/models" } })).status, 409);
   assert.equal((await clear.send("/models/key/delete", { form: { name: "NOPE_KEY", reason: "x", confirm: "yes", back: "/models" } })).status, 409);
-  await clear.send("/models/key/delete", { form: { name: "DEEPSEEK_API_KEY", reason: "leaked", confirm: "yes", back: "/models" } });
+  await clear.send("/models/key/delete", { form: { name: "DEEPSEEK_API_KEY", reason: "leaked", confirm: "yes", logSeen: SEEN, back: "/models" } });
   assert.deepEqual(clear.calls, [["model_key_clear", "DEEPSEEK_API_KEY", "leaked"]]);
 
   // What else a row can say: nothing reported yet, a key set after the server last looked, one it cannot open, one it does not use.
@@ -702,7 +711,7 @@ it("shows model switches and the quota, and changes only what the catalog names"
   assert.ok(!page.body.includes("<select"), "no drop-downs left on the page");
   assert.match(page.body, /每天 200 次调用、\$1\.00/);
   assert.ok(!page.body.includes("花费上限</h2>"), "the spend cap lives on the costs page");
-  assert.match(page.body, /aria-label="主人积分钱包" title="点一下打开"><\/button>关\(只按每个家机每天的免费额度限制\)<\/form><\/div>\s*<p>模型花费每 1 分/);
+  assert.match(page.body, /aria-label="主人积分钱包" title="点一下打开"><\/button>关\(只按每个家机每天的免费额度限制\)<input type="hidden" name="logSeen" value="41"><\/form><\/div>\s*<p>模型花费每 1 分/);
   assert.ok(!page.body.includes("新人赠送") && !page.body.includes("开关的历史"), "the gift is changed in one place; switch history is in the log");
   assert.match(page.body, /<a href="\/costs" class=""[^>]*><svg[^>]*><path[^>]*\/><\/svg>花费<\/a>/);
   assert.ok(!page.body.includes("<script>alert"));
@@ -784,9 +793,9 @@ it("shows model switches and the quota, and changes only what the catalog names"
   await send("/models/welcome", { form: change({ enabled: "off", welcome: "1000" }) });
   await send("/models/welcome", { form: change({ enabled: "on", welcome: "300" }) });
   assert.deepEqual(calls, [["models"], ["wallet_policy_set", false, 0, 10, 200, "because"], ["models"], ["wallet_policy_set", false, 300, 10, 200, "because"]]);
-  assert.match(page.body, /开:每个新主人第一次用钱包时送 1,000 积分\(只送一次\)<\/form> <span class="muted">积分钱包关着时,不管这里开不开都不送。/);
+  assert.match(page.body, /开:每个新主人第一次用钱包时送 1,000 积分\(只送一次\)<input [^>]*><\/form> <span class="muted">积分钱包关着时,不管这里开不开都不送。/);
   const noGift = await (await start({ models: { ...fixtures.models, wallet: { ...fixtures.models.wallet, welcomeCredits: 0 } } })).send("/models");
-  assert.match(noGift.body, /title="点一下打开"><\/button>关:新主人不送积分<\/form>/);
+  assert.match(noGift.body, /title="点一下打开"><\/button>关:新主人不送积分<input [^>]*><\/form>/);
   assert.match(noGift.body, /action="\/models\/welcome"><input type="hidden" name="back" value="\/models"><input type="hidden" name="welcome" value="1000">\s*<input type="hidden" name="enabled" value="on">/);
   assert.ok(!noGift.body.includes("改送多少"), "the amount is changed once the gift is on");
 });
@@ -1569,3 +1578,119 @@ it("shows the public pictures nobody has looked at, counts them in the sidebar, 
   assert.match((await (await start({ picture_page: { items: [], next: null } })).send("/pictures")).body, /都看过了/);
   assert.ok(!(await (await start({ picture_page: waiting })).send("/pictures")).body.includes('action="/pictures/fine"'), "nobody passes a picture they cannot see");
 });
+
+it("puts where the log ended into every form of a page with settings, and changes nothing for a form without it", async () => {
+  const costs: Costs = { month: "2026-11", from: "2026-11-01", to: "2026-11-30", totals: { modelCents: 0, hearCents: 0, speakPoints: 0, speakOverCents: 0, fixedCents: 0 },
+    prices: { planPoints: 1, speakCentsPerMillion: 1, hearCentsPerHour: 1, updatedAt: AT }, fixed: [], days: [], models: fixtures.spend };
+  const { send, calls, changes } = await start({ whoami: CHIEF, costs, features: [], tool_servers: [], chat_access_list: { items: [] },
+    kit: { templates: [], skills: [], shared: [], ownSkills: 0 }, prompts: {} });
+  for (const path of ["/models", "/costs", "/costs/settings", "/prompts", "/kit", "/covenant", "/badges", "/access", "/data"]) {
+    const forms = (await send(path)).body.match(/<form [^>]*method="post"[^]*?<\/form>/g) ?? [];
+    assert.ok(forms.length > 0, path);
+    for (const form of forms) assert.equal(form.split(`<input type="hidden" name="logSeen" value="${SEEN}">`).length - 1, 1, form);
+  }
+  assert.ok(!(await send("/reports")).body.includes("logSeen"), "not where nothing is set");
+  const { logSeen: _, ...old } = change({ key: "PUSH", enabled: "on" });
+  calls.length = 0;
+  for (const form of [old, { ...old, logSeen: "" }, { ...old, logSeen: "41; drop" }]) {
+    const refused = await send("/models/feature", { form });
+    assert.deepEqual([refused.status, /表单过期了,请刷新页面再提交/.test(refused.body)], [409, true]);
+  }
+  assert.deepEqual([calls, changes], [[], []]);
+});
+
+it("names each setting as the log does, so a change of the same one is found", async () => {
+  const kit = { title: "题", summary: "介绍", position: "1", enabled: "on" }, some = id(83);
+  for (const [path, fields, setting, fn] of [
+    ["/access/limits", { perAction: "1", perDay: "2", hours: "3" }, { type: "SUPPORT_LIMITS", id: "support" }, "support_limits_set"],
+    ["/badges", { id: "spring", title: "春", description: "春天", metric: "MANUAL", threshold: "1", position: "1" }, { type: "BADGE", id: "spring" }, "badge_set"],
+    ["/data/access", { login: "support_amy", level: "VIEW" }, { type: "DATA_ACCESS", id: "support_amy" }, "data_access_set"],
+    ["/data/keep-days", { days: "30" }, { type: "CLOSED_ACCOUNTS", id: "keep_days" }, "closed_account_days_set"],
+    ["/covenant", { body: "约定" }, { type: "COVENANT" }, "covenant_publish"],
+    ["/models/switch", { target: "MODEL:claude/claude-big", enabled: "off" }, { type: "MODEL", id: "claude/claude-big" }, "model_switch_set"],
+    ["/models/feature", { key: "PUSH", enabled: "on" }, { type: "FEATURE", id: "PUSH" }, "feature_set"],
+    ["/costs/cap", { enabled: "on", dollars: "20" }, { type: "SPEND_CAP", id: "daily" }, "spend_cap_set"],
+    ["/models/wallet", { enabled: "off", welcome: "1000", rate: "10", floor: "200" }, { type: "WALLET_POLICY", id: "policy" }, "wallet_policy_set"],
+    ["/models/welcome", { enabled: "off" }, { type: "WALLET_POLICY", id: "policy" }, "wallet_policy_set"],
+    ["/costs/fixed", { item: " Fly ", dollars: "5" }, { type: "FIXED_COST", id: "Fly" }, "fixed_cost_set"],
+    ["/costs/prices", { points: "1", speak: "1", hear: "1" }, { type: "VOICE_PRICES", id: "prices" }, "voice_prices_set"],
+    ["/prompts/set", { key: "CHAT_STYLE", restore: "yes" }, { type: "PROMPT", id: "CHAT_STYLE" }, "prompt_set"],
+    ["/kit/template", { ...kit, id: some, name: "阿橙", description: "爱聊天" }, { type: "TEMPLATE", id: some }, "template_set"],
+    ["/kit/skill", { ...kit, id: some, body: "好好说话。" }, { type: "SKILL", id: some }, "skill_set"],
+    ["/kit/skill", { ...kit, body: "新的，没有编号。" }, { type: "SKILL", id: "" }, "skill_set"],
+    ["/kit/tool", { ...kit, id: some, key: "luckin", url: "https://tools.example/mcp", tokenHelp: "h" }, { type: "TOOL_SERVER", id: some }, "tool_server_set"],
+    ["/kit/template/delete", { id: some }, { type: "TEMPLATE", id: some }, "template_delete"],
+    ["/kit/skill/delete", { id: some }, { type: "SKILL", id: some }, "skill_delete"],
+    ["/models/quota", { calls: "200", dollars: "1" }, { type: "CHAT_QUOTA", id: "daily" }, "chat_quota_set"],
+    ["/models/owner-quota", { calls: "600", dollars: "2" }, { type: "CHAT_QUOTA", id: "owner" }, "owner_quota_set"],
+    ["/models/away", { days: "14" }, { type: "CHAT_QUOTA", id: "away" }, "away_days_set"],
+  ] as const) {
+    const { send, changes } = await start({ whoami: CHIEF });
+    const sent = await send(path, { form: change(fields) });
+    assert.equal(sent.status, 303, `${path}: ${/class="err">([^<]*)/.exec(sent.body)?.[1]}`);
+    assert.deepEqual(changes, [[setting, SEEN, fn]], path);
+  }
+});
+
+it("runs a setting sent twice by a double click once, and gives back what was typed when it is refused", async () => {
+  const twice = await start();
+  const form = change({ key: "PUSH", enabled: "on", back: "/models" });
+  const answers = await Promise.all([twice.send("/models/feature", { form }), twice.send("/models/feature", { form })]);
+  assert.deepEqual([answers.map(a => a.headers.location), twice.changes.length], [["/models?ok=1", "/models?ok=1"], 1]);
+  await twice.send("/models/feature", { form: { ...form, enabled: "off" } });
+  assert.equal(twice.changes.length, 2, "another form is another change");
+
+  const late = await start({}, new AdminRefusal("你打开这一页之后,admin_bob 改过同一项设置,所以你的这次没有保存。"));
+  const refused = await late.send("/covenant", { form: change({ body: `写了很久的约定${NASTY}`, back: "/covenant" }) });
+  assert.equal(refused.status, 409);
+  assert.match(refused.body, /admin_bob 改过同一项设置[^]*<a href="\/covenant">返回<\/a>[^]*你刚才写的在这里[^]*<textarea readonly rows="8">写了很久的约定&lt;script&gt;/);
+  const plain = await late.send("/models/feature", { form });
+  assert.ok(!plain.body.includes("你刚才写的"), "nothing to give back");
+});
+
+it("changes a setting in one transaction with the check before it, and leaves no transaction open", async () => {
+  const run = async (failAt: string | null, failure: unknown, rollbackFails = false) => {
+    const queries: [string, unknown[] | undefined][] = [], released: unknown[] = [];
+    const client = { query: async (text: string, values?: unknown[]) => {
+      queries.push([text, values]);
+      if (failAt !== null && text.includes(failAt)) throw failure;
+      if (rollbackFails && text === "rollback") throw new Error("gone");
+      return { rows: [] };
+    }, release: (broken?: unknown) => { released.push(broken); } };
+    const db = new PgAdminDb({ connect: async () => client } as unknown as pg.Pool);
+    const error = await db.change({ type: "FEATURE", id: "PUSH" }, "41", "feature_set", "PUSH", true, "why").then(() => null, (e: unknown) => e);
+    return { queries, released, error };
+  };
+  const fine = await run(null, null);
+  assert.deepEqual([fine.queries.map(q => q[0]), fine.released, fine.error], [[
+    "begin; set local statement_timeout = '10s'; set local idle_in_transaction_session_timeout = '10s'",
+    "select companion_admin.setting_begin($1, $2, $3)", "select companion_admin.feature_set($1, $2, $3) as r", "commit"], [false], null]);
+  assert.deepEqual([fine.queries[1]![1], fine.queries[2]![1]], [["41", "FEATURE", "PUSH"], ["PUSH", true, "why"]]);
+
+  const late = await run("setting_begin", Object.assign(new Error("setting changed by admin_bob"), { code: "55000" }));
+  assert.deepEqual(late.queries.map(q => q[0]).slice(1), ["select companion_admin.setting_begin($1, $2, $3)", "rollback"], "nothing is changed");
+  assert.ok(late.error instanceof AdminRefusal && /^你打开这一页之后,admin_bob 改过同一项设置,所以你的这次没有保存。/.test(late.error.message));
+  assert.deepEqual(late.released, [false]);
+
+  const broken = await run("feature_set", new Error("connection lost"), true);
+  assert.deepEqual([(broken.error as Error).message, broken.released], ["connection lost", [true]], "a connection that cannot roll back is thrown away");
+  const down = new PgAdminDb({ connect: async () => { throw new Error("no database"); } } as unknown as pg.Pool);
+  await assert.rejects(down.change({ type: "COVENANT" }, "0", "covenant_publish", "x", "why"), /no database/);
+});
+
+it("shows what became of the notifications of the last week", async () => {
+  const none = await (await start({ system: SMALL })).send("/system");
+  assert.match(none.body, /系统推送\(最近 7 天\)<\/h2><p>开关现在关着,登记过的手机 0 台。<\/p><p class="muted">这 7 天没有发过推送。<\/p>/);
+  const push: PushResults = { on: true, phones: 3, waiting: 4, results: [
+    { platform: "android", stage: "RECEIPT", result: "InvalidCredentials", n: 2 }, { platform: "android", stage: "SEND", result: "OK", n: 1010 },
+    { platform: "ios", stage: "RECEIPT", result: "DeviceNotRegistered", n: 1 }, { platform: "ios", stage: "RECEIPT", result: "NONE", n: 3 },
+    { platform: "ios", stage: "RECEIPT", result: "OK", n: 1000 }, { platform: "ios", stage: "SEND", result: "DeviceNotRegistered", n: 5 },
+    { platform: "ios", stage: "SEND", result: "OK", n: 10 }, { platform: "ios", stage: "SEND", result: "SOMETHING_NEW", n: 1 }] };
+  const { body } = await (await start({ system: SMALL, push_results: push })).send("/system");
+  const rows = [...body.slice(body.indexOf("系统推送")).matchAll(/<tr><td>([^<]*)<\/td><td class="num">([^<]*)<\/td><\/tr>/g)].map(m => [m[1], m[2]]);
+  assert.deepEqual(rows, [["交给推送服务(Expo)了", "1,020"], ["苹果或谷歌收下了", "1,000"], ["还在等回执(要等约 15 分钟)", "4"], ["没有等到回执", "13"],
+    ["没发成:推送凭证不对或过期了,要前端重新配置", "2"], ["没发成:这台手机收不到了(卸载了 App,或者关掉了通知),已经不再发给它", "6"], ["没发成:SOMETHING_NEW", "1"]]);
+});
+const SMALL: SystemInfo = { databaseBytes: 1024, connections: 1, maxConnections: 60, startedAt: AT, version: "17.4", tables: [] };
+/** The one in control of the data, to whom every page is open. */
+const CHIEF = { login: "admin_test", supervisor: true, data: "CLEAR", creditsToday: 0, limits: { creditsPerAction: 500, creditsPerDay: 2000, chatAccessHours: 24, updatedAt: AT } };

@@ -436,8 +436,10 @@ try {
     vendors: [{ key: "admin-test-provider", keyEnv: "ADMIN_TEST_KEY" }, { key: "admin-test-provider", keyEnv: "ADMIN_TEST_BACKUP_KEY", backup: true }] });
   const port = await new Promise<number>(resolve => consoleServer!.listen(0, "127.0.0.1", () => resolve((consoleServer!.address() as AddressInfo).port)));
   // As Tailscale hands it on: the tailnet name and the login (fetch would not send this Host).
-  const web = (path: string, form?: Record<string, string>, login = "op@x.test") =>
-    new Promise<{ status: number; location: string | null; body: string }>((resolve, reject) => {
+  // A form without `logSeen` is sent as by somebody who has just opened its page.
+  const web = async (path: string, given?: Record<string, string>, login = "op@x.test") => {
+    const form = given === undefined ? undefined : { logSeen: String((await pool.query("select coalesce(max(id), 0) as n from companion_private.admin_log")).rows[0].n), ...given };
+    return new Promise<{ status: number; location: string | null; body: string }>((resolve, reject) => {
       const body = form ? new URLSearchParams(form).toString() : undefined;
       const sent = httpRequest({ host: "127.0.0.1", port, path, method: form ? "POST" : "GET", headers: { Host: "companion-admin", "Tailscale-User-Login": login,
         ...(form ? { "Content-Type": "application/x-www-form-urlencoded", Origin: "http://companion-admin" } : {}) } }, response => {
@@ -448,6 +450,7 @@ try {
       sent.on("error", reject);
       sent.end(body);
     });
+  };
   const why = (reason: string, more: Record<string, string> = {}) => ({ reason, confirm: "yes", ...more });
   assert.equal((await web("/reports", undefined, "mallory@x.test")).status, 403, "not on the list, no console");
 
@@ -559,6 +562,59 @@ try {
   assert.ok(logged.status === 200 && ["Console quota", "Console switch on", "Console check", "查看私聊", "每日额度"].every(text => logged.body.includes(text)));
   assert.ok((await web(`/log?owner=${target.owner}`)).body.includes("Console suspension"));
   passed("the console pages work end to end as an operator: reports, Owners, Companions, content, chats, models, costs and the log");
+
+  // ---- two operators with the same settings page open (migration 0146) ----
+  {
+    const opened = async (path: string) => /name="logSeen" value="(\d+)"/.exec((await web(path)).body)![1]!;
+    const wallet = async () => (await admin(one, "models")).wallet as { enabled: boolean; welcomeCredits: number; creditsPerCent: number; backgroundFloor: number };
+    const before = await wallet(), cap = (await admin(one, "models")).cap as { enabled: boolean; dailyCostMinor: number };
+    const rules = { enabled: "off", welcome: "1234", rate: "10", floor: "200", back: "/models" };
+    const seen = await opened("/models");
+    await admin(two, "wallet_policy_set", false, 777, 11, 201, "Changed meanwhile");
+    const late = await web("/models/wallet", why("Saved over it", { ...rules, logSeen: seen }));
+    assert.equal(late.status, 409);
+    assert.ok(late.body.includes("admin_test_two 改过同一项设置,所以你的这次没有保存") && late.body.includes('<a href="/models">返回</a>'), "says who it was");
+    assert.deepEqual([(await wallet()).welcomeCredits, (await wallet()).creditsPerCent], [777, 11], "what the other one set stays");
+    assert.equal((await web("/models/welcome", why("The gift alone", { enabled: "off", logSeen: seen }))).status, 409, "another form of the same setting too");
+    assert.equal((await web("/costs/cap", why("Another setting", { enabled: cap.enabled ? "on" : "off", dollars: String(cap.dailyCostMinor / 100), logSeen: seen }))).status, 303,
+      "a change of something else is in nobody's way");
+    assert.equal((await web("/models/wallet", why("After a look", { ...rules, logSeen: await opened("/models") }))).status, 303);
+    assert.equal((await wallet()).welcomeCredits, 1234);
+    assert.equal((await web("/models/wallet", why("Own page, still open", { ...rules, welcome: "1", logSeen: seen }))).status, 409, "one's own later change counts as well");
+    await admin(two, "wallet_policy_set", before.enabled, before.welcomeCredits, before.creditsPerCent, before.backgroundFloor, "As before");
+
+    // At the same moment, from pages that saw the same: exactly one is saved, whoever comes first.
+    const otherPool = new pg.Pool({ connectionString: loginUrl("admin_test_two"), max: 2 });
+    try {
+      const both = [new PgAdminDb(consolePool), new PgAdminDb(otherPool)];
+      for (let round = 0; round < 8; round += 1) {
+        const at = await both[0]!.call<string>("settings_seen");
+        const outcomes = await Promise.allSettled(both.map((db, i) => db.change({ type: "CHAT_QUOTA", id: "away" }, String(at), "away_days_set", 20 + i, `Round ${round}`)));
+        assert.deepEqual(outcomes.map(o => o.status).sort(), ["fulfilled", "rejected"]);
+        assert.match(String((outcomes.find(o => o.status === "rejected") as PromiseRejectedResult).reason.message), /改过同一项设置/);
+      }
+      await both[0]!.change({ type: "CHAT_QUOTA", id: "away" }, String(await both[0]!.call("settings_seen")), "away_days_set", 14, "As before");
+      await assert.rejects(both[0]!.change({ type: "FEATURE", id: "NOPE" }, "999999999", "feature_set", "NOPE", true, "No such switch"), /没有这个功能开关/);
+      assert.equal((await consolePool.query("select 1 as fine")).rows[0].fine, 1, "a refusal leaves the connection usable");
+    } finally { await otherPool.end(); }
+
+    // A page does not end up between a change and its commit: it waits, and then has seen it.
+    await two.query("begin");
+    await two.query("select companion_admin.setting_begin($1, 'CHAT_QUOTA', 'away')", [String((await admin(one, "settings_seen")))]);
+    await two.query("select companion_admin.away_days_set(15, 'Not committed yet')");
+    let read: string | undefined;
+    const waiting = consolePool.query("select companion_admin.settings_seen() as n").then(r => { read = r.rows[0].n as string; });
+    await new Promise(resolve => setTimeout(resolve, 150));
+    assert.equal(read, undefined, "the page waits for the change to end");
+    await two.query("commit");
+    await waiting;
+    assert.equal(read, String((await pool.query("select max(id) as n from companion_private.admin_log where action = 'AWAY_DAYS'")).rows[0].n));
+    await admin(two, "away_days_set", 14, "As before");
+    for (const sql of ["select companion_admin.settings_seen()", "select companion_admin.setting_begin(0, 'FEATURE')", "select companion_admin.push_results()"]) {
+      await assert.rejects(viewer.query(sql, []), code("42501"), sql);
+    }
+  }
+  passed("a setting somebody else changed after the page was opened is not saved over, at the same moment only one is saved, and other settings are free");
 
   // ---- 提示词: an operator rewords a block of what the models are told; the API server reads it ----
   const server = new PostgresChatAdapter(viewer);
@@ -970,7 +1026,11 @@ try {
   assert.equal((await quietApp.covenant() as Json).acceptedVersion, null, "each Owner their own");
   await assert.rejects(admin(one, "covenant_publish", rules.body, "没改"), code("22023"));
   await assert.rejects(admin(one, "covenant_publish", " ", "空的"), code("22023"));
+  const before = /name="logSeen" value="(\d+)"/.exec((await web("/covenant")).body)![1]!;
   assert.equal(await admin(one, "covenant_publish", "第二版:多了一条", "加一条"), 2);
+  const late = await web("/covenant", why("Written on the old page", { body: "只有我改的\n第二行", back: "/covenant", logSeen: before }));
+  assert.ok(late.status === 409 && late.body.includes("改过同一项设置") && late.body.includes('<textarea readonly rows="8">只有我改的\n第二行</textarea>'),
+    "a version published meanwhile counts, whatever its number, and what was typed comes back");
   const asked = await app.covenant() as Json;
   assert.deepEqual([asked.version, asked.body, asked.acceptedVersion], [2, "第二版:多了一条", 1], "a new version asks again");
   await assert.rejects(app.acceptCovenant(1), code("INVALID_STATE"), "only the version in force");

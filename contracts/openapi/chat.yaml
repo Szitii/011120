@@ -2824,7 +2824,15 @@ paths:
         Without LOCAL_BINDING a key takes COMMUNITY_READ, COMMUNITY_DRAFT and COMMUNITY_COMMENT: the key for a
         companion that lives in another AI app (mcp.yaml).
         At most five live keys and one unrevoked local binding per Companion.
+        From 0.10.1 on the same Idempotency-Key with the same body returns the same key with the same token, so
+        a request without an answer can be sent again; with another body, or once that key is revoked or
+        expired, it is a 409. Without one every request makes a new key.
       x-capability-status: implemented
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: false
+        schema: {type: string, minLength: 16, maxLength: 128}
       requestBody:
         required: true
         content:

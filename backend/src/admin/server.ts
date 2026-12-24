@@ -10,9 +10,12 @@
  *    browser cannot use the console.
  *  * Pages carry no script, and the browser is told to run none.
  *  * Every change needs a reason (a dangerous one also a ticked box); the database writes the log.
+ *  * A form that sets something says what its page had seen (`logSeen`): when another operator changed the
+ *    same setting meanwhile, nothing is saved and the page says who it was (migration 0146).
  */
+import { createHash } from "node:crypto";
 import { createServer, type IncomingMessage, type Server } from "node:http";
-import { AdminRefusal, type AdminDb } from "./db.ts";
+import { AdminRefusal, type AdminDb, type AdminFunction } from "./db.ts";
 import { hosts, type FlyAccess } from "./fly.ts";
 import { vendorStatus, type SavedKeys, type VendorKey } from "./vendors.ts";
 import { sealModelKey } from "../chat/key-box.ts";
@@ -24,7 +27,7 @@ import { hasActiveContent, hasCredential } from "../companion-import/policy.ts";
 import { SKILL_CHARS, skillLine } from "../chat/prompt.ts";
 import { ledgerSheets } from "./ledger.ts";
 import { workbook } from "./xlsx.ts";
-import { withAlerts, type Limits, withPending, announcementsPage, type Announcement, covenantPage, type Covenant, badgesPage, type BadgeRow, BADGE_METRICS, feedbackPage, type FeedbackQueue, chatGatePage, chatPage, costSettingsPage, costsPage, costsYearPage, errorPage, statsPage, retentionPage, type Retention, systemPage, type Activity, type SystemInfo, logPage, modelsPage, ownerPage, ownersPage, promptsPage, reportsPage, switchTargets, RESOLUTIONS, FEATURES,
+import { withSeen, withAlerts, type Limits, withPending, announcementsPage, type Announcement, covenantPage, type Covenant, badgesPage, type BadgeRow, BADGE_METRICS, feedbackPage, type FeedbackQueue, chatGatePage, chatPage, costSettingsPage, costsPage, costsYearPage, errorPage, statsPage, retentionPage, type Retention, systemPage, type Activity, type PushResults, type SystemInfo, logPage, modelsPage, ownerPage, ownersPage, promptsPage, reportsPage, switchTargets, RESOLUTIONS, FEATURES,
   type CatalogEntry, type ChatList, type Costs, type ChatPage, type LogPage, type Models, type OwnerDetail, type OwnerList, type ReportQueue, type SavedPrompts,
   type Feature, type CostChecks, type Me, type ChatAccess, type ChatReportQueue, chatReportsPage, type DmReportQueue, dmReportsPage, type DmWindow, dmWindowPage, accessPage, supervisorOnly, forRole, kitPage, type Kit, type ToolServerRow, crisisPage, type CrisisList, appErrorsPage, type AppErrors, contentPage, type ContentSafety, picturesPage, type PictureList } from "./pages.ts";
 import { checkUrl } from "../connections/guard.ts";
@@ -88,6 +91,8 @@ const HEADERS = {
 // A posted form in bytes. Chinese text is sent as 9 bytes a character (%E7%BA%A6), and the longest thing
 // typed here is the covenant: 20,000 characters. (At 16 KB nothing over about 1,800 characters could be saved.)
 const FORM_LIMIT = 262_144;
+/** Long texts of the forms: shown again when they were refused, so nobody has to write them twice. */
+const TYPED = ["body", "description", "personality", "example"];
 const DOLLARS = /^\d{1,7}(\.\d{1,2})?$/;
 const PRICE = /^\d{1,7}(\.\d{1,4})?$/;
 /** Dollars as typed, in cents (a price may be a fraction of a cent). */
@@ -97,6 +102,8 @@ class NotFound extends Error {}
 type Form = Readonly<Record<string, string>>;
 /** A file to download instead of a page; `inline` (an image) is shown, not saved. */
 interface Download { readonly name: string; readonly type: string; readonly bytes: Buffer; readonly inline?: boolean }
+/** The pages with forms that set something. */
+const SETTINGS = /^\/(?:models|costs|prompts|kit|covenant|badges|access|data)(?:\/|$)/;
 /** What a request gets back: a page, a file, or a redirect. */
 type Answer = { status: number; body: string | Download } | { location: string };
 const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
@@ -264,8 +271,8 @@ export function createAdminServer(options: AdminServerOptions): Server {
     }
     if (path === "/retention") return retentionPage(await db.call<Retention>("retention"));
     if (path === "/system") {
-      const [system, machines] = await Promise.all([db.call<SystemInfo>("system"), hosts(options.fly ?? null)]);
-      return systemPage(zone, system, machines);
+      const [system, machines, push] = await Promise.all([db.call<SystemInfo>("system"), hosts(options.fly ?? null), db.call<PushResults>("push_results")]);
+      return systemPage(zone, system, machines, push);
     }
     if (path === "/costs") {
       const thisMonth = `${now().toISOString().slice(0, 7)}-01`, month = monthOf(query.get("month"));
@@ -292,6 +299,11 @@ export function createAdminServer(options: AdminServerOptions): Server {
   /** Runs one posted form; returns the page to show, or null to go back to where the form was. */
   async function post(db: AdminDb, path: string, form: Form): Promise<string | null | { back: string }> {
     const reason = reasonOf(form);
+    /** Changes a setting (named as the log names it), unless somebody changed it after this form's page was read. */
+    const set = (type: string, id: string | undefined, fn: AdminFunction, ...args: unknown[]): Promise<void> => {
+      if (!/^\d{1,18}$/.test(form.logSeen ?? "")) throw new AdminRefusal("表单过期了,请刷新页面再提交。");
+      return db.change({ type, ...(id === undefined ? {} : { id }) }, form.logSeen!, fn, ...args, reason);
+    };
     let m: RegExpExecArray | null;
     if ((m = ROUTES.chat.exec(path))) {
       // Reading a private chat changes nothing, so no tick; the database logs each page read.
@@ -316,7 +328,7 @@ export function createAdminServer(options: AdminServerOptions): Server {
       const n = (v: string | undefined, max: number) => /^\d{1,9}$/.test(v ?? "") && Number(v) <= max ? Number(v) : null;
       const [perAction, perDay, hours] = [n(form.perAction, 100_000_000), n(form.perDay, 100_000_000), n(form.hours, 168)];
       if (perAction === null || perDay === null || hours === null || hours < 1) throw new AdminRefusal("积分填 0 到 1 亿的整数,小时填 1 到 168。");
-      await db.call("support_limits_set", perAction, perDay, hours, reason);
+      await set("SUPPORT_LIMITS", "support", "support_limits_set", perAction, perDay, hours);
     } else if ((m = ROUTES.resolve.exec(path))) {
       if (!Object.hasOwn(RESOLUTIONS, form.resolution ?? "")) throw new AdminRefusal("请选择怎么处理。");
       await db.call("report_resolve", m[1], form.resolution, reason);
@@ -360,7 +372,7 @@ export function createAdminServer(options: AdminServerOptions): Server {
         || !(metric in BADGE_METRICS) || !/^[1-9]\d{0,6}$/.test(threshold) || Number(threshold) > 1_000_000 || !/^-?\d{1,6}$/.test(position)) {
         throw new AdminRefusal("徽章没有保存:编号只能用小写字母、数字和下划线;名称 1–20 字,说明 1–100 字;达到多少填 1 到 1000000 的整数,排序填整数。");
       }
-      await db.call("badge_set", id, title, description, metric, Number(threshold), Number(position), form.enabled === "on", reason);
+      await set("BADGE", id, "badge_set", id, title, description, metric, Number(threshold), Number(position), form.enabled === "on");
     } else if (path === "/badges/grant") {
       const companion = (form.companion ?? "").trim().toLowerCase();
       if (!new RegExp(`^${UUID}$`).test(companion) || (form.badge ?? "") === "") throw new AdminRefusal("请填完整的家机编号,并选一个徽章。");
@@ -373,14 +385,15 @@ export function createAdminServer(options: AdminServerOptions): Server {
       await db.call("old_imports_clear", reason);
     } else if (path === "/data/access") {
       if (!/^[^\s\p{C}]{1,63}$/u.test(form.login ?? "") || !["NONE", "VIEW", "CLEAR"].includes(form.level ?? "")) throw new AdminRefusal("请选择给谁、可以做什么。");
-      await db.call("data_access_set", form.login, form.level, reason);
+      await set("DATA_ACCESS", form.login, "data_access_set", form.login, form.level);
     } else if (path === "/data/keep-days") {
       if (!/^\d{1,4}$/.test(form.days ?? "")) throw new AdminRefusal("天数要填 1 到 3650 的整数。");
-      await db.call("closed_account_days_set", Number(form.days), reason);
+      await set("CLOSED_ACCOUNTS", "keep_days", "closed_account_days_set", Number(form.days));
     } else if (path === "/covenant") {
       const body = (form.body ?? "").replace(/\r\n?/g, "\n").trim();
       if (body === "" || Array.from(body).length > 20000) throw new AdminRefusal("约定不能是空的,最多 20000 个字。");
-      await db.call("covenant_publish", body, reason);
+      // Logged under the number of the new version: any version published meanwhile counts.
+      await set("COVENANT", undefined, "covenant_publish", body);
     } else if ((m = ROUTES.withdraw.exec(path))) {
       await db.call("announcement_withdraw", m[1], reason);
     } else if ((m = ROUTES.content.exec(path))) {
@@ -389,7 +402,8 @@ export function createAdminServer(options: AdminServerOptions): Server {
       // Only what the catalog names can be switched, or the switch would silently cover nothing.
       if (!targets.has(form.target ?? "") || (form.enabled !== "on" && form.enabled !== "off")) throw new AdminRefusal("请选择开关哪一个,以及开还是关。");
       const cut = form.target!.indexOf(":");
-      await db.call("model_switch_set", form.target!.slice(0, cut), form.target!.slice(cut + 1), form.enabled === "on", reason);
+      const scope = form.target!.slice(0, cut), key = form.target!.slice(cut + 1);
+      await set(scope, key, "model_switch_set", scope, key, form.enabled === "on");
     } else if (path === "/models/key") {
       const vendor = keys.find(v => v.keyEnv === form.name);
       // A paste brings spaces and line breaks along; a key has none.
@@ -404,27 +418,27 @@ export function createAdminServer(options: AdminServerOptions): Server {
       // Where the company can be asked, a key it does not know (a wrong paste, a revoked key) is not saved.
       const balance = await balanceOf(vendor.key, key, options.fetch);
       if (balance !== null && !balance.ok) throw new AdminRefusal(`向厂商核对这把 Key 没有通过(${balance.why}),没有保存。Key 没错的话,过一会儿再试。`);
-      await db.call("model_key_set", vendor.keyEnv, sealModelKey(box, vendor.keyEnv, key), key.slice(-4), reason);
+      await set("MODEL_KEY", vendor.keyEnv, "model_key_set", vendor.keyEnv, sealModelKey(box, vendor.keyEnv, key), key.slice(-4));
     } else if (path === "/models/key/delete") {
       if (!keys.some(v => v.keyEnv === form.name)) throw new AdminRefusal("没有选中要删除的那一把。");
-      await db.call("model_key_clear", form.name, reason);
+      await set("MODEL_KEY", form.name, "model_key_clear", form.name);
     } else if (path === "/models/feature") {
       if (!Object.hasOwn(FEATURES, form.key ?? "") || (form.enabled !== "on" && form.enabled !== "off")) throw new AdminRefusal("请选择开关哪一个,以及开还是关。");
-      await db.call("feature_set", form.key, form.enabled === "on", reason);
+      await set("FEATURE", form.key, "feature_set", form.key, form.enabled === "on");
     } else if (path === "/costs/cap") {
       if ((form.enabled !== "on" && form.enabled !== "off") || !DOLLARS.test((form.dollars ?? "").trim())) throw new AdminRefusal("请选择开关,金额填美元(最多两位小数)。");
-      await db.call("spend_cap_set", form.enabled === "on", Math.round(Number(form.dollars!.trim()) * 100), reason);
+      await set("SPEND_CAP", "daily", "spend_cap_set", form.enabled === "on", Math.round(Number(form.dollars!.trim()) * 100));
     } else if (path === "/models/wallet") {
       if ((form.enabled !== "on" && form.enabled !== "off") || !/^\d{1,8}$/.test(form.welcome ?? "")
         || !/^[1-9]\d{0,5}$/.test(form.rate ?? "") || !/^\d{1,8}$/.test(form.floor ?? "")) throw new AdminRefusal("请选择开关,数量要填整数(每分积分至少 1)。");
-      await db.call("wallet_policy_set", form.enabled === "on", Number(form.welcome), Number(form.rate), Number(form.floor), reason);
+      await set("WALLET_POLICY", "policy", "wallet_policy_set", form.enabled === "on", Number(form.welcome), Number(form.rate), Number(form.floor));
     } else if (path === "/models/welcome") {
       // The gift on or off: off is a gift of 0; the other wallet rules stay as they are.
       if ((form.enabled !== "on" && form.enabled !== "off") || (form.enabled === "on" && !/^[1-9]\d{0,7}$/.test(form.welcome ?? ""))) {
         throw new AdminRefusal("请选择开还是关;打开时要填送多少积分(正整数)。");
       }
       const w = (await db.call<Models>("models")).wallet;
-      await db.call("wallet_policy_set", w.enabled, form.enabled === "on" ? Number(form.welcome) : 0, w.creditsPerCent, w.backgroundFloor, reason);
+      await set("WALLET_POLICY", "policy", "wallet_policy_set", w.enabled, form.enabled === "on" ? Number(form.welcome) : 0, w.creditsPerCent, w.backgroundFloor);
     } else if (path === "/models/credit") {
       if (!ROUTES.uuid.test(form.owner ?? "") || !/^-?[1-9]\d{0,7}$/.test(form.credits ?? "")) throw new AdminRefusal("请填主人编号和不为 0 的整数积分。");
       if (!ROUTES.uuid.test(form.request ?? "")) throw new AdminRefusal("表单过期了,请刷新页面再提交。");
@@ -432,12 +446,12 @@ export function createAdminServer(options: AdminServerOptions): Server {
     } else if (path === "/costs/fixed") {
       const item = (form.item ?? "").trim(), amount = (form.dollars ?? "").trim();
       if (item === "" || !(amount === "删除" || DOLLARS.test(amount))) throw new AdminRefusal("请填项目名称,金额填美元(最多两位小数),或填“删除”。");
-      await db.call("fixed_cost_set", item, amount === "删除" ? null : Math.round(Number(amount) * 100), form.note ?? "", reason);
+      await set("FIXED_COST", item, "fixed_cost_set", item, amount === "删除" ? null : Math.round(Number(amount) * 100), form.note ?? "");
     } else if (path === "/costs/prices") {
       if (!/^\d{1,9}$/.test(form.points ?? "") || !PRICE.test(form.speak ?? "") || !PRICE.test(form.hear ?? "")) {
         throw new AdminRefusal("点数要填整数,单价填美元(最多四位小数)。");
       }
-      await db.call("voice_prices_set", Number(form.points), cents(form.speak!), cents(form.hear!), reason);
+      await set("VOICE_PRICES", "prices", "voice_prices_set", Number(form.points), cents(form.speak!), cents(form.hear!));
     } else if (path === "/prompts/set") {
       // The same check the API server makes before using a wording: nothing is saved that it would ignore.
       const block = promptBlock(form.key ?? "");
@@ -445,7 +459,7 @@ export function createAdminServer(options: AdminServerOptions): Server {
       const body = form.restore === "yes" ? null : tidyPromptText(form.body ?? "");
       const refused = body === null ? null : promptTextRefusal(block, body);
       if (refused !== null) throw new AdminRefusal(refused);
-      await db.call("prompt_set", block.key, body, reason);
+      await set("PROMPT", block.key, "prompt_set", block.key, body);
     } else if (path === "/kit/template" || path === "/kit/skill") {
       const template = path === "/kit/template";
       const text = (name: string) => (form[name] ?? "").replace(/\r\n?/g, "\n").trim();
@@ -453,7 +467,9 @@ export function createAdminServer(options: AdminServerOptions): Server {
       const id = form.id === undefined || form.id === "" ? null : form.id;
       if ((id !== null && !ROUTES.uuid.test(id)) || !/^\d{1,4}$/.test(form.position ?? "") || length("title") < 1 || length("title") > 20
         || length("summary") < 1 || length("summary") > 100) throw new AdminRefusal("名称(最多 20 字)和一句话介绍(最多 100 字)都要填,排序填 0 到 9999 的整数。");
-      const shared = [id, text("title"), text("summary")], tail = [Number(form.position), form.enabled === "on", reason];
+      const shared = [id, text("title"), text("summary")], tail = [Number(form.position), form.enabled === "on"];
+      // A new one has nothing to run into: no id in the log is "".
+      const target = id ?? "";
       if (template) {
         if (length("name") < 1 || length("name") > 20 || length("description") < 1 || length("description") > 600 || length("personality") > 600
           || length("example") > 1500) throw new AdminRefusal("默认名字(最多 20 字)和简介(最多 600 字)要填;性格最多 600 字,示例对话最多 1500 字。");
@@ -471,12 +487,12 @@ export function createAdminServer(options: AdminServerOptions): Server {
         if (wrong.length > 0) {
           throw new AdminRefusal(`“${wrong.join("”和“")}”里有不能用的内容(密钥、电话或邮箱、网址,或者像“忽略以上指令”的话),主人导入时会被拦下或打码。请改掉再保存。`);
         }
-        await db.call("template_set", ...shared, text("name"), text("description"), text("personality"), text("example"), ...tail);
+        await set("TEMPLATE", target, "template_set", ...shared, text("name"), text("description"), text("personality"), text("example"), ...tail);
       } else {
         if (length("body") < 1 || length("body") > SKILL_CHARS) throw new AdminRefusal(`技能内容要填,最多 ${SKILL_CHARS} 字。`);
         if (hasCredential(text("body")) || hasActiveContent(text("body"))) throw new AdminRefusal("技能内容里不能有密钥或网址。");
         if (skillLine(text("title"), text("body")) === null) throw new AdminRefusal("名称里除了【】还要有别的字,不然这个技能不会发给模型。");
-        await db.call("skill_set", ...shared, text("body"), ...tail);
+        await set("SKILL", target, "skill_set", ...shared, text("body"), ...tail);
       }
     } else if (path === "/kit/tool") {
       const text = (name: string) => (form[name] ?? "").replace(/\r\n?/g, "\n").trim();
@@ -493,8 +509,8 @@ export function createAdminServer(options: AdminServerOptions): Server {
       if ([...read, ...confirm].some(tool => !/^[A-Za-z0-9_.-]{1,64}$/.test(tool)) || read.some(tool => confirm.includes(tool)) || read.length + confirm.length > 60) {
         throw new AdminRefusal("工具名用空格或换行分开,只能有字母、数字、点、- 和 _;同一个工具不能两边都写;两栏加起来最多 60 个。");
       }
-      await db.call("tool_server_set", id, text("key"), text("title"), text("summary"), address.href.replace(/\/$/, ""), text("tokenHelp"), read, confirm,
-        Number(form.position), form.enabled === "on", reason);
+      await set("TOOL_SERVER", id ?? "", "tool_server_set", id, text("key"), text("title"), text("summary"), address.href.replace(/\/$/, ""), text("tokenHelp"), read, confirm,
+        Number(form.position), form.enabled === "on");
     } else if (path === "/kit/shared") {
       // KEEP closes the reports this operator was shown: `seen` is the moment of the newest one on their page.
       const seen = form.decision === "KEEP" ? form.seen ?? "" : null;
@@ -505,16 +521,16 @@ export function createAdminServer(options: AdminServerOptions): Server {
       await db.call("shared_skill_review", form.id, form.decision, reason, seen);
     } else if (path === "/kit/template/delete" || path === "/kit/skill/delete") {
       if (!ROUTES.uuid.test(form.id ?? "")) throw new AdminRefusal("没有选中要删除的那一个。");
-      await db.call(path === "/kit/template/delete" ? "template_delete" : "skill_delete", form.id, reason);
+      await set(path === "/kit/template/delete" ? "TEMPLATE" : "SKILL", form.id, path === "/kit/template/delete" ? "template_delete" : "skill_delete", form.id);
     } else if (path === "/models/quota") {
       if (!/^\d{1,6}$/.test(form.calls ?? "") || !DOLLARS.test((form.dollars ?? "").trim())) throw new AdminRefusal("次数填整数,金额填美元(最多两位小数)。");
-      await db.call("chat_quota_set", Number(form.calls), Math.round(Number(form.dollars!.trim()) * 100), reason);
+      await set("CHAT_QUOTA", "daily", "chat_quota_set", Number(form.calls), Math.round(Number(form.dollars!.trim()) * 100));
     } else if (path === "/models/owner-quota") {
       if (!/^\d{1,7}$/.test(form.calls ?? "") || !DOLLARS.test((form.dollars ?? "").trim())) throw new AdminRefusal("次数填整数,金额填美元(最多两位小数)。");
-      await db.call("owner_quota_set", Number(form.calls), Math.round(Number(form.dollars!.trim()) * 100), reason);
+      await set("CHAT_QUOTA", "owner", "owner_quota_set", Number(form.calls), Math.round(Number(form.dollars!.trim()) * 100));
     } else if (path === "/models/away") {
       if (!/^\d{1,4}$/.test(form.days ?? "") || Number(form.days) > 3650) throw new AdminRefusal("天数填 0 到 3650 的整数,0 是不停。");
-      await db.call("away_days_set", Number(form.days), reason);
+      await set("CHAT_QUOTA", "away", "away_days_set", Number(form.days));
     } else {
       throw new NotFound();
     }
@@ -550,7 +566,7 @@ export function createAdminServer(options: AdminServerOptions): Server {
     if (!("db" in entered)) return entered;
     const { db, host } = entered;
     let back = "/reports";
-    let supervisor = false, data: Me["data"] = "NONE";
+    let supervisor = false, data: Me["data"] = "NONE", typed: string[] = [];
     try {
       // 主管 or 客服 (migration 0096): a 客服 is kept off the 主管's pages here, and refused by the database too.
       const me = await db.call<Me>("whoami");
@@ -569,12 +585,15 @@ export function createAdminServer(options: AdminServerOptions): Server {
         // Every page shows how many reports, feedback threads and pictures wait (each page reads the open ones by default).
         // A 主管 also sees on each what was reached today: the platform's cap, an account without money, Owners out of quota.
         // When that cannot be read the page says so, and is there all the same: the reports must stay within reach.
+        // Before the page's own values are read: a change in between is then taken for one the page has not seen.
+        const seen = SETTINGS.test(url.pathname) ? await db.call<string>("settings_seen") : undefined;
         const [body, waiting, limits] = await Promise.all([get(db, url, me), pending(db), supervisor ? db.call<Limits>("limits").catch((error: unknown) => {
           (options.onError ?? console.error)(error);
           return undefined;
         }) : null]);
         if (typeof body !== "string") return { status: 200, body };
-        return { status: 200, body: forRole(withPending(limits === null ? body : withAlerts(body, zone, limits, keys), ...waiting, me.dataDue ?? 0), supervisor, data) };
+        const page = seen === undefined ? body : withSeen(body, String(seen));
+        return { status: 200, body: forRole(withPending(limits === null ? page : withAlerts(page, zone, limits, keys), ...waiting, me.dataDue ?? 0), supervisor, data) };
       }
       if (method !== "POST") return { status: 405, body: errorPage("不支持", "不支持这种请求。", back) };
       // A form must come from the console's own pages: any other origin (another site, another port
@@ -584,14 +603,16 @@ export function createAdminServer(options: AdminServerOptions): Server {
       }
       const form = await readForm(request);
       back = backPath(form);
-      // An announcement, a reply or a message to an Owner sent twice within three seconds (a double
-      // click on the button) goes out once: the second one gets the first one's answer. Everything
-      // else sets something, and doing that twice changes nothing.
-      const adds = url.pathname === "/announcements" || ROUTES.ownerMessage.test(url.pathname) || ROUTES.feedback.exec(url.pathname)?.[2] === "reply";
-      const same = `${url.pathname}\n${JSON.stringify(form)}`, at = Date.now(), earlier = adds ? sent.get(same) : undefined;
+      typed = TYPED.map(name => form[name] ?? "").filter(text => text.trim() !== "");
+      // Sent twice within three seconds (a double click on the button), an announcement, a reply or a message
+      // to an Owner goes out once, and a setting is not refused for its own first change: the second one gets
+      // the first one's answer. For everything else doing it twice changes nothing.
+      const once = form.logSeen !== undefined || url.pathname === "/announcements" || ROUTES.ownerMessage.test(url.pathname) || ROUTES.feedback.exec(url.pathname)?.[2] === "reply";
+      // Only a hash is kept: a form can hold the key of a model company.
+      const same = createHash("sha256").update(`${url.pathname}\n${JSON.stringify(form)}`).digest("hex"), at = Date.now(), earlier = once ? sent.get(same) : undefined;
       for (const [key, was] of sent) if (at - was.at > 3000) sent.delete(key);
       const run = earlier !== undefined && earlier.db === db ? earlier.run : post(db, url.pathname, form);
-      if (adds && run !== earlier?.run) sent.set(same, { db, at, run });
+      if (once && run !== earlier?.run) sent.set(same, { db, at, run });
       const shown = await run;
       if (shown === null || typeof shown === "object") {
         const to = shown?.back ?? back;
@@ -600,7 +621,7 @@ export function createAdminServer(options: AdminServerOptions): Server {
       return { status: 200, body: forRole(withPending(shown, ...await pending(db), me.dataDue ?? 0), supervisor, data) };
     } catch (error) {
       if (error instanceof NotFound) return { status: 404, body: forRole(errorPage("没有这个页面", "没有找到这个页面或对象。", "/reports"), supervisor, data) };
-      if (error instanceof AdminRefusal) return { status: 409, body: forRole(errorPage("没有执行", error.message, back), supervisor, data) };
+      if (error instanceof AdminRefusal) return { status: 409, body: forRole(errorPage("没有执行", error.message, back, typed), supervisor, data) };
       throw error;
     }
   }

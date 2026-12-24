@@ -10,7 +10,8 @@ import type { ChatClaim, ChatOutcome, ChatPort, FollowUpNote, MemoryJob, MemoryN
 import type { AuthenticatedOwnerSession, MvpHttpRequest, OwnerApiPort } from "../src/http/types.ts";
 import { MvpApiBoundary } from "../src/http/mvp-api.ts";
 import { PostgresPersistenceError, type SqlExecutor } from "../src/persistence/postgres/types.ts";
-import type { Connections } from "../src/connections/model.ts";
+import { Connections } from "../src/connections/model.ts";
+import { SecretBox } from "../src/connections/secret-box.ts";
 import type { Tools } from "../src/tools/box.ts";
 import { minAppVersion, VERSION } from "../src/version.ts";
 import { Weather, weatherWord } from "../src/chat/weather.ts";
@@ -592,7 +593,26 @@ it("routes agent keys: the token is shown once and only its hash reaches the dat
     assert.equal(await refusal(port, request(`companions/${companion}/agent-keys`, "POST", body)), "INVALID_INPUT", JSON.stringify(body));
   }
   assert.equal(await refusal(port, request(`companions/${companion}/agent-keys`, "PUT", {})), "NOT_FOUND");
+  assert.equal(await refusal(port, request(`companions/${companion}/agent-keys`, "POST", { name: "x" }, { "Idempotency-Key": "short" })), "INVALID_INPUT");
   assert.equal(await refusal(port, request(`companions/${companion}/agent-keys/${messageId}`)), "NOT_FOUND");
+});
+
+it("makes the same agent key for the same request again, and another one for everything else", async () => {
+  const connections = (secret: number) => new Connections(new SecretBox(Buffer.alloc(32, secret)), async () => ({ result: "CONNECTED" }));
+  const make = async (key: string | undefined, { of = companion, owner = ownerId, by = connections(1) as Connections | null } = {}) => {
+    const { port, calls } = fakePort(), asked = request(`companions/${of}/agent-keys`, "POST", { name: "来社区的地址" });
+    const { "Idempotency-Key": _, ...headers } = asked.headers as Record<string, string>;
+    const made = await handleChatRequest({ ...asked, headers: { ...headers, ...(key === undefined ? {} : { "Idempotency-Key": key }) } },
+      { ...session(port), ownerId: owner }, "trace", replies, undefined, by ?? undefined);
+    const { token } = made!.body as { token: string };
+    assert.deepEqual([made!.status, (calls.at(-1) as unknown[])[3], /^cak_[\w-]{43}$/.test(token)], [201, sha256(token), true]);
+    return token;
+  };
+  const again = "agent-key-request-1", first = await make(again);
+  assert.equal(await make(again), first, "the answer got lost on the way: the same one again");
+  const others = [await make("agent-key-request-2"), await make(again, { of: messageId }), await make(again, { owner: messageId }), await make(again, { by: connections(2) }),
+    await make(undefined), await make(undefined), await make(again, { by: null }), await make(again, { by: null })];
+  assert.equal(new Set([first, ...others]).size, 9, "another request, Companion, Owner or server secret; none of them; or a server without a secret");
 });
 
 it("shows a persona as texts and saves a change only after the same scan an import gets", async () => {

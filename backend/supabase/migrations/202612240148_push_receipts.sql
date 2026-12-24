@@ -1,0 +1,144 @@
+begin;
+
+-- What became of a notification (推送回执). "ok" to a sent message only means that Expo took it. Whether Apple
+-- or Google took it from there, Expo tells about 15 minutes later when asked with the number it gave the
+-- message (its ticket), and forgets after 24 hours. Not even that says the phone showed it: it may be off.
+-- Until this, a phone that was gone, or credentials that had run out, went unnoticed.
+
+-- Messages Expo took and has not told the end of. Gone with the phone, with its answer, or after a day.
+create table companion_private.push_tickets (
+  id text primary key check (id ~ '^[A-Za-z0-9_-]{8,100}$'),
+  owner_id uuid not null,
+  installation_id text not null,
+  -- The token it was sent to: the phone may have another one by the time the answer comes.
+  token text not null,
+  platform text not null check (platform in ('ios', 'android')),
+  sent_at timestamptz not null default now(),
+  check_at timestamptz not null default now() + interval '15 minutes',
+  foreign key (owner_id, installation_id) references companion_private.push_devices(owner_id, installation_id) on delete cascade
+);
+create index push_tickets_check on companion_private.push_tickets(check_at);
+create index push_tickets_device on companion_private.push_tickets(owner_id, installation_id);
+
+-- How many, per day (UTC, the day it was sent) and platform; about nobody in particular.
+-- SEND: what Expo said at once; RECEIPT: what it said later. OK, NONE (a day went by without an answer),
+-- or Expo's own word for what went wrong.
+create table companion_private.push_results (
+  day date not null,
+  platform text not null check (platform in ('ios', 'android')),
+  stage text not null check (stage in ('SEND', 'RECEIPT')),
+  result text not null check (result ~ '^[A-Za-z0-9_ ]{1,60}$'),
+  n integer not null check (n > 0),
+  primary key (day, platform, stage, result)
+);
+alter table companion_private.push_tickets enable row level security;
+alter table companion_private.push_tickets force row level security;
+alter table companion_private.push_results enable row level security;
+alter table companion_private.push_results force row level security;
+revoke all on companion_private.push_tickets, companion_private.push_results from public, anon, authenticated;
+
+create function companion_private.push_count(p_day date, p_platform text, p_stage text, p_result text, p_n integer)
+returns void language sql security definer set search_path='' as $$
+  insert into companion_private.push_results as r (day, platform, stage, result, n)
+    values (p_day, p_platform, p_stage, p_result, p_n)
+    on conflict (day, platform, stage, result) do update set n = r.n + excluded.n
+$$;
+
+-- As in 0098, plus p_results: what Expo said to each message, [{token, id}] or [{token, error}]. The
+-- server before this one calls it with two arguments, and may do so for a while yet.
+drop function public.push_done(uuid[], text[]);
+create function public.push_done(p_sent uuid[], p_dead text[], p_results jsonb default '[]')
+returns jsonb language plpgsql security definer set search_path='' as $$
+declare v_sent integer; v_dead integer; r record;
+begin
+  -- Before the dead ones are forgotten: a result is counted for the platform of its phone. A notification
+  -- must not go out a second time because counting failed, so whatever goes wrong here is let go.
+  begin
+    insert into companion_private.push_tickets(id, owner_id, installation_id, token, platform)
+      select x.id, d.owner_id, d.installation_id, d.token, d.platform
+      from jsonb_to_recordset(p_results) as x(token text, id text, error text)
+      join companion_private.push_devices d on d.provider = 'EXPO' and d.token = x.token
+      where x.error is null and x.id is not null
+      on conflict (id) do nothing;
+    for r in select d.platform, coalesce(x.error, 'OK') as result, count(*)::integer as n
+      from jsonb_to_recordset(p_results) as x(token text, id text, error text)
+      join companion_private.push_devices d on d.provider = 'EXPO' and d.token = x.token
+      group by 1, 2 order by 1, 2
+    loop
+      perform companion_private.push_count((now() at time zone 'UTC')::date, r.platform, 'SEND', r.result, r.n);
+    end loop;
+  exception when others then
+    raise warning 'push results not kept: %', sqlstate;
+  end;
+  delete from companion_private.push_outbox where id = any(coalesce(p_sent, '{}'));
+  get diagnostics v_sent = row_count;
+  delete from companion_private.push_devices where token = any(coalesce(p_dead, '{}'));
+  get diagnostics v_dead = row_count;
+  return jsonb_build_object('sent', v_sent, 'forgotten', v_dead);
+end $$;
+
+-- API server only: up to p_limit tickets to ask Expo about now ([id]). One it has no answer to yet comes
+-- again half an hour later; after a day Expo has forgotten it, and it counts as NONE.
+create function public.push_receipts_due(p_limit integer)
+returns jsonb language plpgsql security definer set search_path='' as $$
+declare result jsonb; r record;
+begin
+  for r in with gone as (
+      delete from companion_private.push_tickets where sent_at < now() - interval '24 hours' returning platform, sent_at)
+    select (sent_at at time zone 'UTC')::date as day, platform, count(*)::integer as n from gone group by 1, 2 order by 1, 2
+  loop
+    perform companion_private.push_count(r.day, r.platform, 'RECEIPT', 'NONE', r.n);
+  end loop;
+  with due as (
+    select t.id from companion_private.push_tickets t where t.check_at <= now()
+    order by t.check_at, t.id limit greatest(0, least(coalesce(p_limit, 0), 1000)) for update skip locked),
+  taken as (
+    update companion_private.push_tickets t set check_at = now() + interval '30 minutes' from due where t.id = due.id returning t.id)
+  select coalesce(jsonb_agg(id order by id), '[]') into result from taken;
+  return result;
+end $$;
+
+-- API server only: Expo's answers, [{id}] (Apple or Google took it) or [{id, error}]. A phone they no longer
+-- know is forgotten, unless it registered again after the message was sent. {settled, forgotten}: how many.
+create function public.push_receipts_done(p_receipts jsonb)
+returns jsonb language plpgsql security definer set search_path='' as $$
+declare v_settled integer := 0; v_forgotten integer := 0; v_dead integer; r record; t companion_private.push_tickets%rowtype;
+begin
+  for r in select x.id, x.error from jsonb_to_recordset(p_receipts) as x(id text, error text) order by x.id loop
+    -- The phone first, as when it signs out: its tickets go with it.
+    perform 1 from companion_private.push_devices d join companion_private.push_tickets k
+      on k.owner_id = d.owner_id and k.installation_id = d.installation_id where k.id = r.id for update of d;
+    delete from companion_private.push_tickets where id = r.id returning * into t;
+    continue when not found;
+    v_settled := v_settled + 1;
+    perform companion_private.push_count((t.sent_at at time zone 'UTC')::date, t.platform, 'RECEIPT', coalesce(r.error, 'OK'), 1);
+    if r.error = 'DeviceNotRegistered' then
+      delete from companion_private.push_devices d where d.owner_id = t.owner_id and d.installation_id = t.installation_id
+        and d.token = t.token and d.updated_at <= t.sent_at;
+      get diagnostics v_dead = row_count;
+      v_forgotten := v_forgotten + v_dead;
+    end if;
+  end loop;
+  return jsonb_build_object('settled', v_settled, 'forgotten', v_forgotten);
+end $$;
+
+-- For the console's 系统 page: the last 7 days, how many wait for Expo's answer, and the phones that are registered.
+create function companion_admin.push_results()
+returns jsonb language sql stable security definer set search_path='' as $$
+  select jsonb_build_object(
+    'on', companion_private.feature_on('PUSH'),
+    'phones', (select count(*) from companion_private.push_devices),
+    'waiting', (select count(*) from companion_private.push_tickets),
+    'results', (select coalesce(jsonb_agg(jsonb_build_object('platform', q.platform, 'stage', q.stage, 'result', q.result, 'n', q.n)
+        order by q.platform, q.stage, q.result), '[]')
+      from (select platform, stage, result, sum(n) as n from companion_private.push_results
+        where day > (now() at time zone 'UTC')::date - 7 group by 1, 2, 3) q))
+$$;
+
+revoke all on function companion_private.push_count(date, text, text, text, integer), public.push_done(uuid[], text[], jsonb),
+  public.push_receipts_due(integer), public.push_receipts_done(jsonb), companion_admin.push_results() from public, anon, authenticated;
+grant execute on function public.push_done(uuid[], text[], jsonb), public.push_receipts_due(integer), public.push_receipts_done(jsonb) to companion_api;
+grant execute on function companion_admin.push_results() to companion_admin;
+
+insert into companion_private.schema_migrations(name) values ('202612240148_push_receipts');
+commit;

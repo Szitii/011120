@@ -1066,7 +1066,7 @@ select public.test_assert(
       'closed_account_clear', 'closed_account_days_set', 'closed_account_keep', 'content_remove', 'content_restore', 'content_safety', 'crisis_page', 'data_left', 'deleted_companion_clear', 'deleted_companion_read', 'dm_report_page', 'dm_report_resolve', 'dm_report_window',
       'feedback', 'feedback_close',
       'feedback_page', 'feedback_reply', 'old_imports_clear', 'owner_detail', 'owner_suspend', 'owners', 'pending', 'picture_open', 'picture_page', 'picture_restore', 'picture_review', 'pictures_pending', 'report_image_open', 'report_image_set',
-      'report_page', 'report_resolve', 'reports', 'support_message', 'twin_suspend', 'wallet_adjust', 'whoami']::name[]
+      'report_page', 'report_resolve', 'reports', 'setting_begin', 'settings_seen', 'support_message', 'twin_suspend', 'wallet_adjust', 'whoami']::name[]
   and has_function_privilege('companion_support', 'companion_admin.report_page(text,timestamptz,uuid,uuid)'::regprocedure, 'EXECUTE')
   and has_function_privilege('companion_support', 'companion_admin.chat_read(uuid,text,timestamptz,uuid)'::regprocedure, 'EXECUTE')
   and has_function_privilege('companion_support', 'companion_admin.wallet_adjust(uuid,bigint,text,uuid)'::regprocedure, 'EXECUTE')
@@ -1121,18 +1121,33 @@ select public.test_assert(
   and not has_function_privilege('anon', 'public.push_device_save(text,text,text,boolean,boolean,boolean)'::regprocedure, 'EXECUTE')
   and not has_function_privilege('anon', 'public.push_device_remove(text)'::regprocedure, 'EXECUTE')
   and has_function_privilege('companion_api', 'public.push_claim(integer)'::regprocedure, 'EXECUTE')
-  and has_function_privilege('companion_api', 'public.push_done(uuid[],text[])'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_api', 'public.push_done(uuid[],text[],jsonb)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_api', 'public.push_receipts_due(integer)'::regprocedure, 'EXECUTE')
+  and has_function_privilege('companion_api', 'public.push_receipts_done(jsonb)'::regprocedure, 'EXECUTE')
   and not exists(select 1 from (values ('anon'), ('authenticated'), ('companion_admin'), ('companion_support')) r(role)
     where has_function_privilege(r.role, 'public.push_claim(integer)'::regprocedure, 'EXECUTE')
-      or has_function_privilege(r.role, 'public.push_done(uuid[],text[])'::regprocedure, 'EXECUTE'))
+      or has_function_privilege(r.role, 'public.push_done(uuid[],text[],jsonb)'::regprocedure, 'EXECUTE')
+      or has_function_privilege(r.role, 'public.push_receipts_due(integer)'::regprocedure, 'EXECUTE')
+      or has_function_privilege(r.role, 'public.push_receipts_done(jsonb)'::regprocedure, 'EXECUTE'))
   and not exists(select 1 from (values ('anon'), ('authenticated'), ('companion_api'), ('companion_admin'), ('companion_support')) r(role)
-    cross join (values ('companion_private.push_devices'), ('companion_private.push_outbox')) t(name)
+    cross join (values ('companion_private.push_devices'), ('companion_private.push_outbox'), ('companion_private.push_tickets'), ('companion_private.push_results')) t(name)
     where has_table_privilege(r.role, t.name, 'SELECT') or has_table_privilege(r.role, t.name, 'INSERT')
       or has_table_privilege(r.role, t.name, 'UPDATE') or has_table_privilege(r.role, t.name, 'DELETE'))
   and (select bool_and(c.relrowsecurity and c.relforcerowsecurity) from pg_class c
-    where c.oid in ('companion_private.push_devices'::regclass, 'companion_private.push_outbox'::regclass))
+    where c.oid in ('companion_private.push_devices'::regclass, 'companion_private.push_outbox'::regclass, 'companion_private.push_tickets'::regclass, 'companion_private.push_results'::regclass))
   and not (select enabled from companion_private.feature_switches where key = 'PUSH'),
   'a phone registers only through push_device_save, only the API server takes and reports notifications, and the switch starts off'
+);
+select public.test_assert(
+  not exists(select 1 from (values ('anon'), ('authenticated'), ('companion_api')) r(role)
+    cross join (values ('companion_admin.settings_seen()'), ('companion_admin.setting_begin(bigint,text,text)'), ('companion_admin.push_results()')) f(name)
+    where has_function_privilege(r.role, f.name::regprocedure, 'EXECUTE'))
+  and not exists(select 1 from (values ('companion_admin'), ('companion_support')) r(role)
+    cross join (values ('companion_admin.settings_seen()'), ('companion_admin.setting_begin(bigint,text,text)')) f(name)
+    where not has_function_privilege(r.role, f.name::regprocedure, 'EXECUTE'))
+  and has_function_privilege('companion_admin', 'companion_admin.push_results()'::regprocedure, 'EXECUTE')
+  and not has_function_privilege('companion_support', 'companion_admin.push_results()'::regprocedure, 'EXECUTE'),
+  'the check before a setting is for every operator, the counts of notifications for a supervisor, and neither for the app or its server'
 );
 select public.test_assert(
   has_function_privilege('authenticated', 'public.companion_mood(uuid)'::regprocedure, 'EXECUTE')

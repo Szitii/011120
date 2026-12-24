@@ -83,7 +83,7 @@ App 的版本号是另一处：`frontend/app.json` 的 `version`。安装包、�
 
 没删干净的音色：主人删除音色时，服务商那边删除失败的，会留在 `companion_private.owner_voices` 里，`status` 是 `REMOVED`。隔一阵看一眼 `select v.id, v.provider_voice, v.removed_at from companion_private.owner_voices v join public.owners o on o.id = v.owner_id where v.status = 'REMOVED' and o.status <> 'DELETED'`，用 `npm run voice:try -- --forget <provider_voice>` 在服务商那边删掉，再把这一行删了。**注销账号的音色不要手动删**：它们留着，等“数据处理”页决定删除那个账号以后，由服务器去删。
 
-**系统推送**：API 服务器每 5 秒看一次有没有要发的通知，经 Expo 的推送服务（`exp.host`）发出去，不需要密钥。管理后台的"系统推送"开关关着时什么都不发。两个可选的环境变量：`PUSH_SCHEDULER_SECONDS`（几秒看一次，`0` 是不发）；`EXPO_ACCESS_TOKEN`（只有在 Expo 项目里打开了"enhanced push security"才需要，用 `fly secrets set` 设）。日志里只有 `Push request failed`、`Push refused by Expo` 这类一行字，没有手机令牌和通知内容。
+**系统推送**：API 服务器每 5 秒看一次有没有要发的通知，经 Expo 的推送服务（`exp.host`）发出去，不需要密钥。管理后台的"系统推送"开关关着时什么都不发。两个可选的环境变量：`PUSH_SCHEDULER_SECONDS`（几秒看一次，`0` 是不发）；`EXPO_ACCESS_TOKEN`（只有在 Expo 项目里打开了"enhanced push security"才需要，用 `fly secrets set` 设）。发出约 15 分钟后再问 Expo 一次，苹果或谷歌有没有收下（每分钟看一次有没有要问的，24 小时后不再问）；结果在管理后台"系统"页。日志里只有 `Push request failed`、`Push refused by Expo`、`Push not delivered` 这类一行字，没有手机令牌和通知内容。`Push not delivered: InvalidCredentials` 是推送凭证不对或过期了，要前端重新配置。
 
 **注销账号的内容什么时候删**：由人在管理后台的“数据处理”页一个一个决定，程序不会自己挑账号删（见 `ADMIN_CONSOLE.md` 的“数据处理”）。决定了的，API 服务器每小时看一次（`ACCOUNT_PURGE_MINUTES`，默认 60，0 是不看），一批一批地清空；中途重启不要紧，下一轮接着删。同一次检查还会删掉满 7 天没有确认的导入，所以别把它设成 0。日志里每清空一个账号一行 `account_purged`（账号编号和各表行数，没有内容），失败是 `account_purge_failed`。
 
