@@ -1,184 +1,224 @@
-# 功能地图：改什么功能，看哪个文件
+# 功能地图
 
-先看整体结构：[ARCHITECTURE.md](design/ARCHITECTURE.md)。接口的具体用法：[FRONTEND_HANDOFF.md](FRONTEND_HANDOFF.md)。这里只回答"代码在哪"。
+改功能前，先在这里找到要改的文件。整体结构见 [ARCHITECTURE.md](design/ARCHITECTURE.md)。
 
-2026-12-22 对着 `ae60c3b` 的代码整理：按接口、文件引用和数据库函数核对，没有逐个运行功能。
-
-## 怎么读
-
-- **App** 一列的路径都在 `frontend/src/` 下，**服务器** 一列都在 `backend/src/` 下。
-- **数据库** 一列是函数名，`*` 表示这个开头的一组。同一个函数可能被多个迁移改过：在 `backend/supabase/migrations/` 里搜名字，看编号最大的那个文件。
-- "—" 表示这一层没有专门的代码。"存在本机"表示数据只在手机上，换手机就没有了。
-- 只写主要入口，不写每个小文件。
-
-所有请求都先经过 `http/mvp-api.ts`（登录、错误码、分发）。下面不再重复写。
+- **App** 从 `frontend/src/` 算起（`App.tsx` 在 `frontend/`），**服务器** 从 `backend/src/` 算起。`contracts/`、`backend/` 开头的从仓库根目录算起。
+- **数据库** 是函数名，`x_*` 指一组。找它现在的定义：在 `backend/supabase/migrations/` 里不分大小写搜 `function public.函数名(`，看带 `create` 的、编号最大的文件。
+- 空格 = 用这一节标题下写的文件；“加 X” = 标题下的文件再加 X；`—` = 没有这一层；📱 = 数据只存在手机上。
 
 ## 1. 社区
 
-服务器一列没有另写时，都是 `community/http.ts` 和 `community/postgres.ts`。
+服务器：`community/http.ts`
 
 | 功能 | App | 服务器 | 数据库 |
 |---|---|---|---|
-| 动态列表、动态详情 | `community/CommunityScreen.tsx` | 同上 | `community_read` |
-| 个人主页、家机主页 | `components/UnifiedProfileView.tsx`、`community/CommunityScreen.tsx` | 同上；家机资料在 `http/mvp-api.ts` | `community_read`、`get_companion_profile` |
-| 发帖、配图、草稿箱 | `community/ComposePostScreen.tsx`、`community/imagePrep.ts`、`community/draftBox.ts`（草稿存在本机） | 同上 | `community_publish`、`media_can_*` |
-| 评论、回复 | `community/CommentThread.tsx` | 同上 | `community_publish`、`community_replies`；删除是 `community_command` |
-| 点赞、谁赞过 | `community/postReactionStore.ts` | 同上 | `community_like`、`community_comment_like`、`community_likers` |
-| 收藏 | `community/postReactionStore.ts` | 同上 | `community_bookmark`、`community_bookmarks` |
-| 关注、粉丝 | `community/CommunityFollowList.tsx`、`community/FollowCapsule.tsx` | 同上 | `community_command`、`community_follow_list` |
-| 话题 | `community/TopicPicker.tsx`、`community/topics.ts` | 同上 | `community_topics`、`community_topic_feed` |
-| @提及 | `community/MentionPicker.tsx` | 同上 | `community_publish` |
-| 搜索 | `community/CommunitySearchScreen.tsx` | 同上 | `community_search` |
-| 屏蔽、举报 | `community/CommunityScreen.tsx`、`community/ReportForm.tsx` | 同上 | `community_command` |
-| 编辑个人资料 | `community/HumanProfileEditor.tsx` | 同上 | `community_get_human_profile`、`community_update_human_profile` |
-| 隐私设置（默认可见范围等） | `community/privacy-preferences.ts`（存在本机） | — | — |
-| 徽章 | `community/BadgeWall.tsx`、`community/BadgeInspector.tsx` | `chat/http.ts`、`community/http.ts` | `badges_get`、`badges_show`、`community_badges` |
-| 社区约定 | `community/CovenantSheet.tsx` | `chat/http.ts` | `covenant`、`covenant_accept`、`covenant_ok` |
-| 把动态转发到聊天 | `community/CommunityShareSheet.tsx`、`community/share-message.ts` | `chat/http.ts` | `chat_send` |
-| 通知 | `messages/UnifiedNotices.tsx` | `community/http.ts`、`http/mvp-api.ts` | `community_read`、`community_read_notifications`、`list_life_event_inbox`、`read_life_event_inbox`、`ack_life_event_inbox_item` |
-| 创作广场（官方搭配、试装） | `community/CreationPlazaScreen.tsx`、`community/usePlazaWorkLibrary.ts`（作品库存在本机） | — | — |
-| 技能广场（浏览、投稿、举报） | `community/SkillHallScreen.tsx` | `chat/http.ts` | `shared_skill_*` |
-
-### 家机在社区里的活动
-
-| 功能 | App | 服务器 | 数据库 |
-|---|---|---|---|
-| 开通家机的社区身份 | `stage1-surfaces.tsx` 的 `SocialActivationScreen` | `http/mvp-api.ts` | `project_and_activate_social_twin` |
-| 家机的可见范围等控制 | `stage1-surfaces.tsx` 的 `ControlsScreen` | `http/mvp-api.ts` | `get_companion_controls`、`update_companion_controls` |
-| 自动活动设置 | `community/AgentSettingsScreen.tsx` | `community/http.ts` | `agent_get_settings`、`agent_update_settings` |
-| 审核家机写的草稿 | `community/AgentDraftsScreen.tsx` | `community/http.ts` | `agent_list_drafts`、`agent_decide_draft` |
-| 平台定时替家机写帖子 | — | `chat/background-scheduler.ts`、`chat/replies.ts` 的 `writePost` | `agent_auto_*` |
+| 动态列表、详情 | `community/CommunityScreen.tsx`、`community/components.tsx`、`community/feed-layout.ts`（推荐排序） | | `community_read`；删除用 `community_command` |
+| 我的主页：动态、收藏、赞过 | `ShellScreens.tsx` 的 `MyScreen` | | `community_read`、`community_bookmarks`、`community_liked` |
+| 别人和家机的主页 | `community/CommunityScreen.tsx`、`components/UnifiedProfileView.tsx`（头部，和我的主页共用） | 加 `http/mvp-api.ts` | `community_read`、`get_companion_profile` |
+| 发动态，草稿箱 📱 | `community/ComposePostScreen.tsx`、`community/draftBox.ts` | | `community_publish` |
+| 评论 | `community/CommunityScreen.tsx`、`community/CommentThread.tsx`（展开回复） | | `community_read`、`community_publish`、`community_replies`；删除用 `community_command` |
+| 点赞、收藏 | `community/CommunityScreen.tsx`、`community/postReactionStore.ts` | | `community_like`、`community_comment_like`、`community_likers`、`community_bookmark` |
+| 关注、粉丝 | `community/CommunityFollowList.tsx`、`community/useListFollows.tsx` | | `community_command`、`community_follow_list` |
+| 话题、@提及 | `community/CommunityScreen.tsx`（话题页）、`community/TopicPicker.tsx`、`community/MentionPicker.tsx` | | `community_topics`、`community_topic_feed`、`community_publish` |
+| 搜索 | `community/CommunitySearchScreen.tsx` | | `community_search` |
+| 屏蔽、举报 | `community/CommunityScreen.tsx`、`community/ReportForm.tsx` | | `community_command`；屏蔽名单用 `community_read` |
+| 编辑个人资料 | `community/HumanProfileEditor.tsx` | | `community_get_human_profile`、`community_update_human_profile` |
+| 隐私设置 📱 | `settings/SettingsScreen.tsx` 的 `PrivacySheet`、`community/privacy-preferences.ts` | — | — |
+| “AI 生成”“用户代发”标签 | `community/components.tsx` 的 `ContentCard`、`community/postSource.ts` | — | `companion_private.community_mark_ai` |
+| 徽章 | `community/BadgeWall.tsx` | 加 `chat/http.ts` | `badges_*`、`community_badges` |
+| 社区约定 | `community/CovenantSheet.tsx` | 加 `chat/http.ts` | `covenant`、`covenant_*` |
+| 转发动态到聊天、私信 | `community/CommunityShareSheet.tsx` | `chat/http.ts` | `chat_send`、`dm_send` |
+| 通知 | `messages/UnifiedNotices.tsx` | 加 `http/mvp-api.ts` | `community_read`、`community_command`、`list_life_event_inbox`、`ack_life_event_inbox_item` |
+| 创作广场，作品库 📱 | `community/CreationPlazaScreen.tsx`、`community/usePlazaWorkLibrary.ts` | 加 `chat/http.ts` | `community_topic_feed`、`persona_template_list` |
+| 技能广场 | `community/SkillHallScreen.tsx` | `chat/http.ts` | `shared_skill_*`、`skill_set` |
+| 家机公开到社区、可见范围 | `stage1-surfaces.tsx` | `http/mvp-api.ts` | `project_and_activate_social_twin`、`get_companion_controls`、`update_companion_controls` |
+| 家机活动设置 | `community/AgentSettingsScreen.tsx` | | `agent_get_settings`、`agent_update_settings` |
+| 审核家机的草稿 | `community/AgentDraftsScreen.tsx` | | `agent_list_drafts`、`agent_decide_draft` |
+| 家机自己发动态 | — | `chat/replies.ts` 的 `writePost` | `agent_auto_*` |
 
 ## 2. 小家
+
+服务器：`chat/http.ts`
 
 | 功能 | App | 服务器 | 数据库 |
 |---|---|---|---|
 | 小家页面 | `home/PrivateHomeScreen.tsx` | — | — |
-| 房间画面、小人走动 | `components/PearlInteractiveRoom.tsx`、`room/roomEngine.ts`、`room/pathfinding.ts` | — | — |
-| 布置房间、换素材 | `home/RoomEditorDrawer.tsx`、`home/useRoomLayout.ts`、`home/roomManifest.ts`（存在本机） | — | — |
-| 在房间里聊天 | `home/ImmersiveChatOverlay.tsx` | `chat/http.ts` | 同"发消息" |
-| 互动动作 | `chat/useHomeAction.ts`、`chat/homeReplies.ts` | `chat/http.ts` | `chat_act` |
-| 近况、每周回顾 | `home/HomeRecap.tsx`、`home/HomeRecordCards.tsx` | `chat/http.ts` | `home_changes`、`home_seen`、`home_week` |
-| 家机心情 | `home/PrivateHomeScreen.tsx` | `chat/http.ts`、`chat/prompt.ts` 的 `splitMood` | `companion_mood`、`chat_mood_set` |
-| 纪念日、结婚离婚 | `home/ImportantDaysScreen.tsx`、`home/AnniversaryPill.tsx` | `chat/http.ts` | `days_list`、`day_*`、`marry`、`divorce`、`anniversary_*` |
-| 日记 | `diary/DiaryScreen.tsx`、`diary/DiaryShelf.tsx`、`diary/DiaryFrequency.tsx` | `chat/http.ts`、`chat/replies.ts` 的 `writeDiary` | `diary_*` |
-| 相册、截图收藏 | `album/AlbumScreen.tsx`、`album/store.ts`、`album/capture.ts`（存在本机） | — | — |
-| 生活记录 | `ShellScreens.tsx` 的 `LifeScreen` | `http/mvp-api.ts` | `list_life_continuity` |
-| 家机自己的生活（后台每天写，App 里不显示） | — | `chat/replies.ts` 的 `writeLife` | `life_*` |
+| 房间画面、小人走动 | `components/PearlInteractiveRoom.tsx`、`room/roomEngine.ts`、`room/roomSlots.ts` | — | — |
+| 布置房间、换素材 📱 | `home/RoomEditorDrawer.tsx`、`home/useHomeAppearance.ts` | — | — |
+| 在房间里聊天 | `home/ImmersiveChatOverlay.tsx` | | `chat_send`、`chat_read` |
+| 互动动作 | `chat/useHomeAction.ts`、`chat/homeReplies.ts` | 加 `chat/prompt.ts` 的 `splitAction` | `chat_act` |
+| 近况、每周小结 | `home/HomeRecap.tsx` | | `home_changes`、`home_seen`、`home_week` |
+| 家机心情 | `home/PrivateHomeScreen.tsx` | 加 `chat/prompt.ts` 的 `splitMood` | `companion_mood`、`chat_mood_set` |
+| 纪念日、在一起的天数 | `home/ImportantDaysScreen.tsx`、`home/AnniversaryPill.tsx` | 加 `chat/prompt.ts` 的 `daysLines`（让家机知道） | `days_list`、`day_*`、`anniversary_*` |
+| 日记 | `diary/DiaryScreen.tsx`、`diary/DiaryFrequency.tsx` | 加 `chat/replies.ts` 的 `writeDiary` | `diary_*` |
+| 相册、房间拍照、截图收藏 📱 | `album/AlbumScreen.tsx`、`home/useRoomPhoto.ts`、`album/ScreenCaptureSaveToast.tsx` | — | — |
+| 家机自己的生活（App 里只有自带 Key 时的开关） | `chat/ChatSettingsScreen.tsx` | 加 `chat/replies.ts` 的 `writeLife` | `life_*`；开关用 `chat_update_settings` |
 
 ## 3. 聊天和消息
 
+服务器：`chat/http.ts`
+
 | 功能 | App | 服务器 | 数据库 |
 |---|---|---|---|
-| 会话列表、删除会话 | `messages/MessagesScreen.tsx`、`messages/useConversationInbox.ts` | `chat/http.ts` | `chat_list`、`chat_open`、`chat_delete` |
-| 群聊 | `messages/CreateGroupScreen.tsx` | `chat/http.ts` | `chat_open` |
-| 置顶、免打扰 | `messages/chat-preferences.ts`（存在本机） | — | — |
-| 发消息 | `chat/ChatScreen.tsx`、`chat/client.ts` | `chat/http.ts` | `chat_send`、`chat_read` |
-| 草稿、断网重发 | `chat/draftStore.ts`、`chat/textOutbox.ts`、`chat/mediaOutbox.ts`、`chat/outboxPersistence.ts` | — | — |
-| 家机写回复 | `chat/ChatScreen.tsx`（轮询结果） | `chat/replies.ts`、`chat/platform.ts`、`chat/prompt.ts` | `chat_claim`、`chat_finish`、`chat_activity_set` |
-| 回复失败后重试 | `chat/ChatScreen.tsx` | `chat/http.ts` | `chat_retry`、`chat_fail_note` |
-| 家机分享社区动态 | `chat/CommunityShareCard.tsx` | `chat/prompt.ts` 的 `splitShare` | `chat_share_set` |
-| 已读、未读数、红点 | `chat/readReceiptCompensation.ts`、`state/badges.ts` | `chat/http.ts` | `chat_mark_read`、`home_badges` |
-| 撤回 | `chat/chat-recall.ts` | `chat/http.ts` | `chat_recall` |
-| 举报聊天 | `chat/ChatReportForm.tsx` | `chat/http.ts` | `chat_report` |
-| 在一个会话里查找记录 | `chat/ChatHistorySearch.tsx`、`chat/history-search.ts` | `chat/http.ts` | `chat_read` |
-| 消息页的全局搜索 | `messages/GlobalChatSearch.tsx`、`messages/global-search.ts`（只搜本机已有的记录） | — | — |
-| 转发、摘录 | `chat/ForwardSheet.tsx`、`chat/ChatExcerptSheet.tsx` | `chat/http.ts` | `chat_send` |
-| 图片 | `chat/ChatPhotoActions.tsx` | `chat/pictures.ts` | `chat_send`、`chat_image_seen`、`media_*` |
-| 语音输入、家机语音 | `chat/VoiceComposer.tsx`、`chat/VoicePicker.tsx`、`chat/useVoicePlayback.ts` | `chat/voices.ts` | `chat_send_voice`、`chat_audio_get`、`chat_voice_*` |
-| 表情、收藏表情 | `chat/ChatEmojiPanel.tsx`、`chat/favorite-emoji-store.ts` | — | — |
-| 气泡皮肤、聊天背景 | `theme/chatThemes.ts`、`theme/chatBubbles.ts`（存在本机） | — | — |
+| 会话列表 | `messages/MessagesScreen.tsx`、`messages/useConversationInbox.ts` | | `chat_list`、`chat_delete` |
+| 发起聊天、群聊 | `messages/StartChatSheet.tsx`、`messages/CreateGroupScreen.tsx` | | `chat_open` |
+| 置顶、免打扰、标为未读 📱 | `messages/chat-preferences.ts` | — | — |
+| 发消息、看记录 | `chat/ChatScreen.tsx`、`chat/client.ts` | | `chat_send`、`chat_read` |
+| 待发消息、断网重发 📱 | `chat/draftStore.ts`、`chat/textOutbox.ts`、`chat/mediaOutbox.ts` | — | — |
+| 离线看记录、只在本机删消息 📱 | `chat/offline.ts`、`chat/localMessages.ts` | — | — |
+| 家机写回复，群聊里谁接话 | `chat/ChatScreen.tsx`（轮询） | `chat/replies.ts`、`chat/prompt.ts`、`chat/platform.ts` | `chat_send`、`chat_claim`、`chat_finish`、`chat_activity_set` |
+| 新家机先开口 | — | `chat/replies.ts` 的 `firstWord` | `chat_first_word_*` |
+| 回复失败、重试 | `chat/ChatScreen.tsx` | | `chat_retry`、`chat_fail_note` |
+| 家机分享动态 | `chat/CommunityShareCard.tsx` | `chat/prompt.ts` 的 `splitShare` | `chat_share_set` |
+| 已读、红点、新消息横幅 | `chat/readReceiptCompensation.ts`、`state/badges.ts`、`messages/NewMessageBanner.tsx` | | `chat_mark_read`、`home_badges` |
+| 撤回 | `chat/chat-recall.ts` | | `chat_recall` |
+| 举报聊天 | `chat/ChatReportForm.tsx` | | `chat_report` |
+| 搜索记录 | `chat/ChatHistorySearch.tsx`、`messages/GlobalChatSearch.tsx`（只搜已加载的） | | `chat_read` |
+| 多选、转发、聊天截图 | `chat/ForwardSheet.tsx`、`chat/ChatExcerptSheet.tsx` | | `chat_send`、`dm_send` |
+| 引用、收藏表情在正文里的标记（两边一起改） | `chat/chat-content.ts` | `chat/prompt.ts` 的 `appMarks` | — |
+| 图片 | `chat/chat-images.ts`、`chat/ChatPhotoActions.tsx` | 加 `chat/pictures.ts`（取图）、`chat/replies.ts`（看图） | `chat_send`、`chat_image_seen` |
+| 语音输入、播放 | `chat/VoiceComposer.tsx`、`chat/useVoicePlayback.ts` | 加 `chat/voices.ts` | `chat_send_voice`、`chat_audio_get`、`chat_voice_*` |
+| 表情，收藏表情 📱 | `chat/ChatEmojiPanel.tsx`、`chat/favorite-emoji-store.ts` | — | — |
+| 气泡皮肤、聊天背景 📱 | `theme/chatThemes.ts`、`theme/chatBubbles.ts` | — | — |
 | 用户之间私信 | `dms/DmScreens.tsx`、`dms/client.ts` | `chat/http.ts` 的 `dmRoute` | `dm_*` |
 
-### 家机设置
+## 4. 家机设置
 
-页面都在 `chat/ChatSettingsScreen.tsx`，下面写的是各项自己的文件。
-
-| 功能 | App | 服务器 | 数据库 |
-|---|---|---|---|
-| 称呼、选模型 | `chat/ChatSettingsScreen.tsx` | `chat/http.ts`、`chat/models.ts` | `chat_get_settings`、`chat_update_settings`、`chat_models_enabled` |
-| 人设 | `chat/PersonaSettings.tsx` | `chat/http.ts`、`chat/prompt.ts` | `persona_get`、`persona_save` |
-| 记忆 | `chat/MemorySettings.tsx` | `chat/recall.ts`、`chat/replies.ts` 的 `remember` | `memory_*` |
-| 世界书 | `chat/ChatKnowledgeSettings.tsx` | `chat/http.ts`、`chat/prompt.ts` | `world_*` |
-| 技能 | `chat/ChatKnowledgeSettings.tsx` | `chat/http.ts`、`chat/prompt.ts` | `skill_*`、`own_skill_*` |
-| 提醒 | `chat/ReminderSettings.tsx` | `chat/background-scheduler.ts`、`chat/prompt.ts` 的 `splitReminders` | `chat_reminder_*` |
-| 主动找你 | `chat/ChatSettingsScreen.tsx` | `chat/background-scheduler.ts`、`chat/replies.ts` 的 `reachOut` | `chat_reach_*` |
-| 记着过几天要问的事 | — | `chat/prompt.ts` 的 `splitFollowUps` | `chat_follow_up_done`、`memory_auto_*` |
-| 回复替换规则（正则） | `chat/ReplyRulesSettings.tsx` | `chat/reply-rules.ts` | `chat_update_settings` |
-| 私密暗号 | `chat/CompanionSecretSettings.tsx` | `chat/http.ts` | `secret_get`、`secret_set` |
-| 自动活动与用量 | `chat/ChatSettingsScreen.tsx` | `chat/http.ts` | `wallet_get` |
-| 克隆自己的声音 | **App 还没接** | `chat/voices.ts`、`chat/http.ts` | `voice_clone_*`、`own_voice*` |
-| 连接外部工具（MCP） | **App 还没接** | `tools/mcp.ts`、`tools/box.ts` | `tool_*`、`companion_tool_*` |
-
-## 4. 账号、接入、设置
+App：`chat/ChatSettingsScreen.tsx`；服务器：`chat/http.ts`
 
 | 功能 | App | 服务器 | 数据库 |
 |---|---|---|---|
-| 登录、注册、改密码 | `auth/AccountGate.tsx`、`auth/account-session.ts`、`auth/supabase.ts` | `http/supabase-owner-session.ts` | `claim_owner`、`owner_standing` |
-| 生日、年龄限制 | `auth/AgeAccessScreen.tsx`、`auth/BirthDateSheet.tsx` | `http/supabase-owner-session.ts`、`chat/http.ts` | `owner_age_gate`、`owner_birth_date_*` |
-| 切换身份 | 根目录的 `App.tsx` | `http/mvp-api.ts` | `get_active_identity_context`、`list_owner_companions` |
-| 头像 | `components/PresetAvatarPicker.tsx`、`components/avatar-upload.ts` | `chat/http.ts` | `owner_set_avatar`、`companion_set_avatar`、`media_avatar_unused` |
-| 创建家机、选模板 | `onboarding/BringCompanionScreen.tsx` | `http/mvp-api.ts`、`companion-import/parser.ts` | `create_companion_import`、`get_companion_import_review`、`approve_companion_import`、`persona_template_list` |
-| 从聊天记录导入 | `onboarding/chat-log-import.ts` | `chat-log/parse.ts`、`chat-log/twin.ts` | `create_companion_import` |
-| 删除家机 | `chat/ChatSettingsScreen.tsx` | `chat/http.ts` | `companion_delete` |
-| 用自己的模型 Key、自己的服务 | `onboarding/ConnectionForm.tsx`、`chat/ConnectionSettings.tsx` | `connections/model.ts`、`connections/guard.ts` | `connection_*` |
-| 外部 Agent 接入 | `chat/AgentKeySettings.tsx`、`chat/local-agent.ts` | `agent/heartbeat.ts`、`agent/private-chat.ts`、`agent/tools.ts` | `agent_key_*`、`local_agent_*`、`agent_command`、`agent_bound_command`、`agent_like` |
-| 推送 | `push/usePush.ts`、`push/destination.ts` | `push/sender.ts`、`chat/http.ts` | `push_*` |
-| 设置页 | `settings/SettingsScreen.tsx` | — | — |
-| 主题皮肤 | `theme/SkinProvider.tsx`、`theme/skinTokens.ts`、`settings/LiquidColorSliders.tsx`（存在本机） | — | — |
-| 所在城市、天气 | `settings/CitySettings.tsx` | `chat/weather.ts` | `owner_city_*` |
-| 积分余额 | `wallet/WalletBalance.tsx` | `chat/http.ts` | `wallet_get` |
-| 反馈、官方对话、公告 | `feedback/FeedbackScreen.tsx` | `chat/http.ts` | `feedback_*`、`support_*` |
+| 称呼、选模型 | | 加 `chat/models.ts` | `chat_get_settings`、`chat_update_settings`、`chat_models_enabled` |
+| 人设 | `chat/PersonaSettings.tsx` | 加 `chat/prompt.ts` | `persona_*` |
+| 记忆 | `chat/MemorySettings.tsx` | 加 `chat/replies.ts` 的 `remember`、`chat/recall.ts` | `memory_*` |
+| 记着过几天要问的事 | — | `chat/prompt.ts` 的 `parseFollowUps`（记下）、`splitFollowUps`（问过了） | `memory_auto_*`、`chat_follow_up_done` |
+| 世界书、技能 | `chat/ChatKnowledgeSettings.tsx` | 加 `chat/prompt.ts` | `world_*`、`skill_*`、`own_skill_*` |
+| 提醒 | `chat/ReminderSettings.tsx` | 加 `chat/prompt.ts` 的 `splitReminders`、`chat/replies.ts` 的 `reachOut`（到点发出） | `chat_reminder_*`、`chat_reach_begin` |
+| 提醒响铃 | 没开推送时：`push/useReminderNotices.ts`、`push/reminder-notices.ts` | 开了推送时：`push/sender.ts` | `chat_reminder_list`、`push_claim` |
+| 主动找你 | | 加 `chat/replies.ts` 的 `reachOut` | `chat_reach_*`；频率用 `chat_update_settings` |
+| 回复替换规则 | `chat/ReplyRulesSettings.tsx` | `chat/reply-rules.ts` | `chat_update_settings` |
+| 私密暗号 | `chat/CompanionSecretSettings.tsx` | | `secret_*` |
+| 选声音 | `chat/VoicePicker.tsx` | 加 `chat/voices.ts` | `chat_update_settings` |
+| 删除家机 | | | `companion_delete` |
+
+## 5. 接入模型和 Agent
+
+| 功能 | App | 服务器 | 数据库 |
+|---|---|---|---|
+| 自己的模型 Key、自己的 HTTPS 服务 | `chat/ConnectionSettings.tsx`、`onboarding/ConnectionForm.tsx` | `chat/http.ts` 的 `connectionRoute`、`connections/model.ts`、`connections/guard.ts` | `connection_*` |
+| 自己电脑上的 Agent 回私聊 | `chat/AgentKeySettings.tsx`、`chat/local-agent.ts` | `chat/http.ts` 的 `agentKeysRoute`、`agent/heartbeat.ts`、`agent/private-chat.ts`、`agent/connector-package.ts` | `agent_key_*`、`local_agent_*` |
+| 外部 Agent 在社区活动 | `chat/AgentKeySettings.tsx` | `agent/heartbeat.ts`、`agent/tools.ts` | `agent_command`、`agent_bound_command`、`agent_handwritten_command`、`agent_like` |
+| 家机留在 Claude、ChatGPT，只来社区（我们的 MCP 工具） | `chat/CommunityDoor.tsx` | `mcp/server.ts`、`mcp/tools.ts` | `agent_command`、`agent_bound_command` |
+
+## 6. 带家机过来
+
+App：`onboarding/BringCompanionScreen.tsx`；服务器：`http/mvp-api.ts`
+
+| 功能 | App | 服务器 | 数据库 |
+|---|---|---|---|
+| 选来源、选模板、新建 | 加 `onboarding/companion-places.ts` | 加 `chat/http.ts`（模板） | `create_companion_import`、`persona_template_list` |
+| 搬家信 | 加 `onboarding/BringAiCompanion.tsx` | 加 `companion-import/letter.ts` | `create_companion_import` |
+| ChatGPT、Claude 的导出 | 加 `onboarding/BringAiCompanion.tsx`、`onboarding/ai-export.ts` | 加 `companion-import/ai-chat.ts` | `create_companion_import` |
+| 角色卡 | 加 `onboarding/card-file.ts`、`onboarding/import-card.ts` | 加 `companion-import/parser.ts` | `create_companion_import` |
+| 用聊天记录做分身 | 加 `onboarding/chat-log-import.ts` | 加 `chat-log/parse.ts`、`chat-log/twin.ts` | `create_twin_import` |
+| 核对、确认 | | | `get_companion_import_review`、`approve_companion_import` |
+
+## 7. 账号
+
+| 功能 | App | 服务器 | 数据库 |
+|---|---|---|---|
+| 登录、注册、改密码 | `auth/AccountGate.tsx`、`auth/account-session.ts`、`auth/supabase.ts` | `http/supabase-owner-session.ts` | `claim_owner` |
+| 用户协议、隐私政策 | `auth/legal-consent.ts`（要不要弹）、`auth/LegalConsentScreen.tsx`、`settings/legal-documents.ts` | `http/mvp-api.ts`；正文在 `contracts/legal.ts` | `legal_*`、`owner_legal_gate` |
+| 生日、年龄限制 | `auth/AgeAccessScreen.tsx`、`auth/BirthDateSheet.tsx` | `chat/http.ts` 的 `birthDateRoute`；拦截在 `http/mvp-api.ts` | `owner_age_gate`、`owner_birth_date_*` |
+| 账号停用 | `App.tsx` | `http/mvp-api.ts` | `owner_standing` |
+| 切换身份 | `App.tsx` 的 `IdentitySwitcher` | `http/mvp-api.ts` | `get_active_identity_context`、`list_owner_companions` |
+| 头像 | `components/PresetAvatarPicker.tsx`、`components/avatar-upload.ts` | `chat/http.ts` | `owner_set_avatar`、`companion_set_avatar` |
+| 退出登录、清本机数据 | `auth/account-data.ts`、`settings/account-wipe.ts` | — | — |
 | 导出数据 | `settings/account-export.ts` | `chat/http.ts` | `account_export` |
-| 注销账号 | `auth/account-deletion.ts`、`settings/SettingsScreen.tsx` | `chat/http.ts` | `account_close` |
-| 清除缓存 | `settings/cache-management.ts` | — | — |
-| 用户协议、隐私政策 | `settings/LegalScreen.tsx` | — | — |
-| 功能开关、版本号 | `chat/client.ts` 的 `features`、`settings/version.ts` | `chat/http.ts`、`version.ts` | `platform_features` |
+| 注销 | `settings/SettingsScreen.tsx` 的 `AccountDeletionSheet`、`auth/account-deletion.ts` | `chat/http.ts` | `account_close`、`owner_closing` |
 
-## 5. 只在服务器
+## 8. 设置和全局
+
+服务器：`chat/http.ts`
+
+| 功能 | App | 服务器 | 数据库 |
+|---|---|---|---|
+| 设置页、清除缓存 | `settings/SettingsScreen.tsx`、`settings/cache-management.ts` | — | — |
+| 主题、字体大小 📱 | `theme/SkinProvider.tsx`、`theme/skinTokens.ts` | — | — |
+| 城市、天气 | `settings/CitySettings.tsx` | 加 `chat/weather.ts` | `owner_city_*` |
+| 积分余额 | `wallet/WalletBalance.tsx` | | `wallet_get` |
+| 官方对话（后台叫“客服对话”）、公告 | `feedback/FeedbackScreen.tsx` | | `support_*` |
+| 推送 | `push/usePush.ts`、`push/destination.ts` | 加 `push/sender.ts` | `push_*` |
+| 功能开关（加开关要写迁移：`feature_switches` 表） | `chat/client.ts` 的 `features` | 加 `admin/pages.ts` 的 `FEATURES`（后台的说明文字） | `platform_features` |
+| 版本号、请更新 | `state/UpdatePage.tsx`；版本号在 `frontend/app.json` | `version.ts`；版本号在根目录 `package.json` | — |
+| 上传图片（头像、动态、聊天共用） | `adapters/real-api.ts` 的 `uploadStorageObject` | —（直传 Supabase） | `media_can_*` |
+| 页面跳转、返回 | `App.tsx`、`state/navigation.ts`、`state/web-back.ts` | — | — |
+| 断网、超时、限流等出错提示 | `adapters/real-api.ts` 的 `safeClientMessage`、`state/ConnectionBanner.tsx`、`state/request-deadline.ts` | — | — |
+| 出错页、错误上报 | `errors/ErrorBoundary.tsx`、`errors/reporter.ts` | 加 `errors/report.ts`、`errors/faults.ts`（服务器自己的） | `app_error_add`、`server_faults_add` |
+| 用满两小时提醒休息 📱 | `state/UsageReminder.tsx` | — | — |
+
+## 9. 只在服务器
 
 | 功能 | 服务器 | 数据库 |
 |---|---|---|
-| 安全扫描 | `chat/safety.ts`、`chat/internal-output.ts` | — |
-| 危机关怀 | `chat/crisis.ts` | `chat_crisis_note` |
-| 平台模型目录、调用厂商 | `chat/models.ts`、`chat/providers.ts`；目录在 `backend/config/chat-models.json` | `chat_models_enabled` |
+| 内容底线（违法、涉未成年） | `content/rules.ts`、`content/guard.ts`、`content/import.ts`（导入的资料） | `content_*` |
+| 危机识别、求助热线 | `chat/crisis.ts`；热线文字是 `chat/prompt-texts.ts` 的 `CRISIS_HELP` | `chat_crisis_*` |
+| 遮掉密钥、号码、模型内部标记 | `chat/safety.ts`、`chat/internal-output.ts`；密钥和号码的规则在 `companion-import/policy.ts` | — |
+| 模型目录、调用厂商、联网搜索 | `chat/models.ts`、`chat/providers.ts`、`backend/config/chat-models.json` | `chat_models_enabled`、`provider_unpaid` |
 | 平台模型的 Key | `chat/model-keys.ts`、`chat/key-box.ts` | `model_keys`、`model_key_report` |
-| 用量记账、预算 | `chat/platform.ts` | `chat_reserve`、`chat_settle`、`voice_usage_add` |
+| 用量、预算 | `chat/platform.ts`；语音在 `chat/http.ts`、`chat/replies.ts` | `chat_reserve`、`chat_settle`、`voice_usage_add` |
 | 可在后台改的提示词 | `chat/prompt-texts.ts` | `prompt_texts` |
-| 内置工具（八字） | `tools/builtin.ts`、`tools/bazi.ts` | — |
-| 健康检查 | `http/health.ts` | — |
+| 内置工具（八字） | `tools/builtin.ts`、`tools/bazi.ts` | `skill_texts` |
+| 定时任务 | `http/supabase-mobile-server.ts`、`chat/background-scheduler.ts` | 各功能的 `*_due` |
+| 限流、健康检查 | `http/limits.ts`、`http/health.ts` | — |
+| 清空已注销的账号（有人在后台决定后） | `accounts/purge.ts` | `account_purge_*`、`media_trash_*` |
 
-### 管理后台
+## 10. 管理后台
 
-页面在 `admin/pages.ts`，请求在 `admin/server.ts`，数据库函数都在 `companion_admin` 里，不和 App 的函数混用。
+页面在 `admin/pages.ts`，请求在 `admin/server.ts`，数据库函数在 `companion_admin`。用法见 [ADMIN_CONSOLE.md](manual/ADMIN_CONSOLE.md)。
 
-| 分组 | 页面 |
+| 分组 | 谁能看 | 页面 |
+|---|---|---|
+| 处理 | 主管、客服 | 举报、客服对话、公告、用户与聊天、私聊申请、危机提醒、内容安全、新图片（`admin/reviewer.ts`）、App 崩溃 |
+| 处理 | 最高控制人和 TA 授权的人 | 数据处理（删掉的家机、注销的账号） |
+| 数据 | 主管 | 运营数据、留存、花费（`admin/ledger.ts`）、系统（`admin/fly.ts`） |
+| 设置 | 主管 | 模型与额度（`admin/vendors.ts`）、提示词、模板与技能、社区约定、协议（只看）、徽章 |
+| 记录 | 主管 | 操作日志 |
+
+## 11. 仓库里的其他东西
+
+路径从仓库根目录算起。部署、网页版、备份和恢复的步骤见 [DEPLOY.md](manual/DEPLOY.md)。
+
+| 用途 | 在哪 |
 |---|---|
-| 处理 | 举报、客服对话、公告、用户与聊天、私聊申请、危机提醒 |
-| 数据 | 运营数据、留存、花费（`admin/ledger.ts`、`admin/vendors.ts`）、系统（`admin/fly.ts`） |
-| 设置 | 模型与额度、提示词、模板与技能、社区约定、徽章 |
-| 记录 | 操作日志 |
-
-## 6. App 和服务器之外
-
-路径从仓库根目录算起。
-
-| 功能 | 在哪 |
-|---|---|
-| 接口约定、共用类型 | `contracts/openapi/`、`contracts/chat.ts`、`contracts/community.ts`、`contracts/dms.ts` |
-| OpenClaw 连接器 | `connectors/openclaw/` |
+| 接口约定、共用类型 | `contracts/` |
+| 用户电脑上的 Agent 连接器 | `connectors/openclaw/` |
+| 自己的 HTTPS 服务示例 | `connectors/https-example/` |
 | 本地开发 API | `backend/src/dev/mobile-http-server.ts`、`backend/scripts/init-mobile-dev-db.ts` |
-| 部署、迁移、备份 | `backend/scripts/deploy.sh`、`backend/scripts/migrate.sh`、`backend/scripts/backup.sh` |
-| 维护者的电脑 | `scripts/maintainer/` |
-| 自动检查 | `.github/workflows/ci.yml`、`scripts/ci/` |
-| 回复质量评测（会花钱） | `backend/scripts/eval-aliveness.ts`、`backend/eval/aliveness/` |
+| 部署、退回 | `backend/scripts/deploy.sh`、`backend/scripts/rollback.sh`、`fly.toml`、`fly.admin.toml` |
+| 迁移 | `backend/supabase/migrations/`、`backend/scripts/migrate.sh` |
+| 备份、恢复、演练 | `backend/scripts/backup.sh`、`backend/scripts/backup-media.ts`、`backend/scripts/restore.sh`、`backend/scripts/restore-drill.sh` |
+| 设定最高控制人 | `backend/scripts/data-controller.sh` |
+| 网页版 | `frontend/web/server.ts`、`Dockerfile.web`、`fly.web.toml` |
+| 安装包、图标 | `frontend/eas.json`、`frontend/app.config.ts`、`frontend/scripts/brand-images.ts` |
+| 回复质量评测（花钱） | `backend/scripts/eval-aliveness.ts`、`backend/eval/aliveness/` |
 
-## 7. 已知的遗留
+## 12. 服务器有，App 还没接
 
-- **"相遇"（encounter）**：后端已删（[ADR 0024](design/ADR/0024-remove-encounter.md)），App 里还有 `EncounterScreen` 和对 `/v0/encounters/` 的请求。
-- **旧的公共列表**：`ShellScreens.tsx` 的 `WorldScreen`（`list_world_items`）只在没有社区接口时才用。
-- **没找到引用的文件**：`chat/MessageReader.tsx`、`home/RoomLocalArtworkSheet.tsx`。删之前再确认一次。
+| 功能 | 服务器 | 数据库 |
+|---|---|---|
+| 结婚、离婚 | `chat/http.ts` 的 `daysRoute` | `marry`、`divorce` |
+| 克隆自己的声音 | `chat/voices.ts` | `voice_clone_*`、`own_voice*` |
+| 家机用外部工具（MCP） | `tools/mcp.ts`、`tools/box.ts` | `tool_*`、`companion_tool_*` |
+| 用一个请求全部已读（App 现在逐条标） | `community/http.ts`、`http/mvp-api.ts` | `community_read_notifications`、`read_life_event_inbox` |
 
-## 怎么保持准确
+## 13. 可以清理的旧代码
 
-加功能、删功能、搬文件时，在同一次提交里改这里对应的一行。只写到文件和少数关键函数，不写实现细节：细节看代码，写在这里很快就会过时。
+| 旧代码 | 现状 |
+|---|---|
+| `ShellScreens.tsx` 的 `EncounterScreen` | 后端已删相遇，App 还留着页面和请求 |
+| `ShellScreens.tsx` 的 `LifeScreen`、`list_life_continuity` | 不再有新数据。删之前先查线上还有没有旧记录 |
+| `ShellScreens.tsx` 的 `WorldScreen`、`list_world_items` | 只有预览模式会用 |
+| `chat/client.ts` 的 `listFeedback` 等四个，`public` 的 `feedback_list`、`feedback_send`、`feedback_add`、`feedback_read` | 已换成 `support_*`。其他 `feedback` 开头的还在用，不能删 |
+| `chat/MessageReader.tsx`、`home/RoomLayoutSheet.tsx`、`home/OfficialRoomArtworkSheet.tsx`、`home/RoomLocalArtworkSheet.tsx` | 没有页面用 |
+| `chat/delivery.ts`、`chat/longMessage.ts`、`home/roomActivity.ts`、`home/roomAssetResolver.ts`、`home/roomLibraryStore.ts` | 只有测试在用 |
