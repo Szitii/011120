@@ -8,7 +8,21 @@ From the repository root:
 bash scripts/ci/self-hosted-gates.sh
 ```
 
-The script checks foundation types, OpenAPI, coverage and production dependencies, then runs mobile tests and Expo exports. It starts a disposable PostgreSQL 17 container on localhost for the security contract and seeds a separate development database. It shares the same mobile HTTP checks with GitHub Actions, including protection, community, account isolation and Companion residency.
+The script checks foundation types, OpenAPI, coverage and production dependencies, looks for anything shaped like a key, then runs mobile tests and Expo exports. It starts a disposable PostgreSQL 17 container on localhost for the security contract and seeds a separate development database. It shares the same mobile HTTP checks with GitHub Actions, including protection, community, account isolation and Companion residency.
+
+Not in it, because each needs a server of its own; run them when a change touches migrations or the backup scripts:
+
+This branch's new migrations on a database with data in it (any disposable PostgreSQL 17, as superuser):
+
+```bash
+DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/postgres COMPANION_SOCIAL_TEST_DATABASE=1 bash scripts/ci/upgrade-path.sh
+```
+
+Backup, encryption, clean-up and restore, and a migration that finds a table in use. It starts its own PostgreSQL 17; it needs `initdb`, not Docker:
+
+```bash
+bash scripts/ci/backup-restore-test.sh
+```
 
 Set `COMPANION_SOCIAL_CI_POSTGRES_PORT` or `COMPANION_SOCIAL_CI_MOBILE_PORT` if the default ports, 55432 and 18787, are already in use. The script stops its test API and removes its database container on exit.
 
