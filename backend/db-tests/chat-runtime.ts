@@ -466,7 +466,22 @@ try {
   const older = await call<ChatPage>(0, `chats/${pageChat.id}?cursor=${firstPage.data.nextCursor!}`);
   assert.deepEqual(older.data.items.map(m => m.body), ["message 5", "message 4", "message 3", "message 2", "message 1"]);
   assert.equal(older.data.nextCursor, null);
-  passed("messages page newest first with a cursor");
+  // A page is one moment: a reply finished while the page is being read is in it, or the page says it is still being written.
+  const during = (await pool.query("insert into companion_private.chat_messages(chat_id, companion_id, status, reply_to, claim_id, claimed_at) values ($1, $2, 'PENDING', 'OWNER', gen_random_uuid(), now()) returning id", [pageChat.id, A.companion])).rows[0]!.id as string;
+  const holder = await pool.connect();
+  try {
+    // Holds the page up while it puts the messages it found into words, before it asks who is still writing.
+    await holder.query("begin; lock table companion_private.chat_audio in access exclusive mode");
+    const reading = portA.read(pageChat.id, null, null) as Promise<ChatPage>;
+    for (let i = 0; i < 200 && (await pool.query("select 1 from pg_locks where not granted and relation = 'companion_private.chat_audio'::regclass")).rowCount === 0; i += 1) await pause(10);
+    await pool.query("update companion_private.chat_messages set status = 'FAILED', failure = 'ERROR', claim_id = null, claimed_at = null, shown_at = now() - interval '5 seconds' where id = $1", [during]);
+    await holder.query("commit");
+    const page = await reading;
+    assert.ok(page.chat.replying || page.items.some(m => m.id === during), "neither there nor on its way");
+  } finally { await holder.query("rollback"); holder.release(); }
+  assert.deepEqual([(await portA.read(pageChat.id, null, null) as ChatPage).chat.replying, (await portA.read(pageChat.id, null, null) as ChatPage).items.some(m => m.id === during)], [false, true]);
+  await pool.query("delete from companion_private.chat_messages where id = $1", [during]);
+  passed("messages page newest first with a cursor, and as of one moment");
 
   const list = await call<{ items: Chat[] }>(0, "chats");
   assert.equal(list.data.items.length, 6);

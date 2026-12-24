@@ -26,7 +26,7 @@ it("empties the accounts that are due, batch after batch, and logs counts only",
   const { purger: one, asked, lines } = purger({ account_purge_due: [["a", "b", "c"]],
     account_purge_step: [{ done: false, counts: { chat_messages: 500 } }, { done: true, counts: { chat_messages: 700, files: 2 } }, null, { done: true, counts: {} }] }, { rows: 500 });
   assert.equal(await one.round(), 2, "b was taken by another server");
-  assert.deepEqual(asked, [["account_purge_due", [10]], ["account_purge_step", ["a", 500]], ["account_purge_step", ["a", 500]], ["account_purge_step", ["b", 500]],
+  assert.deepEqual(asked, [["account_purge_due", [100]], ["account_purge_step", ["a", 500]], ["account_purge_step", ["a", 500]], ["account_purge_step", ["b", 500]],
     ["account_purge_step", ["c", 500]], ["account_evidence_expire", []]]);
   assert.deepEqual(lines, [{ event: "account_purged", ownerId: "a", rows: { chat_messages: 700, files: 2 } }, { event: "account_purged", ownerId: "c", rows: {} }]);
 });

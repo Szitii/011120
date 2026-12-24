@@ -11,8 +11,6 @@ begin;
 --   LEGAL_REQUIRED        nothing but the account, the papers and the team is open to an Owner who has
 --                         not agreed to the user agreement and privacy policy in force. Starts off: the
 --                         app has to be able to show them first.
---   CLOSED_ACCOUNT_PURGE  the content of a closed account is deleted after the days it is kept. Starts
---                         off: deleting cannot be taken back, so the operators turn it on themselves.
 --   COMPANION_GREETING    a Companion just made says the first word.
 
 alter table companion_private.feature_switches drop constraint feature_switches_key_check;
@@ -20,10 +18,10 @@ alter table companion_private.feature_switches add constraint feature_switches_k
   check (key in ('GROUP_CHAT_CREATE', 'GROUP_CHAT_SEND', 'COMMUNITY_NEW_NOTICES', 'COMPANION_ACTIONS', 'VOICE_INPUT', 'COMPANION_REACH',
     'COMPANION_WEB', 'COMPANION_TOOLS', 'PUSH', 'COMPANION_MOOD', 'COVENANT_REQUIRED', 'COMPANION_WEATHER', 'COMPANION_SHARE', 'USER_DMS',
     'COMPANION_FOLLOW_UP', 'COMPANION_LIFE', 'ADULTS_ONLY', 'VOICE_CLONE',
-    'CONTENT_SEXUAL_BLOCK', 'CHAT_LOG_TWIN', 'LEGAL_REQUIRED', 'CLOSED_ACCOUNT_PURGE', 'COMPANION_GREETING'));
+    'CONTENT_SEXUAL_BLOCK', 'CHAT_LOG_TWIN', 'LEGAL_REQUIRED', 'COMPANION_GREETING'));
 insert into companion_private.feature_switches(key, enabled) values
   ('CONTENT_SEXUAL_BLOCK', false), ('CHAT_LOG_TWIN', false), ('LEGAL_REQUIRED', false),
-  ('CLOSED_ACCOUNT_PURGE', false), ('COMPANION_GREETING', true);
+  ('COMPANION_GREETING', true);
 
 -- As in 0133, plus chatLogTwin and legalRequired.
 create or replace function public.platform_features()

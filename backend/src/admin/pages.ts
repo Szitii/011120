@@ -36,6 +36,8 @@ export interface Content {
   createdAt: string; deletedAt: string | null; removedByAdmin: boolean;
 }
 export interface OwnerDetail {
+  /** A closed account, and the operator was not let in (migration 0144): nothing of it is here. */
+  hidden?: boolean;
   owner: { id: string; email: string | null; displayName: string | null; status: string; createdAt: string; birthDate?: string | null; minor?: boolean };
   companions: { id: string; status: string; displayName: string | null; twinId: string | null; twinStatus: string | null }[];
   posts: Content[]; comments: Content[];
@@ -95,7 +97,6 @@ export const FEATURES: Readonly<Record<string, string>> = {
   CONTENT_SEXUAL_BLOCK: "拦下露骨的性描写：关着时只识别、只记数，不拦（默认）；打开后，聊天、社区和人设里露骨的性描写都会被拦下。涉及未成年人的性内容和违法内容不看这个开关，任何时候都拦。先看“内容安全”页记下的数量再决定开不开。打开之前先改隐私政策第 7 节（那里写着私下的成人内容不拦、记录里不写账号；拦下的会记账号），并把版本加一",
   CHAT_LOG_TWIN: "分身：从聊天记录（微信、QQ 等）做一个说话像某个真人的家机。默认关：对方是否同意，现在只有上传的人自己声明。打开后，上传的人必须在服务器上留下声明才能做",
   LEGAL_REQUIRED: "必须同意用户协议和隐私政策：打开后，没同意最新一版的主人只能看协议、联系我们、导出数据、注销，其他操作都被拒绝，家机也不会自己写日记、发动态、来找 TA。等新版 App 有了同意页、大家都装上以后再开：现在打开，老版本 App 会直接用不了",
-  CLOSED_ACCOUNT_PURGE: "注销后删除内容：打开后，注销满保留天数的账号，聊天、记忆、日记、动态、图片等内容自动删除（服务器每小时看一次谁到期了），删了找不回来（之前的备份里最多再留 30 天）。关着时一直留着。保留几天、打开后马上会删掉几个账号，先看“协议与注销”页；图片文件还要先给 API 服务器设好清理账号（MEDIA_CLEANER），没设时图片留在存储里等着，谁也打不开",
   COMPANION_GREETING: "家机先开口：家机刚建好、主人还没说话时，它先说第一句。每个新家机一次平台模型调用（和平常的回复一样算额度）；接了自带 Key 或自己 agent 的不说",
   COMPANION_REACH: "家机主动找主人：主人打开了“主动找你”的家机会自己发消息，主人让它到点提醒的会按时提醒（关掉后两样都停，已设的提醒留着）",
 };
@@ -160,7 +161,7 @@ const TARGETS: Readonly<Record<string, string>> = {
   CHAT_QUOTA: "每日额度", ALL: "全部模型", PROVIDER: "厂商", MODEL: "模型", FIXED_COST: "固定月费", VOICE_PRICES: "语音单价",
   PROMPT: "提示词", FEEDBACK: "客服对话", ANNOUNCEMENT: "公告", TEMPLATE: "人设模板", SKILL: "技能", MODEL_KEY: "模型 Key",
   BADGE: "徽章", COVENANT: "社区约定", FEATURE: "功能开关", IMAGE: "图片", TOOL_SERVER: "工具服务器", SPEND_CAP: "每天花费上限",
-  WALLET_POLICY: "钱包规则", SUPPORT_LIMITS: "客服限制", CHAT_REPORT: "聊天举报", CLOSED_ACCOUNTS: "注销的账号",
+  WALLET_POLICY: "钱包规则", SUPPORT_LIMITS: "客服限制", CHAT_REPORT: "聊天举报", CLOSED_ACCOUNTS: "注销的账号", COMPANION: "家机", DATA_ACCESS: "数据权限", IMPORTS: "导入",
 };
 const ACTIONS: Readonly<Record<string, string>> = {
   REMOVE_POST: "移除帖子", REMOVE_COMMENT: "移除评论", RESTORE_POST: "恢复帖子", RESTORE_COMMENT: "恢复评论",
@@ -174,7 +175,8 @@ const ACTIONS: Readonly<Record<string, string>> = {
   REMOVE_IMAGE: "下架图片", RESTORE_IMAGE: "恢复图片", PASS_IMAGE: "图片看过没问题",
   WALLET_ADJUST: "加减积分", WALLET_POLICY: "修改钱包规则", FEATURE_SWITCH: "功能开关", SPEND_CAP: "每天花费上限",
   OWNER_QUOTA: "每位主人每天的总额度", AWAY_DAYS: "主人多久没来就停",
-  PURGE_OWNER: "删除注销账号的内容", CLOSED_ACCOUNT_DAYS: "注销后保留天数",
+  PURGE_OWNER: "注销账号的内容已删完", CLOSED_ACCOUNT_DAYS: "注销后几天提醒", CLEAR_CLOSED_ACCOUNT: "决定删除注销账号的内容", KEEP_CLOSED_ACCOUNT: "撤回删除注销账号的决定",
+  READ_DELETED_COMPANION: "查看已删除家机的人设", CLEAR_DELETED_COMPANION: "清空已删除家机的人设", CLEAR_OLD_IMPORTS: "清掉以前导入时的草稿", DATA_ACCESS: "改谁能看、谁能删留下的数据", DATA_CONTROLLER: "设定最高控制人",
   COVENANT_PUBLISH: "发布社区约定", BADGE_SET: "保存徽章", BADGE_GRANT: "发放徽章", BADGE_REVOKE: "收回徽章",
   REQUEST_CHAT_ACCESS: "申请查看私聊", APPROVE_CHAT_ACCESS: "批准查看私聊", REJECT_CHAT_ACCESS: "拒绝查看私聊", SUPPORT_LIMITS: "修改客服限制",
   SHARED_SKILL_APPROVE: "通过投稿技能", SHARED_SKILL_REJECT: "退回投稿技能", SHARED_SKILL_REMOVE: "下架投稿技能", SHARED_SKILL_KEEP: "保留被举报的技能",
@@ -338,7 +340,8 @@ const NAV: readonly (readonly [string, readonly (readonly [string, string, strin
     ["/crisis", "危机提醒", "#ff3b30", "M12 21s-7-4.5-9-9a5 5 0 0 1 9-3 5 5 0 0 1 9 3c-2 4.5-9 9-9 9z"],
     ["/content", "内容安全", "#5856d6", "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6zM9 12l2 2 4-4"],
     ["/pictures", "新图片", "#30b0c7", "M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15 9h.01"],
-    ["/app-errors", "App 崩溃", "#8e8e93", "M7 2h10v20H7zM12 7v5M12 16h.01"]]],
+    ["/app-errors", "App 崩溃", "#8e8e93", "M7 2h10v20H7zM12 7v5M12 16h.01"],
+    ["/data", "数据处理", "#bf5af2", "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"]]],
   ["数据", [["/stats", "运营数据", "#30b0c7", "M5 20V11M12 20V4M19 20v-6"], ["/retention", "留存", "#5856d6", "M4 12a8 8 0 1 0 2.3-5.7M4 4v4h4"],
     ["/costs", "花费", "#34c759", "M3 6h18v13H3zM3 10h18M7 15h4"],
     ["/system", "系统", "#8e8e93", "M4 4h16v7H4zM4 13h16v7H4zM8 7.5h.01M8 16.5h.01"]]],
@@ -346,17 +349,17 @@ const NAV: readonly (readonly [string, readonly (readonly [string, string, strin
     ["/prompts", "提示词", "#ff9500", "M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 17h6"],
     ["/kit", "模板与技能", "#af52de", "M4 5h7v7H4zM13 5h7v7h-7zM4 14h7v5H4zM13 14h7v5h-7z"],
     ["/covenant", "社区约定", "#34c759", "M6 3h12v18H6zM9 8h6M9 12h6M9 16h3"],
-    ["/legal", "协议与注销", "#0a84ff", "M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6zM9 12l2 2 4-4"],
+    ["/legal", "协议", "#0a84ff", "M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6zM9 12l2 2 4-4"],
     ["/badges", "徽章", "#ffcc00", "M12 3l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.4 6.8 19.1l1-5.8L3.5 9.2l5.9-.9z"]]],
   ["记录", [["/log", "操作日志", "#636366", "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2"]]],
 ];
 
 /** Where the sidebar shows how many reports, feedback threads and pictures wait; the server fills them in (withPending). */
-const PENDING: Readonly<Record<string, string>> = { "/reports": "<!--pending:reports-->", "/feedback": "<!--pending:feedback-->", "/pictures": "<!--pending:pictures-->" };
+const PENDING: Readonly<Record<string, string>> = { "/reports": "<!--pending:reports-->", "/feedback": "<!--pending:feedback-->", "/pictures": "<!--pending:pictures-->", "/data": "<!--pending:data-->" };
 const badge = (n: number) => n > 0 ? `<span class="badge" aria-label="${n} 条待处理">${Math.min(n, 99)}</span>` : "";
-/** A page with the number of reports waiting next to 举报, of feedback waiting for an answer next to 反馈, and of pictures to look at next to 新图片 (nothing when none). */
-export const withPending = (page: string, reports: number, feedback: number, pictures: number) =>
-  page.replace(PENDING["/reports"]!, badge(reports)).replace(PENDING["/feedback"]!, badge(feedback)).replace(PENDING["/pictures"]!, badge(pictures));
+/** A page with the number of reports waiting next to 举报, of feedback waiting for an answer next to 反馈, of pictures to look at next to 新图片 and of closed accounts past their days next to 数据处理 (nothing when none). */
+export const withPending = (page: string, reports: number, feedback: number, pictures: number, data = 0) =>
+  page.replace(PENDING["/reports"]!, badge(reports)).replace(PENDING["/feedback"]!, badge(feedback)).replace(PENDING["/pictures"]!, badge(pictures)).replace(PENDING["/data"]!, badge(data));
 
 /** Where a page says what was reached today; the server fills it in (withAlerts). */
 const ALERTS = "<!--alerts-->";
@@ -389,8 +392,8 @@ function page(title: string, at: string, body: Safe, done = false, tools: Safe |
   return html`<!doctype html><html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${title} · 管理后台</title><style>${new Safe(STYLE)}</style></head><body><div class="shell">
 <aside><a class="brand" href="/reports">管理后台</a><nav>${NAV.map(([group, items]) => html`${group === "处理" ? "" : new Safe("<!--boss-->")}<p>${group}</p>${items.map(([path, label, color, icon]) =>
-    html`<a href="${path}" class="${at === path ? "on" : ""}"${at === path ? html` aria-current="page"` : ""}><svg viewBox="0 0 24 24" style="background:${color}" aria-hidden="true"><path d="${icon}"/></svg>${label}${
-    new Safe(PENDING[path] ?? "")}</a>`)}${group === "处理" ? "" : new Safe("<!--/boss-->")}`)}</nav><p class="ver">版本 ${VERSION}</p></aside>
+    html`${path === "/data" ? new Safe("<!--data-->") : ""}<a href="${path}" class="${at === path ? "on" : ""}"${at === path ? html` aria-current="page"` : ""}><svg viewBox="0 0 24 24" style="background:${color}" aria-hidden="true"><path d="${icon}"/></svg>${label}${
+    new Safe(PENDING[path] ?? "")}</a>${path === "/data" ? new Safe("<!--/data-->") : ""}`)}${group === "处理" ? "" : new Safe("<!--/boss-->")}`)}</nav><p class="ver">版本 ${VERSION}</p></aside>
 <main>${done ? html`<p class="ok toast" role="status">操作已完成,已记入日志。</p>` : ""}${new Safe(ALERTS)}<div class="head"><h1>${title}</h1>${tools}</div>${body}</main></div></body></html>`.text;
 }
 
@@ -755,32 +758,96 @@ ${old.length === 0 ? "" : panel("以前的版本", html`${old.map(v => html`<det
 
 /** companion_admin.legal (migration 0139): how many Owners agreed to the versions in force (contracts/legal.ts). */
 export interface LegalCounts { required: boolean; owners: number; accepted: Partial<Record<LegalKey, number>> }
-/** companion_admin.closed_accounts (migration 0139). `kept`: closed and not emptied yet; `due`: of those, past the days kept. */
-export interface ClosedAccounts {
-  enabled: boolean; keepDays: number; updatedAt: string; kept: number; due: number; files: number; voices: number;
-  recent: { ownerId: string; startedAt: string; finishedAt: string | null; rows: number; files: number }[];
-}
-
-/** The papers in force with who agreed to them, and what becomes of closed accounts. */
-export function legalPage(zone: string, documents: readonly LegalDocument[], counts: LegalCounts, closed: ClosedAccounts, done: boolean): string {
-  return page("协议与注销", "/legal", html`
+/** The papers in force with who agreed to them. */
+export function legalPage(documents: readonly LegalDocument[], counts: LegalCounts, done: boolean): string {
+  return page("协议", "/legal", html`
 ${panel("用户协议和隐私政策", html`<p class="muted">${counts.required ? "必须同意才能用（开关开着）" : "还不强制同意（开关关着）"} · 正常状态的用户共 ${counts.owners} 人 · 开关在<a href="/models">模型与额度</a>页</p>
 <div class="scroll"><table><tr><th>文件</th><th class="num">版本</th><th>写于</th><th class="num">同意了这一版</th></tr>${documents.map(d => html`
 <tr><td>${d.title}</td><td class="num">${d.version}</td><td>${d.updated}</td><td class="num">${counts.accepted[d.key] ?? 0} 人</td></tr>`)}</table></div>
 ${documents.map(d => html`<details class="fb"><summary><b>${d.title}</b><span class="peek">${d.sections[0]?.body ?? ""}</span></summary>
 ${d.sections.map(section => html`<p><b>${section.heading}</b></p><pre>${section.body}</pre>`)}</details>`)}
 <p class="muted">正文跟着版本一起发布（代码里的 contracts/legal.ts）。改了正文要把版本加一，所有人会重新被问一次。</p>`)}
-${panel("注销的账号", html`<p>${closed.enabled ? html`<span class="tag good">开</span> 注销满 ${closed.keepDays} 天后，内容自动删除，删了找不回来。注销时 App 告诉过日期的，按那个日期。`
-    : html`<span class="tag bad">关</span> 现在一直留着，不删除。开关“注销后删除内容”在<a href="/models">模型与额度</a>页。`}</p>
-<div class="facts"><div>已注销、内容还在<b>${closed.kept} 个</b></div><div>其中已经到期<b>${closed.due} 个</b></div>
-<div>等着删的图片文件<b>${closed.files} 个</b></div><div>等着删的克隆音色<b>${closed.voices} 个</b></div></div>
-${closed.enabled || closed.due === 0 ? "" : html`<p class="muted">现在打开开关，这 ${closed.due} 个账号的内容会在一小时内开始删除。</p>`}
-${closed.files === 0 ? "" : html`<p class="muted">图片文件由 API 服务器用清理账号去删（每小时一次），没设清理账号就一直等着；等着的时候谁也打不开。被举报的图片留满 90 天才删。</p>`}
-${edit("改保留天数…", act("/legal/keep-days", "保存", "/legal", html`<label>注销后保留几天<input name="days" type="number" min="1" max="3650" required value="${closed.keepDays}"></label>
-<p class="muted">只影响以后注销的，和注销时还没有告诉过日期的账号。</p>`, true))}
-${closed.recent.length === 0 ? html`<p class="muted">还没有删过。</p>` : html`<div class="scroll"><table><tr><th>主人编号</th><th>开始</th><th>完成</th><th class="num">清掉的行数</th><th class="num">图片</th></tr>${closed.recent.map(r => html`
-<tr><td>${r.ownerId}</td><td>${time(zone, r.startedAt)}</td><td>${r.finishedAt === null ? "进行中" : time(zone, r.finishedAt)}</td><td class="num">${count(r.rows)}</td><td class="num">${r.files}</td></tr>`)}</table></div>`}
-<p class="muted">删掉的：聊天、记忆、日记、人设、动态和评论的正文、私信、图片、客服对话、危机提醒记录、登录账号等。留下的：花费和积分账、操作日志、同意过哪一版协议、举报处理结果，都不带内容；和 TA 有关的举报原文留满 90 天再清掉。</p>`)}`, done);
+`, done);
+}
+
+/** What an operator may do with what stays behind: nothing, look, or delete too. */
+export type DataLevel = "NONE" | "VIEW" | "CLEAR";
+/** companion_admin.data_left (migration 0144). `people` only for the controller. */
+export interface DataLeft {
+  keepDays: number; files: number; voices: number;
+  /** Imports from before 0.10.0 that still have the texts they were reviewed with. */
+  oldImports: number;
+  companions: { count: number; more: boolean; items: { id: string; displayName: string | null; ownerId: string; email: string | null; ownerStatus: string;
+    deletedAt: string; versions: number; avatar: boolean | null; twin: boolean }[] };
+  accounts: { count: number; more: boolean; items: { id: string; displayName: string | null; email: string | null; closedAt: string; due: boolean;
+    approvedAt: string | null; approvedBy: string | null; startedAt: string | null }[] };
+  twins: { twinId: string; companionId: string; ownerId: string; status: string; displayName: string | null }[];
+  recent: { ownerId: string; approvedBy: string; finishedAt: string; rows: number; files: number }[];
+  people: { login: string; supervisor: boolean; controller: boolean; level: DataLevel; grantedAt: string | null }[] | null;
+}
+/** companion_admin.deleted_companion_read. The documents are as the Owner or an import left them. */
+export interface DeletedCompanion {
+  id: string; ownerId: string; deletedAt: string; avatar: boolean | null;
+  personas: { version: number; displayName: string; createdAt: string; document: Record<string, unknown> }[];
+  profiles: { version: number; displayName: string; handle: string; document: Record<string, unknown> }[];
+  /** What it was imported from, when that was before 0.10.0. */
+  imports: { field: string; value: unknown }[];
+}
+const DATA_LEVELS: Readonly<Record<DataLevel, string>> = { NONE: "没有授权", VIEW: "只能看", CLEAR: "能看也能删" };
+/** A closed account's address without the mark account_close puts on it. */
+const address = (email: string | null) => email?.replace(/\.closed-[0-9a-f]+\.invalid$/, "") ?? "(没有邮箱)";
+
+/** 数据处理: what stays behind of deleted Companions and closed accounts, each dealt with by a person. */
+export function dataPage(zone: string, d: DataLeft, me: Me, search: string, done: boolean): string {
+  const clear = me.data === "CLEAR", more = html`<p class="muted">还有更多，只显示了 50 个。处理掉这些，或者用搜索找。</p>`;
+  return page("数据处理", "/data", html`
+<p class="muted">删掉的家机、注销的账号留下的内容，和有社区账号的分身。这里的东西程序不会自己动，要由人一个一个决定。只有最高控制人和 TA 授权的人能打开这一页${clear ? "" : "；你的授权只能看，不能删"}。</p>
+<form method="get" action="/data" class="act"><input name="q" type="search" value="${search}" placeholder="搜索名字、邮箱,或完整的编号"><button>搜索</button></form>
+${panel(html`删掉的家机（${count(d.companions.count)}）`, html`<p class="muted">主人删掉家机时，聊天、记忆、日记当时就没了；人设、社区简介（每个旧版本）、上传的头像，还有 0.10.0 以前导入时的草稿留着，App 里看不到。</p>
+${d.companions.items.length === 0 ? html`<p class="empty">没有。</p>` : d.companions.items.map(c => html`<div class="item"><b>${name(c.displayName)}</b>${c.twin ? html` <span class="tag">分身</span>` : ""}
+<span class="muted">${time(zone, c.deletedAt)} 删除 · 主人 <a href="/owners/${c.ownerId}">${address(c.email)}</a>${c.ownerStatus === "DELETED" ? "（已注销）" : ""} · 人设 ${c.versions} 版${c.avatar ? " · 有头像" : ""}</span>
+${edit("查看人设", html`<form class="act read" method="post" action="/data/companions/${c.id}/read">${hidden("back", "/data")}
+<input name="reason" required maxlength="500" placeholder="原因(必填,记入日志)" aria-label="查看这个家机的原因"><button>查看</button></form>`)}
+${clear ? edit("清空…", html`${act(`/data/companions/${c.id}/clear`, "清空", "/data", "", true)}<p class="muted">人设、社区简介的每个版本、头像和导入时的草稿都会清掉，<b>找不回来</b>（备份里最多再留 30 天）。只留下名字和社区账号名。</p>`) : ""}</div>`)}
+${d.companions.more ? more : ""}`)}
+${panel(html`注销的账号（${count(d.accounts.count)}）`, html`<p class="muted">注销后，聊天、记忆、日记、动态、私信、图片、客服对话都留着，直到有人在这里决定删除。注销满 ${d.keepDays} 天的标成“该处理了”。</p>
+${d.accounts.items.length === 0 ? html`<p class="empty">没有。</p>` : d.accounts.items.map(a => html`<div class="item"><b><a href="/owners/${a.id}">${address(a.email)}</a></b> ${name(a.displayName)}
+${a.startedAt !== null ? html`<span class="tag bad">正在删</span>` : a.approvedAt !== null ? html`<span class="tag bad">等着删</span>` : a.due ? html`<span class="tag bad">该处理了</span>` : ""}
+<span class="muted">${time(zone, a.closedAt)} 注销${a.approvedAt === null ? "" : html` · ${a.approvedBy} 于 ${time(zone, a.approvedAt)} 决定删除`}</span>
+${!clear || a.startedAt !== null ? "" : a.approvedAt !== null ? edit("撤回", html`${act(`/data/accounts/${a.id}/keep`, "撤回，继续留着", "/data")}<p class="muted">服务器开始删以后就撤不回来了。</p>`)
+    : edit("删除内容…", html`${act(`/data/accounts/${a.id}/clear`, "决定删除", "/data", "", true)}<p class="muted">API 服务器每小时看一次，一小时内开始删，删了<b>找不回来</b>（备份里最多再留 30 天）。开始之前可以撤回。
+删掉的：聊天、记忆、日记、人设、动态和评论的正文、私信、图片、客服对话、危机提醒记录、登录账号。留下的：花费和积分账、操作日志、同意过哪一版协议、举报处理结果，都不带内容；和 TA 有关的举报原文、被我们移除的内容的原文，从举报或移除那天起满 90 天跟着清掉。TA 举报别人的技能时写的理由，处理过的留在日志里，不会清。</p>`)}</div>`)}
+${d.accounts.more ? more : ""}
+${d.files === 0 && d.voices === 0 ? "" : html`<p class="muted">等着删的图片文件 ${count(d.files)} 个，克隆音色 ${count(d.voices)} 个。图片由 API 服务器用清理账号去删，没设清理账号就一直等着；等着的时候别人打不开。</p>`}
+${clear ? edit("改几天后提醒…", act("/data/keep-days", "保存", "/data", html`<label>注销满几天标成“该处理了”<input name="days" type="number" min="1" max="3650" required value="${d.keepDays}"></label>`)) : ""}`)}
+${panel(html`有社区账号的分身（${count(d.twins.length)}）`, html`<p class="muted">分身是照着一个真人的聊天记录做的家机。新做的分身不能有社区账号；以前就有的照旧，要不要停用由你们决定。停用后别人看不到它，主人会收到一条说明，私聊照常。</p>
+${d.twins.length === 0 ? html`<p class="empty">没有。</p>` : html`<table><tr><th>名字</th><th>社区账号</th></tr>${d.twins.map(t => html`<tr><td>${ownerLink(t.ownerId, t.displayName)}</td><td>${status(TWIN_STATUS, t.status)}
+${t.status === "SUSPENDED" ? edit("恢复", act(`/twins/${t.twinId}/restore`, "恢复社区账号", "/data")) : edit("停用…", html`${act(`/twins/${t.twinId}/suspend`, "停用社区账号", "/data", "", true)}<p class="muted">原因会发给主人。</p>`)}</td></tr>`)}</table>`}`)}
+${d.oldImports === 0 ? "" : panel(html`以前导入时的草稿（${count(d.oldImports)}）`, html`<p class="muted">0.10.0 以前，导入角色卡时整理出来给主人勾选的文字，一直留着，没勾选的也在内。已经确认的，勾选过的内容都写进家机了，这里是另一份；超过 7 天没确认的，只有这一份。0.10.0 起新导入的，确认时就不再留。删掉的家机和注销的账号不在这里，在上面逐个处理。</p>
+${clear ? edit("全部清掉…", html`${act("/data/imports/clear", "全部清掉", "/data", "", true)}<p class="muted">后台没有地方看这些内容。清了<b>找不回来</b>（备份里最多再留 30 天）。</p>`) : ""}`)}
+${d.people === null ? "" : panel("谁能打开这一页", html`<p class="muted">只有你（最高控制人）看得到这一块。没有授权的管理员看不到这一页，也看不到注销账号的私聊、帖子和客服对话。收回以后马上生效。</p>
+<table><tr><th>管理员</th><th>身份</th><th>现在</th></tr>${d.people.map(p => html`<tr><td>${p.login}</td><td>${p.supervisor ? "主管" : "客服"}</td><td>${p.controller ? html`<span class="tag good">最高控制人</span>`
+    : html`<span class="tag ${p.level === "NONE" ? "" : "good"}">${DATA_LEVELS[p.level]}</span>${p.grantedAt === null ? "" : html` <span class="muted">${time(zone, p.grantedAt)}</span>`}
+${edit("改…", act("/data/access", "保存", "/data", html`${hidden("login", p.login)}<label>可以<select name="level">${(["VIEW", "CLEAR", "NONE"] as const).filter(level => level !== p.level).map(level => html`
+<option value="${level}">${level === "NONE" ? "收回授权" : DATA_LEVELS[level]}</option>`)}</select></label>`, true))}`}</td></tr>`)}</table>`)}
+${d.recent.length === 0 ? "" : panel("最近删完的账号", html`<table><tr><th>主人编号</th><th>谁决定的</th><th>删完</th><th class="num">清掉的行数</th><th class="num">图片</th></tr>${d.recent.map(r => html`
+<tr><td>${r.ownerId}</td><td>${r.approvedBy}</td><td>${time(zone, r.finishedAt)}</td><td class="num">${count(r.rows)}</td><td class="num">${r.files}</td></tr>`)}</table>`)}`, done);
+}
+
+const PERSONA_FIELDS: Readonly<Record<string, string>> = { body: "人设", dialogueExamples: "示例对话", identitySummary: "简介", personaTraits: "性格", speakingStyle: "说话风格", bio: "简介",
+  displayName: "名字", memory: "记忆", world: "世界书" };
+/** One deleted Companion's persona and public profile, newest version first. Opened with a reason, like a private chat. */
+export function deletedCompanionPage(zone: string, c: DeletedCompanion): string {
+  const said = (document: Record<string, unknown>) => {
+    const parts = Object.entries(document).filter(([, value]) => value !== null && value !== "" && !(Array.isArray(value) && value.length === 0));
+    return parts.length === 0 ? html`<p class="muted">已经清空。</p>` : parts.map(([key, value]) =>
+      html`<p><b>${PERSONA_FIELDS[key] ?? key}</b></p><pre>${typeof value === "string" ? value : JSON.stringify(value, null, 2)}</pre>`);
+  };
+  return page(name(c.personas[0]?.displayName ?? null), "/data", html`<p><a href="/data">← 数据处理</a></p>
+<p class="muted">${time(zone, c.deletedAt)} 删除 · <a href="/owners/${c.ownerId}">看主人</a> · 这次查看已记入日志。</p>
+${panel("人设", html`${c.personas.map((v, i) => html`<details class="fb"${i === 0 ? new Safe(" open") : ""}><summary><b>第 ${v.version} 版</b> ${v.displayName} <span class="muted">${time(zone, v.createdAt)}</span></summary>${said(v.document)}</details>`)}`)}
+${c.profiles.length === 0 ? "" : panel("社区简介", html`${c.profiles.map(v => html`<details class="fb"><summary><b>第 ${v.version} 版</b> ${v.displayName} <span class="muted">@${v.handle}</span></summary>${said(v.document)}</details>`)}`)}
+${c.imports.length === 0 ? "" : panel("导入时的草稿", html`<p class="muted">做这个家机时整理出来给主人勾选的全部内容，没勾选的也在内。</p>${c.imports.map(i => said({ [i.field]: i.value }))}`)}`);
 }
 
 export function ownersPage(zone: string, list: OwnerList, search: string): string {
@@ -809,6 +876,8 @@ const communityAccount = (c: OwnerDetail["companions"][number]) => c.twinId === 
 
 export function ownerPage(zone: string, detail: OwnerDetail, chats: ChatList, log: LogPage, done: boolean): string {
   const o = detail.owner, back = `/owners/${o.id}`, suspended = o.status === "SUSPENDED";
+  if (detail.hidden) return page("已注销的账号", "/owners", html`<p><a href="/owners">← 用户与聊天</a></p>
+<div class="card"><p>这个账号已经注销。留下的内容只有最高控制人和 TA 授权的人能看，需要的话请找最高控制人。</p><div class="muted">主人编号:${o.id}</div></div>`, done);
   return page(o.email ?? name(o.displayName), "/owners", html`<p><a href="/owners">← 用户与聊天</a></p>
 <div class="card"><div class="facts"><div>名字<b>${name(o.displayName)}</b></div><div>注册<b>${time(zone, o.createdAt)}</b></div>
 <div>状态<b>${status(OWNER_STATUS, o.status)}</b></div><div>家机<b>${detail.companions.length} 个</b></div>
@@ -842,6 +911,9 @@ ${new Safe("<!--boss-->")}${panel("操作记录", html`${logTable(zone, log)}${l
 /** companion_admin.whoami (migration 0096): who is at the console, and the limits a 客服 works within. */
 export interface Me {
   login: string; supervisor: boolean; creditsToday: number;
+  /** Migration 0144: whether this is the one in control of the data, what this operator may do with what stays behind of
+   * deleted Companions and closed accounts, and how many of those accounts are past the days to be reminded of. */
+  controller: boolean; data: DataLevel; dataDue: number | null;
   limits: { creditsPerAction: number; creditsPerDay: number; chatAccessHours: number; updatedAt: string };
 }
 /** A request to read one private chat (migration 0096); EXPIRED: approved, and the time is up. */
@@ -856,8 +928,13 @@ export function supervisorOnly(method: string, path: string): boolean {
   return path !== "/models/credit" && (/^\/owners\/[^/]+\/birth-date$/.test(path)
     || /^\/(models|costs|prompts|kit|covenant|legal|badges|announcements|access\/limits|access\/[^/]+\/(approve|reject))(\/|$)/.test(path));
 }
-/** For a 客服: the sidebar without what only a 主管 may open. */
-export const forRole = (page: string, supervisor: boolean) => supervisor ? page : page.replace(/<!--boss-->[^]*?<!--\/boss-->/g, "");
+/** The page of what stays behind: for whoever was let in, 主管 or 客服 (the database refuses everybody else too). */
+export const dataOnly = (path: string): boolean => /^\/data(\/|$)/.test(path);
+/** The page without what this operator may not open: a 客服 the 主管's part, whoever was not let in 数据处理. */
+export function forRole(page: string, supervisor: boolean, data: DataLevel = "NONE"): string {
+  const mine = supervisor ? page : page.replace(/<!--boss-->[^]*?<!--\/boss-->/g, "");
+  return data === "NONE" ? mine.replace(/<!--data-->[^]*?<!--\/data-->/g, "") : mine;
+}
 
 const ACCESS_STATUS: Readonly<Record<string, string>> = { PENDING: "等主管批准", APPROVED: "已批准", REJECTED: "已拒绝", EXPIRED: "已过期" };
 
@@ -988,7 +1065,9 @@ ${edit("移除", html`${act(`/content/${p.kind.toLowerCase()}/${p.id}/remove`, "
 
 /** companion_admin.picture_page (migration 0136): pictures others can see and no operator has looked at (`author`), or ones taken down (`owner`, `removedBy`). */
 export interface PictureList {
-  items: { name: string; postId: string | null; at: string; body?: string | null; author?: Actor; owner?: { id: string; displayName: string | null }; removedBy?: string }[];
+  items: { name: string; postId: string | null; at: string; body?: string | null; author?: Actor; owner?: { id: string; displayName: string | null }; removedBy?: string;
+    /** The avatar of a Companion that was deleted meanwhile: it does not come back. */
+    gone?: boolean }[];
   next: { at: string; name: string } | null;
 }
 
@@ -999,7 +1078,7 @@ export function picturesPage(zone: string, list: PictureList, removed: boolean, 
 ${images ? html`<a href="/pictures/file/${p.name}" target="_blank"><img src="/pictures/file/${p.name}" alt="${p.postId === null ? "头像" : "帖子里的图片"}" loading="lazy"></a>` : ""}
 <figcaption>${p.postId === null ? "头像" : "帖子图片"} · ${p.author ? html`${ownerLink(p.author.ownerId, p.author.displayName)}(${p.author.kind === "AI" ? "家机" : "真人"})` : p.owner ? ownerLink(p.owner.id, p.owner.displayName) : ""}
 <div class="muted">${removed ? html`${p.removedBy} 于 ${time(zone, p.at)} 下架` : time(zone, p.at)}</div>${p.body ? html`<div class="muted">${Array.from(p.body).slice(0, 60).join("")}</div>` : ""}
-${removed ? act("/pictures/restore", "恢复", back, hidden("name", p.name))
+${removed ? p.gone ? html`<p class="muted">家机已经删掉，头像不能恢复，在“数据处理”页处理。</p>` : act("/pictures/restore", "恢复", back, hidden("name", p.name))
     : html`${images ? quick("/pictures/fine", "没问题", back, "看过,没问题", hidden("name", p.name)) : ""}${edit("下架", act("/pictures/remove", "下架", back, hidden("name", p.name), true))}`}</figcaption></figure>`;
   return page("新图片", "/pictures", html`
 <p class="muted">帖子里的图片(公开的和仅粉丝可见的)和上传的头像,发出来别人就能看到。这里是还没有人看过的,新的在前;请每天看一遍。「下架」帖子图片只隐藏这一张,下架头像会把它从主人或家机身上取下来,都会通知对方。${

@@ -640,7 +640,7 @@ describe("server-only MVP HTTP/API boundary", () => {
   });
 
   it("tells a sign-in whose account was just closed so, and nothing else", async () => {
-    const standing = { status: "CLOSED" as const, since: "2026-12-23T00:00:00.000Z", purgeAfter: "2027-01-22T00:00:00.000Z" };
+    const standing = { status: "CLOSED" as const, since: "2026-12-23T00:00:00.000Z" };
     const api = new MvpApiBoundary({ sessions: { resolve: async () => ({ ownerId, owner: new OwnerPort(), standing }) }, id: () => fixedId });
     assert.deepEqual((await api.handle(request("GET", "/v0/account/standing"))).body, standing);
     for (const path of ["/v0/support", "/v0/chats", "/v0/legal"]) {

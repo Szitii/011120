@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
-# Do this branch's new migrations run on a database that is in use? Production is where a migration would
-# otherwise meet its first row. On a disposable server:
+# Do the migrations that are not deployed yet run on a database that is in use? Production is where a migration
+# would otherwise meet its first row. What production runs is the last version tag (deploy.sh sets it after a
+# deploy), so everything since then is new to it: what this branch adds, and what is merged and waits.
+# On a disposable server:
 #   1. the database built from nothing with all migrations, and the contract check on it;
-#   2. the database as it is where this branch left main, with the data the database tests leave behind;
-#   3. the branch's new migrations on top of that, the way backend/scripts/migrate.sh does it;
-#   4. main's server on the new structure: for a minute or two of every deploy that is what runs;
+#   2. the database as that version has it, with the data the database tests leave behind;
+#   3. the new migrations on top of that, the way backend/scripts/migrate.sh does it;
+#   4. that version's server on the new structure: for a minute or two of every deploy that is what runs;
 #   5. the two databases must have the same structure, functions and permissions.
 #
-#   DATABASE_URL=<a superuser on a disposable server> bash scripts/ci/upgrade-path.sh [branch to compare with, default origin/main]
+#   DATABASE_URL=<a superuser on a disposable server> bash scripts/ci/upgrade-path.sh [branch that is deployed from, default origin/main]
 # PG_DUMP: how to call a pg_dump that is not older than the server, if the one in PATH is.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -16,13 +18,15 @@ cd "$(dirname "$0")/../.."
 . backend/scripts/ops-lib.sh
 MIGRATION_FILES=backend/supabase/migrations
 base="$(git merge-base "${1:-origin/main}" HEAD)"
+deployed="$(git describe --tags --abbrev=0 --match 'v[0-9]*' "$base" 2>/dev/null || true)"
+[ -n "$deployed" ] || { echo "找不到版本标签，不知道线上是哪一版。先运行 git fetch --tags；浅克隆再加 --unshallow（CI 里是 fetch-depth: 0）。" >&2; exit 1; }
+base="$(git rev-parse "$deployed^{commit}")"
 
-# A migration that is merged may have run already, and is never run again: a change to it would reach new
-# databases only.
+# A migration that was deployed has run, and is never run again: a change to it would reach new databases only.
 changed="$(git diff --name-only --no-renames --diff-filter=ad "$base" HEAD -- "$MIGRATION_FILES")"
 removed="$(git diff --name-only --no-renames --diff-filter=D "$base" HEAD -- "$MIGRATION_FILES")"
 if [ -n "$changed$removed" ]; then
-  echo "已经合并进 main 的迁移不能改、不能删（线上执行过就不会再执行）。改成写一个新的迁移：" >&2
+  echo "已经上线（$deployed）的迁移不能改、不能删，线上不会再执行一次。改成写一个新的迁移：" >&2
   printf '  %s\n' $changed $removed >&2
   exit 1
 fi
@@ -39,7 +43,7 @@ for name in upgrade_path from_nothing; do psql "$DATABASE_URL" -X -q -v ON_ERROR
 echo "== built from nothing, with the contract check"
 DATABASE_URL="$(on from_nothing)" bash backend/scripts/test-postgres.sh > "$work/log" 2>&1 || { tail -60 "$work/log" >&2; exit 1; }
 
-echo "== main at $(git rev-parse --short "$base"), with data"
+echo "== $deployed at $(git rev-parse --short "$base"), with data"
 git worktree add -q --detach "$work/base" "$base"
 (cd "$work/base" && npm ci --ignore-scripts --silent
   export DATABASE_URL="$(on upgrade_path)" COMPANION_SOCIAL_DEV_DATABASE=1
@@ -48,10 +52,10 @@ git worktree add -q --detach "$work/base" "$base"
 echo "== the new migrations on it"
 (use_database "$(on upgrade_path)" && apply_migrations)
 
-if [ -f "$work/base/scripts/ci/mobile-dev-smoke.sh" ]; then
-  echo "== main's server on the new structure"
-  (cd "$work/base" && DATABASE_URL="$(on upgrade_path)" COMPANION_SOCIAL_DEV_DATABASE=1 bash scripts/ci/mobile-dev-smoke.sh) > "$work/log" 2>&1 || { tail -60 "$work/log" >&2; exit 1; }
-fi
+# This branch's questions to that version's server: the script works in the folder it is started in.
+echo "== its server on the new structure"
+questions="$PWD/scripts/ci/mobile-dev-smoke.sh"
+(cd "$work/base" && DATABASE_URL="$(on upgrade_path)" COMPANION_SOCIAL_DEV_DATABASE=1 bash "$questions") > "$work/log" 2>&1 || { tail -60 "$work/log" >&2; exit 1; }
 
 echo "== the same structure as from nothing?"
 for name in upgrade_path from_nothing; do
