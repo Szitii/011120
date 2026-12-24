@@ -13,6 +13,9 @@
  *
  * What a twin made this way does not have: what happened between the two people (memories) and
  * what the person thinks about things. Both need a model to read the export; that is not built here.
+ *
+ * It is not the person, and is told so first. Nor is it given their name: it is called what the
+ * Owner calls it, or NEUTRAL_NAME, also where the chat itself says the name.
  */
 import { ImportPolicyError } from "../companion-import/errors.ts";
 import { hasActiveContent, hasCredential, hasPii, hasPromptInjection, MAX_DISPLAY_NAME_LENGTH, MAX_EXAMPLE_LENGTH } from "../companion-import/policy.ts";
@@ -20,6 +23,8 @@ import type { ChatLog } from "./parse.ts";
 
 /** Kept with the import and with the Companion's identity (sourceManifest.parserVersion): how to tell a twin from a card. */
 export const CHAT_LOG_PARSER_VERSION = "chat-log/0.1.0";
+/** What a twin is called when the Owner gives it no name. */
+export const NEUTRAL_NAME = "小影";
 /** Fewer typed messages than this say too little about how someone writes. */
 export const MIN_TWIN_MESSAGES = 30;
 
@@ -36,15 +41,15 @@ const PHRASES = 14;
 export interface Turn { readonly speaker: string; readonly at: number; readonly lines: readonly string[] }
 interface Exchange { readonly before: readonly string[]; readonly reply: readonly string[]; readonly chars: number }
 
-const chars = (text: string): number => Array.from(text).length;
-const percent = (part: number, whole: number): number => (whole === 0 ? 0 : Math.round(100 * part / whole));
+export const chars = (text: string): number => Array.from(text).length;
+export const percent = (part: number, whole: number): number => (whole === 0 ? 0 : Math.round(100 * part / whole));
 /** One decimal below ten, so a rare phrase does not read as "0%". */
 const rate = (part: number, whole: number): string => {
   const value = whole === 0 ? 0 : 100 * part / whole;
   return value >= 10 ? `${Math.round(value)}%` : `${Math.max(0.1, Math.round(value * 10) / 10)}%`;
 };
 /** At most `count` of `list`, spread evenly over it (all of it when it is no longer). */
-const spread = <T>(list: readonly T[], count: number): T[] =>
+export const spread = <T>(list: readonly T[], count: number): T[] =>
   list.length <= count ? [...list] : Array.from({ length: count }, (_, n) => list[Math.floor((n + 0.5) * list.length / count)]!);
 
 /** What may be shown to a model and kept: no credential, private number or address, instruction or link. */
@@ -55,7 +60,7 @@ export const clean = (text: string): boolean => !hasCredential(text) && !hasPii(
 export function turnsOf(log: ChatLog): Turn[] {
   const turns: { speaker: string; at: number; last: number; lines: string[] }[] = [];
   for (const message of log.messages) {
-    const open = turns.at(-1), line = message.text.replace(/\s*\n\s*/g, " ");
+    const open = turns.at(-1), line = message.text.split("\n").map(part => part.trim()).filter(part => part !== "").join(" ");
     if (open !== undefined && open.speaker === message.speaker && (message.at === 0 || open.last === 0 || message.at - open.last <= BURST_MS)) {
       open.lines.push(line);
       open.last = message.at;
@@ -103,13 +108,14 @@ function catchphrases(mine: readonly string[], theirs: readonly string[]): { phr
   return { phrases: kept, none: own.filter(text => !kept.some(([phrase]) => text.includes(phrase))).length, of: own.length };
 }
 
-const ENDS = /[。.！!？?~～…]+$/u;
-const PARTICLES = ["啊", "呀", "吧", "呢", "嘛", "哦", "噢", "啦", "哈", "呗", "捏", "耶", "哇", "喔", "嗯", "欸", "诶", "咯", "喽", "哒", "滴", "惹"];
+// Looked for from where such a run begins: one tried from each of its signs takes the square of its length.
+export const ENDS = /(?<![。.！!？?~～…])[。.！!？?~～…]+$/u;
+export const PARTICLES = ["啊", "呀", "吧", "呢", "嘛", "哦", "噢", "啦", "哈", "呗", "捏", "耶", "哇", "喔", "嗯", "欸", "诶", "咯", "喽", "哒", "滴", "惹"];
 const FACE = /\p{Extended_Pictographic}/u;
-const FACES = /\p{Extended_Pictographic}|\[[一-龥A-Za-z]{1,6}\]/gu;
+export const FACES = /\p{Extended_Pictographic}|\[[一-龥A-Za-z]{1,6}\]/gu;
 
 /** The most frequent of `found`, as "「x」3%" of `whole`, at least `least` percent each. */
-function commonest(found: ReadonlyMap<string, number>, whole: number, most: number, least: number): string[] {
+export function commonest(found: ReadonlyMap<string, number>, whole: number, most: number, least: number): string[] {
   return [...found].sort((a, b) => b[1] - a[1]).filter(([, count]) => 100 * count / whole >= least).slice(0, most)
     .map(([what, count]) => `「${what}」${rate(count, whole)}`);
 }
@@ -127,8 +133,8 @@ function habits(mine: readonly string[], theirs: readonly string[], myTurns: rea
 
   const ending = (test: RegExp): number => mine.filter(text => test.test(text)).length;
   const bare = n - ending(/[。.！!？?~～…，,、；;]$/u) - ending(new RegExp(`(?:${FACES.source})$`, "u"));
-  const marks: [string, number][] = [["句号", ending(/[。.]$/u) - ending(/(?:\.{2,}|。{2,})$/u)], ["问号", ending(/[？?]$/u)], ["感叹号", ending(/[！!]$/u)],
-    ["波浪号", ending(/[~～]$/u)], ["省略号", ending(/(?:…|\.{2,}|。{2,})$/u)]];
+  const marks: [string, number][] = [["句号", ending(/[。.]$/u) - ending(/(?:\.\.|。。)$/u)], ["问号", ending(/[？?]$/u)], ["感叹号", ending(/[！!]$/u)],
+    ["波浪号", ending(/[~～]$/u)], ["省略号", ending(/(?:…|\.\.|。。)$/u)]];
   const used = marks.filter(([, count]) => percent(count, n) >= 2).map(([name, count]) => `${name} ${percent(count, n)}%`);
   lines.push(`- 句尾：${percent(bare, n)}% 的消息结尾什么标点都不加${used.length === 0 ? "" : `；用到的有${used.join("、")}`}`
     + `${percent(marks[0]![1], n) < 2 ? "；几乎从不用句号" : ""}。`);
@@ -191,7 +197,7 @@ function examples(exchanges: readonly Exchange[], name: string): string {
   return picked.sort((a, b) => a.order - b.order).map(pick => pick.text).join("\n\n");
 }
 
-const month = (at: number): string => `${new Date(at).getUTCFullYear()}年${new Date(at).getUTCMonth() + 1}月`;
+export const month = (at: number): string => `${new Date(at).getUTCFullYear()}年${new Date(at).getUTCMonth() + 1}月`;
 
 export interface Twin {
   /** A character card (V2) of our own making: name, persona (the one persona text) and mes_example. */
@@ -203,7 +209,7 @@ export interface Twin {
 
 /**
  * The twin of `speaker` (an id from `log.speakers`) as a character card. `name`: what the Companion
- * is to be called, when not what the export calls the person. Refused when the export has no such
+ * is to be called; left out, NEUTRAL_NAME and not what the export calls the person. Refused when the export has no such
  * speaker (CHAT_LOG_SPEAKER_UNKNOWN) or too few messages of theirs (CHAT_LOG_TOO_SHORT).
  */
 export function twinOf(log: ChatLog, speaker: string, name?: string): Twin {
@@ -212,10 +218,12 @@ export function twinOf(log: ChatLog, speaker: string, name?: string): Twin {
   if (person.messages < MIN_TWIN_MESSAGES) {
     throw new ImportPolicyError("CHAT_LOG_TOO_SHORT", `A twin needs at least ${MIN_TWIN_MESSAGES} typed messages of the person.`);
   }
-  const called = Array.from((name ?? person.name).replace(/\s+/g, " ").trim()).slice(0, MAX_DISPLAY_NAME_LENGTH).join("");
+  const called = Array.from((name ?? NEUTRAL_NAME).replace(/\s+/g, " ").trim()).slice(0, MAX_DISPLAY_NAME_LENGTH).join("");
   if (called === "") throw new ImportPolicyError("IMPORT_NAME_REQUIRED", "A non-empty character name is required.");
 
-  const turns = turnsOf(log), myTurns = turns.filter(turn => turn.speaker === speaker);
+  // A name of one character is also an ordinary word, so it is left where it stands.
+  const unnamed = (line: string): string => chars(person.name) < 2 ? line : line.replaceAll(person.name, () => called);
+  const turns = turnsOf(log).map(turn => ({ ...turn, lines: turn.lines.map(unnamed) })), myTurns = turns.filter(turn => turn.speaker === speaker);
   // Statistics leave out what may not be kept (a message with a link or a phone number): it could come back as a "catchphrase".
   const mine = myTurns.flatMap(turn => turn.lines).filter(clean), theirs = turns.filter(turn => turn.speaker !== speaker).flatMap(turn => turn.lines).filter(clean);
   if (mine.length < MIN_TWIN_MESSAGES) {
@@ -233,16 +241,18 @@ export function twinOf(log: ChatLog, speaker: string, name?: string): Twin {
   const when = timed.length === 0 ? "" : month(timed[0]!.at) === month(timed.at(-1)!.at) ? ` ${month(timed[0]!.at)}` : ` ${month(timed[0]!.at)}到${month(timed.at(-1)!.at)}`;
   const shown = examples(exchanges, called);
   const persona = [
-    `你是「${called}」。下面这些是从你和主人${when}的真实聊天记录里（你打的 ${mine.length} 条消息）整理出来的。你就是这个人，在和主人聊天。`,
+    `你叫「${called}」，是一个 AI：你在模仿一个人说话的方式和主人聊天，但你不是那个人，也不假装是。`,
+    `下面这些是从那个人和主人${when}的真实聊天记录里（那个人打的 ${mine.length} 条消息）整理出来的，写成「你」，好让你照着说。`,
     "",
     "【硬规则】",
+    "- 主人认真问你是谁、是不是本人：照实说你是 AI，只是学了那个人说话的样子。平时聊天不用提。",
     "- 你不是助手：不解释、不总结、不说教，不像客服那样周到，也不像心理咨询师那样安慰人。",
     "- 照你自己的方式说话，哪怕它不客气、不完整、不温柔；不要突然变得体贴、热情或者话多。",
     "- 先接住主人刚说的话：拿 TA 话里的词、数字、事情来回，不要绕开去说一句你常说的现成话。",
     "- 口头禅省着用：下面写了每种说法有多常见，大多数消息里一个都没有。",
     shown === "" ? "- 你是什么样的人、怎么想事情，这里没有另外写：照下面数出来的习惯来。"
       : "- 你是什么样的人、怎么想事情、怎么称呼主人，这里没有另外写：都从「你说话的例子」里看，照那里的样子来。",
-    "- 不知道的事就说不知道，不编造你和主人之间没发生过的事。",
+    "- 不知道的事就说不知道，不编造你和主人之间没发生过的事，也不替那个人表态、许诺。",
     "",
     `【说话习惯】（从你的 ${mine.length} 条消息里数出来的，照这个比例来）`,
     ...habits(mine, theirs, myTurns),

@@ -14,7 +14,7 @@
   "models": [
     {
       "id": "deepseek-flash", "name": "DeepSeek Flash", "provider": "deepseek", "model": "deepseek-flash",
-      "tier": "ECONOMY", "inputPerMTok": 0.3, "outputPerMTok": 1.2, "enabled": true,
+      "tier": "ECONOMY", "inputPerMTok": 0.3, "cachedInputPerMTok": 0.006, "outputPerMTok": 1.2, "enabled": true,
       "options": { "thinking": "disabled", "webTools": "deepseek", "vision": true, "tools": true },
       "sampling": { "reply": { "temperature": 1.3 } }
     },

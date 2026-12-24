@@ -24,11 +24,14 @@ import { hasActiveContent, hasCredential } from "../companion-import/policy.ts";
 import { SKILL_CHARS, skillLine } from "../chat/prompt.ts";
 import { ledgerSheets } from "./ledger.ts";
 import { workbook } from "./xlsx.ts";
-import { withPending, announcementsPage, type Announcement, covenantPage, type Covenant, badgesPage, type BadgeRow, BADGE_METRICS, feedbackPage, type FeedbackQueue, chatGatePage, chatPage, costSettingsPage, costsPage, costsYearPage, errorPage, statsPage, retentionPage, type Retention, systemPage, type Activity, type SystemInfo, logPage, modelsPage, ownerPage, ownersPage, promptsPage, reportsPage, switchTargets, RESOLUTIONS, FEATURES,
+import { withAlerts, type Limits, withPending, announcementsPage, type Announcement, covenantPage, type Covenant, badgesPage, type BadgeRow, BADGE_METRICS, feedbackPage, type FeedbackQueue, chatGatePage, chatPage, costSettingsPage, costsPage, costsYearPage, errorPage, statsPage, retentionPage, type Retention, systemPage, type Activity, type SystemInfo, logPage, modelsPage, ownerPage, ownersPage, promptsPage, reportsPage, switchTargets, RESOLUTIONS, FEATURES,
   type CatalogEntry, type ChatList, type Costs, type ChatPage, type LogPage, type Models, type OwnerDetail, type OwnerList, type ReportQueue, type SavedPrompts,
-  type Feature, type CostChecks, type Me, type ChatAccess, type ChatReportQueue, chatReportsPage, type DmReportQueue, dmReportsPage, type DmWindow, dmWindowPage, accessPage, supervisorOnly, forRole, kitPage, type Kit, type ToolServerRow, crisisPage, type CrisisList } from "./pages.ts";
+  type Feature, type CostChecks, type Me, type ChatAccess, type ChatReportQueue, chatReportsPage, type DmReportQueue, dmReportsPage, type DmWindow, dmWindowPage, accessPage, supervisorOnly, forRole, kitPage, type Kit, type ToolServerRow, crisisPage, type CrisisList, appErrorsPage, type AppErrors, contentPage, type ContentSafety, picturesPage, type PictureList } from "./pages.ts";
 import { checkUrl } from "../connections/guard.ts";
 import type { Reviewer } from "./reviewer.ts";
+import { LEGAL_DOCUMENTS } from "../../../contracts/legal.ts";
+import { LEGAL_VERSIONS } from "../legal.ts";
+import { legalPage, type ClosedAccounts, type LegalCounts } from "./pages.ts";
 
 /** On the tailnet: the console's machine name, and each allowed Tailscale login with their own database login. */
 export interface Tailnet {
@@ -60,6 +63,8 @@ const ROUTES = {
   resolve: new RegExp(`^/reports/(${UUID})/resolve$`),
   image: new RegExp(`^/reports/(${UUID})/images/([1-9])$`),
   imageSet: new RegExp(`^/reports/(${UUID})/images/([1-9])/(remove|restore)$`),
+  picture: new RegExp(`^/pictures/file/((?:${UUID}|avatar)/${UUID}\\.(?:jpg|png|webp))$`),
+  pictureName: new RegExp(`^(?:${UUID}|avatar)/${UUID}\\.(?:jpg|png|webp)$`),
   ownerStatus: new RegExp(`^/owners/(${UUID})/(suspend|restore)$`),
   ownerBirthDate: new RegExp(`^/owners/(${UUID})/birth-date$`),
   twinStatus: new RegExp(`^/twins/(${UUID})/(suspend|restore)$`),
@@ -190,6 +195,10 @@ export function createAdminServer(options: AdminServerOptions): Server {
       return feedbackPage(zone, { ...threads, waiting: counts.feedback }, state, done, open, waitingOnly);
     }
     if (path === "/covenant") return covenantPage(zone, await db.call<Covenant>("covenant"), done);
+    if (path === "/legal") {
+      const [counts, closed] = await Promise.all([db.call<LegalCounts>("legal", LEGAL_VERSIONS), db.call<ClosedAccounts>("closed_accounts")]);
+      return legalPage(zone, LEGAL_DOCUMENTS, counts, closed, done);
+    }
     if (path === "/badges") return badgesPage((await db.call<{ items: BadgeRow[] }>("badges")).items, done);
     if (path === "/announcements") {
       return announcementsPage(zone, (await db.call<{ items: Announcement[] }>("announcements")).items, me.supervisor, done);
@@ -214,10 +223,24 @@ export function createAdminServer(options: AdminServerOptions): Server {
       const cursor = at !== null && !Number.isNaN(Date.parse(at)) && ROUTES.uuid.test(after ?? "") ? [at, after] : [null, null];
       return crisisPage(zone, await db.call<CrisisList>("crisis_page", ...cursor), me);
     }
+    if (path === "/app-errors") return appErrorsPage(zone, await db.call<AppErrors>("app_errors"));
+    if (path === "/content") return contentPage(zone, await db.call<ContentSafety>("content_safety"), done);
+    if (path === "/pictures") {
+      const removed = query.get("status") === "REMOVED", at = query.get("at"), after = query.get("after");
+      const cursor = at !== null && !Number.isNaN(Date.parse(at)) && ROUTES.pictureName.test(after ?? "") ? [at, after] : [null, null];
+      return picturesPage(zone, await db.call<PictureList>("picture_page", removed, ...cursor), removed, done, options.reviewer !== undefined);
+    }
+    if ((m = ROUTES.picture.exec(path))) {
+      // As for a reported image: opened to the reviewer sign-in for 10 minutes, then fetched as the reviewer.
+      if (options.reviewer === undefined) throw new NotFound();
+      const opened = await db.call<{ path: string }>("picture_open", m[1], await options.reviewer.id());
+      const picture = await options.reviewer.picture(opened.path);
+      return { name: opened.path.split("/")[1]!, type: picture.type, bytes: picture.bytes, inline: true };
+    }
     if (path === "/access") return accessPage(zone, me, (await db.call<{ items: ChatAccess[] }>("chat_access_list")).items, done);
     if (path === "/models") {
-      const [models, features, saved] = await Promise.all([db.call<Models>("models"), db.call<Feature[]>("features"), savedKeys(db)]);
-      return modelsPage(zone, models, catalog, features, done, vendorStatus(keys, saved), saved.box !== null);
+      const [models, features, limits, saved] = await Promise.all([db.call<Models>("models"), db.call<Feature[]>("features"), db.call<Limits>("limits"), savedKeys(db)]);
+      return modelsPage(zone, models, catalog, features, done, limits, vendorStatus(keys, saved), saved.box !== null);
     }
     if (path === "/costs/settings") return costSettingsPage(zone, await db.call<Costs>("costs", `${now().toISOString().slice(0, 7)}-01`), done);
     if (path === "/costs/export.xlsx") {
@@ -293,6 +316,10 @@ export function createAdminServer(options: AdminServerOptions): Server {
       await db.call("report_resolve", m[1], form.resolution, reason);
     } else if ((m = ROUTES.imageSet.exec(path))) {
       await db.call("report_image_set", m[1], Number(m[2]), m[3] === "restore", reason);
+    } else if (path === "/pictures/fine" || path === "/pictures/remove" || path === "/pictures/restore") {
+      if (!ROUTES.pictureName.test(form.name ?? "")) throw new AdminRefusal("没有选中要处理的图片。");
+      if (path === "/pictures/restore") await db.call("picture_restore", form.name, reason);
+      else await db.call("picture_review", form.name, path === "/pictures/fine", reason);
     } else if ((m = ROUTES.ownerStatus.exec(path))) {
       await db.call("owner_suspend", m[1], m[2] === "suspend", reason);
     } else if ((m = ROUTES.ownerBirthDate.exec(path))) {
@@ -332,6 +359,9 @@ export function createAdminServer(options: AdminServerOptions): Server {
       const companion = (form.companion ?? "").trim().toLowerCase();
       if (!new RegExp(`^${UUID}$`).test(companion) || (form.badge ?? "") === "") throw new AdminRefusal("请填完整的家机编号,并选一个徽章。");
       await db.call("badge_grant", companion, form.badge, form.grant !== "off", reason);
+    } else if (path === "/legal/keep-days") {
+      if (!/^\d{1,4}$/.test(form.days ?? "")) throw new AdminRefusal("保留天数要填 1 到 3650 的整数。");
+      await db.call("closed_account_days_set", Number(form.days), reason);
     } else if (path === "/covenant") {
       const body = (form.body ?? "").replace(/\r\n?/g, "\n").trim();
       if (body === "" || Array.from(body).length > 20000) throw new AdminRefusal("约定不能是空的,最多 20000 个字。");
@@ -420,10 +450,11 @@ export function createAdminServer(options: AdminServerOptions): Server {
         if (parsed.findings.some(finding => finding.type === "FIELD_CONSTRAINT" && finding.sourcePath === "$.data.mes_example")) {
           throw new AdminRefusal("示例对话把 {{char}} 换成默认名字以后超过了 1500 字,主人导入时会被截断。请缩短一些再保存。");
         }
-        const blocked = parsed.draft.candidates.filter(candidate => !candidate.approvable);
-        if (blocked.length > 0) {
-          const where: Readonly<Record<string, string>> = { displayName: "默认名字", identitySummary: "简介", personaTraits: "性格", dialogueExamples: "示例对话" };
-          throw new AdminRefusal(`“${blocked.map(candidate => where[candidate.field] ?? candidate.field).join("”和“")}”里有不能用的内容(密钥、电话或邮箱、网址,或者像“忽略以上指令”的话),主人导入时会被拦下。请改掉再保存。`);
+        // Whatever else the import has to say about a text means it would be blocked there, or arrive with a part masked.
+        const where: Readonly<Record<string, string>> = { "$.data.name": "默认名字", "$.data.description": "简介", "$.data.personality": "性格", "$.data.mes_example": "示例对话" };
+        const wrong = [...new Set(parsed.findings.filter(finding => finding.type !== "FIELD_CONSTRAINT").map(finding => where[finding.sourcePath] ?? finding.sourcePath))];
+        if (wrong.length > 0) {
+          throw new AdminRefusal(`“${wrong.join("”和“")}”里有不能用的内容(密钥、电话或邮箱、网址,或者像“忽略以上指令”的话),主人导入时会被拦下或打码。请改掉再保存。`);
         }
         await db.call("template_set", ...shared, text("name"), text("description"), text("personality"), text("example"), ...tail);
       } else {
@@ -463,6 +494,12 @@ export function createAdminServer(options: AdminServerOptions): Server {
     } else if (path === "/models/quota") {
       if (!/^\d{1,6}$/.test(form.calls ?? "") || !DOLLARS.test((form.dollars ?? "").trim())) throw new AdminRefusal("次数填整数,金额填美元(最多两位小数)。");
       await db.call("chat_quota_set", Number(form.calls), Math.round(Number(form.dollars!.trim()) * 100), reason);
+    } else if (path === "/models/owner-quota") {
+      if (!/^\d{1,7}$/.test(form.calls ?? "") || !DOLLARS.test((form.dollars ?? "").trim())) throw new AdminRefusal("次数填整数,金额填美元(最多两位小数)。");
+      await db.call("owner_quota_set", Number(form.calls), Math.round(Number(form.dollars!.trim()) * 100), reason);
+    } else if (path === "/models/away") {
+      if (!/^\d{1,4}$/.test(form.days ?? "") || Number(form.days) > 3650) throw new AdminRefusal("天数填 0 到 3650 的整数,0 是不停。");
+      await db.call("away_days_set", Number(form.days), reason);
     } else {
       throw new NotFound();
     }
@@ -482,11 +519,11 @@ export function createAdminServer(options: AdminServerOptions): Server {
     return { db, host };
   }
 
-  /** For the sidebar: reports waiting, feedback threads waiting for an answer. */
-  const pending = async (db: AdminDb): Promise<[number, number]> => {
-    // One light count for the sidebar (migration 0095), not the queues themselves.
-    const counts = await db.call<{ reports: number; feedback: number }>("pending");
-    return [counts.reports, counts.feedback];
+  /** For the sidebar: reports waiting, feedback threads waiting for an answer, public pictures nobody has looked at. */
+  const pending = async (db: AdminDb): Promise<[number, number, number]> => {
+    // Light counts for the sidebar (migrations 0095 and 0136), not the queues themselves.
+    const [counts, pictures] = await Promise.all([db.call<{ reports: number; feedback: number }>("pending"), db.call<number>("pictures_pending")]);
+    return [counts.reports, counts.feedback, pictures];
   };
 
   const sent = new Map<string, { db: AdminDb; at: number; run: ReturnType<typeof post> }>();
@@ -508,9 +545,15 @@ export function createAdminServer(options: AdminServerOptions): Server {
       }
       if (method === "GET") {
         if (url.pathname === "/") return { location: "/reports" };
-        // Every page shows how many reports and feedback threads wait (both read the open ones by default).
-        const [body, waiting] = await Promise.all([get(db, url, me), pending(db)]);
-        return { status: 200, body: typeof body === "string" ? forRole(withPending(body, ...waiting), supervisor) : body };
+        // Every page shows how many reports, feedback threads and pictures wait (each page reads the open ones by default).
+        // A 主管 also sees on each what was reached today: the platform's cap, an account without money, Owners out of quota.
+        // When that cannot be read the page says so, and is there all the same: the reports must stay within reach.
+        const [body, waiting, limits] = await Promise.all([get(db, url, me), pending(db), supervisor ? db.call<Limits>("limits").catch((error: unknown) => {
+          (options.onError ?? console.error)(error);
+          return undefined;
+        }) : null]);
+        if (typeof body !== "string") return { status: 200, body };
+        return { status: 200, body: forRole(withPending(limits === null ? body : withAlerts(body, zone, limits, keys), ...waiting), supervisor) };
       }
       if (method !== "POST") return { status: 405, body: errorPage("不支持", "不支持这种请求。", back) };
       // A form must come from the console's own pages: any other origin (another site, another port

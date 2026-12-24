@@ -333,7 +333,7 @@ export function ChatSettingsScreen({
         </Group> : pendingView;
       case "title":
         return form ? <Group>
-          <Text style={s.meta}>留空时使用你的社区名字，私聊和日记都会按此称呼你。</Text>
+          <Text style={s.meta}>填了以后，私聊和日记都这样叫你。留空时，TA 照平时的叫法；还没有叫法的，就叫你的社区名字。</Text>
           <WellTextInput accessibilityLabel="你的称呼" maxLength={40} editable={!saving} value={titleDraft}
             placeholder="填写昵称或称呼" placeholderTextColor={ui.placeholder}
             onChangeText={value => setTitleDraft(Array.from(value.replace(/[\r\n]+/g, "")).slice(0, 20).join(""))}

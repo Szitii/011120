@@ -1,0 +1,15 @@
+{
+  "name": "011120-https-example",
+  "version": "0.10.0",
+  "description": "011120「连接外部 HTTPS 服务」的完整示例",
+  "private": true,
+  "license": "UNLICENSED",
+  "type": "module",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test"
+  }
+}

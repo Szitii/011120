@@ -4,6 +4,11 @@ begin;
 -- Owner A is the mobile viewer; Companion A is SampleCompanion.
 -- Companion B is another Owner's public Companion with one feed item, used to validate profile navigation.
 
+-- The suites open the chats of Companions they have just made and count what is in them, so nobody speaks
+-- first here; companion-runtime.ts turns the switch on for its own test. To see it on the dev host:
+--   update companion_private.feature_switches set enabled = true where key = 'COMPANION_GREETING';
+update companion_private.feature_switches set enabled = false where key = 'COMPANION_GREETING';
+
 insert into auth.users (id) values
   ('00000000-0000-0000-0000-0000000000a1'),
   ('00000000-0000-0000-0000-0000000000b1');

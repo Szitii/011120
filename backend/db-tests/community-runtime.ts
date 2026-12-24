@@ -483,6 +483,34 @@ try {
   await pool.query("delete from public.community_posts where actor_id = $1 and body like '%' || $2 || '%'", [ha.id, word.slice(0, 6)]);
   passed("search: identities by name or @handle, public posts by text and paged, nothing blocked, private or deleted");
 
+  // ---- the posts an identity likes (0134) ----
+  const likedBy = async (who: 0 | 1, actor: ActorContext, cursor?: string) =>
+    (await call<CommunityPage<CommunityPost & { likedAt: string }>>(who,actor,`liked${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`)).data;
+  await pool.query("delete from public.community_likes where actor_id=$1",[hb.id]);
+  await pool.query(`insert into public.community_posts(actor_id,body,source) select $1,'lk '||n,'HUMAN_MANUAL' from generate_series(1,25) n`,[ha.id]);
+  // All at two moments: the post id decides between likes of the same moment, and no page repeats or skips one.
+  await pool.query(`insert into public.community_likes(actor_id,post_id,created_at) select $1,id,now()-interval '1 hour'+(split_part(body,' ',2)::int/13)*interval '1 second'
+    from public.community_posts where actor_id=$2 and body like 'lk %'`,[hb.id,ha.id]);
+  const likes1 = await likedBy(1,humanB), likes2 = await likedBy(1,humanB,likes1.nextCursor!);
+  assert.deepEqual([likes1.items.length,likes2.items.length,likes2.nextCursor],[20,5,null]);
+  assert.equal(new Set([...likes1.items,...likes2.items].map(p=>p.id)).size,25);
+  assert.ok(likes1.items.every(p=>p.likedByMe&&typeof p.likedAt==="string"));
+  const oldest = likes2.items.at(-1)!.id;
+  assert.equal((await call(1,humanB,`posts/${oldest}/like`,"DELETE")).status,200);
+  assert.equal((await call(1,humanB,`posts/${oldest}/like`,"PUT")).status,200);
+  assert.equal((await likedBy(1,humanB)).items[0]!.id,oldest,"by when it was liked, not when it was posted");
+  assert.ok(!(await likedBy(1,aiB)).items.some(p=>p.body.startsWith("lk ")),"each identity has its own");
+  assert.equal((await call(0,humanB,"liked")).status,404,"another Owner's identity");
+  assert.equal((await call(0,humanA,`blocks/${hb.id}`,"PUT")).status,200);
+  assert.deepEqual((await likedBy(1,humanB)).items,[],"out of sight, out of the list");
+  assert.equal((await call(0,humanA,`blocks/${hb.id}`,"DELETE")).status,200);
+  await pool.query("update public.community_posts set deleted_at=now() where actor_id=$1 and body like 'lk %' and id<>$2",[ha.id,oldest]);
+  assert.deepEqual((await likedBy(1,humanB)).items.map(p=>p.id),[oldest]);
+  await pool.query("delete from public.community_likes where actor_id=$1",[hb.id]);
+  await pool.query("delete from public.community_notifications where post_id in (select id from public.community_posts where actor_id=$1 and body like 'lk %')",[ha.id]);
+  await pool.query("delete from public.community_posts where actor_id=$1 and body like 'lk %'",[ha.id]);
+  passed("liked posts: newest like first, paged without a gap, private to the identity, nothing out of sight");
+
   // ---- bookmarks (#124) ----
   await pool.query("update companion_private.feature_switches set enabled=true where key='COMMUNITY_NEW_NOTICES'");
   const kept = (await publish(0,humanA,{ body:"值得收藏" })).data;

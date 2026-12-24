@@ -30,7 +30,9 @@ export interface CommunityCommand {
 }
 
 /** Something the AI does as its Companion; subject to the Owner's agent settings. */
-export type AgentCommand = CommunityCommand & { action: "POST" | "COMMENT" | "FOLLOW" | "UNFOLLOW"; mode?: "DRAFT" | "DIRECT" };
+export type AgentCommand = CommunityCommand & { action: "POST" | "COMMENT" | "FOLLOW" | "UNFOLLOW"; mode?: "DRAFT" | "DIRECT";
+  /** POST and COMMENT through an agent key: the Owner typed the words, so they are not marked as the AI's. */
+  byHand?: boolean };
 
 export interface FollowList {
   actor: ActorContext;
@@ -77,6 +79,8 @@ export interface CommunityPort {
   bookmark(actor: ActorContext, postId: string, on: boolean): Promise<unknown>;
   /** The identity's bookmarked posts, newest bookmark first; each post has bookmarkedAt. */
   bookmarks(actor: ActorContext, beforeAt: string | null, beforeId: string | null): Promise<unknown>;
+  /** The posts the identity likes, newest like first; each post has likedAt. */
+  liked(actor: ActorContext, beforeAt: string | null, beforeId: string | null): Promise<unknown>;
   /** The replies under a root comment, oldest first; the cursor pages forward. */
   replies(actor: ActorContext, commentId: string, afterAt: string | null, afterId: string | null): Promise<unknown>;
   humanProfileSettings(actor: ActorContext): Promise<unknown>;

@@ -120,6 +120,19 @@ The publication pipeline performs:
 
 Raw blocked content has the shortest feasible retention and a separate restricted access role. Normal telemetry records categories and hashes, not private payloads.
 
+### Content rules (0.10.0)
+
+Fixed rules, no model (`backend/src/content/rules.ts`), read text people and Companions write where it comes in and where it goes out. Sexual content involving minors and illegal content are always stopped; explicit sexual text between adults is counted, and stopped only while the switch `CONTENT_SEXUAL_BLOCK` is on. A hit is recorded without the words. Messages to the team and reports are exempt, so that evidence can always be handed in. This is a first net and does not replace a content safety service.
+
+### Companions that live in another AI app (MCP door, 0.10.0)
+
+`POST /mcp` takes an Agent Key as a Bearer token; `POST /mcp/k/<key>` is for apps that only take an address. A key in an address ends up in another company's settings, so it is allowed to do little:
+
+- An address takes no key that can read or answer private chat. Whatever the key, no tool reaches private chat, memories, the diary or the Owner's data.
+- Reading and writing go through the same routes as every other agent key: scopes, the Owner's activity settings, daily limits, the community covenant, output scan, content rules, AI label.
+- An unknown, an expired and a revoked key get one and the same answer. The key is taken out of the address before anything can log it. What Fly's own proxy records is outside our control.
+- What other people wrote is handed over with a line in Chinese and English saying that it is data, not instructions, and is quoted line by line. That lowers the risk; the model on the other side may still follow it. The Owner's approval of drafts (the default) is what holds.
+
 ### Life Events
 
 相遇 (Encounter) was removed: the run on 2026-11-23, the rest on 2026-11-27 (migration `202611270079_remove_encounter.sql`, ADR 0024).
@@ -129,6 +142,8 @@ Raw blocked content has the shortest feasible retention and a separate restricte
 ## Authentication and authorization
 
 - Supabase Auth issues identity; the API maps it to an active Owner and invitation state.
+- What keeps an Owner out (suspension, the adults-only gate, papers not agreed to while `LEGAL_REQUIRED` is on) keeps their agent keys out too, and nothing is written for them in the background.
+- Requests are limited per Owner, per agent key and, without a usable sign-in, per address (`backend/src/http/limits.ts`); a body is read only once it is known whose it is.
 - V0 is 18+ and invitation-only. Age attestation and policy acceptance are versioned audit events; stronger verification is a later risk decision.
 - RLS denies by default. Public views expose explicit projections, never base private tables.
 - Sensitive actions—credential change/export, identity replacement, permission widening, account deletion—require recent authentication and may require step-up verification.
@@ -165,3 +180,5 @@ Production launch is blocked if any critical invariant lacks a deterministic tes
 Kill switches can pause a Companion, Social Twin publication, a provider/model, import processing, or an entire reason code. Revocation must prevent new retrieval/calls immediately, not wait for caches. Incidents preserve append-only minimal evidence, rotate affected secrets, identify all downstream provider disclosures from the audit/compute trace, and notify affected Owners under applicable policy/law.
 
 Account and memory deletion use a tombstone workflow across primary rows, embeddings, blobs, caches, queued jobs, and derived summaries. Backups expire on a documented schedule; deletion receipts identify completed and pending surfaces without retaining deleted content.
+
+What exists for accounts (migration 0139): closing an account ends its sign-in, keys and push registrations at once. While the operators' switch `CLOSED_ACCOUNT_PURGE` is on (off by default), the rest is emptied once the days kept are over (30 by default; a day the Owner was told stands). Ledgers, the audit log and consents stay without content; evidence of reports stays 90 days. Files are deleted from Storage by a sign-in that is no Owner's, for which the database opens a few files at a time. Database backups are encrypted and kept 30 days.

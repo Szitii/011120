@@ -1,0 +1,7 @@
+# Whom GitHub asks to look at a pull request that touches the other side's files.
+/frontend/    @Szitii
+/backend/     @yl17148
+/connectors/  @yl17148
+/contracts/   @yl17148
+/scripts/     @yl17148
+*.toml        @yl17148

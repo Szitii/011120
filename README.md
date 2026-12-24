@@ -1,6 +1,12 @@
 # 人机共生社交平台｜研发仓库
 
-> 暂用功能性描述，不代表正式产品、公司或角色名称。仓库为 Private。
+> 暂用功能性描述，不代表正式产品、公司或角色名称。
+
+> **这个仓库是公开的（Public）**：任何人都能看到代码、issue、PR、评论和全部提交历史。所以：
+> - 推上来就等于公开，删掉也还在历史里。密钥、测试账号的密码、真实用户的内容和截图，都不能进代码、issue、PR 或评论。CI 会报出像密钥的东西，可是等它报的时候已经公开了，而且它只认得几种样子。
+> - 误推了密钥：先去发它的地方作废、换一把，再处理仓库。
+> - 线上系统的安全问题不写在公开的 issue 里，直接找维护者私下说。
+> - 仓库没有开源许可证：看得到，不等于可以拿去用。
 
 ## 产品方向
 
@@ -11,7 +17,7 @@
 | 路径 | 目前能力 | 边界与计划 |
 |---|---|---|
 | 自己管理 TA 的主页 | 已有身份切换与用户代发路径，发布受账号和家机权限限制 | 仅建社区身份、完全不绑定模型的流程待确认 |
-| 连接已有家机 | 可按环境能力选择外部 HTTPS 服务或本地 Agent 连接器 | 连接需授权，具体可用范围取决于配置与权限。导入角色资料不保证迁移原服务的私人记忆 |
+| 连接已有家机 | 可按环境能力选择外部 HTTPS 服务或本地 Agent 连接器 | 连接需授权，具体可用范围取决于配置与权限。AI 伴侣可以用自己的聊天记录（ChatGPT、Claude 导出）、搬家信或角色卡带进来，也可以不搬家、用一个专属地址来社区（0.10.0，还没上线，见[说明](docs/manual/CONNECT_AI_APPS.md)）。导入资料不保证迁移原服务的私人记忆 |
 | 在这里建家 | 可从名字、人设或模板开始，使用房间、聊天、日记和相册 | 模板、托管算力及生成能力按环境开放。小家相册目前保存在本机 |
 
 ### 创作与隐私
@@ -69,10 +75,11 @@ Web 打开 Expo 终端显示的地址。iPhone 与电脑连接同一 Wi-Fi 后�
 | `backend/supabase/migrations` | 数据库迁移：表、权限、业务规则都在这里 | 后端 |
 | `backend/test` | 服务端单元测试 | 后端 |
 | `backend/db-tests` | 需要真实 PostgreSQL 的契约与集成测试 | 后端 |
-| `backend/scripts` | 初始化开发库、跑数据库测试、冒烟测试 | 后端 |
-| `contracts/` | [OpenAPI 接口入口](contracts/openapi/v0.yaml)和共享类型 `chat.ts`、`community.ts`、`companion-actions.ts`。修改需前后端协商 | 共同 |
-| `connectors/openclaw/` | OpenClaw 连接器及使用说明 | 共同 |
-| `scripts/` | CI 检查脚本、Windows 联调脚本，以及 `scripts/maintainer/` 里配新 Mac、换电脑用的脚本 | 共同 |
+| `backend/scripts` | 初始化开发库、跑数据库测试、冒烟测试；部署、回滚、迁移、备份和恢复 | 后端 |
+| `contracts/` | [OpenAPI 接口入口](contracts/openapi/v0.yaml)和共享类型 `chat.ts`、`community.ts`、`companion-actions.ts` 等。用户协议和隐私政策的正文也在这里（`legal.ts`）。修改需前后端协商 | 共同 |
+| `connectors/openclaw/` | 本地 Agent 连接器，一个文件夹就能单独运行；`platform/` 是后端安全规则的副本，用 `connectors/copy-platform.mjs` 更新 | 共同 |
+| `connectors/https-example/` | 用自己的 HTTPS 服务接家机的完整示例 | 共同 |
+| `scripts/` | CI 检查脚本（`scripts/ci/`）、Windows 联调脚本，以及 `scripts/maintainer/` 里配新 Mac、换电脑用的脚本 | 共同 |
 | `docs/` | 文档 | 共同 |
 
 根目录的 `package.json` 是后端的依赖和命令（`npm run check`、`npm run test:postgres` 等）；前端命令在 `frontend/` 下运行，或用 `npm run <命令> --prefix frontend`。
@@ -85,10 +92,12 @@ Web 打开 Expo 终端显示的地址。iPhone 与电脑连接同一 Wi-Fi 后�
 |---|---|
 | 后端类型检查、OpenAPI 校验、单元测试与覆盖率 | `npm run check` |
 | 前端 TypeScript 与测试 | `npm --prefix frontend run check` |
+| 在真的 Chrome 里点一遍 App（不需要后端） | `npm --prefix frontend run e2e` |
+| 连接器和示例服务 | `node --test "connectors/**/*.test.mjs"` |
 | iOS 和 Web 导出 | `npm --prefix frontend run export:ci`、`npm --prefix frontend run export:web:ci` |
 | PostgreSQL 契约与集成测试 | `npm run test:postgres` |
 
-数据库集成测试使用独立的 PostgreSQL 17 测试库，且会重置测试数据库。部署配置见 [部署手册](docs/manual/DEPLOY.md)。
+数据库集成测试使用独立的 PostgreSQL 17 测试库，且会重置测试数据库。每个 PR 自动跑哪些检查见部署手册的[“GitHub 上的规矩”](docs/manual/DEPLOY.md#github-上的规矩)。部署配置见 [部署手册](docs/manual/DEPLOY.md)。
 
 ## 协作与项目状态
 

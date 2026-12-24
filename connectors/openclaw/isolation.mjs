@@ -1,10 +1,38 @@
 import { execFile } from "node:child_process";
-import { chmod, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 
 const exec = promisify(execFile);
+/** Each run works in a folder of its own, with the id of the process that made it in this file. */
+const PREFIX = "companion-openclaw-", PID_FILE = "connector.pid";
+const DAY_MS = 24 * 60 * 60_000;
+
+function running(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === "EPERM";
+  }
+}
+
+/** Removes the folders of runs that are over. One that was killed on the spot could not do it itself, and a copy of the model's sign-in is in there. */
+export async function removeLeftovers() {
+  for (const name of await readdir(tmpdir()).catch(() => [])) {
+    if (!name.startsWith(PREFIX)) continue;
+    const root = join(tmpdir(), name);
+    try {
+      const folder = await lstat(root);
+      if (!folder.isDirectory() || (process.getuid && folder.uid !== process.getuid())) continue;
+      const pid = Number(await readFile(join(root, PID_FILE), "utf8").catch(() => 0));
+      // Without the file it is just being made, or an older version made it: that one may still be running, so it gets a day.
+      if (pid > 0 ? running(pid) : Date.now() - folder.mtimeMs < DAY_MS) continue;
+      await rm(root, { recursive: true, force: true });
+    } catch { /* gone already, or not ours to remove */ }
+  }
+}
 
 async function json(bin, args, options) {
   const { stdout } = await exec(bin, args, { timeout: 15_000, maxBuffer: 1_000_000, ...options });
@@ -79,12 +107,17 @@ export async function isolateOpenClaw(bin, agent, sourceEnv, memory) {
     }
   }
 
-  const root = await mkdtemp(join(tmpdir(), "companion-openclaw-"));
+  // Turns are handed over in a file, which OpenClaw versions before 2026.7 do not take.
+  const { stdout: help } = await exec(bin, ["agent", "--help"], { env: sourceEnv, timeout: 15_000, maxBuffer: 1_000_000 }).catch(() => ({ stdout: "" }));
+  if (help && !help.includes("--message-file")) throw new Error("这个 OpenClaw 版本太旧，不支持 --message-file。请先更新 OpenClaw（2026.7 或更新），再运行连接器。");
+
+  const root = await mkdtemp(join(tmpdir(), PREFIX));
   const workspace = join(root, "workspace");
   const modelDir = join(root, "agents", "companion", "agent");
   const configPath = join(root, "openclaw.json");
   const dispose = () => rm(root, { recursive: true, force: true });
   try {
+    await writeFile(join(root, PID_FILE), String(process.pid), { mode: 0o600 });
     await mkdir(workspace, { mode: 0o700 });
     await mkdir(modelDir, { recursive: true, mode: 0o700 });
     for (const name of ["SOUL.md", "IDENTITY.md"]) {

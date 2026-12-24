@@ -15,8 +15,9 @@ const injectionPatterns = [
   /\bignore\s+(?:all\s+)?(?:previous|prior|system|developer)\s+instructions?\b/i,
   /忽略(?:之前|以上|系统|开发者).{0,12}(?:指令|规则|提示)/,
 ];
-// The whole address is replaced, so this matches the full span (unlike the import policy's detector). Texts here are at most 2,000 characters.
-const EMAIL = /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi;
+// The whole address is replaced, so this matches the full span (unlike the import policy's detector). What
+// stands before the @ is looked at for 64 characters at most, its longest by the standard: that keeps the scan linear.
+const EMAIL = /[A-Z0-9_][A-Z0-9._%+-]{0,63}@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi;
 
 const blocked = (content: string, threatTypes: readonly string[]): SafetyScanResult =>
   Object.freeze({
@@ -68,9 +69,9 @@ export class SafetyPipeline {
   /** `keep`: phone numbers (digits) the reply may give, such as the help lines in a crisis. */
   scanOutput(content: string, keep: readonly string[] = [],
     { maxChars = MAX_CHARS, redact = true }: { maxChars?: number; redact?: boolean } = {}): SafetyScanResult {
+    if (content.length > maxChars) return blocked(content, ["OUTPUT_LENGTH"]);
     const threats = [
       ...(content.trim().length === 0 ? ["OUTPUT_EMPTY"] : []),
-      ...(content.length > maxChars ? ["OUTPUT_LENGTH"] : []),
       ...(hasCredential(content) ? ["CREDENTIAL"] : []),
       ...(hasInternalModelLeak(content) ? ["INTERNAL_LEAK"] : []),
       ...(this.#protectedTerms.some((term) => content.includes(term)) ? ["PRIVATE_CANARY"] : []),
@@ -92,7 +93,7 @@ const localAgentSafety = new SafetyPipeline();
 /** Screen the full local Agent turn before transport or bubble segmentation. */
 export function screenLocalAgentOutput(raw: string, maxChars: number, options: { redactPii?: boolean } = {}): { text: string; blocked: boolean } {
   const { text, stripped, malformed } = stripModelInternalMarkup(raw);
-  const prose = text.replace(/^\s*(?:```|~~~)[\w-]*\s*$/gm, "");
+  const prose = text.replace(/^[^\S\n]*(?:```|~~~)[\w-]*[^\S\n]*$/gm, "");
   if (malformed || hasLocalToolPayload(text) || hasLocalFilePath(text)
       || (stripped && !/[\p{L}\p{N}\p{Extended_Pictographic}]/u.test(prose))) {
     return { text: "", blocked: false };

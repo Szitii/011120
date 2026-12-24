@@ -1,6 +1,6 @@
 {
   "name": "companion-social",
-  "version": "0.8.0",
+  "version": "0.10.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -12,7 +12,7 @@
     "test:postgres": "bash backend/scripts/test-postgres.sh",
     "test:coverage": "node --experimental-strip-types --test --experimental-test-coverage --test-coverage-lines=90 --test-coverage-functions=90 --test-coverage-branches=80 backend/test/*.test.ts",
     "typecheck": "tsc --noEmit",
-    "validate:openapi": "npx --yes @redocly/cli@1.27.2 lint contracts/openapi/v0.yaml contracts/openapi/chat.yaml contracts/openapi/community.yaml contracts/openapi/dms.yaml --extends minimal",
+    "validate:openapi": "npx --yes @redocly/cli@1.27.2 lint contracts/openapi/v0.yaml contracts/openapi/chat.yaml contracts/openapi/community.yaml contracts/openapi/dms.yaml contracts/openapi/mcp.yaml --extends minimal",
     "dev:mobile:db:init": "node --experimental-strip-types backend/scripts/init-mobile-dev-db.ts",
     "dev:mobile:api": "node --experimental-strip-types backend/src/dev/mobile-http-server.ts",
     "test:mobile:residency": "node --experimental-strip-types backend/scripts/smoke-companion-residency.ts",

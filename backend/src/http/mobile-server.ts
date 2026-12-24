@@ -1,4 +1,5 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { CONNECTOR_PACKAGE, CONNECTOR_ROUTE } from "../agent/connector-package.ts";
 import type { Connections } from "../connections/model.ts";
 import type { Tools } from "../tools/box.ts";
 import { MAX_IMPORT_BYTES } from "../companion-import/policy.ts";
@@ -7,64 +8,102 @@ import { MAX_VOICE_REQUEST_BYTES } from "../chat/http.ts";
 import type { ChatCatalog } from "../chat/models.ts";
 import { ChatReplies, devChatModel } from "../chat/replies.ts";
 import { devCloner, devSpeaker, devTranscriber, VoiceCatalog, Voices } from "../chat/voices.ts";
+import { MCP_ROUTE } from "../mcp/server.ts";
 import { MvpApiBoundary } from "./mvp-api.ts";
 import { VERSION } from "../version.ts";
 import type { databaseHealth } from "./health.ts";
-import type { MvpHttpRequest, OwnerSessionResolver } from "./types.ts";
+import { addressOf, BodyRoom } from "./limits.ts";
+import { RequestProblem, type MvpHttpRequest, type OwnerSessionResolver } from "./types.ts";
 
-// The largest body any route takes is a voice message (a minute of audio, base64 in JSON); every route caps its own fields.
-const MAX_BODY_BYTES = Math.max(MAX_IMPORT_BYTES, MAX_VOICE_REQUEST_BYTES);
-// Except a chat export, which is a whole file: only the two routes that read one take that much.
-const CHAT_LOG_ROUTE = /^\/v0\/(?:chat-logs\/speakers|companion-imports\/chat-log)\/?(?:\?|$)/;
-// Room for the JSON around the text and for the escapes inside it.
-const MAX_CHAT_LOG_BODY_BYTES = MAX_CHAT_LOG_BYTES + 512 * 1024;
+/**
+ * How large a body a route takes. What is written by hand fits in 64 KB: the longest is a persona in its
+ * older fields with the example dialogue, 5,100 characters, 60 KB when each is an emoji sent as two \u
+ * escapes. The limit is there because the content rules read a whole text before its route looks at it,
+ * and while they do, everybody else waits.
+ */
+const MAX_BODY_BYTES = 64 * 1024;
+const LARGER_BODIES: readonly (readonly [path: RegExp, bytes: number])[] = [
+  // A minute of audio, base64 in JSON; a character card, whatever its spacing; a moving letter.
+  [/^\/v0\/(?:chats\/[\w-]+\/voice|voices|companion-imports(?:\/letter)?)\/?(?:\?|$)/, Math.max(MAX_IMPORT_BYTES, MAX_VOICE_REQUEST_BYTES)],
+  // The Owner's own agent may answer with 24,000 characters: 144 KB when it escapes them.
+  [/^\/v0\/agent\/chat\/reply\/?(?:\?|$)/, 160 * 1024],
+  // A chat export is a whole file; there is room for the JSON around the text and for the escapes inside it.
+  [/^\/v0\/(?:chat-logs\/speakers|companion-imports\/(?:chat-log|ai-chat))\/?(?:\?|$)/, MAX_CHAT_LOG_BYTES + 512 * 1024],
+];
+const mostBytes = (request: IncomingMessage): number =>
+  (request.method === "POST" ? LARGER_BODIES.find(([path]) => path.test(request.url ?? ""))?.[1] : undefined) ?? MAX_BODY_BYTES;
 const CORS_HEADERS = {
   "access-control-allow-origin": "*",
   "access-control-allow-headers": "authorization, content-type, idempotency-key, if-match, range, x-trace-id",
   "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
-  "access-control-expose-headers": "accept-ranges, content-length, content-range, x-trace-id",
+  "access-control-expose-headers": "accept-ranges, content-length, content-range, retry-after, x-trace-id",
 };
-// status and title per transport failure; anything else is a 500 TRANSPORT_ERROR.
-const TRANSPORT_PROBLEMS: Readonly<Record<string, readonly [number, string]>> = {
-  REQUEST_TOO_LARGE: [413, "Request body is too large."],
-  INVALID_JSON: [400, "Request body must contain valid JSON."],
-  TRANSPORT_ERROR: [500, "The mobile HTTP host could not complete the request."],
-};
+/** How long a request may take to arrive, body and all: 4.5 MB over a poor phone line. (Not how long its answer may take.) */
+const REQUEST_ARRIVES_MS = 120_000;
+const HEADERS_ARRIVE_MS = 20_000;
+/** How long a browser may remember what OPTIONS said of an address: two hours, the longest Chrome keeps it. Not told, it asks again every few seconds. */
+const PREFLIGHT_SECONDS = "7200";
 
 // A body over its limit is read to its end and thrown away, so the sender gets the 413 (answering in the
 // middle of an upload breaks the connection instead, and an app cannot tell that from no network). Up to
 // this much; past it the connection is broken after all.
 const MAX_DISCARDED_BYTES = 32 * 1024 * 1024;
 
-const collectBody = async (request: IncomingMessage): Promise<unknown> => {
+const collectBody = async (request: IncomingMessage, most: number): Promise<unknown> => {
   const chunks: Buffer[] = [];
-  const most = request.method === "POST" && CHAT_LOG_ROUTE.test(request.url ?? "") ? MAX_CHAT_LOG_BODY_BYTES : MAX_BODY_BYTES;
   let bytes = 0;
-  for await (const chunk of request) {
-    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    bytes += buffer.length;
-    if (bytes > MAX_DISCARDED_BYTES) throw new Error("REQUEST_TOO_LARGE");
-    if (bytes > most) chunks.length = 0;
-    else chunks.push(buffer);
+  try {
+    for await (const chunk of request) {
+      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      bytes += buffer.length;
+      if (bytes > MAX_DISCARDED_BYTES) break;
+      if (bytes > most) chunks.length = 0;
+      else chunks.push(buffer);
+    }
+  } catch {
+    // The caller hung up halfway: nobody reads this answer.
+    throw new RequestProblem(400, "INVALID_REQUEST", "The request body did not arrive.");
   }
-  if (bytes > most) throw new Error("REQUEST_TOO_LARGE");
+  if (bytes > most) throw new RequestProblem(413, "REQUEST_TOO_LARGE", "Request body is too large.");
   const raw = Buffer.concat(chunks).toString("utf8");
   if (raw.trim() === "") return undefined;
   try {
     return JSON.parse(raw) as unknown;
   } catch {
-    throw new Error("INVALID_JSON");
+    throw new RequestProblem(400, "INVALID_JSON", "Request body must contain valid JSON.");
   }
 };
 
-const toBoundaryRequest = async (request: IncomingMessage, gone: AbortSignal): Promise<MvpHttpRequest> => ({
+/**
+ * The body of a request, not read yet: the API asks for it once it knows who is asking. Until then it
+ * waits in the connection, and a request that is refused before that never has its body in memory (Node
+ * reads what is left of it and drops it, so the refusal still reaches a caller in the middle of
+ * sending). `free` gives its room back when the request has been answered.
+ */
+const pendingBody = (request: IncomingMessage, room: BodyRoom) => {
+  let free = (): void => undefined;
+  const read = async (who: string): Promise<unknown> => {
+    const length = request.headers["content-length"];
+    if (length === undefined && request.headers["transfer-encoding"] === undefined) return undefined;
+    const most = mostBytes(request);
+    // One that does not say how long it is may be as long as is allowed; one that says too much is not kept at all.
+    const bytes = length === undefined ? most : Number(length);
+    if (bytes > most) return collectBody(request, 0);
+    free = room.take(who, bytes);
+    return collectBody(request, most);
+  };
+  return { read, free: () => free() };
+};
+
+const toBoundaryRequest = (request: IncomingMessage, url: string, gone: AbortSignal, address: string, read: (who: string) => Promise<unknown>): MvpHttpRequest => ({
   gone,
+  address,
+  read,
   method: request.method ?? "GET",
-  url: request.url ?? "/",
+  url,
   headers: Object.fromEntries(
     Object.entries(request.headers).map(([name, value]) => [name, Array.isArray(value) ? value.join(", ") : value]),
   ),
-  body: await collectBody(request),
 });
 
 const writeJson = (
@@ -78,17 +117,15 @@ const writeJson = (
   response.end(body instanceof Uint8Array ? body : JSON.stringify(body));
 };
 
-const writeTransportProblem = (response: ServerResponse, error: unknown): void => {
-  const known = error instanceof Error && Object.hasOwn(TRANSPORT_PROBLEMS, error.message);
-  const code = known ? (error as Error).message : "TRANSPORT_ERROR";
-  const [status, title] = TRANSPORT_PROBLEMS[code]!;
-  writeJson(response, status, {
-    type: `urn:companion-social:problem:${code.toLowerCase().replaceAll("_", "-")}`,
-    title,
-    status,
-    code,
-    messageClass: status === 500 ? "INTERNAL" : "VALIDATION",
-    retryHint: status === 500 ? "RETRY_SAME_REQUEST" : "DO_NOT_RETRY",
+/** The API answers its own failures; this is for one of the host itself. */
+const writeTransportProblem = (response: ServerResponse): void => {
+  writeJson(response, 500, {
+    type: "urn:companion-social:problem:transport-error",
+    title: "The mobile HTTP host could not complete the request.",
+    status: 500,
+    code: "TRANSPORT_ERROR",
+    messageClass: "INTERNAL",
+    retryHint: "RETRY_SAME_REQUEST",
     traceId: "mobile-transport",
   }, { "content-type": "application/problem+json" });
 };
@@ -105,7 +142,12 @@ export const createMobileHttpServer = (
     { replies: mode === "stage1-mobile-dev" ? new ChatReplies(devChatModel, undefined, new Voices(VoiceCatalog.load(), devSpeaker, devTranscriber, devCloner)) : new ChatReplies() },
   /** Whether the database answers (databaseHealth); without it /healthz only says that the server is up. */
   health?: ReturnType<typeof databaseHealth>,
+  /** Requests come through Fly's proxy, which says where each is from (addressOf). */
+  behindFly = false,
+  /** Told of every answer of 500 and 503: which route, and the code the app got (errors/faults.ts). */
+  onFault?: (what: string) => void,
 ) => {
+  const room = new BodyRoom();
   const api = new MvpApiBoundary({
     sessions,
     replies: chat.replies,
@@ -114,9 +156,9 @@ export const createMobileHttpServer = (
     ...(chat.tools === undefined ? {} : { tools: chat.tools }),
   });
 
-  return createServer(async (request, response) => {
+  return createServer({ requestTimeout: REQUEST_ARRIVES_MS, headersTimeout: HEADERS_ARRIVE_MS }, async (request, response) => {
     if (request.method === "OPTIONS") {
-      response.writeHead(204, CORS_HEADERS).end();
+      response.writeHead(204, { ...CORS_HEADERS, "access-control-max-age": PREFLIGHT_SECONDS }).end();
       return;
     }
     if (request.url === "/healthz") {
@@ -124,13 +166,26 @@ export const createMobileHttpServer = (
       writeJson(response, ok ? 200 : 503, { ok, mode, version: VERSION, ...(database === undefined ? {} : { database }) });
       return;
     }
+    const url = request.url ?? "/";
+    if (request.method === "GET" && CONNECTOR_ROUTE.test(url)) {
+      response.writeHead(200, { "content-type": "application/gzip", "cache-control": "no-store" }).end(CONNECTOR_PACKAGE);
+      return;
+    }
+    // An agent key in an address is for the MCP door alone: whatever else here notes which route was asked for finds none.
+    if (MCP_ROUTE.test(url)) request.url = "/mcp";
     const gone = new AbortController();
     response.once("close", () => { if (!response.writableEnded) gone.abort(); });
+    const body = pendingBody(request, room);
     try {
-      const result = await api.handle(await toBoundaryRequest(request, gone.signal));
+      const result = await api.handle(toBoundaryRequest(request, url, gone.signal, addressOf(request, behindFly), body.read));
       writeJson(response, result.status, result.body, result.headers);
-    } catch (error) {
-      writeTransportProblem(response, error);
+      if (result.status === 500 || result.status === 503) {
+        onFault?.(`${request.method} ${request.url?.split("?", 1)[0]} ${result.status} ${(result.body as { code?: unknown } | undefined)?.code}`);
+      }
+    } catch {
+      writeTransportProblem(response);
+    } finally {
+      body.free();
     }
   });
 };

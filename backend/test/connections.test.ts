@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import type { LookupAddress } from "node:dns";
 import { it } from "node:test";
 import { handleChatRequest } from "../src/chat/http.ts";
-import type { ChatClaim, ChatPort, DiaryJob, MemoryJob } from "../src/chat/port.ts";
+import type { ChatClaim, ChatPort, DiaryJob, HistoryShare, MemoryJob } from "../src/chat/port.ts";
 import { ChatReplies, ConnectionFailed, devChatModel } from "../src/chat/replies.ts";
 import { BlockedAddressError, checkUrl, createPostJson, isPublicAddress, publicLookup, type PostJson } from "../src/connections/guard.ts";
 import { checkConnection, ConnectedChatModel, Connections, testConnection, type Connection, type ConnectionCheck } from "../src/connections/model.ts";
@@ -195,6 +195,19 @@ it("answers through the Owner's key or agent, and through the platform without a
   assert.deepEqual([await failing(async () => ({ status: 200, body: { error: "model overloaded" } })), await failing(post("  "))], ["BAD_ANSWER", "BAD_ANSWER"],
     "JSON without a reply in it");
 
+  // A model with a small context turns a long talk away: it is asked again with the end of it, once.
+  const long = turn({ history: Array.from({ length: 300 }, (_, i) => ({ companionId: i % 2 === 0 ? null : companion, body: `第 ${i} 句`, action: null, mentions: [], sentAt: "2026-12-10T10:00:00Z" })) });
+  const small = (limit: number): PostJson => async (url, headers, body) => {
+    sent.push({ url: String(url), headers, body: body as never });
+    return JSON.stringify(body).length > limit ? { status: 400, body: { error: "context length" } } : { status: 200, body: completion("好呀", "stop") };
+  };
+  sent.length = 0;
+  assert.deepEqual(await new ConnectedChatModel(undefined, box, small(4_000)).reply(long, { port: storePort(byok), signal }), { messages: ["好呀"] });
+  assert.deepEqual(sent.map(call => [call.body.messages[1]!.content.includes("】第 0 句"), call.body.messages[1]!.content.includes("】第 270 句")]), [[true, true], [false, true]]);
+  sent.length = 0;
+  await assert.rejects(new ConnectedChatModel(undefined, box, small(10)).reply(long, { port: storePort(byok), signal }), ConnectionFailed);
+  assert.equal(sent.length, 2);
+
   // The operators' kill switch stops Owners' keys and agents too.
   sent.length = 0;
   assert.deepEqual(await model.reply(turn(), { port: storePort(byok, false), signal }), { failed: "DISABLED" });
@@ -218,9 +231,12 @@ it("answers through the Owner's key or agent, and through the platform without a
   const notes: MemoryJob = { status: "WRITE", claimId: "c", companion: job.companion, known: [],
     messages: [{ companionId: null, body: "我怕黑", action: null, sentAt: "2026-11-25T02:00:00Z" }] };
   sent.length = 0;
-  assert.deepEqual(await new ConnectedChatModel(undefined, box, post("主人怕黑")).memory(notes, { port: storePort(byok), signal }), { memories: [{ body: "主人怕黑", replaces: null }], followUps: [] });
+  assert.deepEqual(await new ConnectedChatModel(undefined, box, post("主人怕黑")).memory(notes, { port: storePort(byok), signal }), { memories: [{ body: "主人怕黑", replaces: null }], followUps: [], summary: null });
   assert.match(sent[0]!.body.messages[1]!.content, /【主人】我怕黑/);
   sent.length = 0;
+  // Cut off at the token limit: whole sentences are kept, half a summary is not.
+  const cut = async () => ({ status: 200, body: { choices: [{ message: { content: "主人怕黑\n小结：主人在备考，说好" }, finish_reason: "length" }] } });
+  assert.deepEqual(await new ConnectedChatModel(undefined, box, cut).memory(notes, { port: storePort(byok), signal }), { memories: [{ body: "主人怕黑", replaces: null }], followUps: [], summary: null });
   assert.deepEqual(await new ConnectedChatModel(devChatModel, box, post("x")).memory(notes, { port: storePort(external), signal }), { memories: [] });
   const day = { status: "WRITE" as const, lifeId: "l", claimId: "c", day: "2026-12-12", recent: [], companion: notes.companion as never };
   // A day of its own life: through the Owner's key (asked for only when the Owner chose so), the
@@ -240,6 +256,35 @@ it("answers through the Owner's key or agent, and through the platform without a
   assert.deepEqual(await new ConnectedChatModel(undefined, box, post("x")).memory(notes, { port: storePort(byok, false), signal }), { failed: "DISABLED" });
   assert.deepEqual(await new ConnectedChatModel(undefined, box, async () => ({ status: 200, body: { choices: [{ message: { content: "" },
     finish_reason: "content_filter" }] } })).memory(notes, { port: storePort(byok), signal }), { refused: true });
+});
+
+it("sends an address the Owner entered no more than they agreed to: no city, no posts of theirs, and of others' only public ones", async () => {
+  const said = (body: string, share: HistoryShare) => ({ companionId: null, body, action: null, mentions: [], sentAt: "2026-12-23T01:00:00Z", share });
+  const claim = turn({ city: { name: "杭州", latitude: 30.3, longitude: 120.2, timeZone: "Asia/Shanghai" }, weather: "小雨，8°C",
+    ownerPosts: [{ postId: "p1", postedAt: "2026-12-22T01:00:00Z", body: "主人自己的动态", images: 0, likes: 0, comments: 0 }],
+    sharable: [{ postId: "p2", author: "阿木", body: "关注的人发的动态" }],
+    history: [said("看这条", { kind: "POST", available: true, public: true, author: "小满", body: "公开的动态" }),
+      said("还有这条", { kind: "POST", available: true, public: false, author: "小寒", body: "只给关注者看的动态" }),
+      said("和这条评论", { kind: "COMMENT", available: true, author: "小雪", body: "不知道公不公开的评论", post: { author: "小寒", body: "原动态" } })] });
+  const signal = new AbortController().signal;
+  const prompts: string[] = [];
+  const post: PostJson = async (_url, _headers, body) => {
+    prompts.push(JSON.stringify((body as { messages: unknown }).messages));
+    return { status: 200, body: { choices: [{ message: { content: "好" }, finish_reason: "stop" }] } };
+  };
+  const byok: Connection = { kind: "BYOK", provider: "custom", baseUrl: "https://llm.example.com/v1", model: "m", name: null, secret: box.seal("sk-1234567", companion) };
+  const external: Connection = { kind: "EXTERNAL", provider: null, baseUrl: "https://agent.example.com/run", model: null, name: "本体", secret: box.seal("", companion) };
+  for (const stored of [byok, external]) await new ConnectedChatModel(undefined, box, post).reply(claim, { port: storePort(stored), signal });
+  assert.equal(prompts.length, 2);
+  for (const prompt of prompts) {
+    assert.match(prompt, /看这条/);
+    assert.match(prompt, /公开的动态/);
+    assert.doesNotMatch(prompt, /杭州|小雨|主人自己的动态|关注的人发的动态|只给关注者看的|不知道公不公开|小寒|小雪|原动态/);
+  }
+  // The platform's own model still gets the turn as it is.
+  let given: ChatClaim | undefined;
+  await new ConnectedChatModel({ reply: async t => { given = t; return { messages: ["好"] }; } }, box, post).reply(claim, { port: storePort(null), signal });
+  assert.equal(given, claim);
 });
 
 it("limits connection tests per Owner", () => {

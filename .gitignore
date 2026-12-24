@@ -6,3 +6,16 @@ coverage/
 !.env.example
 eval-out/
 .DS_Store
+# What signs the app and what comes out of a build: never in a public repository.
+credentials.json
+credentials/
+*.jks
+*.keystore
+*.p8
+*.p12
+*.mobileprovision
+*.ipa
+*.apk
+*.aab
+# What npm pack leaves in connectors/openclaw.
+*.tgz

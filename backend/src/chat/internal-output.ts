@@ -1,18 +1,20 @@
 // Keep the DSML separator variants aligned with the platform's chat display filter.
 const TOOL_NAME = "(?:function_calls?|antml:function_calls|minimax:tool_call|tool_calls?|tool_response|tool_use|tool_result|function_result|invoke|parameter|think|thinking|thought)";
 const DSML = "[|｜耳│┃¦∣][|｜耳│┃¦∣\\s]*DSML(?:\\s*[|｜耳│┃¦∣][|｜耳│┃¦∣\\s]*([\\w:-]*)|(?=\\s|$))";
-const MARKER = `[<＜]\\s*([/／]?)\\s*(?:${DSML}|(${TOOL_NAME})(?![\\w:-]))`;
+// Of two runs of blanks next to each other only one may be tried at a time: text full of blanks is read in one go.
+const MARKER = `[<＜]\\s*(?:([/／])\\s*)?(?:${DSML}|(${TOOL_NAME})(?![\\w:-]))`;
 const MARKER_HINT = new RegExp(MARKER, "i");
 const TAG = new RegExp(
   `${MARKER}(?:(?:"[^"]*"|'[^']*'|[^<＜>＞"'])*[>＞])?`, "gi",
 );
-const TRUNCATED_MARKER = /[<＜]\s*[/／]?\s*(?:[|｜耳│┃¦∣][|｜耳│┃¦∣\s]*(?:D|DS|DSM)?|antml:?[\w]*|minimax:?[\w]*|(?:function|tool)[_\w]*|invok|paramet?|thinkin)\s*$/i;
+const TRUNCATED_MARKER = /[<＜]\s*(?:[/／]\s*)?(?:[|｜耳│┃¦∣][|｜耳│┃¦∣\s]*(?:(?:D|DS|DSM)\s*)?|(?:antml:?[\w]*|minimax:?[\w]*|(?:function|tool)[_\w]*|invok|paramet?|thinkin)\s*)$/i;
 const PATH_HINT = /(?:^|[^a-z0-9/])(?:file:\/{2,}|~\/|\.\.?\/|\/(?:Users|home|private|tmp|var|etc|opt|root|Volumes|mnt|workspace|srv|run|dev|proc|sys|Library|Applications|usr|bin|sbin)\/|[a-z]:[\\/]|\\\\[^\\\s]+\\)/iu;
-const TOOL_PAYLOAD = /(?:<\|(?:tool|function|python)_|\[(?:TOOL_CALLS|TOOL_RESULTS)\])|(?:^|\n)\s*(?:exec\s*[:(]|(?:ls|cat|pwd|find|sh|bash|zsh)\s+-\w)|["'](?:tool_calls?|function_calls?|tool_use|tool_response|tool_call_id)["']\s*:|["'](?:name|tool)["']\s*:\s*["']exec["']|["'](?:cmd|command)["']\s*:/i;
+const TOOL_PAYLOAD = /(?:<\|(?:tool|function|python)_|\[(?:TOOL_CALLS|TOOL_RESULTS)\])|(?:^|\n)[^\S\n]*(?:exec\s*[:(]|(?:ls|cat|pwd|find|sh|bash|zsh)\s+-\w)|["'](?:tool_calls?|function_calls?|tool_use|tool_response|tool_call_id)["']\s*:|["'](?:name|tool)["']\s*:\s*["']exec["']|["'](?:cmd|command)["']\s*:/i;
 
-// Normalize only for detection so visible prose keeps its original characters.
+// Normalize only for detection so visible prose keeps its original characters. Marks above and below
+// letters go first: putting a long run of them in order takes the square of its length.
 function detectionText(text: string): string {
-  return text.normalize("NFKC").replace(/\p{Cf}/gu, "");
+  return text.replace(/\p{M}+/gu, "").normalize("NFKC").replace(/\p{Cf}/gu, "");
 }
 
 export function hasInternalModelLeak(text: string): boolean {
@@ -24,6 +26,9 @@ export function hasLocalFilePath(text: string): boolean {
   return PATH_HINT.test(detectionText(text).replace(/%2f/gi, "/").replace(/%5c/gi, "\\"));
 }
 
+/** No model nests its control blocks deeper; a text made of openers must not be searched for each closer. */
+const MAX_OPEN = 100;
+
 /** Remove nested model control blocks while preserving complete surrounding prose. */
 export function stripModelInternalMarkup(text: string): { text: string; stripped: boolean; malformed: boolean } {
   const open: string[] = [];
@@ -34,7 +39,7 @@ export function stripModelInternalMarkup(text: string): { text: string; stripped
     const [tag, closing, dsmlName, xmlName] = match;
     if (open.length === 0) cleaned += text.slice(offset, match.index);
     offset = match.index + tag.length;
-    if (!/[>＞]$/.test(tag)) {
+    if (!/[>＞]$/.test(tag) || open.length > MAX_OPEN) {
       return { text: cleaned.trim(), stripped: true, malformed: true };
     }
     const kind = (dsmlName ?? xmlName ?? "").toLowerCase();

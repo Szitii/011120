@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { once } from "node:events";
+import { fileURLToPath } from "node:url";
 
 test("real OpenClaw sends the private turn with no tools and only approved context", { skip: !process.env.TEST_OPENCLAW }, async () => {
   const source = await mkdtemp(join(tmpdir(), "companion-source-"));
@@ -68,7 +69,7 @@ test("real OpenClaw sends the private turn with no tools and only approved conte
     });
     await writeFile(configPath, cfg);
     const opts = { PATH: process.env.PATH, HOME: source, OPENCLAW_HOME: source, OPENCLAW_STATE_DIR: source, OPENCLAW_CONFIG_PATH: configPath };
-    child = spawn(process.execPath, ["connectors/openclaw/connect.mjs", `http://127.0.0.1:${model.address().port}`,
+    child = spawn(process.execPath, [fileURLToPath(new URL("connect.mjs", import.meta.url)), `http://127.0.0.1:${model.address().port}`,
       "main", "--memory", allowedMemory], { env: { ...opts, OPENCLAW_BIN: process.env.TEST_OPENCLAW,
       COMPANION_AGENT_KEY: `cak_${"x".repeat(43)}` }, stdio: ["ignore", "ignore", "pipe"] });
     let diagnostics = "";

@@ -2,6 +2,8 @@ import type { ChatActivity, ChatImageInput, ChatSettings, ChatShareInput, Compan
 import type { CompanionAction } from "../../../contracts/companion-actions.ts";
 import type { Connection } from "../connections/model.ts";
 import type { Clip } from "./voices.ts";
+import type { ContentPort } from "../content/guard.ts";
+import type { AppErrorReport } from "../errors/report.ts";
 
 /** What the server needs to write one Companion reply (from chat_claim). */
 export interface ChatClaim {
@@ -19,7 +21,11 @@ export interface ChatClaim {
   direct: boolean;
   companion: { companionId: string; displayName: string; identity: unknown; settings: ChatSettings };
   members: { companionId: string; displayName: string; avatar?: string | null }[];
-  /** The last 30 shown messages, oldest first; companionId null is the Owner. An action has no body. */
+  /**
+   * The newest shown messages that fit the operators' numbers (chat_quota.history_chars, history_messages), oldest
+   * first; companionId null is the Owner. An action has no body. They start at the same message turn after turn until
+   * they no longer fit (chat_window), so a provider can cache them.
+   */
   history: {
     companionId: string | null; body: string | null; action: CompanionAction | null; mentions: string[]; sentAt: string;
     /** A voice message (the body is what was said). */
@@ -33,6 +39,10 @@ export interface ChatClaim {
     /** A community post or comment shared with it, as the Companion's own community identity sees it; null or left out: none. */
     share?: HistoryShare | null;
   }[];
+  /** How many characters of the conversation may be told; left out by an older database. */
+  historyChars?: number;
+  /** The running summary of the one-to-one chat (up to `until`), once older talk is no longer in `history`; null or left out: none. */
+  summary?: ChatSummary | null;
   /**
    * Posts it may share with this reply ([分享:n]), newest first: only while the operators' switch
    * COMPANION_SHARE is on and it answers its Owner (or writes first) one-to-one. Left out or []: none.
@@ -48,7 +58,7 @@ export interface ChatClaim {
   canUseTools?: boolean;
   /** The Owner's time zone (an IANA name); left out by an older database: Asia/Shanghai. */
   timeZone?: string;
-  /** What the Companion calls the Owner: the chat setting, else their community name; null or left out: no name. */
+  /** The title the Owner set for this Companion (settings.preferredUserTitle), else the name they go by in the app; null or left out: no name. */
   ownerName?: string | null;
   /** true: in this reply it may do one home-room action to the Owner (one-to-one chats, when switched on). */
   canAct?: boolean;
@@ -79,7 +89,12 @@ export interface ChatClaim {
   followUps?: FollowUp[];
   /** Its own life of today and yesterday, newest first: only while the switch COMPANION_LIFE is on. Left out or []: none. */
   life?: LifeDay[];
+  /** Server only, set before the prompt is written: the operators' switch CONTENT_SEXUAL_BLOCK is on. */
+  noExplicit?: boolean;
 }
+
+/** What the two of them talked about up to `until`, as the notes last summed it up (MemoryJob). */
+export interface ChatSummary { body: string; until: string }
 
 /** A day of the Companion's own life (YYYY-MM-DD) and what it did, a few lines. */
 export interface LifeDay { day: string; body: string }
@@ -147,6 +162,8 @@ export interface HistoryImage { path: string; description: string | null; tries:
 export interface HistoryShare {
   kind: "POST" | "COMMENT";
   available: boolean;
+  /** Everyone may read the post (and so a comment under it); left out by an older database. */
+  public?: boolean;
   author?: string;
   body?: string;
   post?: { author: string; body: string } | null;
@@ -223,25 +240,40 @@ export interface SkillNote { title: string; body: string; tool?: string }
 /** A world book entry as a prompt takes it: told to the model while one of its `keys` is in the conversation. */
 export interface WorldNote { keys: readonly string[]; body: string; enabled?: boolean | undefined }
 
-/** One long-term memory as a prompt takes it. `createdAt` (when it was noted down) dates its line. */
-export interface Remembered { body: string; createdAt?: string | undefined }
+/**
+ * One long-term memory as a prompt takes it. `createdAt` (when it was noted down) dates its line.
+ * `important`: a lasting fact, or one the Owner wrote; told before the others when not all fit.
+ * `source` OWNER: the Owner's own words, whose 我 is the Owner and not the Companion.
+ */
+export interface Remembered { body: string; createdAt?: string | undefined; important?: boolean | undefined; source?: string | undefined }
 
 /** A memory the notes can name. Only one the Companion noted down itself (source AUTO) may be replaced. */
 export interface KnownMemory extends Remembered { id: string; source: string }
 
-/** One sentence to remember; `replaces` is the id of the memory it takes the place of, or null for a new one. */
-export interface MemoryNote { body: string; replaces: string | null }
+/**
+ * One sentence to remember; `replaces` is the id of the memory it takes the place of, or null for a
+ * new one. `importance`: 3 a lasting fact, 1 soon out of date, 2 (or left out) the rest; what
+ * matters least makes room first when 200 are full.
+ */
+export interface MemoryNote { body: string; replaces: string | null; importance?: 1 | 2 | 3 }
 
 /** Memories to note down from the one-to-one chat (memory_auto_begin said WRITE). */
 export interface MemoryJob {
   status: "WRITE";
   claimId: string;
   companion: Pick<ChatClaim["companion"], "companionId" | "displayName">;
-  /** The chat since the last time, oldest first; companionId null is the Owner. */
+  /**
+   * The chat since the last time, oldest first; companionId null is the Owner. The database hands over what one
+   * look reads (chat_quota.memory_batch_chars) and counts all of it as read, so none of it may be left out.
+   */
   messages: { companionId: string | null; body: string; action: null; sentAt: string }[];
   /** Every memory it has (at most 200), newest first. */
   known: KnownMemory[];
   timeZone?: ChatClaim["timeZone"];
+  /** The running summary so far, which the notes bring up to date; null or left out: none yet. */
+  summary?: string | null;
+  /** How many sentences this look may keep (chat_quota.memory_notes). */
+  maxNotes?: number;
   /** true: the switch COMPANION_FOLLOW_UP is on, so the notes may add follow-ups. */
   canAsk?: boolean;
   /** The follow-ups it already waits on, the earliest first. */
@@ -264,13 +296,15 @@ export type DiaryStart = DiaryJob | { status: "OFF" | "WRITING" | "NOTHING_NEW" 
 /** What a model call costs, before it starts; the caller adds which turn or entry it is for. */
 export type Booking = Pick<ChatReservation, "provider" | "model" | "pricingVersion" | "inputTokens" | "outputTokens" | "costMinor">;
 
-/** What an agent key may do: read the feed and notifications (the heartbeat), hand in posts. */
+/** What an agent key may do. Without LOCAL_BINDING only the first two and COMMUNITY_COMMENT (migration 0142). */
 export type AgentScope = "COMMUNITY_READ" | "COMMUNITY_DRAFT" | "CHAT_RECEIVE" | "CHAT_REPLY" | "LOCAL_BINDING" | "COMMUNITY_POST" | "COMMUNITY_COMMENT" | "COMMUNITY_LIKE" | "COMMUNITY_FOLLOW";
 export const AGENT_SCOPES: readonly AgentScope[] = ["COMMUNITY_READ", "COMMUNITY_DRAFT", "CHAT_RECEIVE", "CHAT_REPLY", "LOCAL_BINDING",
   "COMMUNITY_POST", "COMMUNITY_COMMENT", "COMMUNITY_LIKE", "COMMUNITY_FOLLOW"];
 
 /** Every call runs as the signed-in Owner; the database checks ownership. */
 export interface ChatPort {
+  /** The content rules' switch and records (content/guard.ts). Left out by test stand-ins. */
+  readonly content?: ContentPort;
   open(companionIds: string[], title: string | null, keyHash: string): Promise<unknown>;
   list(): Promise<unknown>;
   read(chatId: string, beforeAt: string | null, beforeId: string | null): Promise<unknown>;
@@ -334,10 +368,16 @@ export interface ChatPort {
    * one went in the last 24 hours. Left out by test stand-ins.
    */
   crisisNote?(chatId: string, messageId: string, level: string, category: string, notice: string): Promise<unknown>;
+  /** The same for a message that was refused and so is not stored (content/guard.ts): what it says of the Owner still counts. */
+  crisisRefused?(chatId: string, level: string, category: string, notice: string): Promise<unknown>;
+  /** Server only, after `finish` took a SENT reply: its model read a crisis in the Owner's words before it (the [危机:…] mark). `notice` as above. */
+  crisisFlag?(replyId: string, level: string, notice: string): Promise<unknown>;
   /** The Owner writes to the team; the same key answers the first send. */
   sendSupport(body: string, appVersion: string | null, platform: string | null, keyHash: string): Promise<unknown>;
   /** The Owner has read everything shown. */
-  readSupport(): Promise<unknown>;
+  readSupport(messageId?: string | null): Promise<unknown>;
+  /** An error of the Owner's app, for the team; false: it was one too many today and dropped. */
+  addAppError(report: AppErrorReport): Promise<boolean>;
   /** The community's rules in force and what the Owner last agreed to (Covenant). */
   covenant(): Promise<unknown>;
   /** The Owner agrees to the newest version; an older one is INVALID_STATE. */
@@ -357,6 +397,8 @@ export interface ChatPort {
   days(companionId: string): Promise<unknown>;
   /** A day of the Owner's own; the same key answers the first add. */
   addDay(companionId: string, title: string, date: string, keyHash: string): Promise<unknown>;
+  /** Changes the title, the date or both (null: as it was) of a day of the Owner's own. */
+  updateDay(companionId: string, dayId: string, title: string | null, date: string | null): Promise<unknown>;
   deleteDay(companionId: string, dayId: string): Promise<unknown>;
   /** The Owner marries the Companion on `date`. */
   marry(companionId: string, date: string): Promise<unknown>;
@@ -478,6 +520,8 @@ export interface ChatPort {
   toolRequestDecline(chatId: string, requestId: string): Promise<unknown>;
   /** Server only: queue a turn of the Companion's own (a reminder that is due, or writing first) if one is due. */
   reachBegin(companionId: string): Promise<ReachStart>;
+  /** Server only: queue the first word of a Companion just made, if it is still to come. */
+  firstWordBegin?(companionId: string): Promise<{ status: "QUEUED"; chatId: string } | { status: "BUSY" | "NOT_DUE" }>;
   /** The reminders the Companion still has to deliver, soonest first ({ items }). */
   reminders(companionId: string): Promise<unknown>;
   /** The Owner cancels a waiting reminder. */
@@ -485,8 +529,12 @@ export interface ChatPort {
   /**
    * Server only: how many voice messages the Owner may still get from Companions today, and send.
    * Counted from what `voiceUsed` booked today, so recalling a message or deleting a chat gives none back.
+   * `capped`: the platform's daily cap leaves no room for a Companion to speak (SPEAK), or for hearing the
+   * Owner either (BOTH); the numbers it stops are 0 then.
    */
-  voiceLeft(): Promise<{ companion: number; owner: number }>;
+  voiceLeft(): Promise<{ companion: number; owner: number; capped?: "SPEAK" | "BOTH" }>;
+  /** Server only: a company refused a call because the platform's account there is out of money; the operators' console says so. */
+  providerUnpaid?(provider: string): Promise<void>;
   /** Server only: what `sendVoice` answered for this key before, or null when nothing was sent with it. */
   voiceSent(chatId: string, keyHash: string): Promise<unknown>;
   /** Server only: the Owner's voice message, `body` being what the server recognised in `recording`. */
@@ -552,11 +600,12 @@ export interface ChatPort {
   /** Server only: book the model call for the attempt (like reserve). */
   memoryReserve(companionId: string, claimId: string, booking: Booking): Promise<ReservationDecision>;
   /**
-   * Server only: keep the sentences (0 to 2), or null when the attempt failed. `accepted` false when it
-   * was given up; `added` and `replaced` count what was kept as new and in place of an older memory.
-   * `followUps`: what to ask the Owner about later (0 to 2), kept only while the switch is on; the
-   * answer's `followUps` counts the ones added.
+   * Server only: keep the sentences (0 to MemoryJob.maxNotes), or null when the attempt failed. `accepted`
+   * false when it was given up; `added` and `replaced` count what was kept as new and in place of an
+   * older memory. `followUps`: what to ask the Owner about later (0 to 2), kept only while the switch is
+   * on; the answer's `followUps` counts the ones added. `summary`: the chat's running summary with what
+   * was just read in it; null or left out keeps the one there is.
    */
-  memoryFinish(companionId: string, claimId: string, notes: readonly MemoryNote[] | null, followUps?: readonly FollowUpNote[]):
-    Promise<{ accepted: boolean; added: number; replaced: number; followUps?: number }>;
+  memoryFinish(companionId: string, claimId: string, notes: readonly MemoryNote[] | null, followUps?: readonly FollowUpNote[], summary?: string | null):
+    Promise<{ accepted: boolean; added: number; replaced: number; followUps?: number; summary?: boolean }>;
 }

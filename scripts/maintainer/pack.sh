@@ -4,8 +4,9 @@
 #   bash scripts/maintainer/pack.sh
 #
 # 带走的是：
-#   ~/.011120-*            密钥文件（数据库管理员连接串、CONNECTION_SECRET_KEY 的留底等）
+#   ~/.011120-*            密钥文件（数据库管理员连接串、CONNECTION_SECRET_KEY 的留底、加密备份的钥匙等）
 #   ~/GE/011120-backups/   每天的数据库备份（里面是用户的聊天、记忆和账号）
+# 图片的备份（~/GE/011120-media/）不带：太大，而且新电脑上第一次备份会重新下载。
 #   Claude 在这台电脑上为这个项目记的笔记（有的话）
 #
 # 密码在弹出的窗口里输入，不经过终端，也不会被保存。文件生成在 ~/GE/，
@@ -35,7 +36,12 @@ done
 dumps=0
 if [ -d GE/011120-backups ]; then
   items+=("GE/011120-backups")
-  dumps="$(ls GE/011120-backups/data-*.dump 2>/dev/null | wc -l | tr -d ' ' || true)"
+  dumps="$(ls GE/011120-backups/data-*.dump GE/011120-backups/data-*.dump.enc 2>/dev/null | wc -l | tr -d ' ' || true)"
+  # 加密的备份离了钥匙就是废纸：宁可现在停下。
+  if ls GE/011120-backups/data-*.dump.enc >/dev/null 2>&1 && [ ! -s .011120-backup-key ]; then
+    echo "~/GE/011120-backups/ 里有加密的备份，但没有钥匙 ~/.011120-backup-key：先把另存的那一份放回来，再打包。" >&2
+    exit 1
+  fi
 fi
 [ "${#items[@]}" -gt 0 ] || { echo "这台电脑上没有 ~/.011120-* 也没有 ~/GE/011120-backups/：没有要带走的东西。" >&2; exit 1; }
 

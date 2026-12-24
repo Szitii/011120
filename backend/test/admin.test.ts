@@ -4,11 +4,12 @@ import type { AddressInfo } from "node:net";
 import { after, it } from "node:test";
 import type pg from "pg";
 import { AdminRefusal, PgAdminDb, explain, type AdminDb, type AdminFunction } from "../src/admin/db.ts";
-import type { Activity, FeedbackQueue, ChatList, ChatPage, Costs, LogPage, SystemInfo, Retention, Models, OwnerDetail, OwnerList, Report, ReportQueue, Spend } from "../src/admin/pages.ts";
+import type { Activity, FeedbackQueue, ChatList, ChatPage, Costs, Limits, LogPage, SystemInfo, Retention, Models, OwnerDetail, OwnerList, Report, ReportQueue, Spend } from "../src/admin/pages.ts";
 import type { FlyAccess } from "../src/admin/fly.ts";
 import { createAdminServer } from "../src/admin/server.ts";
 import type { SavedKeys } from "../src/admin/vendors.ts";
 import { KeyBox } from "../src/chat/key-box.ts";
+import { LEGAL_DOCUMENTS } from "../../contracts/legal.ts";
 
 const HOST = "companion-admin", LOGIN = "op@x.test";
 const id = (n: number) => `00000000-0000-0000-0000-${String(n).padStart(12, "0")}`;
@@ -73,9 +74,15 @@ const fixtures = {
     { id: "spring_2027", title: "春天", description: "参加了春天的活动", metric: "MANUAL", threshold: 1, position: 99, enabled: false, updatedAt: AT, earned: 0 }] },
   covenant: { owners: 30, versions: [{ version: 2, body: NASTY, createdAt: AT, operator: "admin_alice", accepted: 3 },
     { version: 1, body: "旧约定", createdAt: AT, operator: "system", accepted: 20 }] },
+  legal: { required: false, owners: 30, accepted: { TERMS: 21, PRIVACY: 20 } },
+  closed_accounts: { enabled: false, keepDays: 30, updatedAt: AT, kept: 5, due: 2, files: 7, voices: 1,
+    recent: [{ ownerId: OWNER, startedAt: AT, finishedAt: null, rows: 1234, files: 3 }] },
   log: { items: [{ id: 9, operator: "admin_alice", action: "REMOVE_POST", targetType: "POST", targetId: POST, ownerId: OWNER, reason: NASTY, detail: { body: NASTY }, createdAt: AT },
     { id: 8, operator: "admin_bob", action: "MODEL_SWITCH", targetType: "ALL", targetId: "*", ownerId: null, reason: "outage", detail: {}, createdAt: AT }], next: 8 } satisfies LogPage as LogPage,
 };
+const limits: Limits = { owner: { dailyCalls: 600, dailyCostMinor: 200, currency: "USD" }, awayDays: 14, today: {
+  cap: { enabled: true, dailyCostMinor: 2000, currency: "USD", spentMinor: 345, reachedAt: null, changedAt: AT },
+  owners: [], ownerCount: 0, providers: [], keys: [] } };
 type Returned = Partial<Record<AdminFunction, unknown>>;
 
 /** A console database that returns the fixtures (or what the test put in `returns`) and remembers every call. */
@@ -91,6 +98,9 @@ function fakeDb(returns: Returned = {}, failure?: unknown) {
         const r = (returns.report_page ?? returns.reports ?? fixtures.reports) as ReportQueue, f = (returns.feedback_page ?? returns.feedback ?? fixtures.feedback) as FeedbackQueue;
         return (returns.pending ?? { reports: r.pending, feedback: f.waiting }) as T;
       }
+      // What was reached today, read with every page of a 主管: kept out of `calls` too.
+      if (fn === "limits") { if (returns.limits instanceof Error) throw returns.limits; return (returns.limits ?? limits) as T; }
+      if (fn === "pictures_pending") return (returns.pictures_pending ?? 0) as T;
       // The paged queues answer what the test gave for the old whole-queue calls.
       if (fn === "report_page" && !("report_page" in returns)) { calls.push([fn, ...args]); if (failure !== undefined) throw failure; return (returns.reports ?? fixtures.reports) as T; }
       if (fn === "feedback_page" && !("feedback_page" in returns)) { calls.push([fn, ...args]); if (failure !== undefined) throw failure; return (returns.feedback ?? fixtures.feedback) as T; }
@@ -302,6 +312,27 @@ it("lists badges; a 主管 edits them and gives hand-made ones to a Companion", 
     limits: { creditsPerAction: 500, creditsPerDay: 2000, chatAccessHours: 24, updatedAt: AT } } });
   assert.equal((await amy.send("/badges")).status, 403);
   assert.equal((await amy.send("/badges/grant", { form: { ...form, companion, badge: "spring_2027" } })).status, 403);
+});
+
+it("shows the papers in force with who agreed, and what becomes of closed accounts; only a 主管 opens it or sets the days", async () => {
+  const { send, calls } = await start();
+  const shown = await send("/legal");
+  assert.equal(shown.status, 200);
+  for (const document of LEGAL_DOCUMENTS) assert.ok(shown.body.includes(document.title) && shown.body.includes(document.sections.at(-1)!.heading), document.key);
+  assert.match(shown.body, /还不强制同意/);
+  assert.match(shown.body, /<td class="num">21 人<\/td>[^]*<td class="num">20 人<\/td>[^]*<td class="num">0 人<\/td>/, "nobody agreed to the third yet");
+  assert.match(shown.body, /这 2 个账号的内容会在一小时内开始删除/);
+  assert.match(shown.body, /进行中<\/td><td class="num">1,234<\/td><td class="num">3<\/td>/);
+  assert.deepEqual(calls, [["legal", Object.fromEntries(LEGAL_DOCUMENTS.map(d => [d.key, d.version]))], ["closed_accounts"]]);
+  calls.length = 0;
+  assert.equal((await send("/legal/keep-days", { form: change({ back: "/legal", days: "45" }) })).headers.location, "/legal?ok=1");
+  for (const days of ["", "-1", "1.5", "12345", "x"]) assert.equal((await send("/legal/keep-days", { form: change({ days }) })).status, 409, days);
+  assert.equal((await send("/legal/keep-days", { form: { reason: "why", days: "45" } })).status, 409, "unticked");
+  assert.deepEqual(calls, [["closed_account_days_set", 45, "because"]]);
+  const amy = await start({ whoami: { login: "support_amy", supervisor: false, creditsToday: 0,
+    limits: { creditsPerAction: 500, creditsPerDay: 2000, chatAccessHours: 24, updatedAt: AT } } });
+  assert.deepEqual([(await amy.send("/legal")).status, (await amy.send("/legal/keep-days", { form: change({ days: "1" }) })).status], [403, 403]);
+  assert.match((await start({ closed_accounts: { ...fixtures.closed_accounts, enabled: true, files: 0, recent: [] } }).then(on => on.send("/legal"))).body, /注销满 30 天后，内容自动删除/);
 });
 
 it("shows the community's rules with who agreed; only a 主管 opens or publishes them", async () => {
@@ -605,10 +636,11 @@ it("shows model switches and the quota, and changes only what the catalog names"
   const switches = (path: string, field: string) => [...page.body.matchAll(new RegExp(`action="${path}"><input type="hidden" name="back" value="[^"]*">`
     + `<input type="hidden" name="${field}" value="([^"]+)"><input type="hidden" name="enabled" value="(on|off)">\\s*`
     + `<input name="reason" required[^>]*>\\s*<label><input type="checkbox" name="confirm" value="yes" required> 确认</label>`, "g"))].map(m => m.slice(1));
-  assert.deepEqual(switches("/models/switch", "target"), [["ALL:*", "off"], ["PROVIDER:claude", "off"], ["PROVIDER:other", "on"],
+  assert.deepEqual(switches("/models/switch", "target"), [["ALL:*", "off"], ["PROVIDER:owner-key", "off"], ["PROVIDER:owner-agent", "off"], ["PROVIDER:claude", "off"], ["PROVIDER:other", "on"],
     ["MODEL:claude/claude-big", "off"], ["MODEL:claude/claude-small", "on"], ["MODEL:other/other-chat", "off"]]);
   assert.deepEqual(switches("/models/feature", "key"), [["GROUP_CHAT_CREATE", "on"], ["GROUP_CHAT_SEND", "off"]]);
-  assert.match(page.body, /作用范围:所有用平台模型的家机,立刻生效/);
+  assert.match(page.body, /<b>全部平台模型<\/b><div class="muted">作用范围:所有用平台模型的家机,还有主人自带的 Key 和自己的 Agent\(外部地址\),立刻生效/, "it stops those too");
+  assert.match(page.body, /主人自带的 Key<div class="muted">作用范围:所有接了主人自带 Key 的家机/);
   assert.match(page.body, /作用范围:所有用户,立刻生效/);
   assert.ok(!page.body.includes("<select"), "no drop-downs left on the page");
   assert.match(page.body, /每天 200 次调用、\$1\.00/);
@@ -620,7 +652,7 @@ it("shows model switches and the quota, and changes only what the catalog names"
 
   const allOff = await start({ models: { ...fixtures.models, switches: [{ scope: "ALL", key: "*", enabled: false, note: "stop", updatedAt: AT }] } });
   const stopped = await allOff.send("/models?ok=1");
-  assert.equal((stopped.body.match(/关\(全部关闭\)/g) ?? []).length, 3);
+  assert.equal((stopped.body.match(/关\(全部关闭\)/g) ?? []).length, 5, "three models, and what Owners connected");
   assert.match(stopped.body, /操作已完成/);
   const noSwitches = await start({ models: { ...fixtures.models, switches: [] } });
   assert.ok(!(await noSwitches.send("/models")).body.includes("最近一次的原因"));
@@ -633,12 +665,14 @@ it("shows model switches and the quota, and changes only what the catalog names"
   const single = [{ name: "Big", provider: "claude", model: "claude-big" }, { name: "Small", provider: "claude", model: "claude-small" }];
   const one = await (await start({ models: { ...fixtures.models, switches: [] } }, undefined, undefined, { catalog: single })).send("/models");
   assert.ok(!one.body.includes('value="PROVIDER:claude"'), "one company: its switch would do what the switch for everything does");
+  assert.ok(one.body.includes('value="PROVIDER:owner-key"') && one.body.includes('value="PROVIDER:owner-agent"'), "what Owners connected is not that company's");
   const oneOff = await (await start({ models: { ...fixtures.models, switches: [{ scope: "PROVIDER", key: "claude", enabled: false, note: null, updatedAt: AT }] } },
     undefined, undefined, { catalog: single })).send("/models");
   assert.match(oneOff.body, /name="target" value="PROVIDER:claude"/, "…unless it was turned off: then it can be turned on again");
   await send("/models/switch", { form: change({ target: "PROVIDER:other", enabled: "off" }) });
+  await send("/models/switch", { form: change({ target: "PROVIDER:owner-agent", enabled: "off" }) });
   assert.deepEqual(calls, [["model_switch_set", "MODEL", "claude/claude-big", false, "because"], ["model_switch_set", "ALL", "*", true, "because"],
-    ["model_switch_set", "PROVIDER", "other", false, "because"]]);
+    ["model_switch_set", "PROVIDER", "other", false, "because"], ["model_switch_set", "PROVIDER", "owner-agent", false, "because"]]);
   calls.length = 0;
   for (const form of [change({ target: "MODEL:claude/unknown", enabled: "off" }), change({ target: "PROVIDER:nobody", enabled: "off" }),
     change({ target: "ALL:*" }), change({ target: "ALL:*", enabled: "maybe" }), change({ enabled: "off" })]) {
@@ -650,6 +684,19 @@ it("shows model switches and the quota, and changes only what the catalog names"
   assert.deepEqual(calls, []);
   assert.equal((await send("/models/quota", { form: change({ calls: "150", dollars: "0.8" }) })).status, 303);
   assert.deepEqual(calls, [["chat_quota_set", 150, 80, "because"]]);
+  calls.length = 0;
+  // Next to it: what one Owner may use over all their Companions, and when background writing stops.
+  assert.match(page.body, /所有家机加在一起,每天 600 次调用、\$2\.00/);
+  assert.match(page.body, /主人 14 天没打开 App,就先不替他的家机写日记/);
+  assert.match((await (await start({ limits: { ...limits, awayDays: 0 } })).send("/models")).body, /主人多久没来都照样写。/);
+  for (const [path, form] of [["owner-quota", change({ calls: "600" })], ["owner-quota", change({ calls: "-1", dollars: "2" })], ["owner-quota", change({ calls: "600", dollars: "x" })],
+    ["away", change()], ["away", change({ days: "-1" })], ["away", change({ days: "3651" })], ["away", change({ days: "1.5" })]] as const) {
+    assert.equal((await send(`/models/${path}`, { form })).status, 409, `${path} ${JSON.stringify(form)}`);
+  }
+  assert.deepEqual(calls, []);
+  await send("/models/owner-quota", { form: change({ calls: "500", dollars: "1.5" }) });
+  await send("/models/away", { form: change({ days: "0" }) });
+  assert.deepEqual(calls, [["owner_quota_set", 500, 150, "because"], ["away_days_set", 0, "because"]]);
   calls.length = 0;
   for (const form of [change({ key: "GROUP_CHAT_SEND" }), change({ key: "NOPE", enabled: "on" }), change({ enabled: "on" })]) {
     assert.equal((await send("/models/feature", { form })).status, 409);
@@ -685,6 +732,43 @@ it("shows model switches and the quota, and changes only what the catalog names"
   assert.match(noGift.body, /title="点一下打开"><\/button>关:新主人不送积分<\/form>/);
   assert.match(noGift.body, /action="\/models\/welcome"><input type="hidden" name="back" value="\/models"><input type="hidden" name="welcome" value="1000">\s*<input type="hidden" name="enabled" value="on">/);
   assert.ok(!noGift.body.includes("改送多少"), "the amount is changed once the gift is on");
+});
+
+it("tells a 主管 on every page what was reached today", async () => {
+  const vendors = [{ key: "deepseek", keyEnv: "DEEPSEEK_API_KEY" }, { key: "deepseek", keyEnv: "DEEPSEEK_BACKUP_API_KEY", backup: true }];
+  const banner = async (today: Partial<Limits["today"]>, path = "/reports") => {
+    const body = (await (await start({ limits: { ...limits, today: { ...limits.today, ...today } }, model_keys: { box: null, keys: [] } }, undefined, undefined, { vendors })).send(path)).body;
+    assert.ok(!body.includes("<!--alerts-->"));
+    return /<div class="alerts" role="alert">([^]*?)<\/div>/.exec(body)?.[1];
+  };
+  const cap = limits.today.cap, later = "2026-11-23T11:30:00+00:00";
+  assert.equal(await banner({}), undefined, "nothing to say on a quiet day");
+  // The cap: reached and still in force; raised since; close to it; switched off.
+  for (const path of ["/reports", "/owners", "/models"]) {
+    assert.match((await banner({ cap: { ...cap, spentMinor: 1998, reachedAt: later } }, path))!,
+      /花费到了上限\(\$19\.98 \/ \$20\.00\),平台模型现在不回复\(最近一次拦下是 2026\/11\/23 11:30:00\)/, path);
+  }
+  assert.equal(await banner({ cap: { ...cap, reachedAt: AT, changedAt: later } }), undefined, "raised after it was reached");
+  assert.match((await banner({ cap: { ...cap, spentMinor: 1700 } }))!, /已经是上限的 85%/);
+  assert.equal(await banner({ cap: { ...cap, enabled: false, spentMinor: 1998, reachedAt: later } }), undefined);
+  // Accounts without money: by the key's balance, or because the company said so when it was called.
+  const money = (await banner({ keys: ["DEEPSEEK_API_KEY", "DEEPSEEK_BACKUP_API_KEY", "OLD_KEY"], providers: [{ provider: "deepseek", at: later }, { provider: "minimax", at: later }] }))!;
+  assert.match(money, /DeepSeek 的余额不够了[^]*DeepSeek\(备用 Key\) 的余额不够了[^]*OLD_KEY 的余额不够了[^]*MiniMax 今天拒绝过调用,因为我们的账户没钱了\(最近一次 2026\/11\/23 11:30:00\)/);
+  assert.ok(!money.includes("DeepSeek 今天拒绝过调用"), "said once");
+  // Owners out of quota, by name, escaped.
+  const people = (await banner({ ownerCount: 7, owners: [{ ownerId: OWNER, displayName: NASTY, at: AT }, { ownerId: id(12), displayName: null, at: AT }] }))!;
+  assert.match(people, new RegExp(`今天有 7 位主人用完了每天的总额度:<a href="/owners/${OWNER}">[^]*、<a href="/owners/${id(12)}">\\(未命名\\)</a> 等。`));
+  assert.ok(!people.includes("<script>"));
+  // It cannot be read: the page is there all the same, and does not look like a quiet day.
+  const blind = await start({ limits: new Error("no such function") });
+  const reports = await blind.send("/reports");
+  assert.equal(reports.status, 200);
+  assert.match(reports.body, /role="alert"><p class="err">没能读到今天的花费上限、余额和额度情况/);
+  assert.equal(blind.errors.length, 1, "the console's log says why");
+  // A 客服 is not told, and nothing is asked for them.
+  const amy = await start({ whoami: { login: "support_amy", supervisor: false, creditsToday: 0, limits: { creditsPerAction: 500, creditsPerDay: 2000, chatAccessHours: 24, updatedAt: AT } },
+    limits: { ...limits, today: { ...limits.today, keys: ["DEEPSEEK_API_KEY"] } } });
+  assert.ok(!(await amy.send("/reports")).body.includes('role="alert"'));
 });
 
 it("pages through the log, for everyone or one Owner", async () => {
@@ -776,7 +860,7 @@ it("shows one month of everything the platform paid for, and changes the fixed b
   assert.ok(!(await withKeys.send("/costs?month=2026-10")).body.includes("账户余额"), "not on a past month");
   assert.ok(!page.body.includes("http-equiv") && !page.body.includes("自动刷新"), "the page is read again when the browser reloads it");
   assert.ok(!page.body.includes(">刷新<") && !page.body.includes("每天明细"), "no second refresh button, no daily table (it is in the export)");
-  assert.match(page.body, /其中今天\(UTC\)平台模型<\/div><div class="mid">\$3\.45 <span class="muted">\/ 上限 \$20\.00<\/span><\/div>/);
+  assert.match(page.body, /其中今天\(UTC\)平台模型和语音<\/div><div class="mid">\$3\.45 <span class="muted">\/ 上限 \$20\.00<\/span><\/div>/);
   assert.match(page.body, /<summary>改上限<\/summary><form class="act" method="post" action="\/costs\/cap"><input type="hidden" name="back" value="\/costs\?month=2026-11">/);
   assert.match(page.body, /name="dollars" required inputmode="decimal" size="6" value="20">/);
   assert.match(page.body, /<a href="\/costs" class="on"[^>]*><svg[^>]*><path[^>]*\/><\/svg>花费<\/a>/);
@@ -1129,34 +1213,36 @@ it("shows what the models are told, and rewords a block only when the wording ca
   const page = await send("/prompts");
   assert.deepEqual(calls, [["prompts"]]);
   assert.match(page.body, /<a href="\/prompts" class="on"[^>]*><svg[^>]*><path[^>]*\/><\/svg>提示词<\/a>/);
-  assert.match(page.body, /现在有 0 \/ 14 段改过/);
+  assert.match(page.body, /现在有 0 \/ 15 段改过/);
   // Each prompt whole: the fixed lines, and every block in its place with a form.
-  for (const title of ["聊天回复", "主动找主人", "到点提醒", "写日记", "发社区动态", "自动记忆", "主人自己接的 agent(自建家机)", "群聊里要不要开口"]) {
+  for (const title of ["聊天回复", "主动找主人", "家机先开口", "到点提醒", "写日记", "发社区动态", "自动记忆", "主人自己接的 agent(自建家机)", "群聊里要不要开口"]) {
     assert.ok(page.body.includes(`<h2>${title}</h2>`), title);
   }
   assert.match(page.body, /必须保留「\[提醒:」。/);
   assert.match(page.body, /<b>可以改:主动找主人时说什么<\/b><span class="tag">内置文字<\/span>\s*<pre>- 主动找主人时像朋友那样自然/);
+  assert.match(page.body, /<b>可以改:第一句话说什么<\/b><span class="tag">内置文字<\/span>\s*<pre>- 你刚在这里安顿下来/);
+  assert.doesNotMatch(page.body, /没来会有点难过|很久不来会/, "nothing says the Owner's absence makes it sad");
   assert.match(page.body, /你答应过主人、还没到时间的提醒：\n1\. 11月23日 周一 22:00 \(示例\)家机答应过的提醒/);
   assert.match(page.body, /主人之前让你在 11月23日 周一 12:00 提醒 TA：「\(示例\)主人让它提醒的事」。现在到时间了。/);
   assert.match(page.body, /<details class="fixed"><summary>固定的部分\(\d+ 字\)<\/summary><pre class="fixed">你是「小满」，主人的 AI 伴侣。[\s\S]*说话方式：<\/pre><\/details>\s*<div class="own "><b>可以改:说话方式<\/b><span class="tag">内置文字<\/span>\s*<pre>- 像用微信聊天/);
-  assert.match(page.body, /<pre class="fixed">- 一次可以发 1 到 12 条消息，每条单独一行；通常 1 条就够。\n- 只写你自己要说的话/);
+  assert.match(page.body, /<pre class="fixed">- 一次可以发 1 到 12 条消息，每条单独一行；通常 1 条就够，人设里习惯分几段说的照人设。\n- 主人明确要你写信[^\n]*\n- 只写你自己要说的话/);
   assert.match(page.body, /必须保留「\[语音\]」。/);
   assert.match(page.body, /<pre class="fixed">- 写到主人时用「\(示例\)称呼」这个称呼。\n- 语气真诚温和/);
   assert.match(page.body, /现在是 2026年11月23日 周一 12:00。/, "the material is written for now, on the console's clock");
-  assert.equal(page.body.split('action="/prompts/set"').length - 1, 14, "one form per block, none to go back to wording that was never changed");
+  assert.equal(page.body.split('action="/prompts/set"').length - 1, 15, "one form per block, none to go back to wording that was never changed");
   assert.match(page.body, /<b>可以改:什么时候联网查<\/b><span class="tag">内置文字<\/span>\s*<pre>- 你可以联网搜索。/);
   assert.equal(page.body.split('<b>可以改:什么时候发语音</b>').length - 1, 4,
     "the voice rules are shown again where it writes first, where it reminds, and where an Owner's own agent gets them");
   assert.match(page.body, /<textarea name="body" required maxlength="1000" rows="4">- 聊天记录里「—— ——」中间的是时间/);
   // The last reminder sits after the material, where the model reads it last.
   assert.match(page.body, /（记住：你是「小满」。）<\/pre><\/details>\s*<div class="own "><b>可以改:最后再提醒一句<\/b><span class="tag">内置文字<\/span>\s*<pre>（像微信聊天一样回/);
-  assert.equal(page.body.split("<b>可以改:最后再提醒一句</b>").length - 1, 3, "in the reply, where it writes first, and where it reminds");
+  assert.equal(page.body.split("<b>可以改:最后再提醒一句</b>").length - 1, 4, "in the reply, where it writes first, where it says its first word, and where it reminds");
 
   // A reworded block reads as reworded everywhere; one that lost its mark is shown as not in use.
   const saved = { CHAT_TIME: { body: `- 看看几点了。${NASTY}`, updatedAt: AT }, CHAT_VOICE: { body: "- 多发语音。", updatedAt: AT }, OLD_KEY: { body: "x", updatedAt: AT } };
   const edited = (await (await start({ prompts: saved })).send("/prompts?ok=1")).body;
   assert.match(edited, /操作已完成/);
-  assert.match(edited, /现在有 2 \/ 14 段改过/);
+  assert.match(edited, /现在有 2 \/ 15 段改过/);
   assert.match(edited, /<b>可以改:怎么看待时间<\/b><span class="tag">已修改 · 2026\/11\/23 08:00:00<\/span>\s*<pre>- 看看几点了。&lt;script&gt;/);
   assert.ok(!edited.includes("<script>alert"));
   assert.match(edited, /<div class="own off"><b>可以改:什么时候发语音<\/b><span class="tag bad">改过的文字用不了,现在用的是内置文字<\/span>\s*<pre>- 你也可以发语音/);
@@ -1327,7 +1413,7 @@ it("lists crisis events for 主管 and 客服 without the Owner's words, and rea
   const event = (n: number, level: "HIGH" | "CONCERN", notified: boolean, companion: { id: string; displayName: string } | null) => ({
     id: id(n), createdAt: AT, level, category: level === "HIGH" ? "SUICIDE" : "HOPELESS", notified, chatId: CHAT, messageId: id(n + 1),
     owner: { id: OWNER, displayName: NASTY, status: "ACTIVE" }, companion, members: [{ companionId: COMPANION, displayName: "Mochi" }], before: n % 2 });
-  const list = { items: [event(401, "HIGH", true, { id: COMPANION, displayName: "Mochi" }), event(402, "HIGH", false, null),
+  const list = { items: [event(401, "HIGH", true, { id: COMPANION, displayName: "Mochi" }), event(402, "HIGH", false, null), { ...event(406, "CONCERN", false, null), messageId: null },
     event(403, "CONCERN", false, null), { ...event(405, "CONCERN", false, null), chatId: null, owner: { id: OWNER, displayName: "Bob", status: "DELETED" } }],
     next: { at: AT, id: id(404) } };
   const boss = await start({ crisis_page: list });
@@ -1336,6 +1422,7 @@ it("lists crisis events for 主管 and 客服 without the Owner's words, and rea
   assert.deepEqual(boss.calls.filter(c => c[0] === "crisis_page"), [["crisis_page", null, null]]);
   assert.match(page.body, /危机提醒/); assert.match(page.body, /严重/); assert.match(page.body, /担心/);
   assert.match(page.body, /已在官方对话里给 TA 发了求助热线/); assert.match(page.body, /24 小时内已经发过求助热线/);
+  assert.match(page.body, /没有收下,所以家机没有回复。没有发求助热线/, "a message the content rules refused");
   assert.match(page.body, /一对一:Mochi/); assert.match(page.body, /群聊:Mochi/); assert.match(page.body, /会话已被主人删除/);
   assert.match(page.body, new RegExp(`href="/chats/${CHAT}"`)); assert.match(page.body, /要填原因,记入日志/);
   assert.match(page.body, new RegExp(`action="/owners/${OWNER}/message"`));
@@ -1348,4 +1435,80 @@ it("lists crisis events for 主管 and 客服 without the Owner's words, and rea
   assert.equal(theirs.status, 200, "a 客服 sees it too");
   assert.match(theirs.body, /要先申请,主管批准后才能看/); assert.match(theirs.body, /href="\/crisis"/);
   assert.match((await (await start({ crisis_page: { items: [], next: null } })).send("/crisis")).body, /还没有记录/);
+});
+
+it("shows 主管 and 客服 what went wrong in the app and on the server, by error and never by person", async () => {
+  const error = (n: number, change: object) => ({ id: String(n).repeat(64), message: NASTY, stack: null, osVersion: null, reports: 5, fatal: 0, people: 2, firstAt: AT, lastAt: AT,
+    versions: [], platforms: ["IOS"], screens: [], ...change });
+  const data = { reports: 1234, people: 7, kinds: 140, items: [
+    error(1, { fatal: 3, stack: NASTY, osVersion: "iOS 19.1", versions: ["1.2.0", "1.3.0"], platforms: ["ANDROID", "IOS"], screens: ["chat"] }),
+    error(2, { fatal: 5 }), error(3, {})],
+  faults: [{ source: "API", what: "GET /v0/chats 503 SERVICE_UNAVAILABLE", times: 12, firstDay: "2026-12-01", lastAt: AT },
+    { source: "BACKGROUND", what: NASTY, times: 1, firstDay: "2026-12-02", lastAt: AT }] };
+  const limits = { creditsPerAction: 500, creditsPerDay: 2000, chatAccessHours: 24, updatedAt: AT };
+  const amy = await start({ whoami: { login: "support_amy", supervisor: false, creditsToday: 0, limits }, app_errors: data });
+  const page = await amy.send("/app-errors");
+  assert.equal(page.status, 200, "a 客服 sees it too");
+  assert.deepEqual(amy.calls.filter(c => c[0] === "app_errors"), [["app_errors"]]);
+  assert.match(page.body, /内存不够[^<]*报不上来/, "an empty page is no proof that nothing crashed");
+  assert.match(page.body, /href="\/app-errors" class="on"/); assert.match(page.body, /1,234/); assert.match(page.body, /只列出前 3 个/);
+  assert.match(page.body, /2 人/); assert.match(page.body, /共 5 次,其中 3 次崩溃/); assert.match(page.body, /1\.2\.0、1\.3\.0/); assert.match(page.body, /最近一次是 iOS 19\.1/);
+  assert.match(page.body, /页面:chat/); assert.match(page.body, /版本:没有报/);
+  assert.match(page.body, /接口<\/td><td>GET \/v0\/chats 503 SERVICE_UNAVAILABLE<\/td><td class="num">12/); assert.match(page.body, /后台任务/);
+  assert.ok(!page.body.includes("<script>alert"));
+  const none = await (await start({ app_errors: { reports: 0, people: 0, kinds: 0, items: [], faults: [] } })).send("/app-errors");
+  assert.match(none.body, /没有记录/); assert.match(none.body, /最近 30 天没有/);
+});
+
+it("shows what the content rules found by day, rule and place, without words or people, and the public posts among it", async () => {
+  const day = (day: string, category: string, surface: string, outcome: string, hits: number) => ({ day, category, surface, outcome, hits });
+  const found = { days: [day("2026-12-23", "ILLEGAL", "CHAT", "REFUSED", 2), day("2026-12-23", "MINOR_SEXUAL", "REPLY", "REPLACED", 1), day("2026-12-22", "SEXUAL_EXPLICIT", "DM", "COUNTED", 40)],
+    items: [{ kind: "POST", id: POST, body: NASTY, source: "AI_AUTONOMOUS", createdAt: AT, category: "SEXUAL_EXPLICIT", author: companion },
+      { kind: "COMMENT", id: COMMENT, body: "一条评论", source: "HUMAN_MANUAL", createdAt: AT, category: "SEXUAL_EXPLICIT", author: human }] };
+  const limits = { creditsPerAction: 500, creditsPerDay: 2000, chatAccessHours: 24, updatedAt: AT };
+  for (const supervisor of [true, false]) {
+    const { send, calls } = await start({ whoami: { login: "x", supervisor, creditsToday: 0, limits }, content_safety: found });
+    const page = await send("/content");
+    assert.equal(page.status, 200);
+    assert.deepEqual(calls, [["content_safety"]]);
+    for (const words of [/涉未成年人的性内容/, /违法内容/, /露骨的性内容/, /主人打字/, /家机的回复/, /真人私信/, /没有收下/, /换成了别的话/, /只记数,没有拦/]) assert.match(page.body, words);
+    assert.equal(page.body.match(/<td>2026-12-23<\/td>/g)?.length, 1, "a day is written once");
+    assert.match(page.body, new RegExp(`action="/content/post/${POST}/remove"`)); assert.match(page.body, new RegExp(`action="/content/comment/${COMMENT}/remove"`));
+    assert.ok(!page.body.includes("<script>alert"));
+    assert.equal((await send(`/content/post/${POST}/remove`, { form: change({ back: "/content" }) })).headers.location, "/content?ok=1");
+  }
+  assert.match((await (await start({ content_safety: { days: [], items: [] } })).send("/content")).body, /最近 30 天没有记录/);
+});
+
+it("shows the public pictures nobody has looked at, counts them in the sidebar, and passes, takes down and puts back one", async () => {
+  const shot = `${id(91)}/${id(92)}.jpg`, face = `avatar/${id(94)}.png`;
+  const waiting = { items: [{ name: shot, postId: POST, at: AT, body: NASTY, author: companion }, { name: face, postId: null, at: AT, body: null, author: human }], next: { at: AT, name: face } };
+  const reviewer = { id: async () => id(93), picture: async (path: string) => ({ type: "image/png", bytes: Buffer.from(`png:${path}`) }) };
+  const { send, calls } = await start({ picture_page: waiting, picture_open: { path: face }, pictures_pending: 100 }, undefined, undefined, { reviewer: reviewer as never });
+  const page = (await send("/pictures")).body;
+  assert.deepEqual(calls, [["picture_page", false, null, null]]);
+  assert.match(page, new RegExp(`<img src="/pictures/file/${shot}"`)); assert.match(page, new RegExp(`<img src="/pictures/file/${face}"`));
+  assert.match(page, /没问题/); assert.match(page, /下架/); assert.match(page, /头像/); assert.match(page, /更早的/); assert.ok(!page.includes("<script>alert"));
+  assert.match(page, /aria-label="100 条待处理">99</);
+  calls.length = 0;
+  await send(`/pictures?at=${encodeURIComponent(AT)}&after=${encodeURIComponent(face)}`);
+  await send("/pictures?at=x&after=../etc");
+  const picture = await send(`/pictures/file/${face}`);
+  assert.deepEqual([picture.status, picture.headers["content-type"], picture.raw.toString()], [200, "image/png", `png:${face}`]);
+  assert.deepEqual(calls, [["picture_page", false, AT, face], ["picture_page", false, null, null], ["picture_open", face, id(93)]]);
+  assert.equal((await send("/pictures/file/chat/x.jpg")).status, 404);
+  calls.length = 0;
+  assert.equal((await send("/pictures/fine", { form: change({ back: "/pictures", name: shot }) })).headers.location, "/pictures?ok=1");
+  await send("/pictures/remove", { form: change({ back: "/pictures", name: face }) });
+  await send("/pictures/restore", { form: change({ back: "/pictures?status=REMOVED", name: face }) });
+  assert.deepEqual(calls, [["picture_review", shot, true, "because"], ["picture_review", face, false, "because"], ["picture_restore", face, "because"]]);
+  assert.equal((await send("/pictures/remove", { form: change({ name: `chat/${id(94)}.png` }) })).status, 409, "a chat picture is never one of these");
+
+  const removed = await start({ picture_page: { items: [{ name: face, postId: null, at: AT, owner: { id: OWNER, displayName: "Alice" }, removedBy: "admin_bob" }], next: null } });
+  const list = (await removed.send("/pictures?status=REMOVED")).body;
+  assert.deepEqual(removed.calls, [["picture_page", true, null, null]]);
+  assert.match(list, /admin_bob 于/); assert.match(list, /恢复/); assert.match(list, /看图要先设置审核账号/); assert.ok(!list.includes("<img"));
+  assert.equal((await removed.send(`/pictures/file/${face}`)).status, 404, "no picture without the reviewer sign-in");
+  assert.match((await (await start({ picture_page: { items: [], next: null } })).send("/pictures")).body, /都看过了/);
+  assert.ok(!(await (await start({ picture_page: waiting })).send("/pictures")).body.includes('action="/pictures/fine"'), "nobody passes a picture they cannot see");
 });

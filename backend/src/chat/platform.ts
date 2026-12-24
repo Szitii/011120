@@ -11,24 +11,28 @@
 import type { CatalogModel, ChatCatalog } from "./models.ts";
 import { PRICING_VERSION } from "./models.ts";
 import type { Booking, ChatClaim, ChatPort, DiaryJob, LifeJob, MemoryJob, Picture, PostJob, Remembered, ReservationDecision, SkillNote, WorldNote } from "./port.ts";
-import { decisionPrompt, diaryPrompt, lifePrompt, memoryPrompt, parseDecision, parseFollowUps, parseLife, parseMemories, parsePost, parseReply, parseSeen, postPrompt, promptContextCounts, replyPrompt, seePrompt,
-  withPictures } from "./prompt.ts";
+import { decisionPrompt, diaryPrompt, lifePrompt, memoryPrompt, parseDecision, parseFollowUps, parseLife, parseMemories, parsePost, parseReply, parseSeen, parseSummary, postPrompt, promptContextCounts, replyPrompt, seePrompt,
+  wantsLong, withPictures } from "./prompt.ts";
 import { knowledgeActivity, memoryActivity, searchActivity, skillActivity } from "./activities.ts";
 import { usablePromptTexts, type PromptTexts } from "./prompt-texts.ts";
-import { ProviderError, type CallModel, type ModelRequest, type ModelResult, type ToolRound } from "./providers.ts";
+import { ProviderError, statusOf, type CallModel, type ModelRequest, type ModelResult, type ToolRound } from "./providers.ts";
 import type { Toolbox } from "../tools/box.ts";
 import { builtinTools, joinTools } from "../tools/builtin.ts";
 import type { Answer, ChatModel, DiaryAnswer, LifeAnswer, MemoryAnswer, PostAnswer, SeeAnswer, SeeJob } from "./replies.ts";
 
-/** Within the ledger's limits for these reasons (16000 input; 2000 reply, 100 decision, 2000 diary output tokens). */
+/**
+ * What one call books at most, as the ledger allows it for its reason (compute_reason_policies): input
+ * tokens for a reply, for a diary entry and for anything else; output tokens for each kind.
+ */
+const REPLY_INPUT_TOKENS = 32_000;
+const DIARY_INPUT_TOKENS = 24_000;
 const MAX_INPUT_TOKENS = 16_000;
 const REPLY_TOKENS = 2_000;
 const DECIDE_TOKENS = 100;
 const DIARY_TOKENS = 2_000;
 const POST_TOKENS = 1_000;
-/** The ledger allows this reason 8000 input and 1000 output tokens. */
-const MEMORY_INPUT_TOKENS = 8_000;
-const MEMORY_TOKENS = 300;
+/** A few sentences and the summary. */
+export const MEMORY_TOKENS = 1_500;
 /** The ledger allows this reason 4000 input and 800 output tokens; a day is three short lines. */
 const LIFE_INPUT_TOKENS = 4_000;
 const LIFE_TOKENS = 300;
@@ -52,9 +56,10 @@ type Book = (booking: Booking) => Promise<ReservationDecision>;
 
 /** The Companion's memories, newest first, each with when it was noted down (the Owner's list; this runs as the Owner). */
 export async function memoriesOf(port: ChatPort, companionId: string): Promise<Remembered[]> {
-  const list = await port.memories(companionId) as { items?: { body?: unknown; createdAt?: unknown }[] };
+  const list = await port.memories(companionId) as { items?: { body?: unknown; createdAt?: unknown; source?: unknown; important?: unknown }[] };
   return (list.items ?? []).flatMap(memory => (typeof memory.body !== "string" ? []
-    : [{ body: memory.body, createdAt: typeof memory.createdAt === "string" ? memory.createdAt : undefined }]));
+    : [{ body: memory.body, createdAt: typeof memory.createdAt === "string" ? memory.createdAt : undefined,
+      important: memory.important === true || memory.source === "OWNER", ...(typeof memory.source === "string" ? { source: memory.source } : {}) }]));
 }
 
 /**
@@ -151,11 +156,11 @@ export class PlatformChatModel implements ChatModel {
           .catch((error: unknown) => {
             if (!(error instanceof ProviderError && error.status === 400)) throw error;
             return this.#run(port, book("REPLY", "plain"), m, replyPrompt(read, memories, texts, undefined, { world, skills }), REPLY_TOKENS, signal,
-              MAX_INPUT_TOKENS, undefined, sees(m) ? pictures.map(picture => picture.picture) : undefined, SPEAKS);
+              REPLY_INPUT_TOKENS, undefined, sees(m) ? pictures.map(picture => picture.picture) : undefined, SPEAKS);
           });
       }
       return this.#run(port, book("REPLY"), m,
-        replyPrompt(read, memories, texts, undefined, { web: browses(m), world, skills }), REPLY_TOKENS, signal, MAX_INPUT_TOKENS,
+        replyPrompt(read, memories, texts, undefined, { web: browses(m), world, skills }), REPLY_TOKENS, signal, REPLY_INPUT_TOKENS,
         browses(m) ? replyPrompt(read, memories, texts, undefined, { world, skills }) : undefined,
         sees(m) ? pictures.map(picture => picture.picture) : undefined, SPEAKS);
     });
@@ -164,7 +169,7 @@ export class PlatformChatModel implements ChatModel {
     if (typeof result.web === "number" && result.web > 0) activity?.(searchActivity(result.web));
     if (result.backupKey) backup?.();
     if (result.refused) return { refused: true };
-    return parseReply(result.text, turn.companion.displayName);
+    return parseReply(result.text, turn.companion.displayName, wantsLong(turn));
   }
 
   /** On the catalog's picture-reading model, booked as part of the turn's reply (an Owner on their own key pays it from their platform budget). */
@@ -182,7 +187,7 @@ export class PlatformChatModel implements ChatModel {
   async diary(job: DiaryJob, { port, signal }: { port: ChatPort; signal: AbortSignal }): Promise<DiaryAnswer> {
     const prompt = diaryPrompt(job, await memoriesOf(port, job.companion.companionId), await textsOf(port));
     const result = await this.#write(job.companion.settings.model, port, booking => port.diaryReserve(job.entryId, job.claimId, booking),
-      prompt, DIARY_TOKENS, signal);
+      prompt, DIARY_TOKENS, signal, DIARY_INPUT_TOKENS);
     if ("failed" in result) return result;
     return result.refused ? { refused: true } : { text: result.text };
   }
@@ -208,15 +213,15 @@ export class PlatformChatModel implements ChatModel {
     return result.refused ? { refused: true } : { text: parseLife(result.text) };
   }
 
-  /** On the cheap decision model when there is one (else the default): notes are short and need no fine writing. */
+  /** On the cheap decision model when there is one (else the default): notes and a summary need no fine writing. */
   async memory(job: MemoryJob, { port, signal }: { port: ChatPort; signal: AbortSignal }): Promise<MemoryAnswer> {
     const model = this.#catalog.decisionModel() ?? this.#catalog.defaultModel();
     if (model === undefined) return { failed: "UNAVAILABLE" };
     const book: Book = booking => port.memoryReserve(job.companion.companionId, job.claimId, booking);
     const prompt = memoryPrompt(job, await textsOf(port));
-    const result = await this.#withFallback(model, m => this.#run(port, book, m, prompt, MEMORY_TOKENS, signal, MEMORY_INPUT_TOKENS));
+    const result = await this.#withFallback(model, m => this.#run(port, book, m, prompt, MEMORY_TOKENS, signal));
     if ("failed" in result) return result;
-    return result.refused ? { refused: true } : { memories: parseMemories(result.text, prompt.numbered), followUps: parseFollowUps(result.text) };
+    return result.refused ? { refused: true } : { memories: parseMemories(result.text, prompt.numbered), followUps: parseFollowUps(result.text), summary: parseSummary(result.text) };
   }
 
   /**
@@ -230,7 +235,7 @@ export class PlatformChatModel implements ChatModel {
     let exchange: ToolRound[] = [];
     for (let round = 0; ; round += 1) {
       const answerNow = round >= TOOL_ROUNDS;
-      const result = await this.#run(port, book(round), model, prompt, REPLY_TOKENS, signal, MAX_INPUT_TOKENS, undefined, images,
+      const result = await this.#run(port, book(round), model, prompt, REPLY_TOKENS, signal, REPLY_INPUT_TOKENS, undefined, images,
         { tools: box.specs, exchange, answerNow, ...SPEAKS });
       if ("failed" in result || result.refused || answerNow || !result.toolCalls?.length) return result;
       const calls = result.toolCalls.slice(0, CALLS_PER_ROUND);
@@ -242,10 +247,10 @@ export class PlatformChatModel implements ChatModel {
 
   /** One booked call for a diary entry or a post, with the Companion's model or the default. */
   async #write(chosen: string | null, port: ChatPort, book: Book, prompt: { system: string; user: string }, maxTokens: number,
-    signal: AbortSignal): Promise<ModelResult | Failed | { failed: "UNAVAILABLE" }> {
+    signal: AbortSignal, maxInput = MAX_INPUT_TOKENS): Promise<ModelResult | Failed | { failed: "UNAVAILABLE" }> {
     const model = this.#catalog.pick(chosen);
     if (model === undefined) return { failed: "UNAVAILABLE" };
-    return this.#withFallback(model, m => this.#run(port, book, m, prompt, maxTokens, signal));
+    return this.#withFallback(model, m => this.#run(port, book, m, prompt, maxTokens, signal, maxInput));
   }
 
   /** The chosen model was switched off by the platform: use the default instead. */
@@ -260,7 +265,11 @@ export class PlatformChatModel implements ChatModel {
    * Book, call, settle. The reservation is rounded up to whole cents; the settlement is the real cost,
    * fractions of a cent and all, and the database books the whole cents (what is below one stays with
    * the Owner until it adds up: chat_settle), so cheap calls do not each eat a cent of the daily budget.
-   * A failed call, or one whose provider reported no usage, is charged its whole reservation.
+   * A call the provider answered with an error costs nothing (it still counts as one of the day's calls),
+   * so an outage or an empty account there does not use up anybody's day. One that got no answer in time,
+   * or whose provider reported no usage, may have been billed and is charged its whole reservation. What the
+   * provider read from its cache is settled at the cached price (the catalog's cachedInputPerMTok); the
+   * reservation counts on none of it.
    *
    * `plain`: the model may search the web for this answer, and this is the prompt without the lines
    * that say so (for a provider that will not take the tool). What a search reads comes back as
@@ -292,14 +301,16 @@ export class PlatformChatModel implements ChatModel {
       result = await this.#call(model, { ...prompt, maxTokens, signal, ...(plain ? { web: { without: plain } } : {}),
         ...(images?.length ? { images } : {}), ...more });
     } catch (error) {
-      await port.settle(booked.transactionId, inputTokens, maxTokens, costMinor, false);
+      if (statusOf(error) === undefined) await port.settle(booked.transactionId, inputTokens, maxTokens, costMinor, false);
+      else await port.settle(booked.transactionId, 0, 0, 0, false);
+      if (error instanceof ProviderError && error.status === 402) await port.providerUnpaid?.(model.provider).catch(() => undefined);
       throw error;
     }
     if (result.inputTokens === 0 && result.outputTokens === 0) {
       await port.settle(booked.transactionId, inputTokens, maxTokens, costMinor, true);
     } else {
       await port.settle(booked.transactionId, result.inputTokens, result.outputTokens,
-        this.#catalog.cost(model, result.inputTokens, result.outputTokens), true);
+        this.#catalog.cost(model, result.inputTokens, result.outputTokens, result.cachedTokens), true);
     }
     // A reply cut off at the token limit is not shown half-finished; the turn fails and can be retried.
     if (result.cutOff) throw new Error("the reply was cut off");

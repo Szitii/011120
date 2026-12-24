@@ -82,6 +82,10 @@ export class PostgresCommunityAdapter implements CommunityPort {
     return this.#query("select public.community_bookmark($1,$2,$3,$4) as payload", [actor.kind, actor.id, postId, on]);
   }
 
+  liked(actor: ActorContext, beforeAt: string | null, beforeId: string | null): Promise<unknown> {
+    return this.#query("select public.community_liked($1,$2,$3,$4) as payload", [actor.kind, actor.id, beforeAt, beforeId]);
+  }
+
   bookmarks(actor: ActorContext, beforeAt: string | null, beforeId: string | null): Promise<unknown> {
     return this.#query("select public.community_bookmarks($1,$2,$3,$4) as payload", [actor.kind, actor.id, beforeAt, beforeId]);
   }
@@ -109,6 +113,11 @@ export class PostgresCommunityAdapter implements CommunityPort {
   }
 
   agentCommand(input: AgentCommand): Promise<unknown> {
+    if (input.byHand) {
+      return this.#query("select public.agent_handwritten_command($1,$2,$3,$4,$5,$6,$7,$8) as payload", [
+        input.actor.kind, input.actor.id, input.action, input.targetId, input.body, input.keyHash, input.requestHash, input.mode ?? "SETTINGS",
+      ]);
+    }
     const sql = input.mode ? "select public.agent_bound_command($1,$2,$3,$4,$5,$6,$7,$8) as payload"
       : "select public.agent_command($1,$2,$3,$4,$5,$6,$7) as payload";
     return this.#query(sql, [

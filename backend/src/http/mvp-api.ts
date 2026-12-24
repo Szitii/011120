@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { handleChatRequest } from "../chat/http.ts";
 import { PrivateChatPolls } from "../agent/private-chat.ts";
 import { handleAgentRequest, Heartbeats } from "../agent/heartbeat.ts";
+import { MCP_ROUTE, McpDoor } from "../mcp/server.ts";
 import type { Connections } from "../connections/model.ts";
 import type { Tools } from "../tools/box.ts";
 import type { ChatCatalog } from "../chat/models.ts";
@@ -10,12 +11,20 @@ import { handleCommunityRequest, readBefore } from "../community/http.ts";
 import { canonicalJson, contentHash, sha256 } from "../companion-import/canonical.ts";
 import { parseCharacterCard, parserMetadata } from "../companion-import/parser.ts";
 import { ImportPolicyError } from "../companion-import/errors.ts";
+import { admit, admitRequest, ContentNotAllowed, contentOf, settingOf, storedItem, textOf } from "../content/guard.ts";
+import { admitImport } from "../content/import.ts";
 import { MAX_CHAT_LOG_BYTES, parseChatLog } from "../chat-log/parse.ts";
 import { CHAT_LOG_PARSER_VERSION, twinOf } from "../chat-log/twin.ts";
+import { AI_CHAT_PARSER_VERSION, aiCompanionOf } from "../companion-import/ai-chat.ts";
+import { LETTER_PARSER_VERSION, LETTER_REQUEST, MAX_LETTER_CHARS, readLetter } from "../companion-import/letter.ts";
+import type { AiChatImportInput } from "../../../contracts/chat.ts";
 import { PostgresPersistenceError } from "../persistence/postgres/types.ts";
+import { callerOf, RequestLimits } from "./limits.ts";
+import { CHAT_LOG_CONSENT, LEGAL_DOCUMENTS, type LegalKey } from "../../../contracts/legal.ts";
 import {
   ApiAuthenticationError,
   OwnerSessionError,
+  RequestProblem,
   type ApiProblem,
   type AuthenticatedOwnerSession,
   type ControlsPatchInput,
@@ -42,20 +51,6 @@ const PROJECTION_TARGETS = new Map([
 ]);
 
 type ObjectValue = Record<string, unknown>;
-
-class RequestProblem extends Error {
-  readonly status: number;
-  readonly code: string;
-  readonly title: string;
-
-  constructor(status: number, code: string, title: string) {
-    super(code);
-    this.name = "RequestProblem";
-    this.status = status;
-    this.code = code;
-    this.title = title;
-  }
-}
 
 const invalid = (title: string): RequestProblem => new RequestProblem(400, "INVALID_REQUEST", title);
 
@@ -174,11 +169,13 @@ const PROBLEM_CLASS: Readonly<Record<number, readonly [ApiProblem["messageClass"
   403: ["PERMISSION", "DO_NOT_RETRY"],
   404: ["PERMISSION", "DO_NOT_RETRY"],
   409: ["CONFLICT", "REFRESH_AND_RETRY"],
+  413: ["VALIDATION", "DO_NOT_RETRY"],
   415: ["VALIDATION", "DO_NOT_RETRY"],
+  429: ["RATE_LIMIT", "RETRY_AFTER"],
   503: ["AVAILABILITY", "RETRY_SAME_REQUEST"],
 };
 
-const problem = (status: number, code: string, title: string, traceId: string): MvpHttpResponse => {
+const problem = (status: number, code: string, title: string, traceId: string, retryAfter?: number): MvpHttpResponse => {
   const [messageClass, retryHint] = PROBLEM_CLASS[status] ?? ["INTERNAL", "RETRY_SAME_REQUEST"];
   const body: ApiProblem = {
     type: `urn:companion-social:problem:${code.toLowerCase().replaceAll("_", "-")}`,
@@ -189,7 +186,8 @@ const problem = (status: number, code: string, title: string, traceId: string): 
     retryHint,
     traceId,
   };
-  return { status, headers: { "content-type": PROBLEM_TYPE, "x-trace-id": traceId }, body };
+  return { status, body, headers: { "content-type": PROBLEM_TYPE, "x-trace-id": traceId,
+    ...(retryAfter === undefined ? {} : { "retry-after": String(retryAfter) }) } };
 };
 
 const json = (status: number, body: unknown, traceId: string): MvpHttpResponse => ({
@@ -198,8 +196,9 @@ const json = (status: number, body: unknown, traceId: string): MvpHttpResponse =
   body,
 });
 
-const mapError = (error: unknown, traceId: string): MvpHttpResponse => {
-  if (error instanceof RequestProblem) return problem(error.status, error.code, error.title, traceId);
+/** The answer for an error a route threw. */
+export const mapError = (error: unknown, traceId: string): MvpHttpResponse => {
+  if (error instanceof RequestProblem) return problem(error.status, error.code, error.title, traceId, error.retryAfter);
   if (error instanceof ApiAuthenticationError) {
     return problem(401, error.code, "Authentication is required.", traceId);
   }
@@ -208,6 +207,9 @@ const mapError = (error: unknown, traceId: string): MvpHttpResponse => {
       ? problem(403, error.code, "This account has no active Owner access.", traceId)
       : problem(503, error.code, "Authentication is temporarily unavailable.", traceId);
   }
+  if (error instanceof ContentNotAllowed) {
+    return problem(400, error.code, "The text breaks the content rules.", traceId);
+  }
   if (error instanceof ImportPolicyError) {
     return problem(400, error.code, "The Companion import is invalid.", traceId);
   }
@@ -215,6 +217,12 @@ const mapError = (error: unknown, traceId: string): MvpHttpResponse => {
     // The one limit the app tells apart, so it can lead the Owner to delete a Companion first.
     if (error.code === "INVALID_STATE" && error.message === "companion limit reached") {
       return problem(409, "COMPANION_LIMIT", "The Owner already has the most Companions allowed.", traceId);
+    }
+    if (error.code === "INVALID_STATE" && error.message === "feature off") {
+      return problem(403, "FEATURE_OFF", "The operators have switched this off.", traceId);
+    }
+    if (error.code === "INVALID_STATE" && error.message === "twin stays private") {
+      return problem(409, "TWIN_PRIVATE", "A Companion made from a chat with a real person has no account in the community.", traceId);
     }
     const mapped = {
       NOT_FOUND,
@@ -250,10 +258,10 @@ function logFault(error: unknown, traceId: string): void {
 const authenticate = async (
   request: MvpHttpRequest,
   resolver: OwnerSessionResolver,
+  limits: RequestLimits,
 ): Promise<AuthenticatedOwnerSession> => {
   const match = header(request, "authorization")?.match(/^Bearer ([^\s]+)$/);
-  if (match?.[1] === undefined) throw new ApiAuthenticationError("AUTHENTICATION_REQUIRED");
-  return resolver.resolve(match[1]);
+  return limits.session(match?.[1], request.address, token => resolver.resolve(token));
 };
 
 interface RouteContext {
@@ -334,12 +342,18 @@ const projectSocialPersona: Handler = async (context) => {
   if (new Set(selections.map((entry) => entry.targetField)).size !== selections.length) {
     throw invalid("projection target fields must be unique.");
   }
+  // What becomes public was written earlier, maybe before the content rules: looked at as it goes out.
+  const persona = await context.session.chat?.persona(companionId) as { displayName?: unknown; document?: Record<string, unknown> } | undefined;
+  const counted = await admit(contentOf(context.session), "PROFILE", textOf(selections.map(({ sourceField }) =>
+    sourceField === "displayName" ? persona?.displayName : persona?.document?.[sourceField])), settingOf(persona?.document));
   const projection = { companionId, sourceIdentityVersionId, handle, profileVisibility, autonomyMode, selections };
-  return [200, await context.session.owner.projectAndActivateSocialTwin({
+  const projected = await context.session.owner.projectAndActivateSocialTwin({
     ...projection,
     idempotencyKeyHash,
     requestHash: contentHash(projection),
-  })];
+  });
+  await counted(null);
+  return [200, projected];
 };
 
 const getCompanionProfile: Handler = async ({ query, params, session }) => {
@@ -372,7 +386,7 @@ const readLifeEventInbox: Handler = async ({ request, session }) =>
   [200, await session.owner.readLifeEventInbox(readBefore(request))];
 
 /** A character card through the import firewall, kept as a review the Owner ticks and approves. */
-const importCard = async (context: RouteContext, card: ObjectValue, parserVersion: string, idempotencyKeyHash: string) => {
+const importCard = async (context: RouteContext, card: ObjectValue, parserVersion: string, idempotencyKeyHash: string, twinStatementVersion?: number) => {
   let rawPayload: string;
   try {
     rawPayload = canonicalJson(card);
@@ -383,19 +397,23 @@ const importCard = async (context: RouteContext, card: ObjectValue, parserVersio
   }
   const bytes = new TextEncoder().encode(rawPayload);
   const parsed = parseCharacterCard(bytes);
+  const { draft, findings, counted } = await admitImport(contentOf(context.session), parsed);
   const originalSha256 = sha256(bytes);
-  return context.session.owner.createCompanionImport({
+  const review = await context.session.owner.createCompanionImport({
     rawPayload,
     originalSha256,
     byteLength: bytes.byteLength,
     parserVersion,
     policyVersion: parserMetadata.policyVersion,
     sourceFormat: parsed.sourceFormat,
-    draft: parsed.draft,
-    findings: parsed.findings,
+    draft,
+    findings,
     idempotencyKeyHash,
     requestHash: contentHash({ originalSha256, sourceFormat: parsed.sourceFormat }),
+    ...(twinStatementVersion === undefined ? {} : { twinStatementVersion }),
   });
+  await counted(storedItem(review));
+  return review;
 };
 
 const createCompanionImport: Handler = async (context) => {
@@ -406,11 +424,17 @@ const createCompanionImport: Handler = async (context) => {
 /** A chat export as the request carries it: the file's text, whole. */
 const chatLogText = (value: unknown): string => requireString(value, "text", 1, MAX_CHAT_LOG_BYTES);
 
+/** 分身 is the operators' to open (CHAT_LOG_TWIN): asked before the export is read. */
+const requireChatLogTwin = async (session: AuthenticatedOwnerSession): Promise<void> => {
+  if (!await session.owner.chatLogTwinOpen()) throw new RequestProblem(403, "FEATURE_OFF", "The operators have switched this off.");
+};
+
 /**
  * POST /v0/chat-logs/speakers: who is in a chat export and how much each of them wrote, so the Owner
  * can say whose twin to make. Nothing is kept: the app sends the export again with its choice.
  */
-const readChatLogSpeakers: Handler = async ({ request }) => {
+const readChatLogSpeakers: Handler = async ({ request, session }) => {
+  await requireChatLogTwin(session);
   const log = parseChatLog(chatLogText(requireObject(request, ["text"]).text));
   return [200, { format: log.format, messages: log.messages.length, speakers: log.speakers }];
 };
@@ -420,14 +444,55 @@ const readChatLogSpeakers: Handler = async ({ request }) => {
  * The export is read here and not kept; what is made of it (a name, a persona text of counted
  * habits, real exchanges as the example dialogue) is a character card and goes through the same
  * review as one the Owner uploads. The answer is that review, with what it was made from.
+ *
+ * The person in the chat is not asked by us, so the Owner declares that they were (CHAT_LOG_CONSENT):
+ * without `consent: true` nothing is read, and the declaration is kept with the import.
  */
 const createChatLogImport: Handler = async (context) => {
   const idempotencyKeyHash = idempotencyHash(context, "companion-import");
-  const body = requireObject(context.request, ["text", "speaker", "name"]);
+  await requireChatLogTwin(context.session);
+  const body = requireObject(context.request, ["text", "speaker", "name", "consent"]);
+  if (body.consent !== true) throw new RequestProblem(400, "CONSENT_REQUIRED", "consent must be true: the person in the chat has agreed.");
   const log = parseChatLog(chatLogText(body.text));
   const twin = twinOf(log, requireString(body.speaker, "speaker", 1, 200), body.name === undefined ? undefined : requireString(body.name, "name", 1, 200));
-  const review = await importCard(context, twin.card, CHAT_LOG_PARSER_VERSION, idempotencyKeyHash);
+  const review = await importCard(context, twin.card, CHAT_LOG_PARSER_VERSION, idempotencyKeyHash, CHAT_LOG_CONSENT.version);
   return [201, { ...review, chatLog: { format: log.format, messages: twin.messages, examples: twin.examples } }];
+};
+
+/** The last time a date can hold. */
+const LAST_TIME = 8.64e15;
+const aiChatMessages = (value: unknown): AiChatImportInput["messages"] => {
+  if (!Array.isArray(value) || value.length === 0) throw invalid("messages must be a non-empty array.");
+  for (const message of value as unknown[]) {
+    const { role, text, at, ...rest } = (message ?? {}) as ObjectValue;
+    if ((role !== "USER" && role !== "ASSISTANT") || typeof text !== "string" || !(at === undefined || (typeof at === "number" && at >= 0 && at <= LAST_TIME))
+      || Object.keys(rest).length > 0) throw invalid("messages is invalid.");
+  }
+  return value as AiChatImportInput["messages"];
+};
+
+/**
+ * POST /v0/companion-imports/ai-chat: an AI companion of another app, from the Owner's own chats with
+ * it. As for a chat log: read here, not kept, and what is made of it is reviewed like a card.
+ */
+const createAiChatImport: Handler = async (context) => {
+  const idempotencyKeyHash = idempotencyHash(context, "companion-import");
+  const body = requireObject(context.request, ["source", "name", "messages"]);
+  const made = aiCompanionOf({ source: oneOf(body.source, ["CHATGPT", "CLAUDE", "OTHER"] as const, "source"),
+    name: requireString(body.name, "name", 1, 200), messages: aiChatMessages(body.messages) });
+  const review = await importCard(context, made.card, AI_CHAT_PARSER_VERSION, idempotencyKeyHash);
+  return [201, { ...review, aiChat: { messages: made.messages, examples: made.examples } }];
+};
+
+/** GET /v0/companion-imports/letter-request: what the Owner pastes to their companion where it lives now. */
+const getLetterRequest: Handler = async () => [200, { text: LETTER_REQUEST }];
+
+/** POST /v0/companion-imports/letter: the companion's answer to it (搬家信), as a review. */
+const createLetterImport: Handler = async (context) => {
+  const idempotencyKeyHash = idempotencyHash(context, "companion-import");
+  const body = requireObject(context.request, ["text", "name"]);
+  const letter = readLetter(requireString(body.text, "text", 1, MAX_LETTER_CHARS), body.name === undefined ? undefined : requireString(body.name, "name", 1, 200));
+  return [201, await importCard(context, letter.card, LETTER_PARSER_VERSION, idempotencyKeyHash)];
 };
 
 const getCompanionImportReview: Handler = async ({ params, session }) =>
@@ -491,8 +556,28 @@ const updateControls: Handler = async (context) => {
   })];
 };
 
+/** GET /v0/legal: the papers in force and what the Owner agreed to; the texts are in the app. */
+const getLegal: Handler = async ({ session }) => [200, await session.owner.legalStatus()];
+
+/** PUT /v0/legal/accept: { documents: [{ key, version }] }, each at most once and in the version in force. */
+const acceptLegal: Handler = async ({ request, session }) => {
+  const { documents } = requireObject(request, ["documents"]);
+  if (!Array.isArray(documents) || documents.length < 1 || documents.length > LEGAL_DOCUMENTS.length) throw invalid("documents is invalid.");
+  const accepted: Partial<Record<LegalKey, number>> = {};
+  for (const entry of documents as unknown[]) {
+    const { key, version } = (entry ?? {}) as { key?: unknown; version?: unknown };
+    const document = LEGAL_DOCUMENTS.find(one => one.key === key);
+    if (document === undefined || !Number.isSafeInteger(version) || (version as number) < 1 || accepted[document.key] !== undefined) {
+      throw invalid("documents is invalid.");
+    }
+    accepted[document.key] = version as number;
+  }
+  return [200, await session.owner.acceptLegal(accepted)];
+};
 
 const ROUTES: readonly (readonly [method: string, path: RegExp, handler: Handler])[] = [
+  ["GET", /^\/v0\/legal$/, getLegal],
+  ["PUT", /^\/v0\/legal\/accept$/, acceptLegal],
   ["GET", /^\/v0\/identity-context$/, getIdentityContext],
   ["GET", /^\/v0\/world-items$/, listWorldItems],
   ["GET", /^\/v0\/companions$/, listOwnerCompanions],
@@ -504,6 +589,9 @@ const ROUTES: readonly (readonly [method: string, path: RegExp, handler: Handler
   ["PUT", /^\/v0\/life-event-inbox\/([^/]+)\/read$/, acknowledgeLifeEvent],
   ["POST", /^\/v0\/companion-imports$/, createCompanionImport],
   ["POST", /^\/v0\/companion-imports\/chat-log$/, createChatLogImport],
+  ["POST", /^\/v0\/companion-imports\/ai-chat$/, createAiChatImport],
+  ["GET", /^\/v0\/companion-imports\/letter-request$/, getLetterRequest],
+  ["POST", /^\/v0\/companion-imports\/letter$/, createLetterImport],
   ["POST", /^\/v0\/chat-logs\/speakers$/, readChatLogSpeakers],
   ["GET", /^\/v0\/companion-imports\/([^/]+)$/, getCompanionImportReview],
   ["POST", /^\/v0\/companion-imports\/([^/]+)\/approve$/, approveCompanionImport],
@@ -520,6 +608,8 @@ export class MvpApiBoundary {
   readonly #tools: Tools | undefined;
   readonly #privateChatPolls = new PrivateChatPolls();
   readonly #heartbeats = new Heartbeats();
+  readonly #limits: RequestLimits;
+  readonly #mcp: McpDoor;
 
   constructor(input: {
     readonly sessions: OwnerSessionResolver;
@@ -532,40 +622,68 @@ export class MvpApiBoundary {
     readonly connections?: Connections;
     /** Tool servers; without it, connecting one and confirming a call answer 501. */
     readonly tools?: Tools;
+    /** How many requests one caller may make; tests pass a stricter one. */
+    readonly limits?: RequestLimits;
   }) {
     this.#sessions = input.sessions;
+    this.#mcp = new McpDoor(input.sessions, mapError);
     this.#id = input.id ?? randomUUID;
     this.#replies = input.replies ?? new ChatReplies();
     this.#catalog = input.catalog;
     this.#connections = input.connections;
     this.#tools = input.tools;
+    this.#limits = input.limits ?? new RequestLimits();
   }
 
-  async handle(request: MvpHttpRequest): Promise<MvpHttpResponse> {
-    const traceId = header(request, "x-trace-id") ?? this.#id();
+  async handle(sent: MvpHttpRequest): Promise<MvpHttpResponse> {
+    // The MCP door brings its key along by itself, and its trace id is never the caller's.
+    const mcp = MCP_ROUTE.test(sent.url);
+    const traceId = mcp ? this.#id() : header(sent, "x-trace-id") ?? this.#id();
     try {
-      const url = new URL(request.url, "https://api.companion-social.invalid");
+      if (mcp) {
+        // To the MCP door a body that is no JSON is no message: it answers in its own protocol.
+        const body = sent.read === undefined ? sent.body : await sent.read(sent.address ?? "").catch((error: unknown) => {
+          if (error instanceof RequestProblem && error.code === "INVALID_JSON") return undefined;
+          throw error;
+        });
+        return await this.#mcp.handle({ ...sent, body }, traceId);
+      }
+      // Where an AI app looks for the sign-in page of an MCP server: there is none, the key is all.
+      if (sent.url.startsWith("/.well-known/")) return problem(...NOT_FOUND, traceId);
+      const url = URL.parse(sent.url, "https://api.companion-social.invalid");
+      if (url === null) throw invalid("The request address is not valid.");
       const pathname = url.pathname.replace(/\/$/, "") || "/";
-      const method = request.method.toUpperCase();
-      const session = await authenticate(request, this.#sessions);
-      if (session.agent !== undefined) return await handleAgentRequest(request, session, traceId, this.#heartbeats, this.#privateChatPolls);
+      const method = sent.method.toUpperCase();
+      const session = await authenticate(sent, this.#sessions, this.#limits);
       // Why the account is refused, if it is (GET /v0/account/standing).
-      if (pathname === "/v0/account/standing" && method === "GET") {
+      if (pathname === "/v0/account/standing" && method === "GET" && session.agent === undefined) {
         return json(200, session.standing ?? { status: "ACTIVE", ...(session.ageGate ? { ageGate: session.ageGate } : {}) }, traceId);
       }
+      if (session.standing?.status === "CLOSED") throw new OwnerSessionError("FORBIDDEN");
       if (session.standing !== undefined && !/^\/v0\/(feedback|support)(\/|$)/.test(pathname)) {
         return problem(403, "ACCOUNT_SUSPENDED", "This account is suspended; only the conversation with the team is open.", traceId);
       }
-      // Adults only (while the operators' switch is on): until the birth date is on file and says 18 or
-      // more, the Owner can give it, write to the team, sign a phone out, take their data and close the account.
-      if (session.ageGate !== undefined && !/^\/v0\/(owner\/birth-date|feedback|support|account|export|push-devices)(\/|$)/.test(pathname)) {
+      // Two gates the operators can turn on. The papers in force must be agreed to (LEGAL_REQUIRED), and the
+      // service is for adults only (ADULTS_ONLY): a birth date on file that says 18 or more. Until then the
+      // Owner can do just that, write to the team, sign a phone out, take their data and close the account,
+      // and the app can say that it broke: it may be the page that asks. An agent is let in where its Owner is.
+      const open = /^\/v0\/(legal|owner\/birth-date|feedback|support|account|export|push-devices|app-errors)(\/|$)/.test(pathname);
+      if (session.legalGate && !open) {
+        return problem(403, "LEGAL_CONSENT_REQUIRED", "Agree to the user agreement and the privacy policy first (GET /v0/legal).", traceId);
+      }
+      if (session.ageGate !== undefined && !open) {
         return problem(403, session.ageGate, session.ageGate === "UNDERAGE" ? "This service is for adults only."
           : "Give your birth date first (PUT /v0/owner/birth-date).", traceId);
       }
+      const who = callerOf(session);
+      this.#limits.costly(who, method, pathname);
+      const request = sent.read === undefined ? sent : { ...sent, body: await sent.read(who) };
+      if (session.agent !== undefined) return await handleAgentRequest(request, session, traceId, this.#heartbeats, this.#privateChatPolls);
+      const stored = await admitRequest(request, contentOf(session));
       const community = await handleCommunityRequest(request, session, traceId);
-      if (community) return community;
+      if (community) return await stored(community);
       const chat = await handleChatRequest(request, session, traceId, this.#replies, this.#catalog, this.#connections, this.#tools);
-      if (chat) return chat;
+      if (chat) return await stored(chat);
 
       for (const [routeMethod, path, handler] of ROUTES) {
         const match = routeMethod === method ? path.exec(pathname) : null;
@@ -577,7 +695,7 @@ export class MvpApiBoundary {
           session,
           id: this.#id,
         });
-        return body === undefined ? problem(...NOT_FOUND, traceId) : json(status, body, traceId);
+        return body === undefined ? problem(...NOT_FOUND, traceId) : await stored(json(status, body, traceId));
       }
       return problem(404, "ROUTE_NOT_FOUND", "The requested API route was not found.", traceId);
     } catch (error) {
