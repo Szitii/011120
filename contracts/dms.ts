@@ -31,7 +31,7 @@
  * name>: 给你发了一条私信" (a request: "想和你私信"), never the words, at most once per conversation
  * while they have unread messages there. data: DmPushData in chat.ts.
  *
- * Errors: 400 INVALID_REQUEST; 403 DMS_OFF, DM_UNAVAILABLE, DM_MINOR_PROTECTED, ACCOUNT_SUSPENDED; 404 (not one of the
+ * Errors: 400 INVALID_REQUEST, CONTENT_NOT_ALLOWED (the content rules, see chat.ts); 403 DMS_OFF, DM_UNAVAILABLE, DM_MINOR_PROTECTED, ACCOUNT_SUSPENDED; 404 (not one of the
  * person's conversations, or a message not in it), 404 SHARE_UNAVAILABLE; 409 DM_REQUEST_PENDING,
  * REQUEST_CONFLICT (an Idempotency-Key used for another message), INVALID_STATE (accepting or
  * declining what is not a request to the person); 422 DM_CONTENT_BLOCKED (the safety scan refused

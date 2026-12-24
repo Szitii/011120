@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { contentHash } from "../src/companion-import/canonical.ts";
-import { SafetyPipeline } from "../src/chat/safety.ts";
+import { hasInternalModelLeak, hasLocalToolPayload, stripModelInternalMarkup } from "../src/chat/internal-output.ts";
+import { SafetyPipeline, screenLocalAgentOutput } from "../src/chat/safety.ts";
 
 describe("deterministic safety boundary", () => {
   it("limits prompt injection and redacts PII on input", () => {
@@ -48,6 +49,29 @@ describe("deterministic safety boundary", () => {
       const scan = new SafetyPipeline().scanOutput(leak);
       assert.equal(scan.decision, "BLOCK");
       assert.ok(scan.threatTypes.includes("INTERNAL_LEAK"));
+    }
+  });
+
+  it("reads the platform's marks with or without blanks in them, whole or cut off", () => {
+    for (const leak of ["< think >", "< / think>", "＜／ think ＞", "< | DSML | invoke", "<\n/\n|DSML", "好< |", "好<| D ", "好</ | DS\n", "好<tool", "好< / tool_ca", "好<invok ", "<th\u0301ink>"]) {
+      assert.equal(hasInternalModelLeak(leak), true, JSON.stringify(leak));
+    }
+    for (const said of ["好<", "3 < 5", "<3", "a < b / c", "I think so", "好 | 坏"]) assert.equal(hasInternalModelLeak(said), false, said);
+    assert.deepEqual(stripModelInternalMarkup("你好< think >想一想< / think >呀"), { text: "你好呀", stripped: true, malformed: false });
+    assert.equal(hasLocalToolPayload("好\n\n  exec: ls"), true);
+    assert.equal(new SafetyPipeline().scanOutput("a@b.com-c@d.com，还有...e@f.cn").sanitized.replace(/\[REDACTED_PII\]/g, "#"), "#-#，还有...#");
+  });
+
+  it("answers at once, whatever it is given", () => {
+    const safety = new SafetyPipeline(), size = 200_000;
+    const runs = [["<", " "], ["<", "\n"], ["</", "\u3000"], ["<|", " "], ["", " \n"], ["", "<think"], ["", "a."], ["", "1-"], ["+1", "-"], ["```", " \n"]].map(([start, run]) => `好${start}${run!.repeat(size / run!.length)}x`);
+    for (const text of [...runs, `a${"\u0301".repeat(size / 2)}${"\u0316".repeat(size / 2)}`, "<think>".repeat(size / 5) + "</invoke>".repeat(size / 5)]) {
+      const started = performance.now();
+      stripModelInternalMarkup(text);
+      hasLocalToolPayload(text);
+      screenLocalAgentOutput(text, 24_000);
+      assert.deepEqual(safety.scanOutput(text).threatTypes, ["OUTPUT_LENGTH"], "too long is all that is said of it");
+      assert.ok(performance.now() - started < 1_000, `${JSON.stringify(text.slice(0, 12))} took ${Math.round(performance.now() - started)} ms`);
     }
   });
 });

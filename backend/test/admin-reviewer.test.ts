@@ -34,6 +34,8 @@ it("signs in once as the reviewer and fetches an opened image with that sign-in"
 
 it("refuses what is not a post image, a failed sign-in, and an answer that is not a small image", async () => {
   await assert.rejects(new Reviewer(access, fake().fetcher).picture("avatar/x.jpg"), /not a post image/);
+  await assert.rejects(new Reviewer(access, fake().fetcher).picture("chat/00000000-0000-0000-0000-000000000092.webp"), /not a post image/);
+  assert.equal((await new Reviewer(access, fake().fetcher).picture("avatar/00000000-0000-0000-0000-000000000092.webp")).type, "image/webp");
   await assert.rejects(new Reviewer(access, fake({ signIn: new Response("no", { status: 400 }) }).fetcher).id(), /answered 400/);
   await assert.rejects(new Reviewer(access, fake({ signIn: Response.json({ access_token: "t" }) }).fetcher).id(), /no session/);
   await assert.rejects(new Reviewer(access, fake({ picture: () => new Response("x", { status: 403 }) }).fetcher).picture(PATH), /Storage answered 403/);

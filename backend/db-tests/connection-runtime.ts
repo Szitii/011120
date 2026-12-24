@@ -22,8 +22,10 @@ const ids = (letter: "a" | "b") => ({ owner: `00000000-0000-0000-0000-0000000001
 const A = ids("a"), B = ids("b");
 const box = new SecretBox(Buffer.alloc(32, 9));
 const outside: { url: string; auth: string | undefined }[] = [];
-const post: PostJson = async (url, headers) => {
+let told: { role: string; content: string }[] = [];
+const post: PostJson = async (url, headers, body) => {
   outside.push({ url: String(url), auth: headers.authorization });
+  told = (body as { messages: typeof told }).messages;
   return { status: 200, body: { choices: [{ message: { content: "来自主人自己的模型" }, finish_reason: "stop" }] } };
 };
 const chat = () => ({ replies: new ChatReplies(new ConnectedChatModel(devChatModel, box, post)), connections: new Connections(box, async () => ({ result: "CONNECTED" })) });
@@ -93,16 +95,35 @@ try {
 
   assert.equal(await lastReply("用我自己的模型回"), "来自主人自己的模型");
   assert.deepEqual(outside.at(-1), { url: "https://api.deepseek.com/v1/chat/completions", auth: "Bearer sk-owner-secret-9876" });
+  /** With this switch of the console off (admin/pages.ts switchTargets), the Companion does not answer and nothing goes out. */
+  const stops = async (scope: string, key: string) => {
+    const before = outside.length, turn = (on: boolean) => pool.query(`insert into companion_private.model_switches(scope, key, enabled) values ($1, $2, $3)
+      on conflict (scope, key) do update set enabled = excluded.enabled`, [scope, key, on]);
+    await turn(false);
+    assert.equal(await lastReply("关掉了吗"), null, `${key} off: no reply`);
+    assert.equal(outside.length, before, "and no outside call");
+    await turn(true);
+  };
+  await stops("PROVIDER", "owner-key");
   const external = await call<ConnectionSaveResult>(0, path, "PUT",
     { kind: "EXTERNAL", name: "我的本体", endpoint: "https://agent.example.com/v1/chat/completions", bearerToken: "tok-12345", consent: true });
   assert.deepEqual([external.data.connection.kind, external.data.connection.name, external.data.connection.provider], ["EXTERNAL", "我的本体", null]);
   assert.equal(await lastReply("本体在吗"), "来自主人自己的模型");
   assert.deepEqual(outside.at(-1), { url: "https://agent.example.com/v1/chat/completions", auth: "Bearer tok-12345" });
-  await pool.query("insert into companion_private.model_switches(scope, key, enabled) values ('PROVIDER', 'owner-agent', false)");
-  const before = outside.length;
-  assert.equal(await lastReply("关掉了吗"), null, "switched off: no reply");
-  assert.equal(outside.length, before, "and no outside call");
-  await pool.query("delete from companion_private.model_switches where key = 'owner-agent'");
+  // It keeps no window of ours: the last 30 messages, however long they are, and the platform's window of the chat stays where it was.
+  await pool.query(`insert into companion_private.chat_messages(chat_id, companion_id, body, status, reply_to, key_hash, created_at, shown_at)
+    select c.id, case when n % 2 = 0 then c.direct_companion_id end, n || '，' || repeat('长', 1500), 'SENT', case when n % 2 = 0 then 'OWNER' end,
+      case when n % 2 = 1 then encode(sha256(convert_to(gen_random_uuid()::text, 'UTF8')), 'hex') end, now() - interval '1 hour' + n * interval '1 second', now() - interval '1 hour' + n * interval '1 second'
+    from companion_private.chats c, generate_series(1, 60) n where c.direct_companion_id = $1`, [A.companion]);
+  const windowOf = async () => (await pool.query("select history_from from companion_private.chats where direct_companion_id = $1", [A.companion])).rows[0]!.history_from;
+  const windowBefore = await windowOf();
+  assert.equal(await lastReply("还记得吗"), "来自主人自己的模型");
+  assert.equal(told.filter(message => message.role !== "system").length, 30);
+  assert.match(told[1]!.content, /(?:^|\] )3\d，长{1500}$/, "from the thirty before, whole");
+  assert.deepEqual(await windowOf(), windowBefore);
+  await pool.query("delete from companion_private.chat_messages where chat_id = (select id from companion_private.chats where direct_companion_id = $1) and char_length(body) > 1500", [A.companion]);
+  await stops("PROVIDER", "owner-agent");
+  await stops("ALL", "*");
   passed("replies come from the Owner's own model or agent, are kept in the chat, and stop when the operators switch them off");
 
   for (const [method, body] of [["GET", undefined], ["DELETE", undefined],

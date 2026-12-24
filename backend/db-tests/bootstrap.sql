@@ -31,6 +31,14 @@ create table auth.sessions (
   user_id uuid not null references auth.users(id) on delete cascade
 );
 
+-- The sign-in service's own log: it names the address of whoever signed in.
+create table auth.audit_log_entries (
+  id uuid primary key,
+  payload json,
+  created_at timestamptz default now(),
+  ip_address varchar(64) not null default ''
+);
+
 create or replace function auth.uid()
 returns uuid
 language sql

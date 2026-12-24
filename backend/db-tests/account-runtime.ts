@@ -244,7 +244,7 @@ try {
     await pool.query(`insert into companion_private.owner_voices(id, owner_id, name, status, provider, provider_voice, consented_at) values
       ('own-aaaaaaaaaaaa', $1, '我的声音', 'READY', 'minimax', 'pv-ready', now()), ('own-bbbbbbbbbbbb', $1, '没做完的', 'CLONING', null, null, now())`, [closing]);
     const closed = await call<{ closed: boolean }>(fresh, "account", "DELETE");
-    assert.deepEqual([closed.status, closed.data], [200, { closed: true }]);
+    assert.deepEqual([closed.status, closed.data], [200, { closed: true, purgeAfter: null }], "no day while the operators have not turned deletion on");
     assert.deepEqual((await pool.query("select id, status, removed_at is not null as dated from companion_private.owner_voices where owner_id = $1", [closing])).rows,
       [{ id: "own-aaaaaaaaaaaa", status: "REMOVED", dated: true }], "its voices are left marked, to be deleted at the provider; an unfinished one had made nothing there");
     const after = (await pool.query(`select o.status, o.closed_at is not null as dated, u.banned_until > now() + interval '99 years' as banned,
@@ -265,6 +265,10 @@ try {
     assert.equal((await call(fresh, "account", "DELETE")).status, 403);
     assert.equal((await call(tokenA, "identity-context")).status, 200);
     await assert.rejects(uploadAvatar(), (error: unknown) => (error as { code?: string }).code === "42501", "a closed account uploads nothing");
+    // The one thing its sign-in still learns is that it is closed, and since when.
+    const standing = await call<{ status: string; since: string; purgeAfter: string | null }>(fresh, "account/standing");
+    assert.deepEqual([standing.status, standing.data.status, Date.now() - Date.parse(standing.data.since) < 60_000, standing.data.purgeAfter], [200, "CLOSED", true, null]);
+    assert.equal((await call(fresh, "support")).status, 403, "unlike a suspended one");
     // Gone from the community: the profile, the post, the search.
     assert.deepEqual([(await community(tokenA, A, `profile/${mine.data.id}`)).status, (await community(tokenA, A, `posts/${said.data.id}`)).status, await finds()],
       [404, 404, false]);
@@ -288,7 +292,13 @@ try {
       from public.owners o where o.id = $1`, [back.data.activeSubject.id])).rows, [{ companions: 0, posts: 0 }], "nothing of the closed account comes with it");
     assert.equal((await pool.query("select status from public.owners where id = $1", [closing])).rows[0].status, "DELETED");
     // Closed a second time, the same address is on file twice, each under its own mark, and free once more.
-    assert.equal((await call(jwt(Date.now() - 60_000, again), "account", "DELETE")).status, 200);
+    // While the operators' switch is on, the answer names the day its content goes: 30 days on, unless they set another number.
+    await pool.query("update companion_private.feature_switches set enabled = true where key = 'CLOSED_ACCOUNT_PURGE'");
+    const closedAgain = await call<{ closed: boolean; purgeAfter: string }>(jwt(Date.now() - 60_000, again), "account", "DELETE");
+    assert.equal(closedAgain.status, 200);
+    assert.ok(Math.abs(Date.parse(closedAgain.data.purgeAfter) - Date.now() - 30 * 86_400_000) < 60_000, closedAgain.data.purgeAfter);
+    assert.equal((await call<{ purgeAfter: string }>(jwt(Date.now() - 60_000, again), "account/standing")).data.purgeAfter, closedAgain.data.purgeAfter);
+    await pool.query("update companion_private.feature_switches set enabled = false where key = 'CLOSED_ACCOUNT_PURGE'");
     assert.deepEqual([await taken(address), (await kept(again))[0].user], [0, address + mark(again)]);
     // The longest address the sign-in service stores (255 characters) still closes: it loses its end to the mark.
     const long = `${"a".repeat(64)}@${"b".repeat(60)}.${"c".repeat(60)}.${"d".repeat(60)}.test`.padEnd(255, "x");

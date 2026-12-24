@@ -122,7 +122,7 @@ it("routes the Owner's birth date: a real day, set once (409 BIRTH_DATE_SET), wh
     saveOwnerBirthDate: async (date: string) => {
       if (state.refuse) throw state.refuse;
       calls.push(["saveOwnerBirthDate", date]);
-      return { birthDate: date, minor: false };
+      return date === "2015-01-01" ? { birthDate: date, minor: true, refused: "UNDERAGE" } : { birthDate: date, minor: false };
     },
   } as unknown as ChatPort;
   const session: AuthenticatedOwnerSession = { ownerId: owner, owner: {} as OwnerApiPort, chat: port };
@@ -137,13 +137,12 @@ it("routes the Owner's birth date: a real day, set once (409 BIRTH_DATE_SET), wh
     assert.equal(await refused("PUT", bad), "INVALID_INPUT", JSON.stringify(bad));
   }
   assert.equal(await refused("DELETE"), "NOT_FOUND");
+  assert.equal(await refused("PUT", { birthDate: "2015-01-01" }), "403 UNDERAGE", "adults only: kept, and refused");
   state.refuse = new PostgresPersistenceError("INVALID_STATE", "birth date set");
   assert.equal(await refused("PUT", { birthDate: "2000-01-01" }), "409 BIRTH_DATE_SET");
-  state.refuse = new PostgresPersistenceError("INVALID_STATE", "underage");
-  assert.equal(await refused("PUT", { birthDate: "2015-01-01" }), "403 UNDERAGE", "adults only: the database refuses, nothing is kept");
   state.refuse = new PostgresPersistenceError("INVALID_INPUT", "invalid birth date");
   assert.equal(await refused("PUT", { birthDate: "1899-12-31" }), "INVALID_INPUT", "the range is the database's");
-  assert.deepEqual(calls, [["ownerBirthDate"], ["saveOwnerBirthDate", "2010-02-28"], ["saveOwnerBirthDate", "2008-02-29"]]);
+  assert.deepEqual(calls, [["ownerBirthDate"], ["saveOwnerBirthDate", "2010-02-28"], ["saveOwnerBirthDate", "2008-02-29"], ["saveOwnerBirthDate", "2015-01-01"]]);
   const seen: [string, unknown[]][] = [];
   const adapter = new PostgresChatAdapter({ query: (async (text: string, values: unknown[]) => { seen.push([text, values]); return { rows: [{ payload: {} }] }; }) as SqlExecutor["query"] });
   await adapter.ownerBirthDate();

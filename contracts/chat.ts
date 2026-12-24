@@ -1,10 +1,18 @@
 /**
  * Chat between an Owner and their own Companions (one-to-one or a group of up to 8).
  * Private: nothing here is ever shown to other people or used for public posts.
+ *
+ * Any route may answer 429 with the code RATE_LIMITED and Retry-After in seconds: too many requests
+ * from this Owner (all their devices together). Nothing was done; ask again after that time.
+ *
+ * Content rules (内容底线): any route that takes text, here and in the community, refuses one that breaks
+ * them with 400 CONTENT_NOT_ALLOWED and keeps nothing of it. Words to the team and reports always pass.
+ * A Companion's own reply that breaks them is replaced on the server and is an ordinary message.
  */
 import type { CompanionAction } from "./companion-actions.ts";
 import type { CommunityActor, CommunityComment, CommunityPost } from "./community.ts";
 import type { ExportedDmConversation } from "./dms.ts";
+import type { LegalKey } from "./legal.ts";
 
 /**
  * Why the Owner's own key (自带 Key) or agent gave no usable answer to a reply.
@@ -13,8 +21,12 @@ import type { ExportedDmConversation } from "./dms.ts";
  * or the model name does not exist there (404). UNREACHABLE: no answer in time, or their service
  * failed (5xx). BAD_ANSWER: it answered, but not in the format of a chat reply. BLOCKED_ADDRESS: the
  * address now points somewhere the server may not call. ERROR: any other refusal.
+ * For a local agent (an agent key with CHAT_RECEIVE and CHAT_REPLY): AGENT_OFFLINE, nobody took the
+ * message for five minutes and the agent is not there; AGENT_KEY_EXPIRED, its key has run out: renew it
+ * (then the message can be tried again) or disconnect the agent (then the platform answers).
  */
-export type ConnectionFailure = "AUTH_FAILED" | "NO_BALANCE" | "RATE_LIMITED" | "NOT_FOUND" | "UNREACHABLE" | "BAD_ANSWER" | "BLOCKED_ADDRESS" | "ERROR";
+export type ConnectionFailure = "AUTH_FAILED" | "NO_BALANCE" | "RATE_LIMITED" | "NOT_FOUND" | "UNREACHABLE" | "BAD_ANSWER" | "BLOCKED_ADDRESS" | "ERROR"
+  | "AGENT_OFFLINE" | "AGENT_KEY_EXPIRED";
 
 /**
  * 工具: a tool server a Companion can be connected to (GET /v0/tool-servers), from the platform's
@@ -169,7 +181,11 @@ export interface ChatMember {
 export interface AvatarChoice { avatar: string | null }
 
 /** Result of DELETE /v0/account. A sign-in older than 10 minutes gets 403 { code: "SIGN_IN_AGAIN" } instead. */
-export interface AccountClosed { closed: true }
+export interface AccountClosed {
+  closed: true;
+  /** The day (ISO date-time) from which what the Owner wrote is deleted for good; null or absent while no deletion is set up. */
+  purgeAfter?: string | null;
+}
 
 export type ChatActivityKind = "MEMORY" | "KNOWLEDGE" | "COMMUNITY" | "SKILL" | "SEARCH" | "PICTURE";
 
@@ -210,7 +226,8 @@ export interface ChatMessage {
   status: "SENT" | "FAILED" | "BLOCKED" | "RECALLED";
   /**
    * FAILED only. UNAVAILABLE: no model can answer yet ("coming soon"). DISABLED: the platform switched
-   * its models off for now. QUOTA: today's free replies are used up. ERROR: something went wrong.
+   * its models off for now, or its daily spending cap is reached. QUOTA: today's free replies are used up
+   * (this Companion's, or those of all the Owner's Companions together). ERROR: something went wrong.
    */
   failure: "UNAVAILABLE" | "DISABLED" | "QUOTA" | "ERROR" | null;
   /**
@@ -251,7 +268,8 @@ export interface ChatMessage {
   /** Verified Companion activities shown collapsed above the reply, never as ordinary bubbles. */
   activities?: ChatActivity[];
   /**
-   * Why the Companion wrote without being written to. GREETING: on its own (ChatSettings.proactive).
+   * Why the Companion wrote without being written to. GREETING: on its own (ChatSettings.proactive),
+   * or the first word of a Companion just made, in a chat nobody has written in yet.
    * REMINDER: it is delivering a reminder. null: an ordinary reply. Show these as ordinary messages;
    * the app may mark a REMINDER (⏰). Always sent; optional here so app code written before it still compiles.
    */
@@ -340,6 +358,12 @@ export interface PlatformFeatures {
   companionWeather?: boolean;
   /** 私信 between people (contracts/dms.ts). Off: every /v0/dms route answers 403 DMS_OFF; hide the entry. */
   userDms?: boolean;
+  /** Making a Companion from a chat with a real person (分身, POST /v0/companion-imports/chat-log). False: 403 FEATURE_OFF; hide the entry. Absent on servers before 0.10.0, where it was open. */
+  chatLogTwin?: boolean;
+  /** The user agreement and privacy policy must be agreed to (contracts/legal.ts): until then other routes answer 403 LEGAL_CONSENT_REQUIRED. */
+  legalRequired?: boolean;
+  /** The server takes an AI companion's own chats and its moving letter (POST /v0/companion-imports/ai-chat and /letter). Absent or false: hide both. */
+  aiCompanionImport?: boolean;
   /** The server's product version, like "0.2.0" (the same as /healthz). Show it in settings next to the App version. */
   version?: string;
   /** Sent only when the operators set one: an App older than this should ask the Owner to update. Nothing is refused. */
@@ -355,7 +379,7 @@ export interface HomeChanges {
   /** Counted from here (one day back before the first PUT .../seen). */
   since: string;
   items: HomeChange[];
-  /** The Owner has not looked since this week began: the App may show last week's GET .../week. */
+  /** The Owner has not looked since this week began, and the Companion was there before it did: the App may show last week's GET .../week. */
   weeklyDue: boolean;
 }
 export type HomeChange =
@@ -584,13 +608,18 @@ export interface Feedback {
 /**
  * GET /v0/account/standing: why the account is refused, if it is. A suspended Owner gets 403
  * ACCOUNT_SUSPENDED on every route but this one, /v0/support and /v0/feedback (where they can appeal).
+ * Their agent keys get the same 403 on every route, and so with AgeGate below.
+ * CLOSED: the account was closed, here or on another phone, and this sign-in runs out within the hour;
+ * every other route is 403 FORBIDDEN. `purgeAfter` as in AccountClosed.
  */
-export type AccountStanding = { status: "ACTIVE"; ageGate?: AgeGate } | { status: "SUSPENDED"; since: string; reason: string | null };
+export type AccountStanding = { status: "ACTIVE"; ageGate?: AgeGate } | { status: "SUSPENDED"; since: string; reason: string | null }
+  | { status: "CLOSED"; since: string; purgeAfter: string | null };
 /**
  * Adults only (the operators' switch ADULTS_ONLY, off unless they turn it on): why an active Owner
- * is not let in. BIRTH_DATE_REQUIRED: no birth date on file; UNDERAGE: under 18 by the one on file.
+ * is not let in. BIRTH_DATE_REQUIRED: no birth date on file; UNDERAGE: under 18 by the one on file
+ * (the first one given stands, also when it was refused; the operators correct a wrong one).
  * Every route answers 403 with this code except the birth date, the account's standing, the
- * conversation with the team, the data export, closing the account and signing a phone out.
+ * conversation with the team, the papers, the data export, closing the account and signing a phone out.
  */
 export type AgeGate = "BIRTH_DATE_REQUIRED" | "UNDERAGE";
 
@@ -718,15 +747,17 @@ export interface ChatSettings {
    */
   voice?: string | null;
   /**
-   * What the Companion calls the Owner (TA 怎么称呼你), 1 to 20 characters. null (default): the
-   * Owner's community display name, or no name when there is none.
+   * What the Companion calls the Owner (TA 怎么称呼你), 1 to 20 characters; it holds over whatever the
+   * persona says. null (default): the Companion calls them what it always did (its persona, its
+   * memories and their talk say so), and by their community display name when there is nothing yet.
    * Always sent; on PUT, leaving it out keeps the current one.
    */
   preferredUserTitle?: string | null;
   /**
    * 自动记忆: the Companion notes down by itself what is worth remembering from the one-to-one chat,
-   * as memories with source AUTO. SOMETIMES (default): after every 50 messages of the Owner;
-   * OFTEN: after every 10; OFF: the Owner turned it off. Always sent; on PUT, leaving it out keeps the current one.
+   * as memories with source AUTO. SOMETIMES (default): after every 15 messages of the Owner; OFTEN:
+   * after every 6 (the operators can change both); and for both, once a talk has been quiet for half an
+   * hour. OFF: the Owner turned it off. Always sent; on PUT, leaving it out keeps the current one.
    */
   autoMemory?: "OFF" | "SOMETIMES" | "OFTEN";
   /**
@@ -1015,7 +1046,8 @@ export interface VoiceCloneInput {
  * (m4a, about 32 kbit/s), at most 60 seconds. The server turns it into text and answers like
  * POST .../messages (ChatSendResult); the message has `audio`, and `body` is what was recognised.
  * 422 VOICE_NOT_UNDERSTOOD: nothing could be heard. 429 VOICE_LIMIT: today's voice messages are used up.
- * 503 VOICE_UNAVAILABLE: speech recognition is off or failed; try again or type.
+ * 503 VOICE_UNAVAILABLE: speech recognition is off or failed, or the platform's daily spending cap is
+ * reached; try again later or type.
  */
 export interface ChatVoiceInput {
   /** The recording, base64. At most 700 KB before encoding. */
@@ -1102,6 +1134,8 @@ export interface CompanionMemory {
   body: string;
   source: "IMPORT" | "OWNER" | "AUTO";
   createdAt: string;
+  /** A lasting fact, by the Companion's own judgement (AUTO only). When 200 are full, the least important AUTO ones go first. */
+  important?: boolean;
 }
 
 /**
@@ -1204,7 +1238,18 @@ export interface CompanionConnection {
   connectedAt: string | null;
 }
 
-/** PUT /v0/companions/{id}/connection. `consent` must be true (the Owner read the privacy note). */
+/**
+ * PUT /v0/companions/{id}/connection. `consent` must be true (the Owner read the privacy note).
+ * What is sent there. BYOK: the recent chat (in a group also what the other Companions said) and the
+ * summary of older private chat, what the Companion calls the Owner (their name in the app when they set
+ * nothing else), who it is (persona, world book, skills, days, the secret phrase, reminders) and its
+ * memories; the private chat of the time for a diary entry or for noting memories down.
+ * EXTERNAL: the last 30 messages of the chat, that name and the reminders still to come; for a diary entry
+ * the persona, that name and the private chat of the time. Both: its own posts and comments, whoever may
+ * read them, for a diary entry; for a post the persona, its latest ones and a few public posts (they may be
+ * the Owner's), and nothing of the private chat.
+ * Never the Owner's city, nor a post of the Owner's own or of anybody else that not everyone may read.
+ */
 export type ConnectionInput =
   | { kind: "BYOK"; provider: string; baseUrl?: string; model: string; apiKey: string; consent: boolean }
   | { kind: "EXTERNAL"; name: string; endpoint: string; bearerToken: string; model?: string | null; consent: boolean };
@@ -1276,6 +1321,10 @@ export interface AccountExport {
   birthDate?: string | null;
   /** 私信: every conversation of the Owner's own identity, with what was sent and received. */
   directMessages?: ExportedDmConversation[];
+  /** Every version of the papers (contracts/legal.ts) the Owner agreed to. */
+  legalAccepted?: { key: LegalKey; version: number; acceptedAt: string }[];
+  /** What the Owner declared with each chat export made into a review (CHAT_LOG_CONSENT). */
+  chatLogConsents?: { importId: string; version: number; consentedAt: string }[];
 }
 
 export interface ExportedCompanion {
@@ -1303,7 +1352,9 @@ export interface ExportedCompanion {
   reminders: ChatReminder[];
   diary: DiaryEntry[];
   /** The one-to-one chat; null when the two never talked. */
-  chat: { id: string; createdAt: string; messages: ExportedMessage[]; omitted: number } | null;
+  chat: { id: string; createdAt: string; messages: ExportedMessage[]; omitted: number;
+    /** What the Companion's own running summary of the chat says, and up to when it covers it; left out: none yet. */
+    summary?: { body: string; coversUntil: string } } | null;
 }
 
 /** A message as it was shown, oldest first. `companionId` null: the Owner wrote it. */
@@ -1361,4 +1412,59 @@ export interface CompanionMood {
 /** GET /v0/companions/{id}/mood. null: calm, or the switch is off. */
 export interface CompanionMoodResult {
   mood: CompanionMood | null;
+}
+
+/**
+ * POST /v0/companion-imports/chat-log (Idempotency-Key): 分身, a Companion that writes like one person of
+ * a chat export. `speaker` is an id from POST /v0/chat-logs/speakers ({ text }). Ask the Owner for `name`:
+ * left out, the Companion gets a neutral one, never the person's. `consent` true: they agreed to
+ * CHAT_LOG_CONSENT (contracts/legal.ts); without it 400 CONSENT_REQUIRED. Both routes are 403 FEATURE_OFF
+ * while the operators' switch is off (PlatformFeatures.chatLogTwin). A 分身 has no account in the
+ * community: PUT /v0/companions/{id}/social-persona answers 409 TWIN_PRIVATE.
+ */
+export interface ChatLogImportInput { text: string; speaker: string; name?: string; consent: true }
+
+/**
+ * POST /v0/companion-imports/ai-chat (Idempotency-Key): bring an AI companion from another app by the
+ * chats the Owner had with it (ChatGPT and Claude exports). The app reads the export on the phone and
+ * sends only the conversations the Owner picked, already in this shape; at most 4 MB. Nothing of the
+ * chat is kept: the answer is an ImportReview, as for a character card, with `aiChat` added.
+ */
+export interface AiChatImportInput {
+  source: "CHATGPT" | "CLAUDE" | "OTHER";
+  /** What the Companion is called here, 1-200 characters. */
+  name: string;
+  messages: { role: "USER" | "ASSISTANT"; text: string; /** Milliseconds since 1970. */ at?: number }[];
+}
+/** `aiChat` in the answer: how many of the companion's messages were used and how many exchanges were kept as examples. */
+export interface AiChatImportSummary { messages: number; examples: number }
+
+/**
+ * POST /v0/companion-imports/letter (Idempotency-Key): a moving letter (搬家信). The app shows a request
+ * the Owner pastes to their companion where it lives now; the companion answers with its own name,
+ * character, way of speaking and what it remembers, and the Owner pastes that answer here (at most
+ * 20,000 characters). The answer is an ImportReview: persona fields and one `memory` candidate a line.
+ */
+export interface LetterImportInput { text: string; /** Used when the letter names nobody. */ name?: string }
+
+/**
+ * POST /v0/app-errors: a crash or an unexpected error of the app, so the team hears of it. 202
+ * { accepted: true }; more than 30 a day per Owner are answered 202 { accepted: false } and dropped.
+ * Never put what people wrote in it: the message and stack are cut and private details masked again
+ * on the server.
+ */
+export interface AppErrorInput {
+  /** True when the app had to stop or show the "something went wrong" page. */
+  fatal: boolean;
+  /** At most 500 characters. */
+  message: string;
+  /** At most 8,000 characters. */
+  stack?: string;
+  /** The page it happened on: a name from the app's own list, never a title or an id. */
+  screen?: string;
+  appVersion?: string;
+  platform: "IOS" | "ANDROID" | "WEB";
+  osVersion?: string;
+  /** When it happened (ISO date-time); a crash is sent the next time the app opens. */
+  at?: string;
 }

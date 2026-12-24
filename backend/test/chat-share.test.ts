@@ -113,7 +113,7 @@ it("shares the post its reply names once the reply is shown, and only then", asy
       claim: async () => (claims.shift() ?? null),
       finish: async (_reply: string, _claim: string, outcome: string, bodies: string[] | null) => { finished.push([outcome, bodies]); return stored; },
       shareReply: async (...args: unknown[]) => { shared.push(args); if (!saved) throw new Error("down"); return { saved }; },
-      memoryBegin: async () => ({ status: "OFF" }),
+      memoryBegin: async () => ({ status: "OFF" }), content: undefined,
     }, { get: (target, name) => (name in target ? target[name as keyof typeof target] : async () => ({})) }) as unknown as ChatPort;
     const claims = [claim];
     const traces: ReplyTrace[] = [];

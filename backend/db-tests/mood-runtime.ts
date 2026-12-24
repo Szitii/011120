@@ -7,7 +7,7 @@ import { PostgresChatAdapter } from "../src/chat/postgres.ts";
 import { ChatReplies, type ChatModel } from "../src/chat/replies.ts";
 import type { Chat, ChatSendResult, CompanionMoodResult, PlatformFeatures } from "../../contracts/chat.ts";
 
-// 家机的心情 (migration 0099): what a reply's mark sets, how it fades, and the Owner being away.
+// 家机的心情 (migration 0099): what a reply's mark sets, how it fades, and that the Owner being away changes nothing (0137).
 const connectionString = process.env.DATABASE_URL;
 if (!connectionString || process.env.COMPANION_SOCIAL_DEV_DATABASE !== "1") throw Error("Disposable seeded development database required.");
 const setup = createPgPool(connectionString);
@@ -105,33 +105,19 @@ try {
   assert.equal((await call(1, `companions/${A.companion}/mood`)).status, 404, "another Owner cannot read it");
   passed("only a fresh shown reply of the Owner's own Companion sets it");
 
-  // ---- the Owner away, and back ----
+  // ---- the Owner away, and back: it is no worse for it (migration 0137) ----
   await pool.query("delete from companion_private.companion_moods");
-  await pool.query("update companion_private.chat_messages set shown_at = shown_at - interval '2 days', typing_at = typing_at - interval '2 days' where chat_id = $1", [chat.id]);
-  assert.deepEqual(await mood(), { mood: "难过", strength: 1, cause: "主人有 2 天没来找我了" }, "a day away: a little sad");
-  await pool.query("update companion_private.chat_messages set shown_at = shown_at - interval '2 days', typing_at = typing_at - interval '2 days' where chat_id = $1", [chat.id]);
-  assert.deepEqual(await mood(), { mood: "难过", strength: 2, cause: "主人有 4 天没来找我了" }, "three days: sad, and no more than that");
-  // Something it felt after that (a greeting it wrote meanwhile, say) counts instead.
-  await pool.query("insert into companion_private.companion_moods(companion_id, mood, strength, cause) values ($1, '担心', 1, '主人是不是很忙')", [A.companion]);
-  assert.deepEqual(await mood(), { mood: "担心", strength: 1, cause: "主人是不是很忙" });
-  await pool.query("delete from companion_private.companion_moods");
-  // Back: the sadness stays a little while and fades like a bad mood.
-  const back = await reply(chat.id, "你回来啦");
-  assert.deepEqual(await mood(), { mood: "难过", strength: 2, cause: "主人隔了 4 天才来找我" });
-  const ownerLast = (await pool.query("select id from companion_private.chat_messages where chat_id = $1 and companion_id is null order by shown_at desc limit 1", [chat.id])).rows[0].id;
-  await pool.query("update companion_private.chat_messages set shown_at = shown_at - interval '3 hours', typing_at = null where id = $1", [ownerLast]);
-  assert.equal((await mood())?.strength, 1, "fading from the moment the Owner came back");
-  await pool.query("update companion_private.chat_messages set shown_at = shown_at - interval '2 hours', typing_at = null where id = $1", [ownerLast]);
-  assert.equal(await mood(), null);
-  // Or the Companion's own mood once it saw the Owner again.
-  await pool.query("update companion_private.chat_messages set shown_at = shown_at + interval '5 hours' where id = $1", [ownerLast]);
-  assert.equal((await mood())?.mood, "难过");
-  await reply(chat.id, "嗯嗯");
-  assert.deepEqual(await mood(), { mood: "难过", strength: 2, cause: "主人隔了 4 天才来找我" }, "what the Owner says after coming back does not end it");
-  await pool.query("update companion_private.chat_messages set shown_at = now(), typing_at = null where id = $1", [back.id]);
-  assert.deepEqual(await portA.saveMood(back.id, { mood: "开心", strength: 3, cause: "主人回来了" }), { saved: true });
-  assert.deepEqual(await mood(), { mood: "开心", strength: 3, cause: "主人回来了" });
-  passed("the Owner away makes it sad; once back, the sadness fades fast or gives way");
+  const back = await reply(chat.id, "嗯嗯");
+  for (const days of [2, 4, 30]) {
+    await pool.query("update companion_private.chat_messages set shown_at = shown_at - $2 * interval '1 day', typing_at = null where chat_id = $1", [chat.id, days]);
+    assert.equal(await mood(), null, `${days} more days without the Owner: calm`);
+    assert.equal((await context()).mood, null, "and that is what every turn, greeting and diary is told");
+  }
+  await reply(chat.id, "你回来啦");
+  assert.equal(await mood(), null, "nor is it hurt when the Owner is back");
+  await reply(chat.id, "太好了 [心情:开心 主人回来了]");
+  assert.deepEqual(await mood(), { mood: "开心", strength: 2, cause: "主人回来了" }, "what it feels comes from the talk");
+  passed("the Owner staying away does not make it sad");
 
   // ---- a deleted Companion's mood goes; signed-in users cannot reach the table or the server's function ----
   const direct = await pool.connect();

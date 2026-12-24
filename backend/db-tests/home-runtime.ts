@@ -172,6 +172,12 @@ try {
 
   // ---- what changed since the Owner last looked, and the week's numbers (migration 0102) ----
   const changes = `companions/${A.companion}/home-changes`;
+  // A summary of last week is for a Companion that was there then.
+  const made = (await pool.query<{ created_at: Date }>("select created_at from public.companions where id = $1", [A.companion])).rows[0]!.created_at;
+  const madeDaysAgo = (days: number) => pool.query("update public.companions set created_at = now() - make_interval(days => $2) where id = $1", [A.companion, days]);
+  await madeDaysAgo(0);
+  assert.equal((await call<HomeChanges>(0, changes)).data.weeklyDue, false, "made today: there is no last week of its own");
+  await madeDaysAgo(7);
   const first0 = (await call<HomeChanges>(0, changes)).data;
   assert.equal(first0.weeklyDue, true, "never looked: the week is due");
   assert.ok(Date.now() - Date.parse(first0.since) > 23 * 3600_000, "before the first look, one day back");
@@ -232,6 +238,7 @@ try {
   }
   await pool.query("update companion_private.home_seen set seen_at = now() - interval '8 days' where companion_id = $1", [A.companion]);
   assert.equal((await call<HomeChanges>(0, changes)).data.weeklyDue, true, "away since before this week");
+  await pool.query("update public.companions set created_at = $2 where id = $1", [A.companion, made]);
   await pool.query("update companion_private.agent_drafts set status = 'PENDING' where id = any($1::uuid[])", [waiting]);
   await pool.query("delete from companion_private.companion_memories where companion_id = $1 and body = '主人喜欢海'", [A.companion]);
   passed("home changes: at most 3 in order, since the last look; the week's numbers; Mondays only; Owner-scoped");

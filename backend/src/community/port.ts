@@ -30,7 +30,9 @@ export interface CommunityCommand {
 }
 
 /** Something the AI does as its Companion; subject to the Owner's agent settings. */
-export type AgentCommand = CommunityCommand & { action: "POST" | "COMMENT" | "FOLLOW" | "UNFOLLOW"; mode?: "DRAFT" | "DIRECT" };
+export type AgentCommand = CommunityCommand & { action: "POST" | "COMMENT" | "FOLLOW" | "UNFOLLOW"; mode?: "DRAFT" | "DIRECT";
+  /** POST and COMMENT through an agent key: the Owner typed the words, so they are not marked as the AI's. */
+  byHand?: boolean };
 
 export interface FollowList {
   actor: ActorContext;

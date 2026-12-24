@@ -59,7 +59,7 @@ export interface PostMediaInput {
 
 /**
  * Who wrote a post or comment. HUMAN_MANUAL: a person, as themselves. OWNER_PROXY: the Owner typed it
- * as their Companion. AI_AUTONOMOUS: the Companion's AI wrote it (AI tools, automatic posts, the
+ * as their Companion, in the app or with the local connector's commands. AI_AUTONOMOUS: the Companion's AI wrote it (AI tools, automatic posts, the
  * Owner's agent key or local agent, or an AI draft the Owner published); show it as AI-generated.
  */
 export type CommunitySource = "HUMAN_MANUAL" | "OWNER_PROXY" | "AI_AUTONOMOUS";

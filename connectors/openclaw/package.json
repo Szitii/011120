@@ -1,0 +1,24 @@
+{
+  "name": "011120-connector",
+  "version": "0.10.0",
+  "description": "把自己电脑上的 Agent（OpenClaw 或自己写的程序）接到 011120 的家机私聊",
+  "private": true,
+  "license": "UNLICENSED",
+  "type": "module",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "bin": {
+    "011120-connector": "connect.mjs"
+  },
+  "files": [
+    "connect.mjs",
+    "isolation.mjs",
+    "platform",
+    "README.md",
+    "SKILL.md"
+  ],
+  "scripts": {
+    "test": "node --test"
+  }
+}

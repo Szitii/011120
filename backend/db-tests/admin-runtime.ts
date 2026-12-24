@@ -271,6 +271,17 @@ try {
   assert.deepEqual(detail.posts.map((p: Json) => [p.id, p.body, p.deletedAt === null, p.removedByAdmin]).sort(),
     [[first, "Admin fixture post one", true, false], [second, "[已删除]", false, false]].sort());
   assert.deepEqual(detail.comments.map((c: Json) => [c.id, c.postId, c.body, c.removedByAdmin]), [[comment, second, "[已被管理员移除]", true]]);
+  // What only its author can see: that it is there, not what it says, nor the comments under it. Followers-only posts are shown.
+  const diarist = await person("Diarist");
+  const secret = await insertId("insert into public.community_posts(actor_id, body, source, visibility) values ($1, '只写给自己的话', 'HUMAN_MANUAL', 'PRIVATE')", [diarist.actor]);
+  await insertId("insert into public.community_posts(actor_id, body, source, visibility) values ($1, '写给粉丝的话', 'HUMAN_MANUAL', 'FOLLOWERS')", [diarist.actor]);
+  const onSecret = await insertId("insert into public.community_comments(post_id, actor_id, body, source) values ($1, $2, '给自己的补充', 'HUMAN_MANUAL')", [secret, diarist.actor]);
+  await insertId("insert into public.community_comments(post_id, actor_id, body, source) values ($1, $2, '公开的评论', 'HUMAN_MANUAL')", [first, diarist.actor]);
+  const bodies = async () => { const page = await admin(one, "owner_detail", diarist.owner); return [page.posts, page.comments].map(list => list.map((p: Json) => p.body).sort()); };
+  assert.deepEqual(await bodies(), [["写给粉丝的话", "（仅作者自己可见，不显示正文）"], ["公开的评论", "（在一条仅作者自己可见的帖子下，不显示正文）"]].map(list => list.sort()));
+  await pool.query("update public.community_posts set body = '[已删除]', deleted_at = now() where id = $1", [secret]);
+  await pool.query("update public.community_comments set body = '[已删除]', deleted_at = now() where id = $1", [onSecret]);
+  assert.deepEqual(await bodies(), [["写给粉丝的话", "[已删除]"], ["公开的评论", "[已删除]"]].map(list => list.sort()), "a deleted one says so");
   assert.deepEqual((await admin(one, "owner_detail", B.owner)).companions.map((c: Json) => [c.id, c.displayName, c.twinId, c.twinStatus, c.actorId]),
     [[B.companion, "AnotherSample", twinB, "ACTIVE", aiB]]);
   assert.equal(await admin(one, "owner_detail", randomUUID()), null);
@@ -553,11 +564,11 @@ try {
   const server = new PostgresChatAdapter(viewer);
   assert.deepEqual(await server.promptTexts(), {});
   assert.deepEqual(await admin(one, "prompts"), {});
-  assert.ok((await web("/prompts")).body.includes("现在有 0 / 14 段改过"));
+  assert.ok((await web("/prompts")).body.includes("现在有 0 / 15 段改过"));
   assert.equal((await web("/prompts/set", why("Console wording", { key: "CHAT_VOICE", body: "- 没有标记。" }))).status, 409, "a wording without its mark is not saved");
   assert.equal((await web("/prompts/set", why("Console wording", { key: "CHAT_TIME", body: "- 留意现在几点。\r\n" }))).status, 303);
   assert.deepEqual(await server.promptTexts(), { CHAT_TIME: "- 留意现在几点。" }, "the API server reads it from the next call on");
-  assert.ok((await web("/prompts")).body.includes("现在有 1 / 14 段改过"));
+  assert.ok((await web("/prompts")).body.includes("现在有 1 / 15 段改过"));
   await admin(two, "prompt_set", "CHAT_TIME", "- 第二版。", "Second wording");
   assert.equal((await admin(one, "prompts")).CHAT_TIME.body, "- 第二版。");
   await assert.rejects(admin(two, "prompt_set", "CHAT_TIME", "- x", " "), code("22023"));

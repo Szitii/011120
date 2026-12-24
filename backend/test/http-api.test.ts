@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { MvpApiBoundary, ApiAuthenticationError, type MvpHttpRequest, type OwnerApiPort } from "../src/http/index.ts";
 import { PostgresPersistenceError } from "../src/persistence/postgres/index.ts";
+import { Buckets, RequestLimits } from "../src/http/limits.ts";
 import { signedInAt } from "../src/http/supabase-owner-session.ts";
+import { NEUTRAL_NAME } from "../src/chat-log/twin.ts";
+import { CHAT_LOG_CONSENT } from "../../contracts/legal.ts";
 
 const id = (n: string) => `00000000-0000-4000-8000-${n.padStart(12, "0")}`;
 const ownerId = id("1");
@@ -101,6 +104,16 @@ class OwnerPort implements OwnerApiPort {
       twin: { id: id("61"), companionId: input.companionId, activeSocialPersonaId: id("60"), status: "ACTIVE", autonomyMode: input.autonomyMode },
     };
   }
+  twinOpen = true;
+  async chatLogTwinOpen() { return this.twinOpen; }
+  async legalStatus() {
+    this.calls.push({ name: "legal-status", input: undefined });
+    return { required: true, documents: [{ key: "TERMS" as const, version: 1, acceptedVersion: null, acceptedAt: null }] };
+  }
+  async acceptLegal(documents: Parameters<OwnerApiPort["acceptLegal"]>[0]) {
+    this.calls.push({ name: "legal-accept", input: documents });
+    return { required: true, documents: [{ key: "TERMS" as const, version: 1, acceptedVersion: 1, acceptedAt: "2026-12-23T00:00:00.000Z" }] };
+  }
   async approveCompanionImport(input: Parameters<OwnerApiPort["approveCompanionImport"]>[0]) {
     this.calls.push({ name: "import-approve", input });
     return { id: id("51"), companionId: input.companionId ?? id("52"), version: 1, displayName: "SampleCompanion", personaTraits: [], speakingStyle: {}, values: [], boundaries: [], aspirations: [], appearance: {}, sourceManifest: { importId: input.importId, originalSha256: "a".repeat(64), parserVersion: "import-parser/1", policyVersion: "import-policy/1", approvedCandidateIds: input.approvedCandidateIds }, contentHash: "b".repeat(64), createdBy: "IMPORT_FIREWALL" as const, approvedByOwnerAt: "2026-09-18T00:00:00.000Z" };
@@ -123,6 +136,8 @@ const harness = () => {
       return { ownerId, owner };
     } },
     id: () => fixedId,
+    // One test here sends more imports in a second than an Owner may in an hour.
+    limits: new RequestLimits(undefined, undefined, new Buckets(1000, 1)),
   });
   return { api, owner };
 };
@@ -393,7 +408,7 @@ describe("server-only MVP HTTP/API boundary", () => {
     // Looking at an export keeps nothing.
     assert.equal(owner.calls.length, 0);
 
-    const created = await api.handle(request("POST", "/v0/companion-imports/chat-log", { text, speaker: "阿青", name: "青青" }, { "idempotency-key": "chat-log-key-00001" }));
+    const created = await api.handle(request("POST", "/v0/companion-imports/chat-log", { text, speaker: "阿青", name: "青青", consent: true }, { "idempotency-key": "chat-log-key-00001" }));
     assert.equal(created.status, 201);
     const review = created.body as { status: string; parserVersion: string; sourceFormat: string; draft: { candidates: { field: string; approvable: boolean }[] }; findings: unknown[];
       chatLog: { format: string; messages: number; examples: number } };
@@ -403,14 +418,15 @@ describe("server-only MVP HTTP/API boundary", () => {
     assert.deepEqual([review.chatLog.format, review.chatLog.messages], ["PLAIN_TEXT", 40]);
     assert.ok(review.chatLog.examples >= 20);
     // What is handed on to be kept is the card made of the export, not the export.
-    const kept = owner.calls.at(-1)!.input as { rawPayload: string; byteLength: number; parserVersion: string };
+    const kept = owner.calls.at(-1)!.input as { rawPayload: string; byteLength: number; parserVersion: string; twinStatementVersion: number };
+    assert.equal(kept.twinStatementVersion, CHAT_LOG_CONSENT.version, "with the statement the Owner agreed to");
     const card = JSON.parse(kept.rawPayload) as { spec: string; data: { name: string; persona: string; mes_example: string } };
     assert.deepEqual([card.spec, card.data.name, Object.keys(card.data).sort()], ["chara_card_v2", "青青", ["mes_example", "name", "persona"]]);
     assert.match(card.data.mes_example, /^主人：在吗\d+\n青青：在的\d+/);
     assert.equal(kept.byteLength, Buffer.byteLength(kept.rawPayload));
-    // The Companion is called what the export calls the person when no name is given.
-    const named = await api.handle(request("POST", "/v0/companion-imports/chat-log", { text, speaker: "阿青" }, { "idempotency-key": "chat-log-key-00002" }));
-    assert.equal((JSON.parse((owner.calls.at(-1)!.input as { rawPayload: string }).rawPayload) as { data: { name: string } }).data.name, "阿青");
+    // Without a name it gets a neutral one, not the name in the export.
+    const named = await api.handle(request("POST", "/v0/companion-imports/chat-log", { text, speaker: "阿青", consent: true }, { "idempotency-key": "chat-log-key-00002" }));
+    assert.equal((JSON.parse((owner.calls.at(-1)!.input as { rawPayload: string }).rawPayload) as { data: { name: string } }).data.name, NEUTRAL_NAME);
     assert.equal(named.status, 201);
 
     const calls = owner.calls.length;
@@ -419,16 +435,63 @@ describe("server-only MVP HTTP/API boundary", () => {
       return [response.status, (response.body as { code: string }).code];
     };
     assert.deepEqual(await refused("/v0/companion-imports/chat-log", { text, speaker: "阿青" }, {}), [400, "IDEMPOTENCY_KEY_REQUIRED"]);
-    assert.deepEqual(await refused("/v0/companion-imports/chat-log", { text, speaker: "阿青", extra: 1 }), [400, "INVALID_REQUEST"]);
-    assert.deepEqual(await refused("/v0/companion-imports/chat-log", { text: 5, speaker: "阿青" }), [400, "INVALID_REQUEST"]);
-    assert.deepEqual(await refused("/v0/companion-imports/chat-log", { text, speaker: "阿青", name: "" }), [400, "INVALID_REQUEST"]);
-    assert.deepEqual(await refused("/v0/companion-imports/chat-log", { text }), [400, "INVALID_REQUEST"]);
-    assert.deepEqual(await refused("/v0/companion-imports/chat-log", { text: "nothing to read", speaker: "阿青" }), [400, "CHAT_LOG_UNREADABLE"]);
-    assert.deepEqual(await refused("/v0/companion-imports/chat-log", { text, speaker: "谁" }), [400, "CHAT_LOG_SPEAKER_UNKNOWN"]);
-    assert.deepEqual(await refused("/v0/companion-imports/chat-log", { text: "我：在吗\n阿青：在\n我：好\n阿青：嗯", speaker: "阿青" }), [400, "CHAT_LOG_TOO_SHORT"]);
+    assert.deepEqual(await refused("/v0/companion-imports/chat-log", { text, speaker: "阿青", consent: true, extra: 1 }), [400, "INVALID_REQUEST"]);
+    assert.deepEqual(await refused("/v0/companion-imports/chat-log", { text: 5, speaker: "阿青", consent: true }), [400, "INVALID_REQUEST"]);
+    assert.deepEqual(await refused("/v0/companion-imports/chat-log", { text, speaker: "阿青", name: "", consent: true }), [400, "INVALID_REQUEST"]);
+    assert.deepEqual(await refused("/v0/companion-imports/chat-log", { text, consent: true }), [400, "INVALID_REQUEST"]);
+    assert.deepEqual(await refused("/v0/companion-imports/chat-log", { text: "nothing to read", speaker: "阿青", consent: true }), [400, "CHAT_LOG_UNREADABLE"]);
+    assert.deepEqual(await refused("/v0/companion-imports/chat-log", { text, speaker: "谁", consent: true }), [400, "CHAT_LOG_SPEAKER_UNKNOWN"]);
+    assert.deepEqual(await refused("/v0/companion-imports/chat-log", { text: "我：在吗\n阿青：在\n我：好\n阿青：嗯", speaker: "阿青", consent: true }), [400, "CHAT_LOG_TOO_SHORT"]);
     assert.deepEqual(await refused("/v0/chat-logs/speakers", { text: "" }), [400, "INVALID_REQUEST"]);
     assert.deepEqual(await refused("/v0/chat-logs/speakers", { text, speaker: "阿青" }), [400, "INVALID_REQUEST"]);
+    // Nobody's twin without the declaration, and none at all while the operators' switch is off.
+    for (const consent of [undefined, false, "true"]) {
+      assert.deepEqual(await refused("/v0/companion-imports/chat-log", { text, speaker: "阿青", ...(consent === undefined ? {} : { consent }) }), [400, "CONSENT_REQUIRED"]);
+    }
+    owner.twinOpen = false;
+    assert.deepEqual(await refused("/v0/chat-logs/speakers", { text }), [403, "FEATURE_OFF"]);
+    assert.deepEqual(await refused("/v0/companion-imports/chat-log", { text, speaker: "阿青", consent: true }), [403, "FEATURE_OFF"]);
+    owner.twinOpen = true;
     assert.deepEqual(await refused("/v0/chat-logs/speakers", { text: "nothing to read" }), [400, "CHAT_LOG_UNREADABLE"]);
+    assert.equal(owner.calls.length, calls);
+  });
+
+  it("brings an AI companion by its chats or by its moving letter, as an import review", async () => {
+    const { api, owner } = harness();
+    const post = (path: string, body: unknown, key = "ai-import-key-00001") => api.handle(request("POST", `/v0/companion-imports/${path}`, body, { "idempotency-key": key }));
+    const messages = Array.from({ length: 12 }, (_, n) => [{ role: "USER", text: n === 5 ? "我对花生过敏" : `在吗${n}`, at: 1_700_000_000_000 + n }, { role: "ASSISTANT", text: `我在呢${n}` }]).flat();
+    const chat = await post("ai-chat", { source: "CLAUDE", name: "小满", messages });
+    assert.equal(chat.status, 201);
+    const review = chat.body as { parserVersion: string; draft: { candidates: { field: string; approvable: boolean }[] }; aiChat: unknown };
+    assert.deepEqual([review.parserVersion, review.aiChat], ["ai-chat/0.1.0", { messages: 12, examples: 12 }]);
+    assert.deepEqual(review.draft.candidates.map(candidate => [candidate.field, candidate.approvable]), [["displayName", true], ["body", true], ["dialogueExamples", true], ["memory", true]]);
+    // What is handed on to be kept is the card made of the chat, not the chat.
+    assert.deepEqual(Object.keys((JSON.parse((owner.calls.at(-1)!.input as { rawPayload: string }).rawPayload) as { data: object }).data).sort(), ["memories", "mes_example", "name", "persona"]);
+
+    const asked = await api.handle(request("GET", "/v0/companion-imports/letter-request"));
+    assert.equal(asked.status, 200);
+    assert.match((asked.body as { text: string }).text, /^想请你帮我写一封「搬家信」/);
+    const letter = await post("letter", { text: "【名字】小满\n【性格】慢热\n【要记得的事】\n- 你怕黑\n- 你爱喝粥", name: "备用" });
+    assert.equal(letter.status, 201);
+    const read = letter.body as { parserVersion: string; draft: { candidates: { field: string; value: unknown }[] } };
+    assert.equal(read.parserVersion, "letter/0.1.0");
+    assert.deepEqual(read.draft.candidates.filter(candidate => candidate.field !== "body").map(candidate => candidate.value), ["小满", "主人怕黑", "主人爱喝粥"]);
+
+    const calls = owner.calls.length;
+    const refused = async (path: string, body: unknown) => {
+      const response = await post(path, body);
+      return [response.status, (response.body as { code: string }).code];
+    };
+    const good = { source: "CHATGPT", name: "小满", messages };
+    for (const bad of [{ ...good, source: "GEMINI" }, { ...good, name: "" }, { ...good, messages: [] }, { ...good, messages: "x" }, { ...good, messages: [null] }, { ...good, messages: ["x"] }, { ...good, extra: 1 },
+      { ...good, messages: [{ role: "SYSTEM", text: "x" }] }, { ...good, messages: [{ role: "USER", text: 1 }] }, { ...good, messages: [{ role: "USER", text: "x", at: "now" }] }, { ...good, messages: [{ role: "USER", text: "x", at: 1e300 }] }, { ...good, messages: [{ role: "USER", text: "x", id: "1" }] }]) {
+      assert.deepEqual(await refused("ai-chat", bad), [400, "INVALID_REQUEST"], JSON.stringify(bad).slice(0, 80));
+    }
+    assert.deepEqual(await refused("ai-chat", { ...good, messages: messages.slice(0, 8) }), [400, "CHAT_LOG_TOO_SHORT"]);
+    for (const bad of [{}, { text: "" }, { text: "长".repeat(20_001) }, { text: "x", name: "" }, { text: "x", speaker: "y" }]) assert.deepEqual(await refused("letter", bad), [400, "INVALID_REQUEST"]);
+    assert.deepEqual(await refused("letter", { text: "【性格】慢热" }), [400, "IMPORT_NAME_REQUIRED"]);
+    assert.deepEqual(await refused("letter", { text: (asked.body as { text: string }).text, name: "小满" }), [400, "LETTER_UNREADABLE"]);
+    assert.equal((await api.handle(request("POST", "/v0/companion-imports/letter", { text: "x" }))).status, 400, "an Idempotency-Key is needed");
     assert.equal(owner.calls.length, calls);
   });
 
@@ -517,7 +580,8 @@ describe("server-only MVP HTTP/API boundary", () => {
     const owner = new OwnerPort();
     const used: string[] = [];
     const chat = { ownerBirthDate: async () => { used.push("birth"); return { birthDate: null, minor: false }; },
-      support: async () => { used.push("support"); return { items: [], unread: 0, nextCursor: null }; } };
+      support: async () => { used.push("support"); return { items: [], unread: 0, nextCursor: null }; },
+      addAppError: async () => true };
     const api = new MvpApiBoundary({
       sessions: { resolve: async (token) => ({ ownerId, owner, chat: chat as never,
         ...(token === "owner-token" ? { ageGate: "BIRTH_DATE_REQUIRED" as const } : token === "young" ? { ageGate: "UNDERAGE" as const } : {}) }) },
@@ -533,6 +597,65 @@ describe("server-only MVP HTTP/API boundary", () => {
     assert.deepEqual(await as("young", "/v0/identity-context"), [403, "UNDERAGE"]);
     assert.deepEqual([(await as("owner-token", "/v0/owner/birth-date"))[0], (await as("young", "/v0/support"))[0], used], [200, 200, ["birth", "support"]]);
     assert.deepEqual((await api.handle(request("GET", "/v0/account/standing"))).body, { status: "ACTIVE", ageGate: "BIRTH_DATE_REQUIRED" });
+    assert.equal((await api.handle(request("POST", "/v0/app-errors", { fatal: true, message: "broke", platform: "IOS" }))).status, 202, "the page that asks for the date may be what broke");
     assert.deepEqual(await as("grown", "/v0/identity-context"), [200, undefined], "an adult is let in");
+  });
+
+  it("the papers in force: until they are agreed to, an Owner can read and accept them and what the age gate leaves open, and nothing else", async () => {
+    const owner = new OwnerPort();
+    const used: string[] = [];
+    const chat = { ownerBirthDate: async () => { used.push("birth"); return { birthDate: null, minor: false }; },
+      exportAccount: async () => { used.push("export"); return "{}"; },
+      support: async () => { used.push("support"); return { items: [], unread: 0, nextCursor: null }; } };
+    const agent = { keyId: id("70"), companionId: id("71"), scopes: ["COMMUNITY_READ"] };
+    const api = new MvpApiBoundary({
+      sessions: { resolve: async (token) => ({ ownerId, owner, chat: chat as never,
+        ...(token === "agent" || token === "agent-young" ? { agent } : {}),
+        ...(token === "agreed" ? {} : token === "agent-young" ? { ageGate: "UNDERAGE" as const } : { legalGate: true as const }),
+        ...(token === "both" ? { ageGate: "BIRTH_DATE_REQUIRED" as const } : {}) }) },
+      id: () => fixedId,
+    });
+    const as = (token: string, method: string, path: string, body?: unknown) => api.handle(request(method, path, body, { authorization: `Bearer ${token}` }))
+      .then(r => [r.status, (r.body as { code?: string }).code]);
+    for (const path of ["/v0/identity-context", "/v0/chats", "/v0/features", "/v0/legalx", "/v0/community/feed?actorKind=OWNER&actorId=" + ownerId]) {
+      assert.deepEqual(await as("owner-token", "GET", path), [403, "LEGAL_CONSENT_REQUIRED"], path);
+    }
+    for (const path of ["/v0/legal", "/v0/account/standing", "/v0/owner/birth-date", "/v0/support", "/v0/export"]) assert.equal((await as("owner-token", "GET", path))[0], 200, path);
+    assert.deepEqual(used, ["birth", "support", "export"]);
+    // Without a birth date as well: the papers first, and they can be read then too.
+    assert.deepEqual([await as("both", "GET", "/v0/chats"), (await as("both", "GET", "/v0/legal"))[0]], [[403, "LEGAL_CONSENT_REQUIRED"], 200]);
+    // An agent is let in where its Owner is.
+    assert.deepEqual(await as("agent", "GET", "/v0/agent/capabilities"), [403, "LEGAL_CONSENT_REQUIRED"]);
+    assert.deepEqual(await as("agent-young", "GET", "/v0/agent/capabilities"), [403, "UNDERAGE"]);
+
+    const accept = (documents: unknown) => as("owner-token", "PUT", "/v0/legal/accept", { documents });
+    assert.equal((await accept([{ key: "TERMS", version: 1 }, { key: "PRIVACY", version: 2 }]))[0], 200);
+    assert.deepEqual(owner.calls.at(-1), { name: "legal-accept", input: { TERMS: 1, PRIVACY: 2 } });
+    for (const documents of [undefined, [], {}, [null], [{ key: "COOKIES", version: 1 }], [{ key: "TERMS" }], [{ key: "TERMS", version: 0 }],
+      [{ key: "TERMS", version: "1" }], [{ key: "TERMS", version: 1 }, { key: "TERMS", version: 1 }]]) {
+      assert.deepEqual(await accept(documents), [400, "INVALID_REQUEST"], JSON.stringify(documents));
+    }
+    owner.acceptLegal = async () => { throw new PostgresPersistenceError("INVALID_STATE", "legal documents outdated"); };
+    assert.deepEqual(await accept([{ key: "TERMS", version: 1 }]), [409, "INVALID_STATE"], "not the version in force");
+  });
+
+  it("tells a sign-in whose account was just closed so, and nothing else", async () => {
+    const standing = { status: "CLOSED" as const, since: "2026-12-23T00:00:00.000Z", purgeAfter: "2027-01-22T00:00:00.000Z" };
+    const api = new MvpApiBoundary({ sessions: { resolve: async () => ({ ownerId, owner: new OwnerPort(), standing }) }, id: () => fixedId });
+    assert.deepEqual((await api.handle(request("GET", "/v0/account/standing"))).body, standing);
+    for (const path of ["/v0/support", "/v0/chats", "/v0/legal"]) {
+      const refused = await api.handle(request("GET", path));
+      assert.deepEqual([refused.status, (refused.body as { code: string }).code], [403, "FORBIDDEN"], path);
+    }
+  });
+
+  it("says why a 分身 is refused by the database: the switch, and the community it stays out of", async () => {
+    const { api, owner } = harness();
+    const approve = () => api.handle(request("POST", `/v0/companion-imports/${id("50")}/approve`, { approvedCandidateIds: ["candidate-displayName"] }, { "idempotency-key": "approve-key-000001" }))
+      .then(r => [r.status, (r.body as { code: string }).code]);
+    for (const [message, status, code] of [["feature off", 403, "FEATURE_OFF"], ["twin stays private", 409, "TWIN_PRIVATE"], ["twin consent missing", 409, "INVALID_STATE"]] as const) {
+      owner.approveCompanionImport = async () => { throw new PostgresPersistenceError("INVALID_STATE", message); };
+      assert.deepEqual(await approve(), [status, code]);
+    }
   });
 });

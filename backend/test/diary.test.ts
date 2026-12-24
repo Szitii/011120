@@ -155,9 +155,9 @@ it("builds the diary prompt from the persona, the masked chat and own posts", ()
   assert.match(user, /【主人】（在小家里抱了抱你）/);
   assert.match(user, /- 【帖子】雨天 适合发呆/);
   assert.match(user, new RegExp(`- 【评论】${"好".repeat(200)}……`));
-  assert.match(system, /- 写到主人时用「你」，不写「主人」这两个字。/);
+  assert.match(system, /- 写到主人时，用你平时对 TA 的叫法（[^）]*）；没有的话，就用「你」。材料里的「主人」只是标明是谁：你平时不这么叫 TA，就不写这两个字。/);
   // With a name, a time zone and real times: the name, today's date and a time line per day.
-  const dated = diaryPrompt(job({ ownerName: "阿澈", timeZone: "Asia/Shanghai", messages: [
+  const dated = diaryPrompt(job({ ownerName: "阿澈", companion: { ...job().companion, settings: { ...job().companion.settings, preferredUserTitle: "阿澈" } }, timeZone: "Asia/Shanghai", messages: [
     { companionId: null, body: "晚安", action: null, sentAt: "2026-11-25T15:40:00Z" },
     { companionId: null, body: "早", action: null, sentAt: "2026-11-26T00:10:00Z" },
   ] }), [], {}, new Date("2026-11-26T13:00:00Z"));
@@ -198,17 +198,17 @@ it("writes a diary through a platform model: booked as a diary entry, with the d
   assert.deepEqual(await new PlatformChatModel(new ChatCatalog(file, {}), call).diary(job(), { port: diaryPort().port, signal }),
     { failed: "UNAVAILABLE" });
 
-  // Memories it notes down: always on the cheap model, booked within the ledger's 8000 input tokens for this reason.
+  // Memories it notes down: always on the cheap model, booked within what the ledger allows for this reason (16000 input, 1500 output tokens).
   const noted: Booking[] = [];
   const notesPort = (decision: ReservationDecision = { decision: "RESERVED", transactionId: "tx" }) => ({ ...diaryPort().port,
     memoryReserve: async (_companion: string, _claim: string, booking: Booking) => { noted.push(booking); return decision; } }) as ChatPort;
-  const long = Array.from({ length: 80 }, (_, i) => ({ companionId: null, body: `${i}`.padEnd(200, "字"), action: null, sentAt: "2026-11-25T02:00:00Z" }));
+  const long = Array.from({ length: 40 }, (_, i) => ({ companionId: null, body: `${i}`.padEnd(200, "字"), action: null, sentAt: "2026-11-25T02:00:00Z" }));
   const notes: MemoryJob = { status: "WRITE", claimId: "c", companion: job().companion, messages: long,
     known: Array.from({ length: 60 }, (_, i) => ({ id: `m${i}`, source: "OWNER", body: "记".repeat(400) })) };
   const lines: CallModel = async model => { called.push(model.model); return { text: "- 主人怕黑\n- 主人周三生日", inputTokens: 500, outputTokens: 20, refused: false, cutOff: false }; };
   called.length = 0;
-  assert.deepEqual(await new PlatformChatModel(catalog, lines).memory(notes, { port: notesPort(), signal }), { memories: [{ body: "主人怕黑", replaces: null }, { body: "主人周三生日", replaces: null }], followUps: [] });
-  assert.deepEqual([called, noted.map(b => [b.model, b.outputTokens, b.inputTokens < 8000])], [["claude-small"], [["claude-small", 300, true]]]);
+  assert.deepEqual(await new PlatformChatModel(catalog, lines).memory(notes, { port: notesPort(), signal }), { memories: [{ body: "主人怕黑", replaces: null }, { body: "主人周三生日", replaces: null }], followUps: [], summary: null });
+  assert.deepEqual([called, noted.map(b => [b.model, b.outputTokens, b.inputTokens > 8000 && b.inputTokens < 16000])], [["claude-small"], [["claude-small", 1500, true]]]);
   assert.deepEqual(await new PlatformChatModel(catalog, lines).memory(notes, { port: notesPort({ decision: "QUOTA" }), signal }), { failed: "QUOTA" });
   assert.deepEqual(await new PlatformChatModel(catalog, refusing).memory(notes, { port: notesPort(), signal }), { refused: true });
   assert.deepEqual(await new PlatformChatModel(new ChatCatalog(file, {}), lines).memory(notes, { port: notesPort(), signal }), { failed: "UNAVAILABLE" });

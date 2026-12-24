@@ -8,21 +8,23 @@
  * If the server stops halfway, the claim expires after two minutes and the next request that
  * touches the chat picks it up again.
  *
- * After the replies of a one-to-one chat the Companion may note down what is worth remembering
- * (remember); the database decides whether the Owner asked for it and enough was said. A note
- * may take the place of an older memory of its own that no longer holds.
+ * After the replies of a one-to-one chat, and once the talk has gone quiet, the Companion may note
+ * down what is worth remembering and bring its summary of the chat up to date (remember); the
+ * database decides whether the Owner asked for it and enough was said. A note may take the place of
+ * an older memory of its own that no longer holds.
  *
- * A Companion also writes without being written to (reachOut): when the Owner has been away and
- * asked for that, and to deliver a reminder it promised. The scheduler asks every minute and the
- * database decides; such a turn is written like any other.
+ * A Companion also writes without being written to: when the Owner has been away and asked for
+ * that, to deliver a reminder it promised (reachOut), and its very first word (firstWord). The
+ * scheduler asks every minute and the database decides; such a turn is written like any other.
  */
-import { ACTION_TEXT, MAX_FOLLOW_UPS, MAX_NOTES, MAX_REPLY_MESSAGES, answersAction, localStamp, mergeReplyMessages, moodTone, splitAction, splitFollowUps, splitMood, splitReminders, splitShare, splitVoice, unvoiced, voiced } from "./prompt.ts";
+import { ACTION_TEXT, MAX_FOLLOW_UPS, MAX_NOTES, MAX_REPLY_MESSAGES, answersAction, localStamp, mergeReplyMessages, moodTone, splitAction, splitCrisis, splitFollowUps, splitMood, splitReminders, splitShare, splitVoice, unvoiced, voiced } from "./prompt.ts";
 import { pictureActivity, sanitizeActivities, type ChatActivity } from "./activities.ts";
 import { applyRules } from "./reply-rules.ts";
 import { maskCredentials } from "../companion-import/policy.ts";
 import type { CompanionAction } from "../../../contracts/companion-actions.ts";
 import { SafetyPipeline } from "./safety.ts";
-import { helpNumbers, turnCrisis } from "./crisis.ts";
+import { CARING_WAY_OUT, childAmong, settingOf, stops, wayOut } from "../content/guard.ts";
+import { helpNumbers, turnCrisis, type CrisisLevel } from "./crisis.ts";
 import { promptLines, usablePromptTexts } from "./prompt-texts.ts";
 import type { ConnectionFailure, DiaryWriteResult } from "../../../contracts/chat.ts";
 import type {
@@ -31,8 +33,9 @@ import type {
 import type { Pictures } from "./pictures.ts";
 import { ProviderError } from "./providers.ts";
 import type { Toolbox } from "../tools/box.ts";
-import { OWN_VOICE, SpeechError, type Clip, type Emotion, type SpokenVoice, type Voices } from "./voices.ts";
+import { OWN_VOICE, outOfMoney, SpeechError, type Clip, type Emotion, type SpokenVoice, type Voices } from "./voices.ts";
 import type { Weather } from "./weather.ts";
+import { persistenceError } from "../persistence/postgres/types.ts";
 
 /**
  * What a model made of a turn: 1 to 3 short messages, like texting (more are joined into the
@@ -61,22 +64,26 @@ export type DiaryAnswer = { text: string } | { refused: true } | { failed: "UNAV
 /** A community post the model wrote on its own; `pass` when it had nothing to say. */
 export type PostAnswer = DiaryAnswer | { pass: true };
 
-/** What the model found worth remembering: 0 to 2 sentences, each new or in place of an older memory, and 0 to 2 follow-ups. */
 /** A day of its own life (a few lines), or why there is none. */
 export type LifeAnswer = { text: string | null } | Exclude<DiaryAnswer, { text: string }>;
 
-export type MemoryAnswer = { memories: MemoryNote[]; followUps?: FollowUpNote[] } | Exclude<DiaryAnswer, { text: string }>;
+/**
+ * What the model found worth remembering: a few sentences, each new or in place of an older memory, and
+ * 0 to 2 follow-ups; and the chat's running summary brought up to date (null or left out: it wrote none).
+ */
+export type MemoryAnswer = { memories: MemoryNote[]; followUps?: FollowUpNote[]; summary?: string | null } | Exclude<DiaryAnswer, { text: string }>;
 
 /**
  * Why one message of a reply is, or is not, a voice message. SPOKEN: a clip was made. NO_VOICE: the
  * Owner chose none. VOICE_UNAVAILABLE: the chosen voice cannot be made on this server. NO_MARK: the
- * model wrote it as text. MERGED: lines past the third, joined. REDACTED: the safety scan changed
- * it. TOO_LONG: over 120 characters. OVER_LIMIT: today's voice messages are used up. LIMIT_UNKNOWN:
- * the count could not be read. SPEECH_TIMEOUT and SPEECH_FAILED (with the provider's status when
+ * model wrote it as text. MERGED: lines past the third, joined. REDACTED: it holds a phone number or
+ * an address, which the speech provider is not given. TOO_LONG: over 120 characters. OVER_LIMIT: today's
+ * voice messages are used up. PLATFORM_LIMIT: the platform's daily spending cap leaves no room for voice.
+ * LIMIT_UNKNOWN: the count could not be read. SPEECH_TIMEOUT and SPEECH_FAILED (with the provider's status when
  * it gave one): the speech provider.
  */
 export type VoiceResult = "SPOKEN" | "NO_VOICE" | "VOICE_UNAVAILABLE" | "NO_MARK" | "MERGED" | "REDACTED" | "TOO_LONG"
-  | "OVER_LIMIT" | "LIMIT_UNKNOWN" | "SPEECH_TIMEOUT" | `SPEECH_FAILED${string}`;
+  | "OVER_LIMIT" | "PLATFORM_LIMIT" | "LIMIT_UNKNOWN" | "SPEECH_TIMEOUT" | `SPEECH_FAILED${string}`;
 
 /**
  * One line per turn, so "why did this reply come as text?" and "why did it write to me at nine?"
@@ -87,9 +94,10 @@ export type VoiceResult = "SPOKEN" | "NO_VOICE" | "VOICE_UNAVAILABLE" | "NO_MARK
  * not saved. `web`: OFF when the model was not offered the web; else how many searches it ran, or
  * REFUSED when the provider would not take the tool and the reply was written without.
  * `webTokens`: for a reply that was offered the web, the input tokens it was billed, which hold
- * what the searches brought back (16,000 are booked for a reply; a searched one may come back with more).
+ * what the searches brought back (32,000 are booked for a reply; a searched one may come back with more).
  * `key` BACKUP: the platform's first key for the provider could not make the call and the backup did
  * (time to look at the first one). `connection`: why the Owner's own key or agent gave no usable answer.
+ * `unstored`: what the database said when it did not take the reply (PersistenceErrorCode and SQLSTATE).
  */
 export interface ReplyTrace {
   event: "chat_reply";
@@ -103,6 +111,7 @@ export interface ReplyTrace {
   speechMs: number;
   voice: VoiceResult[];
   stored: boolean;
+  unstored?: string;
   web: number | "REFUSED" | "OFF";
   webTokens?: number;
   key?: "BACKUP";
@@ -121,6 +130,8 @@ export interface ReplyTrace {
   shared?: true;
   /** How many follow-ups the reply's marks said it dealt with (and were removed). Left out when none. */
   followUpsDone?: number;
+  /** The model read a crisis in the Owner's words that the word list had not (or not as serious), and it was recorded. */
+  crisis?: CrisisLevel;
 }
 
 /**
@@ -139,8 +150,8 @@ export class ConnectionFailed extends Error {
 /**
  * One line per attempt at noting memories down, so "why does it remember this, and why not that?"
  * has somewhere to start: how it ended, how many sentences the model gave and the scan let through
- * (`kept`), and how many of them became a new memory or took the place of an older one. Never the
- * sentences themselves.
+ * (`kept`), how many of them became a new memory or took the place of an older one, how many
+ * messages it read, and whether it wrote the chat's summary. Never the sentences themselves.
  */
 export interface MemoryTrace {
   event: "chat_memory";
@@ -151,6 +162,8 @@ export interface MemoryTrace {
   replaced: number;
   /** Follow-ups added (only while the switch is on). */
   followUps?: number;
+  read: number;
+  summary: boolean;
 }
 
 /**
@@ -193,6 +206,8 @@ class ModelTimeout extends Error {
 const MAX_MESSAGES = MAX_REPLY_MESSAGES;
 /** All the looking at pictures of one turn; what is not described by then waits for the next turn. */
 const LOOK_TIMEOUT_MS = 25_000;
+/** Only pictures of this many latest messages are still looked at: an old one nobody described is not paid for now. */
+const LOOKED_AT_MESSAGES = 30;
 /** The pictures of this many latest messages are handed to a model that takes pictures, four at most. */
 const RECENT_MESSAGES = 6;
 const MAX_PICTURES = 4;
@@ -267,7 +282,14 @@ export const devChatModel: ChatModel = {
 
 type Answered = [outcome: ChatOutcome, bodies: string[] | null, clips?: (Clip | null)[] | undefined, action?: CompanionAction | undefined,
   reminders?: ReminderChange | undefined, mood?: MoodChange | undefined, activities?: ChatActivity[] | undefined, share?: string | undefined,
-  done?: string[] | undefined];
+  done?: string[] | undefined, crisis?: CrisisLevel | undefined];
+
+/** The operators' help lines (CRISIS_HELP), as they go to the Owner. */
+const helpText = async (port: ChatPort): Promise<string> =>
+  promptLines(usablePromptTexts(await port.promptTexts().catch(() => ({}))), "CRISIS_HELP").join("\n");
+
+/** The caring line for an Owner in a crisis, when the model has none of its own to show; the help lines after it when there are any. */
+const caring = (help: string): string[] => [CARING_WAY_OUT, ...(help === "" ? [] : [help])];
 
 /** What a reminder says when the model has no words of its own for it: the reminder is delivered all the same. */
 const plainReminder = (note: string): string => `提醒你：${note}`;
@@ -365,7 +387,8 @@ export class ChatReplies {
         // The weather in the Owner's city (only sent while the switch is on): asked at most once in 45 minutes, 2 seconds at most.
         const weather = claim.city && this.#weather ? await this.#weather.now(claim.city) : null;
         const spoken = speakable(claim, await voiceOf(this.#voices, port, claim.companion.settings.voice));
-        const turn = weather === null ? spoken : { ...spoken, weather };
+        const noExplicit = await port.content?.sexualBlock().catch(() => false) === true;
+        const turn = { ...spoken, ...(weather === null ? {} : { weather }), ...(noExplicit ? { noExplicit } : {}) };
         const trace: ReplyTrace = {
           event: "chat_reply", chatId: turn.chatId, replyId: turn.replyId, companionId: turn.companion.companionId, replyTo: turn.replyTo,
           channel: "PLATFORM", outcome: "ERROR", modelMs: 0, speechMs: 0, voice: [], stored: false, web: "OFF",
@@ -373,14 +396,23 @@ export class ChatReplies {
         const silent = turn.companion.settings.voice ? null : claim.companion.settings.voice ? "VOICE_UNAVAILABLE" : "NO_VOICE";
         const looking = Date.now();
         const shown = await this.#look(turn, port, this.#fetchers.get(chatId) ?? pictures, trace);
-        const [outcome, bodies, clips, action, reminders, mood, activities, share, done] = await this.#answer(turn, port, trace, silent, shown, Date.now() - looking);
+        const [outcome, bodies, clips, action, reminders, mood, activities, share, done, crisis] = await this.#answer(turn, port, trace, silent, shown, Date.now() - looking);
         // A Companion was free to ignore a home-room action, so a failed answer to one just stays quiet.
         // Nobody waits for a message it writes on its own: whatever went wrong with one, nothing is shown.
-        const final = (outcome === "ERROR" && answersAction(turn)) || (outcome !== "SENT" && turn.reach) ? "PASSED" : outcome;
+        const shownAs = (end: ChatOutcome): ChatOutcome => (end === "ERROR" && answersAction(turn)) || (end !== "SENT" && turn.reach) ? "PASSED" : end;
+        let final = shownAs(outcome);
         trace.outcome = final;
         try {
           trace.stored = await port.finish(turn.replyId, turn.claimId, final, bodies, clips, action, reminders,
-            final === "SENT" && activities?.length ? activities : undefined);
+            final === "SENT" && activities?.length ? activities : undefined).catch((error: unknown) => {
+            const { code, sqlState } = persistenceError(error);
+            trace.unstored = [code, sqlState].filter(Boolean).join(" ");
+            // The database is away: the turn is written again once it is back and its claim has run out.
+            if (code === "DATABASE_UNAVAILABLE") throw error;
+            // It would refuse this reply the next time too: the turn fails now, and the Owner can ask again at once.
+            trace.outcome = final = shownAs("ERROR");
+            return port.finish(turn.replyId, turn.claimId, final, null);
+          });
           // The mood its mark set, once the reply is shown. Without it the mood simply stays as it was.
           if (trace.stored && final === "SENT" && mood !== undefined) {
             const saved = await port.saveMood(turn.replyId, mood).then(answer => (answer as { saved?: unknown }).saved === true, () => false);
@@ -390,6 +422,12 @@ export class ChatReplies {
           if (trace.stored && final === "SENT" && done !== undefined && port.followUpsDone) {
             const removed = await port.followUpsDone(turn.replyId, done).then(answer => (answer as { done?: unknown }).done, () => 0);
             if (typeof removed === "number" && removed > 0) trace.followUpsDone = removed;
+          }
+          // The crisis its model read in the Owner's words: recorded for the team, and for HIGH the Owner gets the help lines.
+          if (trace.stored && final === "SENT" && crisis !== undefined && port.crisisFlag) {
+            const flagged = await port.crisisFlag(turn.replyId, crisis, crisis === "HIGH" ? await helpText(port) : "")
+              .then(answer => (answer as { recorded?: unknown }).recorded === true, () => false);
+            if (flagged) trace.crisis = crisis;
           }
           // The post it shared, on the reply's first message. Without it the reply simply shares nothing.
           if (trace.stored && final === "SENT" && share !== undefined && port.shareReply) {
@@ -426,21 +464,32 @@ export class ChatReplies {
   }
 
   /**
+   * Writes the first word of a Companion just made, if it is still to come (the database decides).
+   * Returns whether one was queued, or why not.
+   */
+  async firstWord(companionId: string, port: ChatPort): Promise<"QUEUED" | "BUSY" | "NOT_DUE"> {
+    const begun = await port.firstWordBegin?.(companionId) ?? { status: "NOT_DUE" as const };
+    if (begun.status === "QUEUED") await this.drain(begun.chatId, port);
+    return begun.status;
+  }
+
+  /**
    * Notes down what is worth remembering from the Companion's one-to-one chat, if the Owner asked
    * for it and enough was said since the last time (the database decides), through the same output
    * safety scan as its other words. Returns how it ended, or why nothing started. Never throws.
    */
   async remember(companionId: string, port: ChatPort): Promise<"DONE" | "FAILED" | Exclude<MemoryStart["status"], "WRITE">> {
-    const trace: MemoryTrace = { event: "chat_memory", companionId, outcome: "FAILED", kept: 0, added: 0, replaced: 0 };
+    const trace: MemoryTrace = { event: "chat_memory", companionId, outcome: "FAILED", kept: 0, added: 0, replaced: 0, read: 0, summary: false };
     try {
       const job = await port.memoryBegin(companionId);
       if (job.status !== "WRITE") return job.status;
+      trace.read = job.messages.length;
       try {
         const answer = await this.#notes(job, port);
         const notes = answer?.memories ?? null;
-        const stored = await port.memoryFinish(companionId, job.claimId, notes, answer?.followUps ?? []);
+        const stored = await port.memoryFinish(companionId, job.claimId, notes, answer?.followUps ?? [], answer?.summary ?? null);
         if (stored.accepted && notes !== null) {
-          Object.assign(trace, { outcome: "DONE", kept: notes.length, added: stored.added, replaced: stored.replaced },
+          Object.assign(trace, { outcome: "DONE", kept: notes.length, added: stored.added, replaced: stored.replaced, summary: stored.summary === true },
             stored.followUps ? { followUps: stored.followUps } : {});
         }
       } finally {
@@ -453,22 +502,32 @@ export class ChatReplies {
   }
 
   /**
-   * The sentences to keep (maybe none), or null when the attempt failed. One the scan would change
-   * is not kept, and a chat the provider refuses to read is not read again.
+   * The sentences to keep (maybe none) and the summary, or null when the attempt failed. A sentence
+   * the scan would change is not kept; a summary it would change is kept without the numbers; and a
+   * chat the provider refuses to read is not read again.
    */
-  async #notes(job: MemoryJob, port: ChatPort): Promise<{ memories: MemoryNote[]; followUps: FollowUpNote[] } | null> {
+  async #notes(job: MemoryJob, port: ChatPort): Promise<{ memories: MemoryNote[]; followUps: FollowUpNote[]; summary: string | null } | null> {
     const model = this.#model;
     if (model?.memory === undefined) return null;
     try {
       const result = await this.#timed(signal => model.memory!(job, { port, signal }));
       if ("failed" in result) return null;
-      if ("refused" in result) return { memories: [], followUps: [] };
-      const allowed = (body: string) => body.length > 0 && this.#safety.scanOutput(body).decision === "ALLOW";
+      if ("refused" in result) return { memories: [], followUps: [], summary: null };
+      const kept = async <T extends { body: string }>(notes: readonly T[], most: number): Promise<T[]> => {
+        const list: T[] = [];
+        for (const note of notes.map(note => ({ ...note, body: note.body.trim() }))) {
+          if (list.length < most && note.body.length > 0 && this.#safety.scanOutput(note.body).decision === "ALLOW"
+            && !await stops(port.content, "MEMORY", note.body)) list.push(note);
+        }
+        return list;
+      };
+      // An empty one, and one with a key in it, comes back empty, and one the content rules stop is dropped: the one there is stays.
+      const summary = this.#safety.scanOutput(result.summary ?? "").sanitized.replaceAll("[REDACTED_PII]", "（号码略）").trim();
       return {
-        memories: result.memories.map(note => ({ ...note, body: note.body.trim() })).filter(note => allowed(note.body)).slice(0, MAX_NOTES),
+        memories: await kept(result.memories, job.maxNotes ?? MAX_NOTES),
         // Only where it was asked for them.
-        followUps: job.canAsk !== true ? [] : (result.followUps ?? []).map(note => ({ ...note, body: note.body.trim() }))
-          .filter(note => allowed(note.body)).slice(0, MAX_FOLLOW_UPS),
+        followUps: job.canAsk !== true ? [] : await kept(result.followUps ?? [], MAX_FOLLOW_UPS),
+        summary: summary === "" || await stops(port.content, "MEMORY", summary) ? null : summary,
       };
     } catch {
       return null;
@@ -489,7 +548,8 @@ export class ChatReplies {
         const model = this.#model;
         const result = model?.life === undefined ? null : await this.#timed(signal => model.life!(job, { port, signal }));
         const body = result !== null && "text" in result ? result.text?.trim() ?? "" : "";
-        text = body.length > 0 && body.length <= LIFE_CHARS && this.#safety.scanOutput(body).decision === "ALLOW" ? body : null;
+        text = body.length > 0 && body.length <= LIFE_CHARS && this.#safety.scanOutput(body).decision === "ALLOW"
+          && !await stops(port.content, "LIFE", body, job.lifeId, "DROPPED", settingOf(job.companion.identity)) ? body : null;
       } catch {
         text = null;
       }
@@ -521,10 +581,12 @@ export class ChatReplies {
       if ("failed" in result) return [null, result.failed];
       const text = result.text.trim();
       if (text.length === 0 || text.length > MAX_CHARS) return [null, "ERROR"];
-      const scan = this.#safety.scanOutput(text);
+      // The diary is the Owner's alone to read: a number in it stays.
+      const scan = this.#safety.scanOutput(text, [], { redact: false });
       if (scan.decision === "BLOCK") return [null, "BLOCKED"];
       const safe = scan.sanitized.trim();
-      return safe.length > MAX_CHARS ? [null, "ERROR"] : [safe, null];
+      if (safe.length > MAX_CHARS) return [null, "ERROR"];
+      return await stops(port.content, "DIARY", safe, job.entryId, "DROPPED", settingOf(job.companion.identity)) ? [null, "BLOCKED"] : [safe, null];
     } catch {
       return [null, "ERROR"];
     }
@@ -553,8 +615,8 @@ export class ChatReplies {
       if (!("text" in result)) return failed;
       const scan = this.#safety.scanOutput(result.text.trim());
       const safe = scan.sanitized.trim();
-      return scan.decision === "BLOCK" || safe.length === 0 || Array.from(safe).length > MAX_POST_CHARS ? failed
-        : { text: safe, nothing: false };
+      return scan.decision === "BLOCK" || safe.length === 0 || Array.from(safe).length > MAX_POST_CHARS
+        || await stops(port.content, "COMPANION_POST", safe, job.runId, "DROPPED", await childAmong(port.content, safe, [job.companion.companionId])) ? failed : { text: safe, nothing: false };
     } catch {
       return failed;
     }
@@ -573,7 +635,7 @@ export class ChatReplies {
    * or the provider failing, no model, no budget, no time left: the picture waits for another turn.
    */
   async #look(turn: ChatClaim, port: ChatPort, fetch: Pictures | undefined, trace: ReplyTrace): Promise<AttachedPicture[]> {
-    const sent = turn.history.flatMap(message => (message.companionId === null ? (message.images ?? []).map(image => ({ image, said: message.body ?? "" })) : []));
+    const sent = turn.history.slice(-LOOKED_AT_MESSAGES).flatMap(message => (message.companionId === null ? (message.images ?? []).map(image => ({ image, said: message.body ?? "" })) : []));
     if (fetch === undefined || sent.length === 0) return [];
     const recent = new Set(turn.history.slice(-RECENT_MESSAGES).flatMap(message => message.images ?? []).map(image => image.path));
     const unseen = sent.filter(({ image }) => image.description === null && image.tries < 2).slice(-MAX_PICTURES);
@@ -635,22 +697,24 @@ export class ChatReplies {
     const voice = results.includes(null) ? await voiceOf(voices, port, turn.companion.settings.voice) : undefined;
     if (voices === undefined || voice === undefined) return undefined;
     const started = Date.now();
-    let left = await port.voiceLeft().then(left => left.companion, () => null);
+    const today = await port.voiceLeft().catch(() => null);
+    let left = today?.companion ?? null;
     const signal = AbortSignal.timeout(this.#speechTimeoutMs);
     const clips = await Promise.all(texts.map(async (text, i): Promise<Clip | null> => {
       if (results[i] !== null) return null;
       if (left === null || left <= 0) {
-        results[i] = left === null ? "LIMIT_UNKNOWN" : "OVER_LIMIT";
+        results[i] = today === null ? "LIMIT_UNKNOWN" : today.capped === undefined ? "OVER_LIMIT" : "PLATFORM_LIMIT";
         return null;
       }
       left -= 1;
       try {
         const clip = await voices.speak(text, voice, tones[i]!, signal);
-        // Booked for the cost page; a booking that fails must not cost the Owner the message.
+        // Booked for the cost page and the platform's daily cap; a booking that fails must not cost the Owner the message.
         await port.voiceUsed("SPEAK", clip.characters).catch(() => undefined);
         results[i] = "SPOKEN";
         return clip;
       } catch (error) {
+        if (outOfMoney(error)) await port.providerUnpaid?.(voices.catalog.provider.kind).catch(() => undefined);
         results[i] = signal.aborted ? "SPEECH_TIMEOUT" : error instanceof SpeechError ? `SPEECH_FAILED_${error.code}` : "SPEECH_FAILED";
         return null;
       }
@@ -704,8 +768,14 @@ export class ChatReplies {
       if ("refused" in result) return ["BLOCKED", null];
       // An optional turn that cannot be made simply stays quiet; one that must answer says why.
       if ("failed" in result) return [turn.optional ? "PASSED" : result.failed, null];
+      // What the model read in the Owner's words, when the word list had not already found something as
+      // serious. The mark goes first and in any case: it is the server's alone. The Owner's own agent is not asked.
+      const marked = splitCrisis(result.messages);
+      const known = turnCrisis(turn)?.level;
+      const crisis = marked.level === null || turn.replyTo !== "OWNER" || trace.channel === "EXTERNAL" || known === "HIGH" || known === marked.level
+        ? undefined : marked.level;
       // An action of its own, where it may do one; its mark is removed from the text either way.
-      const acted = splitAction(result.messages);
+      const acted = splitAction(marked.messages);
       const action = turn.canAct && acted.action !== null ? acted.action : undefined;
       // The same for reminders: set and cancelled only while it answers the Owner where it may, and
       // a note the safety scan would stop or change is not kept as a reminder.
@@ -732,37 +802,57 @@ export class ChatReplies {
       const rules = turn.companion.settings.replyRules;
       const after = applyRules(spoken.map(part => part.text), rules);
       const ruled = spoken.map((part, i) => ({ ...part, text: after[i]!.trim() })).filter(part => shown(part).length > 0);
-      const marked = ruled.length > 0 ? ruled : spoken;
+      const said = ruled.length > 0 ? ruled : spoken;
       // Messages joined into the last one are text: joined as the Owner reads them.
-      const merged = (i: number) => marked.length > MAX_MESSAGES && i >= MAX_MESSAGES - 1;
-      const parts = marked.map((part, i) => merged(i) ? shown(part) : part.text);
+      const merged = (i: number) => said.length > MAX_MESSAGES && i >= MAX_MESSAGES - 1;
+      const parts = said.map((part, i) => merged(i) ? shown(part) : part.text);
       const messages = mergeReplyMessages(parts, MAX_MESSAGES);
+      // The model read a crisis and wrote nothing but its mark: the Owner gets a caring line, and the crisis is recorded.
+      if (messages.length === 0 && action === undefined && marked.level !== null && turn.replyTo === "OWNER") {
+        const instead = caring(known === "HIGH" ? await helpText(port) : "");
+        trace.voice = instead.map(() => silent ?? "NO_MARK");
+        return ["SENT", instead, undefined, undefined, undefined, undefined, undefined, undefined, undefined, crisis];
+      }
       // Nothing to say (and nothing done) or an over-long message is the model misbehaving, not a safety problem: it may be retried.
       if ((messages.length === 0 && action === undefined) || messages.some(text => text.length > MAX_CHARS)) return ["ERROR", null];
       // In a crisis it was given the help lines to pass on: those numbers are not masked as private.
-      const keep = turnCrisis(turn)?.level === "HIGH"
-        ? helpNumbers(promptLines(usablePromptTexts(await port.promptTexts().catch(() => ({}))), "CRISIS_HELP").join("\n")) : [];
+      const help = known === "HIGH" ? await helpText(port) : "";
+      const keep = helpNumbers(help);
       const scans = messages.map(text => this.#safety.scanOutput(text, keep));
       if (scans.some(scan => scan.decision === "BLOCK")) return ["BLOCKED", null];
-      const safe = scans.map(scan => scan.sanitized.trim());
+      // Between the two of them a number or an address stays as it was said: the Owner is the only one who reads it.
+      const safe = scans.map((scan, i) => (turn.direct ? messages[i]! : scan.sanitized).trim());
       // Redaction markers can make a message longer than the database accepts.
       if (safe.some(text => text.length > MAX_CHARS)) return ["ERROR", null];
       // What the Owner reads: a voice message without its sound marks, whether it is said or ends up as text.
-      const bodies = safe.map((text, i) => merged(i) || marked[i]!.voice === false ? text : unvoiced(text));
+      const bodies = safe.map((text, i) => merged(i) || said[i]!.voice === false ? text : unvoiced(text));
+      // The content rules, over all it says and what it would have kept: a reply they stop leaves nothing
+      // behind, but for the crisis it read. Where nobody waits for one it stays quiet (a reminder is then delivered in plain words).
+      const unasked = turn.optional || Boolean(turn.reach);
+      const words = [...bodies, set?.note ?? "", mood?.cause ?? ""].join("\n"), before = turn.history.map(message => message.body ?? "").join("\n");
+      // In a group it is said to the others too, or about them: one of them may be a child.
+      const others = turn.direct ? [] : turn.members.map(member => member.companionId).filter(id => id !== turn.companion.companionId);
+      const setting = await childAmong(port.content, words, others, before) ?? settingOf(turn.companion.identity, before);
+      if (await stops(port.content, "REPLY", words, turn.replyId, unasked ? "DROPPED" : "REPLACED", setting)) {
+        if (unasked) return ["PASSED", null];
+        const instead = known === undefined && crisis === undefined ? [wayOut(turn.replyId)] : caring(help);
+        trace.voice = instead.map(() => silent ?? "REDACTED");
+        return ["SENT", instead, undefined, undefined, undefined, undefined, undefined, undefined, undefined, crisis];
+      }
       // Why each message is text, or null when it is to be said. When more than three came, the third
-      // holds the rest joined together: that one is text. So is a message the scan changed (a redacted
-      // phone number, say): it is not read out with its markers.
-      const results = safe.map((text, i): VoiceResult | null => silent
+      // holds the rest joined together: that one is text. So is a message with a phone number or an address
+      // in it: the speech provider is not given those.
+      const results = safe.map((_text, i): VoiceResult | null => silent
         ?? (parts.length > MAX_MESSAGES && i === MAX_MESSAGES - 1 ? "MERGED"
-          : marked[i]!.voice === false ? "NO_MARK"
-          : text !== messages[i]!.trim() ? "REDACTED"
+          : said[i]!.voice === false ? "NO_MARK"
+          : scans[i]!.decision === "REDACT" ? "REDACTED"
           : Array.from(bodies[i]!).length > MAX_VOICE_CHARS ? "TOO_LONG" : null));
       // A voice message without a tone of its own takes the Companion's mood. It is said with its sounds.
-      const clips = await this.#speak(turn, port, safe.map(voiced), marked.map(part => part.voice || (feels ? moodTone(turn.mood) : null)), results, trace);
+      const clips = await this.#speak(turn, port, safe.map(voiced), said.map(part => part.voice || (feels ? moodTone(turn.mood) : null)), results, trace);
       trace.voice = results.map(result => result ?? "VOICE_UNAVAILABLE");
       const activities = sanitizeActivities(recorded);
       return ["SENT", bodies, clips, action, reminders, mood, activities.length > 0 ? activities : undefined, shared.postId ?? undefined,
-        asked.length > 0 ? asked : undefined];
+        asked.length > 0 ? asked : undefined, crisis];
     } catch (error) {
       // The Owner's own key or agent: why it failed, or that it did not answer within the turn's time.
       if (error instanceof ConnectionFailed) trace.connection = error.reason;

@@ -19,11 +19,16 @@ export interface ImportFinding {
   readonly action: "EXCLUDED" | "OWNER_REVIEW" | "CANDIDATE_BLOCKED";
   readonly evidenceHash: string;
   readonly safePreview?: string;
+  /** Only where a text was cut to fit (FIELD_CONSTRAINT, OWNER_REVIEW): how much of it is offered, and how long it was. */
+  readonly keptCharacters?: number;
+  readonly totalCharacters?: number;
 }
 
 /**
- * "body": the one persona text (the app's 人设 box since 0119), from our own `persona` field of a card.
- * A twin made from a chat export (chat-log/twin.ts) arrives as such a card.
+ * "body": the one persona text (the app's 人设 box since 0119), from our own `persona` field of a card,
+ * or a card's description, personality and scenario where the older fields would not hold them.
+ * What is made here from chats (chat-log/twin.ts, ai-chat.ts) and from a moving letter (letter.ts)
+ * arrives as a card with `persona`.
  */
 export type IdentityField =
   | "displayName"
@@ -87,6 +92,7 @@ export interface CompanionIdentity {
   readonly supersedesIdentityId?: string;
 }
 
+/** CHARACTER_CARD_JSON_V2: a card with its fields under `data`, spec V2 or V3 (they are read alike). */
 export type ImportSourceFormat = "CHARACTER_CARD_JSON_V2" | "LEGACY_CHARACTER_JSON" | "UNKNOWN";
 
 export interface ImportReview {

@@ -6,7 +6,7 @@
 import type pg from "pg";
 
 export type AdminFunction = "chat_report_page" | "chat_report_resolve" | "dm_report_page" | "dm_report_resolve" | "dm_report_window" | "whoami" | "chat_access_request" | "chat_access_decide" | "chat_access_list" | "support_limits_set" | "reports" | "report_page" | "feedback_page" | "pending" | "report_resolve" | "owners" | "owner_detail" | "owner_suspend" | "owner_birth_date_set" | "twin_suspend"
-  | "content_remove" | "content_restore" | "chats" | "chat_read" | "models" | "model_switch_set" | "chat_quota_set"
+  | "content_remove" | "content_restore" | "chats" | "chat_read" | "models" | "model_switch_set" | "chat_quota_set" | "limits" | "owner_quota_set" | "away_days_set"
   | "log" | "features" | "feature_set" | "spend_cap_set" | "wallet_policy_set" | "wallet_adjust"
   | "costs" | "cost_checks" | "retention" | "fixed_cost_set" | "voice_prices_set" | "activity" | "system" | "prompts" | "prompt_set"
   | "feedback" | "feedback_reply" | "feedback_close"
@@ -15,8 +15,10 @@ export type AdminFunction = "chat_report_page" | "chat_report_resolve" | "dm_rep
   | "report_image_open" | "report_image_set"
   | "support_message" | "announcements" | "announcement_publish" | "announcement_withdraw"
   | "covenant" | "covenant_publish"
+  | "legal" | "closed_accounts" | "closed_account_days_set"
   | "badges" | "badge_set" | "badge_grant"
-  | "crisis_page";
+  | "crisis_page" | "app_errors"
+  | "content_safety" | "pictures_pending" | "picture_page" | "picture_open" | "picture_review" | "picture_restore";
 
 export interface AdminDb {
   /** Calls one console function and returns its JSON (undefined for the ones that return nothing). */
@@ -54,7 +56,7 @@ const KNOWN: readonly (readonly [RegExp, string])[] = [
   [/^tool server not found$/, "没有找到这个工具服务器。"],
   [/^model key not set$/, "后台没有设置这把 Key(可能另一位管理员刚删掉)。"],
   [/^skill is not in that state$/, "这个技能现在不是能这样处理的状态(可能作者刚撤回,或者另一位管理员刚处理过),这次没有执行。"],
-  [/^image not found$/, "没有找到这张图片(举报超过 90 天后就不再保留)。"],
+  [/^image not found$/, "没有找到这张图片:作者可能已经删了帖子或换了头像,或者另一位管理员刚处理过;被举报的图片超过 90 天也不再保留。"],
   [/^image already in that state$/, "这张图片已经是这个状态了,没有重复执行。"],
   [/^the image reviewer must be a sign-in that is no account in the app$/, "看图用的审核账号不对:它不能是 App 里的用户账号。"],
   [/^this adjustment was already made$/, "这次调整已经做过了(表单可能提交了两次),没有重复执行。"],
@@ -63,6 +65,7 @@ const KNOWN: readonly (readonly [RegExp, string])[] = [
   [/^announcement not found$/, "没有找到这条公告,或者它已经被撤回了。"],
   [/^announcement already over$/, "结束时间已经过了,没有发布。"],
   [/^covenant unchanged$/, "约定的文字没有改动,没有发布新版。"],
+  [/^invalid number of days$/, "保留天数要填 1 到 3650 的整数。"],
   [/^badge already earned$/, "已经有家机点亮了这个徽章,不能再改按什么算和达到多少。可以改名字和说明,或者下架后新增一个。"],
   [/^invalid badge$/, "徽章没有保存:编号只能用小写字母、数字和下划线,名称最多 20 字,说明最多 100 字。"],
   [/^badge not found$/, "没有这个手动发放的徽章。"],

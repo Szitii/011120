@@ -2,7 +2,23 @@ openapi: 3.1.0
 info:
   title: Companion Social Platform V0 Foundation API
   version: 0.7.1
-  description: Versioned, server-only MVP contract. Resource names are independent of client tab labels.
+  description: |
+    Versioned, server-only MVP contract. Resource names are independent of client tab labels.
+
+    From any route: 429 with code RATE_LIMITED (messageClass RATE_LIMIT, retryHint RETRY_AFTER) and
+    `Retry-After` in seconds when too many requests came from this Owner (all their devices together),
+    from this agent key, or without a usable sign-in from this address; nothing was done, ask again
+    after that time. The app's own polling stays far below it; companion imports and reading a chat
+    export are held tighter (20 at once, then one every 5 minutes). A body over the route's size is 413
+    REQUEST_TOO_LARGE: 64 KB, and more only where a recording, a card, a letter, a chat export or an
+    agent's reply comes in. 503 SERVICE_UNAVAILABLE: the database did not answer in time, or the server is
+    busy; the same request may be sent again.
+
+    Imports and the content rules (see the chat API): a part of a card that breaks them comes back as a
+    candidate that cannot be approved (a finding FIELD_CONSTRAINT, "Breaks the content rules"), without
+    its text. The whole import is refused with 400 CONTENT_NOT_ALLOWED when its name breaks them, or
+    when it is sexual about someone under 18. PUT /companions/{companionId}/social-persona answers the
+    same 400 when a field that would become public breaks them.
 servers:
   - url: /v0
 security:
@@ -104,6 +120,61 @@ paths:
     $ref: ./chat.yaml#/paths/~1support~1messages
   /support/read:
     $ref: ./chat.yaml#/paths/~1support~1read
+  /app-errors:
+    $ref: ./chat.yaml#/paths/~1app-errors
+  /legal:
+    get:
+      x-capability-status: implemented
+      operationId: getLegalStatus
+      summary: The papers in force and which version of each the Owner agreed to
+      description: >-
+        The texts are in contracts/legal.ts and in the app; this answers their versions. While
+        `required` is true (the operators' switch LEGAL_REQUIRED), an Owner who has not agreed to all of
+        them gets 403 LEGAL_CONSENT_REQUIRED on every route but /legal, /account (standing and closing),
+        /owner/birth-date, /support, /feedback, /export, /push-devices and /app-errors; so do their agents' keys.
+        The papers come before the birth date when both are missing.
+      responses:
+        '200':
+          description: The papers
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LegalStatus' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+  /legal/accept:
+    put:
+      x-capability-status: implemented
+      operationId: acceptLegalDocuments
+      summary: Agree to papers in the versions in force
+      description: 409 INVALID_STATE when one of them is not the version in force (read them again). Agreeing twice keeps the first time.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [documents]
+              properties:
+                documents:
+                  type: array
+                  minItems: 1
+                  maxItems: 3
+                  items:
+                    type: object
+                    required: [key, version]
+                    properties:
+                      key: { type: string, enum: [TERMS, PRIVACY, SENSITIVE_DATA] }
+                      version: { type: integer, minimum: 1 }
+      responses:
+        '200':
+          description: The papers, as GET /legal
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LegalStatus' }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
   /covenant:
     $ref: ./chat.yaml#/paths/~1covenant
   /covenant/accept:
@@ -264,7 +335,11 @@ paths:
         The export (WeChat via WeFlow or WeChatMsg, QQChatExporter, Telegram, WhatsApp, or plain text;
         the server tells the format) is read and not kept. No model is asked. What is made of it, a
         name, one persona text of counted writing habits (candidate field `body`) and real exchanges
-        as the example dialogue, is reviewed and approved like an uploaded character card.
+        as the example dialogue, is reviewed and approved like an uploaded character card. The
+        Companion imitates how the person writes and is told that it is not them; it never gets an
+        account in the community (409 TWIN_PRIVATE on social-persona, and on approving the review into a
+        Companion that has one). 403 FEATURE_OFF while the operators' switch CHAT_LOG_TWIN is off,
+        also when approving.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -274,7 +349,7 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [text, speaker]
+              required: [text, speaker, consent]
               properties:
                 text:
                   type: string
@@ -290,7 +365,12 @@ paths:
                   type: string
                   minLength: 1
                   maxLength: 200
-                  description: What the Companion is to be called; left out, what the export calls the person.
+                  description: What the Companion is to be called; left out, a neutral name. Never filled in with what the export calls the person.
+                consent:
+                  const: true
+                  description: >-
+                    The Owner agreed to CHAT_LOG_CONSENT (contracts/legal.ts); kept with the time and the
+                    version. Without it 400 CONSENT_REQUIRED.
       responses:
         '201':
           description: The import review, with what it was made from
@@ -311,12 +391,140 @@ paths:
                           examples: { type: integer, description: How many real exchanges were kept as the example dialogue. }
         '400':
           description: >-
-            Also CHAT_LOG_UNREADABLE (no known format, or nothing typed in it), CHAT_LOG_SPEAKER_UNKNOWN
+            Also CONSENT_REQUIRED, CHAT_LOG_UNREADABLE (no known format, or nothing typed in it), CHAT_LOG_SPEAKER_UNKNOWN
             and CHAT_LOG_TOO_SHORT (fewer than 30 usable messages of the person).
+          $ref: '#/components/responses/Problem'
+        '403':
           $ref: '#/components/responses/Problem'
         '409':
           $ref: '#/components/responses/Problem'
         '413':
+          $ref: '#/components/responses/Problem'
+        '415':
+          $ref: '#/components/responses/Problem'
+  /companion-imports/ai-chat:
+    post:
+      x-capability-status: implemented
+      operationId: createAiChatImport
+      summary: Bring an AI companion from another app by the Owner's own chats with it
+      description: >-
+        The app reads the export (ChatGPT, Claude) on the phone and sends only the conversations the Owner
+        picked. They are read and not kept, and no model is asked. What is made of them, one persona text of
+        counted habits (candidate field `body`), real exchanges as the example dialogue, and as `memory`
+        candidates the few things the Owner said of themselves in a fixed shape ("我对花生过敏", word for word),
+        is reviewed and approved like an uploaded character card. Show memory candidates not ticked.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [source, name, messages]
+              properties:
+                source: { enum: [CHATGPT, CLAUDE, OTHER] }
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 200
+                  description: What the Companion is called here.
+                messages:
+                  type: array
+                  minItems: 1
+                  description: In the order they were said. The request body may be up to 4.5 MB on this route.
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required: [role, text]
+                    properties:
+                      role: { enum: [USER, ASSISTANT] }
+                      text: { type: string }
+                      at: { type: number, minimum: 0, description: Milliseconds since 1970. }
+      responses:
+        '201':
+          description: The import review, with what it was made from
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ImportReview'
+                  - type: object
+                    required: [aiChat]
+                    properties:
+                      aiChat:
+                        type: object
+                        required: [messages, examples]
+                        properties:
+                          messages: { type: integer, description: How many answers of the companion were used. }
+                          examples: { type: integer, description: How many real exchanges were kept as the example dialogue. }
+        '400':
+          description: Also CHAT_LOG_TOO_SHORT (fewer than 10 usable answers of the companion).
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
+        '413':
+          $ref: '#/components/responses/Problem'
+        '415':
+          $ref: '#/components/responses/Problem'
+  /companion-imports/letter-request:
+    get:
+      x-capability-status: implemented
+      operationId: getLetterRequest
+      summary: The text the Owner pastes to their companion where it lives now, asking it for a moving letter (搬家信)
+      responses:
+        '200':
+          description: The text; show and copy it as it is
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [text]
+                properties:
+                  text: { type: string }
+  /companion-imports/letter:
+    post:
+      x-capability-status: implemented
+      operationId: createLetterImport
+      summary: Bring an AI companion from another app by the letter it wrote about itself (搬家信)
+      description: >-
+        The companion's answer to the request, pasted whole. Its sections are found in whatever dress the
+        model gave them (brackets, markdown, numbers, a table, a code block, JSON, English titles, traditional
+        characters); an introduction and closing words are dropped, and missing sections are left out. An answer
+        without any section is taken whole as the persona. The answer is a review: `body` (character, way of
+        speaking, what it calls the Owner, their story), `dialogueExamples` (the lines that sound like it) and
+        one `memory` candidate a line, each checked on its own.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [text]
+              properties:
+                text: { type: string, minLength: 1, maxLength: 20000 }
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 200
+                  description: Used when the letter names nobody.
+      responses:
+        '201':
+          description: The import review
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportReview'
+        '400':
+          description: >-
+            Also LETTER_UNREADABLE (nothing of the companion in the text, for example only the request) and
+            IMPORT_NAME_REQUIRED (the letter names nobody - ask for a name and send it as `name`).
+          $ref: '#/components/responses/Problem'
+        '409':
           $ref: '#/components/responses/Problem'
         '415':
           $ref: '#/components/responses/Problem'
@@ -359,6 +567,9 @@ paths:
                         name: { type: string }
                         messages: { type: integer }
                         self: { type: boolean, description: The export marks this speaker as the person who made it. }
+        '403':
+          description: FEATURE_OFF while the operators' switch CHAT_LOG_TWIN is off
+          $ref: '#/components/responses/Problem'
         '400':
           $ref: '#/components/responses/Problem'
         '413':
@@ -370,6 +581,7 @@ paths:
       x-capability-status: implemented
       operationId: getCompanionImportReview
       summary: Read an Owner-scoped sanitized import review
+      description: An import that is not approved within 7 days is deleted; from then on this is 404.
       parameters:
         - $ref: '#/components/parameters/ImportId'
       responses:
@@ -1046,9 +1258,22 @@ components:
         type: { type: string }
         severity: { enum: [INFO, WARNING, BLOCK] }
         sourcePath: { type: string }
-        action: { enum: [EXCLUDED, OWNER_REVIEW, CANDIDATE_BLOCKED] }
+        action:
+          enum: [EXCLUDED, OWNER_REVIEW, CANDIDATE_BLOCKED]
+          description: |
+            EXCLUDED: not used. CANDIDATE_BLOCKED: its candidate cannot be approved. OWNER_REVIEW: offered, with
+            something to know: a cut (keptCharacters), or links (ACTIVE_CONTENT) or contact details (PII) that
+            were replaced by （链接） and （联系方式）.
         evidenceHash: { type: string, pattern: '^[a-f0-9]{64}$' }
         safePreview: { type: string, maxLength: 80 }
+        keptCharacters:
+          type: integer
+          minimum: 0
+          description: |
+            Only on a text that was cut to fit (type FIELD_CONSTRAINT, action OWNER_REVIEW), with
+            totalCharacters: how many of its characters are offered. sourcePath names the field of the card
+            that was cut ($.data.description, $.data.persona, ...). Tell the Owner.
+        totalCharacters: { type: integer, minimum: 1 }
     IdentityCandidate:
       type: object
       additionalProperties: false
@@ -1064,18 +1289,37 @@ components:
             Approved memory candidates become the Companion's memories (GET /v0/companions/{id}/memories)
             and approved worldEntry candidates its world book (GET /v0/companions/{id}/world-entries),
             not identity fields. `dialogueExamples` comes from the card's `mes_example`, cut to 1500 characters.
-            `body` is the one persona text, from our own `persona` field of a card (cut to 3000 characters)
-            or made from a chat export (POST /companion-imports/chat-log).
+            `body` is the one persona text (up to 3000 characters): from our own `persona` field of a card,
+            made from a chat export, an AI companion's chats or a moving letter, or a card's description,
+            personality and scenario together (【简介】, 【性格】, 【场景】). That is done when the card has a
+            scenario or one of the other two is longer than 600 characters; shorter ones without a scenario
+            stay `identitySummary` and `personaTraits`.
         value:
           description: |
             The text; for a worldEntry candidate an object {keys, body} (up to 8 trigger words, the text
-            cut to 1000 characters). Absent when the candidate cannot be approved (blocked text is never sent back).
+            cut to 1000 characters). Absent when the candidate cannot be approved (blocked text is never sent back),
+            and from every candidate once the import is approved: what was approved is the Companion's.
         sourcePath: { type: string }
         sourceTrust: { const: EXTERNAL_UNTRUSTED }
         approvable: { type: boolean }
         blockedByFindingIds:
           type: array
           items: { type: string }
+    LegalStatus:
+      type: object
+      required: [required, documents]
+      properties:
+        required: { type: boolean, description: The operators' switch LEGAL_REQUIRED. }
+        documents:
+          type: array
+          items:
+            type: object
+            required: [key, version, acceptedVersion, acceptedAt]
+            properties:
+              key: { type: string, enum: [TERMS, PRIVACY, SENSITIVE_DATA] }
+              version: { type: integer, description: The version in force. }
+              acceptedVersion: { type: [integer, 'null'], description: The newest version this Owner agreed to. }
+              acceptedAt: { type: [string, 'null'], format: date-time }
     ChatLogFormat:
       enum: [WEFLOW_JSON, WEFLOW_CHATLAB, QQ_EXPORTER, TELEGRAM_JSON, WECHATMSG_CSV, WHATSAPP_TEXT, PLAIN_JSON, PLAIN_TEXT]
     ImportReview:
@@ -1092,7 +1336,9 @@ components:
         byteLength: { type: integer, minimum: 1, maximum: 262144 }
         parserVersion: { type: string }
         policyVersion: { type: string }
-        sourceFormat: { enum: [CHARACTER_CARD_JSON_V2, LEGACY_CHARACTER_JSON, UNKNOWN] }
+        sourceFormat:
+          enum: [CHARACTER_CARD_JSON_V2, LEGACY_CHARACTER_JSON, UNKNOWN]
+          description: CHARACTER_CARD_JSON_V2 is a card with its fields under `data`, spec V2 or V3.
         draft:
           type: object
           properties:

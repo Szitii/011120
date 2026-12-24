@@ -10,9 +10,9 @@
  * The operators' kill switches stop these too: "all models off", or the provider `owner-key`
  * (every BYOK connection) or `owner-agent` (every EXTERNAL one).
  */
-import { diaryPrompt, lifePrompt, memoryPrompt, parseFollowUps, parseLife, parseMemories, parsePost, parseReply, postPrompt, promptContextCounts, replyPrompt, agentMessages, wantsLong } from "../chat/prompt.ts";
+import { diaryPrompt, lifePrompt, memoryPrompt, parseFollowUps, parseLife, parseMemories, parsePost, parseReply, parseSummary, postPrompt, promptContextCounts, replyPrompt, agentMessages, wantsLong } from "../chat/prompt.ts";
 import { knowledgeActivity, memoryActivity } from "../chat/activities.ts";
-import { memoriesOf, skillsOf, textsOf, worldOf } from "../chat/platform.ts";
+import { MEMORY_TOKENS, memoriesOf, skillsOf, textsOf, worldOf } from "../chat/platform.ts";
 import { readCompletion, type ModelResult } from "../chat/providers.ts";
 import type { ChatClaim, ChatPort, DiaryJob, LifeJob, MemoryJob, PostJob } from "../chat/port.ts";
 import { ConnectionFailed, type Answer, type ChatModel, type DiaryAnswer, type LifeAnswer, type MemoryAnswer, type PostAnswer, type SeeAnswer,
@@ -47,8 +47,10 @@ export interface Connection {
 const REPLY_TOKENS = 2_000;
 const DIARY_TOKENS = 2_000;
 const POST_TOKENS = 1_000;
-const MEMORY_TOKENS = 300;
 const LIFE_TOKENS = 300;
+/** What a model with a small context is told instead of the whole window: this many messages (and memories), about this many characters. */
+const SHORT_MESSAGES = 30;
+const SHORT_CHARS = 3_000;
 const TEST_TIMEOUT_MS = 15_000;
 const CALL_TIMEOUT_MS = 90_000;
 const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$/;
@@ -131,6 +133,18 @@ async function connectionOf(port: ChatPort, companionId: string): Promise<Connec
   return on === true ? stored : "DISABLED";
 }
 
+/**
+ * The turn as an address the Owner entered may have it: no more than they agreed to when they connected
+ * it (the chat, who the Companion is and what it remembers, contracts/chat.ts ConnectionInput). Left out
+ * are where the Owner lives, their own recent posts, and the posts it could share: one the Owner passed
+ * on in the chat stays only if everyone may read it, since its author agreed to nothing.
+ */
+export const forConnection = (turn: ChatClaim): ChatClaim => {
+  const { city: _city, weather: _weather, ownerPosts: _own, sharable: _others, ...rest } = turn;
+  return { ...rest, history: turn.history.map(message => message.share?.available && message.share.public !== true
+    ? { ...message, share: { kind: message.share.kind, available: false } } : message) };
+};
+
 export class ConnectedChatModel implements ChatModel {
   readonly #platform: ChatModel | undefined;
   readonly #box: SecretBox;
@@ -142,17 +156,19 @@ export class ConnectedChatModel implements ChatModel {
     this.#post = post;
   }
 
-  async reply(turn: ChatClaim, context: Parameters<ChatModel["reply"]>[1]): Promise<Answer> {
-    const companionId = turn.companion.companionId;
+  async reply(claim: ChatClaim, context: Parameters<ChatModel["reply"]>[1]): Promise<Answer> {
+    const companionId = claim.companion.companionId;
     const stored = await connectionOf(context.port, companionId);
-    if (stored === null) return this.#platform ? this.#platform.reply(turn, context) : { failed: "UNAVAILABLE" };
+    if (stored === null) return this.#platform ? this.#platform.reply(claim, context) : { failed: "UNAVAILABLE" };
     if (stored === "DISABLED") return { failed: "DISABLED" };
+    const turn = forConnection(claim);
     context.via?.(stored.kind);
     const secret = this.#box.open(stored.secret, companionId);
     const texts = await textsOf(context.port);
-    let messages;
+    const send = (messages: Message[]) => complete(this.#post, stored, secret, messages, REPLY_TOKENS, context.signal);
+    let result: ModelResult;
     if (stored.kind === "EXTERNAL") {
-      messages = agentMessages(turn, texts);
+      result = await send(agentMessages(turn, texts));
     } else {
       const memories = await memoriesOf(context.port, companionId);
       const world = await worldOf(context.port, companionId);
@@ -160,9 +176,14 @@ export class ConnectedChatModel implements ChatModel {
       const counts = promptContextCounts(turn, memories, world);
       if (counts.memories > 0) context.activity?.(memoryActivity(counts.memories));
       if (counts.world > 0) context.activity?.(knowledgeActivity(counts.world));
-      messages = toMessages(replyPrompt(turn, memories, texts, undefined, { world, skills }));
+      result = await send(toMessages(replyPrompt(turn, memories, texts, undefined, { world, skills }))).catch((error: unknown) => {
+        // An Owner may bring a model with a small context, and it turns a long talk away as a wrong request:
+        // it is asked again with the end of the talk and the newest memories.
+        if (!(error instanceof ConnectionFailed && error.reason === "ERROR") || turn.history.length <= SHORT_MESSAGES) throw error;
+        const short = { ...turn, history: turn.history.slice(-SHORT_MESSAGES), historyChars: SHORT_CHARS };
+        return send(toMessages(replyPrompt(short, memories.slice(0, SHORT_MESSAGES), texts, undefined, { world, skills })));
+      });
     }
-    const result = await complete(this.#post, stored, secret, messages, REPLY_TOKENS, context.signal);
     if (result.refused) return { refused: true };
     if (result.cutOff) throw new Error("the reply was cut off");
     // JSON, but with no reply in it (another format, or an error the service sent with a 200): the same as no usable answer.
@@ -221,7 +242,9 @@ export class ConnectedChatModel implements ChatModel {
     if (stored.kind === "EXTERNAL") return { memories: [] };
     const prompt = memoryPrompt(job, await textsOf(context.port));
     const result = await complete(this.#post, stored, this.#box.open(stored.secret, id), toMessages(prompt), MEMORY_TOKENS, context.signal);
-    return result.refused ? { refused: true } : { memories: parseMemories(result.text, prompt.numbered), followUps: parseFollowUps(result.text) };
+    return result.refused ? { refused: true } : { memories: parseMemories(result.text, prompt.numbered), followUps: parseFollowUps(result.text),
+      // Cut off at the token limit: the summary comes last, and half of one would take the place of a whole one.
+      summary: result.cutOff ? null : parseSummary(result.text) };
   }
 
   /** One call for a diary entry or a post through the Owner's key or agent; null without a connection. */

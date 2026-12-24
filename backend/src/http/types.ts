@@ -1,4 +1,5 @@
 import type { LocalAgentChat } from "../agent/private-chat.ts";
+import type { LegalKey, LegalStatus } from "../../../contracts/legal.ts";
 import type {
   CompanionIdentity,
   ImportFinding,
@@ -12,6 +13,13 @@ export interface MvpHttpRequest {
   readonly url: string;
   readonly headers?: Readonly<Record<string, string | undefined>>;
   readonly body?: unknown;
+  /**
+   * Takes the body off the wire. Called once the request has shown who it is from (`who`) and that they
+   * may ask; what it gives takes the place of `body`. Left out where the body is already here.
+   */
+  readonly read?: (who: string) => Promise<unknown>;
+  /** The network address it came from (addressOf), for the limit on requests nobody has signed. */
+  readonly address?: string;
   /** Aborted when the caller hung up before it was answered: a request that waits (a long poll) stops waiting. */
   readonly gone?: AbortSignal;
 }
@@ -227,7 +235,15 @@ export interface OwnerApiPort {
     readonly findings: readonly ImportFinding[];
     readonly idempotencyKeyHash: string;
     readonly requestHash: string;
+    /** For a chat with a real person (分身): the version of the statement the Owner agreed to, kept with the import. */
+    readonly twinStatementVersion?: number;
   }): Promise<ImportReview>;
+  /** The operators' switch CHAT_LOG_TWIN. */
+  chatLogTwinOpen(): Promise<boolean>;
+  /** The papers in force and what the Owner agreed to. */
+  legalStatus(): Promise<LegalStatus>;
+  /** Refused with INVALID_STATE when one of them is not the version in force. */
+  acceptLegal(documents: Readonly<Partial<Record<LegalKey, number>>>): Promise<LegalStatus>;
   getCompanionImportReview(importId: string): Promise<ImportReview | undefined>;
   projectAndActivateSocialTwin(input: {
     readonly companionId: string;
@@ -267,23 +283,50 @@ export interface AuthenticatedOwnerSession {
   readonly dropPictures?: import("../chat/pictures.ts").DropPictures;
   /**
    * Set when the Owner is suspended (migration 0095): the session may only use 意见反馈 (and so
-   * appeal) and read this; everything else answers 403 ACCOUNT_SUSPENDED.
+   * appeal) and read this; everything else answers 403 ACCOUNT_SUSPENDED. CLOSED: the sign-in outlives
+   * the account it closed by up to an hour; it may read this and nothing else (403 FORBIDDEN).
    */
-  readonly standing?: { readonly status: "SUSPENDED"; readonly since: string; readonly reason: string | null };
+  readonly standing?: { readonly status: "SUSPENDED"; readonly since: string; readonly reason: string | null }
+    | { readonly status: "CLOSED"; readonly since: string; readonly purgeAfter: string | null };
   /**
    * Set while the operators' switch ADULTS_ONLY is on (migration 0131) and the Owner has given no
    * birth date (BIRTH_DATE_REQUIRED) or is under 18 by the one on file (UNDERAGE): the session may
    * only read and set the birth date, write to the team, export their data and close the account;
-   * everything else answers 403 with this code.
+   * everything else answers 403 with this code. An agent key has its Owner's `standing` and `ageGate`.
    */
   readonly ageGate?: "BIRTH_DATE_REQUIRED" | "UNDERAGE";
+  /**
+   * Set while the operators' switch LEGAL_REQUIRED is on and the Owner has not agreed to every paper in
+   * force (contracts/legal.ts): the session may only read and agree to them, and what the age gate leaves
+   * open; everything else answers 403 LEGAL_CONSENT_REQUIRED.
+   */
+  readonly legalGate?: true;
   readonly localAgentChat?: LocalAgentChat;
+  /** The content rules' records for an agent key's session; an Owner's session has them in `chat`. */
+  readonly content?: import("../content/guard.ts").ContentPort;
   /** Agent keys are restricted to the operations in agent/heartbeat.ts. */
   readonly agent?: { readonly keyId: string; readonly companionId: string; readonly companionName?: string; readonly scopes: readonly string[] };
 }
 
 export interface OwnerSessionResolver {
   resolve(bearerToken: string): Promise<AuthenticatedOwnerSession>;
+}
+
+/** A request refused for what it is, before any route's own answer. `retryAfter`: seconds, for a 429. */
+export class RequestProblem extends Error {
+  readonly status: number;
+  readonly code: string;
+  readonly title: string;
+  readonly retryAfter: number | undefined;
+
+  constructor(status: number, code: string, title: string, retryAfter?: number) {
+    super(code);
+    this.name = "RequestProblem";
+    this.status = status;
+    this.code = code;
+    this.title = title;
+    this.retryAfter = retryAfter;
+  }
 }
 
 export class ApiAuthenticationError extends Error {

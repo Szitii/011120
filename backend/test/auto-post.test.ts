@@ -241,5 +241,5 @@ it("runs the post scheduler on the database's own list of who is due", async () 
     write: async companionId => { wrote.push(companionId); },
   });
   assert.equal(await scheduler.round(), 1);
-  assert.deepEqual([queries, wrote], [["select public.agent_auto_due($1,$2) as payload"], [companion]]);
+  assert.deepEqual([queries, wrote], [["select public.due_let_in(public.agent_auto_due($1,$2),$3::jsonb,$4) as payload"], [companion]]);
 });

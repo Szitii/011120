@@ -7,11 +7,14 @@ import type {
   MoodChange, ReachStart, ReminderChange, ReservationDecision,
 } from "./port.ts";
 import type { Clip } from "./voices.ts";
+import { PostgresContentAdapter } from "../content/postgres.ts";
+import type { AppErrorReport } from "../errors/report.ts";
 
 /** Uses the same authenticated transaction executor as the rest of the Owner API. */
 export class PostgresChatAdapter implements ChatPort {
   readonly #executor: SqlExecutor;
-  constructor(executor: SqlExecutor) { this.#executor = executor; }
+  readonly content: PostgresContentAdapter;
+  constructor(executor: SqlExecutor) { this.#executor = executor; this.content = new PostgresContentAdapter(executor); }
 
   open(companionIds: string[], title: string | null, keyHash: string): Promise<unknown> {
     return this.#object("select public.chat_open($1::uuid[],$2,$3) as payload", [companionIds, title, keyHash]);
@@ -132,12 +135,25 @@ export class PostgresChatAdapter implements ChatPort {
     return this.#object("select public.feedback_read($1) as payload", [feedbackId]);
   }
 
+  async addAppError(report: AppErrorReport): Promise<boolean> {
+    return await this.#payload("select public.app_error_add($1,$2,$3,$4,$5,$6,$7,$8,$9) as payload", [report.group, report.fatal, report.message,
+      report.stack, report.screen, report.appVersion, report.platform, report.osVersion, report.at]) === true;
+  }
+
   support(beforeAt: string | null, beforeId: string | null): Promise<unknown> {
     return this.#object("select public.support_page($1,$2) as payload", [beforeAt, beforeId]);
   }
 
   crisisNote(chatId: string, messageId: string, level: string, category: string, notice: string): Promise<unknown> {
     return this.#object("select public.chat_crisis_note($1,$2,$3,$4,$5) as payload", [chatId, messageId, level, category, notice]);
+  }
+
+  crisisRefused(chatId: string, level: string, category: string, notice: string): Promise<unknown> {
+    return this.#object("select public.chat_crisis_refused($1,$2,$3,$4) as payload", [chatId, level, category, notice]);
+  }
+
+  crisisFlag(replyId: string, level: string, notice: string): Promise<unknown> {
+    return this.#object("select public.chat_crisis_flag($1,$2,$3) as payload", [replyId, level, notice]);
   }
 
   sendSupport(body: string, appVersion: string | null, platform: string | null, keyHash: string): Promise<unknown> {
@@ -463,6 +479,10 @@ export class PostgresChatAdapter implements ChatPort {
     return await this.#object("select public.chat_reach_begin($1) as payload", [companionId]) as ReachStart;
   }
 
+  async firstWordBegin(companionId: string): Promise<Awaited<ReturnType<NonNullable<ChatPort["firstWordBegin"]>>>> {
+    return await this.#object("select public.chat_first_word_begin($1) as payload", [companionId]) as { status: "QUEUED"; chatId: string } | { status: "BUSY" | "NOT_DUE" };
+  }
+
   reminders(companionId: string): Promise<unknown> {
     return this.#object("select public.chat_reminder_list($1) as payload", [companionId]);
   }
@@ -471,10 +491,15 @@ export class PostgresChatAdapter implements ChatPort {
     return this.#object("select public.chat_reminder_cancel($1,$2) as payload", [companionId, reminderId]);
   }
 
-  async voiceLeft(): Promise<{ companion: number; owner: number }> {
-    const payload = await this.#object("select public.chat_voice_left() as payload", []) as { left?: unknown; ownerLeft?: unknown };
+  async voiceLeft(): Promise<{ companion: number; owner: number; capped?: "SPEAK" | "BOTH" }> {
+    const payload = await this.#object("select public.chat_voice_left() as payload", []) as { left?: unknown; ownerLeft?: unknown; capped?: unknown };
     const count = (value: unknown): number => (typeof value === "number" ? value : 0);
-    return { companion: count(payload.left), owner: count(payload.ownerLeft) };
+    return { companion: count(payload.left), owner: count(payload.ownerLeft),
+      ...(payload.capped === "SPEAK" || payload.capped === "BOTH" ? { capped: payload.capped } : {}) };
+  }
+
+  async providerUnpaid(provider: string): Promise<void> {
+    await this.#payload("select public.provider_unpaid($1) as payload", [provider]);
   }
 
   async voiceUsed(kind: "SPEAK" | "HEAR", amount: number, sample = false): Promise<void> {
@@ -627,13 +652,14 @@ export class PostgresChatAdapter implements ChatPort {
     ]) as ReservationDecision;
   }
 
-  async memoryFinish(companionId: string, claimId: string, notes: readonly MemoryNote[] | null, followUps: readonly FollowUpNote[] = []):
-    Promise<{ accepted: boolean; added: number; replaced: number; followUps: number }> {
-    const payload = await this.#object("select public.memory_auto_finish($1,$2,$3::text[],$4::uuid[],$5::jsonb) as payload",
-      [companionId, claimId, notes?.map(note => note.body) ?? null, notes?.map(note => note.replaces) ?? null,
-        notes === null || followUps.length === 0 ? null : JSON.stringify(followUps.map(({ body, askOn }) => ({ body, askOn })))]) as Record<string, unknown>;
+  async memoryFinish(companionId: string, claimId: string, notes: readonly MemoryNote[] | null, followUps: readonly FollowUpNote[] = [], summary: string | null = null):
+    Promise<{ accepted: boolean; added: number; replaced: number; followUps: number; summary: boolean }> {
+    const payload = await this.#object("select public.memory_auto_save($1,$2,$3::jsonb,$4::jsonb,$5) as payload",
+      [companionId, claimId, notes === null ? null : JSON.stringify(notes.map(({ body, replaces, importance = 2 }) => ({ body, replaces, importance }))),
+        notes === null || followUps.length === 0 ? null : JSON.stringify(followUps.map(({ body, askOn }) => ({ body, askOn }))),
+        notes === null ? null : summary]) as Record<string, unknown>;
     const count = (value: unknown): number => (typeof value === "number" ? value : 0);
-    return { accepted: payload.accepted === true, added: count(payload.added), replaced: count(payload.replaced), followUps: count(payload.followUps) };
+    return { accepted: payload.accepted === true, added: count(payload.added), replaced: count(payload.replaced), followUps: count(payload.followUps), summary: payload.summary === true };
   }
 
   async #object(sql: string, values: readonly unknown[]): Promise<unknown> {
