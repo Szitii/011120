@@ -89,7 +89,6 @@ flowchart TB
 
 - `App.tsx` 是总装：四个主页签、页面栈、当前身份。全部页面见 `state/navigation.ts` 的 `Route`。
 - 请求经过 `adapters/real-api.ts`，它带上登录令牌；`chat/client.ts`、`community/client.ts` 等在它上面分出各自的接口。注销、解绑推送、上报错误例外，各自直接发。
-- App 的 `errors/`（出错页、上报错误）在 [#317](https://github.com/Szitii/011120/pull/317) 里，合并以后才有。
 
 ## 边界不清的地方
 

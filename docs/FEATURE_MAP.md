@@ -6,14 +6,6 @@
 - **数据库** 是函数名，`x_*` 指一组。找它现在的定义：在 `backend/supabase/migrations/` 里不分大小写搜 `function public.函数名(`，看带 `create` 的、编号最大的文件。
 - 空格 = 用这一节标题下写的文件；“加 X” = 标题下的文件再加 X；`—` = 没有这一层；📱 = 数据只存在手机上。
 
-**App 那一列照 [#317](https://github.com/Szitii/011120/pull/317)（App 0.10.0）写，它还没有合并。** 合并之前，`main` 上没有下面这些；合并以后把这一段删掉：
-
-- `auth/`：`account-data.ts`、`legal-consent.ts`、`LegalConsentScreen.tsx`；`settings/`：`account-wipe.ts`、`legal-documents.ts`
-- `onboarding/`：`companion-places.ts`、`BringAiCompanion.tsx`、`ai-export.ts`、`card-file.ts`；`chat/CommunityDoor.tsx`
-- `push/`：`useReminderNotices.ts`、`reminder-notices.ts`；`state/`：`UpdatePage.tsx`、`UsageReminder.tsx`、`web-back.ts`；`errors/`（App 的）
-- `chat/ChatSettingsScreen.tsx` 里“TA 自己的生活”的开关（文件在，开关还没有）
-- `frontend/web/`、`Dockerfile.web`、`fly.web.toml`、`frontend/eas.json`、`frontend/scripts/brand-images.ts`、`frontend/e2e/` 里的界面流程
-
 ## 1. 社区
 
 服务器：`community/http.ts`
