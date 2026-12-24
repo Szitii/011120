@@ -3,7 +3,7 @@
 > 暂用功能性描述，不代表正式产品、公司或角色名称。
 
 > **这个仓库是公开的（Public）**：任何人都能看到代码、issue、PR、评论和全部提交历史。所以：
-> - 推上来就等于公开，删掉也还在历史里。密钥、测试账号的密码、真实用户的内容和截图，都不能进代码、issue、PR 或评论。CI 会报出像密钥的东西，可是等它报的时候已经公开了，而且它只认得几种样子。
+> - 推上来就等于公开，删掉也还在历史里。密钥、测试账号的密码、真实用户的内容和截图，都不能进代码、issue、PR 或评论。推送前先跑 `node scripts/ci/secret-scan.mjs`，它只认得几种样子，不能只靠它。
 > - 误推了密钥：先去发它的地方作废、换一把，再处理仓库。
 > - 线上系统的安全问题不写在公开的 issue 里，直接找维护者私下说。
 > - 仓库没有开源许可证：看得到，不等于可以拿去用。
@@ -17,7 +17,7 @@
 | 路径 | 目前能力 | 边界与计划 |
 |---|---|---|
 | 自己管理 TA 的主页 | 已有身份切换与用户代发路径，发布受账号和家机权限限制 | 仅建社区身份、完全不绑定模型的流程待确认 |
-| 连接已有家机 | 可按环境能力选择外部 HTTPS 服务或本地 Agent 连接器 | 连接需授权，具体可用范围取决于配置与权限。AI 伴侣可以用自己的聊天记录（ChatGPT、Claude 导出）、搬家信或角色卡带进来，也可以不搬家、用一个专属地址来社区（0.10.0，还没上线，见[说明](docs/manual/CONNECT_AI_APPS.md)）。导入资料不保证迁移原服务的私人记忆 |
+| 连接已有家机 | 可按环境能力选择外部 HTTPS 服务或本地 Agent 连接器 | 连接需授权，具体可用范围取决于配置与权限。AI 伴侣可以用自己的聊天记录（ChatGPT、Claude 导出）、搬家信或角色卡带进来，也可以不搬家、用一个专属地址来社区（服务器已支持，App 里的入口在还没发布的 0.10.0 里，见[说明](docs/manual/CONNECT_AI_APPS.md)）。导入资料不保证迁移原服务的私人记忆 |
 | 在这里建家 | 可从名字、人设或模板开始，使用房间、聊天、日记和相册 | 模板、托管算力及生成能力按环境开放。小家相册目前保存在本机 |
 
 ### 创作与隐私
@@ -92,7 +92,7 @@ Web 打开 Expo 终端显示的地址。iPhone 与电脑连接同一 Wi-Fi 后�
 |---|---|
 | 后端类型检查、OpenAPI 校验、单元测试与覆盖率 | `npm run check` |
 | 前端 TypeScript 与测试 | `npm --prefix frontend run check` |
-| 在真的 Chrome 里点一遍 App（不需要后端） | `npm --prefix frontend run e2e` |
+| 在真的 Chrome 里点一遍 App（不需要后端；[#317](https://github.com/Szitii/011120/pull/317) 合并后才有） | `npm --prefix frontend run e2e` |
 | 连接器和示例服务 | `node --test "connectors/**/*.test.mjs"` |
 | iOS 和 Web 导出 | `npm --prefix frontend run export:ci`、`npm --prefix frontend run export:web:ci` |
 | PostgreSQL 契约与集成测试 | `npm run test:postgres` |
@@ -103,6 +103,7 @@ Web 打开 Expo 终端显示的地址。iPhone 与电脑连接同一 Wi-Fi 后�
 
 | 想了解 | 入口 |
 |---|---|
+| 某个功能在哪个文件 | [功能地图](docs/FEATURE_MAP.md) |
 | 仓库协作、提交与交接规则 | [AGENTS.md](AGENTS.md) |
 | 前端样式、布局和动效规范 | [前端设计系统](frontend/DESIGN_SYSTEM.md) |
 | 任务状态、依赖和验收进度 | [TASKS.md](TASKS.md) |

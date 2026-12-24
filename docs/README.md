@@ -4,6 +4,7 @@
 
 | 想知道 | 看哪里 |
 |---|---|
+| 某个功能在哪个文件 | [FEATURE_MAP.md](FEATURE_MAP.md)：App 页面、服务器文件、数据库函数对照 |
 | 接口怎么用、哪些已经上线 | [FRONTEND_HANDOFF.md](FRONTEND_HANDOFF.md) |
 | 还有什么没做 | [FRONTEND_BACKEND_HANDOFF.md](FRONTEND_BACKEND_HANDOFF.md)：前端待接、后端待办、长期计划、对外开放前的法规要求 |
 | 产品长期要做成什么样 | [PRODUCT_DIRECTION.md](PRODUCT_DIRECTION.md)：方向、原则、已知风险。不代表已经开发 |

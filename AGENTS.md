@@ -16,7 +16,7 @@
 | 改了 | 运行 |
 |---|---|
 | App | `npm run check --prefix frontend` |
-| App 的文字、入口、流程 | 同时更新 `frontend/e2e/`，再跑 `npm run e2e --prefix frontend` |
+| App 的文字、入口、流程 | 同时更新 `frontend/e2e/`，再跑 `npm run e2e --prefix frontend`（[#317](https://github.com/Szitii/011120/pull/317) 合并以后才有） |
 | 后端 | `npm run check` |
 | `contracts/` | 上面 App 和后端的两条 |
 | 迁移、数据库函数 | `npm run test:postgres`；再换一个空库，跑 `npm run dev:mobile:db:init` 和 `bash scripts/ci/mobile-dev-gates.sh`；提交后跑 `bash scripts/ci/upgrade-path.sh`（线上那一版能不能升级） |
@@ -24,13 +24,33 @@
 
 数据库测试只用空的、可以丢弃的 PostgreSQL 17，绝不指向线上。环境变量照 `.github/workflows/ci.yml` 的 `postgres-contract`。`test:postgres` 和 `upgrade-path.sh` 每次都要全新的服务器。
 
-## App
+## Frontend & Aesthetic Rules (Expo / React Native)
 
-1. 改界面、文案、样式、动效、交互前，先读并遵守 [DESIGN_SYSTEM.md](./frontend/DESIGN_SYSTEM.md)。用 `src/theme/` 的 token，不写死色值和数字；避开刘海和底部横条。
-2. 保住四个主页签、页面返回顺序、已验收的交互，以及手机上已有数据的存法。
-3. 小家房间的 5 个文件（`PearlInteractiveRoom.tsx` 和 `src/room/` 的 `geometry`、`pathfinding`、`roomEngine`、`roomSlots`）由测试锁定内容。没有明确要求，不改它们，也不改测试里的校验值。
-4. `Pressable` 从 `src/components/TouchTarget.tsx` 导入，不从 `react-native` 导入；不用 `setInterval`，用 `src/state/polling.ts` 的 `poll`。测试会拦。
-5. 新的本机存储 key 用 `companion:`、`cw:`、`chat:`、`dm:`、`community:` 或 `home:` 开头，并在 `src/auth/account-data.ts` 决定退出登录时清不清。
+> **强制前置约束**：所有前端 UI、样式、动效与交互改动前，必须先阅读并严格遵守 [frontend/DESIGN_SYSTEM.md](./frontend/DESIGN_SYSTEM.md)。
+
+1. **技术栈与工程规范**
+   - 框架：Expo + React Native (TypeScript)，前端代码位于 `frontend/` 目录。
+   - 样式：复用 `SkinProvider` / `skinTokens` / `layoutTokens`，严禁硬编码任意色值或魔术数字。
+   - 布局：正确处理 iOS `SafeAreaView`、刘海屏与底部 Home Indicator；保护现有 4-Tab 架构、返回栈及 AsyncStorage / FileSystem 数据结构。
+2. **视觉与交互红线**
+   - 保持 Liquid Glass & Air Flow 低饱和高级灰调与 60fps 流畅度，尊重 `useReducedMotion()`。
+   - 严禁使用原生 `ActivityIndicator` 与 `Alert.alert`；面向用户文案统一使用「用户」替代「主人」。
+3. **像素房间排错规范**
+   - 小家像素小人渲染保持 `renderActor` + 预挂载叠层 `SpriteFrames` + `transition={0}`，禁止在房间画布上添加柔雾/视差或用 `Animated.View` 包裹多帧图。
+4. **工程执行铁律**
+   - **100x 极致提速**：并行核对相关代码与契约，定位根因和最小改动面，避免盲试与冗长说明。改后立即在 `frontend/` 运行 `npx tsc --noEmit`、`npm test`。
+   - **Linus 原则**：先理顺数据结构与状态模型，消除特判补丁；保护已验收的交互、导航返回栈与本地存储结构。
+   - **奥卡姆剃刀**：直接解决问题，优先删掉过时状态或分支。清理改动文件内的明显死代码，控制重构范围。
+   - **务实测试**：纯排版与视觉微调交由真机目视验收。纯逻辑、状态同步、编解码、迁移及反复复发的缺陷，用轻量单元测试或属性测试锁定不变量。
+5. **协作与提交规范**
+   - 禁止读取、附加或发送 `.env`、生产密钥与真实用户数据。
+   - 每次改动文件后，在回复末尾附上统一交接署名（`[Agent | YYYY-MM-DD HH:MM] 改动: <文件清单> | 检查: <校验结果>`）；提交 Git Commit 时附 `Co-authored-by:`。
+
+另外几条，测试会拦或者改错了会丢数据：
+
+- 小家房间的 5 个文件（`src/components/PearlInteractiveRoom.tsx` 和 `src/room/` 的 `geometry`、`pathfinding`、`roomEngine`、`roomSlots`）由测试锁定内容。没有明确要求，不改它们，也不改测试里的校验值。
+- `Pressable` 从 `src/components/TouchTarget.tsx` 导入，不从 `react-native` 导入；不用 `setInterval`，用 `src/state/polling.ts` 的 `poll`。
+- 新的本机存储 key 用 `companion:`、`cw:`、`chat:`、`dm:`、`community:` 或 `home:` 开头，并在 `src/auth/account-data.ts` 决定退出登录时清不清（这个文件在 [#317](https://github.com/Szitii/011120/pull/317) 里，合并以后才有）。
 
 ## 后端
 
