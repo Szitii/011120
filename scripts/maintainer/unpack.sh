@@ -62,6 +62,7 @@ for f in "$stage/x"/.011120-*; do
     echo "  ✓ ~/${name}（这台电脑上已经有，内容一样）"
   else
     echo "  ✗ ~/${name}：这台电脑上已经有，而且和带来的不一样，没有覆盖"
+    if [ "$name" = .011120-backup-key ]; then echo "    （旧备份只有带来的那把打得开：两把都留着，把这台电脑上的那把改名）"; fi
     conflict=1
   fi
 done

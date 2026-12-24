@@ -31,12 +31,14 @@ echo "== Foundation / OpenAPI / coverage =="
 npm ci
 npm run check
 
-echo "== Root production dependency audit =="
+echo "== Root production dependency audit, secrets =="
 npm audit --omit=dev
+node scripts/ci/secret-scan.mjs
 
 echo "== Mobile typecheck / tests / Expo exports =="
-npm install --prefix frontend --ignore-scripts
+npm ci --prefix frontend --ignore-scripts
 npm run check --prefix frontend
+node scripts/ci/audit-app.mjs
 npm run export:ci --prefix frontend
 npm run export:web:ci --prefix frontend
 
