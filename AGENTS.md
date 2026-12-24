@@ -1,4 +1,28 @@
-# Repository Agent Guidelines
+# 给 AI 助手的规则
+
+## 通用
+
+1. **先找代码**：查 [功能地图](./docs/FEATURE_MAP.md)，整体结构看 [ARCHITECTURE.md](./docs/design/ARCHITECTURE.md)。加、删功能或搬文件，在同一次提交里改功能地图对应的行。
+2. **最小改动**：先并行核对相关代码和接口，找到根因再改。先理顺数据和状态，不靠特判打补丁。所改文件里过时的分支和死代码顺手删掉，不扩大重构。说明写短。
+3. **仓库是公开的**：不读、不发 `.env`、生产密钥、真实用户数据。密钥、测试账号密码、用户内容、线上系统的弱点，不进代码、提交、issue、PR。
+4. **线上**：没有明确要求，不部署、不碰线上数据库。部署照 [DEPLOY.md](./docs/manual/DEPLOY.md)。
+5. **用户数据由人决定**：不新增自动删除、清空或停用用户数据的程序。只标记、列出，由有权限的人在管理后台操作。
+6. **测试**：逻辑、状态同步、编解码、数据迁移、反复出现的问题，用单元测试或属性测试锁住。只动排版和视觉的，由人在真机上看。
+
+## 改了什么，跑什么
+
+在仓库根目录运行：
+
+| 改了 | 运行 |
+|---|---|
+| App | `npm run check --prefix frontend` |
+| App 的文字、入口、流程 | 同时更新 `frontend/e2e/`，再跑 `npm run e2e --prefix frontend`（[#317](https://github.com/Szitii/011120/pull/317) 合并以后才有） |
+| 后端 | `npm run check` |
+| `contracts/` | 上面 App 和后端的两条 |
+| 迁移、数据库函数 | `npm run test:postgres`；再换一个空库，跑 `npm run dev:mobile:db:init` 和 `bash scripts/ci/mobile-dev-gates.sh`；提交后跑 `bash scripts/ci/upgrade-path.sh`（线上那一版能不能升级） |
+| `connectors/` | `npm run check` 和 `node --test "connectors/**/*.test.mjs"` |
+
+数据库测试只用空的、可以丢弃的 PostgreSQL 17，绝不指向线上。环境变量照 `.github/workflows/ci.yml` 的 `postgres-contract`。`test:postgres` 和 `upgrade-path.sh` 每次都要全新的服务器。
 
 ## Frontend & Aesthetic Rules (Expo / React Native)
 
@@ -21,3 +45,30 @@
 5. **协作与提交规范**
    - 禁止读取、附加或发送 `.env`、生产密钥与真实用户数据。
    - 每次改动文件后，在回复末尾附上统一交接署名（`[Agent | YYYY-MM-DD HH:MM] 改动: <文件清单> | 检查: <校验结果>`）；提交 Git Commit 时附 `Co-authored-by:`。
+
+另外几条，测试会拦或者改错了会丢数据：
+
+- 小家房间的 5 个文件（`src/components/PearlInteractiveRoom.tsx` 和 `src/room/` 的 `geometry`、`pathfinding`、`roomEngine`、`roomSlots`）由测试锁定内容。没有明确要求，不改它们，也不改测试里的校验值。
+- `Pressable` 从 `src/components/TouchTarget.tsx` 导入，不从 `react-native` 导入；不用 `setInterval`，用 `src/state/polling.ts` 的 `poll`。
+- 新的本机存储 key 用 `companion:`、`cw:`、`chat:`、`dm:`、`community:` 或 `home:` 开头，并在 `src/auth/account-data.ts` 决定退出登录时清不清（这个文件在 [#317](https://github.com/Szitii/011120/pull/317) 里，合并以后才有）。
+
+## 后端
+
+1. **规则写在哪**：权限、额度、扣费、轮到谁回复，只写在数据库函数里，TypeScript 不另写一份。模型单价在 `backend/config/chat-models.json`。
+2. **迁移**
+   - 在线上跑过的不能改、不能删，要改就写新的。改函数前先找到它现在的定义（找法见功能地图开头），后来的 `alter function` 也要带上。
+   - 一个文件一个事务，`commit;` 前写 `insert into companion_private.schema_migrations(name) values ('<文件名，不带 .sql>');`，缺了部署会停。
+   - 旧服务器会在新结构上再跑一会儿：不能删改它还在用的函数和列。要删，分两次部署。
+   - 给函数加参数：在同一个迁移里先 `drop function` 再建，新参数放最后、带默认值。服务器和管理后台直接调用的函数要写 `grant execute`，`companion_private` 里的内部函数不写。
+   - 函数报错要写 `errcode`，对应关系在 `backend/src/persistence/postgres/types.ts`。不写就是 `P0001`，App 收到 404。
+   - 存用户数据的新表，用 `on delete cascade` 的外键挂到 `public.owners` 或 `public.companions`，注销清理会自动带上；挂不上的，在 `account_purge_step` 里处理。`backend/db-tests/purge-runtime.ts` 会查。
+3. **接口**：`contracts/` 是前后端共用的，修改先和对方商量，并同时更新类型、OpenAPI 和 [FRONTEND_HANDOFF.md](./docs/FRONTEND_HANDOFF.md)。
+4. **协议和隐私政策**：收集什么、存在哪、发给谁、留多久变了，要改 `contracts/legal.ts` 的正文、版本和日期，再复制到 `frontend/src/settings/legal-documents.ts`（[#317](https://github.com/Szitii/011120/pull/317) 合并以后才有）。版本加一，所有用户都要重新同意，改之前先问。
+5. **安全规则副本**：改了 `backend/src/chat/safety.ts` 或它引用的文件，运行 `node connectors/copy-platform.mjs`。
+6. **依赖**：根目录的运行时依赖由测试锁定，不随意增加。
+
+## 提交
+
+1. 走分支和 PR，按模板写。要上线的改动，版本号加一号，改法见 [DEPLOY.md](./docs/manual/DEPLOY.md) 的“版本号”。
+2. 提交附 `Co-authored-by:`。改过文件的回复，末尾写：`[Agent | YYYY-MM-DD HH:MM] 改动: <文件清单> | 检查: <校验结果>`。
+3. 文档一类事只写在一个地方，做完的从待办里删掉。例外：`TASKS.md` 只追加和改状态，不删历史。
