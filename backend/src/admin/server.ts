@@ -372,7 +372,7 @@ export function createAdminServer(options: AdminServerOptions): Server {
     } else if (path === "/data/imports/clear") {
       await db.call("old_imports_clear", reason);
     } else if (path === "/data/access") {
-      if (!/^[A-Za-z_][\w$.-]{0,62}$/.test(form.login ?? "") || !["NONE", "VIEW", "CLEAR"].includes(form.level ?? "")) throw new AdminRefusal("请选择给谁、可以做什么。");
+      if (!/^[^\s\p{C}]{1,63}$/u.test(form.login ?? "") || !["NONE", "VIEW", "CLEAR"].includes(form.level ?? "")) throw new AdminRefusal("请选择给谁、可以做什么。");
       await db.call("data_access_set", form.login, form.level, reason);
     } else if (path === "/data/keep-days") {
       if (!/^\d{1,4}$/.test(form.days ?? "")) throw new AdminRefusal("天数要填 1 到 3650 的整数。");

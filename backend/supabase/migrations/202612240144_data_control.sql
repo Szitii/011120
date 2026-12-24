@@ -363,6 +363,9 @@ begin
         'owner', jsonb_build_object('id', o.id, 'displayName', o.display_name)) order by r.reviewed_at desc, r.object_name), '[]') into items
       from (select * from companion_private.picture_reviews w where w.outcome = 'REMOVED' and not companion_private.data_hidden(w.owner_id)
           and ((select companion_private.data_level()) <> 'NONE' or not exists(select 1 from public.companions c where c.id = w.companion_id and c.status = 'DELETED'))
+          -- Of a deleted Companion's only what is still there to be dealt with.
+          and (w.post_id is not null or not exists(select 1 from public.companions c where c.id = w.companion_id and c.status = 'DELETED')
+            or w.object_name in (select companion_private.companion_faces(w.companion_id)))
         and (w.post_id is null or exists(select 1 from companion_private.post_media m where m.object_name = w.object_name and m.review_status = 'REMOVED'))
         order by w.reviewed_at desc, w.object_name limit 48) r
       join public.owners o on o.id = r.owner_id;
@@ -583,6 +586,20 @@ returns boolean language sql stable security definer set search_path='' as $$
     and not exists(select 1 from public.companions c where c.avatar = 'upload:' || substr(p_name, 8))
 $$;
 
+-- The same for one that had been taken down before its Companion was deleted. A rule of its own: the cleaner asks
+-- media_avatar_unused, and is to have the file once somebody decided.
+create function public.media_avatar_kept(p_name text)
+returns boolean language sql stable security definer set search_path='' as $$
+  select exists(select 1 from companion_private.picture_reviews r join public.companions c on c.id = r.companion_id and c.status = 'DELETED'
+      where r.object_name = p_name and r.post_id is null and r.outcome = 'REMOVED')
+    and not exists(select 1 from companion_private.media_trash t where t.object_name = p_name)
+$$;
+alter policy media_delete on storage.objects
+  using (bucket_id = 'media' and (public.media_can_delete(name)
+    or (owner_id::text = (select auth.uid())::text and (public.media_avatar_unused(name) and not public.media_avatar_kept(name) or public.media_chat_unused(name)))));
+revoke all on function public.media_avatar_kept(text) from public, anon, authenticated;
+grant execute on function public.media_avatar_kept(text) to authenticated;
+
 -- As in 0086: such a file does not count towards the 30 avatars its Owner may keep.
 create or replace function public.media_can_upload(p_name text)
 returns boolean language sql stable security definer set search_path='' as $$
@@ -596,7 +613,8 @@ returns boolean language sql stable security definer set search_path='' as $$
       where not exists(select 1 from companion_private.post_media m where m.object_name = f.name)) < 40)
   or (public.media_avatar_unused(p_name)
     and exists(select 1 from public.owners o where o.auth_user_id = (select auth.uid()) and o.status = 'ACTIVE')
-    and (select count(*) filter (where not exists(select 1 from public.companions c where c.status = 'DELETED' and c.avatar = 'upload:' || substr(f.name, 8))) < 30
+    and (select count(*) filter (where not exists(select 1 from public.companions c where c.status = 'DELETED' and c.avatar = 'upload:' || substr(f.name, 8))
+          and not public.media_avatar_kept(f.name)) < 30
         and count(*) filter (where f.created_at > now() - interval '1 hour') < 20
       from storage.objects f where f.bucket_id = 'media' and f.name like 'avatar/%'
         and f.owner_id::text = (select auth.uid())::text))
@@ -624,7 +642,8 @@ returns boolean language sql stable security definer set search_path='' as $$
     and not exists(select 1 from public.companions c where c.id = i.companion_id and c.status = 'DELETED')
 $$;
 
--- The avatar files a Companion still has: the one it wears, and one an operator took down.
+-- The avatar files a Companion still has: the one it wears, and one an operator took down (unless another wears that:
+-- then it is that one's).
 create function companion_private.companion_faces(p_companion uuid)
 returns setof text language sql stable security definer set search_path='' as $$
   select 'avatar/' || substr(c.avatar, 8) from public.companions c where c.id = p_companion and c.avatar like 'upload:%'
@@ -632,6 +651,7 @@ returns setof text language sql stable security definer set search_path='' as $$
   select r.object_name from companion_private.picture_reviews r join storage.objects f on f.bucket_id = 'media' and f.name = r.object_name
     where r.companion_id = p_companion and r.post_id is null and r.outcome = 'REMOVED'
       and not exists(select 1 from companion_private.media_trash t where t.object_name = r.object_name)
+      and not exists(select 1 from public.companions w where w.id <> p_companion and w.avatar = 'upload:' || substr(r.object_name, 8))
 $$;
 
 -- A deleted Companion that still has something: a persona or public profile with words, an uploaded avatar, or

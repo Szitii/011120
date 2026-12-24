@@ -30,8 +30,8 @@ if [ -z "$login" ]; then
   echo "要设定就把账号名写在命令后面。"
   exit 0
 fi
-printf '%s' "$login" | grep -qE '^[A-Za-z_][A-Za-z0-9_$-]{0,62}$' || { echo "账号名不对：$login" >&2; exit 1; }
-[ "$(ask "select count(*) $STAFF and r.rolname = '$login'")" = 1 ] || { echo "没有叫 $login 的主管。不写账号名运行一次，看有哪些。" >&2; exit 1; }
+# 名字交给 psql 去加引号，不拼进语句里。
+[ "$(psql -X -At -v ON_ERROR_STOP=1 -v login="$login" <<<"select count(*) $STAFF and r.rolname = :'login'")" = 1 ] || { echo "没有叫 $login 的主管。不写账号名运行一次，看有哪些。" >&2; exit 1; }
 [ "$now" != "$login" ] || { echo "$login 已经是了，没有动。"; exit 0; }
 
 echo "要换成：$login"
