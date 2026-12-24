@@ -19,7 +19,8 @@ begin;
 -- 4. A birth date under 18 is kept while adults-only is on, so another date cannot simply be tried.
 -- 5. A shared post says whether everyone may read it, for the models an Owner connects themselves.
 -- 6. Deleting a Companion empties its persona and its public profile, every version, and deletes its uploaded
---    avatar. While a Companion lives, earlier versions of the two are kept.
+--    avatar. While a Companion lives, earlier versions of the two are kept. The ones deleted before this
+--    migration are left as they are, until their Owner's account is purged.
 
 -- The purge deletes the sign-in as this function's owner, whoever runs this migration.
 do $$ begin
@@ -221,7 +222,7 @@ create table companion_private.account_purges (
 alter table companion_private.account_purges enable row level security;
 alter table companion_private.account_purges force row level security;
 
--- Files of deleted accounts still in Storage, and avatars of Companions deleted before this migration.
+-- Files of deleted accounts still in Storage.
 -- Deleting a row of storage.objects would leave the file itself behind, so the API server asks Storage to
 -- delete them, signed in as a cleaner (a sign-in that is no Owner's) for whom the database opens a few at a
 -- time: the way reported images are read (0091).
@@ -450,17 +451,6 @@ begin
     values (o, c, 'OWNER', o, 'COMPANION_DELETE', 'COMPANION', c);
   return jsonb_build_object('deleted', true, 'droppedImages', to_jsonb(v_paths));
 end $function$;
-
--- The ones deleted before, once. Nobody's sign-in is at hand to delete an avatar's file: it waits for the cleaner.
-do $$
-begin
-  insert into companion_private.media_trash(object_name)
-    select f.name from public.companions c join storage.objects f on f.bucket_id = 'media' and f.name = 'avatar/' || substr(c.avatar, 8)
-    where c.status = 'DELETED' and public.media_avatar_unused(f.name) on conflict do nothing;
-  update public.companions set avatar = null where status = 'DELETED' and avatar is not null;
-  update public.companion_identities i set identity_document = '{}' from public.companions c where c.id = i.companion_id and c.status = 'DELETED';
-  update public.social_personas p set public_document = '{}' from public.companions c where c.id = p.companion_id and c.status = 'DELETED';
-end $$;
 
 -- The tables a purge empties by themselves: every one that hangs on an Owner or a Companion and goes
 -- with them (on delete cascade), read from the catalog so that a table added later is emptied too.

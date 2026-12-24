@@ -72,6 +72,7 @@ it("says what stays of a persona, a private message and a counted text, and what
   const deletion = sql("202612230139_legal_and_deletion.sql"), rules = sql("202612230136_content_rules.sql");
 
   assert.match(section(8), /旧的一版会留着，App 里看不到；删掉这个家机时，两样的每一版和上传的头像当时清空/);
+  assert.match(section(8), /更早删掉的家机没有清空/, "migration 0139 leaves the ones deleted before it as they are");
   assert.match(deletion, /set identity_document = '\{\}' where companion_id = c;/);
   assert.match(section(8), /你发过的私信对方仍看得到，名字显示为「已注销用户」/);
   // No one at the console can delete a single account's content earlier: do not send people there for it.
