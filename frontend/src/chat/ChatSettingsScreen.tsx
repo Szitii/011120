@@ -539,7 +539,7 @@ export function ChatSettingsScreen({
       world={world} skills={skills} edit={edit} onClose={() => setEdit(undefined)} />}
     <GlassConfirmSheet visible={!!deleteTarget} title={deleteTarget === "conversation" ? "删除会话？" : "删除这位家机？"}
       message={deleteTarget === "conversation" ? "删除后无法恢复这段聊天记录。"
-        : "删除后，这位家机的人设、聊天、日记和记忆无法恢复，社区动态也会撤下。"}
+        : "删除后，这位家机的聊天、日记和记忆无法恢复，社区动态也会撤下。人设和头像在 App 里看不到了，但服务器上还留着，见隐私政策第 8 节。"}
       danger busy={deleting} confirmLabel="确认删除" onClose={() => setDeleteTarget(undefined)} onConfirm={() => void confirmDelete()} />
     <TopGlassToast message={toast || undefined} onHide={clearToast} />
   </View>;

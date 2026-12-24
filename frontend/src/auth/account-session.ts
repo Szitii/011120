@@ -1,6 +1,6 @@
 import { ADULTS_ONLY, checkBirthDate, INVALID_BIRTH_DATE } from "./birth-date.ts";
 import { RequestTimeoutError, withRequestDeadline } from "../state/request-deadline.ts";
-import { accountClosedMessage, type AccountDeletion } from "./account-deletion.ts";
+import { ACCOUNT_CLOSED, type AccountDeletion } from "./account-deletion.ts";
 import type { LocalDataChoice } from "./account-data.ts";
 import { agreesToAll, type LegalVersion } from "./legal-consent.ts";
 
@@ -59,7 +59,7 @@ export type AccountBinding = {
   readonly updatePassword: (password: string) => Promise<SelfServiceResult>;
   readonly closeAccount?: (password: string) => Promise<SelfServiceResult>;
   /** The server says the account was closed, on another phone: this one lets go of it as well. */
-  readonly closedElsewhere: (purgeAfter: string | null) => void;
+  readonly closedElsewhere: () => void;
 };
 
 export type AccountView =
@@ -480,7 +480,7 @@ export class AccountSession {
       const outcome = await closeAccount(session.access_token, binding.abort.signal);
       if (!current()) return { ok: false, message: EXPIRED };
       if (outcome.kind === "sign-in-again") return { ok: false, message: "服务器要求重新验证，请重新输入当前账号密码后再试。" };
-      const message = outcome.kind === "closed" ? accountClosedMessage(outcome.purgeAfter) : "当前账号已不可用，请重新登录。";
+      const message = outcome.kind === "closed" ? ACCOUNT_CLOSED : "当前账号已不可用，请重新登录。";
       await this.signOut(message, outcome.kind === "closed" ? "closed" : "keep");
       return { ok: true, message };
     } catch {
@@ -629,8 +629,8 @@ export class AccountSession {
       closeAccount: email && this.#auth.reauthenticate && this.#auth.closeAccount
         ? password => this.#closeAccountForBinding(binding, email, password)
         : undefined,
-      closedElsewhere: purgeAfter => {
-        if (this.#binding === binding) void this.signOut(accountClosedMessage(purgeAfter), "closed");
+      closedElsewhere: () => {
+        if (this.#binding === binding) void this.signOut(ACCOUNT_CLOSED, "closed");
       },
     } });
   }

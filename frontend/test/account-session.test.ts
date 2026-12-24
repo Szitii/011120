@@ -4,7 +4,7 @@ import { createClientBootstrap } from "../src/adapters/index.ts";
 import { RealApiAdapter, ApiProblemError } from "../src/adapters/real-api.ts";
 import { STARTUP_TIMEOUT_MS } from "../src/state/request-deadline.ts";
 import { AccountSession, type AuthDriver } from "../src/auth/account-session.ts";
-import { accountClosedMessage, requestAccountDeletion, type AccountDeletion } from "../src/auth/account-deletion.ts";
+import { ACCOUNT_CLOSED, requestAccountDeletion, type AccountDeletion } from "../src/auth/account-deletion.ts";
 import { versionsOf } from "../src/auth/legal-consent.ts";
 import { LEGAL_DOCUMENTS } from "../src/settings/legal-documents.ts";
 
@@ -73,14 +73,14 @@ test("uses a fresh password sign-in for a bodyless account DELETE, clears caches
     assert.equal(init.redirect, "error");
     assert.equal(new Headers(init.headers).get("Authorization"), "Bearer fresh-access");
     assert.ok(init.signal && !init.signal.aborted);
-    return Response.json({ closed: true, purgeAfter: "2027-01-22T04:00:00.000Z" });
+    return Response.json({ closed: true });
   });
   const { session, driver } = deletionFixture((token, signal) => requestAccountDeletion("https://api.example.test/", token, signal));
   const previous = binding(session);
   const cleared: unknown[][] = [];
   driver.clearAccountData = async (...args) => { cleared.push(args); return true; };
   const result = await previous.closeAccount!("fixture");
-  const message = accountClosedMessage("2027-01-22T04:00:00.000Z");
+  const message = ACCOUNT_CLOSED;
   assert.deepEqual(result, { ok: true, message });
   assert.deepEqual(session.snapshot(), { kind: "signed-out", message });
   assert.equal(previous.tokens.signal.aborted, true);
@@ -88,9 +88,8 @@ test("uses a fresh password sign-in for a bodyless account DELETE, clears caches
   assert.equal(fetchMock.mock.callCount(), 1);
 });
 
-test("closing an account says what stays and until when, also while no day is set", () => {
-  assert.match(accountClosedMessage("2027-01-22T04:00:00.000Z"), /2027 年 1 月 22 日起彻底删除，备份最多再保留 30 天/);
-  for (const none of [undefined, null, "", "someday"]) assert.match(accountClosedMessage(none), /继续在服务器存档，没有删除日期/);
+test("closing an account says that what is left stays", () => {
+  assert.match(ACCOUNT_CLOSED, /继续在服务器存档，不会自动删除/);
 });
 
 test("does not send deletion for a wrong password, wrong fresh identity, or a stale binding", async () => {
@@ -529,11 +528,11 @@ test("an account closed on another phone leaves this one with the day of the del
   driver.clearAccountData = async (...args) => { cleared.push(args); return true; };
   const alice = binding(session);
   emit("SIGNED_IN", account("bob"));
-  alice.closedElsewhere("2027-01-22T04:00:00.000Z");
+  alice.closedElsewhere();
   assert.equal(await binding(session).tokens.getToken(), "bob");
-  binding(session).closedElsewhere("2027-01-22T04:00:00.000Z");
+  binding(session).closedElsewhere();
   await new Promise(setImmediate);
-  assert.deepEqual(session.snapshot(), { kind: "signed-out", message: accountClosedMessage("2027-01-22T04:00:00.000Z") });
+  assert.deepEqual(session.snapshot(), { kind: "signed-out", message: ACCOUNT_CLOSED });
   assert.deepEqual(cleared, [["bob", "closed"]]);
 });
 

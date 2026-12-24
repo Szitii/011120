@@ -82,7 +82,7 @@ export class FakeApi {
       case "GET /v0/features": return say<PlatformFeatures>({ groupChatCreate: false, groupChatSend: false, connections: false, voiceInput: true, version: "0.10.0", userDms: this.dms });
       case "GET /v0/legal": return this.#papers();
       case "PUT /v0/legal/accept": this.papers.agreed = true; return this.#papers();
-      case "DELETE /v0/account": return say<AccountClosed>({ closed: true, purgeAfter: "2027-01-22T04:00:00.000Z" });
+      case "DELETE /v0/account": return say<AccountClosed>({ closed: true });
       case "GET /v0/owner/birth-date": return { birthDate: "1990-01-01", minor: false };
       case "GET /v0/badges": return say<Badges>({ dms: 0, chats: 0, support: 0, feedback: 0, dmRequests: 0, ownerInbox: 0, community: [{ actorKind: "OWNER", actorId: OWNER, unread: 0 }] });
       case "GET /v0/wallet": return { enabled: false };

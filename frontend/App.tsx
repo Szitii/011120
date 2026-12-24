@@ -991,7 +991,7 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
       if (error instanceof ApiProblemError && error.code === "FORBIDDEN" && account?.closedElsewhere && client.api instanceof RealApiAdapter) {
         const standing = await client.api.accountStanding().catch(() => undefined);
         if (!current()) return;
-        if (standing?.status === "CLOSED") return account.closedElsewhere(standing.purgeAfter);
+        if (standing?.status === "CLOSED") return account.closedElsewhere();
       }
       const safe = safeClientMessage(error);
       if (current()) setIdentity({ kind: "error", ...safe,

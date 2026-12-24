@@ -185,18 +185,18 @@ test("协议页里的官方对话，浏览器的返回键回到协议页，不�
   await expect(page).toHaveURL("about:blank");
 });
 
-test("新用户不同意协议、直接注销：告诉他哪天删，不说手机上有东西没清掉", async ({ page, api }) => {
+test("新用户不同意协议、直接注销：告诉他内容还留着，不说手机上有东西没清掉", async ({ page, api }) => {
   Object.assign(api.papers, { agreed: false, required: true });
   await signIn(page, askPage(page));
   await button(page, "注销账号").click();
   await expect(page.getByText(/其他手机上的以后也打不开/)).toBeVisible();
   await page.getByRole("textbox", { name: "当前账号的登录密码" }).fill(ACCOUNT.password);
   await button(page, "确认注销账号").click();
-  await expect(page.getByText(/账号已注销。.*2027 年 1 月 22 日起彻底删除/)).toBeVisible();
+  await expect(page.getByText(/账号已注销。.*不会自动删除/)).toBeVisible();
   await expect(page.getByText(/没能清除/)).toHaveCount(0);
 });
 
-test("账号在别的手机上注销了：回到登录页，写明哪天删，这台手机上的也清掉", async ({ page, api }) => {
+test("账号在别的手机上注销了：回到登录页，写明内容还留着，这台手机上的也清掉", async ({ page, api }) => {
   await withUnsent(page, api);
   api.instead.set("/v0/identity-context", new Refusal(403, "FORBIDDEN"));
   api.instead.set("/v0/account/standing", 503);
@@ -204,10 +204,10 @@ test("账号在别的手机上注销了：回到登录页，写明哪天删，�
   await expect(page.getByText("当前身份没有权限。")).toBeVisible();
   expect(await stored(page, SAID)).toBe(true);
 
-  api.instead.set("/v0/account/standing", { status: "CLOSED", since: "2026-12-23T04:00:00.000Z", purgeAfter: "2027-01-22T04:00:00.000Z" });
+  api.instead.set("/v0/account/standing", { status: "CLOSED", since: "2026-12-23T04:00:00.000Z" });
   await page.reload();
   await expect(page.getByRole("heading", { name: "欢迎回来" })).toBeVisible();
-  await expect(page.getByText(/账号已注销。.*2027 年 1 月 22 日起彻底删除/)).toBeVisible();
+  await expect(page.getByText(/账号已注销。.*不会自动删除/)).toBeVisible();
   await expect(page.getByText(/没能清除|停止推送/)).toHaveCount(0);
   expect(await stored(page, SAID)).toBe(false);
 });

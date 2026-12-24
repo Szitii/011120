@@ -262,13 +262,13 @@ test("受限账号沿用设置的注销验证，城市显示区县，导入说�
   assert.match(read("src/onboarding/BringCompanionScreen.tsx"), /未勾选的保持不变/);
 });
 
-test("注销页和隐私政策说的一样：私信对方仍看得到，自己删不掉，也不许诺提前删", () => {
+test("注销页和隐私政策说的一样：私信对方仍看得到，不会自动删，要删得在注销前提出", () => {
   const policy = read("src/settings/legal-documents.ts").split('heading: "8. 保存多久"')[1]!.split('heading: "9.')[0]!;
   const sheet = read("src/settings/SettingsScreen.tsx").split("注销后，所有设备上的登录立即失效")[1]!.split("登录密码")[0]!;
   for (const text of [policy, sheet]) {
     assert.match(text, /私信对方仍看得到/);
-    assert.match(text, /请在注销前自己删[\s\S]*私信自己删不掉，要等自动删除/);
-    assert.doesNotMatch(text, /在官方对话里提出/);
+    assert.match(text, /不会自动删除/);
+    assert.match(text, /请在注销前到「官方对话」里提出/);
   }
 });
 
