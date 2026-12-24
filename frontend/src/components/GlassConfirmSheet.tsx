@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { useSkin } from "../theme/SkinProvider";
 import { RADIUS } from "../theme/layoutTokens";
@@ -15,6 +16,7 @@ export function GlassConfirmSheet({
   visible,
   title,
   message,
+  children,
   confirmLabel = "确认",
   cancelLabel = "取消",
   discardLabel,
@@ -24,10 +26,13 @@ export function GlassConfirmSheet({
   onDiscard,
   onClose,
   onDismiss,
+  onShow,
 }: {
   visible: boolean;
   title: string;
   message: string;
+  /** A choice that belongs to the question, under the message. */
+  children?: ReactNode;
   confirmLabel?: string;
   cancelLabel?: string;
   discardLabel?: string;
@@ -37,6 +42,7 @@ export function GlassConfirmSheet({
   onDiscard?: () => void;
   onClose: () => void;
   onDismiss?: () => void;
+  onShow?: () => void;
 }) {
   const { skin, ui } = useSkin();
   const silverRim = skin.isDark ? "rgba(255,255,255,0.20)" : "rgba(255,255,255,0.86)";
@@ -49,6 +55,7 @@ export function GlassConfirmSheet({
       glass
       visible={visible}
       onDismiss={onDismiss}
+      onShow={onShow}
       title={title}
       onClose={() => {
         if (!busy) onClose();
@@ -121,6 +128,7 @@ export function GlassConfirmSheet({
       }
     >
       <Text style={[styles.message, { color: ui.muted }]}>{message}</Text>
+      {children}
     </BottomSheet>
   );
 }

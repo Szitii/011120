@@ -3,14 +3,13 @@ import { useEffect, useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { Pressable } from "../components/TouchTarget";
 import type { ActorContext } from "../../../contracts/community";
-import { ApiProblemError } from "../adapters/real-api";
 import { BottomSheet } from "../components/BottomSheet";
 import { CommunityButton } from "../community/components";
 import type { CommunityClient } from "../community/client";
 import { dmRecipients, filterRecipients, recipients, RecipientSearch, RecipientStrip, type Recipient } from "../community/CommunityShareSheet";
 import type { OwnerCompanionSummary } from "../contracts";
 import { findConversation, type DmClient } from "../dms/client";
-import { dmErrorMessage, dmPermission } from "../dms/permission";
+import { dmPermission } from "../dms/permission";
 import { useDmDirectory } from "../dms/useDmDirectory";
 import { useAppIsActive } from "../state/useAppIsActive";
 import { useDmPages } from "../messages/useDmPages";
@@ -18,7 +17,7 @@ import { useSkin } from "../theme/SkinProvider";
 import { SPACING } from "../theme/layoutTokens";
 import { makeIdempotencyKey, type ChatClient } from "./client";
 import { decodeRecord, MAX_CHAT_BODY } from "./chat-content";
-import { excludeLoadedDirectoryPeople, forwardPayloads, resolveForwardTarget, sendInOrder, type ForwardMode, type ForwardSource } from "./forwarding";
+import { excludeLoadedDirectoryPeople, forwardFailure, forwardPayloads, resolveForwardTarget, sendInOrder, type ForwardMode, type ForwardSource } from "./forwarding";
 
 export type ForwardTargets = {
   chat?: ChatClient;
@@ -114,13 +113,7 @@ export function ForwardSheet({ targets, source, ids, chooseMode, onClose, onSent
       }, current);
       if (current()) onSent(target.name);
     } catch (failure) {
-      if (active.current) {
-        if (batch.next === 0 && target.personId && failure instanceof ApiProblemError) {
-          setError(dmErrorMessage(failure.code));
-        } else {
-          setError(`已确认 ${batch.next}/${payloads.length} 条，重试将从未确认的消息继续。`);
-        }
-      }
+      if (active.current) setError(forwardFailure(failure, batch.next, payloads.length, Boolean(target.personId)));
     } finally {
       lock.current = false;
       if (active.current) setBusy(false);

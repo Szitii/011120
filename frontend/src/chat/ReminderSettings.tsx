@@ -11,7 +11,7 @@ import { TopGlassToast } from "../components/TopGlassToast";
 import { SPACING } from "../theme/layoutTokens";
 import { useSkin } from "../theme/SkinProvider";
 import type { ChatClient } from "./client";
-import { formatReminderTime } from "./reminders";
+import { formatReminderTime, remindersChanged } from "./reminders";
 import type { SettingsResource } from "./useSettingsResource";
 
 export function ReminderSettings({ client, companionId, resource }: {
@@ -34,9 +34,11 @@ export function ReminderSettings({ client, companionId, resource }: {
       if (!result.deleted) throw new Error("提醒取消失败。");
       resource.setData(current => current && { ...current, items: current.items.filter(item => item.id !== id) });
       setNotice("提醒已取消");
+      remindersChanged(companionId);
     } catch (failure) {
       if (failure instanceof ApiProblemError && failure.status === 404) {
         resource.retry();
+        remindersChanged(companionId);
         setNotice("这条提醒的状态已更新");
       } else setNotice(safeClientMessage(failure).title);
     } finally {

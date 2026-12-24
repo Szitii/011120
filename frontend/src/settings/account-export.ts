@@ -5,7 +5,7 @@ import { Platform, Share } from "react-native";
 export async function saveAccountExport(download: () => Promise<string>): Promise<boolean> {
   const now = new Date();
   const date = now.toLocaleDateString("sv-SE");
-  const basename = `011120-导出-${date}`;
+  const basename = `家机社区-导出-${date}`;
   const filename = `${basename}.json`;
 
   if (Platform.OS === "android") {

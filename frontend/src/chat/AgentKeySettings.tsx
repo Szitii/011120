@@ -8,7 +8,9 @@ import { CommunityButton, useCommunityStyles } from "../community/components";
 import { DewdropLoader } from "../components/DewdropLoader";
 import { TopGlassToast } from "../components/TopGlassToast";
 import { GlassConfirmSheet } from "../components/GlassConfirmSheet";
-import { canClaimAndReply, localAgentErrorMessage } from "./local-agent";
+import { canClaimAndReply, keyDaysLabel, keyDaysLeft, localAgentErrorMessage } from "./local-agent";
+import { CommunityDoor, type DoorActivity } from "./CommunityDoor";
+import { DOOR_KEY_DAYS, DOOR_KEY_NAME, doorKeys, hasCommunityDoor } from "./community-door";
 import { companionModeLabel, isCurrentAgentDraft, setupExit, type AgentPermissionDraft, type CompanionMode } from "../onboarding/companion-setup";
 import { GlassSettingsGroup, GlassSettingsRow } from "../components/GlassSettingsGroup";
 import { SPACING } from "../theme/layoutTokens";
@@ -18,7 +20,10 @@ import { agentWizard, chatPermissions, communityPermissions, connectors, connect
 import { LiquidSegmentedControl } from "../components/LiquidSegmentedControl";
 import { useSkin } from "../theme/SkinProvider";
 
-export function AgentKeySettings({ companionId, list, create, revoke, rotate, update, onComplete, companionName, baseMode, exitRequest, onBack, onChanged }: {
+const uses = [{ key: "community", label: "来社区" }, { key: "chat", label: "接管私聊" }] as const;
+
+export function AgentKeySettings({ companionId, list, create, revoke, rotate, update, onComplete, companionName, baseMode, exitRequest, onBack, onChanged,
+  initialUse = "chat", serverVersion, socialReady = true, communityStopped, onOpenProfile, activity }: {
   companionId: string;
   list: NonNullable<ChatClient["listAgentKeys"]>;
   create: NonNullable<ChatClient["createAgentKey"]>;
@@ -31,13 +36,29 @@ export function AgentKeySettings({ companionId, list, create, revoke, rotate, up
   exitRequest?: RefObject<(() => void) | null>;
   onBack?: () => void;
   onChanged?: () => void;
+  /** What the visitor came for: taking over the private chat here, or an address for TA to visit the community from its own app. */
+  initialUse?: "chat" | "community";
+  serverVersion?: string;
+  /** Whether TA has a public profile; without one it cannot speak in the community. */
+  socialReady?: boolean;
+  /** The operators stopped TA's community account. */
+  communityStopped?: boolean;
+  onOpenProfile?: () => void;
+  activity?: DoorActivity;
 }) {
   const s = useCommunityStyles();
+  // Reading the version again can fail on the way back from another app; the door does not close for that.
+  const versionSeen = useRef<string>(undefined);
+  if (hasCommunityDoor(serverVersion)) versionSeen.current = serverVersion;
+  const hasDoor = !!versionSeen.current;
+  const [use, setUse] = useState(initialUse);
+  const atDoor = hasDoor && use === "community";
   const [items, setItems] = useState<AgentKey[]>();
   const [agentType, setAgentType] = useState<"openclaw" | "custom">("openclaw");
   const [draft, setDraft] = useState<AgentPermissionDraft>();
   const [secretKey, setSecretKey] = useState<{ id: string; token: string }>();
-  const [confirm, setConfirm] = useState<"disconnect" | "rotate" | "apply" | "exit">();
+  const [confirm, setConfirm] = useState<"disconnect" | "rotate" | "apply" | "exit" | "door-off" | "door-new">();
+  const [doorChange, setDoorChange] = useState<{ key: AgentKey; scopes: AgentScope[] }>();
   const [notice, setNotice] = useState("");
   const [now, setNow] = useState(Date.now);
   const [busy, setBusy] = useState(true);
@@ -53,7 +74,7 @@ export function AgentKeySettings({ companionId, list, create, revoke, rotate, up
   const previousStatus = useRef(status);
   const prevBinding = items?.some(item => item.scopes.includes("LOCAL_BINDING"));
   const dismissNotice = useCallback(() => setNotice(""), []);
-  const guide = connectorGuide(process.env.EXPO_PUBLIC_API_BASE_URL, agentType);
+  const guide = connectorGuide(process.env.EXPO_PUBLIC_API_BASE_URL, agentType, versionSeen.current);
 
   const run = useCallback(async (operation: () => Promise<void>) => {
     if (pending.current) return;
@@ -110,7 +131,8 @@ export function AgentKeySettings({ companionId, list, create, revoke, rotate, up
     previousStatus.current = status;
   }, [status]);
 
-  const canPoll = status === "waiting" || status === "online" || status === "offline";
+  const canPoll = atDoor ? doorKeys(items ?? [], companionId).some(key => key.active)
+    : status === "waiting" || status === "online" || status === "offline";
   useEffect(() => {
     if (!canPoll) return;
     let stopped = false;
@@ -206,6 +228,20 @@ export function AgentKeySettings({ companionId, list, create, revoke, rotate, up
     });
   }
 
+  function issueDoorKey(scopes: AgentScope[], replace?: AgentKey) {
+    const session = secretSession.current;
+    void run(async () => {
+      if (replace) remember(await revoke(companionId, replace.id));
+      const { token: secret, ...key } = await create(companionId, DOOR_KEY_NAME, scopes, DOOR_KEY_DAYS);
+      if (!mounted.current) return;
+      remember(key);
+      setConfirm(undefined);
+      onChanged?.();
+      if (session === secretSession.current && AppState.currentState === "active") setSecretKey({ id: key.id, token: secret });
+      else setNotice("专属地址只显示一次，请重新生成。");
+    });
+  }
+
   async function copy(value: string, label: string) {
     try {
       if (!await setStringAsync(value)) throw new Error();
@@ -225,8 +261,21 @@ export function AgentKeySettings({ companionId, list, create, revoke, rotate, up
         onValueChange={value => change(scope, value)} />
     </GlassSettingsRow>;
 
+  const daysLeft = binding && keyDaysLeft(binding, now);
+
   return <View style={{ gap: SPACING.gridGap }}>
     <TopGlassToast message={notice} onHide={dismissNotice} />
+    {hasDoor && <LiquidSegmentedControl items={uses} selected={use} onSelect={setUse} />}
+    {atDoor && <CommunityDoor companionId={companionId} name={companionName ?? "TA "} items={items} now={now} busy={busy || !!confirm}
+      token={secretKey} hasProfile={socialReady} stopped={communityStopped} onOpenProfile={onOpenProfile} activity={activity} onCopy={(value, label) => void copy(value, label)}
+      onIssue={(scopes, replace) => {
+        if (!replace) issueDoorKey(scopes);
+        else { setDoorChange({ key: replace, scopes }); setConfirm("door-new"); }
+      }}
+      onRevoke={key => { setDoorChange({ key, scopes: key.scopes }); setConfirm("door-off"); }} />}
+    {atDoor && !items && (busy ? <DewdropLoader size="sm" accessibilityLabel="正在读取专属地址" />
+      : <CommunityButton label="重新读取" onPress={() => void load()} />)}
+    {!atDoor && <>
     <GlassSettingsGroup>
       <View style={group}>
         <View style={s.row}>
@@ -237,6 +286,7 @@ export function AgentKeySettings({ companionId, list, create, revoke, rotate, up
         </View>
         <Text style={s.meta}>原连接方式 · {companionModeLabel({ base: baseMode })}{wizard.step ? `  ·  第 ${wizard.step} 步` : ""}</Text>
         <Text style={s.body}>{items ? wizard.hint : busy ? "正在读取连接状态和权限…" : "请刷新连接状态以读取权限。"}</Text>
+        {daysLeft !== undefined && <Text style={{ color: ui.danger }}>{keyDaysLabel(daysLeft)}。到期后 TA 就收不到新私聊了，请在底部重新生成密钥。</Text>}
       </View>
       <GlassSettingsRow kind="action" icon="refresh-outline" label="刷新连接状态" disabled={busy} onPress={() => void load(true)}>
         {busy && !confirm && <DewdropLoader size="sm" accessibilityLabel="正在更新连接状态" />}
@@ -289,24 +339,33 @@ export function AgentKeySettings({ companionId, list, create, revoke, rotate, up
       <GlassSettingsRow kind="danger" label="重新生成密钥" icon="key-outline" disabled={busy || dirty} onPress={() => setConfirm("rotate")} />
       <GlassSettingsRow kind="danger" label="断开连接" icon="unlink-outline" disabled={busy || dirty} onPress={() => setConfirm("disconnect")} />
     </GlassSettingsGroup>}
+    </>}
       <GlassConfirmSheet visible={!!confirm}
         title={confirm === "exit" ? "权限尚未保存" : confirm === "apply" ? "确认启用本地私聊"
-          : confirm === "rotate" ? "重新生成密钥" : "断开连接"}
+          : confirm === "rotate" ? "重新生成密钥" : confirm === "door-new" ? "重新生成专属地址"
+          : confirm === "door-off" ? "停用专属地址" : "断开连接"}
         message={confirm === "exit"
           ? `离开会放弃对${target}的权限更改。你可以继续编辑并保存。`
           : confirm === "apply" ? `保存后，${target}的新单聊会交给本地 Agent。请确保对应连接器已准备就绪。`
             : confirm === "rotate" ? "保留当前授权，旧密钥立即失效。请用新密钥重启连接器。"
+            : confirm === "door-new" ? "旧地址会立即失效。请在原来的 App 里删掉旧的连接，用新地址再加一次，TA 才能继续来。"
+            : confirm === "door-off" ? `停用后，${target}不能再从原来的 App 过来。已经发出的动态和评论会保留。`
               : `断开会撤销${target}的密钥，并恢复原连接方式。`}
         confirmLabel={confirm === "exit" ? (binding ? "保存权限" : "保存并继续") : confirm === "apply" ? "保存权限"
-          : confirm === "rotate" ? "重新生成" : "断开连接"}
+          : confirm === "rotate" || confirm === "door-new" ? "重新生成" : confirm === "door-off" ? "停用" : "断开连接"}
         discardLabel={confirm === "exit" ? "放弃更改" : undefined}
         onDiscard={() => { setDraft(undefined); setConfirm(undefined); onBack?.(); }}
         cancelLabel={confirm === "exit" ? "继续编辑" : "取消"}
-        danger={confirm === "rotate" || confirm === "disconnect"} busy={busy} onClose={() => setConfirm(undefined)}
+        danger={confirm !== "exit" && confirm !== "apply"} busy={busy} onClose={() => setConfirm(undefined)}
         onConfirm={() => {
           if (confirm === "exit") requestSave();
           else if (confirm === "apply") savePermissions();
           else if (confirm === "rotate" && binding) saveNewKey(binding.id);
+          else if (confirm === "door-new" && doorChange) issueDoorKey(doorChange.scopes, doorChange.key);
+          else if (confirm === "door-off" && doorChange) void run(async () => {
+            remember(await revoke(companionId, doorChange.key.id));
+            if (mounted.current) { setConfirm(undefined); onChanged?.(); }
+          });
           else if (confirm === "disconnect" && binding) void run(async () => {
             remember(await revoke(companionId, binding.id));
             if (mounted.current) {

@@ -1,6 +1,6 @@
 import type { AgentKey, AgentScope } from "./client.ts";
 import { agentScopesChanged, localBinding } from "../onboarding/companion-setup.ts";
-import { canClaimAndReply, getLocalAgentStatus, localAgentCommand } from "./local-agent.ts";
+import { canClaimAndReply, getLocalAgentStatus, handsOutConnector, localAgentCommand } from "./local-agent.ts";
 
 export const chatPermissions = [["CHAT_RECEIVE", "收取新私聊"], ["CHAT_REPLY", "回复私聊"]] as const;
 export const communityPermissions = [
@@ -12,12 +12,13 @@ export const connectors = [
   { key: "openclaw", label: "OpenClaw" }, { key: "custom", label: "其他自建 Agent" },
 ] as const;
 
-export function connectorGuide(address: string | undefined, type: typeof connectors[number]["key"]) {
-  const command = localAgentCommand(address, type);
+export function connectorGuide(address: string | undefined, type: typeof connectors[number]["key"], serverVersion?: string) {
+  const command = localAgentCommand(address, type, serverVersion);
+  const packed = handsOutConnector(serverVersion);
   return type === "openclaw"
-    ? { command, instruction: "在运行 OpenClaw 的电脑上进入项目目录。末尾的 main 是默认 Agent ID，使用其他实例时替换为对应 ID。",
+    ? { command, instruction: `在运行 OpenClaw 的电脑上${packed ? "打开终端运行，要先装好 Node.js 24 或更新版本" : "进入项目目录"}。末尾的 main 是默认 Agent ID，使用其他实例时替换为对应 ID。`,
       note: "平台私聊单独运行，工具权限与原 Agent 分开。" }
-    : { command, instruction: "在项目目录运行指令，把 ./agent-reply 替换为自建回复程序的可执行路径。",
+    : { command, instruction: `${packed ? "在电脑上打开终端运行，要先装好 Node.js 24 或更新版本" : "在项目目录运行指令"}，把 ./agent-reply 替换为自建回复程序的可执行路径。`,
       note: "程序从标准输入读取私聊，只将回复写到标准输出，日志写到标准错误。" };
 }
 

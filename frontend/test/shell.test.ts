@@ -25,7 +25,7 @@ test("共享轮询不重入，取消后迟到的完成事件不会重启", async
   assert.equal(calls, 1);
 });
 
-import { resistedDrag, touchInset } from "../src/theme/interaction.ts";
+import { noticeTime, resistedDrag, stateAttributes, touchInset } from "../src/theme/interaction.ts";
 
 test("触控补偿达到 44pt，拖拽过界连续、单调且有上限", () => {
   for (let i = 0; i < 2000; i++) {
@@ -35,4 +35,16 @@ test("触控补偿达到 44pt，拖拽过界连续、单调且有上限", () => 
     assert.ok(current >= resistedDrag(i - 1) && current <= i && current < 192);
     if (i <= 96) assert.equal(current, i);
   }
+});
+
+test("a control's state reaches a web page as attributes, a pressed button and a selected tab each in their own word", () => {
+  assert.deepEqual(stateAttributes({ checked: false, busy: true }, "checkbox"), { "aria-checked": false, "aria-expanded": undefined, "aria-busy": true, "aria-selected": undefined });
+  assert.equal(stateAttributes({ selected: true }, "button")["aria-pressed"], true);
+  assert.equal(stateAttributes({ selected: true }, "tab")["aria-selected"], true);
+  assert.equal(stateAttributes(undefined)["aria-checked"], undefined);
+});
+
+test("a notice stays as long as it takes to read", () => {
+  assert.equal(noticeTime("已保存"), 1800);
+  assert.ok(noticeTime("这段内容违反内容规则（例如涉及未成年人的性内容、违法内容），没有提交。请修改后再试。") > 4_000);
 });

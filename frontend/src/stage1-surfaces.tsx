@@ -3,7 +3,7 @@ import { DewdropLoader } from "./components/DewdropLoader";
 import { ElasticSwitch } from "./components/ElasticSwitch";
 import { useThemedStyles } from "./theme/SkinProvider";
 import type { UiPalette } from "./theme/skinTokens";
-import React, { useEffect, useRef, useState, type ComponentRef } from "react";
+import React, { useCallback, useEffect, useRef, useState, type ComponentRef } from "react";
 import {
   KeyboardAvoidingView,
   Platform,
@@ -281,6 +281,15 @@ export function SocialActivationScreen({
   const busyRef = useRef(false);
   const commandKeys = useCommandKeys();
   const [message, setMessage] = useState<string | null>(null);
+  const { companionId } = companion;
+  const [newest, setNewest] = useState(companion);
+  // Every saved persona is a new version, and only the newest one can go public.
+  const readNewest = useCallback(async () => {
+    const item = (await api.ownerCompanions()).items.find(entry => entry.companionId === companionId);
+    if (item) setNewest(item);
+    return item;
+  }, [api, companionId]);
+  useEffect(() => { void readNewest().catch(() => undefined); }, [readNewest]);
 
   const projectionTargets: Record<string, ProjectionSelection["targetField"]> = {
     displayName: "displayName",
@@ -297,7 +306,8 @@ export function SocialActivationScreen({
     values: "在意的事",
     boundaries: "边界",
   };
-  const availableFields = companion.approvedFields.filter((field) => projectionTargets[field] !== undefined);
+  const availableFields = newest.approvedFields.filter((field) => projectionTargets[field] !== undefined);
+  const choices = availableFields.filter((field) => field !== "displayName");
 
   async function activate() {
     if (busyRef.current) return;
@@ -322,7 +332,7 @@ export function SocialActivationScreen({
     setMessage(null);
     try {
       const payload = {
-        sourceIdentityVersionId: companion.identityId,
+        sourceIdentityVersionId: (await readNewest() ?? newest).identityId,
         handle: normalized,
         profileVisibility: visibility,
         autonomyMode: autonomy,
@@ -379,11 +389,9 @@ export function SocialActivationScreen({
             style={styles.shortInput}
           />
 
-          <Text style={styles.fieldLabel}>主页展示资料</Text>
-          <View style={styles.pillWrap}>
-            {availableFields
-              .filter((field) => field !== "displayName")
-              .map((field) => {
+          {choices.length > 0 && <Text style={styles.fieldLabel}>主页展示资料</Text>}
+          {choices.length > 0 && <View style={styles.pillWrap}>
+            {choices.map((field) => {
                 const selected = selectedFields.includes(field);
                 return (
                   <Pressable
@@ -408,8 +416,8 @@ export function SocialActivationScreen({
                   </Pressable>
                 );
               })}
-          </View>
-          <Text style={styles.helpFootnote}>主页会展示昵称和你勾选的资料。</Text>
+          </View>}
+          <Text style={styles.helpFootnote}>主页会展示昵称{choices.length > 0 ? "和你勾选的资料" : ""}。</Text>
 
           <Text style={styles.fieldLabel}>谁能看到</Text>
           <PillOptions

@@ -10,6 +10,7 @@ import {
   fromChatLog,
   importReviewDefaults,
   isOversizedChatLog,
+  leftBehind,
   pickDefaultChatLogSpeaker,
 } from "../src/onboarding/chat-log-import.ts";
 
@@ -60,7 +61,7 @@ test("RealApiAdapter sends chat-log speakers and import requests with Idempotenc
   assert.equal(speakers.speakers.length, 2);
 
   const review = await api.createChatLogImport(
-    { text: "raw-chat-log", speaker: "wx_peer", name: "阿青分身" },
+    { text: "raw-chat-log", speaker: "wx_peer", name: "阿青分身", consent: true },
     "idem-chat-log-1",
   );
   assert.equal(review.id, "imp-1");
@@ -74,7 +75,26 @@ test("RealApiAdapter sends chat-log speakers and import requests with Idempotenc
   assert.equal(calls[1].method, "POST");
   assert.equal(calls[1].url, "https://chatlog.test/v0/companion-imports/chat-log");
   assert.equal(calls[1].headers["Idempotency-Key"], "idem-chat-log-1");
-  assert.deepEqual(calls[1].body, { text: "raw-chat-log", speaker: "wx_peer", name: "阿青分身" });
+  assert.deepEqual(calls[1].body, { text: "raw-chat-log", speaker: "wx_peer", name: "阿青分身", consent: true });
+});
+
+test("the letter and the AI chats go to their own routes with an Idempotency-Key", async t => {
+  const api = new RealApiAdapter({ baseUrl: "https://chatlog.test", bearerToken: "fixture" });
+  const calls: unknown[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string, init?: RequestInit) => {
+    calls.push([init?.method, url.replace("https://chatlog.test", ""), (init?.headers as Record<string, string>)["Idempotency-Key"],
+      init?.body ? JSON.parse(String(init.body)) : undefined]);
+    return Response.json({ text: "请写一封搬家信" });
+  });
+  assert.equal((await api.letterRequest()).text, "请写一封搬家信");
+  await api.createLetterImport({ text: "【名字】小满" }, "k1");
+  const input = { source: "CLAUDE" as const, name: "小满", messages: [{ role: "ASSISTANT" as const, text: "早", at: 1 }] };
+  await api.createAiChatImport(input, "k2");
+  assert.deepEqual(calls, [
+    ["GET", "/v0/companion-imports/letter-request", undefined, undefined],
+    ["POST", "/v0/companion-imports/letter", "k1", { text: "【名字】小满" }],
+    ["POST", "/v0/companion-imports/ai-chat", "k2", input],
+  ]);
 });
 
 test("pickDefaultChatLogSpeaker prefers highest-volume non-self speaker and handles size & error mapping", () => {
@@ -104,10 +124,11 @@ test("pickDefaultChatLogSpeaker prefers highest-volume non-self speaker and hand
 
 test("speaker eligibility starts at 30 messages per speaker", () => {
   const peer = { id: "peer", name: "甲", messages: 29, self: false };
-  assert.equal(canSubmitChatLog(true), false);
-  assert.equal(canSubmitChatLog(true, peer), false);
-  assert.equal(canSubmitChatLog(false, { ...peer, messages: 30 }), false);
-  assert.equal(canSubmitChatLog(true, { ...peer, messages: 30 }), true);
+  assert.equal(canSubmitChatLog(true, undefined, "阿青"), false);
+  assert.equal(canSubmitChatLog(true, peer, "阿青"), false);
+  assert.equal(canSubmitChatLog(false, { ...peer, messages: 30 }, "阿青"), false);
+  assert.equal(canSubmitChatLog(true, { ...peer, messages: 30 }, " "), false);
+  assert.equal(canSubmitChatLog(true, { ...peer, messages: 30 }, "阿青"), true);
   assert.equal(pickDefaultChatLogSpeaker([peer, { ...peer, id: "other" }]), undefined);
   assert.equal(pickDefaultChatLogSpeaker([{ ...peer, messages: 30 }])?.id, peer.id);
 });
@@ -148,6 +169,37 @@ test("review notice and defaults agree for direct imports, restored drafts and c
   assert.deepEqual(importReviewDefaults({ ...review, parserVersion: "chat-log/1" }, false, "resume"), expected);
   assert.deepEqual(importReviewDefaults(review, false, "card"), { confirmExamples: false, selected: ["0", "1", "2", "3"] });
   assert.deepEqual(importReviewDefaults(review, true, "chat-log"), { confirmExamples: true, selected: ["0"] });
+});
+
+test("a letter's memories start ticked, also in an update, where nothing else but the name is; a card's and an AI chat's wait", () => {
+  const review = { parserVersion: "letter/0.1.0", sourceFormat: "CHARACTER_CARD_JSON_V2" as const, draft: { candidates: ["displayName", "body", "dialogueExamples", "memory"].map(field => ({
+    id: field, field, value: "一起看过海", sourcePath: "$", sourceTrust: "EXTERNAL_UNTRUSTED" as const, approvable: true, blockedByFindingIds: [],
+  })) } };
+  const chat = { ...review, parserVersion: "ai-chat/0.1.0" };
+  const all = ["displayName", "body", "dialogueExamples", "memory"];
+  assert.deepEqual(importReviewDefaults(review, false, "letter"), { confirmExamples: false, selected: all });
+  assert.deepEqual(importReviewDefaults(review, false, "resume").selected, all);
+  // Memories are only added. A persona part would take the place of the one TA has.
+  assert.deepEqual(importReviewDefaults(review, true, "letter").selected, ["displayName", "memory"]);
+  assert.deepEqual(importReviewDefaults(review, true, "resume").selected, ["displayName", "memory"]);
+  assert.deepEqual(importReviewDefaults({ ...review, parserVersion: "character-card-json/0.4.0" }, true, "card").selected, ["displayName"]);
+  assert.deepEqual(importReviewDefaults(chat, false, "ai-chat").selected, all.slice(0, 3));
+  assert.deepEqual(importReviewDefaults(chat, false, "resume").selected, all.slice(0, 3));
+});
+
+test("a card's world book comes along to a new Companion, and what stays behind is counted", () => {
+  const item = (id: string, field: string, approvable = true) => ({ id, field, value: field === "worldEntry" ? { keys: ["豆豆"], body: "店里的猫" } : "示例",
+    sourcePath: "$", sourceTrust: "EXTERNAL_UNTRUSTED" as const, approvable, blockedByFindingIds: [] });
+  const candidates = [item("name", "displayName"), item("body", "body"), item("m1", "memory"), item("w1", "worldEntry"), item("w2", "worldEntry"), item("w3", "worldEntry", false)];
+  const card = { parserVersion: "character-card-json/0.4.0", sourceFormat: "CHARACTER_CARD_JSON_V2" as const, draft: { candidates } };
+  for (const source of ["card", "resume"] as const) {
+    assert.deepEqual(importReviewDefaults(card, false, source).selected, ["name", "body", "w1", "w2"]);
+    assert.deepEqual(importReviewDefaults(card, true, source).selected, ["name"]);
+  }
+  // The blocked entry says so itself: nobody can tick it.
+  assert.equal(leftBehind(candidates, ["name", "body", "w1", "w2"]), 1);
+  assert.equal(leftBehind(candidates, ["name"]), 4);
+  assert.equal(leftBehind(candidates, ["name", "body", "m1", "w1", "w2"]), 0);
 });
 
 test("chunked JSON sizing matches the wire body across emoji and lone surrogates", () => {

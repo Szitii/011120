@@ -21,6 +21,7 @@ import { ReportFields } from "../community/ReportForm";
 import type { ReportReason } from "../../../contracts/community";
 import { findConversation } from "./client";
 import { poll } from "../state/polling";
+import { useComposerNote } from "../state/useInterruption";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { confirmDm } from "./receipt";
 import { clearChatUnreadReminder } from "../messages/chat-preferences";
@@ -32,7 +33,7 @@ import { useWindowDimensions, FlatList, Keyboard, Platform, StyleSheet, Text, Te
 import { Pressable } from "../components/TouchTarget";
 import type { ActorContext, CommunityActor } from "../../../contracts/community";
 import type { DmConversation, DmList, DmMessage, DmPage } from "../../../contracts/dms";
-import { ApiProblemError, createCommandKey } from "../adapters/real-api";
+import { ApiProblemError, commonRefusal, createCommandKey, isRateLimited } from "../adapters/real-api";
 import { CommunityShareCard, type ResolveSharedImage } from "../chat/CommunityShareCard";
 import { decodeRecord, displayChatContent, HIDDEN_CHAT_TOOL_CONTENT, stripChatToolMarkup } from "../chat/chat-content";
 import { CommunityButton } from "../community/components";
@@ -60,7 +61,7 @@ const DM_LIMIT = 1000;
 const DM_POLL_MS = 5_000;
 
 function errorText(error: unknown) {
-  return dmErrorMessage(error instanceof ApiProblemError ? error.code : undefined);
+  return commonRefusal(error)?.title ?? dmErrorMessage(error instanceof ApiProblemError ? error.code : undefined);
 }
 
 function DmHeader({ title, onBack, extra }: { title: string; onBack: () => void; extra?: ReactNode }) {
@@ -214,6 +215,7 @@ export function DmThread({ forwardTargets, ownerId, ownerName, ownerAvatar, clie
   const [reportError, setReportError] = useState("");
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState("");
+  useComposerNote(draft, focused);
   const [share, setShare] = useState(route.share);
   const [toast, setToast] = useState("");
   const [failed, setFailed] = useState("");
@@ -338,7 +340,8 @@ export function DmThread({ forwardTargets, ownerId, ownerName, ownerAvatar, clie
       if (request !== version.current) return;
       const fatal = failure instanceof ApiProblemError && [401, 403, 404].includes(failure.status);
       if (fatal) {
-        if (dmOutbox && dmOutboxKey) dmOutbox.clear(dmOutboxKey);
+        // A refusal of the account or of private messages as a whole does not make what was not sent worthless.
+        if (failure.status === 404 && dmOutbox && dmOutboxKey) dmOutbox.clear(dmOutboxKey);
         setFailed(errorText(failure));
         setFailedCode(failure.code);
         setOffline(false);
@@ -350,7 +353,7 @@ export function DmThread({ forwardTargets, ownerId, ownerName, ownerAvatar, clie
         setConversation(undefined);
         setMessages([]);
         setCursor(null);
-      } else if (!next) setOffline(true);
+      } else if (!next) { if (!isRateLimited(failure)) setOffline(true); }
       else if (!silent) setToast("暂时无法读取更早的私信");
       return false;
     } finally {
@@ -443,18 +446,15 @@ export function DmThread({ forwardTargets, ownerId, ownerName, ownerAvatar, clie
       if (!route.conversationId || route.share) onSent(result.conversation.id);
     } catch (failure) {
       const reason = errorText(failure);
-      if (dmOutbox && dmOutboxKey) {
-        if (inboxAccessDenied(failure)) dmOutbox.clear(dmOutboxKey);
-        else dmOutbox.upsert(dmOutboxKey, {
-          key,
-          body,
-          share: rowShare,
-          recipientId: retryRow?.recipientId ?? route.recipient?.id,
-          createdAt: retryRow?.createdAt ?? new Date().toISOString(),
-          state: "failed",
-          reason,
-        });
-      }
+      if (dmOutbox && dmOutboxKey) dmOutbox.upsert(dmOutboxKey, {
+        key,
+        body,
+        share: rowShare,
+        recipientId: retryRow?.recipientId ?? route.recipient?.id,
+        createdAt: retryRow?.createdAt ?? new Date().toISOString(),
+        state: "failed",
+        reason,
+      });
       if (mounted.current) setToast(reason);
     } finally {
       writePending.current = false;
@@ -710,8 +710,8 @@ export function DmThread({ forwardTargets, ownerId, ownerName, ownerAvatar, clie
             </View>
           )} />}
       </View> : <>
-      {permission.canRespond && canWrite && <Text style={s.muted}>回复后，对话会移入消息列表。</Text>}
-      {verified && !offline && permission.canRespond && <View style={s.actions}>
+      {permission.canRespond && canWrite && <Text style={[s.muted, s.request]}>回复后，对话会移入消息列表。</Text>}
+      {verified && !offline && permission.canRespond && <View style={[s.actions, s.request]}>
         <CommunityButton label="接受请求" disabled={busy} onPress={() => void respond("accept")} />
         <CommunityButton label="拒绝" disabled={busy} onPress={() => setDecline(true)} />
       </View>}
@@ -824,6 +824,7 @@ const styles = (ui: UiPalette) => StyleSheet.create({
     paddingVertical: SPACING.concentricPadding,
   },
   actions: { flexDirection: "row", alignItems: "center", gap: SPACING.concentricPadding },
+  request: { marginHorizontal: CHROME.screenInset, marginTop: SPACING.concentricPadding },
   menu: { gap: SPACING.concentricPadding },
   selectionRow: { flexDirection: "row", alignItems: "center", gap: SPACING.gridGap, minHeight: 44 },
   highlight: { borderColor: ui.accentInk, borderWidth: StyleSheet.hairlineWidth },

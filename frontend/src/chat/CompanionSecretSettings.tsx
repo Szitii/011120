@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Keyboard, Text, View } from "react-native";
 import { phraseIssue } from "./settings-details";
-import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
+import { ApiProblemError, commonRefusal, safeClientMessage } from "../adapters/real-api";
 import { CommunityButton } from "../community/components";
 import { DewdropLoader } from "../components/DewdropLoader";
 import { GlassConfirmSheet } from "../components/GlassConfirmSheet";
@@ -52,7 +52,7 @@ export function CompanionSecretSettings({ client, id }: { client: ChatClient; id
       setConfirm(false);
       Keyboard.dismiss();
     } catch (problem) {
-      if (active.current) { setConfirm(false); setError(!clear && problem instanceof ApiProblemError && [400, 422].includes(problem.status)
+      if (active.current) { setConfirm(false); setError(!clear && problem instanceof ApiProblemError && [400, 422].includes(problem.status) && !commonRefusal(problem)
         ? "请检查暗号和含义，不要包含密码、密钥或操作指令。" : safeClientMessage(problem).title); }
     } finally {
       pending.current = false;

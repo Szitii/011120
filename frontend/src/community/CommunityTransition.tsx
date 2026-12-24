@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { Animated, Easing, Platform } from "react-native";
+import { PageBoundary } from "../errors/ErrorBoundary";
 import { MOTION_SPRING, REDUCED_MOTION_FADE_MS } from "../theme/motionTokens";
 
 export function CommunityTransition({
@@ -7,8 +8,11 @@ export function CommunityTransition({
   visible = true,
   reducedMotion,
   variant = "tab",
+  screen,
 }: {
   children: ReactNode;
+  /** The page's name for an error report, when it is drawn before it is opened. */
+  screen?: string;
   visible?: boolean;
   reducedMotion: boolean;
   variant?: "tab" | "detail";
@@ -69,7 +73,7 @@ export function CommunityTransition({
 
   return (
     <Animated.View style={{ flex: 1, opacity, transform: [{ translateY }, { scale }] }}>
-      {children}
+      <PageBoundary resetKey={visible} screen={screen}>{children}</PageBoundary>
     </Animated.View>
   );
 }

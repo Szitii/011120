@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fetchWithConnectionStatus, hasConnectionIssue, subscribeToConnectionStatus } from "../src/state/connection-status.ts";
+import { requestTimeoutMs } from "../src/state/request-deadline.ts";
 
 test("connection status requires clustered transport errors and clears on any HTTP response", async (t) => {
   const endpoint = "https://fixture.example.test";
@@ -23,7 +24,7 @@ test("connection status requires clustered transport errors and clears on any HT
 
     const abort = new AbortController();
     abort.abort();
-    await assert.rejects(fetchWithConnectionStatus(endpoint, { signal: abort.signal }), transportError);
+    await assert.rejects(fetchWithConnectionStatus(endpoint, { signal: abort.signal }), /Account session changed/);
     assert.equal(hasConnectionIssue(), false);
 
     now += 100;
@@ -61,4 +62,32 @@ test("a stalled GET body times out and aborts the fetch without blocking later r
   } finally {
     globalThis.fetch = original;
   }
+});
+
+test("a write that is never answered ends in a timeout instead of waiting forever", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let signal: AbortSignal | null | undefined;
+  t.mock.method(globalThis, "fetch", (_input: unknown, init?: RequestInit) => {
+    signal = init?.signal;
+    return new Promise<never>(() => {});
+  });
+  const rejected = assert.rejects(
+    fetchWithConnectionStatus("https://example.invalid/v0/chats/a/messages", { method: "POST" }), { message: "Request timed out." });
+  for (let i = 0; i < 4 && !signal; i++) await Promise.resolve();
+  t.mock.timers.tick(44_999);
+  assert.equal(signal?.aborted, false);
+  t.mock.timers.tick(1);
+  await rejected;
+  assert.equal(signal?.aborted, true);
+});
+
+test("routes that carry a file or wait for a model get longer, plain reads and writes do not", () => {
+  const at = (method: string, path: string) => requestTimeoutMs(method, "https://api.example.invalid" + path);
+  assert.equal(at("GET", "/v0/chats"), 20_000);
+  assert.equal(at("GET", "/v0/voices"), 20_000);
+  assert.equal(at("PUT", "/v0/support/read"), 45_000);
+  assert.equal(at("PATCH", "/v0/companions/a/days/b"), 45_000);
+  for (const path of ["/v0/companion-imports", "/v0/companion-imports/chat-log", "/v0/chat-logs/speakers",
+    "/v0/chats/a/voice", "/v0/companions/a/diary", "/v0/companions/a/connection"]) assert.equal(at("POST", path), 120_000);
+  assert.equal(at("GET", "/v0/export"), 120_000);
 });

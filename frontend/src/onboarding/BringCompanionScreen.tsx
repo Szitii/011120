@@ -4,11 +4,11 @@ import { templatePreview } from "./template-preview";
 import { PersonaSettings } from "../chat/PersonaSettings";
 import { useSettingsResource } from "../chat/useSettingsResource";
 import { BottomSheet } from "../components/BottomSheet";
+import { CHAT_LOG_CONSENT } from "../settings/legal-documents";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as DocumentPicker from "expo-document-picker";
-import type { PersonaTemplate } from "../../../contracts/chat";
-import { File } from "expo-file-system";
-import { useEffect, useRef, useState } from "react";
+import type { PersonaTemplate, PlatformFeatures } from "../../../contracts/chat";
+import { Fragment, useEffect, useRef, useState } from "react";
 import {
   AppState, BackHandler, Keyboard,
   ScrollView, Text, View,
@@ -22,51 +22,53 @@ import { buildTemplatePersonaPayload, saveCompanionProvenance, type CompanionPro
 import { DewdropLoader } from "../components/DewdropLoader";
 import type { ChatLogSpeakersResult, ClientApi, CompanionIdentity, ImportReview, OwnerCompanionSummary } from "../contracts";
 import {
-  CHAT_LOG_MIN_MESSAGES, CHAT_LOG_SIZE_MESSAGE, canSubmitChatLog, importReviewDefaults, chatLogErrorMessage,
+  CHAT_LOG_BYTE_LIMIT, CHAT_LOG_MIN_MESSAGES, CHAT_LOG_SIZE_MESSAGE, canKeep, canSubmitChatLog, importReviewDefaults, leftBehind, chatLogErrorMessage,
   type ImportReviewSource,
   formatChatLogFormatLabel,
   isOversizedChatLog,
   pickDefaultChatLogSpeaker,
 } from "./chat-log-import";
+import type { NewConnection } from "../state/navigation";
 import { useCommandKeys } from "../state/useCommandKeys";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import { BringButton, BringField, Check, Choice, GlassCard, GlassIcon, createStyles } from "./BringControls";
-import { CARD_SIZE_LIMIT, formatCandidatePreview, importCardName, oversizedCard, prepareImportCard } from "./import-card";
+import { aiChatInput, aiExportMessage, readAiExport, type AiExportProgress } from "./ai-export";
+import { ExportStep, LetterStep, emptyExport, emptyLetter } from "./BringAiCompanion";
+import { CARD_FILE_LIMIT, cardJsonFromPng, isPng } from "./card-file";
+import { isBest, isOpen, places, ways, waysFrom, type PlaceId, type WayId, type WaysOpen } from "./companion-places";
+import { openPickedFile, readPickedFile, type PickedFile } from "./picked-file";
+import { hasCommunityDoor } from "../chat/community-door";
+import { cutNotes, formatCandidatePreview, importCardName, keptOf, ownerWordNote, prepareImportCard, sendableCard } from "./import-card";
 import { clearLocalAgentDraft, readLocalAgentDraft, saveLocalAgentDraft, type LocalAgentDraft } from "./localAgentDraft";
-import { connectionMessage, extendedImportAvailability, validateExternal } from "./connection-client";
+import { connectionConsent, connectionMessage, extendedImportAvailability, validateExternal } from "./connection-client";
 
 type Step = "templates" | "entry" | "details" | "review" | "reply" | "external" | "agent-choice" | "agent-identity";
-type Method = "card" | "manual" | "chat-log";
+type Method = "card" | "manual" | "chat-log" | "letter" | "export";
+export type AgentUse = "chat" | "community";
 
-const chatLogOption = {
-  id: "chat-log",
+const twinOption = {
   icon: "chatbubbles-outline",
-  title: "从聊天记录生成",
-  description: "导入微信、QQ、Telegram 或 WhatsApp 导出记录",
-  tags: "JSON / CSV / TXT",
-  help: "平台会读取整份记录，提取说话习惯和对话示例。请先移除敏感信息，再核对生成的资料。",
+  title: "照着一个真人做分身",
+  description: "导入微信、QQ、Telegram 或 WhatsApp 的聊天记录，做一个说话像那个人的家机。",
+  note: "需要对方同意，只能在你的私聊里用。带得来：说话习惯和对话示例。带不来：对方的记忆。",
 } as const;
 
-const options = [
-  { id: "card", icon: "document-text-outline", title: "导入人设与记忆",
-    description: "选择 JSON 角色卡文件，或粘贴卡片内容",
-    tags: "JSON 角色卡",
-    help: "导入前请先移除密钥和私人聊天记录。你可以在审核页选择要保留的资料。" },
-  { id: "external", icon: "link-outline", title: "连接外部 HTTPS 服务",
-    description: "填写已有服务的 HTTPS 地址",
-    tags: "需要公网地址",
-    help: "自己搭建了独立运行的 Agent 或私有后台，人设、记忆与模型均由自有服务管理，填好 HTTPS 地址后可以测试连接。" },
-  { id: "manual", icon: "person-add-outline", title: "从零创建",
-    description: "填写名字，再写几句平时的说话习惯",
-    tags: "名字必填，性格选填",
-    help: "只填名字也能开始。想让对话更像你熟悉的样子，可以加一两句口头禅。" },
-] as const;
+/** A card or a letter can bring dozens of these: they are ticked together. */
+const listNames = { memory: "记忆", worldEntry: "世界书" } as const;
 
+/** The other ways of adding to a companion that already lives here. */
+const updateWays: readonly WayId[] = ["letter", "export", "card", "manual"];
+
+const CARD_SIZE_MESSAGE = "角色卡里的文字太多，平台收不下。请在原处删减世界书或人设后再试。";
+/** The server counts characters and entries too, so it can refuse a card that is small enough in bytes. */
+const cardTooLong: ReadonlySet<string> = new Set(["IMPORT_STRING_TOO_LONG", "IMPORT_TEXT_BUDGET_EXCEEDED", "IMPORT_MAX_NODES_EXCEEDED"]);
 const COMPANION_LIMIT = 10;
 const COMPANION_LIMIT_MESSAGE = `每个账号最多可接入 ${COMPANION_LIMIT} 位家机。移除一位后可继续添加。`;
 
-export function BringCompanionScreen({ initialTemplateId, api, existingCompanionId, ownerId, companionCount, companions, currentCompanionId, rosterReady, reloadRoster, modes, canConfigureConnection, connectionPending, onCreated, onConnectAgent, onBack }: {
+export function BringCompanionScreen({ initialTemplateId, initialPath, api, existingCompanionId, ownerId, companionCount, companions, currentCompanionId, rosterReady, reloadRoster, modes, features, featuresPending, retryFeatures, canConfigureConnection, onCreated, onConnectAgent, onBack }: {
   initialTemplateId?: string;
+  /** Chosen before this page opened: back leaves it instead of asking again. */
+  initialPath?: "new" | "import";
   api: ClientApi;
   existingCompanionId?: string;
   ownerId?: string;
@@ -76,10 +78,13 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
   currentCompanionId?: string;
   rosterReady: boolean;
   reloadRoster: () => void;
-  onConnectAgent?: (companionId: string) => void;
+  onConnectAgent?: (companionId: string, use: AgentUse) => void;
+  /** Undefined while they are read, and when that failed: what depends on them is not offered. */
+  features?: PlatformFeatures;
+  featuresPending: boolean;
+  retryFeatures: () => void;
   canConfigureConnection: boolean;
-  connectionPending?: boolean;
-  onCreated: (identity: CompanionIdentity, approvedFields: string[], connectionKind?: "key" | "local-agent") => void;
+  onCreated: (identity: CompanionIdentity, approvedFields: string[], connectionKind?: NewConnection) => void;
   onBack: () => void;
 }) {
   const s = useThemedStyles(createStyles);
@@ -89,7 +94,9 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
   const bindTarget = confirm?.kind === "bind" ? resolveOwnedCompanion(companions, confirm.companionId) : undefined;
   const resumedTarget = agentDraft && "companionId" in agentDraft ? resolveOwnedCompanion(companions, agentDraft.companionId) : undefined;
   const [agentName, setAgentName] = useState("");
-  const [path, setPath] = useState<"new" | "import">();
+  const [path, setPath] = useState(initialPath);
+  const [place, setPlace] = useState<PlaceId>();
+  const [agentUse, setAgentUse] = useState<AgentUse>("chat");
   const [step, setStep] = useState<Step>("entry");
   const [method, setMethod] = useState<Method>("manual");
   const [help, setHelp] = useState(false);
@@ -115,6 +122,10 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
   const [createdExternal, setCreatedExternal] = useState<CompanionIdentity>();
   const [raw, setRaw] = useState("");
   const [file, setFile] = useState<{ name: string; size: number; text: string }>();
+  const [letter, setLetter] = useState(emptyLetter);
+  const [aiExport, setAiExport] = useState(emptyExport);
+  const [progress, setProgress] = useState<AiExportProgress>();
+  const stopReading = useRef(false);
   const [logConsent, setLogConsent] = useState(false);
   const [chatLogText, setChatLogText] = useState("");
   const [chatLogFile, setChatLogFile] = useState<{ name: string; size: number; text: string }>();
@@ -135,6 +146,14 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
   const keys = useCommandKeys();
   const atLimit = !existingCompanionId && companionCount >= COMPANION_LIMIT;
   const canCreate = rosterReady && !atLimit;
+  const connectionPending = featuresPending && !!api.chat?.saveConnection;
+  const open: WaysOpen = {
+    aiImport: features?.aiCompanionImport === true && !!api.letterRequest && !!api.createLetterImport && !!api.createAiChatImport,
+    community: !!onConnectAgent && hasCommunityDoor(features?.version),
+    computer: !!onConnectAgent,
+    external: canConfigureConnection,
+  };
+  const canMakeTwin = !!features && features.chatLogTwin !== false && !!api.inspectChatLogSpeakers && !!api.createChatLogImport;
   const pendingAgentCreation = agentDraft && "name" in agentDraft;
   const agentNameReady = canCreate && !!agentName.trim() && !pendingAgentCreation;
 
@@ -190,7 +209,7 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
     Keyboard.dismiss();
     setMessage("");
     switch (step) {
-      case "entry": if (path) setPath(undefined); else onBack(); break;
+      case "entry": if (place) setPlace(undefined); else if (path !== initialPath) setPath(undefined); else onBack(); break;
       case "agent-identity":
         if (discard) setAgentName("");
         setStep("agent-choice");
@@ -205,6 +224,7 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
         if (discard) {
           setName(""); setDescription(""); setPersonality("");
           setRaw(""); setFile(undefined); setImportName(""); setMissingName(false);
+          setLetter(emptyLetter); setAiExport(emptyExport);
           resetChatLog();
           void clearSavedReview();
         }
@@ -212,7 +232,7 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
         break;
       case "external":
         setExtName(""); setExtEndpoint(""); setExtToken(""); setExtConsent(false);
-        if (createdExternal) onCreated(createdExternal, ["displayName"]);
+        if (createdExternal) onCreated(createdExternal, ["displayName"], "external");
         else setStep("entry");
         break;
       case "review": setStep(reviewBackStep.current); break;
@@ -224,6 +244,8 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
     : step === "external" ? hasSetupChanges(createdExternal ? undefined : extName, extEndpoint, extToken, extConsent)
     : step === "details" ? (method === "chat-log"
       ? hasSetupChanges(chatLogText, !!chatLogFile, chatLogName)
+      : method === "letter" ? hasSetupChanges(letter.text, letter.name)
+      : method === "export" ? hasSetupChanges(!!aiExport.conversations)
       : hasSetupChanges(name, description, personality, raw, !!file, importName))
     : step === "templates" ? templates?.some(item => templateNames[item.id] !== undefined && templateNames[item.id] !== importCardName(item.card)) ?? false
     : false;
@@ -253,7 +275,18 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
 
   const selectedConnection = canConfigureConnection ? connectionKind : undefined;
   const candidates = review?.draft?.candidates ?? [];
-  const required = candidates.find(item => item.field === "displayName" && item.approvable && item.value != null);
+  const lists = (Object.keys(listNames) as (keyof typeof listNames)[]).map(field => ({ name: listNames[field],
+    ids: candidates.filter(item => item.field === field && canKeep(item)).map(item => item.id) }));
+  const unticked = leftBehind(candidates, selected);
+  const wordNote = ownerWordNote(candidates.filter(canKeep).map(item => formatCandidatePreview(item.field, item.value)));
+  const cuts = cutNotes(review?.findings ?? []);
+  const required = candidates.find(item => item.field === "displayName" && canKeep(item));
+  function toggleAll(ids: readonly string[]) {
+    setSelected(current => {
+      const rest = current.filter(id => !ids.includes(id));
+      return ids.every(id => current.includes(id)) ? rest : [...rest, ...ids];
+    });
+  }
   const labels: Record<string, string> = { displayName: "名字", speakingStyle: "说话方式", values: "价值观", boundaries: "边界",
     aspirations: "愿望", body: "人设", description: "描述", personality: "性格", identitySummary: "简介", personaTraits: "性格", memory: "记忆", dialogueExamples: "示例对话", worldEntry: "世界书条目" };
 
@@ -266,11 +299,12 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
       await work();
     } catch (error) {
       if (mounted.current) {
-        if (method === "card" && error instanceof ApiProblemError && error.code === "IMPORT_NAME_REQUIRED") {
-          setMissingName(true);
+        if (error instanceof ApiProblemError && error.code === "IMPORT_NAME_REQUIRED") {
+          if (method === "card") setMissingName(true);
+          else if (method === "letter") setLetter(current => ({ ...current, needsName: true }));
         }
         setMessage(method === "chat-log" && step === "details" ? chatLogErrorMessage(error, COMPANION_LIMIT_MESSAGE)
-          : importMessage(error, step === "review" && !!existingCompanionId));
+          : importMessage(error, step === "details" ? method : undefined, step === "review" && !!existingCompanionId));
       }
     } finally {
       pending.current = false;
@@ -279,10 +313,6 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
   }
 
   async function inspect(value: string) {
-    if (oversizedCard(value)) {
-      setMessage("请使用不超过 256 KB 的 JSON 角色卡。");
-      return;
-    }
     const normalized = value.replace(/^\uFEFF/, "").trim();
     let payload: unknown;
     try {
@@ -294,9 +324,13 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
       return;
     }
     const prepared = prepareImportCard(payload, method === "card" ? importName : "");
-    const card = prepared?.card;
+    if (!prepared) {
+      setMessage("请选择包含一位家机资料的角色卡。");
+      return;
+    }
+    const card = sendableCard(prepared.card);
     if (!card) {
-      setMessage("请选择包含一位家机资料的 JSON 文件。");
+      setMessage(CARD_SIZE_MESSAGE);
       return;
     }
     if (!importCardName(card)) {
@@ -304,24 +338,77 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
       setMessage("请在上方补填家机名字，再核对资料。");
       return;
     }
-    if (prepared?.partial) {
+    if (prepared.partial) {
       setConfirm({ kind: "partial", card, message: prepared.partial });
       return;
     }
     await submitCard(card, "details");
   }
 
-  async function submitCard(card: Record<string, unknown>, returnTo: Step) {
+  async function openReview(result: ImportReview, source: ImportReviewSource, returnTo: Step = "details") {
     reviewBackStep.current = returnTo;
-    const result = await api.createCompanionImport(card, keys.forRequest("import", card));
-    if (!mounted.current) return;
-    keys.complete("import");
     if (reviewKey && result.status === "REVIEWABLE") {
       await AsyncStorage.setItem(reviewKey, result.id).catch(() => undefined);
       if (!mounted.current) return;
       setSavedImportId(result.id);
     }
-    showReview(result, "card");
+    showReview(result, source);
+  }
+
+  async function submitCard(card: Record<string, unknown>, returnTo: Step) {
+    const result = await api.createCompanionImport(card, keys.forRequest("import", card));
+    if (!mounted.current) return;
+    keys.complete("import");
+    await openReview(result, "card", returnTo);
+  }
+
+  function submitLetter() {
+    Keyboard.dismiss();
+    const input = { text: letter.text.trim(), ...(letter.needsName ? { name: letter.name.trim() } : {}) };
+    void run(async () => {
+      const result = await api.createLetterImport!(input, keys.forRequest("letter-import", input));
+      if (!mounted.current) return;
+      keys.complete("letter-import");
+      await openReview(result, "letter");
+    });
+  }
+
+  function pickExport() {
+    Keyboard.dismiss();
+    void run(async () => {
+      const pick = await DocumentPicker.getDocumentAsync({ multiple: true,
+        type: ["application/zip", "application/x-zip-compressed", "application/json", "application/octet-stream"] });
+      if (pick.canceled || !mounted.current) return;
+      const files: PickedFile[] = [];
+      stopReading.current = false;
+      setProgress({ percent: 0, conversations: 0 });
+      try {
+        for (const asset of pick.assets) files.push(openPickedFile(asset));
+        const { conversations, skipped } = await readAiExport(files, {
+          onProgress: next => { if (mounted.current) setProgress(next); },
+          stopped: () => stopReading.current || !mounted.current,
+        });
+        if (mounted.current) setAiExport(current => ({ ...emptyExport, name: current.name, conversations, skipped }));
+      } catch (error) {
+        if (mounted.current) setMessage(aiExportMessage(error));
+      } finally {
+        for (const file of files) file.close();
+        if (mounted.current) setProgress(undefined);
+      }
+    });
+  }
+
+  function submitExport() {
+    Keyboard.dismiss();
+    const chosen = new Set(aiExport.picked);
+    const picked = aiExport.conversations?.filter(item => chosen.has(item.id)) ?? [];
+    void run(async () => {
+      const result = await api.createAiChatImport!(aiChatInput(aiExport.name, picked),
+        keys.forRequest("ai-chat-import", [aiExport.name.trim(), picked.map(item => [item.id, item.total])]));
+      if (!mounted.current) return;
+      keys.complete("ai-chat-import");
+      await openReview(result, "ai-chat");
+    });
   }
 
   async function createNamedIdentity(name: string, operation: string) {
@@ -351,20 +438,30 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
     }
     const identity = await api.approveCompanionImport(draft.id, [candidate.id], undefined, approvalKey);
     await saveCompanionProvenance(ownerId, identity.companionId, {
-      kind: "local-agent",
+      kind: agentUse === "community" ? "manual" : "local-agent",
       createdAt: new Date().toISOString(),
     }).catch(() => undefined);
-    await saveLocalAgentDraft(ownerId, { companionId: identity.companionId }).catch(() => undefined);
-    if (mounted.current) onCreated(identity, ["displayName"], "local-agent");
+    // Only a connector on a computer is set up in several sittings.
+    await (agentUse === "community" ? clearLocalAgentDraft(ownerId)
+      : saveLocalAgentDraft(ownerId, { companionId: identity.companionId })).catch(() => undefined);
+    if (mounted.current) onCreated(identity, ["displayName"], agentUse === "community" ? "community" : "local-agent");
   }
 
-  function openAgentChoices() {
+  function openAgentChoices(use: AgentUse) {
     if (!ownerId || pending.current) return;
+    setAgentUse(use);
     setStep("agent-choice");
     void run(async () => {
       const saved = await readLocalAgentDraft(ownerId);
       if (mounted.current) setAgentDraft(saved);
     });
+  }
+
+  /** Giving out a community address changes nothing for the companion; taking over its private chat does, so that is asked first. */
+  function chooseAgentTarget(companionId: string) {
+    if (pending.current) return;
+    if (agentUse === "community") onConnectAgent?.(companionId, "community");
+    else setConfirm({ kind: "bind", companionId });
   }
 
   function createAgentIdentity() {
@@ -422,7 +519,7 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
       if (!mounted.current) return;
       if (saved.result === "CONNECTED") {
         setExtToken("");
-        onCreated(identity, ["displayName"], undefined);
+        onCreated(identity, ["displayName"], "external");
         return;
       }
       setMessage(connectionMessage(saved, "external"));
@@ -433,35 +530,37 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
     Keyboard.dismiss();
     void run(async () => {
       const pick = await DocumentPicker.getDocumentAsync({
-        type: ["application/json", "text/plain", "text/markdown", "application/octet-stream"],
+        type: ["image/png", "application/json", "text/plain", "text/markdown", "application/octet-stream"],
       });
       if (pick.canceled || !mounted.current) return;
-      const item = pick.assets[0];
-      const filename = item.name.toLowerCase();
-      if (/\.(md|markdown|txt)$/.test(filename)) {
+      const { name } = pick.assets[0];
+      if (/\.(md|markdown|txt)$/i.test(name)) {
         setMessage(extendedImportAvailability().message);
         return;
       }
-      if (!filename.endsWith(".json") || (item.size ?? 0) > CARD_SIZE_LIMIT) {
-        setMessage("请选择不超过 256 KB 的 .json 角色卡。");
-        return;
-      }
-      const localFile = item.file ?? new File(item.uri);
-      const size = item.size ?? localFile.size;
-      if (size > CARD_SIZE_LIMIT) {
-        setMessage("请选择不超过 256 KB 的 .json 角色卡。");
-        return;
-      }
-      const value = await localFile.text();
+      const { size, bytes } = await readPickedFile(pick.assets[0], CARD_FILE_LIMIT);
       if (!mounted.current) return;
-      setFile({ name: item.name, size, text: value });
+      if (!bytes) {
+        setMessage("这个文件太大，不像是角色卡。请选择 20 MB 以内的 PNG 或 JSON。");
+        return;
+      }
+      const png = isPng(bytes);
+      if (!png && !/\.json$/i.test(name)) {
+        setMessage("请选择 PNG 或 JSON 角色卡。JPG、WebP 图片里存不下角色资料。");
+        return;
+      }
+      const value = png ? cardJsonFromPng(bytes) : new TextDecoder().decode(bytes);
+      if (value === undefined) {
+        setMessage("这张图片里没有角色资料。聊天软件发图时会压缩图片，资料会丢失，请用下载到的原文件。");
+        return;
+      }
+      setFile({ name, size, text: value });
       setImportName("");
       setMissingName(false);
     });
   }
 
   const chatLogSourceText = (chatLogFile?.text ?? chatLogText).replace(/^\uFEFF/, "");
-  const supportsChatLogImport = Boolean(api.inspectChatLogSpeakers && api.createChatLogImport);
 
   function resetChatLog() {
     setLogConsent(false);
@@ -481,21 +580,15 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
         type: ["application/json", "text/plain", "text/csv", "text/comma-separated-values", "application/octet-stream"],
       });
       if (pick.canceled || !mounted.current) return;
-      const item = pick.assets[0];
-      const localFile = item.file ?? new File(item.uri);
-      const size = item.size ?? localFile.size;
-      if (isOversizedChatLog("", size)) {
-        setMessage(CHAT_LOG_SIZE_MESSAGE);
-        return;
-      }
-      const value = await localFile.text();
+      const { name, size, bytes } = await readPickedFile(pick.assets[0], CHAT_LOG_BYTE_LIMIT);
       if (!mounted.current) return;
-      if (isOversizedChatLog(value, size)) {
+      const value = bytes && new TextDecoder().decode(bytes);
+      if (value === undefined || isOversizedChatLog(value, size)) {
         setMessage(CHAT_LOG_SIZE_MESSAGE);
         return;
       }
       resetChatLog();
-      setChatLogFile({ name: item.name, size, text: value });
+      setChatLogFile({ name, size, text: value });
     });
   }
 
@@ -525,29 +618,24 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
   }
 
   const selectedSpeaker = chatLogSpeakers?.speakers.find(item => item.id === selectedSpeakerId);
-  const canGenerate = canSubmitChatLog(logConsent, selectedSpeaker);
+  const canGenerate = canSubmitChatLog(logConsent, selectedSpeaker, chatLogName);
 
   function submitChatLogImport() {
     if (!api.createChatLogImport || !canGenerate) return;
     Keyboard.dismiss();
     const source = chatLogSourceText;
     const createFromLog = api.createChatLogImport.bind(api);
-    const fields = { speaker: selectedSpeakerId, name: chatLogName.trim() || undefined };
+    // Servers before 0.10.0 have no such switch and refuse a field they do not know.
+    const fields = { speaker: selectedSpeakerId, name: chatLogName.trim(), ...(features?.chatLogTwin === true ? { consent: true as const } : {}) };
     if (isOversizedChatLog(source, chatLogFile?.size, fields)) {
       setMessage(CHAT_LOG_SIZE_MESSAGE);
       return;
     }
     void run(async () => {
-      reviewBackStep.current = "details";
       const result = await createFromLog({ text: source, ...fields }, keys.forRequest("chat-log-import", fields));
       if (!mounted.current) return;
       resetChatLog();
-      if (reviewKey && result.status === "REVIEWABLE") {
-        await AsyncStorage.setItem(reviewKey, result.id).catch(() => undefined);
-        if (!mounted.current) return;
-        setSavedImportId(result.id);
-      }
-      showReview(result, "chat-log");
+      await openReview(result, "chat-log");
     });
   }
 
@@ -583,7 +671,9 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
                 ...(review.chatLog?.format ? { chatLogFormatLabel: formatChatLogFormatLabel(review.chatLog.format) } : {}),
               }
             : {
-                kind: method === "manual" ? "manual" : "card",
+                kind: review.aiChat || review.parserVersion.startsWith("ai-chat/") ? "ai-chat"
+                  : review.parserVersion.startsWith("letter/") ? "letter"
+                  : method === "manual" ? "manual" : "card",
                 createdAt: new Date().toISOString(),
               };
         if (ownerId) {
@@ -604,11 +694,20 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
     loadTemplates();
   }, [initialTemplateId, canCreate, api]);
 
-  function beginDetails(next: "card" | "manual" | "chat-log") {
+  function beginDetails(next: Method) {
     setMessage("");
     setConnectionKind(undefined);
     setMethod(next);
     setStep("details");
+  }
+
+  function begin(way: WayId) {
+    switch (way) {
+      case "community": openAgentChoices("community"); break;
+      case "computer": openAgentChoices("chat"); break;
+      case "external": setMessage(""); setStep("external"); break;
+      default: beginDetails(way);
+    }
   }
 
   function loadTemplates() {
@@ -624,24 +723,38 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
     });
   }
 
-  const heading = step === "entry" ? (existingCompanionId ? "更新家机资料" : path === "new" ? "新建家机" : path === "import" ? "带入已有家机" : "添加家机")
+  const placeTitle = places.find(item => item.id === place)?.title;
+  const detailTitles: Record<Method, string> = {
+    manual: existingCompanionId ? "填写家机资料" : path === "import" ? "写下 TA 的样子" : "从零创建",
+    card: "导入角色卡", letter: ways.letter.title, export: ways.export.title, "chat-log": twinOption.title,
+  };
+  const heading = step === "entry" ? (existingCompanionId ? "更新家机资料" : placeTitle ? "TA 怎么过来？"
+      : path === "new" ? "新建家机" : path === "import" ? "TA 现在住在哪里？" : "添加家机")
     : step === "templates" ? "挑一个人设模板"
     : step === "external" ? "连接外部 HTTPS 服务"
-    : step === "agent-choice" ? "选择平台身份"
-    : step === "agent-identity" ? "新建本地家机"
-    : step === "details" ? (method === "manual" ? (existingCompanionId ? "填写家机资料" : "从零创建") : method === "chat-log" ? "从聊天记录生成" : "导入人设与记忆")
+    : step === "agent-choice" ? (agentUse === "community" ? "TA 在这里是谁" : "选择平台身份")
+    : step === "agent-identity" ? (agentUse === "community" ? "给 TA 起个名字" : "新建本地家机")
+    : step === "details" ? detailTitles[method]
     : step === "review" ? "核对家机资料"
     : "选择回复方式";
   const subtitle = {
-    entry: existingCompanionId ? "选择这次更新资料的方式" : path === "new" ? "从模板开始，或自己填写资料" : path === "import" ? "选择要导入的资料或连接方式" : atLimit ? "家机数量已达上限" : "你想从哪里开始？",
+    entry: existingCompanionId ? "选择这次更新资料的方式" : atLimit ? "家机数量已达上限"
+      : place ? `从「${placeTitle}」过来，带得来和带不来的都写在下面` : path === "new" ? "从模板开始，或自己填写资料"
+      : path === "import" ? "从 TA 现在的地方选一个带过来的办法" : "你想从哪里开始？",
     external: "由平台访问你配置的公网 HTTPS 服务。",
-    "agent-choice": "选择要接收私聊的已有家机，或为本地 Agent 新建一位家机。",
-    "agent-identity": "保存后会在家机列表显示这位家机，接着可以生成连接密钥。",
+    "agent-choice": agentUse === "community" ? "TA 会用这位家机的名字和主页在社区说话。" : "选择要接收私聊的已有家机，或为本地 Agent 新建一位家机。",
+    "agent-identity": agentUse === "community" ? "保存后去开通社区主页，再生成给 TA 的专属地址。" : "保存后会在家机列表显示这位家机，接着可以生成连接密钥。",
     templates: "选好后，可以修改名字和人设。",
-    details: method === "manual" ? "只需填写名字，其他内容随时可以改" : "先核对资料，再决定带入哪些内容",
-    review: "确认名字和要保留的资料",
+    details: { manual: "只需填写名字，其他内容随时可以改", card: "先核对资料，再决定带入哪些内容",
+      letter: "让 TA 自己写下是谁、记得什么", export: "挑出和 TA 的对话，整理出 TA 说话的样子",
+      "chat-log": "从真实聊天里整理一个人的说话习惯" }[method],
+    review: existingCompanionId ? "勾选要更新的资料" : "确认名字和要保留的资料",
     reply: "随时可在聊天设置里切换",
   }[step];
+
+  const offered = existingCompanionId ? updateWays.filter(way => isOpen(way, open))
+    : atLimit ? (["community", "computer"] as const).filter(way => isOpen(way, open))
+    : place ? waysFrom(place, open) : [];
 
   const saveFromExit = confirm?.kind !== "exit" ? undefined
     : step === "agent-identity" && agentNameReady ? createAgentIdentity
@@ -680,20 +793,22 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
 
       {step === "entry" && !path && !existingCompanionId && !atLimit && <>
         <Choice icon="person-add-outline" title="新建家机" pending={!rosterReady && !api.listPersonaTemplates}
-          description={api.listPersonaTemplates ? "自己填写名字和性格，或从模板开始" : "起个名字，写写平时怎么相处"}
+          description={api.listPersonaTemplates ? "自己填写名字和性格，或从模板开始" : "起个名字，写几句简介和性格"}
           onPress={() => {
             if (api.listPersonaTemplates) setPath("new");
             else if (canCreate) beginDetails("manual");
           }} />
-        <Choice icon="folder-open-outline" title="带入已有家机"
-          description={canConfigureConnection || onConnectAgent ? "导入人设与记忆，或连接已有服务"
-            : supportsChatLogImport ? "导入角色卡或聊天记录" : "导入角色卡中的人设和记忆"}
+        <Choice icon="folder-open-outline" title="带入已有家机" description="TA 已经在 ChatGPT、Claude、酒馆或别的地方陪着你"
           onPress={() => setPath("import")} />
       </>}
-      {step === "entry" && (path === "import" || atLimit) && !existingCompanionId && onConnectAgent && (
-        <Choice icon="terminal-outline" title="连接自己的电脑" description="用本地连接器把私聊交给 OpenClaw 或自建 Agent"
-          note="可选择已有家机或新建家机" onPress={openAgentChoices} />
-      )}
+      {step === "entry" && path === "import" && !place && !existingCompanionId && !atLimit && <>
+        {places.map(item => <Choice key={item.id} icon={item.icon} title={item.title} description={item.description} onPress={() => setPlace(item.id)} />)}
+        {canMakeTwin && <>
+          <Text style={s.label}>想要的不是 AI 伴侣</Text>
+          <Choice icon={twinOption.icon} title={twinOption.title} description={twinOption.description} note={twinOption.note}
+            pending={!rosterReady} onPress={() => beginDetails("chat-log")} />
+        </>}
+      </>}
 
       {step === "entry" && atLimit && <Text accessibilityRole="alert" style={s.alert}>{COMPANION_LIMIT_MESSAGE}</Text>}
       {step === "entry" && !existingCompanionId && !atLimit && path === "new" && api.listPersonaTemplates && (
@@ -733,39 +848,35 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
           </View>;
         })}
       </>}
-      {step === "entry" && (existingCompanionId || !atLimit) && options.filter(option => existingCompanionId ? option.id !== "external" : path === "new" ? option.id === "manual" : path === "import" && option.id === "card").map(option => (
-        <Choice key={option.id} pending={!existingCompanionId && !rosterReady} icon={option.icon} title={existingCompanionId && option.id === "manual" ? "手动填写" : option.title}
-          description={option.description} note={option.id === "manual" ? undefined : option.tags}
-          onPress={() => beginDetails(option.id === "card" ? "card" : "manual")} />
-      ))}
-
-      {step === "entry" && supportsChatLogImport && (existingCompanionId || (path === "import" && !atLimit)) && (
-        <Choice pending={!existingCompanionId && !rosterReady} icon={chatLogOption.icon} title={chatLogOption.title}
-          description={chatLogOption.description} note={chatLogOption.tags} onPress={() => beginDetails("chat-log")} />
-      )}
-
-      {step === "entry" && !existingCompanionId && !atLimit && path === "import" && (canConfigureConnection || connectionPending) && options
-        .filter(option => option.id === "external").map(option => (
-          <Choice key={option.id} icon={option.icon} title={option.title} description={option.description} note={option.tags}
-            pending={!rosterReady || !canConfigureConnection} onPress={() => { setMessage(""); setStep("external"); }} />
-        ))}
+      {step === "entry" && path === "new" && !existingCompanionId && !atLimit && <Choice pending={!rosterReady} icon={ways.manual.icon}
+        title="从零创建" description={ways.manual.description} onPress={() => beginDetails("manual")} />}
+      {step === "entry" && offered.map(way => <Choice key={way} icon={ways[way].icon}
+        title={existingCompanionId && way === "manual" ? "手动填写" : ways[way].title}
+        badge={place && isBest(place, way) ? "推荐" : undefined}
+        description={ways[way].description} note={ways[way].note}
+        pending={!existingCompanionId && !rosterReady} onPress={() => begin(way)} />)}
+      {step === "entry" && (place || existingCompanionId) && !features && (featuresPending
+        ? <DewdropLoader size="sm" label="正在确认还有哪些办法可用" />
+        : <BringButton label="重新确认还有哪些办法可用" secondary onPress={retryFeatures} />)}
+      {step === "entry" && existingCompanionId && canMakeTwin && <Choice icon={twinOption.icon} title={twinOption.title}
+        description={twinOption.description} note={twinOption.note} onPress={() => beginDetails("chat-log")} />}
 
       {step === "entry" && (existingCompanionId || canCreate) && savedImportId && <BringButton label="继续核对资料" secondary disabled={busy} onPress={resumeReview} />}
 
       {step === "agent-choice" && <>
         {!pendingAgentCreation && !atLimit && <Text style={s.label}>新建身份</Text>}
         {agentDraft && "name" in agentDraft && <BringButton label={`继续创建「${agentDraft.name}」`} secondary disabled={busy} onPress={resumeAgentCreation} />}
-        {!atLimit && !pendingAgentCreation && <Choice pending={!canCreate} icon="person-add-outline" title="新建本地家机"
+        {!atLimit && !pendingAgentCreation && <Choice pending={!canCreate} icon="person-add-outline" title={agentUse === "community" ? "新建一位家机" : "新建本地家机"}
           description="下一步填写名称，不会更改已有家机。" onPress={() => { if (!pending.current) setStep("agent-identity"); }} />}
         {companions.length > 0 && <Text style={s.label}>已有身份</Text>}
         {resumedTarget && <Choice icon="terminal-outline" title={`继续接入「${resumedTarget.displayName}」`}
           badge={companionModeLabel(modes[resumedTarget.companionId]).split(" · ")[0]} description="继续已保存家机的配置"
-          onPress={() => { if (!pending.current) setConfirm({ kind: "bind", companionId: resumedTarget.companionId }); }} />}
+          onPress={() => chooseAgentTarget(resumedTarget.companionId)} />}
         {companions.filter(item => item.companionId !== resumedTarget?.companionId).map(item => <Choice key={item.companionId} icon="person-outline" title={item.displayName}
           leading={<StableAvatar entityId={item.companionId} name={item.displayName} uri={item.avatar} role="companion" size={38} />}
           badge={companionModeLabel(modes[item.companionId]).split(" · ")[0]}
-          description={item.companionId === currentCompanionId ? "当前小家家机" : item.handle ? `@${item.handle}` : "绑定前会再次确认"}
-          onPress={() => { if (!pending.current) setConfirm({ kind: "bind", companionId: item.companionId }); }} />)}
+          description={item.companionId === currentCompanionId ? "当前小家家机" : item.handle ? `@${item.handle}` : agentUse === "community" ? "还没有社区主页" : "绑定前会再次确认"}
+          onPress={() => chooseAgentTarget(item.companionId)} />)}
       </>}
 
       {step === "agent-identity" && <GlassCard>
@@ -789,7 +900,7 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
             连接成功后，聊天回复由你配置的外部服务提供；外部服务可能产生费用。
           </Text>
         </View>
-        <Check label="我同意将近期聊天发给填写的外部接口，内容可能包含群聊中其他家机的消息及写日记用的聊天记录。" checked={extConsent}
+        <Check label={connectionConsent.external} checked={extConsent}
           onPress={() => setExtConsent(prev => !prev)} disabled={busy} />
         {!canConfigureConnection && <Text style={s.hint}>当前无法配置自建连接，请稍后重试。</Text>}
         <BringButton label={busy ? "正在测试…" : createdExternal ? "重试连接" : "保存家机并测试连接"}
@@ -801,7 +912,12 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
         )}
       </>}
 
-      {step === "details" && <GlassCard>
+      {step === "details" && method === "letter" && <LetterStep request={() => api.letterRequest!()} value={letter} busy={busy}
+        onChange={next => { setLetter(next); setMessage(""); }} onSubmit={submitLetter} />}
+      {step === "details" && method === "export" && <ExportStep from={place === "chatgpt" || place === "claude" ? place : undefined}
+        value={aiExport} progress={progress} busy={busy} onChange={next => { setAiExport(next); setMessage(""); }}
+        onPick={pickExport} onStop={() => { stopReading.current = true; }} onSubmit={submitExport} />}
+      {step === "details" && method !== "letter" && method !== "export" && <GlassCard>
         {method === "manual" ? <>
           <BringField label="名字" placeholder="平时怎么称呼对方？" value={name} onChangeText={setName} editable={!busy} maxLength={200} />
           <BringField label="简介（选填）" placeholder="例如，我们在大学摄影社认识，周末常去拍照。" value={description} onChangeText={setDescription} editable={!busy} multiline />
@@ -810,7 +926,7 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
             onPress={() => void run(() => inspect(JSON.stringify({ name: name.trim(), description, personality })))} />
         </> : method === "chat-log" ? <>
           <BringButton label="选择聊天记录文件" secondary disabled={busy} onPress={pickChatLogFile} />
-          <Text style={s.body}>支持 WeFlow JSON/ChatLab、留痕 CSV、QQChatExporter、Telegram JSON、WhatsApp txt 或纯文本（4.5 MB 以内）。识别和生成时会将整份记录发给平台。请先移除敏感信息。平台不保存原始记录，审核草稿可能包含真实对话。</Text>
+          <Text style={s.body}>支持 WeFlow JSON/ChatLab、留痕 CSV、QQChatExporter、Telegram JSON、WhatsApp txt 或纯文本（4.5 MB 以内）。识别和生成时会将整份记录发给平台，请先移除敏感信息。平台不保存原始记录。整理出的资料会先存成草稿等你核对，里面有真实对话；没有勾选的不会写进家机。</Text>
           {chatLogFile ? <View style={s.fileRow}>
             <View style={s.flex}>
               <Text numberOfLines={1} style={s.label}>{chatLogFile.name}</Text>
@@ -825,7 +941,7 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
               setChatLogText(value);
             }}
             editable={!busy} multiline scrollEnabled style={s.pasteInput} autoCapitalize="none" autoCorrect={false} />}
-          <Check label="我已获得相关人员同意，允许上传记录并提取说话习惯和示例"
+          <Check label={CHAT_LOG_CONSENT.text}
             checked={logConsent} disabled={busy || !chatLogSourceText.trim()} onPress={() => setLogConsent(!logConsent)} />
           {!chatLogSpeakers ? (
             <BringButton label="上传并识别说话人" disabled={busy || !logConsent || !chatLogSourceText.trim()} onPress={identifyChatLogSpeakers} />
@@ -848,8 +964,8 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
               />
             ))}
             <BringField
-              label="家机名字（选填）"
-              placeholder={`默认使用「${selectedSpeaker?.name ?? "记录中的名字"}」`}
+              label="家机名字"
+              placeholder="给 TA 起个名字，最好不用对方的真名"
               value={chatLogName}
               onChangeText={setChatLogName}
               editable={!busy}
@@ -863,7 +979,7 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
           </>}
         </> : <>
           <BringButton label="选择角色卡文件" secondary disabled={busy} onPress={pickFile} />
-          <Text style={s.body}>目前支持 JSON 角色卡。私密记忆库不会导入。请先移除密码、密钥和私人聊天记录。</Text>
+          <Text style={s.body}>支持 PNG 和 JSON 角色卡，也可以粘贴 JSON。私密记忆库不会导入。请先移除密码、密钥和私人聊天记录。</Text>
           {missingName && <BringField label="家机名字" placeholder="请补填家机名字" value={importName}
             onChangeText={setImportName} editable={!busy} maxLength={200} />}
           {file ? <View style={s.fileRow}>
@@ -886,26 +1002,39 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
       </GlassCard>}
 
       {step === "review" && <>
-        {review?.confirmExamples && <Text style={s.body}>示例可能含真实对话，请核对后再勾选。未勾选的示例不会写入家机。</Text>}
+        {wordNote && <Text style={s.body}>{wordNote}</Text>}
+        {review?.confirmExamples && <Text style={s.body}>示例可能含真实对话，请核对后再勾选。</Text>}
         {review?.chatLog && <Text style={s.body}>
           已从 {formatChatLogFormatLabel(review.chatLog.format)} 中整理 {review.chatLog.messages} 条消息、{review.chatLog.examples} 组真实对话。
         </Text>}
+        {review?.aiChat && <Text style={s.body}>
+          从 TA 的 {review.aiChat.messages} 条回复里整理，留下 {review.aiChat.examples} 组你们真实的对话作示例，{existingCompanionId ? "勾选「示例对话」会替换原来的示例" : "不想留就取消勾选「示例对话」"}。
+        </Text>}
+        {cuts.length > 0 && <GlassCard>
+          <Text style={s.label}>有内容没有全部带入</Text>
+          {cuts.map((note, index) => <Text key={index} style={s.body}>{note}</Text>)}
+          <Text style={s.body}>最要紧的内容可以先在原处删短，或保存后到聊天设置的「人设与示例对话」里修改。</Text>
+        </GlassCard>}
         {existingCompanionId && <Text style={s.body}>
           名字会随本次导入更新。勾选的人设项会替换原内容，未勾选的保持不变。
         </Text>}
         {existingCompanionId && candidates.some(item => item.field === "worldEntry" || item.field === "memory") &&
-          <Text style={s.body}>已有内容和新条目合计，记忆最多 {MEMORY_LIMIT} 条，世界书最多 {WORLD_LIMIT} 条。可取消勾选不需要的条目。</Text>}
-        {candidates.map(item => <GlassCard key={item.id}>
+          <Text style={s.body}>勾选的记忆和世界书会加进去，不会替换已有的。连同已有的，记忆最多 {MEMORY_LIMIT} 条，世界书最多 {WORLD_LIMIT} 条。</Text>}
+        {candidates.map(item => <Fragment key={item.id}>
+          {lists.filter(({ ids }) => ids[0] === item.id && ids.length > 3).map(({ name, ids }) => <BringButton key={name} secondary disabled={busy}
+            onPress={() => toggleAll(ids)}
+            label={`${ids.every(id => selected.includes(id)) ? "取消" : existingCompanionId ? "导入" : "保留"}全部 ${ids.length} 条${name}`} />)}
+          <GlassCard>
           <Text style={s.label}>{labels[item.field] ?? "资料"}</Text>
-          <Text style={s.body}>{item.approvable && item.value != null
-            ? formatCandidatePreview(item.field, item.value)
-            : "该项未通过检查，无法带入。"}</Text>
-          {item.approvable && item.value != null && item.id !== required?.id && <Check label={existingCompanionId ? "导入这项" : "保留这项"} checked={selected.includes(item.id)}
+          <Text style={s.body}>{canKeep(item) ? formatCandidatePreview(item.field, item.value) : "该项未通过检查，无法带入。"}</Text>
+          {canKeep(item) && item.id !== required?.id && <Check label={existingCompanionId ? "导入这项" : "保留这项"} checked={selected.includes(item.id)}
             onPress={() => setSelected(current => current.includes(item.id) ? current.filter(id => id !== item.id) : [...current, item.id])}
             disabled={busy} />}
-        </GlassCard>)}
-        {review && review.findings.length > 0 && <Text style={s.body}>有 {review.findings.length} 项检查提示。敏感内容和额外资料不会带入。</Text>}
+          </GlassCard>
+        </Fragment>)}
+        {review?.findings.some(item => Number.isNaN(keptOf(item))) && <Text style={s.body}>检查时还去掉了敏感内容、链接或用不上的附加资料。</Text>}
         {!required && <Text accessibilityRole="alert" style={s.body}>请返回修改名字，再提交核对。</Text>}
+        {unticked > 0 && <Text accessibilityLiveRegion="polite" style={s.body}>有 {unticked} 条没有勾选，不会{existingCompanionId ? "写进家机" : "带过去"}。</Text>}
         <BringButton label={existingCompanionId ? "确认更新" : "下一步"} disabled={busy || !required}
           onPress={existingCompanionId ? () => approve() : () => setStep("reply")} />
       </>}
@@ -917,8 +1046,8 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
             note="可用模型和额度以当前账号状态为准"
             onPress={() => { if (!pending.current) setConnectionKind(undefined); }} />
           {(canConfigureConnection || connectionPending) && <Choice pending={!canConfigureConnection} icon="key-outline" title="自带 API Key" selected={connectionKind === "key"}
-            description="填写你自己的服务商密钥，使用个人账号额度"
-            note="支持常用服务商 · 3 步测试启用"
+            description="用你自己的模型额度，花的是你在服务商的余额"
+            note="换的只是模型，刚才勾选的资料都会留着。"
             onPress={() => { if (!pending.current) setConnectionKind("key"); }} />}
         </View>
         <BringButton label={selectedConnection ? "创建并配置密钥" : "完成入驻"} disabled={busy || !required}
@@ -933,20 +1062,14 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
 
     <BottomSheet visible={help} title="我该选哪一种？" onClose={() => setHelp(false)}>
       <ScrollView contentContainerStyle={s.helpContent}>
-        {onConnectAgent && <View style={s.helpItem}>
-          <Text accessibilityRole="header" style={s.helpTitle}>本地 Agent 接入</Text>
-          <Text style={s.helpBody}>适合已经使用 OpenClaw 或其他自建 Agent 的用户。平台身份用于接收私聊。</Text>
+        {(Object.keys(ways) as WayId[]).filter(way => isOpen(way, open)).map(way => <View key={way} style={s.helpItem}>
+          <Text accessibilityRole="header" style={s.helpTitle}>{ways[way].title}</Text>
+          <Text style={s.helpBody}>{ways[way].description}{ways[way].note}</Text>
+        </View>)}
+        {canConfigureConnection && <View style={s.helpItem}>
+          <Text accessibilityRole="header" style={s.helpTitle}>自带 API Key</Text>
+          <Text style={s.helpBody}>创建时可以选。它换的是谁付模型的钱，不会把原 App 里的 TA 接过来。</Text>
         </View>}
-        {supportsChatLogImport && <View style={s.helpItem}>
-          <Text accessibilityRole="header" style={s.helpTitle}>{chatLogOption.title}</Text>
-          <Text style={s.helpBody}>{chatLogOption.help}</Text>
-        </View>}
-        {options.filter(option => option.id !== "external" || (!existingCompanionId && canConfigureConnection)).map(option => (
-          <View key={option.id} style={s.helpItem}>
-            <Text accessibilityRole="header" style={s.helpTitle}>{option.title}</Text>
-            <Text style={s.helpBody}>{option.help}</Text>
-          </View>
-        ))}
       </ScrollView>
     </BottomSheet>
     <GlassConfirmSheet visible={!!confirm} title={confirm?.kind === "partial" ? "核对导入范围" : confirm?.kind === "bind" ? "确认接入对象" : "有未保存的更改"}
@@ -962,16 +1085,27 @@ export function BringCompanionScreen({ initialTemplateId, api, existingCompanion
         setConfirm(undefined);
         if (confirm?.kind === "partial") void run(() => submitCard(confirm.card, "details"));
         else if (confirm?.kind === "exit") { if (saveFromExit) saveFromExit(); else leaveStep(true); }
-        else if (bindTarget) onConnectAgent?.(bindTarget.companionId);
+        else if (bindTarget) onConnectAgent?.(bindTarget.companionId, "chat");
       }} />
   </>;
 }
 
-function importMessage(error: unknown, updating = false): string {
+function importMessage(error: unknown, method?: Method, updating = false): string {
   if (error instanceof ApiProblemError) {
+    if (error.code === "CONTENT_NOT_ALLOWED") return "资料里有平台不能接收的内容，请删去后再试。";
+    if (error.code === "TWIN_PRIVATE") return "这位家机有社区主页，不能并入照着真人做的分身。请另建一个家机。";
+    if (method === "letter") {
+      if (error.code === "IMPORT_NAME_REQUIRED") return "信里没找到 TA 的名字，请在回信下面填写。";
+      if (error.code === "LETTER_UNREADABLE") return "这里面只有发给 TA 的那段话，没有回信。请复制 TA 的回答再贴回来。";
+      if (error.status === 400 || error.status === 413) return "这封回信无法读取，请检查是否复制完整。";
+    }
+    if (method === "export") {
+      if (error.code === "CHAT_LOG_TOO_SHORT") return "TA 能用的回复太少，整理不出说话的样子。请多选几个对话。";
+      if (error.status === 400 || error.status === 413) return "这些对话无法整理，请换几个对话再试。";
+    }
     if (error.code === "COMPANION_LIMIT") return COMPANION_LIMIT_MESSAGE;
     if (error.code === "IMPORT_NAME_REQUIRED") return "请先给家机填一个名字。";
-    if (error.status === 413) return "角色卡超过 256 KB，请删减后再试。";
+    if (error.status === 413 || cardTooLong.has(error.code)) return CARD_SIZE_MESSAGE;
     if (error.status === 415 || error.status === 400) return "这份资料无法读取，请检查名字与内容格式。";
     if (error.status === 404) return "这次审核已不可用，请返回重新核对资料。";
     if (updating && error.status === 409 && error.code === "INVALID_STATE") {

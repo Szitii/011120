@@ -10,7 +10,6 @@ import { useSkin } from "../theme/SkinProvider";
 export interface BloomActionItem {
   key: string;
   label: string;
-  hint?: string;
   icon: React.ComponentProps<typeof Ionicons>["name"];
   disabled?: boolean;
   onPress?: () => void;
@@ -67,7 +66,7 @@ export function AttachmentBloomMenu({
               <PressableScale
                 haptic="selection"
                 accessibilityRole="button"
-                accessibilityLabel={item.hint ? `${item.label}，${item.hint}` : item.label}
+                accessibilityLabel={item.label}
                 accessibilityState={{ disabled: item.disabled }}
                 disabled={item.disabled}
                 onPress={item.onPress}
@@ -77,7 +76,6 @@ export function AttachmentBloomMenu({
                 <LiquidGlassSurface glass tint={glassTint} variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
                 <Ionicons name={item.icon} size={17} color={ui.accentInk} />
                 <Text style={[styles.label, { color: ui.ink }]}>{item.label}</Text>
-                {item.hint ? <Text style={[styles.hint, { color: ui.muted }]}>{item.hint}</Text> : null}
               </PressableScale>
             </Animated.View>
           );
@@ -122,9 +120,6 @@ const styles = StyleSheet.create({
   label: {
     fontSize: 13.5,
     fontWeight: "600",
-  },
-  hint: {
-    fontSize: 11,
   },
   footnote: {
     fontSize: 11,

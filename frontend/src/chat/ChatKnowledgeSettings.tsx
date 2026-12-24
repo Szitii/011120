@@ -13,6 +13,7 @@ import { TopGlassToast } from "../components/TopGlassToast";
 import { WellTextInput } from "../components/NeumorphicWell";
 import { RADIUS, SPACING } from "../theme/layoutTokens";
 import { useSkin } from "../theme/SkinProvider";
+import { ownerWordNote } from "../onboarding/import-card";
 import type { ChatClient } from "./client";
 import { knowledgeCapacity, skillSummary, WORLD_TEXT_LIMIT, worldEntryInput, worldTriggers } from "./settings-details";
 import { SettingsEditPage } from "./SettingsEditPage";
@@ -73,11 +74,13 @@ export function ChatKnowledgeSettings({ client, companionId, world, skills, kind
   if (isWorld && !worldItems.length) return <GlassEmptyState icon="book-outline" title="世界书还是空的"
     subtitle="可以写下朋友的昵称、宠物的名字，或只有你们懂的玩笑。聊到关键词时，家机可以参考这些内容。" style={styles.empty} />;
   const tally = skillSummary(catalog);
+  const wordNote = ownerWordNote(worldItems.map(entry => entry.body));
   const text = { color: ui.ink };
   const muted = { color: ui.muted, lineHeight: 19 };
 
   return <View style={styles.stack}>
     {isWorld && <Text style={muted}>{knowledgeCapacity("world", worldItems.length)}</Text>}
+    {wordNote && <Text style={muted}>{wordNote}</Text>}
     {isWorld ? worldItems.map(entry => (
       <GlassSettingsGroup key={entry.id}>
         <View style={styles.entry}>
@@ -144,7 +147,8 @@ export function KnowledgeEditor({ client, companionId, world, skills, edit, onCl
   const [enabled, setEnabled] = useState(edit.entry?.enabled ?? true);
   const bodyCount = Array.from(body.trim()).length;
   const max = isWorld ? WORLD_TEXT_LIMIT : 600;
-  const input = isWorld ? worldEntryInput(label, body, enabled) : undefined;
+  const kept = edit.kind === "world" ? edit.entry?.keys : undefined;
+  const input = isWorld ? worldEntryInput(label, body, enabled, kept) : undefined;
   const ownTitle = label.trim();
   const valid = isWorld ? !!input : ownTitle.length > 0 && Array.from(ownTitle).length <= 20 && !/[\r\n]/.test(ownTitle)
     && bodyCount > 0 && bodyCount <= max;
@@ -172,11 +176,11 @@ export function KnowledgeEditor({ client, companionId, world, skills, edit, onCl
       return safeClientMessage(error).title;
     }}>
     {busy => <>
-      <Text style={{ color: ui.muted }}>{isWorld ? "每行一个触发词，最多 8 个，每个最多 40 字" : "技能名称，最多 20 字"}</Text>
+      <Text style={{ color: ui.muted }}>{isWorld ? "触发词用逗号、顿号、分号或换行隔开，最多 8 个，每个最多 40 字" : "技能名称，最多 20 字"}</Text>
       <WellTextInput accessibilityLabel={isWorld ? "触发词" : "技能名称"} value={label} onChangeText={setLabel}
         editable={!busy} multiline={isWorld} scrollEnabled={isWorld} style={[styles.input, isWorld && styles.triggerInput, { color: ui.ink }]} />
-      {isWorld && !!label.trim() && !worldTriggers(label) &&
-        <Text style={{ color: ui.danger }}>请检查触发词的行数、长度和特殊字符。</Text>}
+      {isWorld && !!label.trim() && !worldTriggers(label, kept) &&
+        <Text style={{ color: ui.danger }}>请检查触发词的个数、长度和特殊字符。</Text>}
       <Text style={{ color: ui.muted }}>正文</Text>
       <WellTextInput accessibilityLabel={isWorld ? "世界书正文" : "技能正文"} value={body} onChangeText={setBody}
         editable={!busy} multiline scrollEnabled style={[styles.input, styles.body, { color: ui.ink }]} />

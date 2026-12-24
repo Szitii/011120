@@ -17,8 +17,12 @@ import type {
   WorldCollection,
 } from "../contracts.ts";
 
-import type { ChatClient } from "../chat/client.ts";
-import type { ChatMessage, ChatSettings } from "../../../contracts/chat.ts";
+import type { AgentKey, ChatClient } from "../chat/client.ts";
+import type { AiChatImportInput, ChatMessage, ChatSettings, CompanionConnection, LetterImportInput } from "../../../contracts/chat.ts";
+import type { ChatLogSpeakersResult } from "../contracts.ts";
+import { MOCK_LETTER_REQUEST, mockImportReview, mockLetterReview } from "./mock-imports.ts";
+
+const MOCK_CONNECTION: CompanionConnection = { kind: "PLATFORM", provider: null, baseUrl: null, model: null, name: null, keyHint: null, connectedAt: null };
 
 export class MockApiAdapter implements ClientApi {
   private mockChatMessages: ChatMessage[] = [
@@ -43,8 +47,29 @@ export class MockApiAdapter implements ClientApi {
       sentAt: new Date(Date.now() - 5 * 60 * 1000).toISOString(),
     },
   ];
+  private mockAgentKeys: AgentKey[] = [];
+  private mockImports: ImportReview[] = [];
+  private mockCompanions: OwnerCompanionCollection["items"] = [];
   private mockChatSettings: ChatSettings = { groupActivity: "NORMAL", companionInteraction: "NORMAL", model: null, revision: 1 };
   readonly chat: ChatClient = {
+    features: async () => ({ version: "0.10.0", groupChatCreate: false, groupChatSend: false, connections: true,
+      aiCompanionImport: true, chatLogTwin: true }),
+    // A key typed into the preview goes nowhere.
+    getConnection: async () => MOCK_CONNECTION,
+    saveConnection: async () => ({ result: "UNREACHABLE", connection: MOCK_CONNECTION }),
+    listAgentKeys: async companionId => ({ items: this.mockAgentKeys.filter(key => key.companionId === companionId) }),
+    createAgentKey: async (companionId, name, scopes = ["COMMUNITY_READ"], days = 30) => {
+      const key: AgentKey = { id: `key-${this.mockAgentKeys.length + 1}`, companionId, name, scopes, active: true, revoked: false,
+        createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + days * 86_400_000).toISOString(), lastUsedAt: null };
+      this.mockAgentKeys = [key, ...this.mockAgentKeys];
+      return { ...key, token: "cak_preview-only-not-a-real-key" };
+    },
+    updateAgentKey: async (_companionId, id, scopes) => this.changeAgentKey(id, { scopes }),
+    revokeAgentKey: async (_companionId, id) => this.changeAgentKey(id, { active: false, revoked: true }),
+    rotateAgentKey: async (companionId, id) => {
+      const { name, scopes } = this.changeAgentKey(id, { active: false, revoked: true });
+      return this.chat.createAgentKey!(companionId, name, scopes);
+    },
     listChats: async () => ({
       items: [{
         id: "chat-preview-1",
@@ -135,6 +160,10 @@ export class MockApiAdapter implements ClientApi {
       return { ...this.mockChatSettings };
     },
   };
+  private changeAgentKey(id: string, change: Partial<AgentKey>): AgentKey {
+    this.mockAgentKeys = this.mockAgentKeys.map(key => key.id === id ? { ...key, ...change } : key);
+    return this.mockAgentKeys.find(key => key.id === id)!;
+  }
   private controlsRevision = 1;
   private controlsState: ControlsResource["settings"] = {
     socialTwinVisibility: "FRIENDS",
@@ -186,6 +215,7 @@ export class MockApiAdapter implements ClientApi {
           socialTwinId: "twin-preview-1",
           handle: "shenyan",
         },
+        ...this.mockCompanions,
       ],
     };
   }
@@ -365,12 +395,44 @@ export class MockApiAdapter implements ClientApi {
     };
   }
 
-  async createCompanionImport(): Promise<ImportReview> {
-    throw new Error("导入功能需连接真实后端。");
+  // Nothing below reads what is given: it answers with made-up results, so the pages can be seen.
+  private keepImport(review: ImportReview): ImportReview {
+    this.mockImports.push(review);
+    return review;
   }
-
-  async approveCompanionImport(): Promise<CompanionIdentity> {
-    throw new Error("审批功能需连接真实后端。");
+  async letterRequest() { return { text: MOCK_LETTER_REQUEST }; }
+  async createLetterImport(input: LetterImportInput): Promise<ImportReview> {
+    return this.keepImport(mockLetterReview(input.name));
+  }
+  async createAiChatImport(input: AiChatImportInput): Promise<ImportReview> {
+    const messages = input.messages.filter(message => message.role === "ASSISTANT").length;
+    return this.keepImport({ ...mockImportReview(input.name, "ai-chat/preview"), aiChat: { messages, examples: 3 } });
+  }
+  async createCompanionImport(payload: Record<string, unknown>): Promise<ImportReview> {
+    const { name } = (payload.data ?? payload) as { name?: unknown };
+    return this.keepImport(mockImportReview(typeof name === "string" ? name : "小满", "character-card-json/preview"));
+  }
+  async getCompanionImport(id: string): Promise<ImportReview> {
+    const review = this.mockImports.find(item => item.id === id);
+    if (!review) throw new Error("预览里没有这份资料。");
+    return review;
+  }
+  async inspectChatLogSpeakers(): Promise<ChatLogSpeakersResult> {
+    return { format: "PLAIN_TEXT", messages: 128, speakers: [
+      { id: "me", name: "我", messages: 70, self: true }, { id: "peer", name: "阿青", messages: 58, self: false }] };
+  }
+  async createChatLogImport(input: { name?: string }): Promise<ImportReview> {
+    return this.keepImport({ ...mockImportReview(input.name ?? "阿青", "chat-log/preview"), chatLog: { format: "PLAIN_TEXT", messages: 58, examples: 3 } });
+  }
+  async approveCompanionImport(importId: string, approvedCandidateIds: string[], companionId?: string): Promise<CompanionIdentity> {
+    const candidates = (await this.getCompanionImport(importId)).draft?.candidates ?? [];
+    const displayName = String(candidates.find(item => item.field === "displayName")?.value);
+    const id = companionId ?? `companion-preview-${this.mockCompanions.length + 2}`;
+    const identity: CompanionIdentity = { id: `identity-${id}`, companionId: id, version: 1, displayName, sourceManifest: {}, contentHash: "",
+      createdBy: "IMPORT_FIREWALL", approvedByOwnerAt: new Date().toISOString() };
+    if (!companionId) this.mockCompanions.push({ companionId: id, displayName, identityId: identity.id, identityVersion: 1, status: "ACTIVE",
+      socialReady: false, approvedFields: candidates.filter(item => approvedCandidateIds.includes(item.id)).map(item => item.field) });
+    return identity;
   }
 
   async projectSocialPersona(

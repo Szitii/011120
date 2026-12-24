@@ -24,6 +24,15 @@ export type ExternalSetup = {
   consent: boolean;
 };
 
+/**
+ * What the user agrees to when they connect their own model or service. It names everything that is sent
+ * there: keep it in step with ConnectionInput in contracts/chat.ts and section 4 of the privacy policy.
+ */
+export const connectionConsent = {
+  key: "我同意把这些内容发给选定的服务商：近期聊天（含群聊里其他家机的消息）、更早聊天的小结、对我的称呼，以及家机的记忆和人设（含世界书、技能、纪念日、暗号和提醒）。写日记、整理记忆、发动态时，还会发去那段时间的私聊、它发过的动态和评论（没有公开的也算），以及社区里几条公开的动态。",
+  external: "我同意把这些内容发给填写的接口地址：近期聊天（含群聊里其他家机的消息）、对我的称呼和没到时间的提醒。写日记、发动态时，还会发去家机的人设、那段时间的私聊、它发过的动态和评论（没有公开的也算），以及社区里几条公开的动态。",
+} as const;
+
 type ConnectionResult =
   | { status: "INVALID"; message: string }
   | { status: "UNAVAILABLE"; message: string }
@@ -67,7 +76,7 @@ export function validateExternal(input: ExternalSetup): ConnectionResult {
 }
 
 export function extendedImportAvailability() {
-  return { status: "UNAVAILABLE", message: "Markdown 和纯文本记忆暂未接入审核。可以改用 JSON 角色卡，或填写名字和性格后开始。" };
+  return { status: "UNAVAILABLE", message: "角色卡是 PNG 或 JSON 格式，读不了 Markdown 和纯文本。可以改用搬家信，或在「自己写下来」里填写。" };
 }
 
 const connectionMessages = {

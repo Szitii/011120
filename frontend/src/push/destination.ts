@@ -5,6 +5,14 @@ const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const isId = (value: unknown): value is string => typeof value === "string" && uuid.test(value);
 export type PushDestination = { tab: RootTab; route: Route };
 
+/** A reminder this phone scheduled itself. One left from another account opens nothing. */
+export function localReminderDestination(data: unknown, ownerId: string | undefined): PushDestination | undefined {
+  if (typeof data !== "object" || data === null) return;
+  const { kind, ownerId: owner, companionId } = data as Record<string, unknown>;
+  if (kind !== "LOCAL_REMINDER" || !isId(companionId) || !ownerId || owner !== ownerId) return;
+  return { tab: "messages", route: { type: "chat", companionId, fromTab: "messages" } };
+}
+
 export function pushDestination(data: unknown, features: Pick<PlatformFeatures, "push" | "userDms">): PushDestination | undefined {
   if (features.push !== true || typeof data !== "object" || data === null) return;
   const { kind, chatId, companionId, messageId, conversationId, postId, commentId, parentCommentId } = data as Record<string, unknown>;

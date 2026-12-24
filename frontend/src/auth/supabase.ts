@@ -1,4 +1,5 @@
 import "react-native-url-polyfill/auto";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { AuthClient, AuthRetryableFetchError, isAuthRetryableFetchError } from "@supabase/auth-js";
 import * as SecureStore from "expo-secure-store";
 import { AppState, Platform } from "react-native";
@@ -6,8 +7,10 @@ import { withRequestDeadline } from "../state/request-deadline.ts";
 import { AccountSession } from "./account-session.ts";
 import { requestAccountDeletion } from "./account-deletion.ts";
 import type { AuthenticatedClientConfig } from "./config.ts";
+import { emailSignUp } from "./email-sign-up.ts";
+import { legalAnswers, type LegalVersion } from "./legal-consent.ts";
 import { unregisterPushInstallation } from "../push/device";
-import { clearAppCache } from "../settings/cache-management.ts";
+import { wipeAccountData } from "../settings/account-wipe.ts";
 
 const secureOptions = { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY };
 
@@ -46,6 +49,7 @@ export function createSupabaseAccount(config: AuthenticatedClientConfig) {
     skipAutoInitialize: true,
   });
   const birthKey = (userId: string) => `${storageKey}-pending-birth.${userId}`;
+  const ownerKey = (userId: string) => `companion:account-owner:v1:${userId}`;
   const stageBirthDate = async (userId: string, date: string) => {
     const key = birthKey(userId);
     if (web) window.sessionStorage.setItem(key, date);
@@ -58,14 +62,17 @@ export function createSupabaseAccount(config: AuthenticatedClientConfig) {
     signInWithPassword: credentials => auth.signInWithPassword(credentials),
     reauthenticate: credentials => emailAuth().signInWithPassword(credentials),
     closeAccount: (accessToken, signal) => requestAccountDeletion(config.baseUrl, accessToken, signal),
-    clearAccountCache: () => clearAppCache(),
-    signUp: async ({ birthDate, ...credentials }) => {
-      const { data: { user }, error } = await emailAuth().signUp(credentials);
-      if (!error && birthDate && user && user.identities?.length !== 0) {
-        await stageBirthDate(user.id, birthDate).catch(() => undefined);
-      }
-      return { data: { user }, error };
+    rememberOwner: (userId, ownerId) => AsyncStorage.setItem(ownerKey(userId), ownerId),
+    clearAccountData: async (userId, choice) => {
+      const ownerId = await AsyncStorage.getItem(ownerKey(userId)).catch(() => null);
+      const cleared = await wipeAccountData(choice, ownerId ?? undefined);
+      if (choice === "closed" && !web) await secureStorage.removeItem(birthKey(userId)).catch(() => undefined);
+      return cleared;
     },
+    ...emailSignUp(emailAuth, async (userId, { birthDate, agreed }) => {
+      if (birthDate) await stageBirthDate(userId, birthDate).catch(() => undefined);
+      await legalAnswers(AsyncStorage, userId).write({ agreed: true, documents: [...agreed] });
+    }),
     pendingBirthDate: async userId => web ? window.sessionStorage.getItem(birthKey(userId)) : secureStorage.getItem(birthKey(userId)),
     clearPendingBirthDate: async userId => {
       if (web) window.sessionStorage.removeItem(birthKey(userId));
@@ -77,10 +84,10 @@ export function createSupabaseAccount(config: AuthenticatedClientConfig) {
     updateUser: async (attributes, accessToken, signal) => {
       // AuthClient.updateUser reads mutable session storage again and saves the
       // result. Use the same Auth endpoint with the caller's captured session.
-      const response = await fetch(new URL("/auth/v1/user", project).toString(), {
+      const response = await withRequestDeadline(deadline => fetch(new URL("/auth/v1/user", project).toString(), {
         method: "PUT",
         redirect: "error",
-        signal,
+        signal: deadline,
         headers: {
           ...options.headers,
           Authorization: `Bearer ${accessToken}`,
@@ -88,7 +95,7 @@ export function createSupabaseAccount(config: AuthenticatedClientConfig) {
           "X-Supabase-Api-Version": "2024-01-01",
         },
         body: JSON.stringify(attributes),
-      }).catch(() => { throw new AuthRetryableFetchError("Authentication service unavailable", 0); });
+      }), undefined, signal).catch(() => { throw new AuthRetryableFetchError("Authentication service unavailable", 0); });
       if ([502, 503, 504].includes(response.status)) {
         throw new AuthRetryableFetchError("Authentication service unavailable", response.status);
       }
@@ -126,7 +133,10 @@ export function createSupabaseAccount(config: AuthenticatedClientConfig) {
   return {
     session,
     observe,
-    signUp: (email: string, password: string, birthDate: string) => session.signUp(email, password, birthDate),
+    signUp: (email: string, password: string, agreed: readonly LegalVersion[], birthDate: string) =>
+      session.signUp(email, password, agreed, birthDate),
+    confirmSignUp: (email: string, code: string, password: string) => session.confirmSignUp(email, code, password),
+    resendSignUpCode: (email: string) => session.resendSignUpCode(email),
     resetPasswordForEmail: (email: string) => session.resetPasswordForEmail(email),
     completePasswordRecovery: (email: string, token: string, password: string) => session.completePasswordRecovery(email, token, password),
     updatePassword: (password: string) => session.updatePassword(password),

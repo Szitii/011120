@@ -8,6 +8,8 @@ export type CompanionCreationKind =
   | "manual"
   | "card"
   | "chat-log"
+  | "letter"
+  | "ai-chat"
   | "external"
   | "local-agent";
 
@@ -25,7 +27,7 @@ export interface CompanionProvenanceRecord {
 export type CompanionProvenanceMap = Record<string, CompanionProvenanceRecord>;
 
 const EMPTY_PROVENANCE: CompanionProvenanceMap = {};
-const VALID_KINDS = new Set<CompanionCreationKind>(["template", "manual", "card", "chat-log", "external", "local-agent"]);
+const VALID_KINDS = new Set<CompanionCreationKind>(["template", "manual", "card", "chat-log", "letter", "ai-chat", "external", "local-agent"]);
 const listeners = new Map<string, Set<(items: CompanionProvenanceMap) => void>>();
 const writes = new Map<string, Promise<unknown>>();
 
@@ -129,6 +131,10 @@ export function formatCreationSourceLabel(
       return "角色卡导入";
     case "chat-log":
       return provenance.chatLogFormatLabel ? `聊天记录提取（${provenance.chatLogFormatLabel}）` : "聊天记录提取";
+    case "letter":
+      return "搬家信";
+    case "ai-chat":
+      return "ChatGPT / Claude 对话整理";
     case "external":
       return "外部 HTTPS 服务";
     case "local-agent":
@@ -149,6 +155,10 @@ export function formatCompactSourceTag(
       return "角色卡";
     case "chat-log":
       return "聊天记录";
+    case "letter":
+      return "搬家信";
+    case "ai-chat":
+      return "AI 对话";
     case "external":
       return "外部服务";
     case "local-agent":

@@ -256,7 +256,7 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   backInner: { flex: 1, justifyContent: "center", alignItems: "center" },
   searchCapsule: { flex: 1, minWidth: 0, minHeight: 42, flexDirection: "row", alignItems: "center", gap: 7,
     paddingHorizontal: 12, borderRadius: RADIUS.pill },
-  input: { flex: 1, minWidth: 0, minHeight: 42, fontSize: 15, color: ui.ink },
+  input: { position: "relative", flex: 1, minWidth: 0, minHeight: 42, fontSize: 15, color: ui.ink },
   clear: { width: 22, height: 22, borderRadius: RADIUS.pill, backgroundColor: ui.accentWash, alignItems: "center", justifyContent: "center" },
   content: { paddingHorizontal: CHROME.screenInset, paddingBottom: 20 },
   filters: { paddingVertical: 10, gap: 10, alignItems: "flex-start" },

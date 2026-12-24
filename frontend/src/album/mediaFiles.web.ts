@@ -34,6 +34,10 @@ export async function keepMedia(path: string, uri: string): Promise<void> {
   await mediaRequest("readwrite", store => store.put(blob, path));
 }
 
+export async function listMedia(): Promise<string[]> {
+  return (await mediaRequest("readonly", store => store.getAllKeys())).map(String);
+}
+
 export async function findMedia(path: string): Promise<string | undefined> {
   const blob = await mediaRequest<Blob | undefined>("readonly", store => store.get(path));
   return blob ? URL.createObjectURL(blob) : undefined;

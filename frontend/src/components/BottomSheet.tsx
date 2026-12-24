@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Animated, KeyboardAvoidingView, Modal, PanResponder, Platform, SafeAreaView, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Animated, KeyboardAvoidingView, PanResponder, Platform, SafeAreaView, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Modal } from "./AppModal";
 import { Pressable } from "./TouchTarget";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
@@ -29,6 +30,7 @@ export function BottomSheet({
   avoidKeyboard = false,
   onClose,
   onDismiss,
+  onShow,
   actions,
   children,
 }: {
@@ -44,6 +46,7 @@ export function BottomSheet({
   avoidKeyboard?: boolean;
   onClose: () => void;
   onDismiss?: () => void;
+  onShow?: () => void;
   actions?: React.ReactNode;
   children: React.ReactNode | ((dismiss: SheetDismiss) => React.ReactNode);
 }) {
@@ -159,7 +162,7 @@ export function BottomSheet({
 
   return (
     <Modal visible={visible} transparent animationType={reducedMotion && !settled ? "fade" : "none"}
-      onRequestClose={close} onDismiss={() => { afterDismiss(); onDismiss?.(); }}>
+      onRequestClose={close} onShow={onShow} onDismiss={() => { afterDismiss(); onDismiss?.(); }}>
       <SafeAreaView style={styles.safe}>
         <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: ui.scrim, opacity: slideProgress }]} />
         <Backdrop

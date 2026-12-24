@@ -3,11 +3,12 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import ts from "typescript";
+import { aiIdentity, aiVoiceLabel } from "../src/chat/ai-identity.ts";
 import { ROOT_TABS } from "../src/state/navigation.ts";
 
 const read = (file: string) => readFileSync(new URL("../" + file, import.meta.url), "utf8");
 const frozen = {
-  "src/components/PearlInteractiveRoom.tsx": "b02679a66536a89c7addceaca10f7f3ec5c09f95572c5ffd5bfe31825b11cb60",
+  "src/components/PearlInteractiveRoom.tsx": "49e2a7902104b3dd1d71a0f3e3ca8bc01223cc0feab132016a0d989920f695e5",
   "src/room/geometry.ts": "95785131a2901245a3b68148d2b7be1f4089ebc967904593e9b77fc92b5cef3d",
   "src/room/pathfinding.ts": "666a6497c1bef824787bd980c0b5d2d8aded9aa8c499c309771550d451c80798",
   "src/room/roomEngine.ts": "3a7b1d43640cd0f11ad393fd2ae1f4b69d2fff97a83f474515e0a4a50542e420",
@@ -75,8 +76,8 @@ test("业务 UI 不使用系统弹窗、加载圈、旧头像或旧称谓", () =
         }
       }
       if (ts.isStringLiteralLike(node) || ts.isJsxText(node) || ts.isTemplateLiteralToken(node)) {
-        // Only historical action keys may contain the legacy role.
-        if (!(file.endsWith("/chat/ChatScreen.tsx") && ts.isPropertyAssignment(node.parent)
+        // Only historical action keys may contain the legacy role, and the sentence that says who it is.
+        if (node.text !== "这里的「主人」指的是你，这是写给 TA 看的说法。" && !(file.endsWith("/chat/ChatScreen.tsx") && ts.isPropertyAssignment(node.parent)
           && node.parent.name === node && /^(向主人挥了挥手|摸了摸主人的头|抱了抱主人|和主人抱了抱|和主人贴了贴|贴了贴主人)$/.test(node.text))) {
           assert.doesNotMatch(node.text, /主人/, file);
         }
@@ -103,6 +104,36 @@ test("业务按钮统一补偿触控范围，无水母预览且弱动效只有�
   assert.deepEqual(subscriptions, ["src/theme/motionTokens.ts"]);
   assert.deepEqual(scenes, []);
   assert.match(read("src/components/TouchTarget.tsx"), /touchInset\(width\)[\s\S]*touchInset\(height\)/);
+});
+
+test("弹层都走 AppModal，自动弹出的提醒才知道要等", () => {
+  const files = ["App.tsx", ...readdirSync(new URL("../src/", import.meta.url), { recursive: true, encoding: "utf8" })
+    .filter(path => /\.tsx$/.test(path)).map(path => "src/" + path)];
+  for (const file of files) {
+    if (file.endsWith("components/AppModal.tsx")) continue;
+    assert.doesNotMatch(read(file), /import\s*(?:\w+,\s*)?\{[^}]*\bModal\b[^}]*\}\s*from\s*["']react-native["']/, file);
+  }
+});
+
+test("聊天页一直写着对方是 AI，家机语音标明合成，协议没有占位", () => {
+  const chat = read("src/chat/ChatScreen.tsx");
+  assert.match(chat, /<HeaderTitleSwap[\s\S]*?\/>\s*<Text [^>]*>\{aiIdentity\(chat\?\.direct !== false\)\}<\/Text>/);
+  assert.match(chat, /companionId !== null \? aiVoiceLabel\(/);
+  assert.match(aiIdentity(true), /AI.*不是真人/);
+  assert.match(aiIdentity(false), /都是 AI/);
+  assert.equal(aiVoiceLabel(3200), "AI 合成语音 · 4 秒");
+  assert.doesNotMatch(read("src/settings/LegalScreen.tsx") + read("src/settings/legal-documents.ts"), /待法务/);
+});
+
+test("协议页、自己弹出来的两个提醒和它们要等的录音与输入框都接在 App 里", () => {
+  const app = read("App.tsx");
+  assert.match(app, /if \(legal\.gate\) return <LegalConsentScreen/);
+  assert.match(app, /onLegalRequired: \(\) => legalRefused\.current\?\.\(\)/);
+  assert.match(app, /<UsageReminder onRest=/);
+  assert.match(app, /<ReminderQuestion notices=\{reminderNotices\}/);
+  for (const file of ["src/state/UsageReminder.tsx", "src/push/ReminderQuestion.tsx"]) assert.match(read(file), /useUnaskedSheet\(\)/, file);
+  assert.match(read("src/chat/VoiceComposer.tsx"), /useInterruptionHold\(phase !== "idle"\)/);
+  for (const file of ["src/chat/ChatDraftInput.tsx", "src/dms/DmScreens.tsx"]) assert.match(read(file), /\n\s*useComposerNote\(/, file);
 });
 
 test("聊天键盘锚点、倒序列表和本地快照保持连接", () => {
@@ -188,9 +219,11 @@ test("受限页区分补生日和未满年龄，提供重新检查与退出", ()
   const screen = read("src/auth/AgeAccessScreen.tsx");
   assert.match(screen, /const missing = gate === "BIRTH_DATE_REQUIRED"/);
   assert.match(screen, /const canFill = missing &&/);
-  assert.match(screen, /canFill && page === "birthday" && <BirthDateSheet/);
-  assert.match(screen, /label="退出登录" onPress=\{onSignOut\}/);
-  assert.match(screen, /label="重新检查" onPress=\{onRetry\}/);
+  assert.match(screen, /canFill && <>[\s\S]*filling && <BirthDateSheet/);
+  assert.match(screen, /<AccessPage \{\.\.\.wayOut\} onRetry=\{onRetry\}/);
+  const page = read("src/auth/AccessPage.tsx");
+  assert.match(page, /label="退出登录" onPress=\{onSignOut\}/);
+  assert.match(page, /label="重新检查" onPress=\{onRetry\}/);
 });
 
 test("广场翻页、发布提示和作者署名走统一规则，不静默改公开", () => {
@@ -224,9 +257,23 @@ test("受限账号沿用设置的注销验证，城市显示区县，导入说�
   const settings = read("src/settings/SettingsScreen.tsx");
   assert.match(settings, /<AccountDeletionSheet visible=/);
   assert.match(settings, /await closeAccount\(password\)/);
-  assert.match(read("src/auth/AgeAccessScreen.tsx"), /closeAccount && <AccountDeletionSheet/);
+  assert.match(read("src/auth/AccessPage.tsx"), /closeAccount && <AccountDeletionSheet/);
   assert.match(read("src/settings/CitySettings.tsx"), /place.admin1, place.admin2, place.country/);
   assert.match(read("src/onboarding/BringCompanionScreen.tsx"), /未勾选的保持不变/);
+});
+
+test("注销页和隐私政策说的一样：私信对方仍看得到，不会自动删，要删得在注销前提出", () => {
+  const policy = read("src/settings/legal-documents.ts").split('heading: "8. 保存多久"')[1]!.split('heading: "9.')[0]!;
+  const sheet = read("src/settings/SettingsScreen.tsx").split("注销后，所有设备上的登录立即失效")[1]!.split("登录密码")[0]!;
+  for (const text of [policy, sheet]) {
+    assert.match(text, /私信对方仍看得到/);
+    assert.match(text, /不会自动删除/);
+    assert.match(text, /请在注销前到「官方对话」里提出/);
+  }
+});
+
+test("做分身前勾选的声明，就是服务器记下的那一份原文", () => {
+  assert.match(read("src/onboarding/BringCompanionScreen.tsx"), /<Check label=\{CHAT_LOG_CONSENT\.text\}\s*checked=\{logConsent\}/);
 });
 
 test("起始日清除需要确认，跨设备冲突回到编辑，取消删除保留草稿", () => {

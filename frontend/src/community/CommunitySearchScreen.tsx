@@ -468,6 +468,7 @@ const createLocalStyles = (ui: UiPalette) =>
       overflow: "hidden",
     },
     searchInput: {
+      position: "relative",
       flex: 1,
       minWidth: 0,
       minHeight: TOUCH_TARGET,

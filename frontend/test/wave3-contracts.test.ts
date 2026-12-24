@@ -7,6 +7,7 @@ import { createDmClient } from "../src/dms/client.ts";
 import { dmEnabled, dmErrorMessage, dmPermission, dmRecipientAllowed } from "../src/dms/permission.ts";
 import { openPushDestination, pushDestination } from "../src/push/destination.ts";
 import { initialNavigationState, popRoute } from "../src/state/navigation.ts";
+import { decodePreferences } from "../src/push/preferences.ts";
 
 const id = "00000000-0000-0000-0000-000000000001";
 const other = "00000000-0000-0000-0000-000000000002";
@@ -85,5 +86,18 @@ test("birth, push-device and direct-message adapters use separate typed endpoint
     ["POST", "/v0/dms", { recipientId: other, share: { kind: "POST", postId: id } }, "fixture-unique-key"],
     ["POST", `/v0/dms/${id}/messages`, { body: "合成样例" }, "fixture-unique-key-2"],
     ["PUT", `/v0/dms/${id}/read`, { messageId: other }], ["POST", `/v0/dms/${id}/accept`],
+  ]);
+});
+
+test("the three notification preferences travel with the phone's registration, unset ones as on", async () => {
+  const sent: unknown[] = [];
+  const chat = createChatClient(async <T>(_method: string, _path: string, body?: unknown) => { sent.push(body); return undefined as T; });
+  const register = (saved: string | null) =>
+    chat.savePushDevice!("installation-fixture", { platform: "android", token: "ExponentPushToken[fixture]", preferences: decodePreferences(saved) });
+  await register(null);
+  await register('{"messages":false,"companionActivity":false}');
+  assert.deepEqual(sent.map(body => (body as { preferences: unknown }).preferences), [
+    { messages: true, communityInteractions: true, companionActivity: true },
+    { messages: false, communityInteractions: true, companionActivity: false },
   ]);
 });

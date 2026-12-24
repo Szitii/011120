@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createRoomAppearanceStorage } from "../src/home/roomAppearanceStorage.ts";
-import { plazaAppearanceDraft, previewRoomArtwork } from "../src/home/roomAppearanceDraft.ts";
+import { plazaAppearanceDraft, previewRoomArtwork, writesRoomArtwork } from "../src/home/roomAppearanceDraft.ts";
 import { ORIGINAL_DECOR, SIMPLE_DECOR } from "../src/home/roomLayout.ts";
 
 test("a failed appearance commit keeps the legacy layout and both installed slots intact", async () => {
@@ -56,6 +56,18 @@ test("wide and single-slot presets preserve unselected art and can restore eithe
   const onlyWindow = plazaAppearanceDraft({ slotWindow: 1, slotRug: 2 }, { ...mask, rug: false }, SIMPLE_DECOR);
   assert.deepEqual(onlyWindow, { decor: SIMPLE_DECOR, artwork: { slot_window: 1 } });
   assert.deepEqual(previewRoomArtwork(base, onlyWindow.artwork), { slot_window: 1, slot_rug: "custom rug" });
+});
+
+test("going back to the built-in window and rug writes a picture only where another one is installed", () => {
+  const builtIn = { slot_window: null, slot_rug: null };
+  assert.equal(writesRoomArtwork(builtIn, undefined), false);
+  assert.equal(writesRoomArtwork(builtIn, {}), false);
+  assert.equal(writesRoomArtwork({ slot_window: undefined }, { slot_window: "roomskin-a-b.png" }), false);
+  assert.equal(writesRoomArtwork(builtIn, { slot_rug: "roomskin-a-b.png" }), true);
+  assert.equal(writesRoomArtwork({ slot_window: 7 }, {}), true);
+  // Nobody can say what an unreadable record holds.
+  assert.equal(writesRoomArtwork(builtIn, {}, true), true);
+  assert.equal(writesRoomArtwork({}, {}, true), false);
 });
 
 test("the work library round-trips saved official IDs and isolates owner keys", async () => {

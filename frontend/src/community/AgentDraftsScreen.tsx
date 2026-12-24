@@ -4,7 +4,7 @@ import { Pressable } from "../components/TouchTarget";
 import { DewdropLoader } from "../components/DewdropLoader";
 import type { Chat } from "../../../contracts/chat.ts";
 import type { AgentDraft, CommunityPost } from "../../../contracts/community.ts";
-import { ApiProblemError, safeClientMessage } from "../adapters/real-api.ts";
+import { ApiProblemError, commonRefusal, safeClientMessage } from "../adapters/real-api.ts";
 import type { AgentViewer, CommunityClient } from "./client.ts";
 import { BottomSheet } from "../components/BottomSheet";
 import { GlassConfirmSheet } from "../components/GlassConfirmSheet";
@@ -125,6 +125,8 @@ export function AgentDraftsScreen({ client, viewer, draftId, publisherId, compan
         } else {
           setMessage("编辑版已发布，原稿清理失败，请重试清理。");
         }
+      } else if (commonRefusal(error)) {
+        setMessage(`${commonRefusal(error)!.title}草稿已保留。`);
       } else if (error instanceof ApiProblemError && error.status === 404) {
         const latest = await load();
         if (!active.current) return;

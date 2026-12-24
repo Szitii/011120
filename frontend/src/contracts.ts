@@ -121,7 +121,10 @@ export interface ClientApi {
   getCompanionImport?(id: string): Promise<ImportReview>;
   createCompanionImport(payload: Record<string, unknown>, idempotencyKey?: string): Promise<ImportReview>;
   inspectChatLogSpeakers?(text: string): Promise<ChatLogSpeakersResult>;
-  createChatLogImport?(input: { text: string; speaker: string; name?: string }, idempotencyKey?: string): Promise<ImportReview>;
+  createChatLogImport?(input: { text: string; speaker: string; name?: string; consent?: true }, idempotencyKey?: string): Promise<ImportReview>;
+  letterRequest?(): Promise<{ text: string }>;
+  createLetterImport?(input: import("../../contracts/chat.ts").LetterImportInput, idempotencyKey?: string): Promise<ImportReview>;
+  createAiChatImport?(input: import("../../contracts/chat.ts").AiChatImportInput, idempotencyKey?: string): Promise<ImportReview>;
   approveCompanionImport(importId: string, approvedCandidateIds: string[], companionId?: string, idempotencyKey?: string): Promise<CompanionIdentity>;
   projectSocialPersona(
     companionId: string,
@@ -163,6 +166,9 @@ interface ImportFinding {
   action: "EXCLUDED" | "OWNER_REVIEW" | "CANDIDATE_BLOCKED";
   evidenceHash: string;
   safePreview?: string;
+  /** Only where a text was cut to fit: how many of its characters are offered. Absent on servers before 0.10.0. */
+  keptCharacters?: number;
+  totalCharacters?: number;
 }
 
 interface IdentityCandidate {
@@ -216,6 +222,7 @@ export interface ImportReview {
     messages: number;
     examples: number;
   };
+  aiChat?: import("../../contracts/chat.ts").AiChatImportSummary;
   findings: ImportFinding[];
   rejectionCode?: string;
   approvedIdentityId?: string;

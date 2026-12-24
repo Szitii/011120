@@ -6,6 +6,7 @@ import type {
   CommunityComment,
   CommunityBookmark,
   CommunityBookmarkedPost,
+  CommunityLikedPost,
   CommunityLiker,
   CommunityLike,
   CommunityFollow,
@@ -134,6 +135,7 @@ export function createCommunityClient(request: Requester, media?: CommunityMedia
       return result;
     },
     bookmarks: (v, cursor) => request<CommunityPage<CommunityBookmarkedPost>>("GET", path(v, "bookmarks", { cursor })).then(checkedFeed),
+    liked: (v, cursor) => request<CommunityPage<CommunityLikedPost>>("GET", path(v, "liked", { cursor })).then(checkedFeed),
     likers: (v, postId, cursor) => request<CommunityPage<CommunityLiker>>("GET", path(v, `posts/${encodeURIComponent(postId)}/likes`, { cursor })),
     follow: (v, actorId, following, key) => request(following ? "PUT" : "DELETE", path(v, `following/${encodeURIComponent(actorId)}`), undefined, key),
     remove: (v, kind, id, key) => request("DELETE", path(v, `${kind}/${encodeURIComponent(id)}`), undefined, key),

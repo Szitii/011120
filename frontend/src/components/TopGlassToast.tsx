@@ -3,23 +3,22 @@ import { Animated, Easing, Platform, StyleSheet, Text, View } from "react-native
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useSkin } from "../theme/SkinProvider";
 import { RADIUS } from "../theme/layoutTokens";
+import { noticeTime } from "../theme/interaction";
 import { MOTION_SPRING, useReducedMotion } from "../theme/motionTokens";
 import { LiquidGlassSurface } from "./LiquidGlassSurface";
 import { opticalCapsulePadding } from "./OpticalCapsule";
 
 /**
- * 顶部悬浮灵动岛迷你玻璃轻提示（1.8s 自动微浮淡出，零新增颜色）
+ * 顶部悬浮灵动岛迷你玻璃轻提示（自动微浮淡出，字多停得久，零新增颜色）
  */
 export function TopGlassToast({
   message,
   icon = "alert-circle-outline",
-  durationMs = 1800,
   topOffset = 12,
   onHide,
 }: {
   message?: string;
   icon?: React.ComponentProps<typeof Ionicons>["name"];
-  durationMs?: number;
   topOffset?: number;
   onHide?: () => void;
 }) {
@@ -61,12 +60,12 @@ export function TopGlassToast({
       }).start(({ finished }) => {
         if (finished) onHide?.();
       });
-    }, durationMs);
+    }, noticeTime(message));
 
     return () => {
       if (timerRef.current) clearTimeout(timerRef.current);
     };
-  }, [anim, durationMs, message, onHide, reducedMotion]);
+  }, [anim, message, onHide, reducedMotion]);
 
   if (!message) return null;
 
@@ -99,7 +98,7 @@ export function TopGlassToast({
       >
         <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
         <Ionicons name={icon} size={14} color={ui.accentInk} />
-        <Text style={[styles.text, { color: ui.ink }]} numberOfLines={2}>
+        <Text style={[styles.text, { color: ui.ink }]} numberOfLines={4}>
           {message}
         </Text>
       </View>

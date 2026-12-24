@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <!-- interactive-widget: Android's keyboard makes the page shorter, as in the app, instead of covering the input. -->
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+    <title>%WEB_TITLE%</title>
+    <meta name="robots" content="noindex, nofollow, noarchive" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="format-detection" content="telephone=no, email=no, address=no" />
+    <meta name="theme-color" content="#F5F5F7" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" type="image/png" sizes="48x48" href="/icons/favicon-48.png" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="%WEB_TITLE%" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <style id="expo-reset">
+      html, body { height: 100%; background: #F5F5F7; }
+      /* Lists scroll inside the app; the page itself neither scrolls nor reloads when pulled down. */
+      body { overflow: hidden; overscroll-behavior: none; }
+      #root { display: flex; height: 100%; flex: 1; }
+      /* A field being typed in is shown by the app's own styles and the caret. */
+      input:focus, textarea:focus { outline: none; }
+      /* Until the program is there. Words after a while: a slow network, or a browser too old to run it. */
+      #root:empty { background: url("/icons/icon-192.png") center / 72px no-repeat; }
+      #root:empty::after { content: "还在打开。如果一直停在这里，请换新版的 Safari 或 Chrome；iPhone 需要 iOS 16.4 或更高版本。"; margin: auto; padding: 184px 32px 0; max-width: 320px; text-align: center; font: 14px/1.6 system-ui, sans-serif; color: #1C1C1E; animation: late 1ms 8s both; }
+      @keyframes late { from { opacity: 0; } }
+      noscript { position: fixed; inset: 0; display: grid; place-items: center; padding: 24px; font: 15px/1.6 system-ui, sans-serif; color: #1C1C1E; background: #F5F5F7; }
+      /* iPhones zoom the page into any input with smaller text. */
+      @supports (-webkit-touch-callout: none) { input, textarea { font-size: 16px !important; } }
+    </style>
+  </head>
+
+  <body>
+    <noscript>家机社区需要浏览器开启 JavaScript 才能使用。</noscript>
+    <div id="root"></div>
+  </body>
+</html>

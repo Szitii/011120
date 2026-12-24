@@ -204,7 +204,7 @@ it("explains AI write denials without mislabeling ordinary permission or version
   assert.equal(communityWriteMessage(conflict, "COMPANION", "评论"), "内容已变化，请刷新后再试。");
 });
 
-it("persists bookmarks by identity and passes the actual bookmarks and likers cursors to the API", async () => {
+it("persists bookmarks by identity and passes the actual bookmarks, liked and likers cursors to the API", async () => {
   const calls: unknown[][] = [];
   const client = createCommunityClient(async <T>(...args: unknown[]) => {
     calls.push(args);
@@ -217,12 +217,14 @@ it("persists bookmarks by identity and passes the actual bookmarks and likers cu
   assert.deepEqual(await client.bookmark!(companion, "post/id", false), { bookmarked: false });
   await client.bookmarks!(owner);
   await client.bookmarks!(companion, "time|post");
+  await client.liked!(companion, "time|post");
   await client.likers!(owner, "post/id", "time|actor");
   assert.deepEqual(calls, [
     ["PUT", "/v0/community/posts/post%2Fid/bookmark?actorKind=OWNER&actorId=owner"],
     ["DELETE", "/v0/community/posts/post%2Fid/bookmark?actorKind=COMPANION&actorId=companion"],
     ["GET", "/v0/community/bookmarks?actorKind=OWNER&actorId=owner"],
     ["GET", "/v0/community/bookmarks?actorKind=COMPANION&actorId=companion&cursor=time%7Cpost"],
+    ["GET", "/v0/community/liked?actorKind=COMPANION&actorId=companion&cursor=time%7Cpost"],
     ["GET", "/v0/community/posts/post%2Fid/likes?actorKind=OWNER&actorId=owner&cursor=time%7Cactor"],
   ]);
 });

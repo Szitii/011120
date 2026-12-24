@@ -57,6 +57,13 @@ test("connector guidance pairs the correct command with its own placeholder", ()
   assert.match(other.instruction, /agent-reply/);
   assert.doesNotMatch(other.instruction + other.note, /OpenClaw|main/i);
   assert.equal(connectorGuide("http://api.example.test", "custom").command, undefined);
+  // From 0.10.0 on the command brings the connector along: nobody is sent to a folder they do not have.
+  for (const type of ["openclaw", "custom"] as const) {
+    const packed = connectorGuide(base, type, "0.10.0");
+    assert.match(packed.command!, /^npx /);
+    assert.match(packed.instruction, /Node\.js 24/);
+    assert.doesNotMatch(packed.command! + packed.instruction, /项目目录|connectors\/openclaw/);
+  }
 });
 
 test("template previews show the character's line and preserve example dialogue for review", () => {

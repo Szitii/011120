@@ -13,14 +13,19 @@ import {
 import { File } from "expo-file-system";
 import { useCommunityStyles } from "../community/components";
 import { useAppIsActive } from "../state/useAppIsActive";
+import { useInterruptionHold } from "../state/useInterruption";
 import type { ChatVoiceInput } from "../../../contracts/chat";
 import { makeIdempotencyKey } from "./client";
+import { browserRecording, readBrowserRecording } from "./recording";
 
-const options = { ...RecordingPresets.HIGH_QUALITY, numberOfChannels: 1, bitRate: 32000, sampleRate: 16000 };
+const web = Platform.OS === "web" ? browserRecording() : undefined;
+const options = { ...RecordingPresets.HIGH_QUALITY, numberOfChannels: 1, bitRate: 32000, sampleRate: 16000,
+  ...(web && { web: { mimeType: web.mimeType } }) };
 const maxDuration = 60_000;
 
 function deleteRecording(uri: string | null) {
   if (!uri) return;
+  if (Platform.OS === "web") return URL.revokeObjectURL(uri);
   try {
     const file = new File(uri);
     if (file.exists) file.delete();
@@ -40,6 +45,7 @@ export function VoiceComposer({ disabled, onRecord, onChange, onSend }: {
   const recorder = useAudioRecorder(options);
   const appActive = useAppIsActive();
   const [phase, setPhase] = useState<"idle" | "preparing" | "recording" | "sending">("idle");
+  useInterruptionHold(phase !== "idle");
   const [cancelPending, setCancelPending] = useState(false);
   const cancelRef = useRef(false);
   const waveAnim = useRef(new Animated.Value(0)).current;
@@ -99,7 +105,9 @@ export function VoiceComposer({ disabled, onRecord, onChange, onSend }: {
     let clip: ChatVoiceInput | undefined;
     if (!discard && alive.current) setPhase("sending");
     try {
-      const measured = recorder.getStatus().durationMillis;
+      const { durationMillis: measured, isRecording } = recorder.getStatus();
+      // A browser ends a recording by itself when it loses the microphone or the encoder; stop() then never returns.
+      if (web && !isRecording) throw new Error("The recording ended early.");
       await recorder.stop();
       uri = recorder.uri;
       if (discard || !alive.current) return;
@@ -107,12 +115,14 @@ export function VoiceComposer({ disabled, onRecord, onChange, onSend }: {
         setNotice("按住久一点，再松开发送。");
         return;
       }
-      const file = new File(uri);
-      if (!file.size || file.size > 700_000) {
+      const file = web ? undefined : new File(uri);
+      const audio = !file ? await readBrowserRecording(uri, 700_000)
+        : file.size && file.size <= 700_000 ? await file.base64() : undefined;
+      if (!audio) {
         setNotice("录音文件异常或太大，请重新录制。");
         return;
       }
-      clip = { audio: await file.base64(), mime: "audio/mp4", durationMs: Math.max(1, Math.min(maxDuration, Math.round(measured || elapsed))) };
+      clip = { audio, mime: web?.mime ?? "audio/mp4", durationMs: Math.max(1, Math.min(maxDuration, Math.round(measured || elapsed))) };
     } catch {
       if (alive.current && !discard) setNotice("录音未保存，请重新录制。");
     } finally {
@@ -261,7 +271,7 @@ export function VoiceComposer({ disabled, onRecord, onChange, onSend }: {
           void finish(shouldDiscard);
         }}
         style={[s.row, { zIndex: 2, justifyContent: "center" }]}>
-        <Text style={s.author}>
+        <Text style={[s.author, { userSelect: "none" }]}>
           {phase === "recording"
             ? (cancelPending ? "松手取消" : "录音中 · 上滑取消 / 松开发送")
             : phase === "preparing"

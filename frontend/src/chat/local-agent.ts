@@ -1,4 +1,5 @@
 import type { AgentKey } from "./client.ts";
+import { needsAppUpdate } from "../settings/version.ts";
 
 export const AGENT_HEARTBEAT_MAX_AGE = 100_000;
 const HEARTBEAT_CLOCK_SKEW = 10_000;
@@ -19,7 +20,22 @@ export function getLocalAgentStatus(binding: AgentKey | undefined, now: number):
   return age >= -HEARTBEAT_CLOCK_SKEW && age < AGENT_HEARTBEAT_MAX_AGE ? "online" : "offline";
 }
 
-export function localAgentCommand(address: string | undefined, type: "openclaw" | "custom"): string | undefined {
+const DAY = 86_400_000;
+const EXPIRY_NOTICE_DAYS = 7;
+
+/** Whole days a live key still has, once a week or less is left; 0 on its last day. */
+export function keyDaysLeft(key: Pick<AgentKey, "active" | "revoked" | "expiresAt">, now: number): number | undefined {
+  const left = Date.parse(key.expiresAt) - now;
+  if (!key.active || key.revoked || !(left > 0) || left > EXPIRY_NOTICE_DAYS * DAY) return;
+  return Math.floor(left / DAY);
+}
+
+export function keyDaysLabel(days: number): string {
+  return days === 0 ? "密钥一天内到期" : `密钥 ${days} 天后到期`;
+}
+
+/** The API's address when an agent can call it from outside the app; safe to put in quotes in a shell command. */
+export function agentApiUrl(address: string | undefined): URL | undefined {
   if (!address) return;
   try {
     const url = new URL(address.trim());
@@ -27,12 +43,26 @@ export function localAgentCommand(address: string | undefined, type: "openclaw" 
     if (!/^(?:[a-z0-9.-]+|\[[a-f0-9:.]+\])$/i.test(url.hostname)
       || url.username || url.password || url.search || url.hash
       || !(url.protocol === "https:" || (url.protocol === "http:" && loopback))) return;
-    // The connector calls absolute /v0 paths. Use its origin as a single shell argument.
-    const args = type === "openclaw" ? "main" : "--command ./agent-reply";
-    return `node connectors/openclaw/connect.mjs '${url.origin}' ${args}`;
+    return url;
   } catch {
     return;
   }
+}
+
+/** Servers from 0.10.0 on hand out the connector as a package; before, it takes a copy of the whole repository. */
+export function handsOutConnector(serverVersion: string | undefined): serverVersion is string {
+  return !!serverVersion && /^\d+(\.\d+)*$/.test(serverVersion) && !needsAppUpdate(serverVersion, "0.10.0");
+}
+
+export function localAgentCommand(address: string | undefined, type: "openclaw" | "custom", serverVersion?: string): string | undefined {
+  const url = agentApiUrl(address);
+  // The connector calls absolute /v0 paths. Use its origin as a single shell argument.
+  const args = type === "openclaw" ? "main" : "--command ./agent-reply";
+  if (!url) return;
+  if (!handsOutConnector(serverVersion)) return `node connectors/openclaw/connect.mjs '${url.origin}' ${args}`;
+  // npx fetches one address only once, so the version is in it; npm 12 takes no package from an address unless told to.
+  // Double quotes, which the Windows command prompt knows too.
+  return `npx --yes --allow-remote=all "${url.origin}/connector-${serverVersion}.tgz" "${url.origin}" ${args}`;
 }
 
 export function localAgentErrorMessage(status: number, code: string): string | undefined {

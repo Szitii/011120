@@ -4,7 +4,11 @@ import { createClientBootstrap } from "../src/adapters/index.ts";
 import { RealApiAdapter, ApiProblemError } from "../src/adapters/real-api.ts";
 import { STARTUP_TIMEOUT_MS } from "../src/state/request-deadline.ts";
 import { AccountSession, type AuthDriver } from "../src/auth/account-session.ts";
-import { requestAccountDeletion } from "../src/auth/account-deletion.ts";
+import { ACCOUNT_CLOSED, requestAccountDeletion, type AccountDeletion } from "../src/auth/account-deletion.ts";
+import { versionsOf } from "../src/auth/legal-consent.ts";
+import { LEGAL_DOCUMENTS } from "../src/settings/legal-documents.ts";
+
+const agreed = versionsOf(LEGAL_DOCUMENTS);
 
 type Session = NonNullable<Awaited<ReturnType<AuthDriver["getSession"]>>["data"]["session"]>;
 const account = (name: string, token = name): Session => ({
@@ -73,14 +77,19 @@ test("uses a fresh password sign-in for a bodyless account DELETE, clears caches
   });
   const { session, driver } = deletionFixture((token, signal) => requestAccountDeletion("https://api.example.test/", token, signal));
   const previous = binding(session);
-  let clearCount = 0;
-  driver.clearAccountCache = async () => { clearCount++; };
+  const cleared: unknown[][] = [];
+  driver.clearAccountData = async (...args) => { cleared.push(args); return true; };
   const result = await previous.closeAccount!("fixture");
-  assert.deepEqual(result, { ok: true, message: "账号已注销。" });
-  assert.deepEqual(session.snapshot(), { kind: "signed-out", message: "账号已注销。" });
+  const message = ACCOUNT_CLOSED;
+  assert.deepEqual(result, { ok: true, message });
+  assert.deepEqual(session.snapshot(), { kind: "signed-out", message });
   assert.equal(previous.tokens.signal.aborted, true);
-  assert.equal(clearCount, 1);
+  assert.deepEqual(cleared, [["alice", "closed"]]);
   assert.equal(fetchMock.mock.callCount(), 1);
+});
+
+test("closing an account says that what is left stays", () => {
+  assert.match(ACCOUNT_CLOSED, /继续在服务器存档，不会自动删除/);
 });
 
 test("does not send deletion for a wrong password, wrong fresh identity, or a stale binding", async () => {
@@ -101,18 +110,18 @@ test("does not send deletion for a wrong password, wrong fresh identity, or a st
 
 test("prevents duplicate deletion and ignores a closed response after switching to another account", async () => {
   const started = Promise.withResolvers<void>();
-  const response = Promise.withResolvers<"closed">();
+  const response = Promise.withResolvers<AccountDeletion>();
   const { session, emit, driver } = deletionFixture(async () => {
     started.resolve();
     return response.promise;
   });
-  driver.clearAccountCache = async () => assert.fail("must not clear the newer account caches");
+  driver.clearAccountData = async () => assert.fail("must not clear the newer account's data");
   const previous = binding(session);
   const first = previous.closeAccount!("fixture");
   await started.promise;
   assert.match((await previous.closeAccount!("fixture")).message, /正在处理注销/);
   emit("SIGNED_IN", account("bob"));
-  response.resolve("closed");
+  response.resolve({ kind: "closed" });
   assert.equal((await first).ok, false);
   assert.equal(previous.tokens.signal.aborted, true);
   assert.equal(await binding(session).tokens.getToken(), "bob");
@@ -331,16 +340,19 @@ test("an in-flight voice response is discarded after sign-out", async t => {
 test("registration validates credentials and leaves the normal login session signed out", async () => {
   const { session, driver } = fixture();
   await session.restore();
-  const submitted: { email: string; password: string }[] = [];
+  const submitted: unknown[] = [];
   driver.signUp = async credentials => {
     submitted.push(credentials);
     return { data: { user: { id: "new-user" } }, error: null };
   };
 
-  assert.equal((await session.signUp("invalid", "fixture")).ok, false);
-  assert.equal((await session.signUp("new@example.test", "short")).ok, false);
-  assert.equal((await session.signUp(" new@example.test ", "fixture")).ok, true);
-  assert.deepEqual(submitted, [{ email: "new@example.test", password: "fixture" }]);
+  assert.equal((await session.signUp("invalid", "fixture-pass", agreed)).ok, false);
+  assert.equal((await session.signUp("new@example.test", "seven77", agreed)).ok, false);
+  assert.match((await session.signUp("new@example.test", "fixture-pass", agreed.slice(1))).message, /两项同意/);
+  assert.match((await session.signUp("new@example.test", "fixture-pass",
+    agreed.map(item => ({ ...item, version: item.version - 1 })))).message, /两项同意/);
+  assert.equal((await session.signUp(" new@example.test ", "fixture-pass", agreed)).ok, true);
+  assert.deepEqual(submitted, [{ email: "new@example.test", password: "fixture-pass", agreed }]);
   assert.equal(session.snapshot().kind, "signed-out");
   assert.equal((await driver.getSession()).data.session, null);
 });
@@ -349,9 +361,9 @@ test("registration and recovery do not disclose whether an email exists", async 
   const { session, driver } = fixture();
   await session.restore();
   driver.signUp = async () => ({ data: { user: { id: "fixture-user" } }, error: null });
-  const registration = await session.signUp("known@example.test", "fixture");
+  const registration = await session.signUp("known@example.test", "fixture-pass", agreed);
   driver.signUp = async () => ({ data: { user: null }, error: { code: "user_already_exists", status: 422 } });
-  assert.deepEqual(await session.signUp("known@example.test", "fixture"), registration);
+  assert.deepEqual(await session.signUp("known@example.test", "fixture-pass", agreed), registration);
 
   driver.resetPasswordForEmail = async email => {
     assert.equal(email, "known@example.test");
@@ -374,9 +386,9 @@ test("self-service requests cannot race each other or a sign-in", async () => {
     return { data: null, error: { message: "fixture upstream detail", status: 429 } };
   };
 
-  const registration = session.signUp("alice@example.test", "fixture");
+  const registration = session.signUp("alice@example.test", "fixture-pass", agreed);
   assert.equal((await session.resetPasswordForEmail("alice@example.test")).ok, false);
-  assert.equal((await session.signUp("bob@example.test", "fixture")).ok, false);
+  assert.equal((await session.signUp("bob@example.test", "fixture-pass", agreed)).ok, false);
   await session.signIn("bob@example.test", "fixture");
   assert.equal(session.snapshot().kind, "signed-out");
   assert.equal(recoveries, 0);
@@ -394,7 +406,7 @@ test("self-service operations do not start while another account is signed in", 
   const { session, driver } = fixture(account("bob"));
   driver.signUp = async () => assert.fail("registration must not contact auth while signed in");
   driver.resetPasswordForEmail = async () => assert.fail("recovery must not contact auth while signed in");
-  assert.equal((await session.signUp("alice@example.test", "fixture")).ok, false);
+  assert.equal((await session.signUp("alice@example.test", "fixture-pass", agreed)).ok, false);
   assert.equal((await session.resetPasswordForEmail("alice@example.test")).ok, false);
   assert.equal(await binding(session).tokens.getToken(), "bob");
 });
@@ -500,4 +512,66 @@ test("退出解绑最多尝试两次，失败保留警告且允许本地退出",
     assert.match(state.message!, /原提示/);
     assert.equal(state.message!.includes("推送"), !recover);
   }
+});
+
+test("注销后不再去解绑推送：服务器已经把这台手机去掉了，也不再理这次登录", async () => {
+  const { session, driver } = fixture(account("local"));
+  driver.beforeSignOut = async () => { throw new Error("403"); };
+  driver.clearAccountData = async () => true;
+  await session.signOut("账号已注销。", "closed");
+  assert.deepEqual(session.snapshot(), { kind: "signed-out", message: "账号已注销。" });
+});
+
+test("an account closed on another phone leaves this one with the day of the deletion, and only while it is the one signed in", async () => {
+  const { session, driver, emit } = fixture(account("alice"));
+  const cleared: unknown[][] = [];
+  driver.clearAccountData = async (...args) => { cleared.push(args); return true; };
+  const alice = binding(session);
+  emit("SIGNED_IN", account("bob"));
+  alice.closedElsewhere();
+  assert.equal(await binding(session).tokens.getToken(), "bob");
+  binding(session).closedElsewhere();
+  await new Promise(setImmediate);
+  assert.deepEqual(session.snapshot(), { kind: "signed-out", message: ACCOUNT_CLOSED });
+  assert.deepEqual(cleared, [["bob", "closed"]]);
+});
+
+test("signing out erases what the Owner chose before the session goes; an expired session erases nothing", async () => {
+  const cleared: unknown[][] = [];
+  const steps: string[] = [];
+  function signedIn() {
+    const { driver, session, emit } = fixture(account("alice", "access"));
+    driver.clearAccountData = async (...args) => { cleared.push(args); steps.push("data"); return true; };
+    const signOut = driver.signOut;
+    driver.signOut = async options => { steps.push("session"); return signOut(options); };
+    emit("SIGNED_IN", account("alice", "access"));
+    return { driver, session };
+  }
+  for (const choice of ["keep", "erase"] as const) {
+    const { session } = signedIn();
+    await session.signOut(undefined, choice);
+    assert.deepEqual(session.snapshot(), { kind: "signed-out", message: undefined });
+  }
+  assert.deepEqual(cleared, [["alice", "keep"], ["alice", "erase"]]);
+  assert.deepEqual(steps, ["data", "session", "data", "session"]);
+  const expired = signedIn();
+  await expired.session.signOut("登录已过期，请重新登录。");
+  assert.equal(cleared.length, 2);
+
+  const broken = signedIn();
+  broken.driver.clearAccountData = async () => { throw new Error("storage"); };
+  await broken.session.signOut(undefined, "keep");
+  const view = broken.session.snapshot();
+  assert.equal(view.kind, "signed-out");
+  assert.match(view.kind === "signed-out" ? view.message ?? "" : "", /没能清除/);
+});
+
+test("the account's id in our database is remembered for the signed-in user", async () => {
+  const { driver, session, emit } = fixture(account("alice", "access"), false);
+  const remembered: unknown[][] = [];
+  driver.rememberOwner = async (...args) => { remembered.push(args); };
+  session.observe();
+  emit("SIGNED_IN", account("alice", "access"));
+  await binding(session).rememberOwner!("owner-id");
+  assert.deepEqual(remembered, [["alice", "owner-id"]]);
 });

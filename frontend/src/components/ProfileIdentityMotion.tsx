@@ -1,6 +1,7 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useMemo, useRef, useState, type ReactNode } from "react";
-import { Animated, Modal, PanResponder, Platform, StyleSheet, Text, View, type ViewStyle } from "react-native";
+import { Animated, PanResponder, Platform, StyleSheet, Text, View, type ViewStyle } from "react-native";
+import { Modal } from "./AppModal";
 import { Pressable } from "./TouchTarget";
 import { LinearGradient } from "expo-linear-gradient";
 import { useSkin } from "../theme/SkinProvider";

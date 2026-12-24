@@ -2,7 +2,7 @@ import { inboxAccessDenied } from "./offline.ts";
 import { mergeChatMessages, projectChatMessage } from "./chat-recall.ts";
 import type { ChatImageStorage } from "./chat-images.ts";
 import type {
-  AvatarChoice, HomeChanges, HomeWeek, CompanionMoodResult, CompanionDays, CompanionDay, CompanionDayInput, MarriageInput, CompanionSecret, CompanionSecretInput,
+  AvatarChoice, HomeChanges, HomeWeek, CompanionMoodResult, CompanionDays, CompanionDay, CompanionDayChange, CompanionDayInput, MarriageInput, CompanionSecret, CompanionSecretInput,
   Anniversary, Badges, CompanionMemory, CompanionPersona, MemoryList,
   CompanionConnection, ConnectionCopyInput, ConnectionInput, ConnectionSaveResult,
   Chat,
@@ -66,7 +66,7 @@ export interface ChatClient {
   savePushDevice?(installationId: string, input: PushDeviceInput): Promise<void>;
 
   listAgentKeys?(id: string): Promise<{ items: AgentKey[] }>;
-  createAgentKey?(id: string, name: string, scopes?: AgentScope[]): Promise<AgentKey & { token: string }>;
+  createAgentKey?(id: string, name: string, scopes?: AgentScope[], days?: number): Promise<AgentKey & { token: string }>;
   updateAgentKey?(id: string, keyId: string, scopes: AgentScope[]): Promise<AgentKey>;
   rotateAgentKey?(id: string, keyId: string): Promise<AgentKey & { token: string }>;
   revokeAgentKey?(id: string, keyId: string): Promise<AgentKey>;
@@ -84,7 +84,8 @@ export interface ChatClient {
   badges?(): Promise<Badges>;
   support?(cursor?: string): Promise<SupportPage>;
   sendSupport?(input: SupportInput, key: string): Promise<SupportMessage>;
-  readSupport?(): Promise<{ unread: 0 }>;
+  /** Read up to this message; the answer is what is still unread. Without one: everything so far. */
+  readSupport?(messageId?: string): Promise<{ unread: number }>;
   listFeedback?(): Promise<{ items: Feedback[] }>;
   createFeedback?(input: FeedbackInput, key: string): Promise<Feedback>;
   replyFeedback?(id: string, body: string, key: string): Promise<Feedback>;
@@ -98,6 +99,7 @@ export interface ChatClient {
   companionMood?(id: string): Promise<CompanionMoodResult>;
   companionDays?(id: string): Promise<CompanionDays>;
   addCompanionDay?(id: string, input: CompanionDayInput, key: string): Promise<CompanionDay>;
+  updateCompanionDay?(id: string, dayId: string, change: CompanionDayChange): Promise<CompanionDay>;
   deleteCompanionDay?(id: string, dayId: string): Promise<{ deleted: true }>;
   marry?(id: string, input: MarriageInput): Promise<CompanionDay>;
   divorce?(id: string): Promise<CompanionDay>;
@@ -153,7 +155,7 @@ export interface ChatClient {
 }
 
 type SendFn = <T>(
-  method: "GET" | "POST" | "PUT" | "DELETE",
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
   path: string,
   body?: unknown,
   idempotencyKey?: string,
@@ -263,7 +265,8 @@ export function createChatClient(send: SendFn, getAudio?: (path: string) => Prom
     deleteCompanion: id => send("DELETE", companion(id)),
     saveAvatar: (id, avatar) => send("PUT", id === null ? "/v0/owner/avatar" : `${companion(id)}/avatar`, { avatar }),
     listAgentKeys: id => send("GET", `${companion(id)}/agent-keys`),
-    createAgentKey: (id, name, scopes) => send("POST", `${companion(id)}/agent-keys`, { name, ...(scopes ? { scopes } : {}) }),
+    createAgentKey: (id, name, scopes, days) => send("POST", `${companion(id)}/agent-keys`,
+      { name, ...(scopes ? { scopes } : {}), ...(days ? { days } : {}) }),
     updateAgentKey: (id, keyId, scopes) => send("PUT", `${companion(id)}/agent-keys/${encodeURIComponent(keyId)}`, { scopes }),
     rotateAgentKey: (id, keyId) => send("POST", `${companion(id)}/agent-keys/${encodeURIComponent(keyId)}`),
     revokeAgentKey: (id, keyId) => send("DELETE", `${companion(id)}/agent-keys/${encodeURIComponent(keyId)}`),
@@ -288,6 +291,8 @@ export function createChatClient(send: SendFn, getAudio?: (path: string) => Prom
         ...(typeof response?.companionMood === "boolean" ? { companionMood: response.companionMood } : {}),
         ...(typeof response?.companionWeather === "boolean" ? { companionWeather: response.companionWeather } : {}),
         ...(typeof response?.companionReach === "boolean" ? { companionReach: response.companionReach } : {}),
+        ...(typeof response?.chatLogTwin === "boolean" ? { chatLogTwin: response.chatLogTwin } : {}),
+        ...(typeof response?.aiCompanionImport === "boolean" ? { aiCompanionImport: response.aiCompanionImport } : {}),
       };
     },
     ownerCity: () => send("GET", "/v0/owner/city"),
@@ -299,7 +304,8 @@ export function createChatClient(send: SendFn, getAudio?: (path: string) => Prom
     badges: () => send("GET", "/v0/badges"),
     support: cursor => send("GET", cursor === undefined ? "/v0/support" : `/v0/support?${new URLSearchParams({ cursor })}`),
     sendSupport: (input, key) => send("POST", "/v0/support/messages", input, key),
-    readSupport: () => send("PUT", "/v0/support/read"),
+    readSupport: messageId => messageId === undefined ? send("PUT", "/v0/support/read")
+      : send("PUT", "/v0/support/read", { messageId }),
     listFeedback: () => send("GET", "/v0/feedback"),
     createFeedback: (input, key) => send("POST", "/v0/feedback", input, key),
     replyFeedback: (id, body, key) => send("POST", `/v0/feedback/${encodeURIComponent(id)}/messages`, { body }, key),
@@ -315,6 +321,7 @@ export function createChatClient(send: SendFn, getAudio?: (path: string) => Prom
     companionMood: id => send("GET", `${companion(id)}/mood`),
     companionDays: id => send("GET", `${companion(id)}/days`),
     addCompanionDay: (id, input, key) => send("POST", `${companion(id)}/days`, input, key),
+    updateCompanionDay: (id, dayId, change) => send("PATCH", `${companion(id)}/days/${encodeURIComponent(dayId)}`, change),
     deleteCompanionDay: (id, dayId) => send("DELETE", `${companion(id)}/days/${encodeURIComponent(dayId)}`),
     marry: (id, input) => send("PUT", `${companion(id)}/marriage`, input),
     divorce: id => send("DELETE", `${companion(id)}/marriage`),

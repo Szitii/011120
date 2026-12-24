@@ -94,7 +94,7 @@ export function createMediaOutbox(onChange?: (id: string, rows: readonly MediaRo
             ...(createdAt ? { createdAt } : {}),
             dispatched: task.dispatched,
             invalidState: code === "INVALID_STATE",
-            retryable: !expired && code !== "VOICE_LIMIT" && code !== "VOICE_NOT_UNDERSTOOD",
+            retryable: !expired && code !== "VOICE_LIMIT" && code !== "VOICE_NOT_UNDERSTOOD" && code !== "CONTENT_NOT_ALLOWED",
             reason: expired ? "引用已失效，请移除此消息后重新编辑。"
               : !task.dispatched ? "图片上传失败，请重试或重新选择。" : task.describe(error) };
           notify(id);

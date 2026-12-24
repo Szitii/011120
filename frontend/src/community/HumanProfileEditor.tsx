@@ -9,7 +9,7 @@ import { KeyboardSafeFormView } from "../components/KeyboardSafeFormView";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { SubPageHeader } from "../components/SubPageHeader";
 import type { ActorContext, CommunityClient, HumanProfileSettings } from "../../../contracts/community.ts";
-import { ApiProblemError, safeClientMessage } from "../adapters/real-api.ts";
+import { ApiProblemError, commonRefusal, safeClientMessage } from "../adapters/real-api.ts";
 import { WellTextInput } from "../components/NeumorphicWell";
 import { StableAvatar } from "../components/StableAvatar";
 import { CommunityButton } from "./components.tsx";
@@ -114,7 +114,7 @@ export function HumanProfileEditor({ client, viewer, avatar, visible, onChangeAv
       if (err instanceof ApiProblemError && err.status === 409) {
         setConflict(true);
         setError("资料已在其他地方更新。载入最新版本后再编辑。");
-      } else if (err instanceof ApiProblemError && err.status === 400) {
+      } else if (err instanceof ApiProblemError && err.status === 400 && !commonRefusal(err)) {
         setError("请检查昵称和简介，昵称中不能有换行。");
       } else {
         setError(safeClientMessage(err).title);

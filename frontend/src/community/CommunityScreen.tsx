@@ -4,7 +4,7 @@ import { ActionCapsule } from "./FollowCapsule";
 import { isOtherHuman } from "../dms/permission";
 import { opticalIcon } from "../components/optical-icon";
 import { relationships, type FollowTarget } from "./detailSnapshot";
-import { commentPlaceholder, followLabel, publicHandle } from "./social-display";
+import { COMMUNITY_SUSPENDED, commentPlaceholder, communitySuspended, followLabel, publicHandle } from "./social-display";
 import type { CommunityActor } from "../../../contracts/community";
 import { useThemedStyles } from "../theme/SkinProvider";
 import { ScreenSkeleton } from "../theme/ScreenSkeleton";
@@ -14,7 +14,6 @@ import {
   Animated,
   Keyboard,
   KeyboardAvoidingView,
-  Modal,
   Platform,
 
   SafeAreaView,
@@ -25,6 +24,7 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { Modal } from "../components/AppModal";
 import { Pressable } from "../components/TouchTarget";
 import { DewdropLoader } from "../components/DewdropLoader";
 import { GlassEmptyState } from "../components/GlassEmptyState";
@@ -1550,7 +1550,7 @@ export function CommunityScreen({
               afterBio={managedActions && managed?.socialReady !== true && (
                 <Pressable accessibilityRole="button" onPress={managedActions.onCommunitySettings}
                   style={localStyles.profilePrompt}>
-                  <Text style={localStyles.profilePromptText}>尚未公开到社区，点击开启</Text>
+                  <Text style={localStyles.profilePromptText}>{managed && communitySuspended(managed) ? COMMUNITY_SUSPENDED : "尚未公开到社区，点击开启"}</Text>
                 </Pressable>
               )}
             />

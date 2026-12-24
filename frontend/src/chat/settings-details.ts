@@ -49,14 +49,16 @@ export function memoryInput(text: string, count: number): string | undefined {
   if (count < MEMORY_LIMIT && body && unicodeLength(body) <= MEMORY_TEXT_LIMIT) return body;
 }
 
-export function worldTriggers(triggerText: string) {
-  const keys = [...new Set(triggerText.split(/\r\n?|\n/).map(key => key.trim()).filter(Boolean))];
+/** One word a line, or several with a comma between them. A line that is one of the entry's words already (`kept`) stays whole: an imported word may hold a comma. */
+export function worldTriggers(triggerText: string, kept: readonly string[] = []) {
+  const keys = [...new Set(triggerText.split(/[\r\n]/).flatMap(line => kept.includes(line.trim()) ? line : line.split(/[,，、;；]/))
+    .map(key => key.trim()).filter(Boolean))];
   if (keys.length >= 1 && keys.length <= 8 && keys.every(key => unicodeLength(key) <= 40
     && !/[\p{Cc}\u2028\u2029]/u.test(key))) return keys;
 }
 
-export function worldEntryInput(triggerText: string, text: string, enabled: boolean): WorldEntryInput | undefined {
-  const keys = worldTriggers(triggerText);
+export function worldEntryInput(triggerText: string, text: string, enabled: boolean, kept?: readonly string[]): WorldEntryInput | undefined {
+  const keys = worldTriggers(triggerText, kept);
   const body = text.trim();
   if (keys && body && unicodeLength(body) <= WORLD_TEXT_LIMIT) return { keys, body, enabled };
 }

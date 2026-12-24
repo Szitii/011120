@@ -1,7 +1,8 @@
 import { APPEARANCE_TOPIC, isAppearanceWork, mergePlazaPage, singleColumnPlaza, type PlazaPage, type PlazaResults } from "./creation";
 import { isExplicitOwnerProxy } from "./postSource";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Modal, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
+import { ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
+import { Modal } from "../components/AppModal";
 import { Image } from "expo-image";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import type { PersonaTemplate } from "../../../contracts/chat";
@@ -27,8 +28,9 @@ import { MAX_SLOT_SKIN_BYTES, roomSlotTemplate } from "../home/roomManifest";
 import { BED_QUILT_OVERLAY, ROOM_BASE_IMAGE, ROOM_SLOTS, SOFA_FRONT } from "../room/roomSlots";
 import { PearlInteractiveRoom } from "../components/PearlInteractiveRoom";
 import { ORIGINAL_DECOR } from "../home/roomLayout";
-import { plazaAppearanceDraft, previewRoomArtwork, type RoomAppearanceDraft } from "../home/roomAppearanceDraft";
+import { plazaAppearanceDraft, previewRoomArtwork, writesRoomArtwork, type RoomAppearanceDraft } from "../home/roomAppearanceDraft";
 import type { HomeAppearance } from "../home/useHomeAppearance";
+import { KEEPS_ROOM_ARTWORK } from "../home/useRoomLocalArtwork";
 import { usePlazaWorkLibrary } from "./usePlazaWorkLibrary";
 import type { HomeScope } from "../home/keys";
 import { SkillHallScreen } from "./SkillHallScreen";
@@ -425,7 +427,7 @@ export function CreationPlazaScreen({
                 image: slotAsset("slot_cabinet"),
               },
             ];
-            const officialItems = rawOfficialItems.filter(item =>
+            const officialItems = rawOfficialItems.filter(item => (KEEPS_ROOM_ARTWORK || !(item.slotWindow || item.slotRug)) &&
               (appearanceFilter === "all" || (appearanceFilter === "saved" ? library.ids?.has(item.id) : item.filter === appearanceFilter))
               && matches(item.title, item.slotLabel, "官方免费小家素材"),
             );
@@ -635,7 +637,7 @@ export function CreationPlazaScreen({
           </View>
           <View style={styles.uploadGuideSection}>
             <Text accessibilityRole="header" style={styles.uploadGuideHeading}>2. 去小家试放</Text>
-            <Text style={styles.uploadGuideBody}>进入「布置小家」，在「窗户」或「地毯」分类选择「本机试放」。确认位置和遮挡后，点「保存」应用到当前小家。素材仅保存在本机。</Text>
+            <Text style={styles.uploadGuideBody}>{KEEPS_ROOM_ARTWORK ? "" : "在手机 App 里"}进入「布置小家」，在「窗户」或「地毯」分类选择「本机试放」。确认位置和遮挡后，点「保存」应用到当前小家。素材仅保存在本机。</Text>
           </View>
           <View style={styles.uploadGuideSection}>
             <Text accessibilityRole="header" style={styles.uploadGuideHeading}>3. 分享预览图</Text>
@@ -650,8 +652,8 @@ export function CreationPlazaScreen({
         const selection = plazaAppearanceDraft(tryOnItem, tryOnMask, baseDecor);
         const baseArtwork = localArtwork.installedUris ?? {};
         const previewArtwork = tryOnCompare ? baseArtwork : previewRoomArtwork(baseArtwork, selection.artwork);
-        const needsArtwork = Object.keys(selection.artwork).length > 0;
-        const canApply = needsArtwork || (!!tryOnItem.simplePreset && (tryOnMask.rug || tryOnMask.wallArt));
+        const needsArtwork = writesRoomArtwork(selection.artwork, localArtwork.installed, localArtwork.readError);
+        const canApply = Object.keys(selection.artwork).length > 0 || (!!tryOnItem.simplePreset && (tryOnMask.rug || tryOnMask.wallArt));
         const canWrite = !!homeScope && !!roomLayout.value && (!needsArtwork || (localArtwork.supported && !localArtwork.readError));
         const collected = !!library.ids?.has(tryOnItem.id);
         const applyPreviewToHome = async () => {

@@ -2,9 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   canLeaveSlotEmpty,
+  EDITABLE_ROOM_SLOTS,
   editorTabForRoomSlot,
   HOME_EDITOR_TABS,
   RESERVED_ROOM_SLOTS,
+  roomSlotLabel,
   slotHighlightActive,
 } from "../src/home/roomEditor.ts";
 import { hideRoomSlot, resolvedWallArtLeft, resolvedWallArtRight, sameDecor } from "../src/home/roomLayout.ts";
@@ -36,4 +38,9 @@ test("11 槽位编辑 Tab 映射、新增茶几/边柜/右角摆件与留空规�
   assert.equal(hideRoomSlot("slot_art_left", leftOnly), false);
   assert.equal(hideRoomSlot("slot_art_right", leftOnly), true);
   assert.equal(sameDecor(leftOnly, { rug: true, wallArt: true }), false);
+});
+
+test("读屏听到的是位置的中文名，每个都不一样", () => {
+  assert.deepEqual(EDITABLE_ROOM_SLOTS.map(roomSlotLabel),
+    ["窗户", "地毯", "左侧挂画", "右侧挂画", "灯", "绿植", "沙发", "茶几", "边柜", "右角摆件", "床"]);
 });

@@ -1,0 +1,35 @@
+# Fly.io settings for the web version of the app: the same app in a browser, for people without a test build.
+# Deploy with: fly deploy -c fly.web.toml
+# If the app name is taken, pick another one and change it here.
+app = "companion-social-web"
+primary_region = "nrt" # Tokyo, next to the API
+
+[build]
+  dockerfile = "Dockerfile.web"
+  ignorefile = "Dockerfile.web.dockerignore"
+
+# Which API and which Supabase project this version belongs to; they are written into the page, as they are
+# in every copy of the app (frontend/.env.example).
+[build.args]
+  EXPO_PUBLIC_API_BASE_URL = "https://companion-social-api.fly.dev"
+  EXPO_PUBLIC_SUPABASE_URL = "https://bbxnyazjtywfyxwomrne.supabase.co"
+  EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_BwpM5vrwUel9OuEo-SkU-Q_mK2ieTwS"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  # Plain files: it may sleep when nobody is there, and is up again within a second or two.
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+  [[http_service.checks]]
+    grace_period = "10s"
+    interval = "30s"
+    method = "GET"
+    path = "/healthz"
+    timeout = "5s"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"

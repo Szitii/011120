@@ -22,31 +22,53 @@ import { DewdropLoader } from "../components/DewdropLoader";
 import { SpecularSweep } from "../components/SpecularSweep";
 import { StatusBar } from "expo-status-bar";
 import Ionicons from "@expo/vector-icons/Ionicons";
+import { GlassConfirmSheet } from "../components/GlassConfirmSheet";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { RADIUS, SOFT_SURFACE_SHADOW } from "../theme/layoutTokens";
 import { motionTokens, useReducedMotion } from "../theme/motionTokens";
 import { hapticImpactLight, hapticImpactMedium, hapticSelection } from "../utils/haptics";
+import type { LegalDocument } from "../../../contracts/legal";
+import { LEGAL_DOCUMENTS } from "../settings/legal-documents";
 import type { AccountBinding, AccountView, SelfServiceResult } from "./account-session";
+import type { LocalDataChoice } from "./account-data";
+import { versionsOf, type LegalVersion } from "./legal-consent";
+import { LegalConsentBoxes } from "./LegalConsentBoxes";
 import type { AuthenticatedClientConfig } from "./config";
 import { BirthDateField } from "./BirthDateField";
 import { createSupabaseAccount } from "./supabase";
 
 const BUTTON_HEIGHT = 48;
 const STAGGER_MS = 70;
+const KEPT_ON_PHONE = "已退出，这台手机上的待发消息、草稿和缓存已清除。小家相册、收藏的表情、房间布置和聊天外观只存在这台手机上，已为你保留；想一并删除，请登录后在「设置 → 退出登录」里选择。";
 const FORM_RETREAT_MS = 280;
 
 export function AccountGate({ config, children }: {
   config: AuthenticatedClientConfig;
-  children: (account: AccountBinding, onSignOut: () => void) => ReactNode;
+  children: (account: AccountBinding, onSignOut: (localData?: LocalDataChoice) => void) => ReactNode;
 }) {
   const [auth] = useState(() => createSupabaseAccount(config));
   const state = useSyncExternalStore(auth.session.subscribe, auth.session.snapshot);
   const { ui } = useSkin();
+  /** The sign-in the question is about: when that one ends by itself, the question goes with it. */
+  const [asking, setAsking] = useState<number>();
   useEffect(auth.observe, [auth]);
   const showingForm = state.kind !== "signed-in" && state.kind !== "restoring";
 
-  const signOut = () => { void auth.session.signOut(); };
-  if (state.kind === "signed-in") return children(state.account, signOut);
+  if (state.kind === "signed-in") {
+    const { generation } = state.account;
+    // The sheet in the settings has asked and passes the answer. Any other button (it passes its press event) gets the question here.
+    const signOut = (localData?: unknown) => {
+      if (localData === "keep" || localData === "erase") void auth.session.signOut(undefined, localData);
+      else setAsking(generation);
+    };
+    return <>
+      {children(state.account, signOut)}
+      <GlassConfirmSheet visible={asking === generation} title="退出登录" danger confirmLabel="确认退出"
+        message="退出会清除这台手机上的待发消息、聊天和动态草稿、聊天记录缓存和图片缓存，清掉就找不回来。小家相册、收藏的表情、房间布置和聊天外观会保留。"
+        onClose={() => setAsking(undefined)}
+        onConfirm={() => { setAsking(undefined); void auth.session.signOut(KEPT_ON_PHONE, "keep"); }} />
+    </>;
+  }
   if (!showingForm) return <View style={{ flex: 1, justifyContent: "center" }}>
     <DewdropLoader size="sm" accessibilityLabel="正在恢复登录" />
   </View>;
@@ -58,9 +80,11 @@ export function AccountGate({ config, children }: {
             state={state}
             onSignIn={(email, password) => void auth.session.signIn(email, password)}
             onRegister={auth.signUp}
+            onConfirmRegister={auth.confirmSignUp}
+            onResendCode={auth.resendSignUpCode}
             onRecover={auth.resetPasswordForEmail}
             onCompleteRecovery={auth.completePasswordRecovery}
-            onRetrySignOut={signOut}
+            onRetrySignOut={() => void auth.session.signOut()}
             onRetryRestore={() => void auth.session.restore()}
           />
       </View>
@@ -345,10 +369,12 @@ function FocusDepthField({
 type AuthPage = "login" | "register" | "recover";
 type FocusedField = "email" | "otp" | "password" | "confirm" | null;
 
-function AccountScreen({ state, onSignIn, onRegister, onRecover, onCompleteRecovery, onRetrySignOut, onRetryRestore }: {
+function AccountScreen({ state, onSignIn, onRegister, onConfirmRegister, onResendCode, onRecover, onCompleteRecovery, onRetrySignOut, onRetryRestore }: {
   state: Exclude<AccountView, { kind: "signed-in" }>;
   onSignIn: (email: string, password: string) => void;
-  onRegister: (email: string, password: string, birthDate: string) => Promise<SelfServiceResult>;
+  onRegister: (email: string, password: string, agreed: readonly LegalVersion[], birthDate: string) => Promise<SelfServiceResult & { needsCode?: boolean }>;
+  onConfirmRegister: (email: string, code: string, password: string) => Promise<SelfServiceResult>;
+  onResendCode: (email: string) => Promise<SelfServiceResult>;
   onRecover: (email: string) => Promise<SelfServiceResult>;
   onCompleteRecovery: (email: string, token: string, password: string) => Promise<SelfServiceResult>;
   onRetrySignOut: () => void;
@@ -359,7 +385,9 @@ function AccountScreen({ state, onSignIn, onRegister, onRecover, onCompleteRecov
   const reducedMotion = useReducedMotion();
 
   const [page, setPage] = useState<AuthPage>("login");
-  const [recoveryStep, setRecoveryStep] = useState<"email" | "reset">("email");
+  // The second step of signing up and of a forgotten password: the code from the mail.
+  const [codeStep, setCodeStep] = useState(false);
+  const [recoveryDone, setRecoveryDone] = useState(false);
   const [otp, setOtp] = useState("");
   const otpInput = useRef<ComponentRef<typeof WellTextInput>>(null);
   const passwordInput = useRef<ComponentRef<typeof WellTextInput>>(null);
@@ -368,6 +396,7 @@ function AccountScreen({ state, onSignIn, onRegister, onRecover, onCompleteRecov
   const [password, setPassword] = useState("");
   const [confirmation, setConfirmation] = useState("");
   const [birthDate, setBirthDate] = useState("");
+  const [agreed, setAgreed] = useState<LegalDocument[]>([]);
   const [focusedField, setFocusedField] = useState<FocusedField>(null);
   const [result, setResult] = useState<SelfServiceResult>();
   const [sending, setSending] = useState(false);
@@ -376,15 +405,16 @@ function AccountScreen({ state, onSignIn, onRegister, onRecover, onCompleteRecov
   const formVisible = state.kind === "signed-out" || state.kind === "signing-in";
   const login = page === "login";
   const register = page === "register";
-  const recoveringReset = page === "recover" && recoveryStep === "reset";
-  const recoveryDone = page === "recover" && recoveryStep === "reset" && Boolean(result?.ok);
-  const editable = state.kind === "signed-out" && !sending && !(result?.ok && (register || recoveryDone));
+  const confirming = register && codeStep;
+  const recoveringReset = page === "recover" && codeStep;
+  const editable = state.kind === "signed-out" && !sending && !recoveryDone;
   const submitting = (login && state.kind === "signing-in") || sending;
   const canSubmit = editable && !!email.trim()
-    && ((page === "recover" && recoveryStep === "email")
+    && ((page === "recover" && !codeStep)
       || (recoveringReset && !!otp.trim() && !!password && !!confirmation)
       || (login && !!password)
-      || (register && !!password && !!confirmation));
+      || (confirming && !!otp.trim())
+      || (register && !codeStep && !!password && !!confirmation && LEGAL_DOCUMENTS.every(document => agreed.includes(document))));
 
   const formRetreatAnim = useRef(new Animated.Value(0)).current;
   useEffect(() => {
@@ -502,11 +532,21 @@ function AccountScreen({ state, onSignIn, onRegister, onRecover, onCompleteRecov
     setPassword("");
     setConfirmation("");
     setOtp("");
-    setRecoveryStep("email");
+    setCodeStep(false);
+    setRecoveryDone(false);
     setBirthDate("");
+    setAgreed([]);
     setResult(undefined);
     setPage(next);
   }, []);
+
+  // Back to where an earlier sign-up stopped, with the address and password just typed.
+  function enterCode() {
+    hapticSelection();
+    setPage("register");
+    setCodeStep(true);
+    setResult({ ok: true, message: "输入注册时收到的验证码。没收到或已过期，点「重发验证码」。" });
+  }
 
   useEffect(() => {
     if (formVisible) return;
@@ -531,7 +571,7 @@ function AccountScreen({ state, onSignIn, onRegister, onRecover, onCompleteRecov
       onSignIn(email, password);
       return;
     }
-    if ((register || recoveringReset) && confirmation !== password) {
+    if (((register && !codeStep) || recoveringReset) && confirmation !== password) {
       setResult({ ok: false, message: "两次输入的密码不一致。" });
       return;
     }
@@ -540,22 +580,30 @@ function AccountScreen({ state, onSignIn, onRegister, onRecover, onCompleteRecov
     setResult(undefined);
     Keyboard.dismiss();
     try {
-      const response = register
-        ? await onRegister(email, password, birthDate)
-        : recoveringReset
-          ? await onCompleteRecovery(email, otp, password)
-          : await onRecover(email);
-      setResult(response);
-      if (response.ok) {
-        if (page === "recover" && recoveryStep === "email") {
-          setRecoveryStep("reset");
-          setResult({ ok: true, message: "验证码已发送至邮箱，请输入验证码并设置新密码。" });
-        } else {
+      if (register) {
+        const response: SelfServiceResult & { needsCode?: boolean } = codeStep ? await onConfirmRegister(email, otp, password)
+          : await onRegister(email, password, versionsOf(agreed), birthDate);
+        if (response.ok && response.needsCode) {
+          setCodeStep(true);
+          setResult(response);
+        } else if (response.ok) {
+          // Signed in by now. If that last step failed, the login page says why and keeps what was typed.
+          setCodeStep(false);
           setOtp("");
-          setPassword("");
-          setConfirmation("");
-          setBirthDate("");
-        }
+          setPage("login");
+        } else setResult(response);
+        return;
+      }
+      const response = recoveringReset ? await onCompleteRecovery(email, otp, password) : await onRecover(email);
+      setResult(response);
+      if (response.ok && !recoveringReset) {
+        setCodeStep(true);
+        setResult({ ok: true, message: "验证码已发送至邮箱，请输入验证码并设置新密码。" });
+      } else if (response.ok) {
+        setRecoveryDone(true);
+        setOtp("");
+        setPassword("");
+        setConfirmation("");
       }
     } finally {
       pending.current = false;
@@ -563,13 +611,25 @@ function AccountScreen({ state, onSignIn, onRegister, onRecover, onCompleteRecov
     }
   }
 
-  const title = login ? "欢迎回来" : register ? "注册账号" : "找回密码";
-  const subtitle = login ? "登录后可以浏览社区、分享作品或回到小家。"
+  async function resendCode() {
+    if (pending.current) return;
+    pending.current = true;
+    setSending(true);
+    try {
+      setResult(await onResendCode(email));
+    } finally {
+      pending.current = false;
+      setSending(false);
+    }
+  }
+
+  const title = login ? "欢迎回来" : confirming ? "验证邮箱" : register ? "注册账号" : "找回密码";
+  const subtitle = login ? "这里是家机社区。\n把你的 AI 伴侣带过来，给 TA 一个家。"
+    : confirming ? "输入邮箱收到的验证码，验证后直接登录。"
     : register ? "使用邮箱注册，验证后即可登录。"
     : recoveringReset ? "输入邮箱收到的验证码，并设置新密码。"
     : "输入注册邮箱，获取密码重置验证码。";
-  const buttonLabel = login ? "登录" : register ? "注册" : recoveringReset ? "重置密码" : "发送验证码";
-  const formCompleted = Boolean(result?.ok && (register || recoveryDone));
+  const buttonLabel = login ? "登录" : confirming ? "完成注册" : register ? "注册" : recoveringReset ? "重置密码" : "发送验证码";
   const silverRim = skin.isDark ? "rgba(255,255,255,0.18)" : "rgba(255,255,255,0.72)";
 
   return (
@@ -607,7 +667,7 @@ function AccountScreen({ state, onSignIn, onRegister, onRecover, onCompleteRecov
                     <Text style={styles.subtitle}>{subtitle}</Text>
                   </Animated.View>
 
-                  {!formCompleted && (
+                  {!recoveryDone && (
                     <View style={styles.fieldsWrap}>
                       <Text style={styles.label}>邮箱</Text>
                       <FocusDepthField
@@ -624,18 +684,18 @@ function AccountScreen({ state, onSignIn, onRegister, onRecover, onCompleteRecov
                           keyboardType="email-address"
                           placeholder="输入邮箱地址"
                           placeholderTextColor={ui.muted}
-                          editable={editable && !recoveringReset}
+                          editable={editable && !codeStep}
                           value={email}
                           onFocus={() => setFocusedField("email")}
                           onBlur={() => setFocusedField(cur => (cur === "email" ? null : cur))}
                           onChangeText={setEmail}
-                          returnKeyType={page === "recover" && !recoveringReset ? "done" : "next"}
-                          onSubmitEditing={page === "recover" && !recoveringReset ? () => void submit() : () => (recoveringReset ? otpInput : passwordInput).current?.focus()}
+                          returnKeyType={page === "recover" && !codeStep ? "done" : "next"}
+                          onSubmitEditing={page === "recover" && !codeStep ? () => void submit() : () => (codeStep ? otpInput : passwordInput).current?.focus()}
                           style={styles.input}
                         />
                       </FocusDepthField>
 
-                      {recoveringReset && (
+                      {codeStep && (
                         <>
                           <Text style={styles.label}>邮箱验证码</Text>
                           <FocusDepthField
@@ -648,6 +708,8 @@ function AccountScreen({ state, onSignIn, onRegister, onRecover, onCompleteRecov
                               borderRadius={RADIUS.cardInner}
                               accessibilityLabel="邮箱验证码"
                               keyboardType="number-pad"
+                              autoComplete="one-time-code"
+                              textContentType="oneTimeCode"
                               autoCapitalize="none"
                               autoCorrect={false}
                               maxLength={8}
@@ -658,17 +720,17 @@ function AccountScreen({ state, onSignIn, onRegister, onRecover, onCompleteRecov
                               onFocus={() => setFocusedField("otp")}
                               onBlur={() => setFocusedField(cur => (cur === "otp" ? null : cur))}
                               onChangeText={setOtp}
-                              returnKeyType="next"
-                              onSubmitEditing={() => passwordInput.current?.focus()}
+                              returnKeyType={confirming ? "done" : "next"}
+                              onSubmitEditing={confirming ? () => void submit() : () => passwordInput.current?.focus()}
                               style={styles.input}
                             />
                           </FocusDepthField>
                         </>
                       )}
 
-                      {(page !== "recover" || recoveringReset) && (
+                      {(codeStep ? recoveringReset : page !== "recover") && (
                         <PasswordField
-                          key={`${page}-${recoveryStep}`}
+                          key={`${page}-${codeStep}`}
                           label={recoveringReset ? "新密码" : undefined}
                           value={password}
                           onChangeText={setPassword}
@@ -685,7 +747,7 @@ function AccountScreen({ state, onSignIn, onRegister, onRecover, onCompleteRecov
                         />
                       )}
 
-                      {(register || recoveringReset) && (
+                      {((register && !codeStep) || recoveringReset) && (
                         <PasswordField
                           label={recoveringReset ? "确认新密码" : "确认密码"} inputRef={confirmationInput}
                           value={confirmation}
@@ -700,8 +762,12 @@ function AccountScreen({ state, onSignIn, onRegister, onRecover, onCompleteRecov
                           onSubmit={() => void submit()}
                         />
                       )}
-                      {register && <BirthDateField value={birthDate} editable={editable}
-                        onChange={value => { setBirthDate(value); setResult(undefined); }} />}
+                      {register && !codeStep && <>
+                        <BirthDateField value={birthDate} editable={editable}
+                          onChange={value => { setBirthDate(value); setResult(undefined); }} />
+                        <LegalConsentBoxes documents={LEGAL_DOCUMENTS} agreed={agreed} disabled={!editable}
+                          onChange={next => { setAgreed(next); setResult(undefined); }} />
+                      </>}
                     </View>
                   )}
 
@@ -718,7 +784,7 @@ function AccountScreen({ state, onSignIn, onRegister, onRecover, onCompleteRecov
                     </Text>
                   )}
 
-                  {!formCompleted && (
+                  {!recoveryDone && (
                     <Animated.View
                       style={[styles.submitRow, buttonEntrance]}
                     >
@@ -775,14 +841,16 @@ function AccountScreen({ state, onSignIn, onRegister, onRecover, onCompleteRecov
 
                   {login ? (
                     <View style={styles.actions}>
+                      {state.kind === "signed-out" && state.needsCode && <AuthLink label="输入验证码" disabled={!editable} onPress={enterCode} />}
                       <AuthLink label="注册" disabled={!editable} onPress={() => changePage("register")} />
                       <AuthLink label="忘记密码" disabled={!editable} onPress={() => changePage("recover")} />
                     </View>
                   ) : (
                     <View style={styles.actions}>
-                      {recoveringReset && !formCompleted && (
+                      {confirming && <AuthLink label="重发验证码" disabled={sending} onPress={() => void resendCode()} />}
+                      {recoveringReset && !recoveryDone && (
                         <AuthLink label="重发验证码" disabled={sending} onPress={() => {
-                          setRecoveryStep("email");
+                          setCodeStep(false);
                           setResult(undefined);
                         }} />
                       )}
@@ -794,6 +862,7 @@ function AccountScreen({ state, onSignIn, onRegister, onRecover, onCompleteRecov
 
               <Animated.View style={watermarkEntrance}>
                 <BrandWatermarkSlot />
+                {Platform.OS === "web" && <Text style={[styles.subtitle, { textAlign: "center" }]}>公用电脑上用完请退出登录。</Text>}
               </Animated.View>
             </Animated.View>
           ) : (state.kind === "logout-error" || state.kind === "restore-error") ? (
@@ -934,7 +1003,7 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     gap: 4,
   },
   title: { fontSize: 24, fontWeight: "700", color: ui.ink },
-  subtitle: { fontSize: 13, color: ui.muted },
+  subtitle: { fontSize: 13, color: ui.muted, textAlign: "center" },
   fieldsWrap: {
     gap: 6,
   },

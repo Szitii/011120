@@ -14,6 +14,7 @@ function fixture() {
     async getItem(key: string) { if (readFailures-- > 0) throw Error("read"); return data.get(key) ?? null; },
     async setItem(key: string, value: string) { if (writeFailures-- > 0) throw Error("write"); data.set(key, value); },
     async removeItem(key: string) { if (eraseFails) throw Error("erase"); data.delete(key); },
+    async getAllKeys() { return [...data.keys()]; },
   };
   return { data, storage, failRead: () => { readFailures = 1; }, failWrites: (n: number) => { writeFailures = n; }, failErase: () => { eraseFails = true; } };
 }
@@ -104,18 +105,18 @@ test("R1 revocation invalidates queued writes and other live readers", async () 
   assert.ok(await writer.read("fresh"));
 });
 
-test("R1 unreadable outbox reports failure without erasing existing entries", async () => {
+test("R1 storage that cannot be listed reports failure and erases nothing", async () => {
   const f = fixture(); let notices = 0;
   const queue = createOutboxPersistence(f.storage, "A", async () => true, () => { notices++; });
   const entry = { key: "one", channel: "dm" as const, conversationId: "dm", createdAt: new Date().toISOString(), state: "failed" as const, payload: { kind: "dm" as const, body: "original" } };
   await queue.upsertDm(entry);
   const before = new Map(f.data);
-  const read = f.storage.getItem;
-  f.storage.getItem = async () => { throw Error("unreadable"); };
-  await assert.rejects(queue.upsertDm({ ...entry, key: "two" }));
+  const list = f.storage.getAllKeys;
+  f.storage.getAllKeys = async () => { throw Error("unreadable"); };
+  await assert.rejects(queue.saveConversation("dm", "dm", []));
   assert.equal(notices, 1);
   assert.deepEqual(f.data, before);
-  f.storage.getItem = read;
+  f.storage.getAllKeys = list;
   await queue.upsertDm({ ...entry, key: "two" });
   await queue.removeEntry("dm", "dm", "one");
   assert.deepEqual((await queue.loadRestored()).map(row => row.key), ["two"]);

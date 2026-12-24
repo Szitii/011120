@@ -1,4 +1,5 @@
-import type { CompanionDay } from "../../../contracts/chat.ts";
+import type { CompanionDay, CompanionDayChange } from "../../../contracts/chat.ts";
+import type { ChatClient } from "../chat/client.ts";
 
 const DAY_MS = 86_400_000;
 export const CUSTOM_LIMIT = 20;
@@ -93,6 +94,23 @@ export function setFirstHidden(current: readonly string[], kind: string, hidden:
   if (hidden) next.add(kind);
   else next.delete(kind);
   return [...next];
+}
+
+/**
+ * Changes a day where it is. A 404 means one of two things, and only the list tells them apart:
+ * "unsupported", the server is older than this route (the day is still there), or "gone", the day was
+ * deleted on another device.
+ */
+export async function changeDay(client: Pick<ChatClient, "updateCompanionDay" | "companionDays">,
+  companionId: string, dayId: string, change: CompanionDayChange): Promise<CompanionDay | "unsupported" | "gone"> {
+  if (!client.updateCompanionDay || !client.companionDays) return "unsupported";
+  try {
+    return await client.updateCompanionDay(companionId, dayId, change);
+  } catch (error) {
+    if ((error as { status?: number } | null)?.status !== 404) throw error;
+    const { items } = await client.companionDays(companionId);
+    return items.some(day => day.id === dayId) ? "unsupported" : "gone";
+  }
 }
 
 // Reflect confirmed server writes even if the follow-up list request fails.

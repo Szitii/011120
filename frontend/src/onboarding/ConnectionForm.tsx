@@ -7,7 +7,7 @@ import type { UiPalette } from "../theme/skinTokens";
 import { BringButton, BringField, Check, GlassCard } from "./BringControls";
 import type { ConnectionInput } from "../../../contracts/chat";
 import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
-import { connectionMessage, providerPresets, validateExternal, validateApiKey, type ConnectionFeedback, type ProviderId } from "./connection-client";
+import { connectionConsent, connectionMessage, providerPresets, validateExternal, validateApiKey, type ConnectionFeedback, type ProviderId } from "./connection-client";
 
 import { GlassConfirmSheet } from "../components/GlassConfirmSheet";
 import { DewdropLoader } from "../components/DewdropLoader";
@@ -133,6 +133,7 @@ export function ConnectionForm({ kind, onClose, closeLabel = "返回连接设置
     autoCapitalize="none" autoCorrect={false} keyboardType="url" />;
 
   return <>
+    {kind === "key" && <Text style={s.notice}>用你自己的模型额度，费用由服务商向你收取。密钥换的只是模型，TA 的人设和记忆还是这里保存的那些。</Text>}
     <GlassCard>
       {kind === "key" ? <>
         <Text style={s.label}>1. 选择服务商</Text>
@@ -186,9 +187,7 @@ export function ConnectionForm({ kind, onClose, closeLabel = "返回连接设置
     </GlassCard>
     {kind === "external" && <Text style={s.notice}>直连后由你自己的服务端驱动，不消耗平台对话额度</Text>}
     <Check checked={consent} disabled={busy} onPress={() => { setConsent(value => !value); setResult(undefined); }}
-      label={kind === "key"
-        ? "我同意将近期聊天、家机人设及记忆发给选定服务商。内容可能包含群聊中其他家机的消息，也可能用于日记生成。"
-        : "我同意将近期聊天发给填写的外部接口，内容可能包含群聊中其他家机的消息及写日记用的聊天记录。"} />
+      label={connectionConsent[kind]} />
     <Text style={s.body}>连通测试仅发送验证消息。启用后可在聊天设置里撤销连接。</Text>
     {result && <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={s.notice}>{result}</Text>}
     {!canSubmit && <Text style={s.body}>{unavailableMessage ?? "当前暂无法启用这项连接。"}</Text>}

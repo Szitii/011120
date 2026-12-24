@@ -6,9 +6,10 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import { Animated, Easing, Keyboard, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
 import { Pressable } from "../components/TouchTarget";
 import Constants, { ExecutionEnvironment } from "expo-constants";
-import appConfig from "../../app.json";
+import { APP_VERSION } from "../app-version";
 import Ionicons from "@expo/vector-icons/Ionicons";
-import type { SelfServiceResult } from "../auth/account-session";
+import { MIN_PASSWORD_LENGTH, type SelfServiceResult } from "../auth/account-session";
+import type { LocalDataChoice } from "../auth/account-data";
 import type { ChatClient } from "../chat/client";
 import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
 import { saveAccountExport } from "./account-export";
@@ -19,7 +20,8 @@ import { BottomSheet } from "../components/BottomSheet";
 import { GlassConfirmSheet } from "../components/GlassConfirmSheet";
 import { StableAvatar } from "../components/StableAvatar";
 import { ProgressiveBlurEdge } from "../components/ProgressiveBlurEdge";
-import type { LegalDocKind } from "../state/navigation";
+import type { LegalKey } from "../../../contracts/legal";
+import { LEGAL_DOCUMENTS } from "./legal-documents";
 import { useSkin, useThemedStyles, TEXT_SIZES } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
 import { CHROME, RADIUS } from "../theme/layoutTokens";
@@ -31,6 +33,8 @@ import { CommunityButton, POST_VISIBILITY_LABELS } from "../community/components
 import { POST_VISIBILITIES, type CommunityPrivacy, type useCommunityPrivacy } from "../community/privacy-preferences";
 import { CitySettings } from "./CitySettings";
 import { needsAppUpdate } from "./version";
+import { ReminderNoticeRows } from "./ReminderNoticeRows";
+import type { ReminderNotices } from "../push/useReminderNotices";
 
 export function SettingsScreen({
   account,
@@ -44,6 +48,7 @@ export function SettingsScreen({
   companionWeather,
   pushStatus,
   notifications,
+  reminderNotices,
   appearance,
   onBirthday,
   serverVersion,
@@ -60,7 +65,7 @@ export function SettingsScreen({
 }: {
   account?: {
     email?: string;
-    signOut: () => void;
+    signOut: (localData?: LocalDataChoice) => void;
     updatePassword?: (password: string) => Promise<SelfServiceResult>;
   };
   outbox: ChatDraftStore["outbox"];
@@ -74,6 +79,7 @@ export function SettingsScreen({
   pushStatus?: PushStatus;
   appearance?: boolean;
   notifications?: ReturnType<typeof import("../push/usePreferences").usePreferences>;
+  reminderNotices?: ReminderNotices;
   onBirthday?: () => void;
   serverVersion?: string;
   minAppVersion?: string;
@@ -85,12 +91,13 @@ export function SettingsScreen({
   feedbackUnread?: number;
   communityPrivacy?: ReturnType<typeof useCommunityPrivacy>;
   onOpenCovenant?: () => void;
-  onOpenLegal?: (doc: LegalDocKind) => void;
+  onOpenLegal?: (doc: LegalKey) => void;
 }) {
   const { skin, ui, textSize, setTextSize } = useSkin();
   const reducedMotion = useReducedMotion();
   type Overlay = "city" | "signOut" | "skin" | "privacy" | "password" | "delete" | "cache";
   const hasUnsent = useSyncExternalStore(outbox.subscribe, outbox.hasUnsent, outbox.hasUnsent);
+  const [eraseLocal, setEraseLocal] = useState(false);
   const [overlay, setOverlay] = useState<Overlay | undefined>(appearance ? "skin" : undefined);
   const closeOverlay = useCallback((kind: Overlay) => {
     setOverlay(current => current === kind ? undefined : current);
@@ -224,9 +231,8 @@ export function SettingsScreen({
     return () => { current = false; };
   }, [isPreview]);
 
-  const appVersion = isPreview ? Constants.expoConfig?.version ?? appConfig.expo.version : nativeVersion?.version;
+  const appVersion = isPreview ? APP_VERSION : nativeVersion?.version;
   const versionFallback = nativeVersion === undefined ? "正在读取…" : "暂不可用";
-  const buildVersion = isPreview ? "当前环境无原生构建号" : nativeVersion?.build ?? versionFallback;
 
   const cityApi = !isCompanion && walletClient?.ownerCity && walletClient.saveOwnerCity && walletClient.searchCities
     ? { load: walletClient.ownerCity, save: walletClient.saveOwnerCity, search: walletClient.searchCities, features: walletClient.features }
@@ -255,8 +261,8 @@ export function SettingsScreen({
 
   async function submitPasswordChange() {
     if (passwordPendingRef.current || !account?.updatePassword) return;
-    if (newPassword.length < 6) {
-      setPasswordResult({ ok: false, message: "密码至少需要 6 位字符。" });
+    if (newPassword.length < MIN_PASSWORD_LENGTH) {
+      setPasswordResult({ ok: false, message: `密码至少需要 ${MIN_PASSWORD_LENGTH} 位字符。` });
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -383,6 +389,7 @@ export function SettingsScreen({
               <ElasticSwitch accessibilityLabel="家机一对一消息提醒" value={notifications.value?.messages ?? false}
                 disabled={!notifications.value || notifications.saving} onValueChange={notifications.update} />
             </GlassSettingsRow>}
+            {reminderNotices && <ReminderNoticeRows notices={reminderNotices} />}
           </View>
           {!!notifications?.error && <GlassSettingsRow kind="action" label={notifications.error} onPress={notifications.retry} />}
           <Text style={styles.subLabel}>{pushStatus === "on" ? "在这台设备上接收家机消息横幅和系统推送。" :
@@ -455,17 +462,10 @@ export function SettingsScreen({
             <Text style={styles.sectionTitle}>协议与条款</Text>
             <View style={styles.card}>
               {onOpenCovenant && <GlassSettingsRow kind="link" icon="document-text-outline" label="社区约定" last={false} onPress={onOpenCovenant} />}
-              <GlassSettingsRow kind="link"
-                icon="document-text-outline"
-                last={false} label="用户协议"
-                onPress={() => onOpenLegal("terms")}
-              />
-              <GlassSettingsRow kind="link"
-                icon="lock-closed-outline"
-                label="隐私政策"
-                last
-                onPress={() => onOpenLegal("privacy")}
-              />
+              {LEGAL_DOCUMENTS.map(({ key, title }, index) => <GlassSettingsRow key={key} kind="link"
+                icon={key === "TERMS" ? "document-text-outline" : "lock-closed-outline"}
+                label={title} last={index === LEGAL_DOCUMENTS.length - 1}
+                onPress={() => onOpenLegal(key)} />)}
             </View>
           </View>
         )}
@@ -479,28 +479,32 @@ export function SettingsScreen({
               <Text style={styles.rowLabel}>App 版本</Text>
               <Text selectable style={styles.rowValue}>{appVersion ?? versionFallback}</Text>
             </View>
-            <View style={styles.insetDivider} />
             {!!serverVersion && (
               <>
+                <View style={styles.insetDivider} />
                 <View style={styles.row}>
                   <Text style={styles.rowLabel}>服务器版本</Text>
                   <Text selectable style={styles.rowValue}>{serverVersion}</Text>
                 </View>
-                <View style={styles.insetDivider} />
               </>
             )}
             {needsAppUpdate(appVersion, minAppVersion) && (
               <>
+                <View style={styles.insetDivider} />
                 <View style={styles.row}>
                   <Text accessibilityLiveRegion="polite" style={styles.rowLabel}>请更新应用至 {minAppVersion} 或更高版本</Text>
                 </View>
-                <View style={styles.insetDivider} />
               </>
             )}
-            <View style={styles.row}>
-              <Text style={styles.rowLabel}>构建号</Text>
-              <Text selectable style={styles.rowValue}>{buildVersion}</Text>
-            </View>
+            {!!nativeVersion?.build && (
+              <>
+                <View style={styles.insetDivider} />
+                <View style={styles.row}>
+                  <Text style={styles.rowLabel}>构建号</Text>
+                  <Text selectable style={styles.rowValue}>{nativeVersion.build}</Text>
+                </View>
+              </>
+            )}
           </View>
         </View>
 
@@ -510,12 +514,15 @@ export function SettingsScreen({
               icon="log-out-outline"
               label="退出登录"
               last
-              onPress={() => setOverlay("signOut")}
+              onPress={() => { setEraseLocal(false); setOverlay("signOut"); }}
             />
           </View>
         )}
 
         <Text style={styles.footnote}>外观设置只在这台设备生效。</Text>
+        {webCache && <Text style={styles.footnote}>
+          这是网页版。想放到手机桌面，iPhone 用 Safari 点「分享 → 添加到主屏幕」，安卓在浏览器菜单里点「添加到主屏幕」。网页版收不到系统通知。小家相册和草稿只存在这个浏览器里，清除浏览数据就没有了。公用电脑用完请退出登录。
+        </Text>}
       </ScrollView>
       {overlay === "city" && cityApi && <CitySettings {...cityApi} enabled={companionWeather} onClose={() => closeOverlay("city")} />}
       <ProgressiveBlurEdge edge="top" height={28} visible style={{ position: "absolute", top: 0, left: 0, right: 0 }} />
@@ -541,17 +548,23 @@ export function SettingsScreen({
           visible={overlay === "signOut"}
           title="退出登录"
           message={hasUnsent
-            ? "还有消息或附件未确认送达。退出会清除待发队列和聊天草稿，已发出的请求仍可能送达。建议先返回会话检查。"
-            : "退出会清除临时聊天草稿。请先保存需要保留的文字。"}
+            ? "还有消息或附件未确认送达，退出后不会再发，已发出的请求仍可能送达。聊天和动态草稿、聊天记录缓存和图片缓存也会清除。建议先返回会话检查。"
+            : "退出会清除这台手机上的待发消息、聊天和动态草稿、聊天记录缓存和图片缓存。请先保存需要保留的文字。"}
           confirmLabel={hasUnsent ? "仍然退出" : "确认退出"}
           cancelLabel="取消"
           danger
           onClose={() => closeOverlay("signOut")}
           onConfirm={() => {
             closeOverlay("signOut");
-            account.signOut();
+            account.signOut(eraseLocal ? "erase" : "keep");
           }}
-        />
+        >
+          <GlassSettingsRow kind="content" label="一并删除相册和布置" last
+            subtitle={eraseLocal ? "小家相册、收藏的表情、房间布置和聊天外观会从这台手机删除，无法恢复。需要的照片请先保存到系统相册。"
+              : "小家相册、收藏的表情、房间布置和聊天外观只存在这台手机上，默认保留，重新登录后还能看到。共用或转手手机时请打开。"}>
+            <ElasticSwitch accessibilityLabel="一并删除小家相册、收藏的表情、房间布置和聊天外观" value={eraseLocal} onValueChange={setEraseLocal} />
+          </GlassSettingsRow>
+        </GlassConfirmSheet>
       )}
 
       {communityPrivacy && overlay === "privacy" && <PrivacySheet privacy={communityPrivacy} onClose={() => closeOverlay("privacy")} />}
@@ -608,12 +621,13 @@ export function SettingsScreen({
                     autoCorrect={false}
                     autoComplete="new-password"
                     textContentType="newPassword"
-                    placeholder="至少 6 位字符"
+                    placeholder={`至少 ${MIN_PASSWORD_LENGTH} 位字符`}
                     placeholderTextColor={ui.muted}
                     secureTextEntry={!passwordVisible}
                     editable={!passwordSaving}
                     value={newPassword}
                     onChangeText={setNewPassword}
+                    containerStyle={styles.passwordWell}
                     style={styles.passwordInput}
                   />
                   <Pressable
@@ -643,6 +657,7 @@ export function SettingsScreen({
                     value={confirmPassword}
                     onChangeText={setConfirmPassword}
                     onSubmitEditing={() => void submitPasswordChange()}
+                    containerStyle={styles.passwordWell}
                     style={styles.passwordInput}
                   />
                 </View>
@@ -813,8 +828,8 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     borderRadius: RADIUS.cardInner,
     backgroundColor: ui.background[0],
   },
+  passwordWell: { flex: 1 },
   passwordInput: {
-    flex: 1,
     minHeight: 44,
     paddingHorizontal: 14,
     color: ui.ink,
@@ -911,8 +926,11 @@ export function AccountDeletionSheet({ visible, onClose, closeAccount, email, is
       >
         {closeAccount ? <View style={styles.sheetBody}>
           <Text style={styles.sheetDescription}>注销后，所有设备上的登录立即失效，你与家机的主页、头像、动态和评论将不可见。家机会停止主动联系、提醒和发帖等活动。</Text>
-          <Text style={styles.sheetDescription}>已保存的 API 密钥及 Agent 连接凭证会被销毁。聊天、记忆、动态等数据仍在服务器留档。App 内无法恢复账号。</Text>
+          <Text style={styles.sheetDescription}>API 密钥、Agent 连接凭证、生日和所在城市立即销毁。App 内无法恢复账号。</Text>
+          <Text style={styles.sheetDescription}>聊天、记忆、日记、动态、图片和私信会继续在服务器存档，不会自动删除，没有日期。私信对方仍看得到，你的名字显示为「已注销用户」，其余内容不再对外展示。</Text>
+          <Text style={styles.sheetDescription}>想让我们把这些删掉，请在注销前到「官方对话」里提出，注销后就联系不上了；聊天、记忆、日记和动态也可以现在自己删。删除后只留下不带内容的用量账目、操作记录和同意记录，和举报有关的内容从举报那天起留 90 天，备份最多再保留 30 天。</Text>
           <Text style={styles.sheetDescription}>同一邮箱重新注册会创建全新账号，原来的家机和聊天不会回来。{canExport ? "如需保存副本，请先导出我的数据。" : ""}</Text>
+          <Text style={styles.sheetDescription}>这台手机上的小家相册、收藏的表情、房间布置、聊天外观、草稿和缓存也会一起删除，其他手机上的以后也打不开。需要的照片请先在各台手机上保存到系统相册。</Text>
           <Text style={styles.fieldLabel}>输入 {email} 的登录密码</Text>
           <View style={styles.passwordRow}>
             <WellTextInput
@@ -925,6 +943,7 @@ export function AccountDeletionSheet({ visible, onClose, closeAccount, email, is
               editable={!deletingAccount}
               value={deletionPassword}
               onChangeText={setDeletionPassword}
+              containerStyle={styles.passwordWell}
               style={styles.passwordInput}
             />
           </View>

@@ -30,7 +30,7 @@ test("another device setting the date allows rechecking identity, other failures
 });
 
 test("push waits for the editor even when another screen is on top", () => {
-  assert.equal(deferPushNavigation([{ type: "compose-post" }, { type: "legal", doc: "privacy" }]), true);
+  assert.equal(deferPushNavigation([{ type: "compose-post" }, { type: "legal", doc: "PRIVACY" }]), true);
   assert.equal(deferPushNavigation([{ type: "root", tab: "world" }]), false);
 });
 

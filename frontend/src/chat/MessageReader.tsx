@@ -1,5 +1,6 @@
 import { type ComponentRef, useRef, useState } from "react";
-import { Modal, SafeAreaView, ScrollView, StyleSheet, Text, View } from "react-native";
+import { SafeAreaView, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Modal } from "../components/AppModal";
 import { setStringAsync } from "expo-clipboard";
 import { GlassHeaderAction } from "../components/GlassSettingsGroup";
 import { SubPageHeader } from "../components/SubPageHeader";

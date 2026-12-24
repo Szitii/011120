@@ -24,6 +24,7 @@ function memoryStorage(): OutboxStorage & { data: Map<string, string> } {
     async getItem(key: string) { return data.get(key) ?? null; },
     async setItem(key: string, value: string) { data.set(key, value); },
     async removeItem(key: string) { data.delete(key); },
+    async getAllKeys() { return [...data.keys()]; },
   };
 }
 
@@ -142,7 +143,7 @@ test("cross-restart outbox restores text, reply, DM, and valid/missing attachmen
   store.outbox.removeFailed("chat-1", "k-text");
   store.dmOutbox.remove("dm-1", "k-dm");
   await store.clearPersistedOutbox();
-  assert.equal(storage.data.has(outboxStorageKey("owner-1")), false);
+  assert.deepEqual([...storage.data.keys()], []);
 
   // Direct pure check on restorePersistedOutboxEntries
   const direct = await restorePersistedOutboxEntries([
@@ -203,32 +204,103 @@ const savedDm = {
   createdAt: "2026-12-16T00:00:00.000Z", payload: { kind: "dm", body: "待确认" },
 } as const;
 
-test("unreadable owner snapshots cannot be replaced by a partial conversation write", async () => {
+test("an unreadable old snapshot stays untouched, never blocks new messages and moves over once it can be read", async () => {
   const storage = memoryStorage();
   const key = outboxStorageKey("owner");
   const original = JSON.stringify([savedDm]);
   storage.data.set(key, original);
   const persistence = createOutboxPersistence(storage, "owner", async () => true);
   const read = storage.getItem;
-  storage.getItem = async () => { throw new Error("read failed"); };
-  for (const mutate of [
-    () => persistence.saveConversation("chat", "chat-1", []),
-    () => persistence.removeEntry("chat", "chat-1", "k"),
-    () => persistence.clearConversation("chat", "chat-1"),
-    () => persistence.clearChannel("chat"),
-  ]) {
-    await assert.rejects(mutate, /read failed/);
-    assert.equal(storage.data.get(key), original);
-  }
+  storage.getItem = async name => {
+    if (name === key) throw new Error("read failed");
+    return read(name);
+  };
+  const fresh = { ...savedDm, conversationId: "dm-2", key: "fresh" };
+  await persistence.upsertDm(fresh);
+  await persistence.removeEntry("dm", "dm-2", "absent");
+  await persistence.clearConversation("dm", "dm-3");
+  assert.equal(storage.data.get(key), original);
+  assert.deepEqual((await persistence.loadRestored()).map(row => row.key), ["fresh"]);
+  assert.equal(persistence.isComplete(), false);
   storage.getItem = read;
+  assert.deepEqual((await persistence.loadRestored()).map(row => row.key).sort(), [savedDm.key, "fresh"]);
+  assert.equal(persistence.isComplete(), true);
+  assert.equal(storage.data.has(key), false);
+});
+
+test("a damaged old snapshot is left as it is and new messages are still stored", async () => {
   for (const invalid of ["[", "{}", ""]) {
-    storage.data.set(key, invalid);
-    await assert.rejects(() => persistence.clearChannel("chat"));
-    assert.equal(storage.data.get(key), invalid);
+    const storage = memoryStorage();
+    storage.data.set(outboxStorageKey("owner"), invalid);
+    const persistence = createOutboxPersistence(storage, "owner", async () => true);
+    await persistence.upsertDm(savedDm);
+    assert.equal(storage.data.get(outboxStorageKey("owner")), invalid);
+    assert.deepEqual((await persistence.loadRestored()).map(row => row.key), [savedDm.key]);
   }
+});
+
+test("moving the old snapshot is all or nothing when the phone is full", async () => {
+  const storage = memoryStorage();
+  const key = outboxStorageKey("owner");
+  const original = JSON.stringify([savedDm, { ...savedDm, key: "second" }]);
   storage.data.set(key, original);
-  await persistence.clearChannel("chat");
-  assert.equal((await persistence.loadRestored())[0]?.key, savedDm.key);
+  const write = storage.setItem;
+  storage.setItem = async (name, value) => {
+    if (name.endsWith(":second")) throw new Error("full");
+    return write(name, value);
+  };
+  const persistence = createOutboxPersistence(storage, "owner", async () => true);
+  assert.deepEqual(await persistence.loadRestored(), []);
+  assert.deepEqual([...storage.data], [[key, original]]);
+  storage.setItem = write;
+  assert.equal((await persistence.loadRestored()).length, 2);
+  assert.equal(storage.data.has(key), false);
+});
+
+test("a voice message that cannot be stored or read back takes no other message with it", async () => {
+  const storage = memoryStorage();
+  const base = { channel: "chat" as const, conversationId: "chat-1", state: "failed" as const };
+  const text = { ...base, key: "text", createdAt: "2026-12-16T00:00:00.000Z",
+    payload: { kind: "text" as const, body: "你好", text: "你好", mentions: [] } };
+  const voice = { ...base, key: "voice", createdAt: "2026-12-16T00:00:01.000Z",
+    payload: { kind: "voice" as const, input: { audio: "UklGRg==", durationMs: 1000, mime: "audio/mp4" as const } } };
+  let notices = 0;
+  const persistence = createOutboxPersistence(storage, "owner", async () => true, () => { notices++; });
+  const write = storage.setItem;
+  storage.setItem = async (name, value) => {
+    if (name.endsWith(":voice")) throw new Error("too large");
+    return write(name, value);
+  };
+  await assert.rejects(persistence.saveConversation("chat", "chat-1", [voice, text]), /too large/);
+  assert.equal(notices, 1);
+  assert.deepEqual((await persistence.loadRestored()).map(row => row.key), ["text"]);
+  storage.setItem = write;
+  await persistence.saveConversation("chat", "chat-1", [voice, text]);
+  assert.deepEqual((await persistence.loadRestored()).map(row => row.key), ["text", "voice"]);
+  const read = storage.getItem;
+  storage.getItem = async name => {
+    if (name.endsWith(":voice")) throw new Error("row too big");
+    return read(name);
+  };
+  // A row nobody could read is not lost when its conversation is saved again.
+  const store = createChatDraftStore({ persistence });
+  await store.restoreOutbox({} as ChatClient, async () => new ArrayBuffer(0), String);
+  store.outbox.removeFailed("chat-1", "text");
+  storage.getItem = read;
+  assert.deepEqual((await persistence.loadRestored()).map(row => row.key), ["voice"]);
+});
+
+test("after the account has signed out nothing more is written", async () => {
+  const storage = memoryStorage();
+  const session = new AbortController();
+  let notices = 0;
+  const persistence = createOutboxPersistence(storage, "owner", async () => true, () => { notices++; }, session.signal);
+  await persistence.upsertDm(savedDm);
+  storage.data.clear();
+  session.abort();
+  await assert.rejects(persistence.upsertDm(savedDm));
+  assert.equal(storage.data.size, 0);
+  assert.equal(notices, 0);
 });
 
 test("bad image and failure metadata do not block valid rows or a second restore after a read failure", async () => {

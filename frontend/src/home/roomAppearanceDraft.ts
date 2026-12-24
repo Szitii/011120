@@ -1,5 +1,5 @@
 import type { RoomDecor } from "./roomLayout.ts";
-import type { RoomArtworkDraft } from "./roomLocalArtwork.ts";
+import { ROOM_LOCAL_SLOTS, type LocalArtworkIndex, type RoomArtworkDraft } from "./roomLocalArtwork.ts";
 
 export type RoomAppearanceDraft = { decor: RoomDecor; artwork: RoomArtworkDraft };
 
@@ -27,6 +27,14 @@ export function plazaAppearanceDraft(item: PlazaArtworkChoice, mask: PlazaArtwor
     decor.rug = true;
   }
   return { decor, artwork };
+}
+
+/**
+ * Whether saving a draft writes pictures on this device, which a browser cannot do. Asking for the built-in
+ * picture (null) writes nothing where nothing else is installed; with an unreadable record nobody knows that.
+ */
+export function writesRoomArtwork(draft: RoomArtworkDraft, installed: LocalArtworkIndex | undefined, unreadable = false): boolean {
+  return ROOM_LOCAL_SLOTS.some(slot => draft[slot] === null ? unreadable || !!installed?.[slot] : draft[slot] !== undefined);
 }
 
 export function previewRoomArtwork<T extends string | number>(base: Partial<Record<keyof RoomArtworkDraft, T>>,

@@ -38,8 +38,11 @@ async function readArtwork(key: string, index: LocalArtworkIndex): Promise<Local
   return uris;
 }
 
+/** A browser has no folder for pictures: there the room keeps its built-in window and rug, and looks that replace them are not offered. */
+export const KEEPS_ROOM_ARTWORK = Platform.OS !== "web";
+
 export function useRoomLocalArtwork(scope: HomeScope | undefined) {
-  const key = Platform.OS !== "web" && scope ? homeStorageKey(scope, "room:local-art") : undefined;
+  const key = KEEPS_ROOM_ARTWORK && scope ? homeStorageKey(scope, "room:local-art") : undefined;
   const prefix = scope && homeStorageKey(scope, "room");
   const [loaded, setLoaded] = useState<ArtworkState>();
   const [busyKey, setBusyKey] = useState<string>();
