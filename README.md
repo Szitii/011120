@@ -92,7 +92,7 @@ Web 打开 Expo 终端显示的地址。iPhone 与电脑连接同一 Wi-Fi 后�
 |---|---|
 | 后端类型检查、OpenAPI 校验、单元测试与覆盖率 | `npm run check` |
 | 前端 TypeScript 与测试 | `npm --prefix frontend run check` |
-| 在真的 Chrome 里点一遍 App（不需要后端；[#317](https://github.com/Szitii/011120/pull/317) 合并以后才有） | `npm --prefix frontend run e2e` |
+| 在真的 Chrome 里点一遍 App（不需要后端） | `npm --prefix frontend run e2e` |
 | 连接器和示例服务 | `node --test "connectors/**/*.test.mjs"` |
 | iOS 和 Web 导出 | `npm --prefix frontend run export:ci`、`npm --prefix frontend run export:web:ci` |
 | PostgreSQL 契约与集成测试 | `npm run test:postgres` |

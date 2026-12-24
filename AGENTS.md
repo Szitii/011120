@@ -16,7 +16,7 @@
 | 改了 | 运行 |
 |---|---|
 | App | `npm run check --prefix frontend` |
-| App 的文字、入口、流程 | 同时更新 `frontend/e2e/`，再跑 `npm run e2e --prefix frontend`（[#317](https://github.com/Szitii/011120/pull/317) 合并以后才有） |
+| App 的文字、入口、流程 | 同时更新 `frontend/e2e/`，再跑 `npm run e2e --prefix frontend` |
 | 后端 | `npm run check` |
 | `contracts/` | 上面 App 和后端的两条 |
 | 迁移、数据库函数 | `npm run test:postgres`；再换一个空库，跑 `npm run dev:mobile:db:init` 和 `bash scripts/ci/mobile-dev-gates.sh`；提交后跑 `bash scripts/ci/upgrade-path.sh`（线上那一版能不能升级） |
@@ -50,7 +50,7 @@
 
 - 小家房间的 5 个文件（`src/components/PearlInteractiveRoom.tsx` 和 `src/room/` 的 `geometry`、`pathfinding`、`roomEngine`、`roomSlots`）由测试锁定内容。没有明确要求，不改它们，也不改测试里的校验值。
 - `Pressable` 从 `src/components/TouchTarget.tsx` 导入，不从 `react-native` 导入；不用 `setInterval`，用 `src/state/polling.ts` 的 `poll`。
-- 新的本机存储 key 用 `companion:`、`cw:`、`chat:`、`dm:`、`community:` 或 `home:` 开头，并在 `src/auth/account-data.ts` 决定退出登录时清不清（这个文件在 [#317](https://github.com/Szitii/011120/pull/317) 里，合并以后才有）。
+- 新的本机存储 key 用 `companion:`、`cw:`、`chat:`、`dm:`、`community:` 或 `home:` 开头，并在 `src/auth/account-data.ts` 决定退出登录时清不清。
 
 ## 后端
 
@@ -63,7 +63,7 @@
    - 函数报错要写 `errcode`，对应关系在 `backend/src/persistence/postgres/types.ts`。不写就是 `P0001`，App 收到 404。
    - 存用户数据的新表，用 `on delete cascade` 的外键挂到 `public.owners` 或 `public.companions`，注销清理会自动带上；挂不上的，在 `account_purge_step` 里处理。`backend/db-tests/purge-runtime.ts` 会查。
 3. **接口**：`contracts/` 是前后端共用的，修改先和对方商量，并同时更新类型、OpenAPI 和 [FRONTEND_HANDOFF.md](./docs/FRONTEND_HANDOFF.md)。
-4. **协议和隐私政策**：收集什么、存在哪、发给谁、留多久变了，要改 `contracts/legal.ts` 的正文、版本和日期，再复制到 `frontend/src/settings/legal-documents.ts`（[#317](https://github.com/Szitii/011120/pull/317) 合并以后才有）。版本加一，所有用户都要重新同意，改之前先问。
+4. **协议和隐私政策**：收集什么、存在哪、发给谁、留多久变了，要改 `contracts/legal.ts` 的正文、版本和日期，再复制到 `frontend/src/settings/legal-documents.ts`。版本加一，所有用户都要重新同意，改之前先问。
 5. **安全规则副本**：改了 `backend/src/chat/safety.ts` 或它引用的文件，运行 `node connectors/copy-platform.mjs`。
 6. **依赖**：根目录的运行时依赖由测试锁定，不随意增加。
 
