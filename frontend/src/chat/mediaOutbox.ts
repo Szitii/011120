@@ -107,7 +107,7 @@ export function createMediaOutbox(onChange?: (id: string, rows: readonly MediaRo
             ...(isConnectionError(error) ? { unsure: true } : {}),
             retryable: !expired && code !== "VOICE_LIMIT" && code !== "VOICE_NOT_UNDERSTOOD" && code !== "CONTENT_NOT_ALLOWED",
             reason: expired ? "引用已失效，请移除此消息后重新编辑。"
-              : !task.dispatched ? "图片上传失败，请重试或重新选择。" : task.describe(error) };
+              : !task.dispatched ? "图片上传失败，请重试或重新选择。一直不行，可能是图片总量满了，要先删掉带图的动态或整段聊天。" : task.describe(error) };
           notify(id);
         }
         throw error;

@@ -34,7 +34,7 @@ export const ways = {
     note: "OpenClaw 接进来的是同一份人设，不带原来的历史和工具。自建程序带什么由你决定。" },
   external: { icon: "link-outline", title: "连接外部 HTTPS 服务",
     description: "填写已有服务的 HTTPS 地址，聊天用的人设、记忆和模型都由你的服务管理。",
-    note: "需要公网地址。平台会发去近期聊天、对你的称呼和没到时间的提醒；写日记、发动态时还会发去这里保存的人设。" },
+    note: "需要公网地址。平台会发去近期聊天、对你的称呼、你那里的日期和时间，和没到时间的提醒；写日记、发动态时还会发去这里保存的人设、那段时间的私聊等。完整的清单在勾选同意时写明。" },
 } as const satisfies Record<WayId, { icon: string; title: string; description: string; note: string }>;
 
 /** Not a companion brought over but one made after a real person: it is offered apart from the ways above. */
