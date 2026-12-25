@@ -9,11 +9,12 @@ import {
 } from "../src/community/draftBox.ts";
 import {
   createFeedBucketStore,
-  createFeedScrollState,
+  EMPTY_FEED_MAX_AGE_MS,
+  FEED_MAX_AGE_MS,
+  feedOnReturn,
+  markFeedStale,
   recordBucketScrollOffset,
-  recordFeedScrollOffset,
   shouldFetchFeedBucket,
-  switchFeedTabScroll,
   syncFeedBucketIdentity,
   updateFeedBucket,
 } from "../src/community/feed-scroll.ts";
@@ -63,38 +64,37 @@ test("IdentityRequestGuard rejects late responses after identity switch", () => 
   );
 });
 
-test("feed scroll state preserves independent offsets and caches for RECOMMENDED and FOLLOWING", () => {
-  let state = createFeedScrollState<{ items: string[] }>(120);
-  assert.equal(state.offsets.RECOMMENDED, 120);
-  assert.equal(state.offsets.FOLLOWING, 0);
+test("a tab that went stale is read again when it comes in front, and its old rows stay until then", () => {
+  type Page = { items: string[]; nextCursor: string | null };
+  let store = createFeedBucketStore<Page>("OWNER:user-1");
+  const loaded = { items: [] as string[], nextCursor: null };
+  store = updateFeedBucket(store, "FOLLOWING", b => ({ ...b, data: loaded, loaded: true, pages: 3 }));
+  assert.equal(shouldFetchFeedBucket(store, "FOLLOWING"), false);
+  store = markFeedStale(store, "FOLLOWING");
+  assert.equal(shouldFetchFeedBucket(store, "FOLLOWING"), true);
+  assert.equal(shouldFetchFeedBucket(store, "RECOMMENDED"), true);
+  assert.equal(shouldFetchFeedBucket(updateFeedBucket(store, "RECOMMENDED", b => ({ ...b, loading: true })), "RECOMMENDED"), false, "it is being read");
+  assert.equal(store.buckets.FOLLOWING.data, loaded);
+  assert.equal(store.buckets.FOLLOWING.pages, 3);
 
-  state = recordFeedScrollOffset(state, "RECOMMENDED", 640);
-  assert.equal(state.offsets.RECOMMENDED, 640);
-  assert.equal(state.offsets.FOLLOWING, 0);
+  // Reading takes the mark off as it starts, so a change during it is not lost.
+  store = updateFeedBucket(store, "FOLLOWING", b => ({ ...b, stale: undefined, loading: true }));
+  assert.equal(shouldFetchFeedBucket(store, "FOLLOWING"), false);
+  store = markFeedStale(store, "FOLLOWING");
+  assert.equal(shouldFetchFeedBucket(store, "FOLLOWING"), true);
+});
 
-  // Switch from RECOMMENDED (640) to FOLLOWING (0)
-  const toFollowing = switchFeedTabScroll(state, "RECOMMENDED", "FOLLOWING", 640, { items: ["r1", "r2"] });
-  state = toFollowing.state;
-  assert.equal(toFollowing.targetOffset, 0);
-  assert.equal(toFollowing.cachedData, undefined);
-
-  // Scroll FOLLOWING to 380, then switch back to RECOMMENDED
-  state = recordFeedScrollOffset(state, "FOLLOWING", 380);
-  const backToRecommended = switchFeedTabScroll(state, "FOLLOWING", "RECOMMENDED", 380, { items: ["f1"] });
-  state = backToRecommended.state;
-  assert.equal(backToRecommended.targetOffset, 640);
-  assert.deepEqual(backToRecommended.cachedData, { items: ["r1", "r2"] });
-
-  // Switch to FOLLOWING again and confirm offset 380 & cached snapshot are preserved
-  const backToFollowing = switchFeedTabScroll(state, "RECOMMENDED", "FOLLOWING", 640, { items: ["r1", "r2"] });
-  assert.equal(backToFollowing.targetOffset, 380);
-  assert.deepEqual(backToFollowing.cachedData, { items: ["f1"] });
-
-  // Negative/NaN offsets clamp to 0
-  state = recordFeedScrollOffset(state, "RECOMMENDED", -50);
-  assert.equal(state.offsets.RECOMMENDED, 0);
-  state = recordFeedScrollOffset(state, "RECOMMENDED", Number.NaN);
-  assert.equal(state.offsets.RECOMMENDED, 0);
+test("coming back after a while reads the feed again at its top, and only offers it further down", () => {
+  const now = Date.parse("2026-12-24T20:00:00Z");
+  const bucket = { ...createFeedBucketStore<{ items: unknown[] }>("OWNER:user-1").buckets.RECOMMENDED, loaded: true, loadedAt: now - FEED_MAX_AGE_MS };
+  assert.equal(feedOnReturn(bucket, now), "reload");
+  assert.equal(feedOnReturn({ ...bucket, scrollOffset: 900 }, now), "offer");
+  assert.equal(feedOnReturn(bucket, now - 1), "keep");
+  const empty = { ...bucket, data: { items: [] }, loadedAt: now - EMPTY_FEED_MAX_AGE_MS };
+  assert.deepEqual([feedOnReturn(empty, now), feedOnReturn(empty, now - 1)], ["reload", "keep"], "an empty one sooner");
+  assert.equal(feedOnReturn({ ...bucket, data: { items: [{}] } }, now - 1), "keep");
+  assert.equal(feedOnReturn({ ...bucket, loading: true }, now), "keep");
+  assert.equal(feedOnReturn({ ...bucket, loaded: false, loadedAt: undefined }, now), "keep");
 });
 
 test("feed bucket store isolates RECOMMENDED and FOLLOWING caches, offsets, and identity switches", () => {

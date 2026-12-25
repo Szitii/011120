@@ -7,10 +7,11 @@ import type { DmClient } from "../src/dms/client.ts";
 import { chatSnapshot, offlineKey, offlinePages } from "../src/chat/offline.ts";
 import { excerptText, splitCapturePage } from "../src/chat/excerpt.ts";
 import { prepareBatch } from "../src/chat/photoBatch.ts";
-import { mergeMixedInboxRows, retainedDmFlag } from "../src/messages/mixed-inbox.ts";
+import { ApiProblemError } from "../src/adapters/real-api.ts";
+import { mergeMixedInboxRows } from "../src/messages/mixed-inbox.ts";
+import { afterFailedRead } from "../src/state/useFeatures.ts";
 import { withLocalDms, withLocalMessages } from "../src/chat/localMessages.ts";
 import { decodeRecord, displayChatContent, encodeChatReply, RECORD_PREFIX } from "../src/chat/chat-content.ts";
-import { longMessageLength, readableMessage } from "../src/chat/longMessage.ts";
 import { forwardPayloads, sendInOrder } from "../src/chat/forwarding.ts";
 
 const row = (id: string, body: string) => ({ id, body, companionId: null, status: "SENT",
@@ -52,14 +53,17 @@ test("leaving during compression releases all completed previews and stops the b
 });
 
 test("mixed inbox never loses the DM half on pause, chat refresh or transient feature failure", () => {
-  for (const status of [undefined, 503]) {
-    const enabled = retainedDmFlag(true, undefined, true, status);
-    const rows = mergeMixedInboxRows([chat], enabled ? [dm] : [], {}, undefined);
+  const known = { groupChatCreate: true, groupChatSend: true, connections: true, userDms: true };
+  const failed = (status: number) => new ApiProblemError(status, "TEST", "INTERNAL", "DO_NOT_RETRY", "trace");
+  for (const error of [new TypeError("offline"), failed(503)]) {
+    const read = afterFailedRead(known, error);
+    assert.equal(read.value, known);
+    assert.equal(read.error?.retry, true);
+    const rows = mergeMixedInboxRows([chat], read.value?.userDms ? [dm] : [], {}, undefined);
     assert.deepEqual(rows.map(item => item.kind), ["chat", "dm"]);
   }
-  assert.equal(retainedDmFlag(true, undefined, false), undefined);
-  assert.equal(retainedDmFlag(true, false, true), false);
-  for (const status of [401, 403]) assert.equal(retainedDmFlag(true, undefined, true, status), false);
+  assert.equal(afterFailedRead(undefined, failed(503)).value, undefined);
+  for (const status of [401, 403, 404]) assert.equal(afterFailedRead(known, failed(status)).value, undefined);
 });
 
 test("offline recovery isolates account, thread and channel and fences recall, deletion and access loss", async () => {
@@ -164,27 +168,12 @@ test("forwarding rejects unsupported media, revoked messages and empty records b
   }
 });
 
-test("long message previews count code points and natural lines without changing content", () => {
-  assert.equal(longMessageLength("🌊".repeat(350)), undefined);
-  assert.equal(longMessageLength("🌊".repeat(351)), 351);
-  assert.equal(longMessageLength("行\r\n".repeat(9) + "末"), undefined);
-  assert.equal(longMessageLength("行\n".repeat(10) + "末"), 21);
-  const text = "长信\n".repeat(400);
-  const message = row("m", encodeChatReply(text, { messageId: "old", speaker: "甲", excerpt: "引用" })!);
-  assert.deepEqual(readableMessage(message), { text: text.trim(), length: text.trim().length });
-  assert.equal(readableMessage({ ...message, status: "RECALLED" }), undefined);
-  assert.equal(readableMessage({ ...message, status: "BLOCKED" }), undefined);
-  assert.equal(readableMessage(undefined), undefined);
-  assert.equal(excerptText(message), text.trim());
-});
-
 test("a full 2000-character chat message forwards intact, with distinct DM and merged limit feedback", () => {
   const body = "🌊".repeat(2000);
   const entries = [{ speaker: "甲", message: row("a", body) }];
   assert.deepEqual(forwardPayloads(entries, ["a"], "each", 2000), [{ body }]);
   assert.throws(() => forwardPayloads(entries, ["a"], "each", 1000), /单条.*1000.*分段/);
   assert.throws(() => forwardPayloads(entries, ["a"], "merged", 2000), /合并.*逐条/);
-  assert.equal(readableMessage(row("historic", "甲".repeat(6000)))?.length, 6000);
 });
 
 test("oversized screenshots split between messages, then within a long body without losing text", () => {

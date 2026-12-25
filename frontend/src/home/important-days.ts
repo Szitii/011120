@@ -1,5 +1,6 @@
 import type { CompanionDay, CompanionDayChange } from "../../../contracts/chat.ts";
 import type { ChatClient } from "../chat/client.ts";
+import { countdown, daysUntil } from "./home-countdown.ts";
 
 const DAY_MS = 86_400_000;
 export const CUSTOM_LIMIT = 20;
@@ -37,18 +38,37 @@ export function nextDayScale(scale: DayScale): DayScale {
   return "days";
 }
 
+/** Months on the calendar: `count` months after `date`, and the last day of a month that is too short for it. */
+function monthsLater(date: string, count: number): number {
+  const [year, month, day] = date.split("-").map(Number);
+  return Math.min(Date.UTC(year, month - 1 + count, day), Date.UTC(year, month + count, 0));
+}
+
+/** `days` is what the pill says: the first day counts as day 1. */
 export function formatAnniversaryScale(days: number, startDate: string, scale: DayScale): { primary: string; unit: string } {
-  if (scale === "hours") {
-    return { primary: String(Math.max(0, days) * 24), unit: "小时" };
-  }
-  if (scale === "monthsDays") {
-    const safeDays = Math.max(0, days);
-    const months = Math.floor(safeDays / 30);
-    const remDays = safeDays % 30;
-    if (months <= 0) return { primary: String(remDays), unit: "天" };
-    return { primary: `${months} 个月 ${remDays}`, unit: "天" };
-  }
-  return { primary: String(Math.max(0, days)), unit: "天" };
+  const safeDays = Math.max(0, days);
+  if (scale === "hours") return { primary: String(safeDays * 24), unit: "小时" };
+  const today = monthsLater(startDate, 0) + (safeDays - 1) * DAY_MS;
+  if (scale === "days" || !Number.isFinite(today)) return { primary: String(safeDays), unit: "天" };
+  const end = new Date(today), [year, month] = startDate.split("-").map(Number);
+  let months = (end.getUTCFullYear() - year) * 12 + end.getUTCMonth() + 1 - month;
+  if (monthsLater(startDate, months) > today) months--;
+  if (months <= 0) return { primary: String(safeDays), unit: "天" };
+  const rest = Math.round((today - monthsLater(startDate, months)) / DAY_MS);
+  return rest === 0 ? { primary: String(months), unit: "个月" } : { primary: `${months} 个月 ${rest}`, unit: "天" };
+}
+
+/**
+ * How far off a day is. The user's own days come round every year, as on the home page; how long ago one was is told
+ * beside it (`since`), since for 第一次看海 that is the number that matters. A day that only happened once: just that.
+ */
+export function dayStatus(date: string, today: string, yearly: boolean): { label: string; diffDays: number; since?: string } | undefined {
+  const until = daysUntil(date, today);
+  if (until === undefined) return;
+  const passed = Math.round((Date.parse(today) - Date.parse(date)) / DAY_MS);
+  const ago = passed > 0 ? `${passed} 天前` : undefined;
+  if (ago && !yearly) return { label: ago, diffDays: -passed };
+  return { label: countdown(until), diffDays: until, ...(ago && { since: ago }) };
 }
 
 export function formatDayDotDate(dateStr: string): string {

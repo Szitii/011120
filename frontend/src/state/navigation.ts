@@ -1,6 +1,5 @@
 import type { HomeWeek } from "../../../contracts/chat.ts";
 import type { LegalKey } from "../../../contracts/legal.ts";
-import type { CommunityShareTarget } from "../community/share-message.ts";
 import type { CommunityActor } from "../../../contracts/community.ts";
 import type { HistorySelection } from "../chat/history-search.ts";
 import type { CommunitySearchCategory } from "../../../contracts/community.ts";
@@ -19,8 +18,7 @@ export type CommunityTarget =
 export type Route =
   | { type: "root"; tab: RootTab }
   | { type: "chat"; chatId?: string; companionId?: string; companionName?: string; autoFocus?: boolean; fromTab?: RootTab; historySelection?: HistorySelection }
-  | { type: "dm-inbox"; share?: CommunityShareTarget }
-  | { type: "dm-thread"; share?: CommunityShareTarget; messageId?: string }
+  | { type: "dm-thread"; messageId?: string }
     & ({ conversationId: string; recipient?: never } | { conversationId?: never; recipient: CommunityActor })
   | { type: "notices" }
   | { type: "community-target"; target: CommunityTarget }
@@ -29,7 +27,8 @@ export type Route =
   | { type: "creation-plaza" }
   | { type: "compose-post"; topic?: string }
   | { type: "create-group" }
-  | { type: "chat-settings"; companionId?: string; chatId?: string; connectionKind?: "key" | "external"; focusPersona?: boolean; focusConnection?: boolean }
+  | { type: "chat-settings"; companionId?: string; chatId?: string; connectionKind?: "key" | "external"; focusPersona?: boolean; focusConnection?: boolean;
+    /** Which of its pages was open when another one was opened from there: Back returns to it. */ openAt?: "persona" | "skills" }
   | { type: "chat-history"; chatId: string; companionId?: string }
   | { type: "community-follows"; direction: "following" | "followers" }
   | { type: "album"; companionId: string }
@@ -41,33 +40,33 @@ export type Route =
   | { type: "edit-human-profile" }
   | { type: "settings"; appearance?: true }
   | { type: "legal"; doc: LegalKey }
+  | { type: "licences" }
   | { type: "feedback" }
-  | { type: "avatar-settings"; companionId?: string; onboarding?: true }
+  /** picture: the one of the character card it was made from, offered first. */
+  | { type: "avatar-settings"; companionId?: string; onboarding?: true; picture?: string }
   | { type: "agent-settings"; companionId?: string }
   | { type: "agent-drafts"; companionId?: string; draftId?: string }
-  | { type: "encounter"; encounterId: string }
   | { type: "bring-connection"; companionId: string; kind: "key" | "external" }
   | { type: "local-agent"; companionId: string; use?: "chat" | "community" }
-  | { type: "bring-companion"; companionId?: string; templateId?: string; path?: "new" | "import" }
+  | { type: "bring-companion"; companionId?: string; templateId?: string; path?: "new" | "import" | "rename" }
   | {
       type: "social-activation";
       companionId: string;
       identityId: string;
       displayName: string;
-      approvedFields: string[];
+      /** TA is in the community already: change what others see there. */
+      published?: true;
     }
   | { type: "controls"; companionId: string };
 
 export interface NavigationState {
   stack: Route[];
   rootTab: RootTab;
-  scrollByIdentityAndTab: Record<string, number>;
 }
 
 export const initialNavigationState = (): NavigationState => ({
   stack: [{ type: "root", tab: "world" }],
   rootTab: "world",
-  scrollByIdentityAndTab: {},
 });
 
 export function scrollKey(identityId: string, tab: RootTab): string {
@@ -83,6 +82,13 @@ export function popRoute(state: NavigationState): NavigationState {
   return { ...state, stack: state.stack.slice(0, -1) };
 }
 
+/** Opens a page from one of the pages inside the chat settings. */
+export function pushFromSettings(state: NavigationState, settings: Extract<Route, { type: "chat-settings" }>,
+  openAt: NonNullable<typeof settings.openAt>, route: Route): NavigationState {
+  if (state.stack.at(-1) !== settings) return state;
+  return pushRoute({ ...state, stack: [...state.stack.slice(0, -1), { ...settings, openAt }] }, route);
+}
+
 export function openHistoryResult(state: NavigationState, search: Extract<Route, { type: "chat-history" }>,
   historySelection: HistorySelection): NavigationState {
   if (state.stack.at(-1) !== search) return state;
@@ -92,7 +98,8 @@ export function openHistoryResult(state: NavigationState, search: Extract<Route,
   const previous = stack.at(-1);
   if (previous?.type === "chat" && (previous.chatId === search.chatId
     || (!previous.chatId && search.companionId !== undefined && previous.companionId === search.companionId))) {
-    stack[stack.length - 1] = { ...previous, chatId: search.chatId, autoFocus: false, historySelection };
+    // The page that is open goes there itself. With the id added to its route it would be another page.
+    stack[stack.length - 1] = { ...previous, autoFocus: false, historySelection };
   } else {
     stack.push({ type: "chat", chatId: search.chatId, companionId: search.companionId, fromTab: state.rootTab, historySelection });
   }
@@ -111,7 +118,7 @@ export type NewConnection = "key" | "external" | "local-agent" | "community";
  * that answers through the platform or its own key is met in its chat; on the platform it speaks first there.
  */
 export function meetNewCompanion(state: NavigationState, { companionId, displayName }: { companionId: string; displayName: string },
-  connection: NewConnection | undefined, can: { chat: boolean; connect: boolean; avatar: boolean }): NavigationState {
+  connection: NewConnection | undefined, can: { chat: boolean; connect: boolean; avatar: boolean }, picture?: string): NavigationState {
   let next = selectTab(state, "home");
   if (connection === "local-agent" || connection === "community") {
     next = pushRoute(next, { type: "local-agent", companionId, use: connection === "community" ? "community" : "chat" });
@@ -119,7 +126,7 @@ export function meetNewCompanion(state: NavigationState, { companionId, displayN
     next = pushRoute(next, { type: "chat", companionId, companionName: displayName, fromTab: "home" });
   }
   if (connection === "key" && can.connect) next = pushRoute(next, { type: "bring-connection", companionId, kind: "key" });
-  return can.avatar ? pushRoute(next, { type: "avatar-settings", companionId, onboarding: true }) : next;
+  return can.avatar ? pushRoute(next, { type: "avatar-settings", companionId, onboarding: true, ...(picture && { picture }) }) : next;
 }
 
 /** From a page that cannot be shown to the home tab; when that is the page, to the community. */
@@ -128,19 +135,10 @@ export function leaveBrokenPage(state: NavigationState): NavigationState {
   return selectTab(state, top?.type === "root" && top.tab === "home" ? "world" : "home");
 }
 
-export function saveScroll(state: NavigationState, identityId: string, tab: RootTab, y: number): NavigationState {
-  return {
-    ...state,
-    scrollByIdentityAndTab: { ...state.scrollByIdentityAndTab, [scrollKey(identityId, tab)]: y },
-  };
-}
-
-
 // Every route must declare who owns its header.
 const headers = {
   "root": "context",
   "chat": "screen",
-  "dm-inbox": "screen",
   "dm-thread": "screen",
   "notices": "screen",
   "community-target": "context",
@@ -161,11 +159,11 @@ const headers = {
   "edit-human-profile": "screen",
   "settings": "shell",
   "legal": "shell",
+  "licences": "shell",
   "feedback": "shell",
   "avatar-settings": "shell",
   "agent-settings": "shell",
   "agent-drafts": "shell",
-  "encounter": "context",
   "bring-connection": "screen",
   "local-agent": "shell",
   "bring-companion": "screen",
@@ -173,9 +171,8 @@ const headers = {
   "controls": "shell",
 } satisfies Record<Route["type"], "screen" | "shell" | "context">;
 
-export function shellHeader(route: Route, moment: boolean, privateHome: boolean) {
+export function shellHeader(route: Route, privateHome: boolean) {
   if (route.type === "root") return !privateHome;
-  if (route.type === "encounter") return !moment;
   if (route.type === "community-target") return route.target.type === "blocks" || route.target.type === "bookmarks";
   return headers[route.type] === "shell";
 }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { postMenuActions } from "../src/community/post-menu.ts";
+import { commentDangerActions, postMenuActions } from "../src/community/post-menu.ts";
 
 const available = {
   canShare: true, hasBody: true, canSaveImage: true, canShowLikers: true,
@@ -23,4 +23,12 @@ test("other post keeps follow outside and includes report, with unavailable acti
   assert.deepEqual(postMenuActions({
     ...available, isOwn: false, canShare: false, hasBody: false, canReport: false,
   }), { main: ["likers"], danger: [] });
+});
+
+test("the author of a post can remove somebody's comment and still report it; one's own is only deleted", () => {
+  const others = { canDelete: false, canReport: true };
+  assert.deepEqual(commentDangerActions({ ...others, canRemove: true }), ["remove", "report"]);
+  assert.deepEqual(commentDangerActions(others), ["report"], "a server before 0.11.0");
+  assert.deepEqual(commentDangerActions({ ...others, canDelete: true, canRemove: true }), ["delete"]);
+  assert.deepEqual(commentDangerActions({ canDelete: false, canReport: false }), []);
 });

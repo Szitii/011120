@@ -4,7 +4,7 @@ import type { Chat, ChatMessage } from "../../contracts/chat.ts";
 import { highlightHistory } from "../src/chat/history-search.ts";
 import { favoriteDeliveryIndicator } from "../src/chat/favorite-delivery.ts";
 import { searchConversations, searchSnippet } from "../src/messages/global-search.ts";
-import { groupReviewNotices, noticeSummary, relativeMessageTime } from "../src/messages/message-refinements.ts";
+import { groupNotices, noticeSummary, relativeMessageTime } from "../src/messages/message-refinements.ts";
 
 const message = (id: string, body: string, sentAt: string): ChatMessage => ({
   id, body, sentAt, companionId: null, mentions: [], status: "SENT", failure: null, retryable: false,
@@ -56,13 +56,21 @@ test("review notifications group only contiguous unread rows from the same sende
     { id: "a3", reviewSender: "a", readAt: "2026-12-11" }, { id: "a4", reviewSender: "a" },
     { id: "other" }, { id: "a5", reviewSender: "a" }, { id: "a6", reviewSender: "a" },
   ];
-  assert.deepEqual(groupReviewNotices(rows).map(group => group.map(row => row.id)), [
+  assert.deepEqual(groupNotices(rows).map(group => group.map(row => row.id)), [
     ["a1", "a2"], ["b1", "b2"], ["a3"], ["a4"], ["other"], ["a5", "a6"],
   ]);
-  assert.deepEqual(groupReviewNotices([]), []);
+  assert.deepEqual(groupNotices([]), []);
   assert.equal(noticeSummary({ summary: " 第一行\n第二行 " }), "第一行 第二行");
   assert.equal(noticeSummary({ summary: " ", body: "正文" }), "正文");
   assert.equal(noticeSummary({ title: "审核草稿" }), undefined);
+});
+
+test("all likes of a post are one row at its latest like, read or not, and part nothing else", () => {
+  const rows = [
+    { id: "p1", likedPost: "p" }, { id: "a1", reviewSender: "a" }, { id: "p2", likedPost: "p", readAt: "2026-12-11" },
+    { id: "a2", reviewSender: "a" }, { id: "q1", likedPost: "q" }, { id: "comment" }, { id: "p3", likedPost: "p" },
+  ];
+  assert.deepEqual(groupNotices(rows).map(group => group.map(row => row.id)), [["p1", "p2", "p3"], ["a1", "a2"], ["q1"], ["comment"]]);
 });
 
 test("relative time uses local calendar boundaries and drops seconds", () => {

@@ -5,25 +5,29 @@ function dateValue(iso: string) {
   return Number.isFinite(value) && new Date(value).toISOString().slice(0, 10) === iso ? value : NaN;
 }
 
+/** Days from `today` until `date` comes round: a date still to come is itself, one gone by comes back every year. */
+export function daysUntil(date: string, today: string): number | undefined {
+  if (!Number.isFinite(dateValue(date)) || !Number.isFinite(dateValue(today))) return;
+  let target = date;
+  if (date < today) {
+    const suffix = date.slice(4);
+    let year = Number(today.slice(0, 4));
+    if (suffix < today.slice(4)) year++;
+    target = year + suffix;
+    // 2 月 29 日在平年按当月最后一天纪念。
+    if (suffix === "-02-29" && !Number.isFinite(dateValue(target))) target = year + "-02-28";
+  }
+  return (dateValue(target) - dateValue(today)) / 86400000;
+}
+
 function occasions(data?: CompanionDays) {
   if (!data) return [];
-  const today = dateValue(data.today);
-  if (!Number.isFinite(today)) return [];
   const entries = data.items.filter(item => !item.endedOn && item.kind === "CUSTOM")
     .map(item => ({ date: item.date, title: item.title?.trim() || "纪念日" }));
   if (data.together) entries.push({ date: data.together, title: "相伴纪念日" });
   return entries.flatMap(({ date, title }) => {
-    if (!Number.isFinite(dateValue(date))) return [];
-    let target = date;
-    if (date < data.today) {
-      const suffix = date.slice(4);
-      let year = Number(data.today.slice(0, 4));
-      if (suffix < data.today.slice(4)) year++;
-      target = year + suffix;
-      // 2 月 29 日在平年按当月最后一天纪念。
-      if (suffix === "-02-29" && !Number.isFinite(dateValue(target))) target = year + "-02-28";
-    }
-    return [{ title, days: (dateValue(target) - today) / 86400000 }];
+    const days = daysUntil(date, data.today);
+    return days === undefined ? [] : [{ title, days }];
   }).sort((a, b) => a.days - b.days);
 }
 

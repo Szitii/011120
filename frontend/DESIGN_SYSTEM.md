@@ -50,15 +50,24 @@
   - `src/components/BottomSheet.tsx`：`BottomSheet`（`visible`、`title`、`badge`、`glass`、`avoidKeyboard`、`actions`、`onClose`），自带 Grabber 下拉与右上角圆形 `×` 按钮。
   - `src/components/GlassConfirmSheet.tsx`：`GlassConfirmSheet`（`visible`、`title`、`message`、`confirmLabel`、`cancelLabel`、`danger`、`busy`、`onConfirm`、`onClose`），底部双胶囊布局，危险操作自动应用低饱和灰红。
   - `src/components/AppModal.tsx`：`Modal`。自己写全屏页或浮层时用它，不直接用 React Native 的 `Modal`：iOS 不能在一个弹层上再开一个，自动弹出的提醒靠它知道现在要等。
-  - `src/state/useUnaskedSheet.ts`：没人点、自己弹出来的弹层都用它（两小时提醒、到点提醒的询问）。正在打字、录音或开着别的弹层时打不开，过一会儿再试；同一时间只有一个。
+  - `src/state/useUnaskedSheet.ts`：没人点、自己弹出来的弹层都用它（两小时提醒、到点提醒和推送的询问）。正在打字、录音或开着别的弹层时打不开，过一会儿再试；同一时间只有一个。
+- **避开系统栏和键盘**：
+  - `src/components/SafeArea.tsx`：`SafeAreaView`。不从 `react-native` 拿：那一个在安卓上什么都不避开。
+  - `src/components/KeyboardSafeFormView.tsx`：带输入框的整页都用它，两种手机都会让出键盘；自己有滚动列表时加 `fixedContent`。
+  - 选了一项才在下面冒出来的内容用同一个文件里的 `OpensInSight` 包住：矮的手机上会自己滚到看得见的位置。
+  - 网页上多行输入框默认固定两行高：加上 `src/components/web-field.ts` 的 `growingField`，才会跟着字数长高。
 - **凝露加载器**：`src/components/DewdropLoader.tsx`
   - `DewdropLoader`：Props `size?: "sm" | "md" | "lg"`、`label?: string`、`accessibilityLabel?: string`、`style`。
 - **空态与异常态**：`src/components/GlassEmptyState.tsx`
   - `GlassEmptyState`：Props `icon`、`title`、`subtitle`、`actionLabel`、`onAction`、`retrying`（自动切为 `DewdropLoader` `sm`）、`secondaryActionLabel`、`onSecondaryAction`、`compact`。
 - **页面兜底**：`src/errors/ErrorBoundary.tsx`
   - `PageBoundary`：一页画不出来时，在原位换成「重试 / 回到首页」，其余页面照常可用。`TabDepthTransition` 与 `CommunityTransition` 已内置，其它二级页面由 `App.tsx` 统一包裹，新页面不必再加。整个 App 出错由 `AppBoundary` 接住。
+- **返回**：`src/state/EdgeSwipeBack.tsx`
+  - 页面要自己处理返回（先问一句、先收起菜单），用 `BackHandler.addEventListener("hardwareBackPress", …)`。安卓返回键、网页返回键和 iPhone 从左边滑都走它。左边 20 点以内不要放横向拖动。
+- **留在后面的页面**：`src/state/KeptPage.tsx`
+  - 点开下一页时不卸掉、回来还在原处的页面，在 `App.tsx` 里都用它包着。页面藏起来时，它的弹层（`AppModal`）跟着收起，回来再出现。
 - **顶部悬浮轻提示**：`src/components/TopGlassToast.tsx`
-  - `TopGlassToast`：Props `message?: string`、`icon`、`topOffset`、`onHide`，用于非阻塞报错与轻量状态提示。停留时间按字数算（`noticeTime`），最短 1.8 秒。
+  - `TopGlassToast`：Props `message?: string`、`icon`、`topOffset`、`onHide`，用于非阻塞报错与轻量状态提示。停留时间按字数算（`noticeTime`），最短 1.8 秒，出现时会被读屏念一次。
 
 ---
 
@@ -67,8 +76,10 @@
 ### 3.1 开屏与登录（`src/auth/AccountGate.tsx`）
 - 冷启动、恢复会话和退出登录沿用当前皮肤，禁止日常挂载或预加载水母场景。设置中仅保留主题选择和实时调色。
 - 登录恢复与落点选择必须提供可感知的等待状态，不设置装饰性最短停留时间。
+- 有没有家机，打开 App 都先到小家：没有家机时，那一页就是「带入已有家机／新建家机」。家机名单读取失败或超过 1.2 秒时留在社区。
 - 协议勾选（`LegalConsentBoxes`）默认不勾，「用户协议和隐私政策」与「敏感信息和境外存储」分成两个勾，每份标题都能点开全文。
 - 进不去 App 的整页（年龄、协议）都用 `AccessPage`：不管什么原因，官方支持、导出数据、退出登录、注销账号一直可用。
+- 冷启动连不上服务器时，先用这台手机存着的登录、身份和家机名单打开，后台继续问（`src/auth/last-identity.ts`）。只有服务器明确拒绝（停用、年龄、协议、登录失效）才换成整页；没有得到回答不能当成被退出登录，也不能当成功能关闭。
 - 退出登录会清掉没发出去的消息和草稿，任何入口都先问一句：设置页自己问，其它地方由 `AccountGate` 统一问。
 
 ### 3.2 小家（`src/components/PearlInteractiveRoom.tsx` & `src/home/PrivateHomeScreen.tsx`）
@@ -82,6 +93,7 @@
 - **消息交互**：保留长按气泡 `ChatDepthFocusMenu` 柔雾景深聚焦菜单（选中气泡 `scale: 1.03`）、`ChatBubbleMotionRow` 物理右滑引用、键盘弹起底部锚定（距底 `<= 120px` 自动锚定 `offset: 0`）及「回到底部」双态迷你胶囊 `ReturnToLatestPill`（`> 360px` 浮现，`↓ N 条新消息`）。
 
 ### 3.4 社区与设置（`src/community/CommunityScreen.tsx` & `src/settings/SettingsScreen.tsx`）
+- **返回时留在原处**：四个主页面、搜索、通知、关注与粉丝，以及最近三页社区页（动态、主页、话题）打开过就留在后面，用 `inactiveRoot` 藏起来，不卸掉。藏着的页面不发请求，变化等回到前面再读（`src/state/useWhenShown.ts`）；重读按原来的页数读（`src/community/read-pages.ts`）。
 - **社区**按 W53 待验布局，身份头像、推荐、关注、创作、搜索与加号同排。「创作」打开独立的创作广场，「＋」直接发动态。保留详情页 `CommunityTransition` `variant="detail"` 空间展开、`MediaLightbox` 物理下拉关闭、`ReactionIcon` 弹性缩放 + 银白涟漪，以及详情页底部 `PostDetailFloatingComposer` 悬浮玻璃胶囊（默认态左胶囊右点赞收藏，聚焦态弹性拉宽 + 银白焦点环 + 内嵌回复条）。
 - **设置**采用原生分组行，身份切换与主题皮肤各保留一处。主题用调色盘图标，进入新页面或编辑面板的行统一显示右箭头。云雾白预设圆球在浅底仍须可辨认，危险确认与直接动作不带跳转箭头。
 

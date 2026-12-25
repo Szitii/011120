@@ -40,9 +40,10 @@ type Playback = {
   duration?: number;
 };
 
-export function useVoicePlayback() {
+/** `visible`: the page is in front. Behind another one it says nothing. */
+export function useVoicePlayback(visible = true) {
   const player = useAudioPlayer();
-  const appActive = useAppIsActive();
+  const appActive = useAppIsActive() && visible;
   const [playback, setPlayback] = useState<Playback>();
   const source = useRef<Source | undefined>(undefined);
   const activeTrack = useRef<string | undefined>(undefined);

@@ -24,6 +24,7 @@ export function pushDestination(data: unknown, features: Pick<PlatformFeatures, 
   if ((kind === "DM" || kind === "DM_REQUEST") && features.userDms === true && isId(conversationId) && isId(messageId)) {
     return { tab: "messages", route: { type: "dm-thread", conversationId, messageId } };
   }
+  if (kind === "SUPPORT") return { tab: "messages", route: { type: "feedback" } };
   // Community destinations use the post and optional comment references in CommunityNotification.
   if ((kind === "COMMENT" || kind === "LIKE" || kind === "MENTION" || kind === "REPLY") && isId(postId)) {
     return { tab: "world", route: { type: "community-target", target: { type: "detail", id: postId,
@@ -42,7 +43,7 @@ export function deferPushNavigation(stack: NavigationState["stack"], overlayOpen
     switch (route.type) {
       case "compose-post": case "edit-human-profile": case "bring-companion": case "bring-connection":
       case "chat-settings": case "local-agent": case "agent-settings": case "agent-drafts":
-      case "feedback": case "important-days": case "diary": case "avatar-settings": case "create-group":
+      case "feedback": case "important-days": case "diary": case "avatar-settings": case "create-group": case "social-activation":
         return true;
       default: return false;
     }

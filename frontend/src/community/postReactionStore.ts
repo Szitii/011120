@@ -1,17 +1,23 @@
-import type { CommunityPost } from "../../../contracts/community.ts";
+import type { CommunityActor, CommunityComment, CommunityPost } from "../../../contracts/community.ts";
 
-export type PostReactionSnapshot = {
-  likedByMe: boolean;
-  likeCount: number;
-  bookmarkedByMe: boolean;
+/** What changed about a post, and nothing else: a list of liked posts must be able to tell a like from a comment. */
+export type PostChanges = Partial<Pick<CommunityPost, "likedByMe" | "likeCount" | "bookmarkedByMe" | "commentsCount">>;
+
+/** A comment that is not sent yet. `key` stays with the words: sent again after a lost answer, it is still one comment. */
+export type CommentDraft = {
+  text: string;
+  mentions: Pick<CommunityActor, "id" | "displayName" | "handle">[];
+  replyTarget?: CommunityComment;
+  key: string;
 };
+const KEPT_COMMENT_DRAFTS = 20;
 
 export type OptimisticPostEvent =
   | { type: "prepend"; post: CommunityPost }
   | { type: "replace"; tempId: string; post: CommunityPost }
   | { type: "remove"; tempId: string };
 
-type Listener = (viewerKey: string, postId: string, state: PostReactionSnapshot) => void;
+type Listener = (viewerKey: string, postId: string, changes: PostChanges) => void;
 type PrependListener = (viewerKey: string, event: OptimisticPostEvent) => void;
 
 type Pending = { value: boolean };
@@ -38,6 +44,7 @@ export function createPostStore(scope: string, viewerKey: string, limit = 200) {
   const entries = new Map<string, Entry>();
   const listeners = new Set<Listener>();
   const feedListeners = new Set<PrependListener>();
+  const commentDrafts = new Map<string, CommentDraft>();
   let pinned: string[] = [];
   let clock = 0;
   let invalidated = -1;
@@ -58,9 +65,10 @@ export function createPostStore(scope: string, viewerKey: string, limit = 200) {
       pinned = pinned.filter(item => item !== key);
     }
   }
-  function emit(entry: Entry) {
-    const { likedByMe, likeCount, bookmarkedByMe } = project(entry);
-    for (const notify of listeners) notify(viewerKey, entry.server.id, { likedByMe, likeCount, bookmarkedByMe });
+  function emit(entry: Entry, field: "pendingLike" | "pendingBookmark" | "commentsCount") {
+    const { likedByMe, likeCount, bookmarkedByMe, commentsCount } = project(entry);
+    const changes = field === "pendingLike" ? { likedByMe, likeCount } : field === "pendingBookmark" ? { bookmarkedByMe } : { commentsCount };
+    for (const notify of listeners) notify(viewerKey, entry.server.id, changes);
   }
   function feed(event: OptimisticPostEvent) {
     for (const notify of feedListeners) notify(viewerKey, event);
@@ -90,7 +98,7 @@ export function createPostStore(scope: string, viewerKey: string, limit = 200) {
     entry[field] = pending;
     entry.version = ++clock;
     touch(entry);
-    emit(entry);
+    emit(entry, field);
     function settle(result?: { liked: boolean; likeCount: number } | { bookmarked: boolean }) {
       if (entries.get(post.id) !== entry || entry[field] !== pending) return false;
       if (result && field === "pendingLike" && "liked" in result) {
@@ -102,10 +110,19 @@ export function createPostStore(scope: string, viewerKey: string, limit = 200) {
       delete entry[field];
       entry.version = ++clock;
       touch(entry);
-      emit(entry);
+      emit(entry, field);
       return true;
     }
     return { value: pending.value, settle };
+  }
+  /** The number of comments, just read or just changed: every list that shows the post follows. */
+  function setCommentsCount(id: string, commentsCount: number) {
+    const entry = entries.get(id);
+    if (!entry) return;
+    entry.server = { ...entry.server, commentsCount };
+    entry.version = ++clock;
+    touch(entry);
+    emit(entry, "commentsCount");
   }
   function forget(id: string) {
     invalidated = ++clock;
@@ -158,7 +175,15 @@ export function createPostStore(scope: string, viewerKey: string, limit = 200) {
   }
   return {
     scope, reset, ticket, version, validRead: (start: number) => start >= invalidated,
-    remember, snapshot, begin, forget, revokeAuthor, insert, publish,
+    remember, snapshot, begin, setCommentsCount, forget, revokeAuthor, insert, publish,
+    // Not emptied by reset(): a refused read is no reason to throw away what somebody is writing. Another account or identity has a store of its own.
+    commentDraft: (postId: string) => commentDrafts.get(postId),
+    keepCommentDraft(postId: string, draft?: CommentDraft) {
+      commentDrafts.delete(postId);
+      if (!draft) return;
+      commentDrafts.set(postId, draft);
+      if (commentDrafts.size > KEPT_COMMENT_DRAFTS) commentDrafts.delete(commentDrafts.keys().next().value!);
+    },
     cached: () => Array.from(entries.values(), project),
     prepended: () => pinned.flatMap(id => { const post = snapshot(id); return post ? [post] : []; }),
     isOptimisticPostPending: (id: string) => !!entries.get(id)?.publishing,

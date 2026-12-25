@@ -26,7 +26,7 @@ export function TabDepthTransition({
   children: React.ReactNode;
 }) {
   const reducedMotion = useReducedMotion();
-  const translateY = useRef(new Animated.Value(visible && !reducedMotion ? 0 : TAB_SWITCH_OFFSET_Y)).current;
+  const translateY = useRef(new Animated.Value(visible ? 0 : TAB_SWITCH_OFFSET_Y)).current;
   const opacity = useRef(new Animated.Value(visible ? 1 : 0)).current;
   const wasVisible = useRef(visible);
 

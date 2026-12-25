@@ -3,8 +3,8 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { AuthClient, AuthRetryableFetchError, isAuthRetryableFetchError } from "@supabase/auth-js";
 import * as SecureStore from "expo-secure-store";
 import { AppState, Platform } from "react-native";
-import { withRequestDeadline } from "../state/request-deadline.ts";
 import { AccountSession } from "./account-session.ts";
+import { authFetch, currentSession, parseStoredSession } from "./auth-fetch.ts";
 import { requestAccountDeletion } from "./account-deletion.ts";
 import type { AuthenticatedClientConfig } from "./config.ts";
 import { emailSignUp } from "./email-sign-up.ts";
@@ -28,9 +28,7 @@ export function createSupabaseAccount(config: AuthenticatedClientConfig) {
     url: new URL("/auth/v1", project).toString(),
     headers: { apikey: config.publishableKey },
     detectSessionInUrl: false,
-    fetch: (input: RequestInfo | URL, init?: RequestInit) => withRequestDeadline(
-      signal => fetch(input, { ...init, signal }), undefined, init?.signal ?? undefined,
-    ),
+    fetch: authFetch,
   };
   const auth = new AuthClient({
     ...options,
@@ -57,7 +55,8 @@ export function createSupabaseAccount(config: AuthenticatedClientConfig) {
   };
   const session = new AccountSession({
     onAuthStateChange: listener => auth.onAuthStateChange(listener),
-    getSession: () => auth.getSession(),
+    getSession: () => currentSession(auth),
+    storedSession: async () => parseStoredSession(web ? window.localStorage.getItem(storageKey) : await secureStorage.getItem(storageKey)),
     refreshSession: () => auth.refreshSession(),
     signInWithPassword: credentials => auth.signInWithPassword(credentials),
     reauthenticate: credentials => emailAuth().signInWithPassword(credentials),
@@ -84,10 +83,10 @@ export function createSupabaseAccount(config: AuthenticatedClientConfig) {
     updateUser: async (attributes, accessToken, signal) => {
       // AuthClient.updateUser reads mutable session storage again and saves the
       // result. Use the same Auth endpoint with the caller's captured session.
-      const response = await withRequestDeadline(deadline => fetch(new URL("/auth/v1/user", project).toString(), {
+      const response = await authFetch(new URL("/auth/v1/user", project), {
         method: "PUT",
         redirect: "error",
-        signal: deadline,
+        signal,
         headers: {
           ...options.headers,
           Authorization: `Bearer ${accessToken}`,
@@ -95,7 +94,7 @@ export function createSupabaseAccount(config: AuthenticatedClientConfig) {
           "X-Supabase-Api-Version": "2024-01-01",
         },
         body: JSON.stringify(attributes),
-      }), undefined, signal).catch(() => { throw new AuthRetryableFetchError("Authentication service unavailable", 0); });
+      }).catch(() => { throw new AuthRetryableFetchError("Authentication service unavailable", 0); });
       if ([502, 503, 504].includes(response.status)) {
         throw new AuthRetryableFetchError("Authentication service unavailable", response.status);
       }
@@ -139,6 +138,5 @@ export function createSupabaseAccount(config: AuthenticatedClientConfig) {
     resendSignUpCode: (email: string) => session.resendSignUpCode(email),
     resetPasswordForEmail: (email: string) => session.resetPasswordForEmail(email),
     completePasswordRecovery: (email: string, token: string, password: string) => session.completePasswordRecovery(email, token, password),
-    updatePassword: (password: string) => session.updatePassword(password),
   };
 }

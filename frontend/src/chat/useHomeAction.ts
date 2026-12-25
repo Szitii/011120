@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef } from "react";
 import type { ChatMessage } from "../../../contracts/chat.ts";
 import type { CompanionAction } from "../../../contracts/companion-actions.ts";
-import { roomReplies, roomSpeech } from "./homeReplies";
+import { roomReplies, roomSpeech, sendRetried } from "./homeReplies";
 import { ApiProblemError } from "../adapters/real-api";
 import { useAppIsActive } from "../state/useAppIsActive";
 import { makeIdempotencyKey, type ChatClient } from "./client";
@@ -10,6 +10,8 @@ export interface HomeActionCallbacks {
   onCompanionAction?: (action: CompanionAction) => void;
   onCompanionSpeech?: (body: string | null) => void;
   onReplyComplete?: () => void;
+  /** The two on the canvas play it out by themselves, so nothing else shows that TA never got it. */
+  onActionFailed?: () => void;
 }
 
 export function useHomeAction(
@@ -27,7 +29,6 @@ export function useHomeAction(
     if (!client || !companionId || !isActive || !appActive) return;
     const speech = roomSpeech(text => callbacksRef.current?.onCompanionSpeech?.(text));
     let active = true;
-    const retries = new Set<ReturnType<typeof setTimeout>>();
     const seenIds = new Set<string>();
     let pollTimer: ReturnType<typeof setTimeout> | undefined;
     let pollEpoch = 0;
@@ -70,31 +71,20 @@ export function useHomeAction(
 
     dispatch.current = action => {
       const key = makeIdempotencyKey("home-action");
-      const send = async (attempt: number) => {
-        try {
-          const result = await client.sendAction(companionId, action, key);
-          if (!active) return;
-          if (result.replying) {
-            pollEpoch++;
-            pollReplies(result.chatId, result.message, pollEpoch);
-          }
-        } catch (error) {
-          if (!active || attempt === 2 || (error instanceof ApiProblemError && error.status < 500)) return;
-          const timer = setTimeout(() => {
-            retries.delete(timer);
-            if (active) void send(attempt + 1);
-          }, 500 * (attempt + 1));
-          retries.add(timer);
+      void sendRetried(() => client.sendAction(companionId, action, key), () => !active).then(result => {
+        if (!active) return;
+        if (!result) callbacksRef.current?.onActionFailed?.();
+        else if (result.replying) {
+          pollEpoch++;
+          pollReplies(result.chatId, result.message, pollEpoch);
         }
-      };
-      void send(0);
+      });
     };
     return () => {
       active = false;
       speech.stop();
       dispatch.current = undefined;
       clearPoll();
-      retries.forEach(timer => clearTimeout(timer));
     };
   }, [client, companionId, isActive, appActive]);
 

@@ -73,5 +73,5 @@ export function errorReport(error: unknown, { at, componentStack, screen, osVers
 export function isExpected(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
   return error.name === "AbortError" || error.name === "NotAllowedError"
-    || /^(?:Failed to fetch|Load failed|NetworkError|Network request failed|Request timed out|Request cancelled|Storage request cancelled|Account session (?:changed|expired))/.test(error.message);
+    || /^(?:Failed to fetch|Load failed|NetworkError|Network request failed|fetch failed|Request timed out|Request cancelled|Storage request cancelled|Account session (?:changed|expired))/.test(error.message);
 }

@@ -7,7 +7,7 @@ import type { UiPalette } from "../theme/skinTokens";
 import { BringButton, BringField, Check, GlassCard } from "./BringControls";
 import type { ConnectionInput } from "../../../contracts/chat";
 import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
-import { connectionConsent, connectionMessage, providerPresets, validateExternal, validateApiKey, type ConnectionFeedback, type ProviderId } from "./connection-client";
+import { connectionConsent, connectionMessage, isModelRefused, providerPresets, validateExternal, validateApiKey, type ConnectionFeedback, type ProviderId } from "./connection-client";
 
 import { GlassConfirmSheet } from "../components/GlassConfirmSheet";
 import { DewdropLoader } from "../components/DewdropLoader";
@@ -112,6 +112,7 @@ export function ConnectionForm({ kind, onClose, closeLabel = "返回连接设置
       const outcomeResult = await submitConnection(outcome.input);
       if (mounted.current) {
         if (outcomeResult.result === "CONNECTED") setSecret("");
+        if (kind === "key" && isModelRefused(outcomeResult)) setEditModel(true);
         setResult(connectionMessage(outcomeResult, kind));
       }
     } catch (error) {
@@ -167,7 +168,7 @@ export function ConnectionForm({ kind, onClose, closeLabel = "返回连接设置
         </View>
         <View style={s.modelRow}>
           <Text style={[s.body, s.model]} numberOfLines={2}>{preset && model === preset.model
-            ? "推荐模型 · 已自动匹配" : model || "推荐模型 · 待选择"}</Text>
+            ? `推荐模型 · ${model}` : model || "推荐模型 · 待选择"}</Text>
           <Pressable accessibilityRole="button" accessibilityState={{ expanded: editModel }} disabled={busy || !provider}
             onPress={() => setEditModel(value => !value)} style={s.changeModel}>
             <Text style={s.link}>更换模型 ›</Text>

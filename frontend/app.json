@@ -3,11 +3,14 @@
     "name": "家机社区",
     "slug": "companion-social",
     "scheme": "companionsocial",
-    "version": "0.10.0",
+    "version": "0.11.0",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
     "android": {
       "allowBackup": false,
+      "permissions": [
+        "android.permission.SCHEDULE_EXACT_ALARM"
+      ],
       "blockedPermissions": [
         "android.permission.READ_MEDIA_IMAGES",
         "android.permission.READ_MEDIA_VIDEO",

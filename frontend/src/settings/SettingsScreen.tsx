@@ -8,7 +8,7 @@ import { Pressable } from "../components/TouchTarget";
 import Constants, { ExecutionEnvironment } from "expo-constants";
 import { APP_VERSION } from "../app-version";
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { MIN_PASSWORD_LENGTH, type SelfServiceResult } from "../auth/account-session";
+import { MIN_PASSWORD_LENGTH, type AccountBinding, type SelfServiceResult } from "../auth/account-session";
 import type { LocalDataChoice } from "../auth/account-data";
 import type { ChatClient } from "../chat/client";
 import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
@@ -24,7 +24,7 @@ import type { LegalKey } from "../../../contracts/legal";
 import { LEGAL_DOCUMENTS } from "./legal-documents";
 import { useSkin, useThemedStyles, TEXT_SIZES } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
-import { CHROME, RADIUS } from "../theme/layoutTokens";
+import { CHROME, RADIUS, SPACING } from "../theme/layoutTokens";
 import { useReducedMotion } from "../theme/motionTokens";
 import { WalletBalance } from "../wallet/WalletBalance";
 import { clearAppCache, formatCacheBytes, readPlaybackCacheBytes } from "./cache-management";
@@ -61,12 +61,13 @@ export function SettingsScreen({
   feedbackUnread = 0,
   communityPrivacy,
   onOpenLegal,
+  onOpenLicences,
   onOpenCovenant,
 }: {
   account?: {
     email?: string;
     signOut: (localData?: LocalDataChoice) => void;
-    updatePassword?: (password: string) => Promise<SelfServiceResult>;
+    updatePassword?: AccountBinding["updatePassword"];
   };
   outbox: ChatDraftStore["outbox"];
   exportAccount?: () => Promise<string>;
@@ -92,6 +93,7 @@ export function SettingsScreen({
   communityPrivacy?: ReturnType<typeof useCommunityPrivacy>;
   onOpenCovenant?: () => void;
   onOpenLegal?: (doc: LegalKey) => void;
+  onOpenLicences?: () => void;
 }) {
   const { skin, ui, textSize, setTextSize } = useSkin();
   const reducedMotion = useReducedMotion();
@@ -140,6 +142,7 @@ export function SettingsScreen({
     appearanceFade.stopAnimation();
     skinMistAnim.stopAnimation();
   }, [appearanceFade, skinMistAnim]);
+  const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [passwordVisible, setPasswordVisible] = useState(false);
@@ -240,8 +243,10 @@ export function SettingsScreen({
   const canOpenCity = cityApi && companionWeather === true;
 
   const canUpdatePassword = Boolean(account?.updatePassword);
+  const canSubmitPassword = !passwordSaving && !!currentPassword && !!newPassword && !!confirmPassword;
 
   function openPasswordSheet() {
+    setCurrentPassword("");
     setNewPassword("");
     setConfirmPassword("");
     setPasswordVisible(false);
@@ -253,6 +258,7 @@ export function SettingsScreen({
     if (passwordPendingRef.current) return;
     Keyboard.dismiss();
     closeOverlay("password");
+    setCurrentPassword("");
     setNewPassword("");
     setConfirmPassword("");
     setPasswordVisible(false);
@@ -275,9 +281,10 @@ export function SettingsScreen({
     setPasswordResult(undefined);
     Keyboard.dismiss();
     try {
-      const result = await account.updatePassword(newPassword);
+      const result = await account.updatePassword(currentPassword, newPassword);
       setPasswordResult(result);
       if (result.ok) {
+        setCurrentPassword("");
         setNewPassword("");
         setConfirmPassword("");
       }
@@ -331,7 +338,7 @@ export function SettingsScreen({
             <View style={styles.row}>
               <View style={styles.rowLeft}>
                 <View style={styles.rowIconWrap}>
-                  <Ionicons name="mail-outline" size={18} color={ui.accentInk} />
+                  <Ionicons name="mail-outline" size={18} color={ui.secondaryIcon} />
                 </View>
                 <Text style={styles.rowLabel}>登录邮箱</Text>
               </View>
@@ -339,7 +346,7 @@ export function SettingsScreen({
                 {account?.email ?? "未使用邮箱登录"}
               </Text>
             </View>
-            <View style={[styles.insetDivider, styles.insetDividerWithIcon]} />
+            <View style={styles.insetDivider} />
             <GlassSettingsRow kind="link"
               icon="key-outline" last={false}
               label="修改密码"
@@ -376,12 +383,12 @@ export function SettingsScreen({
             {pushStatus && <View style={styles.row}>
               <View style={styles.rowLeft}>
                 <View style={styles.rowIconWrap}>
-                  <Ionicons name="notifications-outline" size={18} color={ui.accentInk} />
+                  <Ionicons name="notifications-outline" size={18} color={ui.secondaryIcon} />
                 </View>
                 <Text style={styles.rowLabel}>系统通知</Text>
               </View>
               <Text style={styles.rowValue}>{{
-                off: "平台暂未开启", on: "此设备已连接", denied: "未获通知权限",
+                off: "平台暂未开启", on: "此设备已连接", ask: "还没有允许通知", denied: "未获通知权限",
                 unsupported: "此版本不支持推送", pending: "推送尚未就绪",
               }[pushStatus]}</Text>
             </View>}
@@ -393,6 +400,7 @@ export function SettingsScreen({
           </View>
           {!!notifications?.error && <GlassSettingsRow kind="action" label={notifications.error} onPress={notifications.retry} />}
           <Text style={styles.subLabel}>{pushStatus === "on" ? "在这台设备上接收家机消息横幅和系统推送。" :
+            pushStatus === "ask" ? "允许通知后，App 关着时也能收到消息。" :
             pushStatus === "denied" ? "如需系统推送，请在系统设置中允许通知。" : "开启后，在应用内显示消息横幅。"}</Text>
         </View>}
 
@@ -433,7 +441,7 @@ export function SettingsScreen({
                   done={exportDone}
                   onPress={() => void exportData()}
                 />
-                <View style={[styles.insetDivider, styles.insetDividerWithIcon]} />
+                <View style={styles.insetDivider} />
               </>
             )}
             {webCache ? (
@@ -475,6 +483,7 @@ export function SettingsScreen({
           <View style={styles.card}>
             {onOpenFeedback && <GlassSettingsRow kind="link" icon="chatbubble-ellipses-outline" label="意见反馈" onPress={onOpenFeedback}
               detail={feedbackUnread > 0 ? `${feedbackUnread > 99 ? "99+" : feedbackUnread} 条未读` : undefined} last={false} />}
+            {onOpenLicences && <GlassSettingsRow kind="link" icon="code-slash-outline" label="开源软件许可" onPress={onOpenLicences} last={false} />}
             <View style={styles.row}>
               <Text style={styles.rowLabel}>App 版本</Text>
               <Text selectable style={styles.rowValue}>{appVersion ?? versionFallback}</Text>
@@ -592,13 +601,13 @@ export function SettingsScreen({
         actions={canUpdatePassword && !passwordResult?.ok ? (
               <Pressable
                 accessibilityRole="button"
-                accessibilityState={{ disabled: passwordSaving || !newPassword || !confirmPassword }}
-                disabled={passwordSaving || !newPassword || !confirmPassword}
+                accessibilityState={{ disabled: !canSubmitPassword }}
+                disabled={!canSubmitPassword}
                 onPress={() => void submitPasswordChange()}
                 style={({ pressed }) => [
                   styles.primaryButton,
-                  (passwordSaving || !newPassword || !confirmPassword) && styles.buttonDisabled,
-                  pressed && !passwordSaving && { opacity: 0.82 },
+                  !canSubmitPassword && styles.buttonDisabled,
+                  pressed && { opacity: 0.82 },
                 ]}
               >
                 <Text style={styles.primaryButtonText}>
@@ -613,6 +622,25 @@ export function SettingsScreen({
             ) : null}
             {!passwordResult?.ok && (
               <>
+                <Text style={styles.fieldLabel}>当前密码</Text>
+                <View style={styles.passwordRow}>
+                  <WellTextInput
+                    accessibilityLabel="当前密码"
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    autoComplete="current-password"
+                    textContentType="password"
+                    placeholder="现在登录用的密码"
+                    placeholderTextColor={ui.muted}
+                    secureTextEntry
+                    editable={!passwordSaving}
+                    value={currentPassword}
+                    onChangeText={setCurrentPassword}
+                    containerStyle={styles.passwordWell}
+                    style={styles.passwordInput}
+                  />
+                </View>
+
                 <Text style={styles.fieldLabel}>新密码</Text>
                 <View style={styles.passwordRow}>
                   <WellTextInput
@@ -776,9 +804,10 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
     borderRadius: RADIUS.cardOuter,
     overflow: "hidden",
   },
+  // As a GlassSettingsRow is set: the two stand in the same cards.
   row: {
-    minHeight: 52,
-    paddingHorizontal: CHROME.screenInset,
+    minHeight: 48,
+    paddingHorizontal: SPACING.gridGap,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
@@ -788,16 +817,12 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   insetDivider: {
     height: StyleSheet.hairlineWidth,
     backgroundColor: ui.line,
-    marginLeft: CHROME.screenInset,
   },
-  insetDividerWithIcon: {
-    marginLeft: CHROME.screenInset + 28,
-  },
-  rowLeft: { flexDirection: "row", alignItems: "center", gap: 10, flexShrink: 1, minWidth: 0 },
+  rowLeft: { flexDirection: "row", alignItems: "center", gap: SPACING.concentricPadding, flexShrink: 1, minWidth: 0 },
   rowIconWrap: { width: 24, alignItems: "center", justifyContent: "center" },
-  rowLabel: { fontSize: 15, fontWeight: "600", color: ui.ink, flexShrink: 1 },
+  rowLabel: { fontSize: 14, fontWeight: "600", color: ui.ink, flexShrink: 1 },
   rowLabelDanger: { color: ui.danger },
-  rowValue: { fontSize: 13, color: ui.muted, flexShrink: 1, textAlign: "right" },
+  rowValue: { fontSize: 12, color: ui.muted, flexShrink: 1, textAlign: "right" },
   appearanceCard: {
     backgroundColor: ui.white,
     borderRadius: RADIUS.cardOuter,

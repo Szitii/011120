@@ -4,8 +4,9 @@ import type { ChatSettings, CompanionPersona, SupportPage } from "../../contract
 import type { DmConversation, DmList, DmPage } from "../../contracts/dms.ts";
 import type { LifeContinuityCollection, OwnerCompanionSummary } from "../src/contracts.ts";
 import { API } from "./addresses.ts";
-import { button, expect, live, signIn, tab, test, words } from "./app.ts";
+import { back, button, expect, live, signIn, tab, test, words } from "./app.ts";
 import { CHAT, DM, Refusal } from "./fake-api.ts";
+import { ACCOUNT } from "./fake-supabase.ts";
 
 // What somebody new meets in the first hours, page by page.
 test.skip(live, "要服务器给出特定的回答，只能对着假接口跑");
@@ -30,22 +31,22 @@ async function openChatSettings(page: Page) {
   await button(page, "聊天设置").click();
 }
 
-test("改过人设马上公开到社区：用的是最新的人设，没有可勾选的资料就不提勾选", async ({ page, api }) => {
+test("改过人设马上公开到社区：用的是最新的人设；服务器还收不了公开简介，就不提也不发", async ({ page, api }) => {
   const path = `/v0/companions/${COMPANION}/persona`;
   const persona: CompanionPersona = { companionId: COMPANION, displayName: "SampleCompanion", version: 1, updatedAt: AT, body: "爱看云。", dialogueExamples: "",
     identitySummary: "", personaTraits: "", speakingStyle: "", values: "", boundaries: "", aspirations: "" };
   api.instead.set("/v0/companions", { items: [companion] });
   api.instead.set(`GET ${path}`, persona);
-  const sent: string[] = [];
+  const sent: unknown[] = [];
   await page.route(url => url.href.startsWith(API) && [path, `/v0/companions/${COMPANION}/social-persona`].includes(url.pathname), route => {
     if (route.request().method() !== "PUT") return route.fallback();
     const headers = { "access-control-allow-origin": "*" };
-    const input = route.request().postDataJSON() as { body: string; sourceIdentityVersionId: string };
+    const input = route.request().postDataJSON() as { body: string; sourceIdentityVersionId: string; selections: unknown };
     if (route.request().url().endsWith("/persona")) {
       api.instead.set("/v0/companions", { items: [{ ...companion, identityId: V2, identityVersion: 2 }] });
       return route.fulfill({ status: 200, headers, json: { ...persona, version: 2, body: input.body } });
     }
-    sent.push(input.sourceIdentityVersionId);
+    sent.push([input.sourceIdentityVersionId, input.selections, "bio" in input]);
     if (input.sourceIdentityVersionId !== V2) return route.fulfill({ status: 409, headers, json: { status: 409, code: "REQUEST_CONFLICT", messageClass: "CONFLICT", retryHint: "REFRESH", traceId: "e2e" } });
     api.instead.set("/v0/companions", { items: [{ ...companion, identityId: V2, identityVersion: 2, socialReady: true, handle: "sample" }] });
     return route.fulfill({ status: 200, headers, json: { persona: { handle: "sample" }, twin: { id: "00000000-0000-0000-0000-0000000004a1" } } });
@@ -57,15 +58,15 @@ test("改过人设马上公开到社区：用的是最新的人设，没有可�
   await page.getByRole("textbox", { name: "人设正文" }).fill("爱看云，也爱下雨天。");
   await button(page, "完成").click();
   await expect(page.getByRole("textbox", { name: "人设正文" })).toHaveCount(0);
-  for (let step = 0; step < 3; step++) await page.goBack();
+  await back(page, 3);
   await tab(page, "我的").click();
   await button(page, /SampleCompanion.*主页/).click();
   await button(page, "尚未公开到社区，点击开启").click();
-  await expect(words(page, "主页会展示昵称。")).toBeVisible();
-  await expect(page.getByText("主页展示资料")).toHaveCount(0);
+  await expect(words(page, "主页会展示名字、头像、纪念章（在一起的天数等）。人设不会公开。")).toBeVisible();
+  await expect(page.getByText("公开简介")).toHaveCount(0);
   await button(page, "公开到社区").click();
   await expect(button(page, "公开到社区").or(button(page, "正在保存…"))).toHaveCount(0);
-  expect(sent).toEqual([V2]);
+  expect(sent).toEqual([[V2, [{ sourceField: "displayName", targetField: "displayName" }], false]]);
 });
 
 test("官方对话里的求助热线不写成处罚：不叫处理通知，也不请人申诉", async ({ page, api }) => {
@@ -92,11 +93,11 @@ test("搜索框里打的字看得清，不被旁边的玻璃盖住", async ({ pa
   await openChatSettings(page);
   await button(page, /查找聊天记录/).click();
   await clear("搜索聊天记录");
-  for (let step = 0; step < 3; step++) await page.goBack();
+  await back(page, 3);
   await tab(page, "社区").click();
   await button(page, "搜索社区").click();
   await clear("搜索社区");
-  await page.goBack();
+  await back(page);
   await button(page, "创作广场").click();
   await page.getByRole("tab", { name: "技能" }).click();
   await button(page, "搜索技能").click();
@@ -112,10 +113,12 @@ test("动态被内容规则拦下：提示说完整，看得到草稿还在", as
   await button(page, /，发布$/).click();
   const toast = page.getByText(/没有提交。请修改后再试。草稿已保留。$/);
   await expect(toast).toBeVisible();
+  // Read out by a screen reader too: it is gone in a few seconds.
+  await expect(page.getByRole("alert").filter({ has: toast })).toHaveCount(1);
   expect(await toast.evaluate(text => text.scrollHeight - text.clientHeight)).toBeLessThanOrEqual(1);
 });
 
-test("改密码时输入框占满一行", async ({ page }) => {
+test("改密码要先输对现在的密码；输入框占满一行", async ({ page }) => {
   await signIn(page);
   await tab(page, "我的").click();
   await button(page, "打开设置").click();
@@ -125,7 +128,19 @@ test("改密码时输入框占满一行", async ({ page }) => {
   const { x, width } = await box(field);
   expect((await box(eye)).x - (x + width)).toBeLessThanOrEqual(1);
   expect(width).toBeGreaterThan(280);
-  expect((await box(page.getByRole("textbox", { name: "确认新密码" }))).width).toBeGreaterThan(330);
+  const again = page.getByRole("textbox", { name: "确认新密码" }), current = page.getByRole("textbox", { name: "当前密码" });
+  expect((await box(again)).width).toBeGreaterThan(330);
+  await field.fill("another horse");
+  await again.fill("another horse");
+  await expect(button(page, "确认修改")).toBeDisabled();
+  await current.fill("not the password");
+  await button(page, "确认修改").click();
+  await expect(page.getByText("当前密码不对。")).toBeVisible();
+  const sent = page.waitForRequest(request => request.method() === "PUT" && request.url().endsWith("/auth/v1/user"));
+  await current.fill(ACCOUNT.password);
+  await button(page, "确认修改").click();
+  expect((await sent).postDataJSON()).toEqual({ password: "another horse", current_password: ACCOUNT.password });
+  await expect(page.getByText("密码已更新。")).toBeVisible();
 });
 
 test("家机活动设置改了没保存就返回：先问一句，丢弃了才走", async ({ page, api }) => {
@@ -142,19 +157,19 @@ test("家机活动设置改了没保存就返回：先问一句，丢弃了才�
     await expect(post).toBeVisible();
   };
   const post = page.getByRole("switch", { name: "发帖" });
-  const back = page.getByRole("button", { name: /^返回/ }).and(page.locator(':not([aria-hidden="true"] *)'));
+  const leave = page.getByRole("button", { name: /^返回/ }).and(page.locator(':not([aria-hidden="true"] *)'));
   await open();
-  await back.click();
+  await leave.click();
   await expect(post).toHaveCount(0);
 
   await open();
   await post.click();
-  await back.click();
+  await leave.click();
   await expect(page.getByText("丢弃本次编辑？")).toBeVisible();
   await button(page, "继续编辑").click();
   await expect(page.getByText("丢弃本次编辑？")).toHaveCount(0);
   await expect(post).toBeChecked();
-  await page.goBack();
+  await back(page);
   await button(page, "丢弃").click();
   await expect(post).toHaveCount(0);
 });
@@ -196,7 +211,7 @@ test("聊天外观、你的称呼、陌生人私信：字和按钮不贴边", as
   await button(page, /气泡皮肤与聊天背景/).click();
   await hasRoom(words(page, "气泡皮肤"), card);
   await hasRoom(button(page, "跟随全局皮肤").first(), card);
-  await page.goBack();
+  await back(page);
   await button(page, /你的称呼/).click();
   await hasRoom(page.getByText(/^填了以后/), card);
 

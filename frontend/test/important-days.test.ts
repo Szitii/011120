@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applyDayChange, changeDay, dayIssue, normalizeDay, offsetDay } from "../src/home/important-days.ts";
+import { daysTogether } from "../src/home/anniversary.ts";
+import { nextOccasion } from "../src/home/home-countdown.ts";
+import { applyDayChange, changeDay, dayIssue, dayStatus, findNearestUpcomingKey, formatAnniversaryScale, normalizeDay, offsetDay } from "../src/home/important-days.ts";
 
 test("重要日子兼容八位输入和粘贴，拒绝溢出日期", () => {
   for (const date of ["20240229", "2024/02/29", "2024-02-29"]) {
@@ -52,4 +54,39 @@ test("改日子原地更新；404 时看列表分清服务器太旧和日子已�
   assert.equal(await changeDay({}, "c", "a", change), "unsupported");
   const offline = server(async () => { throw new TypeError("offline"); }, [day]);
   await assert.rejects(changeDay(offline.client, "c", "a", change), /offline/);
+});
+
+test("同一个日子，列表和小家首页说的一样：每年一次的说还有几天，过去了多久写在旁边", () => {
+  const birthday = "1998-01-10";
+  const day = { kind: "CUSTOM" as const, id: "a", title: "TA 的生日", date: birthday, endedOn: null, createdAt: "" };
+  for (const today of ["2026-12-24", "2027-01-09", "2027-01-10", "2027-01-11"]) {
+    assert.equal(dayStatus(birthday, today, true)?.label, nextOccasion({ today, together: null, items: [day], firsts: [] })?.countdown);
+  }
+  assert.deepEqual(dayStatus(birthday, "2026-12-24", true), { label: "还有 17 天", diffDays: 17, since: "10575 天前" });
+  assert.deepEqual(dayStatus(birthday, "2027-01-10", true), { label: "就在今天", diffDays: 0, since: "10592 天前" });
+  assert.deepEqual(dayStatus("2024-02-29", "2027-02-28", true), { label: "就在今天", diffDays: 0, since: "1095 天前" });
+  assert.deepEqual(dayStatus("2027-05-01", "2026-12-24", true), { label: "还有 128 天", diffDays: 128 });
+  // 自动记录的「第一次」只发生一次。
+  assert.deepEqual(dayStatus("2026-08-07", "2026-12-24", false), { label: "139 天前", diffDays: -139 });
+  assert.equal(dayStatus("2023-02-29", "2026-12-24", true), undefined);
+  assert.equal(findNearestUpcomingKey([{ key: "birthday", diffDays: dayStatus(birthday, "2026-12-24", true)?.diffDays },
+    { key: "first", diffDays: dayStatus("2026-08-07", "2026-12-24", false)?.diffDays }]), "birthday");
+});
+
+test("几个月几天按日历算：满月、满年当天是整数，月末日期落在当月最后一天", () => {
+  const shown = (startDate: string, today: string) => {
+    const { primary, unit } = formatAnniversaryScale(daysTogether({ startDate, timeZone: "UTC" }, new Date(`${today}T12:00:00Z`))!, startDate, "monthsDays");
+    return `${primary} ${unit}`;
+  };
+  assert.equal(shown("2025-12-24", "2025-12-24"), "1 天");
+  assert.equal(shown("2025-12-24", "2026-01-23"), "31 天");
+  assert.equal(shown("2025-12-24", "2026-01-24"), "1 个月");
+  assert.equal(shown("2025-12-24", "2026-12-24"), "12 个月");
+  assert.equal(shown("2025-12-24", "2026-12-23"), "11 个月 29 天");
+  assert.equal(shown("2025-12-24", "2027-12-25"), "24 个月 1 天");
+  assert.equal(shown("2026-01-31", "2026-02-28"), "1 个月");
+  assert.equal(shown("2026-01-31", "2026-03-01"), "1 个月 1 天");
+  assert.equal(shown("2026-01-31", "2026-03-31"), "2 个月");
+  assert.equal(shown("2024-02-29", "2025-02-28"), "12 个月");
+  assert.equal(shown("2024-02-29", "2028-02-29"), "48 个月");
 });

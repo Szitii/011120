@@ -1,4 +1,4 @@
-import type { HomeChange, HomeWeek } from "../../../contracts/chat.ts";
+import type { DiaryEntry, HomeChange, HomeChanges, HomeWeek } from "../../../contracts/chat.ts";
 
 export function relationshipChanges(items: readonly HomeChange[]) {
   return items.filter(item => {
@@ -9,6 +9,34 @@ export function relationshipChanges(items: readonly HomeChange[]) {
       default: return false;
     }
   });
+}
+
+/** An entry the user has read on this phone. */
+export type DiaryMark = Pick<DiaryEntry, "id" | "writtenAt">;
+const MARKS = 30;
+
+export function readDiaryMarks(raw: string | null): DiaryMark[] {
+  try {
+    const value: unknown = raw === null ? [] : JSON.parse(raw);
+    return Array.isArray(value) ? value.filter((item): item is DiaryMark => typeof item?.id === "string" && typeof item.writtenAt === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+/** The newest ones are enough: the home page only speaks of what was written since it was last looked at. */
+export function addDiaryRead(marks: readonly DiaryMark[], mark: DiaryMark): DiaryMark[] {
+  return [mark, ...marks.filter(item => item.id !== mark.id)].sort((a, b) => Date.parse(b.writtenAt) - Date.parse(a.writtenAt)).slice(0, MARKS);
+}
+
+/** The server counts every entry written since `since`; the ones already read here are no news. The newest one is, until it was read itself. */
+export function withoutReadDiary(changes: HomeChanges, marks: readonly DiaryMark[]): HomeChanges {
+  const read = marks.filter(mark => Date.parse(mark.writtenAt) > Date.parse(changes.since));
+  return { ...changes, items: changes.items.flatMap(item => {
+    if (item.kind !== "DIARY") return item;
+    const count = Math.max(item.count - read.length, read.some(mark => mark.id === item.entryId) ? 0 : 1);
+    return count > 0 ? { ...item, count } : [];
+  }) };
 }
 
 export function homeChangeLabel(item: HomeChange, name?: string): string | undefined {

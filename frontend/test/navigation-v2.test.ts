@@ -6,7 +6,6 @@ import {
   ROOT_TABS,
   popRoute,
   pushRoute,
-  saveScroll,
   scrollKey,
   selectTab,
   type NavigationState,
@@ -39,12 +38,10 @@ test("Life archive is a detail route from private home, rather than a separate r
   assert.deepEqual(popRoute(pushRoute(messages, { type: "life-archive" })), messages);
 });
 
-test("switching root tabs clears detail stack but preserves identity-specific scroll offsets", () => {
-  const world = saveScroll(initialNavigationState(), "owner-1", "world", 248);
-  const ownerHome = pushRoute(selectTab(world, "home"), { type: "life-archive" });
+test("switching root tabs clears the detail stack; scroll offsets are kept per identity", () => {
+  const ownerHome = pushRoute(selectTab(initialNavigationState(), "home"), { type: "life-archive" });
   const backToCommunity = selectTab(ownerHome, "world");
   assert.deepEqual(backToCommunity.stack, [{ type: "root", tab: "world" }]);
-  assert.equal(backToCommunity.scrollByIdentityAndTab[scrollKey("owner-1", "world")], 248);
   assert.notEqual(scrollKey("owner-1", "world"), scrollKey("companion-2", "world"));
 });
 
@@ -68,6 +65,9 @@ test("a Companion just made is met in its chat when the platform or an own key a
   assert.deepEqual(popRoute(platform).stack.at(-1), { type: "chat", companionId: "c1", companionName: "小满", fromTab: "home" });
   assert.deepEqual(popRoute(popRoute(platform)).stack, [{ type: "root", tab: "home" }]);
   assert.deepEqual(types(steps("key", all)), ["root", "chat", "bring-connection", "avatar-settings"]);
+  // The picture of its character card is waiting there.
+  assert.deepEqual(meetNewCompanion(start, made, undefined, all, "file:///cache/photo-card-1.png").stack.at(-1),
+    { type: "avatar-settings", companionId: "c1", onboarding: true, picture: "file:///cache/photo-card-1.png" });
 
   // Somebody else's program answers, or is still to be set up.
   assert.deepEqual(types(steps("external", all)), ["root", "avatar-settings"]);

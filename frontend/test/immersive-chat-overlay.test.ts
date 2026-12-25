@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { formatRoomSpeechBubble, sliceImmersiveMessages } from "../src/home/immersiveChat.ts";
+import { formatRoomSpeechBubble, immersiveReplyProblem, sliceImmersiveMessages } from "../src/home/immersiveChat.ts";
 import type { ChatMessage } from "../../contracts/chat.ts";
 
 function msg(id: string, body: string | null, extra?: Partial<ChatMessage>): ChatMessage {
@@ -18,6 +18,7 @@ function msg(id: string, body: string | null, extra?: Partial<ChatMessage>): Cha
 }
 
 test("沉浸轻聊天浮层在收起与展开状态正确切片且保留纯图消息", () => {
+  // Newest first, as ChatPage has them.
   const items = [
     msg("1", "   "),
     msg("2", "第一句"),
@@ -25,9 +26,17 @@ test("沉浸轻聊天浮层在收起与展开状态正确切片且保留纯图�
     msg("4", "第三句"),
     msg("5", "第四句"),
     msg("6", "第五句"),
-  ];
+  ].reverse();
   assert.deepEqual(sliceImmersiveMessages(items, false).map(m => m.id), ["3", "4", "5", "6"]);
   assert.deepEqual(sliceImmersiveMessages(items, true).map(m => m.id), ["2", "3", "4", "5", "6"]);
+});
+
+test("最新一条回复没成时说出来，换成别的最新一条就不说", () => {
+  const failed = msg("2", null, { companionId: "c", status: "FAILED", failure: "ERROR" });
+  assert.match(immersiveReplyProblem([failed, msg("1", "在吗")])!, /没回成/);
+  assert.match(immersiveReplyProblem([{ ...failed, status: "BLOCKED" }])!, /安全检查/);
+  assert.equal(immersiveReplyProblem([msg("3", "再问一次"), failed]), undefined);
+  assert.equal(immersiveReplyProblem([]), undefined);
 });
 
 test("头顶短气泡限制在 30 字以内并规范空白", () => {

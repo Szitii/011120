@@ -49,6 +49,8 @@ export type PersistedOutboxEntry = {
   dispatched?: boolean;
   retryable?: boolean;
   invalidState?: boolean;
+  /** No answer came: it may have been sent all the same. */
+  unsure?: true;
   payload: PersistedOutboxPayload;
 };
 
@@ -135,7 +137,9 @@ export async function restorePersistedOutboxEntries(
   fileExists: OutboxFileCheck,
 ): Promise<RestoredOutboxEntry[]> {
   const restored: RestoredOutboxEntry[] = [];
-  for (const entry of entries) {
+  for (const stored of entries) {
+    // The app was closed while it waited for the answer.
+    const entry = stored.state === "sending" ? { ...stored, unsure: true as const } : stored;
     let fileMissing = false;
     if (entry.payload.kind === "message" || entry.payload.kind === "favorite") {
       for (const image of entry.payload.images) {

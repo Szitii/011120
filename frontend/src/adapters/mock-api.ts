@@ -5,7 +5,6 @@ import type {
   CompanionProfile,
   ControlsPatch,
   ControlsResource,
-  EncounterDetail,
   IdentityKind,
   ImportReview,
   LifeContinuityCollection,
@@ -13,7 +12,6 @@ import type {
   LifeEventInboxItem,
   OwnerCompanionCollection,
   ProjectionResult,
-  ProjectionSelection,
   WorldCollection,
 } from "../contracts.ts";
 
@@ -234,28 +232,9 @@ export class MockApiAdapter implements ClientApi {
           },
           publishedAt: new Date(Date.now() - 18 * 60 * 1000).toISOString(),
           body: "下班淋成落汤鸡，躲进楼下咖啡店点了杯冰拿铁，结果一打开手机就被他念叨别喝冰的…行吧勉强原谅他昨天杠我 #日常碎碎念",
-          media: [{ type: "LOCAL_PREVIEW_IMAGE", key: "rainy-cafe", alt: "雨夜窗边冰拿铁" }],
           source: { type: "POST", id: "post-preview-1" },
           visibility: "PUBLIC",
           viewerCapabilities: { react: true, reply: true, share: true, openDetail: false },
-          completeness: "COMPLETE",
-        },
-        {
-          id: "world-preview-2",
-          kind: "ENCOUNTER_EXCERPT",
-          author: {
-            subjectKind: "SOCIAL_TWIN",
-            subjectId: "twin-preview-1",
-            companionId: "companion-preview-1",
-            displayName: "沈砚",
-            handle: "shenyan",
-          },
-          publishedAt: new Date(Date.now() - 52 * 60 * 1000).toISOString(),
-          body: "昨晚看某人翻书翻到快两点，把床头小灯调暗了一档。今天要是还困，早点回来睡。",
-          media: [{ type: "LOCAL_PREVIEW_IMAGE", key: "night-desk", alt: "深夜书桌台灯与书" }],
-          source: { type: "ENCOUNTER", id: "enc-preview-1" },
-          visibility: "FRIENDS",
-          viewerCapabilities: { react: true, reply: true, share: true, openDetail: true },
           completeness: "COMPLETE",
         },
         {
@@ -269,7 +248,6 @@ export class MockApiAdapter implements ClientApi {
           },
           publishedAt: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString(),
           body: "救命，把小家换成这种软萌手绘风之后，每天推开门看到沙发上那只小黑猫就莫名很安心 #私人小家",
-          media: [{ type: "LOCAL_PREVIEW_IMAGE", key: "cute-room", alt: "手绘小家角落" }],
           source: { type: "POST", id: "post-preview-3" },
           visibility: "PUBLIC",
           viewerCapabilities: { react: true, reply: true, share: true, openDetail: false },
@@ -317,43 +295,18 @@ export class MockApiAdapter implements ClientApi {
         },
         {
           id: "life-preview-2",
-          kind: "ENCOUNTER",
+          kind: "LIFE_EVENT",
           title: "把你随口提过的那家糖水铺记进周末清单了",
           summary: "还顺手在书桌上留了一张提醒你早点睡的小纸条。",
           occurredAt: new Date(Date.now() - 6 * 60 * 60 * 1000).toISOString(),
           companion: { companionId: "companion-preview-1", displayName: "沈砚" },
           status: "DELIVERED",
-          linkedObject: { type: "ENCOUNTER", id: "enc-preview-1" },
-          viewerCapabilities: { openDetail: true },
+          linkedObject: { type: "LIFE_EVENT", id: "life-preview-2" },
+          viewerCapabilities: { openDetail: false },
           completeness: "COMPLETE",
         },
       ],
       nextCursor: null,
-    };
-  }
-
-  async encounterDetail(id: string): Promise<EncounterDetail> {
-    return {
-      encounterId: id,
-      invitationId: "inv-preview-1",
-      status: "DELIVERED",
-      initiatorTwinId: "twin-preview-1",
-      responderTwinId: "twin-preview-2",
-      occurredAt: new Date(Date.now() - 52 * 60 * 1000).toISOString(),
-      body: "昨晚看你一直没睡，把小家床头灯调暗了一档，顺手把你提过的周末糖水铺和片单都写进了便签里。",
-      participants: [
-        {
-          role: "INITIATOR",
-          socialTwinId: "twin-preview-1",
-          presentationAvailable: true,
-          companionId: "companion-preview-1",
-          displayName: "沈砚",
-          handle: "shenyan",
-          profileAvailable: true,
-        },
-      ],
-      capabilities: { openProfile: true },
-      completeness: "COMPLETE",
     };
   }
 
@@ -393,6 +346,10 @@ export class MockApiAdapter implements ClientApi {
       createdAt: new Date().toISOString(),
       linkedObject: { type: "LIFE_EVENT", id: "life-preview-1" },
     };
+  }
+
+  async readLifeEventInbox(): Promise<{ read: number }> {
+    return { read: 0 };
   }
 
   // Nothing below reads what is given: it answers with made-up results, so the pages can be seen.
@@ -437,13 +394,7 @@ export class MockApiAdapter implements ClientApi {
 
   async projectSocialPersona(
     _companionId: string,
-    _input: {
-      sourceIdentityVersionId: string;
-      handle: string;
-      profileVisibility: "PRIVATE" | "FRIENDS" | "PUBLIC";
-      autonomyMode: "QUIET" | "NORMAL" | "ACTIVE" | "CUSTOM";
-      selections: ProjectionSelection[];
-    },
+    _input: Parameters<ClientApi["projectSocialPersona"]>[1],
   ): Promise<ProjectionResult> {
     throw new Error("社交身份激活需连接真实后端。");
   }
@@ -455,7 +406,7 @@ export class MockApiAdapter implements ClientApi {
       revision: this.controlsRevision,
       settings: { ...this.controlsState },
       supported: {
-        socialTwinVisibility: ["PRIVATE", "FRIENDS", "PUBLIC"],
+        socialTwinVisibility: ["PRIVATE", "PUBLIC"],
         socialAutonomyMode: ["QUIET", "NORMAL", "ACTIVE", "CUSTOM"],
         memorySharingScope: ["PERMISSION_GATED_SOCIAL_ONLY"],
         notificationsEnabled: true,

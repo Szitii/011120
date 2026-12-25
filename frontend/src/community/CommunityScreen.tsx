@@ -4,19 +4,17 @@ import { ActionCapsule } from "./FollowCapsule";
 import { isOtherHuman } from "../dms/permission";
 import { opticalIcon } from "../components/optical-icon";
 import { relationships, type FollowTarget } from "./detailSnapshot";
-import { COMMUNITY_SUSPENDED, commentPlaceholder, communitySuspended, followLabel, publicHandle } from "./social-display";
+import { COMMUNITY_SUSPENDED, commentPlaceholder, communitySuspended, followLabel, ownCompanion, publicHandle } from "./social-display";
 import type { CommunityActor } from "../../../contracts/community";
 import { useThemedStyles } from "../theme/SkinProvider";
 import { ScreenSkeleton } from "../theme/ScreenSkeleton";
 import type { UiPalette } from "../theme/skinTokens";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, memo, type ComponentRef, type RefObject } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, memo, type ComponentRef, type RefObject } from "react";
 import {
   Animated,
   Keyboard,
   KeyboardAvoidingView,
   Platform,
-
-  SafeAreaView,
   FlatList,
   RefreshControl,
   StyleSheet,
@@ -24,13 +22,16 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { SafeAreaView } from "../components/SafeArea";
 import { Modal } from "../components/AppModal";
 import { Pressable } from "../components/TouchTarget";
 import { DewdropLoader } from "../components/DewdropLoader";
 import { GlassEmptyState } from "../components/GlassEmptyState";
 import { TopGlassToast } from "../components/TopGlassToast";
-import type { Chat } from "../../../contracts/chat.ts";
 import type { PostStore } from "./postReactionStore";
+import { mergeRows, readPages } from "./read-pages";
+import { useAppIsActive } from "../state/useAppIsActive";
+import { useWhenShown } from "../state/useWhenShown";
 import { setStringAsync } from "expo-clipboard";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import type {
@@ -55,6 +56,8 @@ import { findSharedCommentRoot } from "./shared-comment";
 import { CommunityRequestScope, IdentityRequestGuard, formatIdentityKey } from "./request-scope.ts";
 import {
   createFeedBucketStore,
+  feedOnReturn,
+  markFeedStale,
   recordBucketScrollOffset,
   shouldFetchFeedBucket,
   syncFeedBucketIdentity,
@@ -73,8 +76,9 @@ import { BottomSheet } from "../components/BottomSheet.tsx";
 import { ProgressiveBlurEdge } from "../components/ProgressiveBlurEdge";
 import { AmbientBackdrop } from "../components/AmbientBackdrop";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
+import { growingField } from "../components/web-field";
 import { GlassActionGroups, type GlassAction } from "../components/GlassActionGroups";
-import { postMenuActions, type PostMenuAction } from "./post-menu";
+import { commentDangerActions, postMenuActions, type CommentDangerAction, type PostMenuAction } from "./post-menu";
 import { File, Paths } from "expo-file-system";
 import { exportImageToLibrary } from "../album/mediaFiles";
 import { GlassConfirmSheet } from "../components/GlassConfirmSheet";
@@ -106,10 +110,6 @@ function buildPostShareUrl(postId: string): string | undefined {
   }
 }
 
-function mergeRows<T extends { id: string }>(previous: T[], incoming: T[]): T[] {
-  return [...new Map([...previous, ...incoming].map(item => [item.id, item])).values()];
-}
-
 type Data =
   | { type: "feed" | "bookmarks"; value: CommunityPage<CommunityPost> }
   | { type: "likers"; value: CommunityPage<CommunityLiker> }
@@ -121,9 +121,11 @@ export interface ManagedProfileActions {
   onChat?: () => void;
   onHome: () => void;
   onCommunitySettings: () => void;
-  menu: { label: string; onPress: () => void }[];
+  menu: Pick<GlassAction, "icon" | "label" | "onPress">[];
 }
 
+/** `by`: the user's companion who wrote it, and as whom it is deleted. `under`: somebody's comment under the viewer's post. */
+type DeleteTarget = { kind: "posts" | "comments"; id: string; by?: OwnerCompanionSummary; under?: boolean };
 type FeedTab = "RECOMMENDED" | "FOLLOWING";
 const EMPTY_PROFILE_STATS = { postsCount: 0, followersCount: 0, followingCount: 0 };
 const EMPTY_OWNED_COMPANIONS: OwnerCompanionSummary[] = [];
@@ -136,6 +138,7 @@ const HEADER_ACTION_ICON_SIZE = 18;
 const FEED_CARD_GUTTER = SPACING.gridGap;
 const FEED_MAX_WIDTH = 640;
 const MAX_COMMENT_LOOKUP_PAGES = 10;
+const DELETE_AS_COMPANION = "删除（以 TA 的身份）";
 
 export function CommunityScreen({
   store,
@@ -148,19 +151,21 @@ export function CommunityScreen({
   onTopicPress,
   renderFeedHeader,
   onOpenCreationPlaza,
+  onBringCompanion,
   onNavigate,
   onFollowList,
   onBack,
   revision = 0,
+  followRevision = 0,
   onChanged,
+  onFollowsChanged,
   onScroll,
   initialTarget,
   ownedCompanion,
   ownedCompanions,
-  listChats,
   shareChatClient,
   onMessagePerson,
-  shareDmClient,
+  shareDmClient, onBlocked,
   groupSendEnabled = false,
   getManagedActions,
   onEditHumanProfile,
@@ -177,20 +182,27 @@ export function CommunityScreen({
   onOwnProfileChange?: (profile?: CommunityProfile) => void;
   onTopicPress?: (topic: string) => void;
   onOpenCreationPlaza?: () => void;
+  /** Only while the user has no companion. */
+  onBringCompanion?: () => void;
   renderFeedHeader?: (tabs: React.ReactNode) => React.ReactNode;
   onNavigate: (target: CommunityTarget) => void;
   onFollowList: (direction: FollowDirection) => void;
   onBack: () => void;
+  /** Posts came or went, or how somebody is shown changed. */
   revision?: number;
+  /** The viewer followed somebody or stopped: the posts that were read stay as they are. */
+  followRevision?: number;
   onChanged: () => void;
+  onFollowsChanged: () => void;
   onScroll: (y: number) => void;
   initialTarget?: CommunityTarget;
   ownedCompanion?: OwnerCompanionSummary;
   ownedCompanions?: OwnerCompanionSummary[];
-  listChats?: () => Promise<{ items: Chat[] }>;
   shareChatClient?: ChatClient;
   onMessagePerson?: (person: CommunityActor) => void;
   shareDmClient?: DmClient;
+  /** Left out: a Companion was blocked, and with it whoever it belongs to. */
+  onBlocked?: (personId?: string) => Promise<void>;
   groupSendEnabled?: boolean;
   getManagedActions?: (companion: OwnerCompanionSummary) => ManagedProfileActions;
   onEditHumanProfile?: () => void;
@@ -214,6 +226,11 @@ export function CommunityScreen({
   const [unfollow, setUnfollow] = useState<FollowTarget>();
   const [commentLikeState, setCommentLikeState] = useState<Record<string, CommunityLike>>({});
   const page = useMemo<Page>(() => initialTarget ?? { type: "feed" }, [initialTarget]);
+  // Kept behind another page, this one asks for nothing. The main feed is read ahead while its tab is not open.
+  const shownRevision = useWhenShown(revision, visible || page.type === "feed");
+  const shownFollows = useWhenShown(followRevision, visible || page.type === "feed");
+  const [opened, open] = useState(visible || page.type === "feed");
+  if (visible && !opened) open(true);
   const [mode, setMode] = useState<FeedTab>("RECOMMENDED");
   const initialDetailSnapshot = page.type === "detail" ? store.snapshot(page.id) : undefined;
   const social = useMemo(() => relationships(client, viewer), [client, viewer.kind, viewer.id]);
@@ -230,25 +247,32 @@ export function CommunityScreen({
   const [ownUnavailable, setOwnUnavailable] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [threadRefresh, refreshThreads] = useState(0);
+  const [repliesChanged, refreshReplies] = useState(0);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const [error, setError] = useState("");
   const [failedRead, setFailedRead] = useState<{ cursor?: string }>();
-  const [commentDraft, setCommentDraft] = useState("");
-  const [replyTarget, setReplyTarget] = useState<CommunityComment>();
+  const draftPostId = page.type === "detail" ? page.id : undefined;
+  const [keptDraft] = useState(() => draftPostId ? store.commentDraft(draftPostId) : undefined);
+  const [commentDraft, setCommentDraft] = useState(keptDraft?.text ?? "");
+  const [replyTarget, setReplyTarget] = useState(keptDraft?.replyTarget);
   const [sentReply, setSentReply] = useState<{ rootId: string; id: string }>();
   const [resolvedComment, setResolvedComment] = useState<{ id: string; rootId?: string }>();
   const [latestSentCommentId, setLatestSentCommentId] = useState<string>();
   const composerInput = useRef<ComponentRef<typeof TextInput>>(null);
-  const [commentMentions, setCommentMentions] = useState<Mention[]>([]);
+  const [commentMentions, setCommentMentions] = useState<Mention[]>(keptDraft?.mentions ?? []);
   const commentComposer = useInlineComposer(composerInput, commentDraft, text => {
     setCommentDraft(text);
     commentKey.current = communityRequestKey();
   });
-  const commentKey = useRef(communityRequestKey());
+  const commentKey = useRef(keptDraft?.key ?? communityRequestKey());
+  useEffect(() => {
+    if (draftPostId) store.keepCommentDraft(draftPostId, commentDraft || commentMentions.length || replyTarget
+      ? { text: commentDraft, mentions: commentMentions, replyTarget, key: commentKey.current } : undefined);
+  }, [store, draftPostId, commentDraft, commentMentions, replyTarget]);
 
-  const [deleteTarget, setDeleteTarget] = useState<{ kind: "posts" | "comments"; id: string }>();
+  const [deleteTarget, setDeleteTarget] = useState<DeleteTarget>();
   const [shareTarget, setShareTarget] = useState<CommunityShare & { inAppOnly: boolean }>();
   const [commentActions, setCommentActions] = useState<CommunityComment>();
   const afterActionSheet = useRef<{ kind: "comment" | "post" | "profile"; run: () => void } | undefined>(undefined);
@@ -292,11 +316,16 @@ export function CommunityScreen({
     setModesPinned(pinned);
   }
   const restoreFeed = useRef(true);
-  const feedPages = useRef(0);
+  /** How many pages of this list were read (the main feed counts its own, for each tab). */
+  const listPages = useRef(0);
+  /** How many comments the post had when they were last read here. */
+  const commentsRead = useRef<number>(undefined);
   const wasHidden = useRef(false);
   useLayoutEffect(() => {
     if (!visible) {
       wasHidden.current = true;
+      // The page stays drawn, and the sheet it was left from would lie on top of the next one.
+      setBlockTarget(undefined);
       return;
     }
     if (!wasHidden.current) return;
@@ -310,6 +339,17 @@ export function CommunityScreen({
     });
     return () => cancelAnimationFrame(frame);
   }, [visible, page.type, mode, getFeedScrollRef]);
+  useLayoutEffect(() => {
+    if (!draftPostId) return;
+    if (!visible) composerInput.current?.blur();
+    if (!visible || !wasHidden.current) return;
+    // The same post may have been open further on, and the comment finished or sent there.
+    const kept = store.commentDraft(draftPostId);
+    setCommentDraft(kept?.text ?? "");
+    setCommentMentions(kept?.mentions ?? []);
+    setReplyTarget(kept?.replyTarget);
+    commentKey.current = kept?.key ?? communityRequestKey();
+  }, [visible, store, draftPostId]);
   const active = useRef(true);
   const profileScope = useRef<{ client: typeof client; key: string } | undefined>(undefined);
   const visibleProfile = useRef<CommunityProfile | undefined>(undefined);
@@ -338,7 +378,7 @@ export function CommunityScreen({
     }
   }, [identityGuard, scope, updateFeedBuckets, viewer.kind, viewer.id]);
 
-  const load = useCallback(async (cursor?: string, retainFeedDepth = false) => {
+  const load = useCallback(async (cursor?: string, retainDepth = false) => {
     let started = store.version();
     const current = scope.begin();
     setFailedRead(undefined);
@@ -350,25 +390,31 @@ export function CommunityScreen({
     setLoading(true);
     setError("");
     if (!cursor) commentCursors.current.clear();
-    if (!cursor && page.type === "feed") social.warm(client, viewer);
     const ownRequest = cursor || page.type === "likers" ? undefined : client.profile(viewer);
     void ownRequest?.then(
       (profile) => {
         if (current()) {
-          social.own = profile;
+          social.setOwn(profile);
           setOwn(profile);
           setOwnUnavailable(false);
         }
       },
       () => {
         if (current()) {
-          social.own = undefined;
+          social.setOwn();
           setOwn(undefined);
           setOwnUnavailable(true);
         }
       },
     );
     let profileReady = false;
+    const depth = retainDepth && !cursor ? listPages.current : 1;
+    // Pages read again with the first one; a page further down adds to them.
+    const readList = async <T extends { id: string }>(read: (cursor?: string) => Promise<CommunityPage<T>>) => {
+      const { pages, ...value } = await readPages(read, { cursor, depth, current });
+      if (current()) listPages.current = cursor ? listPages.current + 1 : pages;
+      return value;
+    };
     try {
       let next: Data;
       if (page.type === "profile") {
@@ -386,7 +432,7 @@ export function CommunityScreen({
               ? previous.value : { items: [], nextCursor: null },
           }));
         }
-        const value = await client.feed(viewer, { authorId: profile.id, ...(cursor ? { cursor } : {}) })
+        const value = await readList(cursor => client.feed(viewer, { authorId: profile.id, ...(cursor ? { cursor } : {}) }))
           .catch(error => {
             // A managed account can have a projection that's private to its own identity.
             if (current() && managedId && error instanceof ApiProblemError && (error.status === 403 || error.status === 404)) {
@@ -403,40 +449,34 @@ export function CommunityScreen({
           value,
         };
       } else if (page.type === "detail") {
-        next = { type: "detail", value: await client.detail(viewer, page.id, cursor) };
+        let post!: CommunityPost;
+        const comments = await readList(async cursor => {
+          const detail = await client.detail(viewer, page.id, cursor);
+          if (cursor && current()) commentCursors.current.add(cursor);
+          post = detail.post;
+          return detail.comments;
+        });
+        next = { type: "detail", value: { post, comments } };
       } else if (page.type === "bookmarks") {
-        if (!client.bookmarks) throw new Error("Bookmarks unavailable.");
-        const value = await client.bookmarks(viewer, cursor);
-        next = { type: "bookmarks", value: { ...value, nextCursor: value.nextCursor === cursor ? null : value.nextCursor } };
+        const { bookmarks } = client;
+        if (!bookmarks) throw new Error("Bookmarks unavailable.");
+        next = { type: "bookmarks", value: await readList(cursor => bookmarks(viewer, cursor)) };
       } else if (page.type === "likers") {
-        if (!client.likers) throw new Error("Likers unavailable.");
-        const value = await client.likers(viewer, page.id, cursor);
-        next = { type: "likers", value: { ...value, nextCursor: value.nextCursor === cursor ? null : value.nextCursor } };
+        const { likers } = client;
+        if (!likers) throw new Error("Likers unavailable.");
+        const value = await readList(cursor => likers(viewer, page.id, cursor));
+        for (const liker of value.items) social.heard(liker);
+        next = { type: "likers", value };
       } else if (page.type === "blocks") {
-        next = { type: "blocks", value: await client.blocks(viewer, cursor) };
+        next = { type: "blocks", value: await readList(cursor => client.blocks(viewer, cursor)) };
       } else {
         const topic = page.type === "topic" ? page.topic : undefined;
-        const apiMode: CommunityFeedMode = topic || mode === "RECOMMENDED" ? "LATEST" : mode;
-        const readFeed = (cursor?: string) => client.feed(viewer, { mode: apiMode, filter: "ALL", cursor, topic });
-        let value = await readFeed(cursor);
-        let pages = cursor ? feedPages.current + 1 : 1;
-        const cursors = new Set(cursor ? [cursor] : []);
-        const depth = retainFeedDepth && !cursor ? feedPages.current : pages;
-        while (current() && pages < depth && value.nextCursor && !cursors.has(value.nextCursor)) {
-          cursors.add(value.nextCursor);
-          const following = await readFeed(value.nextCursor);
-          value = { ...following, items: mergeRows(value.items, following.items) };
-          pages++;
-        }
-        if (!current()) return;
-        feedPages.current = pages;
-        next = { type: "feed", value: cursors.has(value.nextCursor ?? "") ? { ...value, nextCursor: null } : value };
+        next = { type: "feed", value: await readList(cursor => client.feed(viewer, { mode: "LATEST", filter: "ALL", cursor, topic })) };
       }
       if (!current()) return;
-      if (cursor && next.type === "detail") commentCursors.current.add(cursor);
       if (next.type === "profile") {
         visibleProfile.current = next.profile;
-        if (!managedId) social.following.set(next.profile.id, next.profile.following);
+        if (!managedId) social.heard(next.profile);
       }
       if (!store.validRead(started)) return;
       const withOverlay = (nextData: Data): Data => {
@@ -445,16 +485,16 @@ export function CommunityScreen({
           return { ...nextData, value: { ...nextData.value, post } };
         }
         if (nextData.type === "feed" || nextData.type === "profile" || nextData.type === "bookmarks") {
-          const rows = store.remember(nextData.value.items, started);
-          const recommended = nextData.type === "feed" && page.type === "feed" && mode === "RECOMMENDED";
-          const batch = recommended ? sortRecommendedPosts(rows) : rows;
-          const items = recommended && !cursor ? mergeRows(store.prepended(), batch) : batch;
-          return { ...nextData, value: { ...nextData.value, items } };
+          return { ...nextData, value: { ...nextData.value, items: store.remember(nextData.value.items, started) } };
         }
         return nextData;
       };
       if (next.type === "detail") setDetailCommentsReady(true);
       const overlaidNext = withOverlay(next);
+      if (overlaidNext.type === "detail") {
+        commentsRead.current = overlaidNext.value.post.commentsCount;
+        store.setCommentsCount(overlaidNext.value.post.id, commentsRead.current);
+      }
       setData((previous) => {
         if (!cursor || !previous || previous.type !== overlaidNext.type) return overlaidNext;
         if (overlaidNext.type === "detail" && previous.type === "detail") {
@@ -509,9 +549,18 @@ export function CommunityScreen({
         setLoading(false);
       }
     }
-  }, [client, store, viewer.kind, viewer.id, page, mode, scope, managedId, managedReady]);
+  }, [client, store, viewer.kind, viewer.id, page, scope, managedId, managedReady]);
 
-  const loadFeedBucket = useCallback(async (targetMode: FeedTab, cursor?: string, retainFeedDepth = false) => {
+  useEffect(() => {
+    const comments = visible && draftPostId ? store.snapshot(draftPostId)?.commentsCount : undefined;
+    // Back on a post that was open further on as well: a comment came or went there.
+    if (comments === undefined || commentsRead.current === undefined || comments === commentsRead.current) return;
+    refreshReplies(value => value + 1);
+    void load(undefined, true);
+  }, [visible, draftPostId, load, store]);
+
+  const loadFeedBucket = useCallback(async (targetMode: FeedTab, cursor?: string,
+    { retainDepth = false, quiet = false }: { retainDepth?: boolean; quiet?: boolean } = {}) => {
     if (!client) return;
     const started = store.version();
     const current = feedScopes.current[targetMode].begin();
@@ -521,20 +570,22 @@ export function CommunityScreen({
       loading: true,
       error: "",
       failedCursor: undefined,
+      // Taken off now, not when the rows arrive: a change in between marks the tab again.
+      stale: cursor ? bucket.stale : undefined,
     })));
     if (!cursor) {
-      social.warm(client, viewer);
       void client.profile(viewer).then(
         profile => {
           if (isCurrentIdentity() && active.current) {
-            social.own = profile;
+            social.setOwn(profile);
+            social.warm(client, viewer);
             setOwn(profile);
             setOwnUnavailable(false);
           }
         },
         () => {
           if (isCurrentIdentity() && active.current) {
-            social.own = undefined;
+            social.setOwn();
             setOwn(undefined);
             setOwnUnavailable(true);
           }
@@ -543,23 +594,16 @@ export function CommunityScreen({
     }
     try {
       const apiMode: CommunityFeedMode = targetMode === "RECOMMENDED" ? "LATEST" : targetMode;
-      const readFeed = (nextCursor?: string) => client.feed(viewer, { mode: apiMode, filter: "ALL", cursor: nextCursor });
-      let value = await readFeed(cursor);
-      const currentBucket = feedBucketsRef.current.buckets[targetMode];
-      let pages = cursor ? currentBucket.pages + 1 : 1;
-      const cursors = new Set(cursor ? [cursor] : []);
-      const depth = retainFeedDepth && !cursor ? Math.max(1, currentBucket.pages) : pages;
-      while (current() && isCurrentIdentity() && pages < depth && value.nextCursor && !cursors.has(value.nextCursor)) {
-        cursors.add(value.nextCursor);
-        const following = await readFeed(value.nextCursor);
-        value = { ...following, items: mergeRows(value.items, following.items) };
-        pages++;
-      }
+      const read = feedBucketsRef.current.buckets[targetMode].pages;
+      const { items: rows, nextCursor, pages } = await readPages(next => client.feed(viewer, { mode: apiMode, filter: "ALL", cursor: next }), {
+        cursor, depth: retainDepth && !cursor ? read : 1, current: () => current() && isCurrentIdentity(),
+        arrange: page => {
+          const posts = store.remember(page, started);
+          return targetMode === "RECOMMENDED" ? sortRecommendedPosts(posts) : posts;
+        },
+      });
       if (!current() || !isCurrentIdentity() || !store.validRead(started)) return;
-      const rows = store.remember(value.items, started);
-      const batch = targetMode === "RECOMMENDED" ? sortRecommendedPosts(rows) : rows;
-      const items = targetMode === "RECOMMENDED" && !cursor ? mergeRows(store.prepended(), batch) : batch;
-      const nextCursor = cursors.has(value.nextCursor ?? "") ? null : value.nextCursor;
+      const items = targetMode === "RECOMMENDED" && !cursor ? mergeRows(store.prepended(), rows) : rows;
       updateFeedBuckets(prev => updateFeedBucket(prev, targetMode, bucket => ({
         ...bucket,
         data: {
@@ -570,7 +614,8 @@ export function CommunityScreen({
         loading: false,
         error: "",
         failedCursor: undefined,
-        pages,
+        pages: cursor ? read + 1 : pages,
+        loadedAt: cursor ? bucket.loadedAt : Date.now(),
       })));
     } catch (e) {
       if (!current() || !isCurrentIdentity() || !store.validRead(started)) return;
@@ -582,27 +627,31 @@ export function CommunityScreen({
       updateFeedBuckets(prev => updateFeedBucket(prev, targetMode, bucket => ({
         ...bucket,
         loading: false,
-        error: message,
+        error: quiet ? "" : message,
         failedCursor: cursor,
+        // The old rows are still there, and still old.
+        stale: cursor ? bucket.stale : true,
       })));
     } finally {
       if (current() && isCurrentIdentity()) {
         updateFeedBuckets(prev => updateFeedBucket(prev, targetMode, bucket => (
-          bucket.loading ? { ...bucket, loading: false } : bucket
+          // Still loading here: the answer was dropped, a post in it was taken away meanwhile.
+          bucket.loading ? { ...bucket, loading: false, stale: cursor ? bucket.stale : true } : bucket
         )));
       }
     }
   }, [client, identityGuard, social, store, updateFeedBuckets, viewer.kind, viewer.id]);
 
+  const seen = useRef({ revision: shownRevision, follows: shownFollows });
   useEffect(() => {
     if (page.type === "feed") {
       setLoading(false);
-      if (shouldFetchFeedBucket(feedBucketsRef.current, mode)) {
-        void loadFeedBucket(mode);
-      }
+      if (shouldFetchFeedBucket(feedBucketsRef.current, mode)) void loadFeedBucket(mode, undefined, { retainDepth: true });
       return;
     }
-    feedPages.current = 0;
+    if (!opened) return;
+    seen.current = { revision: shownRevision, follows: shownFollows };
+    listPages.current = 0;
     const profileKey = page.type === "profile" ? JSON.stringify([viewer.kind, viewer.id,
       page.id, page.companionId, managedId, managedReady]) : undefined;
     const retainProfile = profileKey && profileScope.current?.client === client && profileScope.current?.key === profileKey;
@@ -618,7 +667,23 @@ export function CommunityScreen({
     }
     void load();
     return () => scope.invalidate();
-  }, [load, loadFeedBucket, mode, page, scope, viewer.kind, viewer.id]);
+  }, [load, loadFeedBucket, mode, opened, page, scope, viewer.kind, viewer.id]);
+
+  const appActive = useAppIsActive();
+  const inFront = visible && appActive;
+  /** The tab that was offered to be read again, by when it was read: read since, the offer is gone. */
+  const [offered, offer] = useState<number>();
+  useEffect(() => {
+    if (page.type !== "feed" || !inFront) return;
+    if (shouldFetchFeedBucket(feedBucketsRef.current, mode)) {
+      void loadFeedBucket(mode, undefined, { retainDepth: true });
+      return;
+    }
+    const bucket = feedBucketsRef.current.buckets[mode];
+    const next = feedOnReturn(bucket);
+    if (next === "reload") void loadFeedBucket(mode, undefined, { quiet: true });
+    offer(next === "offer" ? bucket.loadedAt : undefined);
+  }, [inFront, loadFeedBucket, mode, page.type]);
 
   useEffect(() => {
     const showEvent = Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
@@ -662,7 +727,7 @@ export function CommunityScreen({
         return;
       }
       setData(previous => {
-        if (event.type === "remove" && (previous?.type === "profile" || previous?.type === "bookmarks")) {
+        if (event.type === "remove" && (previous?.type === "feed" || previous?.type === "profile" || previous?.type === "bookmarks")) {
           return { ...previous, value: { ...previous.value, items: previous.value.items.filter(item => item.id !== event.tempId) } };
         }
         return previous;
@@ -670,19 +735,43 @@ export function CommunityScreen({
     });
   }, [store, page.type, updateFeedBuckets, viewer.kind, viewer.id]);
 
-  const seenRevision = useRef(revision);
   useEffect(() => {
-    if (seenRevision.current === revision) return;
-    seenRevision.current = revision;
-    if (page.type === "feed") void loadFeedBucket(mode, undefined, true);
-    else void load(undefined, true);
-  }, [load, loadFeedBucket, mode, page.type, revision]);
+    const postsChanged = seen.current.revision !== shownRevision;
+    if (!postsChanged && seen.current.follows === shownFollows) return;
+    seen.current = { revision: shownRevision, follows: shownFollows };
+    if (page.type === "feed") {
+      // The other tab is read when somebody goes there. A follow only changes who is in 关注.
+      for (const tab of postsChanged ? ["RECOMMENDED", "FOLLOWING"] as const : ["FOLLOWING"] as const) {
+        feedScopes.current[tab].invalidate();
+        updateFeedBuckets(prev => markFeedStale(prev, tab));
+      }
+      if (shouldFetchFeedBucket(feedBucketsRef.current, mode)) void loadFeedBucket(mode, undefined, { retainDepth: true });
+    } else if (postsChanged) {
+      void load(undefined, true);
+    } else if (page.type === "profile" && client && visibleProfile.current) {
+      const { id } = visibleProfile.current, { writes } = social;
+      void (managedId ? client.profile({ kind: "COMPANION", id: managedId }) : client.profile({ kind: viewer.kind, id: viewer.id }, page.id)).then(profile => {
+        // Asked before the last follow: what it says is over, and that follow asked again.
+        if (!active.current || writes !== social.writes || visibleProfile.current?.id !== id || profile.id !== id) return;
+        visibleProfile.current = profile;
+        setData(previous => previous?.type === "profile" && previous.profile.id === id ? { ...previous, profile } : previous);
+      }).catch(() => undefined);
+    } else {
+      const latest = <T extends { id: string; following?: boolean }>(row: T): T => {
+        const following = social.following.get(row.id);
+        return row.following === undefined || following === undefined || following === row.following ? row : { ...row, following };
+      };
+      setAuthorProfile(previous => previous && latest(previous));
+      setData(previous => previous?.type === "likers" ? { ...previous, value: { ...previous.value, items: previous.value.items.map(latest) } } : previous);
+    }
+  }, [client, load, loadFeedBucket, managedId, mode, page, shownFollows, shownRevision, social, updateFeedBuckets, viewer.kind, viewer.id]);
 
   async function mutate<T>(action: () => Promise<T>, options: {
     success?: (result: T) => void;
     write?: CommunityWriteAction;
     nextPage?: Page;
-    refreshCommunity?: boolean;
+    /** What the write changed on this page. Without it the page is read again before anything else can be done on it. */
+    after?: () => void;
   } = {}) {
     if (busyRef.current) return false;
     busyRef.current = true;
@@ -694,9 +783,11 @@ export function CommunityScreen({
       const result = await action();
       if (!active.current || !isCurrentIdentity()) return false;
       options.success?.(result);
-      if (options.nextPage || options.refreshCommunity) onChanged();
-      if (options.nextPage) navigate(options.nextPage, true);
-      else if (!options.refreshCommunity) await load();
+      if (options.nextPage) {
+        onChanged();
+        navigate(options.nextPage, true);
+      } else if (options.after) options.after();
+      else await load(undefined, true);
       return true;
     } catch (e) {
       if (active.current && isCurrentIdentity()) setError(communityWriteMessage(e, viewer.kind, options.write));
@@ -794,17 +885,18 @@ export function CommunityScreen({
     const inFlight = reactionInflight.current;
     setCommentLikeState(state => Object.fromEntries(Object.entries(state).filter(([key]) => inFlight.has(key))));
     refreshThreads(value => value + 1);
+    if (page.type !== "feed") social.forget();
     try {
-      if (page.type === "feed") await loadFeedBucket(mode, undefined, false);
+      if (page.type === "feed") await loadFeedBucket(mode);
       else await load();
     } finally {
       if (active.current) setRefreshing(false);
     }
   }
 
-  function remove(kind: "posts" | "comments", id: string) {
+  function remove(target: DeleteTarget) {
     if (busyRef.current) return;
-    setDeleteTarget({ kind, id });
+    setDeleteTarget(target);
   }
 
   const isTopic = page.type === "topic";
@@ -835,6 +927,8 @@ export function CommunityScreen({
   const targetReply = sentReply ?? (rootId && notificationTargetCommentId
     ? { rootId, id: notificationTargetCommentId } : undefined);
   const targetCommentId = targetReply?.rootId ?? notificationTargetCommentId;
+  // Taken away here: nobody looks for it any more.
+  const [removedComment, setRemovedComment] = useState<string>();
   const fetchReplies = useMemo(() => {
     const replies = client?.replies;
     return replies ? (id: string, cursor?: string) => replies(viewer, id, cursor) : undefined;
@@ -843,22 +937,22 @@ export function CommunityScreen({
     && data.value.comments.items.some(comment => comment.id === targetCommentId));
   const lookupLimitReached = commentCursors.current.size >= MAX_COMMENT_LOOKUP_PAGES;
   useEffect(() => {
-    if (!targetCommentId || targetCommentFound || !nextCursor || loading || busy || error || lookupLimitReached) return;
+    if (!visible || !targetCommentId || targetCommentFound || !nextCursor || loading || busy || error || lookupLimitReached) return;
     void load(nextCursor);
-  }, [targetCommentId, targetCommentFound, nextCursor, loading, busy, error, lookupLimitReached, load]);
+  }, [visible, targetCommentId, targetCommentFound, nextCursor, loading, busy, error, lookupLimitReached, load]);
 
   const loadedRoots = data?.type === "detail" ? data.value.comments.items : undefined;
   const locateNested = Boolean(notificationTargetCommentId && !suppliedRoot && !targetCommentFound && fetchReplies
     && loadedRoots && !loading && !error && (!nextCursor || lookupLimitReached));
   useEffect(() => {
-    if (!locateNested || !notificationTargetCommentId || !loadedRoots || !fetchReplies) return;
+    if (!visible || !locateNested || !notificationTargetCommentId || !loadedRoots || !fetchReplies || resolvedComment?.id === notificationTargetCommentId) return;
     let current = true;
     const id = notificationTargetCommentId;
     void findSharedCommentRoot(loadedRoots, id, fetchReplies, () => current).then(rootId => {
       if (current) setResolvedComment({ id, rootId });
     });
     return () => { current = false; };
-  }, [locateNested, notificationTargetCommentId, loadedRoots, fetchReplies]);
+  }, [visible, locateNested, notificationTargetCommentId, loadedRoots, fetchReplies, resolvedComment?.id]);
 
   function positionComment(id: string, offset: number) {
     if (positionedComment.current === id) return;
@@ -941,9 +1035,7 @@ export function CommunityScreen({
       }} />;
   }
   const profile = data?.type === "profile" ? data.profile : undefined;
-  const managed = ownedCompanion ?? (profile?.kind === "AI" && profile.handle
-    ? ownedCompanions?.find(item => item.handle === profile.handle)
-    : undefined);
+  const managed = ownedCompanion ?? ownCompanion(ownedCompanions, profile);
   const managedActions = managed && getManagedActions?.(managed);
   const showSocialActions = Boolean(profile && !profile.isSelf && !managedActions);
   const snapshot = page.type === "profile" && page.id && page.snapshot?.id === page.id ? page.snapshot : undefined;
@@ -959,62 +1051,48 @@ export function CommunityScreen({
   const detailPost = data?.type === "detail" ? data.value.post : undefined;
   const postAuthorId = detailPost?.author.id;
   const postIsOwn = Boolean(detailPost?.canDelete || (own && postAuthorId === own.id));
+  const postCompanion = postIsOwn ? undefined : ownCompanion(ownedCompanions, detailPost?.author);
   const target = profile ?? (postAuthorId && authorProfile?.id === postAuthorId ? authorProfile : undefined);
+  const authorRead = useRef("");
   useEffect(() => {
-    if (!client || !postAuthorId || postIsOwn) return;
+    const key = JSON.stringify([postAuthorId, shownRevision, threadRefresh]);
+    if (!visible || !client || !postAuthorId || postIsOwn || authorRead.current === key) return;
     let current = true;
     setAuthorReadFailed(false);
     const version = social.writes;
     void client.profile({ kind: viewer.kind, id: viewer.id }, postAuthorId).then(result => {
-      if (current && version === social.writes) {
-        social.following.set(result.id, result.following);
-        setAuthorProfile(result);
-      }
+      if (!current) return;
+      authorRead.current = key;
+      if (version !== social.writes) return;
+      social.heard(result);
+      setAuthorProfile(result);
     }).catch(() => {
       if (!current) return;
       setAuthorReadFailed(true);
       setShareNotice("暂时无法读取关注状态，请下拉刷新。");
     });
     return () => { current = false; };
-  }, [postAuthorId, postIsOwn, client, viewer.kind, viewer.id, revision, threadRefresh]);
+  }, [visible, postAuthorId, postIsOwn, client, viewer.kind, viewer.id, shownRevision, threadRefresh]);
 
   const followingId = target?.following && !target.isSelf && !managedActions ? target.id : undefined;
   useEffect(() => {
     setMutualId(followingId && social.followers.has(followingId) ? followingId : undefined);
-    if (!client || !followingId || !own?.followersCount) return;
+    if (!visible || !client || !followingId || !own?.followersCount || own.followsYou !== undefined) return;
     let current = true;
-    async function checkFollowers(api: CommunityClient, id: string) {
-      const seen = new Set<string>();
-      let cursor: string | undefined;
-      while (current) {
-        const result = await api.followers({ kind: viewer.kind, id: viewer.id }, cursor);
-        if (!current) return;
-        if (result.items.some(row => row.actor.id === id)) {
-          social.followers.add(id);
-          setMutualId(followingId);
-          return;
-        }
-        if (!result.nextCursor || seen.has(result.nextCursor)) {
-          social.followers.delete(id);
-          setMutualId(undefined);
-          return;
-        }
-        cursor = result.nextCursor;
-        seen.add(cursor);
-      }
-    }
-    void checkFollowers(client, followingId).catch(() => undefined);
+    const subject = { kind: viewer.kind, id: viewer.id };
+    void social.among(client, subject, "followers", [followingId], () => current).then(followers => {
+      if (current) setMutualId(followers.has(followingId) ? followingId : undefined);
+    }).catch(() => undefined);
     return () => { current = false; };
-  }, [client, followingId, viewer.kind, viewer.id, own?.followersCount, threadRefresh]);
+  }, [visible, client, social, followingId, viewer.kind, viewer.id, own?.followersCount, own?.followsYou, threadRefresh]);
 
   function changeFollow(person: FollowTarget) {
     if (!client || person.isSelf || busyRef.current) return;
     void mutate(() => client.follow(viewer, person.id, !person.following, communityRequestKey()), {
-      write: person.following ? "取关" : "关注", refreshCommunity: true,
+      write: person.following ? "取关" : "关注", after: onFollowsChanged,
       success: ({ following }) => {
         setUnfollow(undefined);
-        social.writes++;
-        social.following.set(person.id, following);
+        social.wrote(person.id, following);
         setAuthorProfile({ ...person, following });
         setData(previous => previous?.type === "profile" && previous.profile.id === person.id
           ? { ...previous, profile: { ...previous.profile, following } } : previous);
@@ -1022,7 +1100,7 @@ export function CommunityScreen({
     });
   }
   const followAction = target && !target.isSelf && !managedActions ? {
-    label: followLabel(target.following, mutualId === target.id), selected: target.following,
+    label: followLabel(target.following, target.followsYou ?? mutualId === target.id), selected: target.following,
     disabled: busy || (!target.following && !own?.canPublish),
     onPress: () => {
       setError("");
@@ -1113,6 +1191,14 @@ export function CommunityScreen({
       disabled={busy || loading || isPending} inFeed={isFeed || page.type === "profile"} pending={isPending} entranceIndex={entranceIndex} />;
   }
 
+  function feedToTop() {
+    feedY.current = 0;
+    feedBucketsRef.current = recordBucketScrollOffset(feedBucketsRef.current, mode, 0);
+    updateModesPinned(0);
+    onScroll(0);
+    getFeedScrollRef(mode).current?.scrollToOffset({ offset: 0, animated: !reducedMotion });
+  }
+
   const modeTabs = isFeed && !isTopic ? (
     <View style={modesPinned ? localStyles.stickyModes : undefined}>
       <ProgressiveBlurEdge edge="top" visible={modesPinned}
@@ -1129,14 +1215,7 @@ export function CommunityScreen({
                 accessibilityRole="tab"
                 accessibilityState={{ selected: active, disabled: busy }}
                 onPress={() => {
-                  if (mode === tab.key) {
-                    feedY.current = 0;
-                    updateFeedBuckets(prev => recordBucketScrollOffset(prev, mode, 0));
-                    updateModesPinned(0);
-                    onScroll(0);
-                    getFeedScrollRef(mode).current?.scrollToOffset({ offset: 0, animated: !reducedMotion });
-                    return;
-                  }
+                  if (mode === tab.key) return feedToTop();
                   const nextOffset = feedBucketsRef.current.buckets[tab.key].scrollOffset;
                   feedY.current = nextOffset;
                   updateModesPinned(nextOffset);
@@ -1215,10 +1294,10 @@ export function CommunityScreen({
   }
 
   const postMenu = detailPost ? postMenuActions({
-    isOwn: postIsOwn, canShare: detailPost.visibility === "PUBLIC" || Boolean(shareChatClient || shareDmClient), hasBody: Boolean(detailPost.body.trim()),
+    isOwn: postIsOwn || !!postCompanion, canShare: detailPost.visibility === "PUBLIC" || Boolean(shareChatClient || shareDmClient), hasBody: Boolean(detailPost.body.trim()),
     canSaveImage: Platform.OS !== "web" && Boolean(client?.postMediaSource && detailPost.media?.some(item => item.kind === "IMAGE")),
     canShowLikers: Boolean(client?.likers && detailPost.likeCount > 0),
-    canReport: Boolean(own), canDelete: detailPost.canDelete,
+    canReport: Boolean(own), canDelete: detailPost.canDelete || !!postCompanion,
   }) : { main: [], danger: [] };
   const hasPostMenu = postMenu.main.length + postMenu.danger.length > 0;
   function postMenuRow(key: PostMenuAction, post: CommunityPost): GlassAction {
@@ -1228,15 +1307,28 @@ export function CommunityScreen({
       save: { label: "保存图片", icon: "download-outline", onPress: () => void savePostImages(post) },
       likers: { label: "查看赞过的人", icon: "heart-outline", onPress: () => navigate({ type: "likers", id: post.id }) },
       report: { label: "举报动态", icon: "flag-outline", onPress: () => setReportTarget({ kind: "POST", id: post.id }) },
-      delete: { label: "删除动态", icon: "trash-outline", onPress: () => remove("posts", post.id) },
+      delete: { label: postCompanion ? DELETE_AS_COMPANION : "删除动态", icon: "trash-outline",
+        onPress: () => remove({ kind: "posts", id: post.id, by: postCompanion }) },
     };
     const action = actions[key];
     return { ...action, key, onPress: () => closeActionSheet("post", action.onPress) };
   }
 
+  const commentCompanion = commentActions && !commentActions.canDelete ? ownCompanion(ownedCompanions, commentActions.author) : undefined;
+  const commentDanger = commentActions ? commentDangerActions({ canDelete: commentActions.canDelete || !!commentCompanion,
+    canRemove: commentActions.canRemove, canReport: Boolean(own && commentActions.author.id !== own.id) }) : [];
+  const commentDangerRows: Record<CommentDangerAction, Omit<GlassAction, "key"> & { hint?: string }> = {
+    remove: { label: "移除", hint: "移除评论", icon: "remove-circle-outline", onPress: () => commentActions && remove({ kind: "comments", id: commentActions.id, under: true }) },
+    report: { label: "举报", icon: "flag-outline", onPress: () => commentActions && setReportTarget({ kind: "COMMENT", id: commentActions.id }) },
+    delete: { label: commentCompanion ? DELETE_AS_COMPANION : "删除", hint: commentCompanion ? undefined : "删除评论", icon: "trash-outline",
+      onPress: () => commentActions && remove({ kind: "comments", id: commentActions.id, by: commentCompanion }) },
+  };
+
   const hasDetailHeader = page.type === "profile" || page.type === "detail" || page.type === "likers" || isTopic;
-  const likerFollows = useListFollows(client, viewer,
-    data?.type === "likers" ? data.value.items.map(actor => actor.id) : [], revision, onChanged);
+  const likers = data?.type === "likers" ? data.value.items : [];
+  const toldFollows = new Map(likers.flatMap(({ id, following, followsYou }) => following === undefined ? [] : [[id, { following, followsYou }]]));
+  const likerFollows = useListFollows(client, viewer, likers.map(actor => actor.id), shownRevision + shownFollows, onFollowsChanged,
+    toldFollows.size ? toldFollows : undefined);
   const activeError = isMainFeed ? (activeFeedBucket.error || error) : error;
   const activeFailedRead = isMainFeed
     ? (activeFeedBucket.error ? { cursor: activeFeedBucket.failedCursor } : undefined)
@@ -1255,7 +1347,7 @@ export function CommunityScreen({
           retrying={activeLoading || busy}
           onAction={() => {
             if (isMainFeed) void loadFeedBucket(mode, activeFeedBucket.data ? activeFailedRead.cursor : undefined);
-            else void load(data ? activeFailedRead.cursor : undefined);
+            else void load(data ? activeFailedRead.cursor : undefined, true);
           }}
           compact
         />
@@ -1355,7 +1447,10 @@ export function CommunityScreen({
                       getFeedScrollRef("RECOMMENDED").current?.scrollToOffset({ offset: nextOffset, animated: false });
                     }
                   });
-                }} /> : onOpenCreationPlaza && <Button label="逛逛创作广场" onPress={onOpenCreationPlaza} />
+                }} /> : <>
+                  {onBringCompanion && <Button label="带 TA 过来" primary onPress={onBringCompanion} />}
+                  {onOpenCreationPlaza && <Button label="逛逛创作广场" onPress={onOpenCreationPlaza} />}
+                </>
               )}
             </View>
           ) : null;
@@ -1392,7 +1487,8 @@ export function CommunityScreen({
           updateModesPinned(offset);
           if (wasHidden.current) return;
           feedY.current = offset;
-          updateFeedBuckets(prev => recordBucketScrollOffset(prev, tabKey, offset));
+          // Nothing on the screen depends on it, so nothing is drawn again for it.
+          feedBucketsRef.current = recordBucketScrollOffset(feedBucketsRef.current, tabKey, offset);
           const now = Date.now();
           if (now - lastFeedSave.current >= 120) {
             lastFeedSave.current = now;
@@ -1457,6 +1553,16 @@ export function CommunityScreen({
         <View style={{ flex: 1 }}>
           {renderMainFeedList("RECOMMENDED")}
           {renderMainFeedList("FOLLOWING")}
+          {offered !== undefined && offered === activeFeedBucket.loadedAt && (
+            <PressableScale variant="capsule" haptic="impactLight" accessibilityRole="button" accessibilityLabel="看最新动态"
+              onPress={() => { feedToTop(); void refresh(); }}
+              style={[localStyles.latestPill, SOFT_SURFACE_SHADOW, { bottom: (feedBottomClearance ?? 0) + SPACING.gridGap }]}
+              contentStyle={localStyles.latestPillInner}>
+              <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.pill} style={StyleSheet.absoluteFill} />
+              <Ionicons name="arrow-up" size={14} color={ui.accentInk} />
+              <Text style={localStyles.latestPillText}>看最新动态</Text>
+            </PressableScale>
+          )}
         </View>
       ) : (
       <FlatList
@@ -1491,7 +1597,7 @@ export function CommunityScreen({
           return <View style={[localStyles.fullWidthPost, page.type === "profile" && localStyles.profileWidth]}>{renderPost(item.post, index)}</View>;
         }}
         ListFooterComponent={nextCursor ? <Button disabled={loading || busy} label={loading ? "正在加载…" : error ? "重试加载更多" : "加载更多"} onPress={() => void load(nextCursor)} /> : undefined}
-        onEndReached={() => { if (!targetCommentId && nextCursor && !loading && !busy && !error && !failedRead) void load(nextCursor); }}
+        onEndReached={() => { if (visible && !targetCommentId && nextCursor && !loading && !busy && !error && !failedRead) void load(nextCursor); }}
         onEndReachedThreshold={0.4}
         keyboardShouldPersistTaps="handled"
         refreshControl={
@@ -1510,8 +1616,7 @@ export function CommunityScreen({
           page.type === "profile" && localStyles.profileWidth,
           page.type === "detail" && showComposer && { paddingBottom: 112 },
         ]}
-        onScrollEndDrag={isFeed ? () => onScroll(feedY.current) : undefined}
-        onMomentumScrollEnd={isFeed ? () => onScroll(feedY.current) : undefined}
+        onScroll={event => { if (visible && !wasHidden.current) feedY.current = event.nativeEvent.contentOffset.y; }}
         scrollEventThrottle={16}
         ListHeaderComponent={isFeed ? undefined : <View style={localStyles.statusStack}>
           {!hasDetailHeader && (
@@ -1558,7 +1663,7 @@ export function CommunityScreen({
         )}
 
         {client?.profileBadges && profile?.kind === "AI" && profile.id && (
-          <PublicBadgeWall key={JSON.stringify([viewer.kind, viewer.id, profile.id, revision])}
+          <PublicBadgeWall key={JSON.stringify([viewer.kind, viewer.id, profile.id, shownRevision])}
             client={client} viewer={viewer} id={profile.id} />
         )}
 
@@ -1614,7 +1719,7 @@ export function CommunityScreen({
                 评论（{data.value.post.commentsCount}）
               </Text>
             )}
-            {targetCommentId && !targetCommentFound && !loading && !error && (!nextCursor || lookupLimitReached) && (
+            {targetCommentId && targetCommentId !== removedComment && !targetCommentFound && !loading && !error && (!nextCursor || lookupLimitReached) && (
               <Text accessibilityLiveRegion="polite" style={s.meta}>
                 {locateNested && resolvedComment?.id !== notificationTargetCommentId ? "正在定位这条评论…"
                   : nextCursor ? "暂未定位到这条评论，可以继续加载。" : "暂未定位到这条评论。"}
@@ -1625,7 +1730,7 @@ export function CommunityScreen({
                 targetId={targetReply?.rootId === comment.id ? targetReply.id : undefined}
                 notificationTargetId={notificationTargetCommentId}
                 highlighted={!sentReply && comment.id === notificationTargetCommentId && !targetReply}
-                revision={revision + threadRefresh}
+                revision={shownRevision + threadRefresh + repliesChanged}
                 read={fetchReplies} renderComment={renderComment} onPosition={positionComment} />
             ))}
             {placeholder === "loading" ? (
@@ -1712,7 +1817,7 @@ export function CommunityScreen({
           suggestions={own && !busy && commentComposer.token?.marker === "@" && <MentionPicker
             client={client} viewer={viewer} selfId={own.id} input={commentComposer.token.query}
             related={[data.value.post.author, ...data.value.comments.items.map(comment => comment.author)]}
-            ownedCompanions={ownedCompanions} listChats={listChats} selected={commentMentions}
+            ownedCompanions={ownedCompanions} selected={commentMentions}
             onChange={(mentions, inserted) => {
               if (inserted) setCommentDraft(commentComposer.insert(`@${inserted.displayName}`, true));
               editCommentMentions(mentions);
@@ -1724,37 +1829,37 @@ export function CommunityScreen({
           onSubmit={() => {
             if (!canCompose || !canSubmit || loading) return;
             const submittedKey = commentKey.current;
+            const post = data.value.post;
             void mutate(
-              () => client.comment(viewer, data.value.post.id, commentDraft, submittedKey, {
-                mentions: commentMentions.map(mention => mention.id),
-                ...(replyTarget ? { replyToCommentId: replyTarget.id } : {}),
-              }),
+              async () => {
+                const saved = await client.comment(viewer, post.id, commentDraft, submittedKey, {
+                  mentions: commentMentions.map(mention => mention.id),
+                  ...(replyTarget ? { replyToCommentId: replyTarget.id } : {}),
+                });
+                // Sent, even if the page was left meanwhile: opening it again must not offer the same words.
+                if (store.commentDraft(post.id)?.key === submittedKey) store.keepCommentDraft(post.id);
+                return saved;
+              },
               {
                 write: "评论",
-                refreshCommunity: true,
+                after: () => void load(undefined, true),
                 success: saved => {
                   setLatestSentCommentId(saved.id);
+                  store.setCommentsCount(post.id, post.commentsCount + 1);
                   if (!saved.parentCommentId) {
-                    setData(previous => {
-                      if (previous?.type !== "detail") return previous;
-                      const exists = previous.value.comments.items.some(item => item.id === saved.id);
-                      const items = exists ? previous.value.comments.items : [...previous.value.comments.items, saved];
-                      return {
-                        ...previous,
-                        value: {
-                          ...previous.value,
-                          post: { ...previous.value.post, commentsCount: previous.value.post.commentsCount + (exists ? 0 : 1) },
-                          comments: { ...previous.value.comments, items },
-                        },
-                      };
-                    });
+                    // Newest first, as the server lists them.
+                    setData(previous => previous?.type !== "detail" ? previous : { ...previous, value: { ...previous.value,
+                      comments: { ...previous.value.comments, items: mergeRows([saved], previous.value.comments.items) } } });
                   } else {
                     setSentReply({ rootId: saved.parentCommentId, id: saved.id });
+                    refreshReplies(value => value + 1);
                   }
                   if (submittedKey !== commentKey.current) return;
                   setReplyTarget(undefined);
                   setCommentDraft("");
                   editCommentMentions([]);
+                  // Somebody may be writing on the next page by now.
+                  if (wasHidden.current) return;
                   composerInput.current?.blur();
                   Keyboard.dismiss();
                 },
@@ -1822,29 +1927,24 @@ export function CommunityScreen({
               </Pressable>
             </View>
 
-            {(commentActions.canDelete || (own && commentActions.author.id !== own.id)) && (
+            {commentDanger.length > 0 && (
               <View style={[localStyles.glassGroupCard, { borderColor: ui.line }]}>
                 <LiquidGlassSurface glass variant="chrome" borderRadius={RADIUS.cardInner} style={StyleSheet.absoluteFill} />
-                {commentActions.canDelete ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="删除评论"
-                    onPress={() => closeActionSheet("comment", () => remove("comments", commentActions.id))}
-                    style={({ pressed }) => [localStyles.glassGroupRow, pressed && { opacity: 0.72 }]}
-                  >
-                    <Ionicons name="trash-outline" size={17} color={ui.danger} />
-                    <Text style={[localStyles.glassGroupLabel, { color: ui.danger }]}>删除</Text>
-                  </Pressable>
-                ) : (
-                  <Pressable
-                    accessibilityRole="button"
-                    onPress={() => closeActionSheet("comment", () => setReportTarget({ kind: "COMMENT", id: commentActions.id }))}
-                    style={({ pressed }) => [localStyles.glassGroupRow, pressed && { opacity: 0.72 }]}
-                  >
-                    <Ionicons name="flag-outline" size={17} color={ui.danger} />
-                    <Text style={[localStyles.glassGroupLabel, { color: ui.danger }]}>举报</Text>
-                  </Pressable>
-                )}
+                {commentDanger.map((key, index) => {
+                  const { label, hint, icon, onPress } = commentDangerRows[key];
+                  return <Fragment key={key}>
+                    {index > 0 && <View style={[localStyles.glassGroupDivider, { backgroundColor: ui.line }]} />}
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={hint ?? label}
+                      onPress={() => closeActionSheet("comment", onPress)}
+                      style={({ pressed }) => [localStyles.glassGroupRow, pressed && { opacity: 0.72 }]}
+                    >
+                      <Ionicons name={icon} size={17} color={ui.danger} />
+                      <Text style={[localStyles.glassGroupLabel, { color: ui.danger }]}>{label}</Text>
+                    </Pressable>
+                  </Fragment>;
+                })}
               </View>
             )}
           </View>
@@ -1854,8 +1954,8 @@ export function CommunityScreen({
       <BottomSheet glass visible={profileMenuOpen} title={managedActions ? "家机管理" : "更多主页操作"}
         onClose={() => setProfileMenuOpen(false)} onDismiss={() => runAfterActionSheet("profile")}>
         <GlassActionGroups main={[
-          ...(managedActions?.menu.map(({ label, onPress }): GlassAction => ({
-            key: label, label, icon: "settings-outline",
+          ...(managedActions?.menu.map(({ icon, label, onPress }): GlassAction => ({
+            key: label, label, icon,
             onPress: () => closeActionSheet("profile", onPress),
           })) ?? []),
           ...(profile?.isSelf && !managedActions ? [{
@@ -1891,7 +1991,11 @@ export function CommunityScreen({
                   const target = blockTarget;
                   void mutate(
                     () => client.block(viewer, target.id, true, communityRequestKey()),
-                    { success: () => { store.revokeAuthor(target.id); clearPostMedia(); },
+                    { success: () => {
+                      store.revokeAuthor(target.id);
+                      clearPostMedia();
+                      void onBlocked?.(target.kind === "HUMAN" ? target.id : undefined).catch(() => undefined);
+                    },
                       nextPage: { type: "blocks" } },
                   );
                 }}
@@ -1911,8 +2015,9 @@ export function CommunityScreen({
         onClose={() => { if (!busy) { setUnfollow(undefined); setError(""); } }}
         onConfirm={() => { if (unfollow) changeFollow(unfollow); }} />
 
-      <GlassConfirmSheet danger visible={Boolean(deleteTarget)} title="删除内容" confirmLabel="删除"
-        message={error || "删除后，该内容将从社区和相关通知中隐藏。"}
+      <GlassConfirmSheet danger visible={Boolean(deleteTarget)} title={deleteTarget?.under ? "移除评论" : "删除内容"} confirmLabel={deleteTarget?.under ? "移除" : "删除"}
+        message={error || (deleteTarget?.under ? "移除后，所有人都看不到这条评论和它下面的回复。"
+          : `${deleteTarget?.by ? `会以「${deleteTarget.by.displayName}」的身份删除。` : ""}删除后，该内容将从社区和相关通知中隐藏。`)}
         busy={busy} onClose={closeConfirmation} onConfirm={() => {
           if (!client || !deleteTarget) return;
           const target = deleteTarget;
@@ -1920,16 +2025,20 @@ export function CommunityScreen({
             ? (data?.type === "detail" && data.value.post.id === target.id
               ? data.value.post.media : posts.find(item => item.id === target.id)?.media)?.map(media => media.path) ?? []
             : [];
-          void mutate(() => client.remove(viewer, target.kind, target.id, communityRequestKey()), {
+          const writer: ActorContext = target.by ? { kind: "COMPANION", id: target.by.companionId } : viewer;
+          void mutate(() => client.remove(writer, target.kind, target.id, communityRequestKey()), {
             success: () => {
               setDeleteTarget(undefined);
               if (target.kind === "posts") {
                 store.forget(target.id);
                 clearPostMedia(target.id);
               }
+              else {
+                setRemovedComment(target.id);
+                refreshReplies(value => value + 1);
+              }
               for (const path of postMediaPaths) void client.deletePostMedia?.(path).catch(() => undefined);
             },
-            refreshCommunity: target.kind === "comments",
             nextPage: target.kind === "posts" && page.type === "detail" && page.id === target.id ? { type: "feed" } : undefined,
           });
         }} />
@@ -2051,6 +2160,9 @@ const createLocalStyles = (ui: UiPalette) => StyleSheet.create({
   glassGroupDivider: { height: StyleSheet.hairlineWidth, marginLeft: 45 },
   profilePrompt: { minHeight: 44, justifyContent: "center" },
   profilePromptText: { fontSize: 13, color: ui.accentInk, textAlign: "center" },
+  latestPill: { position: "absolute", alignSelf: "center", borderRadius: RADIUS.pill, shadowColor: ui.shadow },
+  latestPillInner: { minHeight: 44, flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 16, borderRadius: RADIUS.pill, overflow: "hidden" },
+  latestPillText: { fontSize: 14, fontWeight: "600", color: ui.accentInk },
   refreshBanner: {
     alignItems: "center",
     justifyContent: "center",
@@ -2253,7 +2365,7 @@ function PostDetailFloatingComposer({
               value={commentDraft}
               onFocus={onFocus}
               onBlur={onBlur}
-              style={[floatingComposerStyles.input, { color: ui.ink }]}
+              style={[floatingComposerStyles.input, growingField, { color: ui.ink }]}
               onChangeText={onChangeText}
               onSelectionChange={onSelectionChange}
               selection={selection}

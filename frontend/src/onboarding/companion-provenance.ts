@@ -119,9 +119,9 @@ export function resolveCompanionProvenance(
 
 export function formatCreationSourceLabel(
   provenance?: Pick<CompanionProvenanceRecord, "kind" | "templateTitle" | "chatLogFormatLabel">,
-  fallback = "早期创建（未记录方式）",
 ): string {
-  if (!provenance) return fallback;
+  // Kept on the phone it was made on, and cleared with the sign-in: another phone, or the same one later, has none.
+  if (!provenance) return "这台手机上没有记录";
   switch (provenance.kind) {
     case "template":
       return provenance.templateTitle ? `平台模板「${provenance.templateTitle}」` : "平台模板创建";

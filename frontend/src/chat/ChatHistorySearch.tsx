@@ -17,9 +17,8 @@ import { CHROME, RADIUS } from "../theme/layoutTokens";
 import type { UiPalette } from "../theme/skinTokens";
 import type { ChatClient } from "./client";
 import { highlightHistory, historyKeyword, historyMatches, historySummary, type HistoryFilter, type HistorySelection } from "./history-search";
-import { chatTimeDivider } from "./message-time";
+import { chatDay, chatTimeDivider } from "./message-time";
 
-const PAGES_PER_SEARCH = 5;
 const SEARCH_DELAY_MS = 180;
 const WEEKDAYS = ["日", "一", "二", "三", "四", "五", "六"];
 const ALL: HistoryFilter = { type: "all" };
@@ -47,6 +46,8 @@ export function ChatHistorySearch({ client, chatId, ownerId, ownerName, ownerAva
   const [items, setItems] = useState<ChatMessage[]>([]);
   const [chat, setChat] = useState<Chat>();
   const [loading, setLoading] = useState(false);
+  /** The day the search has got back to. */
+  const [reached, setReached] = useState("");
   const [more, setMore] = useState(true);
   const [error, setError] = useState("");
   const history = useRef<ChatMessage[]>([]);
@@ -55,7 +56,6 @@ export function ChatHistorySearch({ client, chatId, ownerId, ownerName, ownerAva
   const version = useRef(0);
   const pending = useRef(false);
   const active = useRef(false);
-  const lastAutoQuery = useRef<{ term: string; scope: HistoryFilter } | undefined>(undefined);
   const keyword = historyKeyword(input);
   const searching = !!keyword || filter.type !== "all";
   const matches = useMemo(() => searching ? items.filter(item =>
@@ -70,6 +70,15 @@ export function ChatHistorySearch({ client, chatId, ownerId, ownerName, ownerAva
     return () => { active.current = false; version.current++; pending.current = false; };
   }, []);
 
+  const stop = useCallback(() => {
+    if (!pending.current) return;
+    version.current++;
+    pending.current = false;
+    setLoading(false);
+    setItems(history.current);
+  }, []);
+
+  // Back through the history until something is found, the day is passed or the first message is reached.
   const scan = useCallback(async (term: string, scope: HistoryFilter) => {
     if (pending.current || cursor.current === null || !active.current) return;
     pending.current = true;
@@ -77,19 +86,19 @@ export function ChatHistorySearch({ client, chatId, ownerId, ownerName, ownerAva
     setLoading(true);
     setError("");
     try {
-      for (let index = 0; index < PAGES_PER_SEARCH; index++) {
+      while (true) {
         const token = cursor.current;
         const page = await client.getChat(chatId, token ?? undefined);
         if (request !== version.current) return;
         if (token) seenCursors.current.add(token);
         cursor.current = page.nextCursor && !seenCursors.current.has(page.nextCursor) ? page.nextCursor : null;
         setMore(cursor.current !== null);
-        setChat(page.chat);
+        setChat(current => current ?? page.chat);
         const known = new Set(history.current.map(item => item.id));
-        const merged = mergeChatMessages(history.current, page.items, client.isMessageRecalled, client.isShareUnavailable);
-        history.current = merged;
-        setItems(merged);
-        if (cursor.current === null || merged.some(item => !known.has(item.id) && historyMatches(item, term, scope))
+        history.current = mergeChatMessages(history.current, page.items, client.isMessageRecalled, client.isShareUnavailable);
+        const last = page.items.at(-1);
+        if (last) setReached(chatDay(new Date(last.sentAt)));
+        if (cursor.current === null || page.items.some(item => !known.has(item.id) && historyMatches(item, term, scope))
           || (scope.type === "date" && page.items.some(item => Date.parse(item.sentAt) < scope.start))) break;
       }
     } catch (failure) {
@@ -98,25 +107,23 @@ export function ChatHistorySearch({ client, chatId, ownerId, ownerName, ownerAva
       if (request === version.current) {
         pending.current = false;
         setLoading(false);
+        // Drawn once, not for every page: a long history has hundreds.
+        setItems(history.current);
       }
     }
   }, [chatId, client]);
 
   useEffect(() => {
-    if (!searching) {
-      lastAutoQuery.current = undefined;
-      return;
-    }
-    if (loading || (lastAutoQuery.current?.term === keyword && lastAutoQuery.current.scope === filter)) return;
+    // What was being looked for is not looked for any more.
+    stop();
+    if (!searching) return;
     const timer = setTimeout(() => {
-      if (pending.current) return;
-      lastAutoQuery.current = { term: keyword, scope: filter };
       const local = history.current;
       if (!local.some(item => historyMatches(item, keyword, filter))
         && !(filter.type === "date" && local.some(item => Date.parse(item.sentAt) < filter.start))) void scan(keyword, filter);
     }, SEARCH_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [filter, keyword, loading, scan, searching]);
+  }, [filter, keyword, scan, searching, stop]);
 
   function chooseFilter(key: typeof FILTERS[number]["key"]) {
     Keyboard.dismiss();
@@ -236,14 +243,18 @@ export function ChatHistorySearch({ client, chatId, ownerId, ownerName, ownerAva
         {keyword && filter.type !== "all" && filter.type !== "date" && <CommunityButton
           label={`${FILTERS.find(item => item.key === filter.type)?.label} · 清除筛选`} selected onPress={() => setFilter(ALL)} />}
       </View> : undefined}
-      ListEmptyComponent={searching && !loading && !error
-        ? <GlassEmptyState icon="search-outline" title={canContinue ? "当前已读取的记录里没有匹配项" : "未找到匹配的聊天记录"} compact />
-        : undefined}
+      ListEmptyComponent={searching && !loading && !error && !canContinue
+        ? <GlassEmptyState icon="search-outline" title="未找到匹配的聊天记录" compact /> : undefined}
       ListFooterComponent={searching ? <View style={styles.footer}>
-        {loading ? <DewdropLoader size="sm" label="正在查找聊天记录" />
-          : error ? <GlassEmptyState icon="cloud-offline-outline" title={error} actionLabel="重试"
+        {loading ? <>
+          <DewdropLoader size="sm" label={reached ? `正在找…已翻到${reached}` : "正在查找聊天记录"} />
+          <CommunityButton label="停止" onPress={stop} />
+        </> : error ? <GlassEmptyState icon="cloud-offline-outline" title={error} actionLabel="重试"
               onAction={() => void scan(keyword, filter)} compact />
-            : canContinue ? <CommunityButton label="继续查找更早记录" onPress={() => void scan(keyword, filter)} /> : null}
+            : canContinue ? <>
+              {!!reached && <Text style={styles.meta}>已翻到{reached}</Text>}
+              <CommunityButton label="继续查找更早记录" onPress={() => void scan(keyword, filter)} />
+            </> : null}
       </View> : undefined}
     />
   </View>;
@@ -280,5 +291,5 @@ const createStyles = (ui: UiPalette) => StyleSheet.create({
   summary: { color: ui.ink, fontSize: 13.5, lineHeight: 19 },
   highlight: { color: ui.topicInk, backgroundColor: ui.topicWash, fontWeight: "700" },
   pressed: { opacity: 0.68 },
-  footer: { alignItems: "center", paddingVertical: 12 },
+  footer: { alignItems: "center", gap: 8, paddingVertical: 12 },
 });

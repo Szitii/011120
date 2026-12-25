@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { RealApiAdapter, safeClientMessage } from "../src/adapters/real-api.ts";
 import { InvalidIdentityContextError, validateIdentityContext } from "../src/adapters/identity-context.ts";
+import { lastIdentity } from "../src/auth/last-identity.ts";
 import { InvalidCommunityPayloadError } from "../src/community/client.ts";
 import { RequestTimeoutError, withRequestDeadline } from "../src/state/request-deadline.ts";
 
@@ -28,6 +29,21 @@ test("identity and community errors can recover to real response shapes on retry
   await assert.rejects(api.community.feed(owner), InvalidCommunityPayloadError);
   reply = { items: [], nextCursor: null };
   assert.deepEqual(await api.community.feed(owner), reply);
+});
+
+test("what the server last said is kept per account, and a damaged copy counts as none", async () => {
+  const data = new Map<string, string>();
+  const storage = { getItem: async (key: string) => data.get(key) ?? null, setItem: async (key: string, value: string) => { data.set(key, value); } };
+  const alice = lastIdentity(storage, "alice"), companions = { items: [] };
+  assert.equal(await alice.read(), undefined);
+  await alice.write({ identity: context, companions });
+  assert.deepEqual(await alice.read(), { identity: context, companions });
+  assert.equal(await lastIdentity(storage, "bob").read(), undefined);
+  const [key] = data.keys();
+  for (const broken of ["{", "null", JSON.stringify({ identity: context }), JSON.stringify({ identity: { viewer: {} }, companions })]) {
+    data.set(key!, broken);
+    assert.equal(await alice.read(), undefined);
+  }
 });
 
 test("a deadline interrupts the operation and aborts its transport signal", async t => {

@@ -174,7 +174,8 @@ export function ConnectionSettings({
   return <>
       {companionName && <Text style={{ color: ui.muted }}>配置对象 · {companionName}</Text>}
       {!mode && (loading ? <DewdropLoader size="sm" accessibilityLabel="正在读取连接方式" />
-        : <GlassSettingsGroup><GlassSettingsRow kind="content" label="当前连接" detail={`${kindLabel}${connection?.keyHint ? ` · ••••${connection.keyHint}` : ""}`} /></GlassSettingsGroup>)}
+        : <GlassSettingsGroup><GlassSettingsRow kind="content" label="当前连接" detail={`${kindLabel}${connection?.keyHint ? ` · ••••${connection.keyHint}` : ""}`}
+          subtitle={connection?.kind === "BYOK" && connection.model ? `模型 ${connection.model}` : undefined} /></GlassSettingsGroup>)}
       {!!notice && <Text accessibilityRole="alert" style={s.notice}>{notice}</Text>}
 
       {mode ? (

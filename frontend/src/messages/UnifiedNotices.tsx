@@ -13,8 +13,9 @@ import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import { CHROME, RADIUS } from "../theme/layoutTokens";
 import type { UiPalette } from "../theme/skinTokens";
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { groupReviewNotices, noticeSummary, relativeMessageTime } from "./message-refinements";
-import { communityNoticeLabel, communityNoticeTarget, readLoadedNotices, type BeginNoticeRead, type NoticeReadSource } from "./notice-read";
+import { communityNoticePost, likedBy } from "./community-notice";
+import { groupNotices, noticeSummary, relativeMessageTime } from "./message-refinements";
+import { communityNoticeLabel, communityNoticeTarget, readAllNotices, type BeginNoticeRead, type NoticeReadSource } from "./notice-read";
 
 type Notice = {
   id: string;
@@ -22,6 +23,7 @@ type Notice = {
   description: string;
   summary?: string;
   reviewSender?: string;
+  likedPost?: string;
   source: NoticeReadSource;
   avatarId: string;
   avatar?: string | null;
@@ -32,13 +34,19 @@ type Notice = {
   acknowledge: () => Promise<void>;
 };
 
-type Page = { items: Notice[]; next?: PageLoader };
+type Page = { source: NoticeReadSource; items: Notice[]; next?: PageLoader };
 type PageLoader = () => Promise<Page>;
 
-export function UnifiedNotices({ api, viewer, active, query, companions, onCommunity, onLife, onRead, onOptimisticRead }: {
+/** A first page holds all there is up to its last row. What the list has between those and the page has not was taken away, with its post. */
+const isGone = (item: Notice, { source, items, next }: Page) => item.source === source && !items.some(row => row.id === item.id)
+  && (!next || Date.parse(item.createdAt) > Date.parse(items.at(-1)?.createdAt ?? ""));
+
+export function UnifiedNotices({ api, viewer, active, visible = true, query, companions, onCommunity, onLife, onRead, onOptimisticRead }: {
   api: ClientApi;
   viewer: ActorContext;
   active: boolean;
+  /** False while a page opened from here is in front: the list stays behind it, with its place kept. */
+  visible?: boolean;
   query: string;
   companions: OwnerCompanionSummary[];
   onCommunity: (target: CommunityTarget) => void;
@@ -49,6 +57,8 @@ export function UnifiedNotices({ api, viewer, active, query, companions, onCommu
   const { ui } = useSkin();
   const styles = useThemedStyles(createStyles);
   const [items, setItems] = useState<Notice[]>();
+  const rows = useRef(items);
+  rows.current = items;
   const [nextPages, setNextPages] = useState<PageLoader[]>([]);
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -77,8 +87,11 @@ export function UnifiedNotices({ api, viewer, active, query, companions, onCommu
     async function loadCommunity(cursor?: string): Promise<Page> {
       const page = await community!.notifications(identity, cursor);
       return {
+        source: "community",
         items: page.items.map(note => ({
-          id: `community:${note.id}`, name: note.actor.displayName, description: communityNoticeLabel(note), summary: noticeSummary(note), source: "community",
+          id: `community:${note.id}`, name: note.actor.displayName, source: "community",
+          description: [communityNoticeLabel(note), communityNoticePost(note)].filter(Boolean).join(" · "), summary: noticeSummary(note),
+          likedPost: note.kind === "LIKE" ? note.postId ?? undefined : undefined,
           avatarId: note.actor.id, avatar: note.actor.avatar, role: note.actor.kind === "AI" ? "companion" : "owner",
           createdAt: note.createdAt, readAt: note.readAt,
           open: () => callbacks.current.onCommunity(communityNoticeTarget(note)),
@@ -90,6 +103,7 @@ export function UnifiedNotices({ api, viewer, active, query, companions, onCommu
     async function loadOwner(cursor?: NonNullable<LifeEventInboxCollection["nextCursor"]>): Promise<Page> {
       const page = await api.lifeEventInbox(cursor);
       return {
+        source: "ownerInbox",
         items: page.items.map(item => {
           const companion = callbacks.current.companions.find(row => row.companionId === item.companionId);
           const name = companion?.displayName || "小家";
@@ -112,7 +126,8 @@ export function UnifiedNotices({ api, viewer, active, query, companions, onCommu
     return loaders;
   }, [api, id, kind]);
 
-  const load = useCallback(async (loaders: PageLoader[], replace = false, manual = false) => {
+  /** "start": the first pages take the place of the list. "top": whatever is new goes above it. "more": older pages go below. */
+  const load = useCallback(async (loaders: PageLoader[], how: "start" | "top" | "more", manual = false) => {
     if (pending.current) return;
     pending.current = true;
     setBusy(true);
@@ -122,9 +137,16 @@ export function UnifiedNotices({ api, viewer, active, query, companions, onCommu
     if (!mounted.current) return;
     const failed = results.some(result => result.status === "rejected");
     const successful = results.flatMap(result => result.status === "fulfilled" ? [result.value] : []);
+    const known = new Set(rows.current?.map(item => item.id));
+    // A full page of unknown rows may have others behind it that nobody read yet: then the list starts over.
+    if (how === "top" && (failed || successful.every(page => !page.next || page.items.some(item => known.has(item.id))))) {
+      setItems(previous => merge((previous ?? []).filter(item => !successful.some(page => isGone(item, page))), successful.flatMap(page => page.items)));
+      setBusy(false);
+      return;
+    }
     if (successful.length > 0 || !failed) {
       // Keep the other source's rows if one service fails during a refresh.
-      setItems(previous => merge(replace && !failed ? [] : previous ?? [], successful.flatMap(page => page.items)));
+      setItems(previous => merge(how !== "more" && !failed ? [] : previous ?? [], successful.flatMap(page => page.items)));
     }
     setNextPages(results.flatMap((result, index) => {
       if (result.status === "rejected") return [loaders[index]];
@@ -140,9 +162,13 @@ export function UnifiedNotices({ api, viewer, active, query, companions, onCommu
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
+  const away = useRef(true);
   useEffect(() => {
-    if (active) void load(firstPages(), true);
-  }, [active, firstPages, load]);
+    if (!active) away.current = true;
+    if (!active || !visible) return;
+    void load(firstPages(), away.current || !rows.current ? "start" : "top");
+    away.current = false;
+  }, [active, visible, firstPages, load]);
 
   const applyRead = (item: Notice) => {
     confirmedReads.current.add(item.id);
@@ -167,47 +193,30 @@ export function UnifiedNotices({ api, viewer, active, query, companions, onCommu
   }
 
   async function markAllRead() {
-    if (pending.current) return;
+    if (pending.current || !items) return;
     pending.current = true;
     setBusy(true);
-    let unread = items ?? [];
-    let loaders = nextPages;
-    let failed = false;
-    try {
-      while (loaders.length && mounted.current) {
-        const results = await Promise.allSettled(loaders.map(read => read()));
-        const successful = results.flatMap(result => result.status === "fulfilled" ? [result.value] : []);
-        unread = merge(unread, successful.flatMap(page => page.items));
-        loaders = successful.flatMap(page => page.next ? [page.next] : []);
-        if (results.some(result => result.status === "rejected")) {
-          failed = true;
-          break;
-        }
-      }
-      if (!mounted.current) return;
-      setItems(unread);
-      if (!failed) setNextPages([]);
-      const result = await readLoadedNotices(
-        unread.filter(item => !marking.current.has(item.id) && !confirmedReads.current.has(item.id)),
-        async item => { await item.acknowledge(); return { ...item, readAt: new Date().toISOString() }; },
-        () => mounted.current,
-        applyRead,
-      );
-      if (mounted.current && result.succeeded > 0) callbacks.current.onRead();
-      if (mounted.current && (failed || result.failed > 0)) setToast("部分通知暂时无法标为已读，请重试。");
-    } finally {
-      pending.current = false;
-      if (mounted.current) setBusy(false);
-    }
+    const { read, failed } = await readAllNotices(items, {
+      community: api.community && (before => api.community!.readNotifications({ id, kind }, before)),
+      ownerInbox: kind === "OWNER" ? before => api.readLifeEventInbox(before) : undefined,
+    });
+    pending.current = false;
+    if (!mounted.current) return;
+    setBusy(false);
+    const isRead = (item: Notice) => !item.readAt && Date.parse(item.createdAt) <= Date.parse(read.get(item.source) ?? "");
+    for (const item of items) if (isRead(item)) confirmedReads.current.add(item.id);
+    setItems(previous => previous?.map(item => isRead(item) ? { ...item, readAt: item.createdAt } : item));
+    if (read.size) callbacks.current.onRead();
+    if (failed) setToast("部分通知暂时无法标为已读，请重试。");
   }
 
   const search = query.trim().toLowerCase();
-  const shown = items && groupReviewNotices(items).filter(group => group.some(item =>
+  const shown = items && groupNotices(items).filter(group => group.some(item =>
     `${item.name} ${item.description} ${item.summary ?? ""}`.toLowerCase().includes(search)));
   return (
     <View style={styles.viewport}>
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled"
-        refreshControl={<RefreshControl refreshing={refreshing} tintColor={ui.accent} onRefresh={() => void load(firstPages(), true, true)} />}>
+        refreshControl={<RefreshControl refreshing={refreshing} tintColor={ui.accent} onRefresh={() => void load(firstPages(), "start", true)} />}>
         {items && (items.length > 0 || nextPages.length > 0) && (
           <View style={styles.toolbar}>
             <Pressable accessibilityRole="button" disabled={busy || (!items.some(item => !item.readAt && !optimistic.has(item.id)) && nextPages.length === 0)}
@@ -219,37 +228,37 @@ export function UnifiedNotices({ api, viewer, active, query, companions, onCommu
         )}
         {!items && busy && <DewdropLoader size="sm" label="正在读取通知" />}
         {failure && <GlassEmptyState icon="cloud-offline-outline" title="部分通知暂时无法读取"
-          actionLabel="重试" onAction={() => void load(firstPages(), true)} compact />}
+          actionLabel="重试" onAction={() => void load(firstPages(), "start")} compact />}
         {!failure && shown?.length === 0 && <GlassEmptyState icon={search ? "search-outline" : "notifications-outline"}
           title={search ? "未找到匹配的通知" : "暂时没有通知"} compact />}
         {shown?.map(group => {
           const item = group[0];
           const grouped = group.length > 1;
           const unread = group.some(note => !note.readAt && !optimistic.has(note.id));
-          const description = grouped ? `有 ${group.length} 条动态等你审核` : item.description;
+          const { name, description } = item.likedPost ? likedBy(group)
+            : { name: item.name, description: grouped ? `有 ${group.length} 条动态等你审核` : item.description };
+          const summary = !grouped && item.summary !== description ? item.summary : undefined;
           const time = relativeMessageTime(item.createdAt);
           return (
-            <Pressable key={item.id} accessibilityRole="button" disabled={busy} onPress={() => open(group)}
-              accessibilityLabel={`${item.name}，${description}${unread ? "，未读" : ""}`}
+            <Pressable key={item.id} accessibilityRole="button" onPress={() => open(group)}
+              accessibilityLabel={[name, description, summary, unread && "未读"].filter(Boolean).join("，")}
               style={({ pressed }) => [styles.row, pressed && styles.pressed]}>
               <StableAvatar entityId={item.avatarId} name={item.name} role={item.role} uri={item.avatar} size={42} />
               <View style={styles.copy}>
                 <View style={styles.rowHeading}>
-                  <Text numberOfLines={1} style={styles.name}>{item.name}</Text>
+                  <Text numberOfLines={1} style={styles.name}>{name}</Text>
                   {!!time && <Text style={styles.time}>{time}</Text>}
                 </View>
                 <Text numberOfLines={1} style={styles.secondary}>{description}</Text>
-                {!grouped && item.summary && item.summary !== description && (
-                  <Text numberOfLines={1} style={styles.secondary}>{item.summary}</Text>
-                )}
+                {summary && <Text numberOfLines={2} style={styles.secondary}>{summary}</Text>}
               </View>
               {unread && <View style={styles.dot} />}
-              {grouped && <Ionicons name="chevron-forward" size={15} color={ui.secondaryIcon} />}
+              {grouped && item.reviewSender && <Ionicons name="chevron-forward" size={15} color={ui.secondaryIcon} />}
             </Pressable>
           );
         })}
         {nextPages.length > 0 && !failure && (
-          busy ? <DewdropLoader size="sm" /> : <Pressable accessibilityRole="button" style={styles.more} onPress={() => void load(nextPages)}>
+          busy ? <DewdropLoader size="sm" /> : <Pressable accessibilityRole="button" style={styles.more} onPress={() => void load(nextPages, "more")}>
             <Text style={styles.action}>加载更多</Text>
           </Pressable>
         )}

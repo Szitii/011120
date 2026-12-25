@@ -55,7 +55,8 @@ export function createWebServer(folder: string, connect: readonly string[]): Ser
   const page = files.get("/index.html");
   if (page === undefined) throw new Error(`No index.html in ${folder}: export the web version first.`);
 
-  return createServer((request, response) => {
+  // Longer than the proxy in front keeps a connection it may use again: it must never send a request into one just closed.
+  return createServer({ keepAliveTimeout: 120_000 }, (request, response) => {
     const send = (status: number, headers: Record<string, string | number>, body: string | Buffer = "") => {
       response.writeHead(status, { ...always, ...(status === 304 ? {} : { "content-length": Buffer.byteLength(body) }), ...headers });
       response.end(request.method === "HEAD" ? undefined : body);

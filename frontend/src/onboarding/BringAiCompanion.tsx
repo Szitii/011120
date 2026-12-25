@@ -76,8 +76,8 @@ export function LetterStep({ request, value, busy, onChange, onSubmit }: {
       <BringField label="TA 的回信" placeholder="长按这里也可以粘贴" value={value.text} editable={!busy} multiline scrollEnabled
         style={s.pasteInput} autoCapitalize="none" autoCorrect={false} onChangeText={text => onChange({ ...value, text })} />
       {length > LETTER_LIMIT && <Text accessibilityRole="alert" style={s.body}>回信有 {length} 字，最多 {LETTER_LIMIT} 字。请删去与 TA 无关的部分。</Text>}
-      {value.needsName && <BringField label="家机名字" placeholder="信里没找到名字，请填写" value={value.name}
-        editable={!busy} maxLength={200} onChangeText={name => onChange({ ...value, name })} />}
+      <BringField label={value.needsName ? "家机名字" : "TA 的名字（选填，读错时再填）"} placeholder={value.needsName ? "信里没找到名字，请填写" : "不填就用信里的名字"}
+        value={value.name} editable={!busy} maxLength={200} onChangeText={name => onChange({ ...value, name })} />
       <BringButton label="核对回信" disabled={busy || !value.text.trim() || length > LETTER_LIMIT || (value.needsName && !value.name.trim())}
         onPress={onSubmit} />
     </GlassCard>

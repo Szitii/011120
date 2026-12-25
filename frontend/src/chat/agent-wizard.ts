@@ -47,3 +47,8 @@ export function agentWizard(items: AgentKey[] | undefined, id: string, draft: Ag
     communityCount: communityPermissions.filter(([scope]) => enabled.includes(scope)).length,
     chatCount: chatPermissions.filter(([scope]) => enabled.includes(scope)).length };
 }
+
+/** Both in one message to the computer. Each says what it is: a key pasted as the next line would be run as a command. */
+export function connectText(command: string, token: string): string {
+  return `1. 在电脑的终端里运行这条指令：\n${command}\n\n2. 终端要密钥时，粘贴这一串（它不是指令）：\n${token}`;
+}

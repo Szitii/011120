@@ -19,6 +19,19 @@ export function roomReplies(items: readonly ChatMessage[], companionId: string, 
     });
 }
 
+/** Tried three times. Undefined: it did not arrive, or the server refused it (asking again changes nothing). */
+export async function sendRetried<T>(send: () => Promise<T>, stopped: () => boolean,
+  wait: (ms: number) => Promise<unknown> = ms => new Promise(resolve => setTimeout(resolve, ms))): Promise<T | undefined> {
+  for (let attempt = 0; !stopped(); attempt++) {
+    try {
+      return await send();
+    } catch (error) {
+      if (attempt === 2 || (error as { status?: number } | null)?.status! < 500) return;
+      await wait(500 * (attempt + 1));
+    }
+  }
+}
+
 // Start immediately. A burst must not replace a bubble before it can be read.
 // Chat remains the complete history. Keep only a short preview queue in the room.
 export function roomSpeech(show: (text: string | null) => void) {

@@ -1,9 +1,10 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useRef, useState, type ComponentRef } from "react";
 import {
-  Keyboard, Platform, SafeAreaView,
+  Keyboard, Platform,
   ScrollView, StyleSheet, Text, TextInput, View,
 } from "react-native";
+import { SafeAreaView } from "../components/SafeArea";
 import { Modal } from "../components/AppModal";
 import { Pressable } from "../components/TouchTarget";
 import type { CompanionPersona, PersonaTemplate, PersonaTemplateList } from "../../../contracts/chat";
@@ -14,6 +15,7 @@ import { DewdropLoader } from "../components/DewdropLoader";
 import { GlassConfirmSheet } from "../components/GlassConfirmSheet";
 import { KeyboardSafeFormView } from "../components/KeyboardSafeFormView";
 import { GlassEmptyState } from "../components/GlassEmptyState";
+import { GlassSettingsGroup, GlassSettingsRow } from "../components/GlassSettingsGroup";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { TopGlassToast } from "../components/TopGlassToast";
 import { PressableScale } from "../components/PressableScale";
@@ -63,6 +65,7 @@ export function PersonaSettings({
   provenance,
   companionMode,
   listTemplates,
+  onRename,
 }: {
   client: ChatClient;
   companionId: string;
@@ -71,6 +74,7 @@ export function PersonaSettings({
   provenance?: CompanionProvenanceRecord;
   companionMode?: CompanionMode;
   listTemplates?: () => Promise<PersonaTemplateList>;
+  onRename?: () => void;
 }) {
   const { skin, ui } = useSkin();
   const s = useThemedStyles(createStyles);
@@ -197,7 +201,7 @@ export function PersonaSettings({
     && text.body.trim() === savedTemplateBody.trim()
     && text.dialogueExamples.trim() === savedTemplateExamples.trim();
   const templateStatusNote = !hasSavedTemplate
-    ? (!provenance ? "老版本创建时未记录来源；如果是模板创建但人设为空，可直接从下方套用模板。" : undefined)
+    ? undefined
     : allEmpty
       ? "当前人设为空，可一键恢复模板初始内容。"
       : matchesSavedTemplate
@@ -211,6 +215,7 @@ export function PersonaSettings({
   }
 
   return <View style={s.previews}>
+    {onRename && <GlassSettingsGroup><GlassSettingsRow kind="link" label="名字" detail={persona.displayName} onPress={onRename} /></GlassSettingsGroup>}
     <View style={s.provenanceCard}>
       <LiquidGlassSurface glass blur={false} tint={skin.isDark ? "dark" : "light"} variant="capsule" borderRadius={RADIUS.cardInner} style={StyleSheet.absoluteFill} />
       <View style={s.provenanceHeader}>
@@ -405,7 +410,7 @@ function PersonaFieldEditor({ field: [key, label, placeholder], initialValue, in
       setSaving(false);
       if (failure.version !== undefined) version.current = failure.version;
       setError(failure.message);
-      setToast(failure.version === undefined ? failure.message : "已读取最新版本，编辑内容已保留。");
+      setToast(failure.message);
     } else onClose();
   }
 
@@ -431,7 +436,8 @@ function PersonaFieldEditor({ field: [key, label, placeholder], initialValue, in
           onChangeText={value => { setDraft(value); if (error) setError(""); }}
           style={s.input} />
         {overLimit && <Text accessibilityRole="alert" style={s.error}>超出 {count - limit} 字，缩短后可保存。</Text>}
-        {!!error && <Text accessibilityRole="alert" style={s.error}>{error}</Text>}
+        {/* The toast is read out; this one stays to be read. */}
+        {!!error && <Text style={s.error}>{error}</Text>}
         {/* Keep the native dismissal gesture beside the editor so the text view owns its scroll. */}
         <ScrollView style={s.counterLane} contentContainerStyle={s.counterLaneContent}
           alwaysBounceVertical={Platform.OS === "ios"} keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
@@ -442,7 +448,7 @@ function PersonaFieldEditor({ field: [key, label, placeholder], initialValue, in
           </Pressable>
         </ScrollView>
       </View></KeyboardSafeFormView>
-      <TopGlassToast message={toast || undefined} topOffset={60} />
+      <TopGlassToast message={toast || undefined} topOffset={60} onHide={() => setToast("")} />
       <GlassConfirmSheet visible={confirmDiscard} title="丢弃本次编辑？" message="本次修改尚未保存。"
         danger confirmLabel="丢弃" cancelLabel="继续编辑"
         onClose={() => setConfirmDiscard(false)} onConfirm={() => {

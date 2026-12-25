@@ -9,8 +9,8 @@ import { createQueue } from "../src/state/in-order.ts";
 const now = Date.parse("2026-12-23T12:00:00Z");
 const reminder = (id: string, dueAt: string, status: ChatReminder["status"] = "WAITING"): ChatReminder => ({ id, dueAt, note: `带伞 ${id}`, status });
 const companion = (companionId: string, items?: ChatReminder[]) => ({ companionId, name: "小满", ...(items ? { items } : {}) });
-const plan = (companions: ReturnType<typeof companion>[], pending: PendingNotice[] = [], showContent = false) =>
-  planReminderNotices({ ownerId: "o", companions, pending, now, showContent });
+const plan = (companions: ReturnType<typeof companion>[], pending: PendingNotice[] = [], showContent = false, exact = true) =>
+  planReminderNotices({ ownerId: "o", companions, pending: pending.map(notice => ({ exact: true, ...notice })), now, showContent, exact });
 
 test("waiting reminders in the future are scheduled, soonest first, without what they say", () => {
   const { cancel, schedule } = plan([companion("a", [reminder("late", "2026-12-24T00:00:00Z"), reminder("soon", "2026-12-23T12:01:00Z"),
@@ -43,6 +43,18 @@ test("what is scheduled already stays, what is done, moved or no longer wanted g
   assert.deepEqual([worded.cancel, worded.schedule.map(item => item.identifier)], [[], [identifier]]);
 });
 
+test("allowed to ring on the minute, or no longer: what is scheduled is scheduled again", () => {
+  const wanted = [companion("a", [reminder("r", "2026-12-24T00:00:00Z")]), companion("unread")];
+  const [{ identifier, title, body }] = plan(wanted).schedule;
+  const kept = { identifier: "reminder:o:unread:r:1", exact: false };
+  const later = plan(wanted, [{ identifier, title, body, exact: false }, kept]);
+  assert.deepEqual([later.cancel, later.schedule.map(notice => notice.identifier)], [[], [identifier]]);
+  assert.equal(plan(wanted, [{ identifier, title, body, exact: true }], false, false).schedule.length, 1);
+  assert.equal(plan(wanted, [{ identifier, title, body, exact: false }], false, false).schedule.length, 0);
+  // One an older version of the app scheduled does not say.
+  assert.equal(plan(wanted, [{ identifier, title, body, exact: undefined }]).schedule.length, 1);
+});
+
 test("a list that could not be read keeps its notices; another account's and a removed companion's go; other notices are not ours", () => {
   const pending = ["reminder:o:a:r:1", "reminder:o:gone:r:1", "reminder:other:a:r:1", "something-else"].map(identifier => ({ identifier }));
   assert.deepEqual(plan([companion("a")], pending), { cancel: ["reminder:o:gone:r:1", "reminder:other:a:r:1"], schedule: [] });
@@ -62,6 +74,7 @@ test("the soonest ones win when the phone can hold no more", () => {
 test("the lock screen stays private unless the saved choice clearly says otherwise", () => {
   for (const raw of [null, "", "{", "null", "[]", '{"showContent":"yes"}']) assert.equal(decodeReminderSettings(raw).showContent, false);
   assert.deepEqual(decodeReminderSettings('{"showContent":true,"declined":true}'), { showContent: true, declined: true });
+  assert.deepEqual(decodeReminderSettings('{"declined":false,"pushDeclined":true}'), { showContent: false, declined: false, pushDeclined: true });
 });
 
 test("tapping a reminder opens its chat, only for the account that set it", () => {

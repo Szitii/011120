@@ -1,9 +1,14 @@
-import { requestTimeoutMs, withRequestDeadline } from "./request-deadline.ts";
+import { requestTimeoutMs, RequestTimeoutError, UnreachableError, withRequestDeadline } from "./request-deadline.ts";
 
 const FAILURE_WINDOW_MS = 15_000;
 const listeners = new Set<() => void>();
 let lastFailureAt: number | undefined;
 let connectionIssue = false;
+
+/** No answer came, so nobody here knows whether the server did what it was asked. UnreachableError is a TypeError. */
+export function isConnectionError(error: unknown): boolean {
+  return error instanceof RequestTimeoutError || error instanceof TypeError;
+}
 
 export function hasConnectionIssue() {
   return connectionIssue;
@@ -29,7 +34,7 @@ export async function fetchWithConnectionStatus<T>(
   requestSignal?: AbortSignal,
 ): Promise<Response | T> {
   const read = async (signal: AbortSignal) => {
-    const response = await fetch(url, { ...init, signal });
+    const response = await fetch(url, { ...init, signal }).catch(error => { throw new UnreachableError(error); });
     return consume ? consume(response) : response;
   };
   let result: Response | T;

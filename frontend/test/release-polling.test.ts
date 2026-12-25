@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { holdPolling, poll } from "../src/state/polling.ts";
+import { holdPolling, poll, wakePolling } from "../src/state/polling.ts";
+import { fetchWithConnectionStatus, hasConnectionIssue } from "../src/state/connection-status.ts";
 import { mergeChatMessages, retainUnchangedTimeline } from "../src/chat/chat-recall.ts";
 import type { ChatMessage } from "../../contracts/chat.ts";
 
@@ -53,6 +54,56 @@ test("R3 one hour of simulated outage and 100 background/resume cycles leave no 
   assert.equal(calls, 163);
 });
 
+
+test("without a network reads go on every 15 seconds at the latest, and the first answer wakes all of them", async t => {
+  const clock = t.mock.timers;
+  clock.enable({ apis: ["setTimeout", "Date"], now: 5_000_000 });
+  let offline = false;
+  t.mock.method(globalThis, "fetch", async () => {
+    if (offline) throw new TypeError("Failed to fetch");
+    return Response.json({});
+  });
+  const reads: Record<string, number[]> = { chat: [], badges: [], other: [] };
+  const read = (name: string) => () => {
+    reads[name]!.push(Date.now() - 5_000_000);
+    return fetchWithConnectionStatus("https://example.test/" + name, {}).then(() => true);
+  };
+  const stops = [poll(read("chat"), 4_000), poll(read("badges"), 12_000), poll(read("other"), 14_000)];
+  const pass = async (ms: number) => { for (let at = 0; at < ms; at += 250) { clock.tick(250); await flush(); } };
+  try {
+    await pass(1_000);
+    offline = true;
+    await pass(129_000);
+    assert.equal(hasConnectionIssue(), true);
+    const longest = Math.max(...reads.chat!.map((at, i, all) => i ? at - all[i - 1]! : 0));
+    assert.ok(longest <= 15_250, `chat waited ${longest} ms`);
+    offline = false;
+    const back = Date.now() - 5_000_000;
+    await pass(15_000);
+    assert.equal(hasConnectionIssue(), false);
+    const next = Object.values(reads).map(all => all.find(at => at >= back)!);
+    assert.ok(Math.max(...next) - Math.min(...next) <= 250, `woken at ${next.join(", ")}`);
+  } finally { for (const stop of stops) stop(); }
+});
+
+test("waking up leaves alone what did not fail, and a pause the server asked for holds", async t => {
+  const clock = t.mock.timers;
+  clock.enable({ apis: ["setTimeout", "Date"], now: 100_000 });
+  const calls = { good: 0, bad: 0 };
+  const stops = [poll(async () => { calls.good++; }, 10_000), poll(async () => { calls.bad++; return false; }, 10_000)];
+  const settle = async () => { clock.tick(0); await flush(); };
+  try {
+    await settle();
+    clock.tick(1_000);
+    wakePolling();
+    await settle();
+    assert.deepEqual(calls, { good: 1, bad: 2 });
+    holdPolling(30_000);
+    wakePolling();
+    await settle();
+    assert.deepEqual(calls, { good: 1, bad: 2 });
+  } finally { for (const stop of stops) stop(); }
+});
 
 test("R3 unchanged polls retain the timeline, including long histories, but never hide a recall or correction", () => {
   const previous = Array.from({ length: 2000 }, (_, i) => ({

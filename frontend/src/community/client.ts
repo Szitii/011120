@@ -49,11 +49,14 @@ export interface CommunityClient extends Omit<BaseCommunityClient, "publish"> {
   deletePostMedia?(path: string): Promise<void>;
   postMediaSource?(path: string): Promise<{ uri: string; headers: Record<string, string> } | undefined>;
   readAvatar?: CommunityMediaHandlers["readAvatar"];
+  /** Every notice up to `before`, the createdAt of the newest one shown, as the list gave it. */
+  readNotifications(viewer: ActorContext, before: string): Promise<{ read: number }>;
   following(viewer: ActorContext, cursor?: string): Promise<CommunityPage<CommunityFollow>>;
   followers(viewer: ActorContext, cursor?: string): Promise<CommunityPage<CommunityFollow>>;
   search(viewer: ActorContext, input: { query: string; category: CommunitySearchCategory; cursor?: string }, signal?: AbortSignal): Promise<CommunityPage<CommunitySearchItem>>;
   agentDrafts(viewer: AgentViewer): Promise<{ items: AgentDraft[] }>;
-  publishAgentDraft(viewer: AgentViewer, id: string): Promise<{ published: CommunityPost | CommunityComment }>;
+  /** `text`: the user's version of the draft. Only for a server from 0.11.0 on: an older one publishes the draft as it was. */
+  publishAgentDraft(viewer: AgentViewer, id: string, text?: string): Promise<{ published: CommunityPost | CommunityComment }>;
   discardAgentDraft(viewer: AgentViewer, id: string): Promise<{ discarded: true }>;
   agentSettings(viewer: AgentViewer): Promise<AgentSettingsView>;
   saveAgentSettings(viewer: AgentViewer, settings: AgentSettings): Promise<AgentSettingsView>;
@@ -95,7 +98,7 @@ export function createCommunityClient(request: Requester, media?: CommunityMedia
     search: (v, { query, category, cursor }, signal) =>
       request("GET", path(v, "search", { q: query, category, cursor }), undefined, undefined, signal),
     agentDrafts: v => request("GET", path(v, "agent/drafts")),
-    publishAgentDraft: (v, id) => request("POST", path(v, `agent/drafts/${encodeURIComponent(id)}/publish`)),
+    publishAgentDraft: (v, id, text) => request("POST", path(v, `agent/drafts/${encodeURIComponent(id)}/publish`), text === undefined ? undefined : { text }),
     discardAgentDraft: (v, id) => request("POST", path(v, `agent/drafts/${encodeURIComponent(id)}/discard`)),
     agentSettings: v => request("GET", path(v, "agent/settings")),
     saveAgentSettings: (v, settings) => request("PUT", path(v, "agent/settings"), settings),
@@ -141,6 +144,7 @@ export function createCommunityClient(request: Requester, media?: CommunityMedia
     remove: (v, kind, id, key) => request("DELETE", path(v, `${kind}/${encodeURIComponent(id)}`), undefined, key),
     notifications: (v, cursor) => request("GET", path(v, "notifications", { cursor })),
     readNotification: (v, id, key) => request("PUT", path(v, `notifications/${encodeURIComponent(id)}/read`), undefined, key),
+    readNotifications: (v, before) => request("PUT", path(v, "notifications/read"), { before }),
   };
 }
 

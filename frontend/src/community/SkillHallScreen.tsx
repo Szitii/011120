@@ -26,7 +26,7 @@ import { singleColumnPlaza } from "./creation";
 import { advanceCursor } from "../state/page-cursor";
 import { CommunityRequestScope } from "./request-scope";
 import {
-  mergeSharedSkills, SKILL_SEARCH_LIMIT, SKILL_SUMMARY_LIMIT, skillSubmissionLabels, skillSubmissionLimit,
+  enabledSkillCount, mergeSharedSkills, SKILL_SEARCH_LIMIT, SKILL_SUMMARY_LIMIT, skillSubmissionLabels, skillSubmissionLimit,
   skillSubmissionRefusal, skillTextLength, validSkillSummary, type SkillHallClient,
 } from "./skill-hall";
 
@@ -47,7 +47,6 @@ const layout = StyleSheet.create({
 const SKILL_VIEWS = [{ key: "shelf", label: "浏览技能" }, { key: "mine", label: "我的投稿" }] as const;
 const SKILL_CATEGORIES = [["all", "全部"], ["popular", "有人在用"], ["enabled", "已启用"]] as const;
 type SkillCategory = (typeof SKILL_CATEGORIES)[number][0];
-const MAX_ENABLED_SKILLS_PER_COMPANION = 5;
 const CONTROL_ICON_SIZE = 17;
 
 export function SkillHallScreen({
@@ -303,6 +302,16 @@ export function SkillHallScreen({
     });
   }
 
+  function toggleOfficial(id: string, enabled: boolean) {
+    if (!companionId) return;
+    void mutate("toggle", async () => {
+      const result = await client.toggleOfficialSkill(companionId, id, enabled);
+      if (!alive.current) return;
+      ownScope.current.invalidate();
+      setOwn({ companionId, skills: result });
+    });
+  }
+
   function withdraw(submission: SharedSkillSubmission) {
     void mutate("withdraw", async () => {
       const result = await client.withdrawSharedSkill(submission.id);
@@ -334,7 +343,9 @@ export function SkillHallScreen({
     () => new Set(currentSkills?.skills?.shared?.map(item => item.id) ?? []),
     [currentSkills?.skills?.shared],
   );
-  const enabledCount = currentSkills?.skills?.shared?.length ?? 0;
+  // They are no part of the shelf the server lists, and a new shelf is empty.
+  const officialSkills = query || category === "popular" ? []
+    : (currentSkills?.skills?.official ?? []).filter(skill => category === "all" || skill.enabled);
   const detailEnabled = panel?.type === "detail" && sharedIds.has(panel.skill.id);
   const noOwnSkills = Boolean(companionId && ownSkills && ownSkills.length === 0 && !currentSkills?.error);
   const hasReadyOwnSkills = Boolean(companionId && ownSkills && ownSkills.length > 0 && !currentSkills?.error);
@@ -433,6 +444,7 @@ export function SkillHallScreen({
       {!embedded ? (
         <>
           <SubPageHeader
+            inset={false}
             title="技能广场"
             onBack={onBack}
             right={
@@ -513,6 +525,24 @@ export function SkillHallScreen({
             </ScrollView>}
           </>
         )}
+        {companion && currentSkills?.skills && officialSkills.length > 0 && (
+          <View style={[s.card, styles.skillCard]}>
+            <Text style={s.author}>官方技能</Text>
+            <Text style={s.meta}>已启用 {enabledSkillCount(currentSkills.skills)}/{currentSkills.skills.maxEnabled}</Text>
+            {officialSkills.map(skill => (
+              <View key={skill.id} style={styles.toggleRow}>
+                <View style={styles.toggleCopy}>
+                  <Text style={styles.skillTitle}>{skill.title}</Text>
+                  <Text style={s.meta}>{skill.summary}</Text>
+                </View>
+                <ElasticSwitch key={JSON.stringify([companionId, skill.id])} value={skill.enabled}
+                  accessibilityLabel={`为 ${companion.displayName} 启用 ${skill.title}`}
+                  disabled={busy} onValueChange={() => toggleOfficial(skill.id, !skill.enabled)} />
+              </View>
+            ))}
+            {!panel && error !== "" && <Text style={s.error} accessibilityRole="alert">{error}</Text>}
+          </View>
+        )}
         {filteredShelfItems.length > 0 && (
           singleColumn ? (
             <View style={styles.singleColumnList}>
@@ -552,6 +582,14 @@ export function SkillHallScreen({
                 subtitle={query ? "试试更短的关键词" : undefined}
                 actionLabel={query ? "清空搜索和筛选" : "查看全部技能"}
                 onAction={() => { setSearchText(""); setQuery(""); setCategory("all"); }}
+              />
+            ) : companions.length && !companion ? (
+              <GlassEmptyState
+                icon="layers-outline"
+                title="广场还没有上架技能"
+                subtitle="选一位家机，可以先给 TA 打开官方技能"
+                actionLabel="选家机"
+                onAction={() => openPanel({ type: "companions" })}
               />
             ) : (
               <GlassEmptyState
@@ -720,7 +758,7 @@ export function SkillHallScreen({
               <View style={styles.toggleCopy}>
                 <Text style={s.author}>为 {companion.displayName} {detailEnabled ? "已启用" : "未启用"}</Text>
                 <Text style={s.meta}>
-                  当前已启用 {enabledCount}/{MAX_ENABLED_SKILLS_PER_COMPANION} 个（每台家机最多 {MAX_ENABLED_SKILLS_PER_COMPANION} 个）
+                  当前已启用 {enabledSkillCount(currentSkills.skills)}/{currentSkills.skills.maxEnabled} 个（官方、广场和自写的一起算）
                 </Text>
               </View>
               <ElasticSwitch key={JSON.stringify([companionId, panel.skill.id])} value={detailEnabled}

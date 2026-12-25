@@ -17,8 +17,10 @@ export type DmOutboxRow = {
   share?: CommunityShareTarget;
   recipientId?: string;
   createdAt: string;
-  state: "sending" | "failed";
+  state: "queued" | "sending" | "failed";
   reason: string;
+  /** The content rules do not allow it: the words go back into the box. */
+  refused?: true;
 };
 
 export type ChatDraft = {
@@ -34,6 +36,8 @@ export interface ChatDraftStore {
     upsert(id: string, row: DmOutboxRow): void;
     remove(id: string, key: string): void;
     clear(id: string): void;
+    /** The first message to a person made the conversation `to`: what waited under `from` belongs to it, whichever name is used. */
+    adopt(from: string, to: string): void;
     subscribe(listener: () => void): () => void;
   };
   restoreOutbox(
@@ -42,6 +46,8 @@ export interface ChatDraftStore {
     describe: (error: unknown) => string,
   ): Promise<void>;
   clearPersistedOutbox(): Promise<void>;
+  /** Store what was typed now, instead of a moment after the last key: the app leaves the screen. */
+  saveDrafts(): Promise<void>;
   read(key: string | undefined): ChatDraft;
   /**
    * Read-only lookup by accountId and chatId without changing existing key-based APIs.
@@ -59,14 +65,30 @@ export interface ChatDraftStore {
 }
 
 const emptyDraft = (): ChatDraft => ({ text: "", mentions: [] });
+const DRAFT_SAVE_MS = 500;
+/** What is typed and not sent, all chats of an account. auth/account-data.ts erases it at sign-out. */
+export const draftsStorageKey = (ownerId: string) => `chat:drafts:v1:${encodeURIComponent(ownerId)}`;
+
+function parseDrafts(raw: string | null, ownerId: string): [string, ChatDraft][] {
+  try {
+    const stored: unknown = raw ? JSON.parse(raw) : [];
+    return Array.isArray(stored) ? stored.filter(entry => Array.isArray(entry) && typeof entry[0] === "string" && entry[0].startsWith(`${ownerId}|`)
+      && typeof entry[1]?.text === "string" && Array.isArray(entry[1].mentions) && entry[1].mentions.every((id: unknown) => typeof id === "string")) : [];
+  } catch {
+    return [];
+  }
+}
 
 export function chatDraftKey(
   accountId: string | undefined,
-  target: { chatId?: string; companionId?: string },
+  target: { chatId?: string; companionId?: string; dmId?: string; recipientId?: string; support?: true },
 ): string | undefined {
   if (!accountId) return undefined;
   if (target.chatId) return `${accountId}|chat|${target.chatId}`;
   if (target.companionId) return `${accountId}|companion|${target.companionId}`;
+  if (target.dmId) return `${accountId}|dm|${target.dmId}`;
+  if (target.recipientId) return `${accountId}|dm-to|${target.recipientId}`;
+  if (target.support) return `${accountId}|support`;
   return undefined;
 }
 
@@ -114,6 +136,7 @@ export function createChatDraftStore(options?: {
         createdAt: row.createdAt ?? now,
         state: row.state,
         reason: row.state === "failed" ? row.reason : undefined,
+        unsure: row.state === "failed" ? row.unsure : undefined,
         payload: { kind: "text", body: row.body, text: row.text, mentions: [...row.mentions], replyId: row.replyId },
       });
     }
@@ -129,6 +152,7 @@ export function createChatDraftStore(options?: {
           dispatched: row.dispatched,
           retryable: row.retryable,
           invalidState: row.invalidState,
+          unsure: row.unsure,
           payload: { kind: "voice", input: row.request.input },
         });
       } else {
@@ -142,6 +166,7 @@ export function createChatDraftStore(options?: {
           dispatched: row.dispatched,
           retryable: row.retryable,
           invalidState: row.invalidState,
+          unsure: row.unsure,
           payload: {
             kind: row.request.kind,
             body: row.request.body,
@@ -225,24 +250,70 @@ export function createChatDraftStore(options?: {
     return true;
   };
 
+  const { ownerId, storage, signal } = options ?? {};
+  // Until the stored drafts are read: what was written here since is newer than they are.
+  let written: Set<string> | undefined = new Set();
+  let draftsRead: Promise<void> | undefined;
+  let draftTimer: ReturnType<typeof setTimeout> | undefined;
+  let draftSaves = Promise.resolve();
+  let unsaved = false;
+
+  function readDrafts(): Promise<void> {
+    if (!ownerId || !storage) return Promise.resolve();
+    return draftsRead ??= storage.getItem(draftsStorageKey(ownerId)).then(raw => {
+      if (signal?.aborted) return;
+      const restored = parseDrafts(raw, ownerId).filter(([key, draft]) => !written?.has(key) && setEntry(key, draft));
+      written = undefined;
+      if (restored.length) notify();
+    }, error => { draftsRead = undefined; throw error; });
+  }
+
+  function saveDrafts(): Promise<void> {
+    clearTimeout(draftTimer);
+    draftTimer = undefined;
+    if (!ownerId || !storage || !unsaved) return draftSaves;
+    return draftSaves = draftSaves.then(async () => {
+      // Stored drafts that could not be read are not written over; the next change tries again.
+      await readDrafts();
+      if (signal?.aborted || !unsaved) return;
+      unsaved = false;
+      const key = draftsStorageKey(ownerId);
+      await (drafts.size ? storage.setItem(key, JSON.stringify([...drafts])) : storage.removeItem(key));
+    }).catch(() => { unsaved = true; });
+  }
+
+  function changed(...keys: string[]) {
+    for (const key of keys) written?.add(key);
+    unsaved = true;
+    if (ownerId && storage && !signal?.aborted) draftTimer ??= setTimeout(() => void saveDrafts(), DRAFT_SAVE_MS);
+    notify();
+  }
+
   const write = (key: string | undefined, draft: ChatDraft) => {
-    if (!key) return;
-    if (setEntry(key, draft)) notify();
+    if (key && setEntry(key, draft)) changed(key);
   };
+  const clear = (key: string | undefined) => {
+    if (key && (drafts.delete(key) || written)) changed(key);
+  };
+  void readDrafts().catch(() => undefined);
 
   const textOutbox = createTextOutbox(id => persistChat(id));
   const mediaOutbox = createMediaOutbox(id => persistChat(id));
   const emptyDm: readonly DmOutboxRow[] = [];
+  const dmNames = new Map<string, string>();
+  const dmId = (id: string) => dmNames.get(id) ?? id;
   const dmOutbox: ChatDraftStore["dmOutbox"] = {
-    list: id => dmRows.get(id) ?? emptyDm,
-    upsert(id, row) {
+    list: id => dmRows.get(dmId(id)) ?? emptyDm,
+    upsert(name, row) {
+      const id = dmId(name);
       const current = dmRows.get(id) ?? emptyDm;
       const next = [row, ...current.filter(item => item.key !== row.key)];
       dmRows.set(id, next);
       persistDm(id, row);
       notifyDm();
     },
-    remove(id, key) {
+    remove(name, key) {
+      const id = dmId(name);
       const current = dmRows.get(id) ?? emptyDm;
       const next = current.filter(item => item.key !== key);
       if (next.length) dmRows.set(id, next);
@@ -255,10 +326,18 @@ export function createChatDraftStore(options?: {
       void persistence?.removeEntry("dm", id, key).catch(() => undefined);
       notifyDm();
     },
-    clear(id) {
+    clear(name) {
+      const id = dmId(name);
       restoring?.cleared.add(id);
       void persistence?.clearConversation("dm", id).catch(() => undefined);
       if (dmRows.delete(id)) notifyDm();
+    },
+    adopt(from, to) {
+      if (from === to || dmNames.get(from) === to) return;
+      const rows = dmRows.get(from) ?? emptyDm;
+      for (const row of rows) dmOutbox.remove(from, row.key);
+      dmNames.set(from, to);
+      for (const row of [...rows].reverse()) dmOutbox.upsert(to, row);
     },
     subscribe(listener) {
       dmListeners.add(listener);
@@ -279,6 +358,7 @@ export function createChatDraftStore(options?: {
     },
     clear(id) {
       restoring?.clearedChats.add(id);
+      clear(chatDraftKey(ownerId, { chatId: id }));
       const hasRows = textOutbox.read(id).length || mediaOutbox.list(id).length;
       textOutbox.clear(id);
       mediaOutbox.clear(id);
@@ -332,11 +412,11 @@ export function createChatDraftStore(options?: {
     for (const entry of restored) {
       if (entry.channel === "chat" && changes.clearedChats.has(entry.conversationId)) continue;
       if (entry.channel === "dm" && entry.payload.kind === "dm") {
-        const id = entry.conversationId;
-        if (changes.cleared.has(id) || changes.removed.get(id)?.has(entry.key)) continue;
+        const from = entry.conversationId, id = dmId(from);
+        if ([from, id].some(name => changes.cleared.has(name) || changes.removed.get(name)?.has(entry.key))) continue;
         const list = dms.get(id) ?? [...dmOutbox.list(id)];
         if (list.some(row => row.key === entry.key)) continue;
-        list.push({
+        const row: DmOutboxRow = {
           key: entry.key,
           body: entry.payload.body,
           share: entry.payload.share,
@@ -344,8 +424,13 @@ export function createChatDraftStore(options?: {
           createdAt: entry.createdAt,
           state: "failed",
           reason: entry.reason,
-        });
+        };
+        list.push(row);
         dms.set(id, list);
+        if (id !== from) {
+          persistDm(id, row);
+          void persistence.removeEntry("dm", from, entry.key).catch(() => undefined);
+        }
       } else if (entry.channel === "chat" && entry.payload.kind === "text") {
         const list = chatTexts.get(entry.conversationId) ?? [];
         list.push({
@@ -357,6 +442,7 @@ export function createChatDraftStore(options?: {
           createdAt: entry.createdAt,
           state: "failed",
           reason: entry.reason,
+          unsure: entry.unsure,
         });
         chatTexts.set(entry.conversationId, list);
       } else if (entry.channel === "chat" && entry.payload.kind === "voice") {
@@ -368,6 +454,7 @@ export function createChatDraftStore(options?: {
           reason: entry.reason,
           retryable: entry.retryable,
           invalidState: entry.invalidState,
+          unsure: entry.unsure,
           dispatched: entry.dispatched,
         });
         chatMedias.set(entry.conversationId, list);
@@ -397,6 +484,7 @@ export function createChatDraftStore(options?: {
           reason: entry.reason,
           retryable: entry.retryable,
           invalidState: entry.invalidState,
+          unsure: entry.unsure,
           dispatched: entry.dispatched,
         });
         chatMedias.set(entry.conversationId, list);
@@ -422,9 +510,8 @@ export function createChatDraftStore(options?: {
     read,
     readByChatId,
     write,
-    clear: key => {
-      if (key && drafts.delete(key)) notify();
-    },
+    clear,
+    saveDrafts,
     adopt: (from, to) => {
       if (!to || !from || from === to) return read(to ?? from);
       const provisional = read(from);
@@ -433,7 +520,7 @@ export function createChatDraftStore(options?: {
         : read(to);
       const removed = drafts.delete(from);
       const updated = setEntry(to, chosen);
-      if (removed || updated) notify();
+      if (removed || updated) changed(from, to);
       return read(to);
     },
     subscribe: listener => {

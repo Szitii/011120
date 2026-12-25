@@ -8,6 +8,7 @@ import { createPushUnbindCompensation } from "./unbindCompensation";
 
 const INSTALLATION_KEY = "companion-push-installation-v1";
 const DEVICE_WRITE_TIMEOUT_MS = 3_000;
+const SILENCE_TIMEOUT_MS = 10_000;
 const idOptions = { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY };
 let pendingInstallation: Promise<string> | undefined;
 let pendingWrite: Promise<unknown> = Promise.resolve();
@@ -48,6 +49,18 @@ async function deletePushDevice(baseUrl: string, id: string, accessToken: string
   });
 }
 
+/**
+ * Whatever the server still sends, nothing arrives on a phone that is not registered with the system. iOS does it
+ * by itself, Android asks Google and needs the network. True when there is nothing left to do.
+ */
+export async function silencePhone(): Promise<boolean> {
+  if (Platform.OS !== "ios" && Platform.OS !== "android") return true;
+  return pushUnbindCompensation.silencePhone(async () => {
+    const notifications = await import("expo-notifications");
+    await withRequestDeadline(() => notifications.unregisterForNotificationsAsync(), SILENCE_TIMEOUT_MS);
+  });
+}
+
 export async function unregisterPushInstallation(baseUrl: string, accessToken: string): Promise<void> {
   if (Platform.OS !== "ios" && Platform.OS !== "android") return;
   const id = await SecureStore.getItemAsync(INSTALLATION_KEY, idOptions);
@@ -62,13 +75,14 @@ export async function unregisterPushInstallation(baseUrl: string, accessToken: s
       DEVICE_WRITE_TIMEOUT_MS,
     );
   } catch (error) {
-    await pushUnbindCompensation.recordFailure({ installationId: id, baseUrl }).catch(() => undefined);
-    throw error;
+    await pushUnbindCompensation.recordFailure({ installationId: id, baseUrl });
+    if (!await silencePhone()) throw error;
   }
 }
 
 export async function flushPushUnbindCompensation(getAccessToken: () => Promise<string | undefined>): Promise<void> {
   if (Platform.OS !== "ios" && Platform.OS !== "android") return;
+  await silencePhone().catch(() => false);
   await pushUnbindCompensation.flush(async entry => {
     const token = await getAccessToken().catch(() => undefined);
     if (!token) return "retry";

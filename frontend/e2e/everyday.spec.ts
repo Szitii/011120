@@ -106,7 +106,7 @@ test("人设违反内容规则存不进去：说的是这个原因，写的还�
   const body = page.getByRole("textbox", { name: "人设正文" });
   await body.fill("爱看云，也爱下雨天。");
   await button(page, "完成").click();
-  await expect(page.getByRole("alert").getByText(/违反内容规则/)).toBeVisible();
+  await expect(page.getByRole("alert").getByText(/违反内容规则/).first()).toBeVisible();
   await expect(body).toHaveValue("爱看云，也爱下雨天。");
 });
 

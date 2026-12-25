@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { askPage, button, expect, live, signIn, tab, test, words } from "./app.ts";
+import { askPage, back, button, expect, live, signIn, tab, test, words } from "./app.ts";
 import { CHAT, DM, Refusal, type FakeApi } from "./fake-api.ts";
 import { ACCOUNT } from "./fake-supabase.ts";
 
@@ -16,6 +16,9 @@ async function agree(page: Page) {
   await button(page, "同意并继续").click();
   await expect(tab(page, "小家")).toBeVisible();
 }
+
+/** An open chat in which nothing happens is read every ten seconds. */
+const NEXT_READ = { timeout: 20_000 };
 
 /** Signed in, with one message in the chat that did not get through. */
 async function withUnsent(page: Page, api: FakeApi) {
@@ -40,7 +43,7 @@ test("聊天开着的时候服务器开始要求同意协议：没发出去的�
   // The chat's own read is the first to be refused.
   api.papers.agreed = false;
   api.instead.set(`GET /v0/chats/${CHAT}`, new Refusal(403, "LEGAL_CONSENT_REQUIRED"));
-  await expect(askPage(page)).toBeVisible();
+  await expect(askPage(page)).toBeVisible(NEXT_READ);
   expect(await stored(page, SAID)).toBe(true);
   api.instead.delete(`GET /v0/chats/${CHAT}`);
   await agree(page);
@@ -52,7 +55,7 @@ test("聊天开着的时候服务器开始要求同意协议：没发出去的�
 test("会话真的没有了，待发的消息才跟着清掉", async ({ page, api }) => {
   await withUnsent(page, api);
   api.instead.set(`GET /v0/chats/${CHAT}`, 404);
-  await expect.poll(() => stored(page, SAID)).toBe(false);
+  await expect.poll(() => stored(page, SAID), NEXT_READ).toBe(false);
 });
 
 test("私信也一样：读被拒绝、发被拒绝，两条没发出去的都还在", async ({ page, api }) => {
@@ -137,6 +140,8 @@ for (const [door, refusal] of [
   await withUnsent(page, api);
   if (refusal) api.instead.set("/v0/identity-context", refusal);
   else Object.assign(api.papers, { agreed: false, required: true });
+  // With what the phone keeps of the last time, a server out of reach would not hold the app up.
+  if (refusal === 503) await page.evaluate(() => { for (const key of Object.keys(localStorage)) if (key.startsWith("companion:last-identity:")) localStorage.removeItem(key); });
   await page.reload();
   await button(page, "退出登录").click();
   const question = page.getByRole("dialog").filter({ hasText: "待发消息" });
@@ -156,6 +161,21 @@ for (const [door, refusal] of [
   api.papers.agreed = true;
   await signIn(page);
   await nothingOnTop(page);
+});
+
+test("用到一半账号被停用：换成说明页，写着原因；恢复后点重新检查就回来", async ({ page, api }) => {
+  await signIn(page);
+  await button(page, "聊天").click();
+  await expect(page.getByTestId("chat-composer")).toBeVisible();
+  api.suspended = "多次发布广告";
+  await expect(page.getByRole("heading", { name: "你的账号已被暂停使用" })).toBeVisible();
+  await expect(page.getByText("原因：多次发布广告")).toBeVisible();
+  await expect(page.getByTestId("chat-composer")).toHaveCount(0);
+  await button(page, "重新检查").click();
+  await expect(page.getByText("原因：多次发布广告")).toBeVisible();
+  api.suspended = undefined;
+  await button(page, "重新检查").click();
+  await expect(page.getByTestId("chat-composer")).toBeVisible();
 });
 
 test("问要不要退出时登录自己过期了：问题跟着消失，重新登录后不再冒出来", async ({ page, api }) => {
@@ -179,9 +199,9 @@ test("协议页里的官方对话，浏览器的返回键回到协议页，不�
   await signIn(page, askPage(page));
   await button(page, /联系官方支持/).click();
   await expect(page.getByRole("heading", { name: "官方对话" }).first()).toBeVisible();
-  await page.goBack();
+  await back(page);
   await expect(askPage(page)).toBeVisible();
-  await page.goBack();
+  await back(page);
   await expect(page).toHaveURL("about:blank");
 });
 

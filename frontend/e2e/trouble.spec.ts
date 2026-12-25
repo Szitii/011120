@@ -1,4 +1,4 @@
-import { button, expect, expected, live, signIn, tab, test } from "./app.ts";
+import { back, button, expect, expected, live, openChatFromOutside, signIn, tab, test } from "./app.ts";
 import { ACCOUNT } from "./fake-supabase.ts";
 
 // What the app does when something breaks. The played API is told to break it.
@@ -99,4 +99,20 @@ test("服务器说这个版本太旧：先看到更新页，可以先继续用",
   await button(page, "这次先继续用").click();
   await expect(page.getByText("请更新家机社区")).toHaveCount(0);
   await expect(button(page, "聊天")).toBeVisible();
+  await page.reload();
+  await expect(page.getByText("请更新家机社区")).toBeVisible();
+  await back(page);
+  await expect(page.getByText("请更新家机社区")).toHaveCount(0);
+  await expect(button(page, "聊天")).toBeVisible();
+});
+
+test("更新页开着时从通知进了聊天：按返回先收起更新页，不动下面的页面", async ({ page, api }) => {
+  api.instead.set("/v0/features", { groupChatCreate: false, groupChatSend: false, connections: false, minAppVersion: "99.0.0" });
+  await signIn(page);
+  await expect(page.getByText("请更新家机社区")).toBeVisible();
+  await openChatFromOutside(page);
+  await expect(page.getByTestId("chat-composer")).toHaveCount(1);
+  await back(page);
+  await expect(page.getByText("请更新家机社区")).toHaveCount(0);
+  await expect(page.getByTestId("chat-composer")).toBeVisible();
 });
