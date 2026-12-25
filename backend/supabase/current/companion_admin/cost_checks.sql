@@ -37,11 +37,11 @@ begin
         group by u.owner_id order by 6 desc, u.owner_id limit 20) q
       left join public.owners o on o.id = q.owner_id), '[]'),
     'wallets', (select jsonb_build_object('checked', count(*),
-        'mismatched', coalesce(jsonb_agg(jsonb_build_object('ownerId', w.owner_id, 'freeCredits', w.free_credits, 'paidCredits', w.paid_credits,
-            'ledgerFree', coalesce(l.free, 0), 'ledgerPaid', coalesce(l.paid, 0)) order by w.owner_id)
-          filter (where w.free_credits <> coalesce(l.free, 0) or w.paid_credits <> coalesce(l.paid, 0)), '[]'))
+        'mismatched', coalesce(jsonb_agg(jsonb_build_object('ownerId', w.owner_id, 'freeCredits', w.free_credits, 'paidCredits', w.paid_credits, 'owedCredits', w.owed_credits,
+            'ledgerFree', coalesce(l.free, 0), 'ledgerPaid', coalesce(l.paid, 0), 'ledgerOwed', coalesce(l.owed, 0)) order by w.owner_id)
+          filter (where w.free_credits <> coalesce(l.free, 0) or w.paid_credits <> coalesce(l.paid, 0) or w.owed_credits <> coalesce(l.owed, 0)), '[]'))
       from companion_private.wallets w
-      left join (select owner_id, sum(delta_free) as free, sum(delta_paid) as paid from companion_private.wallet_entries group by owner_id) l
+      left join (select owner_id, sum(delta_free) as free, sum(delta_paid) as paid, sum(delta_owed) as owed from companion_private.wallet_entries group by owner_id) l
         on l.owner_id = w.owner_id));
 end $function$
 ;

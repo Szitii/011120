@@ -15,6 +15,7 @@ begin
   back_paid := least(back, h.paid_held);
   perform companion_private.wallet_book(h.owner_id, 'RELEASE', p_tx::text, back - back_paid, back_paid, h.purpose, h.companion_id,
     companion_private.wallet_price_version(h.credits_per_cent));
+  perform companion_private.wallet_settle(h.owner_id, p_tx::text);
   delete from companion_private.wallet_holds where compute_tx = p_tx;
 end $function$
 ;
