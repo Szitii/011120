@@ -17,7 +17,8 @@ import { CHROME, RADIUS } from "../theme/layoutTokens";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
 import type { CommunityClient } from "./client";
-import { ActorLine, CommunityButton, useCommunityStyles } from "./components";
+import { ActorLine } from "./ActorLine";
+import { CommunityButton, useCommunityStyles } from "../components/kit";
 import {
   addRecentSearch,
   mergeSearchResults,

@@ -1,6 +1,6 @@
 import { useState } from "react";
-import type { AgeGate } from "../adapters/real-api";
-import { CommunityButton } from "../community/components";
+import type { AgeGate } from "../api/errors";
+import { CommunityButton } from "../components/kit";
 import { AccessPage, type WayOut } from "./AccessPage";
 import { BirthDateSheet } from "./BirthDateSheet";
 import { useBirthDate } from "./useBirthDate";

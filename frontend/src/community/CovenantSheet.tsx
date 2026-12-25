@@ -2,11 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import { Text, View } from "react-native";
 import { DewdropLoader } from "../components/DewdropLoader";
 import type { Covenant } from "../../../contracts/chat";
-import { ApiProblemError, safeClientMessage, type RealApiAdapter } from "../adapters/real-api";
+import { ApiProblemError, safeClientMessage } from "../api/errors";
+import type { RealApiAdapter } from "../adapters/real-api";
 import { BottomSheet } from "../components/BottomSheet";
 import { useSkin } from "../theme/SkinProvider";
 import { SPACING } from "../theme/layoutTokens";
-import { CommunityButton, useCommunityStyles } from "./components";
+import { CommunityButton, useCommunityStyles } from "../components/kit";
 
 export function CovenantSheet({ api, requireAcceptance, onClose }: {
   api: Pick<RealApiAdapter, "getCovenant" | "acceptCovenant">;

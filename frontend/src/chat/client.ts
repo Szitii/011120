@@ -1,4 +1,5 @@
-import { inboxAccessDenied } from "./offline.ts";
+import { makeIdempotencyKey } from "../utils/keys.ts";
+import { inboxAccessDenied } from "../api/errors.ts";
 import { mergeChatMessages, projectChatMessage } from "./chat-recall.ts";
 import type { ChatImageStorage } from "./chat-images.ts";
 import type {
@@ -164,10 +165,6 @@ export function chatReadTarget(chat: Pick<Chat, "unreadCount" | "readUpTo"> | nu
   if (!chat?.unreadCount) return undefined;
   const latestId = latest?.id;
   return latestId === chat.readUpTo ? undefined : latestId;
-}
-
-export function makeIdempotencyKey(prefix: string): string {
-  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 }
 
 export function ownerCityInput(city: OwnerCity | null): OwnerCityInput {

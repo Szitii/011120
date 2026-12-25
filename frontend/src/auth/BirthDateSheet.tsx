@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Keyboard, Text, View } from "react-native";
 import type { OwnerBirthDate } from "../../../contracts/chat";
-import { ApiProblemError } from "../adapters/real-api";
-import { CommunityButton } from "../community/components";
+import { ApiProblemError } from "../api/errors";
+import { CommunityButton } from "../components/kit";
 import { BottomSheet } from "../components/BottomSheet";
 import { DewdropLoader } from "../components/DewdropLoader";
 import { SPACING } from "../theme/layoutTokens";

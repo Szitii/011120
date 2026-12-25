@@ -1,5 +1,5 @@
 import type { LegalAcceptInput, LegalDocument, LegalStatus } from "../../../contracts/legal.ts";
-import { ApiProblemError } from "../adapters/real-api.ts";
+import { ApiProblemError } from "../api/errors.ts";
 import { LEGAL_DOCUMENTS } from "../settings/legal-documents.ts";
 
 export type LegalVersion = LegalAcceptInput["documents"][number];

@@ -9,7 +9,7 @@ import { useSkin } from "../theme/SkinProvider";
 import type { CommunityClient } from "./client";
 import { ownActors } from "./own-actors";
 import { CommunityRequestScope } from "./request-scope";
-import { useCommunityStyles } from "./components";
+import { useCommunityStyles } from "../components/kit";
 import { SEARCH_DEBOUNCE_MS, SEARCH_TIMEOUT_MS, mentionCandidates, searchMentionActors, searchQuery } from "./search";
 
 export const MAX_MENTIONS = 10;

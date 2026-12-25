@@ -1,5 +1,5 @@
 import type { AgentKey } from "./client.ts";
-import { needsAppUpdate } from "../settings/version.ts";
+import { needsAppUpdate } from "../state/version.ts";
 
 export const AGENT_HEARTBEAT_MAX_AGE = 100_000;
 const HEARTBEAT_CLOCK_SKEW = 10_000;

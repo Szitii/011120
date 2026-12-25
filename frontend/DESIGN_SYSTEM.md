@@ -44,6 +44,7 @@
 - **灵动岛光学对齐与按压**：
   - `src/components/OpticalCapsule.tsx`：`opticalCapsulePadding("leadingIcon" | "trailingIcon" | "symmetric", base)`（补偿图标一侧视觉边距）。
   - `src/components/PressableScale.tsx`：`PressableScale`（支持 `variant`、`haptic`、按压缩放）。
+  - `src/components/kit.tsx`：`CommunityButton`（带文字的按钮，`primary` / `selected` / `glass`）、`SecondaryHeading`、`useCommunityStyles`。各页面都用，不只社区。
 
 ### 2.3 弹窗、加载与反馈组件
 - **底部抽屉与确认弹窗**：
@@ -73,7 +74,7 @@
 
 ## 3. 核心模块专属避坑约束（防回归）
 
-### 3.1 开屏与登录（`src/auth/AccountGate.tsx`）
+### 3.1 开屏与登录（`src/auth/AccountScreen.tsx` & `src/auth/AccountGate.tsx`）
 - 冷启动、恢复会话和退出登录沿用当前皮肤，禁止日常挂载或预加载水母场景。设置中仅保留主题选择和实时调色。
 - 登录恢复与落点选择必须提供可感知的等待状态，不设置装饰性最短停留时间。
 - 有没有家机，打开 App 都先到小家：没有家机时，那一页就是「带入已有家机／新建家机」。家机名单读取失败或超过 1.2 秒时留在社区。
@@ -87,12 +88,13 @@
 - 像素小人渲染**必须**保留 `renderActor`（普通 `<View>` 包裹预挂载叠层 `SpriteFrames` + `actor.incoming` 双层交叉过渡）、`SceneImage` 的 `transition={0}` + `cachePolicy="memory-disk"`，以及外层 `scaleX` 镜像翻转。
 - **严禁**使用 `useNativeDriver: true` 的 `Animated.View` 或 `setDisplayActor` 二次状态包裹多帧 `SpriteFrames`（会导致 iOS/Android 真机高频位移与切帧闪烁）。
 
-### 3.3 聊天页（`src/chat/ChatScreen.tsx`）
-- **顶栏**头像与昵称无框居中，消息在标题区域不可见，遮罩从顶栏下沿开始渐隐，具体高度由 ChatScreen 的 CHAT_HEADER_FADE 定义。保留 HeaderTitleSwap 状态切换，窄屏不遮挡操作。输入控件分开，保留波形与清晰气泡。
+### 3.3 聊天页（`src/chat/ChatScreen.tsx` & `src/chat/screen/`）
+- **顶栏**头像与昵称无框居中，消息在标题区域不可见，遮罩从顶栏下沿开始渐隐，具体高度由 `src/chat/ChatSurface.tsx` 的 `CHAT_HEADER_FADE` 定义。保留 HeaderTitleSwap 状态切换，窄屏不遮挡操作。输入控件分开，保留波形与清晰气泡。
 - **AI 标识**：昵称下面常驻一行小字（`src/chat/ai-identity.ts`），一对一和群聊都有，不随「正在输入」切换而隐藏，也不能关。家机的语音在气泡里用一行小字标明「AI 合成语音」，长按详情和导出的聊天截图里也有。
 - **消息交互**：保留长按气泡 `ChatDepthFocusMenu` 柔雾景深聚焦菜单（选中气泡 `scale: 1.03`）、`ChatBubbleMotionRow` 物理右滑引用、键盘弹起底部锚定（距底 `<= 120px` 自动锚定 `offset: 0`）及「回到底部」双态迷你胶囊 `ReturnToLatestPill`（`> 360px` 浮现，`↓ N 条新消息`）。
 
-### 3.4 社区与设置（`src/community/CommunityScreen.tsx` & `src/settings/SettingsScreen.tsx`）
+### 3.4 社区与设置（`src/community/` & `src/settings/SettingsScreen.tsx`）
+- **社区新开一页**：外框和顶栏用 `PageFrame`、`PageHeader`，列表用 `PageList`，出错的话用 `usePageErrors`，不另写一套（怎么读见 `usePageRead.ts`）。
 - **返回时留在原处**：四个主页面、搜索、通知、关注与粉丝，以及最近三页社区页（动态、主页、话题）打开过就留在后面，用 `inactiveRoot` 藏起来，不卸掉。藏着的页面不发请求，变化等回到前面再读（`src/state/useWhenShown.ts`）；重读按原来的页数读（`src/community/read-pages.ts`）。
 - **社区**按 W53 待验布局，身份头像、推荐、关注、创作、搜索与加号同排。「创作」打开独立的创作广场，「＋」直接发动态。保留详情页 `CommunityTransition` `variant="detail"` 空间展开、`MediaLightbox` 物理下拉关闭、`ReactionIcon` 弹性缩放 + 银白涟漪，以及详情页底部 `PostDetailFloatingComposer` 悬浮玻璃胶囊（默认态左胶囊右点赞收藏，聚焦态弹性拉宽 + 银白焦点环 + 内嵌回复条）。
 - **设置**采用原生分组行，身份切换与主题皮肤各保留一处。主题用调色盘图标，进入新页面或编辑面板的行统一显示右箭头。云雾白预设圆球在浅底仍须可辨认，危险确认与直接动作不带跳转箭头。

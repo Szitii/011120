@@ -3,7 +3,7 @@ import { ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } fr
 import { Pressable } from "../components/TouchTarget";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import type { CompanionSkills, SharedSkill, SharedSkillMine, SharedSkillReportInput, SharedSkillSubmission } from "../../../contracts/chat";
-import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
+import { ApiProblemError, safeClientMessage } from "../api/errors";
 import { LiquidSegmentedControl } from "../components/LiquidSegmentedControl";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { WellTextInput } from "../components/NeumorphicWell";
@@ -20,7 +20,8 @@ import { CHROME, RADIUS, SPACING } from "../theme/layoutTokens";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import type { UiPalette } from "../theme/skinTokens";
 import { hapticSelection } from "../utils/haptics";
-import { ActorLine, CommunityButton as Button, useCommunityStyles } from "./components";
+import { ActorLine } from "./ActorLine";
+import { CommunityButton as Button, useCommunityStyles } from "../components/kit";
 import { ReportFields } from "./ReportForm";
 import { singleColumnPlaza } from "./creation";
 import { advanceCursor } from "../state/page-cursor";

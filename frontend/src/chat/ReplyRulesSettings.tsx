@@ -3,7 +3,7 @@ import { ElasticSwitch } from "../components/ElasticSwitch";
 import { useRef } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import type { ReplyRule } from "../../../contracts/chat";
-import { CommunityButton } from "../community/components";
+import { CommunityButton } from "../components/kit";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import { GlassSettingsGroup } from "../components/GlassSettingsGroup";
 import type { UiPalette } from "../theme/skinTokens";

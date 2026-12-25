@@ -4,7 +4,7 @@ import { Pressable } from "../components/TouchTarget";
 import type { ActorContext } from "../../../contracts/community";
 import type { ClientApi, LifeEventInboxCollection, LifeEventInboxItem, OwnerCompanionSummary } from "../contracts";
 import type { CommunityTarget } from "../state/navigation";
-import { communityRequestKey } from "../community/client";
+import { communityRequestKey } from "../utils/keys";
 import { StableAvatar } from "../components/StableAvatar";
 import { DewdropLoader } from "../components/DewdropLoader";
 import { GlassEmptyState } from "../components/GlassEmptyState";

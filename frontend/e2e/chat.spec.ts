@@ -327,6 +327,51 @@ test("按住说话上滑再松手，这段录音不发出去；手指晃一下�
   await expect.poll(sent).toBe(2);
 });
 
+test("会话读不到了，点「重新加载」：像刚打开一样，表情面板收着，写到一半的字还在", async ({ page, api }) => {
+  api.talked(3);
+  await signIn(page);
+  await button(page, "聊天").click();
+  await expect(words(page, "第 3 句")).toBeVisible();
+  await composer(page).fill("写到一半");
+  await button(page, "表情").click();
+  await expect(button(page, "切换到键盘")).toBeVisible();
+  api.instead.set(`GET /v0/chats/${CHAT}`, 404);
+  await expect(button(page, "重新加载")).toBeVisible({ timeout: 20_000 });
+  await expect(words(page, "第 3 句")).toHaveCount(0);
+  api.instead.clear();
+  await button(page, "重新加载").click();
+  await expect(words(page, "第 3 句")).toBeVisible();
+  await expect(button(page, "重新加载")).toHaveCount(0);
+  await expect(button(page, "表情")).toBeVisible();
+  await expect(composer(page)).toHaveValue("写到一半");
+});
+
+/** How many rows were drawn again since the last time it was asked: React gives an element new props each time, and none to one it leaves alone. */
+const drawnAgain = (page: Page) => page.evaluate(() => {
+  const now = new Map([...document.querySelectorAll("[id^=chat-message-anchor]")].map(row => [row.id,
+    (row as unknown as Record<string, object>)[Object.keys(row).find(name => name.startsWith("__reactProps$"))!]]));
+  const memory = window as unknown as { rowsBefore?: typeof now }, before = memory.rowsBefore;
+  memory.rowsBefore = now;
+  return before ? [...now].filter(([id, props]) => before.has(id) && before.get(id) !== props).length : -1;
+});
+
+test("写字、发一句、收一句，都不把已经在那儿的消息重画一遍", async ({ page, api }) => {
+  api.talked(20);
+  await signIn(page);
+  await button(page, "聊天").click();
+  await expect(words(page, "第 20 句")).toBeVisible();
+  await expect.poll(() => api.chatLog.readUpTo).toBe("第 20 句");
+  await page.waitForTimeout(1_000);
+  expect(await drawnAgain(page)).toBe(-1);
+  await composer(page).fill("再说一句");
+  await expect(button(page, "发送消息")).toBeVisible();
+  expect(await drawnAgain(page)).toBe(0);
+  await button(page, "发送消息").click();
+  await expect(words(page, "收到：「再说一句」")).toBeVisible();
+  // At most the one that was the newest: it can be one block with the next.
+  expect(await drawnAgain(page)).toBeLessThanOrEqual(1);
+});
+
 test("断网一阵再恢复：开着的聊天十几秒内自己就有新消息", async ({ page, api, problems }) => {
   test.setTimeout(90_000);
   api.talked(1);

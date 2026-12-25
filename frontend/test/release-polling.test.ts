@@ -115,6 +115,11 @@ test("R3 unchanged polls retain the timeline, including long histories, but neve
   assert.equal(revoked[1234].body, null);
   assert.equal(revoked[1234].status, "RECALLED");
   assert.equal(retainUnchangedTimeline(previous, mergeChatMessages(previous, [{ ...page[0], body: "changed" }]))[0].body, "changed");
+  // One more at the end: the others stay the objects they were, and are not drawn again.
+  const grown = retainUnchangedTimeline(previous, mergeChatMessages(previous, [{ ...page[0], id: "new", sentAt: new Date(200001000).toISOString() }, ...page]));
+  assert.equal(grown.length, 2001);
+  assert.equal(grown[0].id, "new");
+  assert.ok(grown.slice(1).every((row, index) => row === previous[index]));
 });
 
 test("when the server asks to slow down, repeated reads wait that long and a newly opened screen still loads", async t => {

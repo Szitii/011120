@@ -3,9 +3,9 @@ import { Text, View } from "react-native";
 import { Pressable } from "../components/TouchTarget";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import type { CommunityComment, CommunityPage } from "../../../contracts/community";
-import { safeClientMessage, ApiProblemError } from "../adapters/real-api";
+import { safeClientMessage, ApiProblemError } from "../api/errors";
 import { useSkin } from "../theme/SkinProvider";
-import { CommunityButton, useCommunityStyles } from "./components";
+import { CommunityButton, useCommunityStyles } from "../components/kit";
 import { mergeRows, readPages } from "./read-pages";
 import { CommunityRequestScope } from "./request-scope";
 

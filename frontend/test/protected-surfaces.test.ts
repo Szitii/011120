@@ -28,15 +28,15 @@ test("D-04 画布、精灵和房间引擎保持原样", () => {
 
 const avatarScreens = [
   "App.tsx",
-  "src/ShellScreens.tsx",
   "src/chat/ChatHistorySearch.tsx",
   "src/chat/ChatScreen.tsx",
+  "src/community/ActorLine.tsx",
   "src/community/AgentDraftsScreen.tsx",
   "src/community/CommunityShareSheet.tsx",
   "src/community/ComposePostScreen.tsx",
+  "src/community/ContentCard.tsx",
   "src/community/HumanProfileEditor.tsx",
   "src/community/SkillHallScreen.tsx",
-  "src/community/components.tsx",
   "src/components/PresetAvatarPicker.tsx",
   "src/components/ProfileCompanionRail.tsx",
   "src/components/UnifiedProfileView.tsx",
@@ -47,7 +47,8 @@ const avatarScreens = [
   "src/messages/StartChatSheet.tsx",
   "src/messages/UnifiedNotices.tsx",
   "src/onboarding/BringCompanionScreen.tsx",
-  "src/settings/SettingsScreen.tsx"
+  "src/settings/SettingsScreen.tsx",
+  "src/shell/LegacyRecords.tsx"
 ];
 
 test("业务头像保持 StableAvatar 入口和稳定缓存", () => {

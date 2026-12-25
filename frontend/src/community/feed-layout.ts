@@ -21,6 +21,8 @@ export function buildCommunityCells(posts: CommunityPost[], isFeed: boolean): Co
 }
 
 export const FEED_STICKY_INDICES = [0];
+/** Tabs, status and the first four posts. */
+export const INITIAL_FEED_CELLS = 6;
 
 export function compactModes(offset: number, pinned: boolean) {
   return offset > (pinned ? 8 : 16);

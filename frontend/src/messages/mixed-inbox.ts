@@ -25,6 +25,20 @@ export function effectiveConversationTime(
   return baseIso ?? undefined;
 }
 
+/** When the newest of the user's own messages that are still on this phone was written. */
+export function latestCreatedAt(unsent: readonly { createdAt: string }[]): string | undefined {
+  let latest: string | undefined;
+  let latestMs = -Infinity;
+  for (const { createdAt } of unsent) {
+    const ms = Date.parse(createdAt);
+    if (Number.isFinite(ms) && ms > latestMs) {
+      latestMs = ms;
+      latest = createdAt;
+    }
+  }
+  return latest;
+}
+
 export function mergeMixedInboxRows(
   chats: readonly Chat[],
   dms: readonly DmConversation[],

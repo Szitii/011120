@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Keyboard, Text, View } from "react-native";
 import { phraseIssue } from "./settings-details";
-import { ApiProblemError, commonRefusal, safeClientMessage } from "../adapters/real-api";
-import { CommunityButton } from "../community/components";
+import { ApiProblemError, commonRefusal, safeClientMessage } from "../api/errors";
+import { CommunityButton } from "../components/kit";
 import { DewdropLoader } from "../components/DewdropLoader";
 import { GlassConfirmSheet } from "../components/GlassConfirmSheet";
 import { GlassEmptyState } from "../components/GlassEmptyState";

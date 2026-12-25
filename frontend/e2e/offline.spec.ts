@@ -10,9 +10,11 @@ test.skip(live, "要断开网络和让服务器出错，只能对着假接口跑
 const LOST = /net::ERR_INTERNET_DISCONNECTED/;
 /** Longer than the longest pause between two tries. */
 const BACK = { timeout: 20_000 };
-const shown = (page: Page, visible: boolean) => page.evaluate(state => {
+const shown = (page: Page, visible: boolean) => page.evaluate(async state => {
   Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
   document.dispatchEvent(new Event("visibilitychange"));
+  // Until the app has taken notice: away and back between two drawings, it was never away.
+  await new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 100)));
 }, visible ? "visible" : "hidden");
 /** The sign-in this browser keeps, as it is after some hours. */
 const expire = (page: Page) => page.evaluate(() => {
@@ -83,8 +85,12 @@ test("打开 App 只读一次自己的资料；切走马上回来，昵称和生
   await tab(page, "社区").click();
   await expect(button(page, "发动态")).toBeVisible();
   await expect.poll(() => asked("/v0/community/feed")).toBeGreaterThan(0);
+  const arrived = page.waitForResponse(response => response.url().includes("/v0/community/profile"));
   answer();
+  await (await arrived).finished();
   await expect.poll(() => asked("/v0/owner/birth-date")).toBe(1);
+  // What has not been taken in by the time the app goes away is asked for again, and rightly so.
+  await page.waitForTimeout(300);
   expect(asked("/v0/community/profile")).toBe(1);
   const features = asked("/v0/features");
   await shown(page, false);

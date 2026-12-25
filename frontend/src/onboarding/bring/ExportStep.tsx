@@ -1,87 +1,80 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { getStringAsync, setStringAsync } from "expo-clipboard";
-import { useDeferredValue, useEffect, useMemo, useState } from "react";
-import { Text, View } from "react-native";
-import { safeClientMessage } from "../adapters/real-api";
-import { DewdropLoader } from "../components/DewdropLoader";
-import { Pressable } from "../components/TouchTarget";
-import { useSkin, useThemedStyles } from "../theme/SkinProvider";
-import { formatChineseShortDate } from "../utils/dateFormat";
-import { AI_CHAT_BODY_BYTES, AI_CHAT_MIN_ANSWERS, countAnswers, searchConversations, type AiConversation, type AiExportProgress } from "./ai-export";
-import { BringButton, BringField, GlassCard, createStyles } from "./BringControls";
-import { exportSteps } from "./companion-places";
+import * as DocumentPicker from "expo-document-picker";
+import { useDeferredValue, useMemo, useRef, useState } from "react";
+import { Keyboard, Text, View } from "react-native";
+import { DewdropLoader } from "../../components/DewdropLoader";
+import { Pressable } from "../../components/TouchTarget";
+import { useSkin, useThemedStyles } from "../../theme/SkinProvider";
+import { formatChineseShortDate } from "../../utils/dateFormat";
+import { AI_CHAT_BODY_BYTES, AI_CHAT_MIN_ANSWERS, aiChatInput, aiExportMessage, countAnswers, readAiExport, searchConversations, type AiConversation, type AiExportProgress } from "../ai-export";
+import { BringButton, BringField, GlassCard, createStyles } from "../BringControls";
+import { exportSteps } from "../companion-places";
+import { hasSetupChanges } from "../companion-setup";
+import { openPickedFile, type PickedFile } from "../picked-file";
+import type { BringShell } from "./shell";
 
-export const LETTER_LIMIT = 20_000;
-
-export interface LetterDraft { text: string; name: string; needsName: boolean }
-export const emptyLetter: LetterDraft = { text: "", name: "", needsName: false };
-
-export interface ExportDraft {
+interface ExportDraft {
   conversations?: AiConversation[];
   skipped: number;
   picked: readonly string[];
   name: string;
 }
-export const emptyExport: ExportDraft = { skipped: 0, picked: [], name: "" };
+const emptyExport: ExportDraft = { skipped: 0, picked: [], name: "" };
 
-export function LetterStep({ request, value, busy, onChange, onSubmit }: {
-  request: () => Promise<{ text: string }>;
-  value: LetterDraft;
-  busy: boolean;
-  onChange: (next: LetterDraft) => void;
-  onSubmit: () => void;
-}) {
-  const s = useThemedStyles(createStyles);
-  const [ask, setAsk] = useState<string>();
-  const [attempt, setAttempt] = useState(0);
-  const [notice, setNotice] = useState("");
-  const [pasteNotice, setPasteNotice] = useState("");
+/** 官方导出的对话: read on this phone, which takes a while; only what is picked is sent. */
+export function useAiExport(shell: BringShell) {
+  const { api, keys, mounted, run, say, openReview } = shell;
+  const [aiExport, setAiExport] = useState(emptyExport);
+  const [progress, setProgress] = useState<AiExportProgress>();
+  const stopReading = useRef(false);
 
-  useEffect(() => {
-    let current = true;
-    setNotice("");
-    request().then(result => { if (current) setAsk(result.text); })
-      .catch(error => { if (current) setNotice(safeClientMessage(error).title); });
-    return () => { current = false; };
-    // The adapter's method is bound anew on every render; one text per visit is enough.
-  }, [attempt]);
-
-  async function copy() {
-    const copied = await setStringAsync(ask!).catch(() => false);
-    setNotice(copied ? "已复制。去原来的 App 里粘贴，发给 TA。" : "复制失败，请长按文字手动复制。");
+  function pickExport() {
+    Keyboard.dismiss();
+    void run(async () => {
+      const pick = await DocumentPicker.getDocumentAsync({ multiple: true,
+        type: ["application/zip", "application/x-zip-compressed", "application/json", "application/octet-stream"] });
+      if (pick.canceled || !mounted.current) return;
+      const files: PickedFile[] = [];
+      stopReading.current = false;
+      setProgress({ percent: 0, conversations: 0 });
+      try {
+        for (const asset of pick.assets) files.push(openPickedFile(asset));
+        const { conversations, skipped } = await readAiExport(files, {
+          onProgress: next => { if (mounted.current) setProgress(next); },
+          stopped: () => stopReading.current || !mounted.current,
+        });
+        if (mounted.current) setAiExport(current => ({ ...emptyExport, name: current.name, conversations, skipped }));
+      } catch (error) {
+        if (mounted.current) say(aiExportMessage(error));
+      } finally {
+        for (const file of files) file.close();
+        if (mounted.current) setProgress(undefined);
+      }
+    });
   }
 
-  async function paste() {
-    const text = await getStringAsync().catch(() => "");
-    setPasteNotice(text.trim() ? "" : "剪贴板里没有文字，请先复制 TA 的回信。");
-    if (text.trim()) onChange({ ...value, text });
+  function submitExport() {
+    Keyboard.dismiss();
+    const chosen = new Set(aiExport.picked);
+    const picked = aiExport.conversations?.filter(item => chosen.has(item.id)) ?? [];
+    void run(async () => {
+      const result = await api.createAiChatImport!(aiChatInput(aiExport.name, picked),
+        keys.forRequest("ai-chat-import", [aiExport.name.trim(), picked.map(item => [item.id, item.total])]));
+      if (!mounted.current) return;
+      keys.complete("ai-chat-import");
+      await openReview(result, "ai-chat");
+    });
   }
 
-  const { length } = value.text;
-  return <>
-    <GlassCard>
-      <Text accessibilityRole="header" style={s.label}>1. 把这段话发给 TA</Text>
-      {ask ? <>
-        <Text selectable style={s.letter}>{ask}</Text>
-        <BringButton label="复制这段话" onPress={() => void copy()} />
-      </> : notice ? <BringButton label="重新读取" secondary onPress={() => setAttempt(count => count + 1)} />
-        : <DewdropLoader size="sm" accessibilityLabel="正在读取要发给 TA 的话" />}
-      {!!notice && <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={s.body}>{notice}</Text>}
-    </GlassCard>
-    <GlassCard>
-      <Text accessibilityRole="header" style={s.label}>2. 把 TA 的回信贴回来</Text>
-      <Text style={s.body}>整段复制就好，不用整理。回信只用来整理出下一页的资料，没有勾选的不会写进家机。</Text>
-      <BringButton label="粘贴回信" secondary disabled={busy} onPress={() => void paste()} />
-      {!!pasteNotice && <Text accessibilityRole="alert" style={s.body}>{pasteNotice}</Text>}
-      <BringField label="TA 的回信" placeholder="长按这里也可以粘贴" value={value.text} editable={!busy} multiline scrollEnabled
-        style={s.pasteInput} autoCapitalize="none" autoCorrect={false} onChangeText={text => onChange({ ...value, text })} />
-      {length > LETTER_LIMIT && <Text accessibilityRole="alert" style={s.body}>回信有 {length} 字，最多 {LETTER_LIMIT} 字。请删去与 TA 无关的部分。</Text>}
-      <BringField label={value.needsName ? "家机名字" : "TA 的名字（选填，读错时再填）"} placeholder={value.needsName ? "信里没找到名字，请填写" : "不填就用信里的名字"}
-        value={value.name} editable={!busy} maxLength={200} onChangeText={name => onChange({ ...value, name })} />
-      <BringButton label="核对回信" disabled={busy || !value.text.trim() || length > LETTER_LIMIT || (value.needsName && !value.name.trim())}
-        onPress={onSubmit} />
-    </GlassCard>
-  </>;
+  return {
+    value: aiExport, progress,
+    change: (next: ExportDraft) => { setAiExport(next); say(""); },
+    pick: pickExport,
+    stop: () => { stopReading.current = true; },
+    submit: submitExport,
+    dirty: hasSetupChanges(!!aiExport.conversations),
+    clear: () => setAiExport(emptyExport),
+  };
 }
 
 const PAGE = 20;
@@ -103,16 +96,11 @@ function ConversationRow({ item, checked, disabled, onPress }: { item: AiConvers
   </Pressable>;
 }
 
-export function ExportStep({ from, value, progress, busy, onChange, onPick, onStop, onSubmit }: {
+export function ExportStep({ from, exported: { value, progress, change: onChange, pick: onPick, stop: onStop, submit: onSubmit }, shell: { busy } }: {
   /** The app the visitor said TA lives in; undefined shows how to export from both. */
   from?: "chatgpt" | "claude";
-  value: ExportDraft;
-  progress?: AiExportProgress;
-  busy: boolean;
-  onChange: (next: ExportDraft) => void;
-  onPick: () => void;
-  onStop: () => void;
-  onSubmit: () => void;
+  exported: ReturnType<typeof useAiExport>;
+  shell: BringShell;
 }) {
   const s = useThemedStyles(createStyles);
   const [query, setQuery] = useState("");

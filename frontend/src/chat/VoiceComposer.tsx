@@ -10,10 +10,10 @@ import {
   setAudioModeAsync, useAudioRecorder,
 } from "expo-audio";
 import { File } from "expo-file-system";
-import { useCommunityStyles } from "../community/components";
+import { useCommunityStyles } from "../components/kit";
 import { useInterruptionHold } from "../state/useInterruption";
 import type { ChatVoiceInput } from "../../../contracts/chat";
-import { makeIdempotencyKey } from "./client";
+import { makeIdempotencyKey } from "../utils/keys";
 import { MAX_VOICE_MS } from "./mediaOutbox";
 import { holdToTalk, type HoldActions } from "./hold-to-talk";
 import { browserRecording, readBrowserRecording } from "./recording";

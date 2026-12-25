@@ -28,6 +28,12 @@ class Relationships {
     if (followsYou !== undefined) this.followers[followsYou ? "add" : "delete"](id);
   }
 
+  /** A row read some time ago, with who is followed now. */
+  latest<T extends { id: string; following?: boolean }>(row: T): T {
+    const following = this.following.get(row.id);
+    return row.following === undefined || following === undefined || following === row.following ? row : { ...row, following };
+  }
+
   /** The viewer's own page as just read. Numbers that moved without a follow from here: the lists are asked for again. */
   setOwn(profile?: CommunityProfile) {
     const known = this.own;

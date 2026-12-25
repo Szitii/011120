@@ -46,7 +46,6 @@
 | 小家：手机上导入本机素材多半会报“图片保存不完整” | 没有接口 | `home/useRoomLocalArtwork.ts` 写文件那一句少了 `await`，在同一个分支上改。只读了代码，没有在手机上试 |
 | 网页版的沉浸模式点房间没有反应 | 没有接口 | 要改锁定的房间文件：网页上单击只等 `pan`，不等 `pinch` |
 | 网页版的两处小毛病，原因没查清 | 没有接口 | 主页列表刚读出来就快速往下滚，有时只画出前十条，再动一下才恢复；上一个弹窗还没关完就长按另一行会话，会直接打开会话 |
-| 拆大文件：`ChatScreen.tsx`、`CommunityScreen.tsx`、`App.tsx` | 没有接口 | 聊天的每一行单独成组件，打字和滚动才不会整页重画。拆之前先把 `test/protected-surfaces.test.ts` 里按页面读源码的换成 `test/screen-source.ts` 的 `screen(...)` |
 | 技能举报的 409 分支 | 第 38.4 节 | 线上都是 0.11.0 以后，`SkillHallScreen.tsx` 里可以删 |
 
 成年人准入的两种拒绝（`BIRTH_DATE_REQUIRED`、`UNDERAGE`）App 已经能处理，开关 `ADULTS_ONLY` 2026-12-15 起线上开着，从表里删掉了。2026-12-13 按用户流程查出来的前端问题在给前端的 issue 里。

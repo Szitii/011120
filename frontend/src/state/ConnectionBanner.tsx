@@ -1,12 +1,8 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Platform } from "react-native";
 import { TopGlassToast } from "../components/TopGlassToast";
-import { hasConnectionIssue, subscribeToConnectionStatus } from "./connection-status";
+import { useConnectionIssue } from "./useConnectionIssue";
 import { wakePolling } from "./polling";
-
-export function useConnectionIssue() {
-  return useSyncExternalStore(subscribeToConnectionStatus, hasConnectionIssue, () => false);
-}
 
 // Announce each outage once, without resizing the navigation or keyboard surface.
 export function ConnectionBanner({ active }: { active: boolean }) {

@@ -49,3 +49,21 @@ export function deferPushNavigation(stack: NavigationState["stack"], overlayOpen
     }
   });
 }
+
+/** What a tapped notification does next: wait, be forgotten, first give the app back to the user, or open its page. */
+export function pushStep(data: unknown, { features, ownerId, viewerKind, stack, covered, askedForOwner }: {
+  features: Pick<PlatformFeatures, "push" | "userDms"> | undefined;
+  ownerId: string | undefined;
+  viewerKind: string;
+  stack: NavigationState["stack"];
+  covered: boolean;
+  askedForOwner: boolean;
+}): "wait" | "drop" | "switch" | PushDestination {
+  const destination = localReminderDestination(data, ownerId) ?? (features && pushDestination(data, features));
+  if (!destination) return features ? "drop" : "wait";
+  if (destination.route.type === "feedback" && stack.at(-1)?.type === "feedback") return "drop";
+  if (deferPushNavigation(stack, covered)) return "wait";
+  // A switch that was asked for and ended without the user: this tap is not opened later.
+  if (destination.tab === "messages" && viewerKind !== "OWNER") return askedForOwner ? "drop" : "switch";
+  return destination;
+}

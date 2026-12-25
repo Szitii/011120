@@ -1,5 +1,5 @@
 import type { ChatLogFormat, ChatLogSpeaker, ImportReview } from "../contracts.ts";
-import { ApiProblemError, safeClientMessage } from "../adapters/real-api.ts";
+import { ApiProblemError, safeClientMessage } from "../api/errors.ts";
 
 export const CHAT_LOG_CHAR_LIMIT = 4_194_304;
 export const CHAT_LOG_BYTE_LIMIT = CHAT_LOG_CHAR_LIMIT + 512 * 1024;

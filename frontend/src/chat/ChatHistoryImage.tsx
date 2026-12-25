@@ -1,5 +1,5 @@
 import { chatPhotoFrame } from "./photoLayout";
-import { useConnectionIssue } from "../state/ConnectionBanner";
+import { useConnectionIssue } from "../state/useConnectionIssue";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useEffect, useRef, useState } from "react";
 import { Animated, Platform, Text, View } from "react-native";

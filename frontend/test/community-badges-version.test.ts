@@ -4,7 +4,7 @@ import type { CommunityPost } from "../../contracts/community.ts";
 import { createChatClient } from "../src/chat/client.ts";
 import { createCommunityClient } from "../src/community/client.ts";
 import { buildCommunityCells, sortRecommendedPosts } from "../src/community/feed-layout.ts";
-import { needsAppUpdate, serverAtLeast } from "../src/settings/version.ts";
+import { needsAppUpdate, serverAtLeast } from "../src/state/version.ts";
 
 test("client version compares numeric segments and tolerates missing or invalid versions", () => {
   assert.equal(needsAppUpdate("0.9.2", "0.10.0"), true);

@@ -12,7 +12,7 @@ import { CHROME, RADIUS, SPACING } from "../theme/layoutTokens";
 import type { UiPalette } from "../theme/skinTokens";
 import type { resolveChatThemeStyles } from "../theme/chatThemes";
 
-type Theme = ReturnType<typeof resolveChatThemeStyles>;
+export type ChatThemeStyles = ReturnType<typeof resolveChatThemeStyles>;
 export const INPUT_RADIUS = 22;
 export const INPUT_MIN_HEIGHT = 44;
 export const INPUT_MAX_HEIGHT = 108;
@@ -32,7 +32,7 @@ function withAlpha(color: string, alpha: number): string {
   return `rgba(${value >> 16},${(value >> 8) & 255},${value & 255},${alpha})`;
 }
 
-export function ChatBackdrop({ theme }: { theme: Theme }) {
+export function ChatBackdrop({ theme }: { theme: ChatThemeStyles }) {
   const styles = useThemedStyles(chatStyles);
   return <>
       <AmbientBackdrop colors={theme.background} />
@@ -44,7 +44,7 @@ export function ChatBackdrop({ theme }: { theme: Theme }) {
   </>;
 }
 
-export function ChatHeaderFade({ theme, top }: { theme: Theme; top: number }) {
+export function ChatHeaderFade({ theme, top }: { theme: ChatThemeStyles; top: number }) {
   const styles = useThemedStyles(chatStyles);
   const headerBottom = top + CHAT_HEADER_HEIGHT;
   return (

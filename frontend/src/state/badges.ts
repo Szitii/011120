@@ -34,3 +34,32 @@ export function resolveMessagesTabBadge(chatUnread: number, noticeUnread: number
   if (notices > 0) return { kind: "dot" };
   return { kind: "none" };
 }
+
+/** One notice less, once the server has it as read. */
+export function withNoticeRead(data: Badges, source: "community" | "ownerInbox", actorKind: "OWNER" | "COMPANION", actorId?: string): Badges {
+  return source === "ownerInbox"
+    ? { ...data, ownerInbox: Math.max(0, (data.ownerInbox ?? 0) - 1) }
+    : { ...data, community: (data.community ?? []).map(row => row?.actorKind === actorKind && row.actorId === actorId
+      ? { ...row, unread: Math.max(0, row.unread - 1) } : row) };
+}
+
+/**
+ * The numbers as they are shown. `chats`: counted from the conversation list, when that is there. `reading`: notices
+ * being marked as read right now. `asUser`: not from a companion's view, which has the community's notices only.
+ */
+export function badgeNumbers(data: Badges | undefined, { actorKind, actorId, chats, direct, asUser, reading }: {
+  actorKind: "OWNER" | "COMPANION";
+  actorId: string | undefined;
+  chats: number | undefined;
+  /** Unread private messages and requests. */
+  direct: number;
+  asUser: boolean;
+  reading: { community: number; ownerInbox: number } | undefined;
+}) {
+  const community = Math.max(0, unreadFor(data?.community, actorKind, actorId) - (reading?.community ?? 0));
+  const ownerInbox = asUser ? Math.max(0, (data?.ownerInbox ?? 0) - (reading?.ownerInbox ?? 0)) : 0;
+  const chatCount = asUser ? chats ?? data?.chats ?? 0 : 0;
+  const support = asUser ? data?.support ?? 0 : 0;
+  return { community, ownerInbox, chats: chatCount, support,
+    messagesTab: resolveMessagesTabBadge(chatCount + direct + support, community + ownerInbox) };
+}

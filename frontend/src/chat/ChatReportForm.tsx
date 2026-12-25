@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { Text, View } from "react-native";
 import type { ChatReportInput, ChatReportResult } from "../../../contracts/chat";
-import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
+import { ApiProblemError, safeClientMessage } from "../api/errors";
 import { BottomSheet } from "../components/BottomSheet";
 import { ReportFields } from "../community/ReportForm";
-import { CommunityButton, useCommunityStyles } from "../community/components";
-import { makeIdempotencyKey } from "./client";
+import { CommunityButton, useCommunityStyles } from "../components/kit";
+import { makeIdempotencyKey } from "../utils/keys";
 
 export const MAX_CHAT_REPORT_MESSAGES = 20;
 
