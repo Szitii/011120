@@ -27,7 +27,7 @@ export function LegalText({ document }: { document: LegalDocument }) {
       {document.sections.map((section, index) => (
         <View key={section.heading} style={[styles.sectionBlock, index > 0 && styles.sectionDivider]}>
           <Text accessibilityRole="header" style={styles.sectionHeading}>{section.heading}</Text>
-          <Text selectable style={styles.sectionBody}>{section.body}</Text>
+          {section.body.split("\n").map((paragraph, n) => <Text key={n} selectable style={styles.sectionBody}>{paragraph}</Text>)}
         </View>
       ))}
     </View>
