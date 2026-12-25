@@ -1,38 +1,7 @@
 import { TextDecoder } from "node:util";
 import { ImportPolicyError } from "./errors.ts";
-import {
-  hasActiveContent,
-  hasCredential,
-  hasLink,
-  hasPii,
-  hasPromptInjection,
-  IMPORT_PARSER_VERSION,
-  IMPORT_POLICY_VERSION,
-  KNOWN_CARD_FIELDS,
-  makeFinding,
-  maskCredentials,
-  maskLinks,
-  maskPrivate,
-  MAX_DEPTH,
-  MAX_DISPLAY_NAME_LENGTH,
-  MAX_EXAMPLE_LENGTH,
-  MAX_IMPORT_BYTES,
-  MAX_MEMORIES,
-  MAX_MEMORY_LENGTH,
-  MAX_PERSONA_FIELD_LENGTH,
-  MAX_PERSONA_LENGTH,
-  MAX_WORLD_BODY_LENGTH,
-  MAX_WORLD_ENTRIES,
-  MAX_WORLD_KEY_LENGTH,
-  MAX_WORLD_KEYS,
-  MAX_NODES,
-  MAX_STRING_LENGTH,
-  MAX_TOTAL_STRING_LENGTH,
-  PROMPT_ONLY_FIELDS,
-  safePreview,
-  TAKEN_OUT,
-  withoutOrders,
-} from "./policy.ts";
+import { hasActiveContent, hasCredential, hasLink, hasPii, hasPromptInjection, maskCredentials, maskLinks, maskPrivate } from "../base/private-text.ts";
+import { IMPORT_PARSER_VERSION, IMPORT_POLICY_VERSION, KNOWN_CARD_FIELDS, makeFinding, MAX_DEPTH, MAX_DISPLAY_NAME_LENGTH, MAX_EXAMPLE_LENGTH, MAX_IMPORT_BYTES, MAX_MEMORIES, MAX_MEMORY_LENGTH, MAX_PERSONA_FIELD_LENGTH, MAX_PERSONA_LENGTH, MAX_WORLD_BODY_LENGTH, MAX_WORLD_ENTRIES, MAX_WORLD_KEY_LENGTH, MAX_WORLD_KEYS, MAX_NODES, MAX_STRING_LENGTH, MAX_TOTAL_STRING_LENGTH, PROMPT_ONLY_FIELDS, safePreview, TAKEN_OUT, withoutOrders } from "./policy.ts";
 import type {
   CandidateField,
   IdentityCandidate,
@@ -130,7 +99,7 @@ function filledIn(text: string, name: string): string {
 
 /**
  * The trigger words of a world book entry as plain words, which is how they are looked for in the talk
- * (worldLines in chat/prompt.ts). A pattern that only lists words (/苏晚|晚晚/i) is those words; `patterns`:
+ * (worldLines in chat/prompt/context.ts). A pattern that only lists words (/苏晚|晚晚/i) is those words; `patterns`:
  * how many others there are, which nothing can be made of.
  */
 function triggerWords(keys: unknown): { words: string[]; patterns: number } {

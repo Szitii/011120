@@ -6,12 +6,9 @@
  * database's rules, not repeated here. This file only turns community data into plain text an
  * AI can read, and turns refusals into plain-language sentences instead of error codes.
  */
-import type {
-  ActorContext, AgentSettingsView, CommunityActor, CommunityComment, CommunityDetail, CommunityFollow,
-  CommunityNotification, CommunityPage, CommunityPost, CommunityProfile,
-} from "../../../contracts/community.ts";
-import { sha256 } from "../companion-import/canonical.ts";
-import type { AgentCommand, CommunityPort, CommunityRead } from "../community/port.ts";
+import type { ActorContext, AgentSettingsView, CommunityActor, CommunityComment, CommunityDetail, CommunityFollow, CommunityNotification, CommunityPage, CommunityPost, CommunityProfile } from "../../../contracts/community.ts";
+import { sha256 } from "../base/canonical.ts";
+import type { AgentCommand, CommunityPort, CommunityRead } from "./port.ts";
 import { PostgresPersistenceError } from "../persistence/postgres/types.ts";
 
 export const AGENT_TOOLS = ["home", "read", "post", "comment", "profile", "follow", "unfollow", "following"] as const;

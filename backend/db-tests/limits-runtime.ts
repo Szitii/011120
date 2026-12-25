@@ -9,7 +9,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import pg from "pg";
-import { newAgentToken } from "../src/agent/heartbeat.ts";
+import { newAgentToken } from "../src/agent/session.ts";
 import { BackgroundScheduler } from "../src/chat/background-scheduler.ts";
 import { PostgresChatAdapter } from "../src/chat/postgres.ts";
 import { PostgresCommunityAdapter } from "../src/community/postgres.ts";

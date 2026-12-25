@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { handleChatRequest } from "../src/chat/http.ts";
+import { handleOwnerRequest } from "../src/http/routes.ts";
 import { storageDropPictures } from "../src/chat/pictures.ts";
 import type { ChatClaim, ChatPort } from "../src/chat/port.ts";
 import { PostgresChatAdapter } from "../src/chat/postgres.ts";
 import { agentMessages, replyPrompt } from "../src/chat/prompt.ts";
 import type { ChatReplies } from "../src/chat/replies.ts";
-import type { AuthenticatedOwnerSession, MvpHttpRequest, OwnerApiPort } from "../src/http/types.ts";
+import type { AuthenticatedOwnerSession } from "../src/base/session.ts";
+import type { MvpHttpRequest } from "../src/base/http.ts";
+import type { OwnerApiPort } from "../src/owner/port.ts";
 import { PostgresPersistenceError, type SqlExecutor } from "../src/persistence/postgres/types.ts";
 
 const companion = "00000000-0000-0000-0000-0000000002a1";
@@ -29,7 +31,7 @@ it("routes a recall: the message as recalled, the pictures' files deleted with t
   const session: AuthenticatedOwnerSession = { ownerId: "00000000-0000-0000-0000-0000000001a1", owner: {} as OwnerApiPort, chat: port,
     dropPictures: async paths => { if (storageDown) throw new Error("down"); dropped.push([...paths]); } };
   const recall = (path = `chats/${chatId}/messages/${messageId.toUpperCase()}/recall`, method = "POST", as = session) =>
-    handleChatRequest(request(path, method), as, "trace", replies);
+    handleOwnerRequest(request(path, method), as, "trace", replies);
 
   const done = await recall();
   assert.deepEqual([done!.status, done!.body], [200, { message: recalledMessage, typing: [], recording: [], replying: false }],
@@ -56,11 +58,11 @@ it("routes a recall: the message as recalled, the pictures' files deleted with t
   const late = await recall();
   assert.deepEqual([late!.status, late!.body], [409, { code: "NOT_RECALLABLE" }]);
   refuse = new PostgresPersistenceError("NOT_FOUND", "message not found");
-  await assert.rejects(recall(), (error: PostgresPersistenceError) => error.code === "NOT_FOUND", "someone else's or a Companion's message: 404");
+  await assert.rejects(recall(), { code: "NOT_FOUND" }, "someone else's or a Companion's message: 404");
   refuse = undefined;
-  await assert.rejects(recall(`chats/${chatId}/messages/nope/recall`), (error: PostgresPersistenceError) => error.code === "INVALID_INPUT");
-  await assert.rejects(recall(`chats/${chatId}/messages/${messageId}/recall`, "GET"), (error: PostgresPersistenceError) => error.code === "NOT_FOUND");
-  await assert.rejects(recall(`chats/${chatId}/messages/${messageId}/recall/x`), (error: PostgresPersistenceError) => error.code === "NOT_FOUND");
+  await assert.rejects(recall(`chats/${chatId}/messages/nope/recall`), { code: "INVALID_REQUEST" });
+  await assert.rejects(recall(`chats/${chatId}/messages/${messageId}/recall`, "GET"), { code: "RESOURCE_NOT_FOUND" });
+  await assert.rejects(recall(`chats/${chatId}/messages/${messageId}/recall/x`), { code: "RESOURCE_NOT_FOUND" });
 });
 
 it("calls chat_recall in the Postgres adapter", async () => {
@@ -113,14 +115,14 @@ it("deletes the pictures' files when a chat or a Companion is deleted", async ()
   const dropped: string[][] = [];
   const session: AuthenticatedOwnerSession = { ownerId: "00000000-0000-0000-0000-0000000001a1", owner: {} as OwnerApiPort, chat: port,
     dropPictures: async paths => { dropped.push([...paths]); } };
-  const chat = await handleChatRequest(request(`chats/${chatId}`, "DELETE"), session, "trace", replies);
+  const chat = await handleOwnerRequest(request(`chats/${chatId}`, "DELETE"), session, "trace", replies);
   assert.deepEqual([chat!.status, chat!.body], [200, { deleted: true }], "the app is told what it always was");
-  const gone = await handleChatRequest(request(`companions/${companion}`, "DELETE"), session, "trace", replies);
+  const gone = await handleOwnerRequest(request(`companions/${companion}`, "DELETE"), session, "trace", replies);
   assert.deepEqual([gone!.status, gone!.body], [200, { deleted: true }]);
   assert.deepEqual(dropped, [[picture, other], [picture]]);
   // A database from before migration 0129 names no files: nothing is asked of Storage.
   const before = { ...session, chat: { remove: async () => ({ deleted: true }) } as unknown as ChatPort };
-  assert.deepEqual((await handleChatRequest(request(`chats/${chatId}`, "DELETE"), before, "trace", replies))!.body, { deleted: true });
+  assert.deepEqual((await handleOwnerRequest(request(`chats/${chatId}`, "DELETE"), before, "trace", replies))!.body, { deleted: true });
   assert.equal(dropped.length, 2);
 });
 
@@ -132,7 +134,7 @@ it("hands pictures Storage would not delete to the cleaner, says how many, and a
   const port = { remove: async () => ({ deleted: true, droppedImages: many }), trashPictures: (paths: readonly string[]) => trash(paths) } as unknown as ChatPort;
   const session: AuthenticatedOwnerSession = { ownerId: "00000000-0000-0000-0000-0000000001a1", owner: {} as OwnerApiPort, chat: port,
     dropPictures: async paths => { asked.push(paths.length); if (fails(asked.length)) throw new Error("down"); } };
-  const remove = async () => (await handleChatRequest(request(`chats/${chatId}`, "DELETE"), session, "trace", replies))!;
+  const remove = async () => (await handleOwnerRequest(request(`chats/${chatId}`, "DELETE"), session, "trace", replies))!;
 
   assert.deepEqual([(await remove()).body, asked, trashed, logs], [{ deleted: true }, [100, 100, 50], [], []], "in parts, and nothing left");
   asked.length = 0;

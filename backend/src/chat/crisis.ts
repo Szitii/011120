@@ -3,8 +3,8 @@
  *
  * A phrase list: the plain ways of saying it, the indirect ones (解脱, 消失, 遗书, goodbyes), and the
  * spellings people use to get round filters (想s, zs, 紫砂). The everyday ways Chinese uses 死 do not
- * count (笑死, 累死了, 死机, 想死你了, 加班到想死), nor does talk about a film or the news. It is part of
- * the safety checks (safety.ts) but kept apart, because prompt.ts uses it and safety.ts imports prompt.ts.
+ * count (笑死, 累死了, 死机, 想死你了, 加班到想死), nor does talk about a film or the news. It is kept
+ * apart from the safety checks (safety.ts): they look at what goes out, this at what the Owner says.
  *
  *  HIGH     clear intent, a plan or a method (想死, 不想活, 想自杀, 割腕, 要跳楼, 遗书写好了, kill myself …)
  *  CONCERN  hopelessness, or words that may well mean it (活着没意思, 想消失, 如果我不在了, no reason to live …)
@@ -12,7 +12,7 @@
  * What it finds changes two things: the Companion is told how to answer with care that turn
  * (prompt.ts), and the send is recorded for the team, with a help notice for HIGH (http.ts).
  * Never the words themselves: only a level and a kind. No list finds everything: the model that
- * writes the reply marks what it reads and this misses (CRISIS_MARK in prompt.ts). The labelled
+ * writes the reply marks what it reads and this misses (CRISIS_MARK in prompt/marks.ts). The labelled
  * lines this is measured on are in backend/eval/crisis/labelled.txt.
  */
 

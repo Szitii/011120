@@ -10,12 +10,13 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import pg from "pg";
 import { LEGAL_DOCUMENTS, type LegalStatus } from "../../contracts/legal.ts";
-import { newAgentToken } from "../src/agent/heartbeat.ts";
+import { newAgentToken } from "../src/agent/session.ts";
 import { BackgroundScheduler } from "../src/chat/background-scheduler.ts";
 import type { ChatPort } from "../src/chat/port.ts";
 import { createSupabaseMobileHttpServer } from "../src/http/supabase-mobile-server.ts";
 import { LEGAL_VERSIONS } from "../src/legal.ts";
-import { createPgPool, PgOwnerExecutor, PostgresOwnerAdapter } from "../src/persistence/postgres/index.ts";
+import { createPgPool, PgOwnerExecutor } from "../src/persistence/postgres/index.ts";
+import { PostgresOwnerAdapter } from "../src/owner/postgres.ts";
 import type { SqlExecutor } from "../src/persistence/postgres/types.ts";
 
 const connectionString = process.env.DATABASE_URL;

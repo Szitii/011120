@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { PrivateChatPolls } from "../src/agent/private-chat.ts";
-import { ChatReplies, type Answer, type ChatModel, type ReplyTrace } from "../src/chat/replies.ts";
+import { ChatReplies } from "../src/chat/replies.ts";
+import type { Answer, ChatModel } from "../src/chat/model.ts";
+import type { ReplyTrace } from "../src/chat/trace.ts";
 import { IMPORT_PARSER_VERSION } from "../src/companion-import/policy.ts";
 import type { ChatClaim, ChatPort } from "../src/chat/port.ts";
 import { replyPrompt } from "../src/chat/prompt.ts";
@@ -10,7 +12,8 @@ import { Voices, VoiceCatalog } from "../src/chat/voices.ts";
 import { CARING_WAY_OUT, contentBoundaries, settingOf, stops, storedItem, wayOut, type ContentPort } from "../src/content/guard.ts";
 import { contentCategory } from "../src/content/rules.ts";
 import { MvpApiBoundary } from "../src/http/mvp-api.ts";
-import type { AuthenticatedOwnerSession, OwnerApiPort } from "../src/http/types.ts";
+import type { AuthenticatedOwnerSession } from "../src/base/session.ts";
+import type { OwnerApiPort } from "../src/owner/port.ts";
 import { PostgresPersistenceError } from "../src/persistence/postgres/types.ts";
 import type { CommunityPort } from "../src/community/port.ts";
 import { PERSONAS } from "./content-corpus.ts";
@@ -251,6 +254,9 @@ describe("content rules over older texts that go out now", () => {
     assert.equal((await bad.send("POST", `community/agent/drafts/${id(20)}/publish${asCompanion}`)).code, "CONTENT_NOT_ALLOWED");
     assert.deepEqual(bad.calls, []);
     assert.equal((await bad.send("POST", `community/agent/drafts/${id(20)}/discard${asCompanion}`)).status, 200);
+    // An id reads the same in capitals.
+    const lettered = "abcdefab-0000-4000-8000-00000000000a", capitals = api(false, { community: { agentDrafts: async () => ({ items: [{ id: lettered, body: ILLEGAL }] }) } });
+    assert.equal((await capitals.send("POST", `community/agent/drafts/${lettered.toUpperCase()}/publish${asCompanion}`)).code, "CONTENT_NOT_ALLOWED");
     const counted = api(false, drafts(EXPLICIT));
     assert.equal((await counted.send("POST", `community/agent/drafts/${id(20)}/publish${asCompanion}`)).status, 200);
     assert.deepEqual(counted.notes, [["COMPANION_POST", "SEXUAL_EXPLICIT", "COUNTED", STORED]]);

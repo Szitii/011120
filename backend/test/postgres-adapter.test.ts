@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { PostgresOwnerAdapter, PostgresPersistenceError, type SqlExecutor } from "../src/persistence/postgres/index.ts";
+import { PostgresPersistenceError, type SqlExecutor } from "../src/persistence/postgres/index.ts";
+import { PostgresOwnerAdapter } from "../src/owner/postgres.ts";
 
 const id=(n:string)=>`00000000-0000-4000-8000-${n.padStart(12,"0")}`;
 class FakeExecutor implements SqlExecutor {

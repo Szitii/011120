@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { Reviewer, reviewerAccess } from "../src/admin/reviewer.ts";
+import { Reviewer } from "../src/admin/reviewer.ts";
+import { reviewerAccess } from "../src/storage/service-sign-in.ts";
 
 const access = { url: "https://project.supabase.co", key: "sb_publishable_x", email: "review@example.test", password: "pw" };
 const PATH = "00000000-0000-0000-0000-000000000091/00000000-0000-0000-0000-000000000092.webp";

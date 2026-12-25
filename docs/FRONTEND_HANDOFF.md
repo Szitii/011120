@@ -154,6 +154,7 @@
 - 会创建东西的请求带 `Idempotency-Key`。网络失败重发时用**同一个** Key，就不会重复创建。
 - 1 KB 以上的 JSON 回答，请求带 `Accept-Encoding: gzip` 时压缩后发（0.11.0 起）。`fetch` 自己会解开，App 不用改。
 - 500 的 `traceId` 是真的编号，日志里查得到（0.11.0 起）。
+- 报错都带一样的字段（没有开关）：以前有些拒绝只回 `{"code":"VOICE_LIMIT"}`，现在每个报错都有 `type`、`title`、`status`、`code`、`messageClass`、`retryHint`、`traceId`，原来带的 `field`、`reason` 还在。App 照旧按 `code` 认，不用改；不认识的 `code` 看 `retryHint`：422 和 501 是 `DO_NOT_RETRY`，503 是 `RETRY_SAME_REQUEST`。没有 `code` 的只有给 Agent 的文字工具（回 `{ text }`）。
 
 ### 1.1 任何接口都可能返回的拒绝
 

@@ -4,8 +4,8 @@
  * nowhere. What went wrong and where, never the request; private details in a message are masked. An error
  * that belongs to no request has a line of the same kind, `event` server_error.
  */
-import { OwnerSessionError } from "../http/types.ts";
-import { maskPrivate } from "./report.ts";
+import { OwnerSessionError } from "../base/http.ts";
+import { maskForLog } from "./report.ts";
 
 /** Lines a minute for one reason, 500 aside: while the database is away, every request has the same one. */
 const LINES_A_MINUTE = 20;
@@ -21,7 +21,7 @@ export function logFault(error: unknown, about: FaultAbout, now = Date.now()): v
   for (; one !== null && typeof one === "object" && chain.length < 4; one = chain.at(-1)!.cause) chain.push(one as Record<string, unknown>);
   const first = (field: string) => chain.map(link => link[field]).find(value => typeof value === "string" && value !== "") as string | undefined;
   const said = chain.map(link => link.message).filter(text => typeof text === "string" && text !== "").join(": ") || String(error);
-  const message = maskPrivate(said.slice(0, 400)).slice(0, 200), sqlState = first("sqlState"), code = first("code");
+  const message = maskForLog(said.slice(0, 400)).slice(0, 200), sqlState = first("sqlState"), code = first("code");
   let leftOut = 0;
   if (about.status !== 500) {
     const reason = `${about.status} ${sqlState ?? code} ${message}`;
@@ -36,7 +36,7 @@ export function logFault(error: unknown, about: FaultAbout, now = Date.now()): v
   }
   const { route, ...rest } = about, stack = first("stack");
   console.error(JSON.stringify({
-    event: "api_error", ...rest, ...(route === undefined ? {} : { route: maskPrivate(route.slice(0, 400)) }),
+    event: "api_error", ...rest, ...(route === undefined ? {} : { route: maskForLog(route.slice(0, 400)) }),
     kind: first("name") ?? typeof error, ...(code === undefined ? {} : { code }), ...(sqlState === undefined ? {} : { sqlState }),
     message,
     // The database may say which of its functions it was in. Otherwise whoever asked, not where its error was read.

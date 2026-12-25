@@ -1,10 +1,15 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { ControlsResource, ImportReview, ProjectionResult } from "../../contracts/owner.ts";
+import type { ChatPort } from "../src/chat/port.ts";
 import { MvpApiBoundary } from "../src/http/mvp-api.ts";
-import { ApiAuthenticationError, type MvpHttpRequest, type OwnerApiPort } from "../src/http/types.ts";
+import { wholeProblem } from "../src/http/problem.ts";
+import type { AuthenticatedOwnerSession } from "../src/base/session.ts";
+import { ApiAuthenticationError, type MvpHttpRequest } from "../src/base/http.ts";
+import type { OwnerApiPort } from "../src/owner/port.ts";
 import { PostgresPersistenceError } from "../src/persistence/postgres/index.ts";
-import { Buckets, RequestLimits } from "../src/http/limits.ts";
+import { Buckets } from "../src/base/buckets.ts";
+import { RequestLimits } from "../src/http/limits.ts";
 import { signedInAt } from "../src/http/supabase-owner-session.ts";
 import { NEUTRAL_NAME } from "../src/chat-log/twin.ts";
 import { CHAT_LOG_CONSENT } from "../../contracts/legal.ts";
@@ -693,6 +698,34 @@ describe("server-only MVP HTTP/API boundary", () => {
       const refused = await api.handle(request("GET", path));
       assert.deepEqual([refused.status, (refused.body as { code: string }).code], [403, "FORBIDDEN"], path);
     }
+  });
+
+  it("gives a refusal of a route's own the same fields as every other error, and keeps what it said", async () => {
+    const chat = { features: async () => ({}), voiceLeft: async () => ({ companion: 1, owner: 0 }), saveSecret: async () => ({}) } as unknown as ChatPort;
+    const ask = async (session: Partial<AuthenticatedOwnerSession>, ...sent: Parameters<typeof request>) =>
+      new MvpApiBoundary({ sessions: { resolve: async () => ({ ownerId, owner: new OwnerPort(), ...session }) }, id: () => fixedId }).handle(request(...sent));
+    const refusal = { code: "PERSONA_REFUSED", field: "values", reason: "CREDENTIAL" };
+    const persona = await ask({ chat }, "PUT", `/v0/companions/${id("3")}/persona`, { version: 1, values: "password: hunter2hunter2" });
+    assert.deepEqual([persona.status, persona.body], [422, { type: "urn:companion-social:problem:persona-refused", title: "Persona refused.", status: 422,
+      messageClass: "VALIDATION", retryHint: "DO_NOT_RETRY", traceId: "trace-1", ...refusal }]);
+    assert.equal(persona.headers["content-type"], "application/json", "only the fields are new");
+    const hints = async (...asked: Parameters<typeof ask>) => { const { status, body } = await ask(...asked), said = body as Record<string, unknown>; return [status, said.code, said.messageClass, said.retryHint, said.traceId]; };
+    const agent = { keyId: id("7"), companionId: id("3"), scopes: ["COMMUNITY_READ"] };
+    assert.deepEqual([
+      await hints({}, "GET", "/v0/chats"),
+      await hints({}, "GET", `/v0/community/feed?actorKind=OWNER&actorId=${ownerId}`),
+      await hints({ chat }, "GET", "/v0/cities?q=%E4%B8%8A%E6%B5%B7"),
+      await hints({ agent }, "GET", "/v0/chats"),
+    ], [
+      // Asked again it would be the same: not there on this server.
+      [501, "CHAT_UNAVAILABLE", "AVAILABILITY", "DO_NOT_RETRY", "trace-1"],
+      [501, "COMMUNITY_UNAVAILABLE", "AVAILABILITY", "DO_NOT_RETRY", "trace-1"],
+      [503, "WEATHER_UNAVAILABLE", "AVAILABILITY", "RETRY_SAME_REQUEST", "trace-1"],
+      [403, "AGENT_KEY_SCOPE", "PERMISSION", "DO_NOT_RETRY", "trace-1"],
+    ]);
+    // What is no error, or has no code (the text tools), goes out as it is.
+    assert.deepEqual(wholeProblem({ status: 200, headers: {}, body: { code: "x" } }, "t").body, { code: "x" });
+    assert.deepEqual(wholeProblem({ status: 404, headers: {}, body: { text: "没有这个工具。" } }, "t").body, { text: "没有这个工具。" });
   });
 
   it("says why a 分身 is refused by the database: the switch, and the community it stays out of", async () => {

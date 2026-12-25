@@ -10,7 +10,8 @@
  */
 import { ImportPolicyError } from "../companion-import/errors.ts";
 import type { ChatLog } from "./parse.ts";
-import { ANSWER_MS, clean, MIN_TWIN_MESSAGES, turnsOf } from "./twin.ts";
+import { ANSWER_MS, MIN_TWIN_MESSAGES, turnsOf } from "./twin.ts";
+import { clean } from "../companion-import/habits.ts";
 
 /** One example in the chat format providers train on: the conversation up to and with the person's answer. */
 export interface TrainingExample { readonly messages: readonly { readonly role: "system" | "user" | "assistant"; readonly content: string }[] }

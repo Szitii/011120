@@ -11,18 +11,21 @@
 import type { CatalogModel, ChatCatalog } from "./models.ts";
 import { PRICING_VERSION } from "./models.ts";
 import type { Booking, ChatClaim, ChatPort, DiaryJob, LifeJob, MemoryJob, Picture, PostJob, Remembered, ReservationDecision, SkillNote, WorldNote } from "./port.ts";
-import { decisionPrompt, diaryPrompt, lifePrompt, memoryPrompt, parseDecision, parseFollowUps, parseLife, parseMemories, parsePost, parseReply, parseSeen, parseSeenAll, parseSummary, postPrompt, promptContextCounts, replyPrompt, seePrompt,
-  lately, onlyWith, wantsLong, withPictures } from "./prompt.ts";
+import { decisionPrompt, parseDecision, parseSeen, parseSeenAll, promptContextCounts, replyPrompt, seePrompt, withPictures } from "./prompt.ts";
+import { diaryPrompt, lifePrompt, memoryPrompt, parseFollowUps, parseLife, parseMemories, parsePost, parseSummary, postPrompt } from "./prompt/background.ts";
+import { parseReply, wantsLong } from "./prompt/answer.ts";
+import { lately, onlyWith } from "./prompt/context.ts";
 import { turnCrisis } from "./crisis.ts";
 import { knowledgeActivity, memoryActivity, searchActivity, skillActivity } from "./activities.ts";
 import { usablePromptTexts, type PromptTexts } from "./prompt-texts.ts";
 import { StaleTurn } from "./fault.ts";
 import { patiently } from "./patience.ts";
 import { persistenceError } from "../persistence/postgres/types.ts";
-import { CutOffError, ProviderError, statusOf, type CallModel, type ModelRequest, type ModelResult, type ToolRound } from "./providers.ts";
+import { CutOffError, type ModelResult } from "../connections/completion.ts";
+import { ProviderError, statusOf, type CallModel, type ModelRequest, type ToolRound } from "./providers.ts";
 import type { Toolbox } from "../tools/box.ts";
 import { builtinTools, joinTools } from "../tools/builtin.ts";
-import type { Answer, BackgroundContext, ChatModel, DiaryAnswer, LifeAnswer, MemoryAnswer, PostAnswer, SeeAllAnswer, SeeAnswer, SeeJob } from "./replies.ts";
+import type { Answer, BackgroundContext, ChatModel, DiaryAnswer, LifeAnswer, MemoryAnswer, PostAnswer, SeeAllAnswer, SeeAnswer, SeeJob } from "./model.ts";
 
 /**
  * What one call books at most, as the ledger allows it for its reason (compute_reason_policies): input

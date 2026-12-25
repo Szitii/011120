@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import pg from "pg";
-import type { AppErrors } from "../src/admin/pages.ts";
+import type { AppErrors } from "../src/admin/pages/safety.ts";
 import { createMobileDevHttpServer } from "../src/dev/mobile-http-server.ts";
 import { ServerFaults } from "../src/errors/faults.ts";
 import { createPgPool, PgOwnerExecutor } from "../src/persistence/postgres/index.ts";

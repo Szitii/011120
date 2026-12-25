@@ -2,8 +2,11 @@ import assert from "node:assert/strict";
 import type { IncomingMessage } from "node:http";
 import { it } from "node:test";
 import { MvpApiBoundary } from "../src/http/mvp-api.ts";
-import { addressOf, BodyRoom, Buckets, RequestLimits } from "../src/http/limits.ts";
-import { ApiAuthenticationError, OwnerSessionError, RequestProblem, type AuthenticatedOwnerSession, type MvpHttpRequest, type OwnerApiPort } from "../src/http/types.ts";
+import { addressOf, BodyRoom, RequestLimits } from "../src/http/limits.ts";
+import { Buckets } from "../src/base/buckets.ts";
+import { ApiAuthenticationError, OwnerSessionError, RequestProblem, type MvpHttpRequest } from "../src/base/http.ts";
+import type { AuthenticatedOwnerSession } from "../src/base/session.ts";
+import type { OwnerApiPort } from "../src/owner/port.ts";
 
 const owner = (id: string): AuthenticatedOwnerSession => ({ ownerId: id, owner: { listOwnerCompanions: async () => [], chatLogTwinOpen: async () => true } as unknown as OwnerApiPort });
 const limited = (seconds?: number) => (error: unknown) =>

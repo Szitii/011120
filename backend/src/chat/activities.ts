@@ -1,6 +1,6 @@
 import type { ChatActivity, ChatActivityKind } from "../../../contracts/chat.ts";
-import { hasCredential } from "../companion-import/policy.ts";
-import { hasInternalModelLeak, hasLocalFilePath } from "./internal-output.ts";
+import { hasCredential } from "../base/private-text.ts";
+import { hasInternalModelLeak, hasLocalFilePath } from "../base/internal-output.ts";
 import { SafetyPipeline } from "./safety.ts";
 
 export type { ChatActivity, ChatActivityKind };

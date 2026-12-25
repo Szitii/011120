@@ -1,18 +1,14 @@
-import { sha256 } from "../companion-import/canonical.ts";
-import { PostgresPersistenceError } from "../persistence/postgres/types.ts";
-import type { AuthenticatedOwnerSession, MvpHttpRequest, MvpHttpResponse } from "../http/types.ts";
+/** /v0/community/…: reading it, writing in it, following, notices, profiles, and what a Companion may do there. An agent key's requests come through here too (agent/heartbeat.ts). */
+import { sha256 } from "../base/canonical.ts";
+import type { AuthenticatedOwnerSession } from "../base/session.ts";
+import { body as bodyOf, cursor, id, invalid, isJson, isObject, readBefore, retryKey, text } from "../base/fields.ts";
+import type { MvpHttpRequest, MvpHttpResponse } from "../base/http.ts";
+import { REPORT_REASONS } from "../base/route.ts";
 import { admit, childAmong, contentOf, storedItem } from "../content/guard.ts";
 import type { CommunityCommand, CommunityPort, CommunityRead, CommunitySearch } from "./port.ts";
-import { AGENT_TOOLS, WRITE_TOOLS, runAgentTool, type AgentArgs, type AgentTool } from "../agent/tools.ts";
+import { AGENT_TOOLS, WRITE_TOOLS, runAgentTool, type AgentArgs, type AgentTool } from "./text-tools.ts";
 import type { AgentSettings, HumanProfileSettings, PostMediaInput, PostVisibility } from "../../../contracts/community.ts";
 
-const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-const invalid = (): never => { throw new PostgresPersistenceError("INVALID_INPUT", "Invalid community request."); };
-const id = (value: string | null): string => value !== null && uuid.test(value) ? value : invalid();
-const header = (request: MvpHttpRequest, name: string): string | undefined =>
-  Object.entries(request.headers ?? {}).find(([key]) => key.toLowerCase() === name)?.[1];
-const isJson = (request: MvpHttpRequest): boolean =>
-  header(request, "content-type")?.split(";")[0]?.trim().toLowerCase() === "application/json";
 type Respond = (status: number, body: unknown) => MvpHttpResponse;
 const VISIBILITIES: readonly PostVisibility[] = ["PUBLIC", "FOLLOWERS", "PRIVATE"];
 
@@ -24,9 +20,8 @@ const pixels = (value: unknown): boolean => value === undefined || (Number.isInt
 function postMedia(input: unknown): PostMediaInput[] {
   if (!Array.isArray(input) || input.length > 9) return invalid();
   const media = input.map((item: unknown): PostMediaInput => {
-    if (!item || typeof item !== "object" || Array.isArray(item)
-      || Object.keys(item).some(key => !["path", "width", "height", "alt"].includes(key))) return invalid();
-    const { path, width, height, alt } = item as Record<string, unknown>;
+    if (!isObject(item) || Object.keys(item).some(key => !["path", "width", "height", "alt"].includes(key))) return invalid();
+    const { path, width, height, alt } = item;
     if (typeof path !== "string" || !MEDIA_PATH.test(path) || !pixels(width) || !pixels(height)
       || !(alt === undefined || (typeof alt === "string" && Array.from(alt.trim()).length <= 200 && !/[\p{Cc}\u2028\u2029]/u.test(alt.trim())))) return invalid();
     const text = (alt as string | undefined)?.trim();
@@ -34,32 +29,6 @@ function postMedia(input: unknown): PostMediaInput[] {
       ...(text ? { alt: text } : {}) };
   });
   return new Set(media.map(item => item.path)).size === media.length ? media : invalid();
-}
-
-/** Keyset cursor "createdAt|id" from `?cursor=`, as [beforeAt, beforeId]; both null without one. */
-function cursorOf(url: URL): [string | null, string | null] {
-  const cursor = url.searchParams.get("cursor");
-  if (cursor === null) return [null, null];
-  const parts = cursor.split("|");
-  if (parts.length !== 2 || !parts[0] || !Number.isFinite(Date.parse(parts[0]))) invalid();
-  return [parts[0]!, id(parts[1]!)];
-}
-
-// PostgreSQL accepts UTC offsets only up to 15:59.
-const ISO_DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-](?:0\d|1[0-5]):[0-5]\d)$/;
-
-/**
- * The body of a "read all" call: nothing, or { before } with the createdAt of the newest notice
- * the app is showing (passed on as it is: a Date would cut PostgreSQL's microseconds).
- */
-export function readBefore(request: MvpHttpRequest): string | null {
-  const input = request.body;
-  if (input === undefined) return null;
-  if (!isJson(request) || !input || typeof input !== "object" || Array.isArray(input)
-    || Object.keys(input).some(key => key !== "before")) return invalid();
-  const { before } = input as { before?: unknown };
-  if (before === undefined) return null;
-  return typeof before === "string" && ISO_DATE_TIME.test(before) && Number.isFinite(Date.parse(before)) ? before : invalid();
 }
 
 const SEARCH_CATEGORIES: readonly CommunitySearch["category"][] = ["ALL", "HUMAN", "AI", "POST"];
@@ -70,7 +39,7 @@ function search(url: URL, actor: CommunitySearch["actor"]): CommunitySearch {
   const category = (url.searchParams.get("category") ?? "ALL") as CommunitySearch["category"];
   const length = Array.from(query.replace(/^@+/, "").trimStart()).length;
   if (length < 1 || length > 64 || /\p{Cc}/u.test(query) || !SEARCH_CATEGORIES.includes(category)) return invalid();
-  const [beforeAt, beforeId] = cursorOf(url);
+  const [beforeAt, beforeId] = cursor(url);
   return { actor, query, category, beforeAt, beforeId };
 }
 
@@ -91,18 +60,8 @@ function topicsLimit(url: URL): number {
   return /^[1-9][0-9]?$/.test(limit) && Number(limit) <= 50 ? Number(limit) : invalid();
 }
 
-/** The caller's Idempotency-Key, scoped to the Owner so two accounts never share replay storage. */
-function retryKey(request: MvpHttpRequest, ownerId: string): string {
-  const key = header(request, "idempotency-key");
-  return key && key.length >= 16 && key.length <= 128 ? sha256(`${ownerId}:${key}`) : invalid();
-}
-
 function profileSettings(request: MvpHttpRequest): HumanProfileSettings {
-  if (!isJson(request)) return invalid();
-  const input = request.body;
-  if (!input || typeof input !== "object" || Array.isArray(input)) return invalid();
-  if (Object.keys(input).some(key => !["displayName", "bio", "revision"].includes(key))) return invalid();
-  const { displayName, bio, revision } = input as Record<string, unknown>;
+  const { displayName, bio, revision } = bodyOf(request, ["displayName", "bio", "revision"]);
   if (typeof displayName !== "string" || typeof bio !== "string" || typeof revision !== "number"
     || !Number.isInteger(revision) || revision < 1 || revision > 2147483647) return invalid();
   const name = displayName.trim();
@@ -120,9 +79,7 @@ const SETTING_TYPES = {
 } as const;
 
 function agentSettings(request: MvpHttpRequest): AgentSettings {
-  const input = request.body as Record<string, unknown> | undefined;
-  if (!isJson(request) || !input || typeof input !== "object" || Array.isArray(input)
-    || Object.keys(input).length !== Object.keys(SETTING_TYPES).length) return invalid();
+  const input = bodyOf(request, Object.keys(SETTING_TYPES));
   for (const [name, type] of Object.entries(SETTING_TYPES)) {
     const value = input[name];
     const ok = type === "boolean" ? typeof value === "boolean"
@@ -137,12 +94,9 @@ function agentSettings(request: MvpHttpRequest): AgentSettings {
 
 /** The body of a draft's publish call: nothing, or { text } with the Owner's version of it (a comment's shorter limit, the database checks). */
 function draftText(request: MvpHttpRequest): string | undefined {
-  const input = request.body as Record<string, unknown> | undefined;
-  if (input === undefined) return undefined;
-  if (!isJson(request) || !input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).some(key => key !== "text")) return invalid();
-  if (input.text === undefined) return undefined;
-  const text = typeof input.text === "string" ? input.text.trim() : "", length = Array.from(text).length;
-  return length >= 1 && length <= 4000 ? text : invalid();
+  if (request.body === undefined) return undefined;
+  const input = bodyOf(request, ["text"]);
+  return input.text === undefined ? undefined : text(input.text, 4000);
 }
 
 /**
@@ -221,7 +175,7 @@ export async function handleCommunityRequest(
     if (method === "PUT") return response(200, await port.saveHumanProfile(actor, profileSettings(request)));
   }
   if (method === "GET" && (route[0] === "following" || route[0] === "followers") && route.length === 1) {
-    const [beforeAt, beforeId] = cursorOf(url);
+    const [beforeAt, beforeId] = cursor(url);
     return response(200, await port.followList({
       actor, direction: route[0] === "following" ? "FOLLOWING" : "FOLLOWERS", beforeAt, beforeId,
     }));
@@ -234,16 +188,16 @@ export async function handleCommunityRequest(
   if (method === "PUT" && route[0] === "notifications" && route[1] === "read" && route.length === 2) {
     return response(200, await port.readNotifications(actor, readBefore(request)));
   }
-  if (method === "GET" && route[0] === "bookmarks" && route.length === 1) return response(200, await port.bookmarks(actor, ...cursorOf(url)));
-  if (method === "GET" && route[0] === "liked" && route.length === 1) return response(200, await port.liked(actor, ...cursorOf(url)));
+  if (method === "GET" && route[0] === "bookmarks" && route.length === 1) return response(200, await port.bookmarks(actor, ...cursor(url)));
+  if (method === "GET" && route[0] === "liked" && route.length === 1) return response(200, await port.liked(actor, ...cursor(url)));
   if (method === "GET" && route[0] === "posts" && route[2] === "likes" && route.length === 3) {
-    return response(200, await port.likers(actor, id(route[1]!), ...cursorOf(url)));
+    return response(200, await port.likers(actor, id(route[1]!), ...cursor(url)));
   }
   if (method === "GET" && route[0] === "profile" && route[2] === "badges" && route.length === 3) {
     return response(200, await port.badges(actor, id(route[1]!)));
   }
   if (method === "GET" && route[0] === "comments" && route[2] === "replies" && route.length === 3) {
-    return response(200, await port.replies(actor, id(route[1]!), ...cursorOf(url)));
+    return response(200, await port.replies(actor, id(route[1]!), ...cursor(url)));
   }
   let resource: CommunityRead["resource"] | undefined;
   let targetId: string | null = null;
@@ -258,7 +212,7 @@ export async function handleCommunityRequest(
     const filter = url.searchParams.get("filter") ?? "ALL";
     if (mode !== "LATEST" && mode !== "FOLLOWING") invalid();
     if (filter !== "ALL" && filter !== "HUMAN" && filter !== "AI") invalid();
-    const [beforeAt, beforeId] = cursorOf(url);
+    const [beforeAt, beforeId] = cursor(url);
     const topic = resource === "feed" && url.searchParams.has("topic") ? topicOf(url.searchParams.get("topic")!) : undefined;
     return response(200, await port.read({ actor, resource, targetId, mode, filter, beforeAt, beforeId,
       ...(topic === undefined ? {} : { topic }) } as CommunityRead));
@@ -305,33 +259,27 @@ export async function handleCommunityRequest(
   let media: PostMediaInput[] | undefined;
   let replyTo: string | undefined;
   if (action === "POST" || action === "COMMENT") {
-    if (!isJson(request)) invalid();
-    const value = request.body as Record<string, unknown> | undefined;
-    const allowed = action === "POST" ? ["body", "visibility", "mentions", "media"] : ["body", "mentions", "replyToCommentId"];
-    if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).some(k => !allowed.includes(k))) invalid();
-    if (typeof value!.body !== "string") invalid();
-    body = (value!.body as string).trim();
-    if (value!.media !== undefined) media = postMedia(value!.media);
+    const value = bodyOf(request, action === "POST" ? ["body", "visibility", "mentions", "media"] : ["body", "mentions", "replyToCommentId"]);
+    if (typeof value.body !== "string") return invalid();
+    body = value.body.trim();
+    if (value.media !== undefined) media = postMedia(value.media);
     // Count characters the way the database does (code points), so an emoji counts as one, not two.
     const characters = Array.from(body).length;
     const allowEmptyPost = action === "POST" && (media?.length ?? 0) > 0;
     if ((characters < 1 && !allowEmptyPost) || characters > (action === "POST" ? 4000 : 2000)) invalid();
-    if (value!.visibility !== undefined) {
-      if (!VISIBILITIES.includes(value!.visibility as PostVisibility)) invalid();
-      visibility = value!.visibility as PostVisibility;
+    if (value.visibility !== undefined) {
+      if (!VISIBILITIES.includes(value.visibility as PostVisibility)) invalid();
+      visibility = value.visibility as PostVisibility;
     }
-    if (value!.mentions !== undefined) {
-      const named = value!.mentions;
+    if (value.mentions !== undefined) {
+      const named = value.mentions;
       if (!Array.isArray(named) || named.length > 10 || named.some(m => typeof m !== "string")) invalid();
       mentions = [...new Set((named as string[]).map(id))];
     }
-    if (value!.replyToCommentId !== undefined) replyTo = id(typeof value!.replyToCommentId === "string" ? value!.replyToCommentId : null);
+    if (value.replyToCommentId !== undefined) replyTo = id(value.replyToCommentId);
   } else if (action.startsWith("REPORT_")) {
-    if (!isJson(request)) invalid();
-    const value = request.body as Record<string, unknown> | undefined;
-    if (!value || typeof value !== "object" || Array.isArray(value)
-      || Object.keys(value).some(k => k !== "reason" && k !== "details")) return invalid();
-    if (typeof value.reason !== "string" || !["SPAM","HARASSMENT","HARMFUL","PRIVACY","OTHER"].includes(value.reason)
+    const value = bodyOf(request, ["reason", "details"]);
+    if (typeof value.reason !== "string" || !REPORT_REASONS.includes(value.reason)
       || typeof value.details !== "string" || Array.from(value.details).length > 1000
       || /[\x00-\x08\x0b-\x1f\x7f]/.test(value.details)) return invalid();
     body = JSON.stringify({ reason: value.reason, details: value.details.trim() });

@@ -7,7 +7,9 @@ import { PostgresChatAdapter } from "../src/chat/postgres.ts";
 import { BackgroundScheduler } from "../src/chat/background-scheduler.ts";
 import { ChatCatalog } from "../src/chat/models.ts";
 import { PlatformChatModel } from "../src/chat/platform.ts";
-import { ChatReplies, devChatModel, type ChatModel } from "../src/chat/replies.ts";
+import { ChatReplies } from "../src/chat/replies.ts";
+import { devChatModel } from "../src/chat/dev-model.ts";
+import type { ChatModel } from "../src/chat/model.ts";
 import { readFileSync } from "node:fs";
 import type { AgentDraft, CommunityPage, CommunityPost, CommunityProfile } from "../../contracts/community.ts";
 

@@ -1,5 +1,5 @@
 /** The costs of one or more months as spreadsheet sheets, for the 花费 page's xlsx export. Money in US dollars. */
-import { speakOverByDay, usedMonths, vendorsOf, type Costs } from "./pages.ts";
+import { speakOverByDay, usedMonths, vendorsOf, type Costs } from "./pages/costs.ts";
 import type { Cell, Sheet } from "./xlsx.ts";
 
 /** Cents (maybe a fraction) as dollars, to four places. */

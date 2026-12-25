@@ -1,16 +1,21 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { handleChatRequest } from "../src/chat/http.ts";
+import { handleOwnerRequest } from "../src/http/routes.ts";
 import { ChatCatalog, type CatalogFile } from "../src/chat/models.ts";
 import { PlatformChatModel } from "../src/chat/platform.ts";
 import type { ChatClaim, ChatPort, ChatReservation } from "../src/chat/port.ts";
 import { PostgresChatAdapter } from "../src/chat/postgres.ts";
 import { replyPrompt } from "../src/chat/prompt.ts";
-import { createModelCaller, ProviderError, type CallModel, type ModelRequest, type ModelResult } from "../src/chat/providers.ts";
-import { ChatReplies, type ChatModel, type ReplyTrace } from "../src/chat/replies.ts";
+import { createModelCaller, ProviderError, type CallModel, type ModelRequest } from "../src/chat/providers.ts";
+import type { ModelResult } from "../src/connections/completion.ts";
+import { ChatReplies } from "../src/chat/replies.ts";
+import type { ChatModel } from "../src/chat/model.ts";
+import type { ReplyTrace } from "../src/chat/trace.ts";
 import type { PostRaw, RawResult } from "../src/connections/guard.ts";
 import { SecretBox } from "../src/connections/secret-box.ts";
-import type { AuthenticatedOwnerSession, MvpHttpRequest, OwnerApiPort } from "../src/http/types.ts";
+import type { AuthenticatedOwnerSession } from "../src/base/session.ts";
+import type { MvpHttpRequest } from "../src/base/http.ts";
+import type { OwnerApiPort } from "../src/owner/port.ts";
 import { PostgresPersistenceError, type SqlExecutor } from "../src/persistence/postgres/types.ts";
 import { openToolbox, toolResult, Tools, type Toolbox } from "../src/tools/box.ts";
 import { McpError, mcpSession, rpcAnswer, type McpSession } from "../src/tools/mcp.ts";
@@ -416,8 +421,8 @@ it("routes tools: the directory, connecting with a token the server is asked abo
   const service = new Tools(box, async (...args) => (status === undefined ? rpc.post(...args) : { status, headers: {}, text: "" }));
   const replies = { kick: (...args: unknown[]) => { kicks.push(args); } } as unknown as ChatReplies;
   const session: AuthenticatedOwnerSession = { ownerId: "00000000-0000-0000-0000-0000000001a1", owner: {} as OwnerApiPort, chat: port };
-  const send = (request: MvpHttpRequest, tools: Tools | null = service) => handleChatRequest(request, session, "trace", replies, undefined, undefined, tools ?? undefined);
-  const refused = (request: MvpHttpRequest) => send(request).then(() => "ok", (error: PostgresPersistenceError) => error.code);
+  const send = (request: MvpHttpRequest, tools: Tools | null = service) => handleOwnerRequest(request, session, "trace", replies, undefined, undefined, tools ?? undefined);
+  const refused = (request: MvpHttpRequest) => send(request).then(() => "ok", (error: { code?: string }) => error.code);
   const base = `companions/${companion}/tools`;
 
   assert.equal((await send(http("tool-servers")))!.status, 200);
@@ -439,11 +444,11 @@ it("routes tools: the directory, connecting with a token the server is asked abo
   assert.deepEqual([denied!.status, denied!.body, down!.body], [422, { code: "TOOL_CONNECT_FAILED", reason: "AUTH" }, { code: "TOOL_CONNECT_FAILED", reason: "UNREACHABLE" }]);
   for (const body of [{ token: "fresh-member-token" }, { token: "fresh-member-token", consent: false }, { token: "short", consent: true }, { token: "has space in it", consent: true },
     { token: 1, consent: true }, { token: "fresh-member-token", consent: true, url: "https://evil.example" }]) {
-    assert.equal(await refused(http(`${base}/${serverId}`, "PUT", body)), "INVALID_INPUT", JSON.stringify(body));
+    assert.equal(await refused(http(`${base}/${serverId}`, "PUT", body)), "INVALID_REQUEST", JSON.stringify(body));
   }
-  assert.equal(await refused(http(`${base}/00000000-0000-0000-0000-00000000aa09`, "PUT", { token: "fresh-member-token", consent: true })), "NOT_FOUND", "a server that is not on offer");
-  assert.equal(await refused(http(`${base}/nope`, "DELETE")), "INVALID_INPUT");
-  for (const request of [http("tool-servers", "POST", {}), http(base, "PUT", {}), http(`${base}/${serverId}`)]) assert.equal(await refused(request), "NOT_FOUND");
+  assert.equal(await refused(http(`${base}/00000000-0000-0000-0000-00000000aa09`, "PUT", { token: "fresh-member-token", consent: true })), "RESOURCE_NOT_FOUND", "a server that is not on offer");
+  assert.equal(await refused(http(`${base}/nope`, "DELETE")), "INVALID_REQUEST");
+  for (const request of [http("tool-servers", "POST", {}), http(base, "PUT", {}), http(`${base}/${serverId}`)]) assert.equal(await refused(request), "RESOURCE_NOT_FOUND");
   assert.deepEqual([(await send(http(`${base}/${serverId}`, "PUT", { token: "fresh-member-token", consent: true }), null))!.body, calls.filter(call => call[0] === "saveCompanionTool")],
     [{ code: "TOOLS_UNAVAILABLE" }, []], "a server without the key to seal tokens with");
   // The brake on connecting: ten tries in ten minutes (three were made above).
@@ -471,8 +476,8 @@ it("routes tools: the directory, connecting with a token the server is asked abo
   refuse = new PostgresPersistenceError("INVALID_STATE", "request is not waiting");
   assert.equal(await refused(http(`chats/${chatId}/tool-requests/${requestId}`, "POST", { decision: "CONFIRM" })), "INVALID_STATE", "answered already, or too late");
   refuse = undefined;
-  for (const body of [{}, { decision: "MAYBE" }, { decision: "CONFIRM", extra: 1 }]) assert.equal(await refused(http(`chats/${chatId}/tool-requests/${requestId}`, "POST", body)), "INVALID_INPUT");
-  assert.equal(await refused(http(`chats/${chatId}/tool-requests/nope`, "POST", { decision: "CONFIRM" })), "INVALID_INPUT");
+  for (const body of [{}, { decision: "MAYBE" }, { decision: "CONFIRM", extra: 1 }]) assert.equal(await refused(http(`chats/${chatId}/tool-requests/${requestId}`, "POST", body)), "INVALID_REQUEST");
+  assert.equal(await refused(http(`chats/${chatId}/tool-requests/nope`, "POST", { decision: "CONFIRM" })), "INVALID_REQUEST");
   assert.deepEqual((await send(http(`chats/${chatId}/tool-requests/${requestId}`, "POST", { decision: "CONFIRM" }), null))!.body, { code: "TOOLS_UNAVAILABLE" });
 });
 

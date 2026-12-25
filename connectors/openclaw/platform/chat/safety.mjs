@@ -1,7 +1,7 @@
 // Copied from backend/src/chat/safety.ts by connectors/copy-platform.mjs. Change it there.
-import { contentHash } from "../companion-import/canonical.mjs";
-import { hasCredential, replacePhones } from "../companion-import/policy.mjs";
-import { hasInternalModelLeak, hasLocalFilePath, hasLocalToolPayload, stripModelInternalMarkup } from "./internal-output.mjs";
+import { contentHash } from "../base/canonical.mjs";
+import { hasCredential, replacePhones } from "../base/private-text.mjs";
+import { hasInternalModelLeak, hasLocalFilePath, hasLocalToolPayload, stripModelInternalMarkup } from "../base/internal-output.mjs";
 
 const MAX_CHARS = 2_000;
 const injectionPatterns = [

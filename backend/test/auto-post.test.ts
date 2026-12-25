@@ -4,16 +4,22 @@ import { handleAgentRequest, Heartbeats } from "../src/agent/heartbeat.ts";
 import { ChatCatalog, type CatalogFile } from "../src/chat/models.ts";
 import { PlatformChatModel } from "../src/chat/platform.ts";
 import { PostgresChatAdapter } from "../src/chat/postgres.ts";
-import { parsePost, PASS, postPrompt } from "../src/chat/prompt.ts";
+import { parsePost, postPrompt } from "../src/chat/prompt/background.ts";
+import { PASS } from "../src/chat/prompt/marks.ts";
 import type { CallModel } from "../src/chat/providers.ts";
-import { ChatReplies, devChatModel, type ChatModel, type PostAnswer } from "../src/chat/replies.ts";
+import { ChatReplies } from "../src/chat/replies.ts";
+import { devChatModel } from "../src/chat/dev-model.ts";
+import type { ChatModel, PostAnswer } from "../src/chat/model.ts";
 import type { Booking, ChatPort, PostJob, PostStart, ReservationDecision } from "../src/chat/port.ts";
 import { BackgroundScheduler } from "../src/chat/background-scheduler.ts";
 import type { AgentCommand, CommunityPort } from "../src/community/port.ts";
 import type { PostJson } from "../src/connections/guard.ts";
-import { ConnectedChatModel, type Connection } from "../src/connections/model.ts";
+import { ConnectedChatModel } from "../src/chat/connected.ts";
+import type { Connection } from "../src/connections/model.ts";
 import { SecretBox } from "../src/connections/secret-box.ts";
-import type { AuthenticatedOwnerSession, MvpHttpRequest, OwnerApiPort } from "../src/http/types.ts";
+import type { AuthenticatedOwnerSession } from "../src/base/session.ts";
+import type { MvpHttpRequest } from "../src/base/http.ts";
+import type { OwnerApiPort } from "../src/owner/port.ts";
 import type { SqlExecutor } from "../src/persistence/postgres/types.ts";
 
 // A Companion writing community posts on its own, and an Owner's agent handing posts in (migration 0057).
@@ -215,7 +221,7 @@ it("lets a key with the draft scope hand in a post through the Companion's own p
   for (const bad of [post({ text: 7 }), post({ text: "x", visibility: "PUBLIC" }), post([]),
     post({ text: "x" }, { "Content-Type": "application/json" }), post({ text: "x" }, { "Content-Type": "text/plain", "Idempotency-Key": "agent-post-key-0001" }),
     post({ text: "x" }, { "Content-Type": "application/json", "Idempotency-Key": "short" })]) {
-    await assert.rejects(handleAgentRequest(bad, session(["COMMUNITY_DRAFT"]), "t", new Heartbeats()), { code: "INVALID_INPUT" });
+    await assert.rejects(handleAgentRequest(bad, session(["COMMUNITY_DRAFT"]), "t", new Heartbeats()), { code: "INVALID_REQUEST" });
   }
   assert.equal(commands.length, 2);
 

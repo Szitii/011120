@@ -1,13 +1,18 @@
 import { setTimeout as delay } from "node:timers/promises";
-import { sha256 } from "../companion-import/canonical.ts";
-import { maskCredentials } from "../companion-import/policy.ts";
-import { agentReadingRules, MAX_REPLY_MESSAGES, mergeReplyMessages, asksLong, parseReply, type Said, splitCrisis, spoken, standingRules, toldToAgent } from "../chat/prompt.ts";
+import { sha256 } from "../base/canonical.ts";
+import { maskCredentials } from "../base/private-text.ts";
+import { agentReadingRules, standingRules } from "../chat/prompt/rules.ts";
+import { MAX_REPLY_MESSAGES, mergeReplyMessages, asksLong, parseReply } from "../chat/prompt/answer.ts";
+import { type Said, spoken, toldToAgent } from "../chat/prompt/context.ts";
+import { splitCrisis } from "../chat/prompt/marks.ts";
 import { promptLines, usablePromptTexts } from "../chat/prompt-texts.ts";
 import { screenLocalAgentOutput } from "../chat/safety.ts";
 import { crisisSignal } from "../chat/crisis.ts";
 import { CARING_WAY_OUT, contentOf, stops, wayOut } from "../content/guard.ts";
 import type { Setting } from "../content/rules.ts";
-import type { AuthenticatedOwnerSession, MvpHttpRequest, MvpHttpResponse } from "../http/types.ts";
+import type { AuthenticatedOwnerSession } from "../base/session.ts";
+import { isUuid } from "../base/fields.ts";
+import type { MvpHttpRequest, MvpHttpResponse } from "../base/http.ts";
 
 /** What the database tells of a message besides its text (local_agent_said): the Agent gets it as words in the text. */
 interface Extras { action?: Said["action"]; images?: readonly { description: string | null }[] | null; share?: Said["share"] }
@@ -32,7 +37,7 @@ export interface LocalAgentChat {
   reply(id: string, claimId: string, hash: string, bodies: readonly string[], blocked: boolean): Promise<boolean>;
   /** What the content rules read a reply against: the persona and what was said before. Left out by test stand-ins. */
   setting?(id: string): Promise<Setting>;
-  /** The operators' wording of what a model is told (prompt-texts.ts), as the database has it. */
+  /** The operators' wording of what a model is told (chat/prompt-texts.ts), as the database has it. */
   promptTexts?(): Promise<unknown>;
 }
 
@@ -42,7 +47,6 @@ const MAX_RAW_REPLY_CHARS = MAX_REPLY_MESSAGES * MAX_BUBBLE_CHARS;
 const MAX_HISTORY_CHARS = 12_000;
 /** Agents waiting for a message at the same time, on this server. */
 const MAX_POLLS = 256;
-const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 
 /** A message as the prompts know one. Nobody looks at the pictures of a chat the platform does not answer: one without a description will not get one. */
 const said = (from: LocalChatLine["from"], body: string, { action, images, share }: Extras): Said => ({ companionId: from === "OWNER" ? null : "self", body,
@@ -135,7 +139,7 @@ export class PrivateChatPolls {
     }
     if (path === "/v0/agent/chat/reply" && method === "POST" && port && agent.scopes.includes("CHAT_REPLY")) {
       const { id, claimId, body } = (request.body ?? {}) as { id?: unknown; claimId?: unknown; body?: unknown };
-      if (typeof id !== "string" || !uuid.test(id) || typeof claimId !== "string" || !uuid.test(claimId)
+      if (!isUuid(id) || !isUuid(claimId)
         || typeof body !== "string" || !body.trim() || body.length > MAX_RAW_REPLY_CHARS) return response(400, { code: "INVALID_REQUEST" });
       const clean = body.trim();
       const hash = sha256(JSON.stringify([claimId, clean]));

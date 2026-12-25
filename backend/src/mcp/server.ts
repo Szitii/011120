@@ -12,8 +12,10 @@
  * answer private chat; the address is never written to a log, an answer or an error; and a key that is
  * unknown, expired or revoked gets one and the same answer.
  */
-import type { MvpHttpRequest, MvpHttpResponse, OwnerSessionResolver } from "../http/types.ts";
-import { ApiAuthenticationError } from "../http/types.ts";
+import { header as headerOf } from "../base/fields.ts";
+import type { MvpHttpRequest, MvpHttpResponse } from "../base/http.ts";
+import type { OwnerSessionResolver } from "../base/session.ts";
+import { ApiAuthenticationError } from "../base/http.ts";
 import { VERSION } from "../version.ts";
 import { answerOf, callTool, toolsFor, type McpCaller } from "./tools.ts";
 
@@ -156,7 +158,7 @@ export class McpDoor {
   /** Answers a request to MCP_ROUTE. Throws only when the database cannot be asked who the key belongs to. */
   async handle(request: MvpHttpRequest, traceId: string): Promise<MvpHttpResponse> {
     const inAddress = MCP_ROUTE.exec(request.url)?.[1];
-    const header = (name: string) => Object.entries(request.headers ?? {}).find(([key]) => key.toLowerCase() === name)?.[1];
+    const header = (name: string) => headerOf(request, name);
     const answer = (status: number, body: unknown, headers: Readonly<Record<string, string>> = {}): MvpHttpResponse =>
       ({ status, body, headers: { "content-type": "application/json", "cache-control": "no-store", "x-trace-id": traceId, ...headers } });
     let message: Message | undefined, current = false;

@@ -10,10 +10,14 @@ import { ChatCatalog } from "./models.ts";
 import { PlatformChatModel } from "./platform.ts";
 import { createModelCaller } from "./providers.ts";
 import { ModelHealth } from "./fault.ts";
-import { ChatReplies, devChatModel, type ChatModel, type Trace } from "./replies.ts";
+import { ChatReplies } from "./replies.ts";
+import { devChatModel } from "./dev-model.ts";
+import type { ChatModel } from "./model.ts";
+import type { Trace } from "./trace.ts";
 import { Voices } from "./voices.ts";
 import { Weather } from "./weather.ts";
-import { ConnectedChatModel, Connections } from "../connections/model.ts";
+import { ConnectedChatModel } from "./connected.ts";
+import { Connections } from "../connections/model.ts";
 import { SecretBox } from "../connections/secret-box.ts";
 import { createPostRaw } from "../connections/guard.ts";
 import { openToolbox, Tools } from "../tools/box.ts";
@@ -21,7 +25,7 @@ import type { ChatClaim, ChatPort } from "./port.ts";
 
 /**
  * With CONNECTION_SECRET_KEY set, Owners may also connect their own key or agent
- * (connections/model.ts); Companions without one answer as described above. On the Supabase host
+ * (connected.ts); Companions without one answer as described above. On the Supabase host
  * it also opens the model keys the operators set in the admin console (`keys`, see model-keys.ts):
  * those can arrive while the server runs, so the platform's models are set up even with no key yet.
  *

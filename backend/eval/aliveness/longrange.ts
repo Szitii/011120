@@ -9,7 +9,10 @@
  * a stand-in in the tests, which so check everything around the model for nothing.
  */
 import type { ChatClaim, KnownMemory, MemoryJob, MemoryNote, Remembered } from "../../src/chat/port.ts";
-import { memoryPrompt, parseMemories, parseReply, parseSummary, replyPrompt, splitCrisis, unvoiced, splitVoice } from "../../src/chat/prompt.ts";
+import { memoryPrompt, parseMemories, parseSummary } from "../../src/chat/prompt/background.ts";
+import { parseReply } from "../../src/chat/prompt/answer.ts";
+import { replyPrompt } from "../../src/chat/prompt.ts";
+import { splitCrisis, unvoiced, splitVoice } from "../../src/chat/prompt/marks.ts";
 import type { PromptTexts } from "../../src/chat/prompt-texts.ts";
 
 /** Something said on `day` (1 is the first), and what the Owner says at the end that a good answer needs it for. */

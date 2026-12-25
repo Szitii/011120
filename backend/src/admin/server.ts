@@ -23,19 +23,32 @@ import { balanceOf } from "../chat/model-keys.ts";
 import { isSendableKey } from "../chat/models.ts";
 import { promptBlock, promptTextRefusal, tidyPromptText } from "../chat/prompt-texts.ts";
 import { parseCharacterCard } from "../companion-import/parser.ts";
-import { hasActiveContent, hasCredential } from "../companion-import/policy.ts";
-import { SKILL_CHARS, skillLine } from "../chat/prompt.ts";
+import { hasActiveContent, hasCredential } from "../base/private-text.ts";
+import { SKILL_CHARS, skillLine } from "../chat/prompt/persona.ts";
 import { ledgerSheets } from "./ledger.ts";
 import { workbook } from "./xlsx.ts";
-import { withSeen, withAlerts, type Limits, type BackupState, withPending, announcementsPage, type Announcement, covenantPage, type Covenant, badgesPage, type BadgeRow, BADGE_METRICS, feedbackPage, type FeedbackQueue, chatGatePage, chatPage, costSettingsPage, costsPage, costsYearPage, errorPage, statsPage, retentionPage, type Retention, systemPage, type Activity, type PushResults, type SystemInfo, logPage, modelsPage, ownerPage, ownersPage, promptsPage, reportsPage, switchTargets, RESOLUTIONS, FEATURES,
-  type CatalogEntry, type ChatList, type Costs, type ChatPage, type LogPage, type Models, type OwnerDetail, type OwnerList, type ReportQueue, type SavedPrompts,
-  type Feature, type CostChecks, type Me, type ChatAccess, type ChatReportQueue, chatReportsPage, type DmReportQueue, dmReportsPage, type DmWindow, dmWindowPage, accessPage, supervisorOnly, forRole, kitPage, type Kit, type ToolServerRow, crisisPage, type CrisisList, type CrisisPeople, crisisWaitingPage, type Waiting, type OwnerWallet, type OwnerContent, ownerContentPage, LOG_ACTIONS, appErrorsPage, type AppErrors, contentPage, type ContentSafety, picturesPage, type PictureList } from "./pages.ts";
+import { withSeen, withAlerts, type Limits, type BackupState, withPending, errorPage, type CatalogEntry, type Feature, type Me, type Waiting } from "./pages/shell.ts";
+import { announcementsPage, type Announcement, feedbackPage, type FeedbackQueue } from "./pages/feedback.ts";
+import { covenantPage, type Covenant, legalPage, type LegalCounts, badgesPage, type BadgeRow, BADGE_METRICS } from "./pages/community.ts";
+import { chatGatePage, chatPage, type ChatPage, type ChatAccess, accessPage } from "./pages/chats.ts";
+import { costSettingsPage, costsPage, costsYearPage, type Costs, type CostChecks } from "./pages/costs.ts";
+import { statsPage, type Activity, retentionPage, type Retention, type ImportCount, funnelPage, type Funnel } from "./pages/stats.ts";
+import { systemPage, type PushResults, type SystemInfo } from "./pages/system.ts";
+import { logPage, type LogPage, LOG_ACTIONS } from "./pages/log.ts";
+import { modelsPage, switchTargets, FEATURES, type Models } from "./pages/models.ts";
+import { ownerPage, ownersPage, type ChatList, type OwnerDetail, type OwnerList, type OwnerWallet, type OwnerContent, ownerContentPage } from "./pages/owners.ts";
+import { promptsPage, type SavedPrompts } from "./pages/prompts.ts";
+import { reportsPage, type ReportQueue, type ChatReportQueue, chatReportsPage, type DmReportQueue, dmReportsPage, type DmWindow, dmWindowPage } from "./pages/reports.ts";
+import { RESOLUTIONS } from "./pages/words.ts";
+import { supervisorOnly, dataOnly, forRole } from "./pages/roles.ts";
+import { kitPage, type Kit, type ToolServerRow } from "./pages/kit.ts";
+import { billingGet, billingPost } from "./pages/billing.ts";
+import { dataPage, deletedCompanionPage, type DataLeft, type DeletedCompanion } from "./pages/data.ts";
+import { crisisPage, type CrisisList, type CrisisPeople, crisisWaitingPage, appErrorsPage, type AppErrors, contentPage, type ContentSafety, picturesPage, type PictureList } from "./pages/safety.ts";
 import { checkUrl } from "../connections/guard.ts";
 import type { Reviewer } from "./reviewer.ts";
-import { billingGet, billingPost } from "./billing-pages.ts";
 import { LEGAL_DOCUMENTS } from "../../../contracts/legal.ts";
 import { LEGAL_VERSIONS } from "../legal.ts";
-import { funnelPage, type Funnel, dataOnly, dataPage, deletedCompanionPage, legalPage, type DataLeft, type DeletedCompanion, type LegalCounts, type ImportCount } from "./pages.ts";
 
 /** On the tailnet: the console's machine name, and each allowed Tailscale login with their own database login. */
 export interface Tailnet {

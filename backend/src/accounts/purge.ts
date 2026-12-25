@@ -15,7 +15,7 @@
  *
  * The log gets the account's id and how many rows of what went, never what was in them.
  */
-import { ServiceSignIn, type ReviewerAccess } from "../admin/reviewer.ts";
+import { ServiceSignIn, type ReviewerAccess } from "../storage/service-sign-in.ts";
 import type { SqlExecutor } from "../persistence/postgres/types.ts";
 
 interface Step { done: boolean; counts: Record<string, number> }

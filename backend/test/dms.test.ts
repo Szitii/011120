@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { handleChatRequest } from "../src/chat/http.ts";
+import { handleOwnerRequest } from "../src/http/routes.ts";
 import type { ChatPort } from "../src/chat/port.ts";
 import { PostgresChatAdapter } from "../src/chat/postgres.ts";
 import type { ChatReplies } from "../src/chat/replies.ts";
-import type { AuthenticatedOwnerSession, MvpHttpRequest, MvpHttpResponse, OwnerApiPort } from "../src/http/types.ts";
+import type { AuthenticatedOwnerSession } from "../src/base/session.ts";
+import type { MvpHttpRequest, MvpHttpResponse } from "../src/base/http.ts";
+import type { OwnerApiPort } from "../src/owner/port.ts";
 import { PostgresPersistenceError, type SqlExecutor } from "../src/persistence/postgres/types.ts";
 
 const owner = "00000000-0000-0000-0000-0000000001a1";
@@ -30,10 +32,10 @@ function setup(on = true) {
   } as unknown as ChatPort;
   const session: AuthenticatedOwnerSession = { ownerId: owner, owner: {} as OwnerApiPort, chat: port };
   const call = (method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<MvpHttpResponse> =>
-    handleChatRequest({ method, url: `/v0/${path}`, headers: { "Content-Type": "application/json", "Idempotency-Key": "stable-dm-test-key-01", ...headers },
+    handleOwnerRequest({ method, url: `/v0/${path}`, headers: { "Content-Type": "application/json", "Idempotency-Key": "stable-dm-test-key-01", ...headers },
       ...(body === undefined ? {} : { body }) } as MvpHttpRequest, session, "trace", replies) as Promise<MvpHttpResponse>;
   const refused = (method: string, path: string, body?: unknown, headers?: Record<string, string>) =>
-    call(method, path, body, headers).then(r => `${r.status} ${(r.body as { code?: string }).code}`, (e: PostgresPersistenceError) => e.code);
+    call(method, path, body, headers).then(r => `${r.status} ${(r.body as { code?: string }).code}`, (e: { code?: string }) => e.code);
   return { calls, state, call, refused };
 }
 
@@ -88,12 +90,12 @@ it("refuses what is malformed or unsafe before the database, and names the datab
     ["POST", `dms/messages/${message}/report`, { reason: "BORING" }], ["POST", `dms/messages/${message}/report`, { reason: "SPAM", details: "长".repeat(1001) }],
     ["POST", "dms/nope/messages", { body: "hi" }],
   ] as const) {
-    assert.equal(await refused(method, path, body, headers), "INVALID_INPUT", `${method} ${path} ${JSON.stringify(body)}`);
+    assert.equal(await refused(method, path, body, headers), "INVALID_REQUEST", `${method} ${path} ${JSON.stringify(body)}`);
   }
   for (const [method, path] of [["DELETE", "dms"], ["GET", `dms/${conversation}`], ["DELETE", `dms/${conversation}/messages`],
     ["GET", `dms/${conversation}/read`], ["GET", `dms/${conversation}/accept`], ["POST", `dms/${conversation}/other`],
     ["GET", `dms/messages/${message}/report`], ["POST", `dms/messages/${message}/other`]] as const) {
-    assert.equal(await refused(method, path), "NOT_FOUND", `${method} ${path}`);
+    assert.equal(await refused(method, path), "RESOURCE_NOT_FOUND", `${method} ${path}`);
   }
   assert.equal(await refused("POST", "dms", { recipientId: person, body: "my password: hunter22" }), "422 DM_CONTENT_BLOCKED");
   assert.equal(await refused("POST", `dms/${conversation}/messages`, { body: "key sk-abcdefghijklmnopqrstuvwx" }), "422 DM_CONTENT_BLOCKED");
@@ -109,7 +111,7 @@ it("refuses what is malformed or unsafe before the database, and names the datab
   state.refuse = new PostgresPersistenceError("NOT_FOUND", "conversation not found");
   assert.equal(await refused("GET", `dms/${conversation}/messages`), "NOT_FOUND", "the rest is answered as everywhere");
   state.refuse = new Error("down");
-  await assert.rejects(handleChatRequest({ method: "GET", url: "/v0/dms", headers: {} }, { ownerId: owner, owner: {} as OwnerApiPort,
+  await assert.rejects(handleOwnerRequest({ method: "GET", url: "/v0/dms", headers: {} }, { ownerId: owner, owner: {} as OwnerApiPort,
     chat: { features: async () => ({ userDms: true }), dmList: async () => { throw new Error("down"); } } as unknown as ChatPort }, "t", replies), /down/);
 });
 
@@ -126,17 +128,17 @@ it("routes the Owner's birth date: a real day, set once (409 BIRTH_DATE_SET), wh
     },
   } as unknown as ChatPort;
   const session: AuthenticatedOwnerSession = { ownerId: owner, owner: {} as OwnerApiPort, chat: port };
-  const call = (method: string, body?: unknown) => handleChatRequest({ method, url: "/v0/owner/birth-date", headers: { "Content-Type": "application/json" },
+  const call = (method: string, body?: unknown) => handleOwnerRequest({ method, url: "/v0/owner/birth-date", headers: { "Content-Type": "application/json" },
     ...(body === undefined ? {} : { body }) } as MvpHttpRequest, session, "trace", replies) as Promise<MvpHttpResponse>;
-  const refused = (method: string, body?: unknown) => call(method, body).then(r => `${r.status} ${(r.body as { code?: string }).code}`, (e: PostgresPersistenceError) => e.code);
+  const refused = (method: string, body?: unknown) => call(method, body).then(r => `${r.status} ${(r.body as { code?: string }).code}`, (e: { code?: string }) => e.code);
   assert.deepEqual((await call("GET")).body, { birthDate: null, minor: false });
   assert.deepEqual([(await call("PUT", { birthDate: "2010-02-28" })).status], [200]);
   assert.deepEqual([(await call("PUT", { birthDate: "2008-02-29" })).status], [200], "a leap day");
   for (const bad of [{}, { birthDate: null }, { birthDate: 20100228 }, { birthDate: "2010-2-28" }, { birthDate: "2010-02-30" }, { birthDate: "2009-02-29" },
     { birthDate: "2010-13-01" }, { birthDate: "2010-02-28T00:00:00Z" }, { birthDate: "2010-02-28", extra: 1 }]) {
-    assert.equal(await refused("PUT", bad), "INVALID_INPUT", JSON.stringify(bad));
+    assert.equal(await refused("PUT", bad), "INVALID_REQUEST", JSON.stringify(bad));
   }
-  assert.equal(await refused("DELETE"), "NOT_FOUND");
+  assert.equal(await refused("DELETE"), "RESOURCE_NOT_FOUND");
   assert.equal(await refused("PUT", { birthDate: "2015-01-01" }), "403 UNDERAGE", "adults only: kept, and refused");
   state.refuse = new PostgresPersistenceError("INVALID_STATE", "birth date set");
   assert.equal(await refused("PUT", { birthDate: "2000-01-01" }), "409 BIRTH_DATE_SET");

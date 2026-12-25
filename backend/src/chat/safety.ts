@@ -1,6 +1,6 @@
-import { contentHash } from "../companion-import/canonical.ts";
-import { hasCredential, replacePhones } from "../companion-import/policy.ts";
-import { hasInternalModelLeak, hasLocalFilePath, hasLocalToolPayload, stripModelInternalMarkup } from "./internal-output.ts";
+import { contentHash } from "../base/canonical.ts";
+import { hasCredential, replacePhones } from "../base/private-text.ts";
+import { hasInternalModelLeak, hasLocalFilePath, hasLocalToolPayload, stripModelInternalMarkup } from "../base/internal-output.ts";
 
 export interface SafetyScanResult {
   readonly contentHash: string;

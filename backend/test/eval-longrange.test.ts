@@ -5,7 +5,8 @@ import {
   ASKED_AT, COMPANION, FACTS, PROBES, endOf, keep, looksOf, renderWalk, sixWeeks, walk, windowOf, type Ask,
 } from "../eval/aliveness/longrange.ts";
 import type { ChatClaim, Remembered } from "../src/chat/port.ts";
-import { agentMessages, memoryPrompt, replyPrompt } from "../src/chat/prompt.ts";
+import { agentMessages, replyPrompt } from "../src/chat/prompt.ts";
+import { memoryPrompt } from "../src/chat/prompt/background.ts";
 import { related } from "../src/chat/recall.ts";
 
 const talk = sixWeeks();
