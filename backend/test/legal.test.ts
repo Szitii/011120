@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { it } from "node:test";
 import { CHAT_LOG_CONSENT, LEGAL_DOCUMENTS } from "../../contracts/legal.ts";
 import { PROVIDERS } from "../src/connections/model.ts";
+import { admitName } from "../src/content/names.ts";
 import { LEGAL_VERSIONS } from "../src/legal.ts";
 
 const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
@@ -15,7 +16,7 @@ it("has the three papers, each complete, dated and of a readable length", () => 
     assert.ok(Number.isSafeInteger(version) && version >= 1, key);
     assert.match(updated, /^20\d\d-\d\d-\d\d$/);
     const characters = (text(key).match(/\p{Script=Han}/gu) ?? []).length;
-    assert.ok(characters >= 400 && characters <= (key === "PRIVACY" ? 2400 : 1600), `${key}: ${characters}`);
+    assert.ok(characters >= 400 && characters <= (key === "PRIVACY" ? 3600 : 1600), `${key}: ${characters}`);
     sections.forEach(({ heading, body }, n) => {
       assert.ok(heading.startsWith(`${n + 1}. `), `${key}: ${heading}`);
       assert.ok(body.length >= 20 && !/待确认|待法务|TODO|主人/.test(body), `${key}: ${heading}`);
@@ -77,7 +78,7 @@ it("says what stays of a persona, a private message and a counted text, and what
   assert.match(control, /function companion_admin\.old_imports_clear/);
   assert.doesNotMatch(deletion, /function public\.companion_delete/, "deleting a Companion empties none of it");
   assert.match(control, /function companion_admin\.deleted_companion_clear/);
-  assert.match(section(8), /其余内容继续留着，不会自动删除，由我们的负责人手动删除，没有固定的日期/);
+  assert.match(section(8), /其余内容，包括聊天、记忆、日记、动态、图片、私信和手机的时区，都继续留着，不会自动删除，由我们的负责人手动清空，没有固定的日期/);
   assert.match(deletion, /if p\.owner_id is null or p\.finished_at is not null then return null; end if;/, "no purge without somebody's decision");
   assert.match(section(6), /只有负责人，和负责人单独授权的人能看/);
   assert.match(control, /function companion_private\.data_hidden/);
@@ -92,7 +93,34 @@ it("says what stays of a persona, a private message and a counted text, and what
   assert.match(read("backend/src/admin/pages/models.ts"), /CONTENT_SEXUAL_BLOCK: "[^"]*打开之前先改隐私政策第 7 节/, "whoever turns it on is told that the policy says otherwise");
 
   assert.equal(section(4).match(/家机发过的动态和评论（没有公开的也算）/g)?.length, 2, "for a key and for a program");
-  assert.match(section(4), /你自己账号发的、别人发的没有公开的动态，不会发给这两种/);
+  assert.match(section(4), /没有公开的动态，不管是你自己账号发的还是别人发的，也不会/);
+});
+
+// What 0.11.0 began to keep or to send, each with the line that does it.
+it("says what the phone's clock, the muted chats, the last diary and a handled alarm are kept for or sent to", () => {
+  const policy = text("PRIVACY"), sql = (name: string) => read(`backend/supabase/migrations/${name}`);
+  assert.match(policy, /手机设的时区（家机靠它知道你那里几点）/);
+  assert.match(sql("202612250152_companion_care.sql"), /create table companion_private\.owner_time_zones/);
+  assert.match(policy, /你在这部手机上设了免打扰的会话（只记是哪几个，退出登录后删掉）/);
+  assert.match(sql("202612250151_unread_and_due.sql"), /add column muted_chats uuid\[\]/);
+  assert.match(policy, /上一篇日记的开头（最多 200 字）/);
+  assert.match(sql("202612250152_companion_care.sql"), /'lastEntry', \(select left\(x\.body, 200\)/);
+  assert.match(read("backend/src/chat/connected.ts"), /diaryPrompt\(\{ \.\.\.job, lastEntry: null/, "the policy names it for DeepSeek alone");
+  assert.match(policy, /并记下谁处理的、做了什么/);
+  assert.match(text("SENSITIVE_DATA"), /处理时写的说明会一直留在操作记录里/);
+  assert.match(sql("202612250156_admin_console.sql"), /handled_note/);
+});
+
+it("says in the agreement what 0.11.0 began to refuse, to limit and to clear", () => {
+  const terms = text("TERMS"), quota = read("backend/supabase/migrations/202612250170_hold.sql");
+  for (const word of ["官方", "客服", "管理员"]) {
+    assert.match(terms, new RegExp(`「${word}」`));
+    assert.throws(() => admitName(`小满${word}`), { code: "NAME_NOT_ALLOWED" }, word);
+  }
+  assert.match(terms, /每个账号 500 MB/);
+  assert.match(quota, /stored_bytes bigint not null default 524288000/);
+  assert.match(terms, /清空你在社区显示的名字和简介/);
+  assert.match(read("backend/supabase/migrations/202612250156_admin_console.sql"), /when 'CLEAR_PROFILE' then '你在社区里显示的名字和简介已被清空/, "and the Owner is told");
 });
 
 it("is in the images both servers are built from", () => {
