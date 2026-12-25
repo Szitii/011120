@@ -26,7 +26,7 @@ test("ChatScreen renders pending/failed text and media in the chronological time
   const source = screen("src/chat/ChatScreen.tsx");
   assert.ok(source.includes("return mergePendingTimeline(visible, pending)"), "local deliveries must share the message timeline");
   assert.ok(!source.includes("ListHeaderComponent={<>"), "pending deliveries must not be pinned to the newest position");
-  const rowStart = source.indexOf("const local = localDeliveries.get(item.id);");
+  const rowStart = source.indexOf("if (local) {");
   const rowEnd = source.indexOf('if (item.status === "RECALLED")', rowStart);
   assert.ok(rowStart > 0 && rowEnd > rowStart, "local delivery renderer should exist");
   const rowBlock = source.slice(rowStart, rowEnd);
@@ -34,7 +34,7 @@ test("ChatScreen renders pending/failed text and media in the chronological time
   assert.match(rowBlock, /<ChatAvatar\s+entityId=\{ownerId\}\s+name=\{ownerName\}\s+owner\s+avatar=\{ownerAvatar\}\s+size=\{32\}/, "shared local row must render owner ChatAvatar");
   assert.ok(rowBlock.includes('local.kind === "text"'), "text deliveries must render their text");
   assert.ok(rowBlock.includes('request?.kind === "message"'), "media deliveries must render their image preview");
-  assert.ok(rowBlock.includes('row.state === "failed" && failureButton(item.id)'), "failed local deliveries must retain the retry/delete button");
+  assert.ok(rowBlock.includes('row.state === "failed" && <Pressable') && rowBlock.includes("actions.current.handleFailure(item.id)"), "failed local deliveries must retain the retry/delete button");
   assert.ok(rowBlock.includes("previewUri={previewUri}"), "media deliveries must render the local previewUri");
 });
 

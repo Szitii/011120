@@ -45,8 +45,7 @@ test("云雾白自动气泡保持中性，连续气泡只收紧相邻角", () =>
 
 test("聊天时间线不挂实时模糊，保留波形及大图本地操作", () => {
   const chat = screen("src/chat/ChatScreen.tsx");
-  const timeline = chat.slice(chat.indexOf("<FlatList\n"), chat.indexOf("<MediaLightbox"));
-  assert.ok(timeline.startsWith("<FlatList\n"));
+  const timeline = screen("src/chat/screen/MessageRow.tsx");
   assert.ok(timeline.includes("<ChatBubbleMotionRow"));
   assert.doesNotMatch(timeline, /<BlurView|bubbleGleam/);
   assert.match(chat, /<ChatPhotoActions/);

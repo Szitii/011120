@@ -30,7 +30,6 @@ const STILL_UPWARD: Record<string, readonly string[]> = {
   "src/auth/legal-consent.ts": ["src/settings/legal-documents.ts"],
   "src/auth/supabase.ts": ["src/settings/account-wipe.ts"],
   "src/community/AgentDraftsScreen.tsx": ["src/messages/message-refinements.ts"],
-  "src/community/CommunityScreen.tsx": ["src/dms/permission.ts"],
   "src/community/CommunityShareSheet.tsx": [
     "src/dms/client.ts", "src/dms/permission.ts", "src/dms/useDmDirectory.ts",
     "src/messages/ConversationPreview.ts", "src/messages/useDmPages.ts"],
@@ -38,7 +37,7 @@ const STILL_UPWARD: Record<string, readonly string[]> = {
   "src/components/PresetAvatarPicker.tsx": ["src/onboarding/card-picture.ts"],
   "src/components/UnifiedProfileView.tsx": ["src/community/FollowCapsule.tsx", "src/community/social-display.ts"],
   "src/diary/DiaryPaper.tsx": ["src/chat/ai-identity.ts"],
-  "src/diary/DiaryScreen.tsx": ["src/chat/ai-identity.ts"],
+  "src/diary/useDiaryShare.ts": ["src/chat/ai-identity.ts"],
   "src/feedback/FeedbackScreen.tsx": ["src/chat/draftStore.ts", "src/messages/chat-preference-model.ts", "src/messages/chat-preferences.ts"],
   "src/home/ImmersiveChatOverlay.tsx": [
     "src/chat/ChatHistoryImage.tsx", "src/chat/ai-identity.ts", "src/chat/chat-content.ts",

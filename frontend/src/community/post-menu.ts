@@ -15,6 +15,12 @@ export function postMenuActions(options: {
   return { main, danger };
 }
 
+/** How many of the pictures of a post are in the phone's album now. */
+export function savedImagesMessage(saved: number, count: number): string {
+  if (!saved) return "未能保存图片，请检查相册权限后重试。";
+  return saved === count ? "图片已保存到相册" : `已保存 ${saved} 张图片，其余图片可稍后重试。`;
+}
+
 export type CommentDangerAction = "remove" | "report" | "delete";
 
 /** `canRemove`: the viewer wrote the post, not the comment. Taking it away is no answer to somebody who should be reported. */

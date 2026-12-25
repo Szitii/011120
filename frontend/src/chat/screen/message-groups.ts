@@ -1,4 +1,5 @@
-import type { ChatMessage } from "../../../../contracts/chat";
+import type { ChatMessage } from "../../../../contracts/chat.ts";
+import { chatTimeDivider } from "../message-time.ts";
 
 const BRACKETED_OWNER_ACTIONS: Record<string, { action: string; label: string }> = {
   "向主人挥了挥手": { action: "WAVE", label: "TA 向你挥了挥手" },
@@ -26,4 +27,33 @@ export function sameMessageGroup(a?: ChatMessage, b?: ChatMessage): boolean {
   const tb = Date.parse(b.sentAt);
   if (Number.isNaN(ta) || Number.isNaN(tb)) return false;
   return Math.abs(ta - tb) <= 3 * 60_000;
+}
+
+export type RowPlace = {
+  /** The time written above the row. */
+  time?: string;
+  /** The line for what has not been read stands above it. */
+  firstUnread: boolean;
+  /** One block with the row above it, and with the one below. */
+  joinsOlder: boolean;
+  joinsNewer: boolean;
+  /** The Companion wrote out an action that stands next to it as an action: once is enough. */
+  repeatsAction: boolean;
+};
+
+/** Where a row stands between its neighbours. `messages`: newest first; `isLocal`: not confirmed by the server, so in no block. */
+export function rowPlace(messages: readonly ChatMessage[], index: number, isLocal: (id: string) => boolean, unreadFrom?: string): RowPlace {
+  const item = messages[index]!;
+  const older: ChatMessage | undefined = messages[index + 1], newer: ChatMessage | undefined = messages[index - 1];
+  const time = chatTimeDivider(item.sentAt, older?.sentAt);
+  const firstUnread = unreadFrom === item.id;
+  const echoed = !item.images?.length && !item.audio ? normalizeBracketedOwnerAction(item.body) : undefined;
+  return {
+    time, firstUnread,
+    joinsOlder: !!older && !isLocal(older.id) && sameMessageGroup(item, older) && !time && !firstUnread,
+    joinsNewer: !!newer && !isLocal(newer.id) && sameMessageGroup(newer, item)
+      && !chatTimeDivider(newer.sentAt, item.sentAt) && unreadFrom !== newer.id,
+    repeatsAction: !!echoed && [older, newer].some(near => near?.action === echoed.action
+      && Math.abs(Date.parse(item.sentAt) - Date.parse(near.sentAt)) <= 2 * 60_000),
+  };
 }

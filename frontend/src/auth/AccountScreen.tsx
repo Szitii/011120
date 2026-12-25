@@ -1,139 +1,36 @@
 import { useThemedStyles, useSkin } from "../theme/SkinProvider";
-import type { UiPalette } from "../theme/skinTokens";
-import { useCallback, useEffect, useRef, useState, type ComponentRef, type ReactNode } from "react";
+import { useRef, type ComponentRef } from "react";
 import {
   Animated,
-  BackHandler,
-  Easing,
-  Keyboard,
   Platform,
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from "react-native";
 import { KeyboardSafeFormView } from "../components/KeyboardSafeFormView";
 import { SafeAreaView } from "../components/SafeArea";
 import { Pressable } from "../components/TouchTarget";
-import { NeumorphicWell, WellTextInput } from "../components/NeumorphicWell";
+import { WellTextInput } from "../components/NeumorphicWell";
 import { DewdropLoader } from "../components/DewdropLoader";
 import { SpecularSweep } from "../components/SpecularSweep";
 import { StatusBar } from "expo-status-bar";
-import Ionicons from "@expo/vector-icons/Ionicons";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { RADIUS, SOFT_SURFACE_SHADOW } from "../theme/layoutTokens";
-import { motionTokens, useReducedMotion } from "../theme/motionTokens";
-import { hapticImpactLight, hapticImpactMedium, hapticSelection } from "../utils/haptics";
-import type { LegalDocument } from "../../../contracts/legal";
+import { useReducedMotion } from "../theme/motionTokens";
 import { LEGAL_DOCUMENTS } from "../settings/legal-documents";
-import type { AccountView, SelfServiceResult } from "./account-session";
-import { versionsOf, type LegalVersion } from "./legal-consent";
+import type { AccountView } from "./account-session";
+import { authWords } from "./auth-form";
+import { useAuthForm, type AuthRequests } from "./useAuthForm";
+import { useAuthMotion } from "./useAuthMotion";
 import { LegalConsentBoxes } from "./LegalConsentBoxes";
 import { BirthDateField } from "./BirthDateField";
+import { createStyles } from "./account-styles";
+import { AuthLink, FocusDepthField, PasswordField } from "./AuthFields";
 import { BrandLogoSlot, BrandWatermarkSlot } from "./BrandMark";
 
-const BUTTON_HEIGHT = 48;
-const STAGGER_MS = 70;
-
-const FORM_RETREAT_MS = 280;
-
-function useStaggerEntrance(index: number, reducedMotion: boolean) {
-  const anim = useRef(new Animated.Value(reducedMotion ? 1 : 0)).current;
-  useEffect(() => {
-    if (reducedMotion) {
-      anim.setValue(1);
-      return;
-    }
-    const native = Platform.OS !== "web";
-    const timer = setTimeout(() => {
-      Animated.spring(anim, {
-        toValue: 1,
-        stiffness: motionTokens.cardSpring.stiffness,
-        damping: motionTokens.cardSpring.damping,
-        mass: motionTokens.cardSpring.mass,
-        useNativeDriver: native,
-      }).start();
-    }, index * STAGGER_MS);
-    return () => {
-      clearTimeout(timer);
-      anim.stopAnimation();
-    };
-  }, [anim, index, reducedMotion]);
-
-  return {
-    opacity: anim,
-    transform: [{ translateY: reducedMotion ? 0 : anim.interpolate({ inputRange: [0, 1], outputRange: [18, 0] }) }],
-  };
-}
-
-function FocusDepthField({
-  focused,
-  dimmed,
-  reducedMotion,
-  children,
-}: {
-  focused: boolean;
-  dimmed: boolean;
-  reducedMotion: boolean;
-  children: ReactNode;
-}) {
-  const { skin } = useSkin();
-  const focusAnim = useRef(new Animated.Value(focused ? 1 : 0)).current;
-  const opacityAnim = useRef(new Animated.Value(dimmed ? 0.72 : 1)).current;
-
-  useEffect(() => {
-    const native = Platform.OS !== "web";
-    if (reducedMotion) {
-      focusAnim.setValue(focused ? 1 : 0);
-      opacityAnim.setValue(dimmed ? 0.72 : 1);
-      return;
-    }
-    Animated.parallel([
-      Animated.spring(focusAnim, {
-        toValue: focused ? 1 : 0,
-        stiffness: motionTokens.cardSpring.stiffness,
-        damping: motionTokens.cardSpring.damping,
-        mass: motionTokens.cardSpring.mass,
-        useNativeDriver: native,
-      }),
-      Animated.timing(opacityAnim, {
-        toValue: dimmed ? 0.72 : 1,
-        duration: 160,
-        useNativeDriver: native,
-      }),
-    ]).start();
-  }, [dimmed, focusAnim, focused, opacityAnim, reducedMotion]);
-
-  const scale = reducedMotion ? 1 : focusAnim.interpolate({ inputRange: [0, 1], outputRange: [1, 1.02] });
-  const haloColor = skin.isDark ? "rgba(255,255,255,0.34)" : "rgba(255,255,255,0.92)";
-
-  return (
-    <Animated.View
-      style={{
-        opacity: opacityAnim,
-        transform: [{ scale }],
-        borderRadius: RADIUS.cardInner,
-        borderWidth: focused ? 1 : 0.5,
-        borderColor: focused ? haloColor : (skin.isDark ? "rgba(255,255,255,0.12)" : "rgba(255,255,255,0.45)"),
-      }}
-    >
-      {children}
-    </Animated.View>
-  );
-}
-
-type AuthPage = "login" | "register" | "recover";
-type FocusedField = "email" | "otp" | "password" | "confirm" | null;
-
-export function AccountScreen({ state, onSignIn, onRegister, onConfirmRegister, onResendCode, onRecover, onCompleteRecovery, onRetrySignOut, onRetryRestore }: {
+export function AccountScreen({ state, onRetrySignOut, onRetryRestore, ...requests }: AuthRequests & {
   state: Exclude<AccountView, { kind: "signed-in" }>;
-  onSignIn: (email: string, password: string) => void;
-  onRegister: (email: string, password: string, agreed: readonly LegalVersion[], birthDate: string) => Promise<SelfServiceResult & { needsCode?: boolean }>;
-  onConfirmRegister: (email: string, code: string, password: string) => Promise<SelfServiceResult>;
-  onResendCode: (email: string) => Promise<SelfServiceResult>;
-  onRecover: (email: string) => Promise<SelfServiceResult>;
-  onCompleteRecovery: (email: string, token: string, password: string) => Promise<SelfServiceResult>;
   onRetrySignOut: () => void;
   onRetryRestore: () => void;
 }) {
@@ -141,252 +38,17 @@ export function AccountScreen({ state, onSignIn, onRegister, onConfirmRegister, 
   const styles = useThemedStyles(createStyles);
   const reducedMotion = useReducedMotion();
 
-  const [page, setPage] = useState<AuthPage>("login");
-  // The second step of signing up and of a forgotten password: the code from the mail.
-  const [codeStep, setCodeStep] = useState(false);
-  const [recoveryDone, setRecoveryDone] = useState(false);
-  const [otp, setOtp] = useState("");
   const otpInput = useRef<ComponentRef<typeof WellTextInput>>(null);
   const passwordInput = useRef<ComponentRef<typeof WellTextInput>>(null);
   const confirmationInput = useRef<ComponentRef<typeof WellTextInput>>(null);
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [confirmation, setConfirmation] = useState("");
-  const [birthDate, setBirthDate] = useState("");
-  const [agreed, setAgreed] = useState<LegalDocument[]>([]);
-  const [focusedField, setFocusedField] = useState<FocusedField>(null);
-  const [result, setResult] = useState<SelfServiceResult>();
-  const [sending, setSending] = useState(false);
-  const pending = useRef(false);
+  const form = useAuthForm(state, requests, LEGAL_DOCUMENTS);
+  const { page, codeStep, recoveryDone, otp, setOtp, email, setEmail, password, setPassword, confirmation, setConfirmation, birthDate, setBirthDate, agreed, setAgreed,
+    focusedField, setFocusedField, result, setResult, formVisible, login, register, confirming, recoveringReset, editable, submitting, canSubmit,
+    changePage, enterCode, submit, resendCode, askForCodeAgain } = form;
+  const { title, subtitle, button: buttonLabel } = authWords(page, codeStep);
 
-  const formVisible = state.kind === "signed-out" || state.kind === "signing-in";
-  const login = page === "login";
-  const register = page === "register";
-  const confirming = register && codeStep;
-  const recoveringReset = page === "recover" && codeStep;
-  const editable = state.kind === "signed-out" && !sending && !recoveryDone;
-  const submitting = (login && state.kind === "signing-in") || sending;
-  const canSubmit = editable && !!email.trim()
-    && ((page === "recover" && !codeStep)
-      || (recoveringReset && !!otp.trim() && !!password && !!confirmation)
-      || (login && !!password)
-      || (confirming && !!otp.trim())
-      || (register && !codeStep && !!password && !!confirmation && LEGAL_DOCUMENTS.every(document => agreed.includes(document))));
-
-  const formRetreatAnim = useRef(new Animated.Value(0)).current;
-  useEffect(() => {
-    const native = Platform.OS !== "web";
-    const retreating = login && state.kind === "signing-in";
-    if (retreating) {
-      Animated.timing(formRetreatAnim, {
-        toValue: 1,
-        duration: reducedMotion ? 120 : FORM_RETREAT_MS,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: native,
-      }).start();
-    } else {
-      Animated.spring(formRetreatAnim, {
-        toValue: 0,
-        stiffness: motionTokens.cardSpring.stiffness,
-        damping: motionTokens.cardSpring.damping,
-        mass: motionTokens.cardSpring.mass,
-        useNativeDriver: native,
-      }).start();
-    }
-  }, [formRetreatAnim, login, reducedMotion, state.kind]);
-
-  const retreatOpacity = formRetreatAnim.interpolate({ inputRange: [0, 1], outputRange: [1, 0] });
-  const retreatScale = reducedMotion
-    ? 1
-    : formRetreatAnim.interpolate({ inputRange: [0, 1], outputRange: [1, 0.94] });
-
-  // Keyboard linkage
-  const keyboardProgress = useRef(new Animated.Value(0)).current;
-  useEffect(() => {
-    const native = Platform.OS !== "web";
-    const showEvent = Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
-    const hideEvent = Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide";
-    const s1 = Keyboard.addListener(showEvent, () => {
-      Animated.timing(keyboardProgress, { toValue: 1, duration: 240, easing: Easing.out(Easing.cubic), useNativeDriver: native }).start();
-    });
-    const s2 = Keyboard.addListener(hideEvent, () => {
-      Animated.timing(keyboardProgress, { toValue: 0, duration: 220, easing: Easing.out(Easing.cubic), useNativeDriver: native }).start();
-    });
-    return () => { s1.remove(); s2.remove(); };
-  }, [keyboardProgress]);
-
-  // Staggered entrance animations
-  const logoEntrance = useStaggerEntrance(0, reducedMotion);
-  const welcomeEntrance = useStaggerEntrance(1, reducedMotion);
-  const capsuleEntrance = useStaggerEntrance(2, reducedMotion);
-  const buttonEntrance = useStaggerEntrance(3, reducedMotion);
-  const watermarkEntrance = useStaggerEntrance(4, reducedMotion);
-
-  // Morphing submit button state
-  const submitScale = useRef(new Animated.Value(1)).current;
-  const btnShakeAnim = useRef(new Animated.Value(0)).current;
-  const successHaloScale = useRef(new Animated.Value(1)).current;
-  const successHaloOpacity = useRef(new Animated.Value(0)).current;
-  const wasSubmittingRef = useRef(false);
-  const [readySweepCount, setReadySweepCount] = useState(0);
-  const prevCanSubmitRef = useRef(false);
-
-  useEffect(() => {
-    if (canSubmit && !prevCanSubmitRef.current) {
-      setReadySweepCount(c => c + 1);
-    }
-    prevCanSubmitRef.current = canSubmit;
-  }, [canSubmit]);
-
-  useEffect(() => {
-    const toValue = submitting ? 0.94 : 1;
-    if (reducedMotion) submitScale.setValue(1);
-    else Animated.spring(submitScale, {
-      ...motionTokens.cardSpring, toValue, useNativeDriver: Platform.OS !== "web",
-    }).start();
-  }, [submitting, reducedMotion, submitScale]);
-
-  useEffect(() => {
-    if (submitting) {
-      wasSubmittingRef.current = true;
-      return;
-    }
-    if (wasSubmittingRef.current) {
-      wasSubmittingRef.current = false;
-      const hasError = (login && state.kind === "signed-out" && Boolean(state.message)) || result?.ok === false;
-      if (result?.ok) {
-        // Success halo burst
-        if (!reducedMotion) {
-          successHaloScale.setValue(1);
-          successHaloOpacity.setValue(0.55);
-          Animated.parallel([
-            Animated.timing(successHaloScale, { toValue: 2.4, duration: 360, easing: Easing.out(Easing.cubic), useNativeDriver: Platform.OS !== "web" }),
-            Animated.timing(successHaloOpacity, { toValue: 0, duration: 360, easing: Easing.out(Easing.quad), useNativeDriver: Platform.OS !== "web" }),
-          ]).start();
-        }
-        return;
-      }
-
-      if (!reducedMotion) {
-        if (hasError) {
-          Animated.sequence([
-            Animated.timing(btnShakeAnim, { toValue: -7, duration: 55, useNativeDriver: Platform.OS !== "web" }),
-            Animated.timing(btnShakeAnim, { toValue: 7, duration: 55, useNativeDriver: Platform.OS !== "web" }),
-            Animated.timing(btnShakeAnim, { toValue: -5, duration: 50, useNativeDriver: Platform.OS !== "web" }),
-            Animated.timing(btnShakeAnim, { toValue: 5, duration: 50, useNativeDriver: Platform.OS !== "web" }),
-            Animated.timing(btnShakeAnim, { toValue: 0, duration: 45, useNativeDriver: Platform.OS !== "web" }),
-          ]).start();
-        }
-      }
-    }
-  }, [btnShakeAnim, login, reducedMotion, result?.ok, state, submitting, successHaloOpacity, successHaloScale]);
-
-  const changePage = useCallback((next: AuthPage) => {
-    if (pending.current) return;
-    hapticSelection();
-    Keyboard.dismiss();
-    setFocusedField(null);
-    setPassword("");
-    setConfirmation("");
-    setOtp("");
-    setCodeStep(false);
-    setRecoveryDone(false);
-    setBirthDate("");
-    setAgreed([]);
-    setResult(undefined);
-    setPage(next);
-  }, []);
-
-  // Back to where an earlier sign-up stopped, with the address and password just typed.
-  function enterCode() {
-    hapticSelection();
-    setPage("register");
-    setCodeStep(true);
-    setResult({ ok: true, message: "输入注册时收到的验证码。没收到或已过期，点「重发验证码」。" });
-  }
-
-  useEffect(() => {
-    if (formVisible) return;
-    setPassword("");
-    setConfirmation("");
-  }, [formVisible]);
-
-  useEffect(() => {
-    if (login || !formVisible) return;
-    const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
-      changePage("login");
-      return true;
-    });
-    return () => subscription.remove();
-  }, [changePage, formVisible, login]);
-
-  async function submit() {
-    if (!canSubmit || pending.current) return;
-    hapticImpactMedium();
-    setFocusedField(null);
-    if (login) {
-      onSignIn(email, password);
-      return;
-    }
-    if (((register && !codeStep) || recoveringReset) && confirmation !== password) {
-      setResult({ ok: false, message: "两次输入的密码不一致。" });
-      return;
-    }
-    pending.current = true;
-    setSending(true);
-    setResult(undefined);
-    Keyboard.dismiss();
-    try {
-      if (register) {
-        const response: SelfServiceResult & { needsCode?: boolean } = codeStep ? await onConfirmRegister(email, otp, password)
-          : await onRegister(email, password, versionsOf(agreed), birthDate);
-        if (response.ok && response.needsCode) {
-          setCodeStep(true);
-          setResult(response);
-        } else if (response.ok) {
-          // Signed in by now. If that last step failed, the login page says why and keeps what was typed.
-          setCodeStep(false);
-          setOtp("");
-          setPage("login");
-        } else setResult(response);
-        return;
-      }
-      const response = recoveringReset ? await onCompleteRecovery(email, otp, password) : await onRecover(email);
-      setResult(response);
-      if (response.ok && !recoveringReset) {
-        setCodeStep(true);
-        setResult({ ok: true, message: "验证码已发送至邮箱，请输入验证码并设置新密码。" });
-      } else if (response.ok) {
-        setRecoveryDone(true);
-        setOtp("");
-        setPassword("");
-        setConfirmation("");
-      }
-    } finally {
-      pending.current = false;
-      setSending(false);
-    }
-  }
-
-  async function resendCode() {
-    if (pending.current) return;
-    pending.current = true;
-    setSending(true);
-    try {
-      setResult(await onResendCode(email));
-    } finally {
-      pending.current = false;
-      setSending(false);
-    }
-  }
-
-  const title = login ? "欢迎回来" : confirming ? "验证邮箱" : register ? "注册账号" : "找回密码";
-  const subtitle = login ? "这里是家机社区。\n把你的 AI 伴侣带过来，给 TA 一个家。"
-    : confirming ? "输入邮箱收到的验证码，验证后直接登录。"
-    : register ? "使用邮箱注册，验证后即可登录。"
-    : recoveringReset ? "输入邮箱收到的验证码，并设置新密码。"
-    : "输入注册邮箱，获取密码重置验证码。";
-  const buttonLabel = login ? "登录" : confirming ? "完成注册" : register ? "注册" : recoveringReset ? "重置密码" : "发送验证码";
+  const { retreatOpacity, retreatScale, keyboardProgress, entrance, submitScale, btnShakeAnim, successHaloScale, successHaloOpacity, readySweepCount } =
+    useAuthMotion({ state, login, canSubmit, submitting, result, reducedMotion });
   const silverRim = skin.isDark ? "rgba(255,255,255,0.18)" : "rgba(255,255,255,0.72)";
 
   return (
@@ -403,7 +65,7 @@ export function AccountScreen({ state, onSignIn, onRegister, onConfirmRegister, 
               pointerEvents={login && state.kind === "signing-in" ? "none" : "auto"}
               style={{ gap: 20, opacity: retreatOpacity, transform: [{ scale: retreatScale }] }}
             >
-              <Animated.View style={logoEntrance}>
+              <Animated.View style={entrance.logo}>
                 <BrandLogoSlot keyboardProgress={keyboardProgress} reducedMotion={reducedMotion} />
               </Animated.View>
 
@@ -415,11 +77,11 @@ export function AccountScreen({ state, onSignIn, onRegister, onConfirmRegister, 
                   borderColor: silverRim,
                   backgroundColor: skin.isDark ? "rgba(25,32,44,0.46)" : "rgba(255,255,255,0.34)",
                 },
-                capsuleEntrance,
+                entrance.capsule,
               ]}>
                 <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.roomFrame} style={StyleSheet.absoluteFill} />
                 <View style={styles.capsuleInner}>
-                  <Animated.View style={[styles.welcomeHeader, welcomeEntrance]}>
+                  <Animated.View style={[styles.welcomeHeader, entrance.welcome]}>
                     <Text accessibilityRole="header" style={styles.title}>{title}</Text>
                     <Text style={styles.subtitle}>{subtitle}</Text>
                   </Animated.View>
@@ -543,7 +205,7 @@ export function AccountScreen({ state, onSignIn, onRegister, onConfirmRegister, 
 
                   {!recoveryDone && (
                     <Animated.View
-                      style={[styles.submitRow, buttonEntrance]}
+                      style={[styles.submitRow, entrance.button]}
                     >
                       <Animated.View style={{ width: "100%", transform: [{ translateX: btnShakeAnim }], alignItems: "center" }}>
                         <Animated.View
@@ -604,20 +266,17 @@ export function AccountScreen({ state, onSignIn, onRegister, onConfirmRegister, 
                     </View>
                   ) : (
                     <View style={styles.actions}>
-                      {confirming && <AuthLink label="重发验证码" disabled={sending} onPress={() => void resendCode()} />}
+                      {confirming && <AuthLink label="重发验证码" disabled={form.sending} onPress={() => void resendCode()} />}
                       {recoveringReset && !recoveryDone && (
-                        <AuthLink label="重发验证码" disabled={sending} onPress={() => {
-                          setCodeStep(false);
-                          setResult(undefined);
-                        }} />
+                        <AuthLink label="重发验证码" disabled={form.sending} onPress={askForCodeAgain} />
                       )}
-                      <AuthLink label="返回登录" disabled={sending} onPress={() => changePage("login")} />
+                      <AuthLink label="返回登录" disabled={form.sending} onPress={() => changePage("login")} />
                     </View>
                   )}
                 </View>
               </Animated.View>
 
-              <Animated.View style={watermarkEntrance}>
+              <Animated.View style={entrance.watermark}>
                 <BrandWatermarkSlot />
                 {Platform.OS === "web" && <Text style={[styles.subtitle, { textAlign: "center" }]}>公用电脑上用完请退出登录。</Text>}
               </Animated.View>
@@ -646,187 +305,3 @@ export function AccountScreen({ state, onSignIn, onRegister, onConfirmRegister, 
     </SafeAreaView>
   );
 }
-
-function PasswordField({
-  label = "密码",
-  value,
-  onChangeText,
-  newPassword,
-  editable,
-  focused,
-  dimmed,
-  reducedMotion,
-  onFocus,
-  onBlur,
-  onSubmit, inputRef, next,
-}: {
-  next?: boolean;
-  inputRef: React.Ref<ComponentRef<typeof WellTextInput>>;
-  label?: string;
-  value: string;
-  onChangeText: (value: string) => void;
-  newPassword: boolean;
-  editable: boolean;
-  focused: boolean;
-  dimmed: boolean;
-  reducedMotion: boolean;
-  onFocus: () => void;
-  onBlur: () => void;
-  onSubmit?: () => void;
-}) {
-  const { ui } = useSkin();
-  const styles = useThemedStyles(createStyles);
-  const [visible, setVisible] = useState(false);
-  return (
-    <>
-      <Text style={styles.label}>{label}</Text>
-      <FocusDepthField focused={focused} dimmed={dimmed} reducedMotion={reducedMotion}>
-        <NeumorphicWell borderRadius={RADIUS.cardInner} style={styles.passwordRow}>
-          <TextInput
-            ref={inputRef}
-            returnKeyType={next ? "next" : "done"}
-            accessibilityLabel={label}
-            autoCapitalize="none"
-            autoCorrect={false}
-            autoComplete={newPassword ? "new-password" : "current-password"}
-            textContentType={newPassword ? "newPassword" : "password"}
-            placeholder={`输入${label}`}
-            placeholderTextColor={ui.placeholder}
-            secureTextEntry={!visible}
-            editable={editable}
-            onFocus={onFocus}
-            onBlur={onBlur}
-            onSubmitEditing={onSubmit}
-            value={value}
-            onChangeText={onChangeText}
-            style={[styles.input, styles.passwordInput]}
-          />
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`${visible ? "隐藏" : "显示"}${label}`}
-            accessibilityState={{ disabled: !editable }}
-            disabled={!editable}
-            onPress={() => {
-              hapticImpactLight();
-              setVisible(v => !v);
-            }}
-            hitSlop={8}
-            style={({ pressed }) => [styles.passwordToggle, pressed && styles.passwordTogglePressed]}
-          >
-            <Ionicons name={visible ? "eye-off-outline" : "eye-outline"} size={19} color={ui.muted} />
-          </Pressable>
-        </NeumorphicWell>
-      </FocusDepthField>
-    </>
-  );
-}
-
-function AuthLink({ label, disabled, onPress }: { label: string; disabled: boolean; onPress: () => void }) {
-  const styles = useThemedStyles(createStyles);
-  return (
-    <Pressable accessibilityRole="button" accessibilityState={{ disabled }} disabled={disabled}
-      onPress={onPress} style={[styles.link, disabled && styles.disabled]}>
-      <Text style={styles.linkText}>{label}</Text>
-    </Pressable>
-  );
-}
-
-const createStyles = (ui: UiPalette) => StyleSheet.create({
-  safe: { flex: 1, backgroundColor: "transparent" },
-  layout: {
-    flexGrow: 1,
-    justifyContent: "center",
-    alignSelf: "center",
-    width: "100%",
-    maxWidth: 400,
-    paddingHorizontal: 22,
-    paddingVertical: 28,
-    gap: 20,
-  },
-  glassCapsuleWrap: {
-    width: "100%",
-    borderRadius: RADIUS.roomFrame,
-    borderWidth: 0.75,
-    overflow: "hidden",
-  },
-  capsuleInner: {
-    padding: 22,
-    gap: 12,
-  },
-  welcomeHeader: {
-    alignItems: "center",
-    marginBottom: 4,
-    gap: 4,
-  },
-  title: { fontSize: 24, fontWeight: "700", color: ui.ink },
-  subtitle: { fontSize: 13, color: ui.muted, textAlign: "center" },
-  fieldsWrap: {
-    gap: 6,
-  },
-  label: { fontSize: 13, fontWeight: "600", color: ui.ink, marginTop: 4 },
-  input: {
-    minHeight: 46,
-    paddingHorizontal: 14,
-    borderRadius: RADIUS.cardInner,
-    color: ui.ink,
-    backgroundColor: "transparent",
-    fontSize: 14.5,
-  },
-  passwordRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    borderRadius: RADIUS.cardInner,
-  },
-  passwordInput: {
-    flex: 1,
-    minWidth: 0,
-    borderWidth: 0,
-    borderRadius: 0,
-    backgroundColor: "transparent",
-  },
-  passwordToggle: {
-    alignSelf: "stretch",
-    justifyContent: "center",
-    paddingHorizontal: 12,
-  },
-  passwordTogglePressed: { opacity: 0.6 },
-  message: { color: ui.danger, fontSize: 13, lineHeight: 19, textAlign: "center" },
-  success: { color: ui.ink, fontSize: 14, lineHeight: 21, textAlign: "center" },
-  submitRow: {
-    width: "100%",
-    alignItems: "center",
-    marginTop: 8,
-  },
-  successHalo: {
-    position: "absolute",
-    width: BUTTON_HEIGHT,
-    height: BUTTON_HEIGHT,
-    borderRadius: BUTTON_HEIGHT / 2,
-    borderWidth: 1.5,
-  },
-  morphButtonShell: {
-    height: BUTTON_HEIGHT,
-    borderWidth: 0.75,
-    overflow: "hidden",
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  morphButtonHit: {
-    width: "100%",
-    height: "100%",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  fallbackButton: {
-    height: BUTTON_HEIGHT,
-    borderRadius: RADIUS.pill,
-    borderWidth: 0.75,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  disabled: { opacity: 0.48 },
-  buttonText: { fontSize: 15, fontWeight: "700" },
-  actions: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", marginTop: 2 },
-  link: { minHeight: 44, paddingHorizontal: 8, justifyContent: "center", alignItems: "center" },
-  linkText: { color: ui.accentInk, fontSize: 13.5, fontWeight: "600" },
-});

@@ -77,6 +77,25 @@ export function pushRoute(state: NavigationState, route: Route): NavigationState
   return { ...state, stack: [...state.stack, route] };
 }
 
+/** From a tab, and only while it is still the page in front: a second tap opens nothing more. */
+export function pushFromTab(state: NavigationState, tab: RootTab, route: Route): NavigationState {
+  const top = state.stack.at(-1);
+  return top?.type === "root" && top.tab === tab ? pushRoute(state, route) : state;
+}
+
+/** The uppermost page of this kind, also when others lie on it. */
+export function lastRoute<T extends Route["type"]>(state: NavigationState, type: T) {
+  return state.stack.filter((item): item is Extract<Route, { type: T }> => item.type === type).at(-1);
+}
+
+/** How many of the last community pages stay drawn behind the one in front. */
+const KEPT_TARGETS = 3;
+
+/** The community pages that stay drawn, and how deep each lies: the same page can be open twice. */
+export function keptTargets(state: NavigationState) {
+  return state.stack.flatMap((item, depth) => item.type === "community-target" ? [{ item, depth }] : []).slice(-KEPT_TARGETS);
+}
+
 export function popRoute(state: NavigationState): NavigationState {
   if (state.stack.length <= 1) return state;
   return { ...state, stack: state.stack.slice(0, -1) };
@@ -127,6 +146,19 @@ export function meetNewCompanion(state: NavigationState, { companionId, displayN
   }
   if (connection === "key" && can.connect) next = pushRoute(next, { type: "bring-connection", companionId, kind: "key" });
   return can.avatar ? pushRoute(next, { type: "avatar-settings", companionId, onboarding: true, ...(picture && { picture }) }) : next;
+}
+
+/** Pages only the user has, not the companion whose view is being taken. */
+const ownerPages: ReadonlySet<Route["type"]> = new Set(["chat", "dm-thread", "chat-settings", "chat-history", "diary", "album"]);
+export const isOwnerPage = (route: Route) => ownerPages.has(route.type);
+
+/** A companion was deleted from `page`. The user is still there: on to the home. Already elsewhere: only the pages about TA go. */
+export function withoutCompanionPages(state: NavigationState, page: Route, companionId: string): NavigationState {
+  if (state.stack.at(-1) === page) return selectTab(state, "home");
+  const stack = state.stack.filter(item => item.type === "community-target"
+    ? !(item.target.type === "profile" && item.target.companionId === companionId)
+    : !("companionId" in item && item.companionId === companionId));
+  return stack.length === state.stack.length ? state : { ...state, stack };
 }
 
 /** From a page that cannot be shown to the home tab; when that is the page, to the community. */

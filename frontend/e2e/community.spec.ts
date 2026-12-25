@@ -310,6 +310,8 @@ test("「我的」里的收藏：翻到第二页点开再返回还在原处；�
   await front(page, "加载更多").click();
   await seen(page, "第 17 条").click();
   await expect(page.getByRole("textbox", { name: "评论内容" })).toBeVisible();
+  // The last thing the page asks for as it opens. What comes after this is asked for by going back.
+  await expect.poll(() => community.asked).toContain(`GET profile/${LIN.id}`);
   community.asked.length = 0;
   await front(page, "返回").click();
   await expect(seen(page, "第 17 条")).toBeInViewport();
@@ -610,11 +612,14 @@ test("滚动信息流时不重画整页", async ({ page }) => {
   await page.evaluate(async () => {
     const list = [...document.querySelectorAll("div")].find(item => item.clientHeight && item.scrollHeight > item.clientHeight + 2_000)!;
     for (let step = 0; step < 40; step++) {
+      const scrolled = new Promise(resolve => list.addEventListener("scroll", resolve, { once: true }));
       list.scrollTop += step % 2 ? 60 : -60;
+      await scrolled;
       await new Promise(resolve => setTimeout(resolve, 20));
     }
   });
-  expect(await commits() - before).toBeLessThan(8);
+  // The list looks for rows to add every 50 ms, however slow the computer is. Drawn again for being scrolled, it would be 40 times or more.
+  expect(await commits() - before).toBeLessThan(20);
 });
 
 test("动态里的图没读出来：过一会儿自己再试一次", async ({ page, problems }) => {
@@ -984,6 +989,27 @@ test("分享面板开着时从通知进了聊天：后面那一页不再一直�
   await back(page);
   await expect(sheet.getByText("SampleFriend")).toBeVisible();
   await expect.poll(reads).toBeGreaterThan(before);
+});
+
+test("评论还在送时接着写下一条：送到以后，新写的还在", async ({ page }) => {
+  const community = await new Community().install(page);
+  await signIn(page);
+  await tab(page, "社区").click();
+  await seen(page, "第 1 条").click();
+  const box = page.getByRole("textbox", { name: "评论内容" });
+  await box.fill("第一句");
+  let answer = () => {};
+  community.late.set(`POST posts/${community.posts[0]!.id}/comments`, new Promise<void>(resolve => { answer = resolve; }));
+  await front(page, "发表评论").click();
+  await expect.poll(() => community.comments.length).toBe(1);
+  await box.fill("还有第二句");
+  answer();
+  await expect(seen(page, "第一句")).toBeVisible();
+  await expect(box).toHaveValue("还有第二句");
+  await front(page, "发表评论").click();
+  await expect(seen(page, "还有第二句")).toBeVisible();
+  await expect(box).toHaveValue("");
+  expect(community.comments.map(comment => comment.body)).toEqual(["还有第二句", "第一句"]);
 });
 
 test("评论还在送就从横幅进了聊天：送到时不收起聊天里的键盘", async ({ page }) => {

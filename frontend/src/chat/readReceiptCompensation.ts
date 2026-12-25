@@ -47,6 +47,11 @@ export function isMessageCoveredByPendingRead(
   return compareChatMessages(message, { id: pending.messageId, sentAt: pending.sentAt }) >= 0;
 }
 
+/** The pending ones of one kind, by conversation. */
+export function pendingReadsOf(kind: ReadReceiptKind, items: readonly PendingReadReceipt[]): ReadonlyMap<string, PendingReadReceipt> {
+  return new Map(items.filter(item => item.kind === kind).map(item => [item.conversationId, item]));
+}
+
 export function applyPendingReadToChats(
   chats: readonly Chat[],
   pendingChatReads: ReadonlyMap<string, PendingReadReceipt>,

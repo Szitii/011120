@@ -4,6 +4,7 @@ import {
   applyPendingReadToChats,
   applyPendingReadToDms,
   createReadReceiptStore,
+  pendingReadsOf,
   type ReadReceiptStorage,
 } from "../src/chat/readReceiptCompensation.ts";
 import type { Chat } from "../../contracts/chat.ts";
@@ -207,4 +208,12 @@ test("a storage read failure cannot overwrite pending receipts from another conv
   await store.record({ kind: "chat", conversationId: "c2", messageId: "m2" });
   unavailable = false;
   assert.deepEqual((await store.list()).map(receipt => receipt.conversationId), ["c1"]);
+});
+
+test("pending reads of a chat and of a private conversation with the same id stay apart, the later one of a kind wins", () => {
+  const read = (kind: "chat" | "dm", messageId: string) => ({ kind, conversationId: "same", messageId, updatedAt: "2026-12-25T00:00:00Z" });
+  const items = [read("chat", "1"), read("dm", "2"), read("chat", "3")];
+  assert.equal(pendingReadsOf("chat", items).get("same")?.messageId, "3");
+  assert.equal(pendingReadsOf("dm", items).get("same")?.messageId, "2");
+  assert.equal(pendingReadsOf("support", items).size, 0);
 });

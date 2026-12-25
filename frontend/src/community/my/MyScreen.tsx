@@ -4,7 +4,7 @@ import { useAppIsActive } from "../../state/useAppIsActive";
 import { useWhenShown } from "../../state/useWhenShown";
 import { useThemedStyles } from "../../theme/SkinProvider";
 import { useEffect, useRef, useState } from "react";
-import { Animated, Platform, RefreshControl, ScrollView, Text, View } from "react-native";
+import { Animated, Platform, RefreshControl, Text, View } from "react-native";
 import { ApiProblemError, safeClientMessage } from "../../api/errors";
 import type { CommunityProfile } from "../../../../contracts/community";
 import { CommunityButton } from "../../components/kit";

@@ -42,10 +42,14 @@ export function useFeatures(api: Api, ownerId: string | undefined, active: boole
   }, [active, ownerId, api, readFeatures, revision]);
   const known = last?.api === api && last.ownerId === ownerId ? last : undefined;
   const answered = known?.revision === revision;
+  const error = answered && !known.value ? known.error : undefined;
+  const pending = !!readFeatures && !answered && !known?.value;
   return {
     value: known?.value,
-    error: answered && !known.value ? known.error : undefined,
-    pending: !!readFeatures && !answered && !known?.value,
+    pending,
     refresh,
+    /** For a page that cannot tell yet what is open. */
+    notice: error ? `无法确认功能状态。${error.title}` : pending ? "正在确认功能状态…" : undefined,
+    retry: error?.retry ? refresh : undefined,
   };
 }

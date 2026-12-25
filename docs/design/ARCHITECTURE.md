@@ -108,10 +108,25 @@ flowchart TB
 
 ## App
 
-- `App.tsx` 是总装：四个主页签、页面栈、当前身份。全部页面见 `state/navigation.ts` 的 `Route`。点到下一页时，原来的页面留在后面不卸掉（`state/KeptPage.tsx`），藏着的不发请求。
+- `App.tsx` 是总装：把 `shell/` 里的各件事接起来，决定每个页面何时出现、拿到什么。`shell/` 一件事一个文件：现在是谁、家机名单、哪些页面开着、红点、草稿、返回键等；能不碰 React 单独测的规则放在旁边的小文件里。全部页面见 `state/navigation.ts` 的 `Route`。点到下一页时，原来的页面留在后面不卸掉（`state/KeptPage.tsx`），藏着的不发请求。
 - 请求经过 `adapters/real-api.ts`，它带上登录令牌；`chat/client.ts`、`community/client.ts` 等在它上面分出各自的接口。注销、解绑推送、上报错误例外，各自直接发。
 - 文件夹分层，上层引用下层，不反过来：`utils`、`theme` → `state`、`api`（出错提示） → `components`、`errors` → `community`、`home`、`room`、`diary`、`album`、`wallet`、`feedback`、`push`、`auth` → `chat`、`dms`、`messages`、`onboarding`、`settings` → `shell`、`adapters`、`App.tsx`。`frontend/test/layers.test.ts` 会拦；现在还反着的写在里面的清单里，只减不加。
-- 大页面拆出去的部分放在旁边：`chat/screen/`、`community/feed/`、`community/post/`、`community/compose/`、`community/my/`。按源码检查页面的测试用 `frontend/test/screen-source.ts` 连同这些一起看，再拆时在那里加一行。
+- 一页由几个文件拼成，从页面文件读起，见下表。新文件这样分：`XxxScreen.tsx`、`XxxPage.tsx` 只管拼成什么样；状态和请求在 `useXxx.ts`；不碰 React 的规则在单独的 `.ts` 里，直接写单元测试。
+- 按源码检查页面的测试用 `frontend/test/screen-source.ts`，连同拆出去的部分一起看；一页多了新文件夹，在那里加一行。
+
+| 页面 | 从这里读起 | 其余部分 |
+|---|---|---|
+| 外壳 | `App.tsx` | `shell/` |
+| 聊天 | `chat/ChatScreen.tsx` | `chat/screen/`：读记录 `useTimeline.ts`，写和发 `useComposer.ts`，一行消息 `MessageRow.tsx`，输入栏 `Composer.tsx` |
+| 聊天设置 | `chat/ChatSettingsScreen.tsx` | 读和存 `chat/useChatSettings.ts`；每组设置一个 `chat/*Settings.tsx` |
+| 消息列表 | `messages/ConversationList.tsx` | `messages/`：三种行 `ConversationRows.tsx`，长按菜单 `ConversationMenus.tsx`，标已读和删除 `useConversationActions.ts` |
+| 社区 | `community/CommunityScreen.tsx`（按点开的是什么选一页） | `community/feed/`（推荐和关注）、`post/`（一条动态）、`profile/`（主页）、`lists/`（话题、收藏、点赞的人、屏蔽）；每页都用 `useCommunityPage.ts`、`usePostActions.tsx`，点开的页怎么读在 `usePageRead.ts` |
+| 写动态 | `community/ComposePostScreen.tsx` | `community/compose/` |
+| 我的 | `community/my/MyScreen.tsx` | `community/my/` |
+| 日记 | `diary/DiaryScreen.tsx` | `diary/`：打开的一页 `DiaryReader.tsx`，数据 `useDiary.ts`，翻页 `usePageTurn.ts` |
+| 带家机过来 | `onboarding/BringCompanionScreen.tsx` | `onboarding/bring/`：每种带法一个文件 |
+| 登录、注册 | `auth/AccountScreen.tsx` | `auth/`：填写和提交 `useAuthForm.ts`，动效 `useAuthMotion.ts`，输入框 `AuthFields.tsx` |
+| 设置 | `settings/SettingsScreen.tsx` | `settings/`：每个弹层一个 `*Sheet.tsx` |
 
 ## 边界不清的地方
 
@@ -120,7 +135,8 @@ flowchart TB
 - App 里 `chat` 和 `community`、`messages`、`dms` 互相引用最多，改一块要检查另一块。
 - `chat/http.ts` 不只管聊天，私信、小家、余额、官方对话、推送设备、注销也在里面。
 - 管理后台复用 `chat/` 的模型清单、提示词和加密代码。
-- `ChatScreen.tsx`、`CommunityScreen.tsx`、`App.tsx` 都超过 2000 行，新功能放进新文件。
+- `App.tsx` 还有一千多行，多半是每个页面拿什么参数，再拆只是把参数搬家；新的状态和请求放进 `shell/`。没有拆过的大文件是 `community/CreationPlazaScreen.tsx`、`diary/DiaryShelf.tsx`、`community/SkillHallScreen.tsx`。
+- 聊天的一行（`chat/screen/MessageRow.tsx`）只在自己变了时重画：传给它的是字、数、真假，不是每次新做的对象和函数。
 
 ## 取舍
 

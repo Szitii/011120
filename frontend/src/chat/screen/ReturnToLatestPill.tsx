@@ -1,6 +1,6 @@
 import { useSkin } from "../../theme/SkinProvider";
 import { useEffect, useRef, useState } from "react";
-import { Animated, Easing, Platform, StyleSheet, Text, View } from "react-native";
+import { Animated, Easing, Platform, StyleSheet, Text } from "react-native";
 import { opticalCapsulePadding } from "../../components/OpticalCapsule";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { LiquidGlassSurface } from "../../components/LiquidGlassSurface";

@@ -1,7 +1,5 @@
-import "../errors/global-handlers";
-import "../state/web-back";
 import { useEffect, useRef } from "react";
-import { Animated, StyleSheet, View } from "react-native";
+import { Animated, StyleSheet } from "react-native";
 import { useSkin } from "../theme/SkinProvider";
 import { AmbientBackdrop } from "../components/AmbientBackdrop";
 import { useReducedMotion } from "../theme/motionTokens";

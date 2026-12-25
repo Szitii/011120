@@ -1,6 +1,6 @@
 import { useThemedStyles, useSkin } from "../../theme/SkinProvider";
 import { useEffect, useRef } from "react";
-import { Animated, Platform, StyleSheet, Text, View } from "react-native";
+import { Animated, Platform, StyleSheet, Text } from "react-native";
 import { Pressable } from "../../components/TouchTarget";
 import { INPUT_RADIUS } from "../ChatSurface";
 import { REDUCED_MOTION_FADE_MS } from "../../theme/motionTokens";

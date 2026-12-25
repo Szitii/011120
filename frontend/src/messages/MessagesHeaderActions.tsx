@@ -5,7 +5,7 @@ import { PressableScale } from "../components/PressableScale";
 import { RADIUS } from "../theme/layoutTokens";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import { createStyles } from "./styles";
-import { unreadLabel } from "./ConversationList";
+import { unreadLabel } from "./conversation-summary";
 
 export function MessagesHeaderActions({ onSearch, onStart, onOpenNotices, noticesUnread = 0, searching }: {
   onSearch: () => void;
