@@ -6,6 +6,8 @@ import { chatFromEnvironment } from "../chat/setup.ts";
 import { AccountPurger, MediaCleaner } from "../accounts/purge.ts";
 import { reviewerAccess } from "../admin/reviewer.ts";
 import { AgentKeyResolver } from "../agent/heartbeat.ts";
+import { appleFromEnvironment } from "../billing/apple.ts";
+import { BillingDoor } from "../billing/http.ts";
 import { BackgroundScheduler } from "../chat/background-scheduler.ts";
 import { ModelKeys, postgresModelKeys } from "../chat/model-keys.ts";
 import type { ChatPort } from "../chat/port.ts";
@@ -26,6 +28,7 @@ export const createSupabaseMobileHttpServer = (input: {
   chat?: Parameters<typeof createMobileHttpServer>[2];
   behindFly?: boolean;
   onFault?: Parameters<typeof createMobileHttpServer>[5];
+  billing?: BillingDoor;
 }) => createMobileHttpServer(new AgentKeyResolver(input.pool, new SupabaseOwnerSessionResolver(input)), "supabase-auth", input.chat,
   databaseHealth(async () => ({ readOnly: (await input.pool.query("select current_setting('transaction_read_only') as r")).rows[0]?.r === "on" }), Date.now,
     // With the server's own key, so a wrong one shows here too.
@@ -33,7 +36,7 @@ export const createSupabaseMobileHttpServer = (input: {
       const response = await fetch(new URL("/auth/v1/health", input.supabaseUrl), { headers: { apikey: input.publishableKey }, redirect: "error", signal: AbortSignal.timeout(3_000) });
       await response.body?.cancel();
       if (!response.ok) throw new Error(`The sign-in service answered ${response.status}`);
-    }), input.behindFly, input.onFault);
+    }), input.behindFly, input.onFault, input.billing);
 
 async function main() {
   const {
@@ -99,7 +102,7 @@ async function main() {
   const stopFaults = faults.start(60_000);
   const log = (message: string) => { console.error(message); faults.note("BACKGROUND", message); };
   const server = createSupabaseMobileHttpServer({ pool, supabaseUrl, publishableKey, chat, behindFly: Boolean(flyApp),
-    onFault: what => faults.note("API", what) });
+    onFault: what => faults.note("API", what), billing: new BillingDoor({ apple: appleFromEnvironment(), server: new PgOwnerExecutor(pool, null) }) });
   const stopServer = stopperOf(server);
   // Diaries and community posts written in the background, each on its own timer.
   // Every one is a little slower than the one before: on the same tick each opened a database connection of its own,

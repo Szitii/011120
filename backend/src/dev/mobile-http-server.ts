@@ -7,6 +7,8 @@ import {
   type OwnerSessionResolver,
 } from "../http/types.ts";
 import { AgentKeyResolver } from "../agent/heartbeat.ts";
+import type { BillingDoor } from "../billing/http.ts";
+import { PostgresBillingAdapter } from "../billing/postgres.ts";
 import { createMobileHttpServer } from "../http/mobile-server.ts";
 import { stopperOf } from "../http/shutdown.ts";
 import { BackgroundScheduler } from "../chat/background-scheduler.ts";
@@ -25,6 +27,7 @@ class DevOwnerSessionResolver implements OwnerSessionResolver {
   readonly #owner: PostgresOwnerAdapter;
   readonly #community: PostgresCommunityAdapter;
   readonly #chat: PostgresChatAdapter;
+  readonly #billing: PostgresBillingAdapter;
 
   constructor(input: {
     readonly pool: pg.Pool;
@@ -38,13 +41,14 @@ class DevOwnerSessionResolver implements OwnerSessionResolver {
     this.#owner = new PostgresOwnerAdapter(executor);
     this.#community = new PostgresCommunityAdapter(executor);
     this.#chat = new PostgresChatAdapter(executor);
+    this.#billing = new PostgresBillingAdapter(executor);
   }
 
   async resolve(bearerToken: string): Promise<AuthenticatedOwnerSession> {
     if (bearerToken !== this.#token) {
       throw new ApiAuthenticationError("INVALID_TOKEN");
     }
-    return { ownerId: this.#ownerId, owner: this.#owner, community: this.#community, chat: this.#chat };
+    return { ownerId: this.#ownerId, owner: this.#owner, community: this.#community, chat: this.#chat, billing: this.#billing };
   }
 }
 
@@ -55,7 +59,9 @@ export const createMobileDevHttpServer = (input: {
   readonly ownerId: string;
   /** Default: the fixed fake reply and no catalog (what tests use). */
   readonly chat?: Parameters<typeof createMobileHttpServer>[2];
-}) => createMobileHttpServer(new AgentKeyResolver(input.pool, new DevOwnerSessionResolver(input)), "stage1-mobile-dev", input.chat);
+  /** Buying; closed without one. */
+  readonly billing?: BillingDoor;
+}) => createMobileHttpServer(new AgentKeyResolver(input.pool, new DevOwnerSessionResolver(input)), "stage1-mobile-dev", input.chat, undefined, false, undefined, input.billing);
 
 const main = async (): Promise<void> => {
   if (process.env.NODE_ENV === "production" || process.env.SUPABASE_URL || process.env.SUPABASE_PUBLISHABLE_KEY) {

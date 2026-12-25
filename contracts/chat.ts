@@ -9,6 +9,7 @@
  * them with 400 CONTENT_NOT_ALLOWED and keeps nothing of it. Words to the team and reports always pass.
  * A Companion's own reply that breaks them is replaced on the server and is an ordinary message.
  */
+import type { ExportedPurchase } from "./billing.ts";
 import type { CompanionAction } from "./companion-actions.ts";
 import type { CommunityActor, CommunityComment, CommunityPost } from "./community.ts";
 import type { ExportedDmConversation } from "./dms.ts";
@@ -519,7 +520,8 @@ export interface Badge {
 /** GET /v0/badges: every unread count for the tab badges. */
 /**
  * GET /v0/wallet: the Owner's credits for platform models. While the platform has not turned the
- * wallet on, only the free daily budget limits chat; `daily` says how much of it is left.
+ * wallet on, only the free daily budget limits chat; `daily` says how much of it is left. While it is on,
+ * credits pay for what that budget does not cover (since 0.11.0; before, for every reply).
  */
 export interface DailyUse {
   /** Model calls of this Owner today (all of them when today's cost limit came first: then nothing is left either), and how many a day are free. */
@@ -532,9 +534,9 @@ export type Wallet = { enabled: false; /** Missing from a server before 0.11.0. 
   enabled: true;
   /** Missing from a server before 0.11.0. */
   daily?: DailyUse;
-  /** FROZEN: no model call can be paid for until the operators unfreeze it. */
+  /** FROZEN: no credits can be spent until the operators unfreeze it; the free budget of the day goes on. */
   state: "ACTIVE" | "FROZEN";
-  /** Credits that can be spent now (free + paid). */
+  /** Credits that can be spent now: free + paid, less what is owed after a refund (Billing.owedCredits). */
   available: number;
   freeCredits: number;
   paidCredits: number;
@@ -556,7 +558,7 @@ export interface WalletEntry {
   kind: "USE" | "GRANT" | "PURCHASE" | "REFUND" | "ADJUST";
   /** What a USE was for: a reply, a diary entry, a community post, noting memories, a day of its own life; null for the others. */
   purpose: "CHAT" | "DIARY" | "POST" | "MEMORY" | "LIFE" | null;
-  /** Below 0 for what was spent. A call that cost nothing is not listed. */
+  /** Below 0 for what was spent, and for a refund, which counts whole: also what had been spent of it. A call that cost nothing is not listed. */
   credits: number;
   /** The call is not over: `credits` is what is held for it and may still change. */
   running: boolean;
@@ -1385,6 +1387,8 @@ export interface AccountExport {
   legalAccepted?: { key: LegalKey; version: number; acceptedAt: string }[];
   /** What the Owner declared with each chat export made into a review (CHAT_LOG_CONSENT). */
   chatLogConsents?: { importId: string; version: number; consentedAt: string }[];
+  /** What the Owner bought, the oldest first. Left out when it is nothing. */
+  purchases?: ExportedPurchase[];
 }
 
 export interface ExportedCompanion {

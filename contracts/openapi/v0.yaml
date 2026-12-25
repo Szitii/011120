@@ -213,6 +213,12 @@ paths:
     $ref: ./mcp.yaml#/paths/~1mcp
   /mcp/k/{agentKey}:
     $ref: ./mcp.yaml#/paths/~1mcp~1k~1{agentKey}
+  /billing:
+    $ref: ./billing.yaml#/paths/~1billing
+  /billing/apple:
+    $ref: ./billing.yaml#/paths/~1billing~1apple
+  /store/apple:
+    $ref: ./billing.yaml#/paths/~1store~1apple
   /tool-servers:
     $ref: ./chat.yaml#/paths/~1tool-servers
   /companions/{companionId}/tools:

@@ -52,10 +52,10 @@ export interface OwnerDetail {
   /** Since migration 0156: where the older ones go on, and the conversation with the team, if anything was said in it. */
   postsNext?: Cursor | null; commentsNext?: Cursor | null; supportId?: string | null;
 }
-/** companion_admin.owner_wallet (migration 0156): the credits, and the last 30 movements. `wallet` null: none yet. */
+/** companion_admin.owner_wallet (migration 0160): the credits, and the last 30 movements. `wallet` null: none yet. `owed`: given back after they were spent. */
 export interface OwnerWallet {
-  enabled: boolean; wallet: { freeCredits: number; paidCredits: number; state: string } | null;
-  entries: { at: string; kind: string; purpose: string | null; free: number; paid: number; note: string | null; operator: string | null }[];
+  enabled: boolean; wallet: { freeCredits: number; paidCredits: number; owedCredits: number; state: string } | null;
+  entries: { at: string; kind: string; purpose: string | null; free: number; paid: number; owed: number; note: string | null; operator: string | null }[];
 }
 export interface Member { companionId: string; displayName: string | null }
 export interface ChatList {
@@ -185,6 +185,7 @@ const TARGETS: Readonly<Record<string, string>> = {
   PROMPT: "提示词", FEEDBACK: "客服对话", ANNOUNCEMENT: "公告", TEMPLATE: "人设模板", SKILL: "技能", MODEL_KEY: "模型 Key",
   CRISIS: "危机提醒", BADGE: "徽章", COVENANT: "社区约定", FEATURE: "功能开关", IMAGE: "图片", TOOL_SERVER: "工具服务器", SPEND_CAP: "每天花费上限",
   WALLET_POLICY: "钱包规则", SUPPORT_LIMITS: "客服限制", CHAT_REPORT: "聊天举报", CLOSED_ACCOUNTS: "注销的账号", COMPANION: "家机", DATA_ACCESS: "数据权限", IMPORTS: "导入",
+  BILLING_POLICY: "购买规则", BILLING_PLAN: "会员档位", BILLING_PRODUCT: "商品",
 };
 /** What the log can be asked for (server.ts), and what each is called. */
 export const LOG_ACTIONS: Readonly<Record<string, string>> = {
@@ -198,6 +199,7 @@ export const LOG_ACTIONS: Readonly<Record<string, string>> = {
   TOOL_SERVER_SET: "保存工具服务器", MODEL_KEY_SET: "设置模型 Key", MODEL_KEY_CLEAR: "删除后台设置的模型 Key", MODEL_KEY_BOX: "API 服务器登记加密公钥",
   REMOVE_IMAGE: "下架图片", RESTORE_IMAGE: "恢复图片", PASS_IMAGE: "图片看过没问题",
   WALLET_ADJUST: "加减积分", WALLET_POLICY: "修改钱包规则", FEATURE_SWITCH: "功能开关", SPEND_CAP: "每天花费上限",
+  WALLET_FREEZE: "冻结钱包", WALLET_UNFREEZE: "解冻钱包", BILLING_POLICY: "修改购买规则", BILLING_PLAN: "保存会员档位", BILLING_PRODUCT: "保存商品",
   OWNER_QUOTA: "每位主人每天的总额度", AWAY_DAYS: "主人多久没来就停",
   PURGE_OWNER: "注销账号的内容已删完", CLOSED_ACCOUNT_DAYS: "注销后几天提醒", CLEAR_CLOSED_ACCOUNT: "决定删除注销账号的内容", KEEP_CLOSED_ACCOUNT: "撤回删除注销账号的决定",
   READ_DELETED_COMPANION: "查看已删除家机的人设", CLEAR_DELETED_COMPANION: "清空已删除家机的人设", CLEAR_OLD_IMPORTS: "清掉以前导入时的草稿", DATA_ACCESS: "改谁能看、谁能删留下的数据", DATA_CONTROLLER: "设定最高控制人",
@@ -377,6 +379,7 @@ const NAV: readonly (readonly [string, readonly (readonly [string, string, strin
     ["/system", "系统", "#8e8e93", "M4 4h16v7H4zM4 13h16v7H4zM8 7.5h.01M8 16.5h.01"]]],
   ["设置", [["/models", "模型与额度", "#5e5ce6", "M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4"],
     ["/prompts", "提示词", "#ff9500", "M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 17h6"],
+    ["/billing", "购买与会员", "#ff9f0a", "M5 8h14l-1 12H6zM9 8a3 3 0 0 1 6 0"],
     ["/kit", "模板与技能", "#af52de", "M4 5h7v7H4zM13 5h7v7h-7zM4 14h7v5H4zM13 14h7v5h-7z"],
     ["/covenant", "社区约定", "#34c759", "M6 3h12v18H6zM9 8h6M9 12h6M9 16h3"],
     ["/legal", "协议", "#0a84ff", "M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6zM9 12l2 2 4-4"],
@@ -993,15 +996,15 @@ const WALLET_KIND: Readonly<Record<string, string>> = { GRANT: "赠送", HOLD: "
 const WALLET_FOR: Readonly<Record<string, string>> = { CHAT: "聊天", DIARY: "日记", POST: "动态", MEMORY: "记忆", LIFE: "家机的生活" };
 /** The credits of one Owner, what moved them, and the form to give or take some. `moved`: what the form just sent asked for, and what was booked. */
 function walletPanel(zone: string, owner: OwnerDetail["owner"], w: OwnerWallet | null, back: string, moved: { asked: number; did: number } | null): Safe {
-  const signed = (n: number) => n > 0 ? `+${count(n)}` : count(n);
+  const signed = (n: number) => n > 0 ? `+${count(n)}` : count(n), owing = w !== null && w.entries.some(e => e.owed !== 0);
   return panel("积分", html`${moved === null ? "" : html`<p class="ok">${moved.did === 0 ? `没有扣:TA 已经没有赠送积分了(你填的是 ${signed(moved.asked)})。`
     : `实际${moved.did > 0 ? "加了" : "扣了"} ${count(Math.abs(moved.did))} 积分${moved.did === moved.asked ? "" : `(你填的是 ${signed(moved.asked)},赠送积分只剩这么多)`}。`}</p>`}
 ${w === null || w.wallet === null ? html`<p class="muted">还没有钱包(TA 第一次用到时才会建)。</p>`
-    : html`<p>赠送 <b>${count(w.wallet.freeCredits)}</b> · 购买 <b>${count(w.wallet.paidCredits)}</b>${w.wallet.state === "FROZEN" ? html` <span class="tag bad">已冻结</span>` : ""}</p>`}
+    : html`<p>赠送 <b>${count(w.wallet.freeCredits)}</b> · 购买 <b>${count(w.wallet.paidCredits)}</b>${w.wallet.owedCredits === 0 ? "" : html` · 欠 <b>${count(w.wallet.owedCredits)}</b> <span class="muted">(花掉以后又退款的,还清之前只能花多出来的)</span>`}${w.wallet.state === "FROZEN" ? html` <span class="tag bad">已冻结</span>` : ""}</p>`}
 ${owner.status === "DELETED" ? "" : edit("加减积分", html`${act("/models/credit", "调整积分", back, html`${hidden("owner", owner.id)}${hidden("request", randomUUID())}
 <label>积分(可以是负数)<input name="credits" type="number" required></label>`)}<p class="muted">调整的是赠送积分;负数最多扣到 0。${w?.enabled === false ? html`<b>积分钱包现在关着</b>,先记下来,打开后才起作用。` : ""}</p>`)}
-${w === null || w.entries.length === 0 ? "" : html`<details class="edit"><summary>最近 ${w.entries.length} 笔</summary><div class="scroll"><table><tr><th>时间</th><th>什么</th><th class="num">赠送</th><th class="num">购买</th><th>说明</th></tr>${w.entries.map(e => html`
-<tr><td>${time(zone, e.at)}</td><td>${word(WALLET_KIND, e.kind)}${e.purpose === null ? "" : ` · ${word(WALLET_FOR, e.purpose)}`}</td><td class="num">${e.free === 0 ? "" : signed(e.free)}</td><td class="num">${e.paid === 0 ? "" : signed(e.paid)}</td>
+${w === null || w.entries.length === 0 ? "" : html`<details class="edit"><summary>最近 ${w.entries.length} 笔</summary><div class="scroll"><table><tr><th>时间</th><th>什么</th><th class="num">赠送</th><th class="num">购买</th>${owing ? html`<th class="num">欠</th>` : ""}<th>说明</th></tr>${w.entries.map(e => html`
+<tr><td>${time(zone, e.at)}</td><td>${word(WALLET_KIND, e.kind)}${e.purpose === null ? "" : ` · ${word(WALLET_FOR, e.purpose)}`}</td><td class="num">${e.free === 0 ? "" : signed(e.free)}</td><td class="num">${e.paid === 0 ? "" : signed(e.paid)}</td>${owing ? html`<td class="num">${e.owed === 0 ? "" : signed(e.owed)}</td>` : ""}
 <td>${e.note ?? ""}${e.operator === null ? "" : html` <span class="muted">${e.operator}</span>`}</td></tr>`)}</table></div></details>`}`);
 }
 
@@ -1019,6 +1022,7 @@ export function ownerPage(zone: string, detail: OwnerDetail, chats: ChatList, lo
 <div>生日<b>${o.birthDate ?? "没填"}${o.minor ? html` <span class="tag bad">未成年</span>` : ""}</b></div></div>
 <div class="muted">主人编号:${o.id}</div>
 ${detail.supportId ? html`<p><a href="/feedback?open=${detail.supportId}">看 TA 和我们的对话 →</a></p>` : ""}
+${new Safe("<!--boss-->")}<p><a href="/billing/owners/${o.id}">购买与会员</a></p>${new Safe("<!--/boss-->")}
 ${o.status === "DELETED" ? "" : html`${new Safe("<!--boss-->")}${edit("改生日", html`${act(`/owners/${o.id}/birth-date`, "保存生日", back, html`<label>生日<input name="birthDate" type="date" min="1900-01-01" value="${o.birthDate ?? ""}"></label>`)}
 <p class="muted">只有主管能改。留空再保存 = 清除,主人可以在 App 里重新填。未成年人(按北京时间不满 18 岁)只能和互相关注的人私信。</p>`)}${new Safe("<!--/boss-->")}
 ${edit("给 TA 发消息", html`<form class="reply" method="post" action="/owners/${o.id}/message">${hidden("back", back)}${hidden("reason", "主动给用户发消息")}${hidden("confirm", "yes")}
@@ -1060,9 +1064,9 @@ export interface ChatAccess {
 }
 /** The pages and forms only a 主管 may use; a 客服 is answered 403 (the database refuses them too). */
 export function supervisorOnly(method: string, path: string): boolean {
-  if (method === "GET") return /^\/(models|costs|stats|retention|funnel|system|prompts|kit|covenant|legal|badges|log)(\/|$)/.test(path);
+  if (method === "GET") return /^\/(models|billing|costs|stats|retention|funnel|system|prompts|kit|covenant|legal|badges|log)(\/|$)/.test(path);
   return path !== "/models/credit" && (/^\/owners\/[^/]+\/birth-date$/.test(path)
-    || /^\/(models|costs|prompts|kit|covenant|legal|badges|announcements|access\/limits|access\/[^/]+\/(approve|reject))(\/|$)/.test(path));
+    || /^\/(models|billing|costs|prompts|kit|covenant|legal|badges|announcements|access\/limits|access\/[^/]+\/(approve|reject))(\/|$)/.test(path));
 }
 /** The page of what stays behind: for whoever was let in, 主管 or 客服 (the database refuses everybody else too). */
 export const dataOnly = (path: string): boolean => /^\/data(\/|$)/.test(path);
@@ -1347,17 +1351,17 @@ ${panel("功能开关", html`<div class="scroll"><table class="says"><tr><th>功
 <tr><td>${guarded("/models/feature", f.enabled, word(FEATURES, f.key), "所有用户,立刻生效", back, hidden("key", f.key))}</td><td>${time(zone, f.updatedAt)}</td></tr>`)}</table></div>
 <p class="muted">要填原因、打勾确认才生效。群聊关掉后:不能新建;已有群聊只能看和删除,不能发消息。单聊不受影响。</p>`)}
 ${panel("每个家机每天的免费额度", html`
-<p>${w.enabled ? html`<span class="tag">积分钱包开着,现在不限</span> 钱包关掉后:` : ""}每天 ${q.dailyCalls} 次调用、${money(q.dailyCostMinor, q.currency)}</p>
+<p>每天 ${q.dailyCalls} 次调用、${money(q.dailyCostMinor, q.currency)}</p>
 ${edit("改", act("/models/quota", "保存", back, html`<label>次数 <input name="calls" type="number" min="0" max="100000" required value="${q.dailyCalls}"></label>
 <label>金额(美元)<input name="dollars" required inputmode="decimal" size="6" value="${(q.dailyCostMinor / 100).toString()}"></label>
-<span class="muted">明天北京时间 8 点起生效</span>`))}
+<span class="muted">${w.enabled ? "马上生效" : "明天北京时间 8 点起生效"}</span>`))}
 <p class="muted">写日记、自动发帖、写自己的生活、整理记忆、主动找主人这些没人在等的事,最多用到四分之三,剩下的留给回复主人。</p>`)}
 ${panel("每位主人每天的总额度", html`
-<p>${w.enabled ? html`<span class="tag">积分钱包开着,现在不限</span> 钱包关掉后:` : ""}所有家机加在一起,每天 ${count(limits.owner.dailyCalls)} 次调用、${money(limits.owner.dailyCostMinor, limits.owner.currency)}</p>
+<p>所有家机加在一起,每天 ${count(limits.owner.dailyCalls)} 次调用、${money(limits.owner.dailyCostMinor, limits.owner.currency)}</p>
 ${edit("改", act("/models/owner-quota", "保存", back, html`<label>次数 <input name="calls" type="number" min="0" max="1000000" required value="${limits.owner.dailyCalls}"></label>
 <label>金额(美元)<input name="dollars" required inputmode="decimal" size="6" value="${(limits.owner.dailyCostMinor / 100).toString()}"></label>
 <span class="muted">马上生效</span>`))}
-<p class="muted">一个主人可以有好几个家机,这一条防止一个人把全平台当天的额度用光。用完后他的家机回复显示“今天的额度用完了”,北京时间早上 8 点恢复。
+<p class="muted">一个主人可以有好几个家机,这一条防止一个人把全平台当天的额度用光。${w.enabled ? "用完后先花他的积分,积分也不够时" : "用完后"}他的家机回复显示“今天的额度用完了”,北京时间早上 8 点恢复。
 没人在等的事同样最多用到四分之三。</p>`)}
 ${panel("主人很久没来就先停", html`
 <p>${limits.awayDays === 0 ? "主人多久没来都照样写。" : `主人 ${limits.awayDays} 天没打开 App,就先不替他的家机写日记、自动发帖、写自己的生活;他一回来就恢复。`}</p>
@@ -1373,7 +1377,7 @@ ${w.welcomeCredits > 0 ? edit("改送多少", act("/models/welcome", "保存", b
 <p class="muted">关掉期间注册的主人,之后再打开时,会在他下一次用钱包时补送一次。${w.welcomeCredits > 0 ? "" : `打开时送 ${count(gift)} 积分,打开后可以改。`}</p>`)}
 ${panel("主人积分钱包", html`
 <div>${toggle("/models/wallet", w.enabled, "主人积分钱包", back, html`${hidden("welcome", w.welcomeCredits)}${hidden("rate", w.creditsPerCent)}${hidden("floor", w.backgroundFloor)}`,
-    w.enabled ? "开(主人用积分付钱,不再受每个家机每天的免费额度限制)" : "关(只按每个家机每天的免费额度限制)")}</div>
+    w.enabled ? "开(先用每天的免费额度,用完了再花积分)" : "关(只有每天的免费额度)")}</div>
 <p>模型花费每 1 分 = ${w.creditsPerCent} 积分;写日记要给聊天留 ${w.backgroundFloor} 积分。调用失败不扣积分。</p>
 ${edit("修改钱包规则", act("/models/wallet", "修改钱包规则", back, html`${hidden("enabled", w.enabled ? "on" : "off")}${hidden("welcome", w.welcomeCredits)}
 <label>每分积分 <input name="rate" type="number" min="1" required value="${w.creditsPerCent}"></label>
@@ -1600,7 +1604,7 @@ ${v.key === "fly" && fly !== null ? flyEstimate(fly) : ""}
 export interface CostChecks {
   storage: { files: number; bytes: number };
   byOwner: { ownerId: string; displayName: string | null; modelCents: number; modelCalls: number; hearSeconds: number; speakPoints: number; cents: number }[];
-  wallets: { checked: number; mismatched: { ownerId: string; freeCredits: number; paidCredits: number; ledgerFree: number; ledgerPaid: number }[] };
+  wallets: { checked: number; mismatched: { ownerId: string; freeCredits: number; paidCredits: number; owedCredits: number; ledgerFree: number; ledgerPaid: number; ledgerOwed: number }[] };
 }
 /** Supabase's free plan: what the database and Storage may hold (another plan: ADMIN_DATABASE_LIMIT_MB, ADMIN_STORAGE_LIMIT_MB). */
 const FREE_DATABASE_MB = 500, FREE_STORAGE_MB = 1024;
@@ -1618,9 +1622,9 @@ ${storageMb === null ? "" : meter(storageShare)}<div class="muted">${storageMb =
 <div class="card ${k.wallets.mismatched.length > 0 ? "bad" : ""}"><div class="muted">积分对账(现在)</div>
 <div class="mid">${k.wallets.mismatched.length === 0 ? "一致" : `${k.wallets.mismatched.length} 个不一致`}</div>
 <div class="muted">查了 ${count(k.wallets.checked)} 个钱包:余额应等于流水之和</div></div></div>
-${k.wallets.mismatched.length === 0 ? "" : html`<div class="scroll"><table><tr><th>主人</th><th class="num">赠送(余额/流水)</th><th class="num">购买(余额/流水)</th></tr>${
+${k.wallets.mismatched.length === 0 ? "" : html`<div class="scroll"><table><tr><th>主人</th><th class="num">赠送(余额/流水)</th><th class="num">购买(余额/流水)</th><th class="num">欠(余额/流水)</th></tr>${
     k.wallets.mismatched.map(w => html`<tr><td>${ownerLink(w.ownerId, null)}</td><td class="num">${count(w.freeCredits)} / ${count(w.ledgerFree)}</td>
-<td class="num">${count(w.paidCredits)} / ${count(w.ledgerPaid)}</td></tr>`)}</table></div>`}`)}
+<td class="num">${count(w.paidCredits)} / ${count(w.ledgerPaid)}</td><td class="num">${count(w.owedCredits)} / ${count(w.ledgerOwed)}</td></tr>`)}</table></div>`}`)}
 ${k.byOwner.length === 0 ? "" : panel("按主人:花费最多的主人(前 20)", html`<div class="scroll"><table><tr><th>主人</th><th class="num">模型调用</th>
 <th class="num">模型花费</th><th class="num">语音识别</th><th class="num">语音合成</th><th class="num">估算合计</th></tr>${k.byOwner.map(o => html`
 <tr><td>${ownerLink(o.ownerId, o.displayName)}</td><td class="num">${count(o.modelCalls)}</td><td class="num">${usd(o.modelCents)}</td>
@@ -2228,3 +2232,6 @@ ${owner === null && action === null ? html`<p class="muted">没有列出“图�
 ${logTable(zone, log, "/log")}
 ${log.next === null ? "" : html`<p><a href="/log?before=${log.next}${query}">更早的记录</a></p>`}`);
 }
+
+/** For the pages in files of their own. */
+export { act, bar, count, edit, guarded, hidden, html, money, ownerLink, page, panel, time, word, type Safe };

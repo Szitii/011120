@@ -100,8 +100,10 @@ try {
   const race = await Promise.all(Array.from({ length: 200 }, (_, i) => book(crowd, i % 5, 1)));
   assert.equal(race.filter(r => r.decision === "RESERVED").length, 100);
   await pool.query("update companion_private.wallet_policy set enabled = true");
-  await one("select companion_private.wallet_for($1)", [other.owner]);
-  assert.equal((await book(other, 1, 30)).decision, "RESERVED", "an Owner who pays in credits is not held to the free day");
+  await admin("wallet_adjust", other.owner, 5000, "测试", randomUUID());
+  const byCredits = async (cost: number) => { const call = await book(other, 1, cost); assert.equal(call.decision, "RESERVED");
+    return (await one("select count(*)::int as n from companion_private.wallet_holds where compute_tx = $1", [call.transactionId])).n as number; };
+  assert.deepEqual([await byCredits(41), await byCredits(30), await byCredits(11)], [1, 0, 1], "an Owner with credits pays only for what the free day does not cover (60 of its 100 cents are used)");
   await pool.query("update companion_private.wallet_policy set enabled = false");
   // One Companion's own budget keeps its last quarter for the replies too.
   const solo = await newOwner(1);

@@ -266,7 +266,10 @@ paths:
         the free model calls of today, over all the Owner's Companions). Otherwise the first
         read also grants the welcome gift (once). A platform model call holds credits before it starts
         (cost in cents x creditsPerCent) and gives back what it did not use; a failed call costs nothing.
-        Too few credits: the reply fails as QUOTA. Owner-key and own-agent replies use no credits.
+        Since 0.11.0 the free quota of the day comes first and takes no credits; they pay for what it does
+        not cover, up to a limit a day. Too few credits: the reply fails as QUOTA. Owner-key and own-agent replies use no credits.
+        `daily` does not count what credits paid for, and `available` is less what is owed after a refund
+        (GET /v0/billing).
       x-capability-status: implemented
       responses:
         '200':
@@ -328,7 +331,7 @@ paths:
                         at: {type: string, format: date-time}
                         kind: {type: string, enum: [USE, GRANT, PURCHASE, REFUND, ADJUST]}
                         purpose: {type: [string, 'null'], enum: [CHAT, DIARY, POST, MEMORY, LIFE, null]}
-                        credits: {type: integer, description: Below 0 for what was spent}
+                        credits: {type: integer, description: 'Below 0 for what was spent, and for a refund, which counts whole (also what had been spent of it)'}
                         running: {type: boolean}
                         companion:
                           description: Which Companion a USE was for; null for the others, and once it was deleted
@@ -3916,6 +3919,22 @@ components:
               importId: {type: string, format: uuid}
               version: {type: integer}
               consentedAt: {type: string, format: date-time}
+        purchases:
+          description: What the Owner bought, oldest first. Left out when it is nothing.
+          type: array
+          items:
+            type: object
+            required: [store, test, transactionId, product, quantity, credits, purchasedAt, expiresAt, refundedPercent]
+            properties:
+              store: {type: string, enum: [APPLE, GOOGLE, WEB]}
+              test: {type: boolean, description: Bought in the store's test environment (nothing was paid)}
+              transactionId: {type: string}
+              product: {type: string}
+              quantity: {type: integer, minimum: 1}
+              credits: {type: integer, minimum: 0}
+              purchasedAt: {type: string, format: date-time}
+              expiresAt: {type: [string, 'null'], format: date-time, description: The end of a membership's period; null for credits}
+              refundedPercent: {type: number, minimum: 0, maximum: 100}
     PersonaTemplate:
       type: object
       required: [id, title, summary, card]

@@ -839,6 +839,19 @@ select public.test_assert(
   'a blocked import candidate keeps no text'
 );
 select public.test_assert(
+  not exists(select 1 from (values ('billing_plans'), ('billing_products'), ('billing_policy'), ('billing_purchases'), ('billing_memberships'), ('billing_events')) t(name)
+    cross join (values ('anon'), ('authenticated'), ('companion_api'), ('companion_admin'), ('companion_support')) r(role)
+    where has_table_privilege(r.role, 'companion_private.' || t.name, 'SELECT, INSERT, UPDATE, DELETE')
+      or not (select relrowsecurity and relforcerowsecurity from pg_class where oid = ('companion_private.' || t.name)::regclass))
+  and not exists(select 1 from (values ('public.billing_get()'), ('public.billing_submit(jsonb)'), ('public.billing_notice(jsonb,jsonb,jsonb)')) f(name)
+    where not has_function_privilege('companion_api', f.name::regprocedure, 'EXECUTE')
+      or has_function_privilege('anon', f.name::regprocedure, 'EXECUTE') or has_function_privilege('authenticated', f.name::regprocedure, 'EXECUTE'))
+  and not has_function_privilege('companion_api', 'companion_private.billing_record(jsonb,uuid)'::regprocedure, 'EXECUTE')
+  and not (select sales from companion_private.billing_policy) and not (select enabled from companion_private.wallet_policy)
+  and not exists(select 1 from companion_private.billing_products) and not exists(select 1 from companion_private.billing_plans),
+  'only the API server books what a store signed; nothing is sold: both switches off, no product, no plan'
+);
+select public.test_assert(
   not exists(select 1 from (values ('companion_private.platform_spend_cap'), ('companion_private.wallet_policy'),
       ('companion_private.wallets'), ('companion_private.wallet_entries'), ('companion_private.wallet_holds')) t(name)
     cross join (values ('anon'), ('authenticated'), ('companion_api'), ('companion_admin')) r(role)

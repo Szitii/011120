@@ -104,6 +104,7 @@ export interface AuthenticatedOwnerSession {
   readonly owner: OwnerApiPort;
   readonly community?: import("../community/port.ts").CommunityPort;
   readonly chat?: import("../chat/port.ts").ChatPort;
+  readonly billing?: import("../billing/postgres.ts").BillingPort;
   /**
    * When the password was last typed for this sign-in, in milliseconds; a refreshed token keeps
    * the time. Unknown on the dev host, whose token is fixed, and for a sign-in without a password.

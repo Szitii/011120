@@ -8,7 +8,7 @@ const file = process.env.ANSWERS, ask = globalThis.fetch;
 if (file) globalThis.fetch = async (input, init) => {
   const response = await ask(input, init);
   const url = new URL(input instanceof Request ? input.url : input);
-  if (url.hostname === "127.0.0.1" && /^\/(v0|mcp)\b/.test(url.pathname) && /json/.test(response.headers.get("content-type") ?? "")) {
+  if (url.hostname === "127.0.0.1" && /^\/(v0|mcp|store)\b/.test(url.pathname) && /json/.test(response.headers.get("content-type") ?? "")) {
     const body = await response.clone().json().catch(() => undefined) as unknown;
     if (body !== undefined) appendFileSync(file, `${JSON.stringify({ method: init?.method ?? "GET", path: url.pathname, status: response.status, body })}\n`);
   }
