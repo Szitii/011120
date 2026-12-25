@@ -1666,14 +1666,14 @@ it("keeps the pages within reach when the counts cannot be read, says so, and co
 
 it("shows an Owner's credits and what was really booked, their conversation with the team, and their older posts", async () => {
   const wallet: OwnerWallet = { enabled: false, wallet: { freeCredits: 0, paidCredits: 1200, state: "FROZEN" }, entries: [
-    { at: AT, kind: "ADJUST", purpose: null, free: -300, paid: 0, note: NASTY, operator: "support_amy" }, { at: AT, kind: "HOLD", purpose: "CHAT", free: -5, paid: 0, note: null, operator: null }] };
+    { at: AT, kind: "ADJUST", purpose: null, free: -300, paid: 0, note: NASTY, operator: "support_amy" }, { at: AT, kind: "HOLD", purpose: "CHAT", free: -5, paid: 0, note: null, operator: null }, { at: AT, kind: "USE", purpose: "VOICE", free: -7, paid: 0, note: null, operator: null }] };
   const limits = { creditsPerAction: 500, creditsPerDay: 2000, chatAccessHours: 24, updatedAt: AT };
   const amy = await start({ whoami: { login: "support_amy", supervisor: false, creditsToday: 0, limits }, owner_wallet: wallet, wallet_adjust: { freeCredits: 0, paidCredits: 1200, credits: -300 },
     owner_detail: { ...fixtures.owner_detail!, supportId: id(91), postsNext: { at: AT, id: POST }, commentsNext: null, posts: [{ ...fixtures.owner_detail!.posts[0]!, body: "", images: 3 }] },
     owner_content: { items: fixtures.owner_detail!.posts, next: { at: AT, id: id(42) } } });
   const page = (await amy.send(`/owners/${OWNER}`)).body;
   assert.match(page, /赠送 <b>0<\/b> · 购买 <b>1,200<\/b> <span class="tag bad">已冻结/); assert.match(page, /积分钱包现在关着/);
-  assert.match(page, /后台调整<\/td><td class="num">-300<\/td><td class="num"><\/td>\s*<td>&lt;script&gt;[^]*support_amy/); assert.match(page, /调用前预扣 · 聊天<\/td><td class="num">-5/);
+  assert.match(page, /后台调整<\/td><td class="num">-300<\/td><td class="num"><\/td>\s*<td>&lt;script&gt;[^]*support_amy/); assert.match(page, /调用前预扣 · 聊天<\/td><td class="num">-5/); assert.match(page, /用掉 · 语音<\/td><td class="num">-7/);
   assert.match(page, new RegExp(`<a href="/feedback\\?open=${id(91)}">看 TA 和我们的对话`));
   assert.match(page, /<span class="tag">3 张图片<\/span><\/div>\s*\s*<details/, "a post of pictures only is no empty box");
   assert.match(page, new RegExp(`href="/owners/${OWNER}/posts\\?at=[^"]+&after=${POST}">更早的`)); assert.ok(!page.includes(`/owners/${OWNER}/comments`));

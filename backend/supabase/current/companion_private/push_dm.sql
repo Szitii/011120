@@ -11,6 +11,7 @@ begin
   v_to := case when c.actor_low = new.sender_id then c.actor_high else c.actor_low end;
   select owner_id into v_owner from public.community_actors where id = v_to;
   if c.state = 'DECLINED' or not companion_private.dm_reachable(v_to) or companion_private.dm_blocked(new.sender_id, v_to)
+      or companion_private.dm_minor_blocked(new.sender_id, v_to)
       or not exists(select 1 from companion_private.push_devices d where d.owner_id = v_owner and d.messages)
       or exists(select 1 from companion_private.dm_messages m
         join companion_private.dm_members mm on mm.conversation_id = m.conversation_id and mm.actor_id = v_to

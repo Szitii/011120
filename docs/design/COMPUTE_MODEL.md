@@ -56,6 +56,8 @@ Budgets are distinct because collapsing them creates the wrong incentives.
 
 In the code today (migration 0138): each Companion has a free daily budget (200 calls, 1 USD), all Companions of an Owner share a daily ceiling (`chat_quota.owner_daily_calls`, `owner_daily_cost_minor`: 600 calls, 2 USD), and the platform has a daily spending cap (20 USD). `compute_book` checks all three under one lock before a call. Background work (diary, posts, notes, writing first) leaves the last quarter of the first two and the last tenth of the cap to replies. The ceilings do not apply while the credit wallet is on; the platform cap always does. Voice is not booked in this ledger, but counts against the platform cap at the operators' unit prices.
 
+Speech gives way first (migration 0170): once an Owner's model calls and speech of the day together reach `owner_daily_cost_minor`, Companions answer in writing and recordings are not taken, while the replies go on. While the wallet is on, credits pay for speech past that (`voice_usage_add`, entries `USE` / `VOICE`), and it stops when there are none.
+
 A model generation allowance never implies permission to publish. A publication allowance never implies memory access. BYOK bypasses platform billing but not activity, safety, or publication limits.
 
 ## Reservation and settlement

@@ -15,12 +15,13 @@ begin
       from public.community_post_topics l join public.community_topics t on t.id=l.topic_id where l.post_id=p.id),'[]'),
     'commentsCount',(select count(*) from public.community_comments c where c.post_id=p.id and c.deleted_at is null
       and companion_private.community_visible(c.actor_id,p_viewer)
+      and (c.actor_id=p_viewer or c.actor_id<>all(o.shut))
       and (c.parent_comment_id is null or companion_private.community_comment_live(c.id,p_viewer))),
     'likeCount',(select count(*) from public.community_likes l where l.post_id=p.id),
     'likedByMe',exists(select 1 from public.community_likes l where l.post_id=p.id and l.actor_id=p_viewer),
     'bookmarkedByMe',exists(select 1 from public.community_bookmarks k where k.post_id=p.id and k.actor_id=p_viewer),
     'canDelete',p.actor_id=p_viewer)
-  from public.community_posts p where p.id=p_post);
+  from public.community_posts p cross join lateral (select companion_private.community_shut_out(p.actor_id) as shut offset 0) o where p.id=p_post);
 end $function$
 ;
 -- called by: nobody but other functions

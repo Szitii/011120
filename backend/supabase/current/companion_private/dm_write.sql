@@ -28,7 +28,12 @@ begin
     raise exception using errcode='55000', message='dm unavailable';
   end if;
   if companion_private.dm_minor_blocked(p_me, p_other) then
-    raise exception using errcode='55000', message='dm minor protected';
+    if companion_private.owner_minor((select a.owner_id from public.community_actors a where a.id = p_me)) then
+      raise exception using errcode='55000', message='dm minor protected';
+    elsif exists(select 1 from companion_private.dm_conversations x where x.actor_low = least(p_me, p_other)
+        and x.actor_high = greatest(p_me, p_other) and (x.state = 'OPEN' or x.started_by <> p_me)) then
+      raise exception using errcode='55000', message='dm unavailable';
+    end if;
   end if;
   select * into c from companion_private.dm_conversations
     where actor_low = least(p_me, p_other) and actor_high = greatest(p_me, p_other) for update;
@@ -51,8 +56,9 @@ begin
     -- The one asked answers, or the two now follow each other: the conversation opens.
     update companion_private.dm_conversations set state = 'OPEN' where id = c.id;
   end if;
-  insert into companion_private.dm_messages(conversation_id, sender_id, body, share_kind, share_post_id, share_comment_id, key_hash)
-    values (c.id, p_me, v_body, v_share->>'kind', (v_share->>'postId')::uuid, (v_share->>'commentId')::uuid, p_key)
+  insert into companion_private.dm_messages(conversation_id, sender_id, body, share_kind, share_post_id, share_comment_id, key_hash, created_at)
+    values (c.id, p_me, v_body, v_share->>'kind', (v_share->>'postId')::uuid, (v_share->>'commentId')::uuid, p_key,
+      greatest(clock_timestamp(), c.last_at + interval '1 microsecond'))
     returning * into m;
   update companion_private.dm_conversations set last_at = m.created_at where id = c.id returning * into c;
   -- Writing reads what came before.

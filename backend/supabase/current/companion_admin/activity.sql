@@ -46,7 +46,7 @@ begin
   social as (select (x.at at time zone 'UTC')::date as day, count(distinct a.owner_id) as n
     from companion_private.community_acts(t0, t1) x join public.community_actors a on a.id = x.actor_id group by 1),
   credits as (select (created_at at time zone 'UTC')::date as day,
-      -coalesce(sum(delta_free + delta_paid) filter (where kind in ('HOLD', 'RELEASE')), 0) as spent,
+      -coalesce(sum(delta_free + delta_paid) filter (where kind in ('HOLD', 'RELEASE', 'USE')), 0) as spent,
       coalesce(sum(delta_paid) filter (where kind = 'PURCHASE'), 0) as bought
     from companion_private.wallet_entries where created_at >= t0 and created_at < t1 group by 1)
   select coalesce(jsonb_agg(jsonb_build_object('day', d.day,

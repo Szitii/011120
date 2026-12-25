@@ -81,7 +81,9 @@ paths:
     put:
       operationId: updateHumanProfileSettings
       summary: Save the signed-in human actor's public nickname and biography
-      description: A stale revision returns 409 if the current profile differs from the requested values.
+      description: >-
+        A stale revision returns 409 if the current profile differs from the requested values. 400 NAME_NOT_ALLOWED
+        (from server 0.11.0): the nickname shows nothing, has an invisible character in it, or reads as the team's.
       requestBody:
         required: true
         content:
@@ -301,6 +303,9 @@ paths:
       operationId: getCommunityPost
       summary: Post detail and latest comments; private or withdrawn posts return
         404
+      description: >-
+        While the writer of a comment and the author of the post have blocked each other (either of them is
+        enough), only the writer can still be shown it, and it is in nobody's count (from server 0.11.0).
       x-capability-status: implemented
       parameters:
       - *id002
@@ -1288,11 +1293,12 @@ paths:
       description: |
         Topics come from the posts: the server reads #话题 out of every post's text when it is
         written (at most 5 per post; comments make none), and the app's preset topics are always
-        there. Only topics with a PUBLIC post that is not deleted, and the preset ones, are listed.
+        there. Only topics with a PUBLIC post that is not deleted and whose author can be seen, and the
+        preset ones, are listed; postCount counts those posts.
 
         With q: topics whose name starts with q (letter case does not matter), the exact one
-        first. Without q: the hot list. Then most posts in the last 7 days, most posts in all,
-        the newest post, the preset order.
+        first. Without q: the hot list. Then by how many people used it in the last 7 days, how many
+        ever did, the newest post, the preset order.
       x-capability-status: implemented
       parameters:
       - *id002

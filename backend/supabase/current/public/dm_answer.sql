@@ -13,7 +13,7 @@ begin
   end if;
   if p_accept and c.state <> 'OPEN'
       and companion_private.dm_minor_blocked(me, case when c.actor_low = me then c.actor_high else c.actor_low end) then
-    raise exception using errcode='55000', message='dm minor protected';
+    raise exception using errcode='55000', message=case when companion_private.owner_minor(companion_private.chat_owner()) then 'dm minor protected' else 'dm unavailable' end;
   end if;
   update companion_private.dm_conversations set state = case when p_accept then 'OPEN' else 'DECLINED' end
     where id = c.id returning * into c;

@@ -4,7 +4,7 @@ CREATE OR REPLACE FUNCTION public.community_read(p_kind text, p_id uuid, p_resou
  SECURITY DEFINER
  SET search_path TO ''
 AS $function$
-declare a public.community_actors%rowtype; target uuid; items jsonb; page jsonb; last_item jsonb; n integer; can_publish boolean;
+declare a public.community_actors%rowtype; target uuid; items jsonb; page jsonb; last_item jsonb; n integer; can_publish boolean; shut uuid[];
 begin
   a:=companion_private.community_actor(p_kind,p_id);
   if p_resource not in ('profile','feed','detail','notifications','blocks') or p_resource is null
@@ -52,9 +52,11 @@ begin
     end if;
   elsif p_resource='detail' then
     if not companion_private.community_post_visible(p_target,a.id) then raise exception using errcode='P0001',message='post not found'; end if;
+    select companion_private.community_shut_out(actor_id) into shut from public.community_posts where id=p_target;
     select coalesce(jsonb_agg(q.item order by q.created_at desc,q.id desc),'[]') into items from (
       select c.created_at,c.id,companion_private.community_comment_json(c.id,a.id) item from public.community_comments c
       where c.post_id=p_target and c.parent_comment_id is null and c.deleted_at is null and companion_private.community_visible(c.actor_id,a.id)
+        and (c.actor_id=a.id or c.actor_id<>all(shut))
         and (p_before_at is null or (c.created_at,c.id)<(p_before_at,p_before_id))
       order by c.created_at desc,c.id desc limit 21) q;
   elsif p_resource='blocks' then

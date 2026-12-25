@@ -371,6 +371,35 @@ try {
   assert.equal(await cut, "57P01", "whoever was waiting is told");
   assert.equal((await ask("visitor", "companions"))[0], 200, "and the process lives on, with new connections");
   passed("losing the database in the middle of a statement costs that statement, not the server");
+
+  // ---- speech gives way to the replies when the Owner's money of the day is nearly gone (migration 0170) ----
+  await admin("owner_quota_set", 1000, 200, "测试");
+  const max = await newOwner(2);
+  assert.equal((await book(max, 0, 150)).decision, "RESERVED");
+  assert.deepEqual(await max.port.voiceLeft(), { companion: 60, owner: 100 });
+  await max.port.voiceUsed("SPEAK", 4_200); // 42 cents: 8 are left, a voice message may take 7.2
+  assert.deepEqual(await max.port.voiceLeft(), { companion: 59, owner: 100 });
+  await max.port.voiceUsed("SPEAK", 100);
+  assert.deepEqual(await max.port.voiceLeft(), { companion: 0, owner: 100 }, "7 cents left: no room to speak, some to hear (1 cent a minute)");
+  assert.equal((await book(max, 1, 6)).decision, "RESERVED", "what was spoken is not taken from the replies");
+  assert.deepEqual(await max.port.voiceLeft(), { companion: 0, owner: 100 }, "1 cent left");
+  await max.port.voiceUsed("SPEAK", 10, true);
+  assert.deepEqual(await max.port.voiceLeft(), { companion: 0, owner: 0 });
+  assert.equal((await book(max, 1, 44)).decision, "RESERVED", "all of the Owner's 200 cents are for replies");
+  assert.equal((await book(max, 1, 1)).reason, "OWNER_LIMIT");
+  assert.equal(Number((await one("select count(*) as n from companion_private.wallets where owner_id = $1", [max.owner])).n), 0, "no credits are asked for while the wallet is off");
+  assert.deepEqual(await (await newOwner(1)).port.voiceLeft(), { companion: 60, owner: 100 }, "another Owner's day is their own");
+  await pool.query("update companion_private.chat_quota set owner_daily_calls = 100000, owner_daily_cost_minor = 100000");
+  passed("speech stops when it and the model calls have used the Owner's money of the day; the replies have all of it");
+
+  // ---- an import keeps no more remarks than a card can have ----
+  const imports = new PgOwnerExecutor(pool, max.subject);
+  const remarks = (count: number, path: string) => imports.query("select public.create_companion_import($1, encode(sha256(convert_to($1, 'UTF8')), 'hex'), octet_length($1), 'p', 'p', 'LEGACY_CHARACTER_JSON', '{\"candidates\":[]}', $2, $3, $4)",
+    ["{}", JSON.stringify(Array.from({ length: count }, (_, n) => ({ id: `f${n}`, type: "PII", severity: "WARNING", sourcePath: path, action: "EXCLUDED", evidenceHash: "a".repeat(64) }))), keyHash(), "b".repeat(64)]);
+  await remarks(1_000, "$.data.x");
+  await assert.rejects(remarks(1_001, "$.data.x"), { code: "22023" });
+  await assert.rejects(remarks(900, "$." + "x".repeat(1_200)), { code: "22023" });
+  passed("an import with more than 1,000 remarks, or 1 MB of them, is not kept");
 } finally {
   for (const s of servers) { s.closeAllConnections(); s.close(); }
   await pool.query("delete from companion_private.model_keys where name like 'LIMITS_%'").catch(() => undefined);

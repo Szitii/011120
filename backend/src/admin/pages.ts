@@ -989,8 +989,8 @@ export function ownerContentPage(zone: string, owner: string, type: "POST" | "CO
 ${panel(title, contentRows(zone, type === "POST" ? "post" : "comment", content.items, `/owners/${owner}/${kind}`))}${older(owner, kind, content.next)}`, done);
 }
 
-const WALLET_KIND: Readonly<Record<string, string>> = { GRANT: "赠送", HOLD: "调用前预扣", RELEASE: "调用后退回多扣的", PURCHASE: "购买", REFUND: "退款", ADJUST: "后台调整" };
-const WALLET_FOR: Readonly<Record<string, string>> = { CHAT: "聊天", DIARY: "日记", POST: "动态", MEMORY: "记忆", LIFE: "家机的生活" };
+const WALLET_KIND: Readonly<Record<string, string>> = { GRANT: "赠送", HOLD: "调用前预扣", RELEASE: "调用后退回多扣的", PURCHASE: "购买", REFUND: "退款", ADJUST: "后台调整", USE: "用掉" };
+const WALLET_FOR: Readonly<Record<string, string>> = { CHAT: "聊天", DIARY: "日记", POST: "动态", MEMORY: "记忆", LIFE: "家机的生活", VOICE: "语音" };
 /** The credits of one Owner, what moved them, and the form to give or take some. `moved`: what the form just sent asked for, and what was booked. */
 function walletPanel(zone: string, owner: OwnerDetail["owner"], w: OwnerWallet | null, back: string, moved: { asked: number; did: number } | null): Safe {
   const signed = (n: number) => n > 0 ? `+${count(n)}` : count(n);

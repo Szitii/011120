@@ -552,15 +552,15 @@ export type Wallet = { enabled: false; /** Missing from a server before 0.11.0. 
  */
 export interface WalletEntry {
   at: string;
-  /** USE: a model call. GRANT: a gift. ADJUST: changed by the team. More may come: show an unknown one plainly. */
+  /** USE: a model call, or speech. GRANT: a gift. ADJUST: changed by the team. More may come: show an unknown one plainly. */
   kind: "USE" | "GRANT" | "PURCHASE" | "REFUND" | "ADJUST";
-  /** What a USE was for: a reply, a diary entry, a community post, noting memories, a day of its own life; null for the others. */
-  purpose: "CHAT" | "DIARY" | "POST" | "MEMORY" | "LIFE" | null;
+  /** What a USE was for: a reply, a diary entry, a community post, noting memories, a day of its own life, speech (a voice message, or hearing one); null for the others. */
+  purpose: "CHAT" | "DIARY" | "POST" | "MEMORY" | "LIFE" | "VOICE" | null;
   /** Below 0 for what was spent. A call that cost nothing is not listed. */
   credits: number;
   /** The call is not over: `credits` is what is held for it and may still change. */
   running: boolean;
-  /** Which Companion a USE was for; null for the others, and once it was deleted. */
+  /** Which Companion a USE was for; null for the others, for speech, and once it was deleted. */
   companion: ChatMember | null;
 }
 export interface WalletEntryPage { items: WalletEntry[]; nextCursor: string | null }

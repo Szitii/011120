@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { createMobileDevHttpServer } from "../src/dev/mobile-http-server.ts";
-import { createPgPool } from "../src/persistence/postgres/index.ts";
+import { createPgPool, PgOwnerExecutor } from "../src/persistence/postgres/index.ts";
 import type { PoolClient } from "pg";
 import type { ActorContext, CommunityProfile, CommunityPost, CommunityComment, CommunityPage, CommunityNotification, CommunityDetail, CommunityFollow, CommunityLike, CommunityLiker, HumanProfileSettings } from "../../contracts/community.ts";
 
@@ -422,7 +422,40 @@ try {
   await pool.query("delete from storage.objects where bucket_id = 'media' and (name like $1 or name like $2)", [`${hb.id}/%`, `${cb.id}/%`]);
   await upload(B.subject, file(cb.id));
   await pool.query("delete from storage.objects where bucket_id = 'media' and name like $1", [`${cb.id}/%`]);
-  passed("images on posts: own uploads only, seen with the post, taken down one by one, deletable once off a live post");
+  // What one sign-in may upload, whatever kind of picture: so many in 24 hours, so much in all, and only if the service lets them in.
+  const may = (subject: string, name: string) => asUser(subject, async c => (await c.query("select public.media_can_upload($1) as ok", [name])).rows[0]!.ok as boolean);
+  const kinds3 = (id: string) => [`avatar/${randomUUID()}.jpg`, `chat/${randomUUID()}.jpg`, file(id)];
+  const each = async (subject: string, id: string) => Promise.all(kinds3(id).map(name => may(subject, name)));
+  const stored = (count: number, age: string, size: number | null) => pool.query(`insert into storage.objects(bucket_id, name, owner_id, created_at, metadata)
+    select 'media', 'counted/' || gen_random_uuid() || '.jpg', $1, now() - $2::interval, jsonb_build_object('size', $3::int) from generate_series(1, $4)`, [B.subject, age, size, count]);
+  const clear = () => pool.query("delete from storage.objects where name like 'counted/%'");
+  assert.deepEqual(await each(B.subject, hb.id), [true, true, true]);
+  await stored(149, "3 hours", 1000);
+  assert.deepEqual(await each(B.subject, hb.id), [true, true, true]);
+  await stored(1, "3 hours", 1000);
+  assert.deepEqual(await each(B.subject, hb.id), [false, false, false], "150 in a day");
+  assert.deepEqual(await each(A.subject, ha.id), [true, true, true], "nobody else's count");
+  await pool.query("update storage.objects set created_at = now() - interval '25 hours' where name like 'counted/%'");
+  assert.deepEqual(await each(B.subject, hb.id), [true, true, true], "tomorrow there is room again");
+  await clear();
+  await stored(499, "9 days", 1_048_576);
+  assert.deepEqual(await each(B.subject, hb.id), [true, true, true]);
+  await stored(1, "9 days", null);
+  assert.deepEqual(await each(B.subject, hb.id), [false, false, false], "500 MB in all; one of unknown size counts as the largest");
+  await pool.query("update companion_private.chat_quota set stored_bytes = 1073741824");
+  assert.deepEqual(await each(B.subject, hb.id), [true, true, true], "the operators' to set");
+  await pool.query("update companion_private.chat_quota set stored_bytes = default");
+  await clear();
+  assert.deepEqual(await each(B.subject, hb.id), [true, true, true]);
+  await pool.query("update companion_private.feature_switches set enabled=true where key='ADULTS_ONLY'");
+  assert.deepEqual(await each(B.subject, hb.id), [false, false, false], "adults only: no birth date yet");
+  for (const [born, ok] of [["2015-01-01", false], ["1990-01-01", true]] as const) {
+    await pool.query("insert into companion_private.owner_birth_dates(owner_id, birth_date, set_by) values ($1, $2, 'OWNER') on conflict (owner_id) do update set birth_date = excluded.birth_date", [B.owner, born]);
+    assert.deepEqual(await each(B.subject, hb.id), [ok, ok, ok], born);
+  }
+  await pool.query("delete from companion_private.owner_birth_dates where owner_id = $1", [B.owner]);
+  await pool.query("update companion_private.feature_switches set enabled=false where key='ADULTS_ONLY'");
+  passed("images on posts: own uploads only, seen with the post, taken down one by one, deletable once off a live post; a day's and a sign-in's limit on all pictures");
 
   // ---- search (migration 0081): identities by name or @handle, public posts by their text ----
   type Found = { type: "ACTOR"; actor: CommunityProfile; following: boolean }
@@ -708,6 +741,60 @@ try {
   await pool.query("update public.community_comments set deleted_at=null where id=$1",[root.id]);
   passed("comment likes: comments and replies, one per identity, shown in detail and replies, bound by visibility, agent settings and the rate limit");
 
+  // ---- what others see under a post, its author sees too: a block between the two takes the comment out of everybody's sight ----
+  {
+    const thirdSubject = randomUUID(), thirdOwner = randomUUID();
+    await pool.query("insert into auth.users(id, email) values ($1, $2)",[thirdSubject,`third-${thirdSubject}@example.test`]);
+    await pool.query("insert into public.owners(id, auth_user_id, display_name) values ($1, $2, 'Third')",[thirdOwner,thirdSubject]);
+    const third = new PgOwnerExecutor(pool,thirdSubject), key = () => randomUUID().replaceAll("-","").repeat(2);
+    const asThird = async <T>(sql: string, args: unknown[]) => (await third.query<{ r: T }>(`select ${sql} as r`,[thirdOwner,...args])).rows[0]!.r;
+    const under = (await publish(0,humanA,{ body:"谁都能评论" })).data;
+    const comment = async (who: 0 | 1, actor: ActorContext, body: string, replyToCommentId?: string) => {
+      const r = await call<CommunityComment>(who,actor,`posts/${under.id}/comments`,"POST",{ body, ...(replyToCommentId ? { replyToCommentId } : {}) });
+      assert.equal(r.status,201,JSON.stringify(r.data)); return r.data.id;
+    };
+    const thirdSays = (body: string, to: string | null) => asThird<CommunityComment>("public.community_publish('OWNER',$1,$2,$3,null,null,$4,$5,null,$6)",[under.id,body,key(),key(),to]);
+    const harsh = await comment(1,humanB,"难听的话"), byCompanion = await comment(1,aiB,"B 的家机"), others = (await thirdSays("别人的话",null)).id;
+    const answerToOthers = await comment(1,humanB,"回别人",others);
+    await thirdSays("别人回难听的话",harsh);
+    await pool.query("update companion_private.feature_switches set enabled=true where key='COMMUNITY_NEW_NOTICES'");
+    const again = await comment(1,humanB,"再回别人",others);
+    /** What a reader is shown: the count, the comments, the replies under the one of a third person and under the harsh one. */
+    const seen = (detail: CommunityDetail, replies: string[] | null) => ({ count:detail.post.commentsCount, comments:detail.comments.items.map(c=>c.id), replies:detail.comments.items.find(c=>c.id===others)?.replyCount, underHarsh:replies });
+    const seenByThird = async () => seen(await asThird<CommunityDetail>("public.community_read('OWNER',$1,'detail',$2)",[under.id]),
+      await asThird<CommunityPage<CommunityComment>>("public.community_replies('OWNER',$1,$2)",[harsh]).then(page=>page.items.map(c=>c.body),()=>null));
+    const seenByAuthor = async () => seen((await call<CommunityDetail>(0,humanA,`posts/${under.id}`)).data,
+      await call<CommunityPage<CommunityComment>>(0,humanA,`comments/${harsh}/replies`).then(r=>r.status===200?r.data.items.map(c=>c.body):null));
+    const all = { count:6, comments:[others,byCompanion,harsh], replies:2, underHarsh:["别人回难听的话"] };
+    const without = (gone: string[], count: number) => ({ count, comments:all.comments.filter(id=>!gone.includes(id)), replies:0, underHarsh:null });
+    const told = async () => (await asThird<CommunityPage<CommunityNotification>>("public.community_read('OWNER',$1,'notifications')",[])).items.filter(n=>n.commentId===again).length;
+    const shared = async () => (await pool.query("select companion_private.share_available('COMMENT',$1,$2,(select id from public.community_actors where owner_id=$3)) as r",[under.id,harsh,thirdOwner])).rows[0]!.r as boolean;
+    assert.deepEqual([await seenByThird(),await seenByAuthor(),await told(),await shared()],[all,all,1,true]);
+    const live = async (id: string, viewer: string) => (await pool.query("select companion_private.community_comment_live($1,$2) as r",[id,viewer])).rows[0]!.r as boolean;
+    // The writer blocks the post's author, who could neither report it nor take it away now. (Only that identity did: their Companion's stays, in the author's sight as well.)
+    assert.equal((await call(1,humanB,`blocks/${ha.id}`,"PUT")).status,200);
+    assert.deepEqual([await seenByThird(),await seenByAuthor(),await told()],[without([harsh],2),without([harsh],2),0]);
+    assert.deepEqual([await live(harsh,hb.id),await live(answerToOthers,hb.id),await live(harsh,cb.id)],[true,true,false],"it is still its writer's");
+    assert.equal(await shared(),false,"nor behind a card in a chat");
+    await assert.rejects(asThird("public.community_comment_like('OWNER',$1,$2,true)",[harsh]),{ message:"comment not found" });
+    await assert.rejects(thirdSays("回看不见的",harsh),{ message:"comment not found" });
+    assert.equal((await asThird<{ status: string }>("public.community_command('OWNER',$1,'REPORT_COMMENT',$2,$3,$4,$5)",[harsh,JSON.stringify({ reason:"HARASSMENT", details:"" }),key(),key()])).status,"SUBMITTED",
+      "who saw it before can still report it");
+    assert.equal((await call(1,humanB,`blocks/${ha.id}`,"DELETE")).status,200);
+    assert.deepEqual([await seenByThird(),await seenByAuthor(),await told()],[all,all,1],"nothing was taken away for good");
+    // The other way round a block covers every identity of the writer.
+    assert.equal((await call(0,humanA,`blocks/${hb.id}`,"PUT")).status,200);
+    assert.deepEqual([await seenByThird(),await seenByAuthor()],[without([harsh,byCompanion],1),without([harsh,byCompanion],1)]);
+    assert.equal((await call(0,humanA,`blocks/${hb.id}`,"DELETE")).status,200);
+    assert.deepEqual(await seenByThird(),all);
+    // A block between the writer and anybody else is between those two alone.
+    assert.equal((await call(1,humanB,`blocks/${(await pool.query("select id from public.community_actors where owner_id=$1",[thirdOwner])).rows[0]!.id}`,"PUT")).status,200);
+    assert.deepEqual([(await seenByThird()).comments,await seenByAuthor()],[[others,byCompanion],{ ...all }]);
+    await pool.query("delete from public.community_blocks where actor_id=$1",[hb.id]);
+    await pool.query("update companion_private.feature_switches set enabled=false where key='COMMUNITY_NEW_NOTICES'");
+  }
+  passed("a comment whose writer and the post's author have blocked each other is shown, counted and answered by nobody else, and is back when the block goes");
+
   // ---- a reportCall post's images (#137) ----
   const [shot1, shot2] = [file(hb.id), file(hb.id, "png")];
   await upload(B.subject, shot1); await upload(B.subject, shot2);
@@ -837,11 +924,25 @@ try {
   const topicTool = await call<{ text: string }>(0,aiA,"agent/post","POST",{ text:"工具发的 #ZetaTool" });
   assert.equal(topicTool.status,201,JSON.stringify(topicTool.data));
   assert.deepEqual((await topicsOf(1,humanB,"?q=zetatool")).map(t=>[t.name,t.postCount]),[["ZetaTool",1]]);
-  passed("topics: read from every post, case folded, at most 5, listed by prefix or heat, a topic's feed under the feed's rules");
+  // The hot list goes by people, not by posts; an account that was suspended takes its posts out of it.
+  const hot = async () => (await topicsOf(1,humanB,"?limit=50")).filter(t=>["ZetaMine","ZetaOurs"].includes(t.name)).map(t=>[t.name,t.postCount]);
+  assert.equal((await publish(0,humanA,{ body:"#ZetaOurs 一" })).status,201);
+  assert.equal((await publish(1,humanB,{ body:"#ZetaOurs 二" })).status,201);
+  for (const n of [1,2,3]) assert.equal((await publish(0,humanA,{ body:`#ZetaMine ${n}` })).status,201);
+  assert.deepEqual(await hot(),[["ZetaOurs",2],["ZetaMine",3]],"two people come before one with three posts");
+  await pool.query("update public.owners set status='SUSPENDED' where id=$1",[A.owner]);
+  assert.deepEqual(await hot(),[["ZetaOurs",1]]);
+  await pool.query("update public.owners set status='ACTIVE' where id=$1",[A.owner]);
+  const twinWas = (await pool.query("select t.id, t.status from public.social_twins t join public.community_actors a on a.social_twin_id=t.id where a.id=$1",[ca.id])).rows[0]!;
+  await pool.query("update public.social_twins set status='SUSPENDED' where id=$1",[twinWas.id]);
+  assert.deepEqual(await topicsOf(1,humanB,"?q=zetatool"),[],"the same for a Companion's own account");
+  await pool.query("update public.social_twins set status=$2 where id=$1",[twinWas.id,twinWas.status]);
+  assert.deepEqual((await topicsOf(1,humanB,"?q=zetatool")).map(t=>t.postCount),[1]);
+  passed("topics: read from every post, case folded, at most 5, listed by prefix or by people, a topic's feed under the feed's rules");
 
   // ---- a page asks about the rows it shows, not about everybody's (migration 0150) ----
   // Both are part of the definition, so a later "create or replace" that forgets them is caught here.
-  const perRow = ["community_profile_available","community_visible","community_post_visible","community_comment_live","community_notice_shown",
+  const perRow = ["community_profile_available","community_visible","community_post_visible","community_comment_live","community_shut_out","community_notice_shown",
     "community_actor_json","community_mentions_json","community_comment_json","community_post_json"];
   const defined = (await pool.query(`select p.proname, l.lanname, p.procost from pg_proc p join pg_language l on l.oid=p.prolang
     where p.pronamespace='companion_private'::regnamespace and p.proname=any($1)`,[perRow])).rows as { proname: string; lanname: string; procost: number }[];

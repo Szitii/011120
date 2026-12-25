@@ -560,6 +560,7 @@ export interface ChatPort {
   /**
    * Server only: how many voice messages the Owner may still get from Companions today, and send.
    * Counted from what `voiceUsed` booked today, so recalling a message or deleting a chat gives none back.
+   * None is left either once the Owner's money of the day does not cover it, nor (while the wallet is on) their credits.
    * `capped`: the platform's daily cap leaves no room for a Companion to speak (SPEAK), or for hearing the
    * Owner either (BOTH); the numbers it stops are 0 then.
    */
@@ -573,7 +574,8 @@ export interface ChatPort {
   /**
    * Server only: what one call to the speech provider used, for the cost page and the day's limit:
    * SPEAK = characters as the provider billed them, HEAR = milliseconds of the Owner's recording.
-   * `sample`: a voice's sample, which costs like a voice message but is none of the day's.
+   * `sample`: a voice's sample, which costs like a voice message but is none of the day's. While the wallet is on
+   * credits pay for what the day's money does not cover, up to what there is.
    */
   voiceUsed(kind: "SPEAK" | "HEAR", amount: number, sample?: boolean): Promise<void>;
   /** The Owner's own (cloned) voices, how many they may have, and whether the operators have switched cloning on. */

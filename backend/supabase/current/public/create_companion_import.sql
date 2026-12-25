@@ -11,7 +11,8 @@ begin
   if p_raw_payload is null or p_byte_length<1 or p_byte_length>262144
     or p_original_sha256!~'^[a-f0-9]{64}$' or p_idempotency_key_hash!~'^[a-f0-9]{64}$'
     or p_request_hash!~'^[a-f0-9]{64}$' or p_source_format not in ('CHARACTER_CARD_JSON_V2','LEGACY_CHARACTER_JSON')
-    or p_draft is null or jsonb_typeof(p_draft)<>'object' or p_findings is null or jsonb_typeof(p_findings)<>'array' then
+    or p_draft is null or jsonb_typeof(p_draft)<>'object' or p_findings is null or jsonb_typeof(p_findings)<>'array'
+    or jsonb_array_length(p_findings)>1000 or octet_length(p_findings::text)>1048576 then
     raise exception using errcode='22023',message='invalid sanitized Companion import';
   end if;
   if octet_length(convert_to(p_raw_payload,'UTF8'))<>p_byte_length

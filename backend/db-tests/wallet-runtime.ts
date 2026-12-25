@@ -24,6 +24,7 @@ type Enabled = Extract<Wallet, { enabled: true }>;
 
 const policyBefore = (await pool.query("select * from companion_private.wallet_policy")).rows[0];
 const capBefore = (await pool.query("select * from companion_private.platform_spend_cap")).rows[0];
+const pricesBefore = (await pool.query("select * from companion_private.voice_prices")).rows[0];
 try {
   const base = await new Promise<string>(resolve =>
     server.listen(0, "127.0.0.1", () => resolve(`http://127.0.0.1:${(server.address() as AddressInfo).port}`)));
@@ -221,6 +222,52 @@ try {
   await pool.query("update companion_private.wallet_policy set enabled = true");
   passed("while the wallet is on, the free daily budget does not stop a Companion; turned off, it does again the same day");
 
+  // ---- speech: the money of the day first, then credits, and none without either (migration 0170) ----
+  await pool.query("update companion_private.voice_prices set speak_cents_per_million = 10000, hear_cents_per_hour = 60");
+  const speaker = { subject: randomUUID(), owner: randomUUID() };
+  await pool.query("insert into auth.users(id, email) values ($1, $2)", [speaker.subject, `wallet-${speaker.subject}@example.test`]);
+  await pool.query("insert into public.owners(id, auth_user_id, display_name) values ($1, $2, 'Speaker')", [speaker.owner, speaker.subject]);
+  const speech = new PostgresChatAdapter(new PgOwnerExecutor(pool, speaker.subject)), voice = () => speech.voiceLeft();
+  const purse = async (more?: [free: number, paid: number, state?: string]) => {
+    if (more) await pool.query("update companion_private.wallets set free_credits = $2, paid_credits = $3, state = $4 where owner_id = $1", [speaker.owner, more[0], more[1], more[2] ?? "ACTIVE"]);
+    return (await pool.query("select free_credits::int as free, paid_credits::int as paid from companion_private.wallets where owner_id = $1", [speaker.owner])).rows[0];
+  };
+  const spoken = async () => (await pool.query("select delta_free::int as free, delta_paid::int as paid from companion_private.wallet_entries where owner_id = $1 and kind = 'USE' order by id", [speaker.owner])).rows;
+  await pool.query("update companion_private.chat_quota set owner_daily_cost_minor = 20");
+  assert.deepEqual(await voice(), { companion: 60, owner: 100 }, "before the first look at the wallet the welcome gift counts");
+  assert.equal((await speech.wallet() as Enabled).available, 1000);
+  await purse([50, 1000]);
+  await speech.voiceUsed("SPEAK", 1_500); // 15 cents
+  assert.deepEqual([await spoken(), await voice()], [[], { companion: 59, owner: 100 }], "within the day's 20 cents nothing is charged");
+  await speech.voiceUsed("SPEAK", 700); // 2 of these 7 cents are over it
+  assert.deepEqual([await spoken(), await purse()], [[{ free: -20, paid: 0 }], { free: 30, paid: 1000 }]);
+  await speech.voiceUsed("SPEAK", 405); // 4.05 cents: 40.5 credits
+  await speech.voiceUsed("HEAR", 3_000); // 0.05 cents: half a credit
+  assert.deepEqual([await spoken(), await purse()], [[{ free: -20, paid: 0 }, { free: -30, paid: -10 }, { free: 0, paid: -1 }], { free: 0, paid: 989 }], "gifts first, whole credits, and the halves add up");
+  assert.deepEqual((await pool.query("select credits::float8 as credits from companion_private.voice_carry where owner_id = $1", [speaker.owner])).rows, [{ credits: 0 }]);
+  await speech.voiceUsed("SPEAK", 5_000, true);
+  assert.equal((await purse()).paid, 989, "a sample is not theirs to pay");
+  assert.deepEqual((await new PgOwnerExecutor(pool, speaker.subject).query<{ r: WalletEntryPage }>("select public.wallet_entries_list() as r", [])).rows[0]!.r.items.map(e => [e.kind, e.purpose, e.credits, e.running, e.companion]),
+    [["USE", "VOICE", -1, false, null], ["USE", "VOICE", -40, false, null], ["USE", "VOICE", -20, false, null], ["GRANT", null, 1000, false, null]]);
+  await purse([0, 72]);
+  assert.deepEqual(await voice(), { companion: 57, owner: 99 }, "the longest voice message is 72 credits");
+  await purse([0, 71]);
+  assert.deepEqual(await voice(), { companion: 0, owner: 99 });
+  await speech.voiceUsed("SPEAK", 5_000); // said meanwhile: 50 cents, and only 71 credits there
+  assert.deepEqual([await purse(), await voice()], [{ free: 0, paid: 0 }, { companion: 0, owner: 0 }], "never below zero");
+  assert.equal((await pool.query("select count(*)::int as n from companion_private.voice_usage where owner_id = $1 and not sample", [speaker.owner])).rows[0]!.n, 5, "and it is counted all the same");
+  await purse([0, 500, "FROZEN"]);
+  await speech.voiceUsed("HEAR", 60_000);
+  assert.deepEqual([await purse(), await voice()], [{ free: 0, paid: 500 }, { companion: 0, owner: 0 }], "a frozen wallet pays for nothing");
+  await purse([0, 500]);
+  await pool.query("update companion_private.wallet_policy set enabled = false");
+  await speech.voiceUsed("HEAR", 60_000);
+  assert.deepEqual([await purse(), await voice()], [{ free: 0, paid: 500 }, { companion: 0, owner: 0 }], "switched off, nothing is charged, and the day's money is all there is");
+  await pool.query("update companion_private.wallet_policy set enabled = true");
+  await pool.query("update companion_private.chat_quota set owner_daily_cost_minor = 200");
+  await pool.query("update companion_private.voice_prices set speak_cents_per_million = $1, hear_cents_per_hour = $2", [pricesBefore.speak_cents_per_million, pricesBefore.hear_cents_per_hour]);
+  passed("speech: the day's money first, then credits up to what there is; without either a Companion writes and recordings wait");
+
   // ---- operators: cap, policy and credits, each logged ----
   const logged = async (action: string) => (await pool.query(
     "select detail from companion_private.admin_log where action = $1 order by id desc limit 1", [action])).rows[0]?.detail;
@@ -285,6 +332,7 @@ try {
     [policyBefore.enabled, policyBefore.welcome_credits, policyBefore.credits_per_cent, policyBefore.background_floor]).catch(() => undefined);
   await pool.query("update companion_private.platform_spend_cap set enabled = $1, daily_cost_minor = $2",
     [capBefore.enabled, capBefore.daily_cost_minor]).catch(() => undefined);
+  await pool.query("update companion_private.chat_quota set owner_daily_cost_minor = 200").catch(() => undefined);
   await new Promise(resolve => server.close(resolve));
   await pool.end();
 }

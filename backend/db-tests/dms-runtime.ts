@@ -137,7 +137,24 @@ try {
   assert.equal(((await read.json()) as DmConversation).unread, 0);
   mine = (await box(1, "inbox")).find(x => x.id === ab.id)!;
   assert.equal(mine.unread, 0);
-  passed("unread counts, the badge, reading up to a message and never backwards");
+  // Two write at the same moment: the one whose request began first waits for the other, and is dated after it.
+  const began = await pool.connect(), other = await pool.connect();
+  try {
+    for (const [client, subject] of [[began, A.subject], [other, B.subject]] as const) {
+      await client.query("begin");
+      await client.query("select set_config('request.jwt.claim.sub', $1, true), now()", [subject]);
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    const say = (client: typeof began, body: string) => client.query("select public.dm_send($1, $2, null, encode(sha256(gen_random_uuid()::text::bytea), 'hex'))", [ab.id, body]);
+    await say(other, "同时，先写进去的");
+    const waiting = say(began, "同时，先开始的");
+    await new Promise(resolve => setTimeout(resolve, 50));
+    await other.query("commit"); await waiting; await began.query("commit");
+  } finally { began.release(); other.release(); }
+  mine = (await box(1, "inbox")).find(x => x.id === ab.id)!;
+  assert.deepEqual([mine.unread, mine.lastMessage?.body, (await badges(1)).dms! > 0], [1, "同时，先开始的", true], "it is unread, and the last");
+  await call(1, `dms/${ab.id}/read`, "PUT");
+  passed("unread counts, the badge, reading up to a message and never backwards; of two written at once neither is lost");
 
   // ---- words are scanned, shares are cards as each reader sees them ----
   const blocked = await call(0, `dms/${ab.id}/messages`, "POST", { body: "my password: hunter22" });

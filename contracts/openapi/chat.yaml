@@ -300,8 +300,8 @@ paths:
       operationId: listWalletEntries
       summary: What the Owner's credits came from and went for, 30 a page, newest first (from server 0.11.0)
       description: |
-        One row for each model call with what it cost in the end (`running` while that is not known yet), and
-        one for each gift, purchase, refund or change by the team. A call that cost nothing is left out. The
+        One row for each model call with what it cost in the end (`running` while that is not known yet), one
+        for what credits paid of speech (purpose VOICE), and one for each gift, purchase, refund or change by the team. A call that cost nothing is left out. The
         last page may be empty. Nothing is added while the platform has not turned the wallet on.
       x-capability-status: implemented
       parameters:
@@ -327,11 +327,11 @@ paths:
                       properties:
                         at: {type: string, format: date-time}
                         kind: {type: string, enum: [USE, GRANT, PURCHASE, REFUND, ADJUST]}
-                        purpose: {type: [string, 'null'], enum: [CHAT, DIARY, POST, MEMORY, LIFE, null]}
+                        purpose: {type: [string, 'null'], enum: [CHAT, DIARY, POST, MEMORY, LIFE, VOICE, null]}
                         credits: {type: integer, description: Below 0 for what was spent}
                         running: {type: boolean}
                         companion:
-                          description: Which Companion a USE was for; null for the others, and once it was deleted
+                          description: Which Companion a USE was for; null for the others, for speech, and once it was deleted
                           oneOf: [{$ref: '#/components/schemas/ChatMember'}, {type: 'null'}]
                   nextCursor: {type: [string, 'null'], format: date-time}
         '400': *problem
