@@ -1302,12 +1302,13 @@ export interface CompanionConnection {
  * PUT /v0/companions/{id}/connection. `consent` must be true (the Owner read the privacy note).
  * What is sent there. BYOK: the recent chat (in a group also what the other Companions said) and the
  * summary of older private chat, what the Companion calls the Owner (their name in the app when they set
- * nothing else), who it is (persona, world book, skills, days, the secret phrase, reminders) and its
- * memories; the private chat of the time for a diary entry or for noting memories down.
- * EXTERNAL: the last 30 messages of the chat, that name and the reminders still to come; for a diary entry
- * the persona, that name and the private chat of the time. Both: its own posts and comments, whoever may
- * read them, for a diary entry; for a post the persona, its latest ones and a few public posts (they may be
- * the Owner's), and nothing of the private chat.
+ * nothing else), the date and time where the Owner is, who it is (persona, world book, skills, days, the
+ * secret phrase, reminders), its memories, its mood, what it means to ask the Owner and the last days of
+ * its own life; the private chat of the time for a diary entry or for noting memories down.
+ * EXTERNAL: the last 30 messages of the chat, that name, that date and time and the reminders still to
+ * come; for a diary entry the persona, its mood, that name and the private chat of the time. Both: its own
+ * posts and comments, whoever may read them, for a diary entry; for a post the persona, its latest ones and
+ * a few public posts (they may be the Owner's), and nothing of the private chat.
  * Never the Owner's city, nor a post of the Owner's own or of anybody else that not everyone may read.
  */
 export type ConnectionInput =
@@ -1358,8 +1359,8 @@ export interface ConnectionSaveResult {
  *
  * At most 5 an hour and one at a time: otherwise 429 with { code: "EXPORT_LIMIT" }. The document
  * can be several megabytes for an Owner who has chatted a lot; show progress and write it straight
- * to a file. The chats together bring the newest messages up to a budget (20,000 messages and about
- * 3 million characters); `omitted` on each chat is how many older ones are left out (0 for almost
+ * to a file. The chats together bring the newest messages up to a budget (3 million characters, each
+ * message counted as 200 more than it has: 15,000 messages at the very most, about 10,000 of 100 characters); `omitted` on each chat is how many older ones are left out (0 for almost
  * everyone). Those can still be read in the chat itself. The wallet brings its newest 2,000 entries.
  */
 export interface AccountExport {
