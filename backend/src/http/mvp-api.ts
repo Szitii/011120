@@ -12,7 +12,8 @@ import { canonicalJson, contentHash, sha256 } from "../companion-import/canonica
 import { parseCharacterCard, parserMetadata } from "../companion-import/parser.ts";
 import { ImportPolicyError } from "../companion-import/errors.ts";
 import { admit, admitRequest, ContentNotAllowed, contentOf, settingOf, storedItem, textOf } from "../content/guard.ts";
-import { admitImport } from "../content/import.ts";
+import { admitImport, admitTicked } from "../content/import.ts";
+import { admitName } from "../content/names.ts";
 import { MAX_CHAT_LOG_BYTES } from "../chat-log/parse.ts";
 import { readExport } from "../chat-log/reader.ts";
 import { CHAT_LOG_PARSER_VERSION } from "../chat-log/twin.ts";
@@ -368,6 +369,7 @@ const projectSocialPersona: Handler = async (context) => {
   if (selections.some((entry) => (remove as string[] | undefined)?.includes(entry.targetField))) throw invalid("a field is both selected and removed.");
   // What becomes public was written earlier, maybe before the content rules: looked at as it goes out.
   const persona = await context.session.chat?.persona(companionId) as { displayName?: unknown; document?: Record<string, unknown> } | undefined;
+  if (profileVisibility === "PUBLIC") for (const name of [persona?.displayName, handle]) if (typeof name === "string") admitName(name);
   const chosen = selections.filter(({ targetField }) => bio === undefined || targetField !== "bio");
   const counted = await admit(contentOf(context.session), "PROFILE", textOf([...chosen.map(({ sourceField }) =>
     sourceField === "displayName" ? persona?.displayName : persona?.document?.[sourceField]), bio, handle]), settingOf(persona?.document));
@@ -548,6 +550,11 @@ const approveCompanionImport: Handler = async (context) => {
     throw invalid("approvedCandidateIds must be unique.");
   }
   const companionId = body.companionId === undefined ? undefined : requireUuid(body.companionId, "companionId");
+  // Nothing to read once it was approved: the draft is gone then, and a retry is answered from what was kept.
+  const review = await context.session.owner.getCompanionImportReview(importId);
+  const ticked = (review?.draft?.candidates ?? []).filter(({ id }) => approvedCandidateIds.includes(id));
+  const persona = companionId === undefined || ticked.length === 0 ? undefined : await context.session.chat?.persona(companionId) as { document?: Record<string, unknown> } | undefined;
+  await admitTicked(contentOf(context.session), ticked, persona?.document);
   return [201, await context.session.owner.approveCompanionImport({
     importId,
     approvedCandidateIds,
@@ -584,6 +591,10 @@ const updateControls: Handler = async (context) => {
     throw invalid("notificationsEnabled must be boolean.");
   }
   const patch = body as ControlsPatch;
+  if (patch.socialTwinVisibility === "PUBLIC") {
+    const shown = await context.session.owner.getCompanionProfile(companionId);
+    if (shown !== undefined && shown.profileVisibility !== "PUBLIC") for (const name of [shown.displayName, shown.handle]) admitName(name);
+  }
   return [200, await context.session.owner.updateControls({
     companionId,
     ifMatch,

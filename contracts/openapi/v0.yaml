@@ -624,6 +624,9 @@ paths:
       x-capability-status: implemented
       operationId: approveCompanionImport
       summary: Explicitly approve selected identity candidates
+      description: >-
+        What is ticked is read once more as it will stand with what the Companion has: 400 CONTENT_NOT_ALLOWED when
+        the content rules stop that (from server 0.11.0).
       parameters:
         - $ref: '#/components/parameters/ImportId'
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -666,7 +669,9 @@ paths:
       summary: Create and activate an Owner-approved versioned Social Persona projection
       description: >-
         What is public already and is not in this request stays public (from server 0.11.0). A handle that was
-        ever used by another Companion, a deleted one too, is 409 HANDLE_TAKEN.
+        ever used by another Companion, a deleted one too, is 409 HANDLE_TAKEN. With profileVisibility PUBLIC a
+        displayName or handle that shows nothing, has an invisible character in it, or reads as the team's is
+        400 NAME_NOT_ALLOWED (from server 0.11.0).
       parameters:
         - name: companionId
           in: path
@@ -865,6 +870,9 @@ paths:
       x-capability-status: implemented
       operationId: updateCompanionControls
       summary: Update only server-supported controls with optimistic concurrency and exact idempotency
+      description: >-
+        Turning socialTwinVisibility to PUBLIC looks at the name and the handle that become public, as PUT
+        social-persona does: 400 NAME_NOT_ALLOWED (from server 0.11.0).
       parameters:
         - { name: companionId, in: query, required: true, schema: { type: string, format: uuid } }
         - { name: If-Match, in: header, required: true, schema: { type: string, pattern: '^"?[1-9][0-9]*"?$' } }

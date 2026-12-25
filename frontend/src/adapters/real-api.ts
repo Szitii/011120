@@ -538,6 +538,7 @@ export function commonRefusal(error: unknown): { title: string; retry: boolean }
     case "RATE_LIMITED": return { title: `操作太快了，请${waitWords(error.retryAfterMs)}再试。`, retry: true };
     case "CONTENT_NOT_ALLOWED": return {
       title: "这段内容违反内容规则（例如涉及未成年人的性内容、违法内容），没有提交。请修改后再试。", retry: false };
+    case "NAME_NOT_ALLOWED": return { title: "这个名字不能公开使用：可能夹着看不见的字符，或者容易被当成官方。请换一个。", retry: false };
     case "FEATURE_OFF": return { title: "这项功能暂未开放。", retry: false };
     case "TWIN_PRIVATE": return { title: "照着真人做的分身只能和你私聊，不能有社区主页。", retry: false };
   }

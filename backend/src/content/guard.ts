@@ -60,10 +60,11 @@ const HEADING = /^\s*[【\[]?(?:背景|设定|設定|人设|人設|简介|簡介
  * Its example dialogue is talk like that, often what the two of them really said (companion-import/ai-chat.ts), and no
  * character sheet: the Owner's child or a tease in it does not make the Companion a child. Lines of it before anybody
  * speaks (小光：…) in their paragraph, or under a heading (背景：…), are read with the rest of the persona.
+ * The name comes last: whom a persona is of is read from how it begins.
  */
 export function settingOf(document: unknown, before = ""): Required<Omit<Setting, "talk">> {
-  const { dialogueExamples, ...sheet } = (document ?? {}) as Record<string, unknown>;
-  const told = [textOf(sheet)], said: string[] = [];
+  const { dialogueExamples, displayName, ...sheet } = (document ?? {}) as Record<string, unknown>;
+  const told = [textOf([sheet, displayName])], said: string[] = [];
   for (const part of textOf(dialogueExamples).split(/\n\s*\n/)) {
     let speaking = false;
     for (const line of part.split("\n")) {

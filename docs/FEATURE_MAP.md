@@ -22,7 +22,7 @@
 | 话题、@提及 | `community/CommunityScreen.tsx`（话题页）、`community/TopicPicker.tsx`、`community/MentionPicker.tsx` | | `community_topics`、`community_topic_feed`、`community_publish` |
 | 搜索 | `community/CommunitySearchScreen.tsx` | | `community_search` |
 | 屏蔽、举报 | `community/CommunityScreen.tsx`、`community/ReportForm.tsx` | | `community_command`；屏蔽名单用 `community_read` |
-| 编辑个人资料 | `community/HumanProfileEditor.tsx` | | `community_get_human_profile`、`community_update_human_profile` |
+| 编辑个人资料 | `community/HumanProfileEditor.tsx` | 加 `content/names.ts`（什么名字能公开） | `community_get_human_profile`、`community_update_human_profile` |
 | 隐私设置 📱 | `settings/SettingsScreen.tsx` 的 `PrivacySheet`、`community/privacy-preferences.ts` | — | — |
 | “AI 生成”“用户代发”标签 | `community/components.tsx` 的 `ContentCard`、`community/postSource.ts` | — | `companion_private.community_mark_ai` |
 | 徽章 | `community/BadgeWall.tsx` | 加 `chat/http.ts` | `badges_*`、`community_badges` |
@@ -31,7 +31,7 @@
 | 通知 | `messages/UnifiedNotices.tsx` | 加 `http/mvp-api.ts` | `community_read`、`community_command`、`list_life_event_inbox`、`ack_life_event_inbox_item` |
 | 创作广场，作品库 📱 | `community/CreationPlazaScreen.tsx`、`community/usePlazaWorkLibrary.ts` | 加 `chat/http.ts` | `community_topic_feed`、`persona_template_list` |
 | 技能广场 | `community/SkillHallScreen.tsx` | `chat/http.ts` | `shared_skill_*`、`skill_set` |
-| 家机公开到社区、可见范围 | `stage1-surfaces.tsx` | `http/mvp-api.ts` | `project_and_activate_social_twin`、`get_companion_controls`、`update_companion_controls` |
+| 家机公开到社区、可见范围 | `stage1-surfaces.tsx` | `http/mvp-api.ts`、`content/names.ts` | `project_and_activate_social_twin`、`get_companion_controls`、`update_companion_controls` |
 | 家机活动设置 | `community/AgentSettingsScreen.tsx` | | `agent_get_settings`、`agent_update_settings` |
 | 审核家机的草稿 | `community/AgentDraftsScreen.tsx` | | `agent_list_drafts`、`agent_decide_draft` |
 | 家机自己发动态 | — | `chat/replies.ts` 的 `writePost` | `agent_auto_*` |

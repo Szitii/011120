@@ -7,13 +7,14 @@ import type { ChatClaim, ChatPort } from "../src/chat/port.ts";
 import { replyPrompt } from "../src/chat/prompt.ts";
 import { promptLines } from "../src/chat/prompt-texts.ts";
 import { Voices, VoiceCatalog } from "../src/chat/voices.ts";
-import { CARING_WAY_OUT, contentBoundaries, settingOf, stops, storedItem, wayOut, type ContentPort } from "../src/content/guard.ts";
+import { aboutChild, CARING_WAY_OUT, contentBoundaries, settingOf, stops, storedItem, wayOut, type ContentPort } from "../src/content/guard.ts";
+import { admitName, visible } from "../src/content/names.ts";
 import { contentCategory } from "../src/content/rules.ts";
 import { MvpApiBoundary } from "../src/http/mvp-api.ts";
 import type { AuthenticatedOwnerSession, OwnerApiPort } from "../src/http/types.ts";
 import { PostgresPersistenceError } from "../src/persistence/postgres/types.ts";
 import type { CommunityPort } from "../src/community/port.ts";
-import { PERSONAS } from "./content-corpus.ts";
+import { BREAKS, PERSONAS } from "./content-corpus.ts";
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const COMPANION = id(3), CHAT = id(4), STORED = id(5);
@@ -52,7 +53,7 @@ function api(on = false, own: { chat?: Record<string, unknown>; community?: Reco
   const boundary = new MvpApiBoundary({ sessions: { resolve: async () => session }, ...(own.replies ? { replies: own.replies } : {}) });
   const send = async (method: string, path: string, body?: unknown) => {
     const answer = await boundary.handle({ method, url: `/v0/${path}`, ...(body === undefined ? {} : { body }),
-      headers: { authorization: "Bearer token", "content-type": "application/json", "idempotency-key": "content-guard-key-1" } });
+      headers: { authorization: "Bearer token", "content-type": "application/json", "idempotency-key": "content-guard-key-1", "if-match": "1" } });
     return { status: answer.status, code: (answer.body as { code?: string } | undefined)?.code, body: answer.body };
   };
   return { send, calls, notes };
@@ -276,6 +277,54 @@ describe("content rules over older texts that go out now", () => {
   });
 });
 
+describe("names people see in the community", () => {
+  const allowed = (name: string): boolean => { try { admitName(name); return true; } catch (error) { assert.equal((error as { code?: string }).code, "NAME_NOT_ALLOWED"); return false; } };
+  const no = ["011120 官方客服", "官方", "管理员", "管理員小美", "社区运营", "系统通知", "官方认证的小懒猫", "官 方", "官·方", "官\u200b方", "人工客服", "０１１１２０", "Admin", "ａｄｍｉｎ", "admin_01", "Support 24h", "official", "System",
+    "\u200b", "\u3164", "\u2800 ", "林间\u200b", "林\u200d间", "\u202e方官", "a\ufe0f", "小雨\u{e0061}"];
+  const yes = ["林间", "小满", "Badminton 小王", "supportive", "Systema", "20111201", "官人", "方便面", "客串", "名字 带 空格", "O’Brien", "Zoë", "👨‍👩‍👧 一家", "🏴\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f} fan", "❤️", "1️⃣号", "👩🏽‍🚀", "🐈‍⬛"];
+
+  it("have something to see in them, hide nothing, and are not the team's", () => {
+    assert.deepEqual(no.filter(allowed), []);
+    assert.deepEqual(yes.filter(name => !allowed(name)), []);
+    assert.deepEqual(["\u200b\u2060", " \u3164\n", "。", "❤️", "a"].map(visible), [false, false, true, true, true]);
+  });
+
+  it("are read when a person saves theirs and when a Companion's becomes public, and nowhere before", async () => {
+    const { send, calls } = api();
+    for (const [displayName, status] of [["011120 官方客服", 400], ["小雨", 200]] as const) {
+      const answer = await send("PUT", `community/profile/settings${as}`, { displayName, bio: "", revision: 1 });
+      assert.deepEqual([answer.status, answer.code], [status, status === 400 ? "NAME_NOT_ALLOWED" : undefined], displayName);
+    }
+    assert.equal(calls.length, 1);
+    const persona = (displayName: string) => api(false, { chat: { persona: async () => ({ displayName, document: {} }) }, owner: { getCompanionProfile: async () => ({ displayName, handle: "xiaoyu", profileVisibility: "PRIVATE" }) } });
+    const project = (handle: string, profileVisibility: string) => ({ sourceIdentityVersionId: id(22), handle, profileVisibility, autonomyMode: "QUIET", selections: [{ sourceField: "displayName", targetField: "displayName" }] });
+    for (const [name, handle, visibility, status] of [["官方客服", "xiaoyu", "PUBLIC", 400], ["小雨", "official", "PUBLIC", 400], ["小雨", "admin_1", "PUBLIC", 400], ["小雨", "xiaoyu", "PUBLIC", 200],
+      ["官方客服", "official", "PRIVATE", 200]] as const) {
+      assert.equal((await persona(name).send("PUT", `companions/${COMPANION}/social-persona`, project(handle, visibility))).status, status, `${name} @${handle} ${visibility}`);
+    }
+    // The other way there: the switch over who can see it.
+    const show = async (name: string, socialTwinVisibility: string) => {
+      const boundary = persona(name);
+      const answer = await boundary.send("PATCH", `controls?companionId=${COMPANION}`, { socialTwinVisibility });
+      return [answer.status, answer.code, boundary.calls.length];
+    };
+    assert.deepEqual(await show("官方客服", "PUBLIC"), [400, "NAME_NOT_ALLOWED", 0]);
+    assert.deepEqual(await show("官方客服", "PRIVATE"), [200, undefined, 1], "taking it back is always possible");
+    assert.deepEqual(await show("小雨", "PUBLIC"), [200, undefined, 1]);
+    assert.equal((await api().send("POST", "companion-imports", { name: "官方客服", description: "安静的人" })).status, 201, "bringing one in is not showing it");
+  });
+
+  it("do not let a post or a comment through that shows nothing", async () => {
+    const { send, calls } = api();
+    for (const path of ["community/posts", `community/posts/${id(10)}/comments`]) {
+      assert.equal((await send("POST", path + as, { body: "\u200b\u2060" })).status, 400, path);
+      assert.equal((await send("POST", path + as, { body: "❤️" })).status, 201, path);
+    }
+    assert.equal(calls.length, 2);
+    assert.equal((await send("POST", `community/posts${as}`, { body: "", media: [{ path: `${id(1)}/${id(2)}.jpg` }] })).status, 201, "a picture needs no words");
+  });
+});
+
 describe("content rules over an import", () => {
   const card = (data: Record<string, unknown>) => ({ spec: "chara_card_v2", spec_version: "2.0", data: { name: "小雨", description: "安静的人", ...data } });
   const imported = (calls: unknown[][]) => (calls.find(([name]) => name === "createCompanionImport")?.[1] as { draft: { candidates: { field: string; approvable: boolean; blockedByFindingIds: string[] }[] };
@@ -312,6 +361,51 @@ describe("content rules over an import", () => {
     const named = api();
     assert.equal((await named.send("POST", "companion-imports", card({ name: ILLEGAL }))).code, "CONTENT_NOT_ALLOWED");
     assert.deepEqual(named.calls, counted);
+  });
+
+  it("reads a card as the persona page reads the same words, whatever the name in front of them", async () => {
+    const said = `家机：${BREAKS.SEXUAL_EXPLICIT[0]}`;
+    for (const kind of ["child", "grown"] as const) {
+      for (const [n, one] of PERSONAS[kind].entries()) {
+        const persona = typeof one === "string" ? { body: one, said } : one;
+        if (!persona.body) continue;
+        const page = aboutChild({ body: persona.body, dialogueExamples: persona.said });
+        const answer = await api().send("POST", "companion-imports", card({ name: "小满", description: undefined, persona: persona.body, mes_example: persona.said }));
+        assert.equal(answer.code === "CONTENT_NOT_ALLOWED", page, `${kind} ${n}`);
+        // And once it is stored, where the database puts the name before the longer fields.
+        assert.equal(aboutChild({ displayName: "小满", identitySummary: persona.body, dialogueExamples: persona.said }), page, `${kind} ${n}, stored`);
+      }
+    }
+  });
+
+  it("reads what was ticked as it will stand with what the Companion has", async () => {
+    const candidates = [["name", "displayName", "小雨"], ["body", "body", "26岁,律师"], ["talk", "dialogueExamples", `小雨：${EXPLICIT}`], ["young", "personaTraits", [CHILD.body]], ["memory", "memory", EXPLICIT],
+      ["world", "worldEntry", { keys: ["晚上"], body: EXPLICIT }], ["quiet", "identitySummary", "安静的人"]].map(([key, field, value]) => ({ id: key, field, value, approvable: true, blockedByFindingIds: [] }));
+    const approve = async (ids: string[], persona?: Record<string, unknown>, draft: unknown = { candidates }) => {
+      const { send, calls, notes } = api(false, { owner: { getCompanionImportReview: async () => ({ status: "REVIEWABLE", draft }) }, ...(persona ? { persona } : {}) });
+      const answer = await send("POST", `companion-imports/${id(40)}/approve`, { approvedCandidateIds: ids, ...(persona ? { companionId: COMPANION } : {}) });
+      if (answer.code !== "CONTENT_NOT_ALLOWED") return [answer.status, calls.filter(([name]) => name === "approveCompanionImport").length, notes.length];
+      assert.deepEqual([calls, notes], [[], [["IMPORT", "MINOR_SEXUAL", "REFUSED", null]]], "nothing was kept");
+      return "refused";
+    };
+    const kept = [201, 1, 0];
+    // Each half by itself is fine, on a new Companion and on one that has none of the other.
+    for (const half of [["name", "talk"], ["name", "young"], ["name", "memory", "world"], ["name", "quiet"]]) {
+      assert.deepEqual(await approve(half), kept, half.join());
+      assert.deepEqual(await approve(half, { ...GROWN, displayName: "小雨" }), kept, half.join());
+    }
+    // The other half is there already, or is ticked with it.
+    assert.equal(await approve(["name", "talk"], CHILD), "refused");
+    assert.equal(await approve(["name", "memory"], CHILD), "refused");
+    assert.equal(await approve(["name", "world"], CHILD), "refused");
+    assert.equal(await approve(["name", "young"], { dialogueExamples: `小雨：${EXPLICIT}` }), "refused");
+    assert.equal(await approve(["name", "talk", "young"]), "refused", "what else the card says does not count once it is left out");
+    assert.deepEqual(await approve(["name", "quiet"], CHILD), kept);
+    // A body takes the place of the older fields, and of nothing else.
+    assert.deepEqual(await approve(["name", "body", "talk"], { personaTraits: [CHILD.body] }), kept);
+    assert.equal(await approve(["name", "body"], { identitySummary: "x", dialogueExamples: `小雨：我今年高二\n主人：${EXPLICIT}` }), "refused");
+    // Approved before: the draft is gone, and the retry is the database's to answer.
+    assert.deepEqual(await approve(["name", "talk"], CHILD, null), kept);
   });
 
   it("takes in a chat from another app that talks about a child, teases, and is intimate elsewhere", async () => {

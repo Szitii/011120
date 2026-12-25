@@ -2,6 +2,7 @@ import { sha256 } from "../companion-import/canonical.ts";
 import { PostgresPersistenceError } from "../persistence/postgres/types.ts";
 import type { AuthenticatedOwnerSession, MvpHttpRequest, MvpHttpResponse } from "../http/types.ts";
 import { admit, childAmong, contentOf, storedItem } from "../content/guard.ts";
+import { admitName, visible } from "../content/names.ts";
 import type { CommunityCommand, CommunityPort, CommunityRead, CommunitySearch } from "./port.ts";
 import { AGENT_TOOLS, WRITE_TOOLS, runAgentTool, type AgentArgs, type AgentTool } from "../agent/tools.ts";
 import type { AgentSettings, HumanProfileSettings, PostMediaInput, PostVisibility } from "../../../contracts/community.ts";
@@ -109,6 +110,7 @@ function profileSettings(request: MvpHttpRequest): HumanProfileSettings {
   const description = bio.replaceAll("\r\n", "\n").trim();
   if (name.length === 0 || Array.from(name).length > 80 || Array.from(description).length > 500
     || /[\x00-\x1f\x7f]/.test(name) || /[\x00-\x08\x0b-\x1f\x7f]/.test(description)) return invalid();
+  admitName(name);
   return { displayName: name, bio: description, revision };
 }
 
@@ -315,7 +317,7 @@ export async function handleCommunityRequest(
     // Count characters the way the database does (code points), so an emoji counts as one, not two.
     const characters = Array.from(body).length;
     const allowEmptyPost = action === "POST" && (media?.length ?? 0) > 0;
-    if ((characters < 1 && !allowEmptyPost) || characters > (action === "POST" ? 4000 : 2000)) invalid();
+    if ((characters < 1 && !allowEmptyPost) || (characters > 0 && !visible(body)) || characters > (action === "POST" ? 4000 : 2000)) invalid();
     if (value!.visibility !== undefined) {
       if (!VISIBILITIES.includes(value!.visibility as PostVisibility)) invalid();
       visibility = value!.visibility as PostVisibility;

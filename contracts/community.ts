@@ -29,6 +29,7 @@ export interface CommunityProfile extends CommunityActor {
 }
 
 export interface HumanProfileSettings {
+  /** 400 NAME_NOT_ALLOWED (from server 0.11.0): one with nothing to see in it, with an invisible character, or that reads as the team's (官方, 客服, admin…). */
   displayName: string;
   bio: string;
   revision: number;
