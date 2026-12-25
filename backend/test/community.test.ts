@@ -3,7 +3,9 @@ import { it } from "node:test";
 import { handleCommunityRequest } from "../src/community/http.ts";
 import { PostgresCommunityAdapter } from "../src/community/postgres.ts";
 import type { CommunityCommand, CommunityRead, CommunityPort, CommunitySearch, FollowList } from "../src/community/port.ts";
-import type { AuthenticatedOwnerSession, OwnerApiPort, MvpHttpRequest } from "../src/http/types.ts";
+import type { AuthenticatedOwnerSession } from "../src/base/session.ts";
+import type { OwnerApiPort } from "../src/owner/port.ts";
+import type { MvpHttpRequest } from "../src/base/http.ts";
 import { PostgresPersistenceError, type SqlExecutor } from "../src/persistence/postgres/types.ts";
 import { MvpApiBoundary } from "../src/http/mvp-api.ts";
 
@@ -84,7 +86,7 @@ it("takes who can see a post and who is mentioned, and keeps a plain post's hash
   for (const [path, body] of [["posts", { body: "x", visibility: "FRIENDS" }], ["posts", { body: "x", mentions: "everyone" }],
     ["posts", { body: "x", mentions: ["not-a-uuid"] }], ["posts", { body: "x", mentions: Array(11).fill(target) }],
     ["posts", { body: "x", mentions: [7] }], [`posts/${target}/comments`, { body: "x", visibility: "PRIVATE" }]] as const) {
-    await assert.rejects(handleCommunityRequest(request(path, "POST", body), session, "t"), { code: "INVALID_INPUT" }, JSON.stringify(body));
+    await assert.rejects(handleCommunityRequest(request(path, "POST", body), session, "t"), { code: "INVALID_REQUEST" }, JSON.stringify(body));
   }
 });
 
@@ -102,16 +104,16 @@ it("takes the images of a new post: uploaded files named by their path, nine at 
   const mediaOnly = await send("posts", { body: "   ", media: [{ path: file(1) }] });
   assert.equal(mediaOnly.body, "");
   assert.deepEqual(mediaOnly.media, [{ path: file(1) }]);
-  await assert.rejects(handleCommunityRequest(request("posts", "POST", { body: "   ", media: [] }), session, "t"), { code: "INVALID_INPUT" });
-  await assert.rejects(handleCommunityRequest(request(`posts/${target}/comments`, "POST", { body: "   " }), session, "t"), { code: "INVALID_INPUT" });
+  await assert.rejects(handleCommunityRequest(request("posts", "POST", { body: "   ", media: [] }), session, "t"), { code: "INVALID_REQUEST" });
+  await assert.rejects(handleCommunityRequest(request(`posts/${target}/comments`, "POST", { body: "   " }), session, "t"), { code: "INVALID_REQUEST" });
   assert.equal((await send("posts", { body: "hi", media: Array.from({ length: 9 }, (_, i) => ({ path: file(i) })) })).media!.length, 9);
   for (const media of ["a.jpg", [file(1)], [{ path: "a.jpg" }], [{ path: `../${file(1)}` }], [{ path: file(1, "gif") }], [{ path: file(1).toUpperCase() }],
     [{ path: file(1), width: 0 }], [{ path: file(1), height: 1.5 }], [{ path: file(1), width: 100_000 }], [{ path: file(1), alt: 7 }],
     [{ path: file(1), alt: "字".repeat(201) }], [{ path: file(1), url: "https://x" }], [{ path: file(1) }, { path: file(1) }],
     Array.from({ length: 10 }, (_, i) => ({ path: file(i) }))]) {
-    await assert.rejects(handleCommunityRequest(request("posts", "POST", { body: "x", media }), session, "t"), { code: "INVALID_INPUT" }, JSON.stringify(media).slice(0, 90));
+    await assert.rejects(handleCommunityRequest(request("posts", "POST", { body: "x", media }), session, "t"), { code: "INVALID_REQUEST" }, JSON.stringify(media).slice(0, 90));
   }
-  await assert.rejects(handleCommunityRequest(request(`posts/${target}/comments`, "POST", { body: "x", media: [] }), session, "t"), { code: "INVALID_INPUT" },
+  await assert.rejects(handleCommunityRequest(request(`posts/${target}/comments`, "POST", { body: "x", media: [] }), session, "t"), { code: "INVALID_REQUEST" },
     "comments carry no images");
 });
 
@@ -123,8 +125,8 @@ it("likes and unlikes a post as the chosen identity, without a retry key", async
   assert.deepEqual((await handleCommunityRequest(bare("DELETE"), session, "t"))?.body, { liked: false, likeCount: 0 });
   assert.deepEqual(likes, [[{ kind: "OWNER", id: ownerId }, target, true], [{ kind: "OWNER", id: ownerId }, target, false]]);
   const before = commands.length;
-  await assert.rejects(handleCommunityRequest(bare("PUT", { liked: true }), session, "t"), { code: "INVALID_INPUT" });
-  await assert.rejects(handleCommunityRequest(request("posts/not-a-uuid/like", "PUT"), session, "t"), { code: "INVALID_INPUT" });
+  await assert.rejects(handleCommunityRequest(bare("PUT", { liked: true }), session, "t"), { code: "INVALID_REQUEST" });
+  await assert.rejects(handleCommunityRequest(request("posts/not-a-uuid/like", "PUT"), session, "t"), { code: "INVALID_REQUEST" });
   assert.equal((await handleCommunityRequest(request(`posts/${target}/like`, "POST"), session, "t"))?.status, 404);
   assert.equal(commands.length, before, "a like never goes through the command path");
 });
@@ -137,8 +139,8 @@ it("likes and unlikes a comment or a reply the same way, without a retry key", a
   assert.deepEqual((await handleCommunityRequest(bare("DELETE"), session, "t"))?.body, { liked: false, likeCount: 0 });
   assert.deepEqual(commentLikes, [[{ kind: "OWNER", id: ownerId }, target, true], [{ kind: "OWNER", id: ownerId }, target, false]]);
   const before = [commands.length, likes.length];
-  await assert.rejects(handleCommunityRequest(bare("PUT", { liked: true }), session, "t"), { code: "INVALID_INPUT" });
-  await assert.rejects(handleCommunityRequest(request("comments/not-a-uuid/like", "PUT"), session, "t"), { code: "INVALID_INPUT" });
+  await assert.rejects(handleCommunityRequest(bare("PUT", { liked: true }), session, "t"), { code: "INVALID_REQUEST" });
+  await assert.rejects(handleCommunityRequest(request("comments/not-a-uuid/like", "PUT"), session, "t"), { code: "INVALID_REQUEST" });
   assert.equal((await handleCommunityRequest(request(`comments/${target}/like`, "POST"), session, "t"))?.status, 404);
   assert.deepEqual([commands.length, likes.length], before, "a comment like is neither a command nor a post like");
 });
@@ -173,8 +175,8 @@ it("bookmarks a post, and pages bookmarks, likers and replies with the shared cu
   const before = commands.length;
   assert.deepEqual((await run(`posts/${target}/bookmark`, "PUT")).body, { bookmarked: true });
   assert.deepEqual((await run(`posts/${target}/bookmark`, "DELETE")).body, { bookmarked: false });
-  await assert.rejects(run(`posts/${target}/bookmark`, "PUT", {}), { code: "INVALID_INPUT" }, "a bookmark has no body");
-  await assert.rejects(run("posts/x/bookmark", "PUT"), { code: "INVALID_INPUT" });
+  await assert.rejects(run(`posts/${target}/bookmark`, "PUT", {}), { code: "INVALID_REQUEST" }, "a bookmark has no body");
+  await assert.rejects(run("posts/x/bookmark", "PUT"), { code: "INVALID_REQUEST" });
   assert.equal((await run(`posts/${target}/bookmark`, "POST")).status, 404);
   const cursor = `2026-11-28T10:00:00.123456+00:00|${target}`;
   assert.equal((await run("bookmarks")).status, 200);
@@ -186,9 +188,9 @@ it("bookmarks a post, and pages bookmarks, likers and replies with the shared cu
   assert.deepEqual(pages, [["bookmark", me, target, true], ["bookmark", me, target, false], ["bookmarks", me, null, null],
     ["bookmarks", me, "2026-11-28T10:00:00.123456+00:00", target], ["liked", me, "2026-11-28T10:00:00.123456+00:00", target], ["likers", me, target, "2026-11-28T10:00:00.123456+00:00", target],
     ["replies", me, target, null, null], ["badges", me, target]]);
-  await assert.rejects(run("profile/x/badges"), { code: "INVALID_INPUT" });
-  await assert.rejects(run("bookmarks?cursor=nope"), { code: "INVALID_INPUT" });
-  await assert.rejects(run("comments/x/replies"), { code: "INVALID_INPUT" });
+  await assert.rejects(run("profile/x/badges"), { code: "INVALID_REQUEST" });
+  await assert.rejects(run("bookmarks?cursor=nope"), { code: "INVALID_REQUEST" });
+  await assert.rejects(run("comments/x/replies"), { code: "INVALID_REQUEST" });
   assert.equal((await run(`comments/${target}/replies`, "POST")).status, 404);
   assert.equal(commands.length, before, "none of these goes through the command path");
 });
@@ -200,9 +202,9 @@ it("takes the comment a new comment answers, on comments only", async () => {
   await handleCommunityRequest(request(`posts/${target}/comments`, "POST", { body: "不是回复" }), session, "t");
   assert.equal(commands.at(-1)!.replyTo, undefined);
   for (const replyToCommentId of ["x", 7, null]) {
-    await assert.rejects(handleCommunityRequest(request(`posts/${target}/comments`, "POST", { body: "x", replyToCommentId }), session, "t"), { code: "INVALID_INPUT" });
+    await assert.rejects(handleCommunityRequest(request(`posts/${target}/comments`, "POST", { body: "x", replyToCommentId }), session, "t"), { code: "INVALID_REQUEST" });
   }
-  await assert.rejects(handleCommunityRequest(request("posts", "POST", { body: "x", replyToCommentId: ownerId }), session, "t"), { code: "INVALID_INPUT" },
+  await assert.rejects(handleCommunityRequest(request("posts", "POST", { body: "x", replyToCommentId: ownerId }), session, "t"), { code: "INVALID_REQUEST" },
     "a post answers no comment");
 });
 
@@ -226,7 +228,7 @@ it("rejects malformed contexts, cursors, bodies and missing retry keys before pe
     { ...request("posts", "POST", { body: "x" }), headers: { "Idempotency-Key": "stable-community-test-key" } },
     { ...request("posts", "POST", { body: "x" }), headers: { "Content-Type": "application/json" } },
   ];
-  for (const req of bad) await assert.rejects(handleCommunityRequest(req, session, "t"), e => e instanceof PostgresPersistenceError && e.code === "INVALID_INPUT");
+  for (const req of bad) await assert.rejects(handleCommunityRequest(req, session, "t"), { name: "RequestProblem", code: "INVALID_REQUEST" });
 });
 
 it("runs community routing after authentication and uses the existing safe error envelope", async () => {
@@ -258,10 +260,10 @@ it("accepts only profile fields and revision, trims display text, and supports U
   ];
   for (const body of malformed) {
     await assert.rejects(handleCommunityRequest(request("profile/settings", "PUT", body), session, "trace"),
-      error => error instanceof PostgresPersistenceError && error.code === "INVALID_INPUT");
+      { name: "RequestProblem", code: "INVALID_REQUEST" });
   }
   await assert.rejects(handleCommunityRequest({ ...request("profile/settings", "PUT", legal), headers: {} }, session, "trace"),
-    error => error instanceof PostgresPersistenceError && error.code === "INVALID_INPUT");
+    { name: "RequestProblem", code: "INVALID_REQUEST" });
 });
 
 it("parameterizes all PostgreSQL community inputs and validates payload shape", async () => {
@@ -335,11 +337,11 @@ it("validates protection commands and binds reports and the block list to the ve
     { reason: "SPAM", details: "x".repeat(1001) }, { reason: "SPAM", details: "\0" },
     { reason: "SPAM", details: "", reporterId: target }]) {
     await assert.rejects(handleCommunityRequest(request(`reports/posts/${target}`, "POST", body), session, "t"),
-      (e: unknown) => e instanceof PostgresPersistenceError && e.code === "INVALID_INPUT");
+      { name: "RequestProblem", code: "INVALID_REQUEST" });
   }
   await assert.rejects(handleCommunityRequest({ ...request(`reports/actors/${target}`, "POST",
     { reason: "OTHER", details: "" }), headers: { "Idempotency-Key": "stable-community-test-key" } }, session, "t"),
-    (e: unknown) => e instanceof PostgresPersistenceError && e.code === "INVALID_INPUT");
+    { name: "RequestProblem", code: "INVALID_REQUEST" });
   assert.equal((await handleCommunityRequest(request(`reports/unknown/${target}`, "POST"), session, "t"))?.status, 404);
 });
 
@@ -357,7 +359,7 @@ it("searches identities and posts: the words, a category, and the cursor of the 
   const before = searches.length;
   for (const path of ["search", "search?q=", "search?q=%20%20", "search?q=@", "search?q=@%20", `search?q=${"a".repeat(65)}`,
     "search?q=a&category=TAG", "search?q=a%00b", "search?q=a&cursor=bad", `search?q=a&cursor=bad|${target}`]) {
-    await assert.rejects(handleCommunityRequest(request(path), session, "t"), { code: "INVALID_INPUT" }, path);
+    await assert.rejects(handleCommunityRequest(request(path), session, "t"), { code: "INVALID_REQUEST" }, path);
   }
   assert.equal(searches.length, before, "a refused search never reaches the database");
   assert.equal((await handleCommunityRequest(request("search?q=a", "POST", {}), session, "t"))?.status, 404);
@@ -378,10 +380,10 @@ it("marks every notice read up to the moment the app names, or up to now", async
   const before = readAll.length;
   for (const body of [[], "now", { before: 1795767712 }, { before: "yesterday" }, { before: "2026-11-27" }, { before: "2026-13-41T00:00:00Z" },
     { before: "2026-11-27T08:21:51+16:00" }, { before: null }, { before: "2026-11-27T08:21:51Z", all: true }]) {
-    await assert.rejects(put(body), { code: "INVALID_INPUT" }, JSON.stringify(body));
+    await assert.rejects(put(body), { code: "INVALID_REQUEST" }, JSON.stringify(body));
   }
   await assert.rejects(handleCommunityRequest({ ...request("notifications/read", "PUT", { before: "2026-11-27T08:21:51Z" }), headers: {} }, session, "t"),
-    { code: "INVALID_INPUT" }, "a body needs its content type");
+    { code: "INVALID_REQUEST" }, "a body needs its content type");
   assert.equal(readAll.length, before);
   assert.equal(commands.at(-1)?.action === "READ_NOTIFICATION" && commands.at(-1)?.targetId === "read", false, "never taken for one notice named read");
   assert.equal((await handleCommunityRequest(request("notifications/read", "POST", {}), session, "t"))?.status, 404);
@@ -407,7 +409,7 @@ it("reads topics: the feed of one topic, and topics by prefix or the hot list", 
   assert.equal((await handleCommunityRequest(request("feed"), session, "t"))?.status, 200);
   assert.ok(!("topic" in reads.at(-1)!), "no topic: the feed as before");
   for (const topic of ["", "#", "a b", "#a#b", "x".repeat(33), "a\u0001"]) {
-    await assert.rejects(handleCommunityRequest(request(`feed?topic=${encodeURIComponent(topic)}`), session, "t"), { code: "INVALID_INPUT" }, topic);
+    await assert.rejects(handleCommunityRequest(request(`feed?topic=${encodeURIComponent(topic)}`), session, "t"), { code: "INVALID_REQUEST" }, topic);
   }
   const topics = async (path: string) => {
     assert.deepEqual((await handleCommunityRequest(request(path), session, "t"))?.body, { items: [] });
@@ -418,7 +420,7 @@ it("reads topics: the feed of one topic, and topics by prefix or the hot list", 
   assert.deepEqual((await topics("topics?q=%23%E6%B7%B1&limit=5")).slice(2), ["深", 5]);
   assert.deepEqual((await topics("topics?limit=50")).slice(2), [null, 50]);
   for (const path of ["topics?limit=0", "topics?limit=51", "topics?limit=05", "topics?limit=x", "topics?q=a%20b"]) {
-    await assert.rejects(handleCommunityRequest(request(path), session, "t"), { code: "INVALID_INPUT" }, path);
+    await assert.rejects(handleCommunityRequest(request(path), session, "t"), { code: "INVALID_REQUEST" }, path);
   }
   assert.equal((await handleCommunityRequest(request("topics/x"), session, "t"))?.status, 404);
 

@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import type { AiChatImportInput } from "../../../contracts/chat.ts";
 import type { AiCompanion } from "../companion-import/ai-chat.ts";
 import { ImportPolicyError } from "../companion-import/errors.ts";
-import { RequestProblem } from "../http/types.ts";
+import { RequestProblem } from "../base/http.ts";
 import type { ChatLogFormat, LogSpeaker } from "./parse.ts";
 import type { Twin } from "./twin.ts";
 

@@ -8,7 +8,7 @@
  *     catchphrase), which a model follows where an adjective is ignored.
  * A description of the person written by a model did not add to that, and recalling "similar" old
  * lines for each turn did not either. So the twin is a character card made of exactly those two
- * things, and it goes through the same review as any imported card (parser.ts): the Owner sees each
+ * things, and it goes through the same review as any imported card (companion-import/parser.ts): the Owner sees each
  * part and ticks what to keep.
  *
  * What a twin made this way does not have: what happened between the two people (memories) and
@@ -18,8 +18,9 @@
  * Owner calls it, or NEUTRAL_NAME, also where the chat itself says the name.
  */
 import { ImportPolicyError } from "../companion-import/errors.ts";
-import { hasActiveContent, hasCredential, hasPii, hasPromptInjection, MAX_DISPLAY_NAME_LENGTH, MAX_EXAMPLE_LENGTH } from "../companion-import/policy.ts";
+import { MAX_DISPLAY_NAME_LENGTH, MAX_EXAMPLE_LENGTH } from "../companion-import/policy.ts";
 import type { ChatLog } from "./parse.ts";
+import { chars, percent, rate, spread, clean, ENDS, PARTICLES, FACE, FACES, commonest, month } from "../companion-import/habits.ts";
 
 /** Kept with the import and with the Companion's identity (sourceManifest.parserVersion): how to tell a twin from a card. */
 export const CHAT_LOG_PARSER_VERSION = "chat-log/0.1.0";
@@ -40,21 +41,6 @@ const PHRASES = 14;
 
 export interface Turn { readonly speaker: string; readonly at: number; readonly lines: readonly string[] }
 interface Exchange { readonly before: readonly string[]; readonly reply: readonly string[]; readonly chars: number }
-
-export const chars = (text: string): number => Array.from(text).length;
-export const percent = (part: number, whole: number): number => (whole === 0 ? 0 : Math.round(100 * part / whole));
-/** One decimal below ten, so a rare phrase does not read as "0%". */
-const rate = (part: number, whole: number): string => {
-  const value = whole === 0 ? 0 : 100 * part / whole;
-  return value >= 10 ? `${Math.round(value)}%` : `${Math.max(0.1, Math.round(value * 10) / 10)}%`;
-};
-/** At most `count` of `list`, spread evenly over it (all of it when it is no longer). */
-export const spread = <T>(list: readonly T[], count: number): T[] =>
-  list.length <= count ? [...list] : Array.from({ length: count }, (_, n) => list[Math.floor((n + 0.5) * list.length / count)]!);
-
-/** What may be shown to a model and kept: no credential, private number or address, instruction or link. */
-export const clean = (text: string): boolean => !hasCredential(text) && !hasPii(text) && !hasPromptInjection(text) && !hasActiveContent(text)
-  && !/\{\{|<START>|<BOT>|<USER>/i.test(text);
 
 /** Messages in a row by one person, sent in one go (when the export says when), are one turn of several lines. */
 export function turnsOf(log: ChatLog): Turn[] {
@@ -106,18 +92,6 @@ function catchphrases(mine: readonly string[], theirs: readonly string[]): { phr
   const kept = typical.filter(([phrase, count]) => !typical.some(([longer, more]) => longer !== phrase && longer.includes(phrase) && more >= 0.6 * count))
     .slice(0, PHRASES);
   return { phrases: kept, none: own.filter(text => !kept.some(([phrase]) => text.includes(phrase))).length, of: own.length };
-}
-
-// Looked for from where such a run begins: one tried from each of its signs takes the square of its length.
-export const ENDS = /(?<![。.！!？?~～…])[。.！!？?~～…]+$/u;
-export const PARTICLES = ["啊", "呀", "吧", "呢", "嘛", "哦", "噢", "啦", "哈", "呗", "捏", "耶", "哇", "喔", "嗯", "欸", "诶", "咯", "喽", "哒", "滴", "惹"];
-const FACE = /\p{Extended_Pictographic}/u;
-export const FACES = /\p{Extended_Pictographic}|\[[一-龥A-Za-z]{1,6}\]/gu;
-
-/** The most frequent of `found`, as "「x」3%" of `whole`, at least `least` percent each. */
-export function commonest(found: ReadonlyMap<string, number>, whole: number, most: number, least: number): string[] {
-  return [...found].sort((a, b) => b[1] - a[1]).filter(([, count]) => 100 * count / whole >= least).slice(0, most)
-    .map(([what, count]) => `「${what}」${rate(count, whole)}`);
 }
 
 /** How this person writes, counted from all their messages: the lines of 【说话习惯】. */
@@ -196,8 +170,6 @@ function examples(exchanges: readonly Exchange[], name: string): string {
   }
   return picked.sort((a, b) => a.order - b.order).map(pick => pick.text).join("\n\n");
 }
-
-export const month = (at: number): string => `${new Date(at).getUTCFullYear()}年${new Date(at).getUTCMonth() + 1}月`;
 
 export interface Twin {
   /** A character card (V2) of our own making: name, persona (the one persona text) and mes_example. */

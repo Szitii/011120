@@ -5,7 +5,8 @@ import { createMobileDevHttpServer } from "../src/dev/mobile-http-server.ts";
 import { PostgresChatAdapter } from "../src/chat/postgres.ts";
 import type { ChatClaim } from "../src/chat/port.ts";
 import { replyPrompt } from "../src/chat/prompt.ts";
-import { ChatReplies, type ChatModel } from "../src/chat/replies.ts";
+import { ChatReplies } from "../src/chat/replies.ts";
+import type { ChatModel } from "../src/chat/model.ts";
 import { createPgPool, PgOwnerExecutor } from "../src/persistence/postgres/index.ts";
 import type { PoolClient } from "pg";
 import { CHAT_LOG_CONSENT } from "../../contracts/legal.ts";
@@ -526,7 +527,8 @@ try {
     const quiet = await makeCompanion("QuietNewcomer");
     assert.deepEqual([(await portA.firstWordBegin(quiet)).status, await due()], ["NOT_DUE", []], "switched off: nobody speaks first");
     await setFeature("COMPANION_GREETING", true);
-    for (const seeded of [A.companion, B.companion]) await older(seeded, 2 * 24 * 60);
+    // Everybody but the newcomer, however long the suites before this one took: from two minutes on those would be due as well.
+    await pool.query("update public.companions set created_at = created_at - interval '2 days' where id <> $1", [quiet]);
     assert.deepEqual(await due(), [], "the ones made long ago never");
     assert.equal((await portA.firstWordBegin(A.companion)).status, "NOT_DUE");
     await pool.query("update companion_private.schema_migrations set applied_at = now() + interval '1 minute' where name = '202612230137_memory_and_first_word'");

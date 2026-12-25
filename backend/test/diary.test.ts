@@ -1,15 +1,19 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { handleChatRequest } from "../src/chat/http.ts";
+import { handleOwnerRequest } from "../src/http/routes.ts";
 import { ChatCatalog, type CatalogFile } from "../src/chat/models.ts";
 import { PlatformChatModel } from "../src/chat/platform.ts";
 import { PostgresChatAdapter } from "../src/chat/postgres.ts";
-import { diaryPrompt } from "../src/chat/prompt.ts";
+import { diaryPrompt } from "../src/chat/prompt/background.ts";
 import { ProviderError, type CallModel } from "../src/chat/providers.ts";
-import { ChatReplies, devChatModel, type ChatModel, type DiaryAnswer } from "../src/chat/replies.ts";
+import { ChatReplies } from "../src/chat/replies.ts";
+import { devChatModel } from "../src/chat/dev-model.ts";
+import type { ChatModel, DiaryAnswer } from "../src/chat/model.ts";
 import type { Booking, ChatPort, DiaryJob, DiaryStart, LifeJob, MemoryJob, ReservationDecision } from "../src/chat/port.ts";
-import type { AuthenticatedOwnerSession, MvpHttpRequest, OwnerApiPort } from "../src/http/types.ts";
-import type { PostgresPersistenceError, SqlExecutor } from "../src/persistence/postgres/types.ts";
+import type { AuthenticatedOwnerSession } from "../src/base/session.ts";
+import type { MvpHttpRequest } from "../src/base/http.ts";
+import type { OwnerApiPort } from "../src/owner/port.ts";
+import type { SqlExecutor } from "../src/persistence/postgres/types.ts";
 import type { DiaryEntry, DiaryWriteResult } from "../../contracts/chat.ts";
 
 const ownerId = "00000000-0000-0000-0000-0000000001a1";
@@ -54,9 +58,9 @@ const request = (path: string, method = "GET", body?: unknown, headers: Record<s
 });
 const session = (port: ChatPort): AuthenticatedOwnerSession => ({ ownerId, owner: {} as OwnerApiPort, chat: port });
 const handle = (port: ChatPort, req: MvpHttpRequest, replies = new ChatReplies(devChatModel)) =>
-  handleChatRequest(req, session(port), "trace", replies);
+  handleOwnerRequest(req, session(port), "trace", replies);
 const refusal = (port: ChatPort, req: MvpHttpRequest) =>
-  handle(port, req).then(() => "ok", (error: PostgresPersistenceError) => error.code);
+  handle(port, req).then(() => "ok", (error: { code?: string }) => error.code);
 
 it("routes diary requests to the database as the signed-in Owner", async () => {
   const { port, calls } = diaryPort();
@@ -93,12 +97,12 @@ it("refuses malformed diary requests before they reach the database", async () =
     request(`companions/${companion}/diary-settings`, "PUT", { frequency: "DAILY" }),
     request(`companions/${companion}/diary-settings`, "PUT", { frequency: "DAILY", revision: 1, extra: true }),
     request(`companions/${companion}/diary-settings`, "PUT", { frequency: "DAILY", autoWrite: "yes", revision: 1 }),
-  ]) assert.equal(await refusal(port, req), "INVALID_INPUT", `${req.method} ${req.url}`);
+  ]) assert.equal(await refusal(port, req), "INVALID_REQUEST", `${req.method} ${req.url}`);
   for (const req of [
     request(`companions/${companion}/diary`, "PUT"),
     request(`companions/${companion}/diary/${entryId}`),
     request(`companions/${companion}/diary-settings`, "POST"),
-  ]) assert.equal(await refusal(port, req), "NOT_FOUND", `${req.method} ${req.url}`);
+  ]) assert.equal(await refusal(port, req), "RESOURCE_NOT_FOUND", `${req.method} ${req.url}`);
   assert.equal(await handle(port, request(`companions/${companion}/diary/${entryId}/x`)), undefined);
   assert.equal(calls.length, 0);
 });

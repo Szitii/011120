@@ -3,7 +3,8 @@ import { it } from "node:test";
 import { aiCompanionOf } from "../src/companion-import/ai-chat.ts";
 import { LETTER_REQUEST, readLetter } from "../src/companion-import/letter.ts";
 import type { ChatClaim, DiaryJob } from "../src/chat/port.ts";
-import { agentMessages, diaryPrompt, replyPrompt } from "../src/chat/prompt.ts";
+import { agentMessages, replyPrompt } from "../src/chat/prompt.ts";
+import { diaryPrompt } from "../src/chat/prompt/background.ts";
 import app from "../../frontend/app.json" with { type: "json" };
 
 // A Companion that comes from another app brings how it speaks, what it calls the Owner and a past of its

@@ -5,18 +5,21 @@ import type { PoolClient } from "pg";
 import { createMobileDevHttpServer } from "../src/dev/mobile-http-server.ts";
 import { createPgPool, PgOwnerExecutor } from "../src/persistence/postgres/index.ts";
 import { PostgresChatAdapter } from "../src/chat/postgres.ts";
-import { ChatReplies, ConnectionFailed, devChatModel, type ChatModel } from "../src/chat/replies.ts";
+import { ChatReplies } from "../src/chat/replies.ts";
+import { ConnectionFailed } from "../src/connections/failure.ts";
+import { devChatModel } from "../src/chat/dev-model.ts";
+import type { ChatModel } from "../src/chat/model.ts";
 import { ChatCatalog } from "../src/chat/models.ts";
 import { PlatformChatModel } from "../src/chat/platform.ts";
 import { BackgroundScheduler } from "../src/chat/background-scheduler.ts";
-import { memoryPrompt } from "../src/chat/prompt.ts";
+import { memoryPrompt } from "../src/chat/prompt/background.ts";
 import type { ChatClaim, DiaryJob, MemoryJob } from "../src/chat/port.ts";
 import type { AccountExport, Chat, ChatPage, ChatSendResult, ChatSettings, CompanionActionResult, CompanionSkills, CompanionTools, DiaryPage, DiarySettings,
   DiaryWriteResult, ToolRequest, ToolServer, VoiceList } from "../../contracts/chat.ts";
 import { SecretBox } from "../src/connections/secret-box.ts";
 import { openToolbox } from "../src/tools/box.ts";
-import type { ModelResult } from "../src/chat/providers.ts";
-import type { ReplyTrace } from "../src/chat/replies.ts";
+import type { ModelResult } from "../src/connections/completion.ts";
+import type { ReplyTrace } from "../src/chat/trace.ts";
 import { VERSION } from "../src/version.ts";
 
 const connectionString = process.env.DATABASE_URL;
@@ -979,7 +982,7 @@ try {
   assert.ok(heardTurn.history.some(h => h.companionId === A.companion && h.voice), "its own voice messages are marked too");
   assert.equal(await portA.finish(heardTurn.replyId, heardTurn.claimId, "SENT", ["听到了"]), true);
   await pool.query("update companion_private.chat_quota set daily_owner_voice = 1");
-  assert.deepEqual((await call(0, `chats/${talk}/voice`, "POST", recording)).data, { code: "VOICE_LIMIT" });
+  assert.partialDeepStrictEqual((await call(0, `chats/${talk}/voice`, "POST", recording)).data, { code: "VOICE_LIMIT" });
   await pool.query("update companion_private.chat_quota set daily_owner_voice = 100");
   passed("voice messages: the Owner sends one, it is recognised, kept with its audio, and Companions see it was spoken");
 
@@ -1648,7 +1651,7 @@ try {
   const busy = await pool.connect();
   try {
     await busy.query("select pg_advisory_lock(hashtextextended('account_export:' || $1::text, 0))", [A.owner]);
-    assert.deepEqual((await call<{ code: string }>(0, "export")).data, { code: "EXPORT_LIMIT" });
+    assert.partialDeepStrictEqual((await call<{ code: string }>(0, "export")).data, { code: "EXPORT_LIMIT" });
   } finally {
     await busy.query("select pg_advisory_unlock_all()");
     busy.release();
@@ -1656,7 +1659,7 @@ try {
   // Five an hour, each one in the audit log; an old one no longer counts.
   for (let i = 4; i <= 5; i += 1) assert.equal((await call(0, "export")).status, 200, `export ${i}`);
   const limited = await call<{ code: string }>(0, "export");
-  assert.deepEqual([limited.status, limited.data], [429, { code: "EXPORT_LIMIT" }]);
+  assert.partialDeepStrictEqual([limited.status, limited.data], [429, { code: "EXPORT_LIMIT" }]);
   assert.equal((await pool.query("select count(*)::int as n from public.audit_events where owner_id = $1 and action = 'ACCOUNT_EXPORT'", [A.owner])).rows[0].n, 5);
   // The audit log cannot be changed, so the test steps around its guard to let an hour pass and to leave no exports behind.
   const aroundTheGuard = async (sql: string, values: unknown[] = []) => {

@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import type pg from "pg";
-import { AgentKeyResolver, CHECK_AFTER_SECONDS, Heartbeats, handleAgentRequest, newAgentToken } from "../src/agent/heartbeat.ts";
+import { AgentKeyResolver, newAgentToken } from "../src/agent/session.ts";
+import { CHECK_AFTER_SECONDS, Heartbeats, handleAgentRequest } from "../src/agent/heartbeat.ts";
 import { PrivateChatPolls } from "../src/agent/private-chat.ts";
-import { sha256 } from "../src/companion-import/canonical.ts";
-import { standingRules } from "../src/chat/prompt.ts";
+import { sha256 } from "../src/base/canonical.ts";
+import { standingRules } from "../src/chat/prompt/rules.ts";
 import { MvpApiBoundary } from "../src/http/mvp-api.ts";
-import type { AuthenticatedOwnerSession, MvpHttpRequest, OwnerApiPort, OwnerSessionResolver } from "../src/http/types.ts";
+import type { AuthenticatedOwnerSession, OwnerSessionResolver } from "../src/base/session.ts";
+import type { MvpHttpRequest } from "../src/base/http.ts";
+import type { OwnerApiPort } from "../src/owner/port.ts";
 import type { AgentCommand, CommunityPort, CommunityRead } from "../src/community/port.ts";
 
 const companionId = "00000000-0000-0000-0000-0000000002a1";

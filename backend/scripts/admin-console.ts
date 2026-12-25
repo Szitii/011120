@@ -10,7 +10,8 @@ import pg from "pg";
 import { ADMIN_POOL, PgAdminDb } from "../src/admin/db.ts";
 import { createAdminServer } from "../src/admin/server.ts";
 import { ChatCatalog } from "../src/chat/models.ts";
-import { Reviewer, reviewerAccess } from "../src/admin/reviewer.ts";
+import { Reviewer } from "../src/admin/reviewer.ts";
+import { reviewerAccess } from "../src/storage/service-sign-in.ts";
 
 const port = Number(process.env.ADMIN_PORT ?? 8790);
 if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error("ADMIN_PORT must be a port from 1024 to 65535.");

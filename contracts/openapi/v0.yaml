@@ -14,6 +14,10 @@ info:
     agent's reply comes in. 503 SERVICE_UNAVAILABLE: the database did not answer in time, or the server is
     busy; the same request may be sent again.
 
+    Every error has the fields of `Problem` (type, title, status, code, messageClass, retryHint, traceId). Go by
+    `code`; for one you do not know, `retryHint` says whether asking again can help. Where the other files show
+    only `{code: …}` and what comes with it, the rest is there too, since server 0.11.0 (as application/json).
+
     Imports and the content rules (see the chat API): a part of a card that breaks them comes back as a
     candidate that cannot be approved (a finding FIELD_CONSTRAINT, "Breaks the content rules"), without
     its text. The whole import is refused with 400 CONTENT_NOT_ALLOWED when its name breaks them, or

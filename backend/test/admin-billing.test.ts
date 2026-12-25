@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
 import { request as httpRequest } from "node:http";
 import { after, it } from "node:test";
-import type { BillingOverview, OwnerBilling } from "../src/admin/billing-pages.ts";
+import type { BillingOverview, OwnerBilling } from "../src/admin/pages/billing.ts";
 import type { AdminDb, AdminFunction, Setting } from "../src/admin/db.ts";
 import { createAdminServer } from "../src/admin/server.ts";
 

@@ -6,7 +6,7 @@ import { createPgPool, PgOwnerExecutor } from "../src/persistence/postgres/index
 import { PostgresChatAdapter } from "../src/chat/postgres.ts";
 import { ChatCatalog } from "../src/chat/models.ts";
 import { PlatformChatModel } from "../src/chat/platform.ts";
-import type { ModelResult } from "../src/chat/providers.ts";
+import type { ModelResult } from "../src/connections/completion.ts";
 import type { ChatClaim } from "../src/chat/port.ts";
 import type { Chat, DailyUse, Wallet, WalletEntryPage } from "../../contracts/chat.ts";
 
