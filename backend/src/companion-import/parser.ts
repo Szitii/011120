@@ -99,7 +99,7 @@ function filledIn(text: string, name: string): string {
 
 /**
  * The trigger words of a world book entry as plain words, which is how they are looked for in the talk
- * (worldLines in chat/prompt.ts). A pattern that only lists words (/苏晚|晚晚/i) is those words; `patterns`:
+ * (worldLines in chat/prompt/context.ts). A pattern that only lists words (/苏晚|晚晚/i) is those words; `patterns`:
  * how many others there are, which nothing can be made of.
  */
 function triggerWords(keys: unknown): { words: string[]; patterns: number } {

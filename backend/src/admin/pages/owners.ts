@@ -1,4 +1,4 @@
-/** 主人: the list, one of them with their Companions and credits, and what they wrote. */
+/** 用户与聊天: the list of Owners, one of them with their Companions and credits, and what they wrote. */
 import { randomUUID } from "node:crypto";
 import { type LogPage, SOURCES, logTable } from "./log.ts";
 import { Safe, html, word, time, count, name } from "./html.ts";

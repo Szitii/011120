@@ -7,8 +7,10 @@ export const monthDay = (date: string): string => `${Number(date.slice(5, 7))}�
 export const PAUSE_MS = 30 * 60_000;
 const DEFAULT_ZONE = "Asia/Shanghai";
 
-/** A moment on the Owner's clock: `day` "11月26日", `text` "11月26日 周四 10:50". */
-/** `stamp`: the moment as a reminder mark writes it and the database reads it, "2026-11-27 08:00". */
+/**
+ * A moment on the Owner's clock: `day` "11月26日", `text` "11月26日 周四 10:50"; `stamp`: as a reminder
+ * mark writes it and the database reads it, "2026-11-27 08:00".
+ */
 export type Clock = (at: Date) => { year: string; day: string; text: string; stamp: string };
 
 /** The clock of a time zone; of Asia/Shanghai for a zone this server does not know. */

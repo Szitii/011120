@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { handleChatRequest } from "../src/http/routes.ts";
+import { handleOwnerRequest } from "../src/http/routes.ts";
 import type { ChatClaim, ChatPort, HistoryShare } from "../src/chat/port.ts";
 import { PostgresChatAdapter } from "../src/chat/postgres.ts";
 import { agentMessages, replyPrompt } from "../src/chat/prompt.ts";
@@ -8,7 +8,7 @@ import { splitShare } from "../src/chat/prompt/marks.ts";
 import { ChatReplies } from "../src/chat/replies.ts";
 import type { ChatModel } from "../src/chat/model.ts";
 import type { ReplyTrace } from "../src/chat/trace.ts";
-import type { AuthenticatedOwnerSession } from "../src/http/types.ts";
+import type { AuthenticatedOwnerSession } from "../src/base/session.ts";
 import type { MvpHttpRequest } from "../src/base/http.ts";
 import type { OwnerApiPort } from "../src/owner/port.ts";
 import { PostgresPersistenceError, type SqlExecutor } from "../src/persistence/postgres/types.ts";
@@ -35,8 +35,8 @@ it("routes a message that shares a post or a comment: words optional, malformed 
   const port = { send: async (...args: unknown[]) => { if (refuse) throw refuse; sends.push(args.filter((_, i) => i !== 3)); return { message: {}, typing: [], replying: true }; } } as unknown as ChatPort;
   const replies = { kick: () => undefined } as unknown as ChatReplies;
   const session: AuthenticatedOwnerSession = { ownerId: "00000000-0000-0000-0000-0000000001a1", owner: {} as OwnerApiPort, chat: port };
-  const send = (body: unknown) => handleChatRequest(request(`chats/${chatId}/messages`, body), session, "trace", replies);
-  const refused = (body: unknown) => send(body).then(() => "ok", (error: PostgresPersistenceError) => error.code);
+  const send = (body: unknown) => handleOwnerRequest(request(`chats/${chatId}/messages`, body), session, "trace", replies);
+  const refused = (body: unknown) => send(body).then(() => "ok", (error: { code?: string }) => error.code);
 
   assert.equal((await send({ body: " 你看这个 ", share: { kind: "POST", postId: post.toUpperCase() } }))!.status, 201);
   assert.equal((await send({ share: { kind: "COMMENT", postId: post, commentId: comment } }))!.status, 201);
@@ -53,7 +53,7 @@ it("routes a message that shares a post or a comment: words optional, malformed 
     { body: "x", share: { kind: "POST" } }, { body: "x", share: { kind: "USER", postId: post } }, { body: "x", share: { kind: "POST", postId: "nope" } },
     { body: "x", share: { kind: "POST", postId: post, commentId: comment } }, { body: "x", share: { kind: "COMMENT", postId: post } },
     { body: "x", share: { kind: "POST", postId: post, extra: 1 } }]) {
-    assert.equal(await refused(body), "INVALID_INPUT", JSON.stringify(body));
+    assert.equal(await refused(body), "INVALID_REQUEST", JSON.stringify(body));
   }
   assert.equal(sends.length, 0, "nothing refused reaches the database");
   refuse = new PostgresPersistenceError("NOT_FOUND", "shared item not found");

@@ -22,6 +22,9 @@ export interface MvpHttpResponse {
   readonly body: unknown;
 }
 
+/** 404 as every route says it: what is asked for is not there, or not the caller's. */
+export const NOT_FOUND = [404, "RESOURCE_NOT_FOUND", "The requested resource was not found."] as const;
+
 /** A request refused for what it is, before any route's own answer. `retryAfter`: seconds, for a 429. */
 export class RequestProblem extends Error {
   readonly status: number;

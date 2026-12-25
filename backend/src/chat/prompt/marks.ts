@@ -195,7 +195,7 @@ export const moodTone = (mood: CompanionMood | null | undefined): Emotion | null
 /**
  * How the model that writes a reply says that it read a crisis in the Owner's words, for the ones
  * the word list does not know: [危机:严重] or [危机:担心]. The server takes the mark out and records it
- * (replies.ts). An Owner's own agent is not asked to; a mark of its own is taken out all the same.
+ * (chat/replies.ts). An Owner's own agent is not asked to; a mark of its own is taken out all the same.
  *
  * The Owner must never read one, so it is known in the shapes models give it: other brackets or up to
  * three of them, markdown around it, never closed, or the bare words on a line of their own; and a remark in

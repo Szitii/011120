@@ -15,19 +15,22 @@ flowchart TB
     community & home & chat & account --> base
   end
   subgraph API["API 服务器 · backend/src · 一个 Node 进程，Fly 东京"]
-    http["入口：登录、限流、分发<br/>http"]
+    http["入口：登录、限流、路径表、报错<br/>http"]
     content["内容底线<br/>content"]
-    reply["聊天、家机、账号<br/>chat"]
+    reply["聊天，家机写的一切<br/>chat"]
+    rooms["家机设置、小家、私信、身份<br/>companions · home · dms · owner"]
     social["社区<br/>community"]
     agent["外部 Agent 和 AI 应用<br/>agent · mcp"]
     imports["带家机过来<br/>companion-import · chat-log"]
     byo["自带模型、外部工具<br/>connections · tools"]
-    jobs["后台任务<br/>push · accounts · errors"]
-    pg["数据库访问<br/>persistence"]
-    http --> content --> reply & social & imports
+    money["购买和会员<br/>billing"]
+    jobs["账号、推送、错误<br/>accounts · push · errors"]
+    pg["公共底座：取值检查、认密钥、数据库访问<br/>base · persistence · storage"]
+    http --> content --> reply & rooms & social & imports
     http --> agent --> content
+    http --> money & jobs
     reply --> byo
-    reply & social & agent & imports & jobs --> pg
+    reply & rooms & social & agent & imports & byo & money & jobs --> pg
   end
   connector["用户电脑上的 Agent<br/>connectors"]
   admin["管理后台 · 另一个 Node 进程<br/>backend/src/admin<br/>只在 Tailscale 网络里能打开"]
@@ -45,6 +48,8 @@ flowchart TB
 ```
 
 - 没有编译步骤，Node 24 直接运行 TypeScript。线上入口是 `http/supabase-mobile-server.ts`，本地开发是 `dev/mobile-http-server.ts`。
+- 每个模块的接口写在自己文件夹的 `http.ts` 里，哪条路径归谁在 `http/routes.ts` 和 `http/mvp-api.ts`。
+- 引用只往下走：`base/` 运行时不引用别的模块（只在类型里提到），`http/` 和 `admin/` 只被入口引用，文件之间没有环。`backend/test/module-graph.test.ts` 会拦住绕回去的。
 - MCP 有两个方向：`mcp/` 是别的 AI 应用进来，`tools/mcp.ts` 是家机出去用工具。
 
 ## 一个请求怎么走
@@ -53,10 +58,12 @@ flowchart TB
 2. **登录**：每个请求都问一次 Supabase“这是谁”，退出登录、改密码后旧令牌立刻失效。Agent 的 Key（`cak_` 开头）查我们自己的表。
 3. **准入**（`http/mvp-api.ts`）：账号停用的，只能用官方对话。后台开关 `LEGAL_REQUIRED`、`ADULTS_ONLY` 打开时，没同意现行协议或不满足年龄要求的，只能办这两件事、用官方对话、导出、注销。用户被拦时，TA 的 Agent Key 也一起被拦。过了这一步才读请求内容。
 4. **内容底线**（`content/`）：违法和涉未成年的内容返回 400。聊天、语音、人设、导入由各自的代码查，不在这一步；反馈和举报故意不查。家机写的内容在存回数据库前也查。
-5. **分发**：`agent/`、`community/http.ts`、`chat/http.ts`（末尾的 `ROUTES` 列出全部路径），其余在 `http/mvp-api.ts`。
+5. **分发**：Agent 的 Key 只能走 `agent/heartbeat.ts`。用户的依次问 `billing/http.ts`、`community/http.ts`、`http/routes.ts`（开头写着它的每条路径）、`http/mvp-api.ts` 的 `ROUTES`，第一个认得这条路径的来回答。
 6. **数据库**：`PgOwnerExecutor` 在一个事务里切换到 `companion_api` 角色、写入用户编号、执行一个函数。函数自己核对数据归谁，所以 TypeScript 写错也读不到别人的数据。每条语句有时限，一个用户占不满连接。
 
 `/mcp` 不走 1–3，自己限流、验 Key、判断准入（`mcp/server.ts`）：第 3 步加了限制，那里也要加。它的工具没有另外的规则，都转给 `agent/`。`/store/apple`（苹果发来的购买和退款通知）也不走：没有人登录，只认苹果的签名，另有限流（`billing/http.ts`）。
+
+报错都是一个样子（`http/problem.ts`）：错误码、能不能重试、编号。路由只回一个错误码的，出门前补齐其余字段。
 
 500、503 和数据库约束或授权拒绝的请求，会在日志里留一行 `api_error`（`errors/fault-log.ts`），里面的 `traceId` 和返回给 App 的一样。
 
@@ -116,7 +123,8 @@ flowchart TB
 改的时候不要让它们牵得更多。
 
 - App 里 `chat` 和 `community`、`messages`、`dms` 互相引用最多，改一块要检查另一块。
-- `chat/http.ts` 不只管聊天，私信、小家、余额、官方对话、推送设备、注销也在里面。
+- 服务器的接口已经按模块分开，但它们用的数据库调用还都在 `chat/port.ts` 和 `chat/postgres.ts`：小家、私信、账号、推送也在里面。加新功能时，像 `billing/` 那样自己带一个 `port.ts` 或 `postgres.ts`。
+- 服务器还剩两处互相引用的文件夹：`chat` 和 `tools`；`companion-import`、`chat-log` 和 `content`。
 - 管理后台复用 `chat/` 的模型清单、提示词和加密代码。
 - `ChatScreen.tsx`、`CommunityScreen.tsx`、`App.tsx` 都超过 2000 行，新功能放进新文件。
 

@@ -2,7 +2,7 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import type pg from "pg";
 import { ApiAuthenticationError } from "../base/http.ts";
-import type { AuthenticatedOwnerSession, OwnerSessionResolver } from "../http/types.ts";
+import type { AuthenticatedOwnerSession, OwnerSessionResolver } from "../base/session.ts";
 import { AgentKeyResolver } from "../agent/session.ts";
 import type { BillingDoor } from "../billing/http.ts";
 import { PostgresBillingAdapter } from "../billing/postgres.ts";

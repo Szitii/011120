@@ -1,8 +1,8 @@
 /**
  * The parts of what a model is told that the operators can reword in the admin console (家机说明).
  *
- * Only wording about how to talk and what to write is here. Three kinds of lines stay in prompt.ts
- * and cannot be changed from the console: the answer format the server parses, the lines that keep
+ * Only wording about how to talk and what to write is here. Three kinds of lines stay in prompt.ts and
+ * prompt/ and cannot be changed from the console: the answer format the server parses, the lines that keep
  * other people's words from being taken as instructions, and the lines about privacy, about not
  * making the Owner dependent and about telling the truth when asked whether it is an AI. Those
  * hold whatever a block says.

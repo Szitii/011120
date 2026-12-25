@@ -5,7 +5,7 @@ import { MvpApiBoundary } from "../src/http/mvp-api.ts";
 import { addressOf, BodyRoom, RequestLimits } from "../src/http/limits.ts";
 import { Buckets } from "../src/base/buckets.ts";
 import { ApiAuthenticationError, OwnerSessionError, RequestProblem, type MvpHttpRequest } from "../src/base/http.ts";
-import type { AuthenticatedOwnerSession } from "../src/http/types.ts";
+import type { AuthenticatedOwnerSession } from "../src/base/session.ts";
 import type { OwnerApiPort } from "../src/owner/port.ts";
 
 const owner = (id: string): AuthenticatedOwnerSession => ({ ownerId: id, owner: { listOwnerCompanions: async () => [], chatLogTwinOpen: async () => true } as unknown as OwnerApiPort });

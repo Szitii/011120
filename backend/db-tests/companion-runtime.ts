@@ -527,7 +527,8 @@ try {
     const quiet = await makeCompanion("QuietNewcomer");
     assert.deepEqual([(await portA.firstWordBegin(quiet)).status, await due()], ["NOT_DUE", []], "switched off: nobody speaks first");
     await setFeature("COMPANION_GREETING", true);
-    for (const seeded of [A.companion, B.companion]) await older(seeded, 2 * 24 * 60);
+    // Everybody but the newcomer, however long the suites before this one took: from two minutes on those would be due as well.
+    await pool.query("update public.companions set created_at = created_at - interval '2 days' where id <> $1", [quiet]);
     assert.deepEqual(await due(), [], "the ones made long ago never");
     assert.equal((await portA.firstWordBegin(A.companion)).status, "NOT_DUE");
     await pool.query("update companion_private.schema_migrations set applied_at = now() + interval '1 minute' where name = '202612230137_memory_and_first_word'");

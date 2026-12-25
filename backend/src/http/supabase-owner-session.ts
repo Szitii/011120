@@ -5,12 +5,11 @@ import { PostgresCommunityAdapter } from "../community/postgres.ts";
 import { PostgresOwnerAdapter } from "../owner/postgres.ts";
 import { PgOwnerExecutor } from "../persistence/postgres/client.ts";
 import { persistenceError } from "../persistence/postgres/types.ts";
+import { isUuid } from "../base/fields.ts";
 import { ApiAuthenticationError, OwnerSessionError } from "../base/http.ts";
-import type { AuthenticatedOwnerSession, OwnerSessionResolver } from "./types.ts";
+import type { AuthenticatedOwnerSession, OwnerSessionResolver } from "../base/session.ts";
 import { storageDropPictures, storagePictures } from "../chat/pictures.ts";
 import { LEGAL_VERSIONS } from "../legal.ts";
-
-const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 /**
  * When the password was last typed for the sign-in behind this token, in milliseconds: the newest
@@ -97,7 +96,7 @@ export class SupabaseOwnerSessionResolver implements OwnerSessionResolver {
       ...(ageGate ? { ageGate } : {}),
       ...(legalGate ? { legalGate } : {}),
       ...(at === undefined ? {} : { signedInAt: at }),
-      ...(typeof signInId === "string" && UUID.test(signInId) ? { signInId } : {}),
+      ...(isUuid(signInId) ? { signInId } : {}),
       owner: new PostgresOwnerAdapter(executor),
       community: new PostgresCommunityAdapter(executor),
       chat: new PostgresChatAdapter(executor),
@@ -134,13 +133,13 @@ export class SupabaseOwnerSessionResolver implements OwnerSessionResolver {
       }
       // It looks for the sign-in only after it has checked the signature, so the token's subject is true.
       const { sub } = code === "session_not_found" ? claimsOf(bearerToken) : {};
-      if (typeof sub === "string" && UUID.test(sub)) return { subject: sub, signedOut: true };
+      if (isUuid(sub)) return { subject: sub, signedOut: true };
       throw new ApiAuthenticationError("INVALID_TOKEN");
     }
     if (!response.ok) unavailable(new Error(`The sign-in service answered ${response.status}.`));
     if (!payload || typeof payload !== "object") return unavailable(new Error("The sign-in service's answer cannot be read."));
     if (payload.role !== "authenticated" || payload.is_anonymous === true
-      || typeof payload.id !== "string" || !UUID.test(payload.id)) {
+      || !isUuid(payload.id)) {
       throw new ApiAuthenticationError("INVALID_TOKEN");
     }
     return { subject: payload.id };

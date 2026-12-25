@@ -131,7 +131,7 @@ type Answering = Pick<ChatClaim, "reach" | "noExplicit" | "grave"> & { companion
 
 /**
  * 危机关怀: only when the Owner's words since it last spoke show thoughts of suicide or self-harm
- * (crisis.ts). For a clear intent or plan (HIGH) it also gets the help lines to pass on; which
+ * (chat/crisis.ts). For a clear intent or plan (HIGH) it also gets the help lines to pass on; which
  * numbers it may give is the operators' block, so it is told not to make any up. For a day after
  * something that serious, one line keeps it in mind.
  */

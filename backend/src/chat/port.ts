@@ -1,3 +1,7 @@
+/**
+ * What the server asks of the database for the Owner (`ChatPort`; postgres.ts does it), and the shapes of what it hands a turn.
+ * More than the chat: 小家, 私信, the account and notifications are asked for through it too (docs/design/ARCHITECTURE.md, 边界不清的地方).
+ */
 import type { ChatActivity, ChatImageInput, ChatSettings, ChatShareInput, CompanionMood, ConnectionFailure, DiaryEntry, DiarySettings, MoodWord, OwnerCity } from "../../../contracts/chat.ts";
 import type { CompanionAction } from "../../../contracts/companion-actions.ts";
 import type { Connection } from "../connections/model.ts";
@@ -108,7 +112,7 @@ export interface ChatClaim {
   life?: LifeDay[];
   /** Server only, set before the prompt is written: the operators' switch CONTENT_SEXUAL_BLOCK is on. */
   noExplicit?: boolean;
-  /** Server only: the Owner said something very serious in the last day that `history` no longer holds (lately in prompt.ts). */
+  /** Server only: the Owner said something very serious in the last day that `history` no longer holds (lately in prompt/context.ts). */
   grave?: boolean;
 }
 
@@ -165,7 +169,6 @@ export type Reach = { kind: "GREETING" } | { kind: "REMINDER"; note: string; due
  */
 export interface ReminderChange { set?: { at: string | null; note: string }[]; cancel?: string[] }
 
-/** chat_reach_begin: a turn was queued in `chatId`, or why none was. */
 /**
  * A picture in the conversation as a turn gets it. `description`: what the picture-reading model
  * made of it, null while nobody has looked (after `tries` attempts: 2 and still null, it cannot be
@@ -198,6 +201,7 @@ export interface OwnerPost { postId: string; postedAt: string; body: string; ima
 /** A picture's bytes, as a model request carries them. */
 export interface Picture { mime: "image/jpeg" | "image/png" | "image/webp"; base64: string }
 
+/** chat_reach_begin: a turn was queued in `chatId`, or why none was. */
 export type ReachStart = { status: "QUEUED"; chatId: string } | { status: "OFF" | "BUSY" | "NOT_DUE" };
 
 export type ChatOutcome = "SENT" | "PASSED" | "BLOCKED" | "ERROR" | "UNAVAILABLE" | "DISABLED" | "QUOTA";
@@ -614,8 +618,7 @@ export interface ChatPort {
   saveDiarySettings(companionId: string, settings: DiarySettings): Promise<unknown>;
   /** Server only: start an entry if one is due. */
   diaryBegin(companionId: string): Promise<DiaryStart>;
-  /** Server only: book the model call for an entry (like reserve). */
-  /** `step`: a further call for the same entry, by name. */
+  /** Server only: book the model call for an entry (like reserve). `step`: a further call for the same entry, by name. */
   diaryReserve(entryId: string, claimId: string, booking: Booking, step?: string): Promise<ReservationDecision>;
   /** Server only: keep the entry (body) or mark the attempt failed (null). The entry, or null if not kept. */
   diaryFinish(entryId: string, claimId: string, body: string | null): Promise<DiaryEntry | null>;

@@ -1,3 +1,4 @@
+/** What the server asks of the database for owner/http.ts, the imports and the papers; postgres.ts does it. */
 import type { LegalKey, LegalStatus } from "../../../contracts/legal.ts";
 import type { ActiveIdentityContext, CompanionIdentity, CompanionProfile, ControlsPatch, ControlsResource, ImportReview, LifeContinuityCollection, LifeEventInboxCollection, LifeEventInboxItem, OwnerCompanionSummary, ProjectionResult, ProjectionSelection, WorldCollection } from "../../../contracts/owner.ts";
 import type { ImportFinding, ImportSourceFormat, NormalizedIdentityDraft } from "../companion-import/types.ts";

@@ -2,7 +2,8 @@
 import { hasCredential, hasPromptInjection } from "../base/private-text.ts";
 import type { MvpHttpRequest, MvpHttpResponse } from "../base/http.ts";
 import type { DiarySettings } from "../../../contracts/chat.ts";
-import { invalid, notFound, id, body, retryKey, text, DATE, cursor, type Call } from "../base/route.ts";
+import { invalid, notFound, id, body, retryKey, text, DATE, cursor } from "../base/fields.ts";
+import type { Call } from "../base/route.ts";
 
 /** startDate "YYYY-MM-DD" or null; the database checks the day exists, the range and the time zone. */
 function anniversary(request: MvpHttpRequest): [string | null, string, number] {
@@ -67,7 +68,7 @@ export async function daysRoute(call: Call): Promise<MvpHttpResponse> {
   const { title, date } = body(request, ["title", "date"]);
   const named = text(title, 20);
   if (typeof date !== "string" || !DATE.test(date) || hasCredential(named) || hasPromptInjection(named)) return invalid();
-  return response(201, await port.addDay(companionId, named, date, retryKey(request, session.ownerId)));
+  return response(201, await port.addDay(companionId, named, date, retryKey(request, "chat", session.ownerId)));
 }
 
 export async function badgeWallRoute(call: Call): Promise<MvpHttpResponse> {

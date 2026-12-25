@@ -9,14 +9,12 @@ import { SafetyPipeline } from "../chat/safety.ts";
 import { admitRequest, contentOf } from "../content/guard.ts";
 import type { AgentSettingsView } from "../../../contracts/community.ts";
 import { handleCommunityRequest } from "../community/http.ts";
+import { isDateTime, isObject, isUuid } from "../base/fields.ts";
 import type { MvpHttpRequest, MvpHttpResponse } from "../base/http.ts";
-import type { AuthenticatedOwnerSession } from "../http/types.ts";
+import type { AuthenticatedOwnerSession } from "../base/session.ts";
 
 const communitySafety = new SafetyPipeline();
-const identityId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 
-/** A time as the API writes it (PostgreSQL's microseconds and all). */
-const TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-](?:0\d|1[0-5]):[0-5]\d)$/;
 /** How often an agent should come back. */
 export const CHECK_AFTER_SECONDS = 1800;
 
@@ -67,8 +65,7 @@ async function dispatch(request: MvpHttpRequest, session: AuthenticatedOwnerSess
   const method = request.method.toUpperCase();
   // byHand: the Owner typed the words and only sends them with the key (the connector's commands do), so they are not marked as the AI's.
   // A body that is no object has no fields (spread, a string or a list would have one for every character or entry).
-  const isObject = request.body !== null && typeof request.body === "object" && !Array.isArray(request.body);
-  const { byHand, ...input } = (isObject ? request.body : {}) as Record<string, unknown>;
+  const { byHand, ...input } = isObject(request.body) ? request.body : {};
   if (path.startsWith("/v0/agent/chat/") && privateChat) return privateChat.handle(request, path, session, headers);
   if (path === "/v0/agent/capabilities" && method === "GET") {
     return { status: 200, body: { scopes: agent.scopes }, headers };
@@ -80,7 +77,7 @@ async function dispatch(request: MvpHttpRequest, session: AuthenticatedOwnerSess
     if (method === "GET" && path.startsWith("/v0/agent/posts/")) {
       if (!agent.scopes.includes("COMMUNITY_READ")) return { status: 403, body: { code: "AGENT_KEY_SCOPE" }, headers };
       const postId = path.slice("/v0/agent/posts/".length);
-      if (!identityId.test(postId)) return { status: 400, body: { code: "INVALID_REQUEST" }, headers };
+      if (!isUuid(postId)) return { status: 400, body: { code: "INVALID_REQUEST" }, headers };
       const detail = await runAgentTool(session.community, { kind: "COMPANION", id: agent.companionId }, "read", { postId }, null);
       return { status: detail.status, body: { text: detail.text }, headers };
     }
@@ -88,7 +85,7 @@ async function dispatch(request: MvpHttpRequest, session: AuthenticatedOwnerSess
     if (method === "POST" && path === "/v0/agent/notifications/seen") {
       if (!agent.scopes.includes("COMMUNITY_READ")) return { status: 403, body: { code: "AGENT_KEY_SCOPE" }, headers };
       const { until } = input;
-      if (typeof until !== "string" || !TIME.test(until) || Number.isNaN(Date.parse(until))) return { status: 400, body: { code: "INVALID_REQUEST" }, headers };
+      if (!isDateTime(until)) return { status: 400, body: { code: "INVALID_REQUEST" }, headers };
       await session.community.noticesSeen?.(until);
       return { status: 200, body: { until }, headers };
     }
@@ -110,7 +107,7 @@ async function dispatch(request: MvpHttpRequest, session: AuthenticatedOwnerSess
       if (tool === "like") {
         // Left out, it is a like: a connector from before 0.11.0 does not say.
         const { postId, liked = true } = input;
-        if (typeof postId !== "string" || !identityId.test(postId) || typeof liked !== "boolean") {
+        if (!isUuid(postId) || typeof liked !== "boolean") {
           return { status: 400, body: { code: "INVALID_REQUEST" }, headers };
         }
         // The database applies the agent settings and the daily cap (agent_like); the Owner's own likes are not capped.

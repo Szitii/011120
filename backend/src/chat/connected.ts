@@ -1,3 +1,15 @@
+/**
+ * Companions connected to the Owner's own model key (BYOK) or own agent (EXTERNAL).
+ *
+ * BYOK: the platform writes the prompt as for its own models (persona, memories, chat rules) and
+ * calls the Owner's provider with the Owner's key; nothing is booked in the platform's ledger.
+ * EXTERNAL: the Owner's agent gets the conversation as chat messages and answers itself.
+ * Every call goes through the SSRF guard (connections/guard.ts). Companions without a connection use
+ * `platform` (the platform's models, or the dev host's fake replies).
+ *
+ * The operators' kill switches stop these too: "all models off", or the provider `owner-key`
+ * (every BYOK connection) or `owner-agent` (every EXTERNAL one).
+ */
 import { diaryPrompt, lifePrompt, memoryPrompt, parseFollowUps, parseLife, parseMemories, parsePost, parseSummary, postPrompt } from "./prompt/background.ts";
 import { parseReply, wantsLong } from "./prompt/answer.ts";
 import { promptContextCounts, replyPrompt, agentMessages } from "./prompt.ts";

@@ -269,11 +269,11 @@ export function page(title: string, at: string, body: Safe, done = false, tools:
 
 /** A titled white block of the page. */
 export const panel = (title: string | Safe, body: Safe) => html`<section class="panel"><h2>${title}</h2>${body}</section>`;
-/** A change form folded away under a link, so the page reads as the current state first. */
 /** Under a form that punishes someone: the reason reaches them (migration 0095). */
 export const TOLD = html`<p class="muted">移除、停用、封禁、下架时,原因会作为系统通知发到对方和我们的官方对话里(不说是谁举报的),对方可以在那里申诉。</p>`;
 /** Under a form that gives something back (migration 0156). */
 export const GIVEN_BACK = html`<p class="muted">对方会收到一条系统通知,说已经恢复;原因只记在日志里,不发给对方。</p>`;
+/** A change form folded away under a link, so the page reads as the current state first. */
 export const edit = (label: string, form: Safe) => html`<details class="edit"><summary>${label}</summary>${form}</details>`;
 /** A switch that reaches everyone (#140): its state, whom it reaches, and a reason and a tick before it flips. */
 export const guarded = (path: string, on: boolean, text: Safe | string, scope: string, back: string, fields: Safe) =>
@@ -292,7 +292,7 @@ export function errorPage(title: string, message: string, back: string, typed: r
     : html`<p class="muted">你刚才写的在这里,可以先复制下来:</p>${typed.map(text => html`<textarea readonly rows="8">${text}</textarea>`)}`}`);
 }
 
-/** The page with `logSeen` in each of its forms: where the log ended before the page was read (server.ts). */
+/** The page with `logSeen` in each of its forms: where the log ended before the page was read (admin/server.ts). */
 export const withSeen = (page: string, seen: string): string =>
   page.replace(/<form [^>]*method="post"[^>]*>[^]*?(?=<\/form>)/g, form => `${form}${hidden("logSeen", seen).text}`);
 

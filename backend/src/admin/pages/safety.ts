@@ -1,4 +1,4 @@
-/** 危机提醒, 内容规则, 新图片 and 程序错误. */
+/** 危机提醒, 内容安全, 新图片 and App 崩溃. */
 import { type Actor, page, panel, TOLD, GIVEN_BACK, edit, hidden, act, ownerLink, status, quick, type Me } from "./shell.ts";
 import type { Member } from "./owners.ts";
 import { Safe, html, word, time, count, name, waited } from "./html.ts";

@@ -11,7 +11,7 @@ import { PgOwnerExecutor } from "../persistence/postgres/client.ts";
 import { LEGAL_VERSIONS } from "../legal.ts";
 import { persistenceError, type SqlExecutor } from "../persistence/postgres/types.ts";
 import { ApiAuthenticationError, OwnerSessionError } from "../base/http.ts";
-import type { AuthenticatedOwnerSession, OwnerSessionResolver } from "../http/types.ts";
+import type { AuthenticatedOwnerSession, OwnerSessionResolver } from "../base/session.ts";
 
 const TOKEN = /^cak_[A-Za-z0-9_-]{43}$/;
 

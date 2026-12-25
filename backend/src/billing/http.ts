@@ -11,9 +11,8 @@
 import { randomUUID } from "node:crypto";
 import type { ApplePurchases, ApplePurchasesResult } from "../../../contracts/billing.ts";
 import { Buckets } from "../base/buckets.ts";
-import { mapError } from "../http/problem.ts";
 import { RequestProblem, type MvpHttpRequest, type MvpHttpResponse } from "../base/http.ts";
-import type { AuthenticatedOwnerSession } from "../http/types.ts";
+import type { AuthenticatedOwnerSession } from "../base/session.ts";
 import type { SqlExecutor } from "../persistence/postgres/types.ts";
 import { NotFromApple, type AppleStore } from "./apple.ts";
 import { takeNotice } from "./postgres.ts";
@@ -73,10 +72,10 @@ export class BillingDoor {
     return answer(200, { items, billing: await port.billing() } satisfies ApplePurchasesResult, traceId);
   }
 
-  /** POST /store/apple, before anybody is asked to sign in. */
-  async notice(request: MvpHttpRequest): Promise<MvpHttpResponse> {
+  /** POST /store/apple, before anybody is asked to sign in. `refused`: the answer for an error thrown on the way. */
+  async notice(request: MvpHttpRequest, refused: (error: unknown, traceId: string) => MvpHttpResponse): Promise<MvpHttpResponse> {
     const traceId = randomUUID();
-    return this.#take(request, traceId).catch((error: unknown) => mapError(error, traceId, "POST /store/apple"));
+    return this.#take(request, traceId).catch((error: unknown) => refused(error, traceId));
   }
 
   async #take(request: MvpHttpRequest, traceId: string): Promise<MvpHttpResponse> {

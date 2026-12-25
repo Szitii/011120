@@ -3,7 +3,8 @@ import { PostgresPersistenceError } from "../persistence/postgres/types.ts";
 import type { MvpHttpRequest, MvpHttpResponse } from "../base/http.ts";
 import { checkConnection } from "./model.ts";
 import type { ConnectionInput, ConnectionSaveResult, CompanionConnection } from "../../../contracts/chat.ts";
-import { invalid, notFound, id, body, type Call } from "../base/route.ts";
+import { invalid, notFound, id, body } from "../base/fields.ts";
+import type { Call } from "../base/route.ts";
 
 /** The shape of PUT .../connection; the values are checked by checkConnection. */
 function connectionInput(request: MvpHttpRequest): ConnectionInput {

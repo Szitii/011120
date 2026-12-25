@@ -1,4 +1,4 @@
-/** 活跃, 留存 and 漏斗. */
+/** 运营数据, 留存 and 漏斗. */
 import { Safe, html, count } from "./html.ts";
 import { OWNER_STATUS } from "./words.ts";
 import { page, panel, bar, percent, ownerLink, status } from "./shell.ts";

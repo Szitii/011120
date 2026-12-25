@@ -6,7 +6,8 @@ import type { CityList, OwnerCity, PlatformFeatures } from "../../../contracts/c
 import { minAppVersion, VERSION } from "../version.ts";
 import { MAX_CITY_CHARS, MAX_QUERY_CHARS, knownZone } from "../chat/weather.ts";
 import { appErrorReport } from "../errors/report.ts";
-import { UUID, invalid, notFound, id, body, retryKey, text, line, cursor, type Call } from "../base/route.ts";
+import { isObject, isUuid, invalid, notFound, id, body, retryKey, text, line, cursor } from "../base/fields.ts";
+import type { Call } from "../base/route.ts";
 
 /** 意见反馈: one message of up to 2000 characters; the App may say which build and system it is. */
 const FEEDBACK_CHARS = 2000;
@@ -29,7 +30,7 @@ function pushDevice(request: MvpHttpRequest):
   const { platform, token, preferences = {}, mutedChats = null } = input;
   if ((platform !== "ios" && platform !== "android") || typeof preferences !== "object" || preferences === null || Array.isArray(preferences)
     || Object.entries(preferences).some(([key, value]) => !(PUSH_PREFERENCES as readonly string[]).includes(key) || typeof value !== "boolean")
-    || (mutedChats !== null && !(Array.isArray(mutedChats) && mutedChats.length <= MUTED_CHATS && mutedChats.every(one => typeof one === "string" && UUID.test(one))))) {
+    || (mutedChats !== null && !(Array.isArray(mutedChats) && mutedChats.length <= MUTED_CHATS && mutedChats.every(one => isUuid(one))))) {
     return "INVALID_PUSH_DEVICE";
   }
   if (typeof token !== "string" || !PUSH_TOKEN.test(token)) return "INVALID_PUSH_TOKEN";
@@ -46,10 +47,6 @@ const AVATAR = /^(?:preset:[a-z0-9][a-z0-9_-]{0,39}|upload:[0-9a-f]{8}(?:-[0-9a-
 /** Closing the account asks for a sign-in this recent: long enough to type a password and confirm. */
 const FRESH_SIGN_IN_MS = 10 * 60 * 1000;
 
-/**
- * PUT /v0/owner/city: one of the picker's places, or null. The name is told to the Companion, so it
- * gets the same scan as the phrase; the database checks the ranges again.
- */
 /** PUT /v0/owner/birth-date: { birthDate: "YYYY-MM-DD" }, a real day (the database checks the range). */
 function birthDate(request: MvpHttpRequest): string {
   const { birthDate: value } = body(request, ["birthDate"]);
@@ -58,11 +55,15 @@ function birthDate(request: MvpHttpRequest): string {
   return !Number.isNaN(day.getTime()) && day.toISOString().slice(0, 10) === value ? value : invalid();
 }
 
+/**
+ * PUT /v0/owner/city: one of the picker's places, or null. The name is told to the Companion, so it
+ * gets the same scan as the phrase; the database checks the ranges again.
+ */
 function ownerCity(request: MvpHttpRequest): OwnerCity | null {
   const { city } = body(request, ["city"]);
   if (city === null) return null;
-  if (!city || typeof city !== "object" || Array.isArray(city)) return invalid();
-  const { name, latitude, longitude, timeZone, ...rest } = city as Record<string, unknown>;
+  if (!isObject(city)) return invalid();
+  const { name, latitude, longitude, timeZone, ...rest } = city;
   const named = line(name, MAX_CITY_CHARS);
   const degrees = (value: unknown, limit: number) => typeof value === "number" && Number.isFinite(value) && Math.abs(value) <= limit;
   if (Object.keys(rest).length > 0 || hasCredential(named) || hasPromptInjection(named) || !degrees(latitude, 90) || !degrees(longitude, 180)
@@ -167,7 +168,7 @@ export async function supportRoute(call: Call): Promise<MvpHttpResponse> {
   if (!(appVersion === undefined || appVersion === null || (typeof appVersion === "string" && Array.from(appVersion.trim()).length <= 40))
     || !(platform === undefined || platform === null || FEEDBACK_PLATFORMS.includes(platform as string))) return invalid();
   return response(201, await port.sendSupport(text(message, FEEDBACK_CHARS), typeof appVersion === "string" ? appVersion.trim() || null : null,
-    (platform as string | undefined) ?? null, retryKey(request, session.ownerId)));
+    (platform as string | undefined) ?? null, retryKey(request, "chat", session.ownerId)));
 }
 
 export async function covenantRoute(call: Call): Promise<MvpHttpResponse> {

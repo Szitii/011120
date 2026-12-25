@@ -1,3 +1,4 @@
+/** A value as one text however its fields are ordered, and the hash of it. */
 import { createHash } from "node:crypto";
 
 export function sha256(value: string | Uint8Array): string {

@@ -2,7 +2,8 @@
 import type { MvpHttpResponse } from "../base/http.ts";
 import type { ToolConnectRefusal } from "../../../contracts/chat.ts";
 import { McpError } from "./mcp.ts";
-import { invalid, notFound, id, body, type Call } from "../base/route.ts";
+import { invalid, notFound, id, body } from "../base/fields.ts";
+import type { Call } from "../base/route.ts";
 
 /** A tool server's token: 8 to 512 printable characters, no spaces. */
 const TOOL_TOKEN = /^[\x21-\x7e]{8,512}$/;

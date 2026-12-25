@@ -1,5 +1,9 @@
+/**
+ * The front door of the API: who is asking, whether the account may, the limits, reading the body and the content
+ * rules, and then the module that answers. An error thrown anywhere on the way becomes an answer here (problem.ts).
+ */
 import { randomUUID } from "node:crypto";
-import { handleChatRequest } from "./routes.ts";
+import { handleOwnerRequest } from "./routes.ts";
 import { PrivateChatPolls } from "../agent/private-chat.ts";
 import { handleAgentRequest, Heartbeats } from "../agent/heartbeat.ts";
 import { MCP_ROUTE, McpDoor } from "../mcp/server.ts";
@@ -15,10 +19,11 @@ import { CHAT_LOG_PARSER_VERSION } from "../chat-log/twin.ts";
 import { AI_CHAT_PARSER_VERSION } from "../companion-import/ai-chat.ts";
 import { LETTER_PARSER_VERSION } from "../companion-import/letter.ts";
 import { callerOf, RequestLimits } from "./limits.ts";
-import { ApiAuthenticationError, OwnerSessionError, RequestProblem, type MvpHttpRequest, type MvpHttpResponse } from "../base/http.ts";
-import type { AuthenticatedOwnerSession, OwnerSessionResolver } from "./types.ts";
-import { NOT_FOUND, problem, json, mapError } from "./problem.ts";
-import { invalid, header, type Handler } from "../base/fields.ts";
+import { ApiAuthenticationError, NOT_FOUND, OwnerSessionError, RequestProblem, type MvpHttpRequest, type MvpHttpResponse } from "../base/http.ts";
+import type { AuthenticatedOwnerSession, OwnerSessionResolver } from "../base/session.ts";
+import { problem, json, mapError, wholeProblem } from "./problem.ts";
+import { invalid, header } from "../base/fields.ts";
+import type { Handler } from "../base/route.ts";
 import { getIdentityContext, listOwnerCompanions, listWorldItems, projectSocialPersona, getCompanionProfile, listLifeContinuity, listLifeEventInbox, acknowledgeLifeEvent, readLifeEventInbox, getControls, updateControls } from "../owner/http.ts";
 import { countingRefusals, createCompanionImport, readChatLogSpeakers, createChatLogImport, createAiChatImport, getLetterRequest, createLetterImport, getCompanionImportReview, approveCompanionImport } from "../companion-import/http.ts";
 import { getLegal, acceptLegal } from "../accounts/legal-http.ts";
@@ -32,6 +37,7 @@ const authenticate = async (
   return limits.session(match?.[1], request.address, token => resolver.resolve(token));
 };
 
+/** What works through the Owner's owner port. The other paths: routes.ts, community/http.ts, billing/http.ts; an agent key's: agent/heartbeat.ts. */
 const ROUTES: readonly (readonly [method: string, path: RegExp, handler: Handler])[] = [
   ["GET", /^\/v0\/legal$/, getLegal],
   ["PUT", /^\/v0\/legal\/accept$/, acceptLegal],
@@ -112,7 +118,7 @@ export class MvpApiBoundary {
       // Where an AI app looks for the sign-in page of an MCP server: there is none, the key is all.
       if (sent.url.startsWith("/.well-known/")) return problem(...NOT_FOUND, traceId);
       const url = URL.parse(sent.url, "https://api.companion-social.invalid");
-      if (url === null) throw invalid("The request address is not valid.");
+      if (url === null) return invalid("The request address is not valid.");
       const pathname = url.pathname.replace(/\/$/, "") || "/";
       const method = sent.method.toUpperCase();
       const session = await authenticate(sent, this.#sessions, this.#limits);
@@ -144,15 +150,15 @@ export class MvpApiBoundary {
       const who = callerOf(session);
       this.#limits.costly(who, method, pathname);
       const request = sent.read === undefined ? sent : { ...sent, body: await sent.read(who) };
-      if (session.agent !== undefined) return await handleAgentRequest(request, session, traceId, this.#heartbeats, this.#privateChatPolls);
+      if (session.agent !== undefined) return wholeProblem(await handleAgentRequest(request, session, traceId, this.#heartbeats, this.#privateChatPolls), traceId);
       // No words of anybody in it, so nothing for the content rules to read.
       const billing = await this.#billing?.handle(request, session, traceId);
       if (billing) return billing;
       const stored = await admitRequest(request, contentOf(session));
       const community = await handleCommunityRequest(request, session, traceId);
-      if (community) return await stored(community);
-      const chat = await handleChatRequest(request, session, traceId, this.#replies, this.#catalog, this.#connections, this.#tools);
-      if (chat) return await stored(chat);
+      if (community) return wholeProblem(await stored(community), traceId);
+      const owned = await handleOwnerRequest(request, session, traceId, this.#replies, this.#catalog, this.#connections, this.#tools);
+      if (owned) return wholeProblem(await stored(owned), traceId);
 
       for (const [routeMethod, path, handler] of ROUTES) {
         const match = routeMethod === method ? path.exec(pathname) : null;

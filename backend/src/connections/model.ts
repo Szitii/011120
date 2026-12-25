@@ -1,14 +1,6 @@
 /**
- * Companions connected to the Owner's own model key (BYOK) or own agent (EXTERNAL).
- *
- * BYOK: the platform writes the prompt as for its own models (persona, memories, chat rules) and
- * calls the Owner's provider with the Owner's key; nothing is booked in the platform's ledger.
- * EXTERNAL: the Owner's agent gets the conversation as chat messages and answers itself.
- * Every call goes through the SSRF guard (guard.ts). Companions without a connection use
- * `platform` (the platform's models, or the dev host's fake replies).
- *
- * The operators' kill switches stop these too: "all models off", or the provider `owner-key`
- * (every BYOK connection) or `owner-agent` (every EXTERNAL one).
+ * An Owner's own model key (BYOK) or own agent (EXTERNAL): what they may enter, the call itself
+ * (through the SSRF guard, guard.ts), and trying it out. Who speaks through one: chat/connected.ts.
  */
 import { readCompletion, refusesContent, type ModelResult } from "./completion.ts";
 import { stripModelInternalMarkup } from "../base/internal-output.ts";
@@ -106,7 +98,7 @@ async function ask(post: PostJson, connection: Connection, secret: string, messa
     : connection.provider === "custom" ? send({ max_completion_tokens: THINKING_TOKENS }) : answer;
 }
 
-/** The company will not take what was said (providers.ts). */
+/** The company will not take what was said (completion.ts). */
 const refusal = ({ status, body }: PostResult): boolean => refusesContent(status, JSON.stringify(body ?? "").slice(0, 500));
 
 /** What an HTTP error from the Owner's provider or agent means for the Owner. */

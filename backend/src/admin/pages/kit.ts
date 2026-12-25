@@ -1,4 +1,4 @@
-/** The console's own characters, skills and tool servers, and the skills Owners handed in. */
+/** 模板与技能: the console's own characters, skills and tool servers, and the skills Owners handed in. */
 import { Safe, html, word, time, count } from "./html.ts";
 import { REASONS } from "./words.ts";
 import { page, panel, edit, hidden, act, ownerLink } from "./shell.ts";

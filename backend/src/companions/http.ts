@@ -1,6 +1,6 @@
 /** What the Owner sets on a Companion: settings, persona, memories, skills, world book, reminders; and deleting it. */
 import { MAX_WORLD_BODY_LENGTH, MAX_WORLD_KEY_LENGTH, MAX_WORLD_KEYS } from "../companion-import/policy.ts";
-import { hasSaidPassword } from "../base/private-text.ts";
+import { hasActiveContent, hasCredential, hasPii, hasPromptInjection, hasSaidPassword } from "../base/private-text.ts";
 import type { MvpHttpRequest, MvpHttpResponse } from "../base/http.ts";
 import type { ChatModelList, ChatSettings, CompanionPersona, MemoryRefusal, PersonaRefusal, SharedSkillRefusal, SkillRefusal, WorldEntryRefusal } from "../../../contracts/chat.ts";
 import type { ChatCatalog } from "../chat/models.ts";
@@ -9,7 +9,17 @@ import { checkRules } from "../chat/reply-rules.ts";
 import type { ChatPort } from "../chat/port.ts";
 import { OWN_VOICE, type Voices } from "../chat/voices.ts";
 import { aboutChild, admit, refuse, storedItem, textOf } from "../content/guard.ts";
-import { invalid, notFound, id, dropped, body, personaRefusal, REPORT_REASONS, retryKey, text, line, cursor, type Call } from "../base/route.ts";
+import { invalid, notFound, id, body, retryKey, text, line, cursor } from "../base/fields.ts";
+import { dropped, REPORT_REASONS, type Call } from "../base/route.ts";
+
+/**
+ * Why a persona text cannot be kept, or null. The same scan an imported card gets: the text goes to
+ * the model with every reply, and the Owner may copy it to the public profile.
+ */
+function personaRefusal(text: string): PersonaRefusal["reason"] | null {
+  return hasCredential(text) ? "CREDENTIAL" : hasPromptInjection(text) ? "INSTRUCTION" : hasActiveContent(text) ? "LINK"
+    : hasPii(text) ? "PRIVATE_DATA" : null;
+}
 
 /** The stored persona as the Owner reads and edits it: each field one text, as the models are told it. */
 function personaView(stored: unknown): CompanionPersona {
@@ -80,6 +90,10 @@ function settings(request: MvpHttpRequest, voices: Voices | undefined): ChatSett
   } as ChatSettings;
 }
 
+/**
+ * The models the platform offers: enabled in the catalog with a key configured. One the operators
+ * switched off for now stays listed as not available, so a Companion that chose it still shows it.
+ */
 async function models(port: ChatPort, catalog: ChatCatalog | undefined): Promise<ChatModelList> {
   const offered = catalog?.models.filter(m => catalog.usable(m)) ?? [];
   if (catalog === undefined || offered.length === 0) return { items: [], defaultModel: null };
@@ -129,7 +143,7 @@ export async function memoriesRoute(call: Call): Promise<MvpHttpResponse> {
   // A memory is sent to the model with every reply: no keys or passwords in it.
   const memory = memoryId !== null && words === undefined ? null : text(words, 500);
   if (memory !== null && hasSaidPassword(memory)) return response(422, { code: "MEMORY_REFUSED", reason: "CREDENTIAL" } satisfies MemoryRefusal);
-  if (memoryId === null) return response(201, await port.addMemory(companionId, memory!, retryKey(request, session.ownerId)));
+  if (memoryId === null) return response(201, await port.addMemory(companionId, memory!, retryKey(request, "chat", session.ownerId)));
   if (!(important === undefined ? memory !== null : typeof important === "boolean")) return invalid();
   return response(200, await port.updateMemory(companionId, memoryId, memory, important as boolean | undefined ?? null));
 }

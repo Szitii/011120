@@ -12,7 +12,7 @@ import { Voices, VoiceCatalog } from "../src/chat/voices.ts";
 import { CARING_WAY_OUT, contentBoundaries, settingOf, stops, storedItem, wayOut, type ContentPort } from "../src/content/guard.ts";
 import { contentCategory } from "../src/content/rules.ts";
 import { MvpApiBoundary } from "../src/http/mvp-api.ts";
-import type { AuthenticatedOwnerSession } from "../src/http/types.ts";
+import type { AuthenticatedOwnerSession } from "../src/base/session.ts";
 import type { OwnerApiPort } from "../src/owner/port.ts";
 import { PostgresPersistenceError } from "../src/persistence/postgres/types.ts";
 import type { CommunityPort } from "../src/community/port.ts";
@@ -254,6 +254,9 @@ describe("content rules over older texts that go out now", () => {
     assert.equal((await bad.send("POST", `community/agent/drafts/${id(20)}/publish${asCompanion}`)).code, "CONTENT_NOT_ALLOWED");
     assert.deepEqual(bad.calls, []);
     assert.equal((await bad.send("POST", `community/agent/drafts/${id(20)}/discard${asCompanion}`)).status, 200);
+    // An id reads the same in capitals.
+    const lettered = "abcdefab-0000-4000-8000-00000000000a", capitals = api(false, { community: { agentDrafts: async () => ({ items: [{ id: lettered, body: ILLEGAL }] }) } });
+    assert.equal((await capitals.send("POST", `community/agent/drafts/${lettered.toUpperCase()}/publish${asCompanion}`)).code, "CONTENT_NOT_ALLOWED");
     const counted = api(false, drafts(EXPLICIT));
     assert.equal((await counted.send("POST", `community/agent/drafts/${id(20)}/publish${asCompanion}`)).status, 200);
     assert.deepEqual(counted.notes, [["COMPANION_POST", "SEXUAL_EXPLICIT", "COUNTED", STORED]]);

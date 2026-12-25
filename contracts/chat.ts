@@ -517,12 +517,6 @@ export interface Badge {
   progress?: { now: number; target: number } | null;
 }
 
-/** GET /v0/badges: every unread count for the tab badges. */
-/**
- * GET /v0/wallet: the Owner's credits for platform models. While the platform has not turned the
- * wallet on, only the free daily budget limits chat; `daily` says how much of it is left. While it is on,
- * credits pay for what that budget does not cover (since 0.11.0; before, for every reply).
- */
 export interface DailyUse {
   /** Model calls of this Owner today (all of them when today's cost limit came first: then nothing is left either), and how many a day are free. */
   usedCalls: number;
@@ -530,6 +524,11 @@ export interface DailyUse {
   /** When today's count starts again: the next UTC midnight (ISO time). */
   resetsAt: string;
 }
+/**
+ * GET /v0/wallet: the Owner's credits for platform models. While the platform has not turned the
+ * wallet on, only the free daily budget limits chat; `daily` says how much of it is left. While it is on,
+ * credits pay for what that budget does not cover (since 0.11.0; before, for every reply).
+ */
 export type Wallet = { enabled: false; /** Missing from a server before 0.11.0. */ daily?: DailyUse } | {
   enabled: true;
   /** Missing from a server before 0.11.0. */
@@ -567,6 +566,7 @@ export interface WalletEntry {
 }
 export interface WalletEntryPage { items: WalletEntry[]; nextCursor: string | null }
 
+/** GET /v0/badges: every unread count for the tab badges. */
 export interface Badges {
   /** Unread Companion messages over every chat. */
   chats: number;

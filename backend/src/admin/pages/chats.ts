@@ -1,4 +1,4 @@
-/** Reading a private chat: asking for it, the requests, and the chat. */
+/** 私聊申请: asking to read a private chat, the requests, and the chat. */
 import type { Member } from "./owners.ts";
 import { html, word, time, count, name } from "./html.ts";
 import { page, panel, edit, hidden, act, type Me } from "./shell.ts";

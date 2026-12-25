@@ -25,7 +25,7 @@ import type { ChatClaim, ChatPort } from "./port.ts";
 
 /**
  * With CONNECTION_SECRET_KEY set, Owners may also connect their own key or agent
- * (connections/model.ts); Companions without one answer as described above. On the Supabase host
+ * (connected.ts); Companions without one answer as described above. On the Supabase host
  * it also opens the model keys the operators set in the admin console (`keys`, see model-keys.ts):
  * those can arrive while the server runs, so the platform's models are set up even with no key yet.
  *

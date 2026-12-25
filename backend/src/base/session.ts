@@ -1,3 +1,4 @@
+/** Whose a request is: the signed-in Owner (or their agent key), what they may do, and the ports that act for them. */
 import type { LocalAgentChat } from "../agent/private-chat.ts";
 import type { OwnerApiPort } from "../owner/port.ts";
 

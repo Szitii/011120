@@ -51,7 +51,7 @@ const MASKS: readonly (readonly [RegExp, string])[] = [
 ];
 
 /** The text without what may be private in it. Its length must be bounded by the caller. */
-export function maskPrivate(text: string): string {
+export function maskForLog(text: string): string {
   const masked = MASKS.reduce((value, [pattern, instead]) => value.replace(pattern, instead), maskCredentials(text));
   return replacePhones(masked, () => "[number]");
 }
@@ -59,7 +59,7 @@ export function maskPrivate(text: string): string {
 /** Masked and cut to `max` characters, without control characters; null when nothing is left. */
 function kept(value: string, max: number): string | null {
   // Cut roughly first, so that the patterns never meet a text of a megabyte.
-  const masked = maskPrivate(value.slice(0, max * 2).replace(/[^\P{Cc}\n\t]/gu, ""));
+  const masked = maskForLog(value.slice(0, max * 2).replace(/[^\P{Cc}\n\t]/gu, ""));
   return masked.trim().slice(0, max).toWellFormed().trim() || null;
 }
 

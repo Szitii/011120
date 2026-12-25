@@ -1,4 +1,4 @@
-/** The companies that are paid: their names, colours, billing pages and balances. */
+/** The companies that are paid, as the pages show them: names, colours, billing pages and balances. (Asking them: ../vendors.ts.) */
 import type { Balance } from "../../chat/model-keys.ts";
 import { Safe, html } from "./html.ts";
 import { SLOTS } from "./charts.ts";

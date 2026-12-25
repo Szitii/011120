@@ -1,4 +1,4 @@
-/** What closed accounts and deleted Companions left, and who may read or clear it. */
+/** 数据处理: what closed accounts and deleted Companions left, and who may read or clear it. */
 import { Safe, html, time, count, name } from "./html.ts";
 import { TWIN_STATUS } from "./words.ts";
 import { page, panel, edit, hidden, act, ownerLink, status, type DataLevel, type Me } from "./shell.ts";

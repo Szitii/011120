@@ -7,7 +7,7 @@ import { MvpApiBoundary } from "../src/http/mvp-api.ts";
 import { createMobileHttpServer } from "../src/http/mobile-server.ts";
 import { ApiAuthenticationError, OwnerSessionError, type MvpHttpRequest, type MvpHttpResponse } from "../src/base/http.ts";
 import type { OwnerApiPort } from "../src/owner/port.ts";
-import type { OwnerSessionResolver } from "../src/http/types.ts";
+import type { OwnerSessionResolver } from "../src/base/session.ts";
 import { MCP_ROUTE, McpDoor } from "../src/mcp/server.ts";
 import { PostgresPersistenceError } from "../src/persistence/postgres/types.ts";
 

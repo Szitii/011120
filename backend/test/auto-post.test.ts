@@ -17,7 +17,7 @@ import type { PostJson } from "../src/connections/guard.ts";
 import { ConnectedChatModel } from "../src/chat/connected.ts";
 import type { Connection } from "../src/connections/model.ts";
 import { SecretBox } from "../src/connections/secret-box.ts";
-import type { AuthenticatedOwnerSession } from "../src/http/types.ts";
+import type { AuthenticatedOwnerSession } from "../src/base/session.ts";
 import type { MvpHttpRequest } from "../src/base/http.ts";
 import type { OwnerApiPort } from "../src/owner/port.ts";
 import type { SqlExecutor } from "../src/persistence/postgres/types.ts";
@@ -221,7 +221,7 @@ it("lets a key with the draft scope hand in a post through the Companion's own p
   for (const bad of [post({ text: 7 }), post({ text: "x", visibility: "PUBLIC" }), post([]),
     post({ text: "x" }, { "Content-Type": "application/json" }), post({ text: "x" }, { "Content-Type": "text/plain", "Idempotency-Key": "agent-post-key-0001" }),
     post({ text: "x" }, { "Content-Type": "application/json", "Idempotency-Key": "short" })]) {
-    await assert.rejects(handleAgentRequest(bad, session(["COMMUNITY_DRAFT"]), "t", new Heartbeats()), { code: "INVALID_INPUT" });
+    await assert.rejects(handleAgentRequest(bad, session(["COMMUNITY_DRAFT"]), "t", new Heartbeats()), { code: "INVALID_REQUEST" });
   }
   assert.equal(commands.length, 2);
 

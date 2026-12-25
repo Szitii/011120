@@ -11,8 +11,9 @@ import { LETTER_PARSER_VERSION, LETTER_REQUEST, MAX_LETTER_CHARS, readLetter } f
 import type { AiChatImportInput } from "../../../contracts/chat.ts";
 import { CHAT_LOG_CONSENT } from "../../../contracts/legal.ts";
 import { RequestProblem } from "../base/http.ts";
-import type { AuthenticatedOwnerSession } from "../http/types.ts";
-import { type ObjectValue, invalid, requireUuid, requireString, oneOf, requireAnyObject, requireObject, type RouteContext, type Handler, idempotencyHash } from "../base/fields.ts";
+import type { AuthenticatedOwnerSession } from "../base/session.ts";
+import { type ObjectValue, invalid, requireUuid, requireString, oneOf, requireObject } from "../base/fields.ts";
+import { type RouteContext, type Handler, idempotencyHash } from "../base/route.ts";
 
 /** A character card through the import firewall, kept as a review the Owner ticks and approves. */
 const importCard = async (context: RouteContext, card: ObjectValue, parserVersion: string, idempotencyKeyHash: string, twinStatementVersion?: number) => {
@@ -59,7 +60,7 @@ export const countingRefusals = (parserVersion: string, handler: Handler): Handl
 
 export const createCompanionImport: Handler = async (context) => {
   const idempotencyKeyHash = idempotencyHash(context, "companion-import");
-  return [201, await importCard(context, requireAnyObject(context.request), parserMetadata.parserVersion, idempotencyKeyHash)];
+  return [201, await importCard(context, requireObject(context.request), parserMetadata.parserVersion, idempotencyKeyHash)];
 };
 
 /** A chat export as the request carries it: the file's text, whole. */
@@ -103,11 +104,11 @@ export const createChatLogImport: Handler = async (context) => {
 /** The last time a date can hold. */
 const LAST_TIME = 8.64e15;
 const aiChatMessages = (value: unknown): AiChatImportInput["messages"] => {
-  if (!Array.isArray(value) || value.length === 0) throw invalid("messages must be a non-empty array.");
+  if (!Array.isArray(value) || value.length === 0) return invalid("messages must be a non-empty array.");
   for (const message of value as unknown[]) {
     const { role, text, at, ...rest } = (message ?? {}) as ObjectValue;
     if ((role !== "USER" && role !== "ASSISTANT") || typeof text !== "string" || !(at === undefined || (typeof at === "number" && at >= 0 && at <= LAST_TIME))
-      || Object.keys(rest).length > 0) throw invalid("messages is invalid.");
+      || Object.keys(rest).length > 0) return invalid("messages is invalid.");
   }
   return value as AiChatImportInput["messages"];
 };
@@ -145,11 +146,11 @@ export const approveCompanionImport: Handler = async (context) => {
   const body = requireObject(context.request, ["approvedCandidateIds", "companionId"]);
   const ids = body.approvedCandidateIds;
   if (!Array.isArray(ids) || ids.length < 1 || !ids.every((value) => typeof value === "string" && value.length > 0)) {
-    throw invalid("approvedCandidateIds must be a non-empty string array.");
+    return invalid("approvedCandidateIds must be a non-empty string array.");
   }
   const approvedCandidateIds = ids as string[];
   if (new Set(approvedCandidateIds).size !== approvedCandidateIds.length) {
-    throw invalid("approvedCandidateIds must be unique.");
+    return invalid("approvedCandidateIds must be unique.");
   }
   const companionId = body.companionId === undefined ? undefined : requireUuid(body.companionId, "companionId");
   return [201, await context.session.owner.approveCompanionImport({

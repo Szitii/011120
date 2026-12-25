@@ -1,15 +1,13 @@
+/** 私信 between people (contracts/dms.ts): starting one, its messages, accepting or declining it, and reporting. */
 import { PostgresPersistenceError } from "../persistence/postgres/types.ts";
-import type { AuthenticatedOwnerSession } from "../http/types.ts";
+import type { AuthenticatedOwnerSession } from "../base/session.ts";
 import type { MvpHttpRequest, MvpHttpResponse } from "../base/http.ts";
 import type { ChatShareInput } from "../../../contracts/chat.ts";
 import type { ChatPort } from "../chat/port.ts";
 import { SafetyPipeline } from "../chat/safety.ts";
-import { invalid, notFound, id, body, sentShare, REPORT_REASONS, retryKey, text, cursor } from "../base/route.ts";
+import { invalid, notFound, id, body, retryKey, text, cursor } from "../base/fields.ts";
+import { sentShare, REPORT_REASONS } from "../base/route.ts";
 
-/**
- * The models the platform offers: enabled in the catalog with a key configured. One the operators
- * switched off for now stays listed as not available, so a Companion that chose it still shows it.
- */
 /**
  * 私信 words: 1 to 1000 characters, through the same safety scan as the community text Companions
  * write, except that telephone numbers and e-mail addresses are sent as written (the product
@@ -53,7 +51,7 @@ export async function dmRoute(request: MvpHttpRequest, session: AuthenticatedOwn
       const recipient = id(input.recipientId);
       const sent = message(input);
       if (!Array.isArray(sent)) return sent;
-      return response(201, await port.dmStart(recipient, sent[0], sent[1], retryKey(request, session.ownerId)));
+      return response(201, await port.dmStart(recipient, sent[0], sent[1], retryKey(request, "chat", session.ownerId)));
     }
     if (path.length === 5 && first === "messages" && last === "report" && method === "POST") {
       const input = body(request, ["reason", "details"]);
@@ -67,7 +65,7 @@ export async function dmRoute(request: MvpHttpRequest, session: AuthenticatedOwn
     if (part === "messages" && method === "POST") {
       const sent = message(body(request, ["body", "share"]));
       if (!Array.isArray(sent)) return sent;
-      return response(201, await port.dmSend(conversation, sent[0], sent[1], retryKey(request, session.ownerId)));
+      return response(201, await port.dmSend(conversation, sent[0], sent[1], retryKey(request, "chat", session.ownerId)));
     }
     if (part === "read" && method === "PUT") {
       const { messageId } = request.body === undefined ? {} : body(request, ["messageId"]);

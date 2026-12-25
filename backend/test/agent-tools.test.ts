@@ -4,7 +4,7 @@ import { runAgentTool } from "../src/community/text-tools.ts";
 import { handleCommunityRequest } from "../src/community/http.ts";
 import { PostgresCommunityAdapter } from "../src/community/postgres.ts";
 import type { AgentCommand, CommunityPort, CommunityRead } from "../src/community/port.ts";
-import type { AuthenticatedOwnerSession } from "../src/http/types.ts";
+import type { AuthenticatedOwnerSession } from "../src/base/session.ts";
 import type { MvpHttpRequest } from "../src/base/http.ts";
 import type { OwnerApiPort } from "../src/owner/port.ts";
 import { PostgresPersistenceError, type SqlExecutor } from "../src/persistence/postgres/types.ts";
@@ -277,7 +277,7 @@ it("serves tools, settings and drafts under /v0/community/agent and checks every
     headers: { "Content-Type": "application/json", ...(key ? { "Idempotency-Key": key } : {}) },
     ...(body === undefined ? {} : { body }),
   } satisfies MvpHttpRequest, session, "trace");
-  const invalid = /Invalid community request/;
+  const invalid = { code: "INVALID_REQUEST" };
 
   // tools
   assert.match(((await call("POST", "home"))?.body as { text: string }).text, /你是「小雨」/);

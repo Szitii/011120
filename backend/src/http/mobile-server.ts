@@ -19,8 +19,9 @@ import { MvpApiBoundary } from "./mvp-api.ts";
 import { VERSION } from "../version.ts";
 import type { databaseHealth } from "./health.ts";
 import { addressOf, BodyRoom } from "./limits.ts";
+import { mapError } from "./problem.ts";
 import { RequestProblem, type MvpHttpRequest } from "../base/http.ts";
-import type { OwnerSessionResolver } from "./types.ts";
+import type { OwnerSessionResolver } from "../base/session.ts";
 
 /**
  * How large a body a route takes. What is written by hand fits in 64 KB: the longest is a persona in its
@@ -212,7 +213,7 @@ export const createMobileHttpServer = (
     try {
       const asked = toBoundaryRequest(request, url, gone.signal, addressOf(request, behindFly), body.read);
       // A store's own notices are signed, not signed in.
-      const result = await (store ? billing.notice(asked) : api.handle(asked));
+      const result = await (store ? billing.notice(asked, (error, traceId) => mapError(error, traceId, "POST /store/apple")) : api.handle(asked));
       if (result.status === 500 || result.status === 503) {
         onFault?.(`${route()} ${result.status} ${(result.body as { code?: unknown } | undefined)?.code}`);
       }

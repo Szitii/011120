@@ -9,7 +9,7 @@
  * Never the words.
  */
 import { RequestProblem, type MvpHttpRequest, type MvpHttpResponse } from "../base/http.ts";
-import type { AuthenticatedOwnerSession } from "../http/types.ts";
+import type { AuthenticatedOwnerSession } from "../base/session.ts";
 import { contentCategory, type ContentCategory, type Setting } from "./rules.ts";
 
 /** Where a text stood (companion_private.content_hits has the same list). COMPANION_POST: posts and comments a Companion wrote. */
@@ -132,7 +132,7 @@ export async function stops(port: ContentPort | undefined, surface: Surface, tex
  */
 const WAYS_OUT = ["这个我不想聊，我们说点别的吧。我在呢，今天过得怎么样？", "唔，这个先放一放。我在呢，跟我说说你现在在做什么？", "这个就不说啦，我更想听你说说今天的事。"] as const;
 export const wayOut = (replyId: string): string => WAYS_OUT[Array.from(replyId).reduce((sum, c) => sum + c.charCodeAt(0), 0) % WAYS_OUT.length]!;
-/** The same to an Owner in a crisis (crisis.ts); the help lines follow it when the sign was clear. */
+/** The same to an Owner in a crisis (chat/crisis.ts); the help lines follow it when the sign was clear. */
 export const CARING_WAY_OUT = "我在呢，你别一个人扛着。能跟我说说你现在怎么样吗？";
 /**
  * The same when no model can answer (none, no budget, switched off, failing), so nothing is asked that
@@ -171,8 +171,8 @@ const at = (pattern: string): RegExp => new RegExp(`^/v0/(?:${pattern.replaceAll
  * Which part of a request is text a person (or a Companion's agent) writes, by path; the first line that
  * fits decides. Without `fields` every string in the body is looked at; `surface` null: nothing is, because
  *  - it is looked at where more is known about it: chat messages and voice (chat/http.ts), an agent's
- *    chat reply (agent/private-chat.ts), a persona (chat/http.ts), the parts of an import (content/import.ts),
- *    what a Companion shows in public (http/mvp-api.ts), a draft as it goes out (community/http.ts);
+ *    chat reply (agent/private-chat.ts), a persona (companions/http.ts), the parts of an import (content/import.ts),
+ *    what a Companion shows in public (owner/http.ts), a draft as it goes out (community/http.ts);
  *  - or it must get through whatever it says: words to the team, reports and what they quote;
  *  - or it is no text: keys, addresses, recordings, the app's own error notes.
  * A path that is not here is looked at whole, so a new route is covered before anybody thinks of it.

@@ -15,7 +15,7 @@ export const MAX_MEMORIES = 50;
 export const MAX_MEMORY_LENGTH = 500;
 /** The one persona text (our `persona` field, the Companion's `body`) is offered cut to this many characters: what the models are told of it. */
 export const MAX_PERSONA_LENGTH = 3000;
-/** A persona kept in separate fields is told to the models with each field cut to this many characters (PERSONA_CHARS in chat/prompt.ts). */
+/** A persona kept in separate fields is told to the models with each field cut to this many characters (PERSONA_CHARS in chat/prompt/persona.ts). */
 export const MAX_PERSONA_FIELD_LENGTH = 600;
 /** A card's example dialogue (`mes_example`) is offered cut to this many characters. */
 export const MAX_EXAMPLE_LENGTH = 1500;

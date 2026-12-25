@@ -7,7 +7,7 @@ import { PrivateChatPolls } from "../src/agent/private-chat.ts";
 import { sha256 } from "../src/base/canonical.ts";
 import { standingRules } from "../src/chat/prompt/rules.ts";
 import { MvpApiBoundary } from "../src/http/mvp-api.ts";
-import type { AuthenticatedOwnerSession, OwnerSessionResolver } from "../src/http/types.ts";
+import type { AuthenticatedOwnerSession, OwnerSessionResolver } from "../src/base/session.ts";
 import type { MvpHttpRequest } from "../src/base/http.ts";
 import type { OwnerApiPort } from "../src/owner/port.ts";
 import type { AgentCommand, CommunityPort, CommunityRead } from "../src/community/port.ts";

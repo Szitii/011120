@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import type { LookupAddress } from "node:dns";
 import { it } from "node:test";
-import { handleChatRequest } from "../src/http/routes.ts";
+import { handleOwnerRequest } from "../src/http/routes.ts";
 import type { ChatClaim, ChatPort, DiaryJob, HistoryShare, MemoryJob } from "../src/chat/port.ts";
 import { ChatReplies } from "../src/chat/replies.ts";
 import { ConnectionFailed } from "../src/connections/failure.ts";
@@ -12,10 +12,9 @@ import { ConnectedChatModel } from "../src/chat/connected.ts";
 import { SecretBox } from "../src/connections/secret-box.ts";
 import { wayOut } from "../src/content/guard.ts";
 import { chatFromEnvironment } from "../src/chat/setup.ts";
-import type { AuthenticatedOwnerSession } from "../src/http/types.ts";
+import type { AuthenticatedOwnerSession } from "../src/base/session.ts";
 import type { MvpHttpRequest } from "../src/base/http.ts";
 import type { OwnerApiPort } from "../src/owner/port.ts";
-import type { PostgresPersistenceError } from "../src/persistence/postgres/types.ts";
 
 const companion = "00000000-0000-0000-0000-0000000002a1";
 const ownerId = "00000000-0000-0000-0000-0000000001a1";
@@ -385,7 +384,7 @@ it("routes connections: tests before saving, never returns the key, 501 without 
     headers: { "Content-Type": "application/json" }, ...(body === undefined ? {} : { body }) });
   let result: ConnectionCheck = { result: "AUTH_FAILED", httpStatus: 401 };
   const connections = new Connections(box, async () => result);
-  const handle = (req: MvpHttpRequest, c: Connections | undefined = connections) => handleChatRequest(req, session, "t", replies, undefined, c);
+  const handle = (req: MvpHttpRequest, c: Connections | undefined = connections) => handleOwnerRequest(req, session, "t", replies, undefined, c);
   const byok = { kind: "BYOK", provider: "glm", model: "glm-4-flash", apiKey: "sk-glm-abcd1234", consent: true };
 
   assert.deepEqual((await handle(request("GET")))!.body, { kind: "PLATFORM" });
@@ -403,14 +402,14 @@ it("routes connections: tests before saving, never returns the key, 501 without 
   assert.equal(calls.at(-1)![3], "", "a key under 12 characters gets no hint, so it is never stored in clear");
   assert.deepEqual((await handle(request("PUT", { ...byok, provider: "custom", baseUrl: "https://10.0.0.1/v1" })))!.body,
     { result: "BLOCKED_ADDRESS", connection: { kind: "PLATFORM" } });
-  assert.equal((await handleChatRequest(request("PUT", byok), session, "t", replies))!.status, 501);
-  const refusal = (req: MvpHttpRequest) => handle(req).then(() => "ok", (e: PostgresPersistenceError) => e.code);
+  assert.equal((await handleOwnerRequest(request("PUT", byok), session, "t", replies))!.status, 501);
+  const refusal = (req: MvpHttpRequest) => handle(req).then(() => "ok", (e: { code?: string }) => e.code);
   for (const bad of [{ ...byok, kind: "OTHER" }, { ...byok, extra: 1 }, { ...byok, apiKey: 5 }, { ...byok, consent: "yes" },
     { ...byok, baseUrl: 7 }, { ...byok, consent: false }, { ...byok, provider: "custom", baseUrl: "http://x.example.com" },
     { kind: "EXTERNAL", name: "x", endpoint: "https://a.example.com", bearerToken: "", consent: true, model: 3 }]) {
-    assert.equal(await refusal(request("PUT", bad)), "INVALID_INPUT", JSON.stringify(bad));
+    assert.equal(await refusal(request("PUT", bad)), "INVALID_REQUEST", JSON.stringify(bad));
   }
-  assert.equal(await refusal(request("POST", byok)), "NOT_FOUND");
+  assert.equal(await refusal(request("POST", byok)), "RESOURCE_NOT_FOUND");
   const busy = new Connections(box, async () => ({ result: "CONNECTED" }), () => 0);
   for (let i = 0; i < 10; i += 1) busy.allow(ownerId);
   assert.equal((await handle(request("PUT", byok), busy))!.status, 429);
@@ -431,7 +430,7 @@ it("takes over another Companion's connection: opened and sealed again on the se
   const tested: Connection[] = [];
   let result: ConnectionCheck = { result: "AUTH_FAILED", httpStatus: 401 };
   const connections = new Connections(box, async connection => { tested.push(connection); return result; });
-  const handle = (body: unknown, c: Connections | undefined = connections) => handleChatRequest(put(body), session, "t", new ChatReplies(), undefined, c);
+  const handle = (body: unknown, c: Connections | undefined = connections) => handleOwnerRequest(put(body), session, "t", new ChatReplies(), undefined, c);
   const copy = { copyFrom: other, consent: true };
 
   assert.deepEqual((await handle(copy))!.body, { result: "AUTH_FAILED", connection: { kind: "PLATFORM" }, httpStatus: 401 }, "a key that stopped working is not copied");
@@ -447,14 +446,14 @@ it("takes over another Companion's connection: opened and sealed again on the se
   assert.doesNotMatch(JSON.stringify(saved!.body), /sk-glm/);
   assert.deepEqual(calls.filter(c => c[0] === "secret").map(c => c[1]), [other, other]);
 
-  const refusal = (body: unknown, c?: Connections) => handle(body, c).then(r => r!.status, (e: PostgresPersistenceError) => e.code);
+  const refusal = (body: unknown, c?: Connections) => handle(body, c).then(r => r!.status, (e: { code?: string }) => e.code);
   for (const bad of [{ copyFrom: other }, { copyFrom: other, consent: false }, { copyFrom: companion, consent: true }, { copyFrom: "not-a-uuid", consent: true },
     { copyFrom: other, consent: true, kind: "BYOK" }]) {
-    assert.equal(await refusal(bad), "INVALID_INPUT", JSON.stringify(bad));
+    assert.equal(await refusal(bad), "INVALID_REQUEST", JSON.stringify(bad));
   }
   source = null;
   assert.equal(await refusal(copy), "INVALID_STATE", "the other Companion uses the platform");
-  assert.equal((await handleChatRequest(put(copy), session, "t", new ChatReplies()))!.status, 501);
+  assert.equal((await handleOwnerRequest(put(copy), session, "t", new ChatReplies()))!.status, 501);
 });
 
 it("turns connections on only with a server key", () => {

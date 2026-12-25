@@ -1,5 +1,5 @@
-/** What each role sees of a page that is written for all of them. */
-import { type DataLevel } from "./shell.ts";
+/** Which pages and forms each role may use, and what it sees of a page that is written for all of them. */
+import type { DataLevel } from "./shell.ts";
 
 /** The pages and forms only a 主管 may use; a 客服 is answered 403 (the database refuses them too). */
 export function supervisorOnly(method: string, path: string): boolean {

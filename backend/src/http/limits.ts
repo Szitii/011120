@@ -15,7 +15,7 @@ import { isIP } from "node:net";
 import type { IncomingMessage } from "node:http";
 import { sha256 } from "../base/canonical.ts";
 import { ApiAuthenticationError, OwnerSessionError, RequestProblem } from "../base/http.ts";
-import type { AuthenticatedOwnerSession } from "./types.ts";
+import type { AuthenticatedOwnerSession } from "../base/session.ts";
 import { MOST_CALLERS, tooMany, trim, Buckets } from "../base/buckets.ts";
 
 /** Whose requests a session's are: the Owner's from all their devices, or one agent key's. */

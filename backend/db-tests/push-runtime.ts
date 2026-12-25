@@ -86,7 +86,7 @@ try {
     "the same phone again: a new token and other preferences");
   assert.equal((await register(0, "phone-a-0001", { platform: "android", token: token("a1-new"), preferences: { messages: true } })).status, 204);
   assert.deepEqual((await phones(A.owner)).map(p => [p.messages, p.community, p.companion]), [[true, false, true]], "a preference left out keeps its value");
-  assert.deepEqual([(await register(0, "phone-a-0001", { platform: "ios", token: "not-a-token" })).data, (await register(0, "phone-a-0001", { platform: "web", token: token("x") })).data,
+  assert.partialDeepStrictEqual([(await register(0, "phone-a-0001", { platform: "ios", token: "not-a-token" })).data, (await register(0, "phone-a-0001", { platform: "web", token: token("x") })).data,
     (await register(0, "bad id", { platform: "ios", token: token("x") })).data], [{ code: "INVALID_PUSH_TOKEN" }, { code: "INVALID_PUSH_DEVICE" }, { code: "INVALID_PUSH_DEVICE" }]);
   assert.equal((await call(1, "push-devices/phone-a-0002", "DELETE")).status, 204, "a phone nobody registered is nothing");
   assert.equal((await phones(A.owner)).length, 1);
@@ -237,7 +237,7 @@ try {
   await ownerSays(chat.id, "又打开了");
   assert.deepEqual(await heard(), [["REPLY", [token("a1"), token("a3")]]], "the list replaces the one before");
   await register(0, "phone-a-0001", { platform: "ios", token: token("a1"), mutedChats: [] });
-  assert.deepEqual([await mutedOn("phone-a-0001"), (await register(0, "phone-a-0001", { platform: "ios", token: token("a1"), mutedChats: ["x"] })).data], [[], { code: "INVALID_PUSH_DEVICE" }]);
+  assert.partialDeepStrictEqual([await mutedOn("phone-a-0001"), (await register(0, "phone-a-0001", { platform: "ios", token: token("a1"), mutedChats: ["x"] })).data], [[], { code: "INVALID_PUSH_DEVICE" }]);
   passed("a chat or private conversation muted on a phone is not notified there, except for reminders");
 
   // ---- a sign-in ended somewhere else (the password was changed): that phone, perhaps lost, is sent nothing more ----

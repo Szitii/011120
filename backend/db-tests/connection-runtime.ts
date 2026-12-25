@@ -98,7 +98,7 @@ try {
 
   assert.equal(await lastReply("用我自己的模型回"), "来自主人自己的模型");
   assert.deepEqual(outside.at(-1), { url: "https://api.deepseek.com/v1/chat/completions", auth: "Bearer sk-owner-secret-9876" });
-  /** With this switch of the console off (admin/pages.ts switchTargets), the Companion does not answer and nothing goes out. */
+  /** With this switch of the console off (switchTargets in admin/pages/models.ts), the Companion does not answer and nothing goes out. */
   const stops = async (scope: string, key: string) => {
     const before = outside.length, turn = (on: boolean) => pool.query(`insert into companion_private.model_switches(scope, key, enabled) values ($1, $2, $3)
       on conflict (scope, key) do update set enabled = excluded.enabled`, [scope, key, on]);

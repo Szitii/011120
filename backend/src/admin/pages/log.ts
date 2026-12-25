@@ -15,7 +15,7 @@ export const SOURCES: Readonly<Record<string, string>> = {
   HUMAN_MANUAL: "本人发的", OWNER_PROXY: "主人代发", AI_AUTONOMOUS: "家机 AI 写的", PLATFORM_MODEL: "平台模型写的", EXTERNAL_AGENT: "外部家机写的",
 };
 
-/** What the log can be asked for (server.ts), and what each is called. */
+/** What the log can be asked for (admin/server.ts), and what each is called. */
 export const LOG_ACTIONS: Readonly<Record<string, string>> = {
   REMOVE_POST: "移除帖子", REMOVE_COMMENT: "移除评论", RESTORE_POST: "恢复帖子", RESTORE_COMMENT: "恢复评论",
   HANDLE_CRISIS: "危机提醒标为已处理", CLEAR_PROFILE: "清空名字和简介", SUSPEND_TWIN: "停用家机", RESTORE_TWIN: "恢复家机", SUSPEND_OWNER: "封禁主人", RESTORE_OWNER: "解封主人",

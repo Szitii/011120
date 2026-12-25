@@ -4,7 +4,8 @@ import type { MvpHttpRequest, MvpHttpResponse } from "../base/http.ts";
 import type { VoiceList } from "../../../contracts/chat.ts";
 import type { ChatPort } from "./port.ts";
 import { OWN_VOICE, SAMPLE_TYPES, SpeechError, type SampleType, type Voices } from "./voices.ts";
-import { invalid, notFound, header, body, type Call } from "../base/route.ts";
+import { invalid, notFound, header, body } from "../base/fields.ts";
+import type { Call } from "../base/route.ts";
 
 export const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 

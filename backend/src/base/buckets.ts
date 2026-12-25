@@ -1,3 +1,4 @@
+/** Counting requests: how many somebody may make at once and as time goes by. The limits themselves are in http/limits.ts. */
 import { RequestProblem } from "./http.ts";
 
 /** Callers remembered at most, per limit: past it, the one not heard from the longest is forgotten. */

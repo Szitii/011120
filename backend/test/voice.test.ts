@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { handleChatRequest } from "../src/http/routes.ts";
+import { handleOwnerRequest } from "../src/http/routes.ts";
 import { PostgresChatAdapter } from "../src/chat/postgres.ts";
 import { VOICE_SOUNDS, splitVoice, unvoiced, voiced } from "../src/chat/prompt/marks.ts";
 import { agentMessages, replyPrompt } from "../src/chat/prompt.ts";
@@ -13,7 +13,7 @@ import {
   outOfMoney,
 } from "../src/chat/voices.ts";
 import type { ChatClaim, ChatOutcome, ChatPort } from "../src/chat/port.ts";
-import type { AuthenticatedOwnerSession } from "../src/http/types.ts";
+import type { AuthenticatedOwnerSession } from "../src/base/session.ts";
 import type { MvpHttpRequest } from "../src/base/http.ts";
 import type { OwnerApiPort } from "../src/owner/port.ts";
 import type { SqlExecutor } from "../src/persistence/postgres/types.ts";
@@ -423,7 +423,7 @@ it("lists voices, plays samples and serves voice messages with ranges", async ()
   let failSample = false;
   const voices = new Voices(catalog, { speak: async text => { if (failSample) throw new Error("down"); return clip(text); } });
   const replies = new ChatReplies(undefined, undefined, voices);
-  const call = (req: MvpHttpRequest, using = replies) => handleChatRequest(req, session(port), "trace", using);
+  const call = (req: MvpHttpRequest, using = replies) => handleOwnerRequest(req, session(port), "trace", using);
 
   assert.deepEqual((await call(get("voices")))!.body, { available: true, input: false, items: [
     { id: "warm", name: "暖暖", gender: "FEMALE", description: "温暖" }, { id: "calm-boy", name: "阿静", gender: "MALE", description: "安静" },
@@ -435,10 +435,10 @@ it("lists voices, plays samples and serves voice messages with ranges", async ()
   assert.equal(new TextDecoder().decode(sample.body as Uint8Array), "你好呀");
   await call(get("voices/warm/sample"));
   assert.deepEqual(booked, [["SPEAK", 2, true]], "a sample made is paid for and booked once, as a sample; a kept one is free");
-  await assert.rejects(call(get("voices/ghost/sample")), { code: "NOT_FOUND" });
-  await assert.rejects(call(get("voices/warm/sample"), new ChatReplies(undefined, undefined, new Voices(catalog))), { code: "NOT_FOUND" });
-  await assert.rejects(call(get("voices", {}, "PUT")), { code: "NOT_FOUND" });
-  await assert.rejects(call(get("voices/warm")), { code: "NOT_FOUND" });
+  await assert.rejects(call(get("voices/ghost/sample")), { code: "RESOURCE_NOT_FOUND" });
+  await assert.rejects(call(get("voices/warm/sample"), new ChatReplies(undefined, undefined, new Voices(catalog))), { code: "RESOURCE_NOT_FOUND" });
+  await assert.rejects(call(get("voices", {}, "PUT")), { code: "RESOURCE_NOT_FOUND" });
+  await assert.rejects(call(get("voices/warm")), { code: "RESOURCE_NOT_FOUND" });
   capped = true;
   assert.equal((await call(get("voices/warm/sample")))!.status, 200, "a kept sample costs nothing");
   await assert.rejects(call(get("voices/calm-boy/sample")), { code: "DATABASE_UNAVAILABLE" }, "none is made once the platform's cap is reached");
@@ -466,8 +466,8 @@ it("lists voices, plays samples and serves voice messages with ranges", async ()
     assert.equal(answer.headers["content-range"], contentRange, range);
     assert.deepEqual([...(answer.body as Uint8Array)], bytes, range);
   }
-  await assert.rejects(call(get(`chats/${chatId}/messages/not-an-id/audio`)), { code: "INVALID_INPUT" });
-  await assert.rejects(call(get(path, {}, "POST")), { code: "NOT_FOUND" });
+  await assert.rejects(call(get(`chats/${chatId}/messages/not-an-id/audio`)), { code: "INVALID_REQUEST" });
+  await assert.rejects(call(get(path, {}, "POST")), { code: "RESOURCE_NOT_FOUND" });
 
   const put = { groupActivity: "NORMAL", companionInteraction: "NORMAL", model: null, revision: 3 };
   const settingsPath = `companions/${companion}/chat-settings`;
@@ -475,8 +475,8 @@ it("lists voices, plays samples and serves voice messages with ranges", async ()
   await call(get(settingsPath, {}, "PUT", { ...put, voice: null }));
   await call(get(settingsPath, {}, "PUT", put));
   assert.deepEqual(saved, [{ ...put, voice: "calm-boy" }, { ...put, voice: null }, { ...put, voice: "warm" }]);
-  await assert.rejects(call(get(settingsPath, {}, "PUT", { ...put, voice: "ghost" })), { code: "INVALID_INPUT" });
-  await assert.rejects(call(get(settingsPath, {}, "PUT", { ...put, voice: "warm" }), new ChatReplies()), { code: "INVALID_INPUT" });
+  await assert.rejects(call(get(settingsPath, {}, "PUT", { ...put, voice: "ghost" })), { code: "INVALID_REQUEST" });
+  await assert.rejects(call(get(settingsPath, {}, "PUT", { ...put, voice: "warm" }), new ChatReplies()), { code: "INVALID_REQUEST" });
 });
 
 it("gives an Owner voices of their own: cloned from a recording, listed, heard, spoken, deleted", async () => {
@@ -513,14 +513,14 @@ it("gives an Owner voices of their own: cloned from a recording, listed, heard, 
     forget: async (voice: string) => { calls.push(["forget", voice]); if (provider.fail) throw new Error("down"); },
   };
   const replies = new ChatReplies(undefined, undefined, new Voices(catalog, speaker, undefined, cloner));
-  const call = (req: MvpHttpRequest, using = replies) => handleChatRequest(req, session(port), "trace", using);
+  const call = (req: MvpHttpRequest, using = replies) => handleOwnerRequest(req, session(port), "trace", using);
   const recording = { name: " 我的声音 ", audio: Buffer.from([1, 2, 3, 4]).toString("base64"), mime: "audio/mp4", durationMs: 30_000, consent: true };
   const logged: string[] = [], log = console.error;
 
   // The list says whether a voice can be made now: the operators' switch, and a provider that clones.
   assert.deepEqual(((await call(get("voices")))!.body as { own: unknown; cloning: unknown }), { ...(await call(get("voices")))!.body as object, own: [], cloning: { available: true, limit: 2 } });
   assert.deepEqual((((await call(get("voices"), new ChatReplies(undefined, undefined, new Voices(catalog, speaker))))!.body) as { cloning: unknown }).cloning, { available: false, limit: 2 });
-  const features = async (using = replies) => ((await handleChatRequest(get("features"), session({ ...port, features: async () => ({ voiceClone: true }) } as unknown as ChatPort), "trace", using))!.body as { voiceClone: boolean }).voiceClone;
+  const features = async (using = replies) => ((await handleOwnerRequest(get("features"), session({ ...port, features: async () => ({ voiceClone: true }) } as unknown as ChatPort), "trace", using))!.body as { voiceClone: boolean }).voiceClone;
   assert.deepEqual([await features(), await features(new ChatReplies())], [true, false]);
 
   // Made: the place is taken, the provider clones, the database keeps which voice it is. The recording goes nowhere else.
@@ -534,7 +534,7 @@ it("gives an Owner voices of their own: cloned from a recording, listed, heard, 
     { ...recording, name: "a\nb" }, { ...recording, mime: "audio/ogg" }, { ...recording, durationMs: 9_999 }, { ...recording, durationMs: 300_001 },
     { ...recording, durationMs: 30.5 }, { ...recording, audio: "" }, { ...recording, audio: "not base64!" }, { ...recording, audio: 7 },
     { ...recording, audio: Buffer.alloc(700 * 1024 + 1).toString("base64") }, { ...recording, extra: 1 }]) {
-    await assert.rejects(call(get("voices", {}, "POST", bad)), { code: "INVALID_INPUT" }, JSON.stringify(bad).slice(0, 80));
+    await assert.rejects(call(get("voices", {}, "POST", bad)), { code: "INVALID_REQUEST" }, JSON.stringify(bad).slice(0, 80));
   }
   assert.deepEqual(calls, []);
 
@@ -588,14 +588,14 @@ it("gives an Owner voices of their own: cloned from a recording, listed, heard, 
   // Heard like a voice of the catalog, in the provider's voice; somebody else's, or one of another provider, is not there.
   const heard = (await call(get(`voices/${mine}/sample`)))!;
   assert.deepEqual([heard.status, said.at(-1), booked], [200, ["你好呀", "pv-1"], [["SPEAK", 2, true]]]);
-  await assert.rejects(call(get(`voices/${theirs}/sample`)), { code: "NOT_FOUND" });
-  await assert.rejects(call(get(`voices/${elsewhere}/sample`)), { code: "NOT_FOUND" });
+  await assert.rejects(call(get(`voices/${theirs}/sample`)), { code: "RESOURCE_NOT_FOUND" });
+  await assert.rejects(call(get(`voices/${elsewhere}/sample`)), { code: "RESOURCE_NOT_FOUND" });
 
   // Picked for a Companion like any voice.
   const put = { groupActivity: "NORMAL", companionInteraction: "NORMAL", model: null, revision: 3 };
   await call(get(`companions/${companion}/chat-settings`, {}, "PUT", { ...put, voice: mine }));
   assert.deepEqual(saved, [{ ...put, voice: mine }]);
-  await assert.rejects(call(get(`companions/${companion}/chat-settings`, {}, "PUT", { ...put, voice: "own-xyz" })), { code: "INVALID_INPUT" });
+  await assert.rejects(call(get(`companions/${companion}/chat-settings`, {}, "PUT", { ...put, voice: "own-xyz" })), { code: "INVALID_REQUEST" });
 
   // Spoken by the Companion: the Owner's voice by the provider's id; one that is gone, somebody else's, or unreadable is text.
   const speaks = async (voice: string, using: ChatPort["ownVoice"] = port.ownVoice) => {
@@ -628,7 +628,7 @@ it("gives an Owner voices of their own: cloned from a recording, listed, heard, 
   assert.equal((await call(get(`voices/${mine}`, {}, "DELETE"), new ChatReplies()))!.status, 200);
   assert.deepEqual(calls, [["remove", elsewhere], ["remove", mine]]);
   await assert.rejects(call(get(`voices/${theirs}`, {}, "DELETE")), { code: "NOT_FOUND" });
-  await assert.rejects(call(get("voices/warm", {}, "DELETE")), { code: "NOT_FOUND" });
+  await assert.rejects(call(get("voices/warm", {}, "DELETE")), { code: "RESOURCE_NOT_FOUND" });
 });
 
 it("keeps and reads an Owner's own voices through the database", async () => {
@@ -777,7 +777,7 @@ it("takes the Owner's voice message: recognise, store, then reply", async () => 
   (replies as unknown as { kick: (id: string) => void }).kick = id => { kicked.push(id); };
   const recording = Buffer.from("m4a-bytes").toString("base64");
   const post = (input: unknown, using = replies, headers: Record<string, string> = { "idempotency-key": "voice-key-0000000001" }) =>
-    handleChatRequest(get(`chats/${chatId}/voice`, headers, "POST", input), session(port), "trace", using);
+    handleOwnerRequest(get(`chats/${chatId}/voice`, headers, "POST", input), session(port), "trace", using);
   const ok = { audio: recording, mime: "audio/mp4", durationMs: 2300 };
 
   const sent = (await post(ok))!;
@@ -786,17 +786,17 @@ it("takes the Owner's voice message: recognise, store, then reply", async () => 
   const [chat, words, said, key] = calls[0] as [string, string, { mime: string; durationMs: number; bytes: Uint8Array }, string];
   assert.deepEqual([chat, words, said.mime, said.durationMs, Buffer.from(said.bytes).toString()], [chatId, "我 回来 了", "audio/mp4", 2300, "m4a-bytes"]);
   assert.match(key, /^[a-f0-9]{64}$/);
-  assert.equal((await post(ok, replies, {}).catch((error: { code: string }) => error.code)), "INVALID_INPUT", "needs an Idempotency-Key");
+  assert.equal((await post(ok, replies, {}).catch((error: { code: string }) => error.code)), "INVALID_REQUEST", "needs an Idempotency-Key");
 
   for (const bad of [{ ...ok, audio: "" }, { ...ok, audio: "a=b" }, { ...ok, mime: "audio/webm" }, { ...ok, mime: "toString" },
     { ...ok, durationMs: 0 }, { ...ok, durationMs: 60_001 }, { ...ok, durationMs: 1.5 }, { ...ok, extra: 1 },
     { ...ok, audio: Buffer.alloc(700 * 1024 + 1).toString("base64") }]) {
-    await assert.rejects(post(bad), { code: "INVALID_INPUT" }, JSON.stringify(bad).slice(0, 80));
+    await assert.rejects(post(bad), { code: "INVALID_REQUEST" }, JSON.stringify(bad).slice(0, 80));
   }
   assert.deepEqual((await post(ok, new ChatReplies()))!.body, { code: "VOICE_UNAVAILABLE" });
   // The operators' switch: off, the app is told so (it hides the button) and nothing is recognised or paid for.
-  const listed = async () => ((await handleChatRequest(get("voices"), session(port), "trace", replies))!.body as { input: boolean }).input;
-  const offered = async () => ((await handleChatRequest(get("features"), session(port), "trace", replies))!.body as { voiceInput: boolean }).voiceInput;
+  const listed = async () => ((await handleOwnerRequest(get("voices"), session(port), "trace", replies))!.body as { input: boolean }).input;
+  const offered = async () => ((await handleOwnerRequest(get("features"), session(port), "trace", replies))!.body as { voiceInput: boolean }).voiceInput;
   assert.deepEqual([await listed(), await offered()], [true, true]);
   switchedOn = false;
   assert.deepEqual([await listed(), await offered(), (await post(ok))!.status, (await post(ok))!.body], [false, false, 503, { code: "VOICE_UNAVAILABLE" }]);

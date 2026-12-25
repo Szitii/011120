@@ -1,3 +1,4 @@
+/** What a model writes that is not for anybody to read (its thinking, tool calls, paths on a computer): found, and taken out. */
 // Keep the DSML separator variants aligned with the platform's chat display filter.
 const TOOL_NAME = "(?:function_calls?|antml:function_calls|minimax:tool_call|tool_calls?|tool_response|tool_use|tool_result|function_result|invoke|parameter|think|thinking|thought)";
 const DSML = "[|｜耳│┃¦∣][|｜耳│┃¦∣\\s]*DSML(?:\\s*[|｜耳│┃¦∣][|｜耳│┃¦∣\\s]*([\\w:-]*)|(?=\\s|$))";

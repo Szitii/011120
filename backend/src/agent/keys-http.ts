@@ -2,7 +2,8 @@
 import type { MvpHttpResponse } from "../base/http.ts";
 import { newAgentToken } from "./session.ts";
 import { AGENT_SCOPES, type AgentScope } from "../chat/port.ts";
-import { invalid, notFound, id, header, body, retryKey, text, type Call } from "../base/route.ts";
+import { invalid, notFound, id, header, body, retryKey, text } from "../base/fields.ts";
+import type { Call } from "../base/route.ts";
 
 export async function agentKeysRoute(call: Call): Promise<MvpHttpResponse> {
   const { request, session, port, path, method, connections, response } = call;
@@ -33,7 +34,7 @@ export async function agentKeysRoute(call: Call): Promise<MvpHttpResponse> {
   // With an Idempotency-Key the token is made from it, so a retry whose first answer got lost is told the same
   // one again (agent_key_create, migration 0147). Nothing is kept for that, and without the server's secret
   // nobody can work the token out. A server without that secret makes a new key each time.
-  const again = header(request, "idempotency-key") === undefined ? undefined : retryKey(request, session.ownerId);
+  const again = header(request, "idempotency-key") === undefined ? undefined : retryKey(request, "chat", session.ownerId);
   const { token, hash } = again === undefined || connections === undefined ? newAgentToken()
     : newAgentToken(connections.box.derive(`agent-key/${companionId}/${again}`));
   const key = await port.createAgentKey(companionId, text(input.name, 40), hash, days as number,

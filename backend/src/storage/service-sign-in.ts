@@ -1,4 +1,9 @@
-/** ADMIN_MEDIA_REVIEWER: the project's address, its publishable key, and the reviewer's sign-in. */
+/**
+ * The server signing in to Supabase as an account of its own, no Owner's, to look at or delete pictures in Storage: the
+ * console's reviewer (ADMIN_MEDIA_REVIEWER, admin/reviewer.ts) and the cleaner (MEDIA_CLEANER, accounts/purge.ts).
+ */
+
+/** What such a variable holds: the project's address, its publishable key, and the account's sign-in. */
 export interface ReviewerAccess {
   readonly url: string;
   readonly key: string;

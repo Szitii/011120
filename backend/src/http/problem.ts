@@ -3,12 +3,10 @@ import { ImportPolicyError } from "../companion-import/errors.ts";
 import { ContentNotAllowed } from "../content/guard.ts";
 import { logFault } from "../errors/fault-log.ts";
 import { PostgresPersistenceError } from "../persistence/postgres/types.ts";
-import { ApiAuthenticationError, OwnerSessionError, RequestProblem, type ApiProblem, type MvpHttpResponse } from "../base/http.ts";
-import { JSON_TYPE } from "../base/fields.ts";
+import { ApiAuthenticationError, NOT_FOUND, OwnerSessionError, RequestProblem, type ApiProblem, type MvpHttpResponse } from "../base/http.ts";
+import { isObject, JSON_TYPE } from "../base/fields.ts";
 
 const PROBLEM_TYPE = "application/problem+json";
-
-export const NOT_FOUND = [404, "RESOURCE_NOT_FOUND", "The requested resource was not found."] as const;
 
 const PROBLEM_CLASS: Readonly<Record<number, readonly [ApiProblem["messageClass"], ApiProblem["retryHint"]]>> = {
   400: ["VALIDATION", "DO_NOT_RETRY"],
@@ -18,23 +16,27 @@ const PROBLEM_CLASS: Readonly<Record<number, readonly [ApiProblem["messageClass"
   409: ["CONFLICT", "REFRESH_AND_RETRY"],
   413: ["VALIDATION", "DO_NOT_RETRY"],
   415: ["VALIDATION", "DO_NOT_RETRY"],
+  422: ["VALIDATION", "DO_NOT_RETRY"],
   429: ["RATE_LIMIT", "RETRY_AFTER"],
+  501: ["AVAILABILITY", "DO_NOT_RETRY"],
   503: ["AVAILABILITY", "RETRY_SAME_REQUEST"],
 };
 
-export const problem = (status: number, code: string, title: string, traceId: string, retryAfter?: number): MvpHttpResponse => {
+const problemOf = (status: number, code: string, title: string, traceId: string): ApiProblem => {
   const [messageClass, retryHint] = PROBLEM_CLASS[status] ?? ["INTERNAL", "RETRY_SAME_REQUEST"];
-  const body: ApiProblem = {
-    type: `urn:companion-social:problem:${code.toLowerCase().replaceAll("_", "-")}`,
-    title,
-    status,
-    code,
-    messageClass,
-    retryHint,
-    traceId,
-  };
-  return { status, body, headers: { "content-type": PROBLEM_TYPE, "x-trace-id": traceId,
-    ...(retryAfter === undefined ? {} : { "retry-after": String(retryAfter) }) } };
+  return { type: `urn:companion-social:problem:${code.toLowerCase().replaceAll("_", "-")}`, title, status, code, messageClass, retryHint, traceId };
+};
+
+export const problem = (status: number, code: string, title: string, traceId: string, retryAfter?: number): MvpHttpResponse =>
+  ({ status, body: problemOf(status, code, title, traceId), headers: { "content-type": PROBLEM_TYPE, "x-trace-id": traceId,
+    ...(retryAfter === undefined ? {} : { "retry-after": String(retryAfter) }) } });
+
+/** A refusal a route said with a code of its own and little else ({ code: "VOICE_LIMIT" }): it gets what every other error has, and keeps what it said. */
+export const wholeProblem = (answer: MvpHttpResponse, traceId: string): MvpHttpResponse => {
+  const { status, body } = answer;
+  if (status < 400 || !isObject(body) || typeof body.code !== "string") return answer;
+  const words = body.code.toLowerCase().replaceAll("_", " ");
+  return { ...answer, body: { ...problemOf(status, body.code, `${words[0]?.toUpperCase() ?? ""}${words.slice(1)}.`, traceId), ...body } };
 };
 
 export const json = (status: number, body: unknown, traceId: string): MvpHttpResponse => ({

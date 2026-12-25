@@ -4,6 +4,7 @@ import { parseFollowUps, parseLife, parseMemories, parseSummary } from "../src/c
 import { parseReply } from "../src/chat/prompt/answer.ts";
 import { parseSeenAll } from "../src/chat/prompt.ts";
 import { splitAction, splitCrisis, splitFollowUps, splitMood, splitReminders, splitShare, splitVoice, unvoiced } from "../src/chat/prompt/marks.ts";
+import { cpuTime } from "./cpu-time.ts";
 
 /** What becomes of an answer on its way to the Owner, each step as replies.ts takes it, and what is read out of an answer to the memory look. */
 const steps: Record<string, (text: string) => unknown> = {
@@ -14,11 +15,10 @@ const steps: Record<string, (text: string) => unknown> = {
 const opened = ["[动作", "[动作:", "[分享", "[分享:", "[取消提醒", "[取消提醒:1", "[提醒", "[提醒:1", "[提醒:2026-11-27 08:00", "[心情", "[心情:", "[问过", "[问过:", "[语音", "[语音:", "[危机", "[危机:", "（危机:严重",
   "危机:严重", "[危机:严重]（", "[[", "[[/", "[[LONG]]字", "（", "`", "*", "_", ">", "-", "#", "1.", "小结", "小结（", "待问", "待问 2026年1月1日", "改1", "重要：", "<", "<|", "字", " ", "图片", "第", "第1"];
 
-/** Milliseconds, the better of two when the first is slow: the machine may have been busy. */
+/** The better of two when the first is slow: it may have been the one that found the memory full. */
 function took(step: () => unknown): number {
-  const once = (): number => { const began = performance.now(); step(); return performance.now() - began; };
-  const first = once();
-  return first < 300 ? first : Math.min(first, once());
+  const first = cpuTime(step);
+  return first < 300 ? first : Math.min(first, cpuTime(step));
 }
 
 it("reads any answer in the time its length takes", () => {

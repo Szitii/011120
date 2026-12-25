@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import type { AddressInfo } from "node:net";
 import { it } from "node:test";
-import { appErrorReport, maskPrivate } from "../src/errors/report.ts";
+import { appErrorReport, maskForLog } from "../src/errors/report.ts";
 import { ServerFaults } from "../src/errors/faults.ts";
 import { createMobileHttpServer } from "../src/http/mobile-server.ts";
 import { OwnerSessionError } from "../src/base/http.ts";
-import type { OwnerSessionResolver } from "../src/http/types.ts";
+import type { OwnerSessionResolver } from "../src/base/session.ts";
 import type { SqlExecutor } from "../src/persistence/postgres/types.ts";
 
 const HERMES = `TypeError: Cannot read property 'body' of undefined
@@ -35,16 +35,16 @@ it("masks what may be private in an error, and leaves what a developer needs", (
     ["write to some.body@example.com.", "write to [address]."],
     ["call +86 138 0013 8000", "call [number]"],
     ["password: hunter2", "[REDACTED_CREDENTIAL]"],
-  ] as const) assert.equal(maskPrivate(text), masked);
+  ] as const) assert.equal(maskForLog(text), masked);
   for (const text of [HERMES, "render@main.ios.bundle:1:23456\nrun@main.jsbundle:12:3", "网络不可用", "Text strings must be rendered within a <Text> component.",
     "at commitPassiveUnmountEffectsInsideOfDeletedTree (node_modules/react-native/Libraries/Renderer/implementations/ReactFabric-prod.js:1:2)"]) {
-    assert.equal(maskPrivate(text), text, "nothing private in it");
+    assert.equal(maskForLog(text), text, "nothing private in it");
   }
 });
 
 it("stays quick on a text made to be slow", () => {
   const started = performance.now();
-  for (const piece of ["a", "_", "1", "@", '"', "a@", "a1", "/", "你", "\"你", "//", "https://a", "eyJ", "Bearer ", "1 ", "“你", "「a", "‘你 ", "'你"]) maskPrivate(piece.repeat(16_000 / piece.length));
+  for (const piece of ["a", "_", "1", "@", '"', "a@", "a1", "/", "你", "\"你", "//", "https://a", "eyJ", "Bearer ", "1 ", "“你", "「a", "‘你 ", "'你"]) maskForLog(piece.repeat(16_000 / piece.length));
   assert.ok(performance.now() - started < 2_000);
 });
 

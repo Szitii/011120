@@ -5,7 +5,7 @@ import { after, it } from "node:test";
 import { gunzipSync } from "node:zlib";
 import { createMobileHttpServer } from "../src/http/mobile-server.ts";
 import { ApiAuthenticationError } from "../src/base/http.ts";
-import type { AuthenticatedOwnerSession } from "../src/http/types.ts";
+import type { AuthenticatedOwnerSession } from "../src/base/session.ts";
 import type { OwnerApiPort } from "../src/owner/port.ts";
 
 const patches: unknown[] = [];

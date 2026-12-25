@@ -8,7 +8,7 @@ import { APPLE_ROOT, appleFromEnvironment, appleSigned, AppleStore, NotFromApple
 import { BillingDoor } from "../src/billing/http.ts";
 import { Buckets } from "../src/base/buckets.ts";
 import { createMobileHttpServer } from "../src/http/mobile-server.ts";
-import type { AuthenticatedOwnerSession } from "../src/http/types.ts";
+import type { AuthenticatedOwnerSession } from "../src/base/session.ts";
 import type { OwnerApiPort } from "../src/owner/port.ts";
 import { PostgresPersistenceError, type SqlExecutor } from "../src/persistence/postgres/types.ts";
 import type { Billing } from "../../contracts/billing.ts";

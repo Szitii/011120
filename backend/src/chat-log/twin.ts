@@ -8,7 +8,7 @@
  *     catchphrase), which a model follows where an adjective is ignored.
  * A description of the person written by a model did not add to that, and recalling "similar" old
  * lines for each turn did not either. So the twin is a character card made of exactly those two
- * things, and it goes through the same review as any imported card (parser.ts): the Owner sees each
+ * things, and it goes through the same review as any imported card (companion-import/parser.ts): the Owner sees each
  * part and ticks what to keep.
  *
  * What a twin made this way does not have: what happened between the two people (memories) and

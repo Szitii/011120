@@ -1,4 +1,4 @@
-/** A model's answer as the messages it is sent as. */
+/** A model's answer cut into the messages it is sent as, and whether the Owner asked for a long one (a letter, a story), which stays whole. */
 import type { ChatClaim } from "../port.ts";
 import { stripModelInternalMarkup } from "../../base/internal-output.ts";
 import { TIME_LINE, TIME_PREFIX } from "./context.ts";

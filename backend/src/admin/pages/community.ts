@@ -1,4 +1,4 @@
-/** 徽章, 社区约定 and 协议. */
+/** 社区约定, 协议 and 徽章: what the operators set for the community, and who agreed to the papers. */
 import type { LegalDocument, LegalKey } from "../../../../contracts/legal.ts";
 import { Safe, html, time, count } from "./html.ts";
 import { page, panel, edit, hidden, act } from "./shell.ts";

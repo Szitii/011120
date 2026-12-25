@@ -102,7 +102,6 @@ export function vendorsOf(c: Costs): Vendor[] {
 
 // ---------- 花费 ----------
 
-/** Month or year, and the export of what is shown. */
 /** The App's first month: nothing was used before it, so there is no month before it to pick. */
 const FIRST_MONTH = "2026-11";
 /** ← last month · next month →, only between the first month and this one. */
@@ -112,6 +111,7 @@ export function monthNav(path: string, month: string, now: Date): Safe {
   return !hasPrev && !hasNext ? html`` : html`<span class="seg">${hasPrev ? html`<a class="btn" href="${path}?month=${prev}">← ${prev}</a>` : ""}${
     hasNext ? html`<a class="btn" href="${path}?month=${next}">${next} →</a>` : ""}</span>`;
 }
+/** Month or year, and the export of what is shown. */
 const costsTabs = (year: boolean, month: string) => html`<span class="seg"><a class="btn ${year ? "" : "on"}" href="/costs?month=${month}">按月</a><a class="btn ${
   year ? "on" : ""}" href="/costs?year=${month.slice(0, 4)}">按年</a></span>`;
 
@@ -140,12 +140,6 @@ ${v.key === "fly" && fly !== null ? flyEstimate(fly) : ""}
 <p class="muted links">${billingLink(v.key)}${v.key === "supabase" || v.key === "fly" ? html`<a href="/system">${v.key === "supabase" ? "数据库" : "主机"}状态 →</a>` : ""}</p></div>`;
 }
 
-/**
- * Everything the platform paid for in one month: the total and today first, then a chart, then each company.
- * `cap` is today's platform spend and its ceiling, shown (and changed) only for the running month.
- * `fly` is the servers as they are now, for an estimate under Fly's card; `statuses`, what each model company says is left
- * (both for the running month only).
- */
 /** companion_admin.cost_checks (migration 0094): storage now, the Owners that cost most this month, wallets against their history. */
 export interface CostChecks {
   storage: { files: number; bytes: number };
@@ -178,6 +172,12 @@ ${k.byOwner.length === 0 ? "" : panel("按主人:花费最多的主人(前 20)",
 <p class="muted">估算合计 = 模型花费 + 语音识别按时长 + 语音合成按点数单价(套餐内的点数也按单价算,用来比较谁用得多)。</p>`)}`;
 }
 
+/**
+ * Everything the platform paid for in one month: the total and today first, then a chart, then each company.
+ * `cap` is today's platform spend and its ceiling, shown (and changed) only for the running month.
+ * `fly` is the servers as they are now, for an estimate under Fly's card; `statuses`, what each model company says is left
+ * (both for the running month only).
+ */
 export function costsPage(now: Date, c: Costs, cap: Models["cap"] | null, done: boolean, fly: Hosts | null = null,
   statuses: readonly VendorStatus[] = [], checks?: CostChecks, storageMb: number | null = FREE_STORAGE_MB): string {
   const t = c.totals, self = `/costs?month=${c.month}`;

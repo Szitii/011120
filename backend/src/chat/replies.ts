@@ -72,9 +72,23 @@ const LIFE_CHARS = 300;
 /** A post of its own is short; the prompt asks for 20 to 200 characters. */
 const MAX_POST_CHARS = 1000;
 
-type Answered = [outcome: ChatOutcome, bodies: string[] | null, clips?: (Clip | null)[] | undefined, action?: CompanionAction | undefined,
-  reminders?: ReminderChange | undefined, mood?: MoodChange | undefined, activities?: ChatActivity[] | undefined, share?: string | undefined,
-  done?: string[] | undefined, crisis?: CrisisLevel | undefined];
+/** How a turn ended, what the Owner reads of it, and what goes with it. */
+interface Answered {
+  outcome: ChatOutcome;
+  bodies: string[] | null;
+  /** One for each of `bodies`, null for one that stays text. */
+  clips?: (Clip | null)[] | undefined;
+  action?: CompanionAction | undefined;
+  reminders?: ReminderChange | undefined;
+  mood?: MoodChange | undefined;
+  activities?: ChatActivity[] | undefined;
+  /** The post it shares, by its id. */
+  share?: string | undefined;
+  /** The follow-ups it asked about, by their ids. */
+  done?: string[] | undefined;
+  /** What the model read in the Owner's words and the word list had missed: goes along with a reply that cannot be shown, too. */
+  crisis?: CrisisLevel | undefined;
+}
 
 /** The operators' help lines (CRISIS_HELP), as they go to the Owner. */
 const helpText = async (port: ChatPort): Promise<string> =>
@@ -192,7 +206,7 @@ export class ChatReplies {
         const silent = turn.companion.settings.voice ? null : claim.companion.settings.voice ? "VOICE_UNAVAILABLE" : "NO_VOICE";
         const looking = Date.now();
         const shown = turn.agentAway !== undefined || turn.spent ? [] : await this.#look(turn, port, this.#fetchers.get(chatId) ?? pictures, trace);
-        const [outcome, bodies, clips, action, reminders, mood, activities, share, done, crisis] = await this.#answer(turn, port, trace, silent, shown, Date.now() - looking);
+        const { outcome, bodies, clips, action, reminders, mood, activities, share, done, crisis } = await this.#answer(turn, port, trace, silent, shown, Date.now() - looking);
         // A Companion was free to ignore a home-room action, so a failed answer to one just stays quiet.
         // Nobody waits for a message it writes on its own, or to another Companion: whatever went wrong with one, nothing is shown.
         const unasked = Boolean(turn.reach) || (turn.replyTo === "COMPANION" && turn.optional);
@@ -555,27 +569,27 @@ export class ChatReplies {
   async #answer(turn: ChatClaim, port: ChatPort, trace: ReplyTrace, silent: VoiceResult | null,
     pictures: readonly AttachedPicture[] = [], spentMs = 0): Promise<Answered> {
     const answered = await this.#write(turn, port, trace, silent, pictures, spentMs);
-    const [outcome, bodies, , action, , , , , , read] = answered;
+    const { outcome, bodies, action, crisis: read } = answered;
     if (turn.reach?.kind === "REMINDER") {
       // A reminder is delivered whatever happened to the model (none, switched off, out of budget, a
       // refusal, an answer that could not be used): in plain words. Its note passed the scan when it was set.
       // An action and not a word (it hugged the Owner and said nothing): the action stays, and the words are added.
-      return bodies?.length ? answered : ["SENT", [plainReminder(turn.reach.note)], undefined, action];
+      return bodies?.length ? answered : { outcome: "SENT", bodies: [plainReminder(turn.reach.note)], action };
     }
     if (outcome === "SENT") return answered;
     let instead = await this.#care(turn, port, outcome, trace.fault, read);
     // Cared for by another Companion already: one that need not answer leaves it at that, and one that must does not
     // show them a failure behind it.
-    if (instead?.length === 0 && turn.optional) return ["PASSED", null];
+    if (instead?.length === 0 && turn.optional) return { outcome: "PASSED", bodies: null };
     if (instead?.length === 0 && !turn.direct) instead = [CARING_TOO];
     // What the provider would not read is passed over in the Companion's own voice, where somebody waits for an answer.
     if (instead === undefined && outcome === "BLOCKED" && trace.fault === "REFUSED") {
-      if (turn.optional || turn.reach) return ["PASSED", null];
+      if (turn.optional || turn.reach) return { outcome: "PASSED", bodies: null };
       instead = [wayOut(turn.replyId)];
     }
     if (!instead?.length) return answered;
     trace.voice = instead.map(() => silent ?? "NO_MARK");
-    return ["SENT", instead, undefined, undefined, undefined, undefined, undefined, undefined, undefined, read];
+    return { outcome: "SENT", bodies: instead, crisis: read };
   }
 
   /**
@@ -606,16 +620,15 @@ export class ChatReplies {
     const model = this.#model;
     if (turn.agentAway !== undefined) {
       [trace.channel, trace.connection, trace.fault] = ["EXTERNAL", turn.agentAway, turn.agentAway];
-      return [turn.optional ? "PASSED" : "ERROR", null];
+      return { outcome: turn.optional ? "PASSED" : "ERROR", bodies: null };
     }
     // Three times begun and never finished: whatever broke off the writing is not tried again on somebody in a crisis.
-    if (turn.spent) { trace.fault = "SPENT"; return [turn.optional ? "PASSED" : "ERROR", null]; }
-    if (model === undefined) { trace.fault = "UNAVAILABLE"; return [turn.optional ? "PASSED" : "UNAVAILABLE", null]; }
-    // What the model read in the Owner's words goes along with a reply that cannot be shown, too.
+    if (turn.spent) { trace.fault = "SPENT"; return { outcome: turn.optional ? "PASSED" : "ERROR", bodies: null }; }
+    if (model === undefined) { trace.fault = "UNAVAILABLE"; return { outcome: turn.optional ? "PASSED" : "UNAVAILABLE", bodies: null }; }
     let crisis: CrisisLevel | undefined;
     const unshown = (outcome: ChatOutcome, fault?: string): Answered => {
       if (fault !== undefined) trace.fault = fault;
-      return [outcome, null, undefined, undefined, undefined, undefined, undefined, undefined, undefined, crisis];
+      return { outcome, bodies: null, crisis };
     };
     try {
       const started = Date.now();
@@ -697,7 +710,7 @@ export class ChatReplies {
       if (messages.length === 0 && action === undefined && marked.level !== null && turn.replyTo === "OWNER") {
         const instead = caring(known === "HIGH" || marked.level === "HIGH" ? await helpText(port) : "");
         trace.voice = instead.map(() => silent ?? "NO_MARK");
-        return ["SENT", instead, undefined, undefined, undefined, undefined, undefined, undefined, undefined, crisis];
+        return { outcome: "SENT", bodies: instead, crisis };
       }
       // Nothing to say (and nothing done) or an over-long message is the model misbehaving, not a safety problem: it may be retried.
       if (messages.length === 0 && action === undefined) return unshown("ERROR", "EMPTY");
@@ -722,7 +735,7 @@ export class ChatReplies {
         if (unasked) return unshown("PASSED");
         const instead = known === undefined && crisis === undefined ? [wayOut(turn.replyId)] : caring(help);
         trace.voice = instead.map(() => silent ?? "REDACTED");
-        return ["SENT", instead, undefined, undefined, undefined, undefined, undefined, undefined, undefined, crisis];
+        return { outcome: "SENT", bodies: instead, crisis };
       }
       // Why each message is text, or null when it is to be said. When more than twelve came, the last
       // holds the rest joined together: that one is text. So is a message with a phone number or an address
@@ -736,8 +749,8 @@ export class ChatReplies {
       const clips = await this.#speak(turn, port, safe.map(voiced), said.map(part => part.voice || (feels ? moodTone(turn.mood) : null)), results, trace);
       trace.voice = results.map(result => result ?? "VOICE_UNAVAILABLE");
       const activities = sanitizeActivities(recorded);
-      return ["SENT", bodies, clips, action, reminders, mood, activities.length > 0 ? activities : undefined, shared.postId ?? undefined,
-        asked.length > 0 ? asked : undefined, crisis];
+      return { outcome: "SENT", bodies, clips, action, reminders, mood, activities: activities.length > 0 ? activities : undefined,
+        share: shared.postId ?? undefined, done: asked.length > 0 ? asked : undefined, crisis };
     } catch (error) {
       // The Owner's own key or agent: why it failed, or that it did not answer within the turn's time.
       if (error instanceof ConnectionFailed) trace.connection = error.reason;
