@@ -16,7 +16,9 @@ import {
   MAX_DEPTH,
   MAX_DISPLAY_NAME_LENGTH,
   MAX_EXAMPLE_LENGTH,
+  MAX_FINDINGS,
   MAX_IMPORT_BYTES,
+  MAX_KEY_LENGTH,
   MAX_MEMORIES,
   MAX_MEMORY_LENGTH,
   MAX_PERSONA_FIELD_LENGTH,
@@ -98,6 +100,9 @@ function inspectShape(value: unknown, depth: number, budget: ScanBudget): void {
       if (forbiddenObjectKeys.has(key)) {
         throw new ImportPolicyError("IMPORT_FORBIDDEN_OBJECT_KEY", "Import contains a forbidden object key.");
       }
+      if (key.length > MAX_KEY_LENGTH) {
+        throw new ImportPolicyError("IMPORT_STRING_TOO_LONG", "The name of an import field exceeds the parser limit.");
+      }
       inspectShape(nested, depth + 1, budget);
     }
   }
@@ -118,14 +123,20 @@ const lengthOf = (text: string): number => Array.from(text).length;
 /**
  * A long text of a card as we keep it: the `<START>` lines that separate example dialogues are blank
  * lines, and the placeholders for the character and the user are the Companion's name and 主人.
- * The name is put in as it is written: a `$` in it means nothing, and it is no longer than a name
- * may be, so the text grows by no more than that for each placeholder.
+ * The name is put in as it is written: a `$` in it means nothing, and it is no longer than a name may be.
+ * Once the names alone are twice what is kept of any text, those further on are only counted (`unsaid`: how
+ * many characters they would be): nothing behind them is kept, and a short text must not grow without end.
  */
-function filledIn(text: string, name: string): string {
-  const shown = cutTo(name, MAX_DISPLAY_NAME_LENGTH);
-  return text.replace(/\r\n?/g, "\n").replace(/^[ \t]*<START>[ \t]*$/gim, "")
-    .replace(/\{\{char\}\}|<BOT>|<CHAR>/gi, () => shown).replace(/\{\{user\}\}|<USER>/gi, "主人")
-    .replace(/\n{3,}/g, "\n\n").trim();
+function filledIn(text: string, name: string): { text: string; unsaid: number } {
+  const shown = cutTo(name, MAX_DISPLAY_NAME_LENGTH), length = lengthOf(shown);
+  let said = 0, unsaid = 0;
+  const filled = text.replace(/\r\n?/g, "\n").replace(/^[ \t]*<START>[ \t]*$/gim, "")
+    .replace(/\{\{char\}\}|<BOT>|<CHAR>/gi, () => {
+      if (said > 2 * MAX_PERSONA_LENGTH) { unsaid += length; return ""; }
+      said += length;
+      return shown;
+    }).replace(/\{\{user\}\}|<USER>/gi, "主人").replace(/\n{3,}/g, "\n\n").trim();
+  return { text: filled, unsaid };
 }
 
 /**
@@ -149,8 +160,8 @@ function triggerWords(keys: unknown): { words: string[]; patterns: number } {
   return { words, patterns };
 }
 
-/** One text of a card, ready to be offered. `blockedBy`: what is wrong with it, if anything. */
-interface Offered { readonly path: string; readonly text: string; readonly blockedBy: readonly string[] }
+/** One text of a card, ready to be offered. `blockedBy`: what is wrong with it, if anything. `unsaid`: how much longer it would be (filledIn). */
+interface Offered { readonly path: string; readonly text: string; readonly unsaid: number; readonly blockedBy: readonly string[] }
 
 /**
  * How many characters of each text are kept so that all fit in `room`: the short ones whole, the long
@@ -231,6 +242,9 @@ export function parseCharacterCard(payload: Uint8Array): ParseResult {
     preview?: string,
     cut?: { kept: number; total: number },
   ): string => {
+    if (findings.length >= MAX_FINDINGS) {
+      throw new ImportPolicyError("IMPORT_MAX_NODES_EXCEEDED", "Import has more to remark on than the parser limit.");
+    }
     const id = `finding-${++findingSequence}`;
     findings.push(makeFinding({
       id,
@@ -280,11 +294,11 @@ export function parseCharacterCard(payload: Uint8Array): ParseResult {
     }
   };
 
-  /** `text` cut to `max` characters; a cut is reported, so the app can say how much is left out. */
-  const cutText = (text: string, max: number, path: string): string => {
+  /** A text cut to `max` characters; a cut is reported, so the app can say how much is left out. */
+  const cutText = ({ text, unsaid, path }: Offered, max: number): string => {
     const kept = cutTo(text, max);
     if (kept !== text) {
-      addFinding(path, "FIELD_CONSTRAINT", "INFO", "OWNER_REVIEW", text, `Cut to ${max} characters`, { kept: lengthOf(kept), total: lengthOf(text) });
+      addFinding(path, "FIELD_CONSTRAINT", "INFO", "OWNER_REVIEW", text, `Cut to ${max} characters`, { kept: lengthOf(kept), total: lengthOf(text) + unsaid });
     }
     return kept;
   };
@@ -303,7 +317,7 @@ export function parseCharacterCard(payload: Uint8Array): ParseResult {
       scanStrings(value, path, "EXCLUDED");
       return undefined;
     }
-    const whole = filledIn(value, spokenName);
+    const { text: whole, unsaid } = filledIn(value, spokenName);
     if (whole === "") return undefined;
     // Keys first: a number inside one, masked as a phone number, would hide the rest of it.
     const keyless = maskCredentials(whole).replaceAll("[REDACTED_CREDENTIAL]", MASKED_KEY), masked = maskPrivate(keyless);
@@ -317,7 +331,7 @@ export function parseCharacterCard(payload: Uint8Array): ParseResult {
     const blockedBy = usable ? [] : findings.slice(before).map((finding) => finding.id);
     if (hasLink(whole)) addFinding(path, "ACTIVE_CONTENT", "WARNING", "OWNER_REVIEW", value, "Links are masked");
     if (hasPii(maskLinks(keyless))) addFinding(path, "PII", "WARNING", "OWNER_REVIEW", value, "[REDACTED]");
-    return { path, text, blockedBy };
+    return { path, text, unsaid, blockedBy };
   };
 
   if (enveloped) {
@@ -368,7 +382,7 @@ export function parseCharacterCard(payload: Uint8Array): ParseResult {
         for (const [key, nested] of Object.entries(item)) if (key !== "keys" && key !== "content") scanStrings(nested, `${path}.${key}`, "EXCLUDED");
         const { words: keys, patterns } = triggerWords(item.keys);
         const worded = keys.length > 0 || (patterns > 0 && item.constant !== true);
-        const empty = typeof item.content !== "string" || filledIn(item.content, spokenName) === "";
+        const empty = typeof item.content !== "string" || filledIn(item.content, spokenName).text === "";
         if (item.enabled === false || empty || !(worded || item.constant === true)) {
           scanStrings([item.keys, item.content], path, "EXCLUDED");
           unused.push(entry);
@@ -400,7 +414,7 @@ export function parseCharacterCard(payload: Uint8Array): ParseResult {
           addFinding(`${path}.keys`, "FIELD_CONSTRAINT", "INFO", "OWNER_REVIEW", item.keys, `Only the first ${MAX_WORLD_KEYS} trigger words are kept`);
         }
         worldCandidates.push(candidate(`candidate-world-${index + 1}`, "worldEntry",
-          Object.freeze({ keys: Object.freeze(keys.slice(0, MAX_WORLD_KEYS)), body: cutText(content.text, MAX_WORLD_BODY_LENGTH, `${path}.content`) }), path, blockedBy));
+          Object.freeze({ keys: Object.freeze(keys.slice(0, MAX_WORLD_KEYS)), body: cutText(content, MAX_WORLD_BODY_LENGTH) }), path, blockedBy));
       });
       // One remark for all of them, which says how many: the app tells the Owner (cutNotes).
       if (unused.length > 0) {
@@ -470,18 +484,18 @@ export function parseCharacterCard(payload: Uint8Array): ParseResult {
       .flatMap(([part, heading]) => (usable(part) ? [{ ...part, heading }] : []));
     const room = MAX_PERSONA_LENGTH - parts.reduce((sum, part) => sum + part.heading.length, 0) - 2 * (parts.length - 1);
     const kept = shares(parts.map((part) => lengthOf(part.text)), room);
-    let body = parts.map((part, n) => `${part.heading}${cutText(part.text, kept[n]!, part.path)}`).join("\n\n");
+    let body = parts.map((part, n) => `${part.heading}${cutText(part, kept[n]!)}`).join("\n\n");
     // The world book's entries that are always on get the room these leave, in their order. (Behind a dash each: two harmless ones must not read as one instruction.)
     for (const entry of lasting) {
       const lead = `${told > 0 ? "\n" : `${body === "" ? "" : "\n\n"}【常驻设定】\n`}- `;
       const left = MAX_PERSONA_LENGTH - lengthOf(body) - lengthOf(lead);
       if (left < Math.min(MIN_ALWAYS_LENGTH, lengthOf(entry.text))) continue;
-      body += `${lead}${cutText(entry.text, left, entry.path)}`;
+      body += `${lead}${cutText(entry, left)}`;
       told += 1;
     }
     candidates.push(candidate("candidate-body", "body", body, prefix, []));
   } else if (persona !== undefined) {
-    candidates.push(candidate("candidate-body", "body", cutText(persona.text, MAX_PERSONA_LENGTH, persona.path), persona.path, persona.blockedBy));
+    candidates.push(candidate("candidate-body", "body", cutText(persona, MAX_PERSONA_LENGTH), persona.path, persona.blockedBy));
   }
   if (told < always.length) {
     addFinding(`${prefix}.character_book`, "FIELD_CONSTRAINT", "WARNING", "EXCLUDED", always.map((entry) => entry.text), `World book: ${told} of ${always.length} always-on entries`);
@@ -495,7 +509,7 @@ export function parseCharacterCard(payload: Uint8Array): ParseResult {
   // The card's example dialogue (`mes_example`): offered as the persona's 示例对话, cut to what the models are told.
   const example = said("mes_example");
   if (example !== undefined) {
-    candidates.push(candidate("candidate-dialogueExamples", "dialogueExamples", cutText(example.text, MAX_EXAMPLE_LENGTH, example.path),
+    candidates.push(candidate("candidate-dialogueExamples", "dialogueExamples", cutText(example, MAX_EXAMPLE_LENGTH),
       example.path, example.blockedBy));
   }
   candidates.push(...memoryCandidates, ...worldCandidates);

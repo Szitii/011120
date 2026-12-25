@@ -65,6 +65,13 @@ const THINKING_TOKENS = 8_000;
 /** What a model with a small context is told instead of the whole window: this many messages (and memories), about this many characters. */
 const SHORT_MESSAGES = 30;
 const SHORT_CHARS = 3_000;
+/**
+ * What an answer may hold, with the thinking in it and without: more than any of the limits above lets a model write.
+ * The other side is whatever the Owner typed in, and reading half a megabyte of its text for all the marks a reply
+ * may carry keeps everybody else waiting for seconds.
+ */
+const MAX_RAW_CHARS = 64_000;
+const MAX_ANSWER_CHARS = 24_000;
 const TEST_TIMEOUT_MS = 15_000;
 const CALL_TIMEOUT_MS = 90_000;
 const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}$/;
@@ -138,7 +145,9 @@ async function complete(post: PostJson, connection: Connection, secret: string, 
     if (answer.status < 200 || answer.status > 299) throw new ConnectionFailed(failureOf(answer.status), answer.status);
     if (answer.body === undefined) throw new ConnectionFailed("BAD_ANSWER");
     const result = readCompletion(answer.body);
-    return { ...result, text: stripModelInternalMarkup(result.text).text };
+    const text = result.text.length > MAX_RAW_CHARS ? result.text : stripModelInternalMarkup(result.text).text;
+    if (text.length > MAX_ANSWER_CHARS) throw new ConnectionFailed("BAD_ANSWER");
+    return { ...result, text };
   };
   // Kimi's models think whatever they are told, and get the room from the start.
   if (connection.provider === "kimi") return once(THINKING_TOKENS);

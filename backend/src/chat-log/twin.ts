@@ -221,8 +221,13 @@ export function twinOf(log: ChatLog, speaker: string, name?: string): Twin {
   const called = Array.from((name ?? NEUTRAL_NAME).replace(/\s+/g, " ").trim()).slice(0, MAX_DISPLAY_NAME_LENGTH).join("");
   if (called === "") throw new ImportPolicyError("IMPORT_NAME_REQUIRED", "A non-empty character name is required.");
 
-  // A name of one character is also an ordinary word, so it is left where it stands.
-  const unnamed = (line: string): string => chars(person.name) < 2 ? line : line.replaceAll(person.name, () => called);
+  // A name of one character is also an ordinary word, so it is left where it stands. (No line may grow long by it:
+  // where the new name would make one, a neutral name stands in.)
+  const unnamed = (line: string): string => {
+    if (chars(person.name) < 2 || !line.includes(person.name)) return line;
+    const parts = line.split(person.name);
+    return parts.join(line.length + (parts.length - 1) * (called.length - person.name.length) <= Math.max(line.length, 2 * EXAMPLE_LINE_CHARS) ? called : NEUTRAL_NAME);
+  };
   const turns = turnsOf(log).map(turn => ({ ...turn, lines: turn.lines.map(unnamed) })), myTurns = turns.filter(turn => turn.speaker === speaker);
   // Statistics leave out what may not be kept (a message with a link or a phone number): it could come back as a "catchphrase".
   const mine = myTurns.flatMap(turn => turn.lines).filter(clean), theirs = turns.filter(turn => turn.speaker !== speaker).flatMap(turn => turn.lines).filter(clean);

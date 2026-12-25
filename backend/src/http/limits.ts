@@ -127,47 +127,151 @@ export class RequestLimits {
     return session;
   }
 
+  /** One request without a sign-in from this address, where none is asked for. */
+  unsigned(address: string): void { this.#unsigned.take(address); }
+
   /** The tighter limit on what is costly. */
   costly(who: string, method: string, pathname: string): void {
     if (method === "POST" && COSTLY.test(pathname)) this.#costly.take(who);
   }
 }
 
-/** Request bodies in memory at once, over the whole server (it has 512 MB), and of one caller. The largest single one is 4.5 MB. */
+/** Request bodies in memory at once over the whole server (it has 512 MB), and announced by one caller. The largest single one is 4.5 MB. */
 const MAX_HELD_BYTES = 64 * 1024 * 1024;
 const MAX_HELD_BY_ONE = 12 * 1024 * 1024;
 /** A message is this small: it goes through also while a few callers fill the room with files that never end. */
 const SMALL_BYTES = 64 * 1024;
 
+/** Bodies one caller may have on the way or in work at once: a phone has a few, and each is a request that stays open until all of it has come. */
+const MAX_BODIES_OF_ONE = 32;
+
+/** The room one body has: `arrived` counts what came of it, or refuses it when the server is full; `free` gives all of it back, once. */
+export interface BodyShare { arrived(bytes: number): void; free(): void }
+
+/**
+ * What a caller says it will send counts against that caller at once, and against the whole server only as it
+ * comes in: room that is only spoken for is room for the others.
+ */
 export class BodyRoom {
   readonly #most: number;
   readonly #mostByOne: number;
   #held = 0;
-  readonly #by = new Map<string, number>();
+  readonly #by = new Map<string, { bytes: number; bodies: number }>();
 
   constructor(most = MAX_HELD_BYTES, mostByOne = MAX_HELD_BY_ONE) {
     this.#most = most;
     this.#mostByOne = mostByOne;
   }
 
-  /** Room for a body of so many bytes, or a refusal. What it returns gives the room back, once. */
-  take(who: string, bytes: number): () => void {
-    const mine = this.#by.get(who) ?? 0;
-    if (mine + bytes > this.#mostByOne) throw tooMany(5);
-    if (bytes > SMALL_BYTES && this.#held + bytes > this.#most) throw new RequestProblem(503, "SERVICE_UNAVAILABLE", "The service is busy; try again in a moment.");
-    this.#held += bytes;
-    this.#by.set(who, mine + bytes);
-    let given = false;
-    return () => {
-      if (given) return;
-      given = true;
-      this.#held -= bytes;
-      const left = this.#by.get(who)! - bytes;
-      if (left > 0) this.#by.set(who, left); else this.#by.delete(who);
+  /** Room for a body that will have so many bytes, or a refusal. */
+  take(who: string, bytes: number): BodyShare {
+    const mine = this.#by.get(who) ?? { bytes: 0, bodies: 0 };
+    if (mine.bytes + bytes > this.#mostByOne || mine.bodies >= MAX_BODIES_OF_ONE) throw tooMany(5);
+    mine.bytes += bytes;
+    mine.bodies += 1;
+    this.#by.set(who, mine);
+    let here = 0, given = false;
+    return {
+      arrived: more => {
+        if (here + more > SMALL_BYTES && this.#held + more > this.#most) throw new RequestProblem(503, "SERVICE_UNAVAILABLE", "The service is busy; try again in a moment.");
+        here += more;
+        this.#held += more;
+      },
+      free: () => {
+        if (given) return;
+        given = true;
+        this.#held -= here;
+        mine.bytes -= bytes;
+        mine.bodies -= 1;
+        if (mine.bodies === 0) this.#by.delete(who);
+      },
     };
   }
 
   get held(): number { return this.#held; }
+}
+
+/** Of a body nobody will read, this much is let in, for so long, and from so many at once. The app sends text files of up to 8 MB, to be told that they are too long. */
+const LEFT_BYTES = 10 * 1024 * 1024, LEFT_MS = 30_000, LEFT_AT_ONCE = 4;
+/** How long the others have to read their answer, and a small body to come after it. */
+const LAST_WORD_MS = 2_000;
+
+/**
+ * The rest of a body whose request is answered already: refused at the door, or too long. A connection broken off in
+ * the middle of an upload takes the answer with it, and an app cannot tell that from no network, so the rest is read
+ * and dropped. All of it still goes through the memory, and nobody has to sign in to send some: beyond a few at once
+ * nothing more is read, and the connection ends once the caller had a moment to read the answer.
+ */
+export class Leftovers {
+  #now = 0;
+
+  /** To be called when the answer is ready, before it is sent. */
+  drop(request: IncomingMessage): void {
+    const { headers, socket } = request;
+    if (request.complete || request.destroyed || (headers["content-length"] === undefined && headers["transfer-encoding"] === undefined)) return;
+    // A small one takes no place: it crowds nobody.
+    const bytes = Number(headers["content-length"] ?? LEFT_BYTES), counted = bytes > SMALL_BYTES;
+    let left = LEFT_BYTES, reading = !counted || (bytes <= LEFT_BYTES && this.#now < LEFT_AT_ONCE);
+    if (reading && counted) this.#now += 1;
+    const cut = (): void => { socket.destroy(); };
+    let timer = setTimeout(cut, reading && counted ? LEFT_MS : LAST_WORD_MS);
+    const notReading = (): void => {
+      if (reading && counted) this.#now -= 1;
+      reading = false;
+    };
+    // The connection's end, not the request's: once it is answered, a request is told nothing of a caller who leaves.
+    const over = (): void => { clearTimeout(timer); notReading(); socket.off("close", over); };
+    socket.once("close", over);
+    // Listening is what keeps Node from reading it all by itself once the answer is out.
+    request.on("error", () => undefined).once("end", over).on("data", (piece: Buffer) => {
+      if (!reading || (left -= piece.length) >= 0) return;
+      notReading();
+      request.pause();
+      clearTimeout(timer);
+      timer = setTimeout(cut, LAST_WORD_MS);
+    });
+    if (reading) request.resume(); else request.pause();
+  }
+
+  /**
+   * The same before the answer is made, for a caller who is signed in: some phones stop listening once an upload is cut
+   * short, and tell the person that there is no network instead of what the answer says. Over at once where nothing more
+   * is read, and at the latest when the request may take no longer (requestTimeout of the server).
+   */
+  async outlast(request: IncomingMessage): Promise<void> {
+    if (request.complete || request.destroyed || Number(request.headers["content-length"] ?? LEFT_BYTES) > LEFT_BYTES || this.#now >= LEFT_AT_ONCE) return;
+    this.#now += 1;
+    await new Promise<void>(resolve => { request.once("end", resolve).once("close", resolve).resume(); });
+    this.#now -= 1;
+  }
+}
+
+/** One after another, and nobody twice: whole chat exports, each of which takes a process and its memory for a second or more. */
+export class Line {
+  readonly #in = new Set<string>();
+  #last: Promise<void> = Promise.resolve();
+
+  /**
+   * Waits until those before are done; refused (429) to who is in the line already. What it returns lets the next one in.
+   * Who hangs up (`gone`) waits no longer, and may come back at once: a phone that lost its connection tries again.
+   */
+  async turn(who: string, gone: AbortSignal): Promise<() => void> {
+    if (this.#in.has(who)) throw tooMany(5);
+    this.#in.add(who);
+    const before = this.#last;
+    let next = (): void => undefined, over = false;
+    this.#last = new Promise(resolve => { next = resolve; });
+    const left = Promise.withResolvers<void>(), leave = (): void => { left.resolve(); };
+    if (gone.aborted) leave(); else gone.addEventListener("abort", leave, { once: true });
+    await Promise.race([before, left.promise]);
+    gone.removeEventListener("abort", leave);
+    return () => {
+      if (over) return;
+      over = true;
+      this.#in.delete(who);
+      void before.then(next);
+    };
+  }
 }
 
 /** One caller's address: an IPv4 address, or the /64 network of an IPv6 one (a single line is given all of it). */

@@ -365,6 +365,20 @@ describe("tools", () => {
   });
 });
 
+it("asks for the key before the body, and reads the body of a refused key only where it answers in its shape", async () => {
+  const { sessions } = setup(), api = new MvpApiBoundary({ sessions });
+  const from: string[] = [], call = { jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "look_around" } };
+  const send = (url: string, authorization?: string) => api.handle({ method: "POST", url, address: "9.9.9.9", headers: { "content-type": "application/json", ...(authorization === undefined ? {} : { authorization }) },
+    read: async who => { from.push(who); return call; } });
+  assert.equal((await send("/mcp")).status, 401);
+  assert.equal((await send("/mcp", `Bearer cak_${"z".repeat(43)}`)).status, 401);
+  assert.equal(from.length, 0, "its body stays where it is");
+  const told = await send(`/mcp/k/cak_${"z".repeat(43)}`);
+  assert.deepEqual([told.status, (told.body as any).id, (told.body as any).result.isError], [200, 4, true]);
+  assert.equal((await send("/mcp", `Bearer ${TOKEN}`)).status, 200);
+  assert.deepEqual(from.map(who => who.replace(/^agent:.*/, "agent")), ["refused keys", "agent"], "all refused keys together have one caller's room");
+});
+
 it("answers over HTTP: broken JSON in the protocol's own words, no body to a notification, a large body refused", async () => {
   assert.ok(MCP_ROUTE.test("/mcp") && MCP_ROUTE.test("/mcp/?a=1") && !MCP_ROUTE.test("/mcpx") && !MCP_ROUTE.test("/v0/mcp"));
   const server = createMobileHttpServer(setup().sessions, "supabase-auth");
