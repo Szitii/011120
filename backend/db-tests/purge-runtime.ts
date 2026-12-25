@@ -136,6 +136,11 @@ async function rows(v: Person) {
   await put("companion_private.wallet_entries", { owner_id: owner, kind: "GRANT", request_id: "welcome", delta_free: 50, delta_paid: 0 });
   await put("companion_private.wallet_holds", { compute_tx: v.openTx, owner_id: owner, free_held: 7, paid_held: 0, credits_per_cent: 10, purpose: "CHAT", companion_id: companion });
   await put("companion_private.cost_carry", { owner_id: owner, minor: 0.5 });
+  await pool.query("insert into companion_private.billing_plans(code, title) values ('purge.plan', '测试') on conflict do nothing");
+  await pool.query("insert into companion_private.billing_products(code, kind, plan) values ('purge.month', 'MEMBERSHIP', 'purge.plan') on conflict do nothing");
+  for (const n of [1, 2]) await put("companion_private.billing_purchases", { owner_id: owner, store: "APPLE", environment: "PRODUCTION", transaction_id: `${h}${n}`, chain_id: `${h}1`, product: "purge.month", purchased_at: long,
+    expires_at: long, granted_at: long, refund_milli: 100000, refund_signed_at: new Date().toISOString(), refund_changes: 1 });
+  await put("companion_private.billing_memberships", { store: "APPLE", environment: "PRODUCTION", chain_id: `${h}1`, owner_id: owner, product: "purge.month", state: "REVOKED", began_at: long, expires_at: long, signed_at: long });
   await put("companion_private.voice_usage", { owner_id: owner, kind: "SPEAK", amount: 12 });
   await put("public.life_events", { id: v.life, owner_id: owner, companion_id: companion, kind: "SOCIAL_ENCOUNTER", title: mark, structured_state: {}, source: "SOCIAL", visibility_domain: "OWNER_ONLY",
     occurred_at: long, decision_transaction_id: v.tx, idempotency_key: "k" });
@@ -277,17 +282,17 @@ try {
   // The same on the pages only a 主管 opens.
   const MONTH = `${new Date().toISOString().slice(0, 7)}-01`, TODAY = new Date().toISOString().slice(0, 10);
   const BOSS: readonly (readonly [string, ...unknown[]])[] = [["log"], ["log", null, X.owner], ["spend", MONTH, TODAY], ["costs", MONTH], ["cost_checks", MONTH], ["limits"], ["kit"], ["activity", MONTH], ["retention"], ["funnel"], ["import_counts"], ["badges"],
-    ["models"], ["system"], ["covenant"], ["legal", {}], ["prompts"], ["features"], ["tool_servers"], ["model_keys"], ["push_results"], ["backup_state"]];
+    ["billing"], ["owner_billing", X.owner], ["models"], ["system"], ["covenant"], ["legal", {}], ["prompts"], ["features"], ["tool_servers"], ["model_keys"], ["push_results"], ["backup_state"]];
   const OPENS: readonly (readonly [string, ...unknown[]])[] = [["chat_read", X.chat, "看一眼"], ["dm_report_window", dmReport, "看一眼"], ["data_left"], ["data_left", X.mark], ["deleted_companion_read", X.gone, "看一眼"]];
   // What was reported stays with the reports, whoever handles them.
   const REPORTS = ["report_page", "report_image_open", "chat_report_page", "dm_report_page"];
   // These change something and show nothing of a person.
-  const OTHERS = ["announcement_publish", "announcement_withdraw", "away_days_set", "badge_grant", "badge_set", "chat_access_decide", "chat_access_request",
+  const OTHERS = ["announcement_publish", "announcement_withdraw", "away_days_set", "badge_grant", "badge_set", "billing_plan_set", "billing_policy_set", "billing_product_set", "chat_access_decide", "chat_access_request",
     "chat_quota_set", "chat_report_resolve", "closed_account_clear", "closed_account_days_set", "closed_account_keep", "content_remove", "content_restore", "covenant_publish", "crisis_handle",
     "data_access_set", "deleted_companion_clear", "dm_report_resolve", "feature_set", "feedback_close", "feedback_reply", "fixed_cost_set", "model_key_clear", "model_key_set",
     "model_switch_set", "old_imports_clear", "owner_birth_date_set", "owner_quota_set", "owner_suspend", "picture_open", "picture_restore", "picture_review", "pictures_fine", "profile_clear", "prompt_set",
     "report_image_set", "report_resolve", "setting_begin", "shared_skill_review", "skill_delete", "skill_set", "spend_cap_set", "support_limits_set", "support_message", "template_delete", "template_set",
-    "tool_server_set", "twin_suspend", "voice_prices_set", "wallet_adjust", "wallet_policy_set"];
+    "tool_server_set", "twin_suspend", "voice_prices_set", "wallet_adjust", "wallet_freeze", "wallet_policy_set"];
   await pool.query("insert into companion_private.limit_hits(day, kind, subject) values ((now() at time zone 'UTC')::date, 'OWNER', $1)", [X.owner]);
   await pool.query("update public.owners set display_name = $2 where id = $1", [X.owner, X.mark]);
   const asked = await value<string>("select id from companion_private.chat_access_requests where owner_id = $1 and status = 'PENDING'", [X.owner]);
@@ -298,7 +303,7 @@ try {
   const reasons = (key: string, item: unknown) => key === "reports" && Array.isArray(item) ? item.length : item;
   const seen = async (who: Who, [fn, ...args]: readonly [string, ...unknown[]]) => JSON.stringify(await console_(who, fn, ...args) ?? null, fn === "kit" ? reasons : undefined);
   const shows = async (who: Who) => { const all: string[] = []; for (const ask of [...PAGES, ...BOSS]) if ((await seen(who, ask)).includes(X.mark)) all.push(ask[0]); return [...new Set(all)]; };
-  assert.deepEqual(await shows("boss"), ["owners", "owner_detail", "chats", "chat_access_list", "crisis_page", "crisis_waiting", "owner_content", "feedback_page", "picture_page", "log", "spend", "costs", "cost_checks", "limits", "kit"], "while the account is open, as ever");
+  assert.deepEqual(await shows("boss"), ["owners", "owner_detail", "chats", "chat_access_list", "crisis_page", "crisis_waiting", "owner_content", "feedback_page", "picture_page", "log", "spend", "costs", "cost_checks", "limits", "kit", "billing"], "while the account is open, as ever");
   assert.match(await seen("boss", OPENS[0]!), new RegExp(X.mark));
   // Nor does the persona of a deleted Companion show, whose Owner is still there.
   assert.equal((await console_<{ companions: { id: string }[] }>("boss", "owner_detail", X.owner)).companions.some(c => c.id === X.gone), false);
@@ -463,6 +468,7 @@ try {
     "companion_private.chat_log_consents", "companion_private.covenant_acceptances", "companion_private.legal_acceptances", // that consent was given
     "companion_private.chat_reports", "companion_private.community_reports", "companion_private.dm_reports", "companion_private.media_review_grants", "companion_private.report_media", // evidence, 90 days
     "companion_private.cost_carry", "companion_private.voice_usage", "companion_private.wallet_entries", "companion_private.wallets", // accounts
+    "companion_private.billing_memberships", "companion_private.billing_purchases", // what was bought: for the books, and for a refund that comes later
     "companion_private.dm_conversations", "companion_private.dm_members", "companion_private.dm_messages", // the other person's half
     "companion_private.limit_hits", // that they used up a day's calls, for 30 days
     "companion_private.media_trash", // files still to be deleted

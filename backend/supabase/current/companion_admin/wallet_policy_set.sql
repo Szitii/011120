@@ -7,6 +7,10 @@ AS $function$
 declare p companion_private.wallet_policy%rowtype;
 begin
   select * into p from companion_private.wallet_policy for update;
+  if p_credits_per_cent <> p.credits_per_cent and exists(select 1 from companion_private.billing_purchases
+      where environment = 'PRODUCTION' and credits > 0 and granted_at is not null) then
+    raise exception using errcode='55000', message='credits were sold at this rate';
+  end if;
   update companion_private.wallet_policy set enabled = p_enabled, welcome_credits = p_welcome_credits,
     credits_per_cent = p_credits_per_cent, background_floor = p_background_floor, updated_at = now();
   perform companion_private.admin_note('WALLET_POLICY', 'WALLET_POLICY', 'policy', null, p_reason, jsonb_build_object(

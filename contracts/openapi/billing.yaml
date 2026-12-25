@@ -1,0 +1,171 @@
+openapi: 3.1.0
+info:
+  title: Companion billing
+  version: 0.1.0
+  description: |
+    Buying credits and memberships (contracts/billing.ts has the types and the steps). Since server 0.11.0.
+
+    While the server has no store set up, every path here answers 404 ROUTE_NOT_FOUND - show no way to buy.
+    Two more switches are the operators' - sales (off, `products` is empty; what was sold goes on being
+    renewed and refunded) and the credit wallet (GET /v0/wallet; off, or this Owner's frozen, no credits
+    are in `products`).
+
+    Prices and names are the store's; ask it by the product `id`.
+servers:
+- url: /v0
+security:
+- ownerBearer: []
+paths:
+  /billing:
+    get:
+      operationId: getBilling
+      summary: What is on sale, and the Owner's membership
+      x-capability-status: implemented
+      responses:
+        '200':
+          description: Billing
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Billing'}
+        '404': &closed
+          description: ROUTE_NOT_FOUND - no store is set up on this server.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+  /billing/apple:
+    post:
+      operationId: submitApplePurchases
+      summary: Signed transactions of StoreKit 2 - after buying, restoring, and at the start of the App
+      description: |
+        A transaction may be sent any number of times; it is booked once, whoever brings it first, the App or
+        Apple. Finish a transaction in StoreKit only when its `finish` is true. 503: nothing is certain; send them again.
+      x-capability-status: implemented
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [transactions]
+              properties:
+                transactions:
+                  description: jwsRepresentation of each; the whole request at most 64 KB.
+                  type: array
+                  minItems: 1
+                  maxItems: 8
+                  items: {type: string}
+      responses:
+        '200':
+          description: One item for each transaction, in the order sent, and what GET /v0/billing says now
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, billing]
+                properties:
+                  items:
+                    type: array
+                    items: {$ref: '#/components/schemas/PurchaseResult'}
+                  billing: {$ref: '#/components/schemas/Billing'}
+        '400':
+          description: INVALID_REQUEST - no list of 1 to 8 transactions.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '404': *closed
+  /store/apple:
+    servers:
+    - url: /
+    post:
+      operationId: takeAppleNotice
+      summary: App Store Server Notifications V2 - for Apple, not for the App
+      description: |
+        Nobody signs in; what counts is Apple's signature. 200 only once it is booked; Apple sends anything
+        else again. Set the address (https://<server>/store/apple) in App Store Connect, for production and sandbox.
+      x-capability-status: implemented
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [signedPayload]
+              properties:
+                signedPayload: {type: string}
+      responses:
+        '200':
+          description: Booked, or nothing to book
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: {type: string, enum: [DONE, OTHER_ACCOUNT, NO_OWNER, TEST_ONLY, IGNORED]}
+        '400': &refused
+          description: |
+            400 INVALID_SIGNATURE not a notice of this App signed by Apple. 429 too many from one address.
+            503 PRODUCT_UNKNOWN a product the console does not know yet, or the database is away.
+          content:
+            application/problem+json:
+              schema: {$ref: '#/components/schemas/Problem'}
+        '404': *closed
+        '429': *refused
+        '503': *refused
+components:
+  securitySchemes:
+    ownerBearer: {type: http, scheme: bearer}
+  schemas:
+    Billing:
+      type: object
+      required: [accountToken, products, membership, owedCredits]
+      properties:
+        accountToken: {type: string, format: uuid, description: 'Goes with every purchase (StoreKit: appAccountToken).'}
+        products:
+          description: On sale now. Empty - sell nothing, but go on showing what the Owner has.
+          type: array
+          items:
+            type: object
+            required: [id, kind]
+            properties:
+              id: {type: string, description: The product's id at the store.}
+              kind: {type: string, enum: [CREDITS, MEMBERSHIP]}
+              credits: {type: integer, description: CREDITS only.}
+              plan: {type: string, description: MEMBERSHIP only.}
+              title: {type: string, description: MEMBERSHIP only - the plan's name.}
+        membership:
+          description: The one that counts now; null - none.
+          type: [object, 'null']
+          required: [plan, title, product, store, state, expiresAt]
+          properties:
+            plan: {type: string}
+            title: {type: string}
+            product: {type: string}
+            store: {type: string, enum: [APPLE, GOOGLE, WEB]}
+            state: {type: string, enum: [ACTIVE, GRACE]}
+            expiresAt: {type: string, format: date-time}
+            autoRenew: {type: boolean, description: Left out while the store has not said.}
+        owedCredits:
+          description: Credits refunded after they were spent; new ones pay this first. The free quota of the day is not touched.
+          type: integer
+          minimum: 0
+    PurchaseResult:
+      type: object
+      required: [transactionId, status, finish]
+      properties:
+        transactionId: {type: [string, 'null']}
+        status:
+          description: |
+            DONE booked. OTHER_ACCOUNT another account bought it. TEST_ONLY bought in the test environment by an
+            account that is not on the team's list. NOT_READY the server does not know the product yet. INVALID
+            not a transaction of this App signed by Apple.
+          type: string
+          enum: [DONE, OTHER_ACCOUNT, TEST_ONLY, NOT_READY, INVALID]
+        finish: {type: boolean}
+    Problem:
+      type: object
+      required: [code]
+      properties:
+        code: {type: string}

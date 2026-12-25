@@ -4,9 +4,10 @@ CREATE OR REPLACE FUNCTION companion_private.compute_book(p_owner uuid, p_compan
  SECURITY DEFINER
  SET search_path TO ''
 AS $function$
-declare q companion_private.chat_quota%rowtype; cap companion_private.platform_spend_cap%rowtype; r record; v_wallet text;
+declare q companion_private.chat_quota%rowtype; cap companion_private.platform_spend_cap%rowtype; r record; today public.compute_budgets%rowtype;
   day timestamptz := date_trunc('day', now() at time zone 'UTC') at time zone 'UTC';
   v_spent bigint; v_calls bigint; v_cost bigint; v_share numeric := case when p_background then 0.75 else 1 end;
+  v_wallet boolean := (select enabled from companion_private.wallet_policy); v_used_up text; v_refused text; paid record;
 begin
   if not companion_private.model_enabled(p_provider, p_model) then
     return jsonb_build_object('decision', 'DISABLED');
@@ -23,9 +24,9 @@ begin
       return jsonb_build_object('decision', 'DISABLED', 'reason', 'PLATFORM_LIMIT');
     end if;
   end if;
-  v_wallet := companion_private.wallet_check(p_owner, p_cost_minor, p_background);
-  if v_wallet is not null then return jsonb_build_object('decision', 'QUOTA', 'reason', v_wallet); end if;
-  select * into q from companion_private.chat_quota;
+  q := companion_private.owner_quota(p_owner);
+  -- The wallet is locked before the budget, the order chat_settle takes them in.
+  if v_wallet then perform companion_private.wallet_for(p_owner); end if;
   -- Today's free budget (the UTC day), created on first use. If another budget already covers part
   -- of today, none is created and the reservation below finds no budget: QUOTA.
   insert into public.compute_budgets(owner_id, companion_id, period_start, period_end, max_model_calls,
@@ -35,33 +36,47 @@ begin
     where not exists(select 1 from public.compute_budgets b where b.owner_id = p_owner and b.companion_id = p_companion
       and b.period_start <= now() and now() < b.period_end)
     on conflict do nothing;
-  -- While the wallet is on, the Owner pays in credits: today's budget does not stop the Companion,
-  -- also when it was made under the free limits before the wallet was turned on today.
-  if (select enabled from companion_private.wallet_policy) then
+  -- While the wallet is on, today's budget must also hold what credits pay for: it does not stop the
+  -- Companion then, and the day's quota is looked at here.
+  if v_wallet then
     update public.compute_budgets set max_model_calls = 1000000, max_input_tokens = 1000000000000,
         max_output_tokens = 1000000000000, max_cost_minor = 100000000
       where owner_id = p_owner and companion_id = p_companion and period_start <= now() and now() < period_end
         and max_model_calls < 1000000;
   else
-    -- All the Owner's Companions together, a deleted one's calls of today included.
-    select coalesce(sum(b.reserved_calls + b.settled_calls), 0), coalesce(sum(b.reserved_cost_minor + b.settled_cost_minor), 0)
-      into v_calls, v_cost from public.compute_budgets b
-      where b.owner_id = p_owner and b.period_start <= now() and now() < b.period_end;
-    if v_calls + 1 > q.owner_daily_calls * v_share or v_cost + p_cost_minor > q.owner_daily_cost_minor * v_share then
-      if not p_background then perform companion_private.limit_hit('OWNER', p_owner::text); end if;
-      return jsonb_build_object('decision', 'QUOTA', 'reason', 'OWNER_LIMIT');
-    end if;
-    -- The wallet was turned off today: today's budget goes back to the free limits at once (what was
-    -- already spent today counts against them), not at the next UTC day.
+    -- The wallet was turned off today: today's budget goes back to the day's quota at once (what was
+    -- already spent today counts against it), not at the next UTC day.
     update public.compute_budgets set max_model_calls = q.daily_calls, max_input_tokens = q.daily_calls::bigint * 16000,
         max_output_tokens = q.daily_calls::bigint * 2000, max_cost_minor = q.daily_cost_minor
       where owner_id = p_owner and companion_id = p_companion and period_start <= now() and now() < period_end
         and max_model_calls >= 1000000;
-    if p_background and exists(select 1 from public.compute_budgets b
-        where b.owner_id = p_owner and b.companion_id = p_companion and b.period_start <= now() and now() < b.period_end
-          and (b.reserved_calls + b.settled_calls + 1 > b.max_model_calls * v_share
-            or b.reserved_cost_minor + b.settled_cost_minor + p_cost_minor > b.max_cost_minor * v_share)) then
-      return jsonb_build_object('decision', 'QUOTA', 'reason', 'KEPT_FOR_REPLIES');
+  end if;
+  select * into paid from companion_private.credits_today(p_owner, p_companion);
+  -- All the Owner's Companions together, a deleted one's calls of today included.
+  select coalesce(sum(x.reserved_calls + x.settled_calls), 0), coalesce(sum(x.reserved_cost_minor + x.settled_cost_minor), 0)
+    into v_calls, v_cost from public.compute_budgets x
+    where x.owner_id = p_owner and x.period_start <= now() and now() < x.period_end;
+  select * into today from public.compute_budgets x
+    where x.owner_id = p_owner and x.companion_id = p_companion and x.period_start <= now() and now() < x.period_end;
+  if v_calls - paid.calls + 1 > q.owner_daily_calls * v_share or v_cost - paid.cents + p_cost_minor > q.owner_daily_cost_minor * v_share then
+    v_used_up := 'OWNER_LIMIT';
+  -- Without the wallet the budget itself stops a reply (BUDGET_EXHAUSTED, from the ledger below).
+  elsif (v_wallet or p_background)
+    and (today.reserved_calls + today.settled_calls - paid.calls_here + 1 > (case when v_wallet then q.daily_calls else today.max_model_calls end) * v_share
+      or today.reserved_cost_minor + today.settled_cost_minor - paid.cents_here + p_cost_minor > (case when v_wallet then q.daily_cost_minor else today.max_cost_minor end) * v_share) then
+    v_used_up := case when p_background then 'KEPT_FOR_REPLIES' else 'BUDGET_EXHAUSTED' end;
+  end if;
+  if v_used_up is not null then
+    v_refused := v_used_up;
+    if v_wallet then
+      v_refused := companion_private.wallet_check(p_owner, p_cost_minor, p_background);
+      if v_refused is null and paid.cents + p_cost_minor > (select credit_daily_cost_minor from companion_private.billing_policy) then
+        v_refused := 'CREDIT_LIMIT';
+      end if;
+    end if;
+    if v_refused is not null then
+      if v_used_up = 'OWNER_LIMIT' and not p_background then perform companion_private.limit_hit('OWNER', p_owner::text); end if;
+      return jsonb_build_object('decision', 'QUOTA', 'reason', v_refused);
     end if;
   end if;
   begin
@@ -77,7 +92,8 @@ begin
   end;
   if r.decision <> 'RESERVED' then return jsonb_build_object('decision', 'QUOTA', 'reason', r.outcome_code); end if;
   perform companion_private.start_compute_transaction(p_owner, r.transaction_id);
-  perform companion_private.wallet_hold(p_owner, p_companion, r.transaction_id, p_cost_minor, p_purpose);
+  -- Credits only for what the day's quota does not cover.
+  if v_used_up is not null then perform companion_private.wallet_hold(p_owner, p_companion, r.transaction_id, p_cost_minor, p_purpose); end if;
   return jsonb_build_object('decision', 'RESERVED', 'transactionId', r.transaction_id);
 end $function$
 ;

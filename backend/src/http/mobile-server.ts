@@ -3,6 +3,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { promisify } from "node:util";
 import { gzip } from "node:zlib";
 import { CONNECTOR_PACKAGE, CONNECTOR_ROUTE } from "../agent/connector-package.ts";
+import { BillingDoor, STORE_ROUTE } from "../billing/http.ts";
 import type { Connections } from "../connections/model.ts";
 import type { Tools } from "../tools/box.ts";
 import { MAX_IMPORT_BYTES } from "../companion-import/policy.ts";
@@ -103,8 +104,8 @@ const pendingBody = (request: IncomingMessage, room: BodyRoom, exports: Exports,
     // One that does not say how long it is may be as long as is allowed; one that says too much is not begun.
     const bytes = length === undefined ? most : Number(length);
     if (bytes > most) {
-      // Whoever comes to the MCP door may have no key at all, and keeps nothing waiting (mcp/server.ts).
-      if (request.url !== "/mcp") await leftovers.outlast(request);
+      // Whoever comes to the MCP door may have no key at all, and to a store's door nobody has signed in: they keep nothing waiting.
+      if (request.url !== "/mcp" && !STORE_ROUTE.test(request.url ?? "")) await leftovers.outlast(request);
       throw tooLarge();
     }
     share = room.take(who, bytes);
@@ -186,6 +187,8 @@ export const createMobileHttpServer = (
   behindFly = false,
   /** Told of every answer of 500 and 503: which route, and the code the app got (errors/faults.ts). */
   onFault?: (what: string) => void,
+  /** Buying; closed (404) without a store. */
+  billing = new BillingDoor(),
 ) => {
   const room = new BodyRoom(), exports: Exports = { short: new Line(), long: new Line() }, leftovers = new Leftovers(), limits = new RequestLimits();
   const api = new MvpApiBoundary({
@@ -195,6 +198,7 @@ export const createMobileHttpServer = (
     ...(chat.catalog === undefined ? {} : { catalog: chat.catalog }),
     ...(chat.connections === undefined ? {} : { connections: chat.connections }),
     ...(chat.tools === undefined ? {} : { tools: chat.tools }),
+    billing,
   });
 
   return createServer({ requestTimeout: REQUEST_ARRIVES_MS, headersTimeout: HEADERS_ARRIVE_MS, keepAliveTimeout: KEEP_ALIVE_MS }, async (request, response) => {
@@ -227,10 +231,12 @@ export const createMobileHttpServer = (
     if (MCP_ROUTE.test(url)) request.url = "/mcp";
     const gone = new AbortController();
     response.once("close", () => { if (!response.writableEnded) gone.abort(); });
-    const body = pendingBody(request, room, exports, leftovers, gone.signal);
+    const store = STORE_ROUTE.test(url), body = pendingBody(request, room, exports, leftovers, gone.signal);
     const route = () => `${request.method} ${request.url?.split("?", 1)[0]}`;
     try {
-      const result = await api.handle(toBoundaryRequest(request, url, gone.signal, addressOf(request, behindFly), body.read));
+      const asked = toBoundaryRequest(request, url, gone.signal, addressOf(request, behindFly), body.read);
+      // A store's own notices are signed, not signed in.
+      const result = await (store ? billing.notice(asked) : api.handle(asked));
       if (result.status === 500 || result.status === 503) {
         onFault?.(`${route()} ${result.status} ${(result.body as { code?: unknown } | undefined)?.code}`);
       }

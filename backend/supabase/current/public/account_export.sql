@@ -27,7 +27,9 @@ begin
         from companion_private.chat_log_consents where owner_id = o), '[]'),
       'ownerCity', companion_private.owner_city_json(o),
       'directMessages', companion_private.dm_export(o),
-      'birthDate', companion_private.owner_birth_date_json(o)->'birthDate');
+      'birthDate', companion_private.owner_birth_date_json(o)->'birthDate')
+    || (select case when count(*) = 0 then '{}'::jsonb else jsonb_build_object('purchases', jsonb_agg(companion_private.billing_purchase_json(b) order by b.purchased_at, b.id)) end
+      from companion_private.billing_purchases b where b.owner_id = o);
 end $function$
 ;
 -- called by: companion_api

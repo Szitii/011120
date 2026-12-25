@@ -1,4 +1,5 @@
 import type pg from "pg";
+import { PostgresBillingAdapter } from "../billing/postgres.ts";
 import { PostgresChatAdapter } from "../chat/postgres.ts";
 import { PostgresCommunityAdapter } from "../community/postgres.ts";
 import { PostgresOwnerAdapter } from "../persistence/postgres/adapter.ts";
@@ -99,6 +100,7 @@ export class SupabaseOwnerSessionResolver implements OwnerSessionResolver {
       owner: new PostgresOwnerAdapter(executor),
       community: new PostgresCommunityAdapter(executor),
       chat: new PostgresChatAdapter(executor),
+      billing: new PostgresBillingAdapter(executor),
       pictures: storagePictures(this.#project, this.#publishableKey, bearerToken),
       dropPictures: storageDropPictures(this.#project, this.#publishableKey, bearerToken),
     };
