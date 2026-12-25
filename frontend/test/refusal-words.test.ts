@@ -1,9 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import {
-  ApiProblemError, commentLikeErrorMessage, commonRefusal, communityWriteMessage, isRateLimited, reactionErrorMessage,
-  RealApiAdapter, safeClientMessage,
-} from "../src/adapters/real-api.ts";
+import { ApiProblemError, commentLikeErrorMessage, commonRefusal, communityWriteMessage, isRateLimited, reactionErrorMessage, safeClientMessage } from "../src/api/errors.ts";
+import { RealApiAdapter } from "../src/adapters/real-api.ts";
 import { forwardFailure } from "../src/chat/forwarding.ts";
 import { COMMUNITY_SUSPENDED, communitySuspended } from "../src/community/social-display.ts";
 import { poll } from "../src/state/polling.ts";

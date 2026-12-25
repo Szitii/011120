@@ -5,24 +5,20 @@ import * as ImagePicker from "expo-image-picker";
 import { findMedia, keepMedia, removeMedia } from "../album/mediaFiles";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useEffect, useRef, useState, type ComponentRef } from "react";
-import {
-  BackHandler, Image, Keyboard, KeyboardAvoidingView, Platform,
-  ScrollView, StyleSheet, Text, TextInput, View,
-} from "react-native";
+import { BackHandler, Keyboard, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { Pressable } from "../components/TouchTarget";
 import type { ActorContext, CommunityPost, PostVisibility } from "../../../contracts/community";
 import type { OwnerCompanionSummary } from "../contracts";
-import { ApiProblemError, communityWriteMessage } from "../adapters/real-api";
 import { BottomSheet } from "../components/BottomSheet";
 import { DewdropLoader } from "../components/DewdropLoader";
 import { GlassConfirmSheet } from "../components/GlassConfirmSheet";
 import { GlassEmptyState } from "../components/GlassEmptyState";
 import { MediaLightbox } from "../components/MediaLightbox";
 import { StableAvatar } from "../components/StableAvatar";
-import { CHROME, RADIUS } from "../theme/layoutTokens";
+import { RADIUS } from "../theme/layoutTokens";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
-import type { UiPalette } from "../theme/skinTokens";
-import { communityRequestKey, type CommunityClient } from "./client";
+import { communityRequestKey, randomUuidLower } from "../utils/keys";
+import type { CommunityClient } from "./client";
 import {
   draftRepository,
   partitionRestorablePhotos,
@@ -35,13 +31,10 @@ import {
 import { IdentityRequestGuard } from "./request-scope";
 import { POST_VISIBILITIES } from "./privacy-preferences";
 import { APPEARANCE_TOPIC, appearanceHint, creationOutline, untouchedOutline } from "./creation";
-import { CommunityButton, POST_VISIBILITY_LABELS } from "./components";
-import {
-  preparePostImage,
-  randomUuidLower,
-  readMediaBytes,
-} from "./imagePrep";
-import { MAX_MENTIONS, MentionChips, MentionPicker, type Mention } from "./MentionPicker";
+import { CommunityButton } from "../components/kit";
+import { POST_VISIBILITY_LABELS } from "./visibility-labels";
+import { preparePostImage, readMediaBytes } from "./imagePrep";
+import { MentionChips, MentionPicker } from "./MentionPicker";
 import { useInlineComposer } from "./InlineComposerSuggestions";
 import type { PostStore } from "./postReactionStore";
 import { TopicPicker } from "./TopicPicker";
@@ -51,240 +44,9 @@ import {
   loadRecentTopics,
   recordRecentTopics,
 } from "./topics";
-
-const MAX_PHOTOS = 9;
-type Draft = {
-  id: string;
-  text: string;
-  key: string;
-  photos: DraftPhoto[];
-  visibility: PostVisibility;
-  mentions: Mention[];
-};
-
-function isLocalPhotoPath(value: unknown): value is string {
-  return typeof value === "string" && /^post-community-[a-z0-9-]+\.[a-z0-9]{1,8}$/.test(value);
-}
-
-function readDraftPhotos(value: unknown): DraftPhoto[] {
-  if (!Array.isArray(value)) return [];
-  const seen = new Set<string>();
-  const result: DraftPhoto[] = [];
-  for (const item of value) {
-    if (isLocalPhotoPath(item) && !seen.has(item)) {
-      seen.add(item);
-      result.push({ localPath: item, contentType: "image/jpeg", ext: "jpg" });
-    } else if (item && typeof item === "object" && "localPath" in item && isLocalPhotoPath(item.localPath) && !seen.has(item.localPath)) {
-      seen.add(item.localPath);
-      const record = item as Record<string, unknown>;
-      const ext = record.ext === "png" || record.ext === "webp" ? record.ext : "jpg";
-      const contentType = record.contentType === "image/png" || record.contentType === "image/webp" ? record.contentType : "image/jpeg";
-      result.push({
-        localPath: item.localPath,
-        contentType,
-        ext,
-        width: typeof record.width === "number" ? record.width : undefined,
-        height: typeof record.height === "number" ? record.height : undefined,
-        storagePath: typeof record.storagePath === "string" ? record.storagePath : undefined,
-      });
-    }
-    if (result.length >= MAX_PHOTOS) break;
-  }
-  return result;
-}
-
-function hasDraftContent(draft: Draft | undefined, defaultVisibility: PostVisibility) {
-  return Boolean(draft && (draft.text.trim() || draft.photos.length || draft.mentions.length || draft.visibility !== defaultVisibility));
-}
-
-function firstDraftLine(text: string): string {
-  const line = text.split(/\r?\n/).map(item => item.trim()).find(Boolean);
-  return line ?? "纯图片草稿";
-}
-
-function formatDraftTime(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "刚刚";
-  const diffMin = Math.floor((Date.now() - date.getTime()) / 60_000);
-  if (diffMin < 1) return "刚刚";
-  if (diffMin < 60) return `${diffMin} 分钟前`;
-  const pad = (n: number) => String(n).padStart(2, "0");
-  const now = new Date();
-  const sameDay =
-    date.getFullYear() === now.getFullYear() &&
-    date.getMonth() === now.getMonth() &&
-    date.getDate() === now.getDate();
-  if (sameDay) return `今天 ${pad(date.getHours())}:${pad(date.getMinutes())}`;
-  return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
-
-function DraftThumbnail({ localPath, ui }: { localPath: string; ui: UiPalette }) {
-  const [uri, setUri] = useState<string | null>(null);
-  useEffect(() => {
-    let active = true;
-    void findMedia(localPath)
-      .then(found => {
-        if (!active) {
-          if (Platform.OS === "web" && found) URL.revokeObjectURL(found);
-          return;
-        }
-        setUri(found ?? null);
-      })
-      .catch(() => { if (active) setUri(null); });
-    return () => {
-      active = false;
-      if (Platform.OS === "web" && uri) URL.revokeObjectURL(uri);
-    };
-  }, [localPath]);
-
-  return (
-    <View
-      style={{
-        width: 44,
-        height: 44,
-        borderRadius: RADIUS.micro,
-        overflow: "hidden",
-        backgroundColor: ui.white,
-        borderWidth: StyleSheet.hairlineWidth,
-        borderColor: ui.line,
-        alignItems: "center",
-        justifyContent: "center",
-      }}
-    >
-      {uri ? (
-        <Image source={{ uri }} style={{ width: "100%", height: "100%" }} fadeDuration={0} />
-      ) : (
-        <Ionicons name="image-outline" size={18} color={ui.muted} />
-      )}
-    </View>
-  );
-}
-
-function readMentions(value: unknown): Mention[] {
-  if (!Array.isArray(value)) return [];
-  const entries = new Map<string, Mention>();
-  for (const item of value) {
-    if (item && typeof item.id === "string" && typeof item.displayName === "string" && typeof item.handle === "string") {
-      entries.set(item.id, { id: item.id, displayName: item.displayName, handle: item.handle });
-    }
-  }
-  return [...entries.values()].slice(0, MAX_MENTIONS);
-}
-function friendlyComposeError(problem: unknown, viewerKind: ActorContext["kind"]): string {
-  if (problem instanceof ApiProblemError) {
-    return communityWriteMessage(problem, viewerKind, "发帖");
-  }
-  if (problem instanceof Error && problem.message) {
-    if (/[\u4e00-\u9fa5]/.test(problem.message)) return problem.message;
-    const lower = problem.message.toLowerCase();
-    if (lower.includes("network") || lower.includes("timeout") || lower.includes("fetch")) {
-      return "网络连接异常，请检查网络后重试。";
-    }
-    if (lower.includes("cancel") || lower.includes("abort")) {
-      return "操作已取消。";
-    }
-    if (lower.includes("storage") || lower.includes("formdata") || lower.includes("upload")) {
-      return "图片上传失败，请稍后重试。";
-    }
-  }
-  return communityWriteMessage(problem, viewerKind, "发帖");
-}
-
-function DraftLightboxImage({ path, sessionUri }: { path: string; sessionUri?: string }) {
-  const [uri, setUri] = useState<string | null>(sessionUri ?? null);
-  useEffect(() => {
-    let active = true;
-    let objectUrl: string | undefined;
-    if (sessionUri) {
-      setUri(sessionUri);
-      return;
-    }
-    void findMedia(path).then(found => {
-      if (!active) {
-        if (Platform.OS === "web" && found) URL.revokeObjectURL(found);
-        return;
-      }
-      if (Platform.OS === "web" && found) objectUrl = found;
-      setUri(found ?? null);
-    }).catch(() => {
-      if (active) setUri(null);
-    });
-    return () => {
-      active = false;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [path, sessionUri]);
-
-  if (!uri) {
-    return (
-      <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
-        <DewdropLoader size="sm" accessibilityLabel="正在读取照片" />
-      </View>
-    );
-  }
-  return (
-    <Image
-      source={{ uri }}
-      style={{ width: "100%", height: "100%" }}
-      resizeMode="contain"
-    />
-  );
-}
-
-function DraftPhotoPreview({
-  path,
-  sessionUri,
-  uploading = false,
-}: {
-  path: string;
-  sessionUri?: string;
-  uploading?: boolean;
-}) {
-  const { ui } = useSkin();
-  const [uri, setUri] = useState<string | undefined>(sessionUri);
-  const [failed, setFailed] = useState(false);
-
-  useEffect(() => {
-    if (sessionUri) {
-      setUri(sessionUri);
-      setFailed(false);
-      return;
-    }
-    let active = true;
-    let resolved: string | undefined;
-    const release = () => { if (Platform.OS === "web" && resolved) URL.revokeObjectURL(resolved); };
-    void findMedia(path).then(value => {
-      resolved = value;
-      if (!active) { release(); return; }
-      if (value) {
-        setUri(value);
-        setFailed(false);
-      } else {
-        setFailed(true);
-      }
-    }).catch(() => {
-      if (active) setFailed(true);
-    });
-    return () => { active = false; release(); };
-  }, [path, sessionUri]);
-
-  return (
-    <View style={{ width: 82, height: 82, borderRadius: RADIUS.cardInner, overflow: "hidden", justifyContent: "center", alignItems: "center", backgroundColor: ui.background[0] }}>
-      {failed ? (
-        <Ionicons name="image-outline" size={22} color={ui.muted} />
-      ) : uri ? (
-        <Image source={{ uri }} style={{ width: "100%", height: "100%" }} fadeDuration={0} onError={() => setFailed(true)} />
-      ) : (
-        <DewdropLoader size="sm" accessibilityLabel="正在读取照片" />
-      )}
-      {uploading && (
-        <View style={[StyleSheet.absoluteFill, { backgroundColor: "rgba(18, 22, 30, 0.36)", alignItems: "center", justifyContent: "center" }]}>
-          <DewdropLoader size="sm" accessibilityLabel="正在上传照片" />
-        </View>
-      )}
-    </View>
-  );
-}
+import { createStyles } from "./compose/styles";
+import { type Draft, hasDraftContent, readDraftPhotos, readMentions, MAX_PHOTOS, friendlyComposeError, firstDraftLine, formatDraftTime } from "./compose/draft-content";
+import { DraftPhotoPreview, DraftLightboxImage, DraftThumbnail } from "./compose/DraftPictures";
 
 export function ComposePostScreen({
   store, client, viewer, initialTopic, initialAuthor, avatar, avatarIdentityKey, ownerId, defaultVisibility,
@@ -1259,163 +1021,3 @@ export function ComposePostScreen({
     </View>
   );
 }
-
-const createStyles = (ui: UiPalette) => StyleSheet.create({
-  root: { flex: 1 },
-  header: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: CHROME.screenInset,
-    paddingTop: 6,
-    paddingBottom: 10,
-  },
-  cancelBtn: { paddingVertical: 6, paddingHorizontal: 4 },
-  cancelText: { fontSize: 15, color: ui.muted, fontWeight: "500" },
-  headerRight: { flexDirection: "row", alignItems: "center", gap: 10 },
-  draftBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    paddingHorizontal: 11,
-    paddingVertical: 6,
-    borderRadius: RADIUS.pill,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: ui.line,
-    backgroundColor: ui.white,
-  },
-  draftBtnText: { fontSize: 13.5, fontWeight: "600", color: ui.ink },
-  draftCountBadge: {
-    minWidth: 18,
-    height: 18,
-    paddingHorizontal: 5,
-    borderRadius: RADIUS.pill,
-    backgroundColor: ui.accentWash,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  draftCountText: { fontSize: 11, fontWeight: "700", color: ui.accentInk },
-  publishBtn: {
-    paddingHorizontal: 18,
-    paddingVertical: 8,
-    borderRadius: RADIUS.pill,
-    backgroundColor: ui.accent,
-  },
-  publishBtnDisabled: { backgroundColor: ui.accentWash, borderWidth: StyleSheet.hairlineWidth, borderColor: ui.line },
-  publishText: { fontSize: 14, fontWeight: "700", color: ui.onAccent },
-  publishTextDisabled: { color: ui.muted },
-  scroll: { flex: 1 },
-  content: {
-    paddingHorizontal: CHROME.screenInset,
-    paddingTop: 10,
-    paddingBottom: 24,
-    gap: 12,
-  },
-  composerRow: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: 12,
-  },
-  avatarColumn: {
-    paddingTop: 2,
-  },
-  authorLine: { fontSize: 15, fontWeight: "600", color: ui.ink },
-  audienceLine: { fontSize: 13, lineHeight: 19, color: ui.muted },
-  inputColumn: {
-    flex: 1,
-    minWidth: 0,
-    gap: 14,
-  },
-  photoGrid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 8,
-  },
-  textInput: {
-    minHeight: 140,
-    paddingHorizontal: 0,
-    paddingVertical: 2,
-    fontSize: 16,
-    lineHeight: 24,
-    color: ui.ink,
-    backgroundColor: "transparent",
-    textAlignVertical: "top",
-  },
-  noticeText: { fontSize: 12.5, color: ui.accentInk, paddingHorizontal: 4 },
-  errorText: { fontSize: 12.5, color: ui.danger, paddingHorizontal: 4 },
-  dock: {
-    marginHorizontal: CHROME.screenInset,
-    marginBottom: 4,
-    borderRadius: RADIUS.cardOuter,
-    overflow: "hidden",
-    backgroundColor: "transparent",
-  },
-  visibilityDockRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    flexShrink: 1,
-    gap: 5,
-    paddingHorizontal: CHROME.gridGap + 2,
-    paddingVertical: 9,
-  },
-  visibilityText: { flexShrink: 1, fontSize: 12.5, fontWeight: "600", color: ui.accentInk },
-  toolbar: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: CHROME.gridGap,
-    paddingTop: 4,
-  },
-  identityHintRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    paddingHorizontal: CHROME.gridGap + 2,
-    paddingTop: 7,
-    paddingBottom: 2,
-  },
-  identityHintText: {
-    flexShrink: 1,
-    fontSize: 11.5,
-    color: ui.muted,
-  },
-  toolbarLeft: { flexDirection: "row", alignItems: "center", gap: 8 },
-  toolBtn: { padding: 4 },
-  toolGlyph: { fontSize: 19, fontWeight: "600", color: ui.accentInk },
-  counter: { alignSelf: "flex-end", fontSize: 12.5, color: ui.muted },
-  sheetActions: { gap: 10 },
-  sheetHint: { fontSize: 13, color: ui.muted, marginBottom: 4 },
-  draftListScroll: { maxHeight: 360 },
-  draftListContent: { gap: 8, paddingBottom: 6 },
-  draftRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderRadius: RADIUS.cardInner,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: ui.line,
-    backgroundColor: ui.white,
-  },
-  draftTextTile: {
-    width: 44,
-    height: 44,
-    borderRadius: RADIUS.micro,
-    backgroundColor: ui.accentWash,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: ui.line,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  draftRowBody: { flex: 1, minWidth: 0, gap: 3 },
-  draftRowTitle: { fontSize: 14.5, fontWeight: "600", color: ui.ink },
-  draftRowMeta: { fontSize: 12, color: ui.muted },
-  draftDeleteBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: RADIUS.pill,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-});

@@ -11,7 +11,7 @@ flowchart TB
     home["小家<br/>home · room · diary · album"]
     chat["聊天和消息<br/>chat · messages · dms"]
     account["账号、接入、设置<br/>auth · onboarding · settings<br/>push · feedback · wallet"]
-    base["公共底座<br/>components · theme · state<br/>adapters · errors"]
+    base["公共底座<br/>components · theme · state<br/>api · utils · adapters · errors"]
     community & home & chat & account --> base
   end
   subgraph API["API 服务器 · backend/src · 一个 Node 进程，Fly 东京"]
@@ -110,6 +110,8 @@ flowchart TB
 
 - `App.tsx` 是总装：四个主页签、页面栈、当前身份。全部页面见 `state/navigation.ts` 的 `Route`。点到下一页时，原来的页面留在后面不卸掉（`state/KeptPage.tsx`），藏着的不发请求。
 - 请求经过 `adapters/real-api.ts`，它带上登录令牌；`chat/client.ts`、`community/client.ts` 等在它上面分出各自的接口。注销、解绑推送、上报错误例外，各自直接发。
+- 文件夹分层，上层引用下层，不反过来：`utils`、`theme` → `state`、`api`（出错提示） → `components`、`errors` → `community`、`home`、`room`、`diary`、`album`、`wallet`、`feedback`、`push`、`auth` → `chat`、`dms`、`messages`、`onboarding`、`settings` → `shell`、`adapters`、`App.tsx`。`frontend/test/layers.test.ts` 会拦；现在还反着的写在里面的清单里，只减不加。
+- 大页面拆出去的部分放在旁边：`chat/screen/`、`community/feed/`、`community/post/`、`community/compose/`、`community/my/`。按源码检查页面的测试用 `frontend/test/screen-source.ts` 连同这些一起看，再拆时在那里加一行。
 
 ## 边界不清的地方
 

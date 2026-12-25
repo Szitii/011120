@@ -1,5 +1,5 @@
 import type { ActorContext, CommunityActor, CommunitySearchItem } from "../../../contracts/community.ts";
-import { ApiProblemError, safeClientMessage } from "../adapters/real-api.ts";
+import { ApiProblemError, safeClientMessage } from "../api/errors.ts";
 import type { CommunityTarget } from "../state/navigation.ts";
 import type { CommunityClient } from "./client.ts";
 

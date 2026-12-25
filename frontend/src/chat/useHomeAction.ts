@@ -2,9 +2,10 @@ import { useLayoutEffect, useRef } from "react";
 import type { ChatMessage } from "../../../contracts/chat.ts";
 import type { CompanionAction } from "../../../contracts/companion-actions.ts";
 import { roomReplies, roomSpeech, sendRetried } from "./homeReplies";
-import { ApiProblemError } from "../adapters/real-api";
+import { ApiProblemError } from "../api/errors";
 import { useAppIsActive } from "../state/useAppIsActive";
-import { makeIdempotencyKey, type ChatClient } from "./client";
+import { makeIdempotencyKey } from "../utils/keys";
+import type { ChatClient } from "./client";
 
 export interface HomeActionCallbacks {
   onCompanionAction?: (action: CompanionAction) => void;

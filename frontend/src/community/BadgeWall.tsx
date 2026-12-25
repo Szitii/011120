@@ -8,7 +8,7 @@ import { ElasticSwitch } from "../components/ElasticSwitch";
 import { PressableScale } from "../components/PressableScale";
 import type { Badge, BadgeWall } from "../../../contracts/chat";
 import type { ActorContext, CommunityBadges } from "../../../contracts/community";
-import { safeClientMessage } from "../adapters/real-api";
+import { safeClientMessage } from "../api/errors";
 import type { ChatClient } from "../chat/client";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";
 import { CHROME, RADIUS } from "../theme/layoutTokens";
@@ -16,7 +16,7 @@ import { motionTokens } from "../theme/motionTokens";
 import type { UiPalette } from "../theme/skinTokens";
 import { BottomSheet } from "../components/BottomSheet";
 import type { CommunityClient } from "./client";
-import { CommunityButton, useCommunityStyles } from "./components";
+import { CommunityButton, useCommunityStyles } from "../components/kit";
 import { badgeDate, BadgeInspector, Medallion } from "./BadgeInspector";
 
 const GRID_GAP = 8;

@@ -10,7 +10,11 @@ import { ScreenCaptureSaveToast } from "./src/album/ScreenCaptureSaveToast";
 import { shouldListenForScreenshots } from "./src/album/album-layout";
 import { poll } from "./src/state/polling";
 import { EdgeSwipeBack } from "./src/state/EdgeSwipeBack";
-import { type LoadState, createStyles, WorldScreen, LifeScreen, MyScreen, Loading, Centered, ErrorState, identityLabel } from "./src/ShellScreens";
+import { type LoadState, Loading, Centered, ErrorState } from "./src/components/PageStates";
+import { createStyles } from "./src/components/page-styles";
+import { WorldScreen, LifeScreen } from "./src/shell/LegacyRecords";
+import { MyScreen } from "./src/community/my/MyScreen";
+import { identityLabel } from "./src/shell/identity-label";
 import { BirthDateSheet } from "./src/auth/BirthDateSheet";
 import { useBirthDate } from "./src/auth/useBirthDate";
 import { DmThread } from "./src/dms/DmScreens";
@@ -55,7 +59,7 @@ import { useTimeZoneReport } from "./src/state/useTimeZoneReport";
 import { UsageReminder } from "./src/state/UsageReminder";
 import { ConnectionBanner } from "./src/state/ConnectionBanner";
 import { ConnectionForm } from "./src/onboarding/ConnectionForm";
-import { companionModeLabel, resolveOwnedCompanion, updateSavedCompanion, type CompanionModes } from "./src/onboarding/companion-setup";
+import { resolveOwnedCompanion, updateSavedCompanion } from "./src/onboarding/companion-setup";
 import { useCompanionProvenance } from "./src/onboarding/companion-provenance";
 import { useCompanionModes } from "./src/onboarding/useCompanionModes";
 import { clearLocalAgentDraft, readLocalAgentDraft } from "./src/onboarding/localAgentDraft";
@@ -75,18 +79,19 @@ import {
 } from "react-native";
 import { KeyboardSafeFormView } from "./src/components/KeyboardSafeFormView";
 import { SafeAreaView } from "./src/components/SafeArea";
-import { Pressable } from "./src/components/TouchTarget";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { StatusBar } from "expo-status-bar";
 import { createClientBootstrap, type ClientBootstrap } from "./src/adapters";
-import { ageGateFor, ApiProblemError, isSuspended, RealApiAdapter, safeClientMessage } from "./src/adapters/real-api";
+import { ageGateFor, ApiProblemError, isSuspended, safeClientMessage } from "./src/api/errors";
+import { RealApiAdapter } from "./src/adapters/real-api";
 import { AccountGate } from "./src/auth/AccountGate";
 import type { AccountBinding } from "./src/auth/account-session";
 import { lastIdentity, type LastIdentity } from "./src/auth/last-identity";
 import { SuspendedScreen } from "./src/auth/SuspendedScreen";
 import type { LocalDataChoice } from "./src/auth/account-data";
 import type { CommunityProfile } from "../contracts/community";
-import { clearPostMedia, CommunityButton, SecondaryHeading } from "./src/community/components";
+import { clearPostMedia } from "./src/community/PostImage";
+import { CommunityButton, SecondaryHeading } from "./src/components/kit";
 import { ChatSettingsScreen } from "./src/chat/ChatSettingsScreen";
 import { FeedbackScreen } from "./src/feedback/FeedbackScreen";
 import { supportsSupport } from "./src/feedback/support";
@@ -108,7 +113,6 @@ import { isAgentViewer } from "./src/community/client";
 import { forgetOwnActors } from "./src/community/own-actors";
 import { COMMUNITY_SUSPENDED, communitySuspended } from "./src/community/social-display";
 import { HumanProfileEditor } from "./src/community/HumanProfileEditor";
-import Ionicons from "@expo/vector-icons/Ionicons";
 import type { LifeEventInboxItem } from "./src/contracts";
 import type {
   ActiveIdentityContext,
@@ -119,10 +123,8 @@ import type {
   WorldCollection,
 } from "./src/contracts";
 import { ViewerSensitiveCache } from "./src/state/cache";
-import {
-  ControlsScreen,
-  SocialActivationScreen,
-} from "./src/stage1-surfaces";
+import { ControlsScreen } from "./src/community/VisibilityScreen";
+import { SocialActivationScreen } from "./src/community/SocialActivationScreen";
 import {
   initialNavigationState,
   popRoute,
@@ -142,11 +144,8 @@ import {
 import { SkinProvider, useSkin } from "./src/theme/SkinProvider";
 import { CHROME } from "./src/theme/layoutTokens";
 import { AmbientBackdrop } from "./src/components/AmbientBackdrop";
-import { type ProfileContentTab } from "./src/components/ProfileContentHeader";
-import { LiquidGlassSurface } from "./src/components/LiquidGlassSurface";
-import { BottomSheet } from "./src/components/BottomSheet";
+import type { ProfileContentTab } from "./src/components/ProfileContentHeader";
 import { AvatarReadContext, useAvatarReader } from "./src/components/PixelAvatar";
-import { StableAvatar } from "./src/components/StableAvatar";
 import { useReducedMotion } from "./src/theme/motionTokens";
 import { PresetAvatarPicker } from "./src/components/PresetAvatarPicker";
 import { FloatingGlassTabs } from "./src/components/FloatingGlassTabs";
@@ -156,7 +155,8 @@ import { TabDepthTransition } from "./src/components/TabDepthTransition";
 import { hapticImpactMedium } from "./src/utils/haptics";
 import { ModalDepthProvider, SpatialDepthStage } from "./src/state/modalDepth";
 import { PrivateHomeScreen } from "./src/home/PrivateHomeScreen";
-import { MessagesHeaderActions, MessagesScreen } from "./src/messages/MessagesScreen";
+import { MessagesHeaderActions } from "./src/messages/MessagesHeaderActions";
+import { MessagesScreen } from "./src/messages/MessagesScreen";
 import { UnifiedNotices } from "./src/messages/UnifiedNotices";
 import { saveChatPreference, type ChatPreferenceMap } from "./src/messages/chat-preferences";
 import { mutedChats, type ChatLocalPreference } from "./src/messages/chat-preference-model";
@@ -174,11 +174,13 @@ import { LegalScreen } from "./src/settings/LegalScreen";
 import { LicencesScreen } from "./src/settings/LicencesScreen";
 import { useCommunityPrivacy } from "./src/community/privacy-preferences";
 import { SettingsScreen } from "./src/settings/SettingsScreen";
-import { serverAtLeast } from "./src/settings/version";
+import { serverAtLeast } from "./src/state/version";
 import { AppBoundary, LeaveBrokenPage, PageBoundary } from "./src/errors/ErrorBoundary";
 import { setErrorScreen } from "./src/errors/reporter";
 import { useErrorReports } from "./src/errors/sender";
 import { UpdatePage } from "./src/state/UpdatePage";
+import { RoomBackdrop } from "./src/shell/RoomBackdrop";
+import { IdentitySwitcher } from "./src/shell/IdentitySwitcher";
 
 /** How long a start waits for the server before it shows what this phone kept. */
 const LAST_IDENTITY_WAIT_MS = 3_000;
@@ -271,25 +273,6 @@ function SignedInWorld({ baseUrl, supabaseUrl, publishableKey, account, onSignOu
     {covenant && <CovenantSheet api={client.api} requireAcceptance={covenant === "write"}
       onClose={() => setCovenant(undefined)} />}
   </>;
-}
-
-function RoomBackdrop({ night }: { night: boolean }) {
-  const { ui, skin } = useSkin();
-  const reduced = useReducedMotion();
-  const opacity = useRef(new Animated.Value(night ? 1 : 0)).current;
-  useEffect(() => {
-    const toValue = night ? 1 : 0;
-    if (reduced) return opacity.setValue(toValue);
-    const fade = Animated.timing(opacity, { toValue, duration: 200, useNativeDriver: true });
-    fade.start();
-    return () => fade.stop();
-  }, [night, reduced, opacity]);
-  const [start, middle, end] = ui.background;
-  return <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, {
-    opacity: Animated.multiply(opacity, 0.24),
-  }]}>
-    <AmbientBackdrop colors={skin.isDark ? [start, start, middle] : [middle, end, end]} />
-  </Animated.View>;
 }
 
 /** What is being written and sent. The consent page takes the place of WorldApp for a while, and this has to outlast it. */
@@ -2277,123 +2260,4 @@ function WorldApp({ client, account, isMockMode, onOpenCovenant, drafts }: {
 function draftNoticeRoute({ kind, companionId, linkedObject }: LifeEventInboxItem, grouped?: boolean): Route | undefined {
   if (kind !== "AGENT_DRAFT" && linkedObject?.type !== "AGENT_DRAFT") return;
   return { type: "agent-drafts", companionId, draftId: grouped ? undefined : linkedObject?.id };
-}
-
-function IdentitySwitcher({
-  badges, activeUnread,
-  visible,
-  identity,
-  ownerNickname,
-  ownerAvatar,
-  companions,
-  modes,
-  pending,
-  error,
-  onRetryCompanions,
-  onClose,
-  onOwner,
-  onCompanion,
-}: {
-  visible: boolean;
-  badges?: Badges["community"];
-  activeUnread: number;
-  identity: LoadState<ActiveIdentityContext>;
-  ownerNickname?: string;
-  ownerAvatar?: string | null;
-  companions: LoadState<OwnerCompanionCollection>;
-  modes: CompanionModes;
-  pending: boolean;
-  error?: string;
-  onRetryCompanions: () => void;
-  onClose: () => void;
-  onOwner: () => void;
-  onCompanion: (item: OwnerCompanionSummary) => void;
-}) {
-  const { skin, ui } = useSkin();
-  const styles = useThemedStyles(createStyles);
-  const activeKind = identity.kind === "success" ? identity.value.activeSubject.kind : "OWNER";
-  const activeId = identity.kind === "success" ? identity.value.activeSubject.id : undefined;
-  const ownerActive = activeKind === "OWNER";
-  const items = companions.kind === "success" ? companions.value.items : [];
-  const ownerName = ownerNickname ?? identityLabel(ownerActive && identity.kind === "success" ? identity.value : undefined);
-  function unreadHint(active: boolean, kind: "OWNER" | "COMPANION", id?: string) {
-    const count = active ? activeUnread : unreadFor(badges, kind, id);
-    return count > 0 && <Text style={styles.accountHandle}>{count} 条社区通知未读</Text>;
-  }
-  const activeRim = skin.isDark ? "rgba(255,255,255,0.28)" : "rgba(255,255,255,0.92)";
-
-  return (
-    <BottomSheet visible={visible} title="切换社区身份" onClose={onClose}>
-        <View style={styles.identitySheet}>
-          {error && <Text accessibilityRole="alert" style={styles.tinyMuted}>{error}</Text>}
-          <Text style={styles.sheetLabel}>我的账号</Text>
-
-          <Pressable
-            accessibilityRole="radio"
-            accessibilityState={{ checked: ownerActive, disabled: pending }}
-            style={[styles.switchAccountRow, ownerActive && [styles.switchAccountRowActive, { borderColor: activeRim }]]}
-            onPress={onOwner}
-            disabled={pending}
-          >
-            <StableAvatar entityId={ownerName} role="owner" name={ownerName} uri={ownerAvatar} size={42} />
-            <View style={styles.switchAccountText}>
-              <Text style={styles.switchAccountName}>{ownerName}</Text>
-              {unreadHint(ownerActive, "OWNER", identity.kind === "success" ? identity.value.viewer.ownerId : undefined)}
-            </View>
-            {ownerActive && (
-              <View style={[styles.activeCheckBadge, { borderColor: activeRim }]}>
-                <LiquidGlassSurface glass variant="capsule" borderRadius={12} style={StyleSheet.absoluteFill} />
-                <Ionicons name="checkmark" size={13} color={ui.accentInk} />
-              </View>
-            )}
-          </Pressable>
-
-          <Text style={styles.sheetLabel}>我的家机</Text>
-
-          {(companions.kind === "loading" || companions.kind === "idle") &&
-            <DewdropLoader size="sm" accessibilityLabel="正在读取家机名单" />}
-          {companions.kind === "empty" && <Text style={styles.tinyMuted}>这里还没有家机。</Text>}
-          {companions.kind === "error" && <>
-            <Text accessibilityRole="alert" style={styles.tinyMuted}>{companions.title}</Text>
-            {companions.retry && <CommunityButton label="重试读取家机名单" onPress={onRetryCompanions} />}
-          </>}
-
-          {items.map((item) => {
-            const active = !!activeId && (activeKind === "SOCIAL_TWIN" ? activeId === item.socialTwinId
-              : activeKind === "COMPANION" && activeId === item.companionId);
-            return (
-              <Pressable
-                key={item.companionId}
-                accessibilityRole="radio"
-                accessibilityState={{ checked: active, disabled: !item.socialReady || pending }}
-                style={[
-                  styles.switchAccountRow,
-                  active && [styles.switchAccountRowActive, { borderColor: activeRim }],
-                  !item.socialReady && styles.disabled,
-                ]}
-                onPress={() => onCompanion(item)}
-                disabled={!item.socialReady || pending}
-              >
-                <StableAvatar entityId={item.companionId} name={item.displayName} role="companion" uri={item.avatar} size={42} />
-                <View style={styles.switchAccountText}>
-                  <Text style={styles.switchAccountName}>{item.displayName}</Text>
-                  <Text style={styles.accountHandle}>{companionModeLabel(modes[item.companionId])}</Text>
-                  {item.socialReady && unreadHint(active, "COMPANION", item.companionId)}
-                  {!item.socialReady && (
-                    <Text style={styles.accountHandle}>{communitySuspended(item) ? COMMUNITY_SUSPENDED : "尚未公开到社区"}</Text>
-                  )}
-                </View>
-                {active && (
-                  <View style={[styles.activeCheckBadge, { borderColor: activeRim }]}>
-                    <LiquidGlassSurface glass variant="capsule" borderRadius={12} style={StyleSheet.absoluteFill} />
-                    <Ionicons name="checkmark" size={13} color={ui.accentInk} />
-                  </View>
-                )}
-              </Pressable>
-            );
-          })}
-
-        </View>
-    </BottomSheet>
-  );
 }

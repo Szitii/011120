@@ -20,18 +20,6 @@ export interface PreparedPostImage {
   height?: number;
 }
 
-export function randomUuidLower(): string {
-  if (typeof globalThis.crypto?.randomUUID === "function") {
-    return globalThis.crypto.randomUUID().toLowerCase();
-  }
-  const bytes = new Uint8Array(16);
-  for (let i = 0; i < 16; i++) bytes[i] = Math.floor(Math.random() * 256);
-  bytes[6] = (bytes[6] & 0x0f) | 0x40;
-  bytes[8] = (bytes[8] & 0x3f) | 0x80;
-  const hex = Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
-}
-
 function resolveMimeAndExt(asset: ImagePickerAsset): { contentType: AllowedImageMime; ext: AllowedImageExt } | undefined {
   const mime = asset.mimeType?.toLowerCase();
   if (mime === "image/jpeg" || mime === "image/jpg") return { contentType: "image/jpeg", ext: "jpg" };

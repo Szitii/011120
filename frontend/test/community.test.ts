@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { RealApiAdapter, ApiProblemError, reactionErrorMessage, safeClientMessage, commentLikeErrorMessage, communityWriteMessage } from "../src/adapters/real-api.ts";
+import { RealApiAdapter } from "../src/adapters/real-api.ts";
+import { ApiProblemError, reactionErrorMessage, safeClientMessage, commentLikeErrorMessage, communityWriteMessage } from "../src/api/errors.ts";
 import { CommunityRequestScope } from "../src/community/request-scope.ts";
-import { communityRequestKey, createCommunityClient } from "../src/community/client.ts";
+import { communityRequestKey } from "../src/utils/keys.ts";
+import { createCommunityClient } from "../src/community/client.ts";
 
 it("binds every community request to its actor and keeps retry keys stable", async () => {
   const original = globalThis.fetch;

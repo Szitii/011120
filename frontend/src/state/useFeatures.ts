@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import type { PlatformFeatures } from "../../../contracts/chat.ts";
-import { ApiProblemError, safeClientMessage } from "../adapters/real-api.ts";
+import { ApiProblemError, safeClientMessage } from "../api/errors.ts";
 import type { ChatClient } from "../chat/client.ts";
 import { poll } from "./polling.ts";
 

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import type { AccountStanding } from "../../../contracts/chat";
-import { CommunityButton } from "../community/components";
+import { CommunityButton } from "../components/kit";
 import { FeedbackScreen } from "../feedback/FeedbackScreen";
 import type { SupportClient } from "../feedback/support";
 import { CHROME } from "../theme/layoutTokens";

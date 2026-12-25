@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ageGateFor, ApiProblemError, isSuspended, RealApiAdapter, safeClientMessage } from "../src/adapters/real-api.ts";
+import { ageGateFor, ApiProblemError, isSuspended, safeClientMessage } from "../src/api/errors.ts";
+import { RealApiAdapter } from "../src/adapters/real-api.ts";
 
 test("受限身份只接受服务端明确的年龄错误，暂停、权限和无效会话不误判", () => {
   const problem = (code: string, status = 403) => new ApiProblemError(status, code, "PERMISSION", "DO_NOT_RETRY", "test");

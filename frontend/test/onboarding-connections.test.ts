@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readFileSync } from "node:fs";
 import {
   connectionConsent, connectionMessage, extendedImportAvailability, isModelRefused, providerPresets, validateExternal, validateApiKey,
   type ApiKeySetup, type ExternalSetup,
 } from "../src/onboarding/connection-client.ts";
+import { screen } from "./screen-source.ts";
 
 test("provider connection distinguishes invalid configuration from a valid backend payload", () => {
   const form: ApiKeySetup = { provider: "deepseek", baseUrl: "", apiKey: "test-key", model: "deepseek-flash", consent: true };
@@ -60,15 +60,15 @@ test("connecting one's own model or service names everything that is sent there,
   // The user's own service is never sent these.
   assert.doesNotMatch(connectionConsent.external, /小结|记忆|世界书/);
   for (const file of ["onboarding/ConnectionForm.tsx", "onboarding/BringCompanionScreen.tsx", "chat/ConnectionSettings.tsx"]) {
-    const source = readFileSync(new URL(`../src/${file}`, import.meta.url), "utf8");
+    const source = screen(`src/${file}`);
     assert.match(source, /label=\{connectionConsent[.[]/, file);
     assert.doesNotMatch(source, /我同意/, file);
   }
   // Another Companion's connection may go to another place: what was agreed to is asked again.
-  assert.match(readFileSync(new URL("../src/chat/ConnectionSettings.tsx", import.meta.url), "utf8"),
+  assert.match(screen("src/chat/ConnectionSettings.tsx"),
     /setCopyTargetId\(companion\.companionId\); setCopyConsent\(false\)/);
   // Diaries and posts of such a Companion are written by the user's service too (backend/src/connections/model.ts).
-  assert.match(readFileSync(new URL("../src/chat/PersonaSettings.tsx", import.meta.url), "utf8"), /写日记、发动态时发给你的服务/);
+  assert.match(screen("src/chat/PersonaSettings.tsx"), /写日记、发动态时发给你的服务/);
 });
 
 test("上游限流不误导用户修改地址或密钥", () => {

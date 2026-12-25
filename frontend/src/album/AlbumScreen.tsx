@@ -3,7 +3,7 @@ import { FlatList, Platform, StyleSheet, Text, View, useWindowDimensions } from 
 import { Image } from "expo-image";
 import * as ImagePicker from "expo-image-picker";
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { CommunityButton, useCommunityStyles } from "../community/components";
+import { CommunityButton, useCommunityStyles } from "../components/kit";
 import { DewdropLoader } from "../components/DewdropLoader";
 import { GlassConfirmSheet } from "../components/GlassConfirmSheet";
 import { GlassEmptyState } from "../components/GlassEmptyState";

@@ -2,7 +2,7 @@ import { useDeferredValue, useMemo, type ComponentProps } from "react";
 import { FlatList, StyleSheet, Text } from "react-native";
 import { searchDmInbox } from "./mixed-inbox";
 import type { DmConversation } from "../../../contracts/dms";
-import { CommunityButton } from "../community/components";
+import { CommunityButton } from "../components/kit";
 import { Pressable } from "../components/TouchTarget";
 import type { Chat, ChatMessage } from "../../../contracts/chat";
 import type { ChatClient } from "../chat/client";

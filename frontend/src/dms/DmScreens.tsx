@@ -32,10 +32,11 @@ import { useWindowDimensions, FlatList, Keyboard, Platform, StyleSheet, Text, Te
 import { Pressable } from "../components/TouchTarget";
 import type { ActorContext } from "../../../contracts/community";
 import type { DmConversation, DmMessage, DmPage } from "../../../contracts/dms";
-import { ApiProblemError, commonRefusal, createCommandKey, isRateLimited } from "../adapters/real-api";
+import { ApiProblemError, commonRefusal, isRateLimited } from "../api/errors";
+import { createCommandKey } from "../utils/keys";
 import { CommunityShareCard, type ResolveSharedImage } from "../chat/CommunityShareCard";
 import { decodeRecord, displayChatContent, HIDDEN_CHAT_TOOL_CONTENT, stripChatToolMarkup } from "../chat/chat-content";
-import { CommunityButton } from "../community/components";
+import { CommunityButton } from "../components/kit";
 import type { CommunityClient } from "../community/client";
 import { SHARE_UNAVAILABLE, type CommunityShareTarget } from "../community/share-message";
 import { DewdropLoader } from "../components/DewdropLoader";

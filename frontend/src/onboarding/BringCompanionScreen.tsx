@@ -14,7 +14,8 @@ import {
   ScrollView, Text, View,
 } from "react-native";
 import { Pressable } from "../components/TouchTarget";
-import { ApiProblemError, createCommandKey, safeClientMessage } from "../adapters/real-api";
+import { ApiProblemError, safeClientMessage } from "../api/errors";
+import { createCommandKey } from "../utils/keys";
 import { StableAvatar } from "../components/StableAvatar";
 import { GlassConfirmSheet } from "../components/GlassConfirmSheet";
 import { companionModeLabel, hasSetupChanges, resolveOwnedCompanion, setupExit, type CompanionModes } from "./companion-setup";
@@ -38,7 +39,7 @@ import { CARD_FILE_LIMIT, cardJsonFromPng, isPng } from "./card-file";
 import { isBest, isOpen, places, ways, waysFrom, type PlaceId, type WayId, type WaysOpen } from "./companion-places";
 import { openPickedFile, readPickedFile, type PickedFile } from "./picked-file";
 import { hasCommunityDoor } from "../chat/community-door";
-import { serverAtLeast } from "../settings/version";
+import { serverAtLeast } from "../state/version";
 import { blockedReason, cutNotes, formatCandidatePreview, importCardName, isCutNote, ownerWordNote, prepareImportCard, sendableCard, worldBookCard, worldBookEntries,
   type SendableCard } from "./import-card";
 import { keepCardPicture } from "./card-picture";

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Text, View } from "react-native";
-import { CommunityButton, useCommunityStyles } from "../community/components";
+import { CommunityButton, useCommunityStyles } from "../components/kit";
 import { COMMUNITY_SUSPENDED } from "../community/social-display";
 import { ElasticSwitch } from "../components/ElasticSwitch";
 import { GlassSettingsGroup, GlassSettingsRow } from "../components/GlassSettingsGroup";

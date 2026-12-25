@@ -1,5 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { createCommandKey } from "../adapters/real-api";
+import { createCommandKey } from "../utils/keys";
 import { homeStorageKey, type HomeScope } from "../home/keys";
 import { keepMedia, removeMedia } from "./mediaFiles";
 

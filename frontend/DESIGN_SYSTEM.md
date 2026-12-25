@@ -44,6 +44,7 @@
 - **灵动岛光学对齐与按压**：
   - `src/components/OpticalCapsule.tsx`：`opticalCapsulePadding("leadingIcon" | "trailingIcon" | "symmetric", base)`（补偿图标一侧视觉边距）。
   - `src/components/PressableScale.tsx`：`PressableScale`（支持 `variant`、`haptic`、按压缩放）。
+  - `src/components/kit.tsx`：`CommunityButton`（带文字的按钮，`primary` / `selected` / `glass`）、`SecondaryHeading`、`useCommunityStyles`。各页面都用，不只社区。
 
 ### 2.3 弹窗、加载与反馈组件
 - **底部抽屉与确认弹窗**：
@@ -73,7 +74,7 @@
 
 ## 3. 核心模块专属避坑约束（防回归）
 
-### 3.1 开屏与登录（`src/auth/AccountGate.tsx`）
+### 3.1 开屏与登录（`src/auth/AccountScreen.tsx` & `src/auth/AccountGate.tsx`）
 - 冷启动、恢复会话和退出登录沿用当前皮肤，禁止日常挂载或预加载水母场景。设置中仅保留主题选择和实时调色。
 - 登录恢复与落点选择必须提供可感知的等待状态，不设置装饰性最短停留时间。
 - 有没有家机，打开 App 都先到小家：没有家机时，那一页就是「带入已有家机／新建家机」。家机名单读取失败或超过 1.2 秒时留在社区。

@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { BackHandler, Keyboard, StyleSheet, Text, View } from "react-native";
 import type { ChatModelList, ChatSettings, CompanionConnection, PersonaTemplate, PersonaTemplateList, ReplyRule, VoiceList } from "../../../contracts/chat";
-import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
+import { ApiProblemError, safeClientMessage } from "../api/errors";
 import { formatCreationSourceLabel, resolveCompanionProvenance, type CompanionProvenanceRecord } from "../onboarding/companion-provenance";
 import { companionModeLabel, type CompanionMode } from "../onboarding/companion-setup";
 import { AgentKeySettings } from "./AgentKeySettings";
 import { CompanionSecretSettings } from "./CompanionSecretSettings";
 import { listAlbum } from "../album/store";
 import { BadgeWallSettings } from "../community/BadgeWall";
-import { CommunityButton } from "../community/components";
+import { CommunityButton } from "../components/kit";
 import { communitySuspended } from "../community/social-display";
 import { DewdropLoader } from "../components/DewdropLoader";
 import { ElasticSwitch } from "../components/ElasticSwitch";
@@ -39,7 +39,7 @@ import { preferredTitle, settingsPatchConfirmed, settingsPayload, type ChatSetti
 import type { ChatClient } from "./client";
 import { resetLabel } from "../wallet/wallet";
 import { WalletEntries } from "../wallet/WalletEntries";
-import { serverAtLeast } from "../settings/version";
+import { serverAtLeast } from "../state/version";
 import { FREQUENCY_OPTIONS, frequencyLabel, memorySummary, countSummary, personaSummary, skillSummary, MEMORY_LIMIT, WORLD_LIMIT } from "./settings-details";
 import { useSettingsResource } from "./useSettingsResource";
 import { deleteChatMessage, deleteCompanionMessage, unusedSettingsNote } from "./settings-notes";

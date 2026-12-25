@@ -1,4 +1,4 @@
-import { inboxAccessDenied } from "../chat/offline";
+import { inboxAccessDenied } from "../api/errors";
 import { useLayoutEffect, useRef, useState } from "react";
 import type { DmList } from "../../../contracts/dms";
 import type { DmClient } from "../dms/client";

@@ -11,7 +11,7 @@ import Ionicons from "@expo/vector-icons/Ionicons";
 import { MIN_PASSWORD_LENGTH, type AccountBinding, type SelfServiceResult } from "../auth/account-session";
 import type { LocalDataChoice } from "../auth/account-data";
 import type { ChatClient } from "../chat/client";
-import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
+import { ApiProblemError, safeClientMessage } from "../api/errors";
 import { saveAccountExport } from "./account-export";
 import { LiquidColorSliders } from "./LiquidColorSliders";
 import { ElasticSwitch } from "../components/ElasticSwitch";
@@ -23,18 +23,17 @@ import { ProgressiveBlurEdge } from "../components/ProgressiveBlurEdge";
 import type { LegalKey } from "../../../contracts/legal";
 import { LEGAL_DOCUMENTS } from "./legal-documents";
 import { useSkin, useThemedStyles, TEXT_SIZES } from "../theme/SkinProvider";
-import type { UiPalette } from "../theme/skinTokens";
-import { CHROME, RADIUS, SPACING } from "../theme/layoutTokens";
 import { useReducedMotion } from "../theme/motionTokens";
 import { WalletBalance } from "../wallet/WalletBalance";
 import { clearAppCache, formatCacheBytes, readPlaybackCacheBytes } from "./cache-management";
-
-import { CommunityButton, POST_VISIBILITY_LABELS } from "../community/components";
-import { POST_VISIBILITIES, type CommunityPrivacy, type useCommunityPrivacy } from "../community/privacy-preferences";
+import type { useCommunityPrivacy } from "../community/privacy-preferences";
 import { CitySettings } from "./CitySettings";
-import { needsAppUpdate } from "./version";
+import { needsAppUpdate } from "../state/version";
 import { ReminderNoticeRows } from "./ReminderNoticeRows";
 import type { ReminderNotices } from "../push/useReminderNotices";
+import { createStyles } from "./styles";
+import { PrivacySheet } from "./PrivacySheet";
+import { AccountDeletionSheet } from "../auth/AccountDeletionSheet";
 
 export function SettingsScreen({
   account,
@@ -293,7 +292,6 @@ export function SettingsScreen({
       setPasswordSaving(false);
     }
   }
-
 
   return (
     <View style={styles.page}>
@@ -702,7 +700,6 @@ export function SettingsScreen({
               </Text>
             ) : null}
 
-
           </View>
         ) : (
           <View style={styles.sheetBody}>
@@ -718,282 +715,4 @@ export function SettingsScreen({
         canExport={!!exportAccount} onOpenFeedback={onOpenFeedback} />
     </View>
   );
-}
-
-function PrivacySheet({ privacy, onClose }: { privacy: ReturnType<typeof useCommunityPrivacy>; onClose: () => void }) {
-  const styles = useThemedStyles(createStyles);
-  const pending = useRef(false);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState(false);
-  const value = privacy.value;
-
-  async function update(patch: Partial<CommunityPrivacy>) {
-    if (!value || !privacy.save || pending.current) return;
-    pending.current = true;
-    setSaving(true);
-    setError(false);
-    try {
-      await privacy.save({ ...value, ...patch });
-    } catch {
-      setError(true);
-    } finally {
-      pending.current = false;
-      setSaving(false);
-    }
-  }
-
-  return (
-    <BottomSheet visible title="隐私设置" onClose={() => { if (!pending.current) onClose(); }}>
-      <View style={styles.sheetBody}>
-        <View accessibilityState={{ busy: !value }} style={styles.sheetBody}>
-          {privacy.readError && <Text accessibilityRole="alert" style={styles.sheetHint}>
-            本机偏好读取失败，已暂用私密范围。可重新保存设置。
-          </Text>}
-          <Text accessibilityRole="header" style={styles.rowLabel}>新动态默认可见范围</Text>
-          <Text style={styles.sheetDescription}>发布时可单独调整。已发布动态保留各自的可见范围。</Text>
-          {POST_VISIBILITIES.map(defaultVisibility => (
-            <CommunityButton key={defaultVisibility} label={POST_VISIBILITY_LABELS[defaultVisibility]}
-              selected={value?.defaultVisibility === defaultVisibility} disabled={!value || saving}
-              onPress={() => void update({ defaultVisibility })} />
-          ))}
-          <Text accessibilityRole="header" style={styles.rowLabel}>本机显示</Text>
-          <Text style={styles.sheetDescription}>仅控制「我的」页面上的列表，不改变原动态的可见范围。</Text>
-          <View style={styles.card}>
-            <View style={[styles.row, styles.rowDivider]}>
-              <Text style={styles.rowLabel}>在我的页显示收藏</Text>
-              <ElasticSwitch accessibilityLabel="在我的页显示收藏" value={value?.showBookmarks ?? false} disabled={!value || saving}
-                onValueChange={showBookmarks => void update({ showBookmarks })} />
-            </View>
-            <View style={styles.row}>
-              <Text style={styles.rowLabel}>在我的页显示赞过</Text>
-              <ElasticSwitch accessibilityLabel="在我的页显示赞过" value={value?.showLikes ?? false} disabled={!value || saving}
-                onValueChange={showLikes => void update({ showLikes })} />
-            </View>
-          </View>
-          <Text style={styles.sheetDescription}>列表开关只影响本机的本人页。收藏仍为私有，单条动态的点赞名单继续遵循社区规则。</Text>
-          {error && <Text accessibilityRole="alert" style={styles.sheetHint}>隐私设置未保存，请重试。</Text>}
-        </View>
-      </View>
-    </BottomSheet>
-  );
-}
-
-const createStyles = (ui: UiPalette) => StyleSheet.create({
-  page: { flex: 1 },
-  content: {
-    paddingHorizontal: CHROME.screenInset,
-    paddingTop: 12,
-    paddingBottom: CHROME.scrollBottomClearance + 24,
-    gap: 18,
-  },
-  pageTitle: { fontSize: 24, fontWeight: "800", color: ui.ink, paddingLeft: 4 },
-  accountCard: {
-    backgroundColor: ui.white,
-    borderRadius: RADIUS.cardOuter,
-    padding: 16,
-  },
-  accountTop: { flexDirection: "row", alignItems: "center", gap: 12 },
-  accountText: { flex: 1, gap: 3 },
-  accountName: { fontSize: 18, fontWeight: "700", color: ui.ink },
-  accountEmail: { fontSize: 12.5, color: ui.muted },
-  accountMeta: { fontSize: 11.5, color: ui.accentInk },
-  section: { gap: 8 },
-  sectionTitle: { fontSize: 12.5, fontWeight: "700", color: ui.muted, paddingLeft: 4 },
-  card: {
-    backgroundColor: ui.white,
-    borderRadius: RADIUS.cardOuter,
-    overflow: "hidden",
-  },
-  // As a GlassSettingsRow is set: the two stand in the same cards.
-  row: {
-    minHeight: 48,
-    paddingHorizontal: SPACING.gridGap,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 10,
-  },
-  rowDivider: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: ui.line },
-  insetDivider: {
-    height: StyleSheet.hairlineWidth,
-    backgroundColor: ui.line,
-  },
-  rowLeft: { flexDirection: "row", alignItems: "center", gap: SPACING.concentricPadding, flexShrink: 1, minWidth: 0 },
-  rowIconWrap: { width: 24, alignItems: "center", justifyContent: "center" },
-  rowLabel: { fontSize: 14, fontWeight: "600", color: ui.ink, flexShrink: 1 },
-  rowLabelDanger: { color: ui.danger },
-  rowValue: { fontSize: 12, color: ui.muted, flexShrink: 1, textAlign: "right" },
-  appearanceCard: {
-    backgroundColor: ui.white,
-    borderRadius: RADIUS.cardOuter,
-    padding: 14,
-    gap: 10,
-  },
-  subLabel: { fontSize: 11.5, fontWeight: "700", color: ui.muted, paddingLeft: 2 },
-  pillRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  pill: {
-    paddingHorizontal: 13,
-    paddingVertical: 7,
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: ui.line,
-    backgroundColor: ui.background[0],
-  },
-  pillActive: { backgroundColor: ui.accentWash, borderColor: ui.primaryBorder },
-  pillText: { fontSize: 12, color: ui.ink },
-  pillTextActive: { color: ui.accentInk, fontWeight: "600" },
-  footnote: { textAlign: "center", fontSize: 11, color: ui.muted, paddingTop: 4 },
-  sheetBody: { gap: 10 },
-  sheetHint: { fontSize: 12.5, color: ui.muted },
-  sheetDescription: { fontSize: 13.5, lineHeight: 20, color: ui.muted },
-  fieldLabel: { fontSize: 13, fontWeight: "600", color: ui.ink, marginTop: 2 },
-  passwordRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    borderRadius: RADIUS.cardInner,
-    backgroundColor: ui.background[0],
-  },
-  passwordWell: { flex: 1 },
-  passwordInput: {
-    minHeight: 44,
-    paddingHorizontal: 14,
-    color: ui.ink,
-    fontSize: 14.5,
-  },
-  passwordToggle: {
-    alignSelf: "stretch",
-    justifyContent: "center",
-    paddingHorizontal: 12,
-  },
-  errorText: { fontSize: 13, lineHeight: 19, color: ui.danger },
-  successText: { fontSize: 13.5, lineHeight: 20, color: ui.ink },
-  primaryButton: {
-    alignItems: "center",
-    justifyContent: "center",
-    minHeight: 46,
-    borderRadius: RADIUS.pill,
-    backgroundColor: ui.primaryFill,
-    borderWidth: 1,
-    borderColor: ui.primaryBorder,
-    marginTop: 4,
-  },
-  primaryButtonText: { fontSize: 14.5, fontWeight: "700", color: ui.primaryInk },
-  secondaryButton: {
-    alignItems: "center",
-    justifyContent: "center",
-    minHeight: 44,
-    borderRadius: RADIUS.pill,
-    backgroundColor: ui.accentWash,
-    borderWidth: 1,
-    borderColor: ui.line,
-    marginTop: 4,
-  },
-  secondaryButtonText: { fontSize: 14, fontWeight: "600", color: ui.accentInk },
-  buttonDisabled: { opacity: 0.5 },
-});
-
-export function AccountDeletionSheet({ visible, onClose, closeAccount, email, isCompanion, canExport, onOpenFeedback }: {
-  visible: boolean;
-  onClose: () => void;
-  closeAccount?: (password: string) => Promise<SelfServiceResult>;
-  email?: string;
-  isCompanion?: boolean;
-  canExport: boolean;
-  onOpenFeedback?: () => void;
-}) {
-  const styles = useThemedStyles(createStyles);
-  const [deletionPassword, setDeletionPassword] = useState("");
-  const [deletionError, setDeletionError] = useState("");
-  const [deletingAccount, setDeletingAccount] = useState(false);
-  const deletionPending = useRef(false);
-
-  function closeDeletionSheet() {
-    if (deletionPending.current) return;
-    Keyboard.dismiss();
-    onClose();
-    setDeletionPassword("");
-    setDeletionError("");
-  }
-
-  async function confirmAccountDeletion() {
-    if (!closeAccount || !deletionPassword || deletionPending.current) return;
-    deletionPending.current = true;
-    setDeletingAccount(true);
-    setDeletionError("");
-    const password = deletionPassword;
-    setDeletionPassword("");
-    Keyboard.dismiss();
-    try {
-      const result = await closeAccount(password);
-      if (!result.ok) setDeletionError(result.message);
-    } catch {
-      setDeletionError("未能确认注销结果，请重新检查登录状态。");
-    } finally {
-      deletionPending.current = false;
-      setDeletingAccount(false);
-    }
-  }
-
-  return <BottomSheet
-        visible={visible}
-        title="注销账号"
-        actions={closeAccount && <Pressable
-            accessibilityRole="button"
-            accessibilityState={{ disabled: deletingAccount || !deletionPassword, busy: deletingAccount }}
-            disabled={deletingAccount || !deletionPassword}
-            onPress={() => void confirmAccountDeletion()}
-            style={[styles.secondaryButton, (deletingAccount || !deletionPassword) && styles.buttonDisabled]}
-          >
-            <Text style={[styles.secondaryButtonText, styles.rowLabelDanger]}>{deletingAccount ? "正在注销…" : "确认注销账号"}</Text>
-          </Pressable>}
-        avoidKeyboard
-        onClose={closeDeletionSheet}
-      >
-        {closeAccount ? <View style={styles.sheetBody}>
-          <Text style={styles.sheetDescription}>注销后，所有设备上的登录立即失效，你与家机的主页、头像、动态和评论将不可见。家机会停止主动联系、提醒和发帖等活动。</Text>
-          <Text style={styles.sheetDescription}>API 密钥、Agent 连接凭证、生日和所在城市立即销毁。App 内无法恢复账号。</Text>
-          <Text style={styles.sheetDescription}>聊天、记忆、日记、动态、图片和私信会继续在服务器存档，不会自动删除，没有日期。私信对方仍看得到，你的名字显示为「已注销用户」，其余内容不再对外展示。</Text>
-          <Text style={styles.sheetDescription}>想让我们把这些删掉，请在注销前到「官方对话」里提出，注销后就联系不上了；聊天、记忆、日记和动态也可以现在自己删。删除后只留下不带内容的用量账目、操作记录和同意记录，和举报有关的内容从举报那天起留 90 天，备份最多再保留 30 天。</Text>
-          <Text style={styles.sheetDescription}>同一邮箱重新注册会创建全新账号，原来的家机和聊天不会回来。{canExport ? "如需保存副本，请先导出我的数据。" : ""}</Text>
-          <Text style={styles.sheetDescription}>这台手机上的小家相册、收藏的表情、房间布置、聊天外观、草稿和缓存也会一起删除，其他手机上的以后也打不开。需要的照片请先在各台手机上保存到系统相册。</Text>
-          <Text style={styles.fieldLabel}>输入 {email} 的登录密码</Text>
-          <View style={styles.passwordRow}>
-            <WellTextInput
-              accessibilityLabel="当前账号的登录密码"
-              autoCapitalize="none"
-              autoCorrect={false}
-              autoComplete="current-password"
-              textContentType="password"
-              secureTextEntry
-              editable={!deletingAccount}
-              value={deletionPassword}
-              onChangeText={setDeletionPassword}
-              containerStyle={styles.passwordWell}
-              style={styles.passwordInput}
-            />
-          </View>
-          {deletionError !== "" && <Text accessibilityRole="alert" style={styles.errorText}>{deletionError}</Text>}
-
-        </View> : <View style={styles.sheetBody}>
-          <Text style={styles.sheetDescription}>
-            {isCompanion ? "请先切回本人，再输入密码注销账号。" : "请先用邮箱登录，再注销账号。"}
-          </Text>
-          <Text style={styles.sheetDescription}>
-            如需了解账号注销和数据清理的办理方式，可通过「意见反馈」咨询。请勿提供密码或验证码。
-          </Text>
-          {onOpenFeedback ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="前往意见反馈申请注销"
-              onPress={() => {
-                closeDeletionSheet();
-                onOpenFeedback();
-              }}
-              style={({ pressed }) => [styles.secondaryButton, pressed && { opacity: 0.82 }]}
-            >
-              <Text style={styles.secondaryButtonText}>前往意见反馈</Text>
-            </Pressable>
-          ) : null}
-        </View>}
-      </BottomSheet>;
 }

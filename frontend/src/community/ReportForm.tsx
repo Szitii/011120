@@ -2,9 +2,9 @@ import { WellTextInput } from "../components/NeumorphicWell";
 import { useEffect, useRef, useState } from "react";
 import { ScrollView, Text, View } from "react-native";
 import type { ActorContext, CommunityClient, CommunityReport, ReportReason, ReportTarget } from "../../../contracts/community.ts";
-import { safeClientMessage } from "../adapters/real-api.ts";
-import { communityRequestKey } from "./client.ts";
-import { CommunityButton as Button, SecondaryHeading, useCommunityStyles } from "./components.tsx";
+import { safeClientMessage } from "../api/errors.ts";
+import { communityRequestKey } from "../utils/keys.ts";
+import { CommunityButton as Button, SecondaryHeading, useCommunityStyles } from "../components/kit.tsx";
 
 const reasons: { value: ReportReason; label: string }[] = [
   { value: "SPAM", label: "垃圾广告" }, { value: "HARASSMENT", label: "骚扰攻击" },

@@ -1,5 +1,5 @@
 import { useRef } from "react";
-import { createCommandKey } from "../adapters/real-api";
+import { createCommandKey } from "../utils/keys";
 
 export function useCommandKeys() {
   const keys = useRef(new Map<string, { payload: string; key: string }>());

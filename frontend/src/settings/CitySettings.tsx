@@ -3,7 +3,7 @@ import { Keyboard, StyleSheet, Text } from "react-native";
 import { SafeAreaView } from "../components/SafeArea";
 import { Modal } from "../components/AppModal";
 import type { CityCandidate, OwnerCity } from "../../../contracts/chat";
-import { ApiProblemError, safeClientMessage } from "../adapters/real-api";
+import { ApiProblemError, safeClientMessage } from "../api/errors";
 import type { ChatClient } from "../chat/client";
 import { DewdropLoader } from "../components/DewdropLoader";
 import { GlassConfirmSheet } from "../components/GlassConfirmSheet";

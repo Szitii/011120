@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ApiProblemError, RealApiAdapter } from "../src/adapters/real-api.ts";
+import { ApiProblemError } from "../src/api/errors.ts";
+import { RealApiAdapter } from "../src/adapters/real-api.ts";
 import {
   CHAT_LOG_BYTE_LIMIT,
   CHAT_LOG_CHAR_LIMIT,

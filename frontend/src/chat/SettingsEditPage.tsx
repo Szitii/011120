@@ -2,7 +2,7 @@ import { useRef, useState, type ReactNode } from "react";
 import { Keyboard, StyleSheet, Text } from "react-native";
 import { SafeAreaView } from "../components/SafeArea";
 import { Modal } from "../components/AppModal";
-import { safeClientMessage } from "../adapters/real-api";
+import { safeClientMessage } from "../api/errors";
 import { DewdropLoader } from "../components/DewdropLoader";
 import { GlassHeaderAction } from "../components/GlassSettingsGroup";
 import { KeyboardSafeFormView } from "../components/KeyboardSafeFormView";

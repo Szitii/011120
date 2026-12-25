@@ -7,7 +7,7 @@ import type { DmClient } from "../src/dms/client.ts";
 import { chatSnapshot, offlineKey, offlinePages } from "../src/chat/offline.ts";
 import { excerptText, splitCapturePage } from "../src/chat/excerpt.ts";
 import { prepareBatch } from "../src/chat/photoBatch.ts";
-import { ApiProblemError } from "../src/adapters/real-api.ts";
+import { ApiProblemError } from "../src/api/errors.ts";
 import { mergeMixedInboxRows } from "../src/messages/mixed-inbox.ts";
 import { afterFailedRead } from "../src/state/useFeatures.ts";
 import { withLocalDms, withLocalMessages } from "../src/chat/localMessages.ts";

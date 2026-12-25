@@ -3,7 +3,7 @@ import { Platform, StyleSheet, Text, View } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { buildNativeShareOptions, extensionFromPath, getExportFeedback, isShareAbortError } from "../album/actions";
 import { exportImageToLibrary } from "../album/mediaFiles";
-import { randomUuidLower } from "../community/imagePrep";
+import { randomUuidLower } from "../utils/keys";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
 import { PressableScale } from "../components/PressableScale";
 import { RADIUS, SPACING } from "../theme/layoutTokens";

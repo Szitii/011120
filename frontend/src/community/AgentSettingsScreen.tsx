@@ -5,11 +5,11 @@ import { Keyboard, ScrollView, Text, View } from "react-native";
 import { DewdropLoader } from "../components/DewdropLoader";
 import { GlassConfirmSheet } from "../components/GlassConfirmSheet";
 import type { AgentSettingsView } from "../../../contracts/community.ts";
-import { ApiProblemError, safeClientMessage } from "../adapters/real-api.ts";
+import { ApiProblemError, safeClientMessage } from "../api/errors.ts";
 import { agentLimits, autoInterval, settingsForm, settingsPayload, type SettingsForm } from "./agent-settings.ts";
 import type { AgentViewer, CommunityClient } from "./client.ts";
 import { SubPageHeader } from "../components/SubPageHeader";
-import { CommunityButton as Button, useCommunityStyles } from "./components.tsx";
+import { CommunityButton as Button, useCommunityStyles } from "../components/kit.tsx";
 import { CommunityRequestScope } from "./request-scope.ts";
 
 

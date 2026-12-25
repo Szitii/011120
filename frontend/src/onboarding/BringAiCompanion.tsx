@@ -2,7 +2,7 @@ import Ionicons from "@expo/vector-icons/Ionicons";
 import { getStringAsync, setStringAsync } from "expo-clipboard";
 import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import { Text, View } from "react-native";
-import { safeClientMessage } from "../adapters/real-api";
+import { safeClientMessage } from "../api/errors";
 import { DewdropLoader } from "../components/DewdropLoader";
 import { Pressable } from "../components/TouchTarget";
 import { useSkin, useThemedStyles } from "../theme/SkinProvider";

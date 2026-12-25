@@ -4,7 +4,7 @@ import type { HomeChange, HomeChanges, HomeWeek } from "../../../contracts/chat.
 import type { ChatClient } from "../chat/client";
 import { GlassSettingsGroup, GlassSettingsRow } from "../components/GlassSettingsGroup";
 import { offsetDay } from "./important-days";
-import { CommunityButton, useCommunityStyles } from "../community/components";
+import { CommunityButton, useCommunityStyles } from "../components/kit";
 import { useAppIsActive } from "../state/useAppIsActive";
 import { recapIsVisible, hasWeekActivity, homeChangeLabel, weekSummary } from "./recap";
 

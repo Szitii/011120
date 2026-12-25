@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { RealApiAdapter, safeClientMessage } from "../src/adapters/real-api.ts";
-import { InvalidIdentityContextError, validateIdentityContext } from "../src/adapters/identity-context.ts";
+import { RealApiAdapter } from "../src/adapters/real-api.ts";
+import { safeClientMessage, InvalidIdentityContextError, InvalidCommunityPayloadError } from "../src/api/errors.ts";
+import { validateIdentityContext } from "../src/api/identity-context.ts";
 import { lastIdentity } from "../src/auth/last-identity.ts";
-import { InvalidCommunityPayloadError } from "../src/community/client.ts";
 import { RequestTimeoutError, withRequestDeadline } from "../src/state/request-deadline.ts";
 
 const owner = { kind: "OWNER", id: "owner-1", presentation: { displayName: "测试昵称" } } as const;

@@ -1,4 +1,4 @@
-import { useConnectionIssue } from "../state/ConnectionBanner";
+import { useConnectionIssue } from "../state/useConnectionIssue";
 import { FollowActorRow, useListFollows } from "./useListFollows";
 import { ActionCapsule } from "./FollowCapsule";
 import { isOtherHuman } from "../dms/permission";
@@ -8,20 +8,8 @@ import { COMMUNITY_SUSPENDED, commentPlaceholder, communitySuspended, followLabe
 import type { CommunityActor } from "../../../contracts/community";
 import { useThemedStyles } from "../theme/SkinProvider";
 import { ScreenSkeleton } from "../theme/ScreenSkeleton";
-import type { UiPalette } from "../theme/skinTokens";
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, memo, type ComponentRef, type RefObject } from "react";
-import {
-  Animated,
-  Keyboard,
-  KeyboardAvoidingView,
-  Platform,
-  FlatList,
-  RefreshControl,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from "react-native";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef } from "react";
+import { Keyboard, KeyboardAvoidingView, Platform, FlatList, RefreshControl, StyleSheet, Text, TextInput, View } from "react-native";
 import { SafeAreaView } from "../components/SafeArea";
 import { Modal } from "../components/AppModal";
 import { Pressable } from "../components/TouchTarget";
@@ -47,27 +35,20 @@ import type {
   CommunityPage,
   CommunityFeedMode,
 } from "../../../contracts/community.ts";
-import { ApiProblemError, commentLikeErrorMessage, communityWriteMessage, reactionErrorMessage, safeClientMessage, type CommunityWriteAction } from "../adapters/real-api.ts";
-import { type FollowDirection } from "./CommunityFollowList.tsx";
-import { communityRequestKey, type CommunityClient } from "./client.ts";
+import { ApiProblemError, commentLikeErrorMessage, communityWriteMessage, reactionErrorMessage, safeClientMessage, type CommunityWriteAction } from "../api/errors.ts";
+import type { FollowDirection } from "./CommunityFollowList.tsx";
+import { communityRequestKey } from "../utils/keys.ts";
+import type { CommunityClient } from "./client.ts";
 import type { CommunityTarget } from "../state/navigation";
 import { CommentThread } from "./CommentThread";
 import { findSharedCommentRoot } from "./shared-comment";
 import { CommunityRequestScope, IdentityRequestGuard, formatIdentityKey } from "./request-scope.ts";
-import {
-  createFeedBucketStore,
-  feedOnReturn,
-  markFeedStale,
-  recordBucketScrollOffset,
-  shouldFetchFeedBucket,
-  syncFeedBucketIdentity,
-  updateFeedBucket,
-  type FeedBucket,
-  type FeedBucketStore,
-} from "./feed-scroll.ts";
-import { StableAvatar } from "../components/StableAvatar";
-import { clearPostMedia, ActorLine, CommunityButton as Button, ContentCard, communityIdentityLabel, useCommunityStyles } from "./components.tsx";
-import { MentionChips, MentionPicker, type Mention } from "./MentionPicker";
+import { createFeedBucketStore, feedOnReturn, markFeedStale, recordBucketScrollOffset, shouldFetchFeedBucket, syncFeedBucketIdentity, updateFeedBucket, type FeedBucketStore } from "./feed-scroll.ts";
+import { clearPostMedia } from "./PostImage.tsx";
+import { ActorLine, communityIdentityLabel } from "./ActorLine.tsx";
+import { CommunityButton as Button, useCommunityStyles } from "../components/kit.tsx";
+import { ContentCard } from "./ContentCard.tsx";
+import { MentionPicker, type Mention } from "./MentionPicker";
 import { useInlineComposer } from "./InlineComposerSuggestions";
 import { ProfileContentHeader } from "../components/ProfileContentHeader";
 import { UnifiedProfileView, type ProfileAction } from "../components/UnifiedProfileView";
@@ -76,7 +57,6 @@ import { BottomSheet } from "../components/BottomSheet.tsx";
 import { ProgressiveBlurEdge } from "../components/ProgressiveBlurEdge";
 import { AmbientBackdrop } from "../components/AmbientBackdrop";
 import { LiquidGlassSurface } from "../components/LiquidGlassSurface";
-import { growingField } from "../components/web-field";
 import { GlassActionGroups, type GlassAction } from "../components/GlassActionGroups";
 import { commentDangerActions, postMenuActions, type CommentDangerAction, type PostMenuAction } from "./post-menu";
 import { File, Paths } from "expo-file-system";
@@ -89,26 +69,18 @@ import type { ChatClient } from "../chat/client";
 import { PressableScale } from "../components/PressableScale";
 import { useSkin } from "../theme/SkinProvider";
 import { CHROME, RADIUS, SOFT_SURFACE_SHADOW, SPACING } from "../theme/layoutTokens";
-import { MOTION_SPRING, REDUCED_MOTION_FADE_MS, useReducedMotion } from "../theme/motionTokens";
+import { useReducedMotion } from "../theme/motionTokens";
 import { hapticImpactMedium } from "../utils/haptics";
 import type { CompanionProfile, OwnerCompanionSummary } from "../contracts";
 
 import { PublicBadgeWall } from "./BadgeWall";
 import { compactModes, FEED_STICKY_INDICES, buildCommunityCells, sortRecommendedPosts, type CommunityCell } from "./feed-layout";
+import { createLocalStyles } from "./screen-styles";
+import { CommunityPostCard } from "./feed/PostCard";
+import { PostDetailFloatingComposer } from "./post/PostComposer";
+import { buildPostShareUrl } from "./share-url";
 
 type Page = { type: "feed" } | CommunityTarget;
-function buildPostShareUrl(postId: string): string | undefined {
-  const base = process.env.EXPO_PUBLIC_COMMUNITY_SHARE_BASE_URL?.trim();
-  if (!base) return;
-  try {
-    const url = new URL(base);
-    if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) return;
-    url.pathname = `${url.pathname.replace(/\/+$/, "")}/${encodeURIComponent(postId)}`;
-    return url.href;
-  } catch {
-    return undefined;
-  }
-}
 
 type Data =
   | { type: "feed" | "bookmarks"; value: CommunityPage<CommunityPost> }
@@ -135,8 +107,6 @@ const FEED_MODES: readonly { key: FeedTab; label: string }[] = [
 ];
 const INITIAL_FEED_CELLS = 6; // Tabs, status and the first four posts.
 const HEADER_ACTION_ICON_SIZE = 18;
-const FEED_CARD_GUTTER = SPACING.gridGap;
-const FEED_MAX_WIDTH = 640;
 const MAX_COMMENT_LOOKUP_PAGES = 10;
 const DELETE_AS_COMPANION = "删除（以 TA 的身份）";
 
@@ -2061,447 +2031,3 @@ export function CommunityScreen({
     </View>
   );
 }
-
-type PostActions = {
-  openActor: (actorId: string, snapshot?: CommunityActor) => void;
-  navigate: (target: CommunityTarget) => void;
-  toggleLike: (post: CommunityPost) => void;
-  toggleBookmark: (post: CommunityPost) => void;
-  openShareSheet: (post: CommunityPost) => void;
-  onTopicPress?: (topic: string) => void;
-};
-
-const CommunityPostCard = memo(function CommunityPostCard({
-  post, actions, cacheScope, resolveMedia, canLike, canLikers, canBookmark, disabled, inFeed, pending = false, entranceIndex,
-}: {
-  post: CommunityPost;
-  actions: RefObject<PostActions>;
-  cacheScope: string;
-  resolveMedia?: CommunityClient["postMediaSource"];
-  canLike: boolean;
-  canLikers: boolean;
-  canBookmark: boolean;
-  disabled: boolean;
-  inFeed: boolean;
-  pending?: boolean;
-  entranceIndex?: number;
-}) {
-  const onActor = useCallback(() => actions.current.openActor(post.author.id, post.author), [actions, post.author]);
-  const onMention = useCallback((id: string) => actions.current.openActor(id), [actions]);
-  const onTopicPress = useMemo(
-    () => (actions.current.onTopicPress ? (topic: string) => actions.current.onTopicPress?.(topic) : undefined),
-    [actions],
-  );
-  const onLikers = useMemo(
-    () => (canLikers ? () => actions.current.navigate({ type: "likers", id: post.id }) : undefined),
-    [actions, canLikers, post.id],
-  );
-  const onDetail = useMemo(
-    () => (pending ? undefined : () => actions.current.navigate({ type: "detail", id: post.id })),
-    [actions, pending, post.id],
-  );
-  const onLike = useMemo(
-    () => (canLike ? () => actions.current.toggleLike(post) : undefined),
-    [actions, canLike, post],
-  );
-  const onBookmark = useMemo(
-    () => (canBookmark ? () => actions.current.toggleBookmark(post) : undefined),
-    [actions, canBookmark, post],
-  );
-
-  return <ContentCard item={post} inFeed={inFeed} pending={pending} entranceIndex={entranceIndex} resolveMedia={resolveMedia} cacheScope={cacheScope}
-    onActor={onActor}
-    onMention={onMention}
-    onTopicPress={onTopicPress}
-    onLike={onLike}
-    onLikers={onLikers}
-    onBookmark={onBookmark}
-    onShare={inFeed && post.visibility === "PUBLIC" ? () => actions.current.openShareSheet(post) : undefined}
-    likeDisabled={disabled}
-    onDetail={onDetail}
-  />;
-});
-
-const createLocalStyles = (ui: UiPalette) => StyleSheet.create({
-  profileWidth: { width: "100%", alignSelf: "stretch", minWidth: 0 },
-  profileAmbientSection: { paddingVertical: 6, backgroundColor: "transparent" },
-  feedContent: { width: "100%", maxWidth: FEED_MAX_WIDTH, alignSelf: "center", paddingHorizontal: 0, gap: 0 },
-  stickyModes: { backgroundColor: ui.background[0] },
-  modesFade: { zIndex: 0, top: "100%" },
-  underlineTabsRow: { flexDirection: "row", alignItems: "center", justifyContent: "flex-start", gap: 18, flex: 1, minWidth: 0 },
-  underlineTab: { minHeight: 44, minWidth: 44, flexShrink: 1, justifyContent: "center" },
-  underlineTabInner: { alignItems: "center", justifyContent: "center", minHeight: 44, paddingHorizontal: 4, position: "relative" },
-  underlineTabLabel: { fontSize: 16, lineHeight: 20 },
-  underlineBar: { position: "absolute", bottom: 5, height: 2, width: 18, borderRadius: 1 },
-  fullWidthPost: { paddingBottom: 0 },
-  statusStack: { gap: FEED_CARD_GUTTER },
-  feedStatus: { gap: FEED_CARD_GUTTER, paddingHorizontal: CHROME.screenInset, paddingBottom: FEED_CARD_GUTTER },
-  commentSheetWrap: { gap: 10, paddingBottom: 6 },
-  commentQuoteBar: {
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: RADIUS.control,
-    borderWidth: StyleSheet.hairlineWidth,
-  },
-  commentQuoteText: { fontSize: 12.5, lineHeight: 18 },
-  glassGroupCard: {
-    borderRadius: RADIUS.cardInner,
-    borderWidth: 0.5,
-    overflow: "hidden",
-  },
-  glassGroupRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-    minHeight: 48,
-    paddingHorizontal: 16,
-  },
-  glassGroupLabel: { fontSize: 15, fontWeight: "500" },
-  glassGroupDivider: { height: StyleSheet.hairlineWidth, marginLeft: 45 },
-  profilePrompt: { minHeight: 44, justifyContent: "center" },
-  profilePromptText: { fontSize: 13, color: ui.accentInk, textAlign: "center" },
-  latestPill: { position: "absolute", alignSelf: "center", borderRadius: RADIUS.pill, shadowColor: ui.shadow },
-  latestPillInner: { minHeight: 44, flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: 16, borderRadius: RADIUS.pill, overflow: "hidden" },
-  latestPillText: { fontSize: 14, fontWeight: "600", color: ui.accentInk },
-  refreshBanner: {
-    alignItems: "center",
-    justifyContent: "center",
-    paddingVertical: 6,
-  },
-
-  detailHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between",
-    paddingHorizontal: CHROME.screenInset, paddingBottom: SPACING.concentricPadding },
-  detailHeaderButtonWrap: { width: 44, height: 44, borderRadius: RADIUS.pill, overflow: "hidden" },
-  detailHeaderButton: { width: 44, height: 44, borderRadius: RADIUS.pill, alignItems: "center", justifyContent: "center" },
-  subHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingVertical: 4,
-  },
-  subTitle: {
-    fontSize: 16,
-    fontWeight: "700",
-    color: ui.ink,
-  },
-  rowBetween: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: 10,
-  },
-  detailCommentsHeading: {
-    borderTopWidth: 0.5,
-    borderTopColor: ui.highlight,
-    paddingTop: 12,
-    marginTop: 2,
-    fontSize: 15,
-    fontWeight: "700",
-    color: ui.ink,
-  },
-  noticePill: {
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: 14,
-    backgroundColor: ui.white,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: ui.line,
-  },
-});
-
-function PostDetailFloatingComposer({
-  keyboardVisible = false,
-  composerInput,
-  commentDraft,
-  commentMentions,
-  replyTarget,
-  composerFocused,
-  canEdit,
-  busy,
-  loading,
-  canSubmit,
-  draftLength,
-  draftLimit,
-  canMention,
-  speakerKind,
-  speakerName,
-  speakerRole,
-  speakerAvatar,
-  speakerEntityId,
-  onFocus,
-  onBlur,
-  onChangeText,
-  onSelectionChange,
-  selection,
-  suggestions,
-  onCancelReply,
-  onRemoveMention,
-  onOpenMention,
-  onSubmit,
-}: {
-  keyboardVisible?: boolean;
-  composerInput: RefObject<ComponentRef<typeof TextInput> | null>;
-  commentDraft: string;
-  commentMentions: Mention[];
-  replyTarget?: CommunityComment;
-  composerFocused: boolean;
-  canEdit: boolean;
-  busy: boolean;
-  loading: boolean;
-  canSubmit: boolean;
-  draftLength: number;
-  draftLimit: number;
-  canMention: boolean;
-  speakerKind: ActorContext["kind"];
-  speakerName?: string;
-  speakerRole: string;
-  speakerAvatar?: string | null;
-  speakerEntityId: string;
-  onFocus: () => void;
-  onBlur: () => void;
-  onChangeText: (text: string) => void;
-  onSelectionChange: React.ComponentProps<typeof TextInput>["onSelectionChange"];
-  selection: React.ComponentProps<typeof TextInput>["selection"];
-  suggestions?: React.ReactNode;
-  onCancelReply: () => void;
-  onRemoveMention: (id: string) => void;
-  onOpenMention: () => void;
-  onSubmit: () => void;
-}) {
-  const { skin, ui } = useSkin();
-  const reducedMotion = useReducedMotion();
-  const active = composerFocused || commentDraft.length > 0 || commentMentions.length > 0 || Boolean(replyTarget);
-  const hasText = commentDraft.trim().length > 0;
-  const sendScale = useRef(new Animated.Value(hasText ? 1 : 0.85)).current;
-  const sendOpacity = useRef(new Animated.Value(hasText ? 1 : 0)).current;
-
-  useEffect(() => {
-    const native = Platform.OS !== "web";
-    if (reducedMotion) {
-      sendScale.setValue(1);
-      sendOpacity.setValue(hasText ? 1 : 0);
-      return;
-    }
-    Animated.parallel([
-      Animated.spring(sendScale, {
-        toValue: hasText ? 1 : 0.85,
-        ...MOTION_SPRING.snappy,
-        useNativeDriver: native,
-      }),
-      Animated.timing(sendOpacity, {
-        toValue: hasText ? 1 : 0,
-        duration: REDUCED_MOTION_FADE_MS,
-        useNativeDriver: native,
-      }),
-    ]).start();
-  }, [hasText, reducedMotion, sendOpacity, sendScale]);
-
-  const silverRim = skin.isDark ? "rgba(255,255,255,0.18)" : "rgba(255,255,255,0.82)";
-  const focusHalo = skin.isDark ? "rgba(255,255,255,0.44)" : "rgba(255,255,255,0.98)";
-
-  return (
-    <View pointerEvents="box-none" style={[floatingComposerStyles.wrapper, { paddingBottom: keyboardVisible ? 8 : (Platform.OS === "ios" ? 16 : 12) }]}>
-      <ProgressiveBlurEdge edge="bottom" height={34} opaqueBottom={12} visible style={floatingComposerStyles.fadeEdge} />
-      {suggestions}
-      <View style={floatingComposerStyles.barRow}>
-        <View
-          style={[
-            floatingComposerStyles.capsule,
-            SOFT_SURFACE_SHADOW,
-            {
-              shadowColor: ui.shadow,
-              borderWidth: active ? 1 : 0.5,
-              borderColor: active ? focusHalo : silverRim,
-            },
-          ]}
-        >
-          <LiquidGlassSurface glass variant="capsule" borderRadius={RADIUS.roomFrame} style={StyleSheet.absoluteFill} />
-
-          <View style={floatingComposerStyles.identityHintRow}>
-            <StableAvatar
-              entityId={speakerEntityId}
-              name={speakerName ?? speakerRole}
-              role={speakerKind === "OWNER" ? "owner" : "companion"}
-              uri={speakerAvatar}
-              size={15}
-            />
-            <Text style={[floatingComposerStyles.identityHintText, { color: ui.muted }]} numberOfLines={1}>
-              {speakerName ? `${speakerName} · ${speakerRole}` : speakerRole}
-            </Text>
-          </View>
-
-          {replyTarget ? (
-            <View style={floatingComposerStyles.replyHeader}>
-              <Text style={[floatingComposerStyles.replyLabel, { color: ui.muted }]} numberOfLines={1}>
-                回复 @{replyTarget.author.displayName}
-              </Text>
-              <PressableScale
-                haptic="selection"
-                disabled={busy}
-                accessibilityRole="button"
-                accessibilityLabel="取消回复"
-                onPress={onCancelReply}
-                contentStyle={floatingComposerStyles.replyCancel}
-              >
-                <Ionicons name="close" size={14} color={ui.muted} />
-              </PressableScale>
-            </View>
-          ) : null}
-
-          {commentMentions.length > 0 ? (
-            <View style={{ paddingHorizontal: 12, paddingTop: 4 }}>
-              <MentionChips mentions={commentMentions} disabled={busy} onRemove={onRemoveMention} />
-            </View>
-          ) : null}
-
-          <View style={floatingComposerStyles.inputRow}>
-            <TextInput
-              ref={composerInput}
-              accessibilityLabel={replyTarget ? "回复内容" : "评论内容"}
-              multiline
-              editable={canEdit}
-              placeholder={replyTarget ? "写下回复…" : "写下评论…"}
-              placeholderTextColor={ui.placeholder}
-              value={commentDraft}
-              onFocus={onFocus}
-              onBlur={onBlur}
-              style={[floatingComposerStyles.input, growingField, { color: ui.ink }]}
-              onChangeText={onChangeText}
-              onSelectionChange={onSelectionChange}
-              selection={selection}
-            />
-
-            {active && canMention ? (
-              <PressableScale
-                haptic="selection"
-                disabled={busy || loading}
-                accessibilityRole="button"
-                accessibilityLabel="提及用户"
-                onPress={onOpenMention}
-                contentStyle={floatingComposerStyles.mentionBtn}
-              >
-                <Ionicons name="at-outline" size={18} color={ui.accentInk} />
-              </PressableScale>
-            ) : null}
-
-            {hasText ? (
-              <Animated.View style={{ opacity: sendOpacity, transform: [{ scale: sendScale }] }}>
-                <PressableScale
-                  variant="capsule"
-                  haptic="impactLight"
-                  disabled={busy || loading || !canSubmit}
-                  accessibilityRole="button"
-                  accessibilityLabel={replyTarget ? "发送回复" : "发表评论"}
-                  onPress={onSubmit}
-                  style={[
-                    floatingComposerStyles.sendBtn,
-                    { backgroundColor: ui.primaryFill, borderColor: silverRim },
-                    (busy || loading || !canSubmit) && { opacity: 0.45 },
-                  ]}
-                  contentStyle={floatingComposerStyles.sendBtnInner}
-                >
-                  {busy ? (
-                    <DewdropLoader size="sm" />
-                  ) : (
-                    <Ionicons name="paper-plane-outline" size={16} style={opticalIcon("paper-plane-outline", 16)} color={ui.primaryInk} />
-                  )}
-                </PressableScale>
-              </Animated.View>
-            ) : null}
-          </View>
-
-          {draftLength > draftLimit ? (
-            <Text style={{ fontSize: 11, color: ui.danger, paddingHorizontal: 14, paddingBottom: 6 }}>
-              {draftLength} / {draftLimit}
-            </Text>
-          ) : null}
-        </View>
-      </View>
-    </View>
-  );
-}
-
-const floatingComposerStyles = StyleSheet.create({
-  wrapper: {
-    position: "relative",
-    paddingHorizontal: 16,
-    paddingTop: 6,
-    paddingBottom: Platform.OS === "ios" ? 10 : 12,
-  },
-  fadeEdge: {
-    position: "absolute",
-    left: 0,
-    right: 0,
-    top: -34,
-  },
-  barRow: {
-    flexDirection: "row",
-    alignItems: "flex-end",
-  },
-  capsule: {
-    flex: 1,
-    minWidth: 0,
-    borderRadius: RADIUS.roomFrame,
-    overflow: "hidden",
-  },
-  identityHintRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    paddingHorizontal: 14,
-    paddingTop: 7,
-    paddingBottom: 1,
-  },
-  identityHintText: {
-    flexShrink: 1,
-    fontSize: 11,
-    fontWeight: "500",
-  },
-  replyHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingLeft: 14,
-    paddingRight: 8,
-    paddingTop: 8,
-    paddingBottom: 2,
-  },
-  replyLabel: { fontSize: 12, fontWeight: "500", flex: 1 },
-  replyCancel: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
-  inputRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    paddingLeft: 14,
-    paddingRight: 6,
-    paddingVertical: 2,
-    gap: 6,
-  },
-  input: {
-    flex: 1,
-    minHeight: 40,
-    maxHeight: 96,
-    fontSize: 14.5,
-    lineHeight: 20,
-    paddingVertical: 6,
-    backgroundColor: "transparent",
-  },
-  mentionBtn: {
-    width: 44,
-    height: 44,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  sendBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: RADIUS.pill,
-    borderWidth: 0.5,
-    overflow: "hidden",
-  },
-  sendBtnInner: {
-    width: 44,
-    height: 44,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-});
